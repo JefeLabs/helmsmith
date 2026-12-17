@@ -22,16 +22,16 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, TestAppContext, WindowHandle};
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::record_actions_vm::{host_action_id, HostAction};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::SelectedRecord;
+use helmsmith_app::tools_vm::tool_button_id;
+use helmsmith_app::views::record_pane::{MATCH_REST, START_AGENT_CANCEL_ID};
+use helmsmith_protocol::agent::RepoMatch;
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::plugin::ResourceItem;
 use serde_json::json;
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::record_actions_vm::{host_action_id, HostAction};
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::SelectedRecord;
-use smithagents_app::tools_vm::tool_button_id;
-use smithagents_app::views::record_pane::{MATCH_REST, START_AGENT_CANCEL_ID};
-use smithagents_core::agent::RepoMatch;
-use smithagents_core::ids::RepoId;
-use smithagents_core::plugin::ResourceItem;
 
 /// The ids of the tools this test names: no log line may hold one.
 const TOOL_IDS: [&str; 4] = [

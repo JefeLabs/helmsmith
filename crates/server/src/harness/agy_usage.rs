@@ -8,8 +8,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use smithagents_core::limits::{PlanStatus, RateLimitReading};
-use smithagents_plugin_host::set_check_env;
+use helmsmith_plugin_host::set_check_env;
+use helmsmith_protocol::limits::{PlanStatus, RateLimitReading};
 use tokio::process::Command;
 
 use super::agy::{new_plan_log, AgyFolders};

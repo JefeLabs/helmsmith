@@ -3,8 +3,8 @@
 use std::fmt;
 use std::path::PathBuf;
 
+use helmsmith_protocol::ids::AgentId;
 use serde::{Deserialize, Serialize};
-use smithagents_core::ids::AgentId;
 
 use crate::paths::{ensure_private_dir, replace_private_file, Paths};
 

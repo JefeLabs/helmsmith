@@ -32,25 +32,25 @@ use gpui_kit::{
     AppContext as _, ElementId, Entity, InputEvent as _, Modifiers, MouseButton, MouseDownEvent,
     MouseUpEvent, Pixels, Point, TestAppContext, WindowHandle,
 };
-use serde_json::json;
-use smithagents_app::actions_vm::START_SILENT_TEXT;
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::record_actions_vm::{host_action_id, HostAction};
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::{Clock, ShellState};
-use smithagents_app::tools_vm::tool_button_id;
-use smithagents_app::view_models::NOT_CONNECTED_TEXT;
-use smithagents_app::views::action_runs_watch::run_notice_id;
-use smithagents_app::views::action_start::{
+use helmsmith_app::actions_vm::START_SILENT_TEXT;
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::record_actions_vm::{host_action_id, HostAction};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::{Clock, ShellState};
+use helmsmith_app::tools_vm::tool_button_id;
+use helmsmith_app::view_models::NOT_CONNECTED_TEXT;
+use helmsmith_app::views::action_runs_watch::run_notice_id;
+use helmsmith_app::views::action_start::{
     ACTION_NOTICE_ID, LOCAL_QUESTION_CANCEL_ID, LOCAL_QUESTION_RUN_ID, LOCAL_QUESTION_TEXT_ID,
     LOCAL_QUESTION_TITLE_ID,
 };
-use smithagents_app::views::record_pane::{
+use helmsmith_app::views::record_pane::{
     record_action_id, RECORD_ACTIONS_ID, RECORD_PLUGIN_ACTIONS_ID,
 };
-use smithagents_app::views::run_sheet::RUN_SHEET_ID;
-use smithagents_core::action::{ActionBatch, StartRunsRequest};
-use smithagents_core::plugin::{PluginStatus, ResourceItem};
+use helmsmith_app::views::run_sheet::RUN_SHEET_ID;
+use helmsmith_protocol::action::{ActionBatch, StartRunsRequest};
+use helmsmith_protocol::plugin::{PluginStatus, ResourceItem};
+use serde_json::json;
 
 const NOW: &str = "2026-12-02T12:00:00Z";
 const MESSAGE: &str = "the plugin is turned off";
@@ -279,7 +279,7 @@ fn close_start() -> RunCall {
 }
 
 /// A `close` run of github on `record`, proposed.
-fn close_run(n: u32, record: &str) -> smithagents_core::action::ActionRun {
+fn close_run(n: u32, record: &str) -> helmsmith_protocol::action::ActionRun {
     let mut run = proposed(n, record);
     run.action = "close".into();
     run.label = "Close issue".into();

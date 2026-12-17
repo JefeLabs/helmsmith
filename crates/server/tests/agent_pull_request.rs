@@ -10,23 +10,23 @@ use common::hosts::{
     add_repo, agent_on, api, criterion, host_manifest, host_manifest_without_draft, intent_on,
     issue, loaded, manager, plugin_row, repository, role, synced, Api, HostPlugin, Service, HOST,
 };
-use serde_json::json;
-use smithagents_core::action::RunState;
-use smithagents_core::agent::{Agent, Delivery, Isolation, Repo, MAX_BRANCH_BYTES};
-use smithagents_core::feedback::{FeedbackOrigin, IdeaPackage};
-use smithagents_core::hosts::OpenPullRequest;
-use smithagents_core::ids::{ActionRunId, AgentId, IntentId};
-use smithagents_core::intent::{Intent, IntentOrigin, Item, ItemStatus};
-use smithagents_core::plugin::{PluginState, PluginStatus, RecordRef};
-use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
-use smithagents_core::sign_ins::{SignIn, SignInState};
-use smithagents_server::events::EventBus;
-use smithagents_server::hosts::{
+use helmsmith_protocol::action::RunState;
+use helmsmith_protocol::agent::{Agent, Delivery, Isolation, Repo, MAX_BRANCH_BYTES};
+use helmsmith_protocol::feedback::{FeedbackOrigin, IdeaPackage};
+use helmsmith_protocol::hosts::OpenPullRequest;
+use helmsmith_protocol::ids::{ActionRunId, AgentId, IntentId};
+use helmsmith_protocol::intent::{Intent, IntentOrigin, Item, ItemStatus};
+use helmsmith_protocol::plugin::{PluginState, PluginStatus, RecordRef};
+use helmsmith_protocol::sandbox::{AgentSandbox, SandboxKind};
+use helmsmith_protocol::sign_ins::{SignIn, SignInState};
+use helmsmith_server::events::EventBus;
+use helmsmith_server::hosts::{
     check_pull_request, PullRequestChecked, HIDDEN_IN_PULL_REQUEST, INVALID_PULL_REQUEST,
 };
-use smithagents_server::plugins::{Origin, PluginManager};
-use smithagents_server::service::ServiceError;
-use smithagents_server::store::Store;
+use helmsmith_server::plugins::{Origin, PluginManager};
+use helmsmith_server::service::ServiceError;
+use helmsmith_server::store::Store;
+use serde_json::json;
 use tempfile::TempDir;
 
 const ALPHA: &str = "git.example.com/octo/alpha";

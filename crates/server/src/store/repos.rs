@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use smithagents_core::agent::{Repo, SourceControl};
-use smithagents_core::ids::RepoId;
+use helmsmith_protocol::agent::{Repo, SourceControl};
+use helmsmith_protocol::ids::RepoId;
 use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 
@@ -237,8 +237,8 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use smithagents_core::agent::Repo;
-    use smithagents_core::intent::IntentState;
+    use helmsmith_protocol::agent::Repo;
+    use helmsmith_protocol::intent::IntentState;
 
     use super::super::tests::{agent, git, intent, repo, version};
     use super::*;

@@ -11,11 +11,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use smithagents_server::git::{
+use helmsmith_server::git::{
     clone_into, helper_config, programs_to_test, verify_host, with_git_program, CloneError,
     CloneFolder, CREDENTIAL_HELPER, NO_PLAIN_HTTP,
 };
-use smithagents_server::secrets::GitCredential;
+use helmsmith_server::secrets::GitCredential;
 use tempfile::TempDir;
 
 const HOST: &str = "git.example.com";
@@ -42,7 +42,7 @@ impl Home {
                 "echo \"{name} $1\" >> '{}'\necho username=owner\necho password=owner-secret",
                 asked.display()
             );
-            smithagents_test_support::shell_script(&tmp.path().join(name), &body)
+            helmsmith_test_support::shell_script(&tmp.path().join(name), &body)
         };
         let unscoped = recording("unscoped");
         let scoped = recording("scoped");
@@ -686,7 +686,7 @@ async fn a_rewritten_address_is_refused_before_the_host_is_reached() {
         std::fs::create_dir(&home).unwrap_or_else(|e| panic!("no home: {e}"));
         std::fs::write(home.join(".gitconfig"), rewriting(&alias, &used))
             .unwrap_or_else(|e| panic!("could not write the configuration: {e}"));
-        let stand_in = smithagents_test_support::shell_script(
+        let stand_in = helmsmith_test_support::shell_script(
             &scratch.path().join("git"),
             &format!(
                 "export HOME='{home}' XDG_CONFIG_HOME='{home}/.config' GIT_CONFIG_NOSYSTEM=1\nexec '{git}' \"$@\"",
@@ -700,7 +700,7 @@ async fn a_rewritten_address_is_refused_before_the_host_is_reached() {
         let credential = GitCredential {
             user: USER.to_owned(),
             host: host.clone(),
-            token: smithagents_plugin_host::Secret::new(TOKEN),
+            token: helmsmith_plugin_host::Secret::new(TOKEN),
         };
         let got = with_git_program(
             stand_in,
@@ -746,7 +746,7 @@ impl Canary {
             "if [ \"${{SMITHAGENTS_GIT_TOKEN+set}}\" = set ]; then echo token-set; else echo token-unset; fi >> '{}'\nexit 1",
             ran.display()
         );
-        smithagents_test_support::shell_script(&bin.join("git-remote-canary"), &body);
+        helmsmith_test_support::shell_script(&bin.join("git-remote-canary"), &body);
         std::fs::write(
             home.join(".gitconfig"),
             "[remote \"origin\"]\n\tvcs = canary\n[protocol \"canary\"]\n\tallow = always\n",
@@ -845,7 +845,7 @@ async fn a_program_the_configuration_names_for_origin_is_not_given_the_credentia
         );
         // The clone itself.
         let canary = Canary::new();
-        let stand_in = smithagents_test_support::shell_script(
+        let stand_in = helmsmith_test_support::shell_script(
             &canary.tmp.path().join("git"),
             &format!(
                 "export PATH='{}' HOME='{home}' XDG_CONFIG_HOME='{home}/.config' GIT_CONFIG_NOSYSTEM=1\nexec '{git}' \"$@\"",
@@ -860,7 +860,7 @@ async fn a_program_the_configuration_names_for_origin_is_not_given_the_credentia
         let credential = GitCredential {
             user: USER.to_owned(),
             host: "127.0.0.1:9".to_owned(),
-            token: smithagents_plugin_host::Secret::new(TOKEN),
+            token: helmsmith_plugin_host::Secret::new(TOKEN),
         };
         let got = with_git_program(
             stand_in,

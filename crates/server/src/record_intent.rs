@@ -20,7 +20,7 @@
 //! - The seed is the agent program's input, not a line on screen, so it
 //!   keeps line breaks. Every other control character, direction override
 //!   and zero-width character (the shared rule,
-//!   [`hidden`](smithagents_core::text::hidden)) is replaced:
+//!   [`hidden`](helmsmith_protocol::text::hidden)) is replaced:
 //!   the title, the reference and the address are each one [`line`], and
 //!   the body goes through [`keep_lines`], the rule the app's record detail
 //!   shows a text by.
@@ -55,12 +55,12 @@
 //!   so ([`OUTSIDE_TICKET_MARK`](crate::brief::OUTSIDE_TICKET_MARK)); the
 //!   ticket's own text is not given to that agent. A person starts it.
 
-use smithagents_core::intent::{
+use helmsmith_plugin_protocol::{PluginId, ResourceDecl};
+use helmsmith_protocol::intent::{
     CreateIntentRequest, Intent, IntentOrigin, RecordIntentRequest, SeedInput,
 };
-use smithagents_core::plugin::RecordRef;
-use smithagents_core::text::{keep_lines, line, ELLIPSIS};
-use smithagents_plugin_protocol::{PluginId, ResourceDecl};
+use helmsmith_protocol::plugin::RecordRef;
+use helmsmith_protocol::text::{keep_lines, line, ELLIPSIS};
 
 use crate::intents::{CreateExtras, IntentError, IntentService};
 use crate::plugins::{ManagerError, PluginManager, Ticket};
@@ -244,7 +244,7 @@ fn floor_boundary(text: &str, at: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use smithagents_core::text::hidden;
+    use helmsmith_protocol::text::hidden;
 
     use super::*;
 

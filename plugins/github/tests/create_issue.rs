@@ -3,12 +3,12 @@
 
 mod common;
 use common::*;
-use serde_json::{json, Value};
-use smithagents_plugin_github::GitHub;
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_github::GitHub;
+use helmsmith_plugin_protocol::{
     ActionOutcome, ActionPlan, ActionRequest, Effect, FieldType, HttpMethod, HttpResponse,
     InputError, Manifest, Plugin, PluginError, Scope,
 };
+use serde_json::{json, Value};
 
 const ISSUES: &str = "https://api.github.com/repos/octo/alpha/issues";
 const OPENED_AS: &str = "Opened as the account of the GitHub sign-in.";
@@ -283,7 +283,7 @@ fn a_label_with_a_hidden_character_is_quoted_so_the_detail_holds_none() {
     let plan = planned(with("labels", json!(labels)));
     for text in plan.details.iter().chain([&plan.summary]) {
         assert!(
-            !text.chars().any(smithagents_plugin_protocol::text::hidden),
+            !text.chars().any(helmsmith_plugin_protocol::text::hidden),
             "hidden character in {text:?}"
         );
     }
@@ -323,7 +323,7 @@ const HIDDEN: [char; 23] = [
 fn assert_no_hidden(plan: &ActionPlan) {
     for text in &plan.details {
         assert!(
-            !text.chars().any(smithagents_plugin_protocol::text::hidden),
+            !text.chars().any(helmsmith_plugin_protocol::text::hidden),
             "hidden character in {text:?}"
         );
     }

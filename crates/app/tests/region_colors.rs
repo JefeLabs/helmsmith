@@ -1,5 +1,5 @@
 //! Headless checks of the color of each part of the window
-//! (`smithagents_theme::regions`): each part defaults to a token of the
+//! (`helmsmith_theme::regions`): each part defaults to a token of the
 //! theme, so a built-in theme looks the same until a part is changed; each
 //! region and each token with a part reads its part; and the views that
 //! paint a region read their colors through it.
@@ -15,15 +15,15 @@ use std::path::{Path, PathBuf};
 use common::ui::{open_shell_options, FakeAppearance};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{Entity, TestAppContext};
-use smithagents_app::model::ShellModel;
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::theme_adapter::{
+use helmsmith_app::model::ShellModel;
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::theme_adapter::{
     part_paint, region_colors, region_token_paint, region_token_part, srgb_to_hsla, Region,
 };
-use smithagents_theme::color::Srgb;
-use smithagents_theme::native::NativeTheme;
-use smithagents_theme::regions::Part;
-use smithagents_theme::tokens::{Appearance, ThemeSet};
+use helmsmith_theme::color::Srgb;
+use helmsmith_theme::native::NativeTheme;
+use helmsmith_theme::regions::Part;
+use helmsmith_theme::tokens::{Appearance, ThemeSet};
 
 /// Each region's surface and text tokens before the parts of the window had
 /// colors of their own, named literally.

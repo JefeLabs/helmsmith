@@ -41,26 +41,25 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Background, ElementId, Entity, Role, TestAppContext, WindowHandle,
 };
-use serde_json::{json, Value};
-use smithagents_app::app_root::AppRoot;
-use smithagents_app::app_state::AppStateStore;
-use smithagents_app::check_vm::ONE_OPERATION_TEXT;
-use smithagents_app::install_vm::NOT_FOLLOWED_RUNTIME_TEXT;
-use smithagents_app::link::AssignError;
-use smithagents_app::model::Action;
-use smithagents_app::theme_adapter::{region_token_paint, Region};
-use smithagents_app::view_models::DotFill;
-use smithagents_app::view_models::LeftPaneMode;
-use smithagents_app::views::agents::agent_row_id;
-use smithagents_app::views::intents::{intent_card_id, QUEUED_REASON_ID};
-use smithagents_app::views::rail::RailEntry;
-use smithagents_app::views::settings::{
+use helmsmith_app::app_root::AppRoot;
+use helmsmith_app::app_state::AppStateStore;
+use helmsmith_app::check_vm::ONE_OPERATION_TEXT;
+use helmsmith_app::install_vm::NOT_FOLLOWED_RUNTIME_TEXT;
+use helmsmith_app::link::AssignError;
+use helmsmith_app::model::Action;
+use helmsmith_app::theme_adapter::{region_token_paint, Region};
+use helmsmith_app::view_models::DotFill;
+use helmsmith_app::view_models::LeftPaneMode;
+use helmsmith_app::views::agents::agent_row_id;
+use helmsmith_app::views::intents::{intent_card_id, QUEUED_REASON_ID};
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::views::settings::{
     ASSIGN_ERROR_ID, ASSIGN_FORM_ID, ASSIGN_HALF_DONE_ID, ASSIGN_SAVE_ID,
 };
-use smithagents_app::views::sign_ins::assign_open_id;
-use smithagents_app::views::status_bar::STATUS_BAR_ID;
-use smithagents_app::views::status_dot::dot_look_id;
-use smithagents_app::views::workspaces::{
+use helmsmith_app::views::sign_ins::assign_open_id;
+use helmsmith_app::views::status_bar::STATUS_BAR_ID;
+use helmsmith_app::views::status_dot::dot_look_id;
+use helmsmith_app::views::workspaces::{
     check_line_id, runtime_choice_id, runtime_menu_id, runtime_row_id, step_row_id,
     workspace_choice_id, workspace_menu_id, workspace_open_id, PageEvent, ADD_RUNTIME_ID,
     ADD_RUNTIME_ITEM_ID, BACK_ID, CANCEL_FORM_ID, CARD_ID, CARD_MARKER_ID, CARD_RUNTIME_ID,
@@ -75,24 +74,25 @@ use smithagents_app::views::workspaces::{
     SSH_FIELDS_ID, SSH_FIELDS_REASON_ID, SSH_PORT_INPUT_ID, STEPS_ID, STEPS_TITLE_ID, WHERE_ID,
     WHERE_LOCAL_ID, WHERE_LOCAL_REASON_ID, WHERE_SSH_ID,
 };
-use smithagents_app::views::workspaces::{runtime_choice_dot_id, CARD_DOT_ID};
-use smithagents_app::workspace_vm::{
+use helmsmith_app::views::workspaces::{runtime_choice_dot_id, CARD_DOT_ID};
+use helmsmith_app::workspace_vm::{
     card_choices, daemon_version_text, remove_folders_text, workspace_rows, LAST_RUNTIME_TEXT,
     SHOW_ANOTHER_FIRST,
 };
-use smithagents_app::workspaces::{
+use helmsmith_app::workspaces::{
     workspace_folder, Place, RuntimeId, RuntimeRef, RuntimeShape, SignInFolders, SshRuntime,
     WorkspaceId, LIST_READ_ONLY_TEXT, MORE_RUNTIMES_UNREADABLE_TEXT,
 };
-use smithagents_center_host::{HostCall, RecordingHost};
-use smithagents_client::remote::{BinFolder, DaemonFound, Destination, RemoteError};
-use smithagents_core::agent::Agent;
-use smithagents_core::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
-use smithagents_core::intent::{IntentState, Phase};
-use smithagents_core::limits::LimitsStatus;
-use smithagents_core::sign_ins::SignInHoldReason;
-use smithagents_test_support::machine_check;
-use smithagents_theme::state::{AppearanceSettings, SidePaneText};
+use helmsmith_center_host::{HostCall, RecordingHost};
+use helmsmith_client::remote::{BinFolder, DaemonFound, Destination, RemoteError};
+use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
+use helmsmith_protocol::intent::{IntentState, Phase};
+use helmsmith_protocol::limits::LimitsStatus;
+use helmsmith_protocol::sign_ins::SignInHoldReason;
+use helmsmith_test_support::machine_check;
+use helmsmith_theme::state::{AppearanceSettings, SidePaneText};
+use serde_json::{json, Value};
 
 const STUDIO: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";
 /// Build box's runtime, the second of Studio.
@@ -351,7 +351,7 @@ fn queued_reason(
     cx: &mut TestAppContext,
     window: WindowHandle<Root>,
     root: &Entity<AppRoot>,
-    id: smithagents_core::ids::IntentId,
+    id: helmsmith_protocol::ids::IntentId,
 ) -> Vec<String> {
     shell_state(cx, root).update(cx, |state, cx| {
         state.set_right_entry(RailEntry::Intents, cx)
@@ -2506,7 +2506,7 @@ fn a_second_runtime_with_the_same_default_name_must_be_named(cx: &mut TestAppCon
             Place::Ssh(ssh) => {
                 let mut other = ssh.clone();
                 other.port = Some(2223);
-                other.home = smithagents_client::remote::RemoteHome::parse("~/third").unwrap();
+                other.home = helmsmith_client::remote::RemoteHome::parse("~/third").unwrap();
                 Place::Ssh(other)
             }
             Place::ThisComputer => unreachable!("the first runtime is on another machine"),

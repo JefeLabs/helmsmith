@@ -34,41 +34,39 @@ use gpui_kit::{
     px, AppContext as _, Bounds, ElementId, Entity, InputEvent as _, Modifiers, MouseButton,
     MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext, WindowHandle,
 };
-use serde_json::json;
-use smithagents_app::actions_vm::SELECTION_FULL_TEXT;
-use smithagents_app::layout_store::BottomPaneLayout;
-use smithagents_app::link::LinkError;
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::operations::OperationsRead;
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::{SelectedRecord, ShellServices, ShellState};
-use smithagents_app::tools_vm::tool_button_id;
-use smithagents_app::views::action_start::ACTION_NOTICE_ID;
-use smithagents_app::views::alerts::alert_mute_id;
-use smithagents_app::views::call_sheet::{
-    CALL_CANCEL_ID, CALL_ON_ID, CALL_SHEET_ID, CALL_START_ID,
-};
-use smithagents_app::views::filter_bar::{filter_chip_id, filter_item_id};
-use smithagents_app::views::operation_buttons::{
+use helmsmith_app::actions_vm::SELECTION_FULL_TEXT;
+use helmsmith_app::layout_store::BottomPaneLayout;
+use helmsmith_app::link::LinkError;
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::operations::OperationsRead;
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::{SelectedRecord, ShellServices, ShellState};
+use helmsmith_app::tools_vm::tool_button_id;
+use helmsmith_app::views::action_start::ACTION_NOTICE_ID;
+use helmsmith_app::views::alerts::alert_mute_id;
+use helmsmith_app::views::call_sheet::{CALL_CANCEL_ID, CALL_ON_ID, CALL_SHEET_ID, CALL_START_ID};
+use helmsmith_app::views::filter_bar::{filter_chip_id, filter_item_id};
+use helmsmith_app::views::operation_buttons::{
     more_operation_entry_id, more_operations_id, operation_button_id, Place,
 };
-use smithagents_app::views::operation_sheet::{
+use helmsmith_app::views::operation_sheet::{
     OPERATION_SHEET_ID, OPERATION_SHEET_TITLE_ID, OP_APPLIES_TO_ID,
 };
-use smithagents_app::views::rail::RAIL_ALERTS_ID;
-use smithagents_app::views::record_pane::{
+use helmsmith_app::views::rail::RAIL_ALERTS_ID;
+use helmsmith_app::views::record_pane::{
     record_action_id, RECORD_OPERATIONS_ID, RECORD_PLUGIN_ACTIONS_ID,
 };
-use smithagents_app::views::tool_table::mark_id;
-use smithagents_app::views::tool_view::{
+use helmsmith_app::views::tool_table::mark_id;
+use helmsmith_app::views::tool_view::{
     selection_action_id, tool_action_id, ToolView, NEW_OPERATION_ID, SAVE_AS_MONITOR_ID,
     TOOL_ACTIONS_ID, TOOL_SELECTION_CLEAR_ID, TOOL_SELECTION_COUNT_ID, TOOL_SELECTION_ID,
 };
-use smithagents_core::monitor::{Alert, Monitor, MonitorKind};
-use smithagents_core::plugin::{PluginStatus, ResourceItem};
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::monitor::{Alert, Monitor, MonitorKind};
+use helmsmith_protocol::plugin::{PluginStatus, ResourceItem};
+use helmsmith_protocol::prompt_operation::{
     CallStarter, CallState, CallTarget, OperationCall, OperationScope, PromptOperation,
 };
+use serde_json::json;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 

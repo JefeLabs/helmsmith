@@ -2,7 +2,7 @@
 
 use std::ffi::OsStr;
 
-use smithagents_plugin_host::CommandFinder;
+use helmsmith_plugin_host::CommandFinder;
 
 /// The commands a built-in command plugin's manifest names, which the program
 /// guard keeps a test's daemon from finding: today `work`. Beside
@@ -30,8 +30,8 @@ pub fn guard_command_plugin_lookup(finder: CommandFinder, value: Option<&OsStr>)
 mod tests {
     use std::path::Path;
 
-    use smithagents_plugin_host::CommandOverride;
-    use smithagents_plugin_protocol::{HostMode, Manifest};
+    use helmsmith_plugin_host::CommandOverride;
+    use helmsmith_plugin_protocol::{HostMode, Manifest};
 
     use super::*;
     use crate::plugins::{embedded_plugins, NO_PROGRAM_LOOKUP};
@@ -95,7 +95,7 @@ mod tests {
         }
         // workbrokr's is packed, not embedded: a command added to its
         // manifest that the list lacks fails here too.
-        let workbrokr = Manifest::parse(smithagents_plugin_workbrokr::MANIFEST).unwrap();
+        let workbrokr = Manifest::parse(helmsmith_plugin_workbrokr::MANIFEST).unwrap();
         assert_eq!(unguarded(&workbrokr), Vec::<String>::new());
         let manifest = |name: &str| {
             Manifest::parse(&format!(

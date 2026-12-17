@@ -20,12 +20,12 @@ use common::ui::open_shell_options;
 use futures::executor::block_on;
 use futures::FutureExt as _;
 use gpui_kit::TestAppContext;
-use smithagents_app::link::{LinkError, OperationCommands};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::ShellOptions;
-use smithagents_client::ClientError;
-use smithagents_core::ids::RepoId;
-use smithagents_core::prompt_operation::{
+use helmsmith_app::link::{LinkError, OperationCommands};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_client::ClientError;
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::prompt_operation::{
     CallPreview, CallState, CallTarget, CapSetting, NewPromptOperation, OnAlert,
     OperationCallsQuery, OperationOutcome, OperationScope, PromptOperation,
 };

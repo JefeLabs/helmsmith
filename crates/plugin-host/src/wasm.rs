@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, SecondsFormat, Utc};
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     ActionOutcome, ActionPlan, ActionRequest, Auth, ContractError, HeaderAuth, HostMode, HttpError,
     HttpMethod, HttpRequest, HttpResponse, Item, LogLevel, PluginError, SyncPage, SyncRequest,
     MAX_BATCH_REQUESTS, MAX_FIELDS_BYTES, MAX_ID_BYTES, MAX_PAGE_ITEMS, MAX_PLAN_DETAILS,

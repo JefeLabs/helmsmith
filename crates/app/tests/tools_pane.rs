@@ -34,26 +34,26 @@ use gpui_kit::{
     point, px, AppContext as _, ElementId, Entity, EntityId, MouseButton, Pixels, Point, Role,
     TestAppContext, WindowHandle,
 };
-use serde_json::json;
-use smithagents_app::app_state::AppStateStore;
-use smithagents_app::layout_store::{
+use helmsmith_app::app_state::AppStateStore;
+use helmsmith_app::layout_store::{
     saved_bottom_pane, BottomPaneLayout, LayoutStore, DEFAULT_BOTTOM_PANE_HEIGHT,
     MIN_BOTTOM_PANE_HEIGHT, MIN_CENTER_HEIGHT,
 };
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::secrets_vm::OPEN_SECRETS_LABEL;
-use smithagents_app::shell::{Shell, ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL, TOOL_PANEL};
-use smithagents_app::shell_state::{RightView, ShellState};
-use smithagents_app::tools_vm::{plugin_state_text, tool_button_id, waits_for_a_secret};
-use smithagents_app::view_models::SettingsSection;
-use smithagents_app::views::bottom_pane::{BOTTOM_PANE_ID, BOTTOM_PANE_RESIZE_ID};
-use smithagents_app::views::rail::{RailEntry, RAIL_ID};
-use smithagents_app::views::settings::SETTINGS_TITLE_ID;
-use smithagents_app::views::tool_view::{
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::secrets_vm::OPEN_SECRETS_LABEL;
+use helmsmith_app::shell::{Shell, ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL, TOOL_PANEL};
+use helmsmith_app::shell_state::{RightView, ShellState};
+use helmsmith_app::tools_vm::{plugin_state_text, tool_button_id, waits_for_a_secret};
+use helmsmith_app::view_models::SettingsSection;
+use helmsmith_app::views::bottom_pane::{BOTTOM_PANE_ID, BOTTOM_PANE_RESIZE_ID};
+use helmsmith_app::views::rail::{RailEntry, RAIL_ID};
+use helmsmith_app::views::settings::SETTINGS_TITLE_ID;
+use helmsmith_app::views::tool_view::{
     TOOL_CLOSE_ID, TOOL_SECRETS_ID, TOOL_STATE_ID, TOOL_SYNC_ERROR_ID, TOOL_TITLE_ID, TOOL_VIEW_ID,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::plugin::{PluginState, PluginStatus, ToolInfo};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::plugin::{PluginState, PluginStatus, ToolInfo};
+use serde_json::json;
 
 fn frame(cx: &mut TestAppContext, window: WindowHandle<Root>) {
     cx.run_until_parked();

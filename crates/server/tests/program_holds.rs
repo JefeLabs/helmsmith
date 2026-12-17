@@ -18,42 +18,42 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset, NaiveDate, TimeDelta, Utc};
 use futures::stream::BoxStream;
-use smithagents_core::agent::{
+use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentPatch, AgentProgram, AgentState, Repo, Role,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{AgentId, IntentId};
-use smithagents_core::intent::{
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, IntentId};
+use helmsmith_protocol::intent::{
     AgentDefaults, AnswerInput, CreateIntentRequest, Phase, ProgramDefaults, ProgramSettings,
     SeedInput,
 };
-use smithagents_core::limits::{PlanStatus, RateLimitReading};
-use smithagents_core::program::{
+use helmsmith_protocol::limits::{PlanStatus, RateLimitReading};
+use helmsmith_protocol::program::{
     HoldReason, ProgramHold, ProgramState, ProgramStatus, ProgramsStatus,
 };
-use smithagents_plugin_host::{CommandFinder, StaticSecrets};
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::harness::agy::AgyFolders;
-use smithagents_server::harness::claude_parser::parse_events;
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::harness::{
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::harness::agy::AgyFolders;
+use helmsmith_server::harness::claude_parser::parse_events;
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::harness::{
     Harness, HarnessError, HarnessEvent, KeySource, Refusal, StructuredRequest, StructuredResult,
     TurnRequest,
 };
-use smithagents_server::intents::{IntentService, IntentServiceConfig};
-use smithagents_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
-use smithagents_server::program_hold::{hold_sentence, HoldRecord, RunEnd};
-use smithagents_server::programs::{Admit, NotAdmitted, ProgramService, ProgramServiceHandle, Use};
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::secrets::{AgentEnv, AgentEnvSource};
-use smithagents_server::service::{
+use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
+use helmsmith_server::program_hold::{hold_sentence, HoldRecord, RunEnd};
+use helmsmith_server::programs::{Admit, NotAdmitted, ProgramService, ProgramServiceHandle, Use};
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::secrets::{AgentEnv, AgentEnvSource};
+use helmsmith_server::service::{
     AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
 };
-use smithagents_server::sign_ins::turn::{TurnEnded, TurnRefusal, TurnSignal};
-use smithagents_server::store::Store;
-use smithagents_server::tasks::TaskScope;
+use helmsmith_server::sign_ins::turn::{TurnEnded, TurnRefusal, TurnSignal};
+use helmsmith_server::store::Store;
+use helmsmith_server::tasks::TaskScope;
 use tempfile::TempDir;
 use tokio::sync::broadcast::error::TryRecvError;
 use tokio::sync::broadcast::Receiver;
@@ -85,7 +85,7 @@ fn fixed_clock(now: DateTime<Utc>) -> Arc<FixedClock> {
 /// tree's helper, so a first start under load is not slow.
 fn stand_in(bin: &Path, name: &str, version_line: &str) {
     let body = format!("if [ \"$1\" = \"--version\" ]; then\n  echo '{version_line}'\nfi");
-    smithagents_test_support::shell_script(&bin.join(name), &body);
+    helmsmith_test_support::shell_script(&bin.join(name), &body);
 }
 
 /// A service over a stand-in `claude` (when `claude`), holds kept in `store`
@@ -194,7 +194,7 @@ async fn fixture_of(store: Store, clock: Arc<dyn WallClock>, claude: bool, agy: 
     // person's check asks for, with a stand-in of the test's own.
     wait_for_update(&mut events).await;
     stand_in(bin.path(), "git", "git version 2.47.1");
-    smithagents_server::git::with_git_program(bin.path().join("git"), service.check()).await;
+    helmsmith_server::git::with_git_program(bin.path().join("git"), service.check()).await;
     let mut fx = Fx {
         service,
         store,
@@ -629,7 +629,7 @@ async fn a_hold_of_one_program_leaves_the_others_alone() {
     assert!(held.probing.is_empty());
 }
 
-fn probe(admitted: Result<Admit, NotAdmitted>) -> smithagents_server::programs::ProbeClaim {
+fn probe(admitted: Result<Admit, NotAdmitted>) -> helmsmith_server::programs::ProbeClaim {
     match admitted {
         Ok(Admit::Probe(claim)) => claim,
         other => panic!("a probe's claim was expected, got {other:?}"),
@@ -2317,7 +2317,7 @@ impl Recording {
 impl AgentEnvSource for Recording {
     async fn container_git(
         &self,
-    ) -> Result<Option<smithagents_server::secrets::GitCredential>, String> {
+    ) -> Result<Option<helmsmith_server::secrets::GitCredential>, String> {
         Ok(None)
     }
 
@@ -2513,7 +2513,7 @@ struct PanicsWhenTold;
 impl AgentEnvSource for PanicsWhenTold {
     async fn container_git(
         &self,
-    ) -> Result<Option<smithagents_server::secrets::GitCredential>, String> {
+    ) -> Result<Option<helmsmith_server::secrets::GitCredential>, String> {
         Ok(None)
     }
 

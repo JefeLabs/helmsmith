@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use helmsmith_protocol::sandbox::SandboxState;
 use serde::Deserialize;
-use smithagents_core::sandbox::SandboxState;
 
 use super::env::SbxConfig;
 use super::runner::{args, call_sbx, SbxCall, SbxOut, SBX_CALL_FOR};

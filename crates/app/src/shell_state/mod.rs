@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset};
 use gpui_kit::App;
-use smithagents_center_host::PixelRect;
-use smithagents_core::daemon::DaemonToken;
-use smithagents_core::plugin::ResourceItem;
+use helmsmith_center_host::PixelRect;
+use helmsmith_protocol::daemon::DaemonToken;
+use helmsmith_protocol::plugin::ResourceItem;
 
 use crate::link::LinkFailure;
 use crate::views::rail::RailEntry;

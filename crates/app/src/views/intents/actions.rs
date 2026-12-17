@@ -65,9 +65,9 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, TestSupportExt as _, WeakEntity, Window,
 };
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::ids::{AgentId, IntentId};
-use smithagents_core::intent::{Intent, IntentState};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::ids::{AgentId, IntentId};
+use helmsmith_protocol::intent::{Intent, IntentState};
 
 use super::{intent_program_item_id, Busy, IntentsPane, Paint, Screen, INTENT_PROGRAM_ID};
 use crate::feedback::text::{

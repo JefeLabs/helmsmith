@@ -1,16 +1,16 @@
 //! What the API and events say about a plugin: its state, and what it
 //! declares (tools, icons, views, typed fields, actions), in the wire types
-//! of `smithagents_core::plugin` and `smithagents_core::action`.
+//! of `helmsmith_protocol::plugin` and `helmsmith_protocol::action`.
 
-use smithagents_core::action::{ActionInfo, AppliesToInfo, InputInfo, MAX_MESSAGE_BYTES};
-use smithagents_core::plugin::{
-    ChildrenInfo, EnumValueInfo, FieldInfo, IconRef, MissingCommand, PluginState, PluginStatus,
-    ResourceStatus, RoleInfo, ShapeInfo, SortInfo, ToolInfo, ViewInfo, Vocabulary,
-};
-use smithagents_plugin_protocol::text::{line, ELLIPSIS};
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::text::{line, ELLIPSIS};
+use helmsmith_plugin_protocol::{
     ActionDecl, Category, EnumValue, FieldDecl, InputDecl, Manifest, ResourceDecl, Role, Shape,
     SortDecl, Tone, ViewDecl,
+};
+use helmsmith_protocol::action::{ActionInfo, AppliesToInfo, InputInfo, MAX_MESSAGE_BYTES};
+use helmsmith_protocol::plugin::{
+    ChildrenInfo, EnumValueInfo, FieldInfo, IconRef, MissingCommand, PluginState, PluginStatus,
+    ResourceStatus, RoleInfo, ShapeInfo, SortInfo, ToolInfo, ViewInfo, Vocabulary,
 };
 
 use super::{commands, Inner, Live, Managed, Problem, ShownIcon, UNREADABLE_STATE};
@@ -18,10 +18,10 @@ use crate::plugins::{settings, Origin};
 
 /// Text from a plugin, a guest or an error, made fit for an API response, an
 /// event or a log: one [`line`], each hidden character
-/// ([`smithagents_plugin_protocol::text::hidden`]) a space and each run of
+/// ([`helmsmith_plugin_protocol::text::hidden`]) a space and each run of
 /// white space one space, trimmed, and cut to 1 KiB on a character boundary,
 /// ending in an ellipsis when cut. Reads no further than it keeps, and never
-/// more than [`MAX_READ_CHARS`](smithagents_plugin_protocol::text::MAX_READ_CHARS)
+/// more than [`MAX_READ_CHARS`](helmsmith_plugin_protocol::text::MAX_READ_CHARS)
 /// characters.
 pub(crate) fn clean_message(text: &str) -> String {
     let shown = line(text, MAX_MESSAGE_BYTES);
@@ -40,7 +40,7 @@ pub(crate) fn clean_message(text: &str) -> String {
 /// [`clean_message`]'s cleaning without its byte cap, for user text the
 /// caller bounds by characters itself: one [`line`], cut only where `line`
 /// stops reading, past
-/// [`MAX_READ_CHARS`](smithagents_plugin_protocol::text::MAX_READ_CHARS)
+/// [`MAX_READ_CHARS`](helmsmith_plugin_protocol::text::MAX_READ_CHARS)
 /// characters.
 pub(crate) fn clean_text(text: &str) -> String {
     line(text, usize::MAX)

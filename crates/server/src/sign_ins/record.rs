@@ -10,10 +10,10 @@ use std::fmt;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::program::HoldReason;
+use helmsmith_protocol::sign_ins::{DEFAULT_INTERVAL_MINS, INTERVAL_CHOICES};
 use serde::{Deserialize, Serialize};
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::program::HoldReason;
-use smithagents_core::sign_ins::{DEFAULT_INTERVAL_MINS, INTERVAL_CHOICES};
 
 use super::assignment::Assignment;
 use crate::store::{Store, StoreError};
@@ -186,10 +186,10 @@ pub async fn save(store: &Store, record: &SignInsRecord) -> Result<(), StoreErro
 
 #[cfg(test)]
 mod tests {
+    use helmsmith_protocol::agent::AgentProgram;
+    use helmsmith_protocol::program::HoldReason;
+    use helmsmith_protocol::sign_ins::SignInChoice;
     use serde_json::{json, Value};
-    use smithagents_core::agent::AgentProgram;
-    use smithagents_core::program::HoldReason;
-    use smithagents_core::sign_ins::SignInChoice;
 
     use super::*;
     use crate::sign_ins::assignment::Assignment;

@@ -11,10 +11,10 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use serde_json::{json, Value};
-use smithagents_app::workspaces::{
+use helmsmith_app::workspaces::{
     save_for_switch, WorkspaceId, WorkspacesStore, LIST_SET_ASIDE_TEXT, WORKSPACES_FILE,
 };
+use serde_json::{json, Value};
 
 const A: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";
 const B: &str = "0d3f8a52-9a4e-4f1b-8c2d-5e6f7a8b9c0d";

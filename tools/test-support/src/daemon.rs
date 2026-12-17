@@ -9,10 +9,10 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use smithagents_client::{ensure_daemon_with, EnsureError, SpawnOptions};
-use smithagents_core::daemon::{read_lockfile, DaemonInfo};
-use smithagents_core::plugin::{AGENT_COMMAND_LOOKED_UP, MISE_INSTALL_STARTED};
-use smithagents_core::VERSION;
+use helmsmith_client::{ensure_daemon_with, EnsureError, SpawnOptions};
+use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo};
+use helmsmith_protocol::plugin::{AGENT_COMMAND_LOOKED_UP, MISE_INSTALL_STARTED};
+use helmsmith_protocol::VERSION;
 
 use crate::{daemon_bin, fake_claude, no_agy_or_codex};
 
@@ -413,7 +413,7 @@ mod tests {
     use std::ffi::OsString;
     use std::path::Path;
 
-    use smithagents_client::SpawnOptions;
+    use helmsmith_client::SpawnOptions;
 
     use super::{drop_shell_keys, local_daemon_options, without_shell_keys};
 

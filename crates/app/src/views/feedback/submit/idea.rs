@@ -20,8 +20,8 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::{v_flex, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{App, Context, IntoElement, ParentElement as _, Styled as _, Window};
-use smithagents_client::ClientError;
-use smithagents_core::feedback::{CommandReadiness, IdeaOptions, SendAs};
+use helmsmith_client::ClientError;
+use helmsmith_protocol::feedback::{CommandReadiness, IdeaOptions, SendAs};
 
 use super::super::{FeedbackPane, Paint};
 use crate::feedback::submit_vm::{demo_help, COMMAND_MISSING, IDEA_START};

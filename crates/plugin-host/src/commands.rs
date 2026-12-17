@@ -17,8 +17,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use smithagents_core::plugin::InstallItem;
-use smithagents_plugin_protocol::{CommandDecl, MAX_PAGE_BYTES};
+use helmsmith_plugin_protocol::{CommandDecl, MAX_PAGE_BYTES};
+use helmsmith_protocol::plugin::InstallItem;
 
 use crate::mise::{MiseInstallError, MiseInstaller, WriteReason, MISE_PLACE, MISE_VERSION};
 use crate::secrets::{
@@ -1074,7 +1074,7 @@ fn log_mise_use_stderr(step: &'static str, status: Option<i32>, tail: &[u8]) {
         Some((idx, _)) => &raw[idx..],
         None => &raw,
     };
-    let sanitized = smithagents_plugin_protocol::text::line(recent, MAX_MISE_STDERR_LOG_CHARS);
+    let sanitized = helmsmith_plugin_protocol::text::line(recent, MAX_MISE_STDERR_LOG_CHARS);
     if !sanitized.is_empty() {
         tracing::warn!(step = %step, status = ?status, stderr = %sanitized, "mise use failed");
     }

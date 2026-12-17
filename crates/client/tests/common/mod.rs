@@ -5,7 +5,7 @@
 //! (the daemon binary, a temporary home that stops its daemon on drop,
 //! `fake-ssh` with a fake remote machine in a scratch folder, with or
 //! without a daemon put there by hand, a scripted `Remote` whose answers a
-//! test queues, and a capture of the logs) are `smithagents_test_support`'s,
+//! test queues, and a capture of the logs) are `helmsmith_test_support`'s,
 //! re-exported here.
 #![allow(dead_code)]
 
@@ -21,23 +21,23 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
+use helmsmith_client::remote::{Connected, Connector, RemoteError};
+use helmsmith_client::{ensure_daemon_with, Client, ClientError, EnsureError, SpawnOptions};
+use helmsmith_plugins_tool::pack_fixtures_once;
+use helmsmith_protocol::agent::{AddSourceControl, AgentState, Role};
+use helmsmith_protocol::daemon::Fingerprint;
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::VERSION;
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::sign::{CertifiedKey, SingleCertAndKey};
 use rustls::ServerConfig;
-use smithagents_client::remote::{Connected, Connector, RemoteError};
-use smithagents_client::{ensure_daemon_with, Client, ClientError, EnsureError, SpawnOptions};
-use smithagents_core::agent::{AddSourceControl, AgentState, Role};
-use smithagents_core::daemon::Fingerprint;
-use smithagents_core::event::EventKind;
-use smithagents_core::VERSION;
-use smithagents_plugins_tool::pack_fixtures_once;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
 
 // Each test binary uses some of these, as it does of the helpers below.
 #[allow(unused_imports)]
-pub use smithagents_test_support::{
+pub use helmsmith_test_support::{
     check_report, chmod, claude_fixture, daemon_bin, fake_claude, fake_ssh_bin, git, https_on,
     init_repo, log_capture, machine_check, no_agy_or_codex, pid_alive, running, runs_the_daemon_of,
     scripted_config, shell_script, stop_daemon, wait_until_ended, warm, without_shell_keys, Asked,
@@ -78,7 +78,7 @@ pub const K: u64 = 2;
 /// other checks counted with the two of this one), and answers that seq. The
 /// wait is bounded by `READY_PATIENCE`; a failure panics with what it saw.
 pub async fn seq_after_the_start_sign_in_check(client: &Client, at_least: u64) -> u64 {
-    use smithagents_core::sign_ins::SignInState;
+    use helmsmith_protocol::sign_ins::SignInState;
     let deadline = Instant::now() + READY_PATIENCE;
     loop {
         let overview = client
@@ -195,12 +195,12 @@ pub async fn an_agent_answers(client: &Client, folder: &Path, fake: &FakeRemote)
 
 /// A hand-written transcript of a turn that calls a tool between text blocks.
 pub fn claude_tool_fixture() -> PathBuf {
-    smithagents_test_support::repo_root()
+    helmsmith_test_support::repo_root()
         .join("crates/server/tests/fixtures/claude_stream_tool_use.jsonl")
 }
 
 /// The packed wasm fixture's entry file.
-const FIXTURE_ENTRY: &str = "smithagents_plugin_fixture_wasm.wasm";
+const FIXTURE_ENTRY: &str = "helmsmith_plugin_fixture_wasm.wasm";
 /// The icon files [`install_plugin`] gives the fixture and its tool: plain
 /// shapes, which pass the daemon's check.
 pub const PLUGIN_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></svg>"#;
@@ -287,7 +287,7 @@ pub fn fake_commands(scratch: &Path) -> (PathBuf, PathBuf) {
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::create_dir_all(&dir).unwrap();
-    let fakes = smithagents_test_support::repo_root().join("crates/server/tests/bin");
+    let fakes = helmsmith_test_support::repo_root().join("crates/server/tests/bin");
     for (source, name) in [("fake-gh", "gh"), ("fake-agent-browser", "agent-browser")] {
         let to = bin.join(name);
         std::fs::copy(fakes.join(source), &to).unwrap();
@@ -460,8 +460,8 @@ impl TlsServer {
 
     /// The upstream a relay reaches this server by, pinned to its
     /// certificate.
-    pub fn upstream(&self) -> smithagents_client::remote::Upstream {
-        smithagents_client::remote::Upstream::Tls {
+    pub fn upstream(&self) -> helmsmith_client::remote::Upstream {
+        helmsmith_client::remote::Upstream::Tls {
             host: "127.0.0.1".into(),
             port: self.port,
             fingerprint: self.fingerprint.clone(),

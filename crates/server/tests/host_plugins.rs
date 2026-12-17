@@ -7,12 +7,12 @@ use std::sync::Arc;
 use common::hosts::{
     host_manifest, loaded, manager, manager_with_secrets, role, role_without_git, HostPlugin, HOST,
 };
-use smithagents_core::plugin::PluginStatus;
-use smithagents_core::secrets::{SecretStatus, SecretsOverview};
-use smithagents_server::events::EventBus;
-use smithagents_server::plugins::{Origin, PluginManager};
-use smithagents_server::secrets::SecretsService;
-use smithagents_server::store::Store;
+use helmsmith_protocol::plugin::PluginStatus;
+use helmsmith_protocol::secrets::{SecretStatus, SecretsOverview};
+use helmsmith_server::events::EventBus;
+use helmsmith_server::plugins::{Origin, PluginManager};
+use helmsmith_server::secrets::SecretsService;
+use helmsmith_server::store::Store;
 use tempfile::TempDir;
 
 /// A plugin to start: its id, its name, its `[provides.host]` text (or none) and its origin.

@@ -24,9 +24,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::http::StatusCode;
-use smithagents_core::agent::{AgentProgram, Isolation};
-use smithagents_core::ids::AgentId;
-use smithagents_core::sandbox::{AgentSandbox, SandboxKind, SandboxState};
+use helmsmith_protocol::agent::{AgentProgram, Isolation};
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::sandbox::{AgentSandbox, SandboxKind, SandboxState};
 
 use self::routes::RouteTable;
 use crate::secrets::AgentEnv;
@@ -539,10 +539,10 @@ impl fmt::Debug for SandboxRefusal {
 mod tests {
     use std::sync::Arc;
 
-    use smithagents_core::agent::{AgentProgram, Isolation};
-    use smithagents_core::ids::AgentId;
-    use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind, SandboxState};
-    use smithagents_plugin_host::Secret;
+    use helmsmith_plugin_host::Secret;
+    use helmsmith_protocol::agent::{AgentProgram, Isolation};
+    use helmsmith_protocol::ids::AgentId;
+    use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind, SandboxState};
 
     use super::routes::RouteTable;
     use super::*;

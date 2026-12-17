@@ -2,9 +2,9 @@
 //! user gave; the plugin receives it checked against the manifest, with the
 //! declared defaults filled in.
 
+use helmsmith_plugin_protocol::Manifest;
+use helmsmith_protocol::plugin::SettingField;
 use serde_json::{Map, Value};
-use smithagents_core::plugin::SettingField;
-use smithagents_plugin_protocol::Manifest;
 
 use super::manager::clean_message;
 

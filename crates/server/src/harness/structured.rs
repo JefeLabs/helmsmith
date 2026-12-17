@@ -54,7 +54,7 @@ fn last_json_object(stdout: &str) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
-    use smithagents_core::limits::TurnUsage;
+    use helmsmith_protocol::limits::TurnUsage;
 
     use super::*;
 

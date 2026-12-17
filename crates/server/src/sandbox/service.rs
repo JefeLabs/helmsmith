@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use smithagents_core::agent::Isolation;
-use smithagents_core::sandbox::{self, SandboxKind, SandboxState, SandboxStatus};
-use smithagents_plugin_host::CommandOverride;
+use helmsmith_plugin_host::CommandOverride;
+use helmsmith_protocol::agent::Isolation;
+use helmsmith_protocol::sandbox::{self, SandboxKind, SandboxState, SandboxStatus};
 use tokio::time::Instant;
 
 use super::lookup::{SandboxFile, SandboxLookup};

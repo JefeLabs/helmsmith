@@ -40,13 +40,13 @@ use std::fmt;
 use std::path::PathBuf;
 
 use gpui_kit::ElementId;
+use helmsmith_client::ClientError;
+use helmsmith_protocol::agent::{Agent, Repo, MAX_BRANCH_BYTES, MAX_REPOSITORY_BYTES};
+use helmsmith_protocol::hosts::{record_clone_address, RepoHost};
+use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
+use helmsmith_protocol::intent::Intent;
+use helmsmith_protocol::plugin::{FieldInfo, RecordLinks, ResourceItem};
 use serde_json::Value;
-use smithagents_client::ClientError;
-use smithagents_core::agent::{Agent, Repo, MAX_BRANCH_BYTES, MAX_REPOSITORY_BYTES};
-use smithagents_core::hosts::{record_clone_address, RepoHost};
-use smithagents_core::ids::{AgentId, IntentId, RepoId};
-use smithagents_core::intent::Intent;
-use smithagents_core::plugin::{FieldInfo, RecordLinks, ResourceItem};
 
 use crate::intent_vm::{default_repo, intent_error_text};
 use crate::link::LinkError;

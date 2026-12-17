@@ -28,8 +28,8 @@ use gpui_kit::{
     px, AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Subscription, WeakEntity, Window,
 };
-use smithagents_client::ClientError;
-use smithagents_core::agent::Repo;
+use helmsmith_client::ClientError;
+use helmsmith_protocol::agent::Repo;
 
 use super::actions::{notify, notify_plain, Command};
 use super::{RecordKey, RecordPanel};

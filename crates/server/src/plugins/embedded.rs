@@ -13,7 +13,7 @@
 //! before the plugins it discovers ([`embedded_first`]), and the manager
 //! keeps the first of two equal ids.
 
-use smithagents_plugin_protocol::Manifest;
+use helmsmith_plugin_protocol::Manifest;
 
 use super::discovery::icon_note;
 use super::{LoadedPlugin, Origin, PluginBackend};

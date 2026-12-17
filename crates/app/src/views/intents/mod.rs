@@ -74,10 +74,10 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
     TestSupportExt as _, Window,
 };
-use smithagents_client::ClientError;
-use smithagents_core::ids::{IntentId, ItemId, QuestionId, RepoId};
-use smithagents_core::intent::{AnswerInput, Intent, IntentKind, ReviewAction};
-use smithagents_theme::native::NativeTheme;
+use helmsmith_client::ClientError;
+use helmsmith_protocol::ids::{IntentId, ItemId, QuestionId, RepoId};
+use helmsmith_protocol::intent::{AnswerInput, Intent, IntentKind, ReviewAction};
+use helmsmith_theme::native::NativeTheme;
 
 use crate::feedback::state::SUBMIT_TIMEOUT;
 use crate::intent_vm::{
@@ -91,8 +91,8 @@ use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_
 use crate::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 use crate::views::rail::RailEntry;
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::sign_ins::SignInHoldReason;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::sign_ins::SignInHoldReason;
 
 /// Key context of the pane, for its key bindings.
 pub const KEY_CONTEXT: &str = "IntentsPane";
@@ -714,9 +714,9 @@ mod tests {
     use std::rc::Rc;
 
     use gpui_kit::TestAppContext;
-    use smithagents_theme::color::Srgb;
-    use smithagents_theme::regions::Part;
-    use smithagents_theme::tokens::ThemeSet;
+    use helmsmith_theme::color::Srgb;
+    use helmsmith_theme::regions::Part;
+    use helmsmith_theme::tokens::ThemeSet;
 
     use super::Paint;
     use crate::theme_adapter::srgb_to_hsla;

@@ -4,8 +4,8 @@
 
 use std::collections::HashSet;
 
+use helmsmith_plugin_sdk::text::hidden;
 use serde::{Deserialize, Serialize};
-use smithagents_plugin_sdk::text::hidden;
 
 use crate::actions::is_action_id;
 use crate::manifest::{check_text, Manifest, ManifestError, ResourceDecl, MAX_LABEL_CHARS};

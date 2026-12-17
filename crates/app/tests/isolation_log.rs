@@ -21,15 +21,15 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, TestAppContext, WindowHandle};
-use smithagents_app::model::Action;
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::views::settings::{
+use helmsmith_app::model::Action;
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::views::settings::{
     isolation_option_id, BUILD_IMAGE_ID, CONFIRM_BUILD_ID, ENGINE_CHECK_ID, OWN_IMAGE_ID,
     OWN_IMAGE_SAVE_ID,
 };
-use smithagents_core::agent::Isolation;
-use smithagents_core::intent::{AgentDefaults, IntentState, Phase};
-use smithagents_core::program::{EngineState, ImageState, ImageStatus};
+use helmsmith_protocol::agent::Isolation;
+use helmsmith_protocol::intent::{AgentDefaults, IntentState, Phase};
+use helmsmith_protocol::program::{EngineState, ImageState, ImageStatus};
 
 /// The image the owner names, and the sentences the daemon refuses with: each
 /// holds its own marker, and none may be in the log.
@@ -127,7 +127,7 @@ fn the_isolation_group_logs_the_control_and_never_the_image(cx: &mut TestAppCont
             model,
             intent_commands: Some(intents.clone()),
             program_commands: Some(programs.clone()),
-            app_state: Some(smithagents_app::app_state::AppStateStore::new(home.path())),
+            app_state: Some(helmsmith_app::app_state::AppStateStore::new(home.path())),
             clock: Some(fixed_clock("2026-11-28T10:04:05-05:00")),
             ..Default::default()
         },

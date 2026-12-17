@@ -3,9 +3,9 @@
 use std::sync::atomic::Ordering;
 
 use chrono::{DateTime, Utc};
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::ids::{AgentId, IntentId};
-use smithagents_core::limits::{PeriodUsage, PlanWindow, TurnUsage};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::ids::{AgentId, IntentId};
+use helmsmith_protocol::limits::{PeriodUsage, PlanWindow, TurnUsage};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite};
 
@@ -288,7 +288,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use chrono::TimeDelta;
-    use smithagents_core::limits::{PlanStatus, PlanWindow};
+    use helmsmith_protocol::limits::{PlanStatus, PlanWindow};
 
     use super::super::tests::{t, usage};
     use super::*;

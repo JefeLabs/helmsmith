@@ -1,6 +1,6 @@
 use super::*;
 
-use smithagents_core::sandbox::{SandboxRecord, SandboxRecordRow};
+use helmsmith_protocol::sandbox::{SandboxRecord, SandboxRecordRow};
 
 // ------------------------------------------------------- sandbox records
 //

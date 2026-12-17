@@ -24,10 +24,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use futures::{Stream, StreamExt};
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken, ErrorBody};
+use helmsmith_protocol::text;
 use reqwest::RequestBuilder;
 use serde::de::DeserializeOwned;
-use smithagents_core::daemon::{DaemonInfo, DaemonToken, ErrorBody};
-use smithagents_core::text;
 use tokio::time::Instant;
 
 use crate::error::{from_reqwest, ClientError};
@@ -39,8 +39,8 @@ pub use feedback::FeedbackFile;
 pub use monitors::{AlertFilter, AlertStates, ShapeQuery};
 
 mod api_types {
-    pub use smithagents_core::daemon::Health;
-    pub use smithagents_core::plugin::PluginItemsParams;
+    pub use helmsmith_protocol::daemon::Health;
+    pub use helmsmith_protocol::plugin::PluginItemsParams;
 }
 
 /// Bounds connecting, so a port nobody answers on cannot stall a call.
@@ -225,7 +225,7 @@ impl Client {
     }
 
     /// What the daemon's limits monitor knows now.
-    pub async fn limits(&self) -> Result<smithagents_core::limits::LimitsStatus, ClientError> {
+    pub async fn limits(&self) -> Result<helmsmith_protocol::limits::LimitsStatus, ClientError> {
         self.fetch_read(self.http.get(self.url("/v1/limits"))).await
     }
 

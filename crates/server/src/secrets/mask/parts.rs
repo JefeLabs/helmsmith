@@ -46,7 +46,7 @@
 //!   tool's text they are a value printed transformed.
 
 use aho_corasick::Input;
-use smithagents_core::parts::{
+use helmsmith_protocol::parts::{
     ContentBlock, PlanEntry, PlanPart, ResourceLink, ToolCall, ToolCallContent,
 };
 
@@ -439,13 +439,13 @@ fn is_number(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-    use smithagents_core::parts::{
+    use helmsmith_protocol::parts::{
         ContentBlock, Diff, EntryMeta, EntryStatus, FilePatch, FoldMeta, LinkMeta, LinkType,
         Location, Notice, NoticeMeta, NoticeSeverity, Part, PlanEntry, PlanForm, PlanPart,
         Priority, ResourceLink, Thought, TodoCounts, TodoList, TodoMeta, ToolCall, ToolCallContent,
         ToolCallMeta, ToolKind, ToolStatus,
     };
+    use serde_json::json;
 
     use super::super::tests::env_of;
     use super::are_counts;

@@ -945,7 +945,7 @@ mod tests {
 
     /// A guarded stand-in that writes `ran` and exits 1.
     fn canary(tmp: &TempDir, name: &str, ran: &Path) -> PathBuf {
-        smithagents_test_support::shell_script(
+        helmsmith_test_support::shell_script(
             &tmp.path().join(name),
             &format!("touch '{}'\nexit 1", ran.display()),
         )
@@ -954,7 +954,7 @@ mod tests {
     /// A guarded stand-in that runs `git upload-pack <repo>` whatever path
     /// git hands it.
     fn upload_pack_in(tmp: &TempDir, repo: &Path) -> PathBuf {
-        smithagents_test_support::shell_script(
+        helmsmith_test_support::shell_script(
             &tmp.path().join("upload-pack-in"),
             &format!(
                 "exec '{}' upload-pack '{}'",
@@ -967,7 +967,7 @@ mod tests {
     /// A guarded stand-in for git that writes each argument on a line of
     /// `<tmp>/args`, then runs `real` with them.
     fn recording_git(tmp: &TempDir, real: &Path) -> PathBuf {
-        smithagents_test_support::shell_script(
+        helmsmith_test_support::shell_script(
             &tmp.path().join("recording-git"),
             &format!(
                 "for a in \"$@\"; do printf '%s\\n' \"$a\" >> '{}'; done\nexec '{}' \"$@\"",
@@ -982,7 +982,7 @@ mod tests {
     fn git_that_says(tmp: &TempDir, said: &str) -> PathBuf {
         let real = program();
         let path = tmp.path().join("git-that-says");
-        smithagents_test_support::shell_script(
+        helmsmith_test_support::shell_script(
             &path,
             &format!(
                 "if [ \"$1\" = --version ]; then echo '{said}'; exit 0; fi\nexec '{}' \"$@\"",
@@ -1123,7 +1123,7 @@ mod tests {
     /// everything else, so the read of the hook names is cut.
     fn git_that_prints_too_much(tmp: &TempDir) -> PathBuf {
         let path = tmp.path().join("git-that-prints-too-much");
-        smithagents_test_support::shell_script(
+        helmsmith_test_support::shell_script(
             &path,
             &format!(
                 "if [ \"$1\" = --version ]; then echo 'git version 2.50.0'; exit 0; fi\nhead -c {OUTPUT_MAX} /dev/zero"
@@ -1135,7 +1135,7 @@ mod tests {
     /// time it is asked to start it cannot be.
     fn git_that_cannot_start_twice(tmp: &TempDir) -> PathBuf {
         let path = tmp.path().join("git-that-cannot-start-twice");
-        smithagents_test_support::shell_script(
+        helmsmith_test_support::shell_script(
             &path,
             "if [ \"$1\" = --version ]; then echo 'git version 2.50.0'; rm -f -- \"$0\"; exit 0; fi\nexit 0",
         )
@@ -1201,7 +1201,7 @@ mod tests {
     fn git_that_logs(tmp: &TempDir, log: &Path) -> PathBuf {
         let real = program();
         let path = tmp.path().join("git-that-logs");
-        smithagents_test_support::shell_script(
+        helmsmith_test_support::shell_script(
             &path,
             &format!(
                 "printf ARGS >> '{log}'\nfor a in \"$@\"; do printf ' [%s]' \"$a\" >> '{log}'; done\nprintf '\\n' >> '{log}'\nenv | grep -E '^GIT_(ALLOW_PROTOCOL|NO_LAZY_FETCH|CONFIG_)' >> '{log}'\nexec '{real}' \"$@\"",
@@ -1518,7 +1518,7 @@ mod tests {
     fn git_that_cannot_read_the_email(tmp: &TempDir) -> PathBuf {
         let real = program();
         let path = tmp.path().join("git-that-cannot-read-the-email");
-        smithagents_test_support::shell_script(
+        helmsmith_test_support::shell_script(
             &path,
             &format!(
                 "case \" $* \" in *\" config --get user.email \"*) echo 'fatal: bad' >&2; exit 5;; esac\nexec '{}' \"$@\"",

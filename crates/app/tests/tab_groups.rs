@@ -20,18 +20,18 @@ use gpui_kit::component::dock::InsertTarget;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{ElementId, Entity, Focusable as _, Pixels, Point, TestAppContext, Window};
-use smithagents_app::model::Action;
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::view_models::center_rect;
-use smithagents_app::views::center::{EMPTY_HINT_ID, TABS_AREA_ID};
-use smithagents_app::views::chat::COMPOSER_INPUT_ID;
-use smithagents_app::views::chat_panel::{chat_content_id, chat_panel_id};
-use smithagents_app::views::tab_strip::{
+use helmsmith_app::model::Action;
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::view_models::center_rect;
+use helmsmith_app::views::center::{EMPTY_HINT_ID, TABS_AREA_ID};
+use helmsmith_app::views::chat::COMPOSER_INPUT_ID;
+use helmsmith_app::views::chat_panel::{chat_content_id, chat_panel_id};
+use helmsmith_app::views::tab_strip::{
     group_strip_id, list_button_id, split_button_id, strip_end_id, tab_id, tab_title_id,
     TOGGLE_AGENTS_ID,
 };
-use smithagents_center_host::PixelRect;
-use smithagents_core::agent::Agent;
+use helmsmith_center_host::PixelRect;
+use helmsmith_protocol::agent::Agent;
 
 /// The four agents the tests open.
 fn planets() -> [Agent; 4] {

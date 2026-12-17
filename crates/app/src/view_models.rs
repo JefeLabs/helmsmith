@@ -4,21 +4,21 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use smithagents_center_host::PixelRect;
-use smithagents_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
-use smithagents_core::agent::{
+use helmsmith_center_host::PixelRect;
+use helmsmith_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, CONTAINER_CLONE_TIMEOUT,
     MAX_SET_COPIES,
 };
-use smithagents_core::feedback::{effective_meta_repo, FeedbackSettings};
-use smithagents_core::hosts::RepoHost;
-use smithagents_core::ids::{AgentId, IntentId, RepoId};
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::program::{ContainerEngineStatus, EngineState};
-use smithagents_core::sandbox::{SandboxChoice, SandboxKind, SandboxState, SandboxStatus};
-use smithagents_theme::regions::RegionColors;
-use smithagents_theme::state::{SidePaneText, ThemeChoice};
-use smithagents_theme::tokens::{Appearance, SystemPair, TextScale, ThemeSet};
+use helmsmith_protocol::feedback::{effective_meta_repo, FeedbackSettings};
+use helmsmith_protocol::hosts::RepoHost;
+use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::program::{ContainerEngineStatus, EngineState};
+use helmsmith_protocol::sandbox::{SandboxChoice, SandboxKind, SandboxState, SandboxStatus};
+use helmsmith_theme::regions::RegionColors;
+use helmsmith_theme::state::{SidePaneText, ThemeChoice};
+use helmsmith_theme::tokens::{Appearance, SystemPair, TextScale, ThemeSet};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::hosts_vm::repo_host_line;

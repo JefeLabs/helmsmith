@@ -5,7 +5,7 @@
 //! variant carries the daemon's token, a fingerprint, or what `ssh` printed
 //! on its standard output.
 
-use smithagents_core::daemon::DaemonVersion;
+use helmsmith_protocol::daemon::DaemonVersion;
 
 /// Why reaching a remote daemon failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

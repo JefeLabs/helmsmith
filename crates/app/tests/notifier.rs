@@ -5,8 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-use smithagents_app::notifier::{system_notification, OsNotice};
-use smithagents_app::shell::ShellOptions;
+use helmsmith_app::notifier::{system_notification, OsNotice};
+use helmsmith_app::shell::ShellOptions;
 
 /// The needles are built in parts so that this file does not match itself.
 const PRODUCTION: &str = concat!("Platform", "Notifier");
@@ -31,7 +31,7 @@ fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
 /// Every `.rs` file under `crates/*/src` and `crates/*/tests`, with its text
 /// and its path from the `crates` folder (`app/src/lib.rs`).
 fn sources() -> Vec<(PathBuf, String)> {
-    let crates = smithagents_test_support::repo_root().join("crates");
+    let crates = helmsmith_test_support::repo_root().join("crates");
     let crates = crates
         .canonicalize()
         .unwrap_or_else(|e| panic!("could not find the crates folder: {e}"));

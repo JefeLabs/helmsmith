@@ -30,8 +30,8 @@ use gpui_kit::{
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     WeakEntity, Window,
 };
-use smithagents_core::ids::AgentId;
-use smithagents_theme::native::NativeTheme;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_theme::native::NativeTheme;
 
 use crate::shell_state::ShellServices;
 use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
@@ -659,9 +659,9 @@ impl DockAreaRenderer for TabsAreaSkin {
 #[cfg(test)]
 mod tests {
     use gpui_kit::TestAppContext;
-    use smithagents_theme::color::Srgb;
-    use smithagents_theme::regions::Part;
-    use smithagents_theme::tokens::ThemeSet;
+    use helmsmith_theme::color::Srgb;
+    use helmsmith_theme::regions::Part;
+    use helmsmith_theme::tokens::ThemeSet;
 
     use super::Paint;
     use crate::theme_adapter::srgb_to_hsla;

@@ -22,9 +22,9 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use futures::StreamExt;
-use smithagents_core::agent::{Repo, RepoMatch};
-use smithagents_core::ids::RepoId;
-use smithagents_core::text;
+use helmsmith_protocol::agent::{Repo, RepoMatch};
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::text;
 use tokio::time::Instant;
 
 use crate::git;
@@ -43,7 +43,7 @@ pub const ALL_REMOTES_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The repository a remote's URL names, as records name it: the rule lives in core, where
 /// the app reads it too.
-pub use smithagents_core::hosts::remote_identity;
+pub use helmsmith_protocol::hosts::remote_identity;
 
 /// The oldest repository with source control whose `origin` names
 /// `identity`, compared whole; `None` when none does. A repository whose
@@ -240,8 +240,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use chrono::{DateTime, TimeDelta, Utc};
-    use smithagents_core::agent::{Repo, SourceControl};
-    use smithagents_core::ids::RepoId;
+    use helmsmith_protocol::agent::{Repo, SourceControl};
+    use helmsmith_protocol::ids::RepoId;
     use tempfile::TempDir;
 
     use super::*;

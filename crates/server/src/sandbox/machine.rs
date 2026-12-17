@@ -3,7 +3,7 @@
 
 use std::fs::OpenOptions;
 
-use smithagents_core::sandbox::SandboxKind;
+use helmsmith_protocol::sandbox::SandboxKind;
 
 /// The file macOS keeps its version in.
 const MAC_PLIST: &str = "/System/Library/CoreServices/SystemVersion.plist";
@@ -193,7 +193,7 @@ impl Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smithagents_core::sandbox::SandboxKind;
+    use helmsmith_protocol::sandbox::SandboxKind;
 
     const PLIST_14_6: &str = "<dict>\n\t<key>ProductName</key>\n\t<string>macOS</string>\n\t<key>ProductVersion</key>\n\t<string>14.6</string>\n</dict>";
     const PLIST_15_1: &str = "<dict>\n\t<key>ProductName</key>\n\t<string>macOS</string>\n\t<key>ProductVersion</key>\n\t<string>15.1</string>\n</dict>";

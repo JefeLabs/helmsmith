@@ -13,13 +13,13 @@ use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use gpui_kit::App;
-use smithagents_app::link::{LinkError, MonitorCommands};
-use smithagents_app::model::{Action, ShellModel};
-use smithagents_app::notifier::{Notifier, OsNotice};
-use smithagents_client::ClientError;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::{
+use helmsmith_app::link::{LinkError, MonitorCommands};
+use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_app::notifier::{Notifier, OsNotice};
+use helmsmith_client::ClientError;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::monitor::{
     Alert, AlertLevel, AlertState, Compare, Monitor, MonitorKind, MonitorOrigin, MonitorState,
     MonitorTarget, NewMonitor,
 };

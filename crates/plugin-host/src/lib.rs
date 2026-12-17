@@ -44,6 +44,6 @@ pub use services::{
 pub use commands::ActionOutput;
 pub use services::mask_secrets;
 // The icon check runs as the daemon loads a plugin icon file.
+pub use helmsmith_protocol::icon::{icon_version, MAX_ICON_BYTES};
 pub use icon::{check_svg, IconError};
-pub use smithagents_core::icon::{icon_version, MAX_ICON_BYTES};
 pub use wasm::{WasmEngine, WasmLimits, WasmRuntime};

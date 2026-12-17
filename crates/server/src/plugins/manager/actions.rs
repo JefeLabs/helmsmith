@@ -38,15 +38,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
-use smithagents_core::action::{
+use helmsmith_plugin_protocol::text::line;
+use helmsmith_plugin_protocol::{ActionDecl, Effect};
+use helmsmith_protocol::action::{
     ActionBatch, ActionRun, Actor, RunApproval, RunFilter, RunPlan, RunState, RunStep, RunTarget,
     StartRunsRequest, StepKind, MAX_HISTORY, MAX_LINE_CHARS,
 };
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::{ActionBatchId, ActionRunId};
-use smithagents_core::plugin::ResourceItem;
-use smithagents_plugin_protocol::text::line;
-use smithagents_plugin_protocol::{ActionDecl, Effect};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
+use helmsmith_protocol::plugin::ResourceItem;
 use tokio::sync::{watch, Mutex as AsyncMutex, Notify, OwnedMutexGuard, Semaphore};
 use tokio::task::JoinHandle;
 
@@ -59,7 +59,7 @@ const PLACES: usize = 4;
 /// Targets of one start planned at once.
 const PLANNED_AT_ONCE: usize = 4;
 /// The most runs one batch has: a selection's most records.
-const MAX_BATCH: u32 = smithagents_plugin_protocol::MAX_SELECTION as u32;
+const MAX_BATCH: u32 = helmsmith_plugin_protocol::MAX_SELECTION as u32;
 
 /// What an open run holds: its plugin, action, resource and record (none
 /// for an action that applies to no record).
@@ -1165,9 +1165,9 @@ fn step_of(state: RunState) -> StepKind {
 
 #[cfg(test)]
 mod tests {
+    use helmsmith_plugin_protocol::{Auth, HttpRequest, Manifest};
+    use helmsmith_protocol::action::{Credential, PlannedRequest, RequestBody};
     use serde_json::json;
-    use smithagents_core::action::{Credential, PlannedRequest, RequestBody};
-    use smithagents_plugin_protocol::{Auth, HttpRequest, Manifest};
 
     use super::plan::digest;
     use super::*;
@@ -1200,7 +1200,7 @@ mod tests {
     /// A plan of one `POST` whose body is 3 bytes, the last not UTF-8, as
     /// it is shown and as it is sent.
     fn shown_and_sent() -> (RunPlan, PlanToSend) {
-        let send = smithagents_plugin_protocol::ActionPlan::new(
+        let send = helmsmith_plugin_protocol::ActionPlan::new(
             "Add a note to Item item-1",
             vec![HttpRequest::post("https://fixture.invalid/note")
                 .with_headers(vec![("X-Fixture".into(), "note".into())])

@@ -5,11 +5,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use serde_json::Value;
-use smithagents_core::ids::AgentId;
-use smithagents_core::sandbox::{
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::sandbox::{
     record_unreadable, RecordState, RecordSummary, SandboxKind, UnplacedRoute,
 };
+use serde_json::Value;
 use tokio::task::JoinHandle;
 
 use super::{RecordEntry, ToolRecord};
@@ -308,10 +308,10 @@ mod tests {
     use std::sync::Arc;
 
     use chrono::{TimeDelta, Utc};
+    use helmsmith_plugin_host::Secret;
+    use helmsmith_protocol::ids::{AgentId, MessageId};
+    use helmsmith_protocol::sandbox::Unplaced;
     use serde_json::json;
-    use smithagents_core::ids::{AgentId, MessageId};
-    use smithagents_core::sandbox::Unplaced;
-    use smithagents_plugin_host::Secret;
 
     use super::*;
     use crate::secrets::AgentEnv;

@@ -27,15 +27,15 @@ use axum::http::StatusCode;
 use chrono::Utc;
 use futures::stream::BoxStream;
 use futures::{FutureExt, StreamExt};
-use smithagents_core::agent::{
+use helmsmith_protocol::agent::{
     next_agent_name, next_color, AddSourceControl, Agent, AgentProgram, AgentState, ChatMessage,
     Isolation, Repo, Role, INVALID_ISOLATION, PLANETS,
 };
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::{AgentId, IntentId, MessageId, RepoId};
-use smithagents_core::limits::{RateLimitReading, TurnUsage};
-use smithagents_core::palette::AgentColor;
-use smithagents_core::sandbox::SandboxKind;
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::{AgentId, IntentId, MessageId, RepoId};
+use helmsmith_protocol::limits::{RateLimitReading, TurnUsage};
+use helmsmith_protocol::palette::AgentColor;
+use helmsmith_protocol::sandbox::SandboxKind;
 
 use crate::events::{DeltaHub, EventBus};
 use crate::git::{self, GitError};

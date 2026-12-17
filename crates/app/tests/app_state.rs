@@ -2,12 +2,12 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
+use helmsmith_app::app_state::{AppState, AppStateKey, AppStateStore};
+use helmsmith_app::view_models::SettingsSection;
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::workspaces::{RuntimeId, WorkspaceId};
+use helmsmith_protocol::ids::{AgentId, RepoId};
 use serde_json::{json, Value};
-use smithagents_app::app_state::{AppState, AppStateKey, AppStateStore};
-use smithagents_app::view_models::SettingsSection;
-use smithagents_app::views::rail::RailEntry;
-use smithagents_app::workspaces::{RuntimeId, WorkspaceId};
-use smithagents_core::ids::{AgentId, RepoId};
 
 const STUDIO: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";
 const GPU: &str = "5b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";

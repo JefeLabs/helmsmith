@@ -4,7 +4,7 @@ use std::fmt;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Component;
 
-use smithagents_core::agent_files::{ChangeStatus, ChangedFile};
+use helmsmith_protocol::agent_files::{ChangeStatus, ChangedFile};
 
 use super::worktree::GITDIR_MAX;
 use super::*;

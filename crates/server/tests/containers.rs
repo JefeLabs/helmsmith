@@ -16,44 +16,44 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use chrono::{TimeDelta, Utc};
-use smithagents_core::agent::{
+use helmsmith_plugin_host::{CommandFinder, Secret, StaticSecrets};
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, DeliverAnswer, Isolation, Repo, Role,
     TurnMode, INVALID_ISOLATION, KEY_SOURCE_NOTICE,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{AgentId, IntentId, ItemId, WorkSessionId, WorkingCopyId};
-use smithagents_core::intent::{
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, IntentId, ItemId, WorkSessionId, WorkingCopyId};
+use helmsmith_protocol::intent::{
     AgentDefaults, ContainerSettings, Content, Intent, IntentKind, IntentState, IntentVersion,
     IsolationSettings, Item, ItemStatus, Phase, Seed, SeedSource, VersionAuthor,
 };
-use smithagents_core::program::{EngineState, HoldReason};
-use smithagents_core::sandbox::SandboxKind;
-use smithagents_plugin_host::{CommandFinder, Secret, StaticSecrets};
-use smithagents_server::brief::CONTAINER_SYSTEM_APPEND;
-use smithagents_server::engine::check::{image_missing, NOT_RUNNING};
-use smithagents_server::engine::container::{
+use helmsmith_protocol::program::{EngineState, HoldReason};
+use helmsmith_protocol::sandbox::SandboxKind;
+use helmsmith_server::brief::CONTAINER_SYSTEM_APPEND;
+use helmsmith_server::engine::check::{image_missing, NOT_RUNNING};
+use helmsmith_server::engine::container::{
     home_label, volume_create_args, ContainerNames, Labels, PUSH_SCRIPT, SETUP_SCRIPT,
 };
-use smithagents_server::engine::lookup::EngineLookup;
-use smithagents_server::engine::{sweep_at_start, ContainerEngine, Swept};
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::git::{helper_config, CREDENTIAL_HELPER};
-use smithagents_server::harness::programs::Programs;
-use smithagents_server::harness::Harness;
-use smithagents_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
-use smithagents_server::programs::{ProgramService, Use};
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, HeldGit};
-use smithagents_server::service::{
+use helmsmith_server::engine::lookup::EngineLookup;
+use helmsmith_server::engine::{sweep_at_start, ContainerEngine, Swept};
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::git::{helper_config, CREDENTIAL_HELPER};
+use helmsmith_server::harness::programs::Programs;
+use helmsmith_server::harness::Harness;
+use helmsmith_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
+use helmsmith_server::programs::{ProgramService, Use};
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, HeldGit};
+use helmsmith_server::service::{
     env_collision, AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
     DELIVERY_HOST_NOT_PLAIN, UNDELIVERED_WORK, WORK_MISSING,
 };
-use smithagents_server::sign_ins::turn::TurnSignal;
-use smithagents_server::store::{NewCopy, Store, UnitKey};
-use smithagents_server::tasks::TaskScope;
-use smithagents_test_support::{FakeDocker, FakeDockerCall};
+use helmsmith_server::sign_ins::turn::TurnSignal;
+use helmsmith_server::store::{NewCopy, Store, UnitKey};
+use helmsmith_server::tasks::TaskScope;
+use helmsmith_test_support::{FakeDocker, FakeDockerCall};
 use tempfile::TempDir;
 
 /// Upper bound for anything the tests wait on; only guards against a hang.
@@ -295,10 +295,10 @@ impl PolishRunner for NoPolish {
 fn host_claude(dir: &Path) {
     let wrapper = format!(
         "export FAKE_CLAUDE_VERSION='2.1.332 (Claude Code)'\nexport FAKE_CLAUDE_FIXTURE='{}'\nexec '{}' \"$@\"",
-        smithagents_test_support::claude_fixture().display(),
-        smithagents_test_support::fake_claude().display()
+        helmsmith_test_support::claude_fixture().display(),
+        helmsmith_test_support::fake_claude().display()
     );
-    smithagents_test_support::shell_script(&dir.join("claude"), &wrapper);
+    helmsmith_test_support::shell_script(&dir.join("claude"), &wrapper);
 }
 
 async fn fixture(with_claude: bool) -> Cx {
@@ -1165,7 +1165,7 @@ async fn a_container_agent_asked_with_a_sandbox_is_refused_before_anything_runs(
         refusal(result),
         (
             "sandbox_not_for_container".into(),
-            smithagents_server::service::NOT_FOR_CONTAINER.into()
+            helmsmith_server::service::NOT_FOR_CONTAINER.into()
         )
     );
     assert!(cx.fake.calls().is_empty(), "nothing ran");
@@ -1316,7 +1316,7 @@ async fn a_failed_clone_s_line_is_masked_with_the_push_token() {
 /// arguments in `<tmp>/args`; with `linger` it stays that many seconds after its last line.
 fn claude_inside(cx: &Cx, linger: Option<&str>) -> PathBuf {
     let args = cx.tmp.path().join("args");
-    let fixture = smithagents_test_support::claude_fixture();
+    let fixture = helmsmith_test_support::claude_fixture();
     let mut vars: Vec<(&str, &OsStr)> = vec![
         ("FAKE_CLAUDE_FIXTURE", fixture.as_os_str()),
         ("FAKE_CLAUDE_ARGS_FILE", args.as_os_str()),
@@ -3357,7 +3357,7 @@ async fn an_intent_under_a_container_default_starts_a_container_agent() {
     assert_eq!(agent.worktree_path, cx.paths.agent_container_dir(agent.id));
     assert!(!cx
         .paths
-        .unit_dir(&smithagents_server::store::UnitKey::Intent(x.id))
+        .unit_dir(&helmsmith_server::store::UnitKey::Intent(x.id))
         .exists());
     let append = cx.store.agent_system_prompt_append(agent.id).await.unwrap();
     assert_eq!(append.as_deref(), Some(CONTAINER_SYSTEM_APPEND));
@@ -3910,7 +3910,7 @@ async fn a_clone_without_a_token_asks_no_address_and_runs_https_alone() {
 async fn a_configured_transport_never_runs_with_the_token() {
     let cx = container_fixture().await;
     let ran = cx.fake.dir().join("canary.ran");
-    smithagents_test_support::shell_script(
+    helmsmith_test_support::shell_script(
         &cx.fake.dir().join("bin/git-remote-canary"),
         &format!("touch '{}'\nexit 1", ran.display()),
     );
@@ -3929,7 +3929,7 @@ async fn a_configured_transport_never_runs_with_the_token() {
 async fn a_configured_transport_never_runs_with_the_token_in_the_push() {
     let cx = container_fixture().await;
     let ran = cx.fake.dir().join("canary.ran");
-    smithagents_test_support::shell_script(
+    helmsmith_test_support::shell_script(
         &cx.fake.dir().join("bin/git-remote-canary"),
         &format!("touch '{}'\nexit 1", ran.display()),
     );
@@ -3975,7 +3975,7 @@ async fn a_hook_path_of_the_image_s_own_never_runs_with_the_token() {
     let hooks = cx.tmp.path().join("hooks");
     let with_token = cx.tmp.path().join("hook.with-token");
     std::fs::create_dir_all(&hooks).unwrap_or_else(|e| panic!("the hooks folder: {e}"));
-    smithagents_test_support::shell_script(
+    helmsmith_test_support::shell_script(
         &hooks.join("post-checkout"),
         &format!(
             "if [ -n \"${{SMITHAGENTS_GIT_TOKEN+set}}\" ]; then touch '{}'; fi\nexit 0",

@@ -12,9 +12,9 @@
 use chrono::{DateTime, Utc};
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use smithagents_client::{AlertFilter, AlertStates};
-use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::{Alert, Monitor, NewMonitor};
+use helmsmith_client::{AlertFilter, AlertStates};
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::monitor::{Alert, Monitor, NewMonitor};
 
 use super::{DaemonLink, LinkError};
 

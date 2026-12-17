@@ -1,7 +1,7 @@
-use smithagents_theme::state::{
+use helmsmith_theme::state::{
     AppearanceSettings, SidePaneText, ThemeChoice, ThemeController, ThemeState,
 };
-use smithagents_theme::tokens::{Appearance, ThemeSet};
+use helmsmith_theme::tokens::{Appearance, ThemeSet};
 
 /// The repository's folder: the nearest folder above this crate that holds
 /// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.

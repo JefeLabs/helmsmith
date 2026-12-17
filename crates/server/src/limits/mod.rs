@@ -20,9 +20,9 @@ mod tests;
 
 use std::collections::HashSet;
 
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::ids::RepoId;
-use smithagents_core::limits::Hold;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::limits::Hold;
 
 #[cfg(feature = "test-util")]
 pub use clock::FixedClock;

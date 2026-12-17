@@ -10,14 +10,14 @@ use std::collections::VecDeque;
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use smithagents_app::link::{FeedbackCommands, IntentAnswer, LinkError};
-use smithagents_client::FeedbackFile;
-use smithagents_core::feedback::{
+use helmsmith_app::link::{FeedbackCommands, IntentAnswer, LinkError};
+use helmsmith_client::FeedbackFile;
+use helmsmith_protocol::feedback::{
     CommandReadiness, FeedbackOrigin, FeedbackOutcome, FeedbackRequest, FeedbackSettings,
     FeedbackTarget, FeedbackTargets, IdeaPackage, SubmissionId,
 };
-use smithagents_core::ids::{IntentId, RepoId};
-use smithagents_core::intent::{Intent, IntentState, Phase};
+use helmsmith_protocol::ids::{IntentId, RepoId};
+use helmsmith_protocol::intent::{Intent, IntentState, Phase};
 
 /// The branch every outcome built here names.
 pub const BRANCH: &str = "feedback/2026-11-26-fix-the-zoom";

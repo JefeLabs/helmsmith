@@ -7,13 +7,13 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use serde_json::{json, Value};
-use smithagents_app::workspaces::{
+use helmsmith_app::workspaces::{
     next_shape, AddRefused, Kept, Place, PlaceRefused, RemoveRefused, RuntimeEntry, RuntimeId,
     RuntimeRef, RuntimeShape, SshRuntime, WorkspaceId, WorkspaceList, WorkspacesStore,
     WORKSPACES_FILE,
 };
-use smithagents_client::remote::{Destination, RemoteHome};
+use helmsmith_client::remote::{Destination, RemoteHome};
+use serde_json::{json, Value};
 
 /// Studio's id.
 const A: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";

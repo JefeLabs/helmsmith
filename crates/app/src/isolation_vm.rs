@@ -6,9 +6,9 @@
 //! member and keeps the rest. A sentence the daemon wrote is shown as it
 //! came.
 
-use smithagents_core::agent::{Agent, Isolation};
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::program::{ContainerEngineStatus, EngineState, ImageState, ProgramsStatus};
+use helmsmith_protocol::agent::{Agent, Isolation};
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::program::{ContainerEngineStatus, EngineState, ImageState, ProgramsStatus};
 
 /// The caption of the group.
 pub const ISOLATION_CAPTION: &str = "Isolation";

@@ -14,13 +14,13 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use smithagents_core::agent::Repo;
-use smithagents_core::feedback::{
+use helmsmith_protocol::agent::Repo;
+use helmsmith_protocol::feedback::{
     effective_meta_repo, FeedbackFailure, FeedbackOrigin, FeedbackOutcome, FeedbackRequest,
     FeedbackSettings, FeedbackStep, FeedbackTarget, FeedbackTargets, SendAs, SubmissionId,
 };
-use smithagents_core::ids::{IntentId, RepoId};
-use smithagents_core::intent::{CreateIntentRequest, Intent, SeedInput};
+use helmsmith_protocol::ids::{IntentId, RepoId};
+use helmsmith_protocol::intent::{CreateIntentRequest, Intent, SeedInput};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use self::github::{
@@ -1290,7 +1290,7 @@ impl FeedbackService {
     /// (this submission's folder, branch and commit, which only it has),
     /// else a new one ([`Self::create_intent`]).
     async fn intent_for(&self, s: &Submission) -> Result<Intent, FeedbackError> {
-        let filter = smithagents_core::intent::IntentFilter {
+        let filter = helmsmith_protocol::intent::IntentFilter {
             state: None,
             repo_id: Some(s.repo_id),
         };
@@ -1684,8 +1684,8 @@ async fn remove_entry(path: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod meta_tests {
-    use smithagents_core::agent::SourceControl;
-    use smithagents_core::intent::{
+    use helmsmith_protocol::agent::SourceControl;
+    use helmsmith_protocol::intent::{
         Content, IntentKind, IntentState, IntentVersion, Phase, Seed, SeedSource, VersionAuthor,
     };
 

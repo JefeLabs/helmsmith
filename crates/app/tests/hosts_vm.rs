@@ -4,9 +4,9 @@
 mod common;
 
 use common::hosts::{ready_host, repo_host, FakeHosts};
-use smithagents_app::hosts_vm::{clone_error_text, cloning_text, git_hosts_line, repo_host_line};
-use smithagents_core::hosts::RepoHostState;
-use smithagents_core::ids::RepoId;
+use helmsmith_app::hosts_vm::{clone_error_text, cloning_text, git_hosts_line, repo_host_line};
+use helmsmith_protocol::hosts::RepoHostState;
+use helmsmith_protocol::ids::RepoId;
 
 #[test]
 fn a_repository_s_host_line_follows_its_state() {

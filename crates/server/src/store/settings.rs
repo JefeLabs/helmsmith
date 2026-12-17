@@ -1,7 +1,7 @@
 //! Key-value settings persistence.
 
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::prompt_operation::{OperationCaps, DEFAULT_RECORD_CAP, DEFAULT_RUN_CAP};
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::prompt_operation::{OperationCaps, DEFAULT_RECORD_CAP, DEFAULT_RUN_CAP};
 
 use super::{corrupt, Store, StoreError};
 

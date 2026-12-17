@@ -8,7 +8,7 @@
 //! Everything a plugin says is drawn as text the app does not control: a
 //! tool's label, a plugin's name, the message in its state and a resource's
 //! last error. Each is shown on one line ([`shown_text`]), with every hidden
-//! character (the one rule of [`smithagents_core::text::hidden`]) made a
+//! character (the one rule of [`helmsmith_protocol::text::hidden`]) made a
 //! space, so none can start a line of its own, reorder or hide the app's
 //! words around it, or make a label read as blank or as another, and each
 //! is cut to a bound ([`MAX_SHOWN_LABEL_CHARS`],
@@ -17,8 +17,8 @@
 //! not count on it.
 
 use gpui_kit::ElementId;
-use smithagents_core::plugin::{PluginState, ResourceStatus, ToolInfo};
-use smithagents_core::text;
+use helmsmith_protocol::plugin::{PluginState, ResourceStatus, ToolInfo};
+use helmsmith_protocol::text;
 
 use crate::alert_marks::{alert_marks, level_token, AlertMark};
 use crate::model::ShellModel;
@@ -268,8 +268,8 @@ pub fn tool_dot_id(id: &str) -> ElementId {
 }
 
 /// `text` as the app shows what a plugin says: the plugin contract's
-/// [`line`](smithagents_core::text::line), with each
-/// [`hidden`](smithagents_core::text::hidden) character a space, the spaces
+/// [`line`](helmsmith_protocol::text::line), with each
+/// [`hidden`](helmsmith_protocol::text::hidden) character a space, the spaces
 /// of each run made one, trimmed, and cut to `max` characters, the last of
 /// them an ellipsis when cut. It reads no further into `text` than it keeps.
 pub(crate) fn shown_text(text: &str, max: usize) -> String {

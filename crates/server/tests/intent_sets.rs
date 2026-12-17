@@ -10,11 +10,11 @@ use std::path::{Path, PathBuf};
 
 use axum::http::StatusCode;
 use chrono::Utc;
-use smithagents_core::agent::{Agent, AgentCopy, Isolation, Repo};
-use smithagents_core::ids::{IntentId, RepoId};
-use smithagents_core::intent::{CreateIntentRequest, IntentState, Phase, SeedInput};
-use smithagents_server::copy_settings::LOCAL_SETTINGS;
-use smithagents_server::store::UnitKey;
+use helmsmith_protocol::agent::{Agent, AgentCopy, Isolation, Repo};
+use helmsmith_protocol::ids::{IntentId, RepoId};
+use helmsmith_protocol::intent::{CreateIntentRequest, IntentState, Phase, SeedInput};
+use helmsmith_server::copy_settings::LOCAL_SETTINGS;
+use helmsmith_server::store::UnitKey;
 
 use common::logs::logs;
 use common::sets::{ignore_local_settings, write_file, ReadOnly, SetFx};
@@ -987,7 +987,7 @@ async fn a_copy_made_again_on_a_branch_checked_out_elsewhere_says_so() {
 
 /// The refusal of a start whose copy of shop-api, live in the unit, has something else at its
 /// place: in the way, named by its place.
-fn refused_in_the_way(e: &smithagents_server::intents::IntentError, id: IntentId) {
+fn refused_in_the_way(e: &helmsmith_server::intents::IntentError, id: IntentId) {
     assert_eq!(
         e.status_and_code(),
         (StatusCode::CONFLICT, "worktree_exists")

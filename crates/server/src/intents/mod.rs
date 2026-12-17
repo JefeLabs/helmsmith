@@ -73,24 +73,24 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use chrono::{DateTime, TimeDelta, Utc};
 use futures::FutureExt;
-use serde::{Deserialize, Deserializer};
-use smithagents_core::agent::{
+use helmsmith_protocol::agent::{
     is_model_name, Agent, AgentProgram, AgentState, Effort, Isolation, Repo, Role,
     INVALID_ISOLATION, INVALID_MODEL,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::feedback::IdeaPackage;
-use smithagents_core::ids::{AgentId, IntentId, ItemId, QuestionId, RepoId};
-use smithagents_core::intent::IntentOrigin;
-use smithagents_core::intent::{
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::feedback::IdeaPackage;
+use helmsmith_protocol::ids::{AgentId, IntentId, ItemId, QuestionId, RepoId};
+use helmsmith_protocol::intent::IntentOrigin;
+use helmsmith_protocol::intent::{
     slugify, AgentDefaults, Answer, AnswerInput, ContainerSettings, Content, CreateIntentRequest,
     Intent, IntentFilter, IntentKind, IntentState, IntentVersion, IsolationSettings, Item,
     ItemStatus, Patch, Phase, ProgramSettings, ReviewAction, Seed, SeedInput, SeedSource,
     VersionAuthor, INVALID_ISOLATION_SETTINGS,
 };
-use smithagents_core::limits::{Limits, TurnUsage};
-use smithagents_core::sandbox::{SandboxKind, SandboxSettings, INVALID_SANDBOX_SETTINGS};
-use smithagents_core::secrets::{assigns_sign_in, CLAUDE_CODE_SIGN_IN};
+use helmsmith_protocol::limits::{Limits, TurnUsage};
+use helmsmith_protocol::sandbox::{SandboxKind, SandboxSettings, INVALID_SANDBOX_SETTINGS};
+use helmsmith_protocol::secrets::{assigns_sign_in, CLAUDE_CODE_SIGN_IN};
+use serde::{Deserialize, Deserializer};
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::{Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard, OwnedMutexGuard};
 use tokio_util::sync::CancellationToken;

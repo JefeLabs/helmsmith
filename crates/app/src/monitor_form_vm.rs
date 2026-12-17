@@ -19,11 +19,11 @@
 //! What a person typed is a value, never a sentence: a problem names its
 //! field and never repeats it. Nothing here logs.
 
-use serde_json::{Map, Value};
-use smithagents_core::monitor::{
+use helmsmith_protocol::monitor::{
     AlertLevel, Compare, Monitor, MonitorKind, MonitorTarget, NewMonitor,
 };
-use smithagents_core::plugin::{FieldInfo, ViewInfo};
+use helmsmith_protocol::plugin::{FieldInfo, ViewInfo};
+use serde_json::{Map, Value};
 
 use crate::filters_vm::{chip_text, chips, condition_read};
 use crate::form_vm::{Choice, Entry, FieldKind, FormField, Problem};

@@ -19,32 +19,32 @@ use gpui_kit::{
     px, size, App, AppContext as _, Bounds, Entity, Point, TestAppContext, WindowBounds,
     WindowHandle, WindowOptions,
 };
-use raw_window_handle::HasWindowHandle;
-use smithagents_app::app_lock::LockState;
-use smithagents_app::app_root::{
+use helmsmith_app::app_lock::LockState;
+use helmsmith_app::app_root::{
     AppRoot, AppRootOptions, RemoteFactory, RemoteOptions, ShellFactory,
 };
-use smithagents_app::app_state::AppStateStore;
-use smithagents_app::feedback::draft::DraftStore;
-use smithagents_app::feedback::state::FeedbackOptions;
-use smithagents_app::layout_store::LayoutStore;
-use smithagents_app::link::LinkConfig;
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{ShellOptions, TabHostFactory};
-use smithagents_app::tabs::SharedHost;
-use smithagents_app::workspace_vm::runtime_in_sentence;
-use smithagents_app::workspaces::{Place, Runtime, RuntimeId, SshRuntime, Workspace, WorkspaceId};
-use smithagents_center_host::{
+use helmsmith_app::app_state::AppStateStore;
+use helmsmith_app::feedback::draft::DraftStore;
+use helmsmith_app::feedback::state::FeedbackOptions;
+use helmsmith_app::layout_store::LayoutStore;
+use helmsmith_app::link::LinkConfig;
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::{ShellOptions, TabHostFactory};
+use helmsmith_app::tabs::SharedHost;
+use helmsmith_app::workspace_vm::runtime_in_sentence;
+use helmsmith_app::workspaces::{Place, Runtime, RuntimeId, SshRuntime, Workspace, WorkspaceId};
+use helmsmith_center_host::{
     CenterTabHost, ExternalUrl, HostError, PageBoot, PixelRect, RecordingHost, TabId, TabSpec,
 };
-use smithagents_client::remote::{
+use helmsmith_client::remote::{
     Bundle, BundleRoots, CheckReport, DaemonLog, Forward, MachineCheck, Remote, RemoteConfig,
     RemoteError, Route,
 };
-use smithagents_core::agent::Agent;
-use smithagents_core::daemon::{DaemonInfo, DaemonVersion};
-use smithagents_theme::state::ThemeState;
-use smithagents_theme::tokens::Appearance;
+use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
+use helmsmith_theme::state::ThemeState;
+use helmsmith_theme::tokens::Appearance;
+use raw_window_handle::HasWindowHandle;
 
 use super::remote::ScriptedRemote;
 use super::sign_ins::FakeSignIns;
@@ -52,8 +52,8 @@ use super::tools::FakeTools;
 use super::ui::{fake_connection, FakeAppearance};
 
 /// Opens the root from `options` in a 1200x800 test window, after
-/// `gpui_kit::init`, `smithagents_app::shell::init` and
-/// `smithagents_app::app_root::init`, as the app does.
+/// `gpui_kit::init`, `helmsmith_app::shell::init` and
+/// `helmsmith_app::app_root::init`, as the app does.
 pub fn open_root(
     cx: &mut TestAppContext,
     options: AppRootOptions,
@@ -88,8 +88,8 @@ pub fn open_root_told(
 ) -> (WindowHandle<Root>, Entity<AppRoot>) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        smithagents_app::shell::init(cx);
-        smithagents_app::app_root::init(cx);
+        helmsmith_app::shell::init(cx);
+        helmsmith_app::app_root::init(cx);
         let bounds = Bounds {
             origin: Point::default(),
             size: size(px(width), px(height)),

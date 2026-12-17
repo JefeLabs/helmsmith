@@ -24,10 +24,10 @@
 use std::path::Path;
 use std::time::Duration;
 
-use smithagents_core::feedback::{
+use helmsmith_plugin_host::{CommandRun, CommandRunError, CommandState, MissingReason};
+use helmsmith_protocol::feedback::{
     CommandReadiness, FeedbackFailure, FeedbackKind, FeedbackStep, SubmissionId,
 };
-use smithagents_plugin_host::{CommandRun, CommandRunError, CommandState, MissingReason};
 
 use super::issue::github_repo;
 use crate::git::exit_status_text;

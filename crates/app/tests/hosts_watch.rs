@@ -23,15 +23,15 @@ use common::steps::frame;
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::{Entity, TestAppContext, WindowHandle};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::{ShellDispatcher, ShellState};
-use smithagents_app::views::hosts_watch::{HOSTS_READ_WAIT, HOSTS_REREAD_GAP};
-use smithagents_core::agent::Repo;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::hosts::RepoHost;
-use smithagents_core::ids::RepoId;
-use smithagents_core::plugin::PluginStatus;
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::{ShellDispatcher, ShellState};
+use helmsmith_app::views::hosts_watch::{HOSTS_READ_WAIT, HOSTS_REREAD_GAP};
+use helmsmith_protocol::agent::Repo;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::hosts::RepoHost;
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::plugin::PluginStatus;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 

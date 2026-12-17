@@ -20,30 +20,30 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, TimeDelta, Utc};
-use serde_json::json;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::monitor::MonitorTarget;
-use smithagents_core::overrides::{PluginVocabulary, VocabularyOverrides};
-use smithagents_core::plugin::{MissingCommand, PluginState, PluginStatus, ResourceStatus};
-use smithagents_core::secrets::{SecretOrigin, SecretState, SecretStatus, SecretsOverview};
-use smithagents_plugin_fixture::Fixture;
-use smithagents_plugin_host::{
+use helmsmith_plugin_fixture::Fixture;
+use helmsmith_plugin_host::{
     CallError, CallHandle, CommandFinder, CommandRun, CommandRunError, CommandState, InstallError,
     LinkedRuntime, PluginRuntime, Secret, SecretError, SecretSource, StaticSecrets,
 };
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     FilterError, HostApi, HostMode, Item, Manifest, Plugin, PluginError, PluginId, Role, SortDir,
     SyncPage, SyncRequest,
 };
-use smithagents_server::events::EventBus;
-use smithagents_server::monitors::{records_by_shape, resolve, ShapeSort};
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::monitor::MonitorTarget;
+use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
+use helmsmith_protocol::plugin::{MissingCommand, PluginState, PluginStatus, ResourceStatus};
+use helmsmith_protocol::secrets::{SecretOrigin, SecretState, SecretStatus, SecretsOverview};
+use helmsmith_server::events::EventBus;
+use helmsmith_server::monitors::{records_by_shape, resolve, ShapeSort};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{
     embedded_plugins, ItemsRequest, LoadedPlugin, ManagerConfig, ManagerError, Origin,
     PluginBackend, PluginManager, WallClock,
 };
-use smithagents_server::secrets::{CheckScope, SecretsService};
-use smithagents_server::store::{PluginConfig, Store, StoreError, SyncState};
+use helmsmith_server::secrets::{CheckScope, SecretsService};
+use helmsmith_server::store::{PluginConfig, Store, StoreError, SyncState};
+use serde_json::json;
 use tokio::sync::{broadcast, Barrier, Semaphore};
 use tokio::time::Instant;
 
@@ -1463,7 +1463,7 @@ fn daemon_log_lines() -> Vec<String> {
     logs()
         .text()
         .lines()
-        .filter(|l| l.contains("smithagents_server"))
+        .filter(|l| l.contains("helmsmith_server"))
         .map(str::to_owned)
         .collect()
 }

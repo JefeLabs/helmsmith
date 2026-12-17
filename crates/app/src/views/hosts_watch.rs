@@ -23,7 +23,7 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, Subscription, Task};
-use smithagents_core::hosts::RepoHost;
+use helmsmith_protocol::hosts::RepoHost;
 
 use crate::link::LinkError;
 use crate::model::{Action, Connection};

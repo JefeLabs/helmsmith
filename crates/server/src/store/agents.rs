@@ -3,10 +3,10 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
-use smithagents_core::agent::{Agent, AgentPatch, AgentProgram, AgentState, Delivery, Effort};
-use smithagents_core::ids::AgentId;
-use smithagents_core::intent::IntentState;
-use smithagents_core::sandbox::SandboxKind;
+use helmsmith_protocol::agent::{Agent, AgentPatch, AgentProgram, AgentState, Delivery, Effort};
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::intent::IntentState;
+use helmsmith_protocol::sandbox::SandboxKind;
 use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 
@@ -694,9 +694,9 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use smithagents_core::agent::{Agent, AgentState, Delivery, Effort, Isolation, Repo};
-    use smithagents_core::ids::{AgentId, RepoId};
-    use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
+    use helmsmith_protocol::agent::{Agent, AgentState, Delivery, Effort, Isolation, Repo};
+    use helmsmith_protocol::ids::{AgentId, RepoId};
+    use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 
     use super::super::tests::{
         agent, expected_copies, git, intent, repo, seeded, store_with_repo, version,

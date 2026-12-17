@@ -6,9 +6,9 @@ mod common;
 
 use chrono::{DateTime, Utc};
 use common::tools::{github_status, github_tools, right_tool_status};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::plugin::{PluginState, PluginStatus, ResourceStatus};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::plugin::{PluginState, PluginStatus, ResourceStatus};
 
 /// The GitHub plugin's resources: repositories, then the three kinds of
 /// record under a repository.

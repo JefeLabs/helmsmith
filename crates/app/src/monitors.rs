@@ -17,9 +17,9 @@
 
 use std::collections::HashSet;
 
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::{Alert, AlertState, Monitor};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::monitor::{Alert, AlertState, Monitor};
 
 /// The most open alerts one read holds; a longer list is cut and `capped()` says so.
 pub const MAX_OPEN_ALERTS: usize = 1_000;

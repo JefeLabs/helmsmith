@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use smithagents_core::plugin::{PluginStatus, ResourceStatus, ToolInfo};
+use helmsmith_protocol::plugin::{PluginStatus, ResourceStatus, ToolInfo};
 
 /// The plugins and the tools of one daemon, as the model has them.
 #[derive(Debug, Clone, Default)]

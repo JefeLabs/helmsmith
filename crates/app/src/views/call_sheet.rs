@@ -75,8 +75,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
     Window,
 };
-use smithagents_core::ids::AgentId;
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::prompt_operation::{
     CallPreview, CallTarget, OperationCall, OperationOutcome, PromptOperation,
 };
 

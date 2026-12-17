@@ -31,37 +31,37 @@ use axum::response::{IntoResponse, Response};
 use axum::Router;
 use chrono::{DateTime, TimeDelta, Utc};
 use futures::FutureExt;
-use serde_json::{json, Value};
-use smithagents_core::action::{
-    ActionBatch, ActionRun, Actor, Credential, RequestBody, RunApproval, RunFilter, RunPlan,
-    RunState, RunStep, RunTarget, StartRunsRequest, StepKind,
-};
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{ActionBatchId, ActionRunId};
-use smithagents_core::plugin::PluginState;
-use smithagents_plugin_fixture::Fixture;
-use smithagents_plugin_host::{
+use helmsmith_plugin_fixture::Fixture;
+use helmsmith_plugin_host::{
     CommandFinder, HttpPolicy, LinkedRuntime, PluginRuntime, Secret, SecretError, SecretSource,
 };
-use smithagents_plugin_protocol::text::{hidden, ELLIPSIS};
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::text::{hidden, ELLIPSIS};
+use helmsmith_plugin_protocol::{
     ActionOutcome, ActionPlan, ActionRequest, Auth, HostApi, HttpRequest, HttpResponse, Item,
     LogLevel, Manifest, Plugin, PluginError, PluginId, SyncPage, SyncRequest,
 };
-use smithagents_server::api::{router, ApiError, AppState};
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::feedback::FeedbackService;
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::intents::{IntentService, IntentServiceConfig};
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{
+use helmsmith_protocol::action::{
+    ActionBatch, ActionRun, Actor, Credential, RequestBody, RunApproval, RunFilter, RunPlan,
+    RunState, RunStep, RunTarget, StartRunsRequest, StepKind,
+};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
+use helmsmith_protocol::plugin::PluginState;
+use helmsmith_server::api::{router, ApiError, AppState};
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::feedback::FeedbackService;
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{
     LoadedPlugin, ManagerConfig, ManagerError, Origin, PluginBackend, PluginManager, WallClock,
 };
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::secrets::SecretsService;
-use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::{PlanToSend, PluginConfig, RunRecord, Store};
-use smithagents_server::tasks::TaskScope;
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::secrets::SecretsService;
+use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::{PlanToSend, PluginConfig, RunRecord, Store};
+use helmsmith_server::tasks::TaskScope;
+use serde_json::{json, Value};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 use sqlx::Connection;
 use tempfile::TempDir;

@@ -6,21 +6,23 @@ use std::path::Path;
 use std::process::Command;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use smithagents_core::agent::{
+use helmsmith_protocol::agent::{
     Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl, MAX_BRANCH_BYTES,
 };
-use smithagents_core::ids::{
+use helmsmith_protocol::ids::{
     AgentId, IntentId, ItemId, OperationCallId, RepoId, WorkSessionId, WorkingCopyId,
 };
-use smithagents_core::intent::{
+use helmsmith_protocol::intent::{
     Content, Intent, IntentKind, IntentOrigin, IntentState, IntentVersion, Item, ItemStatus, Phase,
     Seed, SeedSource, VersionAuthor,
 };
-use smithagents_core::palette::palette;
-use smithagents_core::plugin::{RecordLinks, RecordRef};
-use smithagents_core::prompt_operation::{CallStarter, CallState, OperationCall, OperationOutcome};
-use smithagents_server::record_links::{links, LinkKeys, MAX_LINKS};
-use smithagents_server::store::{NewCopy, Store};
+use helmsmith_protocol::palette::palette;
+use helmsmith_protocol::plugin::{RecordLinks, RecordRef};
+use helmsmith_protocol::prompt_operation::{
+    CallStarter, CallState, OperationCall, OperationOutcome,
+};
+use helmsmith_server::record_links::{links, LinkKeys, MAX_LINKS};
+use helmsmith_server::store::{NewCopy, Store};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 use tempfile::TempDir;

@@ -24,11 +24,11 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use smithagents_plugin_host::{
+use helmsmith_plugin_host::{
     check_svg, icon_version, IconError, LoadError, WasmEngine, WasmLimits, WasmRuntime,
     MAX_ICON_BYTES,
 };
-use smithagents_plugin_protocol::{HostMode, Manifest, ManifestError};
+use helmsmith_plugin_protocol::{HostMode, Manifest, ManifestError};
 
 use super::agents::INSTALLED_AGENT_PROVIDER;
 use super::clean_message;
@@ -659,7 +659,7 @@ pub async fn load_backend(
             let engine = engine.ok_or_else(|| LoadError::Refused {
                 message: "the WebAssembly engine could not start".into(),
             })?;
-            if d.manifest.contract() >= smithagents_plugin_protocol::ACTIONS_CONTRACT {
+            if d.manifest.contract() >= helmsmith_plugin_protocol::ACTIONS_CONTRACT {
                 return Ok(PluginBackend::Code(Arc::new(
                     WasmRuntime::load_with_actions(engine, &d.entry_path, WasmLimits::default())
                         .await?,

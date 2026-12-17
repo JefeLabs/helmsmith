@@ -24,14 +24,14 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle};
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::monitors::MonitorsModel;
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::view_models::DAEMON_SILENT_TEXT;
-use smithagents_app::views::alerts_watch::{AlertsRead, ALERTS_PAGE, REREAD_GAP};
-use smithagents_core::event::EventKind;
-use smithagents_core::monitor::Alert;
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::monitors::MonitorsModel;
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::view_models::DAEMON_SILENT_TEXT;
+use helmsmith_app::views::alerts_watch::{AlertsRead, ALERTS_PAGE, REREAD_GAP};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::monitor::Alert;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -71,7 +71,7 @@ fn open_with(cx: &mut TestAppContext, fake: Rc<FakeMonitors>, mut options: Shell
 
 /// A fake that answers the connect's two calls with `monitors` and `alerts`.
 fn answering(
-    monitors: Vec<smithagents_core::monitor::Monitor>,
+    monitors: Vec<helmsmith_protocol::monitor::Monitor>,
     alerts: Vec<Alert>,
 ) -> Rc<FakeMonitors> {
     let fake = Rc::new(FakeMonitors::default());
@@ -128,7 +128,7 @@ fn raised(seq: u64, alert: Alert) -> Action {
 }
 
 /// A person's monitor `m1` that says `open` open alerts and is `enabled`.
-fn m1_with(open: u32, enabled: bool) -> smithagents_core::monitor::Monitor {
+fn m1_with(open: u32, enabled: bool) -> helmsmith_protocol::monitor::Monitor {
     let mut m = monitor("m1");
     m.open_alerts = open;
     m.enabled = enabled;

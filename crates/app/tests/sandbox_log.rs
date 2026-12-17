@@ -22,14 +22,14 @@ use common::intents::{intent, FakeIntents};
 use common::sandbox_part::{click, dispatch, open_with, secrets_of, type_into, Setup};
 use common::sandboxes::{sandbox_default, tool_status, with_tools};
 use gpui_kit::TestAppContext;
-use smithagents_app::model::Action;
-use smithagents_app::sandbox_vm::{HeaderChoice, WayChoice};
-use smithagents_app::views::settings::{
+use helmsmith_app::model::Action;
+use helmsmith_app::sandbox_vm::{HeaderChoice, WayChoice};
+use helmsmith_app::views::settings::{
     box_policy_option_id, box_tool_id, edit_route_id, header_option_id, sandbox_option_id,
     tool_check_id, way_option_id, ROUTE_HEADER_NAME_ID, ROUTE_HOSTS_ID, ROUTE_SAVE_ID,
 };
-use smithagents_core::intent::{IntentState, Phase};
-use smithagents_core::sandbox::{BoxPolicy, SandboxKind, SandboxState};
+use helmsmith_protocol::intent::{IntentState, Phase};
+use helmsmith_protocol::sandbox::{BoxPolicy, SandboxKind, SandboxState};
 
 /// The sentences the daemon refuses with: each holds its own marker, and
 /// neither may be in the log.

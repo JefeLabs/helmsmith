@@ -1,11 +1,11 @@
-use smithagents_core::agent_files::{AgentChanges, FolderListing};
+use helmsmith_protocol::agent_files::{AgentChanges, FolderListing};
 
 use super::*;
 use crate::agent_files::{changes_of, list_folder_of, CopyToRead, FilesRefusal};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use smithagents_core::ids::RepoId;
+use helmsmith_protocol::ids::RepoId;
 
 use crate::git::{ContentGit, CopyRecord, GitError};
 use crate::paths::repo_folder_name;
@@ -264,7 +264,7 @@ fn folder_path(uri: &Uri) -> Result<String, ApiError> {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use smithagents_core::ids::{WorkSessionId, WorkingCopyId};
+    use helmsmith_protocol::ids::{WorkSessionId, WorkingCopyId};
 
     use super::*;
 

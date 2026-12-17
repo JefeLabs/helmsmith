@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use smithagents_client::remote::{
+use helmsmith_client::remote::{
     megabytes, tar_len, write_tar, Bundle, BundleError, BundleFile, BundleRoots, OwnDaemon,
 };
 use tar::{Archive, EntryType};

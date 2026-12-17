@@ -6,16 +6,16 @@
 mod monitors_support;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use monitors_support::{item, manifest, time, watched, AT};
-use serde_json::{json, Value};
-use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::{
+use helmsmith_plugin_protocol::{Item, Manifest, SyncPage};
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::monitor::{
     Alert, AlertLevel, AlertRecord, AlertState, Compare, Monitor, MonitorKind, MonitorOrigin,
     MonitorState, MonitorTarget,
 };
-use smithagents_plugin_protocol::{Item, Manifest, SyncPage};
-use smithagents_server::monitors::{evaluate, is_stale, resolve, Change, Evaluation, Watched};
-use smithagents_server::store::{Phase, Store, StoreError, StoredAlert};
+use helmsmith_server::monitors::{evaluate, is_stale, resolve, Change, Evaluation, Watched};
+use helmsmith_server::store::{Phase, Store, StoreError, StoredAlert};
+use monitors_support::{item, manifest, time, watched, AT};
+use serde_json::{json, Value};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 
 const PLUGIN: &str = "typed";
@@ -183,7 +183,7 @@ fn alert_of(change: &Change) -> &Alert {
     }
 }
 
-async fn live(store: &Store, monitor: &str) -> Vec<smithagents_server::store::StoredAlert> {
+async fn live(store: &Store, monitor: &str) -> Vec<helmsmith_server::store::StoredAlert> {
     store
         .live_alerts(monitor)
         .await

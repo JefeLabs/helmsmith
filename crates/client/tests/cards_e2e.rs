@@ -19,13 +19,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures::StreamExt;
+use helmsmith_client::{Client, EventStream, SpawnOptions};
+use helmsmith_protocol::agent::{AddSourceControl, AgentState, ChatMessage, Role};
+use helmsmith_protocol::daemon::read_lockfile;
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::{AgentId, MessageId};
+use helmsmith_protocol::parts::PartKind;
 use serde_json::{json, Value};
-use smithagents_client::{Client, EventStream, SpawnOptions};
-use smithagents_core::agent::{AddSourceControl, AgentState, ChatMessage, Role};
-use smithagents_core::daemon::read_lockfile;
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::{AgentId, MessageId};
-use smithagents_core::parts::PartKind;
 
 use common::{
     daemon_bin, ensure_ready, fake_claude, init_repo, no_agy_or_codex, shell_script, TestHome,
@@ -195,7 +195,7 @@ async fn within<T>(what: &str, fut: impl Future<Output = T>) -> T {
 
 /// The path of the fixture `name`.
 fn fixture(name: &str) -> PathBuf {
-    smithagents_test_support::repo_root()
+    helmsmith_test_support::repo_root()
         .join("crates/server/tests/fixtures")
         .join(name)
 }

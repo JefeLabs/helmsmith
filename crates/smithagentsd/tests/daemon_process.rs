@@ -8,36 +8,38 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use chrono::{TimeDelta, Utc};
+use helmsmith_client::ClientError;
+use helmsmith_protocol::agent::{
+    AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role, SourceControl,
+    TurnMode, MODE_UNAVAILABLE, MODE_UNSUPPORTED,
+};
+use helmsmith_protocol::agent_files::{AgentChanges, CopyChanges, CopyState, EntryKind};
+use helmsmith_protocol::daemon::{
+    lockfile_path, read_lockfile, DaemonInfo, Fingerprint, TlsEndpoint, LISTEN_IN_USE,
+};
+use helmsmith_protocol::ids::{AgentId, IntentId, ItemId, MessageId, OperationCallId, RepoId};
+use helmsmith_protocol::intent::{
+    AgentDefaults, Content, Intent, IntentKind, IntentState, IntentVersion, Item, ItemStatus,
+    Phase, Seed, SeedSource, VersionAuthor,
+};
+use helmsmith_protocol::limits::{PlanStatus, PlanWindow};
+use helmsmith_protocol::palette::palette;
+use helmsmith_protocol::parts::PartKind;
+use helmsmith_protocol::plugin::{PluginState, PluginStatus};
+use helmsmith_protocol::prompt_operation::{
+    CallStarter, CallState, OperationCall, OperationOutcome,
+};
+use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
+use helmsmith_protocol::sign_ins::SignInState;
+use helmsmith_server::operations::STOPPED_BEFORE_START;
+use helmsmith_server::paths::Paths;
+use helmsmith_server::store::{NewMessage, RunKind, Store};
+use helmsmith_test_support::drop_shell_keys;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
 use serde_json::{json, Value};
-use smithagents_client::ClientError;
-use smithagents_core::agent::{
-    AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role, SourceControl,
-    TurnMode, MODE_UNAVAILABLE, MODE_UNSUPPORTED,
-};
-use smithagents_core::agent_files::{AgentChanges, CopyChanges, CopyState, EntryKind};
-use smithagents_core::daemon::{
-    lockfile_path, read_lockfile, DaemonInfo, Fingerprint, TlsEndpoint, LISTEN_IN_USE,
-};
-use smithagents_core::ids::{AgentId, IntentId, ItemId, MessageId, OperationCallId, RepoId};
-use smithagents_core::intent::{
-    AgentDefaults, Content, Intent, IntentKind, IntentState, IntentVersion, Item, ItemStatus,
-    Phase, Seed, SeedSource, VersionAuthor,
-};
-use smithagents_core::limits::{PlanStatus, PlanWindow};
-use smithagents_core::palette::palette;
-use smithagents_core::parts::PartKind;
-use smithagents_core::plugin::{PluginState, PluginStatus};
-use smithagents_core::prompt_operation::{CallStarter, CallState, OperationCall, OperationOutcome};
-use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
-use smithagents_core::sign_ins::SignInState;
-use smithagents_server::operations::STOPPED_BEFORE_START;
-use smithagents_server::paths::Paths;
-use smithagents_server::store::{NewMessage, RunKind, Store};
-use smithagents_test_support::drop_shell_keys;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
@@ -48,7 +50,7 @@ const DAEMON: &str = env!("CARGO_BIN_EXE_smithagentsd");
 /// `crates/server/tests/<path>` as text, worked out once into `cell`.
 fn server_test_file(cell: &'static OnceLock<String>, path: &str) -> &'static str {
     cell.get_or_init(|| {
-        smithagents_test_support::repo_root()
+        helmsmith_test_support::repo_root()
             .join("crates/server/tests")
             .join(path)
             .to_str()
@@ -186,8 +188,8 @@ impl Drop for Daemon {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        smithagents_test_support::no_program_looked_up(&self.log);
-        smithagents_test_support::no_mise_installed(&self.log);
+        helmsmith_test_support::no_program_looked_up(&self.log);
+        helmsmith_test_support::no_mise_installed(&self.log);
     }
 }
 
@@ -449,7 +451,7 @@ async fn daemon_writes_lockfile_and_serves_health() {
     let mut daemon = Daemon::spawn(tmp.path(), "daemon", &home, &[], Some(&env_home));
     let info = daemon.wait_for_lockfile(&home).await;
 
-    assert_eq!(info.version, smithagents_core::VERSION);
+    assert_eq!(info.version, helmsmith_protocol::VERSION);
     assert_ne!(info.port, 0);
     assert_eq!(info.token.expose().len(), 64);
     assert!(info.token.expose().chars().all(|c| c.is_ascii_hexdigit()));
@@ -476,13 +478,13 @@ async fn daemon_writes_lockfile_and_serves_health() {
     assert_eq!(status, 200, "{body}");
     let health: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(health["pid"], daemon.pid());
-    assert_eq!(health["version"], smithagents_core::VERSION);
-    assert_eq!(health["protocol"], smithagents_core::PROTOCOL);
+    assert_eq!(health["version"], helmsmith_protocol::VERSION);
+    assert_eq!(health["protocol"], helmsmith_protocol::PROTOCOL);
     assert_eq!(health["running_agents"], 0);
     // The start's check of Claude Code published one `programs_updated`,
     // and its sign-in check two `sign_ins_updated` (the row `checking`,
     // then its state): read the health once both have ended.
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     poll_until_checked(&client).await;
     poll_until_sign_ins_checked(&client).await;
     let (_, body) = http_get(info.port, "/v1/health", Some(info.token.expose())).await;
@@ -748,7 +750,7 @@ async fn version_prints_the_version_line_and_starts_nothing() {
         stdout,
         format!(
             "{}\n",
-            smithagents_core::daemon::DaemonVersion::this_build().line()
+            helmsmith_protocol::daemon::DaemonVersion::this_build().line()
         ),
         "stderr:\n{stderr}"
     );
@@ -1381,7 +1383,7 @@ fn slow_commit_git(bin: &Path, marker: &Path, pause: Duration) {
 /// away has finished: its branch, its record and its intent all exist.
 #[tokio::test]
 async fn a_running_submission_keeps_an_idle_daemon_up() {
-    use smithagents_core::feedback::{FeedbackKind, FeedbackRequest, SendAs, SubmissionId};
+    use helmsmith_protocol::feedback::{FeedbackKind, FeedbackRequest, SendAs, SubmissionId};
 
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
@@ -1427,7 +1429,7 @@ async fn a_running_submission_keeps_an_idle_daemon_up() {
         log,
     };
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     // A connected client keeps the daemon up while the test sets up.
     let events = client.events(None).await.unwrap();
     let repo = client
@@ -1750,7 +1752,7 @@ fn idle_agent(
 /// shows of these answers.
 #[tokio::test]
 async fn a_mode_the_agent_cannot_run_is_refused_with_the_daemon_s_sentence() {
-    use smithagents_server::sandbox::strands_box::profile::profile_name;
+    use helmsmith_server::sandbox::strands_box::profile::profile_name;
 
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
@@ -1783,13 +1785,13 @@ async fn a_mode_the_agent_cannot_run_is_refused_with_the_daemon_s_sentence() {
     }
     // Box is the stand-in's, so a call naming the boxed agent would be seen,
     // were a message to get past the mode, program and sign-in checks.
-    let fake_box = smithagents_test_support::FakeBox::new(&tmp.path().join("stand-in"));
+    let fake_box = helmsmith_test_support::FakeBox::new(&tmp.path().join("stand-in"));
     let mut flags = vec![
         "--box-bin".to_owned(),
         fake_box.file().to_str().unwrap().to_owned(),
     ];
     flags.extend(
-        smithagents_test_support::no_agy_or_codex(tmp.path())
+        helmsmith_test_support::no_agy_or_codex(tmp.path())
             .iter()
             .map(|flag| flag.to_string_lossy().into_owned()),
     );
@@ -1810,7 +1812,7 @@ async fn a_mode_the_agent_cannot_run_is_refused_with_the_daemon_s_sentence() {
         ],
     );
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
 
     let ask = client.chat(agy.id, "hi", TurnMode::Ask).await;
     assert_eq!(
@@ -1940,7 +1942,7 @@ async fn a_daemon_without_git_starts_and_says_so() {
     let no_git = no_git.to_str().unwrap();
     let mut daemon = Daemon::spawn(tmp.path(), "daemon", &home, &["--git-bin", no_git], None);
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     // Nothing has asked for git yet, so it was not run.
     assert_eq!(client.health().await.unwrap().git, None);
 
@@ -2031,7 +2033,7 @@ async fn a_daemon_runs_no_git_until_git_is_asked_for() {
         &[("FAKE_CLAUDE_FIXTURE", Some(OsStr::new(hello_turn())))],
     );
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     assert_eq!(client.health().await.unwrap().git, None);
 
     // A git repository added as a plain folder runs no git either, nor does
@@ -2127,12 +2129,12 @@ async fn wait_for_line(file: &Path) {
 /// `client.programs()` until Claude Code's state is not `unchecked`, within
 /// `PATIENCE`.
 async fn poll_until_checked(
-    client: &smithagents_client::Client,
-) -> smithagents_core::program::ProgramsStatus {
+    client: &helmsmith_client::Client,
+) -> helmsmith_protocol::program::ProgramsStatus {
     let deadline = Instant::now() + PATIENCE;
     loop {
         let status = client.programs().await.unwrap();
-        if status.programs[0].state != smithagents_core::program::ProgramState::Unchecked {
+        if status.programs[0].state != helmsmith_protocol::program::ProgramState::Unchecked {
             return status;
         }
         assert!(Instant::now() < deadline, "Claude Code never checked");
@@ -2143,8 +2145,8 @@ async fn poll_until_checked(
 /// `client.sign_ins()` until the row of Claude Code is neither `unchecked`
 /// nor `checking`, within `PATIENCE`.
 async fn poll_until_sign_ins_checked(
-    client: &smithagents_client::Client,
-) -> smithagents_core::sign_ins::SignIn {
+    client: &helmsmith_client::Client,
+) -> helmsmith_protocol::sign_ins::SignIn {
     let deadline = Instant::now() + PATIENCE;
     loop {
         let overview = client
@@ -2156,7 +2158,7 @@ async fn poll_until_sign_ins_checked(
             .into_iter()
             .find(|row| row.id == "agents:claude_code");
         if let Some(row) = row {
-            if row.state != smithagents_core::sign_ins::SignInState::Unchecked && !row.checking {
+            if row.state != helmsmith_protocol::sign_ins::SignInState::Unchecked && !row.checking {
                 return row;
             }
         }
@@ -2170,7 +2172,7 @@ async fn poll_until_sign_ins_checked(
 
 #[tokio::test]
 async fn the_check_at_the_start_runs_only_the_flags_stand_ins_and_never_delays_readiness() {
-    use smithagents_core::program::{GitState, ProgramState};
+    use helmsmith_protocol::program::{GitState, ProgramState};
     let tmp = tempfile::tempdir().unwrap();
     // A --claude-bin that records its --version and waits for `go` before
     // it answers.
@@ -2187,7 +2189,7 @@ async fn the_check_at_the_start_runs_only_the_flags_stand_ins_and_never_delays_r
     let info = daemon.wait_for_lockfile(&home).await;
     wait_for_line(&tmp.path().join("version.runs")).await;
     std::fs::write(tmp.path().join("go"), "").unwrap();
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     assert_eq!(
         poll_until_checked(&client).await.programs[0].state,
         ProgramState::Ok
@@ -2226,7 +2228,7 @@ async fn the_check_at_the_start_runs_only_the_flags_stand_ins_and_never_delays_r
 /// the order cannot be missed between two polls (a fast turn may pass through
 /// `Working` between them), and a turn that fails ends the same way.
 async fn send_turn(
-    client: &smithagents_client::Client,
+    client: &helmsmith_client::Client,
     daemon: &Daemon,
     id: AgentId,
     text: &str,
@@ -2252,13 +2254,13 @@ async fn send_turn(
 /// over.
 async fn end_after_message(
     events: &mut (impl futures::Stream<
-        Item = Result<smithagents_core::event::Event, smithagents_client::EventStreamError>,
+        Item = Result<helmsmith_protocol::event::Event, helmsmith_client::EventStreamError>,
     > + Unpin),
     id: AgentId,
     sent: MessageId,
 ) -> Result<Agent, String> {
     use futures::StreamExt;
-    use smithagents_core::event::EventKind;
+    use helmsmith_protocol::event::EventKind;
     let mut recorded = false;
     while let Some(event) = events.next().await {
         let event = match event {
@@ -2282,8 +2284,8 @@ async fn end_after_message(
 
 #[tokio::test]
 async fn the_turn_end_after_a_message_is_not_an_earlier_turns_end() {
-    use smithagents_core::agent::{ChatMessage, Role};
-    use smithagents_core::event::{Event, EventKind};
+    use helmsmith_protocol::agent::{ChatMessage, Role};
+    use helmsmith_protocol::event::{Event, EventKind};
     let id = AgentId::new();
     let agent = |state: AgentState, session: &str| Agent {
         id,
@@ -2353,7 +2355,7 @@ async fn the_turn_end_after_a_message_is_not_an_earlier_turns_end() {
 /// Agent `id` once its turn has ended (`Done` or `Dead`). For a turn nobody
 /// here sent a message for (an intent's first), on an agent that was never
 /// `Done` before; a message sent from here is waited for with [`send_turn`].
-async fn turn_ended(client: &smithagents_client::Client, daemon: &Daemon, id: AgentId) -> Agent {
+async fn turn_ended(client: &helmsmith_client::Client, daemon: &Daemon, id: AgentId) -> Agent {
     let deadline = Instant::now() + PATIENCE;
     loop {
         let agents = client.list_agents(false).await.unwrap();
@@ -2390,7 +2392,7 @@ async fn a_second_turn_is_waited_for_to_its_end_with_its_reply_in() {
         ],
     );
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     let folder = tmp.path().join("folder");
     std::fs::create_dir(&folder).unwrap();
     let plain = client
@@ -2416,7 +2418,7 @@ async fn a_second_turn_is_waited_for_to_its_end_with_its_reply_in() {
         .await
         .unwrap()
         .iter()
-        .filter(|m| m.role == smithagents_core::agent::Role::Assistant)
+        .filter(|m| m.role == helmsmith_protocol::agent::Role::Assistant)
         .count();
     assert_eq!(replies, 2, "log:\n{}", daemon.log_text());
 }
@@ -2435,7 +2437,7 @@ async fn a_plain_folder_is_worked_in_without_git() {
         &[("FAKE_CLAUDE_FIXTURE", Some(OsStr::new(hello_turn())))],
     );
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
 
     // A git repository, made with the test's own git and holding a file
     // git does not track, added as a plain folder.
@@ -2491,7 +2493,7 @@ async fn a_plain_folder_is_worked_in_without_git() {
 #[cfg(unix)]
 fn agy_stand_in(dir: &Path, fixture: &str, extra: &[(&str, &str)]) -> PathBuf {
     let quoted = |value: &str| format!("'{}'", value.replace('\'', r"'\''"));
-    let fixture = smithagents_test_support::agy_fixture(fixture);
+    let fixture = helmsmith_test_support::agy_fixture(fixture);
     let args = dir.join("agy-args");
     let fixed = [
         ("FAKE_AGY_FIXTURE", fixture.to_string_lossy().into_owned()),
@@ -2506,9 +2508,9 @@ fn agy_stand_in(dir: &Path, fixture: &str, extra: &[(&str, &str)]) -> PathBuf {
     ) {
         body.push_str(&format!("export {name}={}\n", quoted(&value)));
     }
-    let fake = smithagents_test_support::fake_agy();
+    let fake = helmsmith_test_support::fake_agy();
     body.push_str(&format!("exec {} \"$@\"", quoted(&fake.to_string_lossy())));
-    smithagents_test_support::shell_script(&dir.join("agy"), &body)
+    helmsmith_test_support::shell_script(&dir.join("agy"), &body)
 }
 
 /// A daemon over `<tmp>/home` whose agy is `agy` (`--agy-bin`), given no
@@ -2527,7 +2529,7 @@ fn spawn_with_agy(tmp: &Path, agy: &Path, env: &[(&str, Option<&OsStr>)]) -> Dae
     };
     let mut extra = vec!["--agy-bin".to_owned(), text(agy.as_os_str())];
     extra.extend(
-        smithagents_test_support::no_codex(tmp)
+        helmsmith_test_support::no_codex(tmp)
             .iter()
             .map(|arg| text(arg.as_os_str())),
     );
@@ -2546,9 +2548,9 @@ fn spawn_with_agy(tmp: &Path, agy: &Path, env: &[(&str, Option<&OsStr>)]) -> Dae
 /// The daemon's client, and a new agent of agy on the plain folder
 /// `<tmp>/folder`.
 #[cfg(unix)]
-async fn agy_agent(daemon: &mut Daemon, tmp: &Path) -> (smithagents_client::Client, Agent) {
+async fn agy_agent(daemon: &mut Daemon, tmp: &Path) -> (helmsmith_client::Client, Agent) {
     let info = daemon.wait_for_lockfile(&tmp.join("home")).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     let folder = tmp.join("folder");
     std::fs::create_dir(&folder).unwrap_or_else(|e| panic!("no folder: {e}"));
     let repo = client
@@ -2582,7 +2584,7 @@ fn is_agy_log_name(name: &str) -> bool {
 /// from the manifest, so a new default there needs no change here.
 #[cfg(unix)]
 fn agy_default_model() -> String {
-    use smithagents_server::plugins::{embedded_plugins, AGY_PLUGIN_ID};
+    use helmsmith_server::plugins::{embedded_plugins, AGY_PLUGIN_ID};
     embedded_plugins()
         .into_iter()
         .find(|plugin| plugin.manifest.id().as_ref() == AGY_PLUGIN_ID)
@@ -2594,7 +2596,7 @@ fn agy_default_model() -> String {
 #[cfg(unix)]
 #[tokio::test]
 async fn an_agy_agent_answers_on_a_real_daemon() {
-    use smithagents_core::agent::Role;
+    use helmsmith_protocol::agent::Role;
     use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let agy = agy_stand_in(tmp.path(), "agy_stream_hello.jsonl", &[]);
@@ -2682,7 +2684,7 @@ fn agys_last_value_of(dir: &Path, flag: &str) -> Option<String> {
 #[cfg(unix)]
 #[tokio::test]
 async fn an_agy_agents_own_model_reaches_agy() {
-    use smithagents_core::agent::AgentPatch;
+    use helmsmith_protocol::agent::AgentPatch;
     let tmp = tempfile::tempdir().unwrap();
     let agy = agy_stand_in(tmp.path(), "agy_stream_hello.jsonl", &[]);
     let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
@@ -2714,7 +2716,7 @@ async fn an_agy_agents_own_model_reaches_agy() {
 #[cfg(unix)]
 #[tokio::test]
 async fn agys_refused_key_holds_agy_at_once() {
-    use smithagents_core::program::{HoldReason, ProgramState};
+    use helmsmith_protocol::program::{HoldReason, ProgramState};
     let tmp = tempfile::tempdir().unwrap();
     let agy = agy_stand_in(
         tmp.path(),
@@ -2769,9 +2771,9 @@ const AGY_NOT_ASSIGNED: &str = "Not assigned: the agents use the agy sign-in of 
 /// agy's row once it has been checked and is not being checked (up to `PATIENCE`).
 #[cfg(unix)]
 async fn agys_checked_row(
-    client: &smithagents_client::Client,
+    client: &helmsmith_client::Client,
     daemon: &Daemon,
-) -> smithagents_core::sign_ins::SignIn {
+) -> helmsmith_protocol::sign_ins::SignIn {
     let deadline = Instant::now() + PATIENCE;
     loop {
         let overview = client
@@ -2797,10 +2799,10 @@ async fn agys_checked_row(
 /// agy's program status once its hold's reason is `want` (up to `PATIENCE`).
 #[cfg(unix)]
 async fn until_agys_hold(
-    client: &smithagents_client::Client,
+    client: &helmsmith_client::Client,
     daemon: &Daemon,
-    want: Option<smithagents_core::program::HoldReason>,
-) -> smithagents_core::program::ProgramStatus {
+    want: Option<helmsmith_protocol::program::HoldReason>,
+) -> helmsmith_protocol::program::ProgramStatus {
     let deadline = Instant::now() + PATIENCE;
     loop {
         let agy = client
@@ -2825,8 +2827,8 @@ async fn until_agys_hold(
 /// Waits until a turn's refusal holds agy, then until agy's row, checked,
 /// says that refusal (each up to `PATIENCE`).
 #[cfg(unix)]
-async fn until_agys_row_reads_a_refused_turn(client: &smithagents_client::Client, daemon: &Daemon) {
-    use smithagents_core::program::HoldReason;
+async fn until_agys_row_reads_a_refused_turn(client: &helmsmith_client::Client, daemon: &Daemon) {
+    use helmsmith_protocol::program::HoldReason;
     until_agys_hold(client, daemon, Some(HoldReason::Refused)).await;
     let row = agys_checked_row(client, daemon).await;
     assert_eq!(
@@ -2841,10 +2843,10 @@ async fn until_agys_row_reads_a_refused_turn(client: &smithagents_client::Client
 /// `PATIENCE`).
 #[cfg(unix)]
 async fn agys_row_once_a_turn_ran(
-    client: &smithagents_client::Client,
+    client: &helmsmith_client::Client,
     daemon: &Daemon,
-) -> smithagents_core::sign_ins::SignIn {
-    use smithagents_core::sign_ins::TurnFound;
+) -> helmsmith_protocol::sign_ins::SignIn {
+    use helmsmith_protocol::sign_ins::TurnFound;
     let deadline = Instant::now() + PATIENCE;
     loop {
         let row = agys_checked_row(client, daemon).await;
@@ -2898,7 +2900,7 @@ async fn try_again_on_a_refused_agy_starts_its_waiting_intent() {
     let agy = agy_stand_in(tmp.path(), "agy_stream_key_refused.jsonl", &refuses);
     let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     let other = tmp.path().join("other");
     std::fs::create_dir(&other).unwrap_or_else(|e| panic!("no folder: {e}"));
     let repo = client
@@ -3014,7 +3016,7 @@ async fn agys_row_reads_signed_in_without_a_turn() {
 #[cfg(unix)]
 #[tokio::test]
 async fn under_the_guard_agys_sign_in_check_runs_no_agy() {
-    use smithagents_server::plugins::NO_PROGRAM_LOOKUP;
+    use helmsmith_server::plugins::NO_PROGRAM_LOOKUP;
     assert_eq!(
         std::env::var_os(NO_PROGRAM_LOOKUP).as_deref(),
         Some(OsStr::new("1")),
@@ -3030,7 +3032,7 @@ async fn under_the_guard_agys_sign_in_check_runs_no_agy() {
         !marker_text.contains('\''),
         "a path with a quote: {marker_text}"
     );
-    smithagents_test_support::shell_script(&bin.join("agy"), &format!(": > '{marker_text}'"));
+    helmsmith_test_support::shell_script(&bin.join("agy"), &format!(": > '{marker_text}'"));
     let path =
         std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
     let (no_codex, no_git) = (tmp.path().join("no-codex"), tmp.path().join("no-such-git"));
@@ -3048,7 +3050,7 @@ async fn under_the_guard_agys_sign_in_check_runs_no_agy() {
         &[("PATH", Some(path.as_os_str()))],
     );
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     // agy in use: the default program.
     let mut defaults = client.agent_defaults().await.unwrap();
     defaults.program = AgentProgram::Agy;
@@ -3150,8 +3152,8 @@ async fn home_with_agys_spent_window(tmp: &Path) -> PathBuf {
 
 /// The daemon's limits: whether a plan hold holds agy, and whether agy's
 /// spent window is shown.
-async fn agys_plan_hold(client: &smithagents_client::Client) -> (bool, bool) {
-    use smithagents_core::limits::Hold;
+async fn agys_plan_hold(client: &helmsmith_client::Client) -> (bool, bool) {
+    use helmsmith_protocol::limits::Hold;
     let limits = client
         .limits()
         .await
@@ -3192,7 +3194,7 @@ async fn the_limits_monitor_holds_agy_by_its_default_model() {
         &[("GEMINI_API_KEY", None)],
     );
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     assert_eq!(
         agys_plan_hold(&client).await,
         (true, true),
@@ -3233,7 +3235,7 @@ async fn a_daemon_given_a_key_holds_no_agy_from_its_start() {
     let key = OsStr::new("sa-made-up-gemini-key");
     let mut daemon = spawn_with_agy(tmp.path(), &agy, &[("GEMINI_API_KEY", Some(key))]);
     let info = daemon.wait_for_lockfile(&tmp.path().join("home")).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     let deadline = Instant::now() + PATIENCE;
     let mut read = agys_plan_hold(&client).await;
     while read != (false, true) && Instant::now() < deadline {
@@ -3313,12 +3315,12 @@ const KEYRING_VARIABLES: [&str; 2] = ["DBUS_SESSION_BUS_ADDRESS", "GNOME_KEYRING
 async fn agys_plan_run_gets_the_named_variables_and_no_key() {
     assert_eq!(
         SESSION_VARIABLES,
-        smithagents_plugin_host::PLATFORM_ENV_ALLOWLIST,
+        helmsmith_plugin_host::PLATFORM_ENV_ALLOWLIST,
         "the guide names the session's variables of this system"
     );
     assert_eq!(
         CHECK_VARIABLES,
-        smithagents_plugin_host::BASE_ENV_ALLOWLIST,
+        helmsmith_plugin_host::BASE_ENV_ALLOWLIST,
         "the guide names the variables the plugin host gives every check"
     );
     let tmp = tempfile::tempdir().unwrap();
@@ -3394,7 +3396,7 @@ async fn the_daemon_reads_agys_plan_at_its_start() {
     );
     let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
     let info = daemon.wait_for_lockfile(&tmp.path().join("home")).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     let deadline = Instant::now() + PATIENCE;
     let windows = loop {
         let limits = client
@@ -3432,8 +3434,8 @@ async fn the_daemon_reads_agys_plan_at_its_start() {
 #[cfg(unix)]
 #[tokio::test]
 async fn under_the_guard_a_daemon_runs_no_agy_for_its_plan() {
-    use smithagents_core::program::ProgramState;
-    use smithagents_server::plugins::NO_PROGRAM_LOOKUP;
+    use helmsmith_protocol::program::ProgramState;
+    use helmsmith_server::plugins::NO_PROGRAM_LOOKUP;
 
     assert_eq!(
         std::env::var_os(NO_PROGRAM_LOOKUP).as_deref(),
@@ -3451,7 +3453,7 @@ async fn under_the_guard_a_daemon_runs_no_agy_for_its_plan() {
         !marker_text.contains('\''),
         "a path with a quote: {marker_text}"
     );
-    smithagents_test_support::shell_script(&bin.join("agy"), &format!(": > '{marker_text}'"));
+    helmsmith_test_support::shell_script(&bin.join("agy"), &format!(": > '{marker_text}'"));
     let path =
         std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
     let (no_codex, no_git) = (tmp.path().join("no-codex"), tmp.path().join("no-such-git"));
@@ -3471,7 +3473,7 @@ async fn under_the_guard_a_daemon_runs_no_agy_for_its_plan() {
         &[("PATH", Some(path.as_os_str()))],
     );
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     // The start's check and its plan runs, then Check again and its own.
     tokio::time::sleep(Duration::from_secs(2)).await;
     let checked = client.check_programs().await.unwrap();
@@ -3534,7 +3536,7 @@ async fn the_daemon_gives_its_agents_the_environment_its_secrets_file_names() {
         ],
     );
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     let folder = tmp.path().join("folder");
     std::fs::create_dir_all(&folder).unwrap();
     let plain = client
@@ -3625,7 +3627,7 @@ async fn a_new_git_repository_starts_with_one_commit_on_main() {
     let gitconfig = "[user]\n\tname = Test User\n\temail = test@example.invalid\n";
     let mut daemon = spawn_in_own_git_home(tmp.path(), &home, gitconfig);
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
 
     let fresh = tmp.path().join("fresh");
     let repo = client
@@ -3844,7 +3846,7 @@ fn clone_through_daemon_world(root: &Path) -> (Daemon, PathBuf) {
         .replace("@BARE@", &bare_home.display().to_string())
         .replace("@HOME@", &user_home.display().to_string())
         .replace("@REAL@", &real.display().to_string());
-    let stand_in = smithagents_test_support::shell_script(&root.join("bin/git"), &body);
+    let stand_in = helmsmith_test_support::shell_script(&root.join("bin/git"), &body);
     let home = root.join("home");
     let xdg = user_home.join(".config");
     let env: [(&str, Option<&OsStr>); 7] = [
@@ -3878,7 +3880,7 @@ async fn a_clone_through_the_daemon_reads_no_inherited_global_configuration_befo
         root.join("global-ran"),
     );
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
 
     let alpha = root.join("alpha");
     let repo = client
@@ -3940,7 +3942,7 @@ fn check_the_calls_around_the_fill(calls: &[Recorded], global: &Path, real: &Pat
 
 /// The refusals of a clone through the daemon, each leaving no folder; the log holds codes
 /// only and the daemon is still running.
-async fn check_the_refusals(client: &smithagents_client::Client, root: &Path, daemon: &mut Daemon) {
+async fn check_the_refusals(client: &helmsmith_client::Client, root: &Path, daemon: &mut Daemon) {
     let refused = root.join("refused");
     assert_eq!(
         refusal(
@@ -4003,7 +4005,7 @@ async fn a_new_repository_without_a_git_identity_is_refused_and_leaves_no_folder
     let home = tmp.path().join("home");
     let mut daemon = spawn_in_own_git_home(tmp.path(), &home, "[user]\n\tuseConfigOnly = true\n");
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
 
     let fresh = tmp.path().join("fresh");
     let answer = client.add_repo(&fresh, AddSourceControl::NewGit).await;
@@ -4170,7 +4172,7 @@ async fn stays_up_until_every_limit_is_off(daemon: &mut Daemon, home: &Path, id:
         "exited while an intent waited; log:\n{}",
         daemon.log_text()
     );
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     let waiting = client.get_intent(id).await.unwrap();
     assert_eq!(
         (waiting.state, waiting.last_start_error),
@@ -4528,7 +4530,7 @@ fn sign_in_env(dir: &Path, name: &str) -> Vec<(&'static str, std::ffi::OsString)
 #[cfg(unix)]
 async fn one_turn(daemon: &mut Daemon, home: &Path, folder: &Path) {
     let info = daemon.wait_for_lockfile(home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     std::fs::create_dir(folder).unwrap();
     let plain = client
         .add_repo(folder, AddSourceControl::None)
@@ -4705,7 +4707,7 @@ async fn each_daemons_agents_run_under_its_own_assigned_sign_in() {
 #[cfg(unix)]
 struct Unresolved {
     daemon: Daemon,
-    client: smithagents_client::Client,
+    client: helmsmith_client::Client,
     agent: AgentId,
 }
 
@@ -4717,7 +4719,7 @@ async fn unresolved_daemon(dir: &Path, name: &str, agent_env: &str) -> Unresolve
     let no_git_arg = no_git.to_string_lossy().into_owned();
     let mut daemon = Daemon::spawn_in_env(dir, name, &home, &["--git-bin", &no_git_arg], &env);
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     let folder = dir.join(format!("{name}-folder"));
     std::fs::create_dir(&folder).unwrap_or_else(|e| panic!("the folder: {e}"));
     let plain = client
@@ -4741,10 +4743,10 @@ async fn unresolved_daemon(dir: &Path, name: &str, agent_env: &str) -> Unresolve
 /// `PATIENCE`.
 #[cfg(unix)]
 async fn poll_until_claude_reads(
-    client: &smithagents_client::Client,
+    client: &helmsmith_client::Client,
     daemon: &Daemon,
-    want: smithagents_core::sign_ins::SignInState,
-) -> smithagents_core::sign_ins::SignIn {
+    want: helmsmith_protocol::sign_ins::SignInState,
+) -> helmsmith_protocol::sign_ins::SignIn {
     let deadline = Instant::now() + PATIENCE;
     loop {
         let row = client
@@ -4768,7 +4770,7 @@ async fn poll_until_claude_reads(
 
 /// The refusal of a message to `agent`, as (status, code, sentence).
 #[cfg(unix)]
-async fn refusal_of(client: &smithagents_client::Client, agent: AgentId) -> (u16, String, String) {
+async fn refusal_of(client: &helmsmith_client::Client, agent: AgentId) -> (u16, String, String) {
     match client.send_message(agent, "hello").await {
         Err(ClientError::Api {
             status,
@@ -4788,7 +4790,7 @@ async fn refusal_of(client: &smithagents_client::Client, agent: AgentId) -> (u16
 #[cfg(unix)]
 #[tokio::test]
 async fn a_message_is_refused_as_held_by_a_real_daemon_once_its_sign_in_reads_signed_out() {
-    use smithagents_core::sign_ins::SignInState;
+    use helmsmith_protocol::sign_ins::SignInState;
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let env = sign_in_env(dir, "unset");
@@ -4838,7 +4840,7 @@ async fn a_message_is_refused_as_held_by_a_real_daemon_once_its_sign_in_reads_si
 #[cfg(unix)]
 #[tokio::test]
 async fn a_message_is_refused_for_an_unresolved_variable_that_is_no_sign_in_and_holds_nothing() {
-    use smithagents_core::sign_ins::SignInState;
+    use helmsmith_protocol::sign_ins::SignInState;
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let env = sign_in_env(dir, "tool");
@@ -4891,7 +4893,7 @@ async fn the_program_flags_give_the_agent_providers_their_files() {
     // A stand-in for agy: `--version` writes the one variable its binding
     // sets; the plan run the daemon's start makes writes nothing, so the file
     // is never rewritten while the test reads it.
-    let agy = smithagents_test_support::shell_script(
+    let agy = helmsmith_test_support::shell_script(
         &bin.join("agy-stand-in"),
         "if [ \"$#\" -eq 1 ] && [ \"$1\" = --version ]; then\n  printf '%s\\n' \"${AGY_CLI_DISABLE_AUTO_UPDATE-unset}\" > \"$(dirname \"$0\")/agy.seen\"\nfi\necho 1.5.18",
     );
@@ -4922,7 +4924,7 @@ async fn the_program_flags_give_the_agent_providers_their_files() {
         child: cmd.spawn().unwrap(),
         log: log_path,
     };
-    let client = smithagents_client::Client::new(&daemon.wait_for_lockfile(&home).await);
+    let client = helmsmith_client::Client::new(&daemon.wait_for_lockfile(&home).await);
     let reason = |p: &PluginStatus| match &p.state {
         PluginState::NeedsSetup { commands, .. } => commands[0].reason.clone(),
         other => format!("{other:?}"),
@@ -4981,7 +4983,7 @@ async fn the_program_flags_give_the_agent_providers_their_files() {
 // program.
 #[tokio::test]
 async fn under_the_guard_a_daemon_given_no_claude_bin_runs_no_claude_for_a_turn() {
-    use smithagents_server::plugins::NO_PROGRAM_LOOKUP;
+    use helmsmith_server::plugins::NO_PROGRAM_LOOKUP;
     use std::os::unix::fs::PermissionsExt;
 
     assert_eq!(
@@ -5026,7 +5028,7 @@ async fn under_the_guard_a_daemon_given_no_claude_bin_runs_no_claude_for_a_turn(
         log,
     };
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
 
     let folder = tmp.path().join("folder");
     std::fs::create_dir(&folder).unwrap();
@@ -5082,8 +5084,8 @@ async fn under_the_guard_a_daemon_given_no_claude_bin_runs_no_claude_for_a_turn(
 
 #[tokio::test]
 async fn a_guarded_daemon_without_a_claude_flag_checks_nothing_and_still_exits_idle() {
-    use smithagents_core::sign_ins::SignInState;
-    use smithagents_server::plugins::NO_PROGRAM_LOOKUP;
+    use helmsmith_protocol::sign_ins::SignInState;
+    use helmsmith_server::plugins::NO_PROGRAM_LOOKUP;
     // Built as `under_the_guard_a_daemon_given_no_claude_bin_runs_no_claude_for_a_turn`
     // builds its daemon: the guard asserted and set on the child, and a
     // marker `claude` first on a short PATH, so even a broken guard runs a
@@ -5106,7 +5108,7 @@ async fn a_guarded_daemon_without_a_claude_flag_checks_nothing_and_still_exits_i
     );
     // Written guarded (it ends at once when run to warm it up) and still
     // trips: it runs normally outside the warm-up.
-    smithagents_test_support::shell_script(&bin.join("claude"), &format!(": > '{marker_text}'"));
+    helmsmith_test_support::shell_script(&bin.join("claude"), &format!(": > '{marker_text}'"));
     let path =
         std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
     let log = tmp.path().join("daemon.log");
@@ -5117,7 +5119,7 @@ async fn a_guarded_daemon_without_a_claude_flag_checks_nothing_and_still_exits_i
         child: drop_shell_keys(&mut Command::new(DAEMON))
             .arg("--home")
             .arg(&home)
-            .args(smithagents_test_support::no_agy_or_codex(tmp.path()))
+            .args(helmsmith_test_support::no_agy_or_codex(tmp.path()))
             .args(["--idle-timeout-secs", "3"])
             .env_remove("SMITHAGENTS_HOME")
             .env(NO_PROGRAM_LOOKUP, "1")
@@ -5132,7 +5134,7 @@ async fn a_guarded_daemon_without_a_claude_flag_checks_nothing_and_still_exits_i
         log: log.clone(),
     };
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     let deadline = Instant::now() + PATIENCE;
     let claude = loop {
         let row = client
@@ -5255,7 +5257,7 @@ fn every_cleared_environment_keeps_the_four_switches() {
             }
         }
     }
-    let root = std::fs::canonicalize(smithagents_test_support::repo_root()).unwrap();
+    let root = std::fs::canonicalize(helmsmith_test_support::repo_root()).unwrap();
     let mut files = Vec::new();
     for (group, parts) in [
         ("crates", &["src", "tests"][..]),
@@ -5322,7 +5324,7 @@ fn every_cleared_environment_keeps_the_four_switches() {
 // away, the install would stop at the home, before any request or write.
 #[tokio::test]
 async fn under_the_switch_an_install_runs_no_mise_and_installs_none() {
-    use smithagents_core::plugin::MISE_INSTALL_STARTED;
+    use helmsmith_protocol::plugin::MISE_INSTALL_STARTED;
     use std::os::unix::fs::PermissionsExt;
 
     assert_eq!(
@@ -5350,7 +5352,7 @@ async fn under_the_switch_an_install_runs_no_mise_and_installs_none() {
     // rule), so it, not a mise further down the daemon's search path, is the
     // one found should the look-up not be taken away.
     assert_eq!(
-        smithagents_plugin_host::CommandFinder::new(vec![bin.clone()]).find("mise"),
+        helmsmith_plugin_host::CommandFinder::new(vec![bin.clone()]).find("mise"),
         Some(mise.clone())
     );
     let path =
@@ -5374,7 +5376,7 @@ async fn under_the_switch_an_install_runs_no_mise_and_installs_none() {
             ("HOME", Some(no_home.as_os_str())),
         ],
     );
-    let client = smithagents_client::Client::new(&daemon.wait_for_lockfile(&home).await);
+    let client = helmsmith_client::Client::new(&daemon.wait_for_lockfile(&home).await);
 
     match client.install_plugin_command("feedback", "gh").await {
         Err(ClientError::Api {
@@ -5427,8 +5429,8 @@ fn rate_limited_turn() -> &'static str {
 /// `PATIENCE`.
 #[cfg(unix)]
 async fn claude_hold(
-    client: &smithagents_client::Client,
-) -> Result<smithagents_core::program::ProgramHold, String> {
+    client: &helmsmith_client::Client,
+) -> Result<helmsmith_protocol::program::ProgramHold, String> {
     let deadline = Instant::now() + PATIENCE;
     loop {
         let status = client.programs().await.map_err(|e| e.to_string())?;
@@ -5446,7 +5448,7 @@ async fn claude_hold(
 /// and code.
 #[cfg(unix)]
 async fn refused_message(
-    client: &smithagents_client::Client,
+    client: &helmsmith_client::Client,
     agent: AgentId,
 ) -> Result<(u16, String), String> {
     match client.send_message(agent, "hello again").await {
@@ -5458,7 +5460,7 @@ async fn refused_message(
 #[cfg(unix)]
 #[tokio::test]
 async fn a_programs_hold_comes_back_after_a_restart_of_a_real_daemon() {
-    use smithagents_core::program::HoldReason;
+    use helmsmith_protocol::program::HoldReason;
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     let no_git = tmp.path().join("no-such-git");
@@ -5468,7 +5470,7 @@ async fn a_programs_hold_comes_back_after_a_restart_of_a_real_daemon() {
     let env = [("FAKE_CLAUDE_FIXTURE", Some(OsStr::new(rate_limited_turn())))];
     let mut first = Daemon::spawn_with_env(tmp.path(), "first", &home, &flags, None, &env);
     let info = first.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     let folder = tmp.path().join("folder");
     std::fs::create_dir(&folder).unwrap();
     let repo = client
@@ -5493,7 +5495,7 @@ async fn a_programs_hold_comes_back_after_a_restart_of_a_real_daemon() {
     first.stop_for_its_whole_log().await;
     let mut second = Daemon::spawn_with_env(tmp.path(), "second", &home, &flags, None, &env);
     let info = second.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     let again = claude_hold(&client)
         .await
         .unwrap_or_else(|e| panic!("{e}; log:\n{}", second.log_text()));
@@ -5525,8 +5527,8 @@ async fn a_programs_hold_comes_back_after_a_restart_of_a_real_daemon() {
 /// make it.
 #[tokio::test]
 async fn an_intent_a_timed_program_hold_keeps_waiting_keeps_an_idle_daemon_up() {
-    use smithagents_core::program::HoldReason;
-    use smithagents_server::program_hold::HoldRecord;
+    use helmsmith_protocol::program::HoldReason;
+    use helmsmith_server::program_hold::HoldRecord;
     let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("makes a folder: {e}"));
     let (home, id) =
         home_with_a_queued_intent(tmp.path(), json!({"queue_limit": null}), None).await;
@@ -5556,7 +5558,7 @@ async fn an_intent_a_timed_program_hold_keeps_waiting_keeps_an_idle_daemon_up() 
         "exited while a timed hold kept an intent waiting; log:\n{}",
         daemon.log_text()
     );
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     let waiting = client
         .get_intent(id)
         .await
@@ -5589,10 +5591,10 @@ async fn an_intent_a_timed_program_hold_keeps_waiting_keeps_an_idle_daemon_up() 
 async fn home_with_a_choice(
     dir: &Path,
     name: &str,
-    choice: smithagents_core::sign_ins::SignInChoice,
+    choice: helmsmith_protocol::sign_ins::SignInChoice,
 ) -> PathBuf {
-    use smithagents_server::sign_ins::assignment::Assignment;
-    use smithagents_server::sign_ins::record::SignInsRecord;
+    use helmsmith_server::sign_ins::assignment::Assignment;
+    use helmsmith_server::sign_ins::record::SignInsRecord;
     use std::os::unix::fs::PermissionsExt;
     let paths = Paths {
         home: dir.join(format!("{name}-home")),
@@ -5622,7 +5624,7 @@ async fn home_with_a_choice(
 #[cfg(unix)]
 #[tokio::test]
 async fn the_real_daemon_asks_the_sign_in_service_for_each_turns_environment() {
-    use smithagents_core::sign_ins::SignInChoice;
+    use helmsmith_protocol::sign_ins::SignInChoice;
     use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -5668,8 +5670,8 @@ async fn the_real_daemon_asks_the_sign_in_service_for_each_turns_environment() {
 #[cfg(unix)]
 #[tokio::test]
 async fn the_service_sets_a_hold_in_the_store_the_daemon_keeps() {
-    use smithagents_core::program::HoldReason;
-    use smithagents_core::sign_ins::SignInChoice;
+    use helmsmith_protocol::program::HoldReason;
+    use helmsmith_protocol::sign_ins::SignInChoice;
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     // Assigned from Secrets, with no variable in `[agent_env]`: gone.
@@ -5679,7 +5681,7 @@ async fn the_service_sets_a_hold_in_the_store_the_daemon_keeps() {
     let flags = ["--git-bin", no_git.to_str().unwrap()];
     let mut first = Daemon::spawn_in_env(dir, "first", &home, &flags, &env);
     let info = first.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     let folder = dir.join("gone-folder");
     std::fs::create_dir(&folder).unwrap();
     let repo = client
@@ -5727,7 +5729,7 @@ async fn the_service_sets_a_hold_in_the_store_the_daemon_keeps() {
     drop(store);
     let mut second = Daemon::spawn_in_env(dir, "second", &home, &flags, &env);
     let info = second.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     let again = claude_hold(&client)
         .await
         .unwrap_or_else(|e| panic!("{e}; log:\n{}", second.log_text()));
@@ -5776,7 +5778,7 @@ struct Proof {
     starts: usize,
     daemon: Daemon,
     info: DaemonInfo,
-    client: smithagents_client::Client,
+    client: helmsmith_client::Client,
 }
 
 /// `path` as text; a test's folders are all text.
@@ -5815,11 +5817,11 @@ async fn launch(
     home: &Path,
     flags: &[String],
     env: &[(&'static str, std::ffi::OsString)],
-) -> (Daemon, DaemonInfo, smithagents_client::Client) {
+) -> (Daemon, DaemonInfo, helmsmith_client::Client) {
     let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
     let mut daemon = Daemon::spawn_in_env(dir, &format!("{name}-{starts}"), home, &flags, env);
     let info = daemon.wait_for_lockfile(home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     (daemon, info, client)
 }
 
@@ -5877,7 +5879,7 @@ impl Proof {
             text_of(git.unwrap_or(no_git.as_path())),
         ];
         flags.extend(
-            smithagents_test_support::no_agy_or_codex(dir)
+            helmsmith_test_support::no_agy_or_codex(dir)
                 .iter()
                 .map(|flag| flag.to_string_lossy().into_owned()),
         );
@@ -5928,7 +5930,7 @@ impl Proof {
     }
 
     /// Claude Code's row as the daemon shows it now.
-    async fn row_now(&self) -> smithagents_core::sign_ins::SignIn {
+    async fn row_now(&self) -> helmsmith_protocol::sign_ins::SignIn {
         let overview = self
             .client
             .sign_ins()
@@ -5945,8 +5947,8 @@ impl Proof {
     async fn row_where(
         &self,
         what: &str,
-        ok: impl Fn(&smithagents_core::sign_ins::SignIn) -> bool,
-    ) -> smithagents_core::sign_ins::SignIn {
+        ok: impl Fn(&helmsmith_protocol::sign_ins::SignIn) -> bool,
+    ) -> helmsmith_protocol::sign_ins::SignIn {
         let deadline = Instant::now() + PATIENCE;
         loop {
             let row = self.row_now().await;
@@ -5963,7 +5965,7 @@ impl Proof {
     }
 
     /// Claude Code's hold, if it has one.
-    async fn hold(&self) -> Option<smithagents_core::program::ProgramHold> {
+    async fn hold(&self) -> Option<helmsmith_protocol::program::ProgramHold> {
         let status = self
             .client
             .programs()
@@ -5973,7 +5975,7 @@ impl Proof {
     }
 
     /// Until Claude Code's hold has the reason `want` (`None`: no hold).
-    async fn hold_is(&self, want: Option<smithagents_core::program::HoldReason>) {
+    async fn hold_is(&self, want: Option<helmsmith_protocol::program::HoldReason>) {
         let deadline = Instant::now() + PATIENCE;
         loop {
             let held = self.hold().await.map(|hold| hold.reason);
@@ -6050,7 +6052,7 @@ const CLAUDE_ROW: &str = "agents:claude_code";
 #[tokio::test]
 async fn two_daemons_two_homes_each_check_and_turn_ran_with_its_own_folder_and_neither_inherited_a_key(
 ) {
-    use smithagents_core::sign_ins::{SignInChoice, SignInState};
+    use helmsmith_protocol::sign_ins::{SignInChoice, SignInState};
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let made_up = [
@@ -6152,7 +6154,7 @@ async fn two_daemons_two_homes_each_check_and_turn_ran_with_its_own_folder_and_n
 #[cfg(unix)]
 #[tokio::test]
 async fn five_queued_intents_one_refused_turn_the_other_four_wait_and_check_now_starts_the_next() {
-    use smithagents_core::program::HoldReason;
+    use helmsmith_protocol::program::HoldReason;
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let (home, ids) = home_with_queued_intents(dir, json!({"queue_limit": 1}), None, 5, true).await;
@@ -6220,12 +6222,12 @@ const SHELL_S_OWN: [&str; 4] = ["OLDPWD", "PWD", "SHLVL", "_"];
 
 /// The agent defaults with `container` the default isolation, through the
 /// client as the app saves them.
-async fn want_containers(client: &smithagents_client::Client) {
+async fn want_containers(client: &helmsmith_client::Client) {
     let mut defaults = client
         .agent_defaults()
         .await
         .unwrap_or_else(|e| panic!("defaults: {e}"));
-    defaults.isolation.default = smithagents_core::agent::Isolation::Container;
+    defaults.isolation.default = helmsmith_protocol::agent::Isolation::Container;
     client
         .set_agent_defaults(defaults)
         .await
@@ -6237,8 +6239,8 @@ async fn want_containers(client: &smithagents_client::Client) {
 // never run (its run would leave the marker).
 #[tokio::test]
 async fn under_the_engine_guard_a_daemon_runs_no_docker_from_its_path() {
-    use smithagents_core::program::EngineState;
-    use smithagents_server::engine::{check::GUARDED, NO_ENGINE_LOOKUP};
+    use helmsmith_protocol::program::EngineState;
+    use helmsmith_server::engine::{check::GUARDED, NO_ENGINE_LOOKUP};
     use std::os::unix::fs::PermissionsExt;
 
     assert_eq!(
@@ -6275,7 +6277,7 @@ async fn under_the_engine_guard_a_daemon_runs_no_docker_from_its_path() {
         &[("PATH", Some(path.as_os_str()))],
     );
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     assert_eq!(
         client
             .check_programs()
@@ -6320,12 +6322,12 @@ async fn under_the_engine_guard_a_daemon_runs_no_docker_from_its_path() {
 }
 
 /// Makes Strands Box the stored default sandbox, so nothing is left unwanted.
-async fn want_strands_box(client: &smithagents_client::Client) {
+async fn want_strands_box(client: &helmsmith_client::Client) {
     let mut defaults = client
         .agent_defaults()
         .await
         .unwrap_or_else(|e| panic!("defaults: {e}"));
-    defaults.isolation.sandbox.default = Some(smithagents_core::sandbox::SandboxKind::StrandsBox);
+    defaults.isolation.sandbox.default = Some(helmsmith_protocol::sandbox::SandboxKind::StrandsBox);
     client
         .set_agent_defaults(defaults)
         .await
@@ -6334,17 +6336,17 @@ async fn want_strands_box(client: &smithagents_client::Client) {
 
 /// Strands Box's line of the programs status.
 fn strands_box_status(
-    programs: &smithagents_core::program::ProgramsStatus,
-) -> smithagents_core::sandbox::SandboxStatus {
+    programs: &helmsmith_protocol::program::ProgramsStatus,
+) -> helmsmith_protocol::sandbox::SandboxStatus {
     programs
         .sandboxes
         .iter()
-        .find(|s| s.provider == smithagents_core::sandbox::SandboxKind::StrandsBox)
+        .find(|s| s.provider == helmsmith_protocol::sandbox::SandboxKind::StrandsBox)
         .cloned()
         .unwrap_or_else(|| panic!("no Strands Box in the programs status: {programs:?}"))
 }
 
-fn strands_box_state(programs: &smithagents_core::program::ProgramsStatus) -> &'static str {
+fn strands_box_state(programs: &helmsmith_protocol::program::ProgramsStatus) -> &'static str {
     strands_box_status(programs).state.word()
 }
 
@@ -6354,7 +6356,7 @@ fn strands_box_state(programs: &smithagents_core::program::ProgramsStatus) -> &'
 // the same daemon a stand-in through the flag.
 #[tokio::test]
 async fn under_the_sandbox_guard_a_daemon_runs_no_box_from_its_path() {
-    use smithagents_server::sandbox::NO_SANDBOX_LOOKUP;
+    use helmsmith_server::sandbox::NO_SANDBOX_LOOKUP;
     use std::os::unix::fs::PermissionsExt;
 
     assert_eq!(
@@ -6397,7 +6399,7 @@ async fn under_the_sandbox_guard_a_daemon_runs_no_box_from_its_path() {
         ],
     );
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     want_strands_box(&client).await;
     let checked = client.check_programs().await.unwrap();
     assert_eq!(strands_box_state(&checked), "guarded");
@@ -6421,7 +6423,7 @@ async fn under_the_sandbox_guard_a_daemon_runs_no_box_from_its_path() {
 async fn with_box_bin_a_daemon_checks_fake_box_with_box_s_environment() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
-    let fake = smithagents_test_support::FakeBox::new(&tmp.path().join("stand-in"));
+    let fake = helmsmith_test_support::FakeBox::new(&tmp.path().join("stand-in"));
     let file = fake.file().to_str().unwrap().to_owned();
     // The person's home is a folder of the test's own: no real one is searched.
     let user = tmp.path().join("user");
@@ -6439,13 +6441,13 @@ async fn with_box_bin_a_daemon_checks_fake_box_with_box_s_environment() {
         ],
     );
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     want_strands_box(&client).await;
     let programs = client.check_programs().await.unwrap();
     // What the machine the test runs on allows: Strands Box runs on Apple
     // silicon with macOS 15 or later, or on Linux.
-    let supported = smithagents_server::sandbox::machine::Machine::here()
-        .runs(smithagents_core::sandbox::SandboxKind::StrandsBox);
+    let supported = helmsmith_server::sandbox::machine::Machine::here()
+        .runs(helmsmith_protocol::sandbox::SandboxKind::StrandsBox);
     if !supported {
         assert_eq!(strands_box_state(&programs), "unsupported_machine");
         assert!(
@@ -6503,7 +6505,7 @@ async fn a_daemon_deletes_a_box_profile_no_agent_owns_at_its_start() {
     let profile = home.join("box/profiles").join(name);
     std::fs::create_dir_all(&profile).unwrap();
     std::fs::write(profile.join("profile.toml"), "packs = []\n").unwrap();
-    let fake = smithagents_test_support::FakeBox::new(&tmp.path().join("stand-in"));
+    let fake = helmsmith_test_support::FakeBox::new(&tmp.path().join("stand-in"));
     let file = fake.file().to_str().unwrap().to_owned();
     let user = tmp.path().join("user");
     std::fs::create_dir(&user).unwrap();
@@ -6545,13 +6547,13 @@ async fn a_daemon_deletes_a_box_profile_no_agent_owns_at_its_start() {
 
 /// Makes Docker Sandboxes the stored default sandbox, so nothing is left
 /// unwanted.
-async fn want_docker_sandboxes(client: &smithagents_client::Client) {
+async fn want_docker_sandboxes(client: &helmsmith_client::Client) {
     let mut defaults = client
         .agent_defaults()
         .await
         .unwrap_or_else(|e| panic!("defaults: {e}"));
     defaults.isolation.sandbox.default =
-        Some(smithagents_core::sandbox::SandboxKind::DockerSandboxes);
+        Some(helmsmith_protocol::sandbox::SandboxKind::DockerSandboxes);
     client
         .set_agent_defaults(defaults)
         .await
@@ -6560,12 +6562,12 @@ async fn want_docker_sandboxes(client: &smithagents_client::Client) {
 
 /// Docker Sandboxes' line of the programs status.
 fn docker_sandboxes_status(
-    programs: &smithagents_core::program::ProgramsStatus,
-) -> smithagents_core::sandbox::SandboxStatus {
+    programs: &helmsmith_protocol::program::ProgramsStatus,
+) -> helmsmith_protocol::sandbox::SandboxStatus {
     programs
         .sandboxes
         .iter()
-        .find(|s| s.provider == smithagents_core::sandbox::SandboxKind::DockerSandboxes)
+        .find(|s| s.provider == helmsmith_protocol::sandbox::SandboxKind::DockerSandboxes)
         .cloned()
         .unwrap_or_else(|| panic!("no Docker Sandboxes in the programs status: {programs:?}"))
 }
@@ -6576,7 +6578,7 @@ fn docker_sandboxes_status(
 // the same daemon a stand-in through the flag.
 #[tokio::test]
 async fn under_the_sandbox_guard_a_daemon_runs_no_sbx_from_its_path() {
-    use smithagents_server::sandbox::NO_SANDBOX_LOOKUP;
+    use helmsmith_server::sandbox::NO_SANDBOX_LOOKUP;
     use std::os::unix::fs::PermissionsExt;
 
     assert_eq!(
@@ -6613,7 +6615,7 @@ async fn under_the_sandbox_guard_a_daemon_runs_no_sbx_from_its_path() {
         &[("PATH", Some(path.as_os_str()))],
     );
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     want_docker_sandboxes(&client).await;
     let checked = client.check_programs().await.unwrap();
     assert_eq!(docker_sandboxes_status(&checked).state.word(), "guarded");
@@ -6637,7 +6639,7 @@ async fn under_the_sandbox_guard_a_daemon_runs_no_sbx_from_its_path() {
 async fn with_sbx_bin_a_daemon_checks_fake_sbx_with_sbx_s_environment() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
-    let fake = smithagents_test_support::FakeSbx::new(&tmp.path().join("stand-in"));
+    let fake = helmsmith_test_support::FakeSbx::new(&tmp.path().join("stand-in"));
     let file = fake.file().to_str().unwrap().to_owned();
     let mut daemon = Daemon::spawn_with_env(
         tmp.path(),
@@ -6651,7 +6653,7 @@ async fn with_sbx_bin_a_daemon_checks_fake_sbx_with_sbx_s_environment() {
         ],
     );
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     want_docker_sandboxes(&client).await;
     // First a machine signed out of Docker, whose check makes all three calls
     // (`--version`, `diagnose`, and `policy ls` for the reason), then a ready
@@ -6735,13 +6737,13 @@ async fn with_sbx_bin_a_daemon_checks_fake_sbx_with_sbx_s_environment() {
 // sandbox, and the file goes with it.
 #[tokio::test]
 async fn a_daemon_removes_a_sandbox_no_agent_owns_at_its_start() {
-    use smithagents_server::sandbox::docker_sandboxes::name::sandbox_name;
-    use smithagents_server::sandbox::docker_sandboxes::state::{self, AgentFile};
+    use helmsmith_server::sandbox::docker_sandboxes::name::sandbox_name;
+    use helmsmith_server::sandbox::docker_sandboxes::state::{self, AgentFile};
 
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     let paths = Paths { home: home.clone() };
-    let fake = smithagents_test_support::FakeSbx::new(&tmp.path().join("stand-in"));
+    let fake = helmsmith_test_support::FakeSbx::new(&tmp.path().join("stand-in"));
     let file = fake.file().to_str().unwrap().to_owned();
     let id = AgentId::new();
     let name = sandbox_name(&home, id);
@@ -6797,10 +6799,10 @@ async fn a_daemon_removes_a_sandbox_no_agent_owns_at_its_start() {
 
 #[tokio::test]
 async fn a_daemon_with_no_container_agent_never_runs_the_engine() {
-    use smithagents_core::program::EngineState;
+    use helmsmith_protocol::program::EngineState;
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
-    let fake = smithagents_test_support::FakeDocker::new(&tmp.path().join("engine"));
+    let fake = helmsmith_test_support::FakeDocker::new(&tmp.path().join("engine"));
     let file = fake.file().to_str().unwrap().to_owned();
     let mut daemon = Daemon::spawn(
         tmp.path(),
@@ -6810,7 +6812,7 @@ async fn a_daemon_with_no_container_agent_never_runs_the_engine() {
         None,
     );
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     poll_until_checked(&client).await;
     assert_eq!(
         client.programs().await.unwrap().container_engine.state,
@@ -6833,10 +6835,10 @@ async fn a_daemon_with_no_container_agent_never_runs_the_engine() {
 
 #[tokio::test]
 async fn a_daemon_given_docker_bin_checks_the_engine_with_its_own_variables_only() {
-    use smithagents_core::program::{EngineState, ImageState};
+    use helmsmith_protocol::program::{EngineState, ImageState};
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
-    let fake = smithagents_test_support::FakeDocker::new(&tmp.path().join("engine"));
+    let fake = helmsmith_test_support::FakeDocker::new(&tmp.path().join("engine"));
     let file = fake.file().to_str().unwrap().to_owned();
     let mut daemon = Daemon::spawn_with_env(
         tmp.path(),
@@ -6854,7 +6856,7 @@ async fn a_daemon_given_docker_bin_checks_the_engine_with_its_own_variables_only
         ],
     );
     let info = daemon.wait_for_lockfile(&home).await;
-    let client = smithagents_client::Client::new(&info);
+    let client = helmsmith_client::Client::new(&info);
     want_containers(&client).await;
     let engine = client.check_programs().await.unwrap().container_engine;
     assert_eq!(
@@ -6947,14 +6949,14 @@ struct ContainerSetup {
     /// The repository the agents work on, `origin` the https remote.
     alpha: PathBuf,
     /// The fake engine.
-    fake: smithagents_test_support::FakeDocker,
+    fake: helmsmith_test_support::FakeDocker,
 }
 
 /// The engine, the remote, the repository and the secrets of a container
 /// test under `tmp`; `claude_env` is what the `claude` inside is driven by.
 fn container_setup(tmp: &Path, claude_env: &[(&str, &str)]) -> ContainerSetup {
-    use smithagents_test_support::{chmod, git};
-    let fake = smithagents_test_support::FakeDocker::new(&tmp.join("engine"));
+    use helmsmith_test_support::{chmod, git};
+    let fake = helmsmith_test_support::FakeDocker::new(&tmp.join("engine"));
     fake.set("images", "smithagents-agent:1\n");
     let remote = tmp.join("remote.git");
     let alpha = tmp.join("alpha");
@@ -6962,7 +6964,7 @@ fn container_setup(tmp: &Path, claude_env: &[(&str, &str)]) -> ContainerSetup {
         std::fs::create_dir_all(folder).unwrap_or_else(|e| panic!("could not make a folder: {e}"));
     }
     git(&remote, &["init", "--bare", "-b", "main"]);
-    smithagents_test_support::init_repo(&alpha);
+    helmsmith_test_support::init_repo(&alpha);
     git(&alpha, &["config", "user.name", "Test User"]);
     git(&alpha, &["config", "user.email", "test@example.invalid"]);
     git(&alpha, &["remote", "add", "origin", CONTAINER_REMOTE]);
@@ -7013,7 +7015,7 @@ async fn start_container_daemon(
     tmp: &Path,
     name: &str,
     setup: &ContainerSetup,
-) -> (Daemon, smithagents_client::Client) {
+) -> (Daemon, helmsmith_client::Client) {
     start_container_daemon_with(tmp, name, setup, &[]).await
 }
 
@@ -7023,7 +7025,7 @@ async fn start_container_daemon_with(
     name: &str,
     setup: &ContainerSetup,
     extra: &[&str],
-) -> (Daemon, smithagents_client::Client) {
+) -> (Daemon, helmsmith_client::Client) {
     let user_home = tmp.join("user-home");
     let tmpdir = tmp.join("tmpdir");
     for folder in [&user_home, &tmpdir] {
@@ -7040,7 +7042,7 @@ async fn start_container_daemon_with(
     flags.extend_from_slice(extra);
     let mut daemon = Daemon::spawn_in_env(tmp, name, &setup.home, &flags, &env);
     let info = daemon.wait_for_lockfile(&setup.home).await;
-    (daemon, smithagents_client::Client::new(&info))
+    (daemon, helmsmith_client::Client::new(&info))
 }
 
 impl Daemon {
@@ -7066,7 +7068,7 @@ async fn wait_until(mut check: impl FnMut() -> bool, within: Duration) {
 
 /// Until the agent has an assistant message and is neither working nor
 /// quiet: a new agent's `Idle` before its turn starts does not end the wait.
-async fn wait_idle(client: &smithagents_client::Client, daemon: &Daemon, id: AgentId) {
+async fn wait_idle(client: &helmsmith_client::Client, daemon: &Daemon, id: AgentId) {
     let deadline = Instant::now() + PATIENCE;
     loop {
         let messages = client
@@ -7079,7 +7081,7 @@ async fn wait_idle(client: &smithagents_client::Client, daemon: &Daemon, id: Age
             .unwrap_or_else(|e| panic!("could not read the agent: {e}"));
         let answered = messages
             .iter()
-            .any(|m| m.role == smithagents_core::agent::Role::Assistant);
+            .any(|m| m.role == helmsmith_protocol::agent::Role::Assistant);
         if answered && !matches!(agent.state, AgentState::Working | AgentState::Quiet) {
             return;
         }
@@ -7107,8 +7109,8 @@ async fn wait_idle(client: &smithagents_client::Client, daemon: &Daemon, id: Age
 #[tokio::test]
 async fn the_hold_survives_a_restart_of_the_real_daemon_and_a_changed_assignment_with_its_check_lifts_it(
 ) {
-    use smithagents_core::program::HoldReason;
-    use smithagents_core::sign_ins::{SignInChoice, SignInState};
+    use helmsmith_protocol::program::HoldReason;
+    use helmsmith_protocol::sign_ins::{SignInChoice, SignInState};
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let home = home_with_a_choice(dir, "hold", SignInChoice::Secrets).await;
@@ -7199,8 +7201,8 @@ async fn the_hold_survives_a_restart_of_the_real_daemon_and_a_changed_assignment
 #[tokio::test]
 async fn a_home_from_before_this_plan_is_machine_for_every_program_and_its_agents_get_what_they_got(
 ) {
-    use smithagents_core::secrets::PointerInput;
-    use smithagents_core::sign_ins::{SignInChoice, SignInKind, SignInState};
+    use helmsmith_protocol::secrets::PointerInput;
+    use helmsmith_protocol::sign_ins::{SignInChoice, SignInKind, SignInState};
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let home = home_with_secrets(dir, "old", TOKEN_IN_THE_FILE);
@@ -7237,7 +7239,7 @@ async fn a_home_from_before_this_plan_is_machine_for_every_program_and_its_agent
         let store = Store::open(&Paths { home: home.clone() }.db_path())
             .await
             .unwrap();
-        let record = smithagents_server::sign_ins::record::load(&store).await;
+        let record = helmsmith_server::sign_ins::record::load(&store).await;
         drop(store);
         for program in [
             AgentProgram::ClaudeCode,
@@ -7383,7 +7385,7 @@ const EVENTS_HANDSHAKE_FAILED: &str = "the events socket's handshake failed or d
 #[cfg(unix)]
 #[test]
 fn the_events_reader_fails_in_time_on_a_socket_that_never_answers() {
-    use smithagents_core::daemon::DaemonToken;
+    use helmsmith_protocol::daemon::DaemonToken;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let info = DaemonInfo {
         pid: 0,
@@ -7433,8 +7435,8 @@ fn found_in(bytes: &[u8], needles: &[&str]) -> Vec<String> {
 #[cfg(unix)]
 #[tokio::test]
 async fn nothing_a_check_a_turn_or_a_sign_out_printed_leaves_the_daemon() {
-    use smithagents_core::program::HoldReason;
-    use smithagents_core::sign_ins::{SignInChoice, SignInState};
+    use helmsmith_protocol::program::HoldReason;
+    use helmsmith_protocol::sign_ins::{SignInChoice, SignInState};
     const LABEL: &str = "Max (personal)";
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -7547,15 +7549,15 @@ fn turn_container(id: AgentId) -> String {
 }
 
 /// Writes `file` in the agent's work volume and commits it there.
-fn commit_in_volume(fake: &smithagents_test_support::FakeDocker, agent: &Agent, file: &str) {
+fn commit_in_volume(fake: &helmsmith_test_support::FakeDocker, agent: &Agent, file: &str) {
     let work = fake
         .dir()
         .join("volumes")
         .join(format!("{}-work", turn_container(agent.id)));
     std::fs::write(work.join(file), format!("{file}\n"))
         .unwrap_or_else(|e| panic!("could not write {file}: {e}"));
-    smithagents_test_support::git(&work, &["add", file]);
-    smithagents_test_support::git(&work, &["commit", "-qm", file]);
+    helmsmith_test_support::git(&work, &["add", file]);
+    helmsmith_test_support::git(&work, &["commit", "-qm", file]);
 }
 
 /// The number `file` holds once it is there, within `PATIENCE`.
@@ -7707,7 +7709,7 @@ async fn a_container_agent_s_secrets_are_in_no_argument_log_or_answer() {
 async fn agent_in_a_running_container(
     tmp: &Path,
     setup: &ContainerSetup,
-) -> (Daemon, smithagents_client::Client, Agent, String, i32) {
+) -> (Daemon, helmsmith_client::Client, Agent, String, i32) {
     let (daemon, client) = start_container_daemon(tmp, "daemon", setup).await;
     want_containers(&client).await;
     let repo = client
@@ -7803,7 +7805,7 @@ async fn a_restarted_daemon_sweeps_what_a_crash_left() {
 
 #[tokio::test]
 async fn a_build_keeps_the_daemon_up_and_its_stop_ends_it() {
-    use smithagents_core::program::ImageState;
+    use helmsmith_protocol::program::ImageState;
     let tmp = tempfile::tempdir().unwrap();
     let setup = container_setup(tmp.path(), &[("FAKE_CLAUDE_FIXTURE", hello_turn())]);
     setup.fake.set("images", "");

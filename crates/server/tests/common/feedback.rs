@@ -8,9 +8,9 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use helmsmith_plugin_host::CommandFinder;
+use helmsmith_protocol::ids::{RepoId, SubmissionId};
 use serde_json::{json, Value};
-use smithagents_core::ids::{RepoId, SubmissionId};
-use smithagents_plugin_host::CommandFinder;
 
 /// The boundary of every body [`multipart`] makes; no file the tests send
 /// holds it.
@@ -109,7 +109,7 @@ pub struct FakeCommands {
 
 impl FakeCommands {
     /// Copies the chosen fakes into `<root>/bin` (mode 0755), runs each copy
-    /// once, untimed, which writes nothing (`smithagents_test_support::warm`:
+    /// once, untimed, which writes nothing (`helmsmith_test_support::warm`:
     /// a copy is a new file, which macOS looks at the first time it runs,
     /// for seconds on a busy machine, and `gh auth status` gets 5 s), and
     /// creates `<root>/gh`. Called again with the same root, it adds fakes
@@ -126,7 +126,7 @@ impl FakeCommands {
                 let to = bin.join(name);
                 fs::copy(source, &to).unwrap();
                 fs::set_permissions(&to, fs::Permissions::from_mode(0o755)).unwrap();
-                smithagents_test_support::warm(&to);
+                helmsmith_test_support::warm(&to);
             }
         }
         FakeCommands { bin, dir }

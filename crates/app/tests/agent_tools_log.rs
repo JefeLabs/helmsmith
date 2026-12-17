@@ -19,17 +19,17 @@ use common::intents::model_with;
 use common::steps::{click, frame};
 use common::ui::{agent, fake_connection, open_shell_options};
 use gpui_kit::TestAppContext;
-use smithagents_app::agent_tools_vm::AgentTool;
-use smithagents_app::model::Action;
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::views::agent_tools::CHANGED_FILES_REFRESH_ID;
-use smithagents_app::views::rail::RailEntry;
-use smithagents_core::agent::{Agent, AgentCopy, Repo, SourceControl};
-use smithagents_core::agent_files::{
+use helmsmith_app::agent_tools_vm::AgentTool;
+use helmsmith_app::model::Action;
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::views::agent_tools::CHANGED_FILES_REFRESH_ID;
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_protocol::agent::{Agent, AgentCopy, Repo, SourceControl};
+use helmsmith_protocol::agent_files::{
     AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, EntryKind, FolderEntry,
     FolderListing,
 };
-use smithagents_core::ids::RepoId;
+use helmsmith_protocol::ids::RepoId;
 
 const MARK: &str = "agent-tools-log-mark-5521";
 

@@ -1,7 +1,7 @@
 //! Sign-in endpoints.
 
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::sign_ins::{SignInChoice, SignInsOverview};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::sign_ins::{SignInChoice, SignInsOverview};
 
 use super::Client;
 use crate::error::ClientError;

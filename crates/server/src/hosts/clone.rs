@@ -5,11 +5,11 @@ use std::fmt;
 use std::path::Path;
 
 use axum::http::StatusCode;
-use smithagents_core::agent::Repo;
-use smithagents_core::hosts::{clone_address, CloneAddressRefused, RepoHostState};
-use smithagents_core::sign_ins::{SignIn, SignInKind};
-use smithagents_plugin_host::SecretSource;
-use smithagents_plugin_protocol::PluginId;
+use helmsmith_plugin_host::SecretSource;
+use helmsmith_plugin_protocol::PluginId;
+use helmsmith_protocol::agent::Repo;
+use helmsmith_protocol::hosts::{clone_address, CloneAddressRefused, RepoHostState};
+use helmsmith_protocol::sign_ins::{SignIn, SignInKind};
 
 use super::{served, sign_in_words, Served};
 use crate::git::{CloneError, GitError, CLONE_TIMEOUT};
@@ -19,7 +19,7 @@ use crate::secrets::{GitCredential, HeldGit};
 use crate::service::ServiceError;
 
 /// `invalid_clone_source`'s and `clone_not_https`'s sentences, which core holds with the rule.
-pub use smithagents_core::hosts::{CLONE_NOT_HTTPS, INVALID_CLONE_SOURCE};
+pub use helmsmith_protocol::hosts::{CLONE_NOT_HTTPS, INVALID_CLONE_SOURCE};
 /// `clone_in_progress`'s sentence.
 pub const CLONE_IN_PROGRESS: &str =
     "A clone into this folder, or one inside or around it, is already running.";
@@ -106,7 +106,7 @@ impl fmt::Debug for CloneRefusal {
 
 /// An address a clone may be made from, checked: the rule lives in core, where the app reads
 /// it too. `Debug` prints its host only.
-pub type CloneSource = smithagents_core::hosts::CloneAddress;
+pub type CloneSource = helmsmith_protocol::hosts::CloneAddress;
 
 /// The code a refused address has on the wire.
 fn code_of(refused: CloneAddressRefused) -> CloneCode {
@@ -475,7 +475,7 @@ mod tests {
             credential: GitCredential {
                 user: "x-access-token".to_owned(),
                 host: source.host().to_owned(),
-                token: smithagents_plugin_host::Secret::new("made-up-clone-token-0123"),
+                token: helmsmith_plugin_host::Secret::new("made-up-clone-token-0123"),
             },
         };
         let given = signed_in.then_some(&given);

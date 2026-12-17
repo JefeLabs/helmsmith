@@ -6,9 +6,9 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use helmsmith_plugin_sdk::text::{hidden, line};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use smithagents_plugin_sdk::text::{hidden, line};
 
 use crate::filter::{Filter, Span, MAX_FILTER_BYTES};
 use crate::manifest::{check_text, is_dashed_name, Manifest, ManifestError, MAX_LABEL_CHARS};
@@ -265,7 +265,7 @@ fn check_message(kind: MonitorKind, template: &str, declared: &[&str]) -> Result
 ///
 /// [`RuleError::BadMessage`] for a brace that is not a whole `{key}`
 /// (`^[a-z][a-z0-9_]{0,63}$`), or a template over 256 characters or holding a
-/// hidden character (`smithagents_plugin_sdk::text::hidden`).
+/// hidden character (`helmsmith_plugin_sdk::text::hidden`).
 pub fn message_keys(template: &str) -> Result<Vec<&str>, RuleError> {
     if template.chars().count() > MAX_MESSAGE_TEMPLATE_CHARS || template.chars().any(hidden) {
         return Err(RuleError::BadMessage);
@@ -298,7 +298,7 @@ pub(crate) fn is_message_key(key: &str) -> bool {
 }
 
 /// `template` with each `{key}` replaced by `value(key)` (`None`: nothing), then
-/// made one line and cut by `smithagents_plugin_sdk::text::line(&text, MAX_MESSAGE_TEMPLATE_CHARS)`.
+/// made one line and cut by `helmsmith_plugin_sdk::text::line(&text, MAX_MESSAGE_TEMPLATE_CHARS)`.
 /// A brace that is not part of a whole `{key}` is kept as it is, and what a
 /// value holds is never read as a placeholder.
 pub fn render_message(template: &str, value: &dyn Fn(&str) -> Option<String>) -> String {

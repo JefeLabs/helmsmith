@@ -14,23 +14,23 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
-use serde_json::json;
-use smithagents_core::agent::{AgentProgram, Effort, TurnMode};
-use smithagents_core::limits::TurnUsage;
-use smithagents_core::secrets::{ProgramSignIn, SignInRules};
-use smithagents_plugin_host::Secret;
-use smithagents_server::harness::agy::{
+use helmsmith_plugin_host::Secret;
+use helmsmith_protocol::agent::{AgentProgram, Effort, TurnMode};
+use helmsmith_protocol::limits::TurnUsage;
+use helmsmith_protocol::secrets::{ProgramSignIn, SignInRules};
+use helmsmith_server::harness::agy::{
     AgyFolders, AgyHarness, FOLDER_UNMADE, LOGS_KEPT, PLAN_LOGS_KEPT, SCHEMA_UNWRITTEN,
 };
-use smithagents_server::harness::agy_usage::{read_usage, run_plan, PLAN_RUN_TIMEOUT};
-use smithagents_server::harness::{
+use helmsmith_server::harness::agy_usage::{read_usage, run_plan, PLAN_RUN_TIMEOUT};
+use helmsmith_server::harness::{
     HarnessError, HarnessEvent, Refusal, StructuredRequest, StructuredResult, TurnCopies,
     TurnPlace, TurnRequest,
 };
-use smithagents_server::polish::pass1_schema;
-use smithagents_server::programs::PlanRunAnswer;
-use smithagents_server::secrets::AgentEnv;
-use smithagents_test_support::{agy_fixture, fake_agy, shell_script};
+use helmsmith_server::polish::pass1_schema;
+use helmsmith_server::programs::PlanRunAnswer;
+use helmsmith_server::secrets::AgentEnv;
+use helmsmith_test_support::{agy_fixture, fake_agy, shell_script};
+use serde_json::json;
 
 /// How long a test waits for what it is about to happen.
 const PATIENCE: Duration = Duration::from_secs(60);

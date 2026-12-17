@@ -13,17 +13,17 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde_json::Value;
-use smithagents_core::action::{
+use helmsmith_plugin_host::{
+    mask_secrets, ActionOutput, CommandRun, CommandRunError, Secret, Unresolved,
+};
+use helmsmith_plugin_protocol::text::{hidden, line};
+use helmsmith_plugin_protocol::{ActionCommand, CommandDecl, CommandOutput};
+use helmsmith_protocol::action::{
     command_line_bytes, RunPlan, MAX_COMMAND_CWD_BYTES, MAX_COMMAND_LINE_BYTES,
     MAX_SHOWN_ARG_CHARS, MAX_SHOWN_CWD_CHARS,
 };
-use smithagents_core::plugin::ResourceItem;
-use smithagents_plugin_host::{
-    mask_secrets, ActionOutput, CommandRun, CommandRunError, Secret, Unresolved,
-};
-use smithagents_plugin_protocol::text::{hidden, line};
-use smithagents_plugin_protocol::{ActionCommand, CommandDecl, CommandOutput};
+use helmsmith_protocol::plugin::ResourceItem;
+use serde_json::Value;
 
 use super::plan::{self, Planned};
 use crate::plugins::manager::{clean_message, commands, Inner, Managed};
@@ -48,7 +48,7 @@ const CWD_OVER: &str = "the command's directory is over 4096 bytes; nothing was 
 /// with its sentence, and so does a line over the bound the store keeps
 /// ([`MAX_COMMAND_LINE_BYTES`], [`MAX_COMMAND_CWD_BYTES`]): nothing runs.
 ///
-/// [`ArgError`]: smithagents_plugin_protocol::ArgError
+/// [`ArgError`]: helmsmith_plugin_protocol::ArgError
 pub(super) fn plan(
     home: &Path,
     binding: &ActionCommand,
@@ -228,7 +228,7 @@ fn message_of(stdout: &[u8], secrets: &[(String, Secret)]) -> Option<String> {
 /// `text` as a [`line`] has it before any cut: each [`hidden`] character a
 /// space, each run of white space one space, trimmed; read whole, however
 /// long (`line` reads at most
-/// [`MAX_READ_CHARS`](smithagents_plugin_protocol::text::MAX_READ_CHARS)
+/// [`MAX_READ_CHARS`](helmsmith_plugin_protocol::text::MAX_READ_CHARS)
 /// characters).
 fn collapsed(text: &str) -> String {
     text.split(|c: char| hidden(c) || c.is_whitespace())

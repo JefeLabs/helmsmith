@@ -85,9 +85,9 @@ use gpui_kit::{
     px, size, App, AppContext as _, Bounds, DisplayId, QuitMode, TitlebarOptions, WindowBounds,
     WindowOptions,
 };
-use smithagents_capture::XcapCapturer;
-use smithagents_center_host::CenterTabHost;
-use smithagents_client::remote::{BundleRoots, Remote, SshRemote};
+use helmsmith_capture::XcapCapturer;
+use helmsmith_center_host::CenterTabHost;
+use helmsmith_client::remote::{BundleRoots, Remote, SshRemote};
 
 use crate::app_lock::{AppLock, LockState};
 use crate::app_root::{AppRoot, AppRootOptions, RemoteOptions, ShellFactory};

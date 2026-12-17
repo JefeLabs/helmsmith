@@ -50,9 +50,9 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
-use smithagents_client::ClientError;
-use smithagents_core::overrides::PluginVocabulary;
-use smithagents_core::plugin::{FieldInfo, ValuesPage, Vocabulary};
+use helmsmith_client::ClientError;
+use helmsmith_protocol::overrides::PluginVocabulary;
+use helmsmith_protocol::plugin::{FieldInfo, ValuesPage, Vocabulary};
 
 use crate::fields_vm::{
     add_field_form, entry_rows, field_rows, fields_context, fields_title, not_rebuilt_text,
@@ -286,7 +286,7 @@ fn log_refusal(error: &LinkError) {
     match error {
         LinkError::Client(ClientError::Api { status, code, .. }) => tracing::warn!(
             status,
-            code = %smithagents_core::text::line(code, MAX_LOGGED_CODE_CHARS),
+            code = %helmsmith_protocol::text::line(code, MAX_LOGGED_CODE_CHARS),
             "a plugin's overrides were refused"
         ),
         other => tracing::warn!(error = %other.logged(), "a plugin's overrides were refused"),

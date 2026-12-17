@@ -8,12 +8,12 @@
 use std::sync::Arc;
 
 use chrono::{TimeZone, Utc};
-use serde_json::{json, Value};
-use smithagents_plugin_host::{CallError, CallHandle, CallPurpose, HostServices, PluginRuntime};
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_host::{CallError, CallHandle, CallPurpose, HostServices, PluginRuntime};
+use helmsmith_plugin_protocol::{
     ActionRequest, Auth, ContractError, HttpMethod, HttpResponse, Item, PluginError, SyncPage,
     SyncRequest,
 };
+use serde_json::{json, Value};
 
 use super::{fixture_services, TestServer, FIXTURE_TOKEN};
 

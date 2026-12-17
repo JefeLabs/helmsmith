@@ -14,13 +14,13 @@ use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset};
 use gpui_kit::{App, AppContext as _, Context, EventEmitter, Pixels};
+use helmsmith_center_host::{CenterTabHost, PixelRect, TabId};
+use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
+use helmsmith_protocol::plugin::{PluginState, ResourceItem};
+use helmsmith_theme::native::NativeTheme;
+use helmsmith_theme::state::{AppearanceSettings, ThemeState};
+use helmsmith_theme::tokens::{Appearance, ThemeSet};
 use raw_window_handle::HasWindowHandle;
-use smithagents_center_host::{CenterTabHost, PixelRect, TabId};
-use smithagents_core::ids::{AgentId, IntentId, RepoId};
-use smithagents_core::plugin::{PluginState, ResourceItem};
-use smithagents_theme::native::NativeTheme;
-use smithagents_theme::state::{AppearanceSettings, ThemeState};
-use smithagents_theme::tokens::{Appearance, ThemeSet};
 use tokio::sync::mpsc;
 
 use crate::app_state::{AppState, AppStateKey, AppStateStore};

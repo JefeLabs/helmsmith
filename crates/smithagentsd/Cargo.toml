@@ -1,5 +1,5 @@
 [package]
-name = "smithagentsd"
+name = "helmsmith-runtime"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -17,9 +17,9 @@ axum.workspace = true
 fs2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-smithagents-core.workspace = true
-smithagents-plugin-host.workspace = true
-smithagents-server.workspace = true
+helmsmith-protocol.workspace = true
+helmsmith-plugin-host.workspace = true
+helmsmith-server.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
@@ -34,8 +34,8 @@ futures.workspace = true
 log = "0.4"
 rustls = { workspace = true, features = ["tls12"] }
 serde_json.workspace = true
-smithagents-client.workspace = true
-smithagents-test-support.workspace = true
+helmsmith-client.workspace = true
+helmsmith-test-support.workspace = true
 tempfile.workspace = true
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true

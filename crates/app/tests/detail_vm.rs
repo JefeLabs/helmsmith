@@ -11,14 +11,14 @@ mod common;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use common::tools::{github_status, item};
-use serde_json::{json, Map, Value};
-use smithagents_app::detail_vm::{
+use helmsmith_app::detail_vm::{
     detail_link, more_text, record_detail, DetailFieldVm, DetailValue, DetailVm, MAX_DETAIL_FIELDS,
     MAX_DETAIL_LINES, MAX_DETAIL_TEXT_CHARS, MAX_OTHER_CHARS, MAX_OTHER_DEPTH, MAX_TITLE_CHARS,
 };
-use smithagents_app::intent_vm::created_text;
-use smithagents_app::table_vm::{MAX_CELL_CHARS, MAX_CHIPS};
-use smithagents_core::plugin::{FieldInfo, ResourceItem};
+use helmsmith_app::intent_vm::created_text;
+use helmsmith_app::table_vm::{MAX_CELL_CHARS, MAX_CHIPS};
+use helmsmith_protocol::plugin::{FieldInfo, ResourceItem};
+use serde_json::{json, Map, Value};
 
 fn utc() -> FixedOffset {
     FixedOffset::east_opt(0).unwrap()

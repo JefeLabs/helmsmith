@@ -4,14 +4,14 @@
 
 use std::time::Duration;
 
-use serde_json::{json, Value};
-use smithagents_client::{Client, ClientError, FeedbackFile};
-use smithagents_core::daemon::DaemonInfo;
-use smithagents_core::feedback::{
+use helmsmith_client::{Client, ClientError, FeedbackFile};
+use helmsmith_protocol::daemon::DaemonInfo;
+use helmsmith_protocol::feedback::{
     AttachmentKind, FeedbackAttachment, FeedbackKind, FeedbackOutcome, FeedbackRequest,
     FeedbackTargets, SendAs, SubmissionId,
 };
-use smithagents_core::ids::RepoId;
+use helmsmith_protocol::ids::RepoId;
+use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -297,14 +297,14 @@ async fn targets_and_refusals_decode() {
 }
 
 /// An idea intent as the daemon answers one, with a pull request.
-fn idea_intent() -> smithagents_core::intent::Intent {
-    use smithagents_core::feedback::{FeedbackOrigin, IdeaPackage};
-    use smithagents_core::intent::{
+fn idea_intent() -> helmsmith_protocol::intent::Intent {
+    use helmsmith_protocol::feedback::{FeedbackOrigin, IdeaPackage};
+    use helmsmith_protocol::intent::{
         Content, Intent, IntentKind, IntentState, Phase, Seed, SeedSource,
     };
     let at = chrono::Utc::now();
     Intent {
-        id: smithagents_core::ids::IntentId::new(),
+        id: helmsmith_protocol::ids::IntentId::new(),
         repo_id: RepoId::new(),
         more_repo_ids: Vec::new(),
         slug: "fix-the-zoom".into(),

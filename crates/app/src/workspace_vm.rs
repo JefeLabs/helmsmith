@@ -23,13 +23,13 @@ use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
-use smithagents_client::remote::{
+use helmsmith_client::remote::{
     megabytes, parse_address, Destination, ForwardReason, InvalidRemote, PathInUse, RemoteError,
     RemoteHome,
 };
-use smithagents_core::agent::Isolation;
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::text;
+use helmsmith_protocol::agent::Isolation;
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::text;
 
 use crate::link::LinkFailure;
 use crate::model::Connection;
@@ -1367,8 +1367,8 @@ pub fn connected_text(path: Option<&PathInUse>) -> String {
 pub fn daemon_version_text() -> String {
     format!(
         "Daemon {}, protocol {}",
-        smithagents_core::VERSION,
-        smithagents_core::PROTOCOL
+        helmsmith_protocol::VERSION,
+        helmsmith_protocol::PROTOCOL
     )
 }
 

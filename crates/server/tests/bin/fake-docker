@@ -4,7 +4,7 @@
 # reaches an engine, a registry or the network.
 #
 # Its control folder is `<this script's folder>/../docker` (the layout
-# `smithagents_test_support::FakeDocker` makes): the daemon gives the engine's
+# `helmsmith_test_support::FakeDocker` makes): the daemon gives the engine's
 # command only ENGINE_ENV_ALLOWLIST, so no variable of a test reaches it.
 # Files there:
 #   calls.log  each call, one JSON line: {"args":[...],"env":[names, sorted]}
@@ -61,7 +61,7 @@
 # An argument with a control character other than a newline fails (97) before
 # anything is recorded; a newline is recorded as \n (a call is one line).
 # With STAND_IN_WARM_UP set it exits 0 at once and writes nothing
-# (smithagents_test_support::warm, once per copy, untimed).
+# (helmsmith_test_support::warm, once per copy, untimed).
 dir=$(cd "$(dirname "$0")/../docker" 2>/dev/null && pwd -P) || {
   echo "fake-docker: no control folder beside it" >&2; exit 98
 }

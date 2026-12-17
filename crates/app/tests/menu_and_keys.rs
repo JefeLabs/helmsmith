@@ -16,20 +16,20 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     Action, App, AppContext as _, Entity, Keystroke, OwnedMenuItem, TestAppContext, WindowHandle,
 };
-use smithagents_app::app_root::ShowWorkspaces;
-use smithagents_app::layout_store::{saved_left_pane, LayoutStore};
-use smithagents_app::model::{Action as ModelAction, Connection, ShellModel};
-use smithagents_app::shell::{
+use helmsmith_app::app_root::ShowWorkspaces;
+use helmsmith_app::layout_store::{saved_left_pane, LayoutStore};
+use helmsmith_app::model::{Action as ModelAction, Connection, ShellModel};
+use helmsmith_app::shell::{
     app_menus, ActualTextSize, CloseActiveTab, LargerText, NextTab, PreviousTab, Quit,
     ShellOptions, SmallerText, ToggleAgentsPane, ToggleFeedbackPane, ToggleIntentsPane,
     ToggleSettingsPane,
 };
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::tabs::SharedHost;
-use smithagents_app::view_models::LeftPaneMode;
-use smithagents_center_host::{CenterTabHost, HostCall, RecordingHost};
-use smithagents_core::agent::Agent;
-use smithagents_core::ids::AgentId;
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::tabs::SharedHost;
+use helmsmith_app::view_models::LeftPaneMode;
+use helmsmith_center_host::{CenterTabHost, HostCall, RecordingHost};
+use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::ids::AgentId;
 
 /// A connected model with `agents`, none of them open in a tab.
 fn connected(agents: &[Agent]) -> ShellModel {
@@ -169,7 +169,7 @@ fn the_menu_bar_has_quit_view_and_window_entries(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn every_menu_action_has_its_key(cx: &mut TestAppContext) {
     let _opened = open(cx, &[], None);
-    cx.update(smithagents_app::app_root::init);
+    cx.update(helmsmith_app::app_root::init);
     cx.update(|cx| {
         let keymap = cx.key_bindings();
         let keymap = keymap.borrow();
@@ -292,10 +292,10 @@ fn cmd_w_closes_the_active_tab_and_ctrl_tab_cycles_with_wrap(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn quit_leaves_the_daemon_running(cx: &mut TestAppContext) {
+    use helmsmith_app::link::LinkConfig;
+    use helmsmith_client::SpawnOptions;
+    use helmsmith_protocol::daemon::read_lockfile;
     use rustix::process::{test_kill_process, Pid};
-    use smithagents_app::link::LinkConfig;
-    use smithagents_client::SpawnOptions;
-    use smithagents_core::daemon::read_lockfile;
     use std::time::{Duration, Instant};
 
     allow_link_threads(cx);

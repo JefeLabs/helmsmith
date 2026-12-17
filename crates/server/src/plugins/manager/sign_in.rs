@@ -4,8 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use smithagents_core::plugin::PluginState;
-use smithagents_plugin_protocol::SignInDecl;
+use helmsmith_plugin_protocol::SignInDecl;
+use helmsmith_protocol::plugin::PluginState;
 
 use super::{status, Managed, PluginManager};
 use crate::plugins::Origin;

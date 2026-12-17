@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use smithagents_plugin_host::{CallError, CallHandle, CommandFinder, PluginRuntime};
-use smithagents_plugin_protocol::{HostMode, Manifest, SyncPage, SyncRequest};
-use smithagents_server::plugins::{LoadedPlugin, Origin, PluginBackend};
+use helmsmith_plugin_host::{CallError, CallHandle, CommandFinder, PluginRuntime};
+use helmsmith_plugin_protocol::{HostMode, Manifest, SyncPage, SyncRequest};
+use helmsmith_server::plugins::{LoadedPlugin, Origin, PluginBackend};
 
 /// The vault's manifest: its command, given the vault's own secret `config`
 /// as `FAKE_VAULT_CONFIG`, the secrets role bound to that command, and its
@@ -81,7 +81,7 @@ impl FakeVault {
         fs::set_permissions(&to, fs::Permissions::from_mode(0o755)).unwrap();
         // Run once, untimed, writing nothing: a first start of a new file
         // can be slow or refused under load.
-        smithagents_test_support::warm(&to);
+        helmsmith_test_support::warm(&to);
         FakeVault { bin, dir }
     }
 

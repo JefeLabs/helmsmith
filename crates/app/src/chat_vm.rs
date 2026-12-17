@@ -19,14 +19,14 @@ use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 use std::ops::Bound;
 
-use serde::Deserialize as _;
-use smithagents_core::agent::{
+use helmsmith_protocol::agent::{
     Agent, AgentProgram, AgentState, ChatMessage, Effort, Role, TurnMode,
 };
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::parts::{NoticeSeverity, PartKind};
-use smithagents_core::program::{ModelOption, ProgramStatus, ProgramsStatus};
-use smithagents_core::sandbox::SandboxKind;
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::parts::{NoticeSeverity, PartKind};
+use helmsmith_protocol::program::{ModelOption, ProgramStatus, ProgramsStatus};
+use helmsmith_protocol::sandbox::SandboxKind;
+use serde::Deserialize as _;
 
 use crate::view_models::{program_text, ProgramWarning};
 

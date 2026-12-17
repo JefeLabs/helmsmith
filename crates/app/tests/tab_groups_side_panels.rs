@@ -26,17 +26,17 @@ use gpui_kit::{
     px, AppContext as _, Background, Bounds, Entity, Pixels, Point, TestAppContext, Window,
     WindowHandle,
 };
-use smithagents_app::layout_store::LayoutStore;
-use smithagents_app::model::Action;
-use smithagents_app::shell::{ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL};
-use smithagents_app::views::bottom_pane::BOTTOM_PANE_ID;
-use smithagents_app::views::center::TABS_AREA_ID;
-use smithagents_app::views::chat_panel::{chat_panel_id, ChatPanel};
-use smithagents_app::views::rail::{RAIL_CHANGES_ID, RAIL_ID};
-use smithagents_app::views::tab_strip::{
+use helmsmith_app::layout_store::LayoutStore;
+use helmsmith_app::model::Action;
+use helmsmith_app::shell::{ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL};
+use helmsmith_app::views::bottom_pane::BOTTOM_PANE_ID;
+use helmsmith_app::views::center::TABS_AREA_ID;
+use helmsmith_app::views::chat_panel::{chat_panel_id, ChatPanel};
+use helmsmith_app::views::rail::{RAIL_CHANGES_ID, RAIL_ID};
+use helmsmith_app::views::tab_strip::{
     group_strip_id, split_button_id, tab_title_id, DROP_INDICATOR_ID,
 };
-use smithagents_core::agent::Agent;
+use helmsmith_protocol::agent::Agent;
 use tempfile::TempDir;
 
 /// The tabs' arrangement once the split button and an edge drop have made three groups.

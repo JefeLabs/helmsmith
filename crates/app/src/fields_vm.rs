@@ -15,10 +15,10 @@
 //! What a plugin, a service or a person typed (a label, a key, a value, a
 //! name) is drawn through [`shown_text`](crate::tools_vm): one line, cut.
 
-use smithagents_core::overrides::{
+use helmsmith_protocol::overrides::{
     FieldOverride, ResourceOverrides, ValueOverride, VocabularyOverrides,
 };
-use smithagents_core::plugin::{FieldInfo, Vocabulary};
+use helmsmith_protocol::plugin::{FieldInfo, Vocabulary};
 
 use crate::form_vm::{Choice, FieldKind, FormField, Problem};
 use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};

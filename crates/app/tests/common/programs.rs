@@ -14,13 +14,13 @@ use chrono::{DateTime, Utc};
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use smithagents_app::link::{
+use helmsmith_app::link::{
     InstallAnswerFuture, InstallPlanAnswer, LinkError, ProgramAnswer, ProgramCommands,
 };
-use smithagents_core::agent::{AgentProgram, Effort, TurnMode};
-use smithagents_core::limits::LimitsStatus;
-use smithagents_core::plugin::{InstallAnswer, InstallPlan};
-use smithagents_core::program::{
+use helmsmith_protocol::agent::{AgentProgram, Effort, TurnMode};
+use helmsmith_protocol::limits::LimitsStatus;
+use helmsmith_protocol::plugin::{InstallAnswer, InstallPlan};
+use helmsmith_protocol::program::{
     EngineState, GitState, GitStatus, HoldReason, ModelOption, ProgramHold, ProgramState,
     ProgramStatus, ProgramsStatus,
 };

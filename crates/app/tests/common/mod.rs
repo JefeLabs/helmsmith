@@ -38,10 +38,10 @@ pub mod ui;
 pub mod vocabulary;
 
 // The daemon binary, a temporary home that stops its daemon on drop, and a
-// git fixture are `smithagents_test_support`'s, shared with the client's
+// git fixture are `helmsmith_test_support`'s, shared with the client's
 // tests. Each test binary uses some of these.
 #[allow(unused_imports)]
-pub use smithagents_test_support::{
+pub use helmsmith_test_support::{
     daemon_bin, fake_claude, git, init_repo, no_agy_or_codex, runs_the_daemon_of, stop_daemon,
     without_shell_keys, TestHome,
 };

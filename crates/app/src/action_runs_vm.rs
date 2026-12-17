@@ -8,8 +8,8 @@
 //! handed something over.
 
 use chrono::{DateTime, Utc};
-use smithagents_core::action::{ActionRun, RunPlan, RunState, StepKind, MAX_LINE_CHARS};
-use smithagents_core::ids::{ActionBatchId, ActionRunId};
+use helmsmith_protocol::action::{ActionRun, RunPlan, RunState, StepKind, MAX_LINE_CHARS};
+use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
 
 use crate::action_runs::{ActionRunsModel, NewsKind, RunNews};
 use crate::intent_vm::age_text;

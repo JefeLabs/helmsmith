@@ -3,12 +3,12 @@
 
 use std::io::Cursor;
 
+use helmsmith_capture::Screenshot;
 use image::error::{LimitError, LimitErrorKind};
 use image::imageops::{self, FilterType};
 use image::{
     DynamicImage, ImageDecoder as _, ImageError, ImageFormat, ImageReader, Limits, Rgba, RgbaImage,
 };
-use smithagents_capture::Screenshot;
 
 use super::annotation::Annotation;
 use super::text::THUMBNAIL_MAX_WIDTH;

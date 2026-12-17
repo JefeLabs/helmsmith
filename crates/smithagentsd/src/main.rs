@@ -22,55 +22,55 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::daemon::{DaemonInfo, DaemonVersion, TlsEndpoint, LISTEN_IN_USE};
-use smithagents_core::sandbox::SandboxKind;
-use smithagents_plugin_host::{CommandFinder, CommandOverride, MiseInstaller, WasmEngine};
-use smithagents_server::api::{https_router, router, AppState};
-use smithagents_server::engine::lookup::{engine_dirs, EngineLookup, DOCKER, DOCKER_BIN_FLAG};
-use smithagents_server::engine::{sweep_at_start, ContainerEngine, NO_ENGINE_LOOKUP};
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::feedback::FeedbackService;
-use smithagents_server::git;
-use smithagents_server::harness::agy::AgyFolders;
-use smithagents_server::harness::programs::Programs;
-use smithagents_server::harness::Harness;
-use smithagents_server::intents::{IntentService, IntentServiceConfig};
-use smithagents_server::lifecycle::{
+use helmsmith_plugin_host::{CommandFinder, CommandOverride, MiseInstaller, WasmEngine};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion, TlsEndpoint, LISTEN_IN_USE};
+use helmsmith_protocol::sandbox::SandboxKind;
+use helmsmith_server::api::{https_router, router, AppState};
+use helmsmith_server::engine::lookup::{engine_dirs, EngineLookup, DOCKER, DOCKER_BIN_FLAG};
+use helmsmith_server::engine::{sweep_at_start, ContainerEngine, NO_ENGINE_LOOKUP};
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::feedback::FeedbackService;
+use helmsmith_server::git;
+use helmsmith_server::harness::agy::AgyFolders;
+use helmsmith_server::harness::programs::Programs;
+use helmsmith_server::harness::Harness;
+use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::lifecycle::{
     acquire_instance_lock, clear_turn_settings, generate_instance_id, generate_token,
     remove_lockfile, write_lockfile, write_panic_line, IdleMonitor, LockError,
 };
-use smithagents_server::limits::{LimitsMonitor, SysinfoProbe, SystemClock};
-use smithagents_server::monitors::{MonitorEngine, MonitorService};
-use smithagents_server::operations::{AutomaticRuns, OperationService};
-use smithagents_server::parts::close_all_open;
-use smithagents_server::paths::{ensure_private_real_dir, Paths};
-use smithagents_server::plugins::{
+use helmsmith_server::limits::{LimitsMonitor, SysinfoProbe, SystemClock};
+use helmsmith_server::monitors::{MonitorEngine, MonitorService};
+use helmsmith_server::operations::{AutomaticRuns, OperationService};
+use helmsmith_server::parts::close_all_open;
+use helmsmith_server::paths::{ensure_private_real_dir, Paths};
+use helmsmith_server::plugins::{
     builtin_plugins_dir, discover, embedded_first, guard_command_plugin_lookup,
     guard_program_lookup, guard_sandbox_lookup, load_backend, LoadedPlugin, ManagerConfig,
     PluginManager, NO_PROGRAM_LOOKUP,
 };
-use smithagents_server::plugins::{guard_mise_lookup, mise_install_taken_away, NO_MISE_INSTALL};
-use smithagents_server::programs::ProgramService;
-use smithagents_server::queue::Scheduler;
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::repo_lock::RepoLocks;
-use smithagents_server::sandbox::docker_sandboxes::env::{SbxConfig, SbxEnv};
-use smithagents_server::sandbox::docker_sandboxes::DockerSandboxes;
-use smithagents_server::sandbox::lookup::sandbox_dirs;
-use smithagents_server::sandbox::machine::Machine;
-use smithagents_server::sandbox::record::spawn_pruning;
-use smithagents_server::sandbox::service::{sweep_sandboxes_at_start, SandboxConfig};
-use smithagents_server::sandbox::strands_box::env::BoxConfig;
-use smithagents_server::sandbox::strands_box::StrandsBox;
-use smithagents_server::sandbox::{SandboxAdapters, SandboxService, NO_SANDBOX_LOOKUP};
-use smithagents_server::secrets::SecretsService;
-use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::sign_ins::sources::DaemonSources;
-use smithagents_server::sign_ins::{SignInService, SignInServiceHandle};
-use smithagents_server::store::Store;
-use smithagents_server::tasks::TaskScope;
-use smithagents_server::tls::{
+use helmsmith_server::plugins::{guard_mise_lookup, mise_install_taken_away, NO_MISE_INSTALL};
+use helmsmith_server::programs::ProgramService;
+use helmsmith_server::queue::Scheduler;
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::repo_lock::RepoLocks;
+use helmsmith_server::sandbox::docker_sandboxes::env::{SbxConfig, SbxEnv};
+use helmsmith_server::sandbox::docker_sandboxes::DockerSandboxes;
+use helmsmith_server::sandbox::lookup::sandbox_dirs;
+use helmsmith_server::sandbox::machine::Machine;
+use helmsmith_server::sandbox::record::spawn_pruning;
+use helmsmith_server::sandbox::service::{sweep_sandboxes_at_start, SandboxConfig};
+use helmsmith_server::sandbox::strands_box::env::BoxConfig;
+use helmsmith_server::sandbox::strands_box::StrandsBox;
+use helmsmith_server::sandbox::{SandboxAdapters, SandboxService, NO_SANDBOX_LOOKUP};
+use helmsmith_server::secrets::SecretsService;
+use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::sign_ins::sources::DaemonSources;
+use helmsmith_server::sign_ins::{SignInService, SignInServiceHandle};
+use helmsmith_server::store::Store;
+use helmsmith_server::tasks::TaskScope;
+use helmsmith_server::tls::{
     self, make_server_config, TlsLimits, TlsListener, HANDSHAKE_LIMIT, HEAD_LIMIT, MAX_PER_ADDRESS,
     MAX_TLS_CONNECTIONS,
 };
@@ -608,7 +608,7 @@ async fn run(
         pid: std::process::id(),
         port,
         token: token.into(),
-        version: smithagents_core::VERSION.to_owned(),
+        version: helmsmith_protocol::VERSION.to_owned(),
         tls,
     };
     write_lockfile(paths, &info)?;
@@ -1327,7 +1327,7 @@ mod tests {
 
     #[test]
     fn the_program_flags_are_the_commands_overrides() {
-        use smithagents_plugin_host::OverrideTo;
+        use helmsmith_plugin_host::OverrideTo;
 
         let opts = |args: &[&str]| match parse(args) {
             Ok(Invocation::Run(o)) => o,
@@ -1356,7 +1356,7 @@ mod tests {
 
     #[test]
     fn the_guard_is_on_only_when_its_variable_is_1_and_never_for_a_flag_s_command() {
-        use smithagents_server::plugins::AGENT_PROGRAM_COMMANDS;
+        use helmsmith_server::plugins::AGENT_PROGRAM_COMMANDS;
 
         let opts = |args: &[&str]| match parse(args) {
             Ok(Invocation::Run(o)) => o,
@@ -1388,7 +1388,7 @@ mod tests {
 
     #[test]
     fn work_bin_is_read_and_overrides_the_command_work_only() {
-        use smithagents_plugin_host::OverrideTo;
+        use helmsmith_plugin_host::OverrideTo;
 
         let opts = |args: &[&str]| match parse(args) {
             Ok(Invocation::Run(o)) => o,
@@ -1466,7 +1466,7 @@ mod tests {
 
     #[test]
     fn docker_bin_is_read_and_overrides_docker_only() {
-        use smithagents_plugin_host::OverrideTo;
+        use helmsmith_plugin_host::OverrideTo;
         let opts = |args: &[&str]| match parse(args) {
             Ok(Invocation::Run(o)) => o,
             other => panic!("{other:?}"),
@@ -1502,8 +1502,8 @@ mod tests {
 
     #[test]
     fn box_bin_is_read_and_overrides_box_only() {
-        use smithagents_core::sandbox::SandboxKind;
-        use smithagents_plugin_host::OverrideTo;
+        use helmsmith_plugin_host::OverrideTo;
+        use helmsmith_protocol::sandbox::SandboxKind;
         let opts = |args: &[&str]| match parse(args) {
             Ok(Invocation::Run(o)) => o,
             other => panic!("{other:?}"),
@@ -1548,8 +1548,8 @@ mod tests {
 
     #[test]
     fn sbx_bin_is_read_and_overrides_sbx_only() {
-        use smithagents_core::sandbox::SandboxKind;
-        use smithagents_plugin_host::OverrideTo;
+        use helmsmith_plugin_host::OverrideTo;
+        use helmsmith_protocol::sandbox::SandboxKind;
         use std::path::Path;
         let opts = |args: &[&str]| match parse(args) {
             Ok(Invocation::Run(o)) => o,
@@ -1619,7 +1619,7 @@ mod tests {
 
     #[test]
     fn the_engine_guard_is_on_only_when_its_variable_is_1_and_the_flag_still_counts() {
-        use smithagents_server::engine::lookup::EngineFile;
+        use helmsmith_server::engine::lookup::EngineFile;
         let opts = |args: &[&str]| match parse(args) {
             Ok(Invocation::Run(o)) => o,
             other => panic!("{other:?}"),
@@ -1655,7 +1655,7 @@ mod tests {
 
     #[test]
     fn a_daemon_under_the_engine_guard_says_so_once_at_its_start_and_names_no_path() {
-        use smithagents_server::engine::NO_ENGINE_LOOKUP;
+        use helmsmith_server::engine::NO_ENGINE_LOOKUP;
         assert_eq!(
             engine_guard_notice(Some(OsStr::new("1"))),
             Some(ENGINE_GUARD_NOTICE)
@@ -1674,7 +1674,7 @@ mod tests {
 
     #[test]
     fn a_daemon_under_the_sandbox_guard_says_so_once_at_its_start_and_names_no_path() {
-        use smithagents_server::sandbox::NO_SANDBOX_LOOKUP;
+        use helmsmith_server::sandbox::NO_SANDBOX_LOOKUP;
         assert_eq!(
             sandbox_guard_notice(Some(OsStr::new("1"))),
             Some(SANDBOX_GUARD_NOTICE)

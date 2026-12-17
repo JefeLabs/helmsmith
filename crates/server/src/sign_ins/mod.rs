@@ -32,11 +32,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::future::{join_all, BoxFuture, FutureExt, Shared};
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::AgentId;
-use smithagents_core::program::HoldReason;
-use smithagents_core::sign_ins::{
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::program::HoldReason;
+use helmsmith_protocol::sign_ins::{
     Account, AgentsSignIn, EndsBy, LastTurn, SignIn, SignInChoice, SignInKind, SignInState,
     SignInsOverview, DEFAULT_INTERVAL_MINS, INTERVAL_CHOICES,
 };
@@ -1622,10 +1622,10 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
-    use smithagents_core::agent::AgentProgram;
-    use smithagents_core::event::EventKind;
-    use smithagents_core::program::HoldReason;
-    use smithagents_core::sign_ins::{SignInHoldReason, SignInKind};
+    use helmsmith_protocol::agent::AgentProgram;
+    use helmsmith_protocol::event::EventKind;
+    use helmsmith_protocol::program::HoldReason;
+    use helmsmith_protocol::sign_ins::{SignInHoldReason, SignInKind};
     use tokio::sync::{broadcast, watch};
     use tokio::time::Instant;
 
@@ -2221,7 +2221,7 @@ mod tests {
         let gone = agents_row(&AgentsFacts {
             gone: true,
             assignment: Assignment {
-                choice: smithagents_core::sign_ins::SignInChoice::Secrets,
+                choice: helmsmith_protocol::sign_ins::SignInChoice::Secrets,
                 ..Assignment::default()
             },
             ..claude_facts()
@@ -2261,7 +2261,7 @@ mod tests {
         let gone = agents_row(&AgentsFacts {
             gone: true,
             assignment: Assignment {
-                choice: smithagents_core::sign_ins::SignInChoice::Secrets,
+                choice: helmsmith_protocol::sign_ins::SignInChoice::Secrets,
                 ..Assignment::default()
             },
             ..claude_facts()
@@ -2291,7 +2291,7 @@ mod tests {
                 digest: Some("a".repeat(64)),
             }),
             assignment: Assignment {
-                choice: smithagents_core::sign_ins::SignInChoice::Secrets,
+                choice: helmsmith_protocol::sign_ins::SignInChoice::Secrets,
                 ..Assignment::default()
             },
             ..claude_facts()
@@ -2315,7 +2315,7 @@ mod tests {
         let gone = agents_row(&AgentsFacts {
             gone: true,
             assignment: Assignment {
-                choice: smithagents_core::sign_ins::SignInChoice::Secrets,
+                choice: helmsmith_protocol::sign_ins::SignInChoice::Secrets,
                 ..Assignment::default()
             },
             ..claude_facts()
@@ -2422,7 +2422,7 @@ mod tests {
     }
 
     async fn next_kind(
-        events: &mut broadcast::Receiver<smithagents_core::event::Event>,
+        events: &mut broadcast::Receiver<helmsmith_protocol::event::Event>,
     ) -> EventKind {
         tokio::time::timeout(Duration::from_secs(5), events.recv())
             .await
@@ -2432,7 +2432,7 @@ mod tests {
     }
 
     async fn no_event_within(
-        events: &mut broadcast::Receiver<smithagents_core::event::Event>,
+        events: &mut broadcast::Receiver<helmsmith_protocol::event::Event>,
         within: Duration,
     ) -> bool {
         tokio::time::timeout(within, events.recv()).await.is_err()
@@ -2834,14 +2834,14 @@ mod tests {
 
     /// A `plugin_updated` of plugin `id`, as the bus carries one.
     fn plugin_updated(id: &str) -> EventKind {
-        EventKind::PluginUpdated(smithagents_core::plugin::PluginStatus {
+        EventKind::PluginUpdated(helmsmith_protocol::plugin::PluginStatus {
             id: id.to_owned(),
             name: id.to_owned(),
             version: "0.1.0".to_owned(),
             host: "in-process".to_owned(),
             builtin: true,
             enabled: true,
-            state: smithagents_core::plugin::PluginState::Ready,
+            state: helmsmith_protocol::plugin::PluginState::Ready,
             hosts: Vec::new(),
             secrets: Vec::new(),
             settings: Vec::new(),
@@ -3512,7 +3512,7 @@ mod tests {
         let last_turn = row.agents.and_then(|agents| agents.last_turn);
         assert_eq!(
             last_turn.map(|turn| turn.found),
-            Some(smithagents_core::sign_ins::TurnFound::Assigned)
+            Some(helmsmith_protocol::sign_ins::TurnFound::Assigned)
         );
         assert_eq!(row.state, SignInState::SignedIn);
         assert!(matches!(

@@ -10,8 +10,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, ElementId, IntoElement, ParentElement as _, Styled as _, Window,
 };
-use smithagents_core::feedback::effective_meta_repo;
-use smithagents_core::ids::RepoId;
+use helmsmith_protocol::feedback::effective_meta_repo;
+use helmsmith_protocol::ids::RepoId;
 
 use super::{IntentsPane, Paint};
 use crate::working_copies_vm::{

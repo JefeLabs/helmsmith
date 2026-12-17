@@ -4,8 +4,8 @@
 use std::fs;
 use std::path::Path;
 
-use smithagents_plugin_protocol::{HostMode, Manifest, SettingKind};
-use smithagents_plugins_tool::{pack, pack_fixtures_once, PackOptions};
+use helmsmith_plugin_protocol::{HostMode, Manifest, SettingKind};
+use helmsmith_plugins_tool::{pack, pack_fixtures_once, PackOptions};
 
 const FIXTURES: [&str; 2] = ["fixture-wasm", "fixture-wasm-fs"];
 
@@ -81,7 +81,7 @@ fn check_github(dir: &Path) {
     assert_eq!(manifest.hosts(), ["api.github.com"]);
     assert_eq!(manifest.commands()[0].name, "gh");
     assert_eq!(manifest.resources().len(), 4);
-    let entry = "smithagents_plugin_github_wasm.wasm";
+    let entry = "helmsmith_plugin_github_wasm.wasm";
     assert_eq!(manifest.entry(), Some(entry));
     // Everything but the entry line is the source file's text.
     let source = include_str!("../../../plugins/github/plugin.toml");
@@ -196,7 +196,7 @@ fn concurrent_packs_into_one_directory_both_succeed() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     names.sort();
-    let expected = vec!["plugin.toml", "smithagents_plugin_fixture_wasm.wasm"];
+    let expected = vec!["helmsmith_plugin_fixture_wasm.wasm", "plugin.toml"];
     assert_eq!(names, expected);
 }
 

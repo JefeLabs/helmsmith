@@ -1,5 +1,5 @@
 use super::*;
-use smithagents_core::intent::MAX_MORE_REPOS;
+use helmsmith_protocol::intent::MAX_MORE_REPOS;
 
 #[derive(Debug, thiserror::Error)]
 pub enum IntentError {

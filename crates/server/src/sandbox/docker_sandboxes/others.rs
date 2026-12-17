@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::ids::AgentId;
 
 use super::back::{save, Brought, Way, Whose, BUSY, FETCH_FAILED};
 use super::create::{exited_zero, git_args, InSandbox, NOT_COPIED};

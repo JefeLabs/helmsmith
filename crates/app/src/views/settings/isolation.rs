@@ -23,8 +23,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
     Window,
 };
-use smithagents_core::agent::Isolation;
-use smithagents_core::program::ProgramsStatus;
+use helmsmith_protocol::agent::Isolation;
+use helmsmith_protocol::program::ProgramsStatus;
 
 use super::agent_defaults::{menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL};
 use super::program_command::{failure_text, log_program_end};

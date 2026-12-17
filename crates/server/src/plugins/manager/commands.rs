@@ -14,10 +14,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::plugin::{InstallItem, InstallPlan, MissingCommand, AGENT_COMMAND_LOOKED_UP};
-use smithagents_plugin_host::{CommandState, InstallError, MissingReason};
-use smithagents_plugin_protocol::{AgentCommand, CommandDecl, IsolationCommand, Manifest};
+use helmsmith_plugin_host::{CommandState, InstallError, MissingReason};
+use helmsmith_plugin_protocol::{AgentCommand, CommandDecl, IsolationCommand, Manifest};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::plugin::{
+    InstallItem, InstallPlan, MissingCommand, AGENT_COMMAND_LOOKED_UP,
+};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -272,7 +274,7 @@ fn isolation_binding<'a>(
 }
 
 /// The state of the command `decl` of `manifest`: found and its version read
-/// ([`CommandFinder::check_with`](smithagents_plugin_host::CommandFinder::check_with)),
+/// ([`CommandFinder::check_with`](helmsmith_plugin_host::CommandFinder::check_with)),
 /// except a command an isolation binding names, which is never run here: it
 /// is `UnknownVersion` with its path when the finder finds it, else missing.
 /// The sandbox service runs it, with the tool's own environment (the
@@ -528,7 +530,7 @@ fn refusal(inner: &Inner, e: InstallError) -> ManagerError {
 }
 
 /// What installing the built-in plugin's command `name` would install now
-/// ([`smithagents_plugin_host::CommandFinder::install_plan`]), refused as
+/// ([`helmsmith_plugin_host::CommandFinder::install_plan`]), refused as
 /// [`install`] is before it installs anything. Takes no install lock, so
 /// during an install it answers what the lookups see then; logs nothing.
 /// Each item's name is cleaned as a label is.

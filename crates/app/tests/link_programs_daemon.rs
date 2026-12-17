@@ -17,15 +17,15 @@ use std::time::Duration;
 
 use common::remote::local_daemon;
 use common::{daemon_bin, fake_claude, init_repo, TestHome};
-use smithagents_app::link::{DaemonLink, LinkConfig, LinkError, ProgramCommands, SignInCommands};
-use smithagents_app::model::{Action, Connection};
-use smithagents_client::{ClientError, SpawnOptions};
-use smithagents_core::agent::{AddSourceControl, AgentProgram, Isolation};
-use smithagents_core::daemon::{lockfile_path, read_lockfile, DaemonInfo};
-use smithagents_core::event::EventKind;
-use smithagents_core::intent::{AgentDefaults, IsolationSettings};
-use smithagents_core::program::{EngineState, ImageState, ProgramsStatus};
-use smithagents_test_support::{FakeDocker, FakeDockerCall};
+use helmsmith_app::link::{DaemonLink, LinkConfig, LinkError, ProgramCommands, SignInCommands};
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_client::{ClientError, SpawnOptions};
+use helmsmith_protocol::agent::{AddSourceControl, AgentProgram, Isolation};
+use helmsmith_protocol::daemon::{lockfile_path, read_lockfile, DaemonInfo};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::intent::{AgentDefaults, IsolationSettings};
+use helmsmith_protocol::program::{EngineState, ImageState, ProgramsStatus};
+use helmsmith_test_support::{FakeDocker, FakeDockerCall};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::Receiver;
@@ -247,7 +247,7 @@ async fn a_programs_updated_after_the_connect_brings_the_status_again() {
         .unwrap_or_else(|e| panic!("the lockfile: {e}"))
         .unwrap_or_else(|| panic!("the daemon wrote no lockfile"));
     // Another client's Check: the status changes and the daemon says so.
-    smithagents_client::Client::new(&info)
+    helmsmith_client::Client::new(&info)
         .check_programs()
         .await
         .unwrap_or_else(|e| panic!("the check: {e}"));

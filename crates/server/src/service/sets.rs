@@ -6,10 +6,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use smithagents_core::agent::AgentCopy;
-use smithagents_core::feedback::FeedbackSettings;
-use smithagents_core::ids::{WorkSessionId, WorkingCopyId};
-use smithagents_core::intent::Intent;
+use helmsmith_protocol::agent::AgentCopy;
+use helmsmith_protocol::feedback::FeedbackSettings;
+use helmsmith_protocol::ids::{WorkSessionId, WorkingCopyId};
+use helmsmith_protocol::intent::Intent;
 
 use super::agents::{agent_branch, boxed_branch};
 use super::containers::Making;
@@ -199,7 +199,7 @@ impl AgentService {
     /// The usable ones have source control and a folder at their path, in
     /// the order they were added: `repo` first, then the others that can
     /// join ([`Self::joinable`]), at most
-    /// [`MAX_SET_COPIES`](smithagents_core::agent::MAX_SET_COPIES) (the
+    /// [`MAX_SET_COPIES`](helmsmith_protocol::agent::MAX_SET_COPIES) (the
     /// runtime's META among them, which a row that cannot be read, or a
     /// META left out, leaves unnamed). A repository whose row cannot be read
     /// is left out, and fails nothing. Each copy is cut from its

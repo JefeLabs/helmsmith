@@ -17,11 +17,11 @@ use std::time::Duration;
 
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use smithagents_client::{Client, ClientError};
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::program::ProgramsStatus;
-use smithagents_core::secrets::PointerInput;
-use smithagents_core::sign_ins::{SignInChoice, SignInsOverview};
+use helmsmith_client::{Client, ClientError};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::secrets::PointerInput;
+use helmsmith_protocol::sign_ins::{SignInChoice, SignInsOverview};
 use tokio::sync::mpsc;
 
 use super::{logged_client_error, programs, DaemonLink, LinkError, LIMITS_READ_TIMEOUT};

@@ -19,16 +19,16 @@ use common::operations::{
 use common::tools::github_status;
 use common::ui::open_shell_options;
 use gpui_kit::{Entity, TestAppContext};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::operations::{
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::operations::{
     moves_operations, OperationsModel, OperationsRead, MAX_CALLS_HELD, MAX_CALL_NEWS,
 };
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::ShellState;
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::AgentId;
-use smithagents_core::plugin::PluginState;
-use smithagents_core::prompt_operation::{CallStarter, CallState, OperationCall, OperationScope};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::plugin::PluginState;
+use helmsmith_protocol::prompt_operation::{CallStarter, CallState, OperationCall, OperationScope};
 
 #[test]
 fn a_load_sets_each_list_and_a_failed_one_stays_unknown() {

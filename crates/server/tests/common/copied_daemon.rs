@@ -16,9 +16,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use smithagents_client::{ensure_daemon_with, Client, EnsureError, SpawnOptions};
-use smithagents_core::daemon::read_lockfile;
-use smithagents_core::VERSION;
+use helmsmith_client::{ensure_daemon_with, Client, EnsureError, SpawnOptions};
+use helmsmith_protocol::daemon::read_lockfile;
+use helmsmith_protocol::VERSION;
 use tempfile::TempDir;
 
 /// How long a test waits for anything the daemon does.
@@ -47,7 +47,7 @@ impl CopiedDaemon {
         let tmp = tempfile::tempdir().unwrap();
         chmod(tmp.path(), 0o755);
         let bin = tmp.path().join("smithagentsd");
-        fs::copy(smithagents_test_support::daemon_bin(), &bin).unwrap();
+        fs::copy(helmsmith_test_support::daemon_bin(), &bin).unwrap();
         chmod(&bin, 0o755);
         let root = tmp.path().join("plugins");
         fs::create_dir(&root).unwrap();
@@ -64,7 +64,7 @@ impl CopiedDaemon {
         let no_work = tmp.path().join("no-work");
         let work: PathBuf = work.map_or(no_work, Path::to_path_buf);
         // No key of the shell that runs the tests reaches it.
-        let options = smithagents_test_support::without_shell_keys(&SpawnOptions {
+        let options = helmsmith_test_support::without_shell_keys(&SpawnOptions {
             args: vec![
                 "--claude-bin".into(),
                 tmp.path().join("no-claude").into(),
@@ -139,8 +139,8 @@ impl Drop for CopiedDaemon {
     /// mise.
     fn drop(&mut self) {
         stop_daemon(&self.home());
-        smithagents_test_support::no_program_looked_up(&self.home().join("run").join("daemon.log"));
-        smithagents_test_support::no_mise_installed(&self.home().join("run").join("daemon.log"));
+        helmsmith_test_support::no_program_looked_up(&self.home().join("run").join("daemon.log"));
+        helmsmith_test_support::no_mise_installed(&self.home().join("run").join("daemon.log"));
     }
 }
 

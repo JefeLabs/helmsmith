@@ -25,8 +25,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::ids::AgentId;
 use tokio::time::Instant;
 
 use self::back::{

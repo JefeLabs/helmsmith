@@ -1,10 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use helmsmith_protocol::agent::{Agent, ChatMessage, Isolation};
+use helmsmith_protocol::daemon::{DaemonVersion, ErrorBody, Health};
+use helmsmith_protocol::event::Event;
 use sha2::{Digest as _, Sha256};
-use smithagents_core::agent::{Agent, ChatMessage, Isolation};
-use smithagents_core::daemon::{DaemonVersion, ErrorBody, Health};
-use smithagents_core::event::Event;
 
 /// The repository's folder: the nearest folder above this crate that holds
 /// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
@@ -27,13 +27,13 @@ fn wire_schema_hash_matches_checked_in_schema() {
     let schema_bytes = fs::read(manifest.join("wire-schema.json")).unwrap();
     let digest = Sha256::digest(&schema_bytes);
     let expected: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
-    assert_eq!(smithagents_core::WIRE_SCHEMA_HASH, expected);
-    assert_eq!(smithagents_core::WIRE_SCHEMA_HASH.len(), 16);
+    assert_eq!(helmsmith_protocol::WIRE_SCHEMA_HASH, expected);
+    assert_eq!(helmsmith_protocol::WIRE_SCHEMA_HASH.len(), 16);
 
     let v = DaemonVersion::this_build();
     assert_eq!(
         v.schema_hash.as_deref(),
-        Some(smithagents_core::WIRE_SCHEMA_HASH)
+        Some(helmsmith_protocol::WIRE_SCHEMA_HASH)
     );
     assert_eq!(DaemonVersion::parse_line(&v.line()), Some(v));
 }
@@ -75,9 +75,9 @@ fn golden_wire_fixtures_deserialize_into_core_types() {
     assert_eq!(sandboxed.len(), 1);
     assert_eq!(
         sandboxed[0].sandbox,
-        Some(smithagents_core::sandbox::AgentSandbox {
-            provider: smithagents_core::sandbox::SandboxKind::StrandsBox,
-            policy: Some(smithagents_core::sandbox::BoxPolicy::Scoped),
+        Some(helmsmith_protocol::sandbox::AgentSandbox {
+            provider: helmsmith_protocol::sandbox::SandboxKind::StrandsBox,
+            policy: Some(helmsmith_protocol::sandbox::BoxPolicy::Scoped),
         })
     );
 
@@ -93,6 +93,6 @@ fn golden_wire_fixtures_deserialize_into_core_types() {
     let health: Health = serde_json::from_value(doc["health"].clone()).unwrap();
     assert_eq!(
         health.schema_hash.as_deref(),
-        Some(smithagents_core::WIRE_SCHEMA_HASH)
+        Some(helmsmith_protocol::WIRE_SCHEMA_HASH)
     );
 }

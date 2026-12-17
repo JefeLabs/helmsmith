@@ -39,10 +39,10 @@ use gpui_kit::{
     div, AnyElement, App, Context, ElementId, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
-use smithagents_core::agent::{Agent, DeliverAnswer, Isolation};
-use smithagents_core::hosts::PullRequestDraft;
-use smithagents_core::ids::AgentId;
-use smithagents_core::sandbox::SandboxRecordRow;
+use helmsmith_protocol::agent::{Agent, DeliverAnswer, Isolation};
+use helmsmith_protocol::hosts::PullRequestDraft;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::sandbox::SandboxRecordRow;
 
 use crate::deliver_vm::{
     can_deliver, delivery_vm, DeliveryVm, DELIVERING_LABEL, DELIVER_FAILED, DELIVER_LABEL,

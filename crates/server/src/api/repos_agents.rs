@@ -63,9 +63,9 @@ pub(super) async fn identify(
 /// that holds the token, as every answer does, and is never logged.
 pub(super) async fn health(State(s): State<AppState>) -> Json<Health> {
     Json(Health {
-        version: smithagents_core::VERSION.to_owned(),
-        protocol: smithagents_core::PROTOCOL,
-        schema_hash: Some(smithagents_core::WIRE_SCHEMA_HASH.to_owned()),
+        version: helmsmith_protocol::VERSION.to_owned(),
+        protocol: helmsmith_protocol::PROTOCOL,
+        schema_hash: Some(helmsmith_protocol::WIRE_SCHEMA_HASH.to_owned()),
         pid: std::process::id(),
         instance_id: (*s.instance_id).to_owned(),
         latest_seq: s.bus.latest_seq(),
@@ -86,7 +86,7 @@ pub(super) async fn add_repo(
         clone_from,
     } = json_body(&body)?;
     let choice = source_control.unwrap_or_default();
-    if choice == smithagents_core::agent::AddSourceControl::Clone {
+    if choice == helmsmith_protocol::agent::AddSourceControl::Clone {
         return add_clone(s, path, clone_from).await;
     }
     if clone_from.is_some() {
@@ -142,16 +142,20 @@ pub(super) const MATCH_QUERY: &str = "the query must be repository=<identity>&br
 pub(super) async fn repo_match(
     State(s): State<AppState>,
     uri: Uri,
-) -> Result<Json<smithagents_core::agent::RepoMatch>, ApiError> {
+) -> Result<Json<helmsmith_protocol::agent::RepoMatch>, ApiError> {
     let RepoMatchQuery { repository, branch } = axum::extract::Query::try_from_uri(&uri)
         .map(|q| q.0)
         .map_err(|_| ApiError::bad_request(MATCH_QUERY))?;
     let repository = match_param(
         repository,
         "repository",
-        smithagents_core::agent::MAX_REPOSITORY_BYTES,
+        helmsmith_protocol::agent::MAX_REPOSITORY_BYTES,
     )?;
-    let branch = match_param(branch, "branch", smithagents_core::agent::MAX_BRANCH_BYTES)?;
+    let branch = match_param(
+        branch,
+        "branch",
+        helmsmith_protocol::agent::MAX_BRANCH_BYTES,
+    )?;
     let found =
         crate::repo_identity::repo_match(&s.store, &repository.to_lowercase(), &branch).await?;
     Ok(Json(found))

@@ -4,19 +4,19 @@
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 
-use serde_json::Value;
-use sha2::{Digest, Sha256};
-use smithagents_core::action::{
-    Credential, PlannedRequest, RequestBody, RunPlan, StartRunsRequest,
-    MAX_CREDENTIAL_HEADER_BYTES, MAX_LINE_CHARS, MAX_SHOWN_BODY_BYTES, MAX_TARGET_ID_BYTES,
-};
-use smithagents_core::plugin::ResourceItem;
-use smithagents_plugin_host::{CallError, CallPurpose, HostServices, PlannedTarget};
-use smithagents_plugin_protocol::text::{hidden, keep_lines, line};
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_host::{CallError, CallPurpose, HostServices, PlannedTarget};
+use helmsmith_plugin_protocol::text::{hidden, keep_lines, line};
+use helmsmith_plugin_protocol::{
     ActionDecl, ActionPlan, ActionRequest, Auth, HttpError, HttpMethod, HttpRequest, Item,
     PluginError, Scope, MAX_SELECTION,
 };
+use helmsmith_protocol::action::{
+    Credential, PlannedRequest, RequestBody, RunPlan, StartRunsRequest,
+    MAX_CREDENTIAL_HEADER_BYTES, MAX_LINE_CHARS, MAX_SHOWN_BODY_BYTES, MAX_TARGET_ID_BYTES,
+};
+use helmsmith_protocol::plugin::ResourceItem;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use super::super::{clean_message, Inner, Managed, ManagerError, PluginBackend};
 use super::{command, NothingDone};
@@ -506,9 +506,9 @@ fn method_name(method: HttpMethod) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use helmsmith_plugin_github::GitHub;
+    use helmsmith_plugin_protocol::{HostApi, HttpResponse, LogLevel, Plugin};
     use serde_json::json;
-    use smithagents_plugin_github::GitHub;
-    use smithagents_plugin_protocol::{HostApi, HttpResponse, LogLevel, Plugin};
 
     #[test]
     fn a_body_is_cut_before_a_character_not_through_it() {
@@ -721,7 +721,7 @@ mod tests {
         let long = shown_with_header(&"v".repeat(MAX_LINE_CHARS + 1));
         let shown = &long.headers[0].1;
         assert_eq!(shown.chars().count(), MAX_LINE_CHARS);
-        assert!(shown.ends_with(smithagents_plugin_protocol::text::ELLIPSIS));
+        assert!(shown.ends_with(helmsmith_plugin_protocol::text::ELLIPSIS));
         assert!(long.hidden_characters);
         // White space collapsed or trimmed, which hides nothing: still not
         // what is sent.

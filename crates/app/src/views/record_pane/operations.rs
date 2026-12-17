@@ -14,7 +14,7 @@ use gpui_kit::{
     AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Styled as _, TestSupportExt as _, Window,
 };
-use smithagents_core::prompt_operation::{OperationScope, PromptOperation};
+use helmsmith_protocol::prompt_operation::{OperationScope, PromptOperation};
 
 use super::{RecordKey, RecordPanel, RECORD_OPERATIONS_ID};
 use crate::operations_vm::{placed, records_target, resource_operations, CalledOn};

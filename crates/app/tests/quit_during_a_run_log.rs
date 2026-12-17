@@ -19,12 +19,12 @@ use common::remote::{scripted_config, Asked, ScriptedRemote};
 use common::root::{offline_shells_asked, scripted_remote};
 use common::ui::allow_link_threads;
 use gpui_kit::TestAppContext;
+use helmsmith_app::views::workspaces::{CANCEL_COPY_ID, DAEMON_QUESTION_CONFIRM_ID};
+use helmsmith_app::workspaces::WorkspaceId;
+use helmsmith_client::remote::DaemonFound;
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
+use helmsmith_test_support::{log_capture, machine_check};
 use serde_json::json;
-use smithagents_app::views::workspaces::{CANCEL_COPY_ID, DAEMON_QUESTION_CONFIRM_ID};
-use smithagents_app::workspaces::WorkspaceId;
-use smithagents_client::remote::DaemonFound;
-use smithagents_core::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
-use smithagents_test_support::{log_capture, machine_check};
 
 /// Lab's id in the list this test writes.
 const LAB: &str = "8c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f";

@@ -28,7 +28,7 @@
 #   - anything else exits 0.
 #
 # With STAND_IN_WARM_UP set it exits 0 at once and writes nothing: a test
-# runs each copy so once, untimed (`smithagents_test_support::warm`), since
+# runs each copy so once, untimed (`helmsmith_test_support::warm`), since
 # macOS looks at a new file the first time it runs, which can take seconds,
 # and `gh auth status` gets 5 s. Only that warm-up sets the variable, on
 # that one run.

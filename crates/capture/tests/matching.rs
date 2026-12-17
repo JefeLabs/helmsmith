@@ -1,7 +1,7 @@
 //! Own-window matching, the capture check and the fake. Pure: nothing here
 //! lists windows or captures the screen.
 
-use smithagents_capture::{
+use helmsmith_capture::{
     checked, pick_window, test_pattern, CaptureError, Capturer, FakeCapturer, Frame, Screenshot,
     WindowInfo, WindowTarget, EMPTY_CAPTURE, WRONG_SIZE_CAPTURE,
 };
@@ -295,10 +295,10 @@ fn prefers_exact_window_id_over_identically_sized_windows_of_same_pid() {
 
 #[test]
 fn window_id_from_raw_extracts_xlib_xcb_win32_safely() {
+    use helmsmith_capture::window_id_from_raw;
     use raw_window_handle::{
         AppKitWindowHandle, RawWindowHandle, Win32WindowHandle, XcbWindowHandle, XlibWindowHandle,
     };
-    use smithagents_capture::window_id_from_raw;
     use std::num::{NonZeroIsize, NonZeroU32};
     use std::ptr::NonNull;
 

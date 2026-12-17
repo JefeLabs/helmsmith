@@ -133,7 +133,7 @@ pub(crate) const MAX_FILTERABLE: usize = 8;
 pub(crate) fn is_shown_text(s: &str, max: usize) -> bool {
     !s.trim().is_empty()
         && s.chars().count() <= max
-        && !s.chars().any(smithagents_plugin_sdk::text::hidden)
+        && !s.chars().any(helmsmith_plugin_sdk::text::hidden)
 }
 
 /// `Ok` if `text` may be shown; else the error naming `field`.
@@ -2609,7 +2609,7 @@ fn unknown_words(words: Option<&[String]>, known: &[&str]) -> Vec<String> {
         .into_iter()
         .flatten()
         .filter(|word| !known.contains(&word.as_str()))
-        .map(|word| smithagents_plugin_sdk::text::line(word, MAX_WORD_NOTE_CHARS))
+        .map(|word| helmsmith_plugin_sdk::text::line(word, MAX_WORD_NOTE_CHARS))
         .collect()
 }
 
@@ -2916,7 +2916,7 @@ fn push_unknown(out: &mut Vec<String>, path: &str) {
     if out.len() >= MAX_UNKNOWN_FIELD_NOTES {
         return;
     }
-    let clean = smithagents_plugin_sdk::text::line(path, MAX_UNKNOWN_FIELD_PATH_CHARS);
+    let clean = helmsmith_plugin_sdk::text::line(path, MAX_UNKNOWN_FIELD_PATH_CHARS);
     if !out.contains(&clean) {
         out.push(clean);
     }

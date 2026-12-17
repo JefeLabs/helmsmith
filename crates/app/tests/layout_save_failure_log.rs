@@ -16,10 +16,10 @@ mod common;
 
 use common::root::{engine_on, no_remote, offline_shells, open_root, NoWindowHost};
 use gpui_kit::TestAppContext;
-use smithagents_app::app_root::AppRootOptions;
-use smithagents_app::shell::Quit;
-use smithagents_app::view_models::LeftPaneMode;
-use smithagents_test_support::log_capture;
+use helmsmith_app::app_root::AppRootOptions;
+use helmsmith_app::shell::Quit;
+use helmsmith_app::view_models::LeftPaneMode;
+use helmsmith_test_support::log_capture;
 
 #[gpui_kit::test]
 fn a_failed_save_logs_the_io_kind_and_no_path_and_no_error_text(cx: &mut TestAppContext) {

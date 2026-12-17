@@ -59,12 +59,12 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _,
     WeakEntity, Window,
 };
-use smithagents_client::{ClientError, FeedbackFile};
-use smithagents_core::feedback::{
+use helmsmith_client::{ClientError, FeedbackFile};
+use helmsmith_protocol::feedback::{
     effective_meta_repo, FeedbackKind, FeedbackOutcome, FeedbackRequest, FeedbackTarget,
     FeedbackTargets, IdeaOptions, SendAs, SubmissionId,
 };
-use smithagents_core::ids::RepoId;
+use helmsmith_protocol::ids::RepoId;
 
 use super::card::cards;
 use super::{confirm, Confirmation, FeedbackPane, FeedbackScreen, Paint};
@@ -749,7 +749,7 @@ impl FeedbackPane {
                     repo_id: to.repo_id,
                     send_as: to.send_as,
                     idea: to.idea,
-                    app_version: smithagents_core::VERSION.to_owned(),
+                    app_version: helmsmith_protocol::VERSION.to_owned(),
                     platform: std::env::consts::OS.to_owned(),
                     attachments,
                     public_acknowledged: acknowledged,

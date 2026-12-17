@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::ids::AgentId;
 use tokio::time::Instant;
 
 use super::back::{

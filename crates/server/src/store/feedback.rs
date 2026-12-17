@@ -1,8 +1,8 @@
 //! Feedback submission persistence.
 
 use chrono::{DateTime, Utc};
-use smithagents_core::feedback::{FeedbackRequest, SubmissionId};
-use smithagents_core::ids::{IntentId, RepoId};
+use helmsmith_protocol::feedback::{FeedbackRequest, SubmissionId};
+use helmsmith_protocol::ids::{IntentId, RepoId};
 use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 

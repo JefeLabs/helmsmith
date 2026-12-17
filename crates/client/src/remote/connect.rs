@@ -77,7 +77,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
-use smithagents_core::daemon::{DaemonInfo, DaemonToken, DaemonVersion, HostInfo};
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken, DaemonVersion, HostInfo};
 
 use super::check::{version_order, DaemonFound, VersionOrder};
 use super::error::RemoteError;
@@ -87,7 +87,7 @@ use super::relay::{Relay, Upstream};
 use super::ssh::{Forward, Route};
 use crate::api::Client;
 use crate::error::ClientError;
-use smithagents_core::daemon::Health;
+use helmsmith_protocol::daemon::Health;
 
 /// Why the relay carries to an SSH port-forward rather than to HTTPS.
 #[derive(Debug, Clone, PartialEq, Eq)]

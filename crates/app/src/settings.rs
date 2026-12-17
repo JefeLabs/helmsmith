@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use smithagents_theme::state::AppearanceSettings;
+use helmsmith_theme::state::AppearanceSettings;
 
 pub const SETTINGS_FILE_NAME: &str = "app-settings.json";
 const FILE_NAME: &str = SETTINGS_FILE_NAME;

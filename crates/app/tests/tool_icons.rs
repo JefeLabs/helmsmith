@@ -24,14 +24,14 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::Root;
 use gpui_kit::AssetSource as _;
 use gpui_kit::{Entity, TestAppContext, WindowHandle};
-use smithagents_app::assets::AppAssets;
-use smithagents_app::link::ToolCommands;
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::tool_icons::{IconCache, ToolIcon};
-use smithagents_core::plugin::{IconRef, ToolInfo};
-use smithagents_plugin_host::{check_svg, IconError};
+use helmsmith_app::assets::AppAssets;
+use helmsmith_app::link::ToolCommands;
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::tool_icons::{IconCache, ToolIcon};
+use helmsmith_plugin_host::{check_svg, IconError};
+use helmsmith_protocol::plugin::{IconRef, ToolInfo};
 
 /// An icon file as a plugin ships it.
 const SVG: &[u8] =

@@ -1,5 +1,5 @@
 [package]
-name = "host-desktop"
+name = "helmsmith-desktop-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,8 +13,8 @@ name = "host-desktop"
 path = "src/main.rs"
 
 [dependencies]
-smithagents-app.workspace = true
-smithagents-core.workspace = true
+helmsmith-app.workspace = true
+helmsmith-protocol.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

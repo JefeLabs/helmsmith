@@ -26,34 +26,34 @@ use gpui_kit::{
     point, px, size, AppContext as _, ElementId, Entity, InputEvent as _, Modifiers, MouseButton,
     MouseDownEvent, MouseUpEvent, TestAppContext, WindowHandle,
 };
-use serde_json::{json, Value};
-use smithagents_app::app_root::{AppRoot, ShellFactory};
-use smithagents_app::feedback::draft::DraftStore;
-use smithagents_app::limits_vm::NO_READINGS_TEXT;
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::programs_vm::TRY_AGAIN_IN_SETTINGS_TEXT;
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::sign_ins_vm::{ASSIGN_GOES_ON_TEXT, SIGN_INS_NOT_SAID_TEXT};
-use smithagents_app::view_models::{LeftPaneMode, SettingsSection, NOT_CONNECTED_TEXT};
-use smithagents_app::views::intents::{intent_card_id, QUEUED_REASON_ID};
-use smithagents_app::views::rail::RailEntry;
-use smithagents_app::views::settings::{section_header_id, section_id};
-use smithagents_app::views::sign_ins::{
+use helmsmith_app::app_root::{AppRoot, ShellFactory};
+use helmsmith_app::feedback::draft::DraftStore;
+use helmsmith_app::limits_vm::NO_READINGS_TEXT;
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::programs_vm::TRY_AGAIN_IN_SETTINGS_TEXT;
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::sign_ins_vm::{ASSIGN_GOES_ON_TEXT, SIGN_INS_NOT_SAID_TEXT};
+use helmsmith_app::view_models::{LeftPaneMode, SettingsSection, NOT_CONNECTED_TEXT};
+use helmsmith_app::views::intents::{intent_card_id, QUEUED_REASON_ID};
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::views::settings::{section_header_id, section_id};
+use helmsmith_app::views::sign_ins::{
     assign_open_id, keep_it_id, renew_id, sign_in_row_id, sign_out_cancel_id, sign_out_open_id,
     sign_out_question_id, SignInPlace,
 };
-use smithagents_app::views::workspaces::{
+use helmsmith_app::views::workspaces::{
     CARD_ID, CARD_MARKER_ID, CARD_RUNTIME_ID, CARD_RUNTIME_MARKER_ID, CARD_RUNTIME_MARK_ID,
     CARD_SIGN_INS_ID, RUNTIME_INFO_ID, SIGN_INS_POPOVER_CHECK_ALL_ID, SIGN_INS_POPOVER_ERROR_ID,
     SIGN_INS_POPOVER_ID, SIGN_INS_POPOVER_RUNTIME_ID, SIGN_INS_POPOVER_SETTINGS_ID,
     SIGN_INS_POPOVER_UNKNOWN_ID,
 };
-use smithagents_core::agent::{AgentProgram, Repo, SourceControl};
-use smithagents_core::feedback::FeedbackSettings;
-use smithagents_core::ids::RepoId;
-use smithagents_core::intent::{IntentState, Phase};
-use smithagents_core::program::{HoldReason, ProgramState};
-use smithagents_core::sign_ins::{SignInChoice, SignInHoldReason, SignInState, SignInsOverview};
+use helmsmith_protocol::agent::{AgentProgram, Repo, SourceControl};
+use helmsmith_protocol::feedback::FeedbackSettings;
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::intent::{IntentState, Phase};
+use helmsmith_protocol::program::{HoldReason, ProgramState};
+use helmsmith_protocol::sign_ins::{SignInChoice, SignInHoldReason, SignInState, SignInsOverview};
+use serde_json::{json, Value};
 
 const CLAUDE: &str = "agents:claude_code";
 const VAULT: &str = "provider:fake-vault";

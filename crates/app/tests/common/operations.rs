@@ -13,17 +13,17 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use smithagents_app::link::{LinkError, OperationCommands};
-use smithagents_app::model::{Action, ShellModel};
-use smithagents_app::operations::{OperationsModel, OperationsRead};
-use smithagents_app::plugins_model::PluginsModel;
-use smithagents_client::ClientError;
-use smithagents_core::agent::{AgentProgram, Isolation, Repo};
-use smithagents_core::ids::{OperationCallId, RepoId};
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::monitor::{Alert, AlertRecord, Monitor, MonitorKind, MonitorTarget};
-use smithagents_core::plugin::{PluginStatus, RecordRef, ResourceStatus};
-use smithagents_core::prompt_operation::{
+use helmsmith_app::link::{LinkError, OperationCommands};
+use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_app::operations::{OperationsModel, OperationsRead};
+use helmsmith_app::plugins_model::PluginsModel;
+use helmsmith_client::ClientError;
+use helmsmith_protocol::agent::{AgentProgram, Isolation, Repo};
+use helmsmith_protocol::ids::{OperationCallId, RepoId};
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::monitor::{Alert, AlertRecord, Monitor, MonitorKind, MonitorTarget};
+use helmsmith_protocol::plugin::{PluginStatus, RecordRef, ResourceStatus};
+use helmsmith_protocol::prompt_operation::{
     CallPreview, CallStarter, CallState, CallTarget, CapSetting, MonitorFollowUp,
     NewPromptOperation, OnAlert, OperationAppliesTo, OperationCall, OperationCallsQuery,
     OperationCaps, OperationOutcome, OperationScope, OperationTarget, PromptOperation,

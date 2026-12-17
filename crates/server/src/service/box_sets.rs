@@ -6,9 +6,9 @@
 use std::path::PathBuf;
 
 use chrono::Utc;
-use smithagents_core::agent::{Agent, AgentCopy, AgentState, Isolation, Repo};
-use smithagents_core::ids::{RepoId, WorkingCopyId};
-use smithagents_core::sandbox::SandboxKind;
+use helmsmith_protocol::agent::{Agent, AgentCopy, AgentState, Isolation, Repo};
+use helmsmith_protocol::ids::{RepoId, WorkingCopyId};
+use helmsmith_protocol::sandbox::SandboxKind;
 
 use super::containers::DAEMON_STOPPING;
 use super::sandbox_sets::unguarded_in;

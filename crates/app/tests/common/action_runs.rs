@@ -4,13 +4,13 @@
 //! run. Every value is made up.
 
 use chrono::{DateTime, TimeDelta, Utc};
-use smithagents_app::model::Action;
-use smithagents_core::action::{
+use helmsmith_app::model::Action;
+use helmsmith_protocol::action::{
     ActionRun, Actor, Credential, PlannedRequest, RequestBody, RunOutcome, RunPlan, RunState,
     RunStep, RunTarget, StepKind,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{ActionBatchId, ActionRunId};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
 
 /// When every run these helpers build was proposed.
 pub const RUN_TIME: &str = "2026-12-02T09:00:00Z";

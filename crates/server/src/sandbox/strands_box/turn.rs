@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::ids::AgentId;
 
 use super::profile::{box_line_text, profile_name};
 use crate::sandbox::{SandboxRun, StderrLine, StderrSorter};

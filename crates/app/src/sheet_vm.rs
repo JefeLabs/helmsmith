@@ -14,13 +14,13 @@
 //! each secret; no value of one is in a plan, and none is shown.
 
 use chrono::FixedOffset;
-use smithagents_core::action::{
+use helmsmith_protocol::action::{
     ActionRun, PlannedRequest, RequestBody, RunApproval, RunPlan, StepKind,
     MAX_CREDENTIAL_HEADER_BYTES, MAX_LINE_CHARS, MAX_SHOWN_ARG_CHARS, MAX_SHOWN_BODY_BYTES,
     MAX_SHOWN_CWD_CHARS,
 };
-use smithagents_core::ids::{ActionBatchId, ActionRunId};
-use smithagents_core::text::keep_lines;
+use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
+use helmsmith_protocol::text::keep_lines;
 
 use crate::action_runs::ActionRunsModel;
 use crate::action_runs_vm::{action_label, record_text};
@@ -50,7 +50,7 @@ pub const MAX_DRAWN_PATH_CHARS: usize = 4096;
 /// The most characters of a body's text: what the daemon shows of a body.
 pub const MAX_DRAWN_BODY_CHARS: usize = MAX_SHOWN_BODY_BYTES;
 /// The most arguments of a command the sheet draws.
-pub const MAX_DRAWN_ARGS: usize = smithagents_core::action::MAX_COMMAND_ARGS;
+pub const MAX_DRAWN_ARGS: usize = helmsmith_protocol::action::MAX_COMMAND_ARGS;
 /// The most characters of a command's program.
 pub const MAX_DRAWN_PROGRAM_CHARS: usize = 128;
 

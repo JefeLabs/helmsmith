@@ -22,59 +22,59 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use chrono::{FixedOffset, TimeDelta, Utc};
-use http_body_util::BodyExt;
-use serde_json::{json, Value};
-use smithagents_core::agent::{Agent, AgentProgram, Isolation, Repo, SourceControl};
-use smithagents_core::event::Event;
-use smithagents_core::hosts::remote_identity;
-use smithagents_core::ids::{AlertId, IntentId, OperationCallId, RepoId};
-use smithagents_core::intent::{AgentDefaults, IntentFilter, IntentState, IsolationSettings};
-use smithagents_core::monitor::{AlertLevel, MonitorKind, MonitorTarget, NewMonitor};
-use smithagents_core::plugin::RecordRef;
-use smithagents_core::prompt_operation::{
+use helmsmith_plugin_host::{
+    CommandFinder, CommandOverride, LinkedRuntime, OverrideTo, PluginRuntime, Secret, StaticSecrets,
+};
+use helmsmith_plugin_protocol::{
+    HostApi, Item, Manifest, Plugin, PluginError, SyncPage, SyncRequest,
+};
+use helmsmith_protocol::agent::{Agent, AgentProgram, Isolation, Repo, SourceControl};
+use helmsmith_protocol::event::Event;
+use helmsmith_protocol::hosts::remote_identity;
+use helmsmith_protocol::ids::{AlertId, IntentId, OperationCallId, RepoId};
+use helmsmith_protocol::intent::{AgentDefaults, IntentFilter, IntentState, IsolationSettings};
+use helmsmith_protocol::monitor::{AlertLevel, MonitorKind, MonitorTarget, NewMonitor};
+use helmsmith_protocol::plugin::RecordRef;
+use helmsmith_protocol::prompt_operation::{
     CallStarter, CallState, CallTarget, CapSetting, NewPromptOperation, OperationAppliesTo,
     OperationCall, OperationCallRequest, OperationCallsQuery, OperationOutcome, OperationScope,
     OperationTarget, PromptOperation,
 };
-use smithagents_core::sandbox::{SandboxKind, SandboxSettings};
-use smithagents_plugin_host::{
-    CommandFinder, CommandOverride, LinkedRuntime, OverrideTo, PluginRuntime, Secret, StaticSecrets,
-};
-use smithagents_plugin_protocol::{
-    HostApi, Item, Manifest, Plugin, PluginError, SyncPage, SyncRequest,
-};
-use smithagents_server::api::{router, AppState};
-use smithagents_server::engine::check::BUILT_IMAGE;
-use smithagents_server::engine::lookup::EngineLookup;
-use smithagents_server::engine::ContainerEngine;
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::feedback::FeedbackService;
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::harness::{HarnessEvent, TurnRequest};
-use smithagents_server::intents::{IntentService, IntentServiceConfig};
-use smithagents_server::limits::{
+use helmsmith_protocol::sandbox::{SandboxKind, SandboxSettings};
+use helmsmith_server::api::{router, AppState};
+use helmsmith_server::engine::check::BUILT_IMAGE;
+use helmsmith_server::engine::lookup::EngineLookup;
+use helmsmith_server::engine::ContainerEngine;
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::feedback::FeedbackService;
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::harness::{HarnessEvent, TurnRequest};
+use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::limits::{
     FixedClock, LimitsMonitor, ScriptedProbe, SystemClock, WallClock as _,
 };
-use smithagents_server::monitors::MonitorService;
-use smithagents_server::operations::{
+use helmsmith_server::monitors::MonitorService;
+use helmsmith_server::operations::{
     gather, AutomaticRuns, Gather, Gathered, OperationError, OperationService,
 };
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
     DOCKER_SANDBOXES_PLUGIN_ID, STRANDS_BOX_PLUGIN_ID,
 };
-use smithagents_server::programs::{ProgramService, ProgramServiceHandle};
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::sandbox::fake::FakeSandbox;
-use smithagents_server::sandbox::machine::Machine;
-use smithagents_server::sandbox::service::{SandboxConfig, SandboxService};
-use smithagents_server::sandbox::SandboxAdapters;
-use smithagents_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, SecretsService};
-use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::{AlertsQuery, Store, StoredMonitor};
-use smithagents_server::tasks::TaskScope;
-use smithagents_test_support::FakeDocker;
+use helmsmith_server::programs::{ProgramService, ProgramServiceHandle};
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::sandbox::fake::FakeSandbox;
+use helmsmith_server::sandbox::machine::Machine;
+use helmsmith_server::sandbox::service::{SandboxConfig, SandboxService};
+use helmsmith_server::sandbox::SandboxAdapters;
+use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, SecretsService};
+use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::{AlertsQuery, Store, StoredMonitor};
+use helmsmith_server::tasks::TaskScope;
+use helmsmith_test_support::FakeDocker;
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
 use tempfile::TempDir;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
@@ -473,7 +473,7 @@ async fn memory() -> Store {
 
 /// The same with a program service whose holds are kept: a stand-in `claude`
 /// that answers `--version` only (its guard line in its second line, warmed
-/// through `smithagents_test_support`), found by a `CommandFinder` of the
+/// through `helmsmith_test_support`), found by a `CommandFinder` of the
 /// test's own folder.
 pub async fn ops_fixture_with_programs() -> OpsFx {
     let setup = Setup {
@@ -581,12 +581,12 @@ async fn make_repo(store: &Store, tmp: &TempDir, name: &str, origin: &str, added
 
 /// `<tmp>/program-bin`, holding a stand-in `claude` that answers `--version`
 /// only (its guard line in its second line, warmed through
-/// `smithagents_test_support`).
+/// `helmsmith_test_support`).
 fn stand_in_claude(tmp: &TempDir) -> PathBuf {
     let bin = tmp.path().join("program-bin");
     std::fs::create_dir(&bin).unwrap_or_else(|e| panic!("no program folder: {e}"));
     let claude = bin.join("claude");
-    smithagents_test_support::shell_script(
+    helmsmith_test_support::shell_script(
         &claude,
         "if [ \"$1\" = \"--version\" ]; then echo '2.1.332 (Claude Code)'; fi",
     );

@@ -29,15 +29,15 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use reqwest::Method;
-use serde_json::{json, Value};
-use smithagents_client::{Client, ClientError, SpawnOptions};
-use smithagents_core::daemon::{read_lockfile, DaemonToken};
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::plugin::{PluginState, PluginStatus};
-use smithagents_core::secrets::{
+use helmsmith_client::{Client, ClientError, SpawnOptions};
+use helmsmith_protocol::daemon::{read_lockfile, DaemonToken};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::plugin::{PluginState, PluginStatus};
+use helmsmith_protocol::secrets::{
     FileState, PointerInput, SecretOrigin, SecretState, SecretStatus, SecretsOverview,
 };
+use reqwest::Method;
+use serde_json::{json, Value};
 
 use common::{
     chmod, daemon_bin, ensure_ready, install_plugin, shell_script, stop_daemon, TestHome,

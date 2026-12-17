@@ -3,7 +3,7 @@
 //! no running plugin.
 
 use chrono::{DateTime, Utc};
-use smithagents_plugin_protocol::{MonitorDecl, ResourceDecl};
+use helmsmith_plugin_protocol::{MonitorDecl, ResourceDecl};
 
 use crate::plugins::PluginManager;
 

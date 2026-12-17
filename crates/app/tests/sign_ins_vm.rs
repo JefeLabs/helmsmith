@@ -13,16 +13,16 @@ mod sign_ins_fixture;
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
-use sign_ins_fixture::{claude_row, held, now, overview, sign_ins_overview};
-use smithagents_app::link::AssignStep;
-use smithagents_app::secrets_vm::{StateTone, CHECKING_LABEL, CHECK_NOW_LABEL};
-use smithagents_app::sign_ins_vm::*;
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::secrets::PointerInput;
-use smithagents_core::sign_ins::{
+use helmsmith_app::link::AssignStep;
+use helmsmith_app::secrets_vm::{StateTone, CHECKING_LABEL, CHECK_NOW_LABEL};
+use helmsmith_app::sign_ins_vm::*;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::secrets::PointerInput;
+use helmsmith_protocol::sign_ins::{
     Account, AgentsSignIn, EndsBy, HowToSignIn, HowToSignOut, LastTurn, SignIn, SignInChoice,
     SignInHoldReason, SignInKind, SignInState, SignInsOverview, TurnFound,
 };
+use sign_ins_fixture::{claude_row, held, now, overview, sign_ins_overview};
 
 fn zone() -> FixedOffset {
     FixedOffset::east_opt(0).unwrap_or_else(|| panic!("no zone"))
@@ -931,9 +931,9 @@ fn a_sign_out_with_nothing_to_show_is_not_offered() {
 #[test]
 fn a_row_with_no_program_has_no_form_and_sends_nothing() {
     let plugin = plugin_row("example", SignInState::SignedIn);
-    assert_eq!(smithagents_app::sign_ins_vm::assign_start(&plugin), None);
+    assert_eq!(helmsmith_app::sign_ins_vm::assign_start(&plugin), None);
     assert_eq!(
-        smithagents_app::sign_ins_vm::assign_form(&plugin, AssignChoice::Machine),
+        helmsmith_app::sign_ins_vm::assign_form(&plugin, AssignChoice::Machine),
         None
     );
     let ask = AssignWanted {
@@ -965,8 +965,8 @@ fn the_where_line_says_where_to_run_it() {
 
 #[test]
 fn the_runtimes_place_gives_the_where() {
-    use smithagents_app::workspaces::{Place, Runtime, RuntimeId, RuntimeShape, SshRuntime};
-    use smithagents_client::remote::Destination;
+    use helmsmith_app::workspaces::{Place, Runtime, RuntimeId, RuntimeShape, SshRuntime};
+    use helmsmith_client::remote::Destination;
 
     assert_eq!(where_of(None), Where::ThisComputer);
     let runtime = |place| Runtime {
@@ -1387,14 +1387,14 @@ fn form_row(program: AgentProgram, choice: SignInChoice, variables: &[&str]) -> 
 // The forms of the rows below are those of an agents row: these stand in for
 // the library's, which answer none for a row with no program.
 fn assign_form(row: &SignIn, chosen: AssignChoice) -> AssignFormVm {
-    match smithagents_app::sign_ins_vm::assign_form(row, chosen) {
+    match helmsmith_app::sign_ins_vm::assign_form(row, chosen) {
         Some(form) => form,
         None => panic!("the row has no program, so no form"),
     }
 }
 
 fn assign_start(row: &SignIn) -> AssignChoice {
-    match smithagents_app::sign_ins_vm::assign_start(row) {
+    match helmsmith_app::sign_ins_vm::assign_start(row) {
         Some(choice) => choice,
         None => panic!("the row has no program, so no start"),
     }
@@ -1407,7 +1407,7 @@ const SHARED_MACHINE: &str =
 
 #[test]
 fn the_assign_form_says_what_each_choice_does() {
-    use smithagents_app::secrets_vm::COMMAND_BY_HAND_NOTE;
+    use helmsmith_app::secrets_vm::COMMAND_BY_HAND_NOTE;
     use AgentProgram::*;
     use AssignChoice::*;
 
@@ -1488,7 +1488,7 @@ fn the_assign_form_says_what_each_choice_does() {
 
 #[test]
 fn the_form_of_codex_and_agy_says_what_each_choice_does() {
-    use smithagents_app::secrets_vm::COMMAND_BY_HAND_NOTE;
+    use helmsmith_app::secrets_vm::COMMAND_BY_HAND_NOTE;
     use AgentProgram::*;
     use AssignChoice::*;
 

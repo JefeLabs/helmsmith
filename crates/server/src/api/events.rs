@@ -158,7 +158,7 @@ pub(super) fn written(write: Result<Result<(), axum::Error>, tokio::time::error:
 /// which would resume into the same event.
 pub(super) async fn send_event(
     socket: &mut WebSocket,
-    event: &smithagents_core::event::Event,
+    event: &helmsmith_protocol::event::Event,
 ) -> Result<(), axum::Error> {
     let text = match serde_json::to_string(event) {
         Ok(text) => text,

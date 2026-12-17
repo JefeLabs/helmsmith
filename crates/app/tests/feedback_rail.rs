@@ -19,15 +19,15 @@ use gpui_kit::{
     point, px, AppContext as _, Background, ElementId, Entity, MouseButton, Pixels, Point, Role,
     TestAppContext, VisualTestContext, WindowHandle,
 };
-use smithagents_app::app_state::AppStateStore;
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::view_models::SettingsSection;
-use smithagents_app::views::agents::agent_row_id;
-use smithagents_app::views::feedback::{FEEDBACK_TITLE_ID, HOLD_RING_ID};
-use smithagents_app::views::rail::RailEntry;
-use smithagents_app::views::settings::{REPO_PATH_INPUT_ID, SETTINGS_TITLE_ID};
-use smithagents_capture::CaptureError;
+use helmsmith_app::app_state::AppStateStore;
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::view_models::SettingsSection;
+use helmsmith_app::views::agents::agent_row_id;
+use helmsmith_app::views::feedback::{FEEDBACK_TITLE_ID, HOLD_RING_ID};
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::views::settings::{REPO_PATH_INPUT_ID, SETTINGS_TITLE_ID};
+use helmsmith_capture::CaptureError;
 
 fn frame(cx: &mut TestAppContext, window: WindowHandle<Root>) {
     cx.run_until_parked();

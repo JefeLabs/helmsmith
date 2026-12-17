@@ -10,7 +10,7 @@ use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use smithagents_plugin_protocol::{CommandDecl, PluginId};
+use helmsmith_plugin_protocol::{CommandDecl, PluginId};
 use tokio::io::AsyncReadExt;
 
 use crate::commands::{run_error, CommandRunError, ProviderAnswer};

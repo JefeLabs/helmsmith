@@ -1,7 +1,7 @@
 //! Parts the tests of the parts and of the store build, every path under
 //! `/work/`.
 
-use smithagents_core::parts::{
+use helmsmith_protocol::parts::{
     FilePatch, LinkMeta, LinkType, Notice, NoticeMeta, NoticeSeverity, ResourceLink, ToolCall,
     ToolCallContent, ToolCallMeta, ToolKind, ToolStatus,
 };

@@ -50,15 +50,15 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::future::Either;
 use futures::stream::{self, StreamExt};
-use smithagents_core::event::EventKind;
-use smithagents_core::secrets::{
+use helmsmith_plugin_host::{
+    CommandFinder, Secret, SecretError, SecretSource, Unresolved, NOTHING_CONFIGURED,
+};
+use helmsmith_plugin_protocol::{CommandDecl, Manifest, PluginId, SecretDecl};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::secrets::{
     AgentVariable, PluginSecrets, PointerInput, SecretOrigin, SecretState, SecretStatus,
     SecretsOverview, UnusedEntry,
 };
-use smithagents_plugin_host::{
-    CommandFinder, Secret, SecretError, SecretSource, Unresolved, NOTHING_CONFIGURED,
-};
-use smithagents_plugin_protocol::{CommandDecl, Manifest, PluginId, SecretDecl};
 
 use self::agent_env::push_credential_unresolved;
 /// What the daemon's log gives for an agent environment that could not be

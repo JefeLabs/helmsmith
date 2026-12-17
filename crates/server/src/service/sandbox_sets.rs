@@ -4,10 +4,10 @@
 //! rows have no path and no git entry.
 
 use chrono::Utc;
-use smithagents_core::agent::{Agent, AgentState, Isolation, MAX_BRANCH_BYTES};
-use smithagents_core::ids::WorkingCopyId;
-use smithagents_core::intent::Intent;
-use smithagents_core::sandbox::SandboxKind;
+use helmsmith_protocol::agent::{Agent, AgentState, Isolation, MAX_BRANCH_BYTES};
+use helmsmith_protocol::ids::WorkingCopyId;
+use helmsmith_protocol::intent::Intent;
+use helmsmith_protocol::sandbox::SandboxKind;
 
 use super::agents::{opts_allow_a_session_set, works_in_a_session_set};
 use super::containers::DAEMON_STOPPING;
@@ -58,7 +58,7 @@ impl AgentService {
     pub(crate) async fn plan_sandbox_intent_set(
         &self,
         intent: &Intent,
-        primary: &smithagents_core::agent::Repo,
+        primary: &helmsmith_protocol::agent::Repo,
         base: Option<&str>,
     ) -> Result<Option<SetPlan>, ServiceError> {
         if !self.set_may_hold_others(intent).await {
@@ -73,7 +73,7 @@ impl AgentService {
         let rows = self.inner.store.copies_of_unit(unit).await?;
         let names = copy_names(&members, &stored_names(&rows));
         refuse_colon_names(names.iter().map(String::as_str))?;
-        let pairs: Vec<(&str, &smithagents_core::agent::Repo)> = members
+        let pairs: Vec<(&str, &helmsmith_protocol::agent::Repo)> = members
             .iter()
             .zip(&names)
             .map(|(member, name)| (name.as_str(), &member.repo))
@@ -209,7 +209,7 @@ impl AgentService {
     /// The store's; the colon's refusal.
     pub(super) async fn plan_sandbox_session_set(
         &self,
-        repo_id: smithagents_core::ids::RepoId,
+        repo_id: helmsmith_protocol::ids::RepoId,
         opts: &CreateAgentOptions,
         commit: Option<&FromCommit>,
     ) -> Result<Option<SetPlan>, ServiceError> {
@@ -442,7 +442,7 @@ impl AgentService {
         opts: &CreateAgentOptions,
         held: &Held,
         agent: &Agent,
-    ) -> Result<Vec<smithagents_core::agent::AgentCopy>, ServiceError> {
+    ) -> Result<Vec<helmsmith_protocol::agent::AgentCopy>, ServiceError> {
         let rows: Vec<NewCopy> = plan
             .members
             .iter()

@@ -8,45 +8,45 @@ use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use futures::StreamExt;
-use http_body_util::BodyExt;
-use serde_json::{json, Value};
-use smithagents_core::agent::{
+use helmsmith_plugin_host::{CommandFinder, Secret, StaticSecrets};
+use helmsmith_protocol::agent::{
     Agent, AgentProgram, ChatMessage, Repo, Role, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{AgentId, MessageId};
-use smithagents_core::limits::{DiskReading, MemoryReading, GIB};
-use smithagents_core::palette::palette;
-use smithagents_core::parts::{EntryStatus, PartKind};
-use smithagents_core::program::HoldReason;
-use smithagents_core::sandbox::{RecordState, RecordSummary, SandboxKind};
-use smithagents_plugin_host::{CommandFinder, Secret, StaticSecrets};
-use smithagents_server::api::{router, AppState};
-use smithagents_server::engine::check::{BUILT_IMAGE, NOT_RUNNING};
-use smithagents_server::engine::image::{build_args, DOCKERFILE};
-use smithagents_server::engine::lookup::EngineLookup;
-use smithagents_server::engine::ContainerEngine;
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::feedback::FeedbackService;
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::harness::{
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, MessageId};
+use helmsmith_protocol::limits::{DiskReading, MemoryReading, GIB};
+use helmsmith_protocol::palette::palette;
+use helmsmith_protocol::parts::{EntryStatus, PartKind};
+use helmsmith_protocol::program::HoldReason;
+use helmsmith_protocol::sandbox::{RecordState, RecordSummary, SandboxKind};
+use helmsmith_server::api::{router, AppState};
+use helmsmith_server::engine::check::{BUILT_IMAGE, NOT_RUNNING};
+use helmsmith_server::engine::image::{build_args, DOCKERFILE};
+use helmsmith_server::engine::lookup::EngineLookup;
+use helmsmith_server::engine::ContainerEngine;
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::feedback::FeedbackService;
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::harness::{
     HarnessEvent, KeySource, PartEvent, Refusal, SignInReading, TodoChange,
 };
-use smithagents_server::intents::{IntentService, IntentServiceConfig};
-use smithagents_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
-use smithagents_server::program_hold::HoldRecord;
-use smithagents_server::programs::ProgramService;
-use smithagents_server::queue::{Scheduler, SchedulerHandle};
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::secrets::{AgentEnv, AgentEnvSource, SecretsService};
-use smithagents_server::service::{
+use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
+use helmsmith_server::program_hold::HoldRecord;
+use helmsmith_server::programs::ProgramService;
+use helmsmith_server::queue::{Scheduler, SchedulerHandle};
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, SecretsService};
+use helmsmith_server::service::{
     AgentService, AgentServiceConfig, BUILD_NEEDS_CONTAINERS, IMAGE_BUILDING,
 };
-use smithagents_server::store::{NewSandboxRecord, Store};
-use smithagents_server::tasks::TaskScope;
-use smithagents_test_support::FakeDocker;
+use helmsmith_server::store::{NewSandboxRecord, Store};
+use helmsmith_server::tasks::TaskScope;
+use helmsmith_test_support::FakeDocker;
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
 use tempfile::TempDir;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
@@ -85,7 +85,7 @@ impl SwitchedEnv {
 impl AgentEnvSource for SwitchedEnv {
     async fn container_git(
         &self,
-    ) -> Result<Option<smithagents_server::secrets::GitCredential>, String> {
+    ) -> Result<Option<helmsmith_server::secrets::GitCredential>, String> {
         Ok(None)
     }
 
@@ -481,8 +481,8 @@ async fn health_returns_version_and_counts() {
     let fx = default_fx().await;
     let (status, body) = fx.call(Method::GET, "/v1/health", None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["version"], smithagents_core::VERSION);
-    assert_eq!(body["protocol"], smithagents_core::PROTOCOL);
+    assert_eq!(body["version"], helmsmith_protocol::VERSION);
+    assert_eq!(body["protocol"], helmsmith_protocol::PROTOCOL);
     assert_eq!(body["pid"], std::process::id());
     assert_eq!(body["running_agents"], 0);
     assert_eq!(body["ws_clients"], 0);
@@ -649,7 +649,7 @@ async fn a_repository_is_added_plain_unless_the_request_says_git() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{route}: {answer}");
         assert_error(&answer, "bad_request");
     }
-    let unknown = format!("/v1/repos/{}", smithagents_core::ids::RepoId::new());
+    let unknown = format!("/v1/repos/{}", helmsmith_protocol::ids::RepoId::new());
     let (status, answer) = fx
         .call(
             Method::PATCH,
@@ -702,7 +702,7 @@ async fn create_agent_unknown_repo_is_404() {
         .call(
             Method::POST,
             "/v1/agents",
-            Some(json!({ "repo_id": smithagents_core::ids::RepoId::new() })),
+            Some(json!({ "repo_id": helmsmith_protocol::ids::RepoId::new() })),
         )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -746,7 +746,7 @@ async fn deliver_is_a_route_and_refuses_a_worktree_agent() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     // Through the client the daemon's refusal arrives as its code.
     let addr = fx.serve().await;
-    let client = smithagents_client::Client::new(&smithagents_core::daemon::DaemonInfo {
+    let client = helmsmith_client::Client::new(&helmsmith_protocol::daemon::DaemonInfo {
         pid: std::process::id(),
         port: addr.port(),
         token: TOKEN.into(),
@@ -754,7 +754,7 @@ async fn deliver_is_a_route_and_refuses_a_worktree_agent() {
         tls: None,
     });
     match client.deliver_agent(agent.id).await {
-        Err(smithagents_client::ClientError::Api { status, code, .. }) => {
+        Err(helmsmith_client::ClientError::Api { status, code, .. }) => {
             assert_eq!((status, code.as_str()), (409, "needs_container"));
         }
         other => panic!("expected the daemon's refusal, got {other:?}"),
@@ -826,7 +826,7 @@ async fn the_close_takes_an_optional_body() {
     assert_eq!(status, StatusCode::NO_CONTENT, "{{}} is the default");
     let fourth = fx.create_agent(&repo).await;
     let addr = fx.serve().await;
-    let client = smithagents_client::Client::new(&smithagents_core::daemon::DaemonInfo {
+    let client = helmsmith_client::Client::new(&helmsmith_protocol::daemon::DaemonInfo {
         pid: std::process::id(),
         port: addr.port(),
         token: TOKEN.into(),
@@ -1291,7 +1291,7 @@ const PANIC_HELD: &str = "ghp_a1ApiPanicFake5ecret00000000000000000";
 impl AgentEnvSource for PanickingEnv {
     async fn container_git(
         &self,
-    ) -> Result<Option<smithagents_server::secrets::GitCredential>, String> {
+    ) -> Result<Option<helmsmith_server::secrets::GitCredential>, String> {
         Ok(None)
     }
 
@@ -1571,10 +1571,7 @@ async fn lagging_client_is_closed_with_reason_lagged() {
 
 // --------------------------------------------------------------- intents
 
-fn pass1(
-    title: &str,
-    questions: usize,
-) -> Result<Value, smithagents_server::harness::HarnessError> {
+fn pass1(title: &str, questions: usize) -> Result<Value, helmsmith_server::harness::HarnessError> {
     let questions: Vec<Value> = (1..=questions)
         .map(|n| {
             json!({
@@ -1591,7 +1588,7 @@ fn pass1(
     }))
 }
 
-fn pass2(deps: &[Value]) -> Result<Value, smithagents_server::harness::HarnessError> {
+fn pass2(deps: &[Value]) -> Result<Value, helmsmith_server::harness::HarnessError> {
     let deps: Vec<Value> = deps
         .iter()
         .map(|d| json!({"intent_id": d, "reason": "it must land first"}))
@@ -1696,7 +1693,7 @@ impl Fx {
 #[tokio::test]
 async fn intent_routes_require_a_token() {
     let fx = default_fx().await;
-    let id = smithagents_core::ids::IntentId::new();
+    let id = helmsmith_protocol::ids::IntentId::new();
     for (method, uri) in [
         (Method::POST, "/v1/intents".to_owned()),
         (Method::GET, "/v1/intents".to_owned()),
@@ -1756,7 +1753,7 @@ async fn create_get_list_and_versions() {
             Method::GET,
             &format!(
                 "/v1/intents?repo_id={}",
-                smithagents_core::ids::RepoId::new()
+                helmsmith_protocol::ids::RepoId::new()
             ),
             None,
         )
@@ -1797,8 +1794,8 @@ async fn patch_updates_content() {
 #[tokio::test]
 async fn unknown_ids_are_404_and_bad_uuids_400() {
     let fx = default_fx().await;
-    let id = smithagents_core::ids::IntentId::new();
-    let other = smithagents_core::ids::ItemId::new();
+    let id = helmsmith_protocol::ids::IntentId::new();
+    let other = helmsmith_protocol::ids::ItemId::new();
     for (method, uri, body) in [
         (Method::GET, format!("/v1/intents/{id}"), None),
         (Method::GET, format!("/v1/intents/{id}/versions"), None),
@@ -1870,7 +1867,7 @@ async fn create_errors() {
             Method::POST,
             "/v1/intents",
             Some(
-                json!({ "repo_id": smithagents_core::ids::RepoId::new(), "seed": { "text": "x" } }),
+                json!({ "repo_id": helmsmith_protocol::ids::RepoId::new(), "seed": { "text": "x" } }),
             ),
         )
         .await;
@@ -1910,7 +1907,7 @@ async fn an_intent_s_other_repositories_are_checked_and_kept_through_the_routes(
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{api}");
-    let unknown = smithagents_core::ids::RepoId::new();
+    let unknown = helmsmith_protocol::ids::RepoId::new();
 
     // A list that names a repository this runtime does not have.
     let (status, body) = fx
@@ -2077,7 +2074,7 @@ async fn polish_retry_after_failure() {
     let fx = default_fx().await;
     let repo = fx.add_repo().await;
     fx.harness.script_structured(vec![
-        Err(smithagents_server::harness::HarnessError::Failed(
+        Err(helmsmith_server::harness::HarnessError::Failed(
             "boom".into(),
         )),
         pass1("Recovered", 1),
@@ -3615,7 +3612,7 @@ async fn a_message_to_an_agent_of_a_held_program_is_refused_on_both_routes_and_n
     let (_, before) = fx
         .call(Method::GET, &format!("/v1/agents/{}", agent.id), None)
         .await;
-    let sentence = smithagents_server::program_hold::hold_sentence(
+    let sentence = helmsmith_server::program_hold::hold_sentence(
         AgentProgram::ClaudeCode,
         HoldReason::Failing,
         false,
@@ -3897,7 +3894,7 @@ async fn intent_events_arrive_over_the_websocket() {
             }
             EventKind::IntentUpdated(i) if i.id.to_string() == id => {
                 kinds.push("intent_updated");
-                saw_questions = matches!(i.phase, smithagents_core::intent::Phase::Questions);
+                saw_questions = matches!(i.phase, helmsmith_protocol::intent::Phase::Questions);
             }
             _ => {}
         }
@@ -5321,7 +5318,7 @@ async fn an_agent_starts_on_a_new_branch_cut_from_a_local_one() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_error(&body, "needs_source_control");
     let (status, body) = fx
-        .agent_from(json!(smithagents_core::ids::RepoId::new()), "feat/x")
+        .agent_from(json!(helmsmith_protocol::ids::RepoId::new()), "feat/x")
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert_error(&body, "repo_not_found");
@@ -5676,7 +5673,7 @@ async fn a_branch_spelled_another_way_is_not_the_branch() {
 #[tokio::test]
 async fn a_start_from_a_branch_runs_no_hook_and_downloads_nothing() {
     let mut ran_on = Vec::new();
-    for (program, version) in smithagents_server::git::programs_to_test() {
+    for (program, version) in helmsmith_server::git::programs_to_test() {
         start_from_a_branch_with(program, &version).await;
         ran_on.push(version);
     }
@@ -5782,7 +5779,7 @@ async fn start_from_a_branch_with(program: std::path::PathBuf, version: &str) {
         ],
     );
 
-    let agent = smithagents_server::git::with_git_program(
+    let agent = helmsmith_server::git::with_git_program(
         program.clone(),
         fx.state
             .service
@@ -5807,15 +5804,13 @@ async fn start_from_a_branch_with(program: std::path::PathBuf, version: &str) {
 
     // Every other agent's checkout is as it was: the hooks run, and the
     // filter gets the environment the daemon has.
-    let agent = smithagents_server::git::with_git_program(
-        program,
-        fx.state.service.create_agent(w.repo.id),
-    )
-    .await
-    .unwrap();
+    let agent =
+        helmsmith_server::git::with_git_program(program, fx.state.service.create_agent(w.repo.id))
+            .await
+            .unwrap();
     assert!(ran("post-checkout").exists(), "{version}");
     let ordinary = ran_in(&marks, &agent.primary_copy_folder());
-    if smithagents_server::git::runs_hooks_from_configuration(version) {
+    if helmsmith_server::git::runs_hooks_from_configuration(version) {
         // `worktree add` runs `post-checkout` itself, where `HEAD` is
         // `main`, so the include for an agent's branch does not apply to it;
         // it does apply to the checkout's own commands in the worktree.
@@ -6076,7 +6071,7 @@ async fn a_start_that_cannot_be_made_safe_is_refused_and_leaves_nothing() {
          for arg in \"$@\"; do [ \"$arg\" = hook ] && { printf 'named-c0ffee\\000'; exit 0; }; done\n\
          exec git \"$@\"\n",
     );
-    let err = smithagents_server::git::with_git_program(
+    let err = helmsmith_server::git::with_git_program(
         fake,
         fx.state
             .service
@@ -6084,7 +6079,7 @@ async fn a_start_that_cannot_be_made_safe_is_refused_and_leaves_nothing() {
     )
     .await
     .unwrap_err();
-    let answer = smithagents_server::api::ApiError::from(err).into_response();
+    let answer = helmsmith_server::api::ApiError::from(err).into_response();
     let status = answer.status();
     let body = answer.into_body().collect().await.unwrap().to_bytes();
     let body: Value = serde_json::from_slice(&body).unwrap();
@@ -6171,7 +6166,7 @@ async fn a_failed_filling_leaves_nothing_and_a_file_name_is_not_a_missing_file()
 #[tokio::test]
 async fn a_start_whose_empty_worktree_cannot_be_made_leaves_nothing() {
     let mut ran_on = Vec::new();
-    for (program, version) in smithagents_server::git::programs_to_test() {
+    for (program, version) in helmsmith_server::git::programs_to_test() {
         empty_worktree_not_made_with(program, &version).await;
         ran_on.push(version);
     }
@@ -6207,7 +6202,7 @@ async fn empty_worktree_not_made_with(program: std::path::PathBuf, version: &str
     let registry = w.dir.join(".git/worktrees");
     std::fs::create_dir(&registry).unwrap();
     let _read_only = ReadOnly::new(registry);
-    let err = smithagents_server::git::with_git_program(
+    let err = helmsmith_server::git::with_git_program(
         program,
         fx.state
             .service
@@ -6215,7 +6210,7 @@ async fn empty_worktree_not_made_with(program: std::path::PathBuf, version: &str
     )
     .await
     .unwrap_err();
-    let answer = smithagents_server::api::ApiError::from(err).into_response();
+    let answer = helmsmith_server::api::ApiError::from(err).into_response();
     let status = answer.status();
     let body = answer.into_body().collect().await.unwrap().to_bytes();
     let body: Value = serde_json::from_slice(&body).unwrap();
@@ -6237,7 +6232,7 @@ async fn empty_worktree_not_made_with(program: std::path::PathBuf, version: &str
 
 #[tokio::test]
 async fn host_middleware_rejects_evil_host_and_allows_loopback_ports_and_https_router() {
-    use smithagents_server::api::https_router;
+    use helmsmith_server::api::https_router;
     let fx = default_fx().await;
     let app = router(fx.state.clone());
 
@@ -6718,7 +6713,7 @@ async fn health_reports_wire_schema_hash() {
     let fx = default_fx().await;
     let (status, body) = fx.call(Method::GET, "/v1/health", None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["schema_hash"], smithagents_core::WIRE_SCHEMA_HASH);
+    assert_eq!(body["schema_hash"], helmsmith_protocol::WIRE_SCHEMA_HASH);
 }
 
 /// Waits until `agent` has no turn in flight: its message was taken before

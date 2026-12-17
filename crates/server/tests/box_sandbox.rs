@@ -11,74 +11,74 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use semver::Version;
-use smithagents_core::agent::{
+use helmsmith_plugin_host::{
+    CommandFinder, CommandOverride, CommandState, OverrideTo, Secret, StaticSecrets,
+};
+use helmsmith_plugin_protocol::Manifest;
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{AgentId, IntentId};
-use smithagents_core::intent::{
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, IntentId};
+use helmsmith_protocol::intent::{
     AgentDefaults, CreateIntentRequest, Intent, IntentState, IsolationSettings, Phase, SeedInput,
 };
-use smithagents_core::sandbox::{
+use helmsmith_protocol::sandbox::{
     AgentSandbox, BoxPolicy, RouteHeader, RouteKind, SandboxChoice, SandboxKind, SandboxSettings,
     SandboxState, SecretRoute,
 };
-use smithagents_plugin_host::{
-    CommandFinder, CommandOverride, CommandState, OverrideTo, Secret, StaticSecrets,
-};
-use smithagents_plugin_protocol::Manifest;
-use smithagents_server::copy_settings::LOCAL_SETTINGS;
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::harness::claude::ClaudeCodeHarness;
-use smithagents_server::harness::programs::Programs;
-use smithagents_server::harness::{Harness, TurnCopies, TurnPlace, TurnRequest};
-use smithagents_server::intents::{IntentError, IntentService, IntentServiceConfig};
-use smithagents_server::paths::{repo_folder_name, Paths};
-use smithagents_server::plugins::{
+use helmsmith_server::copy_settings::LOCAL_SETTINGS;
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::harness::claude::ClaudeCodeHarness;
+use helmsmith_server::harness::programs::Programs;
+use helmsmith_server::harness::{Harness, TurnCopies, TurnPlace, TurnRequest};
+use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig};
+use helmsmith_server::paths::{repo_folder_name, Paths};
+use helmsmith_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
     STRANDS_BOX_PLUGIN_ID,
 };
-use smithagents_server::programs::ProgramService;
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::sandbox::fake::FakeSandbox;
-use smithagents_server::sandbox::machine::Machine;
-use smithagents_server::sandbox::service::{SandboxConfig, SandboxService};
-use smithagents_server::sandbox::strands_box::StrandsBox;
-use smithagents_server::sandbox::{SandboxAdapters, SANDBOX_STOP_GRACE};
-use smithagents_server::secrets::{AgentEnvSource, GitCredential};
-use smithagents_server::service::{AgentService, AgentServiceConfig, ServiceError};
-use smithagents_server::sign_ins::turn::TurnSignal;
-use smithagents_server::store::{Store, UnitKey};
-use smithagents_server::tasks::TaskScope;
+use helmsmith_server::programs::ProgramService;
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::sandbox::fake::FakeSandbox;
+use helmsmith_server::sandbox::machine::Machine;
+use helmsmith_server::sandbox::service::{SandboxConfig, SandboxService};
+use helmsmith_server::sandbox::strands_box::StrandsBox;
+use helmsmith_server::sandbox::{SandboxAdapters, SANDBOX_STOP_GRACE};
+use helmsmith_server::secrets::{AgentEnvSource, GitCredential};
+use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
+use helmsmith_server::sign_ins::turn::TurnSignal;
+use helmsmith_server::store::{Store, UnitKey};
+use helmsmith_server::tasks::TaskScope;
+use semver::Version;
 use tokio::sync::broadcast;
 
 use common::sandbox::STRANDS_BOX_MANIFEST;
 use common::sets::{ignore_local_settings, write_file};
-use smithagents_server::sandbox::routes::{InjectRoute, RouteTable};
-use smithagents_server::sandbox::strands_box::check::check_box;
-use smithagents_server::sandbox::strands_box::env::{BoxConfig, BoxEnv};
-use smithagents_server::sandbox::strands_box::grant::grant_of;
-use smithagents_server::sandbox::strands_box::history::{
+use helmsmith_server::sandbox::routes::{InjectRoute, RouteTable};
+use helmsmith_server::sandbox::strands_box::check::check_box;
+use helmsmith_server::sandbox::strands_box::env::{BoxConfig, BoxEnv};
+use helmsmith_server::sandbox::strands_box::grant::grant_of;
+use helmsmith_server::sandbox::strands_box::history::{
     after_box_turn, clean_box, clean_box_again, CleanEnd, CLEAN_AGAIN_AFTER,
 };
-use smithagents_server::sandbox::strands_box::profile::{
+use helmsmith_server::sandbox::strands_box::profile::{
     create_args, create_profile, delete_args, delete_profile, profile_name,
 };
-use smithagents_server::sandbox::strands_box::rewrite::prepare_turn;
-use smithagents_server::sandbox::strands_box::runner::{
+use helmsmith_server::sandbox::strands_box::rewrite::prepare_turn;
+use helmsmith_server::sandbox::strands_box::runner::{
     call_box, BoxCall, BoxCallError, BOX_CALL_FOR,
 };
-use smithagents_server::sandbox::strands_box::sweep::{
+use helmsmith_server::sandbox::strands_box::sweep::{
     clean_all_args, clean_profile_args, sweep_box,
 };
-use smithagents_server::sandbox::strands_box::turn::BoxSorter;
-use smithagents_server::sandbox::{
+use helmsmith_server::sandbox::strands_box::turn::BoxSorter;
+use helmsmith_server::sandbox::{
     AdapterWords, MadeWith, SandboxAdapter, SandboxCode, SandboxRun, SandboxedAgent, StderrLine,
     StderrSorter, ToolRecord,
 };
-use smithagents_server::secrets::AgentEnv;
-use smithagents_test_support::{
+use helmsmith_server::secrets::AgentEnv;
+use helmsmith_test_support::{
     claude_fixture, fake_claude, git, init_repo, shell_script, FakeBox, FakeBoxCall,
 };
 
@@ -1489,7 +1489,7 @@ struct BxIntents(IntentService);
 impl BxIntents {
     async fn start(&self, id: IntentId) -> Result<Intent, IntentError> {
         let wrapper = common::sets::daemon_git_wrapper().to_path_buf();
-        smithagents_server::git::with_git_program(wrapper, self.0.start(id)).await
+        helmsmith_server::git::with_git_program(wrapper, self.0.start(id)).await
     }
 
     async fn create(&self, request: CreateIntentRequest) -> Result<Intent, IntentError> {
@@ -1789,7 +1789,7 @@ impl Bx {
         let agent = Agent {
             id,
             name: "Earlier".into(),
-            color: smithagents_core::palette::palette()[0],
+            color: helmsmith_protocol::palette::palette()[0],
             repo_id: intent.repo_id,
             isolation,
             worktree_path: self.root().join("earlier").join(id.to_string()),
@@ -2117,7 +2117,7 @@ fn request_of(run: &Arc<SandboxRun>) -> TurnRequest {
         system_prompt_append: None,
         env: run.env.clone(),
         place: TurnPlace::Sandboxed(Arc::clone(run)),
-        mode: smithagents_core::agent::TurnMode::Agent,
+        mode: helmsmith_protocol::agent::TurnMode::Agent,
         copies: TurnCopies::default(),
     }
 }

@@ -17,17 +17,17 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use smithagents_core::event::EventKind;
-use smithagents_core::secrets::{
+use helmsmith_plugin_host::{CommandFinder, SecretSource, Unresolved};
+use helmsmith_plugin_protocol::{Manifest, PluginId};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::secrets::{
     AgentVariable, FileState, FileStatus, PointerInput, SecretOrigin, SecretState, SecretStatus,
     SecretsOverview, UnusedEntry,
 };
-use smithagents_plugin_host::{CommandFinder, SecretSource, Unresolved};
-use smithagents_plugin_protocol::{Manifest, PluginId};
-use smithagents_server::events::EventBus;
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{LoadedPlugin, Origin};
-use smithagents_server::secrets::{
+use helmsmith_server::events::EventBus;
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{LoadedPlugin, Origin};
+use helmsmith_server::secrets::{
     AgentEnvSource, CheckScope, EnvFailure, SecretsError, SecretsService,
 };
 use tempfile::TempDir;

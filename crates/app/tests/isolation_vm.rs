@@ -4,13 +4,13 @@ mod common;
 
 use common::programs::programs_status;
 use common::ui::agent;
-use smithagents_app::isolation_vm::*;
-use smithagents_core::agent::{Agent, Isolation};
-use smithagents_core::intent::{AgentDefaults, ContainerSettings, IsolationSettings};
-use smithagents_core::program::{
+use helmsmith_app::isolation_vm::*;
+use helmsmith_protocol::agent::{Agent, Isolation};
+use helmsmith_protocol::intent::{AgentDefaults, ContainerSettings, IsolationSettings};
+use helmsmith_protocol::program::{
     ContainerEngineStatus, EngineState, ImageState, ImageStatus, ProgramsStatus,
 };
-use smithagents_core::sandbox::SandboxKind;
+use helmsmith_protocol::sandbox::SandboxKind;
 
 /// Defaults whose isolation is `default`, with the image named `image`.
 fn defaults(default: Isolation, image: Option<&str>) -> AgentDefaults {

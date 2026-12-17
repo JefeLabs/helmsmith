@@ -1,5 +1,5 @@
 [package]
-name = "smithagents-app"
+name = "helmsmith-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,16 +13,16 @@ workspace = true
 # on macOS). gpui-kit itself turns on the platform crate's `runtime_shaders`,
 # so no Xcode `metal` compiler is needed at build time.
 gpui-kit.workspace = true
-smithagents-core.workspace = true
+helmsmith-protocol.workspace = true
 # The views' clock (`ShellState::now`) and intent times.
 chrono.workspace = true
 futures.workspace = true
-smithagents-client.workspace = true
+helmsmith-client.workspace = true
 # Feedback: the annotated screenshot is drawn and encoded with `image`; `Screenshot` comes from the capture crate.
 image.workspace = true
-smithagents-capture.workspace = true
-smithagents-theme.workspace = true
-smithagents-center-host.workspace = true
+helmsmith-capture.workspace = true
+helmsmith-theme.workspace = true
+helmsmith-center-host.workspace = true
 # The window handle the center tab host attaches to (`CenterTabHost::attach`).
 raw-window-handle.workspace = true
 same-file.workspace = true
@@ -51,7 +51,7 @@ test-support = []
 
 [dev-dependencies]
 # The crate's own test hooks (`test-support`), for the tests in `tests/`.
-smithagents-app = { workspace = true, features = ["test-support"] }
+helmsmith-app = { workspace = true, features = ["test-support"] }
 fs2.workspace = true
 hmac.workspace = true
 sha2.workspace = true
@@ -61,9 +61,9 @@ tempfile.workspace = true
 # Captures log output to check that no token is ever logged.
 tracing-subscriber.workspace = true
 # The helpers this crate's and the client's integration tests share.
-smithagents-test-support.workspace = true
+helmsmith-test-support.workspace = true
 # For testing catalog icons against the daemon's SVG check without pulling roxmltree into core.
-smithagents-plugin-host.workspace = true
+helmsmith-plugin-host.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { workspace = true, features = ["process"] }

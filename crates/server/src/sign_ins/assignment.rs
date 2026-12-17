@@ -8,10 +8,10 @@
 use std::fmt::{self, Write as _};
 
 use chrono::NaiveDate;
+use helmsmith_protocol::secrets::SecretOrigin;
+use helmsmith_protocol::sign_ins::SignInChoice;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use smithagents_core::secrets::SecretOrigin;
-use smithagents_core::sign_ins::SignInChoice;
 
 /// The longest label, in characters.
 const LABEL_MAX: usize = 60;
@@ -228,9 +228,9 @@ pub fn parse_under(under: Option<&str>) -> (Origin, Option<&str>) {
 #[cfg(test)]
 mod tests {
     use chrono::NaiveDate;
+    use helmsmith_protocol::secrets::SecretOrigin;
+    use helmsmith_protocol::sign_ins::SignInChoice;
     use serde_json::json;
-    use smithagents_core::secrets::SecretOrigin;
-    use smithagents_core::sign_ins::SignInChoice;
 
     use super::*;
     use crate::sign_ins::record::SignInsRecord;

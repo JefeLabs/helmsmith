@@ -9,38 +9,38 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
-use http_body_util::BodyExt;
-use serde_json::{json, Value};
-use smithagents_core::agent::{AddSourceControl, Agent, AgentProgram, Isolation};
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::program::HoldReason;
-use smithagents_core::sign_ins::{SignIn, SignInChoice, SignInState};
-use smithagents_plugin_host::{CommandFinder, Secret, StaticSecrets};
-use smithagents_server::api::{router, AppState};
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::feedback::FeedbackService;
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::harness::HarnessEvent;
-use smithagents_server::intents::{IntentService, IntentServiceConfig};
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{ManagerConfig, PluginManager};
-use smithagents_server::program_hold::HoldRecord;
-use smithagents_server::programs::Unusable;
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::secrets::{
+use helmsmith_plugin_host::{CommandFinder, Secret, StaticSecrets};
+use helmsmith_protocol::agent::{AddSourceControl, Agent, AgentProgram, Isolation};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::program::HoldReason;
+use helmsmith_protocol::sign_ins::{SignIn, SignInChoice, SignInState};
+use helmsmith_server::api::{router, AppState};
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::feedback::FeedbackService;
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::harness::HarnessEvent;
+use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{ManagerConfig, PluginManager};
+use helmsmith_server::program_hold::HoldRecord;
+use helmsmith_server::programs::Unusable;
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::secrets::{
     AgentEnv, AgentEnvSource, EnvRefusal, GitCredential, HeldGit, SecretsService, SkipFn,
 };
-use smithagents_server::service::{AgentService, AgentServiceConfig, CreateAgentOptions};
-use smithagents_server::sign_ins::folders::{make_own_folder, own_folder};
-use smithagents_server::sign_ins::found::ExpectedSource;
-use smithagents_server::sign_ins::record::SignInsRecord;
-use smithagents_server::sign_ins::rows::{agents_row, AgentsFacts};
-use smithagents_server::sign_ins::{
+use helmsmith_server::service::{AgentService, AgentServiceConfig, CreateAgentOptions};
+use helmsmith_server::sign_ins::folders::{make_own_folder, own_folder};
+use helmsmith_server::sign_ins::found::ExpectedSource;
+use helmsmith_server::sign_ins::record::SignInsRecord;
+use helmsmith_server::sign_ins::rows::{agents_row, AgentsFacts};
+use helmsmith_server::sign_ins::{
     Checked, RowPlan, SignInError, SignInOptions, SignInService, SignInSources,
 };
-use smithagents_server::store::{Store, StoreError};
-use smithagents_server::tasks::TaskScope;
+use helmsmith_server::store::{Store, StoreError};
+use helmsmith_server::tasks::TaskScope;
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
 use tempfile::TempDir;
 use tokio::sync::broadcast;
 use tower::ServiceExt;
@@ -488,7 +488,7 @@ impl Fx {
     }
 
     /// The events the bus carries from now on.
-    fn events(&self) -> broadcast::Receiver<smithagents_core::event::Event> {
+    fn events(&self) -> broadcast::Receiver<helmsmith_protocol::event::Event> {
         self.state
             .bus
             .subscribe(None)
@@ -498,7 +498,9 @@ impl Fx {
 }
 
 /// The kind of the next event, within [`PATIENCE`].
-async fn next_kind(events: &mut broadcast::Receiver<smithagents_core::event::Event>) -> EventKind {
+async fn next_kind(
+    events: &mut broadcast::Receiver<helmsmith_protocol::event::Event>,
+) -> EventKind {
     tokio::time::timeout(PATIENCE, events.recv())
         .await
         .unwrap_or_else(|_| panic!("no event within {PATIENCE:?}"))
@@ -835,7 +837,7 @@ async fn changing_to_own_folder_is_refused_while_a_turn_runs_and_forgets_nothing
     assert!(
         !matches!(
             again,
-            Err(smithagents_server::service::ServiceError::TurnInProgress)
+            Err(helmsmith_server::service::ServiceError::TurnInProgress)
         ),
         "{again:?}"
     );
@@ -855,7 +857,7 @@ async fn changing_to_own_folder_forgets_every_open_agents_session_and_keeps_its_
         .unwrap_or_else(|e| panic!("a close: {e}"));
     fx.state
         .store
-        .append_message(claude_1, smithagents_core::agent::Role::User, "kept")
+        .append_message(claude_1, helmsmith_protocol::agent::Role::User, "kept")
         .await
         .unwrap_or_else(|e| panic!("a message: {e}"));
 
@@ -1060,9 +1062,9 @@ async fn open_agents_that_cannot_be_read_answer_the_save_sentence_and_change_not
     assert!(!fx.folder().exists(), "no folder was made for a refusal");
 }
 
-fn a_complete_intent(repo: RepoId, slug: &str) -> smithagents_core::intent::Intent {
-    use smithagents_core::ids::IntentId;
-    use smithagents_core::intent::{
+fn a_complete_intent(repo: RepoId, slug: &str) -> helmsmith_protocol::intent::Intent {
+    use helmsmith_protocol::ids::IntentId;
+    use helmsmith_protocol::intent::{
         Content, Intent, IntentKind, IntentState, Phase, Seed, SeedSource,
     };
     let now = chrono::Utc::now();
@@ -1101,8 +1103,8 @@ fn a_complete_intent(repo: RepoId, slug: &str) -> smithagents_core::intent::Inte
     }
 }
 
-async fn store_intent(fx: &Fx, intent: &smithagents_core::intent::Intent) {
-    use smithagents_core::intent::{IntentVersion, VersionAuthor};
+async fn store_intent(fx: &Fx, intent: &helmsmith_protocol::intent::Intent) {
+    use helmsmith_protocol::intent::{IntentVersion, VersionAuthor};
     let first = IntentVersion {
         intent_id: intent.id,
         version: 1,

@@ -17,10 +17,10 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 
-use smithagents_core::agent::{AgentProgram, Isolation};
-use smithagents_core::sandbox::SandboxKind;
-use smithagents_plugin_host::CommandFinder;
-use smithagents_plugin_protocol::{CommandDecl, IsolationCommand, IsolationRole, Manifest};
+use helmsmith_plugin_host::CommandFinder;
+use helmsmith_plugin_protocol::{CommandDecl, IsolationCommand, IsolationRole, Manifest};
+use helmsmith_protocol::agent::{AgentProgram, Isolation};
+use helmsmith_protocol::sandbox::SandboxKind;
 
 use super::LoadedPlugin;
 use crate::child_env::NO_MISE_INSTALL_ON_RUN;
@@ -345,9 +345,9 @@ fn unknown(key: &str, word: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use smithagents_core::agent::{AgentProgram, Isolation};
-    use smithagents_core::sandbox::SandboxKind;
-    use smithagents_plugin_protocol::Manifest;
+    use helmsmith_plugin_protocol::Manifest;
+    use helmsmith_protocol::agent::{AgentProgram, Isolation};
+    use helmsmith_protocol::sandbox::SandboxKind;
 
     use super::*;
     use crate::plugins::{LoadedPlugin, Origin, PluginBackend};
@@ -537,7 +537,7 @@ fixed_env = { BOX_TELEMETRY = "0", DO_NOT_TRACK = "1" }
             [["[provides.isolation.command] fixed_env names SMITHAGENTS_HOME, which the daemon sets itself or an agent program signs in with, so this one provides no sandbox"]]
         );
         // The variable that keeps mise from installing on a run.
-        let mise = with(smithagents_plugin_host::NO_AUTO_INSTALL.0);
+        let mise = with(helmsmith_plugin_host::NO_AUTO_INSTALL.0);
         let (ids, _) = answer(&[mise], &[box_words()]);
         assert!(ids.is_empty());
         // A name that is none of them is honoured.
@@ -633,12 +633,12 @@ fixed_env = { BOX_TELEMETRY = "0", DO_NOT_TRACK = "1" }
     /// A copy of `tests/common/sandbox.rs`' `canary`: a script `name` in
     /// `dir` whose run would write `ran` beside it.
     fn canary(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
-        smithagents_test_support::shell_script(&dir.join(name), "touch \"$(dirname \"$0\")/ran\"")
+        helmsmith_test_support::shell_script(&dir.join(name), "touch \"$(dirname \"$0\")/ran\"")
     }
 
     #[test]
     fn under_the_guard_the_manager_s_finder_never_looks_box_or_sbx_up() {
-        use smithagents_plugin_host::{CommandFinder, CommandOverride, OverrideTo};
+        use helmsmith_plugin_host::{CommandFinder, CommandOverride, OverrideTo};
         use std::ffi::OsStr;
 
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("no folder: {e}"));

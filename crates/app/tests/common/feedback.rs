@@ -14,13 +14,13 @@ use std::sync::Arc;
 use futures::FutureExt as _;
 use gpui_kit::base::Root;
 use gpui_kit::{App, AppContext as _, Entity, TestAppContext, Window, WindowHandle};
-use smithagents_app::feedback::draft::DraftStore;
-use smithagents_app::feedback::render::encode_png;
-use smithagents_app::feedback::state::{
+use helmsmith_app::feedback::draft::DraftStore;
+use helmsmith_app::feedback::render::encode_png;
+use helmsmith_app::feedback::state::{
     Feedback, FeedbackEvent, FeedbackOptions, FilePicker, FrameHop,
 };
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_capture::{test_pattern, FakeCapturer};
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_capture::{test_pattern, FakeCapturer};
 
 use super::ui::open_shell_options;
 

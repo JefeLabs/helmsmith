@@ -28,8 +28,8 @@ use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::{
     Context, ElementId, IntoElement as _, SharedString, Styled as _, Subscription, Task, Window,
 };
-use smithagents_core::action::{ActionRun, RunFilter, RunState};
-use smithagents_core::ids::{ActionBatchId, ActionRunId};
+use helmsmith_protocol::action::{ActionRun, RunFilter, RunState};
+use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
 
 use crate::action_runs::NewsKind;
 use crate::action_runs_vm::{

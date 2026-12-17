@@ -10,36 +10,34 @@ use axum::http::{header, Method, Request, StatusCode};
 use chrono::{
     DateTime, FixedOffset, LocalResult, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Utc,
 };
-use http_body_util::BodyExt;
-use serde_json::{json, Value};
-use smithagents_core::agent::{Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl};
-use smithagents_core::ids::{
+use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+use helmsmith_plugin_protocol::{Item as PluginItem, Manifest, SyncPage};
+use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl};
+use helmsmith_protocol::ids::{
     ActionBatchId, ActionRunId, AgentId, IntentId, ItemId, QuestionId, RepoId,
 };
-use smithagents_core::intent::{
+use helmsmith_protocol::intent::{
     Answer, Content, Intent, IntentFilter, IntentKind, IntentState, IntentVersion, Item,
     ItemStatus, Phase, Question, QuestionOption, Seed, SeedSource, VersionAuthor,
 };
-use smithagents_core::limits::TurnUsage;
-use smithagents_core::palette::palette;
-use smithagents_plugin_host::{CommandFinder, StaticSecrets};
-use smithagents_plugin_protocol::{Item as PluginItem, Manifest, SyncPage};
-use smithagents_server::api::{router, AppState};
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::feedback::FeedbackService;
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::intents::{IntentService, IntentServiceConfig};
-use smithagents_server::limits::{
-    first_moment, FixedClock, LimitsMonitor, ScriptedProbe, WallClock,
-};
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{ManagerConfig, PluginManager};
-use smithagents_server::queue::Scheduler;
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::secrets::SecretsService;
-use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::{RunKind, RunUsageRow, Store};
-use smithagents_server::tasks::TaskScope;
+use helmsmith_protocol::limits::TurnUsage;
+use helmsmith_protocol::palette::palette;
+use helmsmith_server::api::{router, AppState};
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::feedback::FeedbackService;
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::limits::{first_moment, FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{ManagerConfig, PluginManager};
+use helmsmith_server::queue::Scheduler;
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::secrets::SecretsService;
+use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::{RunKind, RunUsageRow, Store};
+use helmsmith_server::tasks::TaskScope;
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 use sqlx::{ConnectOptions, Connection, Row};
 use tempfile::TempDir;

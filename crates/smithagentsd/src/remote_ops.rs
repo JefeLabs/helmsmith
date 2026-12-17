@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
+use helmsmith_plugin_host::CommandFinder;
+use helmsmith_protocol::daemon::{lockfile_path, read_lockfile, DaemonInfo, DaemonVersion};
+use helmsmith_server::paths::Paths;
 use serde::Serialize;
-use smithagents_core::daemon::{lockfile_path, read_lockfile, DaemonInfo, DaemonVersion};
-use smithagents_plugin_host::CommandFinder;
-use smithagents_server::paths::Paths;
 
 const EXIT_USAGE: u8 = 2;
 const EXIT_ALREADY_RUNNING: i32 = 3;

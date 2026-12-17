@@ -12,7 +12,7 @@
 
 use std::fmt;
 
-use smithagents_core::text;
+use helmsmith_protocol::text;
 
 use super::check::{parse_check, CheckReport};
 use super::error::RemoteError;
@@ -981,7 +981,7 @@ mod tests {
                 text.chars().count()
             );
             assert!(
-                !text.chars().any(smithagents_core::text::hidden),
+                !text.chars().any(helmsmith_protocol::text::hidden),
                 "{:?}",
                 &text[..40]
             );

@@ -1,7 +1,7 @@
 //! A plugin's manifest as this daemon reads its records: the plugin's own,
 //! with the overrides a person stored for it, so far as they fit.
 //!
-//! The rules of an override live in `smithagents_plugin_protocol` (an entry
+//! The rules of an override live in `helmsmith_plugin_protocol` (an entry
 //! that does not fit is refused there, with its sentence); this module only
 //! reads the stored row, applies it leniently and keeps what was and was not
 //! applied. The log says how many entries were skipped, never which, and
@@ -10,8 +10,8 @@
 use std::sync::{Arc, PoisonError};
 
 use chrono::{DateTime, Utc};
-use smithagents_core::overrides::{PluginVocabulary, VocabularyOverrides};
-use smithagents_plugin_protocol::{split_schema, stored_schema, Manifest, Overrides, ResourceDecl};
+use helmsmith_plugin_protocol::{split_schema, stored_schema, Manifest, Overrides, ResourceDecl};
+use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
 
 use super::{clean_message, Inner, Managed, ManagerError, PluginManager};
 use crate::store::{Store, StoreError};

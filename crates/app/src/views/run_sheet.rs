@@ -50,9 +50,9 @@ use gpui_kit::{
     ParentElement as _, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, TestSupportExt as _, WeakEntity, Window,
 };
-use smithagents_client::ClientError;
-use smithagents_core::action::{ActionRun, RunFilter};
-use smithagents_core::ids::ActionRunId;
+use helmsmith_client::ClientError;
+use helmsmith_protocol::action::{ActionRun, RunFilter};
+use helmsmith_protocol::ids::ActionRunId;
 
 use crate::action_runs::ActionRunsModel;
 use crate::action_runs_vm::{record_text, said, RunStatus};

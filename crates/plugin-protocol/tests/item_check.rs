@@ -4,8 +4,8 @@
 //! `FieldError` and `IndexValue` may gain members, so this file cannot build
 //! them: it compares their members with values written out here.
 
+use helmsmith_plugin_protocol::*;
 use serde_json::{json, Value};
-use smithagents_plugin_protocol::*;
 
 fn typed_manifest() -> Manifest {
     Manifest::parse(include_str!("fixtures/typed.toml")).unwrap()

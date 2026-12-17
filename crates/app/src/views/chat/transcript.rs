@@ -21,9 +21,9 @@ use gpui_kit::{
     div, AnyElement, App, AppContext as _, ElementId, Entity, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, Styled as _, TestSupportExt as _, WeakEntity,
 };
-use smithagents_core::agent::{Agent, TurnMode};
-use smithagents_core::ids::AgentId;
-use smithagents_core::parts::NoticeSeverity;
+use helmsmith_protocol::agent::{Agent, TurnMode};
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::parts::NoticeSeverity;
 
 use super::{
     message_row_id, mode_mark_id, notice_mark_id, notice_text_id, parsed, States,

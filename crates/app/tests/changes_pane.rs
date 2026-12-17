@@ -28,21 +28,21 @@ use common::ui::{
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use smithagents_app::action_runs_vm::{NO_RUNS_TEXT, RUNS_UNREAD_TEXT};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::{Clock, ShellState};
-use smithagents_app::table_vm::LOADING_TEXT;
-use smithagents_app::tools_vm::tool_button_id;
-use smithagents_app::view_models::NOT_CONNECTED_TEXT;
-use smithagents_app::views::changes::{
+use helmsmith_app::action_runs_vm::{NO_RUNS_TEXT, RUNS_UNREAD_TEXT};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::{Clock, ShellState};
+use helmsmith_app::table_vm::LOADING_TEXT;
+use helmsmith_app::tools_vm::tool_button_id;
+use helmsmith_app::view_models::NOT_CONNECTED_TEXT;
+use helmsmith_app::views::changes::{
     changes_open_id, changes_review_all_id, changes_row_id, CHANGES_CLOSE_ID, CHANGES_NOTE_ID,
     CHANGES_OF_ID, CHANGES_OLDER_ID, CHANGES_TITLE_ID, CHANGES_TRY_AGAIN_ID, CHANGES_VIEW_ID,
 };
-use smithagents_app::views::rail::RAIL_CHANGES_ID;
-use smithagents_app::views::run_sheet::RUN_SHEET_TITLE_ID;
-use smithagents_app::views::tool_table::TOOL_TABLE_ID;
-use smithagents_core::action::{ActionRun, RunFilter};
+use helmsmith_app::views::rail::RAIL_CHANGES_ID;
+use helmsmith_app::views::run_sheet::RUN_SHEET_TITLE_ID;
+use helmsmith_app::views::tool_table::TOOL_TABLE_ID;
+use helmsmith_protocol::action::{ActionRun, RunFilter};
 
 const NOW: &str = "2026-12-02T12:00:00Z";
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -320,7 +320,7 @@ fn a_read_that_gets_no_answer_says_so(cx: &mut TestAppContext) {
         text(cx, opened.window, CHANGES_NOTE_ID),
         Some(format!(
             "{RUNS_UNREAD_TEXT}{}",
-            smithagents_app::view_models::DAEMON_SILENT_TEXT
+            helmsmith_app::view_models::DAEMON_SILENT_TEXT
         ))
     );
     assert!(drawn(cx, opened.window, CHANGES_TRY_AGAIN_ID));

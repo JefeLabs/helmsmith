@@ -14,8 +14,8 @@
 //! GPUI-free and pure: `now` and the zone are given.
 
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
-use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::{
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::monitor::{
     Alert, AlertLevel, Monitor, MonitorOrigin, MonitorState, MonitorTarget,
 };
 

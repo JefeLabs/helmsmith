@@ -8,8 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
-use smithagents_core::ids::AgentId;
-use smithagents_core::sandbox::RouteHeader;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::sandbox::RouteHeader;
 use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use super::grant::{make_ref_folders, table_in, turn_ref_folders};
@@ -229,7 +229,7 @@ pub async fn prepare_turn(box_home: &Path, run: &SandboxRun) -> Result<(), Sandb
 
 #[cfg(test)]
 mod tests {
-    use smithagents_core::sandbox::RouteHeader;
+    use helmsmith_protocol::sandbox::RouteHeader;
     use toml_edit::Item;
 
     use super::*;

@@ -21,27 +21,27 @@ use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use chrono::{DateTime, TimeZone, Utc};
 use common::feedback::{multipart, png, request_json, FakeCommands};
+use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+use helmsmith_protocol::agent::Repo;
+use helmsmith_protocol::feedback::{AttachmentKind, FeedbackRequest, SubmissionId};
+use helmsmith_protocol::ids::IntentId;
+use helmsmith_server::api::{router, AppState};
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::feedback::issue::{file_names, render_issue, FileKind, IssueInput};
+use helmsmith_server::feedback::repo::{place_and_commit, FileSource, FolderFile};
+use helmsmith_server::feedback::FeedbackService;
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig, PolishRunner};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
+use helmsmith_server::queue::{Scheduler, SchedulerHandle};
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::secrets::SecretsService;
+use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::{Store, Submission};
+use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use smithagents_core::agent::Repo;
-use smithagents_core::feedback::{AttachmentKind, FeedbackRequest, SubmissionId};
-use smithagents_core::ids::IntentId;
-use smithagents_plugin_host::{CommandFinder, StaticSecrets};
-use smithagents_server::api::{router, AppState};
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::feedback::issue::{file_names, render_issue, FileKind, IssueInput};
-use smithagents_server::feedback::repo::{place_and_commit, FileSource, FolderFile};
-use smithagents_server::feedback::FeedbackService;
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::intents::{IntentError, IntentService, IntentServiceConfig, PolishRunner};
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
-use smithagents_server::queue::{Scheduler, SchedulerHandle};
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::secrets::SecretsService;
-use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::{Store, Submission};
-use smithagents_server::tasks::TaskScope;
 use tempfile::TempDir;
 use tower::ServiceExt;
 
@@ -418,7 +418,7 @@ impl Fx {
     async fn intent_count(&self) -> usize {
         self.state
             .intents
-            .list(smithagents_core::intent::IntentFilter {
+            .list(helmsmith_protocol::intent::IntentFilter {
                 state: None,
                 repo_id: None,
             })

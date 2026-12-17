@@ -1,7 +1,7 @@
-use smithagents_core::ids::AgentId;
-use smithagents_core::overrides::VocabularyOverrides;
-use smithagents_core::plugin::{RecordLinks, RecordLinksQuery};
-use smithagents_plugin_protocol as protocol;
+use helmsmith_plugin_protocol as protocol;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::overrides::VocabularyOverrides;
+use helmsmith_protocol::plugin::{RecordLinks, RecordLinksQuery};
 
 const BODY: &str = r#"{"resources":[{"kind":"issue","fields":[{"key":"team","label":"Team","type":"text","role":"assignee"},{"key":"summary","role":"body"}],"values":[{"field":"status","value":"triaged-by-robot","category":"doing","label":"Triaged"}]}]}"#;
 

@@ -21,9 +21,9 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use smithagents_core::secrets::{SecretOrigin, SecretState};
-use smithagents_plugin_host::{secret_from_argv, CommandFinder, CommandRunError, Secret};
-use smithagents_plugin_protocol::PluginId;
+use helmsmith_plugin_host::{secret_from_argv, CommandFinder, CommandRunError, Secret};
+use helmsmith_plugin_protocol::PluginId;
+use helmsmith_protocol::secrets::{SecretOrigin, SecretState};
 use tokio::time::Instant;
 
 use super::file::Unusable;
@@ -472,8 +472,8 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use smithagents_core::secrets::{SecretOrigin, SecretState};
-    use smithagents_plugin_host::{CommandFinder, Secret};
+    use helmsmith_plugin_host::{CommandFinder, Secret};
+    use helmsmith_protocol::secrets::{SecretOrigin, SecretState};
     use tempfile::TempDir;
     use tokio::task::JoinHandle;
 

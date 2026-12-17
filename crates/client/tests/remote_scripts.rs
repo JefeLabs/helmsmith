@@ -36,10 +36,10 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use smithagents_core::daemon::DaemonInfo;
-use smithagents_test_support::warm;
+use helmsmith_protocol::daemon::DaemonInfo;
+use helmsmith_test_support::warm;
 
-use smithagents_client::remote::{
+use helmsmith_client::remote::{
     copy_unpack_command, extract_framed, install_stops, new_nonce, parse_activate, parse_check,
     parse_copy, parse_log, parse_machine, parse_start, parse_tools, quote, write_tar, BinFolder,
     BinOthers, Bundle, BundleRoots, DaemonFound, InstallKind, Machine as ParsedMachine,
@@ -2763,7 +2763,7 @@ fn copies(m: &Machine) {
     let all = entries(&good);
     assert_eq!(all, "5", "{shell}");
     let copy = |args: &[&str], input: &[u8]| m.run_fed(COPY_SCRIPT, args, input);
-    let needed = smithagents_core::daemon::DaemonVersion {
+    let needed = helmsmith_protocol::daemon::DaemonVersion {
         version: "0.1.0".into(),
         protocol: 2,
         schema_hash: None,
@@ -3877,7 +3877,7 @@ fn a_bin_that_holds(m: &Machine, holds: BinHolds) {
         own: None,
         daemons_dir: daemons,
     };
-    let needed = smithagents_core::daemon::DaemonVersion {
+    let needed = helmsmith_protocol::daemon::DaemonVersion {
         version: "0.1.0".into(),
         protocol: 2,
         schema_hash: None,
@@ -4038,7 +4038,7 @@ fn foreign_leftovers(m: &Machine) {
         )
     };
     let activate = || m.run(ACTIVATE_SCRIPT, &[typed, ""]);
-    let needed = smithagents_core::daemon::DaemonVersion {
+    let needed = helmsmith_protocol::daemon::DaemonVersion {
         version: "0.1.0".into(),
         protocol: 2,
         schema_hash: None,
@@ -5635,10 +5635,10 @@ fn the_check_takes_what_the_daemons_finder_trusts() {
 }
 
 /// Behavioral equivalence between `tools_bootstrap.sh` (`TOOLS_SCRIPT`) and
-/// `smithagents_plugin_host::CommandFinder`.
+/// `helmsmith_plugin_host::CommandFinder`.
 #[test]
 fn the_tools_places_are_the_finders_in_its_order() {
-    use smithagents_plugin_host::CommandFinder;
+    use helmsmith_plugin_host::CommandFinder;
 
     // `CommandFinder::default()` includes all FINDER_FIXED_DIRS.
     let default_finder = CommandFinder::default();

@@ -9,10 +9,10 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use futures::FutureExt;
+use helmsmith_plugin_host::{CallError, CallPurpose, Unresolved};
+use helmsmith_plugin_protocol::{FieldError, HostMode, PluginError, SyncPage, SyncRequest};
+use helmsmith_protocol::event::EventKind;
 use serde_json::Value;
-use smithagents_core::event::EventKind;
-use smithagents_plugin_host::{CallError, CallPurpose, Unresolved};
-use smithagents_plugin_protocol::{FieldError, HostMode, PluginError, SyncPage, SyncRequest};
 use tokio::time::Instant;
 
 use super::page::{self, CommandFailure};

@@ -7,15 +7,15 @@ mod monitors_support;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use monitors_support::{item, manifest, time, watched, FakeSources, AT};
-use serde_json::json;
-use smithagents_core::monitor::MonitorTarget;
-use smithagents_plugin_protocol::{Manifest, SortDir};
-use smithagents_server::monitors::{
+use helmsmith_plugin_protocol::{Manifest, SortDir};
+use helmsmith_protocol::monitor::MonitorTarget;
+use helmsmith_server::monitors::{
     check_target, depends_on_time, records_by_shape, resolve, ShapeError, ShapeSort, Sources,
     Watched,
 };
-use smithagents_server::store::{Store, StoreError};
+use helmsmith_server::store::{Store, StoreError};
+use monitors_support::{item, manifest, time, watched, FakeSources, AT};
+use serde_json::json;
 
 fn plugin_text(id: &str, resources: &str) -> String {
     format!(
@@ -165,14 +165,14 @@ fn resource(plugin_id: &str, kind: &str) -> MonitorTarget {
     }
 }
 
-fn canonical_of(r: &smithagents_server::monitors::Resolved, plugin_id: &str) -> Option<String> {
+fn canonical_of(r: &helmsmith_server::monitors::Resolved, plugin_id: &str) -> Option<String> {
     r.sources
         .iter()
         .find(|s| s.watched.plugin_id == plugin_id)
         .unwrap_or_else(|| panic!("{plugin_id} is not among the sources"))
         .filter
         .as_ref()
-        .map(smithagents_plugin_protocol::Filter::canonical)
+        .map(helmsmith_plugin_protocol::Filter::canonical)
 }
 
 #[test]
@@ -490,16 +490,16 @@ async fn store_items(
     plugin: &str,
     manifest: &Manifest,
     kind: &str,
-    items: Vec<smithagents_plugin_protocol::Item>,
+    items: Vec<helmsmith_plugin_protocol::Item>,
 ) -> Result<(), StoreError> {
-    let page = smithagents_plugin_protocol::SyncPage::new(items);
+    let page = helmsmith_plugin_protocol::SyncPage::new(items);
     store
         .apply_page(plugin, kind, "run", &page, time(AT), None, false, manifest)
         .await
         .map(|_| ())
 }
 
-fn ids(records: &smithagents_core::monitor::ShapeRecords) -> Vec<String> {
+fn ids(records: &helmsmith_protocol::monitor::ShapeRecords) -> Vec<String> {
     records
         .records
         .iter()
@@ -693,7 +693,7 @@ async fn a_shape_with_no_resource_answers_nothing_and_a_page_is_cut_at_the_limit
 
     // Two resources whose pages are each full: the merge cuts and says more.
     let other = manifest(&plugin_text("other", TICKETS));
-    let items = |prefix: &str| -> Vec<smithagents_plugin_protocol::Item> {
+    let items = |prefix: &str| -> Vec<helmsmith_plugin_protocol::Item> {
         (1..=3)
             .map(|n| {
                 item(

@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use smithagents_theme::tokens::{Appearance, ThemeSet, TokenError, COLOR_TOKENS};
+use helmsmith_theme::tokens::{Appearance, ThemeSet, TokenError, COLOR_TOKENS};
 
 /// The repository's folder: the nearest folder above this crate that holds
 /// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
@@ -63,7 +63,7 @@ fn embedded_has_both_themes_with_all_tokens() {
 fn agent_hues_match_palette() {
     let set = ThemeSet::embedded();
     assert_eq!(set.agent_hues, [190.0, 220.0, 250.0, 280.0, 310.0, 340.0]);
-    let core: Vec<f64> = smithagents_core::palette::palette()
+    let core: Vec<f64> = helmsmith_protocol::palette::palette()
         .iter()
         .map(|c| f64::from(c.h))
         .collect();

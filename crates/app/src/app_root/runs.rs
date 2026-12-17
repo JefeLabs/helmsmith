@@ -106,11 +106,11 @@ use std::time::{Duration, Instant};
 use futures::future::Either;
 
 use gpui_kit::{Context, Entity, Subscription, Task, Window};
-use smithagents_client::remote::{
+use helmsmith_client::remote::{
     run_install, Asked, DaemonFound, DaemonLog, InstallEvent, InstallKind, MachineCheck,
     RemoteError, Step, StepNote, Tool, Unanswered,
 };
-use smithagents_core::daemon::{DaemonInfo, DaemonVersion};
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::{say_lasting, AppRoot, NOT_LISTED_TEXT, RUNTIME_NOT_LISTED_TEXT};
@@ -2027,7 +2027,7 @@ pub async fn drain_install_events(
 #[cfg(test)]
 mod tests {
     use futures::executor::block_on;
-    use smithagents_core::daemon::DaemonToken;
+    use helmsmith_protocol::daemon::DaemonToken;
 
     use super::*;
     use crate::remote_runner::RemoteRunner;
@@ -2048,7 +2048,7 @@ mod tests {
                 pid: 4242,
                 port: 7443,
                 token: DaemonToken::from("test-token"),
-                version: smithagents_core::VERSION.to_owned(),
+                version: helmsmith_protocol::VERSION.to_owned(),
                 tls: None,
             }));
         }));
@@ -2089,7 +2089,7 @@ mod tests {
             pid: 9001,
             port: 8443,
             token: DaemonToken::from("full-channel-token"),
-            version: smithagents_core::VERSION.to_owned(),
+            version: helmsmith_protocol::VERSION.to_owned(),
             tls: None,
         }));
 

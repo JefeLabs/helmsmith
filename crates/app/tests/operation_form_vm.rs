@@ -11,20 +11,20 @@ use common::operations::{
     repo_id, shape_operation,
 };
 use common::tools::{field, github_status, role};
-use serde_json::json;
-use smithagents_app::form_vm::{Entry, FieldKind, FormField, Problem};
-use smithagents_app::operation_form_vm::{
+use helmsmith_app::form_vm::{Entry, FieldKind, FormField, Problem};
+use helmsmith_app::operation_form_vm::{
     blank_problems, cap_items, cap_text, caps_unread_text, ceiling_text, checked_values,
     default_cap_items, default_cap_text, draft_from_operation, draft_from_table, form_fields,
     intent_note, new_operation, placeholders, program_items, repository_items, saved_text,
     set_program, OperationDraft, INTENT_MODEL_TEXT, KEY_LABEL, KEY_PROMPT, RECORD_CAP_CHOICES,
     RUN_CAP_CHOICES,
 };
-use smithagents_app::plugins_model::PluginsModel;
-use smithagents_core::agent::{AgentProgram, Effort};
-use smithagents_core::prompt_operation::{
+use helmsmith_app::plugins_model::PluginsModel;
+use helmsmith_protocol::agent::{AgentProgram, Effort};
+use helmsmith_protocol::prompt_operation::{
     CapSetting, NewPromptOperation, OperationOutcome, OperationScope, OperationTarget,
 };
+use serde_json::json;
 
 /// The four placeholders every record has, as the insert menu lists them.
 const BUILT_INS: [&str; 4] = [

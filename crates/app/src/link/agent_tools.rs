@@ -4,8 +4,8 @@
 
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use smithagents_core::agent_files::{AgentChanges, FolderListing};
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::agent_files::{AgentChanges, FolderListing};
+use helmsmith_protocol::ids::AgentId;
 
 use super::{DaemonLink, LinkError};
 

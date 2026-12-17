@@ -24,19 +24,19 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, ElementId, Entity, ParentElement as _, Role, TestAppContext, WindowHandle,
 };
-use serde_json::{json, Value};
-use smithagents_app::form_vm::{action_fields, Problem, CHOICES_CUT_TEXT, CHOICES_UNREAD_TEXT};
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::table_vm::LOADING_TEXT;
-use smithagents_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
-use smithagents_app::views::input_form::{
+use helmsmith_app::form_vm::{action_fields, Problem, CHOICES_CUT_TEXT, CHOICES_UNREAD_TEXT};
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::table_vm::LOADING_TEXT;
+use helmsmith_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use helmsmith_app::views::input_form::{
     form_choice_id, form_control_id, form_note_id, form_problem_id, form_retry_id, InputForm,
 };
-use smithagents_client::PluginItemsParams;
-use smithagents_core::action::InputInfo;
-use smithagents_core::plugin::EnumValueInfo;
+use helmsmith_client::PluginItemsParams;
+use helmsmith_protocol::action::InputInfo;
+use helmsmith_protocol::plugin::EnumValueInfo;
+use serde_json::{json, Value};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -471,7 +471,7 @@ fn a_read_with_no_answer_says_so_and_a_form_with_no_link_says_it_is_not_connecte
     // A shell with no tool commands asks nothing.
     cx.update(|_| {});
     let model = {
-        let mut model = smithagents_app::model::ShellModel::new();
+        let mut model = helmsmith_app::model::ShellModel::new();
         model.apply(Action::ConnectionChanged(Connection::Connected));
         model
     };

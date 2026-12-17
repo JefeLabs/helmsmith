@@ -494,7 +494,7 @@ All five need the daemon's token, as every route does. An error is `{"error": CO
 
 **The event.** `{"type": "sign_ins_updated", "data": {}}` carries nothing: a client that hears it reads `GET /v1/sign-ins`. It is published only when the overview a client would read changed: a state, `checking`, a sentence, a time, the settings, an assignment or a hold. A check that finds what was found before publishes nothing of its own: only the `checking` flag going on and off is a change. A daemon of an older build has none of the assignment's routes, the new fields of an agents row or the hold's new reasons, and the app does not use a daemon whose protocol is not its own ([going back](#going-back) says what an older daemon does with this build's database and with a copy).
 
-**The client.** The `smithagents-client` crate's `Client` has five calls:
+**The client.** The `helmsmith-client` crate's `Client` has five calls:
 
 - `sign_ins()` is `GET /v1/sign-ins`.
 - `check_sign_ins(id)` is `POST /v1/sign-ins/check` (`None` is every row). It answers once the daemon has accepted it, not when the checks end: read the overview after the event.

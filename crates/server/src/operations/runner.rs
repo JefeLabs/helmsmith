@@ -11,17 +11,19 @@ use std::fmt;
 use std::path::PathBuf;
 
 use chrono::Utc;
-use serde_json::Value;
-use smithagents_core::agent::{Agent, AgentProgram, Isolation, Repo};
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::{AgentId, OperationCallId, RepoId};
-use smithagents_core::intent::{CreateIntentRequest, IntentOrigin, OperationCallOrigin, SeedInput};
-use smithagents_core::prompt_operation::{
+use helmsmith_plugin_protocol::Role;
+use helmsmith_protocol::agent::{Agent, AgentProgram, Isolation, Repo};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::{AgentId, OperationCallId, RepoId};
+use helmsmith_protocol::intent::{
+    CreateIntentRequest, IntentOrigin, OperationCallOrigin, SeedInput,
+};
+use helmsmith_protocol::prompt_operation::{
     CallPreview, CallStarter, CallState, CallTarget, CapSetting, OperationCall, OperationOutcome,
     PromptOperation, MAX_CALL_RECORDS_SHOWN,
 };
-use smithagents_core::sandbox::{SandboxChoice, SandboxKind};
-use smithagents_plugin_protocol::Role;
+use helmsmith_protocol::sandbox::{SandboxChoice, SandboxKind};
+use serde_json::Value;
 
 use super::compose::{compose, Composed, RecordsPlace};
 use super::files::{remove_call_dir, write_records};

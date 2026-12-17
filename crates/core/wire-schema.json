@@ -14702,7 +14702,7 @@
         },
         "protocol": {
           "default": 0,
-          "description": "The wire protocol the daemon speaks (`smithagents_core::PROTOCOL` of\nits build); 0 from a daemon built before it reported one.",
+          "description": "The wire protocol the daemon speaks (`helmsmith_protocol::PROTOCOL` of\nits build); 0 from a daemon built before it reported one.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -14713,7 +14713,7 @@
           "type": "integer"
         },
         "schema_hash": {
-          "description": "Truncated SHA-256 of the wire schema (`smithagents_core::WIRE_SCHEMA_HASH`);\n`None` from a daemon built before schema hashes were reported.",
+          "description": "Truncated SHA-256 of the wire schema (`helmsmith_protocol::WIRE_SCHEMA_HASH`);\n`None` from a daemon built before schema hashes were reported.",
           "type": [
             "string",
             "null"

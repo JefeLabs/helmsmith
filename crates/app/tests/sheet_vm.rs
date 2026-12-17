@@ -9,15 +9,15 @@ use common::action_runs::{
     approved, batch_id, cancelled, conflict_awaiting, digest, done, event, failed, in_batch,
     local_command, proposed, request, run_id, running,
 };
-use smithagents_app::model::{Action, ShellModel};
-use smithagents_app::sheet_vm::{
+use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_app::sheet_vm::{
     approve_label, cancel_label, digest_text, history_lines, note_text, on_text, outcome_link,
     plan_vm, sheet_title, Decision, SheetRuns, Shown, APPROVAL_SILENT_TEXT, CANCEL_SILENT_TEXT,
     CLOSE_LABEL, COMMAND_LABEL, DETAILS_LABEL, FOLDER_LABEL, GONE_TEXT, HIDDEN_COMMAND_TEXT,
     HIDDEN_REQUEST_TEXT, HISTORY_LABEL, NOTHING_RUN_TEXT, NOTHING_SENT_TEXT, NOT_AS_SENT_TEXT,
     NOT_WHOLE_TEXT, PLAN_CHANGED_TEXT, SHOW_NEW_LABEL, SUMMARY_LABEL,
 };
-use smithagents_core::action::{
+use helmsmith_protocol::action::{
     ActionRun, Credential, PlannedRequest, RequestBody, RunApproval, RunOutcome, RunPlan, RunStep,
     StepKind,
 };

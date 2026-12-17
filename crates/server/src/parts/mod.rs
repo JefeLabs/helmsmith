@@ -11,9 +11,9 @@ pub mod fold;
 use std::collections::BTreeMap;
 
 pub use fold::{fold, FOLDED_MAX};
-use smithagents_core::agent::ChatMessage;
-use smithagents_core::ids::{AgentId, MessageId};
-use smithagents_core::parts::{Part, ToolCall, ToolStatus};
+use helmsmith_protocol::agent::ChatMessage;
+use helmsmith_protocol::ids::{AgentId, MessageId};
+use helmsmith_protocol::parts::{Part, ToolCall, ToolStatus};
 
 use crate::store::{logged_word, Store, StoreError};
 
@@ -170,14 +170,14 @@ fn first_chars(text: &str, count: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-    use smithagents_core::parts::{
+    use helmsmith_protocol::parts::{
         DiffsFolded, EntryMeta, EntryStatus, FoldMeta, Location, PlanEntry, PlanForm, PlanPart,
         Priority, SubAgent, Thought, TodoCounts, TodoList, TodoMeta, ToolKind, ToolStatus,
     };
+    use serde_json::json;
 
-    use smithagents_core::agent::Role;
-    use smithagents_core::parts::PartKind;
+    use helmsmith_protocol::agent::Role;
+    use helmsmith_protocol::parts::PartKind;
 
     use super::bound::{bound, text_item};
     use super::fixtures::{call, file_patch, link, notice};

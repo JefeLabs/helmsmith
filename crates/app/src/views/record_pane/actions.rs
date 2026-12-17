@@ -14,11 +14,11 @@ use gpui_kit::{
     IntoElement, ParentElement as _, SharedString, Styled as _, Task, TestSupportExt as _,
     WeakEntity, Window,
 };
-use smithagents_client::ClientError;
-use smithagents_core::agent::{Agent, RepoMatch};
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::intent::{Intent, RecordIntentRequest};
-use smithagents_core::plugin::{FieldInfo, RecordRef};
+use helmsmith_client::ClientError;
+use helmsmith_protocol::agent::{Agent, RepoMatch};
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::intent::{Intent, RecordIntentRequest};
+use helmsmith_protocol::plugin::{FieldInfo, RecordRef};
 
 use super::{
     RecordKey, RecordPanel, CREATE_INTENT_CANCEL_ID, CREATE_INTENT_CONFIRM_ID,

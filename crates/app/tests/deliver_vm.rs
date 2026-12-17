@@ -4,10 +4,10 @@
 mod common;
 
 use common::ui::agent;
-use smithagents_app::deliver_vm::{
+use helmsmith_app::deliver_vm::{
     can_deliver, compare_page, delivered_text, delivery_vm, DeliveryVm,
 };
-use smithagents_core::agent::{Agent, AgentState, DeliverAnswer, Delivery, Isolation};
+use helmsmith_protocol::agent::{Agent, AgentState, DeliverAnswer, Delivery, Isolation};
 
 const BRANCH: &str = "agent/mercury-1a2b3c4d";
 /// The origin's address as the daemon stores it.

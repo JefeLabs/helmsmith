@@ -3,9 +3,9 @@
 //! then its program's note and warning when there are any. Derived without
 //! GPUI so it can be unit-tested.
 
-use smithagents_core::agent::Agent;
-use smithagents_core::intent::{AgentDefaults, Intent};
-use smithagents_core::prompt_operation::OperationCall;
+use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::intent::{AgentDefaults, Intent};
+use helmsmith_protocol::prompt_operation::OperationCall;
 
 use crate::call_vm::{records_text, started_automatically};
 use crate::chat_vm::run_settings;

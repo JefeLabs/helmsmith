@@ -26,13 +26,13 @@ use axum::http::{header, HeaderValue};
 use axum::middleware::Next;
 use axum::response::Response;
 use axum::Router;
+use helmsmith_protocol::daemon::Fingerprint;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::server::NoServerSessionStorage;
 use rustls::ServerConfig;
-use smithagents_core::daemon::Fingerprint;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
@@ -1007,7 +1007,7 @@ mod tests {
 
     #[test]
     fn the_relay_carries_no_more_than_one_address_may_hold() {
-        assert!(smithagents_client::remote::RelayLimits::default().tls_carried <= MAX_PER_ADDRESS);
+        assert!(helmsmith_client::remote::RelayLimits::default().tls_carried <= MAX_PER_ADDRESS);
     }
 
     #[tokio::test]

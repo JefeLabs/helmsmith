@@ -136,7 +136,7 @@ fn around(text: &str, at: usize, phrase: &str) -> String {
 
 #[test]
 fn no_sentence_says_a_workspace_runs_somewhere() {
-    let root = smithagents_test_support::repo_root();
+    let root = helmsmith_test_support::repo_root();
     let mut files = Vec::new();
     for dir in [
         "crates/app/src",

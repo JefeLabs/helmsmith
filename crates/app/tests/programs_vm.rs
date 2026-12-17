@@ -10,14 +10,14 @@ use common::programs::{
     git_missing, held, limits_with_window, probing, program_entry, status_of, GIT_MISSING,
 };
 use common::sign_ins::agy_row;
-use smithagents_app::programs_vm::*;
-use smithagents_app::sign_ins_vm::{Where, AGY_FAQ_TEXT};
-use smithagents_app::view_models::ProgramWarning;
-use smithagents_core::agent::{AgentProgram, Effort};
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::plugin::{InstallItem, InstallPlan};
-use smithagents_core::program::{GitState, GitStatus, HoldReason, ProgramState, ProgramStatus};
-use smithagents_core::sign_ins::SignInsOverview;
+use helmsmith_app::programs_vm::*;
+use helmsmith_app::sign_ins_vm::{Where, AGY_FAQ_TEXT};
+use helmsmith_app::view_models::ProgramWarning;
+use helmsmith_protocol::agent::{AgentProgram, Effort};
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::plugin::{InstallItem, InstallPlan};
+use helmsmith_protocol::program::{GitState, GitStatus, HoldReason, ProgramState, ProgramStatus};
+use helmsmith_protocol::sign_ins::SignInsOverview;
 
 fn utc(text: &str) -> DateTime<Utc> {
     text.parse().unwrap_or_else(|e| panic!("{text}: {e}"))
@@ -710,7 +710,7 @@ fn a_stored_model_or_level_the_list_lacks_is_kept_and_checked() {
 fn agys_default_model_is_its_manifests() {
     let manifest = |name: &str| {
         std::fs::read_to_string(
-            smithagents_test_support::repo_root()
+            helmsmith_test_support::repo_root()
                 .join(format!("crates/server/src/plugins/embedded/{name}.toml")),
         )
         .unwrap_or_else(|e| panic!("{name}'s manifest: {e}"))

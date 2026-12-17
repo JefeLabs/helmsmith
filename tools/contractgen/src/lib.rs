@@ -4,68 +4,68 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use serde::Serialize;
-use serde_json::Value;
-use sha2::{Digest as _, Sha256};
-use smithagents_core::action::{
+use helmsmith_protocol::action::{
     ActionBatch, ActionRun, ApproveBatch, ApproveRun, RunFilter, StartRunsRequest,
 };
-use smithagents_core::agent::{
+use helmsmith_protocol::agent::{
     AddRepoRequest, Agent, AgentCopy, AgentPatch, AgentProgram, AgentState, ChatMessage,
     CloseAgentRequest, CreateAgentRequest, DeliverAnswer, Delivery, Effort, Isolation,
     ListAgentsQuery, ListMessagesQuery, Repo, RepoMatch, RepoMatchQuery, Role, SendMessageRequest,
     SetSourceControlRequest, TurnMode,
 };
-use smithagents_core::agent_files::{
+use helmsmith_protocol::agent_files::{
     AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, EntryKind, FolderEntry,
     FolderListing,
 };
-use smithagents_core::daemon::{
+use helmsmith_protocol::daemon::{
     DaemonInfo, ErrorBody, EventsQuery, Health, HostInfo, IdentifyQuery, IdentifyResponse,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::feedback::{
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::feedback::{
     FeedbackAttachment, FeedbackOutcome, FeedbackRequest, FeedbackSettings, FeedbackTargets,
 };
-use smithagents_core::hosts::{
+use helmsmith_protocol::hosts::{
     ClosesIssue, OpenPullRequest, PullRequestDraft, RepoHost, RepoHostState,
 };
-use smithagents_core::ids::{AgentId, MessageId, RepoId, WorkSessionId};
-use smithagents_core::intent::{
+use helmsmith_protocol::ids::{AgentId, MessageId, RepoId, WorkSessionId};
+use helmsmith_protocol::intent::{
     AgentDefaults, AnswerInput, ContainerSettings, CreateIntentRequest, EditItemRequest,
     IdeaActionRequest, Intent, IntentKind, IntentState, IntentVersion, IsolationSettings,
     ListIntentsQuery, OperationCallOrigin, Patch, RecordIntentRequest, ReviewAction,
     SetIntentProgramRequest,
 };
-use smithagents_core::limits::{Limits, LimitsStatus};
-use smithagents_core::monitor::{Alert, Monitor, Mute, NewMonitor, ShapeRecords};
-use smithagents_core::overrides::{PluginVocabulary, VocabularyOverrides};
-use smithagents_core::palette::AgentColor;
-use smithagents_core::parts::PartKind;
-use smithagents_core::plugin::{
+use helmsmith_protocol::limits::{Limits, LimitsStatus};
+use helmsmith_protocol::monitor::{Alert, Monitor, Mute, NewMonitor, ShapeRecords};
+use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
+use helmsmith_protocol::palette::AgentColor;
+use helmsmith_protocol::parts::PartKind;
+use helmsmith_protocol::plugin::{
     Catalog, InstallAnswer, InstallPlan, ItemsPage, ItemsQuery, PluginStatus, RecordLinks,
     RecordLinksQuery, ResourceItem, ToolInfo, ValuesPage, ValuesQuery,
 };
-use smithagents_core::program::{
+use helmsmith_protocol::program::{
     ContainerEngineStatus, EngineState, ImageState, ImageStatus, ProgramStatus, ProgramsStatus,
 };
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::prompt_operation::{
     CallPreview, CallStarter, CallState, CallTarget, CapSetting, MonitorFollowUp,
     NewPromptOperation, OnAlert, OperationAppliesTo, OperationCall, OperationCallRequest,
     OperationCallsQuery, OperationCaps, OperationOutcome, OperationScope, OperationTarget,
     PromptOperation, PromptOperationOrigin,
 };
-use smithagents_core::sandbox::{
+use helmsmith_protocol::sandbox::{
     AgentSandbox, BoxPolicy, BoxSettings, RecordState, RecordSummary, RouteHeader, RouteKind,
     SandboxChoice, SandboxKind, SandboxRecord, SandboxRecordRow, SandboxSettings, SandboxState,
     SandboxStatus, SecretRoute, Unplaced, UnplacedRoute,
 };
-use smithagents_core::secrets::{
+use helmsmith_protocol::secrets::{
     AgentVariable, CheckRequest, PointerInput, SecretStatus, SecretsOverview,
 };
-use smithagents_core::sign_ins::{
+use helmsmith_protocol::sign_ins::{
     SignInAgentsRequest, SignInCheckRequest, SignInSettingsRequest, SignInsOverview,
 };
+use serde::Serialize;
+use serde_json::Value;
+use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
 const WIRE_SCHEMA_REL: &str = "crates/core/wire-schema.json";
@@ -423,7 +423,7 @@ fn build_wire_schema(root: &Path) -> Result<String, String> {
     let schemas = collect_schemas()?;
 
     let doc = canonicalize(serde_json::json!({
-        "protocol": smithagents_core::PROTOCOL,
+        "protocol": helmsmith_protocol::PROTOCOL,
         "routes": routes,
         "schemas": schemas,
     }));
@@ -481,7 +481,7 @@ fn build_wire_ts(schema_hash: &str) -> String {
         .join(" | ");
 
     WIRE_TS_TEMPLATE
-        .replace("__PROTOCOL__", &smithagents_core::PROTOCOL.to_string())
+        .replace("__PROTOCOL__", &helmsmith_protocol::PROTOCOL.to_string())
         .replace("__SCHEMA_HASH__", schema_hash)
         .replace("__STATES__", &format_ts_union(&state_words))
         .replace("__ROLES__", &format_ts_union(&role_words))
@@ -679,7 +679,7 @@ fn build_golden_agents() -> Result<Vec<Agent>, String> {
     let other_repo_id = RepoId(Uuid::from_u128(0x1111_1111_1111_4111_8111_1111_1111_1112));
     let session_id = WorkSessionId(Uuid::from_u128(0x4444_4444_4444_4444_8444_4444_4444_0001));
     let agent_base = Uuid::from_u128(0x2222_2222_2222_4222_8222_2222_2222_0000).as_u128();
-    let palette = smithagents_core::palette::palette();
+    let palette = helmsmith_protocol::palette::palette();
     let color = *palette
         .first()
         .ok_or_else(|| "embedded palette is empty".to_owned())?;
@@ -820,8 +820,8 @@ fn build_wire_golden(schema_hash: &str) -> Result<String, String> {
     };
 
     let health = Health {
-        version: smithagents_core::VERSION.to_owned(),
-        protocol: smithagents_core::PROTOCOL,
+        version: helmsmith_protocol::VERSION.to_owned(),
+        protocol: helmsmith_protocol::PROTOCOL,
         schema_hash: Some(schema_hash.to_owned()),
         pid: 4242,
         instance_id: "instance-golden".to_owned(),
@@ -955,7 +955,7 @@ mod tests {
         sources
     }
 
-    /// The public types of `smithagents-core` whose attributes derive
+    /// The public types of `helmsmith-protocol` whose attributes derive
     /// `JsonSchema`.
     fn core_schema_types(root: &Path) -> BTreeSet<String> {
         let mut names = BTreeSet::new();
@@ -1012,10 +1012,10 @@ mod tests {
         rest.len()
     }
 
-    /// The names every `smithagents_core::` path in `source` brings in: a
+    /// The names every `helmsmith_protocol::` path in `source` brings in: a
     /// path's last segment, or each name of its `{...}` group.
     fn core_names(source: &str) -> BTreeSet<String> {
-        const PREFIX: &str = "smithagents_core::";
+        const PREFIX: &str = "helmsmith_protocol::";
         let mut names = BTreeSet::new();
         for (at, _) in source.match_indices(PREFIX) {
             let rest = &source[at + PREFIX.len()..];

@@ -9,9 +9,9 @@
 
 use async_trait::async_trait;
 use chrono::{NaiveDate, Utc};
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::ids::AgentId;
-use smithagents_core::sign_ins::{SignInAgentsRequest, SignInChoice, SignInKind};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::sign_ins::{SignInAgentsRequest, SignInChoice, SignInKind};
 
 use super::assignment::{validate_date, validate_label, Assignment};
 use super::record::SignInsRecord;

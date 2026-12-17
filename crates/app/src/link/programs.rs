@@ -17,9 +17,9 @@ use std::time::Duration;
 
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use smithagents_client::{Client, ClientError};
-use smithagents_core::plugin::{InstallAnswer, InstallPlan};
-use smithagents_core::program::ProgramsStatus;
+use helmsmith_client::{Client, ClientError};
+use helmsmith_protocol::plugin::{InstallAnswer, InstallPlan};
+use helmsmith_protocol::program::ProgramsStatus;
 use tokio::sync::mpsc;
 
 use super::sign_ins::send_read;
@@ -195,7 +195,7 @@ pub(super) async fn reread_status(client: Client) -> Option<Action> {
 mod tests {
     use std::sync::atomic::AtomicUsize;
 
-    use smithagents_core::plugin::InstallItem;
+    use helmsmith_protocol::plugin::InstallItem;
 
     use super::*;
     use crate::link::secrets::tests::{stand_in, Answer, NO_ROUTE};

@@ -41,8 +41,8 @@ use gpui_kit::{
     Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
-use smithagents_core::ids::AlertId;
-use smithagents_theme::native::NativeTheme;
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_theme::native::NativeTheme;
 
 use self::commands::{Recovered, Row};
 use crate::alerts_vm::{

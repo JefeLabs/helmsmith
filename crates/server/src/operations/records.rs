@@ -6,16 +6,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use chrono::{DateTime, Utc};
-use serde_json::{json, Value};
-use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::{
+use helmsmith_plugin_protocol::{Filter, ResourceDecl, SortDir};
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::monitor::{
     Alert, AlertLevel, Monitor, MonitorKind, MonitorTarget, ShapeRecord,
 };
-use smithagents_core::plugin::ResourceItem;
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::plugin::ResourceItem;
+use helmsmith_protocol::prompt_operation::{
     CallTarget, OperationScope, PromptOperation, MAX_RECORDS_FILE_BYTES, MAX_SELECTION,
 };
-use smithagents_plugin_protocol::{Filter, ResourceDecl, SortDir};
+use serde_json::{json, Value};
 
 use super::compose::record_text;
 use super::rules::{applies, takes_monitor_target};

@@ -28,8 +28,8 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, FixedOffset, NaiveTime, Utc};
+use helmsmith_protocol::plugin::{FieldInfo, ViewInfo};
 use serde_json::{Map, Value};
-use smithagents_core::plugin::{FieldInfo, ViewInfo};
 
 use crate::intent_vm::created_text;
 use crate::table_vm::{columns, figure_text};

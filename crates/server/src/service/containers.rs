@@ -9,10 +9,10 @@ use std::sync::PoisonError;
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use smithagents_core::agent::{AgentProgram, DeliverAnswer, Delivery, CONTAINER_CLONE_TIMEOUT};
-use smithagents_core::ids::WorkSessionId;
-use smithagents_core::program::ImageState;
-use smithagents_plugin_protocol::is_host_name;
+use helmsmith_plugin_protocol::is_host_name;
+use helmsmith_protocol::agent::{AgentProgram, DeliverAnswer, Delivery, CONTAINER_CLONE_TIMEOUT};
+use helmsmith_protocol::ids::WorkSessionId;
+use helmsmith_protocol::program::ImageState;
 
 use super::agents::agent_branch;
 use super::*;
@@ -674,7 +674,7 @@ impl AgentService {
             return Err(refuse(ContainerCode::FromBranch, FROM_BRANCH));
         }
         if let Some(branch) = &opts.branch {
-            if branch.len() > smithagents_core::agent::MAX_BRANCH_BYTES
+            if branch.len() > helmsmith_protocol::agent::MAX_BRANCH_BYTES
                 || !git::is_valid_branch_name(&repo.path, branch).await?
             {
                 return Err(ServiceError::InvalidBranch);

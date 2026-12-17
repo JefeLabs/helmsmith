@@ -15,12 +15,12 @@
 //! Every label, name and id a plugin, a person or a record gave is shown as
 //! one clean line ([`shown_text`]).
 
-use serde_json::{Map, Value};
-use smithagents_core::monitor::{Alert, Monitor, MonitorKind, MonitorTarget};
-use smithagents_core::plugin::{ResourceStatus, SortInfo};
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::monitor::{Alert, Monitor, MonitorKind, MonitorTarget};
+use helmsmith_protocol::plugin::{ResourceStatus, SortInfo};
+use helmsmith_protocol::prompt_operation::{
     CallTarget, OperationOutcome, OperationScope, OperationTarget, PromptOperation,
 };
+use serde_json::{Map, Value};
 
 use crate::plugins_model::PluginsModel;
 use crate::table_vm::sort_param;

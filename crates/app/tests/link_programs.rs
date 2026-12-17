@@ -16,13 +16,13 @@ use std::time::Duration;
 use common::programs::{programs_status, FakePrograms, ProgramCall};
 use common::ui::open_shell_options;
 use common::{fake_claude, TestHome};
-use smithagents_app::link::{DaemonLink, IntentCommands, LinkConfig, LinkError, ProgramCommands};
-use smithagents_app::shell::ShellOptions;
-use smithagents_client::SpawnOptions;
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::ids::IntentId;
-use smithagents_core::plugin::{InstallItem, InstallPlan};
-use smithagents_core::program::EngineState;
+use helmsmith_app::link::{DaemonLink, IntentCommands, LinkConfig, LinkError, ProgramCommands};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_client::SpawnOptions;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::ids::IntentId;
+use helmsmith_protocol::plugin::{InstallItem, InstallPlan};
+use helmsmith_protocol::program::EngineState;
 
 /// The config of `tests/link_sign_ins.rs`' `config_with_bin`, stand-in flags
 /// included, with the daemon's executable at `bin`.

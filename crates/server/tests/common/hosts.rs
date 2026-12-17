@@ -10,36 +10,36 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::{header, Method};
 use chrono::{DateTime, Utc};
-use serde_json::{json, Value};
-use smithagents_core::agent::{Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl};
-use smithagents_core::ids::{AgentId, IntentId, ItemId, RepoId};
-use smithagents_core::intent::{
-    Content, Intent, IntentKind, IntentOrigin, IntentState, IntentVersion, Item as Criterion,
-    ItemStatus, Phase, Seed, SeedSource, VersionAuthor,
-};
-use smithagents_core::palette::palette;
-use smithagents_core::sign_ins::{SignIn, SignInKind, SignInState};
-use smithagents_plugin_host::{
+use helmsmith_plugin_host::{
     CommandFinder, HttpPolicy, LinkedRuntime, PluginRuntime, StaticSecrets,
 };
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     ActionOutcome, ActionPlan, ActionRequest, HostApi, HttpRequest, HttpResponse, Item, Manifest,
     Plugin, PluginError, SyncPage, SyncRequest,
 };
-use smithagents_server::api::{router, AppState};
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::feedback::FeedbackService;
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::intents::{IntentService, IntentServiceConfig};
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{
+use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl};
+use helmsmith_protocol::ids::{AgentId, IntentId, ItemId, RepoId};
+use helmsmith_protocol::intent::{
+    Content, Intent, IntentKind, IntentOrigin, IntentState, IntentVersion, Item as Criterion,
+    ItemStatus, Phase, Seed, SeedSource, VersionAuthor,
+};
+use helmsmith_protocol::palette::palette;
+use helmsmith_protocol::sign_ins::{SignIn, SignInKind, SignInState};
+use helmsmith_server::api::{router, AppState};
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::feedback::FeedbackService;
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{
     LoadedPlugin, ManagerConfig, ManagerError, Origin, PluginBackend, PluginManager,
 };
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::secrets::SecretsService;
-use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::Store;
-use smithagents_server::tasks::TaskScope;
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::secrets::SecretsService;
+use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::Store;
+use helmsmith_server::tasks::TaskScope;
+use serde_json::{json, Value};
 use tempfile::TempDir;
 use tower::ServiceExt;
 

@@ -9,8 +9,7 @@
 mod common;
 
 use common::tools::github_status;
-use serde_json::{json, Map, Value};
-use smithagents_app::filters_vm::{
+use helmsmith_app::filters_vm::{
     chip_text, chips, condition_json, condition_of, differs_from_preset, editor_for, newer_text,
     older_text, preset_of, refused_change, typed_contains, typed_range, value_choices,
     with_condition, Condition, Editor, Typed, BOUNDS_CROSSED_TEXT, BOUND_TOO_LONG_TEXT,
@@ -18,7 +17,8 @@ use smithagents_app::filters_vm::{
     MAX_CHOSEN, MAX_CONDITIONS, MAX_CONTAINS_CHARS, MAX_FILTER_BYTES, MAX_MENU_VALUES,
     MAX_VALUE_CHARS, NOT_A_NUMBER_TEXT, SPANS, TOO_MANY_CONDITIONS_TEXT, UNREADABLE_TEXT,
 };
-use smithagents_core::plugin::{EnumValueInfo, FieldInfo, ViewInfo};
+use helmsmith_protocol::plugin::{EnumValueInfo, FieldInfo, ViewInfo};
+use serde_json::{json, Map, Value};
 
 /// The fields of the GitHub plugin's `issue` resource.
 fn issue_fields() -> Vec<FieldInfo> {

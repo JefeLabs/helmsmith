@@ -3,7 +3,7 @@
 //! A container agent's bar offers Deliver; the daemon's answer says what was pushed, and the
 //! bar shows it with the compare page when the address is one a person may open.
 
-use smithagents_core::agent::{Agent, AgentState, DeliverAnswer, Isolation};
+use helmsmith_protocol::agent::{Agent, AgentState, DeliverAnswer, Isolation};
 use url::Url;
 
 /// The button's label.

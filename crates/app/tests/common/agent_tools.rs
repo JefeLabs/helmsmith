@@ -6,10 +6,10 @@ use std::collections::HashMap;
 
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use smithagents_app::link::{AgentToolCommands, LinkError};
-use smithagents_client::ClientError;
-use smithagents_core::agent_files::{AgentChanges, CopyChanges, CopyState, FolderListing};
-use smithagents_core::ids::{AgentId, RepoId};
+use helmsmith_app::link::{AgentToolCommands, LinkError};
+use helmsmith_client::ClientError;
+use helmsmith_protocol::agent_files::{AgentChanges, CopyChanges, CopyState, FolderListing};
+use helmsmith_protocol::ids::{AgentId, RepoId};
 
 use super::hosts::Replies;
 

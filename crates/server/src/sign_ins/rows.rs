@@ -11,17 +11,17 @@ use std::fmt;
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::plugin::PluginState;
-use smithagents_core::program::HoldReason;
-use smithagents_core::secrets::{
+use helmsmith_plugin_protocol::SignInCommand;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::plugin::PluginState;
+use helmsmith_protocol::program::HoldReason;
+use helmsmith_protocol::secrets::{
     SecretOrigin, SecretState, SecretStatus, SecretsOverview, CLAUDE_CODE_SIGN_IN,
 };
-use smithagents_core::sign_ins::{
+use helmsmith_protocol::sign_ins::{
     AgentsSignIn, HowToSignIn, HowToSignOut, SignIn, SignInChoice, SignInHold, SignInKind,
     SignInState,
 };
-use smithagents_plugin_protocol::SignInCommand;
 
 use super::assignment::{parse_under, Assignment, Origin};
 use super::claude::{self, Credential};
@@ -750,13 +750,13 @@ mod tests {
     use std::collections::BTreeMap;
 
     use chrono::{DateTime, Utc};
-    use smithagents_core::plugin::PluginState;
-    use smithagents_core::secrets::{
+    use helmsmith_plugin_protocol::{Manifest, SignInDecl};
+    use helmsmith_protocol::plugin::PluginState;
+    use helmsmith_protocol::secrets::{
         AgentVariable, FileState, FileStatus, PluginSecrets, ProviderInfo, SecretOrigin,
         SecretStatus,
     };
-    use smithagents_core::sign_ins::{HowToSignIn, SignInChoice, SignInHoldReason, SignInKind};
-    use smithagents_plugin_protocol::{Manifest, SignInDecl};
+    use helmsmith_protocol::sign_ins::{HowToSignIn, SignInChoice, SignInHoldReason, SignInKind};
 
     use super::*;
     use crate::sign_ins::{DeclaredCheck, RowCheck};

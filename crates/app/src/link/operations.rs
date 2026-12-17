@@ -12,8 +12,8 @@
 
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use smithagents_core::ids::RepoId;
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::prompt_operation::{
     CallPreview, CallTarget, MonitorFollowUp, NewPromptOperation, OnAlert, OperationCall,
     OperationCallsQuery, OperationCaps, PromptOperation,
 };

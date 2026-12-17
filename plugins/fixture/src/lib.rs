@@ -7,11 +7,11 @@
 //! Its actions (contract 2), chosen by the action's id, are one per
 //! behaviour a host or the daemon must handle in an action's two calls.
 
-use serde_json::{json, Value};
-use smithagents_plugin_sdk::{
+use helmsmith_plugin_sdk::{
     ActionOutcome, ActionPlan, ActionRequest, Auth, HeaderAuth, HostApi, HttpMethod, HttpRequest,
     HttpResponse, Item, LogLevel, Plugin, PluginError, SyncPage, SyncRequest,
 };
+use serde_json::{json, Value};
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Fixture;

@@ -7,12 +7,12 @@ use std::collections::VecDeque;
 use chrono::{DateTime, TimeDelta, Utc};
 use futures::channel::oneshot;
 use futures::FutureExt as _;
-use smithagents_app::link::{LinkError, RecordAnswer, RecordsAnswer, SandboxCommands};
-use smithagents_core::agent::{Agent, AgentState};
-use smithagents_core::ids::{AgentId, MessageId};
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::program::{EngineState, ProgramsStatus};
-use smithagents_core::sandbox::{
+use helmsmith_app::link::{LinkError, RecordAnswer, RecordsAnswer, SandboxCommands};
+use helmsmith_protocol::agent::{Agent, AgentState};
+use helmsmith_protocol::ids::{AgentId, MessageId};
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::program::{EngineState, ProgramsStatus};
+use helmsmith_protocol::sandbox::{
     AgentSandbox, BoxPolicy, RecordState, RouteHeader, RouteKind, SandboxKind, SandboxRecord,
     SandboxRecordRow, SandboxState, SandboxStatus, SecretRoute,
 };

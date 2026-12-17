@@ -11,18 +11,17 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use serde_json::{json, Value};
-use smithagents_app::link::{LinkErrorKind, LinkFailure};
-use smithagents_app::model::Connection;
-use smithagents_app::view_models::{
+use helmsmith_app::link::{LinkErrorKind, LinkFailure};
+use helmsmith_app::model::Connection;
+use helmsmith_app::view_models::{
     connection_banner, BannerSeverity, BannerVm, DotFill, NOT_CONNECTED_TEXT,
 };
-use smithagents_app::views::settings::REPO_PATH_LABEL;
-use smithagents_app::workspace_vm::{
+use helmsmith_app::views::settings::REPO_PATH_LABEL;
+use helmsmith_app::workspace_vm::{
     add_runtime_title, place_refused_text, FormField, ADD_RUNTIME_BUTTON, ADD_RUNTIME_ITEM,
     FIRST_RUNTIME_CAPTION, MAX_RUNTIMES_TEXT, MORE_RUNTIMES_LATER_TEXT, THIS_COMPUTER_TAKEN_TEXT,
 };
-use smithagents_app::workspace_vm::{
+use helmsmith_app::workspace_vm::{
     back_label, card_choices, card_dot, card_status, card_status_text, card_vm as card_vm_at,
     edit_title, entry_shown_name, folder_failed_text, kept_shown_name, name_to_store,
     no_runtime_left_text, other_shown_names, remote_failure_text, remove_folders_text,
@@ -45,27 +44,28 @@ use smithagents_app::workspace_vm::{
     RUNTIMES_ITEM, RUNTIME_LABEL, RUNTIME_NAME_LABEL, SAVE_LABEL, SHOW_ANOTHER_FIRST,
     SSH_PORT_LABEL, THIS_COMPUTER, THIS_COMPUTER_IN_SENTENCE, UNREADABLE_TEXT, WORKSPACES_ITEM,
 };
-use smithagents_app::workspace_vm::{
+use helmsmith_app::workspace_vm::{
     card_with_sign_ins, runtime_shape, runtime_spoken, with_held_program,
 };
-use smithagents_app::workspace_vm::{
+use helmsmith_app::workspace_vm::{
     connected_text, daemon_version_text, CardVm, CARD_NOT_CONNECTED_TEXT, CONNECTED_TEXT,
     CONNECTING_TEXT, FORWARD_CONNECTED_TEXT, RECONNECTING_TEXT,
 };
-use smithagents_app::workspace_vm::{
+use helmsmith_app::workspace_vm::{
     forward_reason_text, isolation_push, machine_kind_text, repo_path_label, size_text,
 };
-use smithagents_app::workspaces::{
+use helmsmith_app::workspaces::{
     workspace_folder, Place, PlaceRefused, Runtime, RuntimeEntry, RuntimeId, RuntimeRef,
     RuntimeShape, SignInFolders, SshRuntime, Workspace, WorkspaceId, WorkspaceList,
     WorkspacesStore, MAX_RUNTIMES, WORKSPACES_FILE,
 };
-use smithagents_client::remote::{Destination, ForwardReason, PathInUse, RemoteError, RemoteHome};
-use smithagents_core::agent::Isolation;
-use smithagents_core::daemon::DaemonVersion;
-use smithagents_core::intent::{AgentDefaults, IsolationSettings};
-use smithagents_core::sandbox::SandboxKind;
-use smithagents_core::{PROTOCOL, VERSION};
+use helmsmith_client::remote::{Destination, ForwardReason, PathInUse, RemoteError, RemoteHome};
+use helmsmith_protocol::agent::Isolation;
+use helmsmith_protocol::daemon::DaemonVersion;
+use helmsmith_protocol::intent::{AgentDefaults, IsolationSettings};
+use helmsmith_protocol::sandbox::SandboxKind;
+use helmsmith_protocol::{PROTOCOL, VERSION};
+use serde_json::{json, Value};
 
 const STUDIO: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";
 const NEWER: &str = "3b2f1a9e-5c4d-4e6f-8a7b-9c0d1e2f3a4b";

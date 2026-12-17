@@ -11,7 +11,7 @@
 //! - The types on the wire ([`SyncRequest`], [`Item`], [`SyncPage`],
 //!   [`PluginError`], the HTTP types, and in contract 2 [`ActionRequest`],
 //!   [`ActionPlan`] and [`ActionOutcome`]) are re-exported from
-//!   [`smithagents_plugin_sdk`] and carry `#[non_exhaustive]` so additive
+//!   [`helmsmith_plugin_sdk`] and carry `#[non_exhaustive]` so additive
 //!   evolvability preserves source compatibility.
 //! - What only the host side uses can grow without a new contract version:
 //!   [`Manifest`] (parsed and validated via [`Manifest::parse`] /
@@ -56,6 +56,7 @@ pub use fields::{
     unix_secs, EnumValue, FieldDecl, FieldError, FieldType, IndexValue, BUILT_IN_FIELDS,
 };
 pub use filter::{Condition, Filter, FilterError, Span, FILTER_GRAMMAR, MAX_FILTER_BYTES};
+pub use helmsmith_plugin_sdk::*;
 pub use hosts::{
     is_host_name, HostGit, HostRole, PullRequestBinding, MAX_COMPARE_CHARS, MAX_GIT_USER_CHARS,
     MAX_HOSTS, MAX_HOST_CHARS,
@@ -87,7 +88,6 @@ pub use resource_command::{
     CURSOR_PLACEHOLDER, MAX_PAGE_BYTES, PAGE_TIMEOUT_SECS, SETTINGS_PLACEHOLDER,
 };
 pub use semver;
-pub use smithagents_plugin_sdk::*;
 pub use tools::{IconDecl, Placement, ToolDecl};
 pub use views::{ChildrenDecl, SortDecl, SortDir, ViewDecl};
 pub use vocabulary::{Category, Role, Shape, Tone};

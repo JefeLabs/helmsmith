@@ -15,12 +15,12 @@
 
 use std::io;
 
-use serde::Serialize;
-use serde_json::Value;
-use smithagents_core::parts::{
+use helmsmith_protocol::parts::{
     ContentBlock, Diff, DiffsFolded, FilePatch, Location, Notice, Part, PlanPart, ResourceLink,
     Thought, TodoList, ToolCall, ToolCallContent,
 };
+use serde::Serialize;
+use serde_json::Value;
 
 /// A text output keeps its first 8 KiB…
 pub const TEXT_OUTPUT_HEAD: usize = 8 * 1024;
@@ -631,11 +631,11 @@ impl io::Write for ByteCount {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-    use smithagents_core::parts::{
+    use helmsmith_protocol::parts::{
         EntryMeta, EntryStatus, FoldMeta, PlanEntry, PlanForm, Priority, TodoCounts, TodoMeta,
         ToolKind, ToolStatus,
     };
+    use serde_json::json;
 
     use super::super::fixtures::{call, file_patch, link, notice};
     use super::*;

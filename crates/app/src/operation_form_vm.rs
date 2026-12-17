@@ -6,15 +6,15 @@
 //! sent. A field's label, a role and an
 //! operation's label are shown as one clean line ([`shown_text`]).
 
-use serde_json::Value;
-use smithagents_core::agent::{AgentProgram, Effort, Repo};
-use smithagents_core::ids::RepoId;
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::plugin::ResourceStatus;
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::agent::{AgentProgram, Effort, Repo};
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::plugin::ResourceStatus;
+use helmsmith_protocol::prompt_operation::{
     CapSetting, NewPromptOperation, OperationAppliesTo, OperationOutcome, OperationScope,
     OperationTarget, PromptOperation, AUTOMATIC_AT_ONCE, AUTOMATIC_RUNS_A_DAY,
 };
+use serde_json::Value;
 
 use crate::form_vm::{Entry, FieldKind, FormField, Problem};
 use crate::plugins_model::PluginsModel;

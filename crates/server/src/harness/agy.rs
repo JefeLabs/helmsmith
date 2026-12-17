@@ -16,11 +16,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use futures::StreamExt;
+use helmsmith_plugin_host::Secret;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::sandbox::SandboxKind;
+use helmsmith_protocol::secrets::SignInRules;
 use serde_json::json;
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::sandbox::SandboxKind;
-use smithagents_core::secrets::SignInRules;
-use smithagents_plugin_host::Secret;
 
 use super::agy_parser::{AgyLines, StructuredSlot};
 use super::run::{self, FirstStep};
@@ -731,7 +731,7 @@ fn is_log_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smithagents_core::secrets::ProgramSignIn;
+    use helmsmith_protocol::secrets::ProgramSignIn;
 
     fn os(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
         pairs

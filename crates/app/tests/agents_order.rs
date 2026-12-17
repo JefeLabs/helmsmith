@@ -22,17 +22,17 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     point, px, AppContext as _, Background, ElementId, Hsla, Pixels, Point, TestAppContext,
 };
+use helmsmith_app::app_state::AppStateStore;
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::theme_adapter::srgb_to_hsla;
+use helmsmith_app::view_models::LeftPaneMode;
+use helmsmith_app::views::agents::{agent_marker_id, agent_row_id, AGENT_LIST_ID};
+use helmsmith_app::workspaces::{RuntimeId, WorkspaceId};
+use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_theme::regions::Part;
 use serde_json::{json, Value};
-use smithagents_app::app_state::AppStateStore;
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::theme_adapter::srgb_to_hsla;
-use smithagents_app::view_models::LeftPaneMode;
-use smithagents_app::views::agents::{agent_marker_id, agent_row_id, AGENT_LIST_ID};
-use smithagents_app::workspaces::{RuntimeId, WorkspaceId};
-use smithagents_core::agent::Agent;
-use smithagents_core::ids::AgentId;
-use smithagents_theme::regions::Part;
 
 const STUDIO: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";
 const GPU: &str = "5b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";

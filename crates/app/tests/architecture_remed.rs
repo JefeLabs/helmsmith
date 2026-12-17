@@ -27,20 +27,20 @@ use gpui_kit::base::Root;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Context, TestAppContext, WindowHandle};
-use smithagents_app::link::{LinkConfig, LinkError};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::sheet_vm::SheetRuns;
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::ShellDispatcher;
-use smithagents_app::views::command_slot::{CommandOutcome, CommandSlot};
-use smithagents_app::views::run_sheet::{self, RUN_SHEET_APPROVE_ID, RUN_SHEET_ID};
-use smithagents_client::remote::{
+use helmsmith_app::link::{LinkConfig, LinkError};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::sheet_vm::SheetRuns;
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::ShellDispatcher;
+use helmsmith_app::views::command_slot::{CommandOutcome, CommandSlot};
+use helmsmith_app::views::run_sheet::{self, RUN_SHEET_APPROVE_ID, RUN_SHEET_ID};
+use helmsmith_client::remote::{
     Bundle, CheckReport, DaemonLog, Forward, MachineCheck, Remote, RemoteConfig, RemoteError, Route,
 };
-use smithagents_core::agent::{Agent, Repo};
-use smithagents_core::daemon::{DaemonInfo, DaemonVersion};
-use smithagents_core::program::EngineState;
-use smithagents_core::sign_ins::{SignInChoice, SignInHoldReason};
+use helmsmith_protocol::agent::{Agent, Repo};
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
+use helmsmith_protocol::program::EngineState;
+use helmsmith_protocol::sign_ins::{SignInChoice, SignInHoldReason};
 
 fn connected_model(agents: Vec<Agent>, repos: Vec<Repo>) -> ShellModel {
     let mut model = ShellModel::new();
@@ -609,7 +609,7 @@ fn slow_link_config(delay: Duration, stopped: Arc<AtomicBool>) -> LinkConfig {
     LinkConfig::remote(
         remote,
         "slow box".into(),
-        smithagents_core::VERSION.to_owned(),
+        helmsmith_protocol::VERSION.to_owned(),
     )
 }
 

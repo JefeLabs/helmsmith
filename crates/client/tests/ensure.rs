@@ -12,19 +12,19 @@ use std::time::Duration;
 use chrono::Utc;
 use fs2::FileExt;
 use futures::{SinkExt, Stream, StreamExt};
-use hmac::{Hmac, Mac};
-use serde_json::json;
-use sha2::Sha256;
-use smithagents_client::{
+use helmsmith_client::{
     ensure_daemon, ensure_daemon_with, Client, ClientError, EnsureError, EventStreamError, Health,
     SpawnOptions,
 };
-use smithagents_core::agent::{AddSourceControl, AgentState, ChatMessage, Role};
-use smithagents_core::daemon::{lockfile_path, read_lockfile, DaemonInfo, HostInfo};
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{AgentId, MessageId};
-use smithagents_core::program::ProgramState;
-use smithagents_core::{PROTOCOL, VERSION};
+use helmsmith_protocol::agent::{AddSourceControl, AgentState, ChatMessage, Role};
+use helmsmith_protocol::daemon::{lockfile_path, read_lockfile, DaemonInfo, HostInfo};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, MessageId};
+use helmsmith_protocol::program::ProgramState;
+use helmsmith_protocol::{PROTOCOL, VERSION};
+use hmac::{Hmac, Mac};
+use serde_json::json;
+use sha2::Sha256;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
@@ -1698,7 +1698,7 @@ async fn client_with_timeouts_aborts_slow_endpoint_with_timeout_error() {
 
 #[tokio::test]
 async fn client_messages_pagination_fetches_multiple_pages_and_caps_at_max_pages() {
-    use smithagents_client::{MAX_MESSAGE_PAGES, MESSAGE_PAGE};
+    use helmsmith_client::{MAX_MESSAGE_PAGES, MESSAGE_PAGE};
 
     fn make_msg(agent_id: AgentId, seq: u64) -> ChatMessage {
         ChatMessage {
@@ -1785,7 +1785,7 @@ async fn ensure_daemon_rejects_mismatched_schema_hash() {
             &home,
             json!({
                 "version": VERSION,
-                "protocol": smithagents_core::PROTOCOL,
+                "protocol": helmsmith_protocol::PROTOCOL,
                 "schema_hash": "0000000000000000",
                 "pid": std::process::id(),
                 "running_agents": 0,
@@ -1816,7 +1816,7 @@ async fn ensure_daemon_rejects_mismatched_schema_hash() {
                 &err,
                 EnsureError::VersionMismatch { running, expected }
                     if running.contains("0000000000000000")
-                        && expected.contains(smithagents_core::WIRE_SCHEMA_HASH)
+                        && expected.contains(helmsmith_protocol::WIRE_SCHEMA_HASH)
             ),
             "{err:?}"
         );
@@ -1831,7 +1831,7 @@ async fn client_get_agent_fetches_single_agent() {
         "id": agent_id,
         "name": "Mercury",
         "color": { "l": 0.65, "c": 0.15, "h": 120.0 },
-        "repo_id": smithagents_core::ids::RepoId::new(),
+        "repo_id": helmsmith_protocol::ids::RepoId::new(),
         "worktree_path": "/tmp/repo",
         "branch": null,
         "harness_session_id": null,

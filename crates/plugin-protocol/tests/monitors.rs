@@ -1,6 +1,6 @@
 //! A manifest's `[[monitors]]`, and the rules every monitor meets.
 
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     check_rules, render_message, AlertLevel, CheckedRules, Compare, Manifest, ManifestError,
     ManifestNote, MonitorKind, RuleError, Rules,
 };

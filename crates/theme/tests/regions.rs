@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
-use smithagents_theme::color::{contrast_ratio, Srgb};
-use smithagents_theme::regions::{side_pane_targets, soften, Part, RegionColors, RAIL_TILE_DARKEN};
-use smithagents_theme::state::SidePaneText;
-use smithagents_theme::tokens::{Appearance, ThemeSet};
+use helmsmith_theme::color::{contrast_ratio, Srgb};
+use helmsmith_theme::regions::{side_pane_targets, soften, Part, RegionColors, RAIL_TILE_DARKEN};
+use helmsmith_theme::state::SidePaneText;
+use helmsmith_theme::tokens::{Appearance, ThemeSet};
 
 /// Each part but the rail's tile and the token it paints with today, named
 /// literally so the test never reads the mapping it checks.

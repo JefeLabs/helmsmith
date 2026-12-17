@@ -10,10 +10,10 @@ use common::action_runs::{
     approved, at, batch_id, conflict_awaiting, digest, done, event, failed, local_command,
     proposed, refused, run_id, running,
 };
-use smithagents_app::action_runs::{NewsKind, RunNews, MAX_NEWS};
-use smithagents_app::model::{Action, ShellModel};
-use smithagents_core::action::ActionRun;
-use smithagents_core::ids::ActionRunId;
+use helmsmith_app::action_runs::{NewsKind, RunNews, MAX_NEWS};
+use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_protocol::action::ActionRun;
+use helmsmith_protocol::ids::ActionRunId;
 
 /// `page` as an older page asked for now: of the listings the model holds.
 fn older(model: &ShellModel, page: Vec<ActionRun>) -> Action {

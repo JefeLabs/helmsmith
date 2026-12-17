@@ -30,26 +30,26 @@ use gpui_kit::{
     AppContext as _, ElementId, Entity, Focusable as _, InputEvent as _, Modifiers, MouseButton,
     MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext, WindowHandle,
 };
-use serde_json::json;
-use smithagents_app::actions_vm::SELECTION_FULL_TEXT;
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::{Clock, RightView, ShellState};
-use smithagents_app::tools_vm::tool_button_id;
-use smithagents_app::views::action_runs_watch::run_notice_id;
-use smithagents_app::views::action_start::{
+use helmsmith_app::actions_vm::SELECTION_FULL_TEXT;
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::{Clock, RightView, ShellState};
+use helmsmith_app::tools_vm::tool_button_id;
+use helmsmith_app::views::action_runs_watch::run_notice_id;
+use helmsmith_app::views::action_start::{
     ACTION_FORM_CANCEL_ID, ACTION_FORM_ID, ACTION_FORM_SUBMIT_ID, ACTION_FORM_SUBTITLE_ID,
     ACTION_NOTICE_ID, LOCAL_QUESTION_CANCEL_ID, LOCAL_QUESTION_RUN_ID, LOCAL_QUESTION_TEXT_ID,
 };
-use smithagents_app::views::filter_bar::{filter_chip_id, filter_item_id};
-use smithagents_app::views::run_sheet::{RUN_SHEET_ID, RUN_SHEET_TITLE_ID};
-use smithagents_app::views::tool_table::{disclosure_id, mark_id};
-use smithagents_app::views::tool_view::{
+use helmsmith_app::views::filter_bar::{filter_chip_id, filter_item_id};
+use helmsmith_app::views::run_sheet::{RUN_SHEET_ID, RUN_SHEET_TITLE_ID};
+use helmsmith_app::views::tool_table::{disclosure_id, mark_id};
+use helmsmith_app::views::tool_view::{
     selection_action_id, tool_action_id, ToolView, TOOL_ACTIONS_ID, TOOL_SELECTION_CLEAR_ID,
     TOOL_SELECTION_COUNT_ID, TOOL_SELECTION_ID,
 };
-use smithagents_core::action::{ActionBatch, ActionRun, StartRunsRequest};
-use smithagents_core::plugin::{PluginStatus, ResourceItem};
+use helmsmith_protocol::action::{ActionBatch, ActionRun, StartRunsRequest};
+use helmsmith_protocol::plugin::{PluginStatus, ResourceItem};
+use serde_json::json;
 
 const NOW: &str = "2026-12-02T12:00:00Z";
 

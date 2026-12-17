@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
-use smithagents_core::daemon::{DaemonInfo, DaemonVersion, LISTEN_IN_USE};
-use smithagents_core::text;
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion, LISTEN_IN_USE};
+use helmsmith_protocol::text;
 
 use super::bundle::{write_tar, Bundle};
 use super::check::{parse_check_framed, read_lock, CheckReport};
@@ -951,7 +951,7 @@ fn in_use(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use smithagents_core::daemon::{Fingerprint, TlsEndpoint};
+    use helmsmith_protocol::daemon::{Fingerprint, TlsEndpoint};
 
     use super::*;
 

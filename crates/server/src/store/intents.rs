@@ -4,9 +4,9 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::{DateTime, Utc};
-use smithagents_core::ids::{IntentId, RepoId};
-use smithagents_core::intent::{Intent, IntentFilter, IntentOrigin, IntentVersion};
-use smithagents_core::plugin::RecordRef;
+use helmsmith_protocol::ids::{IntentId, RepoId};
+use helmsmith_protocol::intent::{Intent, IntentFilter, IntentOrigin, IntentVersion};
+use helmsmith_protocol::plugin::RecordRef;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 
@@ -644,8 +644,8 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use smithagents_core::feedback::FeedbackOrigin;
-    use smithagents_core::intent::{IntentFilter, IntentOrigin, IntentState, Phase};
+    use helmsmith_protocol::feedback::FeedbackOrigin;
+    use helmsmith_protocol::intent::{IntentFilter, IntentOrigin, IntentState, Phase};
 
     use super::super::tests::{intent, repo, store_with_repo, version};
     use super::*;

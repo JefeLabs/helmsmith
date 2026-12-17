@@ -2,7 +2,7 @@
 //! declaration, the rules that refuse a wrong one, and how the binding's
 //! arguments are made from a cursor and the settings.
 
-use smithagents_plugin_protocol::*;
+use helmsmith_plugin_protocol::*;
 
 const BASE: &str = r#"
 id = "efforts"

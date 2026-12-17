@@ -13,15 +13,15 @@ use gpui_kit::base::Root;
 use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, ElementId, Entity, Pixels, Role, TestAppContext, WindowHandle};
-use smithagents_app::app_state::AppStateStore;
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::view_models::SettingsSection;
-use smithagents_app::views::agents::agent_row_id;
-use smithagents_app::views::intents::INTENTS_TITLE_ID;
-use smithagents_app::views::rail::RailEntry;
-use smithagents_app::views::settings::{REPO_PATH_INPUT_ID, SETTINGS_TITLE_ID};
-use smithagents_core::ids::AgentId;
+use helmsmith_app::app_state::AppStateStore;
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::view_models::SettingsSection;
+use helmsmith_app::views::agents::agent_row_id;
+use helmsmith_app::views::intents::INTENTS_TITLE_ID;
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::views::settings::{REPO_PATH_INPUT_ID, SETTINGS_TITLE_ID};
+use helmsmith_protocol::ids::AgentId;
 
 fn frame(cx: &mut TestAppContext, window: WindowHandle<Root>) {
     cx.run_until_parked();

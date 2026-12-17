@@ -28,10 +28,10 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{px, AppContext as _, Bounds, ElementId, Entity, Pixels, Role, TestAppContext};
 use gpui_kit::{Background, WindowHandle};
-use smithagents_app::app_state::AppStateStore;
-use smithagents_app::layout_store::{saved_dock, LayoutStore};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::secrets_vm::{
+use helmsmith_app::app_state::AppStateStore;
+use helmsmith_app::layout_store::{saved_dock, LayoutStore};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::secrets_vm::{
     kept_sign_in_remove_text, origin_text, sign_in_line, RowTarget, AGENT_ENV_HELP, CHANGE_LABEL,
     CHECK_GOES_ON_TEXT, COMMAND_BY_HAND_NOTE, CONTAINER_GIT_CAPTION, CONTAINER_GIT_HELP,
     FIELD_NOTE, FILE_STOPS_AGENTS, FILE_UNUSABLE_TAIL, INHERITED_NOT_MASKED, NOT_SAID_YET_TEXT,
@@ -39,12 +39,12 @@ use smithagents_app::secrets_vm::{
     REMOVE_COMMAND_TEXT, REMOVE_LABEL, REMOVE_SIGN_IN_TEXT, SECRETS_INTRO,
     VARIABLES_UNREADABLE_TEXT,
 };
-use smithagents_app::shell::{Shell, ShellOptions, SETTINGS_PANEL};
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::tools_vm::tool_button_id;
-use smithagents_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
-use smithagents_app::views::rail::RailEntry;
-use smithagents_app::views::settings::{
+use helmsmith_app::shell::{Shell, ShellOptions, SETTINGS_PANEL};
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::tools_vm::tool_button_id;
+use helmsmith_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::views::settings::{
     plugin_group_id, provider_line_id, secret_change_id, secret_git_line_id, secret_message_id,
     secret_origin_id, secret_remove_id, secret_row_error_id, secret_row_id, secret_state_id,
     secret_state_mark_id, secret_warning_id, secret_warning_mark_id, section_header_id, section_id,
@@ -60,11 +60,11 @@ use smithagents_app::views::settings::{
     SECRET_REMOVE_TEXT_ID, SECRET_REMOVE_TITLE_ID, SECRET_SAVE_ID, SETTINGS_SCROLL_ID,
     UNUSED_LINE_ID,
 };
-use smithagents_app::views::tool_view::TOOL_SECRETS_ID;
-use smithagents_core::secrets::{
+use helmsmith_app::views::tool_view::TOOL_SECRETS_ID;
+use helmsmith_protocol::secrets::{
     PointerInput, SecretOrigin, SecretState, SecretStatus, SecretsOverview,
 };
-use smithagents_core::sign_ins::SignInChoice;
+use helmsmith_protocol::sign_ins::SignInChoice;
 
 /// How long a command may go unanswered in these tests.
 const TIMEOUT: Duration = Duration::from_millis(200);

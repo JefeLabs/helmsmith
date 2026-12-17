@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use smithagents_core::agent::{TurnMode, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE};
-use smithagents_core::parts::{NoticeSeverity, PartKind};
+use helmsmith_protocol::agent::{TurnMode, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE};
+use helmsmith_protocol::parts::{NoticeSeverity, PartKind};
 
 use super::containers::is_container;
 use super::key_source::KeyTurn;
@@ -606,7 +606,7 @@ impl AgentService {
             );
         };
         let default = defaults
-            .filter(|model| smithagents_core::agent::is_model_name(model))
+            .filter(|model| helmsmith_protocol::agent::is_model_name(model))
             .or_else(|| {
                 self.programs()
                     .and_then(|programs| programs.default_model(program))

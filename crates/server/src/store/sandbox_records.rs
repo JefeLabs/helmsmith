@@ -1,11 +1,11 @@
 //! The record a sandbox tool kept of each turn of a sandboxed agent.
 
 use chrono::{DateTime, Utc};
-use serde_json::Value;
-use smithagents_core::ids::{AgentId, MessageId};
-use smithagents_core::sandbox::{
+use helmsmith_protocol::ids::{AgentId, MessageId};
+use helmsmith_protocol::sandbox::{
     RecordState, RecordSummary, SandboxKind, SandboxRecord, SandboxRecordRow,
 };
+use serde_json::Value;
 use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 

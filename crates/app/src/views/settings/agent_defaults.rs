@@ -10,8 +10,8 @@ use gpui_kit::{
     Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
     TestSupportExt as _, WeakEntity, Window,
 };
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::intent::AgentDefaults;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::intent::AgentDefaults;
 
 use super::agent_programs::{program_part_id, AgentProgramsGroup, ProgramPart, PROGRAM_ERROR_ID};
 use super::isolation::{

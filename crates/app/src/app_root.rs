@@ -103,10 +103,10 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, Styled as _,
     Subscription, WeakFocusHandle, Window,
 };
-use smithagents_center_host::{CenterTabHost, HostError};
-use smithagents_client::remote::{parse_address, BundleRoots, InstallKind, Remote};
-use smithagents_core::agent::Isolation;
-use smithagents_core::intent::AgentDefaults;
+use helmsmith_center_host::{CenterTabHost, HostError};
+use helmsmith_client::remote::{parse_address, BundleRoots, InstallKind, Remote};
+use helmsmith_protocol::agent::Isolation;
+use helmsmith_protocol::intent::AgentDefaults;
 
 use crate::app_state::{AppStateStore, APP_STATE_FILE_NAME};
 use crate::engine::{Engine, OcclusionGuard, OverlayLayer};
@@ -136,7 +136,7 @@ use crate::workspaces::{
 use crate::AppPersistence;
 
 gpui_kit::actions!(
-    smithagents_app,
+    helmsmith_app,
     [
         /// Show the start page, the list of Workspaces, over the open
         /// Workspace.

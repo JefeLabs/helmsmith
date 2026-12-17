@@ -1,6 +1,6 @@
 //! Secrets endpoints.
 
-use smithagents_core::secrets::{
+use helmsmith_protocol::secrets::{
     AgentVariable, CheckRequest, PointerInput, SecretStatus, SecretsOverview,
 };
 

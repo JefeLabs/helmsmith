@@ -5,9 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use smithagents_plugin_host::Secret;
-use smithagents_server::git::{programs_to_test, runs_hooks_from_configuration};
-use smithagents_server::secrets::GitCredential;
+use helmsmith_plugin_host::Secret;
+use helmsmith_server::git::{programs_to_test, runs_hooks_from_configuration};
+use helmsmith_server::secrets::GitCredential;
 use tempfile::TempDir;
 
 pub const ADDRESS: &str = "https://git.example.com/octo/alpha.git";
@@ -294,7 +294,7 @@ impl World {
             .replace("@HOME@", &home.display().to_string())
             .replace("@BARE@", &bare.display().to_string())
             .replace("@REAL@", &real.display().to_string());
-        let git = smithagents_test_support::shell_script(&root.join("bin/git"), &body);
+        let git = helmsmith_test_support::shell_script(&root.join("bin/git"), &body);
         World {
             tmp,
             root,

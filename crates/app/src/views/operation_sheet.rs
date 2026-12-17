@@ -69,11 +69,11 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
-use smithagents_core::agent::{AgentProgram, Effort};
-use smithagents_core::ids::RepoId;
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::program::ProgramStatus;
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::agent::{AgentProgram, Effort};
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::program::ProgramStatus;
+use helmsmith_protocol::prompt_operation::{
     CapSetting, OperationOutcome, OperationScope, OperationTarget, PromptOperation,
 };
 

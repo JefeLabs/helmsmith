@@ -5,9 +5,9 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use chrono::{DateTime, TimeDelta, Utc};
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::ids::RepoId;
-use smithagents_core::limits::{
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::limits::{
     DiskReading, Hold, Limits, MemoryReading, PeriodUsage, PlanStatus, PlanWindow, GIB,
 };
 

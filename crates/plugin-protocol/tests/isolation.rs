@@ -1,6 +1,6 @@
 //! `[provides.isolation]`: a plugin that provides a sandbox.
 
-use smithagents_plugin_protocol::*;
+use helmsmith_plugin_protocol::*;
 
 /// The design's Strands Box manifest: one command, then `extra`.
 fn manifest(extra: &str) -> String {

@@ -13,12 +13,12 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt;
 
-use serde_json::{json, Map, Value};
-use smithagents_core::monitor::{LeftOut, MonitorTarget, ShapeRecord, ShapeRecords};
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     filter_shows_as_text, Category, Condition, FieldDecl, Filter, FilterError, ResourceDecl, Role,
     Shape, SortDir, Tone, MAX_FILTER_BYTES,
 };
+use helmsmith_protocol::monitor::{LeftOut, MonitorTarget, ShapeRecord, ShapeRecords};
+use serde_json::{json, Map, Value};
 
 use chrono::{DateTime, Utc};
 

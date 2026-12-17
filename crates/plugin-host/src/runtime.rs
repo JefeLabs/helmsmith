@@ -1,7 +1,7 @@
 //! What every plugin runtime offers the daemon.
 
 use async_trait::async_trait;
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     ActionOutcome, ActionPlan, ActionRequest, ContractError, HostMode, HttpResponse, PluginError,
     SyncPage, SyncRequest, NO_ACTIONS,
 };

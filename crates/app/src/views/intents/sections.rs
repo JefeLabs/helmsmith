@@ -45,8 +45,8 @@ use gpui_kit::{
     FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
-use smithagents_core::ids::{IntentId, ItemId, QuestionId};
-use smithagents_core::intent::{
+use helmsmith_protocol::ids::{IntentId, ItemId, QuestionId};
+use helmsmith_protocol::intent::{
     Answer, AnswerInput, Intent, IntentState, Item, ItemStatus, Phase, Question, ReviewAction,
 };
 

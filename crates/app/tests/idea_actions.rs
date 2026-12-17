@@ -20,22 +20,22 @@ use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{ElementSnapshot, TestWindowExt as _};
 use gpui_kit::{AppContext as _, ElementId, Entity, Role, TestAppContext, WindowHandle};
-use smithagents_app::feedback::state::SUBMIT_TIMEOUT;
-use smithagents_app::feedback::text::{IMPLEMENT_DESCRIPTION, PR_DESCRIPTION};
-use smithagents_app::model::Action;
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::shell_state::DEFAULT_COMMAND_TIMEOUT;
-use smithagents_app::views::intents::{
+use helmsmith_app::feedback::state::SUBMIT_TIMEOUT;
+use helmsmith_app::feedback::text::{IMPLEMENT_DESCRIPTION, PR_DESCRIPTION};
+use helmsmith_app::model::Action;
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::shell_state::DEFAULT_COMMAND_TIMEOUT;
+use helmsmith_app::views::intents::{
     intent_card_id, Busy, IntentsPane, Screen, DETAIL_BACK_ID, IMPLEMENT_CANCEL_ID,
     IMPLEMENT_CONFIRM_ID, IMPLEMENT_DESCRIPTION_ID, IMPLEMENT_ID, IMPLEMENT_TITLE_ID,
     INTENT_ERROR_ID, NOT_DONE_ID, OPEN_CHAT_ID, OPEN_PR_CANCEL_ID, OPEN_PR_CONFIRM_ID,
     OPEN_PR_DESCRIPTION_ID, OPEN_PR_ID, OPEN_PR_TITLE_ID, PR_COPY_ID, PR_URL_ID, RESOLVE_ID,
 };
-use smithagents_app::views::rail::RailEntry;
-use smithagents_core::agent::{Agent, AgentState};
-use smithagents_core::ids::IntentId;
-use smithagents_core::intent::{Intent, IntentState, Phase};
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_protocol::agent::{Agent, AgentState};
+use helmsmith_protocol::ids::IntentId;
+use helmsmith_protocol::intent::{Intent, IntentState, Phase};
 
 const PR_URL: &str = "https://github.com/smithagents-test-invalid/widgets/pull/8";
 

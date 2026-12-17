@@ -1,6 +1,6 @@
 use super::*;
 
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::prompt_operation::{
     NewPromptOperation, OperationCall, OperationCallRequest, OperationCallsQuery, OperationCaps,
     PromptOperation, MAX_RECORD_CAP, MAX_RUN_CAP,
 };

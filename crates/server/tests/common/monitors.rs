@@ -9,10 +9,10 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
 use chrono::{DateTime, Utc};
+use helmsmith_plugin_protocol::{Item, Manifest};
+use helmsmith_server::monitors::{Declared, Sources, Watched};
+use helmsmith_server::plugins::WallClock;
 use serde_json::Value;
-use smithagents_plugin_protocol::{Item, Manifest};
-use smithagents_server::monitors::{Declared, Sources, Watched};
-use smithagents_server::plugins::WallClock;
 
 /// The time `watched` records as a resource's last good sync.
 pub const AT: &str = "2026-12-05T08:00:00Z";

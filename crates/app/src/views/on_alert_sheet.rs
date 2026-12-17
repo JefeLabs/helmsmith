@@ -70,8 +70,8 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
-use smithagents_core::monitor::Monitor;
-use smithagents_core::prompt_operation::{CapSetting, MonitorFollowUp, OnAlert};
+use helmsmith_protocol::monitor::Monitor;
+use helmsmith_protocol::prompt_operation::{CapSetting, MonitorFollowUp, OnAlert};
 
 use crate::link::{LinkError, OperationCommands};
 use crate::model::{Action, Connection};

@@ -2,8 +2,8 @@
 //! --include-partial-messages` lines.
 
 use chrono::{DateTime, Utc};
+use helmsmith_protocol::limits::{PlanStatus, RateLimitReading, TurnUsage};
 use serde_json::Value;
-use smithagents_core::limits::{PlanStatus, RateLimitReading, TurnUsage};
 
 use super::{HarnessEvent, KeySource, Refusal, SignInReading};
 
@@ -289,7 +289,7 @@ fn type_of(v: Option<&Value>) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use chrono::{DateTime, Utc};
-    use smithagents_core::limits::{PlanStatus, RateLimitReading, TurnUsage};
+    use helmsmith_protocol::limits::{PlanStatus, RateLimitReading, TurnUsage};
 
     use super::*;
 

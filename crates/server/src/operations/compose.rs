@@ -8,17 +8,17 @@ use std::fmt;
 use std::path::Path;
 
 use chrono::SecondsFormat;
-use serde_json::{json, Value};
-use smithagents_core::monitor::AlertLevel;
-use smithagents_core::plugin::{RecordRef, ResourceItem};
-use smithagents_core::prompt_operation::{
-    OperationScope, OperationTarget, PromptOperation, MAX_RECORDS_FILE_BYTES,
-};
-use smithagents_core::text::{hidden, keep_lines, line, ELLIPSIS};
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     substitute, Placeholder, ResourceDecl, Role, MAX_MESSAGE_TEMPLATE_CHARS, MAX_ROW_VALUE_CHARS,
     MESSAGE_BUILT_INS,
 };
+use helmsmith_protocol::monitor::AlertLevel;
+use helmsmith_protocol::plugin::{RecordRef, ResourceItem};
+use helmsmith_protocol::prompt_operation::{
+    OperationScope, OperationTarget, PromptOperation, MAX_RECORDS_FILE_BYTES,
+};
+use helmsmith_protocol::text::{hidden, keep_lines, line, ELLIPSIS};
+use serde_json::{json, Value};
 
 use super::records::{record_line, AlertContext, Gathered, Source};
 use super::OperationError;
@@ -662,15 +662,15 @@ mod tests {
     use std::path::Path;
 
     use chrono::{TimeZone, Utc};
-    use serde_json::{json, Map, Value};
-    use smithagents_core::monitor::AlertLevel;
-    use smithagents_core::plugin::{RecordRef, ResourceItem};
-    use smithagents_core::prompt_operation::{
+    use helmsmith_plugin_protocol::ResourceDecl;
+    use helmsmith_protocol::monitor::AlertLevel;
+    use helmsmith_protocol::plugin::{RecordRef, ResourceItem};
+    use helmsmith_protocol::prompt_operation::{
         CapSetting, OperationAppliesTo, OperationOutcome, OperationScope, OperationTarget,
         PromptOperation, PromptOperationOrigin,
     };
-    use smithagents_core::text::hidden;
-    use smithagents_plugin_protocol::ResourceDecl;
+    use helmsmith_protocol::text::hidden;
+    use serde_json::{json, Map, Value};
 
     use super::{compose, record_text, Composed, RecordsPlace};
     use crate::operations::{record_line, AlertContext, Gathered, Source};

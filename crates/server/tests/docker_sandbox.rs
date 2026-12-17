@@ -15,84 +15,84 @@ use async_trait::async_trait;
 use axum::http::StatusCode;
 use chrono::Utc;
 use futures::StreamExt;
-use smithagents_core::agent::{
+use helmsmith_plugin_host::{
+    CommandFinder, CommandOverride, CommandState, OverrideTo, Secret, StaticSecrets,
+};
+use helmsmith_plugin_protocol::Manifest;
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role, TurnMode,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::feedback::FeedbackSettings;
-use smithagents_core::ids::{AgentId, IntentId, WorkingCopyId};
-use smithagents_core::intent::{
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::feedback::FeedbackSettings;
+use helmsmith_protocol::ids::{AgentId, IntentId, WorkingCopyId};
+use helmsmith_protocol::intent::{
     AgentDefaults, CreateIntentRequest, Intent, IntentState, IsolationSettings, Phase, SeedInput,
 };
-use smithagents_core::limits::MemoryReading;
-use smithagents_core::sandbox::{
+use helmsmith_protocol::limits::MemoryReading;
+use helmsmith_protocol::sandbox::{
     AgentSandbox, RouteHeader, RouteKind, SandboxChoice, SandboxKind, SandboxSettings,
     SandboxState, SecretRoute,
 };
-use smithagents_plugin_host::{
-    CommandFinder, CommandOverride, CommandState, OverrideTo, Secret, StaticSecrets,
-};
-use smithagents_plugin_protocol::Manifest;
-use smithagents_server::brief::{compose, Place};
-use smithagents_server::engine::container::{DEFAULT_EMAIL, DEFAULT_NAME};
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::git::GIT_OWN_ENV;
-use smithagents_server::harness::claude::ClaudeCodeHarness;
-use smithagents_server::harness::programs::Programs;
-use smithagents_server::harness::{
+use helmsmith_server::brief::{compose, Place};
+use helmsmith_server::engine::container::{DEFAULT_EMAIL, DEFAULT_NAME};
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::git::GIT_OWN_ENV;
+use helmsmith_server::harness::claude::ClaudeCodeHarness;
+use helmsmith_server::harness::programs::Programs;
+use helmsmith_server::harness::{
     Harness, HarnessError, HarnessEvent, TurnCopies, TurnPlace, TurnRequest,
 };
-use smithagents_server::intents::{IntentError, IntentService, IntentServiceConfig};
-use smithagents_server::limits::{MachineProbe, ScriptedProbe};
-use smithagents_server::paths::{repo_folder_name, Paths};
-use smithagents_server::plugins::{
+use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig};
+use helmsmith_server::limits::{MachineProbe, ScriptedProbe};
+use helmsmith_server::paths::{repo_folder_name, Paths};
+use helmsmith_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
     DOCKER_SANDBOXES_PLUGIN_ID,
 };
-use smithagents_server::programs::ProgramService;
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::repo_lock::RepoLocks;
-use smithagents_server::sandbox::docker_sandboxes::back::{
+use helmsmith_server::programs::ProgramService;
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::repo_lock::RepoLocks;
+use helmsmith_server::sandbox::docker_sandboxes::back::{
     after_steps, locked_call_until, said_brought, said_left, AfterSteps, LockedUntil,
 };
-use smithagents_server::sandbox::docker_sandboxes::check::check_sbx;
-use smithagents_server::sandbox::docker_sandboxes::close::{
+use helmsmith_server::sandbox::docker_sandboxes::check::check_sbx;
+use helmsmith_server::sandbox::docker_sandboxes::close::{
     held_commits, held_commits_at, held_commits_in, held_not_copied, held_not_copied_in,
     held_uncommitted_in, sweep, undelivered, HELD_UNCOMMITTED, UNDELIVERED_FOR,
 };
-use smithagents_server::sandbox::docker_sandboxes::create::{
+use helmsmith_server::sandbox::docker_sandboxes::create::{
     create_args, git_args, ls_args, make_sandbox, remove_sandbox, rm_args, sandbox_size,
     start_args, stop_args, SandboxSize,
 };
-use smithagents_server::sandbox::docker_sandboxes::env::{SbxConfig, SbxEnv, System};
-use smithagents_server::sandbox::docker_sandboxes::name::sandbox_name;
-use smithagents_server::sandbox::docker_sandboxes::others::{extra_mount, inside_clone, source_of};
-use smithagents_server::sandbox::docker_sandboxes::record::{policy_log_args, read_totals};
-use smithagents_server::sandbox::docker_sandboxes::runner::{
+use helmsmith_server::sandbox::docker_sandboxes::env::{SbxConfig, SbxEnv, System};
+use helmsmith_server::sandbox::docker_sandboxes::name::sandbox_name;
+use helmsmith_server::sandbox::docker_sandboxes::others::{extra_mount, inside_clone, source_of};
+use helmsmith_server::sandbox::docker_sandboxes::record::{policy_log_args, read_totals};
+use helmsmith_server::sandbox::docker_sandboxes::runner::{
     args, call_sbx, SbxCall, SbxCallError, SbxOut, Wiped, SBX_CALL_FOR, SBX_CREATE_FOR,
 };
-use smithagents_server::sandbox::docker_sandboxes::state::{self, AgentFile, OtherFile};
-use smithagents_server::sandbox::docker_sandboxes::turn::{
+use helmsmith_server::sandbox::docker_sandboxes::state::{self, AgentFile, OtherFile};
+use helmsmith_server::sandbox::docker_sandboxes::turn::{
     exec_args, give_key, set_custom, start_sandbox, NO_CLAUDE,
 };
-use smithagents_server::sandbox::docker_sandboxes::DockerSandboxes;
-use smithagents_server::sandbox::machine::Machine;
-use smithagents_server::sandbox::routes::{
+use helmsmith_server::sandbox::docker_sandboxes::DockerSandboxes;
+use helmsmith_server::sandbox::machine::Machine;
+use helmsmith_server::sandbox::routes::{
     InjectRoute, RouteTable, SBX_ENV_ALLOWLIST, SBX_LINUX_ENV,
 };
-use smithagents_server::sandbox::service::{SandboxConfig, SandboxService};
-use smithagents_server::sandbox::{
+use helmsmith_server::sandbox::service::{SandboxConfig, SandboxService};
+use helmsmith_server::sandbox::{
     AdapterWords, OtherRepo, SandboxAdapter, SandboxAdapters, SandboxCode, SandboxRefusal,
     SandboxRun, SandboxTurnEnd, SandboxedAgent, ToolRecord, Undelivered, CANNOT_ASK,
 };
-use smithagents_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
-use smithagents_server::service::{
+use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
+use helmsmith_server::service::{
     AgentService, AgentServiceConfig, ServiceError, AFTER_TURN_WHEN_STOPPING,
 };
-use smithagents_server::sign_ins::turn::TurnSignal;
-use smithagents_server::store::{NewCopy, Store, UnitKey};
-use smithagents_server::tasks::TaskScope;
-use smithagents_test_support::{claude_fixture, fake_claude, shell_script, FakeSbx, FakeSbxCall};
+use helmsmith_server::sign_ins::turn::TurnSignal;
+use helmsmith_server::store::{NewCopy, Store, UnitKey};
+use helmsmith_server::tasks::TaskScope;
+use helmsmith_test_support::{claude_fixture, fake_claude, shell_script, FakeSbx, FakeSbxCall};
 use tokio::sync::broadcast;
 
 use common::sandbox::DOCKER_SANDBOXES_MANIFEST;
@@ -2582,7 +2582,7 @@ impl Made {
     /// runs on: sbx's own client being cut does not end it. Gives the
     /// program's pid.
     async fn lingering_exec(&self) -> String {
-        let program = smithagents_test_support::shell_script(
+        let program = helmsmith_test_support::shell_script(
             &self.dir().join("lingering-claude"),
             "trap '' TERM\nsleep 600",
         );
@@ -2612,7 +2612,7 @@ impl Made {
 
     /// A script that writes `ran` when it is run.
     fn write_canary(&self, name: &str, ran: &Path) -> PathBuf {
-        smithagents_test_support::shell_script(
+        helmsmith_test_support::shell_script(
             &self.dir().join(name),
             &format!("touch '{}'\nexit 1", ran.display()),
         )
@@ -2621,7 +2621,7 @@ impl Made {
     /// As [`Made::write_canary`], but it writes nothing when the variable
     /// `var` is set in its environment.
     fn write_canary_skipping(&self, name: &str, ran: &Path, var: &str) -> PathBuf {
-        smithagents_test_support::shell_script(
+        helmsmith_test_support::shell_script(
             &self.dir().join(name),
             &format!(
                 "[ -z \"${{{var}+set}}\" ] || exit 0\ntouch '{}'\nexit 1",
@@ -2908,7 +2908,7 @@ async fn a_turn_cut_by_the_daemon_s_stop_stops_its_sandbox_and_removes_its_key_i
 
 #[test]
 fn the_production_bounds_of_the_stopping_path_are_two_seconds_and_one() {
-    use smithagents_server::sandbox::docker_sandboxes::back::STOPPING_STOP_FOR;
+    use helmsmith_server::sandbox::docker_sandboxes::back::STOPPING_STOP_FOR;
     assert_eq!(AFTER_TURN_WHEN_STOPPING, Duration::from_secs(2));
     assert_eq!(STOPPING_STOP_FOR, Duration::from_secs(1));
 }
@@ -3499,7 +3499,7 @@ impl Made {
     /// holding the word `word` (its version and its hook names, which a
     /// guarded opening asks first, pass).
     fn git_failing_at(&self, word: &str) -> PathBuf {
-        smithagents_test_support::shell_script(
+        helmsmith_test_support::shell_script(
             &self.dir().join("git-failing"),
             &format!(
                 "for a in \"$@\"; do\n  [ \"$a\" != '{word}' ] || {{ echo 'fatal: a scripted failure' >&2; exit 1; }}\ndone\nexec git \"$@\""
@@ -3511,7 +3511,7 @@ impl Made {
     async fn said_with_git_failing_at(&self, word: &str) -> String {
         self.commit_inside("one");
         let stand_in = self.git_failing_at(word);
-        let steps = smithagents_server::git::with_git_program(stand_in, async {
+        let steps = helmsmith_server::git::with_git_program(stand_in, async {
             after_steps(
                 self.sbx.file(),
                 &self.config,
@@ -4381,12 +4381,12 @@ async fn a_git_without_its_guards_cannot_be_asked() {
     let t = T::with_made_sandbox().await;
     t.commit_inside("one");
     // Only the daemon's git says 2.44: `fake-sbx` runs its own.
-    let old_git = smithagents_test_support::shell_script(
+    let old_git = helmsmith_test_support::shell_script(
         &t.dir().join("git-that-is-older"),
         "if [ \"$1\" = --version ]; then echo 'git version 2.44.9'; exit 0; fi\nGIT_CONFIG_NOSYSTEM=1 exec git \"$@\"",
     );
     let before = t.sbx.calls().len();
-    let answer = smithagents_server::git::with_git_program(old_git, t.ask()).await;
+    let answer = helmsmith_server::git::with_git_program(old_git, t.ask()).await;
     assert_eq!(
         words_since(&t, before).first().map(String::as_str),
         Some("run"),
@@ -4809,8 +4809,8 @@ fn claude_inside(root: &Path) -> PathBuf {
     let copy = root.join("fake-claude");
     std::fs::copy(fake_claude(), &copy)
         .unwrap_or_else(|e| panic!("could not copy fake-claude: {e}"));
-    smithagents_test_support::chmod(&copy, 0o755);
-    smithagents_test_support::warm(&copy);
+    helmsmith_test_support::chmod(&copy, 0o755);
+    helmsmith_test_support::warm(&copy);
     shell_script(
         &root.join("claude-inside"),
         &format!(
@@ -5137,7 +5137,7 @@ impl Dx {
 
     /// `intents.start(id)` with every git of the start run by `git`.
     async fn start_with(&self, id: IntentId, git: PathBuf) -> Result<Intent, IntentError> {
-        smithagents_server::git::with_git_program(git, self.intents.start(id)).await
+        helmsmith_server::git::with_git_program(git, self.intents.start(id)).await
     }
 
     /// [`Dx::create_worktree_agent`] with every git of the making run by the tests' wrapper,
@@ -5149,14 +5149,14 @@ impl Dx {
 
     /// [`Dx::create_worktree_agent`] with every git of the making run by `git`.
     async fn create_set_agent_with(&self, git: PathBuf) -> Result<Agent, ServiceError> {
-        smithagents_server::git::with_git_program(git, self.create_worktree_agent()).await
+        helmsmith_server::git::with_git_program(git, self.create_worktree_agent()).await
     }
 
     /// `close_agent(id)`, which must be accepted, with every git of the close the tests'
     /// wrapper runs, as [`Dx::try_start`] runs a start's.
     async fn close_set_agent(&self, id: AgentId) {
         let wrapper = common::sets::daemon_git_wrapper().to_path_buf();
-        smithagents_server::git::with_git_program(wrapper, self.svc.close_agent(id))
+        helmsmith_server::git::with_git_program(wrapper, self.svc.close_agent(id))
             .await
             .unwrap_or_else(|e| panic!("the agent was not closed: {e}"));
     }
@@ -8532,7 +8532,7 @@ impl Dx {
     /// wrapper, as [`Dx::close_set_agent`]'s is.
     async fn close_discarding(&self, id: AgentId) {
         let wrapper = common::sets::daemon_git_wrapper().to_path_buf();
-        smithagents_server::git::with_git_program(wrapper, self.svc.close_agent_with(id, true))
+        helmsmith_server::git::with_git_program(wrapper, self.svc.close_agent_with(id, true))
             .await
             .unwrap_or_else(|e| panic!("the agent was not closed: {e}"));
     }

@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use smithagents_core::agent::Isolation;
-use smithagents_core::ids::AgentId;
-use smithagents_core::program::{ContainerEngineStatus, EngineState, ImageState, ImageStatus};
+use helmsmith_protocol::agent::Isolation;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::program::{ContainerEngineStatus, EngineState, ImageState, ImageStatus};
 
 use tokio_util::sync::CancellationToken;
 

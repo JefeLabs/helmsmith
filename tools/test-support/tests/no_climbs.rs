@@ -346,7 +346,7 @@ fn climbs(root: &Path) -> Vec<String> {
 
 #[test]
 fn repo_root_holds_the_cargo_lock_and_the_workspace_manifest() {
-    let root = smithagents_test_support::repo_root();
+    let root = helmsmith_test_support::repo_root();
     assert!(root.join("Cargo.lock").is_file());
     let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
     assert!(manifest.contains("[workspace]"));
@@ -354,7 +354,7 @@ fn repo_root_holds_the_cargo_lock_and_the_workspace_manifest() {
 
 #[test]
 fn no_test_or_tool_climbs_to_the_repository() {
-    let found = climbs(smithagents_test_support::repo_root());
+    let found = climbs(helmsmith_test_support::repo_root());
     assert!(
         found.is_empty(),
         "these lines climb to the repository; use repo_root(): {found:#?}"
@@ -425,7 +425,7 @@ fn data() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let lifetime: &'static str = "'";
     let quote = '"';
-    let root = smithagents_test_support::repo_root().join("crates/server/tests/fixtures");
+    let root = helmsmith_test_support::repo_root().join("crates/server/tests/fixtures");
     // Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 fn fixture(name: &str) -> String {

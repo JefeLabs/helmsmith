@@ -47,53 +47,52 @@ use gpui_kit::{
     Keystroke, MouseButton, Pixels, PlatformInput, RenderImage, Role, ScrollDelta, TestAppContext,
     VisualTestContext, WindowHandle,
 };
-use serde_json::{json, Value};
-use smithagents_app::app_root::{AppRoot, AppRootOptions, ShellFactory, ShowWorkspaces};
-use smithagents_app::app_state::AppStateStore;
-use smithagents_app::feedback::draft::DraftStore;
-use smithagents_app::layout_store::{saved_left_pane, LayoutStore, MIN_WINDOW_SIZE};
-use smithagents_app::limits_vm::NO_READINGS_TEXT;
-use smithagents_app::link::{
+use helmsmith_app::app_root::{AppRoot, AppRootOptions, ShellFactory, ShowWorkspaces};
+use helmsmith_app::app_state::AppStateStore;
+use helmsmith_app::feedback::draft::DraftStore;
+use helmsmith_app::layout_store::{saved_left_pane, LayoutStore, MIN_WINDOW_SIZE};
+use helmsmith_app::limits_vm::NO_READINGS_TEXT;
+use helmsmith_app::link::{
     AssignError, DaemonPlace, LinkConfig, LinkError, LinkErrorKind, LinkFailure,
 };
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::secrets_vm::{RowTarget, NOT_SAID_YET_TEXT};
-use smithagents_app::shell::{Quit, Shell, ShellOptions, ToggleAgentsPane, LEFT_PANE_ID};
-use smithagents_app::shell_state::{RightView, ShellState};
-use smithagents_app::tabs::SharedHost;
-use smithagents_app::tools_vm::tool_button_id;
-use smithagents_app::view_models::LeftPaneMode;
-use smithagents_app::views::agents::{
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::secrets_vm::{RowTarget, NOT_SAID_YET_TEXT};
+use helmsmith_app::shell::{Quit, Shell, ShellOptions, ToggleAgentsPane, LEFT_PANE_ID};
+use helmsmith_app::shell_state::{RightView, ShellState};
+use helmsmith_app::tabs::SharedHost;
+use helmsmith_app::tools_vm::tool_button_id;
+use helmsmith_app::view_models::LeftPaneMode;
+use helmsmith_app::views::agents::{
     agent_row_id, CONFIRM_CLOSE_ID, EXPANDED_TITLE_ID, NOTICE_ID as AGENTS_NOTICE_ID,
 };
-use smithagents_app::views::banner::BANNER_ID;
-use smithagents_app::views::bottom_pane::BOTTOM_PANE_ID;
-use smithagents_app::views::center::CHAT_NOTICE_ID;
-use smithagents_app::views::feedback::{FEEDBACK_SUBMIT_ID, SUBMIT_CONFIRM_ID, SUBMIT_IDEA_ID};
-use smithagents_app::views::intents::{CREATE_INPUT_ID, INTENTS_NEW_ID};
-use smithagents_app::views::rail::RailEntry;
-use smithagents_app::views::record_pane::{record_field_id, RECORD_TITLE_ID};
-use smithagents_app::views::settings::{
+use helmsmith_app::views::banner::BANNER_ID;
+use helmsmith_app::views::bottom_pane::BOTTOM_PANE_ID;
+use helmsmith_app::views::center::CHAT_NOTICE_ID;
+use helmsmith_app::views::feedback::{FEEDBACK_SUBMIT_ID, SUBMIT_CONFIRM_ID, SUBMIT_IDEA_ID};
+use helmsmith_app::views::intents::{CREATE_INPUT_ID, INTENTS_NEW_ID};
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::views::record_pane::{record_field_id, RECORD_TITLE_ID};
+use helmsmith_app::views::settings::{
     secret_row_id, AGENT_ENV_GROUP_ID, ASSIGN_ERROR_ID, ASSIGN_FORM_ID, ASSIGN_HALF_DONE_ID,
     ASSIGN_SAVE_ID, SECRETS_UNKNOWN_ID,
 };
-use smithagents_app::views::sign_ins::{
+use helmsmith_app::views::sign_ins::{
     assign_open_id, sign_in_check_id, sign_in_row_error_id, SignInPlace,
 };
-use smithagents_app::views::status_bar::{STATUS_BAR_ID, STATUS_MESSAGE_ID};
-use smithagents_app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID};
-use smithagents_app::views::tool_table::TOOL_TABLE_ID;
-use smithagents_app::views::tool_view::{ToolView, TOOL_TITLE_ID};
-use smithagents_app::views::workspaces::CHECK_BUTTON_ID;
-use smithagents_app::views::workspaces::DAEMON_QUESTION_CANCEL_ID;
-use smithagents_app::views::workspaces::{
+use helmsmith_app::views::status_bar::{STATUS_BAR_ID, STATUS_MESSAGE_ID};
+use helmsmith_app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID};
+use helmsmith_app::views::tool_table::TOOL_TABLE_ID;
+use helmsmith_app::views::tool_view::{ToolView, TOOL_TITLE_ID};
+use helmsmith_app::views::workspaces::CHECK_BUTTON_ID;
+use helmsmith_app::views::workspaces::DAEMON_QUESTION_CANCEL_ID;
+use helmsmith_app::views::workspaces::{
     form_isolation_id, FORM_ISOLATION_CONTAINER_ID, FORM_ISOLATION_ID, FORM_ISOLATION_WORKTREE_ID,
 };
-use smithagents_app::views::workspaces::{
+use helmsmith_app::views::workspaces::{
     runtime_menu_id, runtime_row_id, PageEvent, ROW_NOTE_ID, RUNTIMES_CAPTION_ID,
     RUNTIME_NAME_ERROR_ID, RUNTIME_NAME_INPUT_ID,
 };
-use smithagents_app::views::workspaces::{
+use helmsmith_app::views::workspaces::{
     workspace_choice_id, workspace_menu_id, workspace_open_id, workspace_row_id, BACK_ID,
     CANCEL_FORM_ID, CARD_DOT_ID, CARD_ID, CREATE_ID, FORM_ERROR_ID, FORM_ID, FORM_TITLE_ID,
     HEADING_ID, INTRO_ID, NAME_ERROR_ID, NAME_INPUT_ID, NEW_WORKSPACE_ID, NEW_WORKSPACE_ITEM_ID,
@@ -101,45 +100,46 @@ use smithagents_app::views::workspaces::{
     REMOVE_ERROR_ID, REMOVE_TITLE_ID, ROW_LINE_ID, ROW_NAME_ID, SAVE_ID, WHERE_ID,
     WORKSPACES_ITEM_ID,
 };
-use smithagents_app::views::workspaces::{
+use helmsmith_app::views::workspaces::{
     ADDRESS_ERROR_ID, ADDRESS_INPUT_ID, CONNECTION_FORWARD_ID, CONNECTION_HTTPS_ID, CONNECTION_ID,
     DESTINATION_ERROR_ID, DESTINATION_HELP_ID, DESTINATION_INPUT_ID, FORWARD_HELP_ID,
     HOME_ERROR_ID, HOME_HELP_ID, HOME_INPUT_ID, HTTPS_HELP_ID, HTTPS_PORT_ERROR_ID,
     HTTPS_PORT_INPUT_ID, LISTEN_ERROR_ID, LISTEN_INPUT_ID, SSH_FIELDS_ID, SSH_FIELDS_REASON_ID,
     SSH_PORT_ERROR_ID, SSH_PORT_INPUT_ID, WHERE_LOCAL_ID, WHERE_SSH_ID,
 };
-use smithagents_app::views::workspaces::{
+use helmsmith_app::views::workspaces::{
     CARD_MARKER_ID, CARD_NAME_ID, CARD_RUNTIME_ID, CARD_RUNTIME_MARK_ID, CARD_SIGN_INS_ID,
     RUNTIME_INFO_ID,
 };
-use smithagents_app::workspace_vm::{
+use helmsmith_app::workspace_vm::{
     isolation_push, remove_folders_text, workspace_rows, ANOTHER_MACHINE, RENAME_LABEL,
 };
-use smithagents_app::workspace_vm::{
+use helmsmith_app::workspace_vm::{
     ADDRESS_INVALID, DESTINATION_HELP, DESTINATION_INVALID, DESTINATION_REQUIRED, EDIT_LABEL,
     FORWARD_CHOICE, FORWARD_HELP, HOME_CHARACTERS_INVALID, HOME_HELP, HOME_INVALID, HTTPS_CHOICE,
     HTTPS_HELP, LAST_RUNTIME_TEXT, LISTEN_INVALID, NAME_TOO_LONG, NEWER_KIND_TEXT,
     OPEN_ANOTHER_FIRST, PAGE_INTRO, PORT_INVALID, REMOVE_LABEL, SHOW_ANOTHER_FIRST,
     UNREADABLE_TEXT,
 };
-use smithagents_app::workspaces::{
+use helmsmith_app::workspaces::{
     workspace_folder, DataPathChoice, Place, SignInFolders, SshRuntime, Workspace, WorkspaceId,
     LIST_READ_ONLY_TEXT, LIST_SET_ASIDE_TEXT, SET_ASIDE_FILE, WORKSPACES_FILE,
 };
-use smithagents_app::workspaces::{RuntimeId, WorkspacesStore};
-use smithagents_app::{shell_options, AppConfig};
-use smithagents_center_host::{CenterTabHost, HostCall, PixelRect, RecordingHost, TabId};
-use smithagents_client::remote::{Destination, ForwardReason, PathInUse, Remote, RemoteHome};
-use smithagents_core::agent::{Agent, Isolation, Repo, SourceControl};
-use smithagents_core::daemon::HostInfo;
-use smithagents_core::feedback::FeedbackSettings;
-use smithagents_core::ids::RepoId;
-use smithagents_core::intent::{AgentDefaults, IntentState, Phase};
-use smithagents_core::limits::LimitsStatus;
-use smithagents_core::plugin::ResourceItem;
-use smithagents_core::{PROTOCOL, VERSION};
-use smithagents_theme::state::{AppearanceSettings, ThemeChoice};
-use smithagents_theme::tokens::Appearance;
+use helmsmith_app::workspaces::{RuntimeId, WorkspacesStore};
+use helmsmith_app::{shell_options, AppConfig};
+use helmsmith_center_host::{CenterTabHost, HostCall, PixelRect, RecordingHost, TabId};
+use helmsmith_client::remote::{Destination, ForwardReason, PathInUse, Remote, RemoteHome};
+use helmsmith_protocol::agent::{Agent, Isolation, Repo, SourceControl};
+use helmsmith_protocol::daemon::HostInfo;
+use helmsmith_protocol::feedback::FeedbackSettings;
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::intent::{AgentDefaults, IntentState, Phase};
+use helmsmith_protocol::limits::LimitsStatus;
+use helmsmith_protocol::plugin::ResourceItem;
+use helmsmith_protocol::{PROTOCOL, VERSION};
+use helmsmith_theme::state::{AppearanceSettings, ThemeChoice};
+use helmsmith_theme::tokens::Appearance;
+use serde_json::{json, Value};
 
 /// Studio's id in the lists the tests write.
 const STUDIO: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";
@@ -247,7 +247,7 @@ fn missing_daemon_shells(home: &Path) -> ShellFactory {
     let app = AppConfig {
         app_home: home.to_owned(),
         daemon_bin: home.join("bin").join("smithagentsd"),
-        version: smithagents_core::VERSION.to_owned(),
+        version: helmsmith_protocol::VERSION.to_owned(),
         ssh_program: home.join("bin").join("no-ssh"),
     };
     Box::new(move |workspace, runtime, folder| {
@@ -500,7 +500,7 @@ fn shutting_a_shell_down_stops_its_link_and_does_it_once(cx: &mut TestAppContext
     let mut link = LinkConfig::new(
         home.path().join("home"),
         missing,
-        smithagents_core::VERSION.to_owned(),
+        helmsmith_protocol::VERSION.to_owned(),
     );
     // One failed start, then a long wait: the test never sees a retry.
     link.backoff_min = Duration::from_secs(3600);
@@ -5989,7 +5989,7 @@ fn reopening_a_stopped_workspace_drops_its_old_link_first(cx: &mut TestAppContex
     let app = AppConfig {
         app_home: home.clone(),
         daemon_bin: home.join("bin").join("smithagentsd"),
-        version: smithagents_core::VERSION.to_owned(),
+        version: helmsmith_protocol::VERSION.to_owned(),
         ssh_program: fake.ssh().program().to_owned(),
     };
     type Remotes = Asked<std::sync::Weak<dyn Remote>>;
@@ -6185,7 +6185,7 @@ fn ssh_entries_this_version_cannot_read_are_kept_and_never_reach_ssh(cx: &mut Te
     let app = AppConfig {
         app_home: home.clone(),
         daemon_bin: home.join("bin").join("smithagentsd"),
-        version: smithagents_core::VERSION.to_owned(),
+        version: helmsmith_protocol::VERSION.to_owned(),
         ssh_program: fake.ssh().program().to_owned(),
     };
     let (mut offline, _) = offline_shells(&home, |_| vec![]);

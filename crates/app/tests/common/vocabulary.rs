@@ -9,9 +9,9 @@ use std::collections::VecDeque;
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use smithagents_app::link::{LinkError, VocabularyCommands, VocabularySaved};
-use smithagents_core::overrides::{PluginVocabulary, VocabularyOverrides};
-use smithagents_core::plugin::{RoleInfo, ShapeInfo, Vocabulary};
+use helmsmith_app::link::{LinkError, VocabularyCommands, VocabularySaved};
+use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
+use helmsmith_protocol::plugin::{RoleInfo, ShapeInfo, Vocabulary};
 
 /// One call of the commands, with its arguments.
 #[derive(Debug, Clone, PartialEq)]

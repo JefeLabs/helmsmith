@@ -3,14 +3,15 @@
 //! Building and opening a window is not a test (it needs a desktop session).
 //! Instead this checks, from `cargo metadata` alone, that the workspace
 //! resolves exactly one GPUI core (`gpui-pre`, the snapshot `gpui-kit`
-//! pins) and that the `host-desktop` binary target exists.
+//! pins) and that the `helmsmith-desktop-app` package has the `host-desktop`
+//! binary target.
 
 use std::process::Command;
 
 use serde_json::Value;
 
 fn metadata() -> Value {
-    let workspace_manifest = smithagents_test_support::repo_root().join("Cargo.toml");
+    let workspace_manifest = helmsmith_test_support::repo_root().join("Cargo.toml");
     let output = Command::new(env!("CARGO"))
         .args([
             "metadata",
@@ -83,8 +84,8 @@ fn host_desktop_binary_target_exists() {
     let meta = metadata();
     let host = packages(&meta)
         .iter()
-        .find(|p| p["name"] == "host-desktop")
-        .expect("host-desktop package is a workspace member");
+        .find(|p| p["name"] == "helmsmith-desktop-app")
+        .expect("helmsmith-desktop-app package is a workspace member");
     let has_bin = host["targets"]
         .as_array()
         .expect("targets array")
@@ -97,6 +98,6 @@ fn host_desktop_binary_target_exists() {
         });
     assert!(
         has_bin,
-        "host-desktop has no binary target named host-desktop"
+        "helmsmith-desktop-app has no binary target named host-desktop"
     );
 }

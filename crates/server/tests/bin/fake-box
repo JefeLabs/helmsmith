@@ -4,7 +4,7 @@
 # real box, a model or the network.
 #
 # Its control folder is `<this script's folder>/../box` (the layout
-# `smithagents_test_support::FakeBox` makes): the daemon gives box only its
+# `helmsmith_test_support::FakeBox` makes): the daemon gives box only its
 # own variables, so no variable of a test reaches it. Files there:
 #   calls.log  each call, one JSON line:
 #              {"args":[...],"env":[names, sorted],"set":{...},"cwd":"..."}
@@ -48,7 +48,7 @@
 # An argument with a control character other than a newline fails (97) before
 # anything is recorded; a newline is recorded as \n (a call is one line).
 # With STAND_IN_WARM_UP set it exits 0 at once and writes nothing
-# (smithagents_test_support::warm, once per copy, untimed).
+# (helmsmith_test_support::warm, once per copy, untimed).
 dir=$(cd "$(dirname "$0")/../box" 2>/dev/null && pwd -P) || {
   echo "fake-box: no control folder beside it" >&2; exit 98
 }

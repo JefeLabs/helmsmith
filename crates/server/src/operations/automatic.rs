@@ -13,14 +13,14 @@ use std::future::Future;
 
 use async_trait::async_trait;
 use chrono::{DateTime, TimeDelta, Utc};
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::{AlertId, OperationCallId, RepoId};
-use smithagents_core::intent::{AgentDefaults, Phase};
-use smithagents_core::limits::Hold;
-use smithagents_core::monitor::{Alert, Monitor};
-use smithagents_core::plugin::RecordRef;
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::{AlertId, OperationCallId, RepoId};
+use helmsmith_protocol::intent::{AgentDefaults, Phase};
+use helmsmith_protocol::limits::Hold;
+use helmsmith_protocol::monitor::{Alert, Monitor};
+use helmsmith_protocol::plugin::RecordRef;
+use helmsmith_protocol::prompt_operation::{
     CallStarter, CallState, CapSetting, OnAlert, OperationCall, OperationOutcome, PromptOperation,
     AUTOMATIC_AT_ONCE, AUTOMATIC_RUNS_A_DAY, MAX_CALL_RECORDS_SHOWN,
 };
@@ -762,12 +762,12 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use smithagents_core::agent::{AddSourceControl, Repo};
-    use smithagents_core::ids::AgentId;
-    use smithagents_core::intent::{
+    use helmsmith_plugin_host::StaticSecrets;
+    use helmsmith_protocol::agent::{AddSourceControl, Repo};
+    use helmsmith_protocol::ids::AgentId;
+    use helmsmith_protocol::intent::{
         CreateIntentRequest, IntentOrigin, OperationCallOrigin, SeedInput,
     };
-    use smithagents_plugin_host::StaticSecrets;
     use tempfile::TempDir;
 
     use super::*;
@@ -977,7 +977,7 @@ mod tests {
         runs: &AutomaticRuns,
         repo: &Repo,
         call: OperationCallId,
-    ) -> smithagents_core::intent::Intent {
+    ) -> helmsmith_protocol::intent::Intent {
         let req = CreateIntentRequest {
             repo_id: Some(repo.id),
             kind: None,

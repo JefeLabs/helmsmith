@@ -1,6 +1,6 @@
 //! The window's one web engine, shared by the shells built on it. GPUI-free,
 //! like [`crate::tabs`], so it is tested against a
-//! [`RecordingHost`](smithagents_center_host::RecordingHost).
+//! [`RecordingHost`](helmsmith_center_host::RecordingHost).
 //!
 //! The [`AppRoot`](crate::app_root::AppRoot) builds the [`Engine`] once,
 //! attaches it to the window once and shuts it down once, when the window
@@ -26,11 +26,11 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use raw_window_handle::HasWindowHandle;
-use smithagents_center_host::{
+use helmsmith_center_host::{
     CenterTabHost, ExternalUrl, HostError, PageBoot, PixelRect, TabEvent, TabId, TabSpec,
 };
-use smithagents_theme::state::ThemeState;
+use helmsmith_theme::state::ThemeState;
+use raw_window_handle::HasWindowHandle;
 
 /// What a tab opened after the engine shut down is told.
 const SHUT_DOWN: &str = "the web engine has shut down";

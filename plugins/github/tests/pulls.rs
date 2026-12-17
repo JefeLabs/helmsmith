@@ -218,7 +218,7 @@ fn a_refused_next_link_is_an_error_for_pull_requests_too() {
     let err = sync(&host, "pull_request", None, s()).unwrap_err();
     assert!(matches!(
         err,
-        smithagents_plugin_protocol::PluginError::Other { .. }
+        helmsmith_plugin_protocol::PluginError::Other { .. }
     ));
     assert_eq!(host.urls(), [FIRST]);
 }

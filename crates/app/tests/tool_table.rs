@@ -30,21 +30,21 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     point, px, AppContext as _, ElementId, Entity, Focusable as _, TestAppContext, WindowHandle,
 };
-use serde_json::json;
-use smithagents_app::link::LinkError;
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::{Clock, ShellState};
-use smithagents_app::table_vm::{cell, columns, Cell};
-use smithagents_app::tools_vm::{plugin_state_text, tool_button_id};
-use smithagents_app::views::filter_bar::{filter_chip_id, SORT_BUTTON_ID};
-use smithagents_app::views::tool_table::{
+use helmsmith_app::link::LinkError;
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::{Clock, ShellState};
+use helmsmith_app::table_vm::{cell, columns, Cell};
+use helmsmith_app::tools_vm::{plugin_state_text, tool_button_id};
+use helmsmith_app::views::filter_bar::{filter_chip_id, SORT_BUTTON_ID};
+use helmsmith_app::views::tool_table::{
     disclosure_id, mark_id, TOOL_FIGURE_ID, TOOL_NOTE_ID, TOOL_TABLE_ID, TOOL_TRY_AGAIN_ID,
 };
-use smithagents_app::views::tool_view::{ToolView, TOOL_STATE_ID};
-use smithagents_client::PluginItemsParams;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::plugin::{PluginState, PluginStatus, ResourceItem};
+use helmsmith_app::views::tool_view::{ToolView, TOOL_STATE_ID};
+use helmsmith_client::PluginItemsParams;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::plugin::{PluginState, PluginStatus, ResourceItem};
+use serde_json::json;
 
 /// The fixed clock of every shell here.
 const NOW: &str = "2026-11-29T12:00:00Z";
@@ -972,10 +972,7 @@ fn a_held_first_read_and_a_moved_revision_make_one_read_on_reconnecting(cx: &mut
 /// tool commands gone, so that what it asks next is held.
 fn repos_without_commands(
     cx: &mut TestAppContext,
-) -> (
-    Opened,
-    Entity<smithagents_app::shell_state::ConnectionState>,
-) {
+) -> (Opened, Entity<helmsmith_app::shell_state::ConnectionState>) {
     let (opened, _view) = github_tool(cx, "github:repos");
     opened
         .tools

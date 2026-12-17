@@ -29,27 +29,27 @@ use gpui_kit::{
     px, AppContext as _, Background, Context, ElementId, Entity, Role, TestAppContext, Window,
     WindowHandle,
 };
-use smithagents_app::intent_vm::IntentFilterChoice;
-use smithagents_app::link::{IntentAnswer, IntentCommands as _};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::{Clock, ShellState};
-use smithagents_app::theme_adapter::{agent_accent, srgb_to_hsla};
-use smithagents_app::view_models::{DotFill, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
-use smithagents_app::views::intents::{
+use helmsmith_app::intent_vm::IntentFilterChoice;
+use helmsmith_app::link::{IntentAnswer, IntentCommands as _};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::{Clock, ShellState};
+use helmsmith_app::theme_adapter::{agent_accent, srgb_to_hsla};
+use helmsmith_app::view_models::{DotFill, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use helmsmith_app::views::intents::{
     filter_item_id, intent_card_id, Busy, IntentsPane, Screen, CARD_ACCENT_ID, CARD_DOT_ID,
     CARD_HEADING_ID, CARD_LINE_ID, CARD_META_ID, CARD_SLUG_ID, CARD_TITLE_ID, CREATE_CLOSE_ID,
     DETAIL_BACK_ID, INTENTS_EMPTY_ID, INTENTS_FILTER_ID, INTENTS_NEW_ID, INTENT_ERROR_ID,
     INTENT_LIST_ID, QUEUED_REASON_ID,
 };
-use smithagents_app::views::rail::RailEntry;
-use smithagents_app::views::status_dot::dot_look_id;
-use smithagents_app::workspaces::RuntimeShape;
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::IntentId;
-use smithagents_core::intent::{Intent, IntentState, Phase};
-use smithagents_core::program::{HoldReason, ProgramState};
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::views::status_dot::dot_look_id;
+use helmsmith_app::workspaces::RuntimeShape;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::IntentId;
+use helmsmith_protocol::intent::{Intent, IntentState, Phase};
+use helmsmith_protocol::program::{HoldReason, ProgramState};
 
 /// What the fixed clock reads: 18:15 UTC, shown in a −08:00 zone.
 const NOW: &str = "2026-11-26T10:15:00-08:00";
@@ -83,7 +83,7 @@ struct Setup {
 
 impl Setup {
     /// A connected model with these intents and agents, and the fixed clock.
-    fn new(intents: Vec<Intent>, agents: Vec<smithagents_core::agent::Agent>) -> Self {
+    fn new(intents: Vec<Intent>, agents: Vec<helmsmith_protocol::agent::Agent>) -> Self {
         Self::with_model(model_with(intents, agents, vec![]))
     }
 
@@ -317,7 +317,7 @@ fn error_line(cx: &mut TestAppContext, window: WindowHandle<Root>) -> Option<Str
 #[gpui_kit::test]
 fn a_card_shows_slug_title_meta_and_preview(cx: &mut TestAppContext) {
     let mut mercury = agent("Mercury");
-    mercury.state = smithagents_core::agent::AgentState::Done;
+    mercury.state = helmsmith_protocol::agent::AgentState::Done;
     let mut sent = intent("browser-pane-zoom-bounds", IntentState::Sent, Phase::Review);
     sent.content.title = "Fix Browser page drawn too big".into();
     sent.content.current_behavior = "## What happens\nThe page is drawn in the wrong place.".into();
@@ -382,7 +382,7 @@ fn a_card_shows_slug_title_meta_and_preview(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_done_agent_s_card_dot_is_half_filled(cx: &mut TestAppContext) {
     let mut mercury = agent("Mercury");
-    mercury.state = smithagents_core::agent::AgentState::Done;
+    mercury.state = helmsmith_protocol::agent::AgentState::Done;
     let mut sent = intent("fix-the-zoom", IntentState::Sent, Phase::Review);
     sent.agent_id = Some(mercury.id);
     let opened = Setup::new(vec![sent.clone()], vec![mercury]).open(cx);
@@ -400,7 +400,7 @@ fn a_done_agent_s_card_dot_is_half_filled(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_sent_card_of_a_blocked_agent_is_split(cx: &mut TestAppContext) {
     let mut mercury = agent("Mercury");
-    mercury.state = smithagents_core::agent::AgentState::Done;
+    mercury.state = helmsmith_protocol::agent::AgentState::Done;
     let mut sent = intent("fix-the-zoom", IntentState::Sent, Phase::Review);
     sent.agent_id = Some(mercury.id);
     let mut model = model_with(vec![sent.clone()], vec![mercury.clone()], vec![]);
@@ -460,7 +460,7 @@ fn card_dot_drawn(
 #[gpui_kit::test]
 fn a_hold_after_the_first_frame_blocks_a_sent_card(cx: &mut TestAppContext) {
     let mut mercury = agent("Mercury");
-    mercury.state = smithagents_core::agent::AgentState::Done;
+    mercury.state = helmsmith_protocol::agent::AgentState::Done;
     let mut sent = intent("fix-the-zoom", IntentState::Sent, Phase::Review);
     sent.agent_id = Some(mercury.id);
     let mut model = model_with(vec![sent.clone()], vec![mercury.clone()], vec![]);
@@ -552,7 +552,7 @@ fn a_hold_after_the_first_frame_says_why_on_a_queued_card(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn a_card_s_dot_is_the_shown_runtime_s_shape(cx: &mut TestAppContext) {
     let mut mercury = agent("Mercury");
-    mercury.state = smithagents_core::agent::AgentState::Working;
+    mercury.state = helmsmith_protocol::agent::AgentState::Working;
     let mut sent = intent("fix-the-zoom", IntentState::Sent, Phase::Review);
     sent.agent_id = Some(mercury.id);
     let queued = intent("fix-the-pan", IntentState::Queued, Phase::Review);
@@ -576,7 +576,7 @@ fn a_card_s_dot_is_the_shown_runtime_s_shape(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_card_s_label_names_the_shown_runtime(cx: &mut TestAppContext) {
     let mut mercury = agent("Mercury");
-    mercury.state = smithagents_core::agent::AgentState::Working;
+    mercury.state = helmsmith_protocol::agent::AgentState::Working;
     let mut sent = intent("fix-the-zoom", IntentState::Sent, Phase::Review);
     sent.agent_id = Some(mercury.id);
     let opened = Setup::new(vec![sent.clone()], vec![mercury]).open(cx);
@@ -604,7 +604,7 @@ fn a_card_s_label_names_the_shown_runtime(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_card_s_label_stops_naming_the_runtime_when_one_is_left(cx: &mut TestAppContext) {
     let mut mercury = agent("Mercury");
-    mercury.state = smithagents_core::agent::AgentState::Working;
+    mercury.state = helmsmith_protocol::agent::AgentState::Working;
     let mut sent = intent("fix-the-zoom", IntentState::Sent, Phase::Review);
     sent.agent_id = Some(mercury.id);
     let opened = Setup::new(vec![sent.clone()], vec![mercury]).open(cx);

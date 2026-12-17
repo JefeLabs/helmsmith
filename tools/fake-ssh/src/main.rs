@@ -70,7 +70,7 @@ use std::process::{Command, ExitCode};
 use std::thread;
 use std::time::Duration;
 
-use smithagents_ssh_options::{
+use helmsmith_ssh_options::{
     ALL_KNOWN_OPTIONS, BASE_OPTION_VALUES, COMMAND_MAY_VALUES, COMMAND_ONLY_VALUES,
     FORWARD_ONLY_VALUES, OWN_CONNECTION_VALUES,
 };
@@ -522,7 +522,7 @@ mod tests {
     use super::*;
 
     /// The options of every call but `-G`, as the runner passes them.
-    const CALL: [&str; 13] = smithagents_ssh_options::OPTIONS;
+    const CALL: [&str; 13] = helmsmith_ssh_options::OPTIONS;
 
     /// [`CALL`], then `rest`.
     fn call(rest: &[&'static str]) -> Vec<&'static str> {
@@ -539,7 +539,7 @@ mod tests {
     }
 
     /// What a forward adds to [`CALL`] before its `-L`.
-    const FORWARD: [&str; 7] = smithagents_ssh_options::FORWARD_OPTIONS;
+    const FORWARD: [&str; 7] = helmsmith_ssh_options::FORWARD_OPTIONS;
 
     /// [`CALL`] with a forward's options, `-L spec`, `--` and a destination.
     fn forward_call(spec: &'static str) -> Vec<&'static str> {

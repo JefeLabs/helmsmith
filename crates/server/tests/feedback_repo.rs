@@ -15,19 +15,19 @@ use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
 
 use chrono::{NaiveDate, Utc};
-use smithagents_core::agent::{Repo, SourceControl};
-use smithagents_core::feedback::FeedbackFailure;
-use smithagents_core::feedback::{FeedbackStep, SubmissionId};
-use smithagents_core::ids::RepoId;
-use smithagents_server::feedback::repo::{
+use helmsmith_protocol::agent::{Repo, SourceControl};
+use helmsmith_protocol::feedback::FeedbackFailure;
+use helmsmith_protocol::feedback::{FeedbackStep, SubmissionId};
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_server::feedback::repo::{
     commit_folder, find_committed, place, place_and_commit, push_commit,
     require_published_default_branch, require_published_default_branch_once_fetched,
     require_published_parents, Committed, FileSource, FolderFile, Placement,
     NEVER_FETCHED_SENTENCE, UNPUSHED_SENTENCE,
 };
-use smithagents_server::feedback::FeedbackError;
-use smithagents_server::git::{self, CommitError, GitError};
-use smithagents_server::paths::Paths;
+use helmsmith_server::feedback::FeedbackError;
+use helmsmith_server::git::{self, CommitError, GitError};
+use helmsmith_server::paths::Paths;
 use tempfile::TempDir;
 
 const GITHUB_URL: &str = "https://github.com/smithagents-test-invalid/widgets.git";

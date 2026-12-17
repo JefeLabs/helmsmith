@@ -8,14 +8,14 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rustix::fs::{Mode, OFlags};
-use smithagents_core::ids::WorkSessionId;
-use smithagents_server::git::{
+use helmsmith_protocol::ids::WorkSessionId;
+use helmsmith_server::git::{
     add_worktree_on_branch, add_worktree_on_branch_with, create_worktree_at, list_worktrees,
     with_git_program, with_git_timeout, worktree_entry_of, Checkout, GitError,
 };
-use smithagents_server::paths::Paths;
-use smithagents_server::store::UnitKey;
+use helmsmith_server::paths::Paths;
+use helmsmith_server::store::UnitKey;
+use rustix::fs::{Mode, OFlags};
 
 use common::agent_files::World;
 

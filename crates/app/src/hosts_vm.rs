@@ -4,8 +4,8 @@
 
 use std::time::Duration;
 
-use smithagents_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
-use smithagents_core::hosts::{RepoHost, RepoHostState};
+use helmsmith_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
+use helmsmith_protocol::hosts::{RepoHost, RepoHostState};
 
 use crate::link::LinkError;
 use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};

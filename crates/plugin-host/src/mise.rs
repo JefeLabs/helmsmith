@@ -12,12 +12,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use helmsmith_protocol::plugin::MISE_INSTALL_STARTED;
 use rand::rngs::SysRng;
 use rand::TryRng;
 use reqwest::redirect::Policy;
 use reqwest::Url;
 use sha2::{Digest, Sha256};
-use smithagents_core::plugin::MISE_INSTALL_STARTED;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 #[cfg(unix)]

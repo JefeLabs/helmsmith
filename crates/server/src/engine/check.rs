@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use smithagents_core::intent::is_valid_image_name;
-use smithagents_core::program::{ContainerEngineStatus, EngineState, ImageState, ImageStatus};
+use helmsmith_protocol::intent::is_valid_image_name;
+use helmsmith_protocol::program::{ContainerEngineStatus, EngineState, ImageState, ImageStatus};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, ChildStdout, Command};
 

@@ -23,25 +23,25 @@ use gpui_kit::test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     px, AppContext as _, ElementId, Entity, Focusable as _, Role, TestAppContext, WindowHandle,
 };
-use smithagents_app::intent_vm::start_error_text;
-use smithagents_app::model::{Action, ShellModel};
-use smithagents_app::secrets_vm::OPEN_SECRETS_LABEL;
-use smithagents_app::shell::{Shell, ShellOptions, INTENTS_PANEL, SETTINGS_PANEL};
-use smithagents_app::shell_state::{RightView, ShellState};
-use smithagents_app::view_models::SettingsSection;
-use smithagents_app::views::intents::{
+use helmsmith_app::intent_vm::start_error_text;
+use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_app::secrets_vm::OPEN_SECRETS_LABEL;
+use helmsmith_app::shell::{Shell, ShellOptions, INTENTS_PANEL, SETTINGS_PANEL};
+use helmsmith_app::shell_state::{RightView, ShellState};
+use helmsmith_app::view_models::SettingsSection;
+use helmsmith_app::views::intents::{
     intent_card_id, intent_program_item_id, item_confirm_id, Busy, IntentsPane, Screen,
     DETAIL_BACK_ID, DETAIL_STATE_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID, IMPLEMENT_ID,
     INTENT_ERROR_ID, INTENT_PROGRAM_ID, OPEN_CHAT_ID, OPEN_PR_ID, PR_URL_ID, QUEUED_REASON_ID,
     RESOLVE_CANCEL_ID, RESOLVE_CONFIRM_ID, RESOLVE_DESCRIPTION, RESOLVE_DESCRIPTION_ID, RESOLVE_ID,
     RESOLVE_TITLE_ID, SEND_ID, START_ERROR_ID, START_ERROR_SECRETS_ID,
 };
-use smithagents_app::views::rail::RailEntry;
-use smithagents_core::agent::{Agent, AgentProgram, Repo, SourceControl};
-use smithagents_core::ids::IntentId;
-use smithagents_core::intent::{Intent, IntentState, Item, ItemStatus, Phase};
-use smithagents_core::limits::LimitsStatus;
-use smithagents_core::program::{ProgramState, ProgramsStatus};
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_protocol::agent::{Agent, AgentProgram, Repo, SourceControl};
+use helmsmith_protocol::ids::IntentId;
+use helmsmith_protocol::intent::{Intent, IntentState, Item, ItemStatus, Phase};
+use helmsmith_protocol::limits::LimitsStatus;
+use helmsmith_protocol::program::{ProgramState, ProgramsStatus};
 
 /// The shell with the Intents pane on screen.
 struct Opened {

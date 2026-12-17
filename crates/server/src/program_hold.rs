@@ -5,9 +5,9 @@
 use std::fmt;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::limits::PlanStatus;
-use smithagents_core::program::HoldReason;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::limits::PlanStatus;
+use helmsmith_protocol::program::HoldReason;
 
 use crate::engine::container::is_engine_failure;
 use crate::harness::{HarnessEvent, KeySource, Refusal, SignInReading};
@@ -600,7 +600,7 @@ pub fn hold_sentence(program: AgentProgram, reason: HoldReason, owned: bool) -> 
 
 #[cfg(test)]
 mod tests {
-    use smithagents_core::limits::{PlanStatus, RateLimitReading};
+    use helmsmith_protocol::limits::{PlanStatus, RateLimitReading};
 
     use super::*;
     use crate::harness::claude_parser::parse_events;
@@ -1681,7 +1681,8 @@ mod tests {
 
     #[test]
     fn a_turn_whose_only_events_are_parts_began() {
-        let call = crate::parts::fixtures::call("Bash", smithagents_core::parts::ToolKind::Execute);
+        let call =
+            crate::parts::fixtures::call("Bash", helmsmith_protocol::parts::ToolKind::Execute);
         let part = HarnessEvent::Part(crate::harness::PartEvent::ToolCall(Box::new(call)));
         let failed = HarnessEvent::Failed {
             message: "boom".into(),

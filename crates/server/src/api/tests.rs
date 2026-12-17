@@ -4,8 +4,8 @@ use serde_json::json;
 
 use crate::git::GitError;
 use crate::program_hold::hold_sentence;
-use smithagents_core::intent::Phase;
-use smithagents_core::program::HoldReason;
+use helmsmith_protocol::intent::Phase;
+use helmsmith_protocol::program::HoldReason;
 
 /// The variant's name. Exhaustive on purpose: a new `IntentError`
 /// variant does not compile here until it is named, and then fails
@@ -400,8 +400,8 @@ fn every_feedback_error_maps_to_a_fixed_status_code_and_sentence() {
             ),
             // A step's own code and sentence.
             (
-                FeedbackError::Step(smithagents_core::feedback::FeedbackFailure {
-                    step: smithagents_core::feedback::FeedbackStep::OpenPullRequest,
+                FeedbackError::Step(helmsmith_protocol::feedback::FeedbackFailure {
+                    step: helmsmith_protocol::feedback::FeedbackStep::OpenPullRequest,
                     code: "gh_failed".into(),
                     message: "gh could not open the pull request (exit status 1)".into(),
                 }),
@@ -460,7 +460,7 @@ fn every_feedback_error_maps_to_a_fixed_status_code_and_sentence() {
 
 #[test]
 fn a_command_that_failed_is_a_bad_gateway_with_its_own_sentence() {
-    use smithagents_plugin_host::CommandRunError as T;
+    use helmsmith_plugin_host::CommandRunError as T;
     for e in [
         T::NotFound,
         T::NotStarted,
@@ -527,7 +527,7 @@ fn updated(agent: AgentId, state: AgentState) -> Event {
     let a = Agent {
         id: agent,
         name: "Mercury".into(),
-        color: smithagents_core::palette::AgentColor {
+        color: helmsmith_protocol::palette::AgentColor {
             l: 0.5,
             c: 0.25,
             h: 180.0,
@@ -540,8 +540,8 @@ fn updated(agent: AgentId, state: AgentState) -> Event {
         created_at: chrono::Utc::now(),
         closed_at: None,
         intent_id: None,
-        program: smithagents_core::agent::AgentProgram::ClaudeCode,
-        isolation: smithagents_core::agent::Isolation::Worktree,
+        program: helmsmith_protocol::agent::AgentProgram::ClaudeCode,
+        isolation: helmsmith_protocol::agent::Isolation::Worktree,
         delivery: None,
         sandbox: None,
         model: None,
@@ -563,7 +563,7 @@ fn message(agent: AgentId, id: MessageId) -> ChatMessage {
         id,
         agent_id: agent,
         seq: 1,
-        role: smithagents_core::agent::Role::User,
+        role: helmsmith_protocol::agent::Role::User,
         text: "hi".into(),
         created_at: chrono::Utc::now(),
         mode: None,
@@ -847,9 +847,9 @@ fn call_row(agent: AgentId, rev: u64) -> ChatMessage {
     let mut row = message(agent, MessageId::new());
     row.seq = 7;
     row.rev = rev;
-    row.role = smithagents_core::agent::Role::Tool;
+    row.role = helmsmith_protocol::agent::Role::Tool;
     row.text = "Bash: cargo test".into();
-    row.kind = Some(smithagents_core::parts::PartKind::ToolCall);
+    row.kind = Some(helmsmith_protocol::parts::PartKind::ToolCall);
     row.part = Some(json!({"toolCallId": "toolu_01", "status": "completed"}));
     row
 }

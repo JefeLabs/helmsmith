@@ -1,13 +1,13 @@
 //! Interface between the native shell and the web engine that renders center
 //! tabs, plus the page boot data and the navigation policy. Pure: no GUI deps.
 
+use helmsmith_protocol::agent::{Agent, ChatMessage};
+use helmsmith_protocol::daemon::DaemonToken;
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_theme::state::ThemeState;
 use raw_window_handle::HasWindowHandle;
 use serde_json::json;
-use smithagents_core::agent::{Agent, ChatMessage};
-use smithagents_core::daemon::DaemonToken;
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::AgentId;
-use smithagents_theme::state::ThemeState;
 use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,7 +29,7 @@ pub struct TabSpec {
 ///
 /// `x`, `y`, `w`, `h` are **device pixels** relative to the top-left of the
 /// window's content area: the shell's logical pixels times `scale`, the
-/// window's scale factor (see `smithagents_app::view_models::center_rect`).
+/// window's scale factor (see `helmsmith_app::view_models::center_rect`).
 /// Divide by `scale` for points (macOS view frames).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PixelRect {

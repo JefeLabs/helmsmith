@@ -6,15 +6,15 @@
 mod common;
 
 use common::tools::github_status;
-use serde_json::{json, Map, Value};
-use smithagents_app::form_vm::{empty_entry, form_values, Entry};
-use smithagents_app::monitor_form_vm::{
+use helmsmith_app::form_vm::{empty_entry, form_values, Entry};
+use helmsmith_app::monitor_form_vm::{
     draft_from_filter, draft_from_monitor, fields_for, new_monitor, saved_text, span_secs,
     span_text, start_entries, MonitorDraft, LEVEL_PROBLEM, NO_CONDITION_TEXT, SPAN_PROBLEM,
     THRESHOLD_PROBLEM, WHOLE_NUMBER_PROBLEM,
 };
-use smithagents_core::monitor::{AlertLevel, Compare, Monitor, MonitorKind, MonitorTarget};
-use smithagents_core::plugin::{FieldInfo, ViewInfo};
+use helmsmith_protocol::monitor::{AlertLevel, Compare, Monitor, MonitorKind, MonitorTarget};
+use helmsmith_protocol::plugin::{FieldInfo, ViewInfo};
+use serde_json::{json, Map, Value};
 
 /// The GitHub plugin's `issues` view: it offers `status`, `author`, `labels`
 /// and `repository`.
@@ -350,7 +350,7 @@ fn the_fields_of_each_kind_are_the_forms_boxes_in_order() {
 #[test]
 fn a_form_filled_through_form_values_makes_a_monitor() {
     // The whole path: the fields' entries, `form_values`, `new_monitor`.
-    use smithagents_app::form_vm::FieldKind;
+    use helmsmith_app::form_vm::FieldKind;
     let fields = fields_for(MonitorKind::Count);
     let entries: Vec<Entry> = fields
         .iter()

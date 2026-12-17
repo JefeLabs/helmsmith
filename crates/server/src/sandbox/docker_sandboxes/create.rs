@@ -11,8 +11,8 @@
 use std::path::Path;
 use std::time::Duration;
 
-use smithagents_core::ids::AgentId;
-use smithagents_core::limits::MemoryReading;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::limits::MemoryReading;
 
 use super::back::{upload_pack_command, why_no_words, NOT_TEXT};
 use super::env::SbxConfig;

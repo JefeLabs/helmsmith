@@ -25,22 +25,22 @@ use gpui_kit::{
     Entity, InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
     TestAppContext, WindowHandle,
 };
-use serde_json::json;
-use smithagents_app::hosts_vm::{
+use helmsmith_app::hosts_vm::{
     CLONE_ADDRESS_IN_FOLDER_TEXT, CLONE_RECORD_CHANGED_TEXT, CLONE_WAIT,
 };
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::record_actions_vm::CLONE_FOLDER_HELP;
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::{SelectedRecord, ShellState};
-use smithagents_app::view_models::ABSOLUTE_PATH_TEXT;
-use smithagents_app::views::record_pane::{
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::record_actions_vm::CLONE_FOLDER_HELP;
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::{SelectedRecord, ShellState};
+use helmsmith_app::view_models::ABSOLUTE_PATH_TEXT;
+use helmsmith_app::views::record_pane::{
     CLONE_CANCEL_ID, CLONE_CONFIRM_ID, CLONE_FOLDER_ID, CLONE_HELP_ID, CLONE_SAID_ID,
     CLONE_TITLE_ID, RECORD_NOTICE_ID,
 };
-use smithagents_core::agent::Repo;
-use smithagents_core::ids::RepoId;
-use smithagents_core::plugin::ResourceItem;
+use helmsmith_protocol::agent::Repo;
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::plugin::ResourceItem;
+use serde_json::json;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const ALPHA: &str = "git.example.com/octo/alpha";

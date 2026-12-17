@@ -29,17 +29,17 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{px, AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use smithagents_app::layout_store::BottomPaneLayout;
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::monitor_form_vm::draft_from_filter;
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::views::alerts::{monitor_enable_id, ALERTS_RECOVERED_ID};
-use smithagents_app::views::alerts_watch::TELL_WINDOW;
-use smithagents_app::views::input_form::form_control_id;
-use smithagents_app::views::monitor_sheet::{self, MONITOR_SHEET_SAVE_ID};
-use smithagents_app::views::rail::RAIL_ALERTS_ID;
-use smithagents_core::event::EventKind;
-use smithagents_core::monitor::{Alert, AlertRecord, Monitor};
+use helmsmith_app::layout_store::BottomPaneLayout;
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::monitor_form_vm::draft_from_filter;
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::views::alerts::{monitor_enable_id, ALERTS_RECOVERED_ID};
+use helmsmith_app::views::alerts_watch::TELL_WINDOW;
+use helmsmith_app::views::input_form::form_control_id;
+use helmsmith_app::views::monitor_sheet::{self, MONITOR_SHEET_SAVE_ID};
+use helmsmith_app::views::rail::RAIL_ALERTS_ID;
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::monitor::{Alert, AlertRecord, Monitor};
 
 /// Values no log line may hold. Every fixture of this file is built from them.
 const NEVER: [&str; 7] = [

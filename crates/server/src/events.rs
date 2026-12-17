@@ -8,9 +8,9 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use chrono::Utc;
-use smithagents_core::agent::ChatMessage;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{AgentId, MessageId};
+use helmsmith_protocol::agent::ChatMessage;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, MessageId};
 use tokio::sync::broadcast;
 
 /// Errors from [`EventBus::subscribe`].
@@ -290,7 +290,7 @@ impl DeltaHub {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smithagents_core::ids::AgentId;
+    use helmsmith_protocol::ids::AgentId;
     use std::time::{Duration, Instant};
 
     fn kind(n: usize) -> EventKind {

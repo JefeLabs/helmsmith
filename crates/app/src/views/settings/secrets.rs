@@ -16,8 +16,8 @@ use gpui_kit::{
     Render, Role, SharedString, StatefulInteractiveElement as _, Styled, Subscription,
     TestSupportExt as _, Window,
 };
-use smithagents_core::secrets::{FileState, PointerInput, SecretsOverview};
-use smithagents_theme::native::NativeTheme;
+use helmsmith_protocol::secrets::{FileState, PointerInput, SecretsOverview};
+use helmsmith_theme::native::NativeTheme;
 
 use super::radio_group::{
     caption, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,

@@ -16,18 +16,18 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use smithagents_app::model::Action;
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::views::settings::{
+use helmsmith_app::model::Action;
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::views::settings::{
     repo_meta_copy_id, repo_meta_tag_id, repo_use_meta_id, META_TAG, REPO_META_ERROR_ID,
 };
-use smithagents_app::working_copies_vm::META_HOLDS_A_COPY;
-use smithagents_core::agent::{Isolation, Repo, SourceControl};
-use smithagents_core::feedback::FeedbackSettings;
-use smithagents_core::ids::RepoId;
-use smithagents_core::intent::{AgentDefaults, IsolationSettings};
-use smithagents_core::sandbox::SandboxKind;
+use helmsmith_app::working_copies_vm::META_HOLDS_A_COPY;
+use helmsmith_protocol::agent::{Isolation, Repo, SourceControl};
+use helmsmith_protocol::feedback::FeedbackSettings;
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::intent::{AgentDefaults, IsolationSettings};
+use helmsmith_protocol::sandbox::SandboxKind;
 
 struct Opened {
     window: WindowHandle<Root>,
@@ -84,7 +84,7 @@ fn open_with(
             model,
             intent_commands: Some(Rc::new(FakeIntents::default())),
             feedback_commands: Some(fake.clone()),
-            app_state: Some(smithagents_app::app_state::AppStateStore::new(home.path())),
+            app_state: Some(helmsmith_app::app_state::AppStateStore::new(home.path())),
             ..Default::default()
         },
         // Tall enough for the meta repository's list below the theme

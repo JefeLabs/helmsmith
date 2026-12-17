@@ -29,9 +29,9 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, Styled as _, Subscription, TestSupportExt as _,
     Window,
 };
-use smithagents_core::action::ActionBatch;
-use smithagents_core::hosts::PullRequestDraft;
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::action::ActionBatch;
+use helmsmith_protocol::hosts::PullRequestDraft;
+use helmsmith_protocol::ids::AgentId;
 
 use crate::actions_vm::{FORM_CANCEL_LABEL, REVIEW_PLAN_LABEL, START_SILENT_TEXT};
 use crate::model::{Action, Connection};

@@ -6,15 +6,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use serde_json::json;
-use smithagents_plugin_fixture::Fixture;
-use smithagents_plugin_host::{
-    CallError, CallPurpose, LinkedRuntime, PluginRuntime, MAX_ABANDONED,
-};
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_fixture::Fixture;
+use helmsmith_plugin_host::{CallError, CallPurpose, LinkedRuntime, PluginRuntime, MAX_ABANDONED};
+use helmsmith_plugin_protocol::{
     ActionPlan, ActionRequest, HostApi, HostMode, HttpRequest, Plugin, PluginError, SyncPage,
     SyncRequest, NO_ACTIONS,
 };
+use serde_json::json;
 
 use common::{fixture_services, TestServer};
 

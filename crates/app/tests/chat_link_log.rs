@@ -18,18 +18,18 @@ use std::time::Duration;
 
 use common::{daemon_bin, fake_claude, init_repo, TestHome};
 use futures::StreamExt as _;
-use smithagents_app::link::{ChatCommands, DaemonLink, LinkConfig, LinkError};
-use smithagents_app::model::{Action, Connection};
-use smithagents_client::{Client, ReplyChunk, SpawnOptions};
-use smithagents_core::agent::{AddSourceControl, TurnMode};
-use smithagents_core::daemon::read_lockfile;
+use helmsmith_app::link::{ChatCommands, DaemonLink, LinkConfig, LinkError};
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_client::{Client, ReplyChunk, SpawnOptions};
+use helmsmith_protocol::agent::{AddSourceControl, TurnMode};
+use helmsmith_protocol::daemon::read_lockfile;
 
 const WAIT: Duration = Duration::from_secs(30);
 
 /// The transcript fake-claude prints for a chat turn, whose reply text the
 /// test replaces.
 fn hello_fixture() -> std::path::PathBuf {
-    smithagents_test_support::claude_fixture()
+    helmsmith_test_support::claude_fixture()
 }
 
 const HELLO_REPLY: &str = "Hi! How can I help you today?";

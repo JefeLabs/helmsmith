@@ -24,12 +24,12 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use smithagents_client::remote::{
+use helmsmith_client::remote::{
     install_stops, run_install, tar_len, BinFolder, BinOthers, Bundle, BundleRoots, Connector,
     DaemonFound, InstallEvent, InstallKind, MachineCheck, PathInUse, Remote, RemoteError,
     SshRemote, Step, StepNote, Unanswered,
 };
-use smithagents_core::daemon::{read_lockfile, DaemonInfo, DaemonVersion};
+use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo, DaemonVersion};
 
 use common::{
     connect_patiently, https_on, machine_check, pid_alive, runs_the_daemon_of, scripted_config,
@@ -122,8 +122,8 @@ fn sent<F: Future + Send>(future: F) -> F {
 
 /// What the owner was asked: `unanswered`, and whether the question said
 /// that nothing runs there.
-fn asked(unanswered: Unanswered, nothing_runs: bool) -> smithagents_client::remote::Asked {
-    smithagents_client::remote::Asked {
+fn asked(unanswered: Unanswered, nothing_runs: bool) -> helmsmith_client::remote::Asked {
+    helmsmith_client::remote::Asked {
         unanswered,
         nothing_runs,
     }
@@ -157,7 +157,7 @@ async fn run_asked(
     remote: &dyn Remote,
     kind: InstallKind,
     bundles: &BundleRoots,
-    asked: smithagents_client::remote::Asked,
+    asked: helmsmith_client::remote::Asked,
 ) -> (Result<DaemonInfo, (Step, RemoteError)>, Vec<InstallEvent>) {
     let events = Mutex::new(Vec::new());
     let answer = sent(run_install(
@@ -1573,7 +1573,7 @@ async fn the_progress_ends_at_its_total() {
 #[cfg(debug_assertions)]
 mod over_counting {
     use futures::future::BoxFuture;
-    use smithagents_client::remote::{CheckReport, DaemonLog, Forward, RemoteConfig, Route};
+    use helmsmith_client::remote::{CheckReport, DaemonLog, Forward, RemoteConfig, Route};
 
     use super::*;
 

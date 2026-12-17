@@ -8,16 +8,16 @@ mod common;
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use common::monitors::{alert, monitor};
 use common::tools::github_status;
-use smithagents_app::alerts_vm::{
+use helmsmith_app::alerts_vm::{
     alert_rows, alerts_button_label, alerts_of_text, level_token, monitor_rows, open_not_muted,
     CAP_TEXT, NO_ALERTS_TEXT, UNREAD_TEXT,
 };
-use smithagents_app::model::{Action, ShellModel};
-use smithagents_app::monitors::MonitorsModel;
-use smithagents_app::plugins_model::PluginsModel;
-use smithagents_app::table_vm::{tone_token, Cell};
-use smithagents_app::tools_vm::{MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
-use smithagents_core::monitor::{
+use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_app::monitors::MonitorsModel;
+use helmsmith_app::plugins_model::PluginsModel;
+use helmsmith_app::table_vm::{tone_token, Cell};
+use helmsmith_app::tools_vm::{MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
+use helmsmith_protocol::monitor::{
     Alert, AlertLevel, AlertRecord, Monitor, MonitorOrigin, MonitorState, MonitorTarget,
 };
 
@@ -489,7 +489,7 @@ fn the_button_counts_nothing_while_the_lists_are_not_known() {
     model.apply(Action::MonitorsReadStarted);
     model.apply(common::monitors::event(
         5,
-        smithagents_core::event::EventKind::AlertRaised(alert(7, "m1")),
+        helmsmith_protocol::event::EventKind::AlertRaised(alert(7, "m1")),
     ));
     assert!(!model.monitors().known());
     assert_eq!(model.monitors().alerts().len(), 1);

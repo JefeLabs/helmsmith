@@ -8,7 +8,7 @@
 //!
 //! The crates whose types appear in this contract are re-exported
 //! ([`chrono`], [`serde_json`]): name those types through this crate (or
-//! `smithagents-plugin-protocol` on the host) so a plugin always has the
+//! `helmsmith-plugin-protocol` on the host) so a plugin always has the
 //! versions the contract was built with.
 
 #![warn(missing_debug_implementations)]

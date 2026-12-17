@@ -13,9 +13,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use helmsmith_protocol::daemon::{lockfile_path, read_lockfile, DaemonInfo};
 use rand::rngs::SysRng;
 use rand::TryRng;
-use smithagents_core::daemon::{lockfile_path, read_lockfile, DaemonInfo};
 use tokio::time::Instant;
 
 use crate::paths::{ensure_private_dir, write_private_file, Paths};
@@ -283,7 +283,7 @@ mod tests {
     use std::path::Path;
     use std::sync::atomic::Ordering;
 
-    use smithagents_core::daemon::{lockfile_path, read_lockfile};
+    use helmsmith_protocol::daemon::{lockfile_path, read_lockfile};
     use tokio::time::{timeout, Instant};
 
     use super::*;
@@ -305,7 +305,7 @@ mod tests {
             pid,
             port: 4242,
             token: token.into(),
-            version: smithagents_core::VERSION.into(),
+            version: helmsmith_protocol::VERSION.into(),
             tls: None,
         }
     }

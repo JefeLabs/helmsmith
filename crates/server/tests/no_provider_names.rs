@@ -28,5 +28,5 @@ const FILES: &[&str] = &[
 
 #[test]
 fn the_host_code_names_no_provider() {
-    smithagents_test_support::no_provider_named_in(FILES);
+    helmsmith_test_support::no_provider_named_in(FILES);
 }

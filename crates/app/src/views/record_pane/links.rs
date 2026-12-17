@@ -16,9 +16,9 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::{AnyElement, App, Context, IntoElement, Task, WeakEntity, Window};
-use smithagents_client::ClientError;
-use smithagents_core::ids::{AgentId, IntentId};
-use smithagents_core::plugin::{FieldInfo, RecordLinks, ResourceItem};
+use helmsmith_client::ClientError;
+use helmsmith_protocol::ids::{AgentId, IntentId};
+use helmsmith_protocol::plugin::{FieldInfo, RecordLinks, ResourceItem};
 
 use super::{RecordKey, RecordPanel, MATCH_REST};
 use crate::link::LinkError;

@@ -13,16 +13,16 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use smithagents_app::link::{IntentAnswer, LinkError, ToolCommands};
-use smithagents_client::{ClientError, PluginItemsParams};
-use smithagents_core::action::{
+use helmsmith_app::link::{IntentAnswer, LinkError, ToolCommands};
+use helmsmith_client::{ClientError, PluginItemsParams};
+use helmsmith_protocol::action::{
     ActionBatch, ActionInfo, ActionRun, AppliesToInfo, InputInfo, RunApproval, RunFilter,
     StartRunsRequest,
 };
-use smithagents_core::agent::{Agent, RepoMatch};
-use smithagents_core::ids::{ActionBatchId, ActionRunId, RepoId};
-use smithagents_core::intent::{Intent, RecordIntentRequest};
-use smithagents_core::plugin::{
+use helmsmith_protocol::agent::{Agent, RepoMatch};
+use helmsmith_protocol::ids::{ActionBatchId, ActionRunId, RepoId};
+use helmsmith_protocol::intent::{Intent, RecordIntentRequest};
+use helmsmith_protocol::plugin::{
     ChildrenInfo, EnumValueInfo, FieldInfo, IconRef, ItemsPage, PluginState, PluginStatus,
     RecordLinks, ResourceItem, ResourceStatus, SettingField, SortInfo, ToolInfo, ValuesPage,
     ViewInfo,

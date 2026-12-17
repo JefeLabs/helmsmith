@@ -22,12 +22,12 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use serde_json::{Map, Value};
-use smithagents_client::PluginItemsParams;
-use smithagents_core::plugin::{
+use helmsmith_client::PluginItemsParams;
+use helmsmith_protocol::plugin::{
     ChildrenInfo, FieldInfo, ItemsPage, ResourceItem, SortInfo, ViewInfo,
 };
-use smithagents_core::text::hidden;
+use helmsmith_protocol::text::hidden;
+use serde_json::{Map, Value};
 
 use crate::intent_vm::age_text;
 use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};

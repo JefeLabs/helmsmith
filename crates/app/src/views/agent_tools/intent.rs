@@ -11,7 +11,7 @@ use gpui_kit::{
     rems, AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
 };
-use smithagents_core::intent::Intent;
+use helmsmith_protocol::intent::Intent;
 
 use super::{active_agent_of, active_tool_light, panel, redraw_on, FrameIds};
 use super::{AGENT_INTENT_BAR_ID, AGENT_INTENT_SENTENCE_ID, AGENT_INTENT_TITLE_ID};

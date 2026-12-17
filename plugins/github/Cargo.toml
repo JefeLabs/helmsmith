@@ -1,5 +1,5 @@
 [package]
-name = "smithagents-plugin-github"
+name = "helmsmith-plugin-github"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,15 +9,15 @@ publish.workspace = true
 workspace = true
 
 [lib]
-name = "smithagents_plugin_github"
+name = "helmsmith_plugin_github"
 
 # Pure logic over the plugin contract: nothing platform-specific, so the same
 # source builds natively and for wasm32-wasip2.
 [dependencies]
-smithagents-plugin-sdk.workspace = true
+helmsmith-plugin-sdk.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
 
 [dev-dependencies]
-smithagents-plugin-protocol.workspace = true
+helmsmith-plugin-protocol.workspace = true

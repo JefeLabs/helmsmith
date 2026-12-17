@@ -17,13 +17,13 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
+use helmsmith_protocol::daemon::{
+    lockfile_path, read_lockfile, DaemonInfo, DaemonVersion, IdentifyResponse,
+};
 use hmac::{Hmac, Mac};
 use rand::rngs::SysRng;
 use rand::TryRng;
 use sha2::Sha256;
-use smithagents_core::daemon::{
-    lockfile_path, read_lockfile, DaemonInfo, DaemonVersion, IdentifyResponse,
-};
 use tokio::process::{Child, Command};
 use tokio::time::Instant;
 
@@ -63,7 +63,7 @@ pub enum EnsureError {
     #[error("smithagentsd {running} is running, but {expected} is expected")]
     VersionMismatch { running: String, expected: String },
     /// A daemon of the expected version is running, built from code that
-    /// speaks another wire protocol (`smithagents_core::PROTOCOL`). It is
+    /// speaks another wire protocol (`helmsmith_protocol::PROTOCOL`). It is
     /// left alone, like one of another version.
     #[error(
         "smithagentsd {version} is running with protocol {running}, but protocol {expected} is expected"
@@ -265,23 +265,26 @@ async fn connect(
             running: health.version,
             expected: expected.to_owned(),
         }),
-        Ok(health) if health.protocol != smithagents_core::PROTOCOL => {
+        Ok(health) if health.protocol != helmsmith_protocol::PROTOCOL => {
             Err(EnsureError::ProtocolMismatch {
                 version: health.version,
                 running: health.protocol,
-                expected: smithagents_core::PROTOCOL,
+                expected: helmsmith_protocol::PROTOCOL,
             })
         }
         Ok(health)
             if health
                 .schema_hash
                 .as_deref()
-                .is_some_and(|h| h != smithagents_core::WIRE_SCHEMA_HASH) =>
+                .is_some_and(|h| h != helmsmith_protocol::WIRE_SCHEMA_HASH) =>
         {
             let running_hash = health.schema_hash.as_deref().unwrap_or("unknown");
             Err(EnsureError::VersionMismatch {
                 running: format!("{} (schema {running_hash})", health.version),
-                expected: format!("{expected} (schema {})", smithagents_core::WIRE_SCHEMA_HASH),
+                expected: format!(
+                    "{expected} (schema {})",
+                    helmsmith_protocol::WIRE_SCHEMA_HASH
+                ),
             })
         }
         Ok(_) => Ok(Some(client)),

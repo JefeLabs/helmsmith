@@ -13,6 +13,28 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
+use helmsmith_protocol::agent::{
+    Agent, AgentProgram, AgentState, Effort, Isolation, CONTAINER_CLONE_TIMEOUT, INVALID_MODEL,
+};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::{AgentId, AlertId, IntentId, OperationCallId, RepoId};
+use helmsmith_protocol::intent::{AgentDefaults, Phase};
+use helmsmith_protocol::monitor::{MonitorKind, MonitorTarget, NewMonitor};
+use helmsmith_protocol::palette::palette;
+use helmsmith_protocol::program::HoldReason;
+use helmsmith_protocol::prompt_operation::{
+    CallStarter, CallState, CallTarget, CapSetting, NewPromptOperation, OnAlert, OperationCall,
+    OperationCallRequest, OperationCallsQuery, OperationOutcome, OperationTarget,
+    PromptOperationOrigin,
+};
+use helmsmith_server::intents::PolishRunner;
+use helmsmith_server::operations::{
+    gather, record_line, remove_call_dir, sweep_call_dirs, write_records, CallAnswer, Gather,
+    OperationError, RecordsFile, STOPPED_BEFORE_INTENT, STOPPED_BEFORE_START,
+};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::store::AlertsQuery;
+use helmsmith_server::store::{Store, StoreError};
 use operations_support::{
     big_dataset_op, big_view, dataset_op, dir_is_empty, ids, ops_fixture, ops_fixture_on,
     ops_fixture_with_big_items, ops_fixture_with_containers, ops_fixture_with_env,
@@ -21,28 +43,6 @@ use operations_support::{
     wait_for_requests, wait_until, REFUSED_ENV, WAIT,
 };
 use serde_json::json;
-use smithagents_core::agent::{
-    Agent, AgentProgram, AgentState, Effort, Isolation, CONTAINER_CLONE_TIMEOUT, INVALID_MODEL,
-};
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::{AgentId, AlertId, IntentId, OperationCallId, RepoId};
-use smithagents_core::intent::{AgentDefaults, Phase};
-use smithagents_core::monitor::{MonitorKind, MonitorTarget, NewMonitor};
-use smithagents_core::palette::palette;
-use smithagents_core::program::HoldReason;
-use smithagents_core::prompt_operation::{
-    CallStarter, CallState, CallTarget, CapSetting, NewPromptOperation, OnAlert, OperationCall,
-    OperationCallRequest, OperationCallsQuery, OperationOutcome, OperationTarget,
-    PromptOperationOrigin,
-};
-use smithagents_server::intents::PolishRunner;
-use smithagents_server::operations::{
-    gather, record_line, remove_call_dir, sweep_call_dirs, write_records, CallAnswer, Gather,
-    OperationError, RecordsFile, STOPPED_BEFORE_INTENT, STOPPED_BEFORE_START,
-};
-use smithagents_server::paths::Paths;
-use smithagents_server::store::AlertsQuery;
-use smithagents_server::store::{Store, StoreError};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 
@@ -746,7 +746,7 @@ fn monitor_of(kind: MonitorKind, target: MonitorTarget) -> NewMonitor {
         target,
         filter: json!({"state": ["open"]}),
         kind,
-        level: each.then_some(smithagents_core::monitor::AlertLevel::Warn),
+        level: each.then_some(helmsmith_protocol::monitor::AlertLevel::Warn),
         warn_at: (!each).then_some(1),
         alert_at: None,
         compare: None,
@@ -759,7 +759,7 @@ fn monitor_of(kind: MonitorKind, target: MonitorTarget) -> NewMonitor {
 async fn alerts_of(
     fx: &operations_support::OpsFx,
     monitor_id: &str,
-) -> Vec<smithagents_core::monitor::Alert> {
+) -> Vec<helmsmith_protocol::monitor::Alert> {
     let Some(monitors) = fx.state.monitors.as_ref() else {
         panic!("the fixture has no monitor service");
     };
@@ -838,7 +838,7 @@ async fn an_alert_s_call_takes_the_record_that_alerted_or_the_matching_records()
         fx.gather(
             &row,
             CallTarget::Alert {
-                alert_id: smithagents_core::ids::AlertId::new()
+                alert_id: helmsmith_protocol::ids::AlertId::new()
             },
             None
         )

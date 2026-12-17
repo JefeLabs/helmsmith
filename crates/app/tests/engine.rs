@@ -12,18 +12,18 @@ use std::rc::Rc;
 
 use common::root::NoWindowHost;
 use common::ui::{agent, theme_state};
-use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
-use smithagents_app::engine::{Engine, OverlayLayer, ShellTabs};
-use smithagents_app::model::Effect;
-use smithagents_app::tabs::{SharedHost, TabManager};
-use smithagents_center_host::{
+use helmsmith_app::engine::{Engine, OverlayLayer, ShellTabs};
+use helmsmith_app::model::Effect;
+use helmsmith_app::tabs::{SharedHost, TabManager};
+use helmsmith_center_host::{
     page_boot, CenterTabHost, ExternalUrl, HostCall, HostError, PageBoot, PixelRect, RecordingHost,
     TabEvent, TabId, TabKind, TabSpec,
 };
-use smithagents_core::agent::Agent;
-use smithagents_core::daemon::DaemonToken;
-use smithagents_theme::state::ThemeState;
-use smithagents_theme::tokens::Appearance;
+use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::daemon::DaemonToken;
+use helmsmith_theme::state::ThemeState;
+use helmsmith_theme::tokens::Appearance;
+use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
 
 const PORT: u16 = 4123;
 const TOKEN: &str = "tok-SECRET-first-4123";
@@ -527,7 +527,7 @@ struct ReentrantHost {
     inner: RecordingHost,
     engine: Option<Engine>,
     tabs: RefCell<Option<ShellTabs>>,
-    held_guard: RefCell<Option<smithagents_app::engine::OcclusionGuard>>,
+    held_guard: RefCell<Option<helmsmith_app::engine::OcclusionGuard>>,
     observed_hidden: RefCell<Vec<bool>>,
     reentered: bool,
 }

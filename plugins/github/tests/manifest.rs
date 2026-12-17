@@ -4,10 +4,10 @@
 
 mod common;
 use common::*;
-use serde_json::{json, Value};
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     AlertLevel, FieldType, IconDecl, Manifest, ManifestError, MonitorKind, Role, SyncPage,
 };
+use serde_json::{json, Value};
 
 fn manifest() -> Manifest {
     Manifest::parse(include_str!("../plugin.toml")).unwrap()

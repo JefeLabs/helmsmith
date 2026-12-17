@@ -1,7 +1,7 @@
 //! A command's standard output read as one checked page, and a sentence for
 //! each way it fails that quotes nothing the command printed.
 
-use smithagents_plugin_protocol::*;
+use helmsmith_plugin_protocol::*;
 
 const OK: &str = r#"{"upserts":[{"id":"e1","title":"checkout","url":null,"updated_at":"2026-12-01T10:00:00Z","version":"v1","fields":{"area":"checkout"}}],"deletes":["e0"],"next_cursor":"p2","done":false,"snapshot_complete":false}"#;
 

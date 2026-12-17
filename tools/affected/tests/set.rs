@@ -419,23 +419,23 @@ fn this_repository_runs_every_always_test() {
         vec![
             // Only the check's tests that read the repository.
             target("affected", "set", &REPOSITORY_SCANS),
-            target("smithagents-core", "wire_schema", &[]),
-            target("smithagents-test-support", "no_climbs", &[]),
+            target("helmsmith-protocol", "wire_schema", &[]),
+            target("helmsmith-test-support", "no_climbs", &[]),
             // Only its colour scan, which walks the whole repository.
             target("themegen", "repo", &["repo_has_no_literal_colors"]),
-            target("smithagents-server", "vocabulary", &[]),
+            target("helmsmith-server", "vocabulary", &[]),
             // Only its scanner: the rest of the file starts daemons.
             target(
-                "smithagentsd",
+                "helmsmith-runtime",
                 "daemon_process",
                 &["every_cleared_environment_keeps_the_four_switches"]
             ),
             target(
-                "smithagents-app",
+                "helmsmith-app",
                 "notifier",
                 &["no_notifier_is_the_default_and_the_platform_one_is_built_in_one_place"]
             ),
-            target("smithagents-app", "vocabulary", &[]),
+            target("helmsmith-app", "vocabulary", &[]),
         ]
     );
 }
@@ -896,12 +896,12 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
         }
     }
     // The reads Cargo cannot see, each named.
-    assert!(repo_selects("docs/plugins.md").contains("smithagents-plugin-protocol"));
+    assert!(repo_selects("docs/plugins.md").contains("helmsmith-plugin-protocol"));
     assert!(
         repo_selects("crates/server/src/plugins/embedded/codex.toml")
-            .contains("smithagents-plugin-protocol")
+            .contains("helmsmith-plugin-protocol")
     );
-    assert!(repo_selects("plugins/workbrokr/plugin.toml").contains("smithagents-plugins-tool"));
+    assert!(repo_selects("plugins/workbrokr/plugin.toml").contains("helmsmith-plugins-tool"));
 }
 
 #[test]
@@ -937,7 +937,7 @@ fn the_wasm_plugins_select_the_tool_that_packs_them() {
     for plugin in ["fixture-wasm", "fixture-wasm-fs", "github-wasm"] {
         let path = format!("plugins/{plugin}/src/lib.rs");
         assert!(
-            repo_selects(&path).contains("smithagents-plugins-tool"),
+            repo_selects(&path).contains("helmsmith-plugins-tool"),
             "{path}"
         );
     }
@@ -945,10 +945,10 @@ fn the_wasm_plugins_select_the_tool_that_packs_them() {
 
 #[test]
 fn a_manifest_selects_the_crates_it_turns_a_feature_on_for() {
-    // `wasm-guest = ["smithagents-plugin-sdk/wasm-guest"]`: plugin-protocol's
+    // `wasm-guest = ["helmsmith-plugin-sdk/wasm-guest"]`: plugin-protocol's
     // manifest changes how plugin-sdk builds.
-    assert!(repo_selects("crates/plugin-protocol/Cargo.toml").contains("smithagents-plugin-sdk"));
-    assert!(!repo_selects("crates/plugin-protocol/src/lib.rs").contains("smithagents-plugin-sdk"));
+    assert!(repo_selects("crates/plugin-protocol/Cargo.toml").contains("helmsmith-plugin-sdk"));
+    assert!(!repo_selects("crates/plugin-protocol/src/lib.rs").contains("helmsmith-plugin-sdk"));
     // `features = ["schema"]` on a dependency does too.
-    assert!(repo_selects("tools/contractgen/Cargo.toml").contains("smithagents-core"));
+    assert!(repo_selects("tools/contractgen/Cargo.toml").contains("helmsmith-protocol"));
 }

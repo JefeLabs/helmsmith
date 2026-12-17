@@ -18,13 +18,13 @@ mod common;
 use std::fs;
 use std::time::{Duration, Instant};
 
-use serde_json::json;
-use smithagents_client::{Client, SpawnOptions};
-use smithagents_core::action::{
+use helmsmith_client::{Client, SpawnOptions};
+use helmsmith_protocol::action::{
     ActionRun, Credential, RunApproval, RunFilter, RunPlan, RunState, StartRunsRequest,
 };
-use smithagents_core::daemon::read_lockfile;
-use smithagents_core::ids::{ActionBatchId, ActionRunId};
+use helmsmith_protocol::daemon::read_lockfile;
+use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
+use serde_json::json;
 
 use common::{
     answered, daemon_bin, ensure_ready, fake_claude, install_fixture, no_agy_or_codex, TestHome,

@@ -12,9 +12,9 @@ use std::path::Path;
 use std::process::Command;
 
 use chrono::Utc;
-use smithagents_core::agent::{Agent, AgentProgram, AgentState, Isolation, Repo};
-use smithagents_core::ids::{AgentId, IntentId};
-use smithagents_core::palette::palette;
+use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, Isolation, Repo};
+use helmsmith_protocol::ids::{AgentId, IntentId};
+use helmsmith_protocol::palette::palette;
 
 /// Runs git with a fixed identity and C locale, and no system or global configuration,
 /// panicking on failure.

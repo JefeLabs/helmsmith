@@ -8,8 +8,8 @@
 //! transforms, the stroker's tolerance), so passing this check does not make
 //! a file safe to parse or draw, and the app draws no icon file for now.
 
+use helmsmith_protocol::icon::MAX_ICON_BYTES;
 use roxmltree::{Document, Node, NodeType, ParsingOptions};
-use smithagents_core::icon::MAX_ICON_BYTES;
 
 /// The most characters of an element's or an attribute's name an
 /// [`IconError::Element`] or an [`IconError::Attribute`] keeps.

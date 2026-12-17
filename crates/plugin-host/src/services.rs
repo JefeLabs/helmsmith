@@ -9,14 +9,14 @@ use std::sync::Arc;
 use arc_swap::ArcSwap;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures::stream::{self, StreamExt};
-use hmac::{Hmac, Mac};
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT_ENCODING, AUTHORIZATION};
-use sha2::{Digest, Sha256};
-use smithagents_plugin_protocol::text::hidden;
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::text::hidden;
+use helmsmith_plugin_protocol::{
     host_matches, normalise_host, Auth, HttpError, HttpMethod, HttpRequest, HttpResponse, LogLevel,
     Manifest, PluginId, SyncPostDecl, MAX_BATCH_REQUESTS, MAX_HEADER_AUTH,
 };
+use hmac::{Hmac, Mac};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT_ENCODING, AUTHORIZATION};
+use sha2::{Digest, Sha256};
 
 use crate::http::{self, denied, HttpPolicy};
 use crate::secrets::{Secret, SecretSource};
@@ -360,7 +360,7 @@ impl HostServices {
 
     async fn credential_headers(
         &self,
-        specs: &[smithagents_plugin_protocol::HeaderAuth],
+        specs: &[helmsmith_plugin_protocol::HeaderAuth],
         host: Option<&str>,
         rules: Rules,
     ) -> Result<(Vec<(HeaderName, HeaderValue)>, Masks), HttpError> {
@@ -1707,13 +1707,13 @@ mod tests {
         use std::convert::Infallible;
         use std::sync::atomic::AtomicUsize;
 
+        use helmsmith_plugin_protocol::Manifest;
         use http_body_util::Full;
         use hyper::body::Bytes;
         use hyper::server::conn::http2;
         use hyper::service::service_fn;
         use hyper_util::rt::{TokioExecutor, TokioIo};
         use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
-        use smithagents_plugin_protocol::Manifest;
         use tokio::net::TcpListener;
         use tokio::sync::Barrier;
         use tokio_rustls::TlsAcceptor;

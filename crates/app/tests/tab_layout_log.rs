@@ -17,15 +17,15 @@ use common::tab_groups::TabsShell;
 use common::ui::{agent, fake_connection, open_shell_options};
 use gpui_kit::component::dock::{PanelInfo, PanelState};
 use gpui_kit::{px, AppContext as _, Axis, TestAppContext};
+use helmsmith_app::app_state::AppStateStore;
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_protocol::agent::Agent;
+use helmsmith_test_support::log_capture;
 use serde_json::json;
-use smithagents_app::app_state::AppStateStore;
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::shell::ShellOptions;
-use smithagents_core::agent::Agent;
-use smithagents_test_support::log_capture;
 
 /// Where the tabs' area writes its lines.
-const TARGET: &str = "smithagents_app::views::tabs_area";
+const TARGET: &str = "helmsmith_app::views::tabs_area";
 
 /// A saved tab: a panel named `name` whose state names `agent`.
 fn tab(name: &str, agent: &Agent) -> PanelState {

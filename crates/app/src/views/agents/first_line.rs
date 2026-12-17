@@ -29,7 +29,7 @@ use gpui_kit::{
     div, px, App, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
     SharedString, Styled as _, TestSupportExt as _, Window,
 };
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::ids::AgentId;
 
 use super::{agent_mark_id, agent_name_id, agent_program_id, Paint, ROW_DOT, STATUS_DOT_ID};
 use crate::view_models::{AgentMark, AgentRowVm, DotStyle};

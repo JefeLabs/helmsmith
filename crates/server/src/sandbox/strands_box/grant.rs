@@ -10,7 +10,7 @@
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use smithagents_core::agent::Isolation;
+use helmsmith_protocol::agent::Isolation;
 use toml_edit::{Array, DocumentMut, Item, Table, TableLike};
 
 use super::profile::could_not_set_up;

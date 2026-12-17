@@ -13,14 +13,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use serde_json::json;
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::{
+use helmsmith_plugin_protocol::{check_rules, Rules, Span};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::monitor::{
     Alert, Compare, Monitor, MonitorOrigin, MonitorState, MonitorTarget, NewMonitor, MAX_MONITORS,
 };
-use smithagents_core::text::hidden;
-use smithagents_plugin_protocol::{check_rules, Rules, Span};
+use helmsmith_protocol::text::hidden;
+use serde_json::json;
 use tokio::sync::Mutex;
 
 use super::{
@@ -1153,7 +1153,7 @@ fn unseen(enabled: bool) -> Monitor {
             shape: String::new(),
         },
         filter: json!({}),
-        kind: smithagents_core::monitor::MonitorKind::Each,
+        kind: helmsmith_protocol::monitor::MonitorKind::Each,
         level: None,
         warn_at: None,
         alert_at: None,

@@ -11,9 +11,9 @@
 
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use smithagents_client::ClientError;
-use smithagents_core::overrides::{PluginVocabulary, VocabularyOverrides};
-use smithagents_core::plugin::Vocabulary;
+use helmsmith_client::ClientError;
+use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
+use helmsmith_protocol::plugin::Vocabulary;
 
 use super::{DaemonLink, LinkError};
 
@@ -135,7 +135,7 @@ impl VocabularyCommands for DaemonLink {
 
 #[cfg(test)]
 mod tests {
-    use smithagents_core::overrides::{FieldOverride, ResourceOverrides};
+    use helmsmith_protocol::overrides::{FieldOverride, ResourceOverrides};
 
     use super::*;
 

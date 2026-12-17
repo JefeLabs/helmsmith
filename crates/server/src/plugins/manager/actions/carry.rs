@@ -22,16 +22,16 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use futures::FutureExt;
-use serde_json::Value;
-use smithagents_core::action::{RunOutcome, RunPlan, RunState, StepKind, MAX_MESSAGE_BYTES};
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::ActionRunId;
-use smithagents_core::plugin::ResourceItem;
-use smithagents_plugin_host::{CallError, CallPurpose};
-use smithagents_plugin_protocol::text::ELLIPSIS;
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_host::{CallError, CallPurpose};
+use helmsmith_plugin_protocol::text::ELLIPSIS;
+use helmsmith_plugin_protocol::{
     ActionDecl, ActionOutcome, ActionRequest, Effect, HttpError, HttpResponse, PluginError,
 };
+use helmsmith_protocol::action::{RunOutcome, RunPlan, RunState, StepKind, MAX_MESSAGE_BYTES};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::ActionRunId;
+use helmsmith_protocol::plugin::ResourceItem;
+use serde_json::Value;
 
 use super::command::{self, Ended};
 use super::life;
@@ -738,7 +738,7 @@ fn after_sending(error: &str, sent: u32, m: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use smithagents_plugin_protocol::text::hidden;
+    use helmsmith_plugin_protocol::text::hidden;
 
     use super::*;
 

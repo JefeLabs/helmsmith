@@ -9,20 +9,20 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures::StreamExt;
-use smithagents_core::agent::{AgentProgram, Isolation};
-use smithagents_core::ids::AgentId;
-use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
-use smithagents_plugin_host::Secret;
-use smithagents_server::harness::claude::ClaudeCodeHarness;
-use smithagents_server::harness::{Harness, HarnessEvent, TurnCopies, TurnPlace, TurnRequest};
-use smithagents_server::sandbox::fake::{FakeCall, FakeSandbox};
-use smithagents_server::sandbox::routes::RouteTable;
-use smithagents_server::sandbox::{
+use helmsmith_plugin_host::Secret;
+use helmsmith_protocol::agent::{AgentProgram, Isolation};
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
+use helmsmith_server::harness::claude::ClaudeCodeHarness;
+use helmsmith_server::harness::{Harness, HarnessEvent, TurnCopies, TurnPlace, TurnRequest};
+use helmsmith_server::sandbox::fake::{FakeCall, FakeSandbox};
+use helmsmith_server::sandbox::routes::RouteTable;
+use helmsmith_server::sandbox::{
     AfterTurn, SandboxAdapter, SandboxRefusal, SandboxRun, SandboxStop, SandboxTurnEnd,
     SandboxedAgent, Spawn, StderrLine, StderrSorter, ToolAnswer, ToolRecord,
 };
-use smithagents_server::secrets::AgentEnv;
-use smithagents_test_support::{claude_fixture, fake_claude, shell_script};
+use helmsmith_server::secrets::AgentEnv;
+use helmsmith_test_support::{claude_fixture, fake_claude, shell_script};
 
 /// How long a test waits for what it is about to happen; reaching it means
 /// the thing did not happen.
@@ -62,7 +62,7 @@ impl Seam {
             system_prompt_append: None,
             env: self.run.env.clone(),
             place: TurnPlace::Sandboxed(Arc::clone(&self.run)),
-            mode: smithagents_core::agent::TurnMode::Agent,
+            mode: helmsmith_protocol::agent::TurnMode::Agent,
             copies: TurnCopies::default(),
         }
     }

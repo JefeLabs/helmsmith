@@ -10,11 +10,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
-use smithagents_core::agent::{AgentProgram, Repo};
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::limits::{
+use helmsmith_protocol::agent::{AgentProgram, Repo};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::limits::{
     DiskReading, DiskStatus, Hold, Limits, LimitsStatus, MemoryReading, PlanNote, PlanStatus,
     PlanWindow, TurnUsage, GIB,
 };

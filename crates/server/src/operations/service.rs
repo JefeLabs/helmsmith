@@ -7,11 +7,11 @@ use std::fmt;
 use std::sync::Arc;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::AgentId;
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::monitor::Monitor;
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::monitor::Monitor;
+use helmsmith_protocol::prompt_operation::{
     CallPreview, CallStarter, CallTarget, CapSetting, MonitorFollowUp, NewPromptOperation, OnAlert,
     OperationCall, OperationCallRequest, OperationCallsQuery, OperationOutcome, PromptOperation,
     MAX_OPERATIONS, MAX_RUN_CAP,

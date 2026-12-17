@@ -2,13 +2,13 @@
 //! monitor's state and the alerts (`store/monitors.rs`).
 
 use chrono::{DateTime, Duration, Utc};
-use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::{
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::monitor::{
     Alert, AlertLevel, AlertRecord, AlertState, MonitorKind, MonitorState, MonitorTarget,
     NewMonitor,
 };
-use smithagents_core::prompt_operation::{CapSetting, OnAlert};
-use smithagents_server::store::{
+use helmsmith_protocol::prompt_operation::{CapSetting, OnAlert};
+use helmsmith_server::store::{
     AlertsQuery, MonitorRow, Phase, Purged, Store, StoreError, StoredAlert, StoredMonitor,
 };
 use sqlx::sqlite::SqliteConnectOptions;

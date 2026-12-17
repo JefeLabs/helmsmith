@@ -8,26 +8,26 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use chrono::Utc;
-use smithagents_core::agent::{
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, ChatMessage, Isolation, Repo, Role,
 };
-use smithagents_core::feedback::FeedbackSettings;
-use smithagents_core::ids::{AgentId, IntentId, RepoId};
-use smithagents_core::intent::IntentState;
-use smithagents_core::palette::AgentColor;
-use smithagents_core::parts::{Part, PartKind};
-use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
-use smithagents_server::copy_settings::LOCAL_SETTINGS;
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::git;
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::harness::TurnRequest;
-use smithagents_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
-use smithagents_server::paths::Paths;
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::{CopyRow, Store, UnitKey};
-use smithagents_server::tasks::TaskScope;
+use helmsmith_protocol::feedback::FeedbackSettings;
+use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
+use helmsmith_protocol::intent::IntentState;
+use helmsmith_protocol::palette::AgentColor;
+use helmsmith_protocol::parts::{Part, PartKind};
+use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
+use helmsmith_server::copy_settings::LOCAL_SETTINGS;
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::git;
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::harness::TurnRequest;
+use helmsmith_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::{CopyRow, Store, UnitKey};
+use helmsmith_server::tasks::TaskScope;
 use tempfile::TempDir;
 
 use super::{scratch_git, scratch_repo};
@@ -71,7 +71,7 @@ pub fn daemon_git_wrapper() -> &'static Path {
             home = home.display(),
             real = real.display(),
         );
-        smithagents_test_support::shell_script(&dir.join("git"), &body)
+        helmsmith_test_support::shell_script(&dir.join("git"), &body)
     })
 }
 
@@ -512,7 +512,7 @@ impl GitRuns {
             log = log.display(),
             daemon = daemon.display(),
         );
-        let program = smithagents_test_support::shell_script(&dir.join("git-recording"), &body);
+        let program = helmsmith_test_support::shell_script(&dir.join("git-recording"), &body);
         GitRuns { program, log }
     }
 
@@ -560,7 +560,7 @@ pub fn plant_canaries(repo: &Path, checkout: &Path, markers: &Path) -> Canaries 
     };
     let hooks = repo.join(".git").join("hooks");
     std::fs::create_dir_all(&hooks).unwrap_or_else(|e| panic!("no hooks folder: {e}"));
-    smithagents_test_support::shell_script(
+    helmsmith_test_support::shell_script(
         &hooks.join("post-checkout"),
         &format!("echo ran > '{}'", canaries.hook.display()),
     );

@@ -24,27 +24,27 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{px, AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use smithagents_app::alerts_vm::{
+use helmsmith_app::alerts_vm::{
     delete_body, MuteFor, CHANGE_SILENT_TEXT, DELETE_TITLE, HIDE_RECOVERED_LABEL,
     NO_RECOVERED_TEXT, RECOVERED_NOTE, SHOW_RECOVERED_LABEL,
 };
-use smithagents_app::layout_store::BottomPaneLayout;
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::{Clock, ShellState};
-use smithagents_app::table_vm::LOADING_TEXT;
-use smithagents_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
-use smithagents_app::views::alerts::{
+use helmsmith_app::layout_store::BottomPaneLayout;
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::{Clock, ShellState};
+use helmsmith_app::table_vm::LOADING_TEXT;
+use helmsmith_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use helmsmith_app::views::alerts::{
     alert_failure_id, alert_mute_choice_id, alert_mute_id, alert_mute_line_id, alert_row_id,
     monitor_delete_id, monitor_edit_id, monitor_enable_id, monitor_failure_id, monitor_mute_id,
     monitor_mute_line_id, monitor_row_id, recovered_row_id, ALERTS_DELETE_CANCEL_ID,
     ALERTS_DELETE_CONFIRM_ID, ALERTS_DELETE_TEXT_ID, ALERTS_DELETE_TITLE_ID, ALERTS_RECOVERED_ID,
     ALERTS_RECOVERED_NOTE_ID,
 };
-use smithagents_app::views::alerts_watch::REREAD_GAP;
-use smithagents_app::views::rail::RAIL_ALERTS_ID;
-use smithagents_core::event::EventKind;
-use smithagents_core::monitor::{Alert, Monitor, MonitorOrigin};
+use helmsmith_app::views::alerts_watch::REREAD_GAP;
+use helmsmith_app::views::rail::RAIL_ALERTS_ID;
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::monitor::{Alert, Monitor, MonitorOrigin};
 
 const NOW: &str = "2026-12-06T09:00:00Z";
 const TIMEOUT: Duration = Duration::from_secs(5);

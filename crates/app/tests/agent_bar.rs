@@ -23,36 +23,36 @@ use futures::FutureExt as _;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use smithagents_app::deliver_vm::{
+use helmsmith_app::deliver_vm::{
     DELIVERING_LABEL, DELIVER_FAILED, DELIVER_LABEL, UNCOMMITTED_TEXT,
 };
-use smithagents_app::link::{AgentCommands, LinkError};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::pull_request_vm::{
+use helmsmith_app::link::{AgentCommands, LinkError};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::pull_request_vm::{
     form_first_line, OPEN_PULL_REQUEST_LABEL, PULL_REQUEST_FAILED,
 };
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::view_models::{
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::view_models::{
     AgentMark, StatusKind, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
 };
-use smithagents_app::views::agent_bar::{
+use helmsmith_app::views::agent_bar::{
     agent_bar_mark_id, AGENT_BAR_ID, DELIVERED_LINE_ID, DELIVER_ID, OPEN_COMPARE_ID,
     OPEN_PULL_REQUEST_ID, UNCOMMITTED_LINE_ID,
 };
-use smithagents_app::views::agents::NOTICE_ID;
-use smithagents_app::views::chat_panel::{chat_content_id, chat_panel_id};
-use smithagents_app::views::pull_request_form::{
+use helmsmith_app::views::agents::NOTICE_ID;
+use helmsmith_app::views::chat_panel::{chat_content_id, chat_panel_id};
+use helmsmith_app::views::pull_request_form::{
     PULL_REQUEST_CANCEL_ID, PULL_REQUEST_FIRST_LINE_ID, PULL_REQUEST_FORM_ID,
 };
-use smithagents_client::ClientError;
-use smithagents_core::agent::{
+use helmsmith_client::ClientError;
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, DeliverAnswer, Delivery, Isolation, Repo,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::intent::{IntentState, Phase};
-use smithagents_core::sandbox::{SandboxChoice, SandboxKind};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::intent::{IntentState, Phase};
+use helmsmith_protocol::sandbox::{SandboxChoice, SandboxKind};
 
 /// Agent commands for the bar: each Deliver is recorded and answered with the next queued
 /// result, else waits for ever; every other command panics (the bar sends none).

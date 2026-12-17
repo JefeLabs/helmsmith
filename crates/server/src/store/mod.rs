@@ -403,19 +403,19 @@ pub(super) mod tests {
     use super::intents::{origin_json, version_from_row};
     use super::repos::source_control_json;
     use super::*;
-    use smithagents_core::agent::{
+    use helmsmith_protocol::agent::{
         Agent, AgentCopy, AgentProgram, AgentState, ChatMessage, Delivery, Isolation, Repo, Role,
         SourceControl,
     };
-    use smithagents_core::ids::{AgentId, IntentId, ItemId, MessageId, QuestionId, RepoId};
-    use smithagents_core::intent::{
+    use helmsmith_protocol::ids::{AgentId, IntentId, ItemId, MessageId, QuestionId, RepoId};
+    use helmsmith_protocol::intent::{
         AgentDefaults, Answer, Content, Intent, IntentKind, IntentState, IntentVersion,
         IsolationSettings, Item, ItemStatus, Phase, Question, QuestionOption, Seed, SeedSource,
         VersionAuthor,
     };
-    use smithagents_core::limits::{Limits, TurnUsage};
-    use smithagents_core::palette::palette;
-    use smithagents_core::sandbox::{SandboxKind, SandboxSettings};
+    use helmsmith_protocol::limits::{Limits, TurnUsage};
+    use helmsmith_protocol::palette::palette;
+    use helmsmith_protocol::sandbox::{SandboxKind, SandboxSettings};
 
     pub(super) fn git(default_branch: &str) -> SourceControl {
         SourceControl::Git {
@@ -1872,8 +1872,8 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn concurrent_writers_and_readers_have_zero_busy_errors() {
-        use smithagents_core::agent::Role;
-        use smithagents_plugin_protocol::{Item as PluginItem, Manifest, SortDir, SyncPage};
+        use helmsmith_plugin_protocol::{Item as PluginItem, Manifest, SortDir, SyncPage};
+        use helmsmith_protocol::agent::Role;
 
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("stress.db");

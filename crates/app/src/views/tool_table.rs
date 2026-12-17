@@ -65,10 +65,12 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, Task, TestSupportExt as _, WeakEntity, Window,
 };
+use helmsmith_client::ClientError;
+use helmsmith_protocol::plugin::{
+    FieldInfo, ItemsPage, ResourceItem, SortInfo, ToolInfo, ViewInfo,
+};
+use helmsmith_theme::native::NativeTheme;
 use serde_json::{Map, Value};
-use smithagents_client::ClientError;
-use smithagents_core::plugin::{FieldInfo, ItemsPage, ResourceItem, SortInfo, ToolInfo, ViewInfo};
-use smithagents_theme::native::NativeTheme;
 
 use crate::actions_vm::{OfferTarget, MAX_SELECTION, SELECTION_FULL_TEXT};
 use crate::link::LinkError;

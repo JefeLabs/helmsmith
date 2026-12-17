@@ -26,19 +26,18 @@ use gpui_kit::{
     AppContext as _, ElementId, Entity, InputEvent as _, Modifiers, MouseButton, MouseDownEvent,
     MouseUpEvent, Pixels, Point, ScrollDelta, TestAppContext, WindowHandle,
 };
-use serde_json::json;
-use smithagents_app::fields_vm::{
+use helmsmith_app::fields_vm::{
     not_rebuilt_text, CHANGED_TEXT, READING_TEXT, SAVE_SILENT_TEXT, VALUES_UNREAD_TEXT,
     WORDS_READING_TEXT,
 };
-use smithagents_app::layout_store::MIN_WINDOW_SIZE;
-use smithagents_app::link::{LinkError, ToolCommands, VocabularyCommands, VocabularySaved};
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::tools_vm::tool_button_id;
-use smithagents_app::view_models::{StatusKind, DAEMON_SILENT_TEXT};
-use smithagents_app::views::fields_sheet::{
+use helmsmith_app::layout_store::MIN_WINDOW_SIZE;
+use helmsmith_app::link::{LinkError, ToolCommands, VocabularyCommands, VocabularySaved};
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::tools_vm::tool_button_id;
+use helmsmith_app::view_models::{StatusKind, DAEMON_SILENT_TEXT};
+use helmsmith_app::views::fields_sheet::{
     fields_add_id, fields_category_choice_id, fields_category_id, fields_entry_id,
     fields_entry_remove_id, fields_role_choice_id, fields_role_id, fields_row_id,
     FIELDS_ADD_BUTTON_ID, FIELDS_CANCEL_ID, FIELDS_CONTEXT_ID, FIELDS_NOTE_BOX_ID, FIELDS_NOTE_ID,
@@ -46,11 +45,12 @@ use smithagents_app::views::fields_sheet::{
     FIELDS_SHEET_CHROME, FIELDS_SHEET_ID, FIELDS_SHEET_TITLE_ID, FIELDS_STATE_BOX_ID,
     FIELDS_STATE_ID, FIELDS_STATE_MORE_ID, FIELDS_VALUES_NOTE_ID, FIELDS_WORDS_ID,
 };
-use smithagents_app::views::input_form::{form_choice_id, form_control_id, form_problem_id};
-use smithagents_app::views::tool_view::{TOOL_ACTIONS_ID, TOOL_CLOSE_ID, TOOL_EDIT_FIELDS_ID};
-use smithagents_app::workspaces::{Place, Runtime, Workspace, WorkspaceId};
-use smithagents_core::overrides::{PluginVocabulary, VocabularyOverrides};
-use smithagents_core::plugin::{ValuesPage, Vocabulary};
+use helmsmith_app::views::input_form::{form_choice_id, form_control_id, form_problem_id};
+use helmsmith_app::views::tool_view::{TOOL_ACTIONS_ID, TOOL_CLOSE_ID, TOOL_EDIT_FIELDS_ID};
+use helmsmith_app::workspaces::{Place, Runtime, Workspace, WorkspaceId};
+use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
+use helmsmith_protocol::plugin::{ValuesPage, Vocabulary};
+use serde_json::json;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 

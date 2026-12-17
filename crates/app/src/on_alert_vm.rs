@@ -8,7 +8,7 @@
 //! person typed (a monitor's label, an operation's label, a follow-up's
 //! note, a call's reason) is shown as one clean line ([`shown_text`]).
 
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::prompt_operation::{
     CallState, CapSetting, MonitorFollowUp, OnAlert, OperationCall, PromptOperation,
 };
 

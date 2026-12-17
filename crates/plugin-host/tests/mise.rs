@@ -17,10 +17,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use common::stand_in::{names_in, release_of, served_mise, Reply, StandIn};
-use smithagents_core::plugin::MISE_INSTALL_STARTED;
-use smithagents_plugin_host::{
+use helmsmith_plugin_host::{
     MiseFolder, MiseInstallError, MiseInstaller, Unproved, WriteReason, MISE_VERSION,
 };
+use helmsmith_protocol::plugin::MISE_INSTALL_STARTED;
 use tempfile::TempDir;
 
 /// The fake mise's `--version` line, as mise prints its own.
@@ -641,7 +641,7 @@ async fn the_log_names_no_path_but_the_folder() {
     assert!(text.contains("step=checksum"), "{text}");
     let own: Vec<&str> = text
         .lines()
-        .filter(|line| line.contains(" smithagents_plugin_host"))
+        .filter(|line| line.contains(" helmsmith_plugin_host"))
         .collect();
     assert!(!own.is_empty(), "{text}");
     for home in [&installed, &refused, &failed, &work] {

@@ -12,14 +12,12 @@ mod common;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use helmsmith_plugin_host::StaticSecrets;
+use helmsmith_protocol::plugin::PluginState;
+use helmsmith_server::events::EventBus;
+use helmsmith_server::plugins::{LoadedPlugin, ManagerConfig, Origin, PluginManager, PluginSignIn};
+use helmsmith_server::store::{PluginConfig, Store};
 use serde_json::json;
-use smithagents_core::plugin::PluginState;
-use smithagents_plugin_host::StaticSecrets;
-use smithagents_server::events::EventBus;
-use smithagents_server::plugins::{
-    LoadedPlugin, ManagerConfig, Origin, PluginManager, PluginSignIn,
-};
-use smithagents_server::store::{PluginConfig, Store};
 use tempfile::TempDir;
 
 use common::vault::{vault_plugin, vault_plugin_of, FakeVault};

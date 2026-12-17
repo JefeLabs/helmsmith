@@ -9,22 +9,22 @@
 
 use std::cmp::Reverse;
 
-use smithagents_client::remote::PathInUse;
-use smithagents_core::action::ActionRun;
-use smithagents_core::agent::{Agent, AgentProgram, Repo};
-use smithagents_core::daemon::HostInfo;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::feedback::FeedbackSettings;
-use smithagents_core::hosts::RepoHost;
-use smithagents_core::ids::{AgentId, IntentId};
-use smithagents_core::intent::{AgentDefaults, Intent};
-use smithagents_core::limits::LimitsStatus;
-use smithagents_core::monitor::{Alert, Monitor};
-use smithagents_core::plugin::{PluginStatus, ToolInfo};
-use smithagents_core::program::ProgramsStatus;
-use smithagents_core::prompt_operation::{MonitorFollowUp, OperationCaps, PromptOperation};
-use smithagents_core::secrets::SecretsOverview;
-use smithagents_core::sign_ins::SignInsOverview;
+use helmsmith_client::remote::PathInUse;
+use helmsmith_protocol::action::ActionRun;
+use helmsmith_protocol::agent::{Agent, AgentProgram, Repo};
+use helmsmith_protocol::daemon::HostInfo;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::feedback::FeedbackSettings;
+use helmsmith_protocol::hosts::RepoHost;
+use helmsmith_protocol::ids::{AgentId, IntentId};
+use helmsmith_protocol::intent::{AgentDefaults, Intent};
+use helmsmith_protocol::limits::LimitsStatus;
+use helmsmith_protocol::monitor::{Alert, Monitor};
+use helmsmith_protocol::plugin::{PluginStatus, ToolInfo};
+use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::prompt_operation::{MonitorFollowUp, OperationCaps, PromptOperation};
+use helmsmith_protocol::secrets::SecretsOverview;
+use helmsmith_protocol::sign_ins::SignInsOverview;
 
 use crate::action_runs::ActionRunsModel;
 use crate::monitors::MonitorsModel;

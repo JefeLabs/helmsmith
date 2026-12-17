@@ -13,9 +13,9 @@
 //! - **A text** (a `text`, `link` or `ref` field, and the address) keeps
 //!   its line breaks (`\r\n`, `\r`, U+2028 and U+2029 each become one), and
 //!   every other hidden character (the one rule of
-//!   [`smithagents_core::text::hidden`]) becomes a space, as the rail's
+//!   [`helmsmith_protocol::text::hidden`]) becomes a space, as the rail's
 //!   cleaning makes them, so none can reorder or hide the app's words around
-//!   it ([`smithagents_core::text::keep_lines`], which the daemon's seed of
+//!   it ([`helmsmith_protocol::text::keep_lines`], which the daemon's seed of
 //!   a ticket uses too). The texts of one record together are at most
 //!   [`MAX_DETAIL_TEXT_CHARS`] characters and [`MAX_DETAIL_LINES`] lines; a
 //!   text past what is left of either is cut, and the line `… (N more
@@ -44,9 +44,9 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset, Utc};
+use helmsmith_protocol::plugin::{FieldInfo, ResourceItem};
+use helmsmith_protocol::text::{hidden, keep_lines};
 use serde_json::{Map, Value};
-use smithagents_core::plugin::{FieldInfo, ResourceItem};
-use smithagents_core::text::{hidden, keep_lines};
 
 use crate::intent_vm::created_text;
 use crate::table_vm::{cell, cell_link, columns, Cell, CellKind, ColumnVm, MAX_CELL_CHARS};

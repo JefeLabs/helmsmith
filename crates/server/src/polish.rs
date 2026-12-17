@@ -6,13 +6,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
-use serde_json::{json, Value};
-use smithagents_core::agent::{AgentProgram, ChatMessage, Effort, Role};
-use smithagents_core::ids::{IntentId, ItemId, QuestionId};
-use smithagents_core::intent::{
+use helmsmith_protocol::agent::{AgentProgram, ChatMessage, Effort, Role};
+use helmsmith_protocol::ids::{IntentId, ItemId, QuestionId};
+use helmsmith_protocol::intent::{
     Answer, Content, Intent, IntentKind, IntentState, Item, ItemStatus, Question, QuestionOption,
 };
-use smithagents_core::text::line;
+use helmsmith_protocol::text::line;
+use serde_json::{json, Value};
 
 use crate::brief::name_text;
 use crate::harness::StructuredRequest;

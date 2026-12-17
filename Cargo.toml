@@ -148,26 +148,26 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # unused one.
 
 # shared
-smithagents-core = { path = "crates/core" }
-smithagents-plugin-fixture = { path = "plugins/fixture" }
-smithagents-plugin-github = { path = "plugins/github" }
-smithagents-plugin-protocol = { path = "crates/plugin-protocol" }
-smithagents-plugin-sdk = { path = "crates/plugin-sdk" }
-smithagents-plugin-workbrokr = { path = "plugins/workbrokr" }
-smithagents-plugins-tool = { path = "tools/plugins" }
-smithagents-test-support = { path = "tools/test-support" }
+helmsmith-plugin-fixture = { path = "plugins/fixture" }
+helmsmith-plugin-github = { path = "plugins/github" }
+helmsmith-plugin-protocol = { path = "crates/plugin-protocol" }
+helmsmith-plugin-sdk = { path = "crates/plugin-sdk" }
+helmsmith-plugin-workbrokr = { path = "plugins/workbrokr" }
+helmsmith-plugins-tool = { path = "tools/plugins" }
+helmsmith-protocol = { path = "crates/core" }
+helmsmith-test-support = { path = "tools/test-support" }
 
 # daemon track
-smithagents-plugin-host = { path = "crates/plugin-host" }
-smithagents-server = { path = "crates/server" }
+helmsmith-plugin-host = { path = "crates/plugin-host" }
+helmsmith-server = { path = "crates/server" }
 
 # desktop track
-smithagents-app = { path = "crates/app" }
-smithagents-capture = { path = "crates/capture" }
-smithagents-center-host = { path = "crates/center-host" }
-smithagents-client = { path = "crates/client" }
-smithagents-ssh-options = { path = "crates/ssh-options" }
-smithagents-theme = { path = "crates/theme" }
+helmsmith-app = { path = "crates/app" }
+helmsmith-capture = { path = "crates/capture" }
+helmsmith-center-host = { path = "crates/center-host" }
+helmsmith-client = { path = "crates/client" }
+helmsmith-ssh-options = { path = "crates/ssh-options" }
+helmsmith-theme = { path = "crates/theme" }
 
 # Image work (decoding, drawing the annotated PNG, thumbnails, encoding) is
 # unusably slow unoptimized: these few packages are built optimized in debug

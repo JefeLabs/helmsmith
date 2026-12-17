@@ -47,8 +47,8 @@ use gpui_kit::{
     ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Render, Role,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
-use smithagents_core::ids::AgentId;
-use smithagents_core::sandbox::{SandboxRecord, SandboxRecordRow};
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::sandbox::{SandboxRecord, SandboxRecordRow};
 
 use crate::link::LinkError;
 use crate::model::Connection;

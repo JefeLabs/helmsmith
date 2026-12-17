@@ -4,8 +4,8 @@
 
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use smithagents_core::ids::AgentId;
-use smithagents_core::sandbox::{SandboxRecord, SandboxRecordRow};
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::sandbox::{SandboxRecord, SandboxRecordRow};
 
 use super::{DaemonLink, LinkError};
 

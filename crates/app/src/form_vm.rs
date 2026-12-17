@@ -12,9 +12,9 @@
 //! sentence is shown as it gave it. What a person typed is a value, never a
 //! sentence: a problem names the field and never repeats it.
 
+use helmsmith_protocol::action::InputInfo;
+use helmsmith_protocol::plugin::ItemsPage;
 use serde_json::{Map, Number, Value};
-use smithagents_core::action::InputInfo;
-use smithagents_core::plugin::ItemsPage;
 
 use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS};
 

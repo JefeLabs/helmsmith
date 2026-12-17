@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::manifest::ResourceDecl;
 use crate::vocabulary::Tone;
-use smithagents_plugin_sdk::{is_web_url, Item};
+use helmsmith_plugin_sdk::{is_web_url, Item};
 
 /// The tags one `tags` value may hold.
 pub(crate) const MAX_TAGS: usize = 50;

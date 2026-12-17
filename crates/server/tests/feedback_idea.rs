@@ -26,33 +26,33 @@ use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use chrono::{DateTime, TimeZone, Utc};
 use common::feedback::{multipart, png, request_json, FakeCommands};
-use http_body_util::BodyExt;
-use serde_json::{json, Value};
-use smithagents_core::agent::{Agent, Repo};
-use smithagents_core::event::EventKind;
-use smithagents_core::feedback::{FeedbackStep, IdeaOptions, IdeaPackage, SubmissionId};
-use smithagents_core::ids::IntentId;
-use smithagents_core::intent::{Intent, IntentFilter, IntentState, ItemStatus, Phase};
-use smithagents_plugin_host::{CommandFinder, StaticSecrets};
-use smithagents_server::api::{router, AppState};
-use smithagents_server::brief::idea_instructions;
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::feedback::idea::{
+use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+use helmsmith_protocol::agent::{Agent, Repo};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::feedback::{FeedbackStep, IdeaOptions, IdeaPackage, SubmissionId};
+use helmsmith_protocol::ids::IntentId;
+use helmsmith_protocol::intent::{Intent, IntentFilter, IntentState, ItemStatus, Phase};
+use helmsmith_server::api::{router, AppState};
+use helmsmith_server::brief::idea_instructions;
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::feedback::idea::{
     fixed_criteria, package, CRITERION_DEMO, CRITERION_DIAGRAMS, CRITERION_EXPLAINER,
     CRITERION_SCOPE,
 };
-use smithagents_server::feedback::{FeedbackError, FeedbackService};
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::harness::{HarnessError, HarnessEvent};
-use smithagents_server::intents::{IntentError, IntentService, IntentServiceConfig, PolishRunner};
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
-use smithagents_server::polish::{IDEA_PASS1_NOTE, IDEA_PASS2_ASK, IDEA_PASS2_NOTE};
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::secrets::SecretsService;
-use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::Store;
-use smithagents_server::tasks::TaskScope;
+use helmsmith_server::feedback::{FeedbackError, FeedbackService};
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::harness::{HarnessError, HarnessEvent};
+use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig, PolishRunner};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
+use helmsmith_server::polish::{IDEA_PASS1_NOTE, IDEA_PASS2_ASK, IDEA_PASS2_NOTE};
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::secrets::SecretsService;
+use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::Store;
+use helmsmith_server::tasks::TaskScope;
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
@@ -2837,7 +2837,7 @@ async fn implementation_started_after(
             .store
             .set_setting(
                 "feedback",
-                &smithagents_core::feedback::FeedbackSettings {
+                &helmsmith_protocol::feedback::FeedbackSettings {
                     meta_repo_id: Some(meta.id),
                 },
             )
@@ -2856,10 +2856,10 @@ async fn implementation_started_after(
     );
     if writer == IdeaWriter::StrandsBox {
         let boxed = Agent {
-            id: smithagents_core::ids::AgentId::new(),
-            sandbox: Some(smithagents_core::sandbox::AgentSandbox {
-                provider: smithagents_core::sandbox::SandboxKind::StrandsBox,
-                policy: Some(smithagents_core::sandbox::BoxPolicy::Locked),
+            id: helmsmith_protocol::ids::AgentId::new(),
+            sandbox: Some(helmsmith_protocol::sandbox::AgentSandbox {
+                provider: helmsmith_protocol::sandbox::SandboxKind::StrandsBox,
+                policy: Some(helmsmith_protocol::sandbox::BoxPolicy::Locked),
             }),
             ..agent.clone()
         };
@@ -2946,7 +2946,7 @@ async fn left_by_a_stopped_start(
         home: fx.tmp.path().join("home"),
     };
     let place = paths
-        .unit_worktree_dir(&smithagents_server::store::UnitKey::Intent(id))
+        .unit_worktree_dir(&helmsmith_server::store::UnitKey::Intent(id))
         .join(name);
     let work = "intent/implement-left";
     let stored = fx
@@ -3087,8 +3087,8 @@ async fn agent_from_a_planted_branch(docker: bool) -> (Fx, Agent, PathBuf) {
     if docker {
         let row = Agent {
             branch: Some("feature".into()),
-            sandbox: Some(smithagents_core::sandbox::AgentSandbox {
-                provider: smithagents_core::sandbox::SandboxKind::DockerSandboxes,
+            sandbox: Some(helmsmith_protocol::sandbox::AgentSandbox {
+                provider: helmsmith_protocol::sandbox::SandboxKind::DockerSandboxes,
                 policy: None,
             }),
             ..common::agent_row(&repo, None)

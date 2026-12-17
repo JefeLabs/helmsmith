@@ -9,7 +9,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, WeakEntity, Window,
 };
-use smithagents_theme::native::NativeTheme;
+use helmsmith_theme::native::NativeTheme;
 
 use crate::isolation_vm::EngineMark;
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
@@ -383,9 +383,9 @@ fn radio_indicator(checked: bool, paint: &Paint) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use gpui_kit::TestAppContext;
-    use smithagents_theme::color::Srgb;
-    use smithagents_theme::regions::Part;
-    use smithagents_theme::tokens::ThemeSet;
+    use helmsmith_theme::color::Srgb;
+    use helmsmith_theme::regions::Part;
+    use helmsmith_theme::tokens::ThemeSet;
 
     use super::Paint;
     use crate::theme_adapter::srgb_to_hsla;

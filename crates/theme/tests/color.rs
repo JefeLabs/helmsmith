@@ -1,4 +1,4 @@
-use smithagents_theme::color::{contrast_ratio, Oklch, OutOfGamut, Srgb};
+use helmsmith_theme::color::{contrast_ratio, Oklch, OutOfGamut, Srgb};
 
 fn ok(l: f64, c: f64, h: f64) -> Srgb {
     Oklch { l, c, h }.to_srgb().unwrap()

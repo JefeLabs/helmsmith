@@ -16,18 +16,18 @@ use std::fmt;
 use std::sync::{Mutex, PoisonError};
 
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
-use serde_json::{Number, Value};
-use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::{
-    Alert, AlertLevel, AlertRecord, AlertState, Compare, Monitor, MonitorKind, MonitorState,
-    MonitorTarget,
-};
-use smithagents_core::plugin::ResourceItem;
-use smithagents_core::text::line;
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     render_message, FieldDecl, FieldType, Filter, ResourceDecl, SortDir, COUNT_KEY,
     MAX_MESSAGE_TEMPLATE_CHARS,
 };
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::monitor::{
+    Alert, AlertLevel, AlertRecord, AlertState, Compare, Monitor, MonitorKind, MonitorState,
+    MonitorTarget,
+};
+use helmsmith_protocol::plugin::ResourceItem;
+use helmsmith_protocol::text::line;
+use serde_json::{Number, Value};
 
 use super::{
     resolve, Resolved, Watched, WatchedFilter, MAX_EACH_ALERTS, NO_DATA_INTERVALS, NO_DATA_MIN_SECS,

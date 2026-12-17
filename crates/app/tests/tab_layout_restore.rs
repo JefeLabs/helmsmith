@@ -19,13 +19,13 @@ use gpui_kit::base::Placement;
 use gpui_kit::component::dock::{DockPlacement, PaneRef, PanelInfo, PanelState};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{px, AppContext as _, Axis, Bounds, Pixels, TestAppContext};
+use helmsmith_app::app_state::AppStateStore;
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::views::center::TABS_AREA_ID;
+use helmsmith_app::views::chat_panel::chat_panel_id;
+use helmsmith_protocol::agent::Agent;
 use serde_json::{json, Value};
-use smithagents_app::app_state::AppStateStore;
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::views::center::TABS_AREA_ID;
-use smithagents_app::views::chat_panel::chat_panel_id;
-use smithagents_core::agent::Agent;
 
 /// How long the shell waits after a change before it writes the layout.
 const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);

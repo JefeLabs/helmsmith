@@ -24,8 +24,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use chrono::NaiveDate;
-use smithagents_core::agent::Repo;
-use smithagents_core::feedback::{FeedbackFailure, FeedbackStep, SubmissionId};
+use helmsmith_protocol::agent::Repo;
+use helmsmith_protocol::feedback::{FeedbackFailure, FeedbackStep, SubmissionId};
 
 use super::issue::{branch_name, folder_path, issue_slug, with_suffix};
 use super::{FeedbackError, PREPARE_FOLDER, USE_NAME};

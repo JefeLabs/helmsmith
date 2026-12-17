@@ -13,20 +13,20 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::plugin::{PluginState, PluginStatus, AGENT_COMMAND_LOOKED_UP};
-use smithagents_core::secrets::{CLAUDE_CODE_SIGN_IN, CLAUDE_CODE_SIGN_IN_VARIABLES};
-use smithagents_plugin_host::{
+use helmsmith_plugin_host::{
     CallError, CallHandle, CommandFinder, CommandOverride, CommandState, OverrideTo, PluginRuntime,
     StaticSecrets,
 };
-use smithagents_plugin_protocol::{HostMode, Manifest, PlanWindows, SyncPage, SyncRequest};
-use smithagents_server::events::EventBus;
-use smithagents_server::plugins::{
+use helmsmith_plugin_protocol::{HostMode, Manifest, PlanWindows, SyncPage, SyncRequest};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::plugin::{PluginState, PluginStatus, AGENT_COMMAND_LOOKED_UP};
+use helmsmith_protocol::secrets::{CLAUDE_CODE_SIGN_IN, CLAUDE_CODE_SIGN_IN_VARIABLES};
+use helmsmith_server::events::EventBus;
+use helmsmith_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, ManagerError, Origin, PluginBackend,
     PluginManager, AGY_PLUGIN_ID, CLAUDE_CODE_PLUGIN_ID, CODEX_PLUGIN_ID, FEEDBACK_PLUGIN_ID,
 };
-use smithagents_server::store::Store;
+use helmsmith_server::store::Store;
 use tempfile::TempDir;
 
 // ---------------------------------------------------------------------------

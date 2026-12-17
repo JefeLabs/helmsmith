@@ -9,8 +9,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
 use chrono::Utc;
-use smithagents_core::agent::{AddSourceControl, Repo, SourceControl};
-use smithagents_core::ids::RepoId;
+use helmsmith_protocol::agent::{AddSourceControl, Repo, SourceControl};
+use helmsmith_protocol::ids::RepoId;
 
 use crate::git::{self, CloneError, CloneFolder, GitError, CLONE_TIMEOUT};
 use crate::hosts::{CloneCode, CloneRefusal, CLONE_IN_PROGRESS, INVALID_CLONE_SOURCE};
@@ -821,10 +821,11 @@ pub(crate) async fn refuse_repo_under_folder_agents(
 /// The open agents in a sandbox that work in a folder, with their folders.
 async fn open_sandboxed_folder_agents(
     store: &Store,
-) -> Result<Vec<(smithagents_core::ids::AgentId, PathBuf)>, ServiceError> {
+) -> Result<Vec<(helmsmith_protocol::ids::AgentId, PathBuf)>, ServiceError> {
     let mut open = Vec::new();
     for agent in store.list_agents(false).await? {
-        if agent.sandbox.is_some() && agent.isolation == smithagents_core::agent::Isolation::Folder
+        if agent.sandbox.is_some()
+            && agent.isolation == helmsmith_protocol::agent::Isolation::Folder
         {
             open.push((agent.id, canonical(&agent.worktree_path).await));
         }

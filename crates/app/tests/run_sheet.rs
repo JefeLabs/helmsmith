@@ -32,16 +32,16 @@ use gpui_kit::{
     AppContext as _, ElementId, Entity, InputEvent as _, Modifiers, MouseButton, MouseDownEvent,
     MouseUpEvent, TestAppContext, WindowHandle,
 };
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::sheet_vm::{
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::sheet_vm::{
     SheetRuns, APPROVAL_SILENT_TEXT, CANCEL_SILENT_TEXT, GONE_TEXT, HIDDEN_COMMAND_TEXT,
     HIDDEN_REQUEST_TEXT, NOTHING_SENT_TEXT, NOT_AS_SENT_TEXT, NOT_WHOLE_TEXT, PLAN_CHANGED_TEXT,
     UNSURE_TEXT,
 };
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::{Clock, ShellState};
-use smithagents_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
-use smithagents_app::views::run_sheet::{
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::{Clock, ShellState};
+use helmsmith_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use helmsmith_app::views::run_sheet::{
     self, sheet_body_id, sheet_command_id, sheet_credential_id, sheet_cut_id, sheet_digest_id,
     sheet_header_id, sheet_hidden_id, sheet_history_id, sheet_link_id, sheet_request_id,
     sheet_run_id, sheet_says_id, sheet_summary_id, RUN_SHEET_APPROVE_ID, RUN_SHEET_CANCEL_RUN_ID,
@@ -49,7 +49,7 @@ use smithagents_app::views::run_sheet::{
     RUN_SHEET_OFFLINE_ID, RUN_SHEET_ON_ID, RUN_SHEET_SAID_ID, RUN_SHEET_SHOW_NEW_ID,
     RUN_SHEET_TITLE_ID, RUN_SHEET_UNSURE_ID,
 };
-use smithagents_core::action::{ActionRun, RequestBody, RunApproval, RunPlan};
+use helmsmith_protocol::action::{ActionRun, RequestBody, RunApproval, RunPlan};
 
 const NOW: &str = "2026-11-29T12:00:00Z";
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -1083,7 +1083,7 @@ fn a_batch_that_is_cancelled_reads_its_runs_and_the_sheet_follows(cx: &mut TestA
     assert_eq!(opened.tools.sent(), [RunCall::CancelBatch(batch_id(7))]);
     opened
         .tools
-        .answer_batch(Ok(smithagents_core::action::ActionBatch {
+        .answer_batch(Ok(helmsmith_protocol::action::ActionBatch {
             id: batch_id(7),
             runs: vec![
                 cancelled(in_batch(proposed(1, "i-1"), 7), None),

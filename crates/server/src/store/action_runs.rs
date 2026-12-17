@@ -17,18 +17,18 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
-use smithagents_core::action::{
+use helmsmith_plugin_protocol::{
+    ActionPlan, MAX_PLAN_DETAILS, MAX_PLAN_HEADERS, MAX_PLAN_HEADER_BYTES, MAX_PLAN_REQUESTS,
+    MAX_PLAN_URL_BYTES,
+};
+use helmsmith_protocol::action::{
     command_line_bytes, ActionRun, PlannedRequest, RunFilter, RunPlan, RunState, MAX_COMMAND_ARGS,
     MAX_COMMAND_CWD_BYTES, MAX_COMMAND_LINE_BYTES, MAX_CREDENTIAL_HEADER_BYTES, MAX_HISTORY,
     MAX_INPUTS_BYTES, MAX_LINE_CHARS, MAX_MESSAGE_BYTES, MAX_SHOWN_ARG_CHARS, MAX_SHOWN_BODY_BYTES,
     MAX_SHOWN_CWD_CHARS, MAX_TARGET_ID_BYTES,
 };
-use smithagents_core::ids::ActionRunId;
-use smithagents_plugin_protocol::{
-    ActionPlan, MAX_PLAN_DETAILS, MAX_PLAN_HEADERS, MAX_PLAN_HEADER_BYTES, MAX_PLAN_REQUESTS,
-    MAX_PLAN_URL_BYTES,
-};
+use helmsmith_protocol::ids::ActionRunId;
+use serde::{Deserialize, Serialize};
 use sqlx::pool::PoolConnection;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
@@ -815,17 +815,17 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use chrono::{DateTime, TimeDelta, Utc};
-    use serde_json::json;
-    use smithagents_core::action::{
-        Actor, Credential, PlannedRequest, RequestBody, RunFilter, RunOutcome, RunPlan, RunState,
-        RunStep, RunTarget, StepKind,
-    };
-    use smithagents_core::ids::{ActionBatchId, ActionRunId};
-    use smithagents_plugin_protocol::{
+    use helmsmith_plugin_protocol::{
         Auth, HttpRequest, MAX_PLAN_BODY_BYTES, MAX_PLAN_DETAILS, MAX_PLAN_HEADERS,
         MAX_PLAN_HEADER_BYTES, MAX_PLAN_REQUESTS, MAX_PLAN_TEXT_BYTES, MAX_PLAN_URL_BYTES,
         MAX_SOURCE_VERSION_BYTES,
     };
+    use helmsmith_protocol::action::{
+        Actor, Credential, PlannedRequest, RequestBody, RunFilter, RunOutcome, RunPlan, RunState,
+        RunStep, RunTarget, StepKind,
+    };
+    use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
+    use serde_json::json;
     use sqlx::Row;
 
     use super::*;

@@ -3,7 +3,7 @@
 //! typed (a monitor's label, an alert's message, a record's title), cut to a
 //! bound. A burst is one line and a few notifications, never one for each.
 
-use smithagents_core::monitor::{Alert, AlertLevel, Monitor};
+use helmsmith_protocol::monitor::{Alert, AlertLevel, Monitor};
 
 use crate::notifier::OsNotice;
 use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS};

@@ -124,9 +124,9 @@ use gpui_kit::{
     Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, StyleRefinement,
     Styled as _, Subscription, TestSupportExt as _, Window,
 };
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::ids::AgentId;
-use smithagents_theme::native::NativeTheme;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_theme::native::NativeTheme;
 
 use crate::agent_card_vm::{agent_card, operation_detail, AgentCardVm};
 use crate::link::LinkError;

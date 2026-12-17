@@ -1,10 +1,10 @@
-use serde_json::json;
-use smithagents_core::ids::{AlertId, OperationCallId};
-use smithagents_core::intent::{IntentOrigin, OperationCallOrigin};
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::ids::{AlertId, OperationCallId};
+use helmsmith_protocol::intent::{IntentOrigin, OperationCallOrigin};
+use helmsmith_protocol::prompt_operation::{
     CallStarter, CallTarget, CapSetting, NewPromptOperation, OperationCaps, OperationOutcome,
     OperationScope, PromptOperationOrigin,
 };
+use serde_json::json;
 
 #[test]
 fn a_cap_setting_reads_its_three_forms() {

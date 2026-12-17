@@ -21,23 +21,21 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde_json::json;
-use smithagents_core::event::EventKind;
-use smithagents_core::plugin::PluginState;
-use smithagents_core::secrets::{
+use helmsmith_plugin_host::{CallError, CallHandle, PluginRuntime, SecretSource};
+use helmsmith_plugin_protocol::{HostMode, Manifest, PluginError, PluginId, SyncPage, SyncRequest};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::plugin::PluginState;
+use helmsmith_protocol::secrets::{
     PointerInput, ProviderInfo, SecretOrigin, SecretState, SecretStatus, SecretsOverview,
 };
-use smithagents_plugin_host::{CallError, CallHandle, PluginRuntime, SecretSource};
-use smithagents_plugin_protocol::{
-    HostMode, Manifest, PluginError, PluginId, SyncPage, SyncRequest,
-};
-use smithagents_server::events::EventBus;
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{
+use helmsmith_server::events::EventBus;
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{
     LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
 };
-use smithagents_server::secrets::{AgentEnvSource, CheckScope, SecretsError, SecretsService};
-use smithagents_server::store::{PluginConfig, Store};
+use helmsmith_server::secrets::{AgentEnvSource, CheckScope, SecretsError, SecretsService};
+use helmsmith_server::store::{PluginConfig, Store};
+use serde_json::json;
 use tempfile::TempDir;
 
 use common::vault::{vault_plugin, vault_plugin_of, FakeVault, VAULT_MANIFEST};

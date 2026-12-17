@@ -18,8 +18,8 @@
 //!
 //! GPUI-free.
 
-use smithagents_core::action::{ActionInfo, ActionRun, StartRunsRequest, MAX_LINE_CHARS};
-use smithagents_core::plugin::{PluginState, PluginStatus};
+use helmsmith_protocol::action::{ActionInfo, ActionRun, StartRunsRequest, MAX_LINE_CHARS};
+use helmsmith_protocol::plugin::{PluginState, PluginStatus};
 
 use crate::action_runs::ActionRunsModel;
 use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS};

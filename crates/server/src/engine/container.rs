@@ -15,11 +15,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use sha2::{Digest, Sha256};
-use smithagents_core::ids::AgentId;
-use smithagents_core::intent::{
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::intent::{
     ContainerSettings, DEFAULT_CPUS, DEFAULT_MEMORY_MB, MAX_CPUS, MEMORY_MB, MIN_CPUS,
 };
+use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 
 use super::call::REMOVE_TIMEOUT;

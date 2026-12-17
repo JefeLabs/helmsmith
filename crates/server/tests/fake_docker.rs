@@ -1,6 +1,6 @@
 //! The stand-in engine on its own: what it records and answers. A daemon's
 //! use of it is in `tests/engine.rs` and the daemon's process tests.
-use smithagents_test_support::FakeDocker;
+use helmsmith_test_support::FakeDocker;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -581,7 +581,7 @@ fn what_run_runs_finds_no_docker_or_agent_program_of_the_machine() {
         let file = canaries.join(name);
         let body = format!("#!/bin/sh\n: > '{}'\n", mark.display());
         std::fs::write(&file, body).unwrap_or_else(|e| panic!("no canary: {e}"));
-        smithagents_test_support::chmod(&file, 0o755);
+        helmsmith_test_support::chmod(&file, 0o755);
     }
     let path = format!("{}:/usr/bin:/bin", canaries.display());
     let script = "docker; echo \"docker $?\"; claude; echo \"claude $?\"; gh; echo \"gh $?\"";
@@ -606,7 +606,7 @@ fn what_run_runs_finds_no_docker_or_agent_program_of_the_machine() {
 
 #[test]
 fn run_clones_and_pushes_the_mapped_remote_through_the_file_system() {
-    use smithagents_test_support::git;
+    use helmsmith_test_support::git;
     let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
     let fake = with_image(tmp.path());
     let bare = tmp.path().join("alpha.git");

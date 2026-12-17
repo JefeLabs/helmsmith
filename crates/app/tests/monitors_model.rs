@@ -4,9 +4,9 @@
 mod common;
 
 use common::monitors::{alert, alert_id, event, loaded_with, monitor, recovered};
-use smithagents_app::model::{Action, ShellModel};
-use smithagents_app::monitors::MAX_OPEN_ALERTS;
-use smithagents_core::event::EventKind;
+use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_app::monitors::MAX_OPEN_ALERTS;
+use helmsmith_protocol::event::EventKind;
 
 #[test]
 fn a_load_tells_nothing_and_a_raise_after_it_tells_once() {
@@ -158,7 +158,7 @@ fn a_muted_raise_gets_no_news_and_no_serial() {
 
 /// A monitor muted until `until` minutes after the alerts' base time, as the
 /// app still holds it when the daemon ended the mute but has not yet said so.
-fn muted_until(id: &str, minutes: i64) -> smithagents_core::monitor::Monitor {
+fn muted_until(id: &str, minutes: i64) -> helmsmith_protocol::monitor::Monitor {
     let mut held = monitor(id);
     held.muted = true;
     held.muted_until = Some(common::monitors::alert_time() + chrono::TimeDelta::minutes(minutes));

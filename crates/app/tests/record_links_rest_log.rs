@@ -22,15 +22,15 @@ use common::ui::{agent, fake_connection, open_shell_options};
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, TestAppContext, WindowHandle};
+use helmsmith_app::link::ToolCommands;
+use helmsmith_app::model::Action;
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::{RightView, SelectedRecord};
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::views::record_pane::MATCH_REST;
+use helmsmith_protocol::agent::AgentState;
+use helmsmith_protocol::event::{Event, EventKind};
 use serde_json::json;
-use smithagents_app::link::ToolCommands;
-use smithagents_app::model::Action;
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::{RightView, SelectedRecord};
-use smithagents_app::views::rail::RailEntry;
-use smithagents_app::views::record_pane::MATCH_REST;
-use smithagents_core::agent::AgentState;
-use smithagents_core::event::{Event, EventKind};
 
 const NOW: &str = "2026-11-29T12:00:00Z";
 

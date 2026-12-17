@@ -9,18 +9,18 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use smithagents_core::sandbox::{SandboxKind, SandboxState};
-use smithagents_plugin_host::{CommandFinder, CommandOverride, OverrideTo, StaticSecrets};
-use smithagents_plugin_protocol::Manifest;
-use smithagents_server::events::EventBus;
-use smithagents_server::plugins::{
+use helmsmith_plugin_host::{CommandFinder, CommandOverride, OverrideTo, StaticSecrets};
+use helmsmith_plugin_protocol::Manifest;
+use helmsmith_protocol::sandbox::{SandboxKind, SandboxState};
+use helmsmith_server::events::EventBus;
+use helmsmith_server::plugins::{
     LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
 };
-use smithagents_server::sandbox::fake::FakeSandbox;
-use smithagents_server::sandbox::machine::Machine;
-use smithagents_server::sandbox::service::{SandboxConfig, SandboxService};
-use smithagents_server::sandbox::{SandboxAdapters, ToolAnswer};
-use smithagents_server::store::Store;
+use helmsmith_server::sandbox::fake::FakeSandbox;
+use helmsmith_server::sandbox::machine::Machine;
+use helmsmith_server::sandbox::service::{SandboxConfig, SandboxService};
+use helmsmith_server::sandbox::{SandboxAdapters, ToolAnswer};
+use helmsmith_server::store::Store;
 use tempfile::TempDir;
 
 use common::logs::logs;

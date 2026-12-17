@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     ActionOutcome, ActionPlan, ActionRequest, HostApi, HostMode, HttpError, HttpRequest,
     HttpResponse, LogLevel, Plugin, PluginError, SyncPage, SyncRequest,
 };

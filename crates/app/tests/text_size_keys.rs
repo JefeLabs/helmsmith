@@ -18,20 +18,20 @@ use common::ui::{agent, fake_connection, only, open_shell_options, presets};
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{App, AppContext as _, Entity, OwnedMenuItem, Role, TestAppContext, WindowHandle};
-use smithagents_app::app_root::AppRootOptions;
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::settings::AppSettingsStore;
-use smithagents_app::shell::{
+use helmsmith_app::app_root::AppRootOptions;
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::settings::AppSettingsStore;
+use helmsmith_app::shell::{
     app_menus, ActualTextSize, LargerText, ShellOptions, SmallerText, ToggleAgentsPane,
 };
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::tabs::SharedHost;
-use smithagents_app::views::chat::COMPOSER_INPUT_ID;
-use smithagents_app::views::settings::{TEXT_SIZE_ID, TEXT_SIZE_VALUE_ID};
-use smithagents_center_host::{CenterTabHost, RecordingHost};
-use smithagents_core::agent::Agent;
-use smithagents_theme::state::AppearanceSettings;
-use smithagents_theme::tokens::ThemeSet;
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::tabs::SharedHost;
+use helmsmith_app::views::chat::COMPOSER_INPUT_ID;
+use helmsmith_app::views::settings::{TEXT_SIZE_ID, TEXT_SIZE_VALUE_ID};
+use helmsmith_center_host::{CenterTabHost, RecordingHost};
+use helmsmith_protocol::agent::Agent;
+use helmsmith_theme::state::AppearanceSettings;
+use helmsmith_theme::tokens::ThemeSet;
 
 /// The keys as `shell::init` binds them on this platform.
 const LARGER: &str = if cfg!(target_os = "macos") {

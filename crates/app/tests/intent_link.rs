@@ -18,26 +18,26 @@ use std::time::Duration;
 
 use chrono::Utc;
 use common::{daemon_bin, fake_claude, init_repo, TestHome};
-use serde_json::json;
-use smithagents_app::intent_vm::{
+use helmsmith_app::intent_vm::{
     answer_text, body_preview, intent_cards, intent_state_label, kind_label, section_vm,
     BodyPreview, IntentFilterChoice, SectionKind, SectionVm,
 };
-use smithagents_app::link::{DaemonLink, LinkConfig};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_client::SpawnOptions;
-use smithagents_core::agent::AddSourceControl;
-use smithagents_core::ids::IntentId;
-use smithagents_core::intent::{
+use helmsmith_app::link::{DaemonLink, LinkConfig};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_client::SpawnOptions;
+use helmsmith_protocol::agent::AddSourceControl;
+use helmsmith_protocol::ids::IntentId;
+use helmsmith_protocol::intent::{
     AnswerInput, CreateIntentRequest, Intent, IntentKind, ReviewAction, SeedInput,
 };
+use serde_json::json;
 use tokio::sync::mpsc::Receiver;
 
 const WAIT: Duration = Duration::from_secs(30);
 
 /// The transcript fake-claude prints for a chat turn: the agent's brief.
 fn hello_fixture() -> PathBuf {
-    smithagents_test_support::claude_fixture()
+    helmsmith_test_support::claude_fixture()
 }
 
 async fn within<T>(what: &str, fut: impl Future<Output = T>) -> T {

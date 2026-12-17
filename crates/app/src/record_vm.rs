@@ -5,12 +5,12 @@
 //! as the daemon stored them: it masked them and wrote the home folder as `~`.
 
 use chrono::FixedOffset;
-use serde_json::Value;
-use smithagents_core::agent::{Agent, Repo};
-use smithagents_core::sandbox::{
+use helmsmith_protocol::agent::{Agent, Repo};
+use helmsmith_protocol::sandbox::{
     held_back_sentence, record_unreadable, unplaced_sentences, RecordState, RecordSummary,
     SandboxKind, SandboxRecordRow,
 };
+use serde_json::Value;
 
 use crate::intent_vm::created_text;
 use crate::sandbox_vm::records_text;

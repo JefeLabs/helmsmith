@@ -8,9 +8,9 @@
 
 use std::time::Duration;
 
-use smithagents_client::{Client, ClientError};
-use smithagents_core::daemon::DaemonInfo;
-use smithagents_core::plugin::{InstallItem, InstallPlan};
+use helmsmith_client::{Client, ClientError};
+use helmsmith_protocol::daemon::DaemonInfo;
+use helmsmith_protocol::plugin::{InstallItem, InstallPlan};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;

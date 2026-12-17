@@ -32,12 +32,12 @@ use gpui_kit::{
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled,
     Subscription, TestSupportExt as _, Window,
 };
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::program::ProgramsStatus;
-use smithagents_core::sign_ins::{
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::sign_ins::{
     LastTurn, SignIn, SignInHold, SignInKind, SignInState, SignInsOverview,
 };
-use smithagents_theme::native::NativeTheme;
+use helmsmith_theme::native::NativeTheme;
 
 use crate::link::{SignInAnswer, SignInCommands};
 use crate::model::Connection;

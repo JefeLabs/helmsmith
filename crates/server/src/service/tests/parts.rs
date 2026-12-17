@@ -1,11 +1,11 @@
 //! A turn's parts: each stored as a tool row with its plain line, published
 //! with each change, and closed at every end of the turn.
 
-use serde_json::{json, Value};
-use smithagents_core::parts::{
+use helmsmith_protocol::parts::{
     EntryMeta, EntryStatus, FoldMeta, NoticeSeverity, Part, PartKind, PlanEntry, PlanForm,
     PlanPart, Priority, ToolCall, ToolKind, ToolStatus,
 };
+use serde_json::{json, Value};
 
 use super::*;
 use crate::events::DeltaItem;

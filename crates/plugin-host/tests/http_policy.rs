@@ -16,11 +16,11 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 mod common;
 
 use common::TestServer;
-use smithagents_plugin_host::{
+use helmsmith_plugin_host::{
     CallHandle, CallPurpose, HostServices, HttpPolicy, PlannedTarget, Secret, SecretError,
     SecretSource, StaticSecrets,
 };
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     Auth, HttpError, HttpMethod, HttpRequest, HttpResponse, LogLevel, Manifest, PluginId,
 };
 
@@ -1384,13 +1384,13 @@ async fn http_batch_runs_concurrently_respects_budget_and_preserves_order() {
     ));
 
     // Over MAX_BATCH_REQUESTS is refused without hitting the server.
-    let too_many = (0..=smithagents_plugin_protocol::MAX_BATCH_REQUESTS)
+    let too_many = (0..=helmsmith_plugin_protocol::MAX_BATCH_REQUESTS)
         .map(|i| HttpRequest::get(format!("http://127.0.0.1:{port2}/{i}")))
         .collect();
     let denied_all = call.http_batch(too_many).await;
     assert_eq!(
         denied_all.len(),
-        smithagents_plugin_protocol::MAX_BATCH_REQUESTS + 1
+        helmsmith_plugin_protocol::MAX_BATCH_REQUESTS + 1
     );
     assert!(denied_all
         .iter()
@@ -1413,7 +1413,7 @@ async fn http_batch_runs_concurrently_respects_budget_and_preserves_order() {
 #[tokio::test]
 async fn auth_headers_and_sigv4_inject_mask_and_reject_collisions() {
     use axum::{extract::Request as AxumRequest, response::IntoResponse, Router};
-    use smithagents_plugin_protocol::HeaderAuth;
+    use helmsmith_plugin_protocol::HeaderAuth;
 
     let app = Router::new().fallback(|req: AxumRequest| async move {
         let h1 = req

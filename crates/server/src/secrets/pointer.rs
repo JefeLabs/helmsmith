@@ -2,8 +2,8 @@
 
 use std::fmt;
 
-use smithagents_core::secrets::{PointerInput, SecretOrigin};
-use smithagents_plugin_protocol::{CommandDecl, PluginId, SecretsCommand};
+use helmsmith_plugin_protocol::{CommandDecl, PluginId, SecretsCommand};
+use helmsmith_protocol::secrets::{PointerInput, SecretOrigin};
 
 /// The route's sentence for a command pointer the app sent.
 pub(crate) const COMMAND_BY_HAND: &str =

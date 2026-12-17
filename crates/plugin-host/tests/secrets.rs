@@ -8,14 +8,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
-use smithagents_plugin_host::{
+use helmsmith_plugin_host::{
     Secret, SecretError, SecretSource, StaticSecrets, Unresolved, NOTHING_CONFIGURED, NOT_RESOLVED,
 };
-use smithagents_plugin_protocol::{CommandDecl, PluginId};
+use helmsmith_plugin_protocol::{CommandDecl, PluginId};
 
 #[test]
 fn the_platform_s_names_are_public_and_name_no_secret() {
-    let names = smithagents_plugin_host::PLATFORM_ENV_ALLOWLIST;
+    let names = helmsmith_plugin_host::PLATFORM_ENV_ALLOWLIST;
     if cfg!(unix) {
         assert!(names.contains(&"SSH_AUTH_SOCK"), "{names:?}");
     }

@@ -6,17 +6,17 @@ mod common;
 
 use common::action_runs::{approved, proposed, running};
 use common::tools::{github_with_actions, needs_auth, with_state, work_status};
-use serde_json::json;
-use smithagents_app::actions_vm::{
+use helmsmith_app::actions_vm::{
     button_label, form_subtitle, in_progress_text, is_remote, local_question, local_question_title,
     local_runs_text, open_runs, record_actions, records_text, selection_actions,
     selection_count_text, start_failed_title, start_request, started_text, toolbar_actions, Offer,
     OfferTarget, CLEAR_LABEL, FORM_CANCEL_LABEL, REMOTE_FORM_NOTE, REVIEW_PLAN_LABEL, RUN_LABEL,
     SELECTION_FULL_TEXT, START_SILENT_TEXT,
 };
-use smithagents_app::model::{Action, ShellModel};
-use smithagents_core::action::{ActionInfo, AppliesToInfo, StartRunsRequest};
-use smithagents_core::plugin::PluginStatus;
+use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_protocol::action::{ActionInfo, AppliesToInfo, StartRunsRequest};
+use helmsmith_protocol::plugin::PluginStatus;
+use serde_json::json;
 
 fn ids(actions: Vec<&ActionInfo>) -> Vec<&str> {
     actions.into_iter().map(|a| a.id.as_str()).collect()
@@ -203,7 +203,7 @@ fn the_open_runs_of_an_offer_are_those_of_its_records() {
     close_on_2.action = "close".into();
     let mut done_on_3 = proposed(3, "i-3");
     done_on_3.action = "close".into();
-    done_on_3.state = smithagents_core::action::RunState::Done;
+    done_on_3.state = helmsmith_protocol::action::RunState::Done;
     done_on_3.awaits_decision = false;
     shell.apply(Action::ActionRunsUpserted(vec![
         close_on_1.clone(),

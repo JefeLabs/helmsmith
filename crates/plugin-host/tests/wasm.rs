@@ -1,5 +1,5 @@
 //! The WebAssembly runtime: the conformance suite, the limits and the sandbox,
-//! against the fixture components packed by `smithagents-plugins-tool`.
+//! against the fixture components packed by `helmsmith-plugins-tool`.
 
 mod common;
 
@@ -7,14 +7,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value};
-use smithagents_plugin_host::{
+use helmsmith_plugin_host::{
     CallError, CallPurpose, LoadError, PluginRuntime, WasmEngine, WasmLimits, WasmRuntime,
 };
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     ActionPlan, ActionRequest, HostMode, Manifest, SyncPage, SyncRequest, NO_ACTIONS,
 };
-use smithagents_plugins_tool::pack_fixtures_once;
+use helmsmith_plugins_tool::pack_fixtures_once;
+use serde_json::{json, Value};
 
 use common::{fixture_services, TestServer};
 

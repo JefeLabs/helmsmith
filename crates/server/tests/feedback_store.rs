@@ -8,27 +8,27 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use smithagents_core::action::RunFilter;
-use smithagents_core::agent::{Repo, SourceControl};
-use smithagents_core::feedback::{
+use helmsmith_protocol::action::RunFilter;
+use helmsmith_protocol::agent::{Repo, SourceControl};
+use helmsmith_protocol::feedback::{
     AttachmentKind, FeedbackAttachment, FeedbackKind, FeedbackOrigin, FeedbackRequest, IdeaPackage,
     SendAs, SubmissionId,
 };
-use smithagents_core::ids::{AgentId, IntentId, ItemId, RepoId};
-use smithagents_core::intent::{
+use helmsmith_protocol::ids::{AgentId, IntentId, ItemId, RepoId};
+use helmsmith_protocol::intent::{
     Content, Intent, IntentFilter, IntentKind, IntentOrigin, IntentState, IntentVersion, Item,
     ItemStatus, Phase, Seed, SeedSource, VersionAuthor,
 };
-use smithagents_core::palette::palette;
-use smithagents_core::plugin::RecordRef;
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::intents::{IntentService, IntentServiceConfig};
-use smithagents_server::paths::Paths;
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::{Store, StoreError, Submission};
-use smithagents_server::tasks::TaskScope;
+use helmsmith_protocol::palette::palette;
+use helmsmith_protocol::plugin::RecordRef;
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::{Store, StoreError, Submission};
+use helmsmith_server::tasks::TaskScope;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 

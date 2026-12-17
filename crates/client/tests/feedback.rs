@@ -38,18 +38,18 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use futures::{Stream, StreamExt};
-use serde_json::{json, Value};
-use smithagents_client::{Client, ClientError, EventStreamError, FeedbackFile, SpawnOptions};
-use smithagents_core::agent::{AddSourceControl, Agent, AgentState};
-use smithagents_core::daemon::read_lockfile;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::feedback::{
+use helmsmith_client::{Client, ClientError, EventStreamError, FeedbackFile, SpawnOptions};
+use helmsmith_protocol::agent::{AddSourceControl, Agent, AgentState};
+use helmsmith_protocol::daemon::read_lockfile;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::feedback::{
     AttachmentKind, FeedbackAttachment, FeedbackBox, FeedbackKind, FeedbackRequest, FeedbackStep,
     IdeaOptions, SendAs, SubmissionId,
 };
-use smithagents_core::ids::{IntentId, RepoId};
-use smithagents_core::intent::{AnswerInput, Intent, IntentKind, IntentState, ItemStatus, Phase};
-use smithagents_core::plugin::PluginState;
+use helmsmith_protocol::ids::{IntentId, RepoId};
+use helmsmith_protocol::intent::{AnswerInput, Intent, IntentKind, IntentState, ItemStatus, Phase};
+use helmsmith_protocol::plugin::PluginState;
+use serde_json::{json, Value};
 
 use common::{
     claude_fixture, daemon_bin, ensure_ready, fake_claude, fake_commands, git,
@@ -497,7 +497,7 @@ async fn nothing_leaks_and_nothing_is_left_behind(fx: Fx) {
         .token;
     let log = home.log();
     assert!(
-        log.contains("smithagents_server::feedback"),
+        log.contains("helmsmith_server::feedback"),
         "the daemon's log has the feedback lines:\n{log}"
     );
     for secret in ["LEAK", "smithagents-test-invalid", token.expose(), COMMENT] {

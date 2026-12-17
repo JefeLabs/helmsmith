@@ -27,26 +27,26 @@ use axum::body::Body;
 use axum::http::{header, HeaderMap, Method, Request, StatusCode};
 use axum::middleware::{self, Next};
 use futures::StreamExt;
+use helmsmith_client::{Client, ClientError};
+use helmsmith_plugin_host::{CallPurpose, CommandFinder, HostServices, HttpPolicy};
+use helmsmith_plugin_protocol::{Auth, HttpRequest, Manifest};
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::secrets::{PointerInput, SecretOrigin, SecretState, SecretStatus};
+use helmsmith_server::api::{router, AppState};
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::feedback::FeedbackService;
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{LoadedPlugin, ManagerConfig, Origin, PluginManager};
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::secrets::{AgentEnvSource, SecretsService};
+use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::Store;
+use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use smithagents_client::{Client, ClientError};
-use smithagents_core::daemon::{DaemonInfo, DaemonToken};
-use smithagents_core::event::EventKind;
-use smithagents_core::secrets::{PointerInput, SecretOrigin, SecretState, SecretStatus};
-use smithagents_plugin_host::{CallPurpose, CommandFinder, HostServices, HttpPolicy};
-use smithagents_plugin_protocol::{Auth, HttpRequest, Manifest};
-use smithagents_server::api::{router, AppState};
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::feedback::FeedbackService;
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::intents::{IntentService, IntentServiceConfig};
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{LoadedPlugin, ManagerConfig, Origin, PluginManager};
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::secrets::{AgentEnvSource, SecretsService};
-use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::Store;
-use smithagents_server::tasks::TaskScope;
 use tempfile::TempDir;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
@@ -1330,7 +1330,7 @@ async fn the_client_s_agent_variable_calls_keep_the_name_one_segment() {
         pid: 0,
         port: addr.port(),
         token: DaemonToken::new(TOKEN),
-        version: smithagents_core::VERSION.to_owned(),
+        version: helmsmith_protocol::VERSION.to_owned(),
         tls: None,
     });
     let api = |result: Result<(), ClientError>| match result {
@@ -1656,10 +1656,10 @@ async fn the_client_s_calls_reach_each_route_and_keep_the_daemon_s_refusals() {
         pid: 0,
         port: addr.port(),
         token: DaemonToken::new(TOKEN),
-        version: smithagents_core::VERSION.to_owned(),
+        version: helmsmith_protocol::VERSION.to_owned(),
         tls: None,
     });
-    let ours = |o: &smithagents_core::secrets::SecretsOverview, plugin: &str| -> SecretStatus {
+    let ours = |o: &helmsmith_protocol::secrets::SecretsOverview, plugin: &str| -> SecretStatus {
         o.plugins
             .iter()
             .find(|p| p.plugin_id == plugin)
@@ -1968,8 +1968,8 @@ async fn recording_server(seen: Arc<Mutex<Vec<String>>>) -> std::net::SocketAddr
 // owner's file holds are the pasted argument and the pasted texts.
 #[tokio::test]
 async fn no_secret_value_reaches_an_answer_an_event_a_log_the_file_or_the_database() {
-    use smithagents_plugin_host::Secret;
-    use smithagents_server::harness::{HarnessError, HarnessEvent};
+    use helmsmith_plugin_host::Secret;
+    use helmsmith_server::harness::{HarnessError, HarnessEvent};
 
     let logs = logs();
     // The agent's two turns: the first prints the value in its text, cut in

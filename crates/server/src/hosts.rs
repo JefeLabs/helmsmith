@@ -11,19 +11,19 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use futures::StreamExt;
-use smithagents_core::action::StartRunsRequest;
-use smithagents_core::agent::{Isolation, Repo, MAX_BRANCH_BYTES};
-use smithagents_core::hosts::{
+use helmsmith_plugin_protocol::PullRequestBinding;
+use helmsmith_protocol::action::StartRunsRequest;
+use helmsmith_protocol::agent::{Isolation, Repo, MAX_BRANCH_BYTES};
+use helmsmith_protocol::hosts::{
     ClosesIssue, OpenPullRequest, PullRequestDraft, RepoHost, RepoHostState,
     MAX_CLOSES_TITLE_CHARS, MAX_DRAFT_BODY_BYTES, MAX_PULL_REQUEST_BODY_BYTES,
     MAX_PULL_REQUEST_TITLE_CHARS,
 };
-use smithagents_core::ids::AgentId;
-use smithagents_core::intent::{Intent, IntentOrigin, ItemStatus};
-use smithagents_core::plugin::{PluginState, PluginStatus};
-use smithagents_core::sign_ins::{SignIn, SignInKind, SignInState};
-use smithagents_core::text::{hidden, keep_lines, line};
-use smithagents_plugin_protocol::PullRequestBinding;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::intent::{Intent, IntentOrigin, ItemStatus};
+use helmsmith_protocol::plugin::{PluginState, PluginStatus};
+use helmsmith_protocol::sign_ins::{SignIn, SignInKind, SignInState};
+use helmsmith_protocol::text::{hidden, keep_lines, line};
 use tokio::time::Instant;
 
 use crate::git;
@@ -797,9 +797,9 @@ mod tests {
     use std::sync::Arc;
 
     use chrono::{DateTime, TimeDelta, Utc};
-    use smithagents_core::agent::SourceControl;
-    use smithagents_core::ids::RepoId;
-    use smithagents_plugin_host::{CommandFinder, StaticSecrets};
+    use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+    use helmsmith_protocol::agent::SourceControl;
+    use helmsmith_protocol::ids::RepoId;
     use tempfile::TempDir;
 
     use super::*;

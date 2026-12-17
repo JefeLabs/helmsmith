@@ -1,6 +1,6 @@
 [alias]
 themegen = "run -p themegen --"
-plugins = "run -p smithagents-plugins-tool --"
+plugins = "run -p helmsmith-plugins-tool --"
 
 # Set for every program cargo runs here: the tests, the daemons they start,
 # and `cargo run`. With it, a daemon looks `claude`, `agy` and `codex` up

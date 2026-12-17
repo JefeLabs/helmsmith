@@ -1,5 +1,5 @@
 [package]
-name = "smithagents-test-support"
+name = "helmsmith-test-support"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,8 +13,8 @@ workspace = true
 # integration tests,
 # never a dependency of anything built into the app or the daemon.
 [dependencies]
-smithagents-client.workspace = true
-smithagents-core.workspace = true
+helmsmith-client.workspace = true
+helmsmith-protocol.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
 futures.workspace = true

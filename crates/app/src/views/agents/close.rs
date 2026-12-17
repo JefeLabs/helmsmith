@@ -23,7 +23,7 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, IconName, WindowExt as _};
 use gpui_kit::{App, Context, ParentElement as _, Styled as _, WeakEntity, Window};
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::ids::AgentId;
 
 use super::{
     notify_link_error, notify_unreachable, AgentsPane, CANCEL_CLOSE_ID, CANCEL_DISCARD_ID,

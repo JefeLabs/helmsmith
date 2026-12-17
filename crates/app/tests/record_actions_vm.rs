@@ -18,9 +18,8 @@ use common::intents::intent;
 use common::tools::{github_status, item};
 use common::ui::agent;
 use gpui_kit::ElementId;
-use serde_json::json;
-use smithagents_app::link::LinkError;
-use smithagents_app::record_actions_vm::{
+use helmsmith_app::link::LinkError;
+use helmsmith_app::record_actions_vm::{
     agent_entry_text, clone_folder_label, clone_label, clone_title, cloned_text,
     create_intent_question, host_action_id, host_actions, intent_entry_text, link_actions,
     link_basis, open_agent_entry_id, open_intent_entry_id, start_agent_error_text,
@@ -31,13 +30,14 @@ use smithagents_app::record_actions_vm::{
     OPEN_AGENT_LABEL, OPEN_INTENT_LABEL, START_AGENT_CONFIRM_LABEL, START_AGENT_LABEL,
     START_AGENT_SILENT_TEXT, START_AGENT_TITLE, START_FAILED_TITLE,
 };
-use smithagents_app::tools_vm::MAX_SHOWN_LABEL_CHARS;
-use smithagents_client::ClientError;
-use smithagents_core::agent::{AgentState, Repo, SourceControl};
-use smithagents_core::hosts::{RepoHost, RepoHostState};
-use smithagents_core::ids::{AgentId, IntentId, RepoId};
-use smithagents_core::intent::{IntentState, Phase};
-use smithagents_core::plugin::{FieldInfo, RecordLinks, ResourceItem};
+use helmsmith_app::tools_vm::MAX_SHOWN_LABEL_CHARS;
+use helmsmith_client::ClientError;
+use helmsmith_protocol::agent::{AgentState, Repo, SourceControl};
+use helmsmith_protocol::hosts::{RepoHost, RepoHostState};
+use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
+use helmsmith_protocol::intent::{IntentState, Phase};
+use helmsmith_protocol::plugin::{FieldInfo, RecordLinks, ResourceItem};
+use serde_json::json;
 
 /// The declared fields of the GitHub plugin's resource `kind`.
 fn fields_of(kind: &str) -> Vec<FieldInfo> {

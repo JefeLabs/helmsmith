@@ -25,7 +25,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
-use smithagents_core::text;
+use helmsmith_protocol::text;
 
 /// The daemon's file in a bundle.
 const DAEMON: &str = daemon_name!();

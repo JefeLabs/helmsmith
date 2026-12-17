@@ -15,16 +15,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use smithagents_core::agent::{AgentProgram, Effort, TurnMode};
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::AgentId;
-use smithagents_core::limits::RateLimitReading;
-use smithagents_core::program::{
+use helmsmith_plugin_host::{CommandState, OverrideTo};
+use helmsmith_plugin_protocol::{CommandDecl, PlanWindows};
+use helmsmith_protocol::agent::{AgentProgram, Effort, TurnMode};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::limits::RateLimitReading;
+use helmsmith_protocol::program::{
     GitState, GitStatus, HoldReason, ProgramHold, ProgramState, ProgramStatus, ProgramsStatus,
 };
-use smithagents_core::secrets::SignInRules;
-use smithagents_plugin_host::{CommandState, OverrideTo};
-use smithagents_plugin_protocol::{CommandDecl, PlanWindows};
+use helmsmith_protocol::secrets::SignInRules;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -1609,7 +1609,7 @@ impl ProgramService {
     async fn check_git(&self) {
         let found = match crate::git::program_file() {
             None => None,
-            Some(file) => smithagents_plugin_host::version_of_file(&file)
+            Some(file) => helmsmith_plugin_host::version_of_file(&file)
                 .await
                 .map(|version| (file, version)),
         };
@@ -2188,8 +2188,8 @@ mod tests {
     use crate::events::EventBus;
     use crate::plugins::{embedded_plugins, ManagerConfig};
     use crate::store::Store;
-    use smithagents_core::secrets::ProgramSignIn;
-    use smithagents_plugin_host::{CommandFinder, StaticSecrets};
+    use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+    use helmsmith_protocol::secrets::ProgramSignIn;
 
     #[test]
     fn only_claude_code_polishes() {

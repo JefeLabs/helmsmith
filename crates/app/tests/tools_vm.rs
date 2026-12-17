@@ -8,13 +8,13 @@ mod common;
 
 use common::tools::{auth_rejected, github_status, needs_auth, right_tool_status, with_state};
 use gpui_kit::ElementId;
-use smithagents_app::model::{Action, ShellModel};
-use smithagents_app::tool_icons::{IconCache, ToolIcon};
-use smithagents_app::tools_vm::{
+use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_app::tool_icons::{IconCache, ToolIcon};
+use helmsmith_app::tools_vm::{
     placement, plugin_state_text, rail_tools, state_mark, sync_error_text, tool_button_id,
     Placement,
 };
-use smithagents_core::plugin::{PluginState, PluginStatus, ToolInfo};
+use helmsmith_protocol::plugin::{PluginState, PluginStatus, ToolInfo};
 
 /// A model that has loaded `status` and its tools, as the link does at
 /// connect.

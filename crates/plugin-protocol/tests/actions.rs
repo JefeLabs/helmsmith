@@ -2,8 +2,8 @@
 //! refuse one, the checks of what a run is given, and how a command
 //! binding's arguments and directory are made from a record and inputs.
 
+use helmsmith_plugin_protocol::*;
 use serde_json::{json, Value};
-use smithagents_plugin_protocol::*;
 
 /// A built-in-looking plugin with one command and one resource.
 const WORK: &str = r#"

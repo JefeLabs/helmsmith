@@ -9,13 +9,13 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
-use serde_json::json;
-use smithagents_client::{ClientError, PluginItemsParams, SpawnOptions};
-use smithagents_core::daemon::read_lockfile;
-use smithagents_core::overrides::{PluginVocabulary, VocabularyOverrides};
-use smithagents_core::plugin::{
+use helmsmith_client::{ClientError, PluginItemsParams, SpawnOptions};
+use helmsmith_protocol::daemon::read_lockfile;
+use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
+use helmsmith_protocol::plugin::{
     IconRef, PluginState, ValuesPage, AGENT_COMMAND_LOOKED_UP, MISE_INSTALL_STARTED,
 };
+use serde_json::json;
 
 use common::{
     daemon_bin, ensure_ready, fake_claude, install_plugin, TestHome, PLUGIN_SVG, TOOL_SVG,

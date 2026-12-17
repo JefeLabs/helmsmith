@@ -10,26 +10,26 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use smithagents_core::agent::{
+use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentPatch, AgentProgram, AgentState, Effort, Role, TurnMode,
     EFFORT_UNSUPPORTED, KEY_SOURCE_NOTICE, MODE_UNSUPPORTED, SETTINGS_KEY_NOTICE,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::AgentId;
-use smithagents_core::program::HoldReason;
-use smithagents_plugin_host::{CommandFinder, StaticSecrets};
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::harness::programs::Programs;
-use smithagents_server::harness::Harness;
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
-use smithagents_server::programs::ProgramService;
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
-use smithagents_server::service::{AgentService, AgentServiceConfig, ServiceError};
-use smithagents_server::sign_ins::turn::{TurnRefusal, TurnSignal};
-use smithagents_server::store::Store;
-use smithagents_server::tasks::TaskScope;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::program::HoldReason;
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::harness::programs::Programs;
+use helmsmith_server::harness::Harness;
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
+use helmsmith_server::programs::ProgramService;
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
+use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
+use helmsmith_server::sign_ins::turn::{TurnRefusal, TurnSignal};
+use helmsmith_server::store::Store;
+use helmsmith_server::tasks::TaskScope;
 use tempfile::TempDir;
 
 /// Upper bound for anything the tests wait on; only guards against a hang.
@@ -112,12 +112,12 @@ async fn fixture_with(stderr: Option<&str>, agent_env: Option<Arc<dyn AgentEnvSo
          export FAKE_CLAUDE_ARGS_FILE='{}'\n\
          export FAKE_CLAUDE_CONTROL_DIR='{}'\n\
          {stderr}exec '{}' \"$@\"",
-        smithagents_test_support::claude_fixture().display(),
+        helmsmith_test_support::claude_fixture().display(),
         tmp.path().join("args").display(),
         control.display(),
-        smithagents_test_support::fake_claude().display()
+        helmsmith_test_support::fake_claude().display()
     );
-    smithagents_test_support::shell_script(&program_bin.join("claude"), &wrapper);
+    helmsmith_test_support::shell_script(&program_bin.join("claude"), &wrapper);
     let plugins = PluginManager::start(
         store.clone(),
         bus.clone(),

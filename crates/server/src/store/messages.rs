@@ -10,10 +10,10 @@
 use std::collections::BTreeMap;
 
 use chrono::Utc;
+use helmsmith_protocol::agent::{ChatMessage, Role, TurnMode};
+use helmsmith_protocol::ids::{AgentId, MessageId};
+use helmsmith_protocol::parts::{Part, PartKind};
 use serde_json::Value;
-use smithagents_core::agent::{ChatMessage, Role, TurnMode};
-use smithagents_core::ids::{AgentId, MessageId};
-use smithagents_core::parts::{Part, PartKind};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
 
@@ -573,12 +573,12 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{json, Value};
-    use smithagents_core::agent::Role;
-    use smithagents_core::parts::{
+    use helmsmith_protocol::agent::Role;
+    use helmsmith_protocol::parts::{
         EntryMeta, EntryStatus, Part, PartKind, PlanEntry, Priority, TodoCounts, TodoList,
         TodoMeta, ToolKind, ToolStatus,
     };
+    use serde_json::{json, Value};
 
     use super::super::tests::{repo, seeded};
     use super::*;

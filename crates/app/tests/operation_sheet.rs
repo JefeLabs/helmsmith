@@ -42,28 +42,28 @@ use gpui_kit::{
     MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Role, TestAppContext,
     WindowHandle,
 };
-use smithagents_app::chat_vm::{program_effort_menu, program_model_menu};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::operation_form_vm::{
+use helmsmith_app::chat_vm::{program_effort_menu, program_model_menu};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::operation_form_vm::{
     draft_from_operation, draft_from_table, OperationDraft, CHOOSE_PROGRAM_TEXT, INTENT_MODEL_TEXT,
     INTENT_MONITOR_TEXT, NEW_TITLE, RECORD_CAP_CHOICES, RECORD_CAP_HELP, REPOSITORY_DEFAULT_LABEL,
     REPOSITORY_GONE_LABEL, SAVE_SILENT_TEXT,
 };
-use smithagents_app::operations::OperationsModel;
-use smithagents_app::sheet_vm::CLOSE_LABEL;
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::ShellServices;
-use smithagents_app::view_models::NOT_CONNECTED_TEXT;
-use smithagents_app::views::input_form::{form_control_id, form_problem_id};
-use smithagents_app::views::operation_sheet::{
+use helmsmith_app::operations::OperationsModel;
+use helmsmith_app::sheet_vm::CLOSE_LABEL;
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::ShellServices;
+use helmsmith_app::view_models::NOT_CONNECTED_TEXT;
+use helmsmith_app::views::input_form::{form_control_id, form_problem_id};
+use helmsmith_app::views::operation_sheet::{
     self, op_choice_id, OPERATION_SHEET_ID, OPERATION_SHEET_TITLE_ID, OP_APPLIES_TO_ID,
     OP_CANCEL_ID, OP_INSERT_ID, OP_INTENT_MONITOR_ID, OP_INTENT_NOTE_ID, OP_MODEL_ID,
     OP_OUTCOME_ID, OP_PROGRAM_HELP_ID, OP_PROGRAM_ID, OP_RECORD_CAP_HELP_ID, OP_RECORD_CAP_ID,
     OP_REPOSITORY_ID, OP_SAID_ID, OP_SAVE_ID, OP_SCOPE_ID, OP_THINKING_ID,
 };
-use smithagents_core::agent::{AgentProgram, Effort};
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::agent::{AgentProgram, Effort};
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::prompt_operation::{
     CapSetting, NewPromptOperation, OperationAppliesTo, OperationOutcome, OperationScope,
     OperationTarget,
 };

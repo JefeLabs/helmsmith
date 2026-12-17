@@ -26,25 +26,25 @@ use gpui_kit::{
     point, px, size, Action, AppContext as _, Bounds, ElementId, Entity, Pixels, Point,
     RenderImage, Role, TestAppContext, WindowHandle,
 };
-use smithagents_app::feedback::annotation::{Annotation, FracRect};
-use smithagents_app::feedback::draft::{AttachmentId, Draft};
-use smithagents_app::feedback::state::Feedback;
-use smithagents_app::feedback::text::PICTURE_UNREADABLE_TEXT;
-use smithagents_app::model::{Action as ModelAction, Connection, ShellModel};
-use smithagents_app::shell::{
+use helmsmith_app::feedback::annotation::{Annotation, FracRect};
+use helmsmith_app::feedback::draft::{AttachmentId, Draft};
+use helmsmith_app::feedback::state::Feedback;
+use helmsmith_app::feedback::text::PICTURE_UNREADABLE_TEXT;
+use helmsmith_app::model::{Action as ModelAction, Connection, ShellModel};
+use helmsmith_app::shell::{
     CloseActiveTab, NextTab, Shell, ToggleAgentsPane, ToggleFeedbackPane, ToggleIntentsPane,
     ToggleSettingsPane,
 };
-use smithagents_app::view_models::LeftPaneMode;
-use smithagents_app::views::agents::agent_row_id;
-use smithagents_app::views::feedback::{
+use helmsmith_app::view_models::LeftPaneMode;
+use helmsmith_app::views::agents::agent_row_id;
+use helmsmith_app::views::feedback::{
     badge_id, card_id, Annotator, ANNOTATOR_COMMENT_ERROR_ID, ANNOTATOR_COMMENT_ID,
     ANNOTATOR_CONFIRM_DISCARD_ID, ANNOTATOR_DELETE_ID, ANNOTATOR_DISCARD_ID,
     ANNOTATOR_DISCARD_TITLE_ID, ANNOTATOR_DONE_ID, ANNOTATOR_ID, ANNOTATOR_KEEP_ID,
     ANNOTATOR_PICTURE_ERROR_ID, ANNOTATOR_TITLE_ID,
 };
-use smithagents_app::views::rail::RailEntry;
-use smithagents_capture::test_pattern;
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_capture::test_pattern;
 
 const FIRST_TITLE: &str = "Screenshot 1 of 1 · Drag a box over what you mean";
 

@@ -13,9 +13,9 @@ use std::fmt;
 use std::str::FromStr;
 
 use chrono::{DateTime, Utc};
-use smithagents_core::ids::{AgentId, IntentId, OperationCallId, RepoId};
-use smithagents_core::plugin::RecordRef;
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::ids::{AgentId, IntentId, OperationCallId, RepoId};
+use helmsmith_protocol::plugin::RecordRef;
+use helmsmith_protocol::prompt_operation::{
     CallStarter, NewPromptOperation, OnAlert, OperationCall, OperationCallsQuery, OperationOutcome,
     MAX_CALL_RECORDS_KEPT, MAX_CALL_RECORDS_SHOWN,
 };

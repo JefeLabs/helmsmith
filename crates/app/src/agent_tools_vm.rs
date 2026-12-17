@@ -8,11 +8,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use smithagents_core::agent::{Agent, AgentState, Repo};
-use smithagents_core::agent_files::{
+use helmsmith_protocol::agent::{Agent, AgentState, Repo};
+use helmsmith_protocol::agent_files::{
     AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, EntryKind, FolderListing,
 };
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::ids::AgentId;
 
 /// A muted tool's hover, and a shown panel's line, with no active agent.
 pub const NO_AGENT: &str = "Open an agent's chat to use its tools.";

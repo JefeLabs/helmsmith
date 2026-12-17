@@ -22,7 +22,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
-use smithagents_plugin_protocol::{HostMode, Manifest, ManifestError, CONTRACT_VERSION};
+use helmsmith_plugin_protocol::{HostMode, Manifest, ManifestError, CONTRACT_VERSION};
 
 pub struct PackOptions {
     /// Build with the release profile.
@@ -187,8 +187,8 @@ const PLUGINS: &[Spec] = &[
         id: "fixture-wasm",
         name: "Fixture (WebAssembly)",
         dir: "plugins/fixture-wasm",
-        package: "smithagents-plugin-fixture-wasm",
-        lib: "smithagents_plugin_fixture_wasm",
+        package: "helmsmith-plugin-fixture-wasm",
+        lib: "helmsmith_plugin_fixture_wasm",
         host: HostMode::Wasm,
         manifest: ManifestSource::Generated(&[FIXTURE_DECLS, FIXTURE_WASM_ONLY]),
         fixture: true,
@@ -197,8 +197,8 @@ const PLUGINS: &[Spec] = &[
         id: "fixture-wasm-fs",
         name: "Fixture that reads files (WebAssembly)",
         dir: "plugins/fixture-wasm-fs",
-        package: "smithagents-plugin-fixture-wasm-fs",
-        lib: "smithagents_plugin_fixture_wasm_fs",
+        package: "helmsmith-plugin-fixture-wasm-fs",
+        lib: "helmsmith_plugin_fixture_wasm_fs",
         host: HostMode::Wasm,
         manifest: ManifestSource::Generated(&[FIXTURE_DECLS, FIXTURE_WASM_ONLY]),
         fixture: true,
@@ -207,8 +207,8 @@ const PLUGINS: &[Spec] = &[
         id: "github",
         name: "GitHub",
         dir: "plugins/github",
-        package: "smithagents-plugin-github-wasm",
-        lib: "smithagents_plugin_github_wasm",
+        package: "helmsmith-plugin-github-wasm",
+        lib: "helmsmith_plugin_github_wasm",
         host: HostMode::Wasm,
         manifest: ManifestSource::Source(include_str!("../../../plugins/github/plugin.toml")),
         fixture: false,
@@ -767,8 +767,8 @@ icon = {{ file = "{tool}" }}
         id: "iconic",
         name: "Iconic",
         dir: "tools/plugins/tests/fixtures/iconic",
-        package: "smithagents-plugin-fixture-wasm",
-        lib: "smithagents_plugin_fixture_wasm",
+        package: "helmsmith-plugin-fixture-wasm",
+        lib: "helmsmith_plugin_fixture_wasm",
         host: HostMode::Wasm,
         manifest: ManifestSource::Generated(&[
             "icon = { file = \"icons/plugin.svg\" }\n",

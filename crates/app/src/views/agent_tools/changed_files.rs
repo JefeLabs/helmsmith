@@ -25,10 +25,10 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Render, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window,
 };
-use smithagents_core::agent_files::{
+use helmsmith_protocol::agent_files::{
     AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState,
 };
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::ids::AgentId;
 
 use super::{drawn_agent, follow_on, panel, refresh_button, seen, Follows, FrameIds, RowPaint};
 use super::{

@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use smithagents_client::{Client, ClientError};
-use smithagents_core::secrets::{AgentVariable, PointerInput, SecretStatus, SecretsOverview};
+use helmsmith_client::{Client, ClientError};
+use helmsmith_protocol::secrets::{AgentVariable, PointerInput, SecretStatus, SecretsOverview};
 use tokio::sync::mpsc;
 
 use super::{logged_client_error, DaemonLink, LinkError, LIMITS_READ_TIMEOUT};
@@ -345,7 +345,7 @@ pub(super) mod tests {
         mpsc::UnboundedReceiver<()>,
         tokio::task::JoinHandle<()>,
     ) {
-        use smithagents_core::daemon::{DaemonInfo, DaemonToken};
+        use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();

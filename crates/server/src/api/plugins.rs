@@ -295,7 +295,7 @@ pub(super) async fn sync_plugin_resource(
 pub(super) async fn install_plugin_command(
     State(s): State<AppState>,
     ApiPath((id, name)): ApiPath<(String, String)>,
-) -> Result<Json<smithagents_core::plugin::InstallAnswer>, ApiError> {
+) -> Result<Json<helmsmith_protocol::plugin::InstallAnswer>, ApiError> {
     let plugins = s.plugins;
     detached(&s.tasks, async move {
         plugins.install_command(&id, &name).await
@@ -315,7 +315,7 @@ pub(super) async fn install_plugin_command(
 pub(super) async fn plugin_install_plan(
     State(s): State<AppState>,
     ApiPath((id, name)): ApiPath<(String, String)>,
-) -> Result<Json<smithagents_core::plugin::InstallPlan>, ApiError> {
+) -> Result<Json<helmsmith_protocol::plugin::InstallPlan>, ApiError> {
     let plugins = s.plugins;
     detached(
         &s.tasks,

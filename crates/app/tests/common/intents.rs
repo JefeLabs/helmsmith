@@ -14,16 +14,16 @@ use futures::FutureExt as _;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{TestAppContext, WindowHandle};
-use smithagents_app::link::{IntentAnswer, IntentCommands, LinkError};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell_state::Clock;
-use smithagents_app::views::intents::also_works_in_item_id;
+use helmsmith_app::link::{IntentAnswer, IntentCommands, LinkError};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell_state::Clock;
+use helmsmith_app::views::intents::also_works_in_item_id;
 
 use super::steps::with_window;
-use smithagents_client::ClientError;
-use smithagents_core::agent::{Agent, AgentProgram, Repo};
-use smithagents_core::ids::{IntentId, ItemId, QuestionId, RepoId};
-use smithagents_core::intent::{
+use helmsmith_client::ClientError;
+use helmsmith_protocol::agent::{Agent, AgentProgram, Repo};
+use helmsmith_protocol::ids::{IntentId, ItemId, QuestionId, RepoId};
+use helmsmith_protocol::intent::{
     AgentDefaults, Answer, AnswerInput, Content, CreateIntentRequest, Intent, IntentKind,
     IntentState, Item, ItemStatus, Patch, Phase, Question, QuestionOption, ReviewAction, Seed,
     SeedSource,

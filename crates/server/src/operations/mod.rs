@@ -14,7 +14,7 @@ mod service;
 
 use std::fmt;
 
-use smithagents_core::prompt_operation::MAX_OPERATIONS;
+use helmsmith_protocol::prompt_operation::MAX_OPERATIONS;
 
 use crate::intents::IntentError;
 use crate::monitors::MonitorError;

@@ -20,29 +20,29 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestQueryExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, Role, TestAppContext, WindowHandle};
-use raw_window_handle::HasWindowHandle;
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::{ConnectionInfoSource, ShellState};
-use smithagents_app::tabs::SharedHost;
-use smithagents_app::view_models::{StatusKind, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED};
-use smithagents_app::views::agents::agent_row_id;
-use smithagents_app::views::center::CENTER_PANEL_ID;
-use smithagents_app::views::center::{CHAT_NOTICE_ID, EMPTY_HINT_ID, TABS_AREA_ID};
-use smithagents_app::views::settings::THEME_OPTIONS_ID;
-use smithagents_app::views::tab_strip::{
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::{ConnectionInfoSource, ShellState};
+use helmsmith_app::tabs::SharedHost;
+use helmsmith_app::view_models::{StatusKind, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED};
+use helmsmith_app::views::agents::agent_row_id;
+use helmsmith_app::views::center::CENTER_PANEL_ID;
+use helmsmith_app::views::center::{CHAT_NOTICE_ID, EMPTY_HINT_ID, TABS_AREA_ID};
+use helmsmith_app::views::settings::THEME_OPTIONS_ID;
+use helmsmith_app::views::tab_strip::{
     close_button_id, tab_id, tab_title_id, TAB_MAX_WIDTH, TOGGLE_AGENTS_ID,
 };
-use smithagents_center_host::{
+use helmsmith_center_host::{
     CenterTabHost, ExternalUrl, HostCall, HostError, PageBoot, PixelRect, RecordingHost, TabId,
     TabKind, TabSpec,
 };
-use smithagents_core::agent::Agent;
-use smithagents_core::daemon::DaemonToken;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_theme::regions::Part;
-use smithagents_theme::state::{AppearanceSettings, SidePaneText, ThemeChoice, ThemeState};
-use smithagents_theme::tokens::Appearance;
+use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::daemon::DaemonToken;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_theme::regions::Part;
+use helmsmith_theme::state::{AppearanceSettings, SidePaneText, ThemeChoice, ThemeState};
+use helmsmith_theme::tokens::Appearance;
+use raw_window_handle::HasWindowHandle;
 
 const PORT: u16 = 4123;
 const TOKEN: &str = "tok-SECRET-first-4123";
@@ -203,7 +203,7 @@ fn center_rect(cx: &mut TestAppContext, h: &Harness) -> PixelRect {
         .expect("a frame reported the center")
 }
 
-fn tabs(cx: &mut TestAppContext, h: &Harness) -> Vec<smithagents_core::ids::AgentId> {
+fn tabs(cx: &mut TestAppContext, h: &Harness) -> Vec<helmsmith_protocol::ids::AgentId> {
     h.state
         .read_with(cx, |state, _| state.model().tabs().to_vec())
 }
@@ -981,7 +981,7 @@ fn agent_updated_and_message_appended_events_push_only_to_open_tab(cx: &mut Test
     let m_tab = last_opened_id(&h, &mercury);
     let before = h.count();
 
-    mercury.state = smithagents_core::agent::AgentState::Working;
+    mercury.state = helmsmith_protocol::agent::AgentState::Working;
     dispatch(
         cx,
         &h,
@@ -991,11 +991,11 @@ fn agent_updated_and_message_appended_events_push_only_to_open_tab(cx: &mut Test
             kind: EventKind::AgentUpdated(mercury.clone()),
         }),
     );
-    let msg_m = smithagents_core::agent::ChatMessage {
-        id: smithagents_core::ids::MessageId::new(),
+    let msg_m = helmsmith_protocol::agent::ChatMessage {
+        id: helmsmith_protocol::ids::MessageId::new(),
         agent_id: mercury.id,
         seq: 1,
-        role: smithagents_core::agent::Role::Assistant,
+        role: helmsmith_protocol::agent::Role::Assistant,
         text: "hello".into(),
         created_at: chrono::Utc::now(),
         mode: None,
@@ -1015,11 +1015,11 @@ fn agent_updated_and_message_appended_events_push_only_to_open_tab(cx: &mut Test
         }),
     );
     // Unopened tab Venus receives nothing.
-    let msg_v = smithagents_core::agent::ChatMessage {
-        id: smithagents_core::ids::MessageId::new(),
+    let msg_v = helmsmith_protocol::agent::ChatMessage {
+        id: helmsmith_protocol::ids::MessageId::new(),
         agent_id: venus.id,
         seq: 2,
-        role: smithagents_core::agent::Role::User,
+        role: helmsmith_protocol::agent::Role::User,
         text: "ignored".into(),
         created_at: chrono::Utc::now(),
         mode: None,
@@ -1042,13 +1042,13 @@ fn agent_updated_and_message_appended_events_push_only_to_open_tab(cx: &mut Test
     assert_eq!(
         h.calls_since(before),
         vec![
-            smithagents_center_host::HostCall::PushEvent {
+            helmsmith_center_host::HostCall::PushEvent {
                 id: m_tab,
-                event: smithagents_center_host::TabEvent::AgentUpdated(mercury),
+                event: helmsmith_center_host::TabEvent::AgentUpdated(mercury),
             },
-            smithagents_center_host::HostCall::PushEvent {
+            helmsmith_center_host::HostCall::PushEvent {
                 id: m_tab,
-                event: smithagents_center_host::TabEvent::MessageAppended(msg_m),
+                event: helmsmith_center_host::TabEvent::MessageAppended(msg_m),
             },
         ]
     );

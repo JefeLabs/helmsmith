@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::ids::AgentId;
 
 use super::check::private_folders;
 use super::env::{BoxConfig, BoxEnv};

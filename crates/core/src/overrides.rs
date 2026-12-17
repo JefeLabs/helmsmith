@@ -1,6 +1,6 @@
 //! A person's overrides of one plugin's vocabulary, as they cross the wire
 //! (`GET` and `PUT /v1/plugins/{id}/vocabulary`). The rules that say what an
-//! override may declare live in `smithagents_plugin_protocol`; these types
+//! override may declare live in `helmsmith_plugin_protocol`; these types
 //! only carry the entries, and a misspelt member is refused, never dropped.
 //!
 //! The four types of the entries ([`VocabularyOverrides`],
@@ -10,8 +10,8 @@
 //! answer. [`PluginVocabulary`], the answer's wrapper, accepts members it does
 //! not know.
 
+use helmsmith_plugin_protocol as protocol;
 use serde::{Deserialize, Serialize};
-use smithagents_plugin_protocol as protocol;
 
 /// The overrides of every resource of one plugin, as one daemon keeps them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

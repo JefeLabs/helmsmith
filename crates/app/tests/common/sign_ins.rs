@@ -13,14 +13,14 @@ use chrono::{DateTime, Duration, Utc};
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use serde_json::json;
-use smithagents_app::link::{AssignError, AssignStep, LinkError, SignInAnswer, SignInCommands};
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::program::ProgramsStatus;
-use smithagents_core::sign_ins::{
+use helmsmith_app::link::{AssignError, AssignStep, LinkError, SignInAnswer, SignInCommands};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::sign_ins::{
     Account, AgentsSignIn, HowToSignIn, HowToSignOut, LastTurn, SignIn, SignInChoice, SignInHold,
     SignInHoldReason, SignInKind, SignInState, SignInsOverview, TurnFound,
 };
+use serde_json::json;
 
 /// An overview with no row, checked every `mins` minutes.
 pub fn overview(mins: u32) -> SignInsOverview {

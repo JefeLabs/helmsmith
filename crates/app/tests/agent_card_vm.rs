@@ -8,10 +8,10 @@ mod common;
 
 use common::intents::intent;
 use common::ui::agent;
-use smithagents_app::agent_card_vm::{agent_card, AgentCardVm};
-use smithagents_app::chat_vm::header_detail;
-use smithagents_core::agent::{AgentProgram, AgentState, Effort, Isolation};
-use smithagents_core::intent::{AgentDefaults, Intent, IntentState, Phase, ProgramDefaults};
+use helmsmith_app::agent_card_vm::{agent_card, AgentCardVm};
+use helmsmith_app::chat_vm::header_detail;
+use helmsmith_protocol::agent::{AgentProgram, AgentState, Effort, Isolation};
+use helmsmith_protocol::intent::{AgentDefaults, Intent, IntentState, Phase, ProgramDefaults};
 
 /// An intent titled `title` whose current behaviour is `description`.
 fn intent_with(title: &str, description: &str) -> Intent {

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
+use helmsmith_plugin_protocol::*;
 use serde_json::json;
-use smithagents_plugin_protocol::*;
 
 /// The smallest valid manifest, for a test to add to. `extra` is more
 /// top-level keys, such as the plugin's `icon`.

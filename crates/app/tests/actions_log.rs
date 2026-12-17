@@ -43,29 +43,29 @@ use gpui_kit::base::Root;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use serde_json::json;
-use smithagents_app::link::LinkError;
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::sheet_vm::SheetRuns;
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::{Clock, SelectedRecord, ShellState};
-use smithagents_app::tools_vm::tool_button_id;
-use smithagents_app::views::action_start::{
+use helmsmith_app::link::LinkError;
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::sheet_vm::SheetRuns;
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::{Clock, SelectedRecord, ShellState};
+use helmsmith_app::tools_vm::tool_button_id;
+use helmsmith_app::views::action_start::{
     ACTION_FORM_CANCEL_ID, ACTION_FORM_SUBMIT_ID, LOCAL_QUESTION_CANCEL_ID, LOCAL_QUESTION_RUN_ID,
 };
-use smithagents_app::views::changes::{changes_open_id, CHANGES_OLDER_ID, CHANGES_TRY_AGAIN_ID};
-use smithagents_app::views::input_form::form_control_id;
-use smithagents_app::views::rail::RAIL_CHANGES_ID;
-use smithagents_app::views::record_pane::record_action_id;
-use smithagents_app::views::run_sheet::{
+use helmsmith_app::views::changes::{changes_open_id, CHANGES_OLDER_ID, CHANGES_TRY_AGAIN_ID};
+use helmsmith_app::views::input_form::form_control_id;
+use helmsmith_app::views::rail::RAIL_CHANGES_ID;
+use helmsmith_app::views::record_pane::record_action_id;
+use helmsmith_app::views::run_sheet::{
     self, RUN_SHEET_APPROVE_ID, RUN_SHEET_CANCEL_RUN_ID, RUN_SHEET_SHOW_NEW_ID,
 };
-use smithagents_app::views::tool_table::mark_id;
-use smithagents_app::views::tool_view::{
+use helmsmith_app::views::tool_table::mark_id;
+use helmsmith_app::views::tool_view::{
     selection_action_id, tool_action_id, TOOL_SELECTION_CLEAR_ID,
 };
-use smithagents_client::ClientError;
-use smithagents_core::action::{ActionBatch, ActionRun, InputInfo, RequestBody, RunPlan};
+use helmsmith_client::ClientError;
+use helmsmith_protocol::action::{ActionBatch, ActionRun, InputInfo, RequestBody, RunPlan};
+use serde_json::json;
 
 /// Values no log line may hold. Every fixture of this file is built from them.
 const NEVER: [&str; 12] = [

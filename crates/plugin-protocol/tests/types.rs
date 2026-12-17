@@ -1,7 +1,7 @@
 use chrono::TimeZone;
+use helmsmith_plugin_protocol::*;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::json;
-use smithagents_plugin_protocol::*;
 
 fn item(id: &str) -> Item {
     Item::new(id, "t").with_fields(json!({}))
@@ -225,14 +225,14 @@ fn http_error_display() {
 fn the_crates_in_the_contract_are_named_through_it() {
     // A plugin that names these types through the protocol crate always has
     // the versions the contract was built with, whatever it depends on itself.
-    use smithagents_plugin_protocol::{chrono, semver, serde_json};
+    use helmsmith_plugin_protocol::{chrono, semver, serde_json};
 
     let item = Item::new("a", "A")
         .with_fields(serde_json::json!({}))
         .with_updated_at(Some(chrono::DateTime::<chrono::Utc>::UNIX_EPOCH));
     let page = SyncPage::new(vec![item]).with_done(true);
     assert_eq!(page.validate(), Ok(()));
-    let manifest = smithagents_plugin_protocol::Manifest::parse(
+    let manifest = helmsmith_plugin_protocol::Manifest::parse(
         "id = \"github\"\nname = \"GitHub\"\nversion = \"1.2.3\"\ncontract = 1\nhost = \"in-process\"\n",
     )
     .unwrap();

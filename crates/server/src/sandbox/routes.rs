@@ -2,12 +2,12 @@
 //! as its sign-in, through an inject route, as it is, or not at all. Names
 //! only: a value never passes through here.
 
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::sandbox::{
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::sandbox::{
     unplaced_reason, RouteHeader, RouteKind, SandboxKind, SecretRoute, UnplacedRoute,
 };
-pub use smithagents_core::sandbox::{BOX_ENV_ALLOWLIST, SBX_ENV_ALLOWLIST, SBX_LINUX_ENV};
-use smithagents_core::secrets::SignInRules;
+pub use helmsmith_protocol::sandbox::{BOX_ENV_ALLOWLIST, SBX_ENV_ALLOWLIST, SBX_LINUX_ENV};
+use helmsmith_protocol::secrets::SignInRules;
 
 /// Whether `name` is one box sets itself; see [`SandboxKind::sets_itself`].
 pub fn box_sets_itself(name: &str) -> bool {
@@ -152,8 +152,8 @@ fn place(kind: SandboxKind, name: &str, routes: &[SecretRoute], table: &mut Rout
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smithagents_core::sandbox::Unplaced;
-    use smithagents_core::secrets::{ProgramSignIn, CLAUDE_CODE_SIGN_IN};
+    use helmsmith_protocol::sandbox::Unplaced;
+    use helmsmith_protocol::secrets::{ProgramSignIn, CLAUDE_CODE_SIGN_IN};
 
     fn rules() -> SignInRules {
         SignInRules::new(vec![

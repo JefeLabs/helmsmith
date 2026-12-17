@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream, StreamExt};
-use smithagents_core::limits::TurnUsage;
+use helmsmith_protocol::limits::TurnUsage;
 
 use super::{
     Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
@@ -114,7 +114,7 @@ mod tests {
     use std::path::PathBuf;
     use std::time::Instant;
 
-    use smithagents_core::agent::AgentProgram;
+    use helmsmith_protocol::agent::AgentProgram;
 
     use super::*;
     use crate::secrets::AgentEnv;
@@ -130,7 +130,7 @@ mod tests {
             system_prompt_append: None,
             env: AgentEnv::default(),
             place: crate::harness::TurnPlace::Host,
-            mode: smithagents_core::agent::TurnMode::Agent,
+            mode: helmsmith_protocol::agent::TurnMode::Agent,
             copies: crate::harness::TurnCopies::default(),
         }
     }

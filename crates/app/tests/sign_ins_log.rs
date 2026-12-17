@@ -30,24 +30,24 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use serde_json::Value;
-use smithagents_app::app_state::AppStateStore;
-use smithagents_app::link::AssignError;
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::views::settings::{
+use helmsmith_app::app_state::AppStateStore;
+use helmsmith_app::link::AssignError;
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::views::settings::{
     interval_item_id, ASSIGN_FIELD_INPUT_ID, ASSIGN_HOW_ID, ASSIGN_SAVE_ID, SIGN_INS_CHECK_ALL_ID,
     SIGN_INS_INTERVAL_ID,
 };
-use smithagents_app::views::sign_ins::{
+use helmsmith_app::views::sign_ins::{
     assign_open_id, keep_it_id, renew_id, sign_in_check_id, sign_in_copy_id, sign_in_open_id,
     sign_out_cancel_id, sign_out_confirm_id, sign_out_open_id, try_again_id, SignInPlace,
 };
-use smithagents_app::views::workspaces::{CARD_SIGN_INS_ID, SIGN_INS_POPOVER_SETTINGS_ID};
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::program::ProgramsStatus;
-use smithagents_core::sign_ins::{SignInChoice, SignInHoldReason, SignInsOverview};
+use helmsmith_app::views::workspaces::{CARD_SIGN_INS_ID, SIGN_INS_POPOVER_SETTINGS_ID};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::sign_ins::{SignInChoice, SignInHoldReason, SignInsOverview};
+use serde_json::Value;
 
 /// How long a command may go unanswered in this test.
 const TIMEOUT: Duration = Duration::from_millis(200);

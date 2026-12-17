@@ -22,11 +22,11 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use chrono::{DateTime, Days, NaiveDate, NaiveTime, Utc};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::program::HoldReason;
+use helmsmith_protocol::secrets::SignInRules;
+use helmsmith_protocol::sign_ins::{Account, EndsBy, SignInState};
 use serde_json::Value;
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::program::HoldReason;
-use smithagents_core::secrets::SignInRules;
-use smithagents_core::sign_ins::{Account, EndsBy, SignInState};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
@@ -735,7 +735,7 @@ pub fn unusable_outcome(unusable: &Unusable, at: DateTime<Utc>) -> Checked {
 
 #[cfg(test)]
 mod tests {
-    use smithagents_core::secrets::{ProgramSignIn, SignInRule, CLAUDE_CODE_SIGN_IN};
+    use helmsmith_protocol::secrets::{ProgramSignIn, SignInRule, CLAUDE_CODE_SIGN_IN};
 
     use super::*;
 
@@ -1543,7 +1543,7 @@ mod tests {
             SignInRules::new(vec![ProgramSignIn::from_rule(AgentProgram::Codex, &codex)]).unwrap();
         let given = AgentEnv::new(vec![(
             "CODEX_API_KEY".into(),
-            smithagents_plugin_host::Secret::new("made-up-codex"),
+            helmsmith_plugin_host::Secret::new("made-up-codex"),
         )]);
         assert!(in_effect(&given, &rules).is_empty());
     }

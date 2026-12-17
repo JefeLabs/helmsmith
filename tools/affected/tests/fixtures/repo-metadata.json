@@ -2,7 +2,7 @@
   "workspace_root": "/path/to/repo",
   "packages": [
     {
-      "name": "smithagents-core",
+      "name": "helmsmith-protocol",
       "manifest_path": "/path/to/repo/crates/core/Cargo.toml",
       "features": {
         "schema": [
@@ -11,7 +11,7 @@
       },
       "dependencies": [
         {
-          "name": "smithagents-plugin-protocol",
+          "name": "helmsmith-plugin-protocol",
           "rename": null,
           "kind": null,
           "features": [],
@@ -21,17 +21,17 @@
       ]
     },
     {
-      "name": "smithagents-plugin-protocol",
+      "name": "helmsmith-plugin-protocol",
       "manifest_path": "/path/to/repo/crates/plugin-protocol/Cargo.toml",
       "features": {
         "test-util": [],
         "wasm-guest": [
-          "smithagents-plugin-sdk/wasm-guest"
+          "helmsmith-plugin-sdk/wasm-guest"
         ]
       },
       "dependencies": [
         {
-          "name": "smithagents-plugin-sdk",
+          "name": "helmsmith-plugin-sdk",
           "rename": null,
           "kind": null,
           "features": [],
@@ -41,7 +41,7 @@
       ]
     },
     {
-      "name": "smithagents-plugin-sdk",
+      "name": "helmsmith-plugin-sdk",
       "manifest_path": "/path/to/repo/crates/plugin-sdk/Cargo.toml",
       "features": {
         "wasm-guest": [
@@ -51,12 +51,12 @@
       "dependencies": []
     },
     {
-      "name": "smithagents-plugin-fixture",
+      "name": "helmsmith-plugin-fixture",
       "manifest_path": "/path/to/repo/plugins/fixture/Cargo.toml",
       "features": {},
       "dependencies": [
         {
-          "name": "smithagents-plugin-sdk",
+          "name": "helmsmith-plugin-sdk",
           "rename": null,
           "kind": null,
           "features": [],
@@ -66,12 +66,12 @@
       ]
     },
     {
-      "name": "smithagents-plugin-fixture-wasm",
+      "name": "helmsmith-plugin-fixture-wasm",
       "manifest_path": "/path/to/repo/plugins/fixture-wasm/Cargo.toml",
       "features": {},
       "dependencies": [
         {
-          "name": "smithagents-plugin-fixture",
+          "name": "helmsmith-plugin-fixture",
           "rename": null,
           "kind": null,
           "features": [],
@@ -79,7 +79,7 @@
           "path": "/path/to/repo/plugins/fixture"
         },
         {
-          "name": "smithagents-plugin-sdk",
+          "name": "helmsmith-plugin-sdk",
           "rename": null,
           "kind": null,
           "features": [
@@ -91,12 +91,12 @@
       ]
     },
     {
-      "name": "smithagents-plugin-fixture-wasm-fs",
+      "name": "helmsmith-plugin-fixture-wasm-fs",
       "manifest_path": "/path/to/repo/plugins/fixture-wasm-fs/Cargo.toml",
       "features": {},
       "dependencies": [
         {
-          "name": "smithagents-plugin-sdk",
+          "name": "helmsmith-plugin-sdk",
           "rename": null,
           "kind": null,
           "features": [
@@ -108,12 +108,12 @@
       ]
     },
     {
-      "name": "smithagents-plugin-github",
+      "name": "helmsmith-plugin-github",
       "manifest_path": "/path/to/repo/plugins/github/Cargo.toml",
       "features": {},
       "dependencies": [
         {
-          "name": "smithagents-plugin-sdk",
+          "name": "helmsmith-plugin-sdk",
           "rename": null,
           "kind": null,
           "features": [],
@@ -121,7 +121,7 @@
           "path": "/path/to/repo/crates/plugin-sdk"
         },
         {
-          "name": "smithagents-plugin-protocol",
+          "name": "helmsmith-plugin-protocol",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -131,12 +131,12 @@
       ]
     },
     {
-      "name": "smithagents-plugin-github-wasm",
+      "name": "helmsmith-plugin-github-wasm",
       "manifest_path": "/path/to/repo/plugins/github-wasm/Cargo.toml",
       "features": {},
       "dependencies": [
         {
-          "name": "smithagents-plugin-github",
+          "name": "helmsmith-plugin-github",
           "rename": null,
           "kind": null,
           "features": [],
@@ -144,7 +144,7 @@
           "path": "/path/to/repo/plugins/github"
         },
         {
-          "name": "smithagents-plugin-sdk",
+          "name": "helmsmith-plugin-sdk",
           "rename": null,
           "kind": null,
           "features": [
@@ -156,12 +156,12 @@
       ]
     },
     {
-      "name": "smithagents-plugin-workbrokr",
+      "name": "helmsmith-plugin-workbrokr",
       "manifest_path": "/path/to/repo/plugins/workbrokr/Cargo.toml",
       "features": {},
       "dependencies": [
         {
-          "name": "smithagents-plugin-protocol",
+          "name": "helmsmith-plugin-protocol",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -176,7 +176,7 @@
       "features": {},
       "dependencies": [
         {
-          "name": "smithagents-test-support",
+          "name": "helmsmith-test-support",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -191,7 +191,7 @@
       "features": {},
       "dependencies": [
         {
-          "name": "smithagents-core",
+          "name": "helmsmith-protocol",
           "rename": null,
           "kind": null,
           "features": [
@@ -208,7 +208,7 @@
       "features": {},
       "dependencies": [
         {
-          "name": "smithagents-ssh-options",
+          "name": "helmsmith-ssh-options",
           "rename": null,
           "kind": null,
           "features": [],
@@ -218,18 +218,18 @@
       ]
     },
     {
-      "name": "smithagents-ssh-options",
+      "name": "helmsmith-ssh-options",
       "manifest_path": "/path/to/repo/crates/ssh-options/Cargo.toml",
       "features": {},
       "dependencies": []
     },
     {
-      "name": "smithagents-plugins-tool",
+      "name": "helmsmith-plugins-tool",
       "manifest_path": "/path/to/repo/tools/plugins/Cargo.toml",
       "features": {},
       "dependencies": [
         {
-          "name": "smithagents-plugin-protocol",
+          "name": "helmsmith-plugin-protocol",
           "rename": null,
           "kind": null,
           "features": [],
@@ -239,12 +239,12 @@
       ]
     },
     {
-      "name": "smithagents-test-support",
+      "name": "helmsmith-test-support",
       "manifest_path": "/path/to/repo/tools/test-support/Cargo.toml",
       "features": {},
       "dependencies": [
         {
-          "name": "smithagents-client",
+          "name": "helmsmith-client",
           "rename": null,
           "kind": null,
           "features": [],
@@ -252,7 +252,7 @@
           "path": "/path/to/repo/crates/client"
         },
         {
-          "name": "smithagents-core",
+          "name": "helmsmith-protocol",
           "rename": null,
           "kind": null,
           "features": [],
@@ -262,12 +262,12 @@
       ]
     },
     {
-      "name": "smithagents-client",
+      "name": "helmsmith-client",
       "manifest_path": "/path/to/repo/crates/client/Cargo.toml",
       "features": {},
       "dependencies": [
         {
-          "name": "smithagents-core",
+          "name": "helmsmith-protocol",
           "rename": null,
           "kind": null,
           "features": [],
@@ -275,7 +275,7 @@
           "path": "/path/to/repo/crates/core"
         },
         {
-          "name": "smithagents-ssh-options",
+          "name": "helmsmith-ssh-options",
           "rename": null,
           "kind": null,
           "features": [],
@@ -283,7 +283,7 @@
           "path": "/path/to/repo/crates/ssh-options"
         },
         {
-          "name": "smithagents-plugin-host",
+          "name": "helmsmith-plugin-host",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -291,7 +291,7 @@
           "path": "/path/to/repo/crates/plugin-host"
         },
         {
-          "name": "smithagents-plugins-tool",
+          "name": "helmsmith-plugins-tool",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -299,7 +299,7 @@
           "path": "/path/to/repo/tools/plugins"
         },
         {
-          "name": "smithagents-test-support",
+          "name": "helmsmith-test-support",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -309,12 +309,12 @@
       ]
     },
     {
-      "name": "smithagents-plugin-host",
+      "name": "helmsmith-plugin-host",
       "manifest_path": "/path/to/repo/crates/plugin-host/Cargo.toml",
       "features": {},
       "dependencies": [
         {
-          "name": "smithagents-core",
+          "name": "helmsmith-protocol",
           "rename": null,
           "kind": null,
           "features": [],
@@ -322,7 +322,7 @@
           "path": "/path/to/repo/crates/core"
         },
         {
-          "name": "smithagents-plugin-protocol",
+          "name": "helmsmith-plugin-protocol",
           "rename": null,
           "kind": null,
           "features": [],
@@ -330,7 +330,7 @@
           "path": "/path/to/repo/crates/plugin-protocol"
         },
         {
-          "name": "smithagents-plugin-fixture",
+          "name": "helmsmith-plugin-fixture",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -338,7 +338,7 @@
           "path": "/path/to/repo/plugins/fixture"
         },
         {
-          "name": "smithagents-plugin-protocol",
+          "name": "helmsmith-plugin-protocol",
           "rename": null,
           "kind": "dev",
           "features": [
@@ -348,7 +348,7 @@
           "path": "/path/to/repo/crates/plugin-protocol"
         },
         {
-          "name": "smithagents-plugins-tool",
+          "name": "helmsmith-plugins-tool",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -363,7 +363,7 @@
       "features": {},
       "dependencies": [
         {
-          "name": "smithagents-theme",
+          "name": "helmsmith-theme",
           "rename": null,
           "kind": null,
           "features": [],
@@ -373,12 +373,12 @@
       ]
     },
     {
-      "name": "smithagents-theme",
+      "name": "helmsmith-theme",
       "manifest_path": "/path/to/repo/crates/theme/Cargo.toml",
       "features": {},
       "dependencies": [
         {
-          "name": "smithagents-core",
+          "name": "helmsmith-protocol",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -388,14 +388,14 @@
       ]
     },
     {
-      "name": "smithagents-server",
+      "name": "helmsmith-server",
       "manifest_path": "/path/to/repo/crates/server/Cargo.toml",
       "features": {
         "test-util": []
       },
       "dependencies": [
         {
-          "name": "smithagents-core",
+          "name": "helmsmith-protocol",
           "rename": null,
           "kind": null,
           "features": [],
@@ -403,7 +403,7 @@
           "path": "/path/to/repo/crates/core"
         },
         {
-          "name": "smithagents-plugin-host",
+          "name": "helmsmith-plugin-host",
           "rename": null,
           "kind": null,
           "features": [],
@@ -411,7 +411,7 @@
           "path": "/path/to/repo/crates/plugin-host"
         },
         {
-          "name": "smithagents-plugin-protocol",
+          "name": "helmsmith-plugin-protocol",
           "rename": null,
           "kind": null,
           "features": [],
@@ -419,7 +419,7 @@
           "path": "/path/to/repo/crates/plugin-protocol"
         },
         {
-          "name": "smithagents-client",
+          "name": "helmsmith-client",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -427,7 +427,7 @@
           "path": "/path/to/repo/crates/client"
         },
         {
-          "name": "smithagents-plugin-fixture",
+          "name": "helmsmith-plugin-fixture",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -435,7 +435,7 @@
           "path": "/path/to/repo/plugins/fixture"
         },
         {
-          "name": "smithagents-plugin-github",
+          "name": "helmsmith-plugin-github",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -443,7 +443,7 @@
           "path": "/path/to/repo/plugins/github"
         },
         {
-          "name": "smithagents-plugin-protocol",
+          "name": "helmsmith-plugin-protocol",
           "rename": null,
           "kind": "dev",
           "features": [
@@ -453,7 +453,7 @@
           "path": "/path/to/repo/crates/plugin-protocol"
         },
         {
-          "name": "smithagents-plugin-workbrokr",
+          "name": "helmsmith-plugin-workbrokr",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -461,7 +461,7 @@
           "path": "/path/to/repo/plugins/workbrokr"
         },
         {
-          "name": "smithagents-plugins-tool",
+          "name": "helmsmith-plugins-tool",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -469,7 +469,7 @@
           "path": "/path/to/repo/tools/plugins"
         },
         {
-          "name": "smithagents-server",
+          "name": "helmsmith-server",
           "rename": null,
           "kind": "dev",
           "features": [
@@ -479,7 +479,7 @@
           "path": "/path/to/repo/crates/server"
         },
         {
-          "name": "smithagents-test-support",
+          "name": "helmsmith-test-support",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -489,12 +489,12 @@
       ]
     },
     {
-      "name": "smithagentsd",
+      "name": "helmsmith-runtime",
       "manifest_path": "/path/to/repo/crates/smithagentsd/Cargo.toml",
       "features": {},
       "dependencies": [
         {
-          "name": "smithagents-core",
+          "name": "helmsmith-protocol",
           "rename": null,
           "kind": null,
           "features": [],
@@ -502,7 +502,7 @@
           "path": "/path/to/repo/crates/core"
         },
         {
-          "name": "smithagents-plugin-host",
+          "name": "helmsmith-plugin-host",
           "rename": null,
           "kind": null,
           "features": [],
@@ -510,7 +510,7 @@
           "path": "/path/to/repo/crates/plugin-host"
         },
         {
-          "name": "smithagents-server",
+          "name": "helmsmith-server",
           "rename": null,
           "kind": null,
           "features": [],
@@ -518,7 +518,7 @@
           "path": "/path/to/repo/crates/server"
         },
         {
-          "name": "smithagents-client",
+          "name": "helmsmith-client",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -526,7 +526,7 @@
           "path": "/path/to/repo/crates/client"
         },
         {
-          "name": "smithagents-test-support",
+          "name": "helmsmith-test-support",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -536,14 +536,14 @@
       ]
     },
     {
-      "name": "smithagents-app",
+      "name": "helmsmith-app",
       "manifest_path": "/path/to/repo/crates/app/Cargo.toml",
       "features": {
         "test-support": []
       },
       "dependencies": [
         {
-          "name": "smithagents-capture",
+          "name": "helmsmith-capture",
           "rename": null,
           "kind": null,
           "features": [],
@@ -551,7 +551,7 @@
           "path": "/path/to/repo/crates/capture"
         },
         {
-          "name": "smithagents-center-host",
+          "name": "helmsmith-center-host",
           "rename": null,
           "kind": null,
           "features": [],
@@ -559,7 +559,7 @@
           "path": "/path/to/repo/crates/center-host"
         },
         {
-          "name": "smithagents-client",
+          "name": "helmsmith-client",
           "rename": null,
           "kind": null,
           "features": [],
@@ -567,7 +567,7 @@
           "path": "/path/to/repo/crates/client"
         },
         {
-          "name": "smithagents-core",
+          "name": "helmsmith-protocol",
           "rename": null,
           "kind": null,
           "features": [],
@@ -575,7 +575,7 @@
           "path": "/path/to/repo/crates/core"
         },
         {
-          "name": "smithagents-theme",
+          "name": "helmsmith-theme",
           "rename": null,
           "kind": null,
           "features": [],
@@ -583,7 +583,7 @@
           "path": "/path/to/repo/crates/theme"
         },
         {
-          "name": "smithagents-app",
+          "name": "helmsmith-app",
           "rename": null,
           "kind": "dev",
           "features": [
@@ -593,7 +593,7 @@
           "path": "/path/to/repo/crates/app"
         },
         {
-          "name": "smithagents-plugin-host",
+          "name": "helmsmith-plugin-host",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -601,7 +601,7 @@
           "path": "/path/to/repo/crates/plugin-host"
         },
         {
-          "name": "smithagents-test-support",
+          "name": "helmsmith-test-support",
           "rename": null,
           "kind": "dev",
           "features": [],
@@ -611,18 +611,18 @@
       ]
     },
     {
-      "name": "smithagents-capture",
+      "name": "helmsmith-capture",
       "manifest_path": "/path/to/repo/crates/capture/Cargo.toml",
       "features": {},
       "dependencies": []
     },
     {
-      "name": "smithagents-center-host",
+      "name": "helmsmith-center-host",
       "manifest_path": "/path/to/repo/crates/center-host/Cargo.toml",
       "features": {},
       "dependencies": [
         {
-          "name": "smithagents-core",
+          "name": "helmsmith-protocol",
           "rename": null,
           "kind": null,
           "features": [],
@@ -630,7 +630,7 @@
           "path": "/path/to/repo/crates/core"
         },
         {
-          "name": "smithagents-theme",
+          "name": "helmsmith-theme",
           "rename": null,
           "kind": null,
           "features": [],
@@ -640,12 +640,12 @@
       ]
     },
     {
-      "name": "host-desktop",
+      "name": "helmsmith-desktop-app",
       "manifest_path": "/path/to/repo/crates/host-desktop/Cargo.toml",
       "features": {},
       "dependencies": [
         {
-          "name": "smithagents-app",
+          "name": "helmsmith-app",
           "rename": null,
           "kind": null,
           "features": [],
@@ -653,7 +653,7 @@
           "path": "/path/to/repo/crates/app"
         },
         {
-          "name": "smithagents-core",
+          "name": "helmsmith-protocol",
           "rename": null,
           "kind": null,
           "features": [],

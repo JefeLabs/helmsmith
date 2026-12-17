@@ -4,7 +4,7 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use smithagents_core::monitor::{Alert, Monitor};
+use helmsmith_protocol::monitor::{Alert, Monitor};
 
 /// What runs a monitor's operation when one of its alerts opens.
 #[async_trait]

@@ -17,18 +17,18 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use common::feedback::FakeCommands;
-use smithagents_core::plugin::{MissingCommand, PluginState, PluginStatus};
-use smithagents_plugin_host::{
+use helmsmith_plugin_host::{
     CallError, CallHandle, CommandRun, CommandRunError, CommandState, MissingReason, PluginRuntime,
     SecretSource, StaticSecrets,
 };
-use smithagents_plugin_protocol::{HostMode, Manifest, SyncPage, SyncRequest};
-use smithagents_server::events::EventBus;
-use smithagents_server::plugins::{
+use helmsmith_plugin_protocol::{HostMode, Manifest, SyncPage, SyncRequest};
+use helmsmith_protocol::plugin::{MissingCommand, PluginState, PluginStatus};
+use helmsmith_server::events::EventBus;
+use helmsmith_server::plugins::{
     embedded_first, embedded_plugins, LoadedPlugin, ManagerConfig, ManagerError, Origin,
     PluginBackend, PluginManager, FEEDBACK_PLUGIN_ID,
 };
-use smithagents_server::store::Store;
+use helmsmith_server::store::Store;
 use tempfile::TempDir;
 
 /// The text the daemon embeds.

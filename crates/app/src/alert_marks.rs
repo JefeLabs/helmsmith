@@ -13,8 +13,8 @@
 
 use std::collections::HashMap;
 
-use smithagents_core::monitor::{Alert, AlertLevel, Monitor, MonitorTarget};
-use smithagents_core::plugin::ToolInfo;
+use helmsmith_protocol::monitor::{Alert, AlertLevel, Monitor, MonitorTarget};
+use helmsmith_protocol::plugin::ToolInfo;
 
 use crate::alerts_vm::is_muted;
 pub use crate::alerts_vm::level_token;

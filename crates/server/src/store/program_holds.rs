@@ -1,6 +1,6 @@
 //! A program's hold: one row per held program, none when it is not held.
 
-use smithagents_core::agent::AgentProgram;
+use helmsmith_protocol::agent::AgentProgram;
 use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 
@@ -97,8 +97,8 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use smithagents_core::agent::AgentProgram;
-    use smithagents_core::program::HoldReason;
+    use helmsmith_protocol::agent::AgentProgram;
+    use helmsmith_protocol::program::HoldReason;
 
     use super::super::tests::t;
     use super::super::{Store, StoreError};

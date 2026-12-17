@@ -44,22 +44,22 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use serde_json::Value;
-use smithagents_core::agent::{MAX_BRANCH_BYTES, MAX_REPOSITORY_BYTES};
-use smithagents_core::event::EventKind;
-use smithagents_core::overrides::PluginVocabulary;
-use smithagents_core::plugin::{
-    Catalog, CatalogPlugin, ItemsPage, MissingCommand, PluginStatus, ToolInfo,
-};
-use smithagents_plugin_host::{
+use helmsmith_plugin_host::{
     CommandFinder, CommandRun, CommandRunError, CommandState, HostServices, HttpPolicy,
     InstallError, MiseInstaller, PluginRuntime, Secret, SecretSource, ServicesError, Unresolved,
 };
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     split_schema, stored_schema, CommandDecl, FieldType, Filter, FilterError, HostMode, IconDecl,
     Manifest, PromptOperationDecl, ResourceDecl, Role, Shape, SortDecl, SortDir, ToolDecl,
     BUILT_IN_FIELDS, FILTER_GRAMMAR,
 };
+use helmsmith_protocol::agent::{MAX_BRANCH_BYTES, MAX_REPOSITORY_BYTES};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::overrides::PluginVocabulary;
+use helmsmith_protocol::plugin::{
+    Catalog, CatalogPlugin, ItemsPage, MissingCommand, PluginStatus, ToolInfo,
+};
+use serde_json::Value;
 use tokio::sync::{watch, Notify, Semaphore};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -239,7 +239,7 @@ pub enum ManagerError {
     /// input names no stored record of its resource. It names a declared
     /// input at most, never a value or a key the caller sent.
     ///
-    /// [`InputError`]: smithagents_plugin_protocol::InputError
+    /// [`InputError`]: helmsmith_plugin_protocol::InputError
     #[error("{0}")]
     InvalidInputs(String),
     /// An open run of the action holds one of the records named.
@@ -254,7 +254,7 @@ pub enum ManagerError {
     NotCancellable,
     /// The run does not await a decision ([`ActionRun::approvable`]).
     ///
-    /// [`ActionRun::approvable`]: smithagents_core::action::ActionRun::approvable
+    /// [`ActionRun::approvable`]: helmsmith_protocol::action::ActionRun::approvable
     #[error("only a run that awaits a decision can be approved: a proposed run not yet approved, or a run in conflict that holds a new plan")]
     NotApprovable,
     /// An approval named no digest, or not the digest of the run's plan.
@@ -278,7 +278,7 @@ pub enum ManagerError {
     /// ([`OverrideError`]'s), which names a resource and a field or a place,
     /// never a label or a value.
     ///
-    /// [`OverrideError`]: smithagents_plugin_protocol::OverrideError
+    /// [`OverrideError`]: helmsmith_plugin_protocol::OverrideError
     #[error("{0}")]
     InvalidVocabulary(String),
     /// Saved and applied, but some resource's values could not be rebuilt.
@@ -1261,11 +1261,11 @@ impl PluginManager {
         &self,
         id: &str,
         command: &str,
-    ) -> Result<smithagents_core::plugin::InstallAnswer, ManagerError> {
+    ) -> Result<helmsmith_protocol::plugin::InstallAnswer, ManagerError> {
         let plugin = self.inner.plugin(id)?;
         let installed = commands::install(&self.inner, plugin, command).await?;
         let plugin = self.inner.publish_status(plugin).await;
-        Ok(smithagents_core::plugin::InstallAnswer { plugin, installed })
+        Ok(helmsmith_protocol::plugin::InstallAnswer { plugin, installed })
     }
 
     /// The plan of installing the built-in plugin `id`'s command `command`:
@@ -1278,7 +1278,7 @@ impl PluginManager {
         &self,
         id: &str,
         command: &str,
-    ) -> Result<smithagents_core::plugin::InstallPlan, ManagerError> {
+    ) -> Result<helmsmith_protocol::plugin::InstallPlan, ManagerError> {
         let plugin = self.inner.plugin(id)?;
         commands::plan(&self.inner, plugin, command).await
     }

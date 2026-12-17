@@ -51,11 +51,11 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
     Window,
 };
-use smithagents_client::LONG_OP_TOTAL_TIMEOUT;
-use smithagents_core::agent::{AgentProgram, Effort};
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::plugin::{InstallAnswer, InstallItem, InstallPlan};
-use smithagents_core::program::{ProgramStatus, ProgramsStatus};
+use helmsmith_client::LONG_OP_TOTAL_TIMEOUT;
+use helmsmith_protocol::agent::{AgentProgram, Effort};
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::plugin::{InstallAnswer, InstallItem, InstallPlan};
+use helmsmith_protocol::program::{ProgramStatus, ProgramsStatus};
 
 use super::agent_defaults::{
     menu_button, menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL,

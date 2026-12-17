@@ -418,7 +418,7 @@ pub const INVALID_ISOLATION: &str = "A folder is for a repository without source
 
 /// `AgentRole::is_model_name`: 1 to 100 ASCII letters, digits and `. _ : / @ [ ] -`, not starting with `-`.
 pub fn is_model_name(text: &str) -> bool {
-    smithagents_plugin_protocol::AgentRole::is_model_name(text)
+    helmsmith_plugin_protocol::AgentRole::is_model_name(text)
 }
 
 /// What a model that is not a model name ([`is_model_name`]) is refused with.

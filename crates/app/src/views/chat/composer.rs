@@ -20,7 +20,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
 };
-use smithagents_core::agent::{AgentPatch, Effort, TurnMode};
+use helmsmith_protocol::agent::{AgentPatch, Effort, TurnMode};
 
 use super::{
     COMPOSER_EFFORT_ID, COMPOSER_ID, COMPOSER_INPUT_ID, COMPOSER_MODEL_ID, COMPOSER_MODE_ID,

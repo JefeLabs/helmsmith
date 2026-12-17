@@ -21,8 +21,8 @@ use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use smithagents_core::secrets::{FileState, FileStatus};
-use smithagents_plugin_protocol::{CommandDecl, PluginId};
+use helmsmith_plugin_protocol::{CommandDecl, PluginId};
+use helmsmith_protocol::secrets::{FileState, FileStatus};
 use toml_edit::{DocumentMut, InlineTable, Item, Key, KeyMut, RawString, Table, TableLike, Value};
 
 use super::pointer::{is_reference, is_variable_name, Pointer};
@@ -1398,7 +1398,7 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
-    use smithagents_core::secrets::{FileState, FileStatus};
+    use helmsmith_protocol::secrets::{FileState, FileStatus};
 
     use super::*;
     use crate::test_log::Log;

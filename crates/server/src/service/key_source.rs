@@ -4,7 +4,7 @@
 //! ([`KeySource`]); the daemon keeps, in memory and by agent, the source of
 //! the agent's last Agent turn, and an Ask or Plan turn that read another
 //! source says so once in the chat, with
-//! [`smithagents_core::agent::KEY_SOURCE_NOTICE`].
+//! [`helmsmith_protocol::agent::KEY_SOURCE_NOTICE`].
 //!
 //! - **Once for each pair.** Once the notice was said for a kept source and
 //!   another, a later Ask or Plan turn under the same two says nothing. An
@@ -13,7 +13,7 @@
 //! - **A turn that found no sign-in at all** (an Ask or Plan turn whose only
 //!   refusal is no sign-in) did not sign in another way, so it never says the
 //!   notice. It says the reason alone,
-//!   [`smithagents_core::agent::SETTINGS_KEY_NOTICE`], once for the agent,
+//!   [`helmsmith_protocol::agent::SETTINGS_KEY_NOTICE`], once for the agent,
 //!   whether or not a source is kept: the line says where a key set in those
 //!   settings reaches, which is true however the Agent turns sign in. It is
 //!   said once more after an Agent turn replaces the kept source with
@@ -38,8 +38,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use smithagents_core::agent::{AgentProgram, TurnMode};
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::agent::{AgentProgram, TurnMode};
+use helmsmith_protocol::ids::AgentId;
 
 use crate::harness::KeySource;
 

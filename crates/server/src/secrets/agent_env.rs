@@ -11,14 +11,14 @@
 use std::fmt;
 
 use async_trait::async_trait;
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::secrets::SecretOrigin;
-use smithagents_plugin_host::Secret;
+use helmsmith_plugin_host::Secret;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::secrets::SecretOrigin;
 
 use crate::sign_ins::turn::TurnSignal;
 
 /// The route's sentence for a variable's name that is one of the daemon's
-/// ([`CommandDecl::is_reserved_env_name`](smithagents_plugin_protocol::CommandDecl::is_reserved_env_name)).
+/// ([`CommandDecl::is_reserved_env_name`](helmsmith_plugin_protocol::CommandDecl::is_reserved_env_name)).
 pub(crate) const RESERVED_VARIABLE: &str = "The names SMITHAGENTS_*, LD_*, DYLD_*, PATH and HOME \
                                             are the daemon's: an agent's variable cannot have one.";
 /// The route's sentence for a new variable beyond the 64 `[agent_env]` holds.

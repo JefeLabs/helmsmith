@@ -145,9 +145,9 @@ use crate::workspaces::{sign_in_folders, Place, RuntimeId, RuntimeRef, Workspace
 use check::Panel;
 use daemon_log::{LogPanel, LogState};
 use form::{Part, WorkspaceForm};
+use helmsmith_client::remote::{Asked, DaemonLog, InstallKind};
+use helmsmith_protocol::agent::Isolation;
 use remove::{confirm_remove, Removal};
-use smithagents_client::remote::{Asked, DaemonLog, InstallKind};
-use smithagents_core::agent::Isolation;
 
 /// Key context of the page, for its key bindings (Escape closes it, see
 /// [`crate::app_root::init`]).

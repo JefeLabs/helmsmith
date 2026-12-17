@@ -3,7 +3,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use smithagents_core::agent::Repo;
+use helmsmith_protocol::agent::Repo;
 
 use crate::store::UnitKey;
 
@@ -25,17 +25,17 @@ pub struct Paths {
 impl Paths {
     /// `SMITHAGENTS_HOME` when set and non-empty, else `~/.smithagents`
     /// (relative `.smithagents` if no home directory can be found). The rule
-    /// lives in `smithagents_core::daemon` so clients resolve the same home.
+    /// lives in `helmsmith_protocol::daemon` so clients resolve the same home.
     pub fn from_env() -> Paths {
         Paths {
-            home: smithagents_core::daemon::home_from_env(),
+            home: helmsmith_protocol::daemon::home_from_env(),
         }
     }
 
     #[cfg(test)]
     fn from_parts(override_home: Option<std::ffi::OsString>, user_home: Option<PathBuf>) -> Paths {
         Paths {
-            home: smithagents_core::daemon::resolve_home(override_home, user_home),
+            home: helmsmith_protocol::daemon::resolve_home(override_home, user_home),
         }
     }
 
@@ -93,7 +93,7 @@ impl Paths {
     /// The folder a container agent's row names as its `worktree_path`:
     /// `containers_dir()/<agent id>`. It is empty and is the container
     /// engine command's working folder; the agent's work is in a volume.
-    pub fn agent_container_dir(&self, id: smithagents_core::ids::AgentId) -> PathBuf {
+    pub fn agent_container_dir(&self, id: helmsmith_protocol::ids::AgentId) -> PathBuf {
         self.containers_dir().join(id.to_string())
     }
 
@@ -106,7 +106,7 @@ impl Paths {
     /// The folder a sandboxed worktree agent's row names as its
     /// `worktree_path`: `sandboxes_dir()/<agent id>`. It is empty and is where
     /// the tool's client runs; the agent's work is in the tool's own copy.
-    pub fn sandbox_agent_dir(&self, id: smithagents_core::ids::AgentId) -> PathBuf {
+    pub fn sandbox_agent_dir(&self, id: helmsmith_protocol::ids::AgentId) -> PathBuf {
         self.sandboxes_dir().join(id.to_string())
     }
 
@@ -118,7 +118,7 @@ impl Paths {
 
     /// The folder of the records file a call's agent reads:
     /// `operations_dir()/<call id>`, outside every worktree.
-    pub fn operation_call_dir(&self, id: smithagents_core::ids::OperationCallId) -> PathBuf {
+    pub fn operation_call_dir(&self, id: helmsmith_protocol::ids::OperationCallId) -> PathBuf {
         self.operations_dir().join(id.to_string())
     }
 
@@ -375,7 +375,7 @@ mod tests {
 
     #[test]
     fn a_container_agent_s_folder_is_under_containers() {
-        use smithagents_core::ids::AgentId;
+        use helmsmith_protocol::ids::AgentId;
         let paths = Paths {
             home: PathBuf::from("/state"),
         };
@@ -389,7 +389,7 @@ mod tests {
 
     #[test]
     fn sandbox_dirs_are_under_the_home() {
-        use smithagents_core::ids::AgentId;
+        use helmsmith_protocol::ids::AgentId;
         let paths = Paths {
             home: PathBuf::from("/path/to/home"),
         };
@@ -430,8 +430,8 @@ mod tests {
 
     #[test]
     fn a_repositorys_worktree_folder_carries_its_id() {
-        use smithagents_core::agent::SourceControl;
-        use smithagents_core::ids::RepoId;
+        use helmsmith_protocol::agent::SourceControl;
+        use helmsmith_protocol::ids::RepoId;
 
         let paths = Paths {
             home: PathBuf::from("/state"),

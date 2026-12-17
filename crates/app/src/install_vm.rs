@@ -6,7 +6,7 @@
 //!
 //! These are what a person says yes to and what they are told afterwards,
 //! so each is true of what
-//! [`run_install`](smithagents_client::remote::run_install) then does or
+//! [`run_install`](helmsmith_client::remote::run_install) then does or
 //! did:
 //! - a question names what will be changed and where: Install's says where
 //!   the daemon is put and that it starts there; Upgrade's, Reinstall's and
@@ -16,7 +16,7 @@
 //!   [`QuestionContext`] makes a question say less than the run can do:
 //!   where its fields contradict each other, it says the stronger thing,
 //!   and a run asked as if nothing ran there stops nothing when something
-//!   does (the library's [`Asked`](smithagents_client::remote::Asked));
+//!   does (the library's [`Asked`](helmsmith_client::remote::Asked));
 //! - every ending says what the run left, and no more than is known;
 //! - Cancel is offered only while "Copy the daemon" runs, and
 //!   [`CANCELLED_TEXT`] is said only of a copy the cancel ended.
@@ -35,11 +35,11 @@
 
 use std::time::Instant;
 
-use smithagents_client::remote::{
+use helmsmith_client::remote::{
     Asked, BundleRoots, DaemonLog, ForwardReason, InstallEvent, InstallKind, PathInUse,
     RemoteError, Step, StepNote, Unanswered,
 };
-use smithagents_core::daemon::{DaemonInfo, DaemonVersion};
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
 
 use crate::check_vm::{
     check_warnings, cleaned, elapsed_text, machine_text, CHECK_LABEL, EDIT_ON_OPEN_TEXT, SSH_STEP,

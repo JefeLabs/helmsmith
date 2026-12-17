@@ -21,7 +21,7 @@ use gpui_kit::{
     MouseDownEvent, MouseMoveEvent, ParentElement as _, Render, StatefulInteractiveElement as _,
     Styled as _, Subscription, Task, Window,
 };
-use smithagents_theme::regions::Part;
+use helmsmith_theme::regions::Part;
 
 use crate::feedback::text::HOLD;
 use crate::shell_state::{AppearanceState, ChromeState, RightView};

@@ -33,21 +33,21 @@ use gpui_kit::{
     point, px, AppContext as _, Background, Bounds, Entity, Hsla, Keystroke, Pixels, Point, Quad,
     Role, TestAppContext, WindowHandle,
 };
-use smithagents_app::app_state::AppStateStore;
-use smithagents_app::link::{AgentCommands, LinkError};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::settings::AppSettingsStore;
-use smithagents_app::shell::{Shell, ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL};
-use smithagents_app::shell_state::{ShellEvent, ShellState};
-use smithagents_app::theme_adapter::{part_color, region_colors, srgb_to_hsla, Region};
-use smithagents_app::view_models::{
+use helmsmith_app::app_state::AppStateStore;
+use helmsmith_app::link::{AgentCommands, LinkError};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::settings::AppSettingsStore;
+use helmsmith_app::shell::{Shell, ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL};
+use helmsmith_app::shell_state::{ShellEvent, ShellState};
+use helmsmith_app::theme_adapter::{part_color, region_colors, srgb_to_hsla, Region};
+use helmsmith_app::view_models::{
     SettingsSection, StatusKind, ABSOLUTE_PATH_TEXT, CLONE_UNSUPPORTED_TEXT, DAEMON_SILENT_TEXT,
     NO_REPOS_TEXT,
 };
-use smithagents_app::views::agents::NEW_AGENT_NOTE_ID;
-use smithagents_app::views::rail::{RailEntry, RAIL_ID};
-use smithagents_app::views::settings::REPO_PATH_LABEL_ID;
-use smithagents_app::views::settings::{
+use helmsmith_app::views::agents::NEW_AGENT_NOTE_ID;
+use helmsmith_app::views::rail::{RailEntry, RAIL_ID};
+use helmsmith_app::views::settings::REPO_PATH_LABEL_ID;
+use helmsmith_app::views::settings::{
     picture_half_id, picture_part_id, repo_host_id, repo_row_id, repo_source_control_id,
     repo_switch_error_id, repo_switch_id, section_header_id, section_id, theme_card_id,
     PicturePart, ADD_CHOICES_ID, ADD_CHOICES_LABEL, ADD_REPO_ID, BROWSE_REPO_ID, FONT_LABEL,
@@ -57,17 +57,17 @@ use smithagents_app::views::settings::{
     THEME_OPTIONS_ID, THEME_SYSTEM_LINE_ID, TURN_OFF_CANCEL_ID, TURN_OFF_CONFIRM_ID,
     TURN_OFF_DESCRIPTION_ID, TURN_OFF_TITLE_ID,
 };
-use smithagents_client::ClientError;
-use smithagents_core::agent::{
+use helmsmith_client::ClientError;
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, DeliverAnswer, Isolation, Repo, SourceControl,
 };
-use smithagents_core::daemon::HostInfo;
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::sandbox::SandboxChoice;
-use smithagents_theme::native::NativeTheme;
-use smithagents_theme::regions::{soften, Part, RegionColors};
-use smithagents_theme::state::{AppearanceSettings, SidePaneText, ThemeChoice};
-use smithagents_theme::tokens::{Appearance, ThemeSet};
+use helmsmith_protocol::daemon::HostInfo;
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::sandbox::SandboxChoice;
+use helmsmith_theme::native::NativeTheme;
+use helmsmith_theme::regions::{soften, Part, RegionColors};
+use helmsmith_theme::state::{AppearanceSettings, SidePaneText, ThemeChoice};
+use helmsmith_theme::tokens::{Appearance, ThemeSet};
 
 /// Commands that record each add. An add answers with the next queued
 /// result, or waits until the test answers it (or forever).

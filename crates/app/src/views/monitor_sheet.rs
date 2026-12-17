@@ -41,7 +41,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, TestSupportExt as _, WeakEntity, Window,
 };
-use smithagents_core::monitor::MonitorKind;
+use helmsmith_protocol::monitor::MonitorKind;
 
 use crate::form_vm::Entry;
 use crate::model::{Action, Connection};
@@ -281,7 +281,7 @@ impl MonitorSheet {
 
     fn finished(
         &mut self,
-        outcome: CommandOutcome<smithagents_core::monitor::Monitor>,
+        outcome: CommandOutcome<helmsmith_protocol::monitor::Monitor>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

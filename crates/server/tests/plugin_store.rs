@@ -4,12 +4,12 @@ use std::ops::Deref;
 use std::path::PathBuf;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use serde_json::{json, Value};
-use smithagents_core::plugin::ItemsPage;
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     Filter, Item, Manifest, ResourceDecl, SortDecl, SortDir, SyncPage,
 };
-use smithagents_server::store::{Applied, ItemsQuery, PluginConfig, Store, StoreError, SyncState};
+use helmsmith_protocol::plugin::ItemsPage;
+use helmsmith_server::store::{Applied, ItemsQuery, PluginConfig, Store, StoreError, SyncState};
+use serde_json::{json, Value};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 use sqlx::{ConnectOptions, Connection};
 
@@ -3113,7 +3113,7 @@ async fn upgrading_pre_split_database_drops_legacy_cache_tables_and_keeps_durabl
             .bind(repo_id)
             .bind("/repos/legacy")
             .bind(
-                serde_json::to_string(&smithagents_core::agent::SourceControl::Git {
+                serde_json::to_string(&helmsmith_protocol::agent::SourceControl::Git {
                     default_branch: "main".into(),
                 })
                 .unwrap(),
@@ -3133,9 +3133,9 @@ async fn upgrading_pre_split_database_drops_legacy_cache_tables_and_keeps_durabl
         .bind(r#"{"kind":"review"}"#)
         .bind(r#"{"source":"text","text":"seed"}"#)
         .bind(
-            serde_json::to_string(&smithagents_core::intent::Content {
+            serde_json::to_string(&helmsmith_protocol::intent::Content {
                 title: "Keep".into(),
-                kind: smithagents_core::intent::IntentKind::Bug,
+                kind: helmsmith_protocol::intent::IntentKind::Bug,
                 current_behavior: "b".into(),
                 questions: vec![],
                 preconditions: vec![],

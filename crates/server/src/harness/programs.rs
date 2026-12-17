@@ -15,10 +15,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use smithagents_core::agent::{
+use helmsmith_protocol::agent::{
     is_model_name, AgentProgram, TurnMode, MODE_UNAVAILABLE, MODE_UNSUPPORTED,
 };
-use smithagents_core::sandbox::SandboxKind;
+use helmsmith_protocol::sandbox::SandboxKind;
 
 use super::agy::{place_refusal, AgyHarness};
 use super::claude::ClaudeCodeHarness;
@@ -350,7 +350,7 @@ mod tests {
         use crate::paths::Paths;
         use crate::plugins::{embedded_plugins, ManagerConfig, PluginManager};
         use crate::store::Store;
-        use smithagents_plugin_host::{CommandFinder, StaticSecrets};
+        use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
 
         const PROCESS_ONLY: &str = "CARGO_MANIFEST_DIR";
         assert!(
@@ -362,12 +362,12 @@ mod tests {
         std::fs::create_dir(tmp.path().join("cwd")).unwrap();
         let quoted =
             |path: &std::path::Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
-        let agy = smithagents_test_support::shell_script(
+        let agy = helmsmith_test_support::shell_script(
             &tmp.path().join("agy"),
             &format!(
                 "export FAKE_AGY_ENV_NAMES_FILE={}\nexec {} \"$@\"",
                 quoted(&names),
-                quoted(&smithagents_test_support::fake_agy())
+                quoted(&helmsmith_test_support::fake_agy())
             ),
         );
         let manager = PluginManager::start(

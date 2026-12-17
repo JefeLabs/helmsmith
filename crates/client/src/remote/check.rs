@@ -10,7 +10,7 @@
 
 use std::cmp::Ordering;
 
-use smithagents_core::daemon::{DaemonInfo, DaemonVersion};
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
 
 use super::error::RemoteError;
 
@@ -232,7 +232,7 @@ mod tests {
         ACTIVATE_SCRIPT, CHECK_SCRIPT, COPY_SCRIPT, LOG_SCRIPT, MACHINE_SCRIPT,
         OWN_CONNECTION_SCRIPT, START_SCRIPT, STOP_SCRIPT, TOOLS_SCRIPT,
     };
-    use smithagents_core::daemon::{Fingerprint, TlsEndpoint};
+    use helmsmith_protocol::daemon::{Fingerprint, TlsEndpoint};
 
     /// A check's answer as the script prints it, each line replaced by the
     /// one given for its key, or left out when that is `None`.

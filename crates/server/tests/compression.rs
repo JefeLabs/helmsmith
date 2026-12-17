@@ -13,32 +13,32 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use futures::StreamExt;
-use http_body_util::BodyExt;
-use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
-use smithagents_client::Client;
-use smithagents_core::agent::AddSourceControl;
-use smithagents_core::daemon::DaemonInfo;
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::AgentId;
-use smithagents_plugin_host::{
+use helmsmith_client::Client;
+use helmsmith_plugin_host::{
     build_target, CallPurpose, HostServices, HttpPolicy, MiseInstaller, MiseRelease, StaticSecrets,
     MISE_VERSION,
 };
-use smithagents_plugin_protocol::{Auth, HttpError, HttpRequest, Manifest};
-use smithagents_server::api::{https_router, router, AppState};
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::feedback::FeedbackService;
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::harness::HarnessEvent;
-use smithagents_server::intents::{IntentService, IntentServiceConfig};
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{ManagerConfig, PluginManager};
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::secrets::SecretsService;
-use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::Store;
-use smithagents_server::tasks::TaskScope;
+use helmsmith_plugin_protocol::{Auth, HttpError, HttpRequest, Manifest};
+use helmsmith_protocol::agent::AddSourceControl;
+use helmsmith_protocol::daemon::DaemonInfo;
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_server::api::{https_router, router, AppState};
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::feedback::FeedbackService;
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::harness::HarnessEvent;
+use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{ManagerConfig, PluginManager};
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::secrets::SecretsService;
+use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::Store;
+use helmsmith_server::tasks::TaskScope;
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -92,7 +92,7 @@ async fn build_state(tmp: &TempDir, harness: FakeHarness) -> AppState {
     let secrets = SecretsService::new(
         &paths,
         &[],
-        smithagents_plugin_host::CommandFinder::new(Vec::new()),
+        helmsmith_plugin_host::CommandFinder::new(Vec::new()),
         bus.clone(),
         None,
     );
@@ -248,7 +248,7 @@ async fn daemon_compresses_large_json_with_gzip_and_zstd_and_client_decompresses
         );
     }
 
-    // End-to-end daemon <-> smithagents_client::Client roundtrip over TCP.
+    // End-to-end daemon <-> helmsmith_client::Client roundtrip over TCP.
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let app = router(state);
@@ -407,9 +407,9 @@ async fn chat_sse_stream_is_uncompressed_and_unbuffered_over_tcp() {
 
 #[tokio::test]
 async fn plugin_host_survives_cargo_feature_unification_with_client() {
-    // `smithagents-client` is a dev-dependency of `smithagents-server`, so Cargo
+    // `helmsmith-client` is a dev-dependency of `helmsmith-server`, so Cargo
     // feature unification enables `reqwest/gzip` and `reqwest/zstd` in this
-    // build alongside `smithagents-plugin-host`.
+    // build alongside `helmsmith-plugin-host`.
     const SECRET: &str = "unif-5ecret-token-123";
     let received: Arc<Mutex<Vec<HeaderMap>>> = Arc::default();
 

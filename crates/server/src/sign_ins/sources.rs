@@ -15,12 +15,12 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::ids::AgentId;
-use smithagents_core::program::HoldReason;
-use smithagents_core::secrets::{SecretOrigin, SecretsOverview, SignInRules};
-use smithagents_core::sign_ins::{SignIn, SignInChoice, SignInState};
-use smithagents_plugin_host::{CommandRunError, Secret};
+use helmsmith_plugin_host::{CommandRunError, Secret};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::program::HoldReason;
+use helmsmith_protocol::secrets::{SecretOrigin, SecretsOverview, SignInRules};
+use helmsmith_protocol::sign_ins::{SignIn, SignInChoice, SignInState};
 
 use super::agy;
 use super::assignment::{digest, under, Origin};
@@ -825,7 +825,7 @@ impl SignInSources for DaemonSources {
 
 #[cfg(test)]
 mod tests {
-    use smithagents_core::secrets::ProgramSignIn;
+    use helmsmith_protocol::secrets::ProgramSignIn;
 
     use super::*;
 

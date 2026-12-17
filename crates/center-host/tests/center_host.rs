@@ -1,7 +1,7 @@
+use helmsmith_center_host::*;
+use helmsmith_theme::state::ThemeState;
+use helmsmith_theme::tokens::Appearance;
 use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
-use smithagents_center_host::*;
-use smithagents_theme::state::ThemeState;
-use smithagents_theme::tokens::Appearance;
 use std::process::Command;
 
 fn theme() -> ThemeState {
@@ -457,7 +457,7 @@ impl CenterTabHost for Minimal {
     fn close(&mut self, _: TabId) {}
     fn show(&mut self, _: TabId) {}
     fn set_bounds(&mut self, _: PixelRect) {}
-    fn push_theme(&mut self, _: &smithagents_theme::state::ThemeState) {}
+    fn push_theme(&mut self, _: &helmsmith_theme::state::ThemeState) {}
     fn open_external(&mut self, _: &ExternalUrl) {}
 }
 
@@ -467,7 +467,7 @@ fn shutdown_has_a_default_that_does_nothing() {
     assert!(!host.supports_native_hide());
     host.set_hidden(true);
     let event = TabEvent::AgentClosed {
-        agent_id: smithagents_core::ids::AgentId::new(),
+        agent_id: helmsmith_protocol::ids::AgentId::new(),
     };
     host.push_event(TabId(1), &event);
     host.shutdown();
@@ -476,7 +476,7 @@ fn shutdown_has_a_default_that_does_nothing() {
 #[test]
 fn event_push_script_evaluates_with_and_without_hook() {
     let event = TabEvent::AgentClosed {
-        agent_id: smithagents_core::ids::AgentId::new(),
+        agent_id: helmsmith_protocol::ids::AgentId::new(),
     };
     let js = event_push_script(&event);
     assert!(!js.contains("</script"));

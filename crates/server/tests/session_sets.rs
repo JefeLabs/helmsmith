@@ -6,11 +6,11 @@
 mod common;
 
 use axum::http::StatusCode;
-use smithagents_core::agent::{Agent, AgentCopy, AgentProgram};
-use smithagents_server::copy_settings::LOCAL_SETTINGS;
-use smithagents_server::git;
-use smithagents_server::harness::TurnCopies;
-use smithagents_server::store::UnitKey;
+use helmsmith_protocol::agent::{Agent, AgentCopy, AgentProgram};
+use helmsmith_server::copy_settings::LOCAL_SETTINGS;
+use helmsmith_server::git;
+use helmsmith_server::harness::TurnCopies;
+use helmsmith_server::store::UnitKey;
 
 use common::logs::logs;
 use common::scratch_git;
@@ -393,7 +393,7 @@ async fn a_chat_agent_from_a_branch_cuts_its_primary_from_that_branch() {
 /// ([`common::sets::plant_canaries`]). With `writer`, a closed agent row in that sandbox on
 /// `feature` says who wrote it. Answers the world, the canaries and the agent.
 async fn agent_from_a_planted_branch(
-    writer: Option<smithagents_core::sandbox::AgentSandbox>,
+    writer: Option<helmsmith_protocol::sandbox::AgentSandbox>,
 ) -> (SetFx, common::sets::Canaries, Agent) {
     let fx = SetFx::new().await;
     let web = fx.repo("shop-web").await;
@@ -436,8 +436,8 @@ async fn agent_from_a_planted_branch(
 #[tokio::test]
 async fn an_agent_from_a_branch_a_docker_sandboxes_agent_wrote_runs_no_hook_or_filter() {
     let (fx, canaries, _) =
-        agent_from_a_planted_branch(Some(smithagents_core::sandbox::AgentSandbox {
-            provider: smithagents_core::sandbox::SandboxKind::DockerSandboxes,
+        agent_from_a_planted_branch(Some(helmsmith_protocol::sandbox::AgentSandbox {
+            provider: helmsmith_protocol::sandbox::SandboxKind::DockerSandboxes,
             policy: None,
         }))
         .await;

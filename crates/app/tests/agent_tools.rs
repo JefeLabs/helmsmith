@@ -29,45 +29,45 @@ use gpui_kit::{
     Empty, Entity, Hsla, IntoElement, Pixels, Point, Render, Role, ScaledPixels, TestAppContext,
     Window, WindowBounds, WindowHandle, WindowOptions,
 };
-use smithagents_app::agent_tools_vm::{
+use helmsmith_app::agent_tools_vm::{
     AgentTool, ToolLight, CHANGES_CUT, COPY_FOLDER, COPY_GONE, COPY_TIMED_OUT, COPY_UNREADABLE,
     FOLDER_CUT, NO_AGENT, NO_CHANGES, NO_INTENT, NO_SOURCE_CONTROL, OPEN_IN_INTENTS, READ_FAILED,
     REFRESH, UNAVAILABLE,
 };
-use smithagents_app::app_state::{AppState, AppStateStore};
-use smithagents_app::intent_vm::{intent_state_label, kind_label};
-use smithagents_app::layout_store::MIN_WINDOW_SIZE;
-use smithagents_app::link::LinkError;
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::shell::{
+use helmsmith_app::app_state::{AppState, AppStateStore};
+use helmsmith_app::intent_vm::{intent_state_label, kind_label};
+use helmsmith_app::layout_store::MIN_WINDOW_SIZE;
+use helmsmith_app::link::LinkError;
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::shell::{
     Shell, ShellOptions, AGENT_INTENT_PANEL, CHANGED_FILES_PANEL, FILES_PANEL,
 };
-use smithagents_app::shell_state::{ShellServices, ShellState};
-use smithagents_app::theme_adapter::{agent_accent, srgb_to_hsla};
-use smithagents_app::tools_vm::tool_button_id;
-use smithagents_app::views::agent_tools::{
+use helmsmith_app::shell_state::{ShellServices, ShellState};
+use helmsmith_app::theme_adapter::{agent_accent, srgb_to_hsla};
+use helmsmith_app::tools_vm::tool_button_id;
+use helmsmith_app::views::agent_tools::{
     tool_shown, ChangedFilesPanel, FilesPanel, IntentToolPanel, AGENT_INTENT_BAR_ID,
     AGENT_INTENT_BODY_ID, AGENT_INTENT_OPEN_ID, AGENT_INTENT_SENTENCE_ID, CHANGED_FILES_BAR_ID,
     CHANGED_FILES_COPY_ID, CHANGED_FILES_COPY_NOTE_ID, CHANGED_FILES_REFRESH_ID,
     CHANGED_FILES_SENTENCE_ID, CHANGED_FILES_TITLE_ID, FILES_BAR_ID, FILES_REFRESH_ID,
     FILES_SENTENCE_ID, FILES_TITLE_ID,
 };
-use smithagents_app::views::chat_panel::chat_content_id;
-use smithagents_app::views::intents::{
+use helmsmith_app::views::chat_panel::chat_content_id;
+use helmsmith_app::views::intents::{
     Screen, DETAIL_KIND_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID,
 };
-use smithagents_app::views::rail::{
+use helmsmith_app::views::rail::{
     rail, AgentToolButton, AlertsButton, ChangesButton, RailEntry, RAIL_TOOLS_ID,
 };
-use smithagents_core::agent::{Agent, AgentCopy, AgentState, Isolation, Repo, SourceControl};
-use smithagents_core::agent_files::{
+use helmsmith_protocol::agent::{Agent, AgentCopy, AgentState, Isolation, Repo, SourceControl};
+use helmsmith_protocol::agent_files::{
     AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, EntryKind, FolderEntry,
     FolderListing,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::intent::{Intent, IntentKind, IntentState, Phase};
-use smithagents_core::palette::AgentColor;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::intent::{Intent, IntentKind, IntentState, Phase};
+use helmsmith_protocol::palette::AgentColor;
 
 /// A repository under Git on `main`, or a plain folder.
 fn repo(git: bool) -> Repo {

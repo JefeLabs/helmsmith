@@ -22,10 +22,10 @@ use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashSet};
 use std::mem::discriminant;
 
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::{AgentId, AlertId, OperationCallId};
-use smithagents_core::plugin::PluginStatus;
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::{AgentId, AlertId, OperationCallId};
+use helmsmith_protocol::plugin::PluginStatus;
+use helmsmith_protocol::prompt_operation::{
     CallStarter, CallState, MonitorFollowUp, OperationCall, OperationCaps, PromptOperation,
     PromptOperationOrigin,
 };

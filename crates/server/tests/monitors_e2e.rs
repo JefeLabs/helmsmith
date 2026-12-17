@@ -13,15 +13,15 @@ use std::future::Future;
 use std::time::{Duration, Instant};
 
 use futures::{Stream, StreamExt};
-use serde_json::json;
-use smithagents_client::{AlertFilter, AlertStates, Client, EventStreamError};
-use smithagents_core::daemon::read_lockfile;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::monitor::{
+use helmsmith_client::{AlertFilter, AlertStates, Client, EventStreamError};
+use helmsmith_plugin_workbrokr::{MANIFEST, PLUGIN_ID};
+use helmsmith_protocol::daemon::read_lockfile;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::monitor::{
     Alert, AlertLevel, AlertState, Monitor, MonitorKind, MonitorState, MonitorTarget, NewMonitor,
 };
-use smithagents_core::plugin::PluginStatus;
-use smithagents_plugin_workbrokr::{MANIFEST, PLUGIN_ID};
+use helmsmith_protocol::plugin::PluginStatus;
+use serde_json::json;
 
 use copied_daemon::{CopiedDaemon, PATIENCE};
 use work_standin::StandIn;

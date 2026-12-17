@@ -15,7 +15,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use smithagents_client::remote::{
+use helmsmith_client::remote::{
     parse_address, quote, write_tar, Bundle, Destination, InvalidRemote, RemoteConfig, RemoteError,
     RemoteHome, Route, Script, ShellWord, Ssh,
 };

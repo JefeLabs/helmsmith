@@ -4,16 +4,16 @@
 use std::ops::RangeInclusive;
 
 use chrono::{DateTime, FixedOffset, Utc};
-use smithagents_client::ClientError;
-use smithagents_core::agent::{Agent, AgentProgram, AgentState, Repo};
-use smithagents_core::ids::{IntentId, ItemId, RepoId};
-use smithagents_core::intent::{
+use helmsmith_client::ClientError;
+use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, Repo};
+use helmsmith_protocol::ids::{IntentId, ItemId, RepoId};
+use helmsmith_protocol::intent::{
     Answer, Content, Intent, IntentKind, IntentState, Item, ItemStatus, Phase, Question,
 };
-use smithagents_core::limits::LimitsStatus;
-use smithagents_core::program::ProgramsStatus;
-use smithagents_core::sign_ins::SignInsOverview;
-use smithagents_core::text;
+use helmsmith_protocol::limits::LimitsStatus;
+use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::sign_ins::SignInsOverview;
+use helmsmith_protocol::text;
 
 use crate::limits_vm::{hold_for, hold_reason, LocalZone};
 use crate::link::LinkError;

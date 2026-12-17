@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::time::Duration;
 
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::secrets::SignInRules;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::secrets::SignInRules;
 use tokio::process::Command;
 
 use crate::secrets::AgentEnv;
@@ -18,7 +18,7 @@ use crate::secrets::GitCredential;
 
 /// Set last on every agent program's process: a program that is a mise shim
 /// never installs. The plugin host's own pair, so the two cannot differ.
-pub(crate) const NO_MISE_INSTALL_ON_RUN: (&str, &str) = smithagents_plugin_host::NO_AUTO_INSTALL;
+pub(crate) const NO_MISE_INSTALL_ON_RUN: (&str, &str) = helmsmith_plugin_host::NO_AUTO_INSTALL;
 
 /// The longest a process group that was asked to stop ([`GroupKiller::stop`])
 /// gets before it is killed: enough for git to remove its lock files and for
@@ -209,7 +209,7 @@ pub(crate) fn engine_process_env(
     let allowed = |name: &OsString| {
         ENGINE_ENV_ALLOWLIST
             .iter()
-            .chain(smithagents_plugin_host::PLATFORM_ENV_ALLOWLIST)
+            .chain(helmsmith_plugin_host::PLATFORM_ENV_ALLOWLIST)
             .any(|known| known.as_bytes() == name.as_encoded_bytes())
     };
     snapshot
@@ -334,7 +334,7 @@ pub(crate) fn git_env(credential: Option<&GitCredential>) -> ContainerEnv {
 pub(crate) fn is_engine_name(name: &str) -> bool {
     ENGINE_ENV_ALLOWLIST
         .iter()
-        .chain(smithagents_plugin_host::PLATFORM_ENV_ALLOWLIST)
+        .chain(helmsmith_plugin_host::PLATFORM_ENV_ALLOWLIST)
         .any(|known| *known == name)
 }
 
@@ -457,10 +457,10 @@ mod tests {
     use std::collections::HashMap;
     use std::ffi::{OsStr, OsString};
 
-    use smithagents_core::secrets::{
+    use helmsmith_plugin_host::Secret;
+    use helmsmith_protocol::secrets::{
         ProgramSignIn, SignInRule, CLAUDE_CODE_SIGN_IN, CLAUDE_CODE_SIGN_IN_VARIABLES,
     };
-    use smithagents_plugin_host::Secret;
 
     use super::*;
     use crate::secrets::AgentEnv;
@@ -997,17 +997,17 @@ mod tests {
             OsStr::new("unix:///path/to/docker.sock")
         );
         let platform = engine_process_env(
-            smithagents_plugin_host::PLATFORM_ENV_ALLOWLIST
+            helmsmith_plugin_host::PLATFORM_ENV_ALLOWLIST
                 .iter()
                 .map(|n| (OsString::from(n), OsString::from("v"))),
         );
         assert_eq!(
             platform.len(),
-            smithagents_plugin_host::PLATFORM_ENV_ALLOWLIST.len()
+            helmsmith_plugin_host::PLATFORM_ENV_ALLOWLIST.len()
         );
         assert!(ENGINE_ENV_ALLOWLIST
             .iter()
-            .chain(smithagents_plugin_host::PLATFORM_ENV_ALLOWLIST)
+            .chain(helmsmith_plugin_host::PLATFORM_ENV_ALLOWLIST)
             .all(|n| !n.starts_with("SMITHAGENTS_")));
         assert!(engine_process_env(Vec::new()).is_empty());
     }

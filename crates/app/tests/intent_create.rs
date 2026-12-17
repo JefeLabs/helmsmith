@@ -18,27 +18,27 @@ use gpui_kit::base::Root;
 use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, ElementId, Entity, Keystroke, Role, TestAppContext, WindowHandle};
-use smithagents_app::intent_vm::KIND_CHOICES;
-use smithagents_app::model::{Action, ShellModel};
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::views::intents::{
+use helmsmith_app::intent_vm::KIND_CHOICES;
+use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::views::intents::{
     also_works_in_item_id, create_repo_item_id, kind_row_id, Busy, IntentsPane, Screen,
     ALSO_WORKS_IN_ID, CREATE_CLOSE_ID, CREATE_INPUT_ID, CREATE_REPO_ID, CREATE_SCREEN_ID,
     DETAIL_BACK_ID, INTENTS_NEW_ID, INTENT_ERROR_ID, KIND_DESCRIPTION_ID, KIND_SHORTCUT_ID,
     KIND_TITLE_ID,
 };
-use smithagents_app::views::rail::RailEntry;
-use smithagents_app::views::settings::SETTINGS_TITLE_ID;
-use smithagents_app::working_copies_vm::ALSO_WORKS_IN;
-use smithagents_core::agent::{Isolation, Repo, SourceControl};
-use smithagents_core::feedback::FeedbackSettings;
-use smithagents_core::ids::RepoId;
-use smithagents_core::intent::{
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::views::settings::SETTINGS_TITLE_ID;
+use helmsmith_app::working_copies_vm::ALSO_WORKS_IN;
+use helmsmith_protocol::agent::{Isolation, Repo, SourceControl};
+use helmsmith_protocol::feedback::FeedbackSettings;
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::intent::{
     AgentDefaults, CreateIntentRequest, IntentKind, IntentState, IsolationSettings, Phase,
     SeedInput,
 };
-use smithagents_core::sandbox::SandboxKind;
+use helmsmith_protocol::sandbox::SandboxKind;
 
 /// The text box's accessible name.
 const TEXT_LABEL: &str = "Describe what you want";

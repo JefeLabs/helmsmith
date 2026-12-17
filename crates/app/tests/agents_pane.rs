@@ -37,21 +37,21 @@ use gpui_kit::{
     point, px, AppContext as _, Background, Bounds, ElementId, Entity, Hsla, MouseButton, Pixels,
     Quad, Role, ScrollDelta, TestAppContext, WindowHandle,
 };
-use smithagents_app::app_state::{AppState, AppStateKey, AppStateStore};
-use smithagents_app::layout_store::{COMPACT_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WIDTH};
-use smithagents_app::link::{AgentCommands, LinkError};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::operations::OperationsRead;
-use smithagents_app::programs_vm::new_agent_item_text;
-use smithagents_app::shell::{ShellOptions, LEFT_PANE_ID};
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::theme_adapter::{agent_accent, part_color, srgb_to_hsla, Region};
-use smithagents_app::view_models::{
+use helmsmith_app::app_state::{AppState, AppStateKey, AppStateStore};
+use helmsmith_app::layout_store::{COMPACT_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WIDTH};
+use helmsmith_app::link::{AgentCommands, LinkError};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::operations::OperationsRead;
+use helmsmith_app::programs_vm::new_agent_item_text;
+use helmsmith_app::shell::{ShellOptions, LEFT_PANE_ID};
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::theme_adapter::{agent_accent, part_color, srgb_to_hsla, Region};
+use helmsmith_app::view_models::{
     AgentMark, DotFill, LeftPaneMode, StatusKind, CLOSE_CONTAINER_TEXT, CONTAINER_COMMAND_TIMEOUT,
     DAEMON_SILENT_TEXT, MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
     SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
 };
-use smithagents_app::views::agents::{
+use helmsmith_app::views::agents::{
     agent_mark_id, agent_marker_id, agent_name_id, agent_program_id, agent_row_id,
     new_agent_program_item_id, program_repo_choice_id, ACCENT_BAR_ID, AGENTS_EMPTY_ID,
     AGENT_CARD_ID, AGENT_CARD_NOTE_ID, AGENT_CARD_WARNING_ID, AGENT_LIST_ID, CANCEL_CLOSE_ID,
@@ -60,32 +60,32 @@ use smithagents_app::views::agents::{
     NEW_AGENT_ID, NEW_AGENT_LABEL, NEW_AGENT_NOTE_ID, NEW_AGENT_PROGRAM_ID, NEW_AGENT_SET_NOTE_ID,
     NOTICE_ID, NO_AGENTS_TEXT, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
-use smithagents_app::views::rail::RailEntry;
-use smithagents_app::views::status_dot::dot_look_id;
-use smithagents_app::views::tab_strip::TOGGLE_AGENTS_ID;
-use smithagents_app::working_copies_vm::NEW_AGENTS_GET_A_SET;
-use smithagents_app::workspace_vm::THIS_COMPUTER;
-use smithagents_app::workspaces::{Place, Runtime, RuntimeShape, Workspace, WorkspaceId};
-use smithagents_client::ClientError;
-use smithagents_core::agent::{
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::views::status_dot::dot_look_id;
+use helmsmith_app::views::tab_strip::TOGGLE_AGENTS_ID;
+use helmsmith_app::working_copies_vm::NEW_AGENTS_GET_A_SET;
+use helmsmith_app::workspace_vm::THIS_COMPUTER;
+use helmsmith_app::workspaces::{Place, Runtime, RuntimeShape, Workspace, WorkspaceId};
+use helmsmith_client::ClientError;
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, DeliverAnswer, Isolation, Repo,
     SourceControl,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::intent::{AgentDefaults, Intent, IntentState, IsolationSettings, Phase};
-use smithagents_core::palette::AgentColor;
-use smithagents_core::program::{
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::intent::{AgentDefaults, Intent, IntentState, IsolationSettings, Phase};
+use helmsmith_protocol::palette::AgentColor;
+use helmsmith_protocol::program::{
     EngineState, HoldReason, ProgramState, ProgramStatus, ProgramsStatus,
 };
-use smithagents_core::prompt_operation::{CallStarter, CallState};
-use smithagents_core::sandbox::{
+use helmsmith_protocol::prompt_operation::{CallStarter, CallState};
+use helmsmith_protocol::sandbox::{
     AgentSandbox, SandboxChoice, SandboxKind, SandboxSettings, SandboxState,
 };
-use smithagents_theme::native::NativeTheme;
-use smithagents_theme::regions::Part;
-use smithagents_theme::state::{AppearanceSettings, ThemeChoice};
-use smithagents_theme::tokens::{Appearance, ThemeSet};
+use helmsmith_theme::native::NativeTheme;
+use helmsmith_theme::regions::Part;
+use helmsmith_theme::state::{AppearanceSettings, ThemeChoice};
+use helmsmith_theme::tokens::{Appearance, ThemeSet};
 
 /// Agent commands that record each call. A create answers with the next
 /// queued result, or waits until the test answers it with

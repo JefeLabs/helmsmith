@@ -7,13 +7,13 @@
 
 use std::borrow::Cow;
 
-use smithagents_client::{ClientError, FeedbackFile};
-use smithagents_core::agent::Repo;
-use smithagents_core::feedback::{
+use helmsmith_client::{ClientError, FeedbackFile};
+use helmsmith_protocol::agent::Repo;
+use helmsmith_protocol::feedback::{
     AttachmentKind as WireKind, CommandReadiness, FeedbackAttachment, FeedbackKind,
     FeedbackOutcome, FeedbackTarget, IdeaOptions, SendAs,
 };
-use smithagents_core::ids::RepoId;
+use helmsmith_protocol::ids::RepoId;
 
 use super::draft::{AttachmentKind, Draft};
 use super::text::{

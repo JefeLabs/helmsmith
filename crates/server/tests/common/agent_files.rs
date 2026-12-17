@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use chrono::Utc;
+use helmsmith_protocol::agent::{Agent, Repo, SourceControl};
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_server::events::EventBus;
+use helmsmith_server::git::{programs_to_test, with_git_program};
+use helmsmith_server::store::Store;
 use serde_json::Value;
-use smithagents_core::agent::{Agent, Repo, SourceControl};
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_server::events::EventBus;
-use smithagents_server::git::{programs_to_test, with_git_program};
-use smithagents_server::store::Store;
 use tempfile::TempDir;
 
 use super::hosts::{agent_with, api, manager, Api};
@@ -60,7 +60,7 @@ impl World {
         let body = STAND_IN
             .replace("@DIR@", &git_dir.display().to_string())
             .replace("@REAL@", &real.display().to_string());
-        let git = smithagents_test_support::shell_script(&git_dir.join("git"), &body);
+        let git = helmsmith_test_support::shell_script(&git_dir.join("git"), &body);
         let store = Store::open_in_memory()
             .await
             .unwrap_or_else(|e| panic!("no store: {e:?}"));
@@ -104,7 +104,7 @@ impl World {
             real = self.real.display()
         );
         let path = self.git_dir.join(format!("git-around-{command}"));
-        smithagents_test_support::shell_script(&path, &body)
+        helmsmith_test_support::shell_script(&path, &body)
     }
 
     /// The folder `<root>/<name>`, made.

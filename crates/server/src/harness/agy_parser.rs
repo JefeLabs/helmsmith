@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use helmsmith_protocol::limits::TurnUsage;
 use serde_json::Value;
-use smithagents_core::limits::TurnUsage;
 
 use super::run::{FirstStep, RunParser};
 use super::{HarnessEvent, Refusal};
@@ -288,8 +288,8 @@ fn cut(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use helmsmith_protocol::limits::TurnUsage;
     use serde_json::json;
-    use smithagents_core::limits::TurnUsage;
 
     use super::*;
     use crate::harness::Refusal;

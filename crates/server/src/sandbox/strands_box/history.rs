@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
+use helmsmith_protocol::ids::AgentId;
 use serde_json::Value;
-use smithagents_core::ids::AgentId;
 
 use super::env::{BoxConfig, BoxEnv};
 use super::profile::{is_profile_name, profile_name};

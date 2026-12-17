@@ -8,15 +8,15 @@ use common::sandboxes::{
 use common::secrets::{env, variable};
 use common::sign_ins::claude_row;
 use common::ui::agent;
-use smithagents_app::isolation_vm::EngineMark;
-use smithagents_app::sandbox_vm::*;
-use smithagents_core::agent::{Agent, AgentProgram, Isolation};
-use smithagents_core::sandbox::{
+use helmsmith_app::isolation_vm::EngineMark;
+use helmsmith_app::sandbox_vm::*;
+use helmsmith_protocol::agent::{Agent, AgentProgram, Isolation};
+use helmsmith_protocol::sandbox::{
     not_installed, AgentSandbox, BoxPolicy, RouteHeader, RouteKind, SandboxKind, SandboxState,
     SecretRoute, NOT_SIGNED_IN,
 };
-use smithagents_core::secrets::AgentVariable;
-use smithagents_core::sign_ins::{SignIn, SignInChoice, SignInsOverview};
+use helmsmith_protocol::secrets::AgentVariable;
+use helmsmith_protocol::sign_ins::{SignIn, SignInChoice, SignInsOverview};
 
 #[test]
 fn a_tool_not_wanted_is_not_checked_and_offers_no_check() {

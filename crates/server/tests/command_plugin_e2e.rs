@@ -12,10 +12,10 @@ mod work_standin;
 use std::time::Instant;
 
 use futures::{Stream, StreamExt};
-use smithagents_client::{Client, EventStreamError, PluginItemsParams};
-use smithagents_core::event::EventKind;
-use smithagents_core::plugin::{PluginState, PluginStatus};
-use smithagents_plugin_workbrokr::{MANIFEST, PLUGIN_ID};
+use helmsmith_client::{Client, EventStreamError, PluginItemsParams};
+use helmsmith_plugin_workbrokr::{MANIFEST, PLUGIN_ID};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::plugin::{PluginState, PluginStatus};
 
 use copied_daemon::{CopiedDaemon, PATIENCE};
 use work_standin::StandIn;
@@ -26,7 +26,8 @@ use work_standin::StandIn;
 /// changes). Fails the test at its patience, with the daemon's log.
 async fn wait_for_plugin(
     d: &CopiedDaemon,
-    events: &mut (impl Stream<Item = Result<smithagents_core::event::Event, EventStreamError>> + Unpin),
+    events: &mut (impl Stream<Item = Result<helmsmith_protocol::event::Event, EventStreamError>>
+              + Unpin),
     what: &str,
     done: impl Fn(&PluginStatus) -> bool,
 ) -> PluginStatus {
@@ -58,7 +59,8 @@ async fn wait_for_plugin(
 /// Waits until the plugin's resource `kind` has listed once without error.
 async fn wait_for_resource_synced(
     d: &CopiedDaemon,
-    events: &mut (impl Stream<Item = Result<smithagents_core::event::Event, EventStreamError>> + Unpin),
+    events: &mut (impl Stream<Item = Result<helmsmith_protocol::event::Event, EventStreamError>>
+              + Unpin),
     kind: &str,
 ) {
     wait_for_plugin(d, events, &format!("{kind} is listed"), |p| {

@@ -7,8 +7,8 @@
 //! issue shows up at the top of the next run. `since` is inclusive and already
 //! bounds the listing, so the walk follows `next` links to the end.
 
+use helmsmith_plugin_sdk::{HostApi, Item, PluginError, SyncPage};
 use serde_json::{json, Value};
-use smithagents_plugin_sdk::{HostApi, Item, PluginError, SyncPage};
 
 use crate::cursor::{keep_newest, normalize_ts, Cursor};
 use crate::http::{refused_next, Next};

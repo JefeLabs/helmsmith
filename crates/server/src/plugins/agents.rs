@@ -11,11 +11,11 @@
 
 use std::ffi::OsStr;
 
-use smithagents_core::agent::{AgentProgram, Effort, TurnMode};
-use smithagents_core::program::ModelOption;
-use smithagents_core::secrets::ProgramSignIn;
-use smithagents_plugin_host::CommandFinder;
-use smithagents_plugin_protocol::{AgentCommand, AgentRole, CommandDecl, Manifest, PlanWindows};
+use helmsmith_plugin_host::CommandFinder;
+use helmsmith_plugin_protocol::{AgentCommand, AgentRole, CommandDecl, Manifest, PlanWindows};
+use helmsmith_protocol::agent::{AgentProgram, Effort, TurnMode};
+use helmsmith_protocol::program::ModelOption;
+use helmsmith_protocol::secrets::ProgramSignIn;
 
 use super::LoadedPlugin;
 use crate::child_env::NO_MISE_INSTALL_ON_RUN;

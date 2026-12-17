@@ -8,8 +8,8 @@ use gpui_kit::{
     div, px, rems, AnyElement, Div, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, Styled as _, TestSupportExt as _,
 };
-use smithagents_theme::regions::{Part, RegionColors};
-use smithagents_theme::tokens::Appearance;
+use helmsmith_theme::regions::{Part, RegionColors};
+use helmsmith_theme::tokens::Appearance;
 
 use super::radio_group::Paint;
 use crate::theme_adapter::srgb_to_hsla;

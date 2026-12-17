@@ -10,7 +10,7 @@ use gpui_kit::component::dock::{
     BasePanelView, DockLayout, PaneRef, PaneTree, PanelId, PanelInfo, PanelState,
 };
 use gpui_kit::{px, App, Axis, Pixels, Size};
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::ids::AgentId;
 
 use crate::views::chat_panel::{chat_agent_in, ChatPanel};
 
@@ -383,7 +383,7 @@ fn shown_in_place(source: &GroupTabs, after: &[GroupTabs], moved: AgentId) -> Op
 
 #[cfg(test)]
 mod tests {
-    use smithagents_core::ids::AgentId;
+    use helmsmith_protocol::ids::AgentId;
 
     use super::{nearest_before, settle_drop, DropSettle, GroupTabs};
 
@@ -483,8 +483,8 @@ mod tests {
 mod saved_tests {
     use gpui_kit::component::dock::{PanelInfo, PanelState};
     use gpui_kit::{px, Axis, Pixels, Size};
+    use helmsmith_protocol::ids::AgentId;
     use serde_json::{json, Value};
-    use smithagents_core::ids::AgentId;
 
     use super::{first_shown, fitted, fitting_sizes, prune_saved, saved_tabs, SavedNode, TabKind};
     use crate::views::chat_panel::ChatPanel;

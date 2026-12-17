@@ -27,17 +27,17 @@ use common::page::{
 use common::root::{no_remote, offline_shells_at};
 use gpui_kit::base::Root;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle};
-use serde_json::{json, Value};
-use smithagents_app::app_root::AppRoot;
-use smithagents_app::views::workspaces::{
+use helmsmith_app::app_root::AppRoot;
+use helmsmith_app::views::workspaces::{
     runtime_choice_id, workspace_menu_id, ADD_RUNTIME_ID, BACK_ID, CARD_RUNTIME_ID,
     DAEMON_QUESTION_CANCEL_ID, DESTINATION_ERROR_ID, DESTINATION_INPUT_ID, FORM_ID, HOME_ERROR_ID,
     HOME_INPUT_ID, REMOVE_CONFIRM_ID, RUNTIME_NAME_ERROR_ID, RUNTIME_NAME_INPUT_ID, SAVE_ID,
 };
-use smithagents_app::workspace_vm::workspace_rows;
-use smithagents_app::workspaces::{
+use helmsmith_app::workspace_vm::workspace_rows;
+use helmsmith_app::workspaces::{
     workspace_folder, RuntimeId, RuntimeRef, WorkspaceId, WORKSPACES_FILE,
 };
+use serde_json::{json, Value};
 
 /// The Workspace, shown at its first runtime, which is this computer.
 const MARKED: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";

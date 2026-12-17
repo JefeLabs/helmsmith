@@ -3,14 +3,14 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, TimeDelta, Utc};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use sha2::{Digest, Sha256};
-use smithagents_core::plugin::{ItemsPage, ResourceItem};
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     unix_secs, Condition, FieldType, Filter, IndexValue, Item, Manifest, ResourceDecl, SortDir,
     Span, SyncPage,
 };
+use helmsmith_protocol::plugin::{ItemsPage, ResourceItem};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 use sqlx::sqlite::{SqliteConnection, SqliteRow};
 use sqlx::{QueryBuilder, Row, Sqlite};
 

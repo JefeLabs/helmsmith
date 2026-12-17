@@ -8,19 +8,19 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use common::ui::{agent, theme_state};
-use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
-use smithagents_app::model::Effect;
-use smithagents_app::tabs::{page_origin_from, TabError, TabManager, DEFAULT_PAGE_ORIGIN};
-use smithagents_app::view_models::tab_error_text;
-use smithagents_center_host::{
+use helmsmith_app::model::Effect;
+use helmsmith_app::tabs::{page_origin_from, TabError, TabManager, DEFAULT_PAGE_ORIGIN};
+use helmsmith_app::view_models::tab_error_text;
+use helmsmith_center_host::{
     CenterTabHost, ExternalUrl, HostCall, HostError, PageBoot, PixelRect, RecordingHost, TabId,
     TabKind, TabSpec,
 };
-use smithagents_core::agent::Agent;
-use smithagents_core::daemon::DaemonToken;
-use smithagents_core::ids::AgentId;
-use smithagents_theme::state::ThemeState;
-use smithagents_theme::tokens::Appearance;
+use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::daemon::DaemonToken;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_theme::state::ThemeState;
+use helmsmith_theme::tokens::Appearance;
+use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
 
 const PORT: u16 = 4123;
 const TOKEN: &str = "tok-SECRET-first-4123";

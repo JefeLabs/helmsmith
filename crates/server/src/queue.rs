@@ -50,10 +50,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use futures::FutureExt;
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{IntentId, RepoId};
-use smithagents_core::intent::{Intent, IntentState, ItemStatus};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{IntentId, RepoId};
+use helmsmith_protocol::intent::{Intent, IntentState, ItemStatus};
 use tokio::sync::broadcast::{self, error::RecvError, error::TryRecvError};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -513,8 +513,8 @@ async fn next_agent_update(events: Option<&mut broadcast::Receiver<Event>>) -> W
 #[cfg(test)]
 mod tests {
     use chrono::{DateTime, TimeDelta, Utc};
-    use smithagents_core::ids::{ItemId, RepoId};
-    use smithagents_core::intent::{Content, IntentKind, Item, Phase, Seed, SeedSource};
+    use helmsmith_protocol::ids::{ItemId, RepoId};
+    use helmsmith_protocol::intent::{Content, IntentKind, Item, Phase, Seed, SeedSource};
 
     use super::*;
 

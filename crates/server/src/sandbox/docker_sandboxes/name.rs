@@ -4,8 +4,8 @@ use std::fmt::Write as _;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
+use helmsmith_protocol::ids::AgentId;
 use sha2::{Digest, Sha256};
-use smithagents_core::ids::AgentId;
 
 use crate::sandbox::strands_box::profile::id12;
 

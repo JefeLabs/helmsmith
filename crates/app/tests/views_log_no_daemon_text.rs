@@ -17,11 +17,11 @@ use common::tools::{github_status, FakeTools};
 use common::ui::open_shell_options;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, TestAppContext};
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::Clock;
-use smithagents_app::tools_vm::tool_button_id;
-use smithagents_test_support::log_capture;
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::Clock;
+use helmsmith_app::tools_vm::tool_button_id;
+use helmsmith_test_support::log_capture;
 
 const MARKER: &str = "zebra-daemon-message-61";
 

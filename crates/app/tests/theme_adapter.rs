@@ -2,15 +2,15 @@ use std::path::Path;
 
 use gpui_kit::component::theme::{ThemeMode, ThemeSet as GpuiThemeSet};
 use gpui_kit::WindowAppearance;
-use serde_json::Value;
-use smithagents_app::theme_adapter::{
+use helmsmith_app::theme_adapter::{
     agent_accent, appearance_from_window, initial_text_color, more_readable, region_colors,
     region_parts, srgb_to_hsla, theme_set_json, token_color, ColorSource, Region, COLOR_KEY_MAP,
 };
-use smithagents_core::palette::palette;
-use smithagents_theme::color::{contrast_ratio, Oklch, Srgb};
-use smithagents_theme::regions::Part;
-use smithagents_theme::tokens::{Appearance, ThemeSet};
+use helmsmith_protocol::palette::palette;
+use helmsmith_theme::color::{contrast_ratio, Oklch, Srgb};
+use helmsmith_theme::regions::Part;
+use helmsmith_theme::tokens::{Appearance, ThemeSet};
+use serde_json::Value;
 
 fn parse(set: &ThemeSet) -> Value {
     serde_json::from_str(&theme_set_json(set).unwrap()).expect("valid json")
@@ -73,7 +73,7 @@ fn parses_with_gpui_components_own_deserializer() {
 }
 
 fn repo_tokens() -> std::path::PathBuf {
-    smithagents_test_support::repo_root().join("design/tokens")
+    helmsmith_test_support::repo_root().join("design/tokens")
 }
 
 fn copy_dir(from: &Path, to: &Path) {

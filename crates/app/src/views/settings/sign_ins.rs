@@ -16,7 +16,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _,
     Subscription, TestSupportExt as _, WeakEntity, Window,
 };
-use smithagents_core::sign_ins::INTERVAL_CHOICES;
+use helmsmith_protocol::sign_ins::INTERVAL_CHOICES;
 
 use super::agent_defaults::{menu_entry, UNAVAILABLE_LABEL};
 use super::radio_group::Paint;

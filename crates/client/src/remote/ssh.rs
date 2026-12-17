@@ -26,7 +26,7 @@
 //! call's whole process group is killed. Standard output can carry the daemon's lockfile, token
 //! included: it is never logged, and is read up to 1 MiB. Of standard error
 //! only the last 4 KiB are kept, for its last line, which is cleaned of
-//! control and format characters (`smithagents_core::text::hidden`) and cut
+//! control and format characters (`helmsmith_protocol::text::hidden`) and cut
 //! to 256 characters.
 //!
 //! A command's standard input is `/dev/null`, but for the copy's
@@ -43,8 +43,8 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
-use smithagents_core::text;
-use smithagents_ssh_options::{
+use helmsmith_protocol::text;
+use helmsmith_ssh_options::{
     FORWARD_OPTIONS, INPUT_OPTIONS, OPTIONS, OWN_CONNECTION_OPTIONS, RUN_OPTIONS,
 };
 use tokio::io::{AsyncRead, AsyncReadExt};

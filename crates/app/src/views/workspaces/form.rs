@@ -107,7 +107,7 @@ use gpui_kit::{
     Orientation, ParentElement, Pixels, Role, SharedString, StatefulInteractiveElement as _,
     Styled, Subscription, TestSupportExt as _, Window,
 };
-use smithagents_core::agent::Isolation;
+use helmsmith_protocol::agent::Isolation;
 
 use super::check::check_list;
 use super::{PageEvent, WorkspacesPage};
@@ -135,7 +135,7 @@ use crate::workspaces::{
 };
 
 gpui_kit::actions!(
-    smithagents_app,
+    helmsmith_app,
     [
         /// Close the start page's open form: the page stays.
         CloseForm,

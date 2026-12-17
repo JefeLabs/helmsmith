@@ -10,7 +10,7 @@ use gpui_kit::{
     div, px, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
     TestSupportExt as _,
 };
-use smithagents_core::agent::Agent;
+use helmsmith_protocol::agent::Agent;
 
 use super::{Paint, CHAT_DETAIL_ID, CHAT_HEADER_ID, CHAT_RING_ID, CHAT_TITLE_ID};
 use crate::view_models::DotStyle;

@@ -50,7 +50,7 @@ use gpui_kit::{
     RenderImage, Role, Size, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
     Subscription, Task, TestSupportExt as _, Window,
 };
-use smithagents_theme::native::NativeTheme;
+use helmsmith_theme::native::NativeTheme;
 
 use crate::feedback::annotation::{add_box, big_enough, clean_comment, Annotation, FracRect};
 use crate::feedback::draft::{AttachmentId, AttachmentKind};

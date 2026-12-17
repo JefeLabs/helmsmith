@@ -22,7 +22,7 @@
 //! text and part are never logged: a write logs at `debug` its kind, its
 //! status and its length.
 
-use smithagents_core::parts::{
+use helmsmith_protocol::parts::{
     EntryMeta, EntryStatus, FoldMeta, Notice, NoticeMeta, NoticeSeverity, Part, PartKind,
     PlanEntry, PlanPart, Priority, ResourceLink, Thought, TodoCounts, TodoList, TodoMeta, ToolCall,
 };
@@ -836,8 +836,8 @@ fn log_stored(agent: AgentId, part: &Part, bytes: usize) {
 
 #[cfg(test)]
 mod tests {
+    use helmsmith_protocol::parts::{PlanForm, ToolKind, ToolStatus};
     use serde_json::json;
-    use smithagents_core::parts::{PlanForm, ToolKind, ToolStatus};
 
     use super::*;
     use crate::parts::fixtures;

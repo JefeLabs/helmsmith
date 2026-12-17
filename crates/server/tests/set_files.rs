@@ -12,13 +12,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::Utc;
+use helmsmith_protocol::agent::{Agent, Isolation, Repo};
+use helmsmith_protocol::ids::{AgentId, WorkSessionId, WorkingCopyId};
+use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
+use helmsmith_server::copy_settings::{copy_local_settings, LocalCopy};
+use helmsmith_server::git::with_git_timeout;
+use helmsmith_server::store::NewCopy;
 use serde_json::json;
-use smithagents_core::agent::{Agent, Isolation, Repo};
-use smithagents_core::ids::{AgentId, WorkSessionId, WorkingCopyId};
-use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
-use smithagents_server::copy_settings::{copy_local_settings, LocalCopy};
-use smithagents_server::git::with_git_timeout;
-use smithagents_server::store::NewCopy;
 
 use common::agent_files::{changes, files, mkdir, names, paths as paths_of, refusal, write, World};
 use common::agent_row;
@@ -149,7 +149,7 @@ fn plant_canary(fx: &Fx, in_info: bool) -> PathBuf {
     w.git_in(&fx.api_copy, &["add", "tracked.txt"]);
     w.git_in(&fx.api_copy, &["commit", "-q", "-m", "tracked"]);
     let marker = w.root.join("canary-ran");
-    let script = smithagents_test_support::shell_script(
+    let script = helmsmith_test_support::shell_script(
         &w.root.join("canary"),
         &format!("touch '{}'\ncat", marker.display()),
     );
@@ -196,7 +196,7 @@ async fn copy_of(world: &World, worktree: &Path, name: &str, ord: i64) -> (Repo,
         .unwrap_or_else(|| panic!("the scratch folder's path is not UTF-8"));
     world.git_in(&dir, &["worktree", "add", "-q", "-b", BRANCH, place]);
     let repo = world.repo(&dir, true).await;
-    let git_entry = smithagents_server::git::worktree_entry_of(&dir, &copy)
+    let git_entry = helmsmith_server::git::worktree_entry_of(&dir, &copy)
         .await
         .unwrap_or_else(|e| panic!("the copy's entry was not read: {e}"));
     assert!(git_entry.is_some(), "the copy has an entry");
@@ -827,7 +827,7 @@ async fn a_git_that_refuses_the_guard_never_reads_a_guarded_unit_unguarded() {
          exec '{real}' \"$@\"",
         real = fx.world.real.display()
     );
-    let old = smithagents_test_support::shell_script(&fx.world.git_dir.join("git-old"), &body);
+    let old = helmsmith_test_support::shell_script(&fx.world.git_dir.join("git-old"), &body);
 
     let (status, body) = fx.world.get_with(&old, &changes(fx.agent.id)).await;
     let listing = fx
@@ -1065,7 +1065,7 @@ async fn a_nested_repository_s_filter_never_runs_in_a_guarded_unit() {
     w.git_in(&sub, &["add", "s.txt"]);
     w.git_in(&sub, &["commit", "-q", "-m", "s"]);
     let marker = w.root.join("nested-filter-ran");
-    let script = smithagents_test_support::shell_script(
+    let script = helmsmith_test_support::shell_script(
         &w.root.join("nested-filter"),
         &format!("touch '{}'\ncat", marker.display()),
     );
@@ -1127,7 +1127,7 @@ async fn a_file_remote_s_upload_command_is_refused_by_the_empty_allow_list() {
     );
     // A git from 2.40 to 2.44 knows no `GIT_NO_LAZY_FETCH`: the allow-list alone must hold.
     let dir = w.git_dir.display();
-    let lazy = smithagents_test_support::shell_script(
+    let lazy = helmsmith_test_support::shell_script(
         &w.git_dir.join("git-lazy"),
         &format!(
             "export HOME='{dir}/home' XDG_CONFIG_HOME='{dir}/home/.config' \

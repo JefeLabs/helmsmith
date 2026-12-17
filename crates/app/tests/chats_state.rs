@@ -27,22 +27,22 @@ use futures::future::LocalBoxFuture;
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::base::Root;
 use gpui_kit::{Entity, Subscription, TestAppContext, WindowHandle};
-use smithagents_app::chat_vm::{ChatItem, Transcript, GO_AHEAD_TEXT};
-use smithagents_app::link::{AgentCommands, LinkError, ReplyChunks};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::{ChatNotice, ChatsEvent, ChatsState};
-use smithagents_app::tabs::SharedHost;
-use smithagents_app::views::chat::COMPOSER_INPUT_ID;
-use smithagents_center_host::{CenterTabHost, RecordingHost};
-use smithagents_client::{ClientError, ReplyChunk};
-use smithagents_core::agent::{
+use helmsmith_app::chat_vm::{ChatItem, Transcript, GO_AHEAD_TEXT};
+use helmsmith_app::link::{AgentCommands, LinkError, ReplyChunks};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::{ChatNotice, ChatsEvent, ChatsState};
+use helmsmith_app::tabs::SharedHost;
+use helmsmith_app::views::chat::COMPOSER_INPUT_ID;
+use helmsmith_center_host::{CenterTabHost, RecordingHost};
+use helmsmith_client::{ClientError, ReplyChunk};
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentPatch, AgentProgram, AgentState, ChatMessage, DeliverAnswer,
     Isolation, Repo, Role, TurnMode, INVALID_MODEL,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::sandbox::SandboxChoice;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::sandbox::SandboxChoice;
 
 /// The sentence an error chunk carries in these tests.
 const STOPPED: &str = "The agent stopped unexpectedly.";

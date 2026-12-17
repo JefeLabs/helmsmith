@@ -17,9 +17,9 @@ use std::collections::HashMap;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr};
 
+use helmsmith_client::remote::{parse_address, Destination, RemoteHome};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use smithagents_client::remote::{parse_address, Destination, RemoteHome};
 use uuid::Uuid;
 
 /// The name `local` gets when the list starts over or the file lacks it.

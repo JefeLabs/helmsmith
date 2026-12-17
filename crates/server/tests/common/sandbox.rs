@@ -3,15 +3,15 @@
 
 use std::path::{Path, PathBuf};
 
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::sandbox::SandboxKind;
-use smithagents_server::sandbox::AdapterWords;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::sandbox::SandboxKind;
+use helmsmith_server::sandbox::AdapterWords;
 
 /// A canary `name` in `dir`: a script written by
-/// `smithagents_test_support::shell_script` whose body writes a file `ran`
+/// `helmsmith_test_support::shell_script` whose body writes a file `ran`
 /// beside it. A test ends asserting `ran` is absent.
 pub fn canary(dir: &Path, name: &str) -> PathBuf {
-    smithagents_test_support::shell_script(&dir.join(name), "touch \"$(dirname \"$0\")/ran\"")
+    helmsmith_test_support::shell_script(&dir.join(name), "touch \"$(dirname \"$0\")/ran\"")
 }
 
 /// The whole test manifest of a Strands Box provider: `id = "strands-box"`,

@@ -14,11 +14,11 @@ use std::rc::Rc;
 use common::monitors::{alert, alert_id, monitor, FakeMonitors, MonitorCall};
 use common::ui::open_shell_options;
 use futures::executor::block_on;
-use smithagents_app::link::{LinkError, MonitorCommands};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::ShellOptions;
-use smithagents_client::ClientError;
-use smithagents_core::monitor::Monitor;
+use helmsmith_app::link::{LinkError, MonitorCommands};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_client::ClientError;
+use helmsmith_protocol::monitor::Monitor;
 
 /// A model that is connected, as a shell the commands can be asked of.
 fn connected_model() -> ShellModel {

@@ -2,14 +2,14 @@
 //! new agent gets a working copy of each repository, read as the daemon reads it, the line
 //! New agent's chooser ends with, and the intent editor's list of its other repositories.
 
-use smithagents_app::working_copies_vm::{
+use helmsmith_app::working_copies_vm::{
     also_works_in_rows, gets_a_set, meta_row_label, new_agents_get_a_set, still_chosen,
     with_toggled, AlsoWorksInRow, ALSO_WORKS_IN, NEW_AGENTS_GET_A_SET,
 };
-use smithagents_core::agent::{Isolation, Repo, SourceControl};
-use smithagents_core::ids::RepoId;
-use smithagents_core::intent::{AgentDefaults, IsolationSettings};
-use smithagents_core::sandbox::{SandboxKind, SandboxSettings};
+use helmsmith_protocol::agent::{Isolation, Repo, SourceControl};
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::intent::{AgentDefaults, IsolationSettings};
+use helmsmith_protocol::sandbox::{SandboxKind, SandboxSettings};
 
 /// A repository at `path` with source control.
 fn git_repo(path: &str) -> Repo {

@@ -20,9 +20,9 @@ use std::fmt;
 use std::path::Path;
 use std::time::Duration;
 
-use smithagents_core::agent::{Agent, MAX_BRANCH_BYTES, MAX_REPOSITORY_BYTES};
-use smithagents_core::ids::{AgentId, IntentId, RepoId};
-use smithagents_core::plugin::{RecordLinks, RecordRef};
+use helmsmith_protocol::agent::{Agent, MAX_BRANCH_BYTES, MAX_REPOSITORY_BYTES};
+use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
+use helmsmith_protocol::plugin::{RecordLinks, RecordRef};
 
 use crate::repo_identity::{repos_named_within, ALL_REMOTES_TIMEOUT, REMOTE_READ_TIMEOUT};
 use crate::store::{Store, StoreError};
@@ -245,8 +245,8 @@ mod tests {
     use std::time::Instant;
 
     use chrono::Utc;
-    use smithagents_core::agent::{AgentProgram, AgentState, Isolation, Repo, SourceControl};
-    use smithagents_core::palette::palette;
+    use helmsmith_protocol::agent::{AgentProgram, AgentState, Isolation, Repo, SourceControl};
+    use helmsmith_protocol::palette::palette;
     use tempfile::TempDir;
 
     use super::*;
@@ -416,7 +416,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_sandboxed_agent_links_by_worktree_only_when_its_work_is_here() {
-        use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
+        use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
         let store = Store::open_in_memory()
             .await
             .unwrap_or_else(|e| panic!("store: {e}"));

@@ -3,11 +3,11 @@ mod common;
 use chrono::{DateTime, Duration, Utc};
 use common::intents::intent;
 use common::sandboxes::{in_sandbox, sandbox_default, tool_status};
-use smithagents_app::link::{LinkError, LinkErrorKind, LinkFailure};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::record_vm::place_line;
-use smithagents_app::tabs::TabError;
-use smithagents_app::view_models::{
+use helmsmith_app::link::{LinkError, LinkErrorKind, LinkFailure};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::record_vm::place_line;
+use helmsmith_app::tabs::TabError;
+use helmsmith_app::view_models::{
     agent_dot, agent_initial, agent_marks, agent_rows, agent_rows_from, agent_rows_with,
     banner_text, center_rect, close_description, command_error_text, connection_banner,
     create_wait, create_wait_placed, discard_title, is_undelivered_work, isolation_offer,
@@ -22,19 +22,19 @@ use smithagents_app::view_models::{
     MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED,
     SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
 };
-use smithagents_app::working_copies_vm::{gets_a_set, new_agents_get_a_set, META_HOLDS_A_COPY};
-use smithagents_app::workspaces::RuntimeShape::{Circle, Triangle};
-use smithagents_center_host::HostError;
-use smithagents_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
-use smithagents_core::agent::{
+use helmsmith_app::working_copies_vm::{gets_a_set, new_agents_get_a_set, META_HOLDS_A_COPY};
+use helmsmith_app::workspaces::RuntimeShape::{Circle, Triangle};
+use helmsmith_center_host::HostError;
+use helmsmith_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
+use helmsmith_protocol::agent::{
     Agent, AgentCopy, AgentProgram, AgentState, Isolation, Repo, SourceControl,
     CONTAINER_CLONE_TIMEOUT, MAX_SET_COPIES,
 };
-use smithagents_core::ids::{AgentId, IntentId, RepoId};
-use smithagents_core::intent::{AgentDefaults, IntentState, IsolationSettings, Phase};
-use smithagents_core::palette::AgentColor;
-use smithagents_core::program::{ContainerEngineStatus, EngineState};
-use smithagents_core::sandbox::{
+use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
+use helmsmith_protocol::intent::{AgentDefaults, IntentState, IsolationSettings, Phase};
+use helmsmith_protocol::palette::AgentColor;
+use helmsmith_protocol::program::{ContainerEngineStatus, EngineState};
+use helmsmith_protocol::sandbox::{
     AgentSandbox, SandboxChoice, SandboxKind, SandboxState, SandboxStatus,
 };
 
@@ -1417,9 +1417,9 @@ fn command_errors_read_as_the_daemons_message() {
 // ---- Status bar --------------------------------------------------------------
 
 mod status_bar {
-    use smithagents_app::model::Connection;
-    use smithagents_app::update::UpdateState;
-    use smithagents_app::view_models::{
+    use helmsmith_app::model::Connection;
+    use helmsmith_app::update::UpdateState;
+    use helmsmith_app::view_models::{
         repository_added_text, status_to_show, update_button, version_text, StatusKind,
         StatusMessage, UpdateButtonVm,
     };
@@ -1511,7 +1511,7 @@ mod status_bar {
 
     #[test]
     fn a_version_mismatch_is_an_error_in_the_status_bar() {
-        let failure = smithagents_app::link::LinkFailure::VersionMismatch {
+        let failure = helmsmith_app::link::LinkFailure::VersionMismatch {
             running: "0.0.9".into(),
             expected: "0.1.0".into(),
         };
@@ -1595,8 +1595,8 @@ mod settings_pane {
 
     use crate::common::hosts::{git_repo, ready_host};
     use chrono::{DateTime, Utc};
-    use smithagents_app::link::LinkError;
-    use smithagents_app::view_models::{
+    use helmsmith_app::link::LinkError;
+    use helmsmith_app::view_models::{
         built_in_themes, default_text_scale, font_options, missing_picture_colours, nearest_step,
         repo_error_text, repo_matches_sent_path, repo_rows, stepped_text_scale, text_scale_label,
         text_scale_steps, text_size_presets, theme_gallery, validate_repo_path_input_in, CardKind,
@@ -1604,12 +1604,12 @@ mod settings_pane {
         ABSOLUTE_PATH_TEXT, CLONE_UNSUPPORTED_TEXT, DAEMON_UNREACHABLE_TEXT, ENTER_A_PATH_TEXT,
         NOT_CONNECTED_TEXT, REPO_ADD_FAILED_TEXT, SYSTEM_THEME_LABEL, TEXT_SIZE_PRESETS,
     };
-    use smithagents_client::ClientError;
-    use smithagents_core::agent::{Repo, SourceControl};
-    use smithagents_core::ids::RepoId;
-    use smithagents_theme::regions::RegionColors;
-    use smithagents_theme::state::ThemeChoice;
-    use smithagents_theme::tokens::{Appearance, TextScale, ThemeSet};
+    use helmsmith_client::ClientError;
+    use helmsmith_protocol::agent::{Repo, SourceControl};
+    use helmsmith_protocol::ids::RepoId;
+    use helmsmith_theme::regions::RegionColors;
+    use helmsmith_theme::state::ThemeChoice;
+    use helmsmith_theme::tokens::{Appearance, TextScale, ThemeSet};
 
     fn set() -> &'static ThemeSet {
         ThemeSet::embedded()
@@ -2038,7 +2038,7 @@ mod settings_pane {
             repo("/src/c-trunk", "trunk"),
         );
         let repos = vec![folder.clone(), git_main.clone(), git_trunk.clone()];
-        let settings = smithagents_core::feedback::FeedbackSettings {
+        let settings = helmsmith_protocol::feedback::FeedbackSettings {
             meta_repo_id: Some(git_main.id),
         };
         let rows = repo_rows(&repos, Some(&settings), None);
@@ -2073,7 +2073,7 @@ mod settings_pane {
             );
         }
         // A stored id that names the folder counts as nothing stored.
-        let on_folder = smithagents_core::feedback::FeedbackSettings {
+        let on_folder = helmsmith_protocol::feedback::FeedbackSettings {
             meta_repo_id: Some(folder.id),
         };
         let rows = repo_rows(std::slice::from_ref(&folder), Some(&on_folder), None);
@@ -2083,13 +2083,13 @@ mod settings_pane {
     #[test]
     fn repo_rows_mark_the_meta_repository_and_what_can_be_chosen() {
         let repos = vec![repo("/src/a", "main"), repo("/src/b", "main")];
-        let flags = |settings: Option<&smithagents_core::feedback::FeedbackSettings>| {
+        let flags = |settings: Option<&helmsmith_protocol::feedback::FeedbackSettings>| {
             repo_rows(&repos, settings, None)
                 .iter()
                 .map(|r| (r.is_meta, r.can_set_meta))
                 .collect::<Vec<_>>()
         };
-        let stored = |id| smithagents_core::feedback::FeedbackSettings {
+        let stored = |id| helmsmith_protocol::feedback::FeedbackSettings {
             meta_repo_id: Some(id),
         };
         assert_eq!(flags(None), [(false, false), (false, false)]);
@@ -2102,7 +2102,7 @@ mod settings_pane {
             [(false, true), (true, false)]
         );
         // A stored id whose repository is gone is nothing stored.
-        let gone = stored(smithagents_core::ids::RepoId::new());
+        let gone = stored(helmsmith_protocol::ids::RepoId::new());
         assert_eq!(flags(Some(&gone)), [(false, true), (false, true)]);
         let one = &repos[..1];
         assert_eq!(

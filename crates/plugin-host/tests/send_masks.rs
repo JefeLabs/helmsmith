@@ -19,8 +19,8 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Router;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use smithagents_plugin_host::{CallPurpose, HostServices, HttpPolicy, StaticSecrets};
-use smithagents_plugin_protocol::{Auth, HttpError, HttpRequest, HttpResponse, Manifest};
+use helmsmith_plugin_host::{CallPurpose, HostServices, HttpPolicy, StaticSecrets};
+use helmsmith_plugin_protocol::{Auth, HttpError, HttpRequest, HttpResponse, Manifest};
 
 /// The reason a sync's answer with an encoded body is refused.
 const ENCODED: &str =

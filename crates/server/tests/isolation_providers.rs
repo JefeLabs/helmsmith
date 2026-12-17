@@ -11,16 +11,16 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 
-use smithagents_core::plugin::PluginState;
-use smithagents_core::sandbox::SandboxKind;
-use smithagents_plugin_host::{CommandFinder, StaticSecrets};
-use smithagents_plugin_protocol::Manifest;
-use smithagents_server::events::EventBus;
-use smithagents_server::plugins::{
+use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+use helmsmith_plugin_protocol::Manifest;
+use helmsmith_protocol::plugin::PluginState;
+use helmsmith_protocol::sandbox::SandboxKind;
+use helmsmith_server::events::EventBus;
+use helmsmith_server::plugins::{
     discover, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
 };
-use smithagents_server::sandbox::AdapterWords;
-use smithagents_server::store::Store;
+use helmsmith_server::sandbox::AdapterWords;
+use helmsmith_server::store::Store;
 use tempfile::TempDir;
 
 use common::logs::logs;

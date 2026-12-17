@@ -25,27 +25,27 @@ use futures::FutureExt as _;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle};
-use serde_json::json;
-use smithagents_app::hosts_vm::CLONE_CHOICE_LABEL;
-use smithagents_app::link::{AgentCommands, LinkError};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::{SelectedRecord, ShellState};
-use smithagents_app::views::agent_bar::{DELIVER_ID, OPEN_PULL_REQUEST_ID};
-use smithagents_app::views::agents::{agent_row_id, CONFIRM_CLOSE_ID};
-use smithagents_app::views::pull_request_form::{
+use helmsmith_app::hosts_vm::CLONE_CHOICE_LABEL;
+use helmsmith_app::link::{AgentCommands, LinkError};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::{SelectedRecord, ShellState};
+use helmsmith_app::views::agent_bar::{DELIVER_ID, OPEN_PULL_REQUEST_ID};
+use helmsmith_app::views::agents::{agent_row_id, CONFIRM_CLOSE_ID};
+use helmsmith_app::views::pull_request_form::{
     self, PULL_REQUEST_CANCEL_ID, PULL_REQUEST_SUBMIT_ID,
 };
-use smithagents_app::views::record_pane::{CLONE_CONFIRM_ID, CLONE_FOLDER_ID};
-use smithagents_app::views::settings::{
+use helmsmith_app::views::record_pane::{CLONE_CONFIRM_ID, CLONE_FOLDER_ID};
+use helmsmith_app::views::settings::{
     ADDRESS_INPUT_ID, ADD_CHOICES_ID, ADD_REPO_ID, REPO_PATH_INPUT_ID,
 };
-use smithagents_core::agent::{
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, DeliverAnswer, Isolation, Repo,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::sandbox::SandboxChoice;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::sandbox::SandboxChoice;
+use serde_json::json;
 
 const MARK: &str = "hosts-log-mark-4417";
 

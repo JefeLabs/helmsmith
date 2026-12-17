@@ -1,7 +1,7 @@
 //! A person's overrides of a plugin's vocabulary: what fits, what is refused,
 //! and what a daemon stores about the fields they index.
 
-use smithagents_plugin_protocol::*;
+use helmsmith_plugin_protocol::*;
 
 /// What `ResourceDecl::fingerprint` gave the typed fixture's `issue` before this plan: a daemon
 /// that stored it must find it unchanged, or every typed resource is listed again at the upgrade.

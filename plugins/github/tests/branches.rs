@@ -1,7 +1,7 @@
 mod common;
 use common::*;
+use helmsmith_plugin_protocol::PluginError;
 use serde_json::json;
-use smithagents_plugin_protocol::PluginError;
 
 const ALPHA: &str = "https://api.github.com/repos/octo/alpha/branches?per_page=100";
 const ALPHA_PAGE2: &str = "https://api.github.com/repositories/1/branches?page=2";

@@ -23,23 +23,23 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, ElementId, Entity, RenderImage, Role, TestAppContext, WindowHandle,
 };
-use smithagents_app::feedback::annotation::{Annotation, FracRect};
-use smithagents_app::feedback::draft::{AttachmentId, Draft};
-use smithagents_app::feedback::files::Refusal;
-use smithagents_app::feedback::state::Feedback;
-use smithagents_app::feedback::text::{
+use helmsmith_app::feedback::annotation::{Annotation, FracRect};
+use helmsmith_app::feedback::draft::{AttachmentId, Draft};
+use helmsmith_app::feedback::files::Refusal;
+use helmsmith_app::feedback::state::Feedback;
+use helmsmith_app::feedback::text::{
     discard_description, BROKEN_DRAFT_TEXT, EMPTY_TEXT, HELP_LINES, HELP_TITLE, PERMISSION_TEXT,
 };
-use smithagents_app::shell::{Shell, FEEDBACK_PANEL};
-use smithagents_app::view_models::NOT_CONNECTED_TEXT;
-use smithagents_app::views::feedback::{
+use helmsmith_app::shell::{Shell, FEEDBACK_PANEL};
+use helmsmith_app::view_models::NOT_CONNECTED_TEXT;
+use helmsmith_app::views::feedback::{
     card_id, card_remove_id, comment_badge_id, DISCARD_CANCEL_ID, DISCARD_CONFIRM_ID,
     DISCARD_DIALOG_TITLE_ID, FEEDBACK_ADD_FILES_ID, FEEDBACK_CAPTURE_ID, FEEDBACK_DISCARD_ID,
     FEEDBACK_EMPTY_ID, FEEDBACK_HELP_ID, FEEDBACK_HELP_TEXT_ID, FEEDBACK_LIST_ID,
     FEEDBACK_NOTICES_ID, FEEDBACK_SUBMIT_ID, FEEDBACK_TITLE_ID,
 };
-use smithagents_app::views::rail::RailEntry;
-use smithagents_capture::CaptureError;
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_capture::CaptureError;
 
 const MP4_START: &[u8] = &[
     0, 0, 0, 0x18, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm',

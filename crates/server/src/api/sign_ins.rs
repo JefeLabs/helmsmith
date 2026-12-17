@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use smithagents_core::sign_ins::SignInAgentsRequest;
+use helmsmith_protocol::sign_ins::SignInAgentsRequest;
 
 use super::*;
 use crate::service::QuietProgram;

@@ -16,17 +16,17 @@ use std::path::Path;
 use std::sync::Arc;
 
 use chrono::Utc;
-use smithagents_core::sign_ins::SignInState;
-use smithagents_plugin_host::CommandRunError;
-use smithagents_server::events::EventBus;
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{ManagerConfig, ManagerError, Origin, PluginManager};
-use smithagents_server::programs::ProgramService;
-use smithagents_server::secrets::SecretsService;
-use smithagents_server::sign_ins::declared::{check_secrets, declared_outcome, run_declared};
-use smithagents_server::sign_ins::sources::DaemonSources;
-use smithagents_server::sign_ins::{DeclaredCheck, RowCheck, SignInOptions, SignInSources};
-use smithagents_server::store::Store;
+use helmsmith_plugin_host::CommandRunError;
+use helmsmith_protocol::sign_ins::SignInState;
+use helmsmith_server::events::EventBus;
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{ManagerConfig, ManagerError, Origin, PluginManager};
+use helmsmith_server::programs::ProgramService;
+use helmsmith_server::secrets::SecretsService;
+use helmsmith_server::sign_ins::declared::{check_secrets, declared_outcome, run_declared};
+use helmsmith_server::sign_ins::sources::DaemonSources;
+use helmsmith_server::sign_ins::{DeclaredCheck, RowCheck, SignInOptions, SignInSources};
+use helmsmith_server::store::Store;
 use tempfile::TempDir;
 
 use common::feedback::FakeCommands;
@@ -240,7 +240,7 @@ async fn a_plugin_row_checked_by_the_secrets_service_alone_backs_off_and_is_logg
         home,
     );
     let record = sources.load().await;
-    let row_of = |rows: Vec<smithagents_server::sign_ins::RowPlan>| {
+    let row_of = |rows: Vec<helmsmith_server::sign_ins::RowPlan>| {
         rows.into_iter()
             .find(|plan| plan.row.id == "plugin:github-like")
             .unwrap_or_else(|| panic!("no row of the GitHub-like plugin"))

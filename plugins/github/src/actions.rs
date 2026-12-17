@@ -27,11 +27,11 @@
 //! write, and so an outcome, never an error: a run that read `failed`
 //! after its write was done would invite a second one.
 
-use serde_json::{json, Value};
-use smithagents_plugin_sdk::text::hidden;
-use smithagents_plugin_sdk::{
+use helmsmith_plugin_sdk::text::hidden;
+use helmsmith_plugin_sdk::{
     ActionOutcome, ActionPlan, ActionRequest, HostApi, HttpMethod, HttpResponse, PluginError,
 };
+use serde_json::{json, Value};
 
 use crate::{checked_url, http, opt_str, valid_repo};
 
@@ -200,7 +200,7 @@ impl State {
 
 /// The plan of one run of `req.action` ([`Plugin::plan_action`]).
 ///
-/// [`Plugin::plan_action`]: smithagents_plugin_protocol::Plugin::plan_action
+/// [`Plugin::plan_action`]: helmsmith_plugin_protocol::Plugin::plan_action
 pub fn plan(host: &dyn HostApi, req: &ActionRequest) -> Result<ActionPlan, PluginError> {
     match req.action.as_str() {
         "comment" => plan_comment(req),
@@ -298,7 +298,7 @@ fn now(n: u64, version: &str) -> String {
 /// the status. Of the answer, only a refusal's reason and a done run's
 /// number and link are read.
 ///
-/// [`Plugin::complete_action`]: smithagents_plugin_protocol::Plugin::complete_action
+/// [`Plugin::complete_action`]: helmsmith_plugin_protocol::Plugin::complete_action
 pub fn complete(
     req: &ActionRequest,
     responses: &[HttpResponse],

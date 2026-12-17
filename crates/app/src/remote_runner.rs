@@ -15,10 +15,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
 use futures::future::BoxFuture;
-use smithagents_client::remote::{
+use helmsmith_client::remote::{
     Bundle, CheckReport, DaemonLog, Forward, MachineCheck, Remote, RemoteConfig, RemoteError, Route,
 };
-use smithagents_core::daemon::{DaemonInfo, DaemonVersion};
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
 use tokio::runtime::Handle;
 use tokio::sync::{oneshot, Notify};
 

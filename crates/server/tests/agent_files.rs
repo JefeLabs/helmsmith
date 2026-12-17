@@ -17,12 +17,12 @@ use common::agent_files::{
     changes, entry, files, first_copy, kinds, mkdir, names, paths, refusal, write, World,
 };
 use common::hosts::{agent_with, intent_on};
+use helmsmith_protocol::agent::Isolation;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::sandbox::{AgentSandbox, SandboxKind};
+use helmsmith_server::git::{installed_as_last_found, with_git_timeout};
 use rustix::fs::{Mode, OFlags};
 use serde_json::{json, Value};
-use smithagents_core::agent::Isolation;
-use smithagents_core::ids::AgentId;
-use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
-use smithagents_server::git::{installed_as_last_found, with_git_timeout};
 
 /// A made-up mark, in a folder's name and a path asked for: never in the log.
 const MARK: &str = "zq7-marked-folder";

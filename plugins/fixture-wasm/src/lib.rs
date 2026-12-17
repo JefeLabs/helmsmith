@@ -2,4 +2,4 @@
 //! native targets.
 #![cfg(target_arch = "wasm32")]
 
-smithagents_plugin_sdk::export_wasm_plugin!(smithagents_plugin_fixture::Fixture);
+helmsmith_plugin_sdk::export_wasm_plugin!(helmsmith_plugin_fixture::Fixture);

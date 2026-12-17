@@ -83,7 +83,7 @@ pub(crate) fn target_dir() -> PathBuf {
 /// ([`warm_daemon`]), and returns its path.
 ///
 /// `CARGO_BIN_EXE_*` only exists for binaries of the package under test, and
-/// the daemon lives in `smithagents-server`, so the tests build it themselves.
+/// the daemon lives in `helmsmith-runtime`, so the tests build it themselves.
 ///
 /// The daemons the client's and the app's tests start come from this path,
 /// so it is where such a test fails first unless
@@ -107,7 +107,7 @@ pub fn daemon_bin() -> &'static Path {
                 "build",
                 "--quiet",
                 "-p",
-                "smithagentsd",
+                "helmsmith-runtime",
                 "--bin",
                 "smithagentsd",
             ])

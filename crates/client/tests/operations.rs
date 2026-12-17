@@ -14,9 +14,9 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use smithagents_client::{ClientError, SpawnOptions};
-use smithagents_core::agent::AddSourceControl;
-use smithagents_core::prompt_operation::{
+use helmsmith_client::{ClientError, SpawnOptions};
+use helmsmith_protocol::agent::AddSourceControl;
+use helmsmith_protocol::prompt_operation::{
     CallState, CallTarget, CapSetting, NewPromptOperation, OnAlert, OperationAppliesTo,
     OperationCallsQuery, OperationCaps, OperationOutcome, OperationScope, OperationTarget,
 };

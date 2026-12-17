@@ -30,21 +30,21 @@ use common::vocabulary::{host_vocabulary, FakeVocabulary};
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use serde_json::json;
-use smithagents_app::link::VocabularySaved;
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::{SelectedRecord, ShellState, DEFAULT_COMMAND_TIMEOUT};
-use smithagents_app::tools_vm::tool_button_id;
-use smithagents_app::views::fields_sheet::{
+use helmsmith_app::link::VocabularySaved;
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::{SelectedRecord, ShellState, DEFAULT_COMMAND_TIMEOUT};
+use helmsmith_app::tools_vm::tool_button_id;
+use helmsmith_app::views::fields_sheet::{
     fields_role_choice_id, fields_role_id, FIELDS_ADD_BUTTON_ID, FIELDS_SAVE_ID,
 };
-use smithagents_app::views::input_form::{form_choice_id, form_control_id};
-use smithagents_app::views::record_pane::MATCH_REST;
-use smithagents_app::views::tool_view::TOOL_EDIT_FIELDS_ID;
-use smithagents_core::intent::{IntentState, Phase};
-use smithagents_core::overrides::{PluginVocabulary, VocabularyOverrides};
-use smithagents_core::plugin::{RecordLinks, ResourceItem, ValuesPage};
+use helmsmith_app::views::input_form::{form_choice_id, form_control_id};
+use helmsmith_app::views::record_pane::MATCH_REST;
+use helmsmith_app::views::tool_view::TOOL_EDIT_FIELDS_ID;
+use helmsmith_protocol::intent::{IntentState, Phase};
+use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
+use helmsmith_protocol::plugin::{RecordLinks, ResourceItem, ValuesPage};
+use serde_json::json;
 
 /// Values no log line may hold. Every fixture of this file is built from them.
 const NEVER: [&str; 6] = [

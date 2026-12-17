@@ -4,8 +4,8 @@
 //! and ends after the last page of the last one. It then saw every branch
 //! there is, so it is a complete snapshot: a branch it did not see is gone.
 
+use helmsmith_plugin_sdk::{HostApi, Item, PluginError, SyncPage};
 use serde_json::{json, Value};
-use smithagents_plugin_sdk::{HostApi, Item, PluginError, SyncPage};
 
 use crate::cursor::Cursor;
 use crate::http::{refused_next, Next};

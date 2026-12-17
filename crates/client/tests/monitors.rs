@@ -18,11 +18,11 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
+use helmsmith_client::{AlertFilter, AlertStates, Client, ClientError, ShapeQuery, SpawnOptions};
+use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo};
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::monitor::{MonitorKind, MonitorOrigin, MonitorTarget, NewMonitor};
 use serde_json::json;
-use smithagents_client::{AlertFilter, AlertStates, Client, ClientError, ShapeQuery, SpawnOptions};
-use smithagents_core::daemon::{read_lockfile, DaemonInfo};
-use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::{MonitorKind, MonitorOrigin, MonitorTarget, NewMonitor};
 
 use common::{
     answered, daemon_bin, ensure_ready, fake_claude, install_fixture, no_agy_or_codex, TestHome,

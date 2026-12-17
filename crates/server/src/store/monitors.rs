@@ -17,8 +17,8 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::{DateTime, Duration, Utc};
-use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::{Alert, AlertState, MonitorState, NewMonitor};
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::monitor::{Alert, AlertState, MonitorState, NewMonitor};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
 

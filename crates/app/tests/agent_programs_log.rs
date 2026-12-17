@@ -22,18 +22,18 @@ use common::sign_ins::{FakeSignIns, SignInCall, SignInReply};
 use common::steps::{click, frame};
 use common::ui::open_shell_options;
 use gpui_kit::TestAppContext;
-use smithagents_app::app_state::AppStateStore;
-use smithagents_app::model::Action;
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::views::settings::{
+use helmsmith_app::app_state::AppStateStore;
+use helmsmith_app::model::Action;
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::views::settings::{
     model_item_id, program_part_id, ProgramPart, INSTALL_CONFIRM_ID, PROGRAMS_CHECK_ID,
 };
-use smithagents_app::workspaces::{Place, Runtime, SshRuntime, Workspace, WorkspaceId};
-use smithagents_client::remote::Destination;
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::plugin::{InstallAnswer, InstallItem, InstallPlan, PluginStatus};
-use smithagents_core::program::{HoldReason, ModelOption, ProgramState, ProgramsStatus};
+use helmsmith_app::workspaces::{Place, Runtime, SshRuntime, Workspace, WorkspaceId};
+use helmsmith_client::remote::Destination;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::plugin::{InstallAnswer, InstallItem, InstallPlan, PluginStatus};
+use helmsmith_protocol::program::{HoldReason, ModelOption, ProgramState, ProgramsStatus};
 
 /// The height every Settings test window gives the Program menu and the
 /// Agent programs group beyond what it gave before (`agent_programs.rs`').

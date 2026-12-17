@@ -2,7 +2,7 @@
 //! [`Effect`]s become host calls, each new page boots with the theme in effect
 //! and the live daemon connection, a theme change is pushed once, and a new
 //! daemon identity re-opens the tabs. GPUI-free, so it is tested against a
-//! [`RecordingHost`](smithagents_center_host::RecordingHost).
+//! [`RecordingHost`](helmsmith_center_host::RecordingHost).
 //!
 //! The daemon token reaches the host only inside a [`PageBoot`]; nothing here
 //! formats it (a `PageBoot` prints redacted).
@@ -14,15 +14,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use raw_window_handle::HasWindowHandle;
-use smithagents_center_host::{
+use helmsmith_center_host::{
     external_target, page_boot, CenterTabHost, ExternalUrl, HostError, PageBoot, PixelRect,
     TabEvent, TabId, TabKind, TabSpec,
 };
-use smithagents_core::agent::Agent;
-use smithagents_core::daemon::DaemonToken;
-use smithagents_core::ids::AgentId;
-use smithagents_theme::state::ThemeState;
+use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::daemon::DaemonToken;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_theme::state::ThemeState;
+use raw_window_handle::HasWindowHandle;
 
 use crate::model::Effect;
 

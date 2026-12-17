@@ -68,9 +68,9 @@ use gpui_kit::{
     App, Context, ElementId, IntoElement as _, SharedString, Styled as _, Subscription, Task,
     Window,
 };
-use smithagents_core::ids::OperationCallId;
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::ids::OperationCallId;
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::prompt_operation::{
     MonitorFollowUp, OperationCall, OperationCallsQuery, OperationCaps, PromptOperation,
 };
 

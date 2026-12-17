@@ -1,7 +1,7 @@
 mod common;
 use common::*;
+use helmsmith_plugin_protocol::Manifest;
 use serde_json::{json, Value};
-use smithagents_plugin_protocol::Manifest;
 
 const GADGETS: &str = "https://api.github.com/repos/octo-org/gadgets";
 const WIDGETS: &str = "https://api.github.com/repos/octo-org/widgets";

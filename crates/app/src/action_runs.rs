@@ -11,8 +11,8 @@
 //! held here.
 
 use chrono::{DateTime, Utc};
-use smithagents_core::action::{ActionRun, RunState};
-use smithagents_core::ids::{ActionBatchId, ActionRunId};
+use helmsmith_protocol::action::{ActionRun, RunState};
+use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
 use uuid::Uuid;
 
 /// The most news kept; past it the oldest is dropped.

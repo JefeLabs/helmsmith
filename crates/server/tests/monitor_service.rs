@@ -10,21 +10,21 @@ mod monitors_support;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::{DateTime, TimeDelta, Utc};
-use monitors_support::{item, manifest, time, watched, FakeSources, AT};
-use serde_json::json;
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::{
+use helmsmith_plugin_protocol::{Item, Manifest, SyncPage};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::monitor::{
     Alert, AlertLevel, AlertState, Compare, Monitor, MonitorKind, MonitorOrigin, MonitorState,
     MonitorTarget, NewMonitor,
 };
-use smithagents_plugin_protocol::{Item, Manifest, SyncPage};
-use smithagents_server::events::EventBus;
-use smithagents_server::monitors::{MonitorError, MonitorService, Sources};
-use smithagents_server::plugins::WallClock;
-use smithagents_server::store::{
+use helmsmith_server::events::EventBus;
+use helmsmith_server::monitors::{MonitorError, MonitorService, Sources};
+use helmsmith_server::plugins::WallClock;
+use helmsmith_server::store::{
     AlertsQuery, MonitorRow, Phase, Store, StoreError, StoredAlert, StoredMonitor,
 };
+use monitors_support::{item, manifest, time, watched, FakeSources, AT};
+use serde_json::json;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 use tokio::sync::broadcast;
@@ -78,7 +78,7 @@ fn tracker() -> Manifest {
 struct Env {
     _dir: tempfile::TempDir,
     store: Store,
-    events: broadcast::Receiver<smithagents_core::event::Event>,
+    events: broadcast::Receiver<helmsmith_protocol::event::Event>,
     now: Arc<Mutex<DateTime<Utc>>>,
     service: MonitorService,
     fake: Arc<FakeSources>,

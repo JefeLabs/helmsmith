@@ -10,7 +10,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use smithagents_test_support::shell_script;
+use helmsmith_test_support::shell_script;
 
 /// The scratch folder's pieces every process is started with.
 struct Scratch {

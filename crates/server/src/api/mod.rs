@@ -30,45 +30,45 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
-use hmac::{Hmac, Mac};
-use serde::de::DeserializeOwned;
-use serde::Deserialize;
-use sha2::Sha256;
-use smithagents_core::action::{
+use helmsmith_plugin_host::InstallError;
+use helmsmith_plugin_protocol::MAX_FILTER_BYTES;
+use helmsmith_protocol::action::{
     ActionBatch, ActionRun, ApproveBatch, RunFilter, RunState, StartRunsRequest,
 };
-use smithagents_core::agent::{
+use helmsmith_protocol::agent::{
     AddRepoRequest, Agent, AgentPatch, AgentProgram, AgentState, ChatMessage, CloseAgentRequest,
     CreateAgentRequest, DeliverAnswer, ListAgentsQuery, ListMessagesQuery, Repo, RepoMatchQuery,
     SendMessageRequest, SetSourceControlRequest, SwitchSourceControl, TurnMode,
 };
-use smithagents_core::daemon::{
+use helmsmith_protocol::daemon::{
     ErrorBody, EventsQuery, Health, HostInfo, IdentifyQuery, IdentifyResponse,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::feedback::{
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::feedback::{
     FeedbackOutcome, FeedbackSettings, FeedbackTargets, SubmissionId,
 };
-use smithagents_core::ids::{ActionBatchId, ActionRunId};
-use smithagents_core::ids::{AgentId, IntentId, ItemId, MessageId, QuestionId, RepoId};
-use smithagents_core::intent::{
+use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
+use helmsmith_protocol::ids::{AgentId, IntentId, ItemId, MessageId, QuestionId, RepoId};
+use helmsmith_protocol::intent::{
     AgentDefaults, AnswerInput, CreateIntentRequest, EditItemRequest, IdeaActionRequest, Intent,
     IntentFilter, IntentState, IntentVersion, ListIntentsQuery, Patch, ReviewAction,
     SetIntentProgramRequest,
 };
-use smithagents_core::limits::LimitsStatus;
-use smithagents_core::overrides::{PluginVocabulary, VocabularyOverrides};
-use smithagents_core::plugin::{
+use helmsmith_protocol::limits::LimitsStatus;
+use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
+use helmsmith_protocol::plugin::{
     Catalog, ItemsPage, ItemsQuery, PluginState, PluginStatus, RecordLinks, RecordLinksQuery,
     RecordRef, ToolInfo, ValuesPage, ValuesQuery,
 };
-use smithagents_core::program::ProgramsStatus;
-use smithagents_core::secrets::{
+use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::secrets::{
     AgentVariable, CheckRequest, PointerInput, SecretStatus, SecretsOverview,
 };
-use smithagents_core::sign_ins::{SignInCheckRequest, SignInSettingsRequest, SignInsOverview};
-use smithagents_plugin_host::InstallError;
-use smithagents_plugin_protocol::MAX_FILTER_BYTES;
+use helmsmith_protocol::sign_ins::{SignInCheckRequest, SignInSettingsRequest, SignInsOverview};
+use hmac::{Hmac, Mac};
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use sha2::Sha256;
 use subtle::ConstantTimeEq;
 use tokio::sync::broadcast::{self, error::RecvError};
 use tower_http::compression::predicate::{NotForContentType, Predicate, SizeAbove};

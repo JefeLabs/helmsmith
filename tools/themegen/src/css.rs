@@ -2,8 +2,8 @@
 
 use std::fmt::Write;
 
-use smithagents_theme::color::fmt_num;
-use smithagents_theme::tokens::{Appearance, ThemeSet, COLOR_TOKENS};
+use helmsmith_theme::color::fmt_num;
+use helmsmith_theme::tokens::{Appearance, ThemeSet, COLOR_TOKENS};
 
 /// Renders the full generated stylesheet. Output is deterministic.
 pub fn render_css(set: &ThemeSet) -> String {

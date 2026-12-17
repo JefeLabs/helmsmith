@@ -25,25 +25,25 @@ use std::time::Duration;
 
 use futures::future::LocalBoxFuture;
 use futures::{FutureExt as _, Stream, StreamExt};
-use smithagents_client::remote::{Connector, PathInUse, Remote, RemoteError};
-use smithagents_client::{
+use helmsmith_client::remote::{Connector, PathInUse, Remote, RemoteError};
+use helmsmith_client::{
     ensure_daemon_with, Client, ClientError, EnsureError, EventStreamError, FeedbackFile,
     ReplyChunk, SpawnOptions,
 };
-use smithagents_core::agent::{
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, CreateAgentRequest, DeliverAnswer, Isolation, Repo,
 };
-use smithagents_core::daemon::{read_lockfile, DaemonToken, DaemonVersion};
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::feedback::{
+use helmsmith_protocol::daemon::{read_lockfile, DaemonToken, DaemonVersion};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::feedback::{
     FeedbackOutcome, FeedbackRequest, FeedbackSettings, FeedbackTargets, SubmissionId,
 };
-use smithagents_core::ids::{AgentId, IntentId, ItemId, QuestionId, RepoId};
-use smithagents_core::intent::{
+use helmsmith_protocol::ids::{AgentId, IntentId, ItemId, QuestionId, RepoId};
+use helmsmith_protocol::intent::{
     AgentDefaults, AnswerInput, CreateIntentRequest, Intent, IntentFilter, Patch, ReviewAction,
 };
-use smithagents_core::limits::LimitsStatus;
-use smithagents_core::sandbox::SandboxChoice;
+use helmsmith_protocol::limits::LimitsStatus;
+use helmsmith_protocol::sandbox::SandboxChoice;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, Notify};
 use tokio::time::{Instant, MissedTickBehavior};
@@ -313,7 +313,7 @@ pub(crate) fn logged_client_error(error: &ClientError) -> String {
     match error {
         ClientError::Api { status, code, .. } => format!(
             "daemon answered {status} {}",
-            smithagents_core::text::line(code, MAX_LOGGED_CODE_CHARS)
+            helmsmith_protocol::text::line(code, MAX_LOGGED_CODE_CHARS)
         ),
         ClientError::Timeout => "the request timed out".to_owned(),
         ClientError::Connect(_) => "the connection could not be made".to_owned(),
@@ -1455,8 +1455,8 @@ impl Source {
             DaemonPlace::Remote { remote, runtime } => {
                 let expected = DaemonVersion {
                     version: config.version.clone(),
-                    protocol: smithagents_core::PROTOCOL,
-                    schema_hash: Some(smithagents_core::WIRE_SCHEMA_HASH.to_owned()),
+                    protocol: helmsmith_protocol::PROTOCOL,
+                    schema_hash: Some(helmsmith_protocol::WIRE_SCHEMA_HASH.to_owned()),
                 };
                 let connector = Connector::start(Arc::clone(remote), expected)
                     .await
@@ -2237,7 +2237,7 @@ async fn send(tx: &mpsc::Sender<Action>, action: Action) -> Result<(), Exit> {
 
 #[cfg(test)]
 mod tests {
-    use smithagents_core::program::ProgramsStatus;
+    use helmsmith_protocol::program::ProgramsStatus;
 
     use super::*;
 
@@ -2256,7 +2256,7 @@ mod tests {
     /// remote link's only after 30 s connected.
     #[test]
     fn a_local_link_always_resets_its_backoff() {
-        use smithagents_client::remote::{Destination, RemoteConfig, RemoteHome, SshRemote};
+        use helmsmith_client::remote::{Destination, RemoteConfig, RemoteHome, SshRemote};
 
         let local = LinkConfig::new(
             "/path/to/home".into(),
@@ -2287,7 +2287,7 @@ mod tests {
 
     /// A status whose CPU mean is `cpu`; nothing else is known.
     fn status(cpu: f64) -> LimitsStatus {
-        use smithagents_core::limits::{MachineStatus, PeriodUsage, UsageStatus};
+        use helmsmith_protocol::limits::{MachineStatus, PeriodUsage, UsageStatus};
         let at = "2026-11-28T15:00:00Z".parse().unwrap();
         let period = PeriodUsage {
             from: at,
@@ -2321,7 +2321,7 @@ mod tests {
         Event {
             seq,
             at: "2026-11-28T15:00:00Z".parse().unwrap(),
-            kind: smithagents_core::event::EventKind::AgentClosed {
+            kind: helmsmith_protocol::event::EventKind::AgentClosed {
                 agent_id: AgentId::new(),
             },
         }
@@ -2535,7 +2535,7 @@ mod tests {
         assert!(rx.try_recv().is_err(), "nothing else is sent");
     }
 
-    fn github() -> smithagents_core::plugin::PluginStatus {
+    fn github() -> helmsmith_protocol::plugin::PluginStatus {
         serde_json::from_value(serde_json::json!({
             "id": "github", "name": "GitHub", "version": "0.1.0", "host": "dylib",
             "builtin": true, "enabled": true, "state": {"kind": "ready"},
@@ -2555,7 +2555,7 @@ mod tests {
         Event {
             seq,
             at: "2026-11-29T10:00:00Z".parse().unwrap(),
-            kind: smithagents_core::event::EventKind::PluginUpdated(status),
+            kind: helmsmith_protocol::event::EventKind::PluginUpdated(status),
         }
     }
 
@@ -2574,8 +2574,8 @@ mod tests {
         )
     }
 
-    fn issues_tool() -> smithagents_core::plugin::ToolInfo {
-        use smithagents_core::plugin::{PluginState, SortInfo, ToolInfo, ViewInfo};
+    fn issues_tool() -> helmsmith_protocol::plugin::ToolInfo {
+        use helmsmith_protocol::plugin::{PluginState, SortInfo, ToolInfo, ViewInfo};
         ToolInfo {
             id: "github:issues".into(),
             plugin_id: "github".into(),
@@ -3110,7 +3110,7 @@ mod tests {
         }
     }
 
-    fn empty_overview() -> smithagents_core::secrets::SecretsOverview {
+    fn empty_overview() -> helmsmith_protocol::secrets::SecretsOverview {
         serde_json::from_value(serde_json::json!({
             "file": {"state": "missing", "message": null},
             "providers": [], "plugins": [], "agent_env": [], "unused": []
@@ -3313,8 +3313,8 @@ mod tests {
         }
     }
 
-    fn empty_sign_ins() -> smithagents_core::sign_ins::SignInsOverview {
-        smithagents_core::sign_ins::SignInsOverview {
+    fn empty_sign_ins() -> helmsmith_protocol::sign_ins::SignInsOverview {
+        helmsmith_protocol::sign_ins::SignInsOverview {
             interval_mins: Some(15),
             sign_ins: Vec::new(),
         }
@@ -3638,7 +3638,7 @@ mod tests {
     // set too: a later change cannot hand the ticks another flag.
     #[test]
     fn a_reread_ticks_on_the_flag_the_connection_holds() {
-        use smithagents_core::daemon::{DaemonInfo, DaemonToken};
+        use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken};
 
         let info = DaemonInfo {
             pid: 0,
@@ -3675,7 +3675,7 @@ mod tests {
 
     /// [`link_to`], and what the link sends.
     fn link_and_actions(client: Client) -> (DaemonLink, mpsc::Receiver<Action>) {
-        use smithagents_core::daemon::DaemonToken;
+        use helmsmith_protocol::daemon::DaemonToken;
 
         let shared = Arc::new(Shared::default());
         let (tx, rx) = mpsc::channel(16);
@@ -3716,7 +3716,7 @@ mod tests {
     async fn each_command_store_marks_its_overview_known_only_when_it_answers() {
         use super::secrets::tests::{stand_in, Answer, NO_ROUTE, STAND_IN_VARIABLE};
         use crate::link::{SecretCommands as _, SignInCommands as _};
-        use smithagents_core::secrets::PointerInput;
+        use helmsmith_protocol::secrets::PointerInput;
 
         const SECRETS: &str = r#"{"file": {"state": "ok", "message": null},
             "providers": [], "plugins": [], "agent_env": [], "unused": []}"#;
@@ -3778,7 +3778,7 @@ mod tests {
     /// connect marks only its own connection's overview known.
     #[tokio::test]
     async fn a_command_of_an_old_connection_does_not_mark_the_new_one_known() {
-        use smithagents_core::daemon::{DaemonInfo, DaemonToken};
+        use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken};
 
         let shared = Arc::new(Shared::default());
         let (tx, _rx) = mpsc::channel(4);

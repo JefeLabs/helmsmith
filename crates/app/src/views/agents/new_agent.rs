@@ -24,9 +24,9 @@ use gpui_kit::{
     ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     WeakEntity, Window,
 };
-use smithagents_core::agent::{Agent, AgentProgram, Isolation};
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::sandbox::SandboxChoice;
+use helmsmith_protocol::agent::{Agent, AgentProgram, Isolation};
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::sandbox::SandboxChoice;
 
 use super::{
     new_agent_program_item_id, notify, notify_link_error_in_one_line, notify_unreachable,

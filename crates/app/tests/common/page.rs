@@ -16,15 +16,15 @@ use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{
     AppContext as _, ElementId, Entity, MouseButton, Role, TestAppContext, WindowHandle,
 };
+use helmsmith_app::app_root::{AppRoot, AppRootOptions, RemoteOptions, ShellFactory};
+use helmsmith_app::shell::Shell;
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::views::banner::BANNER_ID;
+use helmsmith_app::views::status_bar::STATUS_MESSAGE_ID;
+use helmsmith_app::views::workspaces::runtime_menu_id;
+use helmsmith_app::workspaces::{WorkspaceId, WORKSPACES_FILE};
+use helmsmith_center_host::RecordingHost;
 use serde_json::Value;
-use smithagents_app::app_root::{AppRoot, AppRootOptions, RemoteOptions, ShellFactory};
-use smithagents_app::shell::Shell;
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::views::banner::BANNER_ID;
-use smithagents_app::views::status_bar::STATUS_MESSAGE_ID;
-use smithagents_app::views::workspaces::runtime_menu_id;
-use smithagents_app::workspaces::{WorkspaceId, WORKSPACES_FILE};
-use smithagents_center_host::RecordingHost;
 
 use super::remote::READY_PATIENCE;
 use super::root::{open_root_sized, recording_engine};

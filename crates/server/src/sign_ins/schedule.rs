@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use smithagents_core::sign_ins::SignInState;
+use helmsmith_protocol::sign_ins::SignInState;
 use tokio::time::Instant;
 
 /// A row is not checked again by an interval or a change within this long of

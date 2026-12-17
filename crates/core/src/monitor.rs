@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::ids::AlertId;
 use crate::plugin::ResourceItem;
 
-use smithagents_plugin_protocol as protocol;
+use helmsmith_plugin_protocol as protocol;
 
 /// The most monitors one daemon keeps.
 pub const MAX_MONITORS: usize = 200;
@@ -552,7 +552,7 @@ mod tests {
 
     #[test]
     fn the_wire_enums_say_what_the_manifest_says() {
-        use smithagents_plugin_protocol as p;
+        use helmsmith_plugin_protocol as p;
         for (wire, decl) in [
             (MonitorKind::Each, p::MonitorKind::Each),
             (MonitorKind::Count, p::MonitorKind::Count),

@@ -1,7 +1,7 @@
-use smithagents_core::agent::{
+use helmsmith_protocol::agent::{
     EFFORT_UNSUPPORTED, INVALID_MODEL, MODE_UNAVAILABLE, MODE_UNSUPPORTED,
 };
-use smithagents_core::program::HoldReason;
+use helmsmith_protocol::program::HoldReason;
 
 use super::containers::ContainerRefusal;
 use super::*;

@@ -1,11 +1,11 @@
 //! A tool call's rules: its input and its result, its title, kind and
 //! output, and the diffs of a call that edits files.
 
-use serde_json::{Map, Value};
-use smithagents_core::parts::{
+use helmsmith_protocol::parts::{
     ContentBlock, Diff, FilePatch, Location, SubAgent, ToolCall, ToolCallContent, ToolCallMeta,
     ToolKind, ToolStatus,
 };
+use serde_json::{Map, Value};
 
 use super::{str_at, Cards};
 use crate::harness::PartEvent;
@@ -488,12 +488,12 @@ fn edited(original: &str, old: &str, new: &str, all: bool) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{json, Value};
-    use smithagents_core::parts::ToolKind::{Edit, Execute, Read};
-    use smithagents_core::parts::ToolStatus::{Completed, Failed, InProgress, Pending};
-    use smithagents_core::parts::{
+    use helmsmith_protocol::parts::ToolKind::{Edit, Execute, Read};
+    use helmsmith_protocol::parts::ToolStatus::{Completed, Failed, InProgress, Pending};
+    use helmsmith_protocol::parts::{
         ContentBlock, Diff, Location, SubAgent, ToolCall, ToolCallContent, ToolStatus,
     };
+    use serde_json::{json, Value};
 
     use super::super::tests::{cards_of, cards_of_lines, last_call_by_id, lines_of, tool_calls};
     use super::*;
@@ -1118,7 +1118,7 @@ mod tests {
 
     #[test]
     fn a_mapper_made_patch_keeps_its_lines_and_counts_when_masked() {
-        use smithagents_plugin_host::Secret;
+        use helmsmith_plugin_host::Secret;
 
         use crate::secrets::{AgentEnv, Masker};
 

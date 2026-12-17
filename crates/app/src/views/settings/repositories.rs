@@ -23,10 +23,10 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _,
     WeakEntity, Window,
 };
-use smithagents_core::agent::{AddSourceControl, Repo};
-use smithagents_core::feedback::FeedbackSettings;
-use smithagents_core::hosts::clone_address;
-use smithagents_core::ids::RepoId;
+use helmsmith_protocol::agent::{AddSourceControl, Repo};
+use helmsmith_protocol::feedback::FeedbackSettings;
+use helmsmith_protocol::hosts::clone_address;
+use helmsmith_protocol::ids::RepoId;
 
 use super::radio_group::{
     caption, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,

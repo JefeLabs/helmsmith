@@ -44,8 +44,8 @@ use std::time::{Duration, Instant};
 
 use futures::future::{join, LocalBoxFuture};
 use gpui_kit::{AsyncApp, Context, Subscription, Task, WeakEntity};
-use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::{Alert, Monitor};
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::monitor::{Alert, Monitor};
 
 use crate::alert_notice_vm::{notice_of, os_notices, status_line, AlertNotice, MAX_OS_NOTICES};
 use crate::link::LinkError;

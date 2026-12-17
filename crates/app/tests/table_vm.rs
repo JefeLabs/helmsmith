@@ -9,16 +9,16 @@ mod common;
 
 use chrono::{DateTime, Utc};
 use common::tools::{github_status, item, page};
-use serde_json::{json, Map, Value};
-use smithagents_app::table_vm::{
+use helmsmith_app::table_vm::{
     cell, cell_link, child_cell, child_cells, columns, figure_text, sort_entries, sort_name,
     tone_token, web_address, Cell, CellKind, ColumnVm, Fetch, FetchFailure, FetchTarget, RowRef,
     SortChoice, TableModel, CAP_TEXT, CHILDREN_CAP_TEXT, CHILDREN_LIMIT, CHILDREN_NONE_TEXT,
     LOADING_TEXT, MAX_CELL_CHARS, MAX_CHIPS, MAX_EXPANDED, MAX_ROWS, MAX_SORT_COLUMNS,
     NOTHING_YET_TEXT, NO_MATCH_TEXT, NO_RECORDS_TEXT, PAGE_SIZE, SORT_LABEL, TRY_AGAIN_LABEL,
 };
-use smithagents_client::PluginItemsParams;
-use smithagents_core::plugin::{FieldInfo, ResourceItem, SortInfo, ViewInfo};
+use helmsmith_client::PluginItemsParams;
+use helmsmith_protocol::plugin::{FieldInfo, ResourceItem, SortInfo, ViewInfo};
+use serde_json::{json, Map, Value};
 
 fn t(at: &str) -> DateTime<Utc> {
     at.parse().unwrap()

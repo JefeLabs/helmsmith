@@ -8,8 +8,8 @@
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
-use smithagents_core::sign_ins::SignInState;
-use smithagents_plugin_host::{CommandRun, CommandRunError};
+use helmsmith_plugin_host::{CommandRun, CommandRunError};
+use helmsmith_protocol::sign_ins::SignInState;
 
 use super::claude::CHECK_TIMEOUT;
 use super::{Checked, DeclaredCheck};

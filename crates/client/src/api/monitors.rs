@@ -1,10 +1,10 @@
 //! A daemon's monitors, their alerts, and records by shape.
 
 use chrono::{DateTime, Utc};
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::monitor::{Alert, Monitor, NewMonitor, ShapeRecords};
+use helmsmith_protocol::prompt_operation::{MonitorFollowUp, OnAlert};
 use serde_json::{json, Value};
-use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::{Alert, Monitor, NewMonitor, ShapeRecords};
-use smithagents_core::prompt_operation::{MonitorFollowUp, OnAlert};
 
 use super::Client;
 use crate::error::ClientError;

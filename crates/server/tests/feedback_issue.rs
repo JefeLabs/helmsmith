@@ -1,8 +1,8 @@
 use chrono::{NaiveDate, TimeZone, Utc};
-use smithagents_core::feedback::{
+use helmsmith_protocol::feedback::{
     AttachmentKind, FeedbackAttachment, FeedbackBox, FeedbackKind, SubmissionId,
 };
-use smithagents_server::feedback::issue::*;
+use helmsmith_server::feedback::issue::*;
 
 fn date() -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 11, 26).unwrap()

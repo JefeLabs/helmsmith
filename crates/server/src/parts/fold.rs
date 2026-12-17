@@ -3,12 +3,12 @@
 //! carried whole; a larger one keeps what its card shows folded, and its
 //! `_meta.more` says that the whole is read from its row.
 
-use serde::Serialize;
-use serde_json::Value;
-use smithagents_core::parts::{
+use helmsmith_protocol::parts::{
     ContentBlock, DiffsFolded, FilePatch, FoldMeta, Location, Part, PartError, PlanEntry, PlanPart,
     Thought, TodoList, TodoMeta, ToolCall, ToolCallContent, ToolCallMeta,
 };
+use serde::Serialize;
+use serde_json::Value;
 
 use super::bound::{cut_ellipsis, prefix_end, summed, text_item, written_size};
 use super::first_chars;
@@ -258,12 +258,12 @@ fn fold_todo(list: &TodoList) -> TodoList {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-    use smithagents_core::parts::{
+    use helmsmith_protocol::parts::{
         ContentBlock, Diff, DiffsFolded, EntryMeta, EntryStatus, FoldMeta, Location, PlanEntry,
         PlanForm, PlanPart, Priority, SubAgent, Thought, TodoCounts, TodoList, TodoMeta, ToolCall,
         ToolCallContent, ToolKind, ToolStatus,
     };
+    use serde_json::json;
 
     use super::super::bound::bound;
     use super::super::fixtures::{call, file_patch, link, notice};

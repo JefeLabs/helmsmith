@@ -6,8 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
-use smithagents_core::agent::Isolation;
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::agent::Isolation;
+use helmsmith_protocol::ids::AgentId;
 
 use super::create::{exited_zero, failure_line, line_of, start_args};
 use super::env::SbxConfig;
@@ -345,7 +345,7 @@ pub fn exit_sentence(code: i32) -> Option<&'static str> {
 mod tests {
     use super::*;
     use crate::sandbox::docker_sandboxes::runner::args;
-    use smithagents_core::sandbox::RouteHeader;
+    use helmsmith_protocol::sandbox::RouteHeader;
 
     fn an_id() -> AgentId {
         AgentId(
@@ -502,8 +502,8 @@ mod tests {
     fn the_program_works_in_the_repository_for_a_worktree_agent_and_in_the_folder_for_a_folder_one()
     {
         use crate::sandbox::SandboxedAgent;
-        use smithagents_core::agent::AgentProgram;
-        use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
+        use helmsmith_protocol::agent::AgentProgram;
+        use helmsmith_protocol::sandbox::{AgentSandbox, SandboxKind};
         let agent = |isolation| SandboxedAgent {
             id: an_id(),
             kind: SandboxKind::DockerSandboxes,

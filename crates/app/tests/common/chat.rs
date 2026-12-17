@@ -13,11 +13,11 @@ use chrono::Utc;
 use futures::channel::{mpsc, oneshot};
 use futures::future::LocalBoxFuture;
 use futures::{FutureExt as _, StreamExt as _};
-use smithagents_app::link::{ChatCommands, LinkError, ReplyChunks};
-use smithagents_client::{ClientError, ReplyChunk, MAX_ANSWER_BYTES};
-use smithagents_core::agent::{Agent, AgentPatch, ChatMessage, Role, TurnMode};
-use smithagents_core::ids::{AgentId, MessageId};
-use smithagents_core::parts::{
+use helmsmith_app::link::{ChatCommands, LinkError, ReplyChunks};
+use helmsmith_client::{ClientError, ReplyChunk, MAX_ANSWER_BYTES};
+use helmsmith_protocol::agent::{Agent, AgentPatch, ChatMessage, Role, TurnMode};
+use helmsmith_protocol::ids::{AgentId, MessageId};
+use helmsmith_protocol::parts::{
     Notice, NoticeMeta, NoticeSeverity, Part, ToolCall, ToolCallMeta, ToolKind, ToolStatus,
 };
 

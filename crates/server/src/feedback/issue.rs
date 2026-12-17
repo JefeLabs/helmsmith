@@ -7,8 +7,10 @@
 //! front matter holds JSON-quoted strings only.
 
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
-use smithagents_core::feedback::{AttachmentKind, FeedbackAttachment, FeedbackKind, SubmissionId};
-use smithagents_core::intent::slugify;
+use helmsmith_protocol::feedback::{
+    AttachmentKind, FeedbackAttachment, FeedbackKind, SubmissionId,
+};
+use helmsmith_protocol::intent::slugify;
 
 use crate::plugins::{clean_message, clean_text};
 

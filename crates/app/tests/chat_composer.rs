@@ -35,25 +35,25 @@ use gpui_kit::{
     Pixels, Point, Render, Role, Styled as _, Subscription, TestAppContext, Window, WindowBounds,
     WindowHandle, WindowOptions,
 };
-use smithagents_app::chat_vm::{status_sentence, LOST, STILL_WORKING};
-use smithagents_app::link::LinkError;
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::tabs::SharedHost;
-use smithagents_app::views::chat::{
+use helmsmith_app::chat_vm::{status_sentence, LOST, STILL_WORKING};
+use helmsmith_app::link::LinkError;
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::tabs::SharedHost;
+use helmsmith_app::views::chat::{
     CHAT_DETAIL_ID, CHAT_NOTICE_LINE_ID, CHAT_STATUS_ID, COMPOSER_EFFORT_ID, COMPOSER_INPUT_ID,
     COMPOSER_MODEL_ID, COMPOSER_MODE_ID, COMPOSER_PROGRAM_ID, SEND_ID,
 };
-use smithagents_center_host::{CenterTabHost, RecordingHost};
-use smithagents_client::{ClientError, ReplyChunk};
-use smithagents_core::agent::{
+use helmsmith_center_host::{CenterTabHost, RecordingHost};
+use helmsmith_client::{ClientError, ReplyChunk};
+use helmsmith_protocol::agent::{
     Agent, AgentPatch, AgentProgram, AgentState, Effort, Role as MessageRole, TurnMode,
     INVALID_MODEL, MODE_UNAVAILABLE,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{AgentId, IntentId};
-use smithagents_core::intent::{AgentDefaults, ProgramDefaults};
-use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, IntentId};
+use helmsmith_protocol::intent::{AgentDefaults, ProgramDefaults};
+use helmsmith_protocol::sandbox::{AgentSandbox, SandboxKind};
 
 /// A shell with the fake chat.
 struct Chat {

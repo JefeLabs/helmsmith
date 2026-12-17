@@ -14,9 +14,9 @@ use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::stream::LocalBoxStream;
 use futures::{FutureExt as _, Stream, StreamExt as _};
-use smithagents_client::{ClientError, ReplyChunk};
-use smithagents_core::agent::{Agent, AgentPatch, ChatMessage, TurnMode};
-use smithagents_core::ids::AgentId;
+use helmsmith_client::{ClientError, ReplyChunk};
+use helmsmith_protocol::agent::{Agent, AgentPatch, ChatMessage, TurnMode};
+use helmsmith_protocol::ids::AgentId;
 use tokio::sync::{mpsc, Notify};
 
 use super::{tell_if_lost, DaemonLink, LinkError};

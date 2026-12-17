@@ -28,14 +28,14 @@ use common::sign_ins::claude_row;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{ElementId, Pixels, TestAppContext, WindowHandle};
-use smithagents_app::model::Action;
-use smithagents_app::sandbox_vm::{
+use helmsmith_app::model::Action;
+use helmsmith_app::sandbox_vm::{
     install_url, policy_help, records_text, HeaderChoice, WayChoice, CONTAINER_NOTE, DOCKER_NOTE,
     NOT_TRIED_HOST_TEXT, NOT_TRIED_KEY_TEXT, NO_SANDBOX_LABEL, SANDBOX_HELP, WAY_HELD_BACK,
     WAY_NOT_CARRIED, WAY_SIGN_IN,
 };
-use smithagents_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
-use smithagents_app::views::settings::{
+use helmsmith_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use helmsmith_app::views::settings::{
     box_policy_option_id, box_tool_id, edit_route_id, header_option_id, sandbox_option_id,
     secret_note_id, secret_way_id, tool_check_id, tool_error_id, tool_install_id, tool_line_id,
     tool_records_id, tool_warning_id, unplaced_line_id, way_option_id, BOX_POLICY_ERROR_ID,
@@ -44,11 +44,13 @@ use smithagents_app::views::settings::{
     ROUTE_HOSTS_ID, ROUTE_PLAIN_NOTE_ID, ROUTE_SAVE_ID, SANDBOX_CONTAINER_NOTE_ID,
     SANDBOX_ERROR_ID, SANDBOX_GROUP_ID, SANDBOX_HELP_ID, SANDBOX_PART_ID,
 };
-use smithagents_core::agent::{AgentProgram, Isolation};
-use smithagents_core::intent::{AgentDefaults, IntentState, Phase};
-use smithagents_core::program::ProgramsStatus;
-use smithagents_core::sandbox::{not_installed, BoxPolicy, RouteHeader, SandboxKind, SandboxState};
-use smithagents_core::sign_ins::{SignIn, SignInChoice, SignInsOverview};
+use helmsmith_protocol::agent::{AgentProgram, Isolation};
+use helmsmith_protocol::intent::{AgentDefaults, IntentState, Phase};
+use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::sandbox::{
+    not_installed, BoxPolicy, RouteHeader, SandboxKind, SandboxState,
+};
+use helmsmith_protocol::sign_ins::{SignIn, SignInChoice, SignInsOverview};
 
 /// The height every Settings test window gives the Sandbox part beyond what
 /// it gave before, so each control below Agent defaults is still drawn. A

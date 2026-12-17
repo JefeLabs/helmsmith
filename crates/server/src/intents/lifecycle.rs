@@ -856,7 +856,7 @@ pub(super) async fn load_messages(
     agent_id: AgentId,
     from_seq: Option<u64>,
     to_seq: Option<u64>,
-) -> Result<Vec<smithagents_core::agent::ChatMessage>, StoreError> {
+) -> Result<Vec<helmsmith_protocol::agent::ChatMessage>, StoreError> {
     if let (Some(f), Some(t)) = (from_seq, to_seq) {
         if f > t {
             return Ok(Vec::new());

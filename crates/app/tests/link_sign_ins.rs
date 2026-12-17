@@ -16,13 +16,13 @@ use common::sign_ins::{sign_ins_overview, FakeSignIns, SignInCall, SignInReply};
 use common::ui::open_shell_options;
 use common::{fake_claude, TestHome};
 use futures::executor::block_on;
-use smithagents_app::link::{
+use helmsmith_app::link::{
     AssignError, AssignStep, DaemonLink, LinkConfig, LinkError, SignInCommands,
 };
-use smithagents_app::shell::ShellOptions;
-use smithagents_client::SpawnOptions;
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::sign_ins::SignInChoice;
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_client::SpawnOptions;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::sign_ins::SignInChoice;
 
 /// The config of `tests/link.rs`' `config_with_bin`, stand-in flags included,
 /// with the daemon's executable at `bin`.

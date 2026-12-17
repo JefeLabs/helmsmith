@@ -1,7 +1,7 @@
 //! Encoder for the Vercel AI SDK "UI message stream" (SSE) wire format.
 
+use helmsmith_protocol::parts::PartKind;
 use serde::Serialize;
-use smithagents_core::parts::PartKind;
 
 /// Response header that marks a UI message stream.
 pub const STREAM_HEADER: (&str, &str) = ("x-vercel-ai-ui-message-stream", "v1");

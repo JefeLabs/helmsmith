@@ -1,5 +1,5 @@
 [package]
-name = "smithagents-plugin-fixture-wasm-fs"
+name = "helmsmith-plugin-fixture-wasm-fs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,4 +12,4 @@ workspace = true
 crate-type = ["cdylib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-smithagents-plugin-sdk = { workspace = true, features = ["wasm-guest"] }
+helmsmith-plugin-sdk = { workspace = true, features = ["wasm-guest"] }

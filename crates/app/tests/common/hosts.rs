@@ -9,15 +9,15 @@ use std::path::{Path, PathBuf};
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use smithagents_app::link::{HostCommands, LinkError};
-use smithagents_client::ClientError;
-use smithagents_core::action::ActionBatch;
-use smithagents_core::agent::{Repo, SourceControl};
-use smithagents_core::hosts::{
+use helmsmith_app::link::{HostCommands, LinkError};
+use helmsmith_client::ClientError;
+use helmsmith_protocol::action::ActionBatch;
+use helmsmith_protocol::agent::{Repo, SourceControl};
+use helmsmith_protocol::hosts::{
     ClosesIssue, OpenPullRequest, PullRequestDraft, RepoHost, RepoHostState,
 };
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::plugin::{PluginState, PluginStatus};
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::plugin::{PluginState, PluginStatus};
 
 use super::tools::{field, resource, role, tool, view};
 

@@ -18,18 +18,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use monitors_support::{item, manifest, time, watched, FakeSources, AT};
-use serde_json::{json, Value};
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::{
+use helmsmith_plugin_protocol::{Manifest, SyncPage};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::monitor::{
     Alert, AlertLevel, AlertState, Monitor, MonitorKind, MonitorTarget, NewMonitor,
 };
-use smithagents_plugin_protocol::{Manifest, SyncPage};
-use smithagents_server::events::EventBus;
-use smithagents_server::monitors::{MonitorService, Sources};
-use smithagents_server::plugins::WallClock;
-use smithagents_server::store::{AlertsQuery, MonitorRow, Phase, Store, StoredAlert};
+use helmsmith_server::events::EventBus;
+use helmsmith_server::monitors::{MonitorService, Sources};
+use helmsmith_server::plugins::WallClock;
+use helmsmith_server::store::{AlertsQuery, MonitorRow, Phase, Store, StoredAlert};
+use monitors_support::{item, manifest, time, watched, FakeSources, AT};
+use serde_json::{json, Value};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 use tokio::sync::broadcast;
@@ -264,7 +264,7 @@ impl Env {
     }
 
     /// Stores `upserts` of `resource` as the plugin's one page.
-    async fn put(&self, resource: &str, upserts: Vec<smithagents_plugin_protocol::Item>) {
+    async fn put(&self, resource: &str, upserts: Vec<helmsmith_plugin_protocol::Item>) {
         self.store
             .apply_page(
                 PLUGIN,
@@ -422,7 +422,7 @@ where
     panic!("gave up waiting until {what}");
 }
 
-fn issue(id: &str) -> smithagents_plugin_protocol::Item {
+fn issue(id: &str) -> helmsmith_plugin_protocol::Item {
     item(
         id,
         json!({ "status": "open" }),
@@ -732,7 +732,10 @@ async fn a_resource_that_goes_quiet_reads_no_data_by_the_minute() {
     })
     .await;
     let quiet = env.get(id).await;
-    assert_eq!(quiet.state, smithagents_core::monitor::MonitorState::NoData);
+    assert_eq!(
+        quiet.state,
+        helmsmith_protocol::monitor::MonitorState::NoData
+    );
     assert_eq!(quiet.open_alerts, 0);
     env.barrier(id).await;
     let told = env.names();
@@ -752,7 +755,7 @@ async fn a_resource_that_goes_quiet_reads_no_data_by_the_minute() {
     })
     .await;
     let back = env.get(id).await;
-    assert_eq!(back.state, smithagents_core::monitor::MonitorState::Ok);
+    assert_eq!(back.state, helmsmith_protocol::monitor::MonitorState::Ok);
 }
 
 #[tokio::test]

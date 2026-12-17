@@ -7,7 +7,7 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use smithagents_core::ids::OperationCallId;
+use helmsmith_protocol::ids::OperationCallId;
 
 use super::compose::{RecordsFile, FIELDS_FILE, RECORDS_FILE};
 use crate::paths::{ensure_private_real_dir, replace_private_file, Paths};

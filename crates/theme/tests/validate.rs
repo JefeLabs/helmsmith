@@ -1,6 +1,6 @@
-use smithagents_theme::color::Oklch;
-use smithagents_theme::tokens::{Appearance, ThemeSet};
-use smithagents_theme::validate::{validate, ValidationError as E};
+use helmsmith_theme::color::Oklch;
+use helmsmith_theme::tokens::{Appearance, ThemeSet};
+use helmsmith_theme::validate::{validate, ValidationError as E};
 
 /// The repository's folder: the nearest folder above this crate that holds
 /// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
@@ -25,7 +25,7 @@ fn errors(set: &ThemeSet) -> Vec<E> {
     validate(set).expect_err("expected validation errors")
 }
 
-fn of(set: &mut ThemeSet, a: Appearance) -> &mut smithagents_theme::tokens::ThemeFile {
+fn of(set: &mut ThemeSet, a: Appearance) -> &mut helmsmith_theme::tokens::ThemeFile {
     set.themes.iter_mut().find(|t| t.appearance == a).unwrap()
 }
 

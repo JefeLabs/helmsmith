@@ -9,15 +9,15 @@ mod common;
 
 use common::monitors::{alert, monitor};
 use common::tools::{github_status, needs_auth, with_state};
-use smithagents_app::alert_marks::{alert_marks, level_token, AlertMark};
-use smithagents_app::model::{Action, ShellModel};
-use smithagents_app::monitors::MonitorsModel;
-use smithagents_app::plugins_model::PluginsModel;
-use smithagents_app::tool_icons::IconCache;
-use smithagents_app::tools_vm::{rail_tools, RailToolVm};
-use smithagents_core::event::EventKind;
-use smithagents_core::monitor::{Alert, AlertLevel, AlertRecord, MonitorTarget};
-use smithagents_core::plugin::{PluginState, PluginStatus};
+use helmsmith_app::alert_marks::{alert_marks, level_token, AlertMark};
+use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_app::monitors::MonitorsModel;
+use helmsmith_app::plugins_model::PluginsModel;
+use helmsmith_app::tool_icons::IconCache;
+use helmsmith_app::tools_vm::{rail_tools, RailToolVm};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::monitor::{Alert, AlertLevel, AlertRecord, MonitorTarget};
+use helmsmith_protocol::plugin::{PluginState, PluginStatus};
 
 /// A model that has loaded `status` and its tools, as the link does at connect.
 fn loaded_with(status: PluginStatus) -> ShellModel {

@@ -5,15 +5,15 @@ use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset};
 use futures::stream::{self, BoxStream, StreamExt};
-use smithagents_core::agent::{AddSourceControl, AgentCopy, AgentProgram, AgentState, Role};
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::feedback::FeedbackOrigin;
-use smithagents_core::intent::{
+use helmsmith_plugin_host::Secret;
+use helmsmith_protocol::agent::{AddSourceControl, AgentCopy, AgentProgram, AgentState, Role};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::feedback::FeedbackOrigin;
+use helmsmith_protocol::intent::{
     Content, Intent, IntentKind, IntentState, IntentVersion, Phase, Seed, SeedSource, VersionAuthor,
 };
-use smithagents_core::limits::{PlanStatus, PlanWindow, RateLimitReading, TurnUsage};
-use smithagents_core::palette::palette;
-use smithagents_plugin_host::Secret;
+use helmsmith_protocol::limits::{PlanStatus, PlanWindow, RateLimitReading, TurnUsage};
+use helmsmith_protocol::palette::palette;
 use tempfile::TempDir;
 use tokio::sync::broadcast;
 
@@ -211,9 +211,9 @@ async fn fixture(turns: Vec<Vec<HarnessEvent>>) -> Fx {
 /// keep it for as long as the manager looks for programs.
 async fn programs_with_claude_stand_in(fx: &Fx) -> (crate::plugins::PluginManager, TempDir) {
     use crate::plugins::{embedded_plugins, ManagerConfig, PluginManager};
-    use smithagents_plugin_host::{CommandFinder, StaticSecrets};
+    use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
     let bin = TempDir::new().unwrap_or_else(|e| panic!("a folder for the stand-in: {e}"));
-    smithagents_test_support::shell_script(
+    helmsmith_test_support::shell_script(
         &bin.path().join("claude"),
         "if [ \"$1\" = \"--version\" ]; then echo '2.1.332 (Claude Code)'; fi",
     );
@@ -680,9 +680,9 @@ async fn a_turn_s_request_carries_its_agent_s_program() {
 
 fn claude_defaults(
     model: &str,
-    effort: smithagents_core::agent::Effort,
-) -> smithagents_core::intent::AgentDefaults {
-    use smithagents_core::intent::{AgentDefaults, ProgramDefaults, ProgramSettings};
+    effort: helmsmith_protocol::agent::Effort,
+) -> helmsmith_protocol::intent::AgentDefaults {
+    use helmsmith_protocol::intent::{AgentDefaults, ProgramDefaults, ProgramSettings};
     AgentDefaults {
         programs: ProgramSettings {
             claude_code: ProgramDefaults {
@@ -697,7 +697,7 @@ fn claude_defaults(
 
 #[tokio::test]
 async fn a_turn_takes_its_program_s_model_and_effort_as_they_are_at_its_start() {
-    use smithagents_core::agent::Effort;
+    use helmsmith_protocol::agent::Effort;
     let fx = fixture(vec![
         vec![completed("s1", Some("one"))],
         vec![completed("s2", Some("two"))],
@@ -740,7 +740,7 @@ async fn a_turn_takes_its_program_s_model_and_effort_as_they_are_at_its_start() 
 
 #[tokio::test]
 async fn a_stored_model_that_is_not_a_model_name_is_no_model_for_a_turn() {
-    use smithagents_core::agent::Effort;
+    use helmsmith_protocol::agent::Effort;
     let fx = fixture(vec![vec![completed("s1", Some("one"))]]).await;
     let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
     let mut rx = fx.live();
@@ -769,7 +769,7 @@ async fn a_stored_model_that_is_not_a_model_name_is_no_model_for_a_turn() {
 
 #[tokio::test]
 async fn a_stored_model_that_is_not_a_model_name_warns_once_until_it_changes() {
-    use smithagents_core::agent::Effort;
+    use helmsmith_protocol::agent::Effort;
     let fx = fixture(vec![
         vec![completed("s1", Some("one"))],
         vec![completed("s1", Some("two"))],
@@ -804,7 +804,7 @@ async fn a_stored_model_that_is_not_a_model_name_warns_once_until_it_changes() {
 
 #[tokio::test]
 async fn an_own_model_that_is_not_a_model_name_gives_the_runtime_s() {
-    use smithagents_core::agent::Effort;
+    use helmsmith_protocol::agent::Effort;
     let fx = fixture(vec![vec![completed("s1", Some("one"))]]).await;
     let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
     fx.store
@@ -852,7 +852,7 @@ fn refusal_of(result: Result<Agent, ServiceError>) -> (u16, &'static str) {
 
 #[tokio::test]
 async fn a_patch_keeps_what_it_leaves_out_and_null_returns_to_the_runtime_s() {
-    use smithagents_core::agent::{AgentPatch, Effort};
+    use helmsmith_protocol::agent::{AgentPatch, Effort};
     let fx = fixture(vec![
         vec![completed("s1", Some("one"))],
         vec![completed("s1", Some("two"))],
@@ -952,7 +952,7 @@ async fn a_patch_keeps_what_it_leaves_out_and_null_returns_to_the_runtime_s() {
 
 #[tokio::test]
 async fn a_patch_is_said_with_agent_updated() {
-    use smithagents_core::agent::{AgentPatch, Effort};
+    use helmsmith_protocol::agent::{AgentPatch, Effort};
     let fx = fixture(vec![]).await;
     let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
     let mut rx = fx.live();
@@ -982,7 +982,7 @@ async fn a_patch_is_said_with_agent_updated() {
 
 #[tokio::test]
 async fn a_bad_model_or_a_closed_agent_is_refused_and_nothing_changes() {
-    use smithagents_core::agent::{AgentPatch, Effort, INVALID_MODEL};
+    use helmsmith_protocol::agent::{AgentPatch, Effort, INVALID_MODEL};
     let fx = fixture(vec![]).await;
     let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
     let set = AgentPatch {
@@ -1422,8 +1422,8 @@ async fn source_control_stays_on_while_a_feedback_intent_is_unresolved() {
 
 #[tokio::test]
 async fn an_intent_from_a_record_does_not_hold_source_control_on() {
-    use smithagents_core::intent::IntentOrigin;
-    use smithagents_core::plugin::RecordRef;
+    use helmsmith_protocol::intent::IntentOrigin;
+    use helmsmith_protocol::plugin::RecordRef;
 
     let fx = fixture(vec![]).await;
     // Nothing of a record is on a branch of the repository.
@@ -1648,7 +1648,7 @@ async fn a_container_agent_answered_from_its_row_is_answered_as_a_read_gives_it(
 
 #[tokio::test]
 async fn a_sandboxed_agent_answered_from_its_row_is_answered_as_a_read_gives_it() {
-    use smithagents_core::sandbox::AgentSandbox;
+    use helmsmith_protocol::sandbox::AgentSandbox;
     let fx = fixture(vec![]).await;
     let release = intent_on_release(&fx).await;
     let notes_dir = fx.tmp.path().join("notes");
@@ -1735,7 +1735,7 @@ fn one_copy_plan(fx: &Fx, unit: UnitKey) -> super::sets::SetPlan {
 #[tokio::test]
 async fn a_copy_s_place_deleted_from_disk_but_still_registered_is_used() {
     let fx = fixture(vec![]).await;
-    let unit = UnitKey::Session(smithagents_core::ids::WorkSessionId::new());
+    let unit = UnitKey::Session(helmsmith_protocol::ids::WorkSessionId::new());
     let place = fx.paths.unit_worktree_dir(&unit).join("my-repo");
     std::fs::create_dir_all(place.parent().unwrap()).unwrap();
     let at = |dir: &Path| dir.to_string_lossy().into_owned();
@@ -1793,7 +1793,7 @@ async fn a_copy_s_place_deleted_from_disk_but_still_registered_is_used() {
 #[tokio::test]
 async fn a_stale_registration_that_cannot_be_removed_is_logged_by_its_code() {
     let fx = fixture(vec![]).await;
-    let unit = UnitKey::Session(smithagents_core::ids::WorkSessionId::new());
+    let unit = UnitKey::Session(helmsmith_protocol::ids::WorkSessionId::new());
     let place = fx.paths.unit_worktree_dir(&unit).join("my-repo");
     std::fs::create_dir_all(place.parent().unwrap()).unwrap();
     let at = place.to_string_lossy().into_owned();
@@ -1828,7 +1828,7 @@ async fn a_stale_registration_that_cannot_be_removed_is_logged_by_its_code() {
 #[tokio::test]
 async fn a_repository_whose_worktrees_cannot_be_listed_says_so_and_not_that_a_registration_stays() {
     let fx = fixture(vec![]).await;
-    let unit = UnitKey::Session(smithagents_core::ids::WorkSessionId::new());
+    let unit = UnitKey::Session(helmsmith_protocol::ids::WorkSessionId::new());
     // The repository's `.git` now names a git folder that is not there: git cannot list its
     // worktrees before the copy is made.
     std::fs::rename(fx.repo_dir.join(".git"), fx.tmp.path().join("moved.git")).unwrap();
@@ -1865,7 +1865,7 @@ async fn a_set_cut_by_the_daemon_s_stop_takes_back_what_it_made() {
         .add_repo(&other_dir, AddSourceControl::Git)
         .await
         .unwrap();
-    let unit = UnitKey::Session(smithagents_core::ids::WorkSessionId::new());
+    let unit = UnitKey::Session(helmsmith_protocol::ids::WorkSessionId::new());
     let first = fx.paths.unit_worktree_dir(&unit).join("my-repo");
     let mut plan = one_copy_plan(&fx, unit);
     let second = super::sets::Planned {
@@ -1946,7 +1946,7 @@ fn two_copy_plan(fx: &Fx, unit: UnitKey, repo: &Repo) -> super::sets::SetPlan {
 async fn a_set_member_whose_row_cannot_be_read_is_refused_without_the_row_s_text() {
     let fx = fixture(vec![]).await;
     let other = other_repo(&fx).await;
-    let unit = UnitKey::Session(smithagents_core::ids::WorkSessionId::new());
+    let unit = UnitKey::Session(helmsmith_protocol::ids::WorkSessionId::new());
     let plan = two_copy_plan(&fx, unit, &other);
     // Read when the set was planned; then written as a later build could.
     fx.store.write_repo_unreadable(other.id).await;
@@ -1981,7 +1981,7 @@ async fn a_set_agent_whose_read_back_fails_is_answered_with_the_copies_it_kept()
     // of the unit in their order, as a read does.
     let fx = fixture(vec![]).await;
     let other = other_repo(&fx).await;
-    let unit = UnitKey::Session(smithagents_core::ids::WorkSessionId::new());
+    let unit = UnitKey::Session(helmsmith_protocol::ids::WorkSessionId::new());
     fx.svc
         .make_set_agent(
             two_copy_plan(&fx, unit, &other),
@@ -2029,7 +2029,7 @@ async fn a_live_copy_left_in_a_sandbox_is_answered_and_never_named_in_the_brief(
         ..agent_with_no_set(&fx.repo, fx.tmp.path().join("sandboxed"))
     };
     let left = crate::store::NewCopy {
-        id: smithagents_core::ids::WorkingCopyId::new(),
+        id: helmsmith_protocol::ids::WorkingCopyId::new(),
         repo_id: other.id,
         name: "other-repo".into(),
         path: None,
@@ -2103,7 +2103,9 @@ async fn a_docker_sandboxes_start_whose_meta_choice_cannot_be_read_logs_a_code()
         .unwrap();
     let unread = fx
         .store
-        .get_setting::<smithagents_core::feedback::FeedbackSettings>(crate::feedback::FEEDBACK_KEY)
+        .get_setting::<helmsmith_protocol::feedback::FeedbackSettings>(
+            crate::feedback::FEEDBACK_KEY,
+        )
         .await
         .err()
         .unwrap_or_else(|| panic!("the choice was read"))
@@ -2122,7 +2124,7 @@ async fn a_docker_sandboxes_start_whose_meta_cannot_be_checked_logs_a_code() {
     fx.store
         .set_setting(
             crate::feedback::FEEDBACK_KEY,
-            &smithagents_core::feedback::FeedbackSettings {
+            &helmsmith_protocol::feedback::FeedbackSettings {
                 meta_repo_id: Some(meta.id),
             },
         )
@@ -2151,7 +2153,7 @@ async fn a_copy_cut_from_a_tag_is_taken_back_with_the_branch_it_made() {
     // done: the start, a tag here, names no local branch.
     let fx = fixture(vec![]).await;
     git(&fx.repo_dir, &["tag", "v1"]);
-    let unit = UnitKey::Session(smithagents_core::ids::WorkSessionId::new());
+    let unit = UnitKey::Session(helmsmith_protocol::ids::WorkSessionId::new());
     let place = fx.paths.unit_worktree_dir(&unit).join("my-repo");
     let mut plan = one_copy_plan(&fx, unit);
     for member in &mut plan.members {
@@ -4395,7 +4397,7 @@ async fn each_programs_held_refusal_warns_on_its_own() {
     let refused = |program| {
         ServiceError::ProgramHeld(crate::program_hold::hold_sentence(
             program,
-            smithagents_core::program::HoldReason::Failing,
+            helmsmith_protocol::program::HoldReason::Failing,
             false,
         ))
     };
@@ -4707,7 +4709,7 @@ async fn agent_service_shutdown_cancels_and_drains_active_turn() {
 /// The quiet window: a program's open agents reserved and its start gate
 /// closed while a change of its sign-in folder is saved.
 mod quiet_window {
-    use smithagents_core::intent::{CreateIntentRequest, SeedInput};
+    use helmsmith_protocol::intent::{CreateIntentRequest, SeedInput};
     use tokio::sync::Notify;
 
     use super::*;
@@ -5284,11 +5286,11 @@ mod quiet_window {
 }
 
 mod turn_modes {
-    use smithagents_core::agent::{
+    use helmsmith_protocol::agent::{
         TurnMode, KEY_SOURCE_NOTICE, MODE_UNAVAILABLE, SETTINGS_KEY_NOTICE,
     };
-    use smithagents_core::parts::PartKind;
-    use smithagents_core::sandbox::AgentSandbox;
+    use helmsmith_protocol::parts::PartKind;
+    use helmsmith_protocol::sandbox::AgentSandbox;
 
     use super::*;
     use crate::harness::{KeySource, Refusal, SignInReading};

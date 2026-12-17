@@ -2,8 +2,8 @@
 
 use std::fmt;
 
+use helmsmith_plugin_protocol::is_host_name;
 use serde::{Deserialize, Serialize};
-use smithagents_plugin_protocol::is_host_name;
 
 use crate::agent::MAX_CLONE_SOURCE_BYTES;
 use crate::ids::{AgentId, RepoId};

@@ -19,8 +19,8 @@ use serde_json::{Map, Number, Value};
 
 use crate::fields::{EnumValue, FieldDecl, FieldType, BUILT_IN_FIELDS, MAX_TAGS, MAX_TAG_CHARS};
 use crate::manifest::{check_text, Manifest, ManifestError, MAX_LABEL_CHARS};
-use smithagents_plugin_sdk::text::hidden;
-use smithagents_plugin_sdk::{is_blank_text, is_web_url, Item, MAX_URL_BYTES};
+use helmsmith_plugin_sdk::text::hidden;
+use helmsmith_plugin_sdk::{is_blank_text, is_web_url, Item, MAX_URL_BYTES};
 
 /// The most actions a plugin declares.
 pub const MAX_ACTIONS: usize = 32;

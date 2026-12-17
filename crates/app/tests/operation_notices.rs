@@ -24,14 +24,14 @@ use gpui_kit::base::Root;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::operations::OperationsModel;
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::views::alerts_watch::{REREAD_GAP, TELL_WINDOW};
-use smithagents_app::views::operations_watch::{call_notice_id, MORE_RUNS_NOTICE_ID};
-use smithagents_core::event::EventKind;
-use smithagents_core::prompt_operation::{CallStarter, CallState, OperationCall};
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::operations::OperationsModel;
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::views::alerts_watch::{REREAD_GAP, TELL_WINDOW};
+use helmsmith_app::views::operations_watch::{call_notice_id, MORE_RUNS_NOTICE_ID};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::prompt_operation::{CallStarter, CallState, OperationCall};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 

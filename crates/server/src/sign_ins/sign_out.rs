@@ -9,8 +9,8 @@
 //! The daemon's log says of a sign-out nothing beyond the program's name and
 //! one word, never what the program printed.
 
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::sign_ins::SignInChoice;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::sign_ins::SignInChoice;
 
 use super::{SignInError, SignInService};
 

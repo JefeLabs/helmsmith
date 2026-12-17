@@ -2,11 +2,11 @@
 
 use std::path::PathBuf;
 
-use smithagents_app::tabs::PlaceholderHost;
-use smithagents_app::AppConfig;
+use helmsmith_app::tabs::PlaceholderHost;
+use helmsmith_app::AppConfig;
 
 /// The daemon's executable. It sits next to this one: in a dev build both
-/// land in `target/<profile>/`. `cargo run -p host-desktop` does not build
+/// land in `target/<profile>/`. `cargo run -p helmsmith-desktop-app` does not build
 /// it; when it is missing the shell's banner shows the start error.
 const DAEMON_BIN: &str = "smithagentsd";
 
@@ -15,7 +15,7 @@ fn main() {
     // The app home: the same home rule the daemon uses, made absolute like
     // the daemon does. It is the daemon home of the built-in Workspace's
     // runtime.
-    let app_home = smithagents_core::daemon::home_from_env();
+    let app_home = helmsmith_protocol::daemon::home_from_env();
     let app_home = std::path::absolute(&app_home).unwrap_or(app_home);
     let daemon_bin = daemon_bin();
     tracing::info!(
@@ -23,14 +23,14 @@ fn main() {
         app_home.display(),
         daemon_bin.display()
     );
-    // The daemon reports `smithagents_core::VERSION`; the link refuses any
+    // The daemon reports `helmsmith_protocol::VERSION`; the link refuses any
     // other version, so both sides use the same constant. It refuses another
-    // `smithagents_core::PROTOCOL` as well, which is what tells two builds of
+    // `helmsmith_protocol::PROTOCOL` as well, which is what tells two builds of
     // one version apart.
     let app = AppConfig {
         app_home,
         daemon_bin,
-        version: smithagents_core::VERSION.to_owned(),
+        version: helmsmith_protocol::VERSION.to_owned(),
         // A runtime on another machine is reached with the system's
         // `ssh`, found on PATH: the only place it is named.
         ssh_program: "ssh".into(),
@@ -38,7 +38,7 @@ fn main() {
     // The chat tabs' web engine, built once the GPUI app exists: a
     // placeholder that draws nothing and logs (at debug) until the real
     // engine lands.
-    if let Err(e) = smithagents_app::run(app, |_| Box::new(PlaceholderHost)) {
+    if let Err(e) = helmsmith_app::run(app, |_| Box::new(PlaceholderHost)) {
         eprintln!("smithagents: {e}");
         std::process::exit(1);
     }

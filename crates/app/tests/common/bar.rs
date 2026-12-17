@@ -4,10 +4,10 @@
 use gpui_kit::base::{test_support, Root};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext, WindowHandle};
-use smithagents_app::model::Action;
-use smithagents_app::shell_state::ShellState;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::AgentId;
+use helmsmith_app::model::Action;
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::AgentId;
 
 /// Opens `id`'s tab, which makes it the active one, and lets what it started run.
 pub fn open_tab(cx: &mut TestAppContext, state: &Entity<ShellState>, id: AgentId) {

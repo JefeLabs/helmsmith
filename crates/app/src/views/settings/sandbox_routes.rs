@@ -15,8 +15,8 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
-use smithagents_core::program::ProgramsStatus;
-use smithagents_core::sandbox::SecretRoute;
+use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::sandbox::SecretRoute;
 
 use super::agent_defaults::{DefaultsControl, DefaultsCoordinator};
 use super::radio_group::{

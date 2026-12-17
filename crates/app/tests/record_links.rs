@@ -30,23 +30,21 @@ use common::ui::{agent, fake_connection, open_shell_options};
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
+use helmsmith_app::link::ToolCommands;
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::record_actions_vm::{open_agent_entry_id, OPEN_AGENT_LABEL, OPEN_INTENT_LABEL};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::{Clock, SelectedRecord, ShellState};
+use helmsmith_app::views::intents::DETAIL_TITLE_ID;
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::views::record_pane::MATCH_REST;
+use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::agent::AgentState;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, IntentId};
+use helmsmith_protocol::intent::{Intent, IntentState, Phase};
+use helmsmith_protocol::plugin::{PluginStatus, RecordLinks, ResourceItem};
 use serde_json::json;
-use smithagents_app::link::ToolCommands;
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::record_actions_vm::{
-    open_agent_entry_id, OPEN_AGENT_LABEL, OPEN_INTENT_LABEL,
-};
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::{Clock, SelectedRecord, ShellState};
-use smithagents_app::views::intents::DETAIL_TITLE_ID;
-use smithagents_app::views::rail::RailEntry;
-use smithagents_app::views::record_pane::MATCH_REST;
-use smithagents_core::agent::Agent;
-use smithagents_core::agent::AgentState;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{AgentId, IntentId};
-use smithagents_core::intent::{Intent, IntentState, Phase};
-use smithagents_core::plugin::{PluginStatus, RecordLinks, ResourceItem};
 
 const NOW: &str = "2026-11-29T12:00:00Z";
 

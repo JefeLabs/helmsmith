@@ -1,5 +1,5 @@
 [package]
-name = "smithagents-plugin-protocol"
+name = "helmsmith-plugin-protocol"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,14 +9,14 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Forwarded to `smithagents-plugin-sdk/wasm-guest` for compatibility; guest
-# crates should depend directly on `smithagents-plugin-sdk` to keep host
+# Forwarded to `helmsmith-plugin-sdk/wasm-guest` for compatibility; guest
+# crates should depend directly on `helmsmith-plugin-sdk` to keep host
 # dependencies (`toml`, `semver`, `url`) out of `wasm32-wasip2` builds.
-wasm-guest = ["smithagents-plugin-sdk/wasm-guest"]
+wasm-guest = ["helmsmith-plugin-sdk/wasm-guest"]
 test-util = []
 
 [dependencies]
-smithagents-plugin-sdk.workspace = true
+helmsmith-plugin-sdk.workspace = true
 chrono.workspace = true
 semver.workspace = true
 serde.workspace = true

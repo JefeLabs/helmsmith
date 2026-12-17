@@ -3,7 +3,7 @@
 //! ([`FakeRemote`]), a scripted `Remote` whose answers a test queues
 //! ([`ScriptedRemote`]), a daemon the test starts on this computer for a
 //! scripted remote to name ([`local_daemon`]), all of them
-//! `smithagents_test_support`'s, re-exported here, and a stand-in for
+//! `helmsmith_test_support`'s, re-exported here, and a stand-in for
 //! whatever answers the remote's port ([`Switch`]). As in the client's
 //! tests: the real `ssh` is never run, and nothing reads this machine's SSH
 //! configuration, keys or agent.
@@ -17,7 +17,7 @@ use tokio::sync::watch;
 
 // Each test binary uses some of these.
 #[allow(unused_imports)]
-pub use smithagents_test_support::{
+pub use helmsmith_test_support::{
     check_report, claude_fixture, fake_ssh_bin, https_on, local_daemon, not_running, pid_alive,
     running, scripted_config, shell_script, Asked, FakeRemote, FakeSsh, Forwards, ScriptedRemote,
     READY_PATIENCE,

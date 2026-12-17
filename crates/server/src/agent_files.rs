@@ -15,14 +15,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
-use rustix::io::Errno;
-use smithagents_core::agent::{Agent, Repo};
-use smithagents_core::agent_files::{
+use helmsmith_protocol::agent::{Agent, Repo};
+use helmsmith_protocol::agent_files::{
     AgentChanges, ChangeStatus, ChangedFile, ChangesListing, CopyChanges, CopyState, EntryKind,
     FolderEntry, FolderListing, MAX_CHANGED_FILES, MAX_FOLDER_ENTRIES,
 };
-use smithagents_core::ids::{AgentId, RepoId};
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
+use rustix::io::Errno;
 use tokio::io::AsyncReadExt;
 
 use crate::git::{self, ContentGit, GitError};
@@ -883,7 +883,7 @@ mod tests {
         let folder = place.path().join("shop-web");
         std::fs::create_dir(&folder).unwrap_or_else(|e| panic!("no folder: {e}"));
         // A git that answers nothing for 5 s: past git's own time below, within the copy's.
-        let slow = smithagents_test_support::shell_script(&place.path().join("git"), "sleep 5");
+        let slow = helmsmith_test_support::shell_script(&place.path().join("git"), "sleep 5");
         let copy = CopyToRead {
             name: "shop-web".into(),
             repo_id: RepoId::new(),

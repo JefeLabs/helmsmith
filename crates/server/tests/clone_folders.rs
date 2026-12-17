@@ -6,15 +6,17 @@ use std::path::{Path, PathBuf};
 use axum::http::StatusCode;
 use chrono::Utc;
 use common::clone::{gits, Answer, World, ADDRESS, BAD_HOOK};
-use smithagents_core::agent::{AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo};
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::palette::AgentColor;
-use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
-use smithagents_server::git::{with_git_program, CloneError};
-use smithagents_server::paths::Paths;
-use smithagents_server::repo_coord::{CloneFailure, RepoCoordinator};
-use smithagents_server::service::ServiceError;
-use smithagents_server::store::Store;
+use helmsmith_protocol::agent::{
+    AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo,
+};
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::palette::AgentColor;
+use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
+use helmsmith_server::git::{with_git_program, CloneError};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::repo_coord::{CloneFailure, RepoCoordinator};
+use helmsmith_server::service::ServiceError;
+use helmsmith_server::store::Store;
 
 /// A world with a remote on `trunk`, a store and a coordinator whose home is
 /// `<root>/daemon/home`, apart from git's own `HOME` (`<root>/home`).

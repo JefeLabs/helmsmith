@@ -8,23 +8,25 @@ use common::intents::{intent, item, model_with, question, FakeIntents};
 use common::programs::{probing, program_entry, status_of};
 use common::sign_ins::{agy_row, held as sign_in_held};
 use common::ui::agent;
-use smithagents_app::intent_vm::*;
-use smithagents_app::link::LinkError;
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::programs_vm::program_warnings;
-use smithagents_app::secrets_vm::{sends_to_secrets, OPEN_SECRETS_LABEL, SEE_SECRETS};
-use smithagents_app::sign_ins_vm::Where;
-use smithagents_app::view_models::{
+use helmsmith_app::intent_vm::*;
+use helmsmith_app::link::LinkError;
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::programs_vm::program_warnings;
+use helmsmith_app::secrets_vm::{sends_to_secrets, OPEN_SECRETS_LABEL, SEE_SECRETS};
+use helmsmith_app::sign_ins_vm::Where;
+use helmsmith_app::view_models::{
     state_dot, DotFill, DotStyle, ProgramWarning, RowPrograms, StateKind, DAEMON_UNREACHABLE_TEXT,
     NOT_CONNECTED_TEXT,
 };
-use smithagents_app::workspaces::RuntimeShape::{Circle, Triangle};
-use smithagents_core::agent::{AgentProgram, AgentState, Repo, SourceControl};
-use smithagents_core::ids::{IntentId, RepoId};
-use smithagents_core::intent::{Answer, Intent, IntentKind, IntentState, Item, ItemStatus, Phase};
-use smithagents_core::limits::{Hold, LimitsStatus, MachineStatus, PeriodUsage, UsageStatus};
-use smithagents_core::program::{HoldReason, ProgramState, ProgramStatus};
-use smithagents_core::sign_ins::{SignInChoice, SignInHoldReason, SignInsOverview};
+use helmsmith_app::workspaces::RuntimeShape::{Circle, Triangle};
+use helmsmith_protocol::agent::{AgentProgram, AgentState, Repo, SourceControl};
+use helmsmith_protocol::ids::{IntentId, RepoId};
+use helmsmith_protocol::intent::{
+    Answer, Intent, IntentKind, IntentState, Item, ItemStatus, Phase,
+};
+use helmsmith_protocol::limits::{Hold, LimitsStatus, MachineStatus, PeriodUsage, UsageStatus};
+use helmsmith_protocol::program::{HoldReason, ProgramState, ProgramStatus};
+use helmsmith_protocol::sign_ins::{SignInChoice, SignInHoldReason, SignInsOverview};
 
 fn utc(text: &str) -> DateTime<Utc> {
     text.parse().unwrap()
@@ -273,7 +275,7 @@ fn a_sent_card_always_names_its_agents_program() {
     let me = intent("me", IntentState::Queued, Phase::Review);
     let mercury = agent_of(&me, "Mercury", AgentState::Working, false);
     let sent = sent_by("Fix zoom", 5, &mercury);
-    let venus = smithagents_core::agent::Agent {
+    let venus = helmsmith_protocol::agent::Agent {
         program: AgentProgram::Agy,
         ..agent_of(&me, "Venus", AgentState::Working, false)
     };
@@ -530,7 +532,7 @@ fn a_sent_card_of_a_done_agent_whose_agy_is_held_says_why() {
     let (now, zone) = local(NOW);
     let now = now.with_timezone(&zone);
     let me = intent("me", IntentState::Queued, Phase::Review);
-    let venus = smithagents_core::agent::Agent {
+    let venus = helmsmith_protocol::agent::Agent {
         program: AgentProgram::Agy,
         ..agent_of(&me, "Venus", AgentState::Done, false)
     };
@@ -576,7 +578,7 @@ fn a_sent_card_of_a_done_agent_whose_agy_cannot_run_says_why_first() {
     let (now, zone) = local(NOW);
     let now = now.with_timezone(&zone);
     let me = intent("me", IntentState::Queued, Phase::Review);
-    let venus = smithagents_core::agent::Agent {
+    let venus = helmsmith_protocol::agent::Agent {
         program: AgentProgram::Agy,
         ..agent_of(&me, "Venus", AgentState::Done, false)
     };
@@ -958,7 +960,7 @@ fn cards_are_filtered_and_ordered() {
     sent.agent_id = Some(a.id);
     sent.updated_at = utc("2026-11-26T14:00:00Z");
     let mut sent_orphan = intent("sent-orphan", IntentState::Sent, Phase::Review);
-    sent_orphan.agent_id = Some(smithagents_core::ids::AgentId::new());
+    sent_orphan.agent_id = Some(helmsmith_protocol::ids::AgentId::new());
     sent_orphan.updated_at = utc("2026-11-26T13:00:00Z");
     let mut review = draft("review-one", Phase::Review);
     review.content.current_behavior = "# Heading\nBody".into();
@@ -1236,8 +1238,8 @@ fn agent_of(
     name: &str,
     state: AgentState,
     in_place: bool,
-) -> smithagents_core::agent::Agent {
-    smithagents_core::agent::Agent {
+) -> helmsmith_protocol::agent::Agent {
+    helmsmith_protocol::agent::Agent {
         repo_id: me.repo_id,
         state,
         branch: (!in_place).then(|| format!("agent/{name}")),
@@ -1247,7 +1249,7 @@ fn agent_of(
 
 /// An intent of `me`'s repository titled `title`, sent `minutes` after the
 /// fixture time by `agent`.
-fn sent_by(title: &str, minutes: i64, agent: &smithagents_core::agent::Agent) -> Intent {
+fn sent_by(title: &str, minutes: i64, agent: &helmsmith_protocol::agent::Agent) -> Intent {
     let mut sent = intent(
         &title.to_lowercase().replace(' ', "-"),
         IntentState::Sent,
@@ -1292,7 +1294,7 @@ fn a_queued_intent_on_a_plain_folder_says_what_holds_the_folder() {
     // worktree, or a busy agent of another repository.
     let idle = agent_of(&me, "Mars", AgentState::Idle, true);
     let worktree = agent_of(&me, "Jupiter", AgentState::Working, false);
-    let elsewhere = smithagents_core::agent::Agent {
+    let elsewhere = helmsmith_protocol::agent::Agent {
         repo_id: RepoId::new(),
         ..agent_of(&me, "Saturn", AgentState::Working, true)
     };
@@ -2155,11 +2157,11 @@ fn a_refusal_for_the_agent_s_environment_is_cleaned_and_sends_to_secrets() {
 
 #[test]
 fn transport_errors_are_unreachable() {
-    let http = LinkError::Client(smithagents_client::ClientError::Transport(
+    let http = LinkError::Client(helmsmith_client::ClientError::Transport(
         "http://127.0.0.1:1/bad".to_owned(),
     ));
     assert_eq!(intent_error_text(&http), DAEMON_UNREACHABLE_TEXT);
-    let ws = LinkError::Client(smithagents_client::ClientError::WebSocket(
+    let ws = LinkError::Client(helmsmith_client::ClientError::WebSocket(
         "connection closed".to_owned(),
     ));
     assert_eq!(intent_error_text(&ws), DAEMON_UNREACHABLE_TEXT);
@@ -2167,7 +2169,7 @@ fn transport_errors_are_unreachable() {
 
 #[test]
 fn a_file_that_could_not_be_opened_is_not_a_daemon_error() {
-    let file = LinkError::Client(smithagents_client::ClientError::File {
+    let file = LinkError::Client(helmsmith_client::ClientError::File {
         path: "/moved/shot.png".into(),
         source: std::io::ErrorKind::NotFound.into(),
     });

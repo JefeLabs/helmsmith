@@ -22,8 +22,8 @@ use std::rc::Rc;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::{AnyElement, App, ElementId, FocusHandle, IntoElement as _, Window};
-use smithagents_core::ids::AlertId;
-use smithagents_core::prompt_operation::PromptOperation;
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::prompt_operation::PromptOperation;
 
 use crate::model::Connection;
 use crate::operations_vm::{button_label, Placed, MORE_OPERATIONS_LABEL};

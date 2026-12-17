@@ -7,18 +7,18 @@ use chrono::Utc;
 use common::hosts::{pull_request_draft, ready_host};
 use common::intents::intent;
 use common::ui::agent;
-use serde_json::json;
-use smithagents_app::pull_request_vm::{
+use helmsmith_app::pull_request_vm::{
     delivered_note, first_line_for, form_fields, form_first_line, open_request,
     pull_request_offered,
 };
-use smithagents_core::agent::{Agent, Delivery, Isolation};
-use smithagents_core::feedback::{FeedbackOrigin, IdeaPackage};
-use smithagents_core::hosts::{
+use helmsmith_protocol::agent::{Agent, Delivery, Isolation};
+use helmsmith_protocol::feedback::{FeedbackOrigin, IdeaPackage};
+use helmsmith_protocol::hosts::{
     ClosesIssue, OpenPullRequest, PullRequestDraft, RepoHost, RepoHostState,
 };
-use smithagents_core::ids::{AgentId, IntentId, RepoId};
-use smithagents_core::intent::{Intent, IntentState, Phase};
+use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
+use helmsmith_protocol::intent::{Intent, IntentState, Phase};
+use serde_json::json;
 
 /// Intent `id`, made from a Feedback idea.
 fn idea_intent(id: IntentId) -> Intent {

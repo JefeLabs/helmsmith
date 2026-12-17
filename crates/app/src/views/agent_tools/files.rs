@@ -22,9 +22,9 @@ use gpui_kit::{
     ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
     Task, TestSupportExt as _, Window,
 };
-use smithagents_client::ClientError;
-use smithagents_core::agent_files::{EntryKind, FolderListing};
-use smithagents_core::ids::AgentId;
+use helmsmith_client::ClientError;
+use helmsmith_protocol::agent_files::{EntryKind, FolderListing};
+use helmsmith_protocol::ids::AgentId;
 
 use super::{drawn_agent, follow_on, panel, refresh_button, seen, Follows, FrameIds, RowPaint};
 use super::{FILES_BAR_ID, FILES_REFRESH_ID, FILES_SENTENCE_ID, FILES_TITLE_ID};

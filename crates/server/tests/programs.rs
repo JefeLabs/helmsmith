@@ -16,56 +16,56 @@ use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use futures::stream::BoxStream;
 use futures::StreamExt;
-use smithagents_core::agent::{AgentProgram, Effort, TurnMode, MODE_UNSUPPORTED};
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::limits::{PlanNote, PlanWindow};
-use smithagents_core::plugin::AGENT_COMMAND_LOOKED_UP;
-use smithagents_core::program::{
-    GitState, HoldReason, ProgramState, ProgramStatus, ProgramsStatus,
-};
-use smithagents_core::secrets::{PointerInput, CLAUDE_CODE_SIGN_IN_VARIABLES};
-use smithagents_core::sign_ins::{SignIn, SignInChoice, SignInState};
-use smithagents_plugin_host::{
+use helmsmith_plugin_host::{
     CallError, CallHandle, CommandFinder, CommandOverride, OverrideTo, PluginRuntime, Secret,
     StaticSecrets,
 };
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     HostMode, Manifest, SyncPage, SyncRequest, EFFORT_WORDS, MODE_WORDS,
 };
-use smithagents_server::engine::container::{InFlight, Labels, Limits};
-use smithagents_server::engine::lookup::EngineLookup;
-use smithagents_server::engine::ContainerEngine;
-use smithagents_server::events::EventBus;
-use smithagents_server::harness::agy::{AgyCredential, AgyFolders};
-use smithagents_server::harness::programs::Programs;
-use smithagents_server::harness::{
+use helmsmith_protocol::agent::{AgentProgram, Effort, TurnMode, MODE_UNSUPPORTED};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::limits::{PlanNote, PlanWindow};
+use helmsmith_protocol::plugin::AGENT_COMMAND_LOOKED_UP;
+use helmsmith_protocol::program::{
+    GitState, HoldReason, ProgramState, ProgramStatus, ProgramsStatus,
+};
+use helmsmith_protocol::secrets::{PointerInput, CLAUDE_CODE_SIGN_IN_VARIABLES};
+use helmsmith_protocol::sign_ins::{SignIn, SignInChoice, SignInState};
+use helmsmith_server::engine::container::{InFlight, Labels, Limits};
+use helmsmith_server::engine::lookup::EngineLookup;
+use helmsmith_server::engine::ContainerEngine;
+use helmsmith_server::events::EventBus;
+use helmsmith_server::harness::agy::{AgyCredential, AgyFolders};
+use helmsmith_server::harness::programs::Programs;
+use helmsmith_server::harness::{
     ContainerRun, Harness, HarnessError, HarnessEvent, Refusal, StructuredRequest, TurnCopies,
     TurnPlace, TurnRequest,
 };
-use smithagents_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{
+use helmsmith_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
     AGY_PLUGIN_ID,
 };
-use smithagents_server::program_hold::{HoldRecord, RunEnd};
-use smithagents_server::programs::{
+use helmsmith_server::program_hold::{HoldRecord, RunEnd};
+use helmsmith_server::programs::{
     not_shown_to_polish, unknown_version_sentence, MissingWhy, PlanRunAnswer, ProgramService,
     Unusable, REFUSES_FOR, USABLE_FOR,
 };
-use smithagents_server::secrets::{AgentEnv, SecretsService};
-use smithagents_server::sign_ins::agy::{
+use helmsmith_server::secrets::{AgentEnv, SecretsService};
+use helmsmith_server::sign_ins::agy::{
     ADC_ASSIGNED, KEY_ASSIGNED, PLAN_PINNED, PLAN_REFUSED, PLAN_UNREAD,
 };
-use smithagents_server::sign_ins::assignment::{under, Assignment, Origin as HoldOrigin};
-use smithagents_server::sign_ins::record::SignInsRecord;
-use smithagents_server::sign_ins::schedule::RECENT;
-use smithagents_server::sign_ins::sources::DaemonSources;
-use smithagents_server::sign_ins::{Checked, SignInOptions, SignInService, SignInSources};
-use smithagents_server::store::Store;
-use smithagents_server::tasks::TaskScope;
-use smithagents_test_support::{agy_fixture, fake_agy, shell_script, FakeDocker};
+use helmsmith_server::sign_ins::assignment::{under, Assignment, Origin as HoldOrigin};
+use helmsmith_server::sign_ins::record::SignInsRecord;
+use helmsmith_server::sign_ins::schedule::RECENT;
+use helmsmith_server::sign_ins::sources::DaemonSources;
+use helmsmith_server::sign_ins::{Checked, SignInOptions, SignInService, SignInSources};
+use helmsmith_server::store::Store;
+use helmsmith_server::tasks::TaskScope;
+use helmsmith_test_support::{agy_fixture, fake_agy, shell_script, FakeDocker};
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
 
@@ -546,7 +546,7 @@ async fn a_program_installed_after_a_refusal_runs_once_ten_seconds_have_passed()
 /// this computer's: `<dir>/git`, whose `--version` prints `git version 2.47.1`.
 async fn checked(service: &ProgramService, dir: &Path) -> ProgramsStatus {
     let git = stand_in(dir, "git", "git version 2.47.1");
-    smithagents_server::git::with_git_program(git, service.check()).await
+    helmsmith_server::git::with_git_program(git, service.check()).await
 }
 
 // ---------------------------------------------------------------------------
@@ -602,12 +602,12 @@ fn no_programs_updated(events: &mut tokio::sync::broadcast::Receiver<Event>) -> 
 
 #[tokio::test]
 async fn a_change_of_the_engine_s_status_is_published_as_any_other_change_is() {
-    use smithagents_core::agent::Isolation;
-    use smithagents_core::intent::{AgentDefaults, IsolationSettings};
-    use smithagents_server::engine::lookup::EngineLookup;
-    use smithagents_server::engine::ContainerEngine;
+    use helmsmith_protocol::agent::Isolation;
+    use helmsmith_protocol::intent::{AgentDefaults, IsolationSettings};
+    use helmsmith_server::engine::lookup::EngineLookup;
+    use helmsmith_server::engine::ContainerEngine;
     let (bin, engine_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let fake = smithagents_test_support::FakeDocker::new(engine_dir.path());
+    let fake = helmsmith_test_support::FakeDocker::new(engine_dir.path());
     let bus = EventBus::new(64);
     let store = Store::open_in_memory().await.unwrap();
     let service =
@@ -641,7 +641,7 @@ async fn a_change_of_the_engine_s_status_is_published_as_any_other_change_is() {
     let status = checked(&service, bin.path()).await;
     assert_eq!(
         status.container_engine.state,
-        smithagents_core::program::EngineState::Ready
+        helmsmith_protocol::program::EngineState::Ready
     );
     next_programs_updated(&mut events).await;
     // Nothing changed since: the same check publishes nothing.
@@ -652,9 +652,9 @@ async fn a_change_of_the_engine_s_status_is_published_as_any_other_change_is() {
 
 #[tokio::test]
 async fn a_build_s_start_and_its_end_are_published() {
-    use smithagents_core::agent::Isolation;
-    use smithagents_core::intent::{AgentDefaults, IsolationSettings};
-    use smithagents_core::program::ImageState;
+    use helmsmith_protocol::agent::Isolation;
+    use helmsmith_protocol::intent::{AgentDefaults, IsolationSettings};
+    use helmsmith_protocol::program::ImageState;
     let (bin, engine_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let fake = FakeDocker::new(engine_dir.path());
     fake.set("images", "");
@@ -1129,7 +1129,7 @@ async fn git_is_checked_only_on_request_and_never_this_computer_s() {
 
     // A git that nothing made: missing, with the sentence and nothing else.
     let nothing = bin.path().join("nothing-here");
-    let missing = smithagents_server::git::with_git_program(nothing, service.check())
+    let missing = helmsmith_server::git::with_git_program(nothing, service.check())
         .await
         .git;
     assert_eq!(missing.state, GitState::Missing);
@@ -1158,7 +1158,7 @@ async fn git_is_checked_only_on_request_and_never_this_computer_s() {
     // A git that ran and printed a line with no version in it still runs.
     let own = TempDir::new().unwrap();
     let odd = stand_in(own.path(), "git", "git, a build of its own");
-    let found = smithagents_server::git::with_git_program(odd.clone(), service.check())
+    let found = helmsmith_server::git::with_git_program(odd.clone(), service.check())
         .await
         .git;
     assert_eq!(
@@ -1175,13 +1175,13 @@ async fn git_is_checked_only_on_request_and_never_this_computer_s() {
     // `program_file`: a value that holds `/` is that path; a relative one
     // comes back absolute.
     let given = bin.path().join("some").join("git");
-    let seen = smithagents_server::git::with_git_program(given.clone(), async {
-        smithagents_server::git::program_file()
+    let seen = helmsmith_server::git::with_git_program(given.clone(), async {
+        helmsmith_server::git::program_file()
     })
     .await;
     assert_eq!(seen, Some(given));
-    let relative = smithagents_server::git::with_git_program(PathBuf::from("bin/git"), async {
-        smithagents_server::git::program_file()
+    let relative = helmsmith_server::git::with_git_program(PathBuf::from("bin/git"), async {
+        helmsmith_server::git::program_file()
     })
     .await
     .unwrap();
@@ -3718,7 +3718,7 @@ async fn updates_at_start(with_holds: bool) -> usize {
     let m = manager_on(&bus, CommandFinder::new(vec![bin.path().into()])).await;
     let mut service = ProgramService::new(m);
     if with_holds {
-        let clock = Arc::new(smithagents_server::limits::SystemClock);
+        let clock = Arc::new(helmsmith_server::limits::SystemClock);
         let store = Store::open_in_memory()
             .await
             .unwrap_or_else(|e| panic!("opens a store: {e}"));
@@ -3944,7 +3944,7 @@ async fn a_container_turn_given_a_variable_the_engine_needs_is_refused_and_runs_
 fn claude_in_container(fake: &FakeDocker, tmp: &Path) -> (PathBuf, PathBuf) {
     let (args, values) = (tmp.join("args"), tmp.join("values"));
     fake.set("images", "smithagents-agent:1\n");
-    let fixture = smithagents_test_support::claude_fixture();
+    let fixture = helmsmith_test_support::claude_fixture();
     fake.install_claude(&[
         ("FAKE_CLAUDE_FIXTURE", fixture.as_os_str()),
         ("FAKE_CLAUDE_ARGS_FILE", args.as_os_str()),
@@ -4056,7 +4056,7 @@ const SIGN_IN: [(&str, &str); 1] = [("CLAUDE_CODE_OAUTH_TOKEN", "t")];
 /// container is still there when a test looks.
 fn sleeping_claude_in_container(fake: &FakeDocker) {
     fake.set("images", "smithagents-agent:1\n");
-    let fixture = smithagents_test_support::claude_fixture();
+    let fixture = helmsmith_test_support::claude_fixture();
     fake.install_claude(&[
         ("FAKE_CLAUDE_FIXTURE", fixture.as_os_str()),
         ("FAKE_CLAUDE_SLEEP", OsStr::new("30")),

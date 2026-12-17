@@ -36,12 +36,14 @@
 //! for the idle monitor. Nothing git, `gh` or the user wrote reaches a log,
 //! an error or an event: failures are fixed sentences with a code.
 
-use smithagents_core::agent::{Agent, Repo};
-use smithagents_core::feedback::{
+use helmsmith_protocol::agent::{Agent, Repo};
+use helmsmith_protocol::feedback::{
     FeedbackFailure, FeedbackOrigin, FeedbackStep, IdeaOptions, IdeaPackage,
 };
-use smithagents_core::ids::IntentId;
-use smithagents_core::intent::{CreateIntentRequest, Intent, IntentFilter, IntentState, SeedInput};
+use helmsmith_protocol::ids::IntentId;
+use helmsmith_protocol::intent::{
+    CreateIntentRequest, Intent, IntentFilter, IntentState, SeedInput,
+};
 
 use super::github::{
     body_failure_at, create_pull_request, find_pull_request, gh_readiness, not_ready_sentence,

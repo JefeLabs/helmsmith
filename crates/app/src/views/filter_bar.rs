@@ -56,8 +56,8 @@ use gpui_kit::{
     Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task,
     TestSupportExt as _, WeakEntity, Window,
 };
+use helmsmith_protocol::plugin::{FieldInfo, ValuesPage};
 use serde_json::{Map, Value};
-use smithagents_core::plugin::{FieldInfo, ValuesPage};
 
 use crate::filters_vm::{
     chips, condition_of, differs_from_preset, newer_text, older_text, preset_of, refused_change,

@@ -1,5 +1,5 @@
 [package]
-name = "smithagents-plugin-fixture-wasm"
+name = "helmsmith-plugin-fixture-wasm"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,5 +14,5 @@ crate-type = ["cdylib"]
 # Only the wasm32 build has content, so native workspace builds pull in
 # neither the guest bindings nor the fixture.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-smithagents-plugin-sdk = { workspace = true, features = ["wasm-guest"] }
-smithagents-plugin-fixture.workspace = true
+helmsmith-plugin-sdk = { workspace = true, features = ["wasm-guest"] }
+helmsmith-plugin-fixture.workspace = true

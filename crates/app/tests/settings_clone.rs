@@ -23,18 +23,16 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{TestAppContext, WindowHandle};
-use smithagents_app::hosts_vm::{
-    ADDRESS_HELP, ADDRESS_PLACEHOLDER, CLONE_CHOICE_LABEL, CLONE_LABEL,
-};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::views::settings::{
+use helmsmith_app::hosts_vm::{ADDRESS_HELP, ADDRESS_PLACEHOLDER, CLONE_CHOICE_LABEL, CLONE_LABEL};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::views::settings::{
     ADDRESS_HELP_ID, ADDRESS_INPUT_ID, ADD_CHOICES_ID, ADD_REPO_ID, REPO_PATH_ERROR_ID,
     REPO_PATH_INPUT_ID,
 };
-use smithagents_core::agent::Repo;
-use smithagents_core::hosts::{CLONE_NOT_HTTPS, INVALID_CLONE_SOURCE};
-use smithagents_core::ids::RepoId;
+use helmsmith_protocol::agent::Repo;
+use helmsmith_protocol::hosts::{CLONE_NOT_HTTPS, INVALID_CLONE_SOURCE};
+use helmsmith_protocol::ids::RepoId;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 

@@ -11,8 +11,8 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Subscription, TestSupportExt as _, Window,
 };
+use helmsmith_protocol::ids::AgentId;
 use serde_json::json;
-use smithagents_core::ids::AgentId;
 
 use crate::model::Action;
 use crate::shell_state::{ShellDispatcher, ShellServices};
@@ -183,8 +183,8 @@ impl Render for ChatPanel {
 mod tests {
     use gpui_kit::component::dock::{PanelInfo, PanelState};
     use gpui_kit::Axis;
+    use helmsmith_protocol::ids::AgentId;
     use serde_json::json;
-    use smithagents_core::ids::AgentId;
 
     use super::{saved_agent, ChatPanel};
 

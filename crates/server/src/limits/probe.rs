@@ -11,8 +11,8 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 #[cfg(feature = "test-util")]
-use smithagents_core::limits::GIB;
-use smithagents_core::limits::{DiskReading, MemoryReading};
+use helmsmith_protocol::limits::GIB;
+use helmsmith_protocol::limits::{DiskReading, MemoryReading};
 use sysinfo::{MemoryRefreshKind, System, MINIMUM_CPU_UPDATE_INTERVAL};
 
 /// Where the limits read the machine. The methods take `&self` and may be
@@ -260,7 +260,7 @@ impl MachineProbe for ScriptedProbe {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smithagents_core::limits::GIB;
+    use helmsmith_protocol::limits::GIB;
 
     /// The only test that reads the real machine; it decides nothing else.
     #[test]

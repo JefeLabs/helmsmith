@@ -5,7 +5,7 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use smithagents_core::sandbox::SandboxState;
+use helmsmith_protocol::sandbox::SandboxState;
 
 use super::env::{BoxConfig, BoxEnv};
 use super::runner::{call_box, BoxCall};

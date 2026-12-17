@@ -18,13 +18,13 @@
 
 use std::time::Duration;
 
-use smithagents_core::plugin::MissingCommand;
-use smithagents_core::secrets::{ProviderInfo, SecretState};
-use smithagents_plugin_host::{
+use helmsmith_plugin_host::{
     CommandRun, CommandRunError, CommandState, MissingReason, ProviderAnswer, SecretSource,
     Unresolved,
 };
-use smithagents_plugin_protocol::{CommandDecl, PluginId, SecretsCommand};
+use helmsmith_plugin_protocol::{CommandDecl, PluginId, SecretsCommand};
+use helmsmith_protocol::plugin::MissingCommand;
+use helmsmith_protocol::secrets::{ProviderInfo, SecretState};
 
 use super::resolve::{Outcome, ENTRY_NO_PROVIDER};
 use super::{Inner, Plugin, SecretsService};

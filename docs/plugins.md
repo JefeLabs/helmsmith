@@ -70,7 +70,7 @@ credential masked ([actions](#actions) says how).
 
 ## The contract
 
-Rust plugins implement one trait from `smithagents-plugin-protocol`:
+Rust plugins implement one trait from `helmsmith-plugin-protocol`:
 
 ```rust
 pub trait Plugin: Send + Sync {
@@ -6294,12 +6294,12 @@ Details:
 
 **Writing a native built-in plugin.** A crate of its own, as in
 `plugins/github-dylib`: `crate-type = ["cdylib"]`, a library name that differs
-from the logic crate's, dependencies on `smithagents-plugin-protocol` (feature
+from the logic crate's, dependencies on `helmsmith-plugin-protocol` (feature
 `dylib`) and on `stabby` itself (the export attribute looks `stabby` up by
 name in the crate's dependencies), and one line:
 
 ```rust
-smithagents_plugin_protocol::export_dylib_plugin!(my_plugin::MyPlugin);
+helmsmith_plugin_protocol::export_dylib_plugin!(my_plugin::MyPlugin);
 ```
 
 Keep the logic in a separate crate with no platform-specific code, so the same

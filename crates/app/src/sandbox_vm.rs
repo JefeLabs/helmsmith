@@ -12,15 +12,17 @@
 //! ([`unplaced_lines`]); a route's editor holds a [`RouteForm`], whose route
 //! ([`route_of`]) is saved as [`SandboxChange::Route`].
 
-use smithagents_core::agent::{Agent, AgentProgram, Isolation};
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::program::ProgramsStatus;
-use smithagents_core::sandbox::{
+use helmsmith_protocol::agent::{Agent, AgentProgram, Isolation};
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::sandbox::{
     unplaced_reason, unplaced_sentences, BoxPolicy, RouteHeader, RouteKind, SandboxKind,
     SandboxState, SecretRoute, UnplacedRoute,
 };
-use smithagents_core::secrets::{assigns_sign_in, AgentVariable, SignInRules, CLAUDE_CODE_SIGN_IN};
-use smithagents_core::sign_ins::SignInsOverview;
+use helmsmith_protocol::secrets::{
+    assigns_sign_in, AgentVariable, SignInRules, CLAUDE_CODE_SIGN_IN,
+};
+use helmsmith_protocol::sign_ins::SignInsOverview;
 
 use crate::isolation_vm::EngineMark;
 

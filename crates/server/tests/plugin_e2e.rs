@@ -23,45 +23,43 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use chrono::{DateTime, Utc};
-use http_body_util::BodyExt;
-use serde_json::{json, Value};
-use smithagents_client::{
-    ensure_daemon_with, Client, EnsureError, PluginItemsParams, SpawnOptions,
-};
-use smithagents_core::agent::{Agent, AgentProgram, AgentState, Isolation};
-use smithagents_core::daemon::read_lockfile;
-use smithagents_core::event::Event;
-use smithagents_core::hosts::record_clone_address;
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::palette::palette;
-use smithagents_core::plugin::{PluginState, PluginStatus};
-use smithagents_core::VERSION;
-use smithagents_plugin_github::GitHub;
-use smithagents_plugin_host::{
+use helmsmith_client::{ensure_daemon_with, Client, EnsureError, PluginItemsParams, SpawnOptions};
+use helmsmith_plugin_github::GitHub;
+use helmsmith_plugin_host::{
     CallError, CallPurpose, CommandFinder, HostServices, HttpPolicy, LinkedRuntime, PluginRuntime,
     StaticSecrets, WasmEngine,
 };
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     ActionRequest, HostApi, HostMode, HttpError, HttpRequest, HttpResponse, Item, LogLevel,
     Manifest, Plugin, PluginError, SyncPage, SyncRequest,
 };
-use smithagents_plugins_tool::pack_fixtures_once;
-use smithagents_server::api::{router, AppState};
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::feedback::FeedbackService;
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::intents::{IntentService, IntentServiceConfig};
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{
+use helmsmith_plugins_tool::pack_fixtures_once;
+use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, Isolation};
+use helmsmith_protocol::daemon::read_lockfile;
+use helmsmith_protocol::event::Event;
+use helmsmith_protocol::hosts::record_clone_address;
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::palette::palette;
+use helmsmith_protocol::plugin::{PluginState, PluginStatus};
+use helmsmith_protocol::VERSION;
+use helmsmith_server::api::{router, AppState};
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::feedback::FeedbackService;
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{
     discover, load_backend, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
 };
-use smithagents_server::polish::RECORD_SEED_NOTE;
-use smithagents_server::queue::{Scheduler, SchedulerHandle};
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::secrets::SecretsService;
-use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::{PlanToSend, PluginConfig, Store};
-use smithagents_server::tasks::TaskScope;
+use helmsmith_server::polish::RECORD_SEED_NOTE;
+use helmsmith_server::queue::{Scheduler, SchedulerHandle};
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::secrets::SecretsService;
+use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::{PlanToSend, PluginConfig, Store};
+use helmsmith_server::tasks::TaskScope;
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -75,7 +73,7 @@ fn chmod(path: &Path, mode: u32) {
 }
 
 fn fixture_file(name: &str) -> Vec<u8> {
-    let path = smithagents_test_support::repo_root()
+    let path = helmsmith_test_support::repo_root()
         .join("plugins/github/tests/fixtures")
         .join(name);
     fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
@@ -100,7 +98,7 @@ impl Daemon {
         let tmp = tempfile::tempdir().unwrap();
         chmod(tmp.path(), 0o755);
         let bin = tmp.path().join("smithagentsd");
-        fs::copy(smithagents_test_support::daemon_bin(), &bin).unwrap();
+        fs::copy(helmsmith_test_support::daemon_bin(), &bin).unwrap();
         chmod(&bin, 0o755);
         let root = tmp.path().join("plugins");
         fs::create_dir(&root).unwrap();
@@ -121,7 +119,7 @@ impl Daemon {
         let home = tmp.path().join("home");
         // No agent program is found, so none runs, not even for its version;
         // no key of the shell that runs the tests reaches it.
-        let options = smithagents_test_support::without_shell_keys(&SpawnOptions {
+        let options = helmsmith_test_support::without_shell_keys(&SpawnOptions {
             args: vec![
                 "--claude-bin".into(),
                 tmp.path().join("no-claude").into(),
@@ -222,8 +220,8 @@ impl Drop for Daemon {
     /// mise.
     fn drop(&mut self) {
         stop_daemon(&self.home());
-        smithagents_test_support::no_program_looked_up(&self.home().join("run").join("daemon.log"));
-        smithagents_test_support::no_mise_installed(&self.home().join("run").join("daemon.log"));
+        helmsmith_test_support::no_program_looked_up(&self.home().join("run").join("daemon.log"));
+        helmsmith_test_support::no_mise_installed(&self.home().join("run").join("daemon.log"));
     }
 }
 
@@ -752,8 +750,8 @@ impl Plugin for AtFake {
     fn plan_action(
         &self,
         host: &dyn HostApi,
-        req: smithagents_plugin_protocol::ActionRequest,
-    ) -> Result<smithagents_plugin_protocol::ActionPlan, PluginError> {
+        req: helmsmith_plugin_protocol::ActionRequest,
+    ) -> Result<helmsmith_plugin_protocol::ActionPlan, PluginError> {
         let rewriting = Rewriting {
             inner: host,
             base: &self.base,
@@ -777,10 +775,10 @@ impl Plugin for AtFake {
     fn complete_action(
         &self,
         host: &dyn HostApi,
-        req: smithagents_plugin_protocol::ActionRequest,
-        mut plan: smithagents_plugin_protocol::ActionPlan,
+        req: helmsmith_plugin_protocol::ActionRequest,
+        mut plan: helmsmith_plugin_protocol::ActionPlan,
         responses: Vec<HttpResponse>,
-    ) -> Result<smithagents_plugin_protocol::ActionOutcome, PluginError> {
+    ) -> Result<helmsmith_plugin_protocol::ActionOutcome, PluginError> {
         for request in &mut plan.requests {
             if let Some(rest) = request.url.strip_prefix(&format!("{}/", self.base)) {
                 request.url = format!("https://api.github.com/{rest}");
@@ -1330,7 +1328,7 @@ name = "GitHub"
 version = "0.1.0"
 contract = 1
 host = "wasm"
-entry = "smithagents_plugin_github_wasm.wasm"
+entry = "helmsmith_plugin_github_wasm.wasm"
 hosts = ["api.github.com"]
 
 [[settings]]
@@ -1827,7 +1825,7 @@ async fn a_ticket_becomes_an_intent_in_its_own_source_repository() {
         no_repository,
     );
     // Nor one the daemon does not have.
-    let unknown = json!(smithagents_core::ids::RepoId::new());
+    let unknown = json!(helmsmith_protocol::ids::RepoId::new());
     assert_refused(
         gh.make_from_record(record_request("issue", &issue, &unknown))
             .await,

@@ -18,18 +18,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use smithagents_plugin_host::ActionOutput;
-use smithagents_plugin_host::{
+use helmsmith_plugin_host::ActionOutput;
+use helmsmith_plugin_host::{
     secret_from_argv, CommandFinder, CommandOverride, CommandRun, CommandRunError, CommandState,
     InstallError, MissingReason, OverrideTo, ProviderAnswer, Secret, SecretSource, StaticSecrets,
     MISE_INSTALL_URL,
 };
-use smithagents_plugin_protocol::{CommandDecl, PluginId, MAX_PAGE_BYTES};
+use helmsmith_plugin_protocol::{CommandDecl, PluginId, MAX_PAGE_BYTES};
 use tempfile::TempDir;
 
 use common::stand_in::{names_in, release_of, served_mise, Reply, StandIn};
-use smithagents_core::plugin::InstallItem;
-use smithagents_plugin_host::{MiseInstallError, MiseInstaller, MISE_PLACE, MISE_VERSION};
+use helmsmith_plugin_host::{MiseInstallError, MiseInstaller, MISE_PLACE, MISE_VERSION};
+use helmsmith_protocol::plugin::InstallItem;
 
 fn set_mode(path: &Path, mode: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
@@ -2638,7 +2638,7 @@ async fn a_mise_the_lookup_refuses_is_answered_and_left_as_it_is() {
     assert_eq!(
         both.install_all(&gh(), &[], &mise).await,
         Err(InstallError::MiseInstall(MiseInstallError::Write(
-            smithagents_plugin_host::WriteReason::NotOurs
+            helmsmith_plugin_host::WriteReason::NotOurs
         )))
     );
     assert_eq!(
@@ -3584,7 +3584,7 @@ async fn the_plan_refuses_as_the_post_would_where_the_daemon_has_no_home_folder(
     let home = place.path().join("home");
     let mise = MiseInstaller::loopback(stand.port, vec![release_of(b"unused")], home.clone());
     let no_home = InstallError::MiseInstall(MiseInstallError::Write(
-        smithagents_plugin_host::WriteReason::NoHome,
+        helmsmith_plugin_host::WriteReason::NoHome,
     ));
 
     assert_eq!(
@@ -3663,7 +3663,7 @@ async fn the_plan_says_what_the_install_then_installs() {
         (
             NoHome,
             Err(InstallError::MiseInstall(MiseInstallError::Write(
-                smithagents_plugin_host::WriteReason::NoHome,
+                helmsmith_plugin_host::WriteReason::NoHome,
             ))),
         ),
         (
@@ -3783,7 +3783,7 @@ fn removable(place: &Path) {
 // `~/.local` at all, or no `~/.local/bin`, is planned as an install of mise.
 #[tokio::test]
 async fn the_plan_refuses_as_the_install_does_before_it_asks_the_network() {
-    use smithagents_plugin_host::{MiseFolder, WriteReason};
+    use helmsmith_plugin_host::{MiseFolder, WriteReason};
     type Setup = fn(&Path) -> PathBuf;
     type Planned = Result<Vec<InstallItem>, InstallError>;
 
@@ -4010,7 +4010,7 @@ async fn the_plan_and_the_install_agree_on_what_is_named_mise() {
             "a file the lookup refuses",
             Some(0o777),
             Err(InstallError::MiseInstall(MiseInstallError::Write(
-                smithagents_plugin_host::WriteReason::NotOurs,
+                helmsmith_plugin_host::WriteReason::NotOurs,
             ))),
         ),
     ] {

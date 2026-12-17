@@ -6,7 +6,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use smithagents_core::agent::AgentProgram;
+use helmsmith_protocol::agent::AgentProgram;
 
 /// The folder of `program` under `home`; agy has none (it keeps its login
 /// for the whole user).
@@ -73,7 +73,7 @@ fn private(_path: &Path) -> io::Result<()> {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use smithagents_core::agent::AgentProgram;
+    use helmsmith_protocol::agent::AgentProgram;
 
     use super::*;
 

@@ -5,13 +5,13 @@
 mod common;
 
 use common::tools::{item, page};
-use serde_json::json;
-use smithagents_app::form_vm::{
+use helmsmith_app::form_vm::{
     action_fields, empty_entry, form_values, record_choices, Choice, Entry, FieldKind, FormField,
     Problem, CHOICES_CUT_TEXT, RECORD_CHOICES_LIMIT,
 };
-use smithagents_core::action::InputInfo;
-use smithagents_core::plugin::EnumValueInfo;
+use helmsmith_protocol::action::InputInfo;
+use helmsmith_protocol::plugin::EnumValueInfo;
+use serde_json::json;
 
 fn input(key: &str, label: &str, ty: &str) -> InputInfo {
     InputInfo {

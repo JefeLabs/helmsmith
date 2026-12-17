@@ -24,15 +24,15 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle};
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::operations::OperationsModel;
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::view_models::DAEMON_SILENT_TEXT;
-use smithagents_app::views::alerts_watch::REREAD_GAP;
-use smithagents_app::views::operations_watch::{OperationsReadState, CALLS_READ};
-use smithagents_core::event::EventKind;
-use smithagents_core::prompt_operation::{CallState, OperationCallsQuery, OperationScope};
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::operations::OperationsModel;
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::view_models::DAEMON_SILENT_TEXT;
+use helmsmith_app::views::alerts_watch::REREAD_GAP;
+use helmsmith_app::views::operations_watch::{OperationsReadState, CALLS_READ};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::prompt_operation::{CallState, OperationCallsQuery, OperationScope};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 

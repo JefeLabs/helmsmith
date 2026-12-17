@@ -27,35 +27,35 @@ use gpui_kit::{
     point, px, AppContext as _, Axis, Bounds, ElementId, Entity, Hsla, Pixels, Role, ScrollDelta,
     TestAppContext, WindowHandle,
 };
-use serde_json::{json, Value};
-use smithagents_app::app_state::AppStateStore;
-use smithagents_app::link::LinkError;
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::record_vm::{
+use helmsmith_app::app_state::AppStateStore;
+use helmsmith_app::link::LinkError;
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::record_vm::{
     BLOCKED_TEXT, COLUMNS, ENTRIES_LABEL, NO_RECORDS_TEXT, SHEET_TITLE, TRUNCATED_TEXT,
 };
-use smithagents_app::sandbox_vm::records_text;
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::{ShellState, DEFAULT_COMMAND_TIMEOUT};
-use smithagents_app::theme_adapter::srgb_to_hsla;
-use smithagents_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
-use smithagents_app::views::agent_bar::{
+use helmsmith_app::sandbox_vm::records_text;
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::{ShellState, DEFAULT_COMMAND_TIMEOUT};
+use helmsmith_app::theme_adapter::srgb_to_hsla;
+use helmsmith_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use helmsmith_app::views::agent_bar::{
     agent_bar_unplaced_id, AGENT_BAR_HELD_BACK_ID, AGENT_BAR_PLACE_ID, AGENT_BAR_RECORDS_ID,
     AGENT_BAR_RECORD_LINE_ID, AGENT_BAR_RECORD_SAID_ID,
 };
-use smithagents_app::views::chat_panel::chat_panel_id;
-use smithagents_app::views::record_sheet::{
+use helmsmith_app::views::chat_panel::chat_panel_id;
+use helmsmith_app::views::record_sheet::{
     entry_builds, record_blocked_copy_id, record_blocked_id, record_entry_id, record_row_id,
     record_unplaced_id, DENIED_ONLY_ID, RECORD_SHEET_CLOSE_ID, RECORD_SHEET_EMPTY_ID,
     RECORD_SHEET_ENTRIES_ID, RECORD_SHEET_ERROR_ID, RECORD_SHEET_HELD_BACK_ID, RECORD_SHEET_ID,
     RECORD_SHEET_NOTE_ID, RECORD_SHEET_OFFLINE_ID, RECORD_SHEET_RECORDS_ID, RECORD_SHEET_SAID_ID,
     RECORD_SHEET_TITLE_ID, RECORD_SHEET_TRUNCATED_ID,
 };
-use smithagents_client::ClientError;
-use smithagents_core::agent::{Agent, AgentState, Repo};
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::sandbox::{RecordState, SandboxKind, SandboxRecord, SandboxRecordRow};
+use helmsmith_client::ClientError;
+use helmsmith_protocol::agent::{Agent, AgentState, Repo};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::sandbox::{RecordState, SandboxKind, SandboxRecord, SandboxRecordRow};
+use serde_json::{json, Value};
 
 fn connected(agents: Vec<Agent>, repos: Vec<Repo>) -> ShellModel {
     let mut model = ShellModel::new();

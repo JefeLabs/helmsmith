@@ -45,7 +45,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription,
     TestSupportExt as _, WeakEntity, Window,
 };
-use smithagents_core::action::{ActionBatch, RunState};
+use helmsmith_protocol::action::{ActionBatch, RunState};
 
 use crate::action_runs::NewsKind;
 use crate::action_runs_vm::{handed_over_text, run_notice};

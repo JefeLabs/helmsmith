@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 
-use smithagents_plugin_host::Secret;
+use helmsmith_plugin_host::Secret;
 
 use super::*;
 use crate::secrets::GitCredential;
@@ -450,7 +450,7 @@ impl Scratch {
             h = home.display(),
             p = program.display()
         );
-        let git = smithagents_test_support::shell_script(&root.join("bin/git"), &body);
+        let git = helmsmith_test_support::shell_script(&root.join("bin/git"), &body);
         Scratch {
             templates: root.join("templates"),
             _tmp: tmp,

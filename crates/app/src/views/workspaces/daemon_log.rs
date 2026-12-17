@@ -40,7 +40,7 @@ use gpui_kit::{
     KeyDownEvent, Keystroke, ParentElement as _, Pixels, Role, ScrollHandle,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
-use smithagents_client::remote::DaemonLog;
+use helmsmith_client::remote::DaemonLog;
 
 use super::{PageEvent, WorkspacesPage, PANEL_CLOSE_ID};
 use crate::install_vm::{

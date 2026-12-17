@@ -4,7 +4,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use smithagents_plugin_host::{CommandFinder, CommandOverride, OverrideTo};
+use helmsmith_plugin_host::{CommandFinder, CommandOverride, OverrideTo};
 
 /// The engine's program.
 pub const DOCKER: &str = "docker";

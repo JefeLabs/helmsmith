@@ -5,10 +5,10 @@ use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
+use helmsmith_plugin_protocol::{HttpError, HttpMethod, HttpResponse};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Method, Url};
-use smithagents_plugin_protocol::{HttpError, HttpMethod, HttpResponse};
 
 use crate::services::{CallPurpose, Rules};
 

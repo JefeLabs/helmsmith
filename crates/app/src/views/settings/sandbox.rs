@@ -17,8 +17,8 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
-use smithagents_core::program::ProgramsStatus;
-use smithagents_core::sandbox::{BoxPolicy, SandboxKind};
+use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::sandbox::{BoxPolicy, SandboxKind};
 
 use super::agent_defaults::{DefaultsControl, DefaultsCoordinator};
 use super::program_command::{failure_text, log_program_end};
@@ -673,7 +673,7 @@ impl SandboxGroup {
 
 #[cfg(test)]
 mod tests {
-    use smithagents_core::sandbox::SandboxKind;
+    use helmsmith_protocol::sandbox::SandboxKind;
 
     use super::CheckFailure;
 

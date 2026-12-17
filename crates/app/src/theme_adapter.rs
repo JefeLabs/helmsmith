@@ -16,12 +16,12 @@ use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::theme::{try_parse_color, Theme, ThemeRegistry};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{px, App, Global, Hsla, Rgba, Subscription, Window, WindowAppearance};
+use helmsmith_theme::color::{contrast_ratio, Srgb};
+use helmsmith_theme::native::NativeTheme;
+use helmsmith_theme::regions::Part;
+use helmsmith_theme::state::{SidePaneText, ThemeState};
+use helmsmith_theme::tokens::{Appearance, ThemeSet};
 use serde::Serialize;
-use smithagents_theme::color::{contrast_ratio, Srgb};
-use smithagents_theme::native::NativeTheme;
-use smithagents_theme::regions::Part;
-use smithagents_theme::state::{SidePaneText, ThemeState};
-use smithagents_theme::tokens::{Appearance, ThemeSet};
 
 /// gpui-component color key -> where its color comes from. The single
 /// mapping table. Every key is a `ThemeConfigColors` serde name in

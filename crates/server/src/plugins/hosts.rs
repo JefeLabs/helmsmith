@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use smithagents_plugin_protocol::PullRequestBinding;
+use helmsmith_plugin_protocol::PullRequestBinding;
 
 use super::{LoadedPlugin, Origin};
 

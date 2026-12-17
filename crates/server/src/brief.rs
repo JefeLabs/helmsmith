@@ -15,10 +15,10 @@
 //! [`PLAIN_SYSTEM_APPEND`] and is never told to commit, branch, rebase, push
 //! or open a pull request.
 
-use smithagents_core::agent::MAX_SET_COPIES;
-use smithagents_core::feedback::IdeaPackage;
-use smithagents_core::intent::{Answer, Intent, IntentKind, Item, ItemStatus};
-use smithagents_core::text::line;
+use helmsmith_protocol::agent::MAX_SET_COPIES;
+use helmsmith_protocol::feedback::IdeaPackage;
+use helmsmith_protocol::intent::{Answer, Intent, IntentKind, Item, ItemStatus};
+use helmsmith_protocol::text::line;
 
 use crate::sandbox::docker_sandboxes::others::SANDBOX_REPOS;
 

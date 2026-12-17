@@ -379,7 +379,7 @@ It never says `not installed`. agy with no `--agy-bin` is `missing` the same way
 
 ## The client
 
-The `smithagents-client` crate's `Client` has five calls for this:
+The `helmsmith-client` crate's `Client` has five calls for this:
 
 - `programs()` is `GET /v1/programs`: the status as held; it runs nothing.
 - `check_programs()` is `POST /v1/programs/check`: every program and git are checked, each at most 10 seconds, then agy's plan run reads agy's plan when agy runs here, at most 15 seconds more (longer while other plan runs, a turn's or one for agy's row in Sign-ins, are in progress, which it waits for), then the status is answered.

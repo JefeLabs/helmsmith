@@ -3,12 +3,12 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use serde_json::{json, Value};
-use smithagents_plugin_github::GitHub;
-use smithagents_plugin_sdk::{
+use helmsmith_plugin_github::GitHub;
+use helmsmith_plugin_sdk::{
     Auth, HostApi, HttpError, HttpMethod, HttpRequest, HttpResponse, LogLevel, Plugin, PluginError,
     SyncPage, SyncRequest,
 };
+use serde_json::{json, Value};
 
 pub const API: &str = "https://api.github.com";
 

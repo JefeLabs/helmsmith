@@ -26,46 +26,46 @@ extra-edges = [
     # shared
     ["affected", "affected"],
     ["contractgen", "contractgen"],
-    ["fake-ssh", "smithagents-client"],
-    ["smithagents-plugin-fixture-wasm", "smithagents-plugin-host"],
-    ["smithagents-plugin-fixture-wasm", "smithagents-plugins-tool"],
-    ["smithagents-plugin-fixture-wasm", "smithagents-server"],
-    ["smithagents-plugin-fixture-wasm-fs", "smithagents-plugin-host"],
-    ["smithagents-plugin-fixture-wasm-fs", "smithagents-plugins-tool"],
-    ["smithagents-plugin-fixture-wasm-fs", "smithagents-server"],
-    ["smithagents-plugin-github-wasm", "smithagents-plugin-host"],
-    ["smithagents-plugin-github-wasm", "smithagents-plugins-tool"],
-    ["smithagents-plugin-github-wasm", "smithagents-server"],
+    ["fake-ssh", "helmsmith-client"],
+    ["helmsmith-plugin-fixture-wasm", "helmsmith-plugin-host"],
+    ["helmsmith-plugin-fixture-wasm", "helmsmith-plugins-tool"],
+    ["helmsmith-plugin-fixture-wasm", "helmsmith-server"],
+    ["helmsmith-plugin-fixture-wasm-fs", "helmsmith-plugin-host"],
+    ["helmsmith-plugin-fixture-wasm-fs", "helmsmith-plugins-tool"],
+    ["helmsmith-plugin-fixture-wasm-fs", "helmsmith-server"],
+    ["helmsmith-plugin-github-wasm", "helmsmith-plugin-host"],
+    ["helmsmith-plugin-github-wasm", "helmsmith-plugins-tool"],
+    ["helmsmith-plugin-github-wasm", "helmsmith-server"],
     # The pack tool reads its folder.
-    ["smithagents-plugin-workbrokr", "smithagents-plugins-tool"],
+    ["helmsmith-plugin-workbrokr", "helmsmith-plugins-tool"],
     ["themegen", "themegen"],
 
     # daemon track
     # The tests that start the built daemon (`daemon_bin()`).
-    ["smithagentsd", "smithagents-app"],
-    ["smithagentsd", "smithagents-client"],
-    ["smithagentsd", "smithagents-server"],
+    ["helmsmith-runtime", "helmsmith-app"],
+    ["helmsmith-runtime", "helmsmith-client"],
+    ["helmsmith-runtime", "helmsmith-server"],
 
     # desktop track
-    ["host-desktop", "host-desktop"],
+    ["helmsmith-desktop-app", "helmsmith-desktop-app"],
 ]
 
 [readers]
 # shared
 "design/generated/**" = ["themegen"]
-"design/tokens/**" = ["smithagents-core", "smithagents-theme"]
-"docs/*.md" = ["smithagents-app"]
-"docs/plugins.md" = ["smithagents-plugin-protocol"]
-"plugins/**/*.svg" = ["smithagents-plugin-host"]
-"plugins/*/plugin.toml" = ["smithagents-plugins-tool"]
+"design/tokens/**" = ["helmsmith-protocol", "helmsmith-theme"]
+"docs/*.md" = ["helmsmith-app"]
+"docs/plugins.md" = ["helmsmith-plugin-protocol"]
+"plugins/**/*.svg" = ["helmsmith-plugin-host"]
+"plugins/*/plugin.toml" = ["helmsmith-plugins-tool"]
 "web/src/generated/wire.ts" = ["contractgen"]
 
 # daemon track
-"crates/plugin-host/src/commands.rs" = ["smithagents-client"]
+"crates/plugin-host/src/commands.rs" = ["helmsmith-client"]
 "crates/server/src/api/**" = ["contractgen"]
-"crates/server/src/plugins/embedded/*.toml" = ["smithagents-app", "smithagents-plugin-protocol", "smithagents-server"]
-"crates/server/tests/bin/**" = ["smithagents-app", "smithagents-client", "smithagents-test-support"]
-"crates/server/tests/fixtures/**" = ["smithagents-client", "smithagents-core", "smithagents-test-support"]
+"crates/server/src/plugins/embedded/*.toml" = ["helmsmith-app", "helmsmith-plugin-protocol", "helmsmith-server"]
+"crates/server/tests/bin/**" = ["helmsmith-app", "helmsmith-client", "helmsmith-test-support"]
+"crates/server/tests/fixtures/**" = ["helmsmith-client", "helmsmith-protocol", "helmsmith-test-support"]
 
 # desktop track
 "crates/client/src/api/**" = ["contractgen"]
@@ -99,11 +99,11 @@ filters = [
 ]
 
 [[always]]
-package = "smithagents-core"
+package = "helmsmith-protocol"
 test = "wire_schema"
 
 [[always]]
-package = "smithagents-test-support"
+package = "helmsmith-test-support"
 test = "no_climbs"
 
 # Only the colour scan: it walks the whole repository, ignored files too.
@@ -114,23 +114,23 @@ filters = ["repo_has_no_literal_colors"]
 
 # daemon track
 [[always]]
-package = "smithagents-server"
+package = "helmsmith-server"
 test = "vocabulary"
 
 # Only the test that reads every crate's sources: the rest of the file
 # starts daemons.
 [[always]]
-package = "smithagentsd"
+package = "helmsmith-runtime"
 test = "daemon_process"
 filters = ["every_cleared_environment_keeps_the_four_switches"]
 
 # desktop track
 # Only the test that reads every crate's sources.
 [[always]]
-package = "smithagents-app"
+package = "helmsmith-app"
 test = "notifier"
 filters = ["no_notifier_is_the_default_and_the_platform_one_is_built_in_one_place"]
 
 [[always]]
-package = "smithagents-app"
+package = "helmsmith-app"
 test = "vocabulary"

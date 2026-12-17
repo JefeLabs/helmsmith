@@ -132,12 +132,10 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use helmsmith_client::remote::{parse_address, Destination, HttpsListen, RemoteConfig, RemoteHome};
+use helmsmith_protocol::agent::Isolation;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use smithagents_client::remote::{
-    parse_address, Destination, HttpsListen, RemoteConfig, RemoteHome,
-};
-use smithagents_core::agent::Isolation;
 use uuid::Uuid;
 
 /// The name `local` gets when the list starts over or the file lacks it.

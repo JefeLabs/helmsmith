@@ -14,10 +14,10 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::intent::Intent;
-use smithagents_core::secrets::PointerInput;
-use smithagents_core::sign_ins::{
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::intent::Intent;
+use helmsmith_protocol::secrets::PointerInput;
+use helmsmith_protocol::sign_ins::{
     Account, AgentsSignIn, EndsBy, HowToSignIn, SignIn, SignInChoice, SignInHoldReason, SignInKind,
     SignInState, SignInsOverview, TurnFound,
 };

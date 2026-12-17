@@ -13,11 +13,13 @@ use common::secrets::{
     plugin_command, prov, unusable_overview, variable, warned_overview, DAEMON_WARNING,
     FILE_SENTENCE,
 };
-use smithagents_app::link::LinkError;
-use smithagents_app::secrets_vm::*;
-use smithagents_client::ClientError;
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::secrets::{FileState, PointerInput, SecretOrigin, SecretState, UnusedEntry};
+use helmsmith_app::link::LinkError;
+use helmsmith_app::secrets_vm::*;
+use helmsmith_client::ClientError;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::secrets::{
+    FileState, PointerInput, SecretOrigin, SecretState, UnusedEntry,
+};
 
 #[test]
 fn a_secret_given_to_git_says_so_on_its_row() {

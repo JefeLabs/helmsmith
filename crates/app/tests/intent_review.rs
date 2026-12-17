@@ -23,20 +23,20 @@ use gpui_kit::test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     point, px, AppContext as _, ElementId, Entity, Hsla, Role, TestAppContext, WindowHandle,
 };
-use smithagents_app::intent_vm::SectionKind;
-use smithagents_app::model::Action;
-use smithagents_app::shell::{Shell, ShellOptions, INTENTS_PANEL};
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::theme_adapter::srgb_to_hsla;
-use smithagents_app::views::intents::{
+use helmsmith_app::intent_vm::SectionKind;
+use helmsmith_app::model::Action;
+use helmsmith_app::shell::{Shell, ShellOptions, INTENTS_PANEL};
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::theme_adapter::srgb_to_hsla;
+use helmsmith_app::views::intents::{
     intent_card_id, item_card_id, item_confirm_id, item_edit_id, item_input_id, item_skip_id,
     question_card_id, question_option_id, question_skip_id, section_counter_id, section_header_id,
     section_status_id, skipped_line_id, Busy, IntentsPane, Screen, CARD_SLUG_ID, DETAIL_BACK_ID,
     INTENT_ERROR_ID, ITEM_FIXED_ID, ITEM_TEXT_ID, POLISHING_ID, QUESTION_ANSWER_ID,
 };
-use smithagents_app::views::rail::RailEntry;
-use smithagents_core::ids::{IntentId, ItemId};
-use smithagents_core::intent::{
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_protocol::ids::{IntentId, ItemId};
+use helmsmith_protocol::intent::{
     Answer, AnswerInput, Intent, IntentState, Item, ItemStatus, Phase, Question, ReviewAction,
 };
 

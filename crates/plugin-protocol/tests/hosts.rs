@@ -1,6 +1,6 @@
 //! `[provides.host]`: a plugin that serves git hosts.
 
-use smithagents_plugin_protocol::*;
+use helmsmith_plugin_protocol::*;
 
 /// A contract-2 plugin of the test's own: a repository resource, a ticket resource, the
 /// action the role binds and a secret.

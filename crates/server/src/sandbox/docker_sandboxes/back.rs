@@ -11,7 +11,7 @@ use std::fmt;
 use std::path::Path;
 use std::time::Duration;
 
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::ids::AgentId;
 use tokio::time::Instant;
 
 use super::create::{exited_zero, start_args, stop_args, BORROWS_OBJECTS};

@@ -5,7 +5,7 @@ use gpui_kit::base::Root;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, ElementId, MouseButton, Role, TestAppContext, WindowHandle};
-use smithagents_app::views::agents::CLOSE_AGENT_LABEL;
+use helmsmith_app::views::agents::CLOSE_AGENT_LABEL;
 
 /// Lets every task run, draws a frame, and lets what it started run.
 pub fn frame(cx: &mut TestAppContext, window: WindowHandle<Root>) {

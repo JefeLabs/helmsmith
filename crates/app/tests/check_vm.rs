@@ -1,27 +1,29 @@
 //! What "Check the machine" says, line by line. Plain tests over values the
 //! test builds: no window, no `ssh`, nothing reaches another machine. The
-//! machine's check is `smithagents_test_support::machine_check` (a Linux
+//! machine's check is `helmsmith_test_support::machine_check` (a Linux
 //! x86_64 machine that is fine), changed where a test says so.
 
 use std::fs::{self, File};
 use std::time::{Duration, Instant};
 
-use smithagents_app::check_vm::{
+use helmsmith_app::check_vm::{
     check_again_label, check_button_label, check_running_text, check_sections, check_title,
     check_warnings, elapsed_text, git_missing_text, line_label, machine_text,
     missing_programs_text, no_agent_program_text, own_connection_text, CheckLineVm, CheckSectionVm,
     Severity, CHECK_AGAIN_LABEL, CHECK_LABEL, EDIT_ON_OPEN_TEXT, MACHINE_SECTION,
     SMITHAGENTS_SECTION, SSH_SECTION, SSH_STEP, TOOLS_SECTION, UPGRADE_HINT,
 };
-use smithagents_app::workspace_vm::{machine_kind_text, remote_failure_text, size_text};
-use smithagents_app::workspaces::{DataPathChoice, SshRuntime};
-use smithagents_client::remote::{
+use helmsmith_app::workspace_vm::{machine_kind_text, remote_failure_text, size_text};
+use helmsmith_app::workspaces::{DataPathChoice, SshRuntime};
+use helmsmith_client::remote::{
     parse_machine, parse_tools, BinFolder, BinOthers, BundleRoots, DaemonFound, Destination,
     MachineCheck, RemoteError, Tool, ToolFound, Tools,
 };
-use smithagents_core::daemon::{DaemonInfo, DaemonToken, DaemonVersion, Fingerprint, TlsEndpoint};
-use smithagents_core::text;
-use smithagents_test_support::machine_check;
+use helmsmith_protocol::daemon::{
+    DaemonInfo, DaemonToken, DaemonVersion, Fingerprint, TlsEndpoint,
+};
+use helmsmith_protocol::text;
+use helmsmith_test_support::machine_check;
 
 /// dev@build.example's defaults.
 fn ssh() -> SshRuntime {
@@ -491,7 +493,7 @@ fn the_edit_clause_follows_only_what_says_edit() {
 fn the_folder_is_said_as_typed_and_as_read() {
     let with = bundles(true);
     let mut runtime = ssh();
-    runtime.home = smithagents_client::remote::RemoteHome::parse("~/agents-home").unwrap();
+    runtime.home = helmsmith_client::remote::RemoteHome::parse("~/agents-home").unwrap();
     let say = |check: &MachineCheck| {
         check_sections(
             "build box",

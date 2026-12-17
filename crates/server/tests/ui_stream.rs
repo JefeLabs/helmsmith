@@ -1,4 +1,4 @@
-use smithagents_server::ui_stream::{
+use helmsmith_server::ui_stream::{
     cards_transcript, golden_transcript, Chunk, DONE_SSE, STREAM_HEADER,
 };
 

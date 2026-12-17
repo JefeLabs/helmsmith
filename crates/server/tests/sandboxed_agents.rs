@@ -18,67 +18,67 @@ use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use chrono::Utc;
 use futures::stream::{self, BoxStream, StreamExt};
-use http_body_util::BodyExt;
-use serde_json::json;
-use smithagents_core::agent::{
+use helmsmith_plugin_host::{CommandFinder, CommandOverride, OverrideTo, Secret, StaticSecrets};
+use helmsmith_plugin_protocol::Manifest;
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role, TurnMode,
     KEY_SOURCE_NOTICE,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{AgentId, IntentId, ItemId, RepoId};
-use smithagents_core::intent::{
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, IntentId, ItemId, RepoId};
+use helmsmith_protocol::intent::{
     AgentDefaults, Content, CreateIntentRequest, Intent, IntentKind, IntentState, IntentVersion,
     IsolationSettings, Item, ItemStatus, Phase, Seed, SeedInput, SeedSource, VersionAuthor,
 };
-use smithagents_core::limits::{PlanStatus, RateLimitReading};
-use smithagents_core::parts::PartKind;
-use smithagents_core::program::{HoldReason, ProgramHold};
-use smithagents_core::sandbox::{
+use helmsmith_protocol::limits::{PlanStatus, RateLimitReading};
+use helmsmith_protocol::parts::PartKind;
+use helmsmith_protocol::program::{HoldReason, ProgramHold};
+use helmsmith_protocol::sandbox::{
     self, AgentSandbox, BoxPolicy, BoxSettings, RecordState, RouteHeader, RouteKind, SandboxChoice,
     SandboxKind, SandboxSettings, SandboxState, SecretRoute, Unplaced, UnplacedRoute,
 };
-use smithagents_plugin_host::{CommandFinder, CommandOverride, OverrideTo, Secret, StaticSecrets};
-use smithagents_plugin_protocol::Manifest;
-use smithagents_server::api::{router, AppState};
-use smithagents_server::brief::SANDBOX_SET_COMMIT;
-use smithagents_server::engine::check::NOT_INSTALLED;
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::feedback::FeedbackService;
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::harness::programs::Programs;
-use smithagents_server::harness::{
+use helmsmith_server::api::{router, AppState};
+use helmsmith_server::brief::SANDBOX_SET_COMMIT;
+use helmsmith_server::engine::check::NOT_INSTALLED;
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::feedback::FeedbackService;
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::harness::programs::Programs;
+use helmsmith_server::harness::{
     Harness, HarnessError, HarnessEvent, KeySource, Refusal, SignInReading, StructuredRequest,
     StructuredResult, TurnCopies, TurnPlace, TurnRequest,
 };
-use smithagents_server::intents::{IntentService, IntentServiceConfig};
-use smithagents_server::limits::SystemClock;
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{
+use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::limits::SystemClock;
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
     WorktreeWork, DOCKER_SANDBOXES_PLUGIN_ID, STRANDS_BOX_PLUGIN_ID,
 };
-use smithagents_server::programs::{ProgramService, USABLE_FOR};
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::sandbox::fake::{FakeCall, FakeSandbox};
-use smithagents_server::sandbox::machine::Machine;
-use smithagents_server::sandbox::routes::RouteTable;
-use smithagents_server::sandbox::service::{
+use helmsmith_server::programs::{ProgramService, USABLE_FOR};
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::sandbox::fake::{FakeCall, FakeSandbox};
+use helmsmith_server::sandbox::machine::Machine;
+use helmsmith_server::sandbox::routes::RouteTable;
+use helmsmith_server::sandbox::service::{
     could_not_be_checked, does_not_guard, not_provided, sweep_sandboxes_at_start, turned_off,
     SandboxConfig, SandboxService, SANDBOX_CHECK_FOR,
 };
-use smithagents_server::sandbox::{
+use helmsmith_server::sandbox::{
     RecordEntry, SandboxAdapters, SandboxCode, SandboxRefusal, SandboxRun, SandboxedAgent,
     ToolAnswer, ToolRecord,
 };
-use smithagents_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, SecretsService};
-use smithagents_server::service::{
+use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, SecretsService};
+use helmsmith_server::service::{
     sandbox_program_unsupported, sign_in_not_carried, AgentService, AgentServiceConfig,
     CreateAgentOptions, ServiceError, NOT_FOR_CONTAINER, SIGN_IN_NEEDS_VARIABLE,
 };
-use smithagents_server::sign_ins::turn::TurnSignal;
-use smithagents_server::store::Store;
-use smithagents_server::store::UnitKey;
-use smithagents_server::tasks::TaskScope;
+use helmsmith_server::sign_ins::turn::TurnSignal;
+use helmsmith_server::store::Store;
+use helmsmith_server::store::UnitKey;
+use helmsmith_server::tasks::TaskScope;
+use http_body_util::BodyExt;
+use serde_json::json;
 use tempfile::TempDir;
 use tokio::sync::{broadcast, Notify};
 use tower::ServiceExt;
@@ -295,7 +295,7 @@ impl Sx {
         let bin = tmp.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap_or_else(|e| panic!("no program folder: {e}"));
         if setup.claude {
-            smithagents_test_support::shell_script(
+            helmsmith_test_support::shell_script(
                 &bin.join("claude"),
                 "echo '2.1.332 (Claude Code)'",
             );
@@ -308,7 +308,7 @@ impl Sx {
         if let Some(body) = &setup.tool {
             let own = tmp.path().join("stand-in");
             std::fs::create_dir_all(&own).unwrap_or_else(|e| panic!("no stand-in folder: {e}"));
-            smithagents_test_support::shell_script(&own.join(tool_names(setup.kind).0), body);
+            helmsmith_test_support::shell_script(&own.join(tool_names(setup.kind).0), body);
         }
         let shared = Shared {
             tmp: Arc::new(tmp),
@@ -526,7 +526,7 @@ impl Sx {
             system_prompt_append: None,
             env,
             place: TurnPlace::Sandboxed(Arc::new(run)),
-            mode: smithagents_core::agent::TurnMode::Agent,
+            mode: helmsmith_protocol::agent::TurnMode::Agent,
             copies: TurnCopies::default(),
         }
     }
@@ -1525,7 +1525,7 @@ fn read(entries: Vec<RecordEntry>) -> ToolRecord {
 }
 
 /// What a sandboxed turn is sent: the place, from the request.
-fn sandboxed(request: &TurnRequest) -> &smithagents_server::sandbox::SandboxRun {
+fn sandboxed(request: &TurnRequest) -> &helmsmith_server::sandbox::SandboxRun {
     match &request.place {
         TurnPlace::Sandboxed(run) => run,
         other => panic!("the turn was not sandboxed: {other:?}"),
@@ -1615,7 +1615,10 @@ impl Sx {
         self.save(&defaults).await;
     }
 
-    async fn records_of(&self, agent: AgentId) -> Vec<smithagents_core::sandbox::SandboxRecordRow> {
+    async fn records_of(
+        &self,
+        agent: AgentId,
+    ) -> Vec<helmsmith_protocol::sandbox::SandboxRecordRow> {
         self.store
             .sandbox_records(agent, None, 100)
             .await
@@ -2019,7 +2022,7 @@ impl Sx {
             .unwrap_or_else(|e| panic!("no home: {e}"));
         let bin = tmp.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap_or_else(|e| panic!("no program folder: {e}"));
-        smithagents_test_support::shell_script(&bin.join("claude"), "echo '2.1.332 (Claude Code)'");
+        helmsmith_test_support::shell_script(&bin.join("claude"), "echo '2.1.332 (Claude Code)'");
         canary(tools.path(), "box");
         let shared = Shared {
             tmp: Arc::new(tmp),
@@ -2784,7 +2787,7 @@ async fn a_close_holding_the_agent_after_a_turn(
     gate: &Arc<Notify>,
 ) -> (
     AgentId,
-    tokio::task::JoinHandle<Result<(), smithagents_server::service::ServiceError>>,
+    tokio::task::JoinHandle<Result<(), helmsmith_server::service::ServiceError>>,
 ) {
     let agent = sx
         .create_worktree_agent()
@@ -3788,7 +3791,7 @@ async fn a_chosen_branch_too_long_once_boxed_is_refused_before_git_runs() {
     sx.fake.with_branch_folder();
     // 1017 bytes as chosen, 9 more with the agent's folder: past the limit.
     let chosen = format!("agent/{}xx", vec!["x".repeat(100); 10].join("/"));
-    assert!(chosen.len() <= smithagents_core::agent::MAX_BRANCH_BYTES);
+    assert!(chosen.len() <= helmsmith_protocol::agent::MAX_BRANCH_BYTES);
     let made = sx
         .svc
         .create_agent_with(sx.git.id, strands_options(Some(chosen)))
@@ -3928,7 +3931,7 @@ async fn insert_git_row(sx: &Sx, path: PathBuf) -> Repo {
     let repo = Repo {
         id: RepoId::new(),
         path,
-        source_control: Some(smithagents_core::agent::SourceControl::Git {
+        source_control: Some(helmsmith_protocol::agent::SourceControl::Git {
             default_branch: "main".to_owned(),
         }),
         created_at: Utc::now(),
@@ -4609,7 +4612,7 @@ async fn a_docker_worktree_agent_is_refused_while_a_sandboxed_folder_agent_holds
 async fn a_base_that_is_no_branch_name_is_refused_before_git_reads_it() {
     let sx = Sx::docker().await;
     let before = sx.git(&["for-each-ref", "refs/heads/"]);
-    let long = "b".repeat(smithagents_core::agent::MAX_BRANCH_BYTES + 1);
+    let long = "b".repeat(helmsmith_protocol::agent::MAX_BRANCH_BYTES + 1);
     for base in ["-x", "a..b", "main*", long.as_str()] {
         let opts = CreateAgentOptions {
             base: Some(base.to_owned()),
@@ -4994,7 +4997,7 @@ async fn a_close_that_cannot_ask_the_sandbox_is_refused_unless_discarded() {
         .err()
         .unwrap_or_else(|| panic!("the close was accepted"));
     assert_eq!(refused.status_and_code().1, "undelivered_work");
-    assert_eq!(refused.to_string(), smithagents_server::sandbox::CANNOT_ASK);
+    assert_eq!(refused.to_string(), helmsmith_server::sandbox::CANNOT_ASK);
     assert!(sx.is_open(agent.id).await);
     sx.svc
         .close_agent_with(agent.id, true)

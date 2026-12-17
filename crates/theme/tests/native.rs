@@ -1,5 +1,5 @@
-use smithagents_theme::color::{Oklch, Srgb};
-use smithagents_theme::tokens::{Appearance, ThemeSet, COLOR_TOKENS};
+use helmsmith_theme::color::{Oklch, Srgb};
+use helmsmith_theme::tokens::{Appearance, ThemeSet, COLOR_TOKENS};
 
 #[test]
 fn shipped_themes_have_every_token() {

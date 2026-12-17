@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use axum::extract::multipart::{Field, Multipart, MultipartError};
 use axum::http::StatusCode;
-use smithagents_core::feedback::{
+use helmsmith_protocol::feedback::{
     AttachmentKind, FeedbackBox, FeedbackRequest, SendAs, SubmissionId,
 };
 use tokio::io::AsyncWriteExt;
@@ -567,8 +567,8 @@ mod tests {
     use axum::body::Body;
     use axum::extract::FromRequest;
     use axum::http::Request;
-    use smithagents_core::feedback::{FeedbackAttachment, FeedbackKind, IdeaOptions};
-    use smithagents_core::ids::RepoId;
+    use helmsmith_protocol::feedback::{FeedbackAttachment, FeedbackKind, IdeaOptions};
+    use helmsmith_protocol::ids::RepoId;
 
     use super::*;
 

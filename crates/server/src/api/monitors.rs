@@ -1,10 +1,10 @@
 use super::*;
 
 use chrono::Utc;
-use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::{Alert, AlertState, Monitor, Mute, NewMonitor, ShapeRecords};
-use smithagents_core::prompt_operation::{MonitorFollowUp, OnAlert};
-use smithagents_plugin_protocol::SortDir;
+use helmsmith_plugin_protocol::SortDir;
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::monitor::{Alert, AlertState, Monitor, Mute, NewMonitor, ShapeRecords};
+use helmsmith_protocol::prompt_operation::{MonitorFollowUp, OnAlert};
 
 use crate::monitors::{records_by_shape, MonitorError, ShapeError, ShapeSort, MAX_RECORDS_LIMIT};
 use crate::store::AlertsQuery;

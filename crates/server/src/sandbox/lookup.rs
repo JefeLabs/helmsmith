@@ -5,7 +5,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use smithagents_plugin_host::{CommandFinder, CommandOverride, OverrideTo};
+use helmsmith_plugin_host::{CommandFinder, CommandOverride, OverrideTo};
 
 /// The environment variable that, when exactly `1`, keeps the daemon from
 /// finding a sandbox tool anywhere but where a flag gives it. Exactly `1`
@@ -140,14 +140,14 @@ mod tests {
     use std::ffi::OsStr;
     use std::path::{Path, PathBuf};
 
-    use smithagents_plugin_host::{CommandOverride, OverrideTo};
+    use helmsmith_plugin_host::{CommandOverride, OverrideTo};
 
     use super::*;
 
     /// A copy of `tests/common/sandbox.rs`' `canary`: a script `name` in `dir`
     /// whose run would write `ran` beside it.
     fn canary(dir: &Path, name: &str) -> PathBuf {
-        smithagents_test_support::shell_script(&dir.join(name), "touch \"$(dirname \"$0\")/ran\"")
+        helmsmith_test_support::shell_script(&dir.join(name), "touch \"$(dirname \"$0\")/ran\"")
     }
 
     fn a_folder() -> tempfile::TempDir {

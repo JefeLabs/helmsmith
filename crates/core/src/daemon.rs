@@ -312,11 +312,11 @@ pub fn lockfile_path(home: &Path) -> PathBuf {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Health {
     pub version: String,
-    /// The wire protocol the daemon speaks (`smithagents_core::PROTOCOL` of
+    /// The wire protocol the daemon speaks (`helmsmith_protocol::PROTOCOL` of
     /// its build); 0 from a daemon built before it reported one.
     #[serde(default)]
     pub protocol: u32,
-    /// Truncated SHA-256 of the wire schema (`smithagents_core::WIRE_SCHEMA_HASH`);
+    /// Truncated SHA-256 of the wire schema (`helmsmith_protocol::WIRE_SCHEMA_HASH`);
     /// `None` from a daemon built before schema hashes were reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema_hash: Option<String>,

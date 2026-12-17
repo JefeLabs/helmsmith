@@ -5,18 +5,18 @@
 //! `store/settings.rs`).
 
 use chrono::{DateTime, TimeDelta, Utc};
-use smithagents_core::agent::{
+use helmsmith_protocol::agent::{
     Agent, AgentProgram, AgentState, Effort, Isolation, Repo, Role, SourceControl,
 };
-use smithagents_core::ids::{AgentId, AlertId, IntentId, OperationCallId, RepoId};
-use smithagents_core::palette::palette;
-use smithagents_core::plugin::RecordRef;
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::ids::{AgentId, AlertId, IntentId, OperationCallId, RepoId};
+use helmsmith_protocol::palette::palette;
+use helmsmith_protocol::plugin::RecordRef;
+use helmsmith_protocol::prompt_operation::{
     CallStarter, CallState, CapSetting, NewPromptOperation, OnAlert, OperationAppliesTo,
     OperationCall, OperationCallsQuery, OperationCaps, OperationOutcome, OperationScope,
     OperationTarget,
 };
-use smithagents_server::store::{
+use helmsmith_server::store::{
     AgentTurnSettings, AutomaticInFlight, SettledCalls, Store, StoreError,
 };
 use sqlx::sqlite::SqliteConnectOptions;

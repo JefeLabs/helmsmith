@@ -34,14 +34,14 @@ use gpui_kit::{
     App, AppContext as _, Context, EventEmitter, PathPromptOptions, RenderImage, Subscription,
     Task, Window,
 };
-use serde::{Deserialize, Serialize};
-use smithagents_capture::{window_id_from_handle, CaptureError, Capturer, Frame, WindowTarget};
-use smithagents_client::FeedbackFile;
-use smithagents_core::feedback::{
+use helmsmith_capture::{window_id_from_handle, CaptureError, Capturer, Frame, WindowTarget};
+use helmsmith_client::FeedbackFile;
+use helmsmith_protocol::feedback::{
     FeedbackAttachment, FeedbackBox, FeedbackKind, FeedbackOutcome, IdeaOptions, SendAs,
     SubmissionId,
 };
-use smithagents_core::ids::RepoId;
+use helmsmith_protocol::ids::RepoId;
+use serde::{Deserialize, Serialize};
 
 use super::annotation::Annotation;
 use super::draft::{

@@ -26,9 +26,9 @@ use gpui_kit::{
     Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
     TestSupportExt as _, Window,
 };
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::secrets::SecretsOverview;
-use smithagents_core::sign_ins::SignIn;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::secrets::SecretsOverview;
+use helmsmith_protocol::sign_ins::SignIn;
 
 use super::radio_group::{
     caption, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,

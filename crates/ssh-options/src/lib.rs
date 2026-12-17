@@ -1,4 +1,4 @@
-//! Shared OpenSSH CLI option constants used by `smithagents-client` and `fake-ssh`.
+//! Shared OpenSSH CLI option constants used by `helmsmith-client` and `fake-ssh`.
 //!
 //! Keeping these in one zero-dependency crate guarantees that option lists
 //! (`ControlMaster=no`, `ControlPersist=no`, `ClearAllForwardings=yes`, etc.)

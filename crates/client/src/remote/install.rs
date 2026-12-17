@@ -30,8 +30,8 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use smithagents_core::daemon::{DaemonInfo, DaemonVersion};
-use smithagents_core::text;
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
+use helmsmith_protocol::text;
 
 use super::bundle::{tar_len, Bundle, BundleError, BundleRoots};
 use super::check::{version_order, DaemonFound, VersionOrder};

@@ -25,7 +25,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
-use smithagents_core::ids::ActionRunId;
+use helmsmith_protocol::ids::ActionRunId;
 
 use crate::action_runs_vm::{
     changes_of_text, review_all_label, run_rows_for, RunRowVm, CHANGES_LABEL, NO_RUNS_TEXT,

@@ -26,22 +26,22 @@ use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, ElementId, Entity, Role, TestAppContext, WindowHandle};
-use smithagents_app::app_state::AppStateStore;
-use smithagents_app::feedback::annotation::{Annotation, FracRect};
-use smithagents_app::feedback::draft::AttachmentId;
-use smithagents_app::feedback::state::{Feedback, SentTo, SUBMIT_TIMEOUT};
-use smithagents_app::feedback::text::{
+use helmsmith_app::app_state::AppStateStore;
+use helmsmith_app::feedback::annotation::{Annotation, FracRect};
+use helmsmith_app::feedback::draft::AttachmentId;
+use helmsmith_app::feedback::state::{Feedback, SentTo, SUBMIT_TIMEOUT};
+use helmsmith_app::feedback::text::{
     DISCARD_PENDING_TEXT, DRAFT_BUSY_TEXT, DRAFT_NOT_READY_TEXT, EMPTY_TEXT,
     INTENT_MAYBE_PUBLIC_WARNING, INTENT_PUBLIC_WARNING, MAYBE_PUBLIC_WARNING,
     MAY_HAVE_BEEN_SENT_TEXT, NOTHING_CREATED_TEXT, PUBLIC_WARNING, REPO_GONE_TEXT,
     START_OVER_RISK_TEXT, START_OVER_TOOLTIP, SUBMISSION_LOCKED_TEXT, SUBMISSION_NOT_SAVED_TEXT,
 };
-use smithagents_app::link::LinkError;
-use smithagents_app::model::Action;
-use smithagents_app::shell::Shell;
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::view_models::{DAEMON_UNREACHABLE_TEXT, NOT_CONNECTED_TEXT};
-use smithagents_app::views::feedback::{
+use helmsmith_app::link::LinkError;
+use helmsmith_app::model::Action;
+use helmsmith_app::shell::Shell;
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::view_models::{DAEMON_UNREACHABLE_TEXT, NOT_CONNECTED_TEXT};
+use helmsmith_app::views::feedback::{
     card_id, card_remove_id, submit_kind_id, submit_repo_item_id, FeedbackPane, FeedbackScreen,
     DISCARD_CONFIRM_ID, FEEDBACK_ADD_FILES_ID, FEEDBACK_CAPTURE_ID, FEEDBACK_DISCARD_ID,
     FEEDBACK_RESULT_ID, FEEDBACK_SUBMIT_ID, IDEA_CHECK_ID, IDEA_DEMO_HELP_ID, IDEA_DEMO_ID,
@@ -51,16 +51,16 @@ use smithagents_app::views::feedback::{
     SUBMIT_IDEA_ID, SUBMIT_IDEA_LABEL_ID, SUBMIT_REPO_ID, SUBMIT_RETRY_ID, SUBMIT_START_OVER_ID,
     SUBMIT_SUMMARY_ID,
 };
-use smithagents_app::views::intents::{IntentsPane, Screen};
-use smithagents_app::views::rail::RailEntry;
-use smithagents_client::ClientError;
-use smithagents_core::agent::{Repo, SourceControl};
-use smithagents_core::feedback::{
+use helmsmith_app::views::intents::{IntentsPane, Screen};
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_client::ClientError;
+use helmsmith_protocol::agent::{Repo, SourceControl};
+use helmsmith_protocol::feedback::{
     AttachmentKind, CommandReadiness, FeedbackFailure, FeedbackKind, FeedbackSettings,
     FeedbackStep, FeedbackTargets, IdeaOptions, SendAs,
 };
-use smithagents_core::ids::RepoId;
-use smithagents_core::intent::{Intent, IntentState, Phase};
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::intent::{Intent, IntentState, Phase};
 
 const KINDS: [FeedbackKind; 3] = [
     FeedbackKind::NewFeature,
@@ -354,7 +354,7 @@ fn api(status: u16, code: &str, message: &str) -> LinkError {
 }
 
 /// The id of the one submission sent so far.
-fn sent_id(opened: &Opened) -> smithagents_core::feedback::SubmissionId {
+fn sent_id(opened: &Opened) -> helmsmith_protocol::feedback::SubmissionId {
     let submits = opened.fake.submits();
     assert_eq!(submits.len(), 1, "one submission sent");
     submits[0].0.submission_id
@@ -916,7 +916,7 @@ fn create_intent_sends_the_draft_and_opens_the_intent(cx: &mut TestAppContext) {
     assert_eq!(request.kind, FeedbackKind::NewFeature);
     assert_eq!(request.idea, None);
     assert_eq!(request.platform, std::env::consts::OS);
-    assert_eq!(request.app_version, smithagents_core::VERSION);
+    assert_eq!(request.app_version, helmsmith_protocol::VERSION);
     assert_eq!(request.attachments.len(), 1);
     let attachment = &request.attachments[0];
     assert_eq!(attachment.kind, AttachmentKind::Screenshot);
@@ -1325,7 +1325,7 @@ fn restart_with_a_changed_submission_file(
     setup: &FeedbackSetup,
     repos: &[Repo],
     change: impl FnOnce(&mut serde_json::Value),
-) -> (smithagents_core::feedback::SubmissionId, Opened) {
+) -> (helmsmith_protocol::feedback::SubmissionId, Opened) {
     let alpha = repos[0].id;
     let opened = ready_to_send(cx, setup, repos);
     let window = opened.window;
@@ -2487,7 +2487,7 @@ fn a_daemon_that_still_asks_gets_the_question_and_the_same_id(cx: &mut TestAppCo
 fn reupload_answered(
     cx: &mut TestAppContext,
     opened: &Opened,
-    reupload: Result<smithagents_core::feedback::FeedbackOutcome, LinkError>,
+    reupload: Result<helmsmith_protocol::feedback::FeedbackOutcome, LinkError>,
 ) {
     let window = opened.window;
     click(cx, window, SUBMIT_CONFIRM_ID);
@@ -2766,7 +2766,7 @@ fn an_answer_that_does_not_complete_the_submission_deletes_nothing(cx: &mut Test
         let window = opened.window;
         click(cx, window, SUBMIT_CONFIRM_ID);
         let id = sent_id(&opened);
-        let other = smithagents_core::feedback::SubmissionId::new();
+        let other = helmsmith_protocol::feedback::SubmissionId::new();
         let answer = match case {
             "another submission" => outcome_with_intent(other, created_intent(alpha)),
             "no intent and no issue address" => {

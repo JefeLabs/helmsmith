@@ -1,4 +1,4 @@
-use smithagents_theme::tokens::{ThemeSet, COLOR_TOKENS};
+use helmsmith_theme::tokens::{ThemeSet, COLOR_TOKENS};
 use themegen::css::render_css;
 
 /// The repository's folder: the nearest folder above this crate that holds

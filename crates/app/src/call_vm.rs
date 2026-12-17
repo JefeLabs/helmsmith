@@ -8,13 +8,13 @@
 
 use std::time::Duration;
 
-use smithagents_core::agent::Repo;
-use smithagents_core::ids::RepoId;
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::agent::Repo;
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::prompt_operation::{
     CallPreview, CallStarter, CallState, OperationCall, OperationOutcome,
 };
-use smithagents_core::text::{hidden, keep_lines};
+use helmsmith_protocol::text::{hidden, keep_lines};
 
 use crate::plugins_model::PluginsModel;
 use crate::record_actions_vm::{AGENT_STARTED_TEXT, INTENT_CREATED_TEXT};

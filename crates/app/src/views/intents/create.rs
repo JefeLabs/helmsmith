@@ -33,8 +33,8 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, WeakEntity, Window,
 };
-use smithagents_core::ids::RepoId;
-use smithagents_core::intent::{CreateIntentRequest, Intent, IntentKind, SeedInput};
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::intent::{CreateIntentRequest, Intent, IntentKind, SeedInput};
 
 use super::{Busy, IntentsPane, Paint, Screen};
 use crate::intent_vm::{default_repo, KindChoice, KIND_CHOICES};

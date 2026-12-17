@@ -129,10 +129,10 @@ hosts = ["fixture.invalid"]
 
 /// Host services for the fixture plugin. Requests go to the local test server
 /// through the policy's loopback exemption.
-pub fn fixture_services() -> Arc<smithagents_plugin_host::HostServices> {
-    use smithagents_plugin_host::{HostServices, HttpPolicy, StaticSecrets};
+pub fn fixture_services() -> Arc<helmsmith_plugin_host::HostServices> {
+    use helmsmith_plugin_host::{HostServices, HttpPolicy, StaticSecrets};
 
-    let manifest = smithagents_plugin_protocol::Manifest::parse(FIXTURE_MANIFEST).unwrap();
+    let manifest = helmsmith_plugin_protocol::Manifest::parse(FIXTURE_MANIFEST).unwrap();
     let secrets = StaticSecrets(
         [(
             ("fixture".to_string(), "token".to_string()),

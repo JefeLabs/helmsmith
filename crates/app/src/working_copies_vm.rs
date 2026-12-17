@@ -1,8 +1,8 @@
 //! What the app says and sends of an agent's working copies of several repositories.
 
-use smithagents_core::agent::{Isolation, Repo};
-use smithagents_core::ids::RepoId;
-use smithagents_core::intent::AgentDefaults;
+use helmsmith_protocol::agent::{Isolation, Repo};
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::intent::AgentDefaults;
 
 use crate::view_models::repo_title;
 

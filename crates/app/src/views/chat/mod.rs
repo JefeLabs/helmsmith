@@ -55,9 +55,9 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
     Task, TestSupportExt as _, Window,
 };
-use smithagents_core::agent::{Agent, AgentState, Effort, TurnMode};
-use smithagents_core::ids::AgentId;
-use smithagents_theme::regions::Part;
+use helmsmith_protocol::agent::{Agent, AgentState, Effort, TurnMode};
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_theme::regions::Part;
 
 use self::composer::{BottomRow, OnMode, OnPatch};
 use self::transcript::{kept_state, new_state, replies_after, row_text, rows, Row, RowParts};

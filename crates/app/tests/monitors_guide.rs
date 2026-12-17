@@ -17,16 +17,16 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use common::monitors::{alert, monitor};
-use smithagents_app::alert_notice_vm::{notice_of, MAX_OS_NOTICES, MORE_TITLE};
-use smithagents_app::alerts_vm::{
+use helmsmith_app::alert_notice_vm::{notice_of, MAX_OS_NOTICES, MORE_TITLE};
+use helmsmith_app::alerts_vm::{
     ALERTS_LABEL, CAP_TEXT, DELETE_LABEL, EDIT_LABEL, HIDE_RECOVERED_LABEL, MUTE_CHOICES,
     MUTE_LABEL, NO_ALERTS_TEXT, SHOW_RECOVERED_LABEL, TURN_OFF_LABEL, TURN_ON_LABEL, UNMUTE_LABEL,
 };
-use smithagents_app::monitor_form_vm::{
+use helmsmith_app::monitor_form_vm::{
     fields_for, KEY_LEVEL, NO_CONDITION_TEXT, SAVE_AS_MONITOR_TITLE,
 };
-use smithagents_app::monitors::MAX_OPEN_ALERTS;
-use smithagents_core::monitor::{AlertLevel, MonitorKind};
+use helmsmith_app::monitors::MAX_OPEN_ALERTS;
+use helmsmith_protocol::monitor::{AlertLevel, MonitorKind};
 
 /// The part's heading.
 const PART: &str = "### Alerts and monitors in the app";
@@ -46,7 +46,7 @@ const OLD_SENTENCES: [&str; 2] = [
 const GUIDES: [&str; 3] = ["plugins.md", "workspaces.md", "hosts.md"];
 
 fn repository() -> PathBuf {
-    smithagents_test_support::repo_root().to_path_buf()
+    helmsmith_test_support::repo_root().to_path_buf()
 }
 
 fn guide(name: &str) -> String {

@@ -10,8 +10,8 @@
 use std::fs;
 use std::sync::{Arc, Mutex};
 
+use helmsmith_app::workspaces::{WorkspaceId, WorkspacesStore, WORKSPACES_FILE};
 use serde_json::{json, Value};
-use smithagents_app::workspaces::{WorkspaceId, WorkspacesStore, WORKSPACES_FILE};
 
 /// Studio's id.
 const A: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";

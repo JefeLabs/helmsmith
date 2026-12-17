@@ -25,24 +25,24 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Background, ElementId, Entity, Pixels, Role, TestAppContext, WindowHandle,
 };
-use smithagents_app::app_state::AppStateStore;
-use smithagents_app::link::{AssignError, AssignStep};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::secrets_vm::OPEN_SECRETS_LABEL;
-use smithagents_app::secrets_vm::{
+use helmsmith_app::app_state::AppStateStore;
+use helmsmith_app::link::{AssignError, AssignStep};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::secrets_vm::OPEN_SECRETS_LABEL;
+use helmsmith_app::secrets_vm::{
     CHECKING_LABEL, CHECK_NOW_LABEL, COMMAND_BY_HAND_NOTE, FIELD_NOTE, REMOTE_VARIABLE_NOTE,
 };
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::{ChromeEvent, ShellServices, ShellState};
-use smithagents_app::sign_ins_vm::{
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::{ChromeEvent, ShellServices, ShellState};
+use helmsmith_app::sign_ins_vm::{
     assign_form, probing_text, renew_token_lines, sign_out_vm, today_text, where_line,
     AssignChoice, SignOutVm, Where, AGY_FAQ_TEXT, ASSIGN_GOES_ON_TEXT, CHECK_ALL_LABEL, COPY_LABEL,
     HALF_DONE_TEXT, KEEP_IT_CAPTION, RENEW_CAPTION, SIGN_INS_NOT_SAID_TEXT,
     SIGN_IN_CHECK_GOES_ON_TEXT, SIGN_IN_LABEL, SIGN_OUT_LABEL, TRY_AGAIN_LABEL,
 };
-use smithagents_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
-use smithagents_app::views::rail::RailEntry;
-use smithagents_app::views::settings::{
+use helmsmith_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::views::settings::{
     interval_item_id, section_header_id, section_id, AGENTS_CAPTION, AGENTS_GROUP_ID,
     ASSIGN_CANCEL_ID, ASSIGN_CHOICE_HELP_ID, ASSIGN_ERROR_ID, ASSIGN_FAQ_ID, ASSIGN_FIELD_INPUT_ID,
     ASSIGN_FORM_ID, ASSIGN_HALF_DONE_ID, ASSIGN_HOW_ID, ASSIGN_LABEL_INPUT_ID, ASSIGN_LEAVING_ID,
@@ -53,7 +53,7 @@ use smithagents_app::views::settings::{
     SIGN_INS_INTERVAL_NOTE_ID, SIGN_INS_INTRO, SIGN_INS_INTRO_ID, SIGN_INS_RUNTIME_ID,
     SIGN_INS_UNKNOWN_ID,
 };
-use smithagents_app::views::sign_ins::{
+use helmsmith_app::views::sign_ins::{
     assign_open_id, held_line_id, held_mark_id, keep_it_id, renew_id, sign_in_account_id,
     sign_in_assignment_id, sign_in_check_id, sign_in_copy_id, sign_in_last_turn_id,
     sign_in_mark_id, sign_in_message_id, sign_in_open_id, sign_in_open_secrets_id,
@@ -61,12 +61,12 @@ use smithagents_app::views::sign_ins::{
     sign_in_state_id, sign_in_steps_id, sign_in_time_id, sign_out_cancel_id, sign_out_confirm_id,
     sign_out_open_id, sign_out_question_id, sign_out_steps_id, try_again_id, SignInPlace,
 };
-use smithagents_app::workspaces::{Place, Runtime, SshRuntime, Workspace, WorkspaceId};
-use smithagents_client::remote::Destination;
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::program::ProgramsStatus;
-use smithagents_core::secrets::{PointerInput, SecretsOverview};
-use smithagents_core::sign_ins::{
+use helmsmith_app::workspaces::{Place, Runtime, SshRuntime, Workspace, WorkspaceId};
+use helmsmith_client::remote::Destination;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::secrets::{PointerInput, SecretsOverview};
+use helmsmith_protocol::sign_ins::{
     AgentsSignIn, HowToSignIn, LastTurn, SignIn, SignInChoice, SignInHoldReason, SignInState,
     SignInsOverview, TurnFound,
 };
@@ -925,7 +925,7 @@ fn a_rows_goes_on_line_goes_when_the_overview_changes(cx: &mut TestAppContext) {
         "an overview that did not change says nothing new"
     );
     let mut changed = sign_ins_overview();
-    changed.sign_ins[2].state = smithagents_core::sign_ins::SignInState::SignedIn;
+    changed.sign_ins[2].state = helmsmith_protocol::sign_ins::SignInState::SignedIn;
     dispatch(cx, &opened, Action::SignInsLoaded(changed));
     assert!(!is_shown(cx, window, sign_in_row_error_id(place(), GITHUB)));
 

@@ -9,10 +9,10 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use helmsmith_protocol::agent::Isolation;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::sandbox::BoxPolicy;
 use semver::Version;
-use smithagents_core::agent::Isolation;
-use smithagents_core::ids::AgentId;
-use smithagents_core::sandbox::BoxPolicy;
 use tokio::io::AsyncReadExt;
 
 use super::check::private_folders;
@@ -433,8 +433,8 @@ pub async fn delete_profile(
 mod tests {
     use std::path::{Path, PathBuf};
 
+    use helmsmith_protocol::sandbox::BoxPolicy;
     use semver::Version;
-    use smithagents_core::sandbox::BoxPolicy;
 
     use super::*;
 

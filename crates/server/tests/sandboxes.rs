@@ -11,22 +11,24 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use smithagents_core::intent::{AgentDefaults, IsolationSettings};
-use smithagents_core::sandbox::{self, SandboxKind, SandboxSettings, SandboxState, SandboxStatus};
-use smithagents_plugin_host::{CommandFinder, CommandOverride, OverrideTo, StaticSecrets};
-use smithagents_plugin_protocol::Manifest;
-use smithagents_server::events::EventBus;
-use smithagents_server::plugins::{
+use helmsmith_plugin_host::{CommandFinder, CommandOverride, OverrideTo, StaticSecrets};
+use helmsmith_plugin_protocol::Manifest;
+use helmsmith_protocol::intent::{AgentDefaults, IsolationSettings};
+use helmsmith_protocol::sandbox::{
+    self, SandboxKind, SandboxSettings, SandboxState, SandboxStatus,
+};
+use helmsmith_server::events::EventBus;
+use helmsmith_server::plugins::{
     LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
 };
-use smithagents_server::programs::{ProgramService, REFUSES_FOR, USABLE_FOR};
-use smithagents_server::sandbox::fake::{FakeCall, FakeSandbox};
-use smithagents_server::sandbox::machine::Machine;
-use smithagents_server::sandbox::service::{
+use helmsmith_server::programs::{ProgramService, REFUSES_FOR, USABLE_FOR};
+use helmsmith_server::sandbox::fake::{FakeCall, FakeSandbox};
+use helmsmith_server::sandbox::machine::Machine;
+use helmsmith_server::sandbox::service::{
     does_not_guard, not_provided, turned_off, SandboxConfig, SandboxService,
 };
-use smithagents_server::sandbox::{SandboxAdapters, SandboxCode, ToolAnswer};
-use smithagents_server::store::Store;
+use helmsmith_server::sandbox::{SandboxAdapters, SandboxCode, ToolAnswer};
+use helmsmith_server::store::Store;
 use tempfile::TempDir;
 
 use common::sandbox::{box_words, canary, STRANDS_BOX_MANIFEST};
@@ -491,7 +493,7 @@ async fn a_turned_off_or_unprovided_tool_is_refused_with_its_sentence() {
 
 #[test]
 fn the_sentence_of_a_provider_that_does_not_guard_the_isolation() {
-    use smithagents_core::agent::Isolation;
+    use helmsmith_protocol::agent::Isolation;
     assert_eq!(
         does_not_guard(SandboxKind::StrandsBox, Isolation::Worktree),
         "Strands Box does not guard a worktree agent here. Choose no sandbox."
@@ -512,11 +514,11 @@ async fn the_programs_status_carries_the_sandboxes() {
     assert_eq!(rig.fake.calls().len(), 0, "a read runs nothing");
 
     let git_dir = a_folder();
-    let git = smithagents_test_support::shell_script(
+    let git = helmsmith_test_support::shell_script(
         &git_dir.path().join("git"),
         "echo 'git version 2.47.1'",
     );
-    let checked = smithagents_server::git::with_git_program(git, programs.check()).await;
+    let checked = helmsmith_server::git::with_git_program(git, programs.check()).await;
     assert_eq!(checked.sandboxes.len(), 1);
     assert_eq!(checked.sandboxes[0].state, SandboxState::Ready);
     assert_eq!(checked.sandboxes, rig.service.status());

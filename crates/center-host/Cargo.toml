@@ -1,5 +1,5 @@
 [package]
-name = "smithagents-center-host"
+name = "helmsmith-center-host"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,13 +9,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-smithagents-core.workspace = true
+helmsmith-protocol.workspace = true
 raw-window-handle.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 url.workspace = true
-smithagents-theme.workspace = true
+helmsmith-theme.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

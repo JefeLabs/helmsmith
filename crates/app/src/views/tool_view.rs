@@ -89,9 +89,9 @@ use gpui_kit::{
     Render, Role, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, TestSupportExt as _, Window,
 };
-use smithagents_core::action::ActionInfo;
-use smithagents_core::plugin::{ResourceStatus, ToolInfo};
-use smithagents_core::prompt_operation::{OperationScope, PromptOperation};
+use helmsmith_protocol::action::ActionInfo;
+use helmsmith_protocol::plugin::{ResourceStatus, ToolInfo};
+use helmsmith_protocol::prompt_operation::{OperationScope, PromptOperation};
 
 use crate::actions_vm::{
     button_label, selection_actions, selection_count_text, toolbar_actions, Offer, CLEAR_LABEL,

@@ -19,32 +19,32 @@ use futures::FutureExt as _;
 use gpui_kit::base::{test_support, Root};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{point, px, AppContext as _, ElementId, Entity, Role, TestAppContext, WindowHandle};
-use smithagents_app::layout_store::{status_bar_height, MIN_WINDOW_SIZE};
-use smithagents_app::link::{AgentCommands, LinkError};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{Shell, ShellOptions, LEFT_PANE_ID};
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::theme_adapter::{srgb_to_hsla, Region};
-use smithagents_app::update::{UpdateState, Updater};
-use smithagents_app::view_models::{StatusKind, StatusMessage};
-use smithagents_app::views::rail::RAIL_ID;
-use smithagents_app::views::status_bar::{
+use helmsmith_app::layout_store::{status_bar_height, MIN_WINDOW_SIZE};
+use helmsmith_app::link::{AgentCommands, LinkError};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::{Shell, ShellOptions, LEFT_PANE_ID};
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::theme_adapter::{srgb_to_hsla, Region};
+use helmsmith_app::update::{UpdateState, Updater};
+use helmsmith_app::view_models::{StatusKind, StatusMessage};
+use helmsmith_app::views::rail::RAIL_ID;
+use helmsmith_app::views::status_bar::{
     STATUS_BAR_ID, STATUS_BAR_LABEL, STATUS_ERROR_DOT_ID, STATUS_MESSAGE_ID, STATUS_RIGHT_ID,
     STATUS_TEXT_ID, STATUS_VERSION_ID,
 };
-use smithagents_app::views::title_bar::{
+use helmsmith_app::views::title_bar::{
     TITLE_BAR_ID, TITLE_TEXT_ID, UPDATE_CHIP_ID, UPDATE_CHIP_MARGIN, UPDATE_CHIP_PARTS,
 };
-use smithagents_center_host::PixelRect;
-use smithagents_core::agent::{
+use helmsmith_center_host::PixelRect;
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, DeliverAnswer, Isolation, Repo, SourceControl,
 };
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::intent::{IntentState, Phase};
-use smithagents_core::limits::LimitsStatus;
-use smithagents_core::sandbox::SandboxChoice;
-use smithagents_theme::state::{AppearanceSettings, ThemeChoice};
-use smithagents_theme::tokens::{Appearance, ThemeSet};
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::intent::{IntentState, Phase};
+use helmsmith_protocol::limits::LimitsStatus;
+use helmsmith_protocol::sandbox::SandboxChoice;
+use helmsmith_theme::state::{AppearanceSettings, ThemeChoice};
+use helmsmith_theme::tokens::{Appearance, ThemeSet};
 
 const INFO_FOR: Duration = Duration::from_millis(300);
 
@@ -526,7 +526,7 @@ fn creating_an_agent_sets_the_created_status(cx: &mut TestAppContext) {
     let (window, shell) = open_shell_options(cx, options, (1200., 800.));
     cx.run_until_parked();
     let _ = shell;
-    click(cx, window, smithagents_app::views::agents::NEW_AGENT_ID);
+    click(cx, window, helmsmith_app::views::agents::NEW_AGENT_ID);
     assert_eq!(
         message(cx, window).as_deref(),
         Some("Agent Mercury created")
@@ -718,7 +718,7 @@ fn at_the_minimum_window_size_the_title_and_the_widest_chip_do_not_collide(
     cx: &mut TestAppContext,
 ) {
     // The main window cannot be made smaller than this.
-    let min = smithagents_app::main_window_options(None, None)
+    let min = helmsmith_app::main_window_options(None, None)
         .window_min_size
         .expect("the main window has a minimum size");
     assert_eq!(min, MIN_WINDOW_SIZE);

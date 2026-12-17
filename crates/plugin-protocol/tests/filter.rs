@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
+use helmsmith_plugin_protocol::chrono::{TimeZone, Utc};
+use helmsmith_plugin_protocol::*;
 use serde_json::json;
-use smithagents_plugin_protocol::chrono::{TimeZone, Utc};
-use smithagents_plugin_protocol::*;
 
 fn typed_manifest() -> Manifest {
     Manifest::parse(include_str!("fixtures/typed.toml")).unwrap()

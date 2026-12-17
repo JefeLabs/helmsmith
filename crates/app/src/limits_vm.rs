@@ -9,10 +9,10 @@
 use std::fmt;
 
 use chrono::{DateTime, FixedOffset, NaiveTime, Utc};
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::ids::RepoId;
-use smithagents_core::intent::IntentState;
-use smithagents_core::limits::{
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::intent::IntentState;
+use helmsmith_protocol::limits::{
     Hold, Limits, LimitsStatus, MachineStatus, PeriodUsage, PlanStatus, PlanWindow, GIB,
 };
 

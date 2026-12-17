@@ -14,7 +14,7 @@
 
 use gpui_kit::component::Icon;
 use gpui_kit::{Hsla, SharedString, Styled as _};
-use smithagents_core::plugin::{IconRef, ToolInfo};
+use helmsmith_protocol::plugin::{IconRef, ToolInfo};
 
 use crate::assets::{catalog_icon_path, GENERIC_TOOL_ICON};
 

@@ -22,7 +22,7 @@ use gpui_kit::{
     div, px, rems, App, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
 };
-use smithagents_theme::native::NativeTheme;
+use helmsmith_theme::native::NativeTheme;
 
 use crate::layout_store::STATUS_BAR_HEIGHT_REMS;
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
@@ -137,7 +137,7 @@ pub fn status_bar(
                         .id(STATUS_VERSION_ID)
                         .test_support()
                         .flex_none()
-                        .child(version_text(smithagents_core::VERSION)),
+                        .child(version_text(helmsmith_protocol::VERSION)),
                 ),
         )
 }

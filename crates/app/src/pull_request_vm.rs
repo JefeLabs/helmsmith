@@ -5,12 +5,12 @@
 //!
 //! GPUI-free.
 
-use serde_json::Value;
-use smithagents_core::agent::{Agent, Delivery, Isolation};
-use smithagents_core::hosts::{
+use helmsmith_protocol::agent::{Agent, Delivery, Isolation};
+use helmsmith_protocol::hosts::{
     ClosesIssue, OpenPullRequest, PullRequestDraft, RepoHost, RepoHostState,
 };
-use smithagents_core::intent::Intent;
+use helmsmith_protocol::intent::Intent;
+use serde_json::Value;
 
 use crate::deliver_vm::SHORT_COMMIT;
 use crate::form_vm::{Entry, FieldKind, FormField};

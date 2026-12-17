@@ -82,7 +82,7 @@ use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::view_models::NOT_CONNECTED_TEXT;
 use crate::views::pane_heading;
 use crate::views::rail::RailEntry;
-use smithagents_theme::native::NativeTheme;
+use helmsmith_theme::native::NativeTheme;
 
 use card::cards;
 

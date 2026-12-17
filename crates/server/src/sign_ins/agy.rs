@@ -8,9 +8,9 @@
 //! and agy's output names no account, so no check here holds readings.
 
 use chrono::{DateTime, Utc};
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::program::HoldReason;
-use smithagents_core::sign_ins::SignInState;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::program::HoldReason;
+use helmsmith_protocol::sign_ins::SignInState;
 
 use super::rows::not_assigned;
 use super::Checked;

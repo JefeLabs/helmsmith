@@ -266,7 +266,7 @@ impl IntentService {
             // then one cleaned line of at most 64 characters: the model may
             // have written what a stranger's ticket asked for, line breaks
             // included. `why` is the daemon's own words.
-            let given = smithagents_core::text::line(&masker.mask_for_log(given), 64);
+            let given = helmsmith_protocol::text::line(&masker.mask_for_log(given), 64);
             tracing::debug!(intent_id = %id, candidate = %given, "dropped a proposed dependency: {why}");
         }
 

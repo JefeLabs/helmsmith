@@ -32,9 +32,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use helmsmith_protocol::ids::{AgentId, RepoId};
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
-use smithagents_core::ids::{AgentId, RepoId};
 
 use crate::view_models::SettingsSection;
 use crate::views::rail::RailEntry;

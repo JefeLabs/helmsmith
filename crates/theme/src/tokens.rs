@@ -118,7 +118,7 @@ pub struct BaseTokens {
 }
 
 /// Only the parts of `agent-palette.json` this crate needs; the file is shared
-/// with `smithagents-core`, so unknown fields are allowed.
+/// with `helmsmith-protocol`, so unknown fields are allowed.
 #[derive(Deserialize)]
 struct PaletteFile {
     reserved_hue_ranges: BTreeMap<String, (f64, f64)>,

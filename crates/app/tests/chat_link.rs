@@ -35,19 +35,19 @@ use futures::future::LocalBoxFuture;
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::base::Root;
 use gpui_kit::{Entity, TestAppContext, WindowHandle};
-use smithagents_app::link::{ChatCommands, DaemonLink, LinkConfig, LinkError, ReplyChunks};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::{ChatNotice, ChatsState};
-use smithagents_app::tabs::SharedHost;
-use smithagents_center_host::{CenterTabHost, RecordingHost};
-use smithagents_client::{Client, ClientError, ReplyChunk, SpawnOptions};
-use smithagents_core::agent::{
+use helmsmith_app::link::{ChatCommands, DaemonLink, LinkConfig, LinkError, ReplyChunks};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::{ChatNotice, ChatsState};
+use helmsmith_app::tabs::SharedHost;
+use helmsmith_center_host::{CenterTabHost, RecordingHost};
+use helmsmith_client::{Client, ClientError, ReplyChunk, SpawnOptions};
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentPatch, ChatMessage, Effort, Role, TurnMode, INVALID_MODEL,
     MODE_UNAVAILABLE, MODE_UNSUPPORTED,
 };
-use smithagents_core::daemon::{lockfile_path, read_lockfile, DaemonInfo};
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::daemon::{lockfile_path, read_lockfile, DaemonInfo};
+use helmsmith_protocol::ids::AgentId;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
@@ -57,7 +57,7 @@ const WAIT: Duration = Duration::from_secs(30);
 
 /// The transcript fake-claude prints for a chat turn.
 fn hello_fixture() -> PathBuf {
-    smithagents_test_support::claude_fixture()
+    helmsmith_test_support::claude_fixture()
 }
 
 /// The reply [`hello_fixture`] streams and stores.

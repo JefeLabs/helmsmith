@@ -20,11 +20,11 @@ use std::time::Duration;
 
 use common::feedback::png;
 use common::{daemon_bin, fake_claude, git, init_repo, TestHome};
-use smithagents_app::link::{DaemonLink, LinkConfig};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_client::{FeedbackFile, SpawnOptions};
-use smithagents_core::agent::AddSourceControl;
-use smithagents_core::feedback::{
+use helmsmith_app::link::{DaemonLink, LinkConfig};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_client::{FeedbackFile, SpawnOptions};
+use helmsmith_protocol::agent::AddSourceControl;
+use helmsmith_protocol::feedback::{
     AttachmentKind, FeedbackAttachment, FeedbackBox, FeedbackKind, FeedbackRequest, SendAs,
     SubmissionId,
 };
@@ -34,12 +34,12 @@ const WAIT: Duration = Duration::from_secs(60);
 
 /// The transcript fake-claude prints for a chat turn.
 fn hello_fixture() -> PathBuf {
-    smithagents_test_support::claude_fixture()
+    helmsmith_test_support::claude_fixture()
 }
 
 /// The fake `gh` and `agent-browser`, each with the name it is copied to.
 fn fake_command_sources() -> [(PathBuf, &'static str); 2] {
-    let bin = smithagents_test_support::repo_root().join("crates/server/tests/bin");
+    let bin = helmsmith_test_support::repo_root().join("crates/server/tests/bin");
     [
         (bin.join("fake-gh"), "gh"),
         (bin.join("fake-agent-browser"), "agent-browser"),

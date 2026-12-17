@@ -12,13 +12,15 @@ use std::time::Duration;
 
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use smithagents_client::{Client, ClientError, PluginItemsParams};
-use smithagents_core::action::{ActionBatch, ActionRun, RunApproval, RunFilter, StartRunsRequest};
-use smithagents_core::agent::{Agent, RepoMatch};
-use smithagents_core::ids::{ActionBatchId, ActionRunId, RepoId};
-use smithagents_core::intent::RecordIntentRequest;
-use smithagents_core::limits::LimitsStatus;
-use smithagents_core::plugin::{ItemsPage, PluginStatus, RecordLinks, ToolInfo, ValuesPage};
+use helmsmith_client::{Client, ClientError, PluginItemsParams};
+use helmsmith_protocol::action::{
+    ActionBatch, ActionRun, RunApproval, RunFilter, StartRunsRequest,
+};
+use helmsmith_protocol::agent::{Agent, RepoMatch};
+use helmsmith_protocol::ids::{ActionBatchId, ActionRunId, RepoId};
+use helmsmith_protocol::intent::RecordIntentRequest;
+use helmsmith_protocol::limits::LimitsStatus;
+use helmsmith_protocol::plugin::{ItemsPage, PluginStatus, RecordLinks, ToolInfo, ValuesPage};
 
 use super::{DaemonLink, IntentAnswer, LinkError, LIMITS_READ_TIMEOUT};
 use crate::model::Action;

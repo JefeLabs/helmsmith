@@ -31,9 +31,11 @@ use std::collections::HashMap;
 use futures::future::LocalBoxFuture;
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{App, Context, Entity, EventEmitter, Subscription, Task, WeakEntity};
-use smithagents_client::{ClientError, ReplyChunk};
-use smithagents_core::agent::{Agent, AgentPatch, AgentState, ChatMessage, Effort, Role, TurnMode};
-use smithagents_core::ids::AgentId;
+use helmsmith_client::{ClientError, ReplyChunk};
+use helmsmith_protocol::agent::{
+    Agent, AgentPatch, AgentState, ChatMessage, Effort, Role, TurnMode,
+};
+use helmsmith_protocol::ids::AgentId;
 
 use super::domains::{
     ConnectionEvent, ConnectionState, WorkspaceAgentsEvent, WorkspaceAgentsState,

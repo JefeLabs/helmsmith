@@ -30,31 +30,31 @@ use common::ui::{
 use gpui_kit::base::Root;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{px, AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use smithagents_app::alerts_vm::{CAP_TEXT, NO_ALERTS_TEXT, NO_MONITORS_TEXT, UNREAD_TEXT};
-use smithagents_app::layout_store::BottomPaneLayout;
-use smithagents_app::link::LinkError;
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::operations::OperationsRead;
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::{Clock, ShellState};
-use smithagents_app::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
-use smithagents_app::tools_vm::{tool_button_id, tool_dot_id};
-use smithagents_app::view_models::NOT_CONNECTED_TEXT;
-use smithagents_app::views::alerts::{
+use helmsmith_app::alerts_vm::{CAP_TEXT, NO_ALERTS_TEXT, NO_MONITORS_TEXT, UNREAD_TEXT};
+use helmsmith_app::layout_store::BottomPaneLayout;
+use helmsmith_app::link::LinkError;
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::operations::OperationsRead;
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::{Clock, ShellState};
+use helmsmith_app::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
+use helmsmith_app::tools_vm::{tool_button_id, tool_dot_id};
+use helmsmith_app::view_models::NOT_CONNECTED_TEXT;
+use helmsmith_app::views::alerts::{
     alert_level_dot_id, alert_mute_line_id, alert_operation_line_id, alert_row_id,
     monitor_enable_id, monitor_failure_id, monitor_follow_up_line_id, monitor_on_alert_id,
     monitor_row_id, monitor_state_dot_id, ALERTS_CLOSE_ID, ALERTS_NOTE_ID, ALERTS_OF_ID,
     ALERTS_RECOVERED_ID, ALERTS_RECOVERED_NOTE_ID, ALERTS_TITLE_ID, ALERTS_TRY_AGAIN_ID,
     ALERTS_VIEW_ID,
 };
-use smithagents_app::views::changes::CHANGES_VIEW_ID;
-use smithagents_app::views::rail::{RAIL_ALERTS_DOT_ID, RAIL_ALERTS_ID, RAIL_CHANGES_ID};
-use smithagents_app::views::tool_table::TOOL_TABLE_ID;
-use smithagents_core::event::EventKind;
-use smithagents_core::monitor::{
+use helmsmith_app::views::changes::CHANGES_VIEW_ID;
+use helmsmith_app::views::rail::{RAIL_ALERTS_DOT_ID, RAIL_ALERTS_ID, RAIL_CHANGES_ID};
+use helmsmith_app::views::tool_table::TOOL_TABLE_ID;
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::monitor::{
     Alert, AlertLevel, AlertRecord, Monitor, MonitorKind, MonitorState,
 };
-use smithagents_core::prompt_operation::{CallState, MonitorFollowUp, OperationScope};
+use helmsmith_protocol::prompt_operation::{CallState, MonitorFollowUp, OperationScope};
 
 const NOW: &str = "2026-12-06T09:00:00Z";
 const TIMEOUT: Duration = Duration::from_secs(5);

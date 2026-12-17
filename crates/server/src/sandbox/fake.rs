@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::ids::AgentId;
-use smithagents_core::sandbox::SandboxState;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::sandbox::SandboxState;
 use tokio::sync::Notify;
 
 use super::{

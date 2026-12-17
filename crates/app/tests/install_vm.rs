@@ -3,18 +3,18 @@
 //! shows, and what each ending says the run left (`install_vm`). Plain
 //! tests over values the test builds: no window, no `ssh`, nothing reaches
 //! another machine. The machine's check is
-//! `smithagents_test_support::machine_check` (a Linux x86_64 machine that
+//! `helmsmith_test_support::machine_check` (a Linux x86_64 machine that
 //! is fine), changed where a test says so.
 
 use std::fs::{self, File};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
-use smithagents_app::check_vm::{
+use helmsmith_app::check_vm::{
     check_warnings, git_missing_text, machine_text, no_agent_program_text, CHECK_LABEL,
     EDIT_ON_OPEN_TEXT, SSH_STEP, UPGRADE_HINT,
 };
-use smithagents_app::install_vm::{
+use helmsmith_app::install_vm::{
     asked, cancel_copy_label, close_label, confirm_texts, connect_step_text, copy_progress_text,
     held_text, install_sign_in_note, step_failure_text, steps_title, steps_vm, try_again_label,
     ConnectState, QuestionContext, StepRowVm, StepState, StepsContext, StepsVm,
@@ -22,19 +22,19 @@ use smithagents_app::install_vm::{
     NOT_FOLLOWED_RUNTIME_TEXT, NOT_FOLLOWED_TEXT, REINSTALL_LABEL, RESTART_LABEL,
     RUNS_ELSEWHERE_TEXT, START_STEP, TRY_AGAIN_LABEL, UPGRADE_LABEL,
 };
-use smithagents_app::install_vm::{
+use helmsmith_app::install_vm::{
     daemon_log_caption, daemon_log_title, log_no_answer_text, log_reading_text, show_log_label,
     LOG_LABEL, LOG_NOTE_TEXT,
 };
-use smithagents_app::workspace_vm::{remote_failure_text, size_text, CONNECTED_TEXT};
-use smithagents_app::workspaces::{DataPathChoice, SshRuntime};
-use smithagents_client::remote::{
+use helmsmith_app::workspace_vm::{remote_failure_text, size_text, CONNECTED_TEXT};
+use helmsmith_app::workspaces::{DataPathChoice, SshRuntime};
+use helmsmith_client::remote::{
     BundleRoots, DaemonFound, DaemonLog, Destination, ForwardReason, InstallEvent, InstallKind,
     MachineCheck, PathInUse, RemoteError, Step, StepNote, Tools, Unanswered,
 };
-use smithagents_core::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
-use smithagents_core::text;
-use smithagents_test_support::machine_check;
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
+use helmsmith_protocol::text;
+use helmsmith_test_support::machine_check;
 
 use InstallEvent::{Done, Failed, Progress, Running};
 use InstallKind::{Install, Reinstall, Restart, Upgrade};
@@ -484,7 +484,7 @@ fn the_questions_read_as_the_designs_and_the_rulings_say() {
         ));
     let mut every = ssh.clone();
     every.https_listen = IpAddr::V6(Ipv6Addr::UNSPECIFIED);
-    every.home = smithagents_client::remote::RemoteHome::parse("/path/to/daemon").unwrap();
+    every.home = helmsmith_client::remote::RemoteHome::parse("/path/to/daemon").unwrap();
     assert_eq!(
         confirm_texts(InstallKind::Install, "build box", &every, &none).1,
         "SmithAgents puts its daemon in /path/to/daemon on dev@build.example, unless this app's \
@@ -524,7 +524,7 @@ fn the_questions_read_as_the_designs_and_the_rulings_say() {
         );
     }
     let mut folder = ssh.clone();
-    folder.home = smithagents_client::remote::RemoteHome::parse("/path/to/daemon").unwrap();
+    folder.home = helmsmith_client::remote::RemoteHome::parse("/path/to/daemon").unwrap();
     assert_eq!(
         confirm_texts(InstallKind::Reinstall, "build box", &folder, &none_there).1,
         "SmithAgents puts its daemon in /path/to/daemon on dev@build.example, in place of any that \

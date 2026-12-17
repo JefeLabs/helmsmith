@@ -12,9 +12,9 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use futures::StreamExt;
+use helmsmith_protocol::agent::{is_model_name, AgentProgram, Effort, TurnMode};
+use helmsmith_protocol::secrets::{ProgramSignIn, SignInRules, CLAUDE_CODE_SIGN_IN};
 use serde_json::Value;
-use smithagents_core::agent::{is_model_name, AgentProgram, Effort, TurnMode};
-use smithagents_core::secrets::{ProgramSignIn, SignInRules, CLAUDE_CODE_SIGN_IN};
 use tokio::process::{Child, Command};
 
 use super::claude_cards::{Cards, TurnFacts};
@@ -725,8 +725,8 @@ impl Harness for ClaudeCodeHarness {
 mod tests {
     use std::time::Duration;
 
+    use helmsmith_protocol::sandbox::SandboxKind;
     use semver::Version;
-    use smithagents_core::sandbox::SandboxKind;
 
     use super::*;
     use crate::harness::TurnCopies;
@@ -1144,7 +1144,7 @@ mod tests {
     fn claude_is_given_the_agent_s_environment() {
         use std::ffi::OsStr;
 
-        use smithagents_plugin_host::Secret;
+        use helmsmith_plugin_host::Secret;
 
         // The real path, through `std::env::vars_os()`. It changes nothing
         // and looks only at the names it chose: `PATH`, which cargo runs
@@ -1182,7 +1182,7 @@ mod tests {
         use std::collections::HashMap;
         use std::ffi::{OsStr, OsString};
 
-        use smithagents_plugin_host::Secret;
+        use helmsmith_plugin_host::Secret;
 
         // A daemon's environment of the test's own (every value made up):
         // the process's environment is neither read nor changed. A turn and
@@ -1244,7 +1244,7 @@ mod tests {
     fn given(vars: &[(&str, &str)]) -> AgentEnv {
         AgentEnv::new(
             vars.iter()
-                .map(|&(k, v)| (k.to_owned(), smithagents_plugin_host::Secret::new(v)))
+                .map(|&(k, v)| (k.to_owned(), helmsmith_plugin_host::Secret::new(v)))
                 .collect(),
         )
     }
@@ -1444,9 +1444,9 @@ mod tests {
     fn sandbox_place(kind: SandboxKind) -> TurnPlace {
         use crate::sandbox::fake::FakeSandbox;
         use crate::sandbox::{SandboxRun, SandboxedAgent};
-        use smithagents_core::agent::Isolation;
-        use smithagents_core::ids::AgentId;
-        use smithagents_core::sandbox::{AgentSandbox, BoxPolicy};
+        use helmsmith_protocol::agent::Isolation;
+        use helmsmith_protocol::ids::AgentId;
+        use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy};
 
         let policy = (kind == SandboxKind::StrandsBox).then_some(BoxPolicy::Scoped);
         TurnPlace::Sandboxed(Arc::new(SandboxRun {

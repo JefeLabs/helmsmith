@@ -6,7 +6,7 @@ mod common;
 
 use common::logs::logs;
 use common::sets::{commit_file, ignore_local_settings, write_file, SetFx};
-use smithagents_server::copy_settings::LOCAL_SETTINGS;
+use helmsmith_server::copy_settings::LOCAL_SETTINGS;
 
 #[tokio::test]
 async fn a_settings_file_that_cannot_be_read_gives_no_rules_and_the_turn_runs() {

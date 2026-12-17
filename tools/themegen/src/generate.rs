@@ -3,8 +3,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use smithagents_theme::tokens::{ThemeSet, TokenError};
-use smithagents_theme::validate::{validate, ValidationError};
+use helmsmith_theme::tokens::{ThemeSet, TokenError};
+use helmsmith_theme::validate::{validate, ValidationError};
 
 use crate::bootstrap::render_bootstrap;
 use crate::css::render_css;

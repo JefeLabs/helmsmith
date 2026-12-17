@@ -8,40 +8,40 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use serde_json::{json, Value};
-use smithagents_core::agent::{
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, Effort, Isolation, Repo, Role, SourceControl,
 };
-use smithagents_core::event::EventKind;
-use smithagents_core::feedback::{FeedbackOrigin, FeedbackSettings, IdeaPackage};
-use smithagents_core::ids::{AgentId, IntentId, ItemId, QuestionId, RepoId};
-use smithagents_core::intent::{
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::feedback::{FeedbackOrigin, FeedbackSettings, IdeaPackage};
+use helmsmith_protocol::ids::{AgentId, IntentId, ItemId, QuestionId, RepoId};
+use helmsmith_protocol::intent::{
     AgentDefaults, Answer, AnswerInput, ContainerSettings, CreateIntentRequest, Intent,
     IntentFilter, IntentKind, IntentOrigin, IntentState, IsolationSettings, Item, ItemStatus,
     Patch, Phase, ProgramDefaults, ProgramSettings, Question, QuestionOption, ReviewAction,
     SeedInput, SeedSource, VersionAuthor,
 };
-use smithagents_core::limits::{
+use helmsmith_protocol::limits::{
     DiskReading, Hold, Limits, MemoryReading, PlanStatus, RateLimitReading, TurnUsage, GIB,
 };
-use smithagents_core::plugin::RecordRef;
-use smithagents_server::brief::{compose, Place, PLAIN_SYSTEM_APPEND};
-use smithagents_server::events::{DeltaHub, EventBus, Subscription};
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::harness::{
+use helmsmith_protocol::plugin::RecordRef;
+use helmsmith_server::brief::{compose, Place, PLAIN_SYSTEM_APPEND};
+use helmsmith_server::events::{DeltaHub, EventBus, Subscription};
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::harness::{
     Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
 };
-use smithagents_server::intents::{
+use helmsmith_server::intents::{
     CreateExtras, IntentError, IntentService, IntentServiceConfig, PolishRunner,
 };
-use smithagents_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
-use smithagents_server::paths::Paths;
-use smithagents_server::polish::MAX_SEED_BYTES;
-use smithagents_server::programs::ProgramServiceHandle;
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::{RunKind, Store, UnitKey};
-use smithagents_server::tasks::TaskScope;
+use helmsmith_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::polish::MAX_SEED_BYTES;
+use helmsmith_server::programs::ProgramServiceHandle;
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::{RunKind, Store, UnitKey};
+use helmsmith_server::tasks::TaskScope;
+use serde_json::{json, Value};
 use tempfile::TempDir;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
@@ -364,7 +364,7 @@ fn assert_user_readable(message: &str) {
     }
 }
 
-fn authors(versions: &[smithagents_core::intent::IntentVersion]) -> Vec<VersionAuthor> {
+fn authors(versions: &[helmsmith_protocol::intent::IntentVersion]) -> Vec<VersionAuthor> {
     versions.iter().map(|v| v.author).collect()
 }
 
@@ -460,7 +460,7 @@ impl Fx {
         self.agents.create_agent(repo.id).await.unwrap()
     }
 
-    async fn text_intent(&self, repo: &Repo) -> smithagents_core::intent::Intent {
+    async fn text_intent(&self, repo: &Repo) -> helmsmith_protocol::intent::Intent {
         self.svc
             .create(CreateIntentRequest {
                 kind: None,
@@ -559,7 +559,7 @@ async fn create_from_unknown_agent_is_agent_not_found() {
             kind: None,
             repo_id: None,
             seed: SeedInput::Chat {
-                agent_id: smithagents_core::ids::AgentId::new(),
+                agent_id: helmsmith_protocol::ids::AgentId::new(),
                 from_seq: None,
                 to_seq: None,
             },
@@ -1812,7 +1812,7 @@ async fn a_whole_save_keeps_the_isolation_it_read() {
     assert_eq!(read.isolation, isolation);
     let saved = f
         .svc
-        .put_agent_defaults(smithagents_server::intents::AgentDefaultsRequest::from(
+        .put_agent_defaults(helmsmith_server::intents::AgentDefaultsRequest::from(
             AgentDefaults {
                 queue_limit: Some(4),
                 ..read
@@ -1861,7 +1861,7 @@ async fn a_stored_model_that_is_not_a_model_name_reads_as_absent_and_a_whole_sav
     // and the bad text is gone.
     let saved = f
         .svc
-        .put_agent_defaults(smithagents_server::intents::AgentDefaultsRequest::from(
+        .put_agent_defaults(helmsmith_server::intents::AgentDefaultsRequest::from(
             AgentDefaults {
                 queue_limit: Some(4),
                 ..read
@@ -1882,7 +1882,7 @@ async fn a_stored_model_that_is_not_a_model_name_reads_as_absent_and_a_whole_sav
 
 #[tokio::test]
 async fn a_put_that_omits_programs_answers_with_no_bad_model_and_stores_nothing_new() {
-    use smithagents_server::intents::AgentDefaultsRequest;
+    use helmsmith_server::intents::AgentDefaultsRequest;
     let f = real_fx().await;
     // Stored as a hand-edited database could hold it.
     f.store
@@ -4942,12 +4942,12 @@ mod agent_env {
     use std::os::unix::fs::PermissionsExt;
 
     use futures::stream::{self, StreamExt};
-    use smithagents_core::agent::AgentState;
-    use smithagents_core::intent::{Content, IntentVersion, Seed};
-    use smithagents_plugin_host::{CommandFinder, Secret};
-    use smithagents_server::queue::{Scheduler, SchedulerHandle};
-    use smithagents_server::secrets::{AgentEnv, AgentEnvSource, CheckScope, SecretsService};
-    use smithagents_server::service::ServiceError;
+    use helmsmith_plugin_host::{CommandFinder, Secret};
+    use helmsmith_protocol::agent::AgentState;
+    use helmsmith_protocol::intent::{Content, IntentVersion, Seed};
+    use helmsmith_server::queue::{Scheduler, SchedulerHandle};
+    use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, CheckScope, SecretsService};
+    use helmsmith_server::service::ServiceError;
 
     use super::*;
 
@@ -5079,7 +5079,7 @@ mod agent_env {
     impl AgentEnvSource for Counted {
         async fn container_git(
             &self,
-        ) -> Result<Option<smithagents_server::secrets::GitCredential>, String> {
+        ) -> Result<Option<helmsmith_server::secrets::GitCredential>, String> {
             self.secrets.container_git().await
         }
 
@@ -5553,7 +5553,7 @@ mod agent_env {
         assert_eq!(failed.content.title, "Fix [secret]");
         assert_eq!(failed.slug, "fix-secret");
         assert_eq!(
-            smithagents_server::git::branch_name_for_intent(&failed.slug),
+            helmsmith_server::git::branch_name_for_intent(&failed.slug),
             "intent/fix-secret"
         );
         assert_eq!(
@@ -5976,14 +5976,12 @@ mod program {
     use std::os::unix::fs::PermissionsExt;
 
     use axum::http::StatusCode;
-    use smithagents_core::program::HoldReason;
-    use smithagents_plugin_host::{CommandFinder, Secret, StaticSecrets};
-    use smithagents_server::intents::AgentDefaultsRequest;
-    use smithagents_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
-    use smithagents_server::programs::ProgramService;
-    use smithagents_server::secrets::{
-        AgentEnv, AgentEnvSource, EnvRefusal, SecretsService, SkipFn,
-    };
+    use helmsmith_plugin_host::{CommandFinder, Secret, StaticSecrets};
+    use helmsmith_protocol::program::HoldReason;
+    use helmsmith_server::intents::AgentDefaultsRequest;
+    use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
+    use helmsmith_server::programs::ProgramService;
+    use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, EnvRefusal, SecretsService, SkipFn};
 
     use super::*;
 
@@ -5994,7 +5992,7 @@ mod program {
     impl AgentEnvSource for Unresolved {
         async fn container_git(
             &self,
-        ) -> Result<Option<smithagents_server::secrets::GitCredential>, String> {
+        ) -> Result<Option<helmsmith_server::secrets::GitCredential>, String> {
             Ok(None)
         }
 
@@ -6206,7 +6204,7 @@ mod program {
     impl AgentEnvSource for PerProgram {
         async fn container_git(
             &self,
-        ) -> Result<Option<smithagents_server::secrets::GitCredential>, String> {
+        ) -> Result<Option<helmsmith_server::secrets::GitCredential>, String> {
             Ok(None)
         }
 
@@ -6295,7 +6293,7 @@ mod program {
     impl AgentEnvSource for Held {
         async fn container_git(
             &self,
-        ) -> Result<Option<smithagents_server::secrets::GitCredential>, String> {
+        ) -> Result<Option<helmsmith_server::secrets::GitCredential>, String> {
             Ok(None)
         }
 
@@ -6348,7 +6346,7 @@ mod program {
     impl AgentEnvSource for HoldsWhileResolving {
         async fn container_git(
             &self,
-        ) -> Result<Option<smithagents_server::secrets::GitCredential>, String> {
+        ) -> Result<Option<helmsmith_server::secrets::GitCredential>, String> {
             Ok(None)
         }
 
@@ -6473,7 +6471,7 @@ mod program {
     impl AgentEnvSource for Noting {
         async fn container_git(
             &self,
-        ) -> Result<Option<smithagents_server::secrets::GitCredential>, String> {
+        ) -> Result<Option<helmsmith_server::secrets::GitCredential>, String> {
             self.secrets.container_git().await
         }
 
@@ -6662,9 +6660,9 @@ mod program {
     #[tokio::test]
     async fn panicking_detached_task_withholds_payload_from_response_and_log() {
         use axum::response::IntoResponse;
+        use helmsmith_server::api::ApiError;
+        use helmsmith_server::tasks::DetachedError;
         use http_body_util::BodyExt;
-        use smithagents_server::api::ApiError;
-        use smithagents_server::tasks::DetachedError;
 
         let cap = logs();
         let tasks = TaskScope::new();

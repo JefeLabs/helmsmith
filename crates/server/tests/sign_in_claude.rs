@@ -9,12 +9,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::secrets::{ProgramSignIn, SignInRule, SignInRules, CLAUDE_CODE_SIGN_IN};
-use smithagents_core::sign_ins::SignInState;
-use smithagents_plugin_host::Secret;
-use smithagents_server::secrets::AgentEnv;
-use smithagents_server::sign_ins::claude::{
+use helmsmith_plugin_host::Secret;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::secrets::{ProgramSignIn, SignInRule, SignInRules, CLAUDE_CODE_SIGN_IN};
+use helmsmith_protocol::sign_ins::SignInState;
+use helmsmith_server::secrets::AgentEnv;
+use helmsmith_server::sign_ins::claude::{
     in_effect, outcome, parse_status, run_auth_status_from, AuthMethod, StatusRun, CHECK_TIMEOUT,
 };
 use tempfile::TempDir;
@@ -104,7 +104,7 @@ impl Fx {
             script.push_str(&format!("export {name}={}\n", sh_quoted(&value)));
         }
         script.push_str(&format!("exec {} \"$@\"", sh_quoted(fake)));
-        let claude = smithagents_test_support::shell_script(&bin.join("claude"), &script);
+        let claude = helmsmith_test_support::shell_script(&bin.join("claude"), &script);
         let rules = SignInRules::new(vec![
             ProgramSignIn::from_rule(AgentProgram::ClaudeCode, &CLAUDE_CODE_SIGN_IN),
             ProgramSignIn::from_rule(AgentProgram::Codex, &codex_rule()),

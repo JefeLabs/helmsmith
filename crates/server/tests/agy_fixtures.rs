@@ -10,8 +10,8 @@ use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use helmsmith_test_support::{agy_fixture, fake_agy, shell_script};
 use serde_json::Value;
-use smithagents_test_support::{agy_fixture, fake_agy, shell_script};
 
 /// The ten stream fixtures, with the one conversation id each holds.
 const STREAMS: [(&str, &str); 10] = [

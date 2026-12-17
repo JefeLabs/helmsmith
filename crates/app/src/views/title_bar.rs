@@ -18,8 +18,8 @@ use gpui_kit::{
     div, px, rems, App, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
-use smithagents_theme::native::NativeTheme;
-use smithagents_theme::regions::Part;
+use helmsmith_theme::native::NativeTheme;
+use helmsmith_theme::regions::Part;
 
 use crate::layout_store::TITLE_BAR_HEIGHT_REMS;
 use crate::theme_adapter::{part_paint, region_paint, Region};

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions::{check_words, default_timeout, is_unsafe, ArgError, CommandArg};
 use crate::manifest::{HostMode, Manifest, ManifestError};
-use smithagents_plugin_sdk::SyncPage;
+use helmsmith_plugin_sdk::SyncPage;
 
 /// The placeholder for the cursor of the last page: one argument, only as a
 /// member of a group, since the first page has none.

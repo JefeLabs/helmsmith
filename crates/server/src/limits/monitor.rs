@@ -34,11 +34,11 @@ use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use futures::FutureExt;
-use smithagents_core::agent::{is_model_name, AgentProgram};
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::{AgentId, IntentId, RepoId};
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::limits::{
+use helmsmith_protocol::agent::{is_model_name, AgentProgram};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::limits::{
     DiskReading, DiskStatus, Hold, LimitsStatus, MachineStatus, MemoryReading, PeriodUsage,
     PlanNote, PlanWindow, RateLimitReading, TurnUsage, UsageStatus,
 };

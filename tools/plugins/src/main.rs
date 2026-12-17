@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use smithagents_plugins_tool::{pack, workspace_root, PackOptions};
+use helmsmith_plugins_tool::{pack, workspace_root, PackOptions};
 
 const USAGE: &str = "usage: cargo plugins pack [--release] [--out <dir>] [--fixtures]";
 

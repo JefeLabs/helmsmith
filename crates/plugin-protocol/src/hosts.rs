@@ -2,8 +2,8 @@
 
 use std::collections::HashSet;
 
+use helmsmith_plugin_sdk::text::hidden;
 use serde::{Deserialize, Serialize};
-use smithagents_plugin_sdk::text::hidden;
 
 use crate::actions::{ActionDecl, Effect, InputDecl, Scope};
 use crate::fields::FieldType;

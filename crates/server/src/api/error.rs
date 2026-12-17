@@ -286,8 +286,8 @@ impl From<ManagerError> for ApiError {
 /// The answer to an install mise did not complete. Messages carry mise's
 /// exit status at most, never its output.
 pub(super) fn install_error(e: InstallError) -> ApiError {
-    use smithagents_core::plugin::InstallItem;
-    use smithagents_plugin_host::{MiseInstallError, MISE_INSTALL_URL};
+    use helmsmith_plugin_host::{MiseInstallError, MISE_INSTALL_URL};
+    use helmsmith_protocol::plugin::InstallItem;
     use StatusCode as S;
     // No mise, and none for this kind of machine.
     let mise_missing = |install_url: &str| {

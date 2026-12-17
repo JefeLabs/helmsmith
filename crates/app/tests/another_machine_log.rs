@@ -55,14 +55,13 @@ use common::root::offline_shells;
 use common::ui::allow_link_threads;
 use gpui_kit::base::Root;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle};
-use serde_json::json;
-use smithagents_app::app_lock::AppLock;
-use smithagents_app::app_root::{AppRoot, RemoteFactory, RemoteOptions, ShellFactory};
-use smithagents_app::link::LinkConfig;
-use smithagents_app::model::{Connection, ShellModel};
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::view_models::StatusMessage;
-use smithagents_app::views::workspaces::{
+use helmsmith_app::app_lock::AppLock;
+use helmsmith_app::app_root::{AppRoot, RemoteFactory, RemoteOptions, ShellFactory};
+use helmsmith_app::link::LinkConfig;
+use helmsmith_app::model::{Connection, ShellModel};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::view_models::StatusMessage;
+use helmsmith_app::views::workspaces::{
     check_line_id, log_line_id, step_row_id, ADDRESS_INPUT_ID, CANCEL_COPY_ID, CHECK_BUTTON_ID,
     CHECK_RUNNING_ID, CREATE_ID, DAEMON_QUESTION_CANCEL_ID, DAEMON_QUESTION_CONFIRM_ID,
     DAEMON_QUESTION_TEXT_ID, DAEMON_QUESTION_TITLE_ID, DESTINATION_INPUT_ID, HOME_INPUT_ID,
@@ -70,17 +69,18 @@ use smithagents_app::views::workspaces::{
     NEW_WORKSPACE_ID, PANEL_CLOSE_ID, RUNTIME_NAME_INPUT_ID, STEPS_ENDING_ID, STEPS_ID,
     STEPS_LOG_ID, STEPS_TITLE_ID, WHERE_SSH_ID,
 };
-use smithagents_app::workspace_vm::runtime_in_sentence;
-use smithagents_app::workspaces::{Place, SshRuntime, WorkspaceId};
-use smithagents_client::remote::{
+use helmsmith_app::workspace_vm::runtime_in_sentence;
+use helmsmith_app::workspaces::{Place, SshRuntime, WorkspaceId};
+use helmsmith_client::remote::{
     BinFolder, BinOthers, BundleRoots, DaemonFound, DaemonLog, ForwardReason, MachineCheck,
     OwnDaemon, PathInUse, Remote, RemoteError, SshRemote, Tool, ToolFound, Tools,
 };
-use smithagents_core::daemon::{read_lockfile, DaemonInfo, DaemonToken, DaemonVersion};
-use smithagents_test_support::{
+use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo, DaemonToken, DaemonVersion};
+use helmsmith_test_support::{
     machine_check, no_mise_installed, no_program_looked_up, stop_a_starting_daemon, stop_daemon,
     Captured,
 };
+use serde_json::json;
 
 /// The Workspace of part 2, in the list this test writes: its runtime is at
 /// the place of part 1's, with no address typed.

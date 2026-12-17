@@ -29,22 +29,22 @@ use gpui_kit::{
     AppContext as _, ElementId, Entity, InputEvent as _, Modifiers, MouseButton, MouseDownEvent,
     MouseUpEvent, Pixels, Point, TestAppContext, WindowHandle,
 };
-use serde_json::json;
-use smithagents_app::actions_vm::START_SILENT_TEXT;
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::{Clock, ShellState};
-use smithagents_app::tools_vm::tool_button_id;
-use smithagents_app::views::action_start::{
+use helmsmith_app::actions_vm::START_SILENT_TEXT;
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::{Clock, ShellState};
+use helmsmith_app::tools_vm::tool_button_id;
+use helmsmith_app::views::action_start::{
     ACTION_FORM_CANCEL_ID, ACTION_FORM_ID, ACTION_FORM_NOTE_ID, ACTION_FORM_SAID_ID,
     ACTION_FORM_SUBMIT_ID, ACTION_FORM_SUBTITLE_ID, ACTION_FORM_TITLE_ID, ACTION_NOTICE_ID,
     LOCAL_QUESTION_TITLE_ID,
 };
-use smithagents_app::views::input_form::{form_control_id, form_problem_id};
-use smithagents_app::views::record_pane::record_action_id;
-use smithagents_app::views::run_sheet::RUN_SHEET_ID;
-use smithagents_core::action::{ActionBatch, StartRunsRequest};
-use smithagents_core::plugin::{PluginStatus, ResourceItem};
+use helmsmith_app::views::input_form::{form_control_id, form_problem_id};
+use helmsmith_app::views::record_pane::record_action_id;
+use helmsmith_app::views::run_sheet::RUN_SHEET_ID;
+use helmsmith_protocol::action::{ActionBatch, StartRunsRequest};
+use helmsmith_protocol::plugin::{PluginStatus, ResourceItem};
+use serde_json::json;
 
 const NOW: &str = "2026-12-02T12:00:00Z";
 const RECORD: &str = "octo-org/widgets#7";
@@ -265,7 +265,7 @@ fn effort_shown(cx: &mut TestAppContext) -> Opened {
 }
 
 /// The `comment` run of github on `record`, proposed.
-fn comment_run(n: u32, record: &str) -> smithagents_core::action::ActionRun {
+fn comment_run(n: u32, record: &str) -> helmsmith_protocol::action::ActionRun {
     proposed(n, record)
 }
 

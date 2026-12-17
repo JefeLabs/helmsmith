@@ -23,42 +23,44 @@ use axum::body::Body;
 use axum::http::{header, Method, Request};
 use axum::Router;
 use chrono::Utc;
-use http_body_util::BodyExt;
-use serde_json::{json, Value};
-use smithagents_core::agent::{AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo};
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::palette::palette;
-use smithagents_core::program::HoldReason;
-use smithagents_core::sign_ins::{
+use helmsmith_plugin_host::{CommandOverride, OverrideTo, Secret};
+use helmsmith_protocol::agent::{
+    AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo,
+};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::palette::palette;
+use helmsmith_protocol::program::HoldReason;
+use helmsmith_protocol::sign_ins::{
     SignIn, SignInAgentsRequest, SignInChoice, SignInState, TurnFound,
 };
-use smithagents_plugin_host::{CommandOverride, OverrideTo, Secret};
-use smithagents_server::api::{router, AppState};
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::feedback::FeedbackService;
-use smithagents_server::harness::claude_parser::parse_events;
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::harness::{HarnessEvent, SignInReading};
-use smithagents_server::intents::{IntentService, IntentServiceConfig};
-use smithagents_server::limits::SystemClock;
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{embedded_plugins, ManagerConfig, Origin, PluginManager};
-use smithagents_server::program_hold::hold_sentence;
-use smithagents_server::programs::ProgramService;
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::secrets::{AgentEnv, AgentEnvSource, EnvRefusal, SecretsService};
-use smithagents_server::service::{AgentService, AgentServiceConfig, ServiceError};
-use smithagents_server::sign_ins::assignment::{digest, under, Assignment, Origin as HoldOrigin};
-use smithagents_server::sign_ins::claude::{run_auth_status_from, StatusRun, CHECK_TIMEOUT};
-use smithagents_server::sign_ins::record::SignInsRecord;
-use smithagents_server::sign_ins::sources::DaemonSources;
-use smithagents_server::sign_ins::{
+use helmsmith_server::api::{router, AppState};
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::feedback::FeedbackService;
+use helmsmith_server::harness::claude_parser::parse_events;
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::harness::{HarnessEvent, SignInReading};
+use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::limits::SystemClock;
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, Origin, PluginManager};
+use helmsmith_server::program_hold::hold_sentence;
+use helmsmith_server::programs::ProgramService;
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, EnvRefusal, SecretsService};
+use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
+use helmsmith_server::sign_ins::assignment::{digest, under, Assignment, Origin as HoldOrigin};
+use helmsmith_server::sign_ins::claude::{run_auth_status_from, StatusRun, CHECK_TIMEOUT};
+use helmsmith_server::sign_ins::record::SignInsRecord;
+use helmsmith_server::sign_ins::sources::DaemonSources;
+use helmsmith_server::sign_ins::{
     AgentSessions, AgentsBusy, QuietAgents, SignInError, SignInOptions, SignInService,
     SignInSources,
 };
-use smithagents_server::store::Store;
-use smithagents_server::tasks::TaskScope;
+use helmsmith_server::store::Store;
+use helmsmith_server::tasks::TaskScope;
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::ConnectOptions;
 use tempfile::TempDir;
@@ -400,7 +402,7 @@ impl Fx {
         ));
         let bin = root.join("bin");
         fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
-        Ok(smithagents_test_support::shell_script(
+        Ok(helmsmith_test_support::shell_script(
             &bin.join("claude"),
             &script,
         ))
@@ -1066,7 +1068,7 @@ async fn call(app: &Router, method: Method, path: &str, body: Value) -> (u16, St
 }
 
 /// The events a subscription holds: its backlog, then what came live.
-fn heard(subscription: smithagents_server::events::Subscription) -> String {
+fn heard(subscription: helmsmith_server::events::Subscription) -> String {
     let mut seen = subscription.backlog;
     let mut live = subscription.live;
     loop {
@@ -1873,7 +1875,7 @@ impl Turns {
 }
 
 impl Fx {
-    fn hold(&self) -> Option<smithagents_server::program_hold::HoldRecord> {
+    fn hold(&self) -> Option<helmsmith_server::program_hold::HoldRecord> {
         self.programs.hold_record(CLAUDE)
     }
 
@@ -2271,7 +2273,7 @@ async fn checked_row(svc: &SignInService) -> SignIn {
 /// nothing of `programs_updated`: that event is its own, pinned by
 /// `program_holds.rs`.)
 async fn a_sign_ins_updated_came(
-    live: &mut tokio::sync::broadcast::Receiver<smithagents_core::event::Event>,
+    live: &mut tokio::sync::broadcast::Receiver<helmsmith_protocol::event::Event>,
 ) {
     loop {
         let heard = tokio::time::timeout(Duration::from_secs(10), live.recv()).await;
@@ -2592,7 +2594,7 @@ async fn a_gone_hold_once_lifted_lets_the_next_message_be_sent() {
 /// flight.
 struct Lent(AgentService);
 
-struct Window(smithagents_server::service::QuietProgram);
+struct Window(helmsmith_server::service::QuietProgram);
 
 impl QuietAgents for Window {
     fn agents(&self) -> &[AgentId] {
@@ -2618,7 +2620,7 @@ struct Unreadable;
 impl AgentSessions for Unreadable {
     async fn quiet(&self, _program: AgentProgram) -> Result<Box<dyn QuietAgents>, AgentsBusy> {
         Err(AgentsBusy::Unreadable(
-            smithagents_server::store::StoreError::Conflict("made-up failure".into()),
+            helmsmith_server::store::StoreError::Conflict("made-up failure".into()),
         ))
     }
 }
@@ -3054,7 +3056,7 @@ async fn the_daemons_save_keeps_the_record_and_forgets_the_sessions_together_or_
     // The record is read from the store, never from the service's copy, which
     // is replaced only after a save went through: a save that kept the
     // settings row and then failed on the sessions is caught here.
-    let stored = smithagents_server::sign_ins::record::load(&fx.store).await;
+    let stored = helmsmith_server::sign_ins::record::load(&fx.store).await;
     assert_eq!(
         stored.assignment(CLAUDE).choice,
         SignInChoice::Machine,
@@ -3076,7 +3078,7 @@ async fn the_daemons_save_keeps_the_record_and_forgets_the_sessions_together_or_
     assert_eq!(session_of(&fx.store, id).await, None);
     let kept = must(fx.row(ROW).await.agents.ok_or("no agents"), "the row");
     assert_eq!(kept.choice, SignInChoice::OwnFolder);
-    let stored = smithagents_server::sign_ins::record::load(&fx.store).await;
+    let stored = helmsmith_server::sign_ins::record::load(&fx.store).await;
     assert_eq!(stored.assignment(CLAUDE).choice, SignInChoice::OwnFolder);
 }
 
@@ -3144,7 +3146,7 @@ async fn signing_out_an_own_folder_runs_logout_with_that_folder_and_holds_the_pr
     let hold = row.agents.and_then(|agents| agents.hold);
     assert_eq!(
         hold.map(|hold| hold.reason),
-        Some(smithagents_core::sign_ins::SignInHoldReason::SignedOut)
+        Some(helmsmith_protocol::sign_ins::SignInHoldReason::SignedOut)
     );
     assert_eq!(fx.held_as(), Some((HoldReason::SignedOut, true)));
     // The next message is refused as held, with that reason's sentence.
@@ -3419,7 +3421,7 @@ async fn a_sign_out_while_a_turn_runs_never_waits_for_it_and_its_refusal_after_d
         row.agents
             .and_then(|agents| agents.hold)
             .map(|hold| hold.reason),
-        Some(smithagents_core::sign_ins::SignInHoldReason::SignedOut)
+        Some(helmsmith_protocol::sign_ins::SignInHoldReason::SignedOut)
     );
     assert_eq!(row.state, SignInState::SignedOut);
 }

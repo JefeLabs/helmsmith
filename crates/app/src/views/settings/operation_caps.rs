@@ -38,7 +38,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Render, Styled as _, Subscription, TestSupportExt as _,
     WeakEntity, Window,
 };
-use smithagents_core::prompt_operation::OperationCaps;
+use helmsmith_protocol::prompt_operation::OperationCaps;
 
 use super::agent_defaults::{menu_entry, UNAVAILABLE_LABEL};
 use super::radio_group::Paint;

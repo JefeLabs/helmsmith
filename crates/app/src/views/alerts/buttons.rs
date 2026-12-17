@@ -29,9 +29,9 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, TestSupportExt as _, WeakEntity, Window,
 };
-use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::{Alert, MonitorTarget};
-use smithagents_core::prompt_operation::{CallTarget, PromptOperation};
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::monitor::{Alert, MonitorTarget};
+use helmsmith_protocol::prompt_operation::{CallTarget, PromptOperation};
 
 use super::commands::{Change, Recovered, Request, Row, RowKey};
 use super::{

@@ -1,11 +1,11 @@
 //! The one real capture. Never run by the gate: a person runs it by hand,
 //! with the desktop app open, as described in the plan's Manual check.
 
-use smithagents_capture::{checked, Capturer, Frame, WindowTarget, XcapCapturer};
+use helmsmith_capture::{checked, Capturer, Frame, WindowTarget, XcapCapturer};
 
 const HOW_TO: &str = "set SMITHAGENTS_CAPTURE_PID to the desktop app's process id and \
      SMITHAGENTS_CAPTURE_SIZE to its window size in points, such as 1200x760, then run \
-     `cargo test -p smithagents-capture --test manual -- --ignored --nocapture`";
+     `cargo test -p helmsmith-capture --test manual -- --ignored --nocapture`";
 
 fn env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set: {HOW_TO}"))

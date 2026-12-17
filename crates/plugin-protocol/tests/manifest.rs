@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
+use helmsmith_plugin_protocol::*;
 use serde_json::json;
-use smithagents_plugin_protocol::*;
 
 const SAMPLE: &str = r#"
 id = "github"
@@ -9,7 +9,7 @@ name = "GitHub"
 version = "0.1.0"
 contract = 1
 host = "wasm"
-entry = "smithagents_plugin_github_wasm.wasm"
+entry = "helmsmith_plugin_github_wasm.wasm"
 hosts = ["api.github.com"]
 
 [[secrets]]
@@ -53,7 +53,7 @@ fn sample_parses() {
     assert_eq!(m.version(), &semver::Version::new(0, 1, 0));
     assert_eq!(m.contract(), 1);
     assert_eq!(m.host(), HostMode::Wasm);
-    assert_eq!(m.entry(), Some("smithagents_plugin_github_wasm.wasm"));
+    assert_eq!(m.entry(), Some("helmsmith_plugin_github_wasm.wasm"));
     assert_eq!(m.hosts(), vec!["api.github.com"]);
     let secret: SecretDecl = decl(json!({
         "key": "token",
@@ -266,11 +266,11 @@ fn contract_must_be_supported() {
 
 #[test]
 fn entry_rules() {
-    let no_entry = SAMPLE.replace("entry = \"smithagents_plugin_github_wasm.wasm\"\n", "");
+    let no_entry = SAMPLE.replace("entry = \"helmsmith_plugin_github_wasm.wasm\"\n", "");
     assert_eq!(err(&no_entry), ManifestError::EntryRequired(HostMode::Wasm));
-    let slash = SAMPLE.replace("smithagents_plugin_github_wasm.wasm", "sub/plugin.wasm");
+    let slash = SAMPLE.replace("helmsmith_plugin_github_wasm.wasm", "sub/plugin.wasm");
     assert!(matches!(err(&slash), ManifestError::BadEntry(_)));
-    let dots = SAMPLE.replace("smithagents_plugin_github_wasm.wasm", "..");
+    let dots = SAMPLE.replace("helmsmith_plugin_github_wasm.wasm", "..");
     assert!(matches!(err(&dots), ManifestError::BadEntry(_)));
 }
 
@@ -517,7 +517,7 @@ name = "GitHub"
 version = "0.1.0"
 contract = 1
 host = "wasm"
-entry = "smithagents_plugin_github_wasm.wasm"
+entry = "helmsmith_plugin_github_wasm.wasm"
 hosts = ["api.github.com"]
 
 [[commands]]
@@ -2478,7 +2478,7 @@ path_prefix = "/prod"
 
 #[test]
 fn wildcard_host_matches_checks_at_least_one_label_and_suffix() {
-    use smithagents_plugin_protocol::host_matches;
+    use helmsmith_plugin_protocol::host_matches;
     assert!(host_matches("*.github.com", "api.github.com"));
     assert!(host_matches("*.github.com", "a.b.github.com"));
     assert!(!host_matches("*.github.com", "github.com"));

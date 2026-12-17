@@ -37,8 +37,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _,
     WeakEntity, Window,
 };
-use smithagents_client::PluginItemsParams;
-use smithagents_core::plugin::ItemsPage;
+use helmsmith_client::PluginItemsParams;
+use helmsmith_protocol::plugin::ItemsPage;
 
 use crate::form_vm::{
     empty_entry, form_values, record_choices, unknown_text, Choice, Entry, FieldKind, FormField,

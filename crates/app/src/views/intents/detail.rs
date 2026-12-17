@@ -38,8 +38,8 @@ use gpui_kit::{
     FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, WeakEntity, Window,
 };
-use smithagents_core::ids::{IntentId, RepoId};
-use smithagents_core::intent::{Intent, IntentKind, IntentState, Patch, Phase};
+use helmsmith_protocol::ids::{IntentId, RepoId};
+use helmsmith_protocol::intent::{Intent, IntentKind, IntentState, Patch, Phase};
 
 use super::repos::DETAIL_REPO_ID;
 use super::{Busy, IntentsPane, Paint, Screen, TITLE};

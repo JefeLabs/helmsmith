@@ -1,6 +1,6 @@
 //! A manifest's `[[prompt_operations]]`, and the placeholders of a prompt.
 
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     check_prompt, placeholders, substitute, Manifest, ManifestError, OperationOutcome,
     OperationScope, Placeholder, PromptError,
 };

@@ -10,12 +10,12 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
-use serde_json::Value;
-use smithagents_core::agent::TurnMode;
-use smithagents_core::parts::{
+use helmsmith_protocol::agent::TurnMode;
+use helmsmith_protocol::parts::{
     EntryMeta, EntryStatus, FoldMeta, LinkMeta, LinkType, PlanEntry, PlanForm, PlanPart, Priority,
     ResourceLink, ToolCall, ToolStatus,
 };
+use serde_json::Value;
 
 use super::{HarnessEvent, PartEvent, TodoChange};
 use tools::{begun, makes_card, tool_call};
@@ -677,11 +677,11 @@ fn is_markdown(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{json, Value};
-    use smithagents_core::parts::EntryStatus::{Completed, InProgress};
-    use smithagents_core::parts::{
+    use helmsmith_protocol::parts::EntryStatus::{Completed, InProgress};
+    use helmsmith_protocol::parts::{
         EntryStatus, PlanPart, Priority, ResourceLink, ToolCallContent, ToolStatus,
     };
+    use serde_json::{json, Value};
 
     use super::*;
     use crate::harness::claude::ClaudeLines;
@@ -1683,7 +1683,7 @@ mod tests {
     fn run_end_on_failure(mut events: Vec<HarnessEvent>) -> RunEnd {
         use futures::executor::block_on;
         use futures::stream::{self, StreamExt};
-        use smithagents_plugin_host::Secret;
+        use helmsmith_plugin_host::Secret;
 
         use crate::program_hold::RunWatch;
         use crate::secrets::{masked_events, AgentEnv, Masker};

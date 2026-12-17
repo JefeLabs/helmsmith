@@ -1,11 +1,11 @@
 //! The rules a sandbox's settings in the agent defaults keep, each with its
 //! sentence. A sentence names a rule, never what was typed.
 
-use smithagents_core::sandbox::{
+use helmsmith_plugin_protocol::CommandDecl;
+use helmsmith_protocol::sandbox::{
     unplaced_reason, RouteHeader, RouteKind, SandboxKind, SandboxSettings, SecretRoute,
     MAX_BOX_TOOLS, MAX_ROUTE_HOSTS,
 };
-use smithagents_plugin_protocol::CommandDecl;
 
 /// Strands Box's tools: 1 to [`MAX_BOX_TOOLS`] names that look like this.
 pub const TOOLS_RULE: &str = "Strands Box's tools are 1 to 16 names, each a lower-case letter followed by at most 31 lower-case letters, digits or hyphens";
@@ -130,7 +130,7 @@ pub fn is_header_name(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smithagents_core::sandbox::{
+    use helmsmith_protocol::sandbox::{
         BoxSettings, RouteHeader, RouteKind, SandboxKind, SandboxSettings, SecretRoute,
     };
 

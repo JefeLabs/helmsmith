@@ -1,5 +1,5 @@
 //! Icon metadata shared across the wire: size limits and content hashing.
-//! SVG content validation (`check_svg` / `IconError`) lives in `smithagents-plugin-host`.
+//! SVG content validation (`check_svg` / `IconError`) lives in `helmsmith-plugin-host`.
 
 use std::fmt::Write as _;
 

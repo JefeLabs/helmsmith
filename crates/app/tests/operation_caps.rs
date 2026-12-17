@@ -29,24 +29,24 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Bounds, ElementId, Entity, Pixels, Role, TestAppContext, WindowHandle,
 };
-use smithagents_app::link::OperationCommands;
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::operation_form_vm::{
+use helmsmith_app::link::OperationCommands;
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::operation_form_vm::{
     ceiling_text, RECORD_CAP_DEFAULT_HELP, RUN_CAP_DEFAULT_HELP,
 };
-use smithagents_app::operations_vm::{records_target, CalledOn};
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::{ChromeState, PluginsState, ShellServices, ShellState};
-use smithagents_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
-use smithagents_app::views::alerts_watch::REREAD_GAP;
-use smithagents_app::views::call_sheet::{self, CallRequest, CALL_START_ID};
-use smithagents_app::views::rail::RailEntry;
-use smithagents_app::views::settings::{
+use helmsmith_app::operations_vm::{records_target, CalledOn};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::{ChromeState, PluginsState, ShellServices, ShellState};
+use helmsmith_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use helmsmith_app::views::alerts_watch::REREAD_GAP;
+use helmsmith_app::views::call_sheet::{self, CallRequest, CALL_START_ID};
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::views::settings::{
     cap_default_item_id, CAPS_CEILING_ID, CAPS_ERROR_ID, CAPS_NOTE_ID, CAPS_TRY_AGAIN_ID,
     ISOLATION_GROUP_ID, OPERATION_CAPS_GROUP_ID, QUEUE_LIMIT_HELP_ID, RECORD_CAP_DEFAULT_HELP_ID,
     RECORD_CAP_DEFAULT_ID, RUN_CAP_DEFAULT_HELP_ID, RUN_CAP_DEFAULT_ID,
 };
-use smithagents_core::prompt_operation::OperationScope;
+use helmsmith_protocol::prompt_operation::OperationScope;
 
 /// The height every Settings test window gives the caps group beyond what it gave before; grow this and
 /// every Settings test window by the same height.

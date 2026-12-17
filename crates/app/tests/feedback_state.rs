@@ -16,19 +16,19 @@ use common::feedback::{act, capture_now, file_names, png, record_events, run_hop
 use common::ui::open_shell_options;
 use futures::FutureExt as _;
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
-use smithagents_app::feedback::annotation::{Annotation, FracRect};
-use smithagents_app::feedback::draft::{AttachmentId, AttachmentKind, Draft};
-use smithagents_app::feedback::files::Refusal;
-use smithagents_app::feedback::render::{decode, BOX_RGB};
-use smithagents_app::feedback::state::{Feedback, FeedbackEvent, FeedbackOptions, IDEA_SAVE_DELAY};
-use smithagents_app::feedback::text::{
+use helmsmith_app::feedback::annotation::{Annotation, FracRect};
+use helmsmith_app::feedback::draft::{AttachmentId, AttachmentKind, Draft};
+use helmsmith_app::feedback::files::Refusal;
+use helmsmith_app::feedback::render::{decode, BOX_RGB};
+use helmsmith_app::feedback::state::{Feedback, FeedbackEvent, FeedbackOptions, IDEA_SAVE_DELAY};
+use helmsmith_app::feedback::text::{
     capture_failed_text, more_files_text, more_notices_text, save_failed_text,
     CAPTURE_FRAMES_MISSED, CAPTURE_PICTURE_TIMEOUT, CAPTURE_TOO_SLOW, DRAFT_FULL_TEXT,
     DRAFT_NOT_SET_ASIDE, MAX_COMMENT_CHARS, MAX_IMAGE_BYTES, MAX_TOTAL_BYTES, PERMISSION_TEXT,
     UNSUPPORTED_TEXT, WINDOW_NOT_FOUND_TEXT,
 };
-use smithagents_app::shell::ShellOptions;
-use smithagents_capture::{CaptureError, FakeCapturer, Screenshot};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_capture::{CaptureError, FakeCapturer, Screenshot};
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const JPEG_START: &[u8] = &[
@@ -627,7 +627,7 @@ fn thumbnails_on_disk_are_shown_after_a_restart(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn without_a_store_the_draft_is_kept_in_memory(cx: &mut TestAppContext) {
-    let capturer = Arc::new(FakeCapturer::new(Ok(smithagents_capture::test_pattern(
+    let capturer = Arc::new(FakeCapturer::new(Ok(helmsmith_capture::test_pattern(
         640, 400,
     ))));
     let setup = FeedbackSetup::new();
@@ -1052,7 +1052,7 @@ fn another_change_to_the_draft_writes_a_waiting_main_idea_with_it(cx: &mut TestA
     assert_eq!(idea_on_disk(&setup), "");
 
     act(cx, window, &feedback, |f, _, cx| {
-        f.set_kind(smithagents_core::feedback::FeedbackKind::Bug, cx)
+        f.set_kind(helmsmith_protocol::feedback::FeedbackKind::Bug, cx)
     });
 
     assert_eq!(idea_on_disk(&setup), "Fix the zoom");
@@ -1083,7 +1083,7 @@ fn a_main_idea_that_could_not_be_written_is_written_at_the_next_chance(cx: &mut 
     let (window, shell, feedback) = setup.open(cx);
     // A draft exists, so its folder does; then the folder cannot be written.
     act(cx, window, &feedback, |f, _, cx| {
-        f.set_kind(smithagents_core::feedback::FeedbackKind::Bug, cx)
+        f.set_kind(helmsmith_protocol::feedback::FeedbackKind::Bug, cx)
     });
     fs::set_permissions(setup.draft_dir(), fs::Permissions::from_mode(0o500)).unwrap();
     act(cx, window, &feedback, |f, _, cx| {
@@ -1148,7 +1148,7 @@ fn removing_the_last_attachment_keeps_a_typed_main_idea(cx: &mut TestAppContext)
     };
     saved
         .attachments
-        .push(smithagents_app::feedback::draft::Attachment {
+        .push(helmsmith_app::feedback::draft::Attachment {
             id: AttachmentId::new(),
             kind: AttachmentKind::Image,
             original_name: "a.png".to_string(),

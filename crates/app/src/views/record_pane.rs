@@ -145,8 +145,8 @@ use gpui_kit::{
     ParentElement as _, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, TestSupportExt as _, Window,
 };
-use smithagents_core::plugin::FieldInfo;
-use smithagents_theme::native::NativeTheme;
+use helmsmith_protocol::plugin::FieldInfo;
+use helmsmith_theme::native::NativeTheme;
 
 use self::actions::{Command, Match, Opening};
 use self::links::Links;

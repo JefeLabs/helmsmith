@@ -9,7 +9,7 @@ use gpui_kit::{
     App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, Styled as _, Subscription, TestSupportExt as _, Window,
 };
-use smithagents_theme::state::{AppearanceSettings, SidePaneText};
+use helmsmith_theme::state::{AppearanceSettings, SidePaneText};
 
 use super::radio_group::{
     caption, card_group, next_handle_index, radio_group, segment_group, sync_focus_handles,

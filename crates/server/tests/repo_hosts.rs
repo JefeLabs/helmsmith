@@ -10,13 +10,13 @@ use common::hosts::{
     add_folder, add_repo, api, host_manifest, loaded, manager, repository, role, synced, Api,
     HostPlugin, HOST,
 };
+use helmsmith_protocol::agent::Repo;
+use helmsmith_protocol::hosts::RepoHostState;
+use helmsmith_protocol::plugin::{PluginState, PluginStatus};
+use helmsmith_server::events::EventBus;
+use helmsmith_server::plugins::{LoadedPlugin, Origin, PluginManager};
+use helmsmith_server::store::Store;
 use serde_json::json;
-use smithagents_core::agent::Repo;
-use smithagents_core::hosts::RepoHostState;
-use smithagents_core::plugin::{PluginState, PluginStatus};
-use smithagents_server::events::EventBus;
-use smithagents_server::plugins::{LoadedPlugin, Origin, PluginManager};
-use smithagents_server::store::Store;
 use tempfile::TempDir;
 
 const PLUG: &str = "hostplug";
@@ -198,7 +198,7 @@ async fn each_repository_with_source_control_reads_its_host_in_list_order() {
         ])
     );
     // The one function the routes share reads one repository the same.
-    let one = smithagents_server::hosts::host_of(&fx.manager, &beta).await;
+    let one = helmsmith_server::hosts::host_of(&fx.manager, &beta).await;
     assert_eq!(
         serde_json::to_value(one).unwrap_or_else(|e| panic!("not JSON: {e}")),
         body[1]
@@ -219,7 +219,7 @@ async fn a_turned_off_holder_reads_plugin_off_and_no_one_takes_over() {
     let repo = fx
         .repo("alpha", Some("https://git.example.com/octo/alpha.git"))
         .await;
-    let host = smithagents_server::hosts::host_of(&fx.manager, &repo).await;
+    let host = helmsmith_server::hosts::host_of(&fx.manager, &repo).await;
     assert_eq!(
         (
             host.state,
@@ -250,7 +250,7 @@ async fn a_holder_that_cannot_run_reads_unavailable_with_its_sentence() {
     let repo = fx
         .repo("alpha", Some("https://git.example.com/octo/alpha.git"))
         .await;
-    let host = smithagents_server::hosts::host_of(&fx.manager, &repo).await;
+    let host = helmsmith_server::hosts::host_of(&fx.manager, &repo).await;
     assert_eq!(
         (host.state, host.message),
         (
@@ -275,7 +275,7 @@ async fn a_holder_that_cannot_run_reads_unavailable_with_its_sentence() {
     let repo = failed
         .repo("alpha", Some("https://git.example.com/octo/alpha.git"))
         .await;
-    let host = smithagents_server::hosts::host_of(&failed.manager, &repo).await;
+    let host = helmsmith_server::hosts::host_of(&failed.manager, &repo).await;
     assert_eq!(host.state, RepoHostState::Unavailable);
     assert_eq!(
         host.message,
@@ -303,7 +303,7 @@ async fn a_holder_that_binds_no_pull_request_is_ready_without_them() {
     let repo = fx
         .repo("alpha", Some("https://git.example.com/octo/alpha.git"))
         .await;
-    let host = smithagents_server::hosts::host_of(&fx.manager, &repo).await;
+    let host = helmsmith_server::hosts::host_of(&fx.manager, &repo).await;
     assert_eq!(
         (host.state, host.pull_requests, host.listed),
         (RepoHostState::Ready, false, false)
@@ -322,7 +322,7 @@ async fn a_repository_the_holder_does_not_list_logs_nothing() {
             Some("https://git.example.com/octo/unlisted.git"),
         )
         .await;
-    let host = smithagents_server::hosts::host_of(&fx.manager, &repo).await;
+    let host = helmsmith_server::hosts::host_of(&fx.manager, &repo).await;
     // The holder binds an action, so the listing is asked: `listed` is false because the
     // record is absent, not because the read never ran.
     assert_eq!(
@@ -345,7 +345,7 @@ async fn a_record_the_holder_lists_afterwards_is_listed() {
             Some("https://git.example.com/octo/unlisted.git"),
         )
         .await;
-    let host = smithagents_server::hosts::host_of(&fx.manager, &repo).await;
+    let host = helmsmith_server::hosts::host_of(&fx.manager, &repo).await;
     assert!(!host.listed, "listed before the holder had the record");
     // The holder now has the record: the same read lists it, so the listing does run.
     fx.plugin.set_records(
@@ -358,7 +358,7 @@ async fn a_record_the_holder_lists_afterwards_is_listed() {
     fx.synced("quietplug", "repos").await;
     fx.wait_for_record("quietplug", "repos", "git.example.com/octo/unlisted")
         .await;
-    let host = smithagents_server::hosts::host_of(&fx.manager, &repo).await;
+    let host = helmsmith_server::hosts::host_of(&fx.manager, &repo).await;
     assert_eq!((host.pull_requests, host.listed), (true, true));
 }
 
@@ -384,7 +384,7 @@ async fn the_id_rule_lists_a_record_only_by_its_lower_case_identity() {
                 Some(&format!("https://git.example.com/octo/{name}.git")),
             )
             .await;
-        let host = smithagents_server::hosts::host_of(&fx.manager, &repo).await;
+        let host = helmsmith_server::hosts::host_of(&fx.manager, &repo).await;
         assert_eq!(
             (host.state, host.listed),
             (RepoHostState::Ready, listed),

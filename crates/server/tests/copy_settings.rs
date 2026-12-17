@@ -14,11 +14,11 @@ use std::path::{Path, PathBuf};
 
 use common::scratch_git;
 use common::sets::{daemon_git, ReadOnly};
-use smithagents_server::copy_settings::{
+use helmsmith_server::copy_settings::{
     copy_local_settings, gather_deny, Gathered, LocalCopy, OtherCopy, LOCAL_SETTINGS,
     PROJECT_SETTINGS, SETTINGS_FILE_MAX,
 };
-use smithagents_server::working_copies::deny::{DENY_RULES_MAX, DENY_RULE_MAX_CHARS};
+use helmsmith_server::working_copies::deny::{DENY_RULES_MAX, DENY_RULE_MAX_CHARS};
 
 const RULE: &[u8] = br#"{"permissions":{"deny":["Bash(rm*)"]}}"#;
 
@@ -168,7 +168,7 @@ async fn a_file_git_does_not_ignore_is_left() {
 #[tokio::test]
 async fn a_global_excludes_file_never_makes_the_file_ignored() {
     let f = fx();
-    let home = smithagents_server::git::program_file()
+    let home = helmsmith_server::git::program_file()
         .unwrap()
         .parent()
         .unwrap()

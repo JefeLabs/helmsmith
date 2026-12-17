@@ -23,7 +23,7 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Pixels, Size, Subscription,
     Task, WeakEntity, Window,
 };
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::ids::AgentId;
 
 use crate::model::{Action, Connection};
 use crate::shell::LAYOUT_SAVE_DELAY;

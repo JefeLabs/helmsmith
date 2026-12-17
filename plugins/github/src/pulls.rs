@@ -1,7 +1,7 @@
 //! The `pull_request` resource: newest update first, stopping at the mark.
 
+use helmsmith_plugin_sdk::{HostApi, Item, PluginError, SyncPage};
 use serde_json::{json, Value};
-use smithagents_plugin_sdk::{HostApi, Item, PluginError, SyncPage};
 
 use crate::cursor::{keep_newest, normalize_ts, Cursor};
 use crate::http::{refused_next, Next};

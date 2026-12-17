@@ -12,19 +12,19 @@ use common::operations::{
     plugin_operation, plugins_with, plugins_with_github, shape_operation,
 };
 use common::tools::{github_status, github_tools};
-use serde_json::{json, Map};
-use smithagents_app::operations_vm::{
+use helmsmith_app::operations_vm::{
     alert_operations, applies, applies_to_text, button_label, dataset_target, follow_up_operations,
     on_text, operation_name, outcome_text, placed, records_target, resource_operations, scope_text,
     CalledOn, MAX_BUTTONS, MORE_OPERATIONS_LABEL, NEW_OPERATION_LABEL,
 };
-use smithagents_app::plugins_model::PluginsModel;
-use smithagents_app::table_vm::{Fetch, TableModel};
-use smithagents_core::monitor::{Monitor, MonitorKind, MonitorTarget};
-use smithagents_core::plugin::SortInfo;
-use smithagents_core::prompt_operation::{
+use helmsmith_app::plugins_model::PluginsModel;
+use helmsmith_app::table_vm::{Fetch, TableModel};
+use helmsmith_protocol::monitor::{Monitor, MonitorKind, MonitorTarget};
+use helmsmith_protocol::plugin::SortInfo;
+use helmsmith_protocol::prompt_operation::{
     CallTarget, OperationOutcome, OperationScope, OperationTarget, PromptOperation,
 };
+use serde_json::{json, Map};
 
 fn ids(operations: Vec<&PromptOperation>) -> Vec<String> {
     operations.into_iter().map(|o| o.id.clone()).collect()

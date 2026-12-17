@@ -15,22 +15,22 @@ use common::programs::{entry_of, programs_with_models};
 use common::ui::agent;
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::{AppContext as _, TestAppContext};
-use smithagents_app::chat_vm::{
+use helmsmith_app::chat_vm::{
     effort_label, effort_menu, empty_lines, given_back, header_detail, mine_markdown, mode_label,
     mode_meaning, model_menu, offered_modes, opening_mode, placeholder, program_effort_menu,
     program_model_menu, send_allowed, status_sentence, ChatItem, Menu, Settled, Transcript, LOST,
     NO_ANSWER, SEND_LABEL, STILL_WORKING, WORKING,
 };
-use smithagents_app::view_models::ProgramWarning;
-use smithagents_core::agent::{
+use helmsmith_app::view_models::ProgramWarning;
+use helmsmith_protocol::agent::{
     Agent, AgentProgram, AgentState, ChatMessage, Effort, Isolation, Role, TurnMode,
     KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE,
 };
-use smithagents_core::ids::{AgentId, IntentId};
-use smithagents_core::intent::{AgentDefaults, ProgramDefaults};
-use smithagents_core::parts::NoticeSeverity;
-use smithagents_core::program::ProgramsStatus;
-use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
+use helmsmith_protocol::ids::{AgentId, IntentId};
+use helmsmith_protocol::intent::{AgentDefaults, ProgramDefaults};
+use helmsmith_protocol::parts::NoticeSeverity;
+use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::sandbox::{AgentSandbox, SandboxKind};
 
 fn user(seq: u64, text: &str) -> ChatMessage {
     message(AgentId::new(), seq, Role::User, text)

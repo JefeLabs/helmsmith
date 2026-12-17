@@ -18,15 +18,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::{json, Value};
-use smithagents_core::plugin::{PluginState, ResourceItem};
-use smithagents_plugin_host::{Secret, SecretError, SecretSource};
-use smithagents_plugin_protocol::{Manifest, PluginId};
-use smithagents_server::events::EventBus;
-use smithagents_server::plugins::{
+use helmsmith_plugin_host::{Secret, SecretError, SecretSource};
+use helmsmith_plugin_protocol::{Manifest, PluginId};
+use helmsmith_protocol::plugin::{PluginState, ResourceItem};
+use helmsmith_server::events::EventBus;
+use helmsmith_server::plugins::{
     ItemsRequest, LoadedPlugin, ManagerConfig, ManagerError, Origin, PluginBackend, PluginManager,
 };
-use smithagents_server::store::Store;
+use helmsmith_server::store::Store;
+use serde_json::{json, Value};
 use work_standin::{standin, StandIn, WORK_TOKEN};
 
 /// The plugin `efforts`, its one command `work` and its resource `effort`.
@@ -194,7 +194,7 @@ impl Efforts {
         self.manager.run_due().await;
     }
 
-    async fn status(&self) -> smithagents_core::plugin::PluginStatus {
+    async fn status(&self) -> helmsmith_protocol::plugin::PluginStatus {
         self.manager.get("efforts").await.unwrap()
     }
 
@@ -210,7 +210,7 @@ impl Efforts {
         self.resource(kind).await.last_error
     }
 
-    async fn resource(&self, kind: &str) -> smithagents_core::plugin::ResourceStatus {
+    async fn resource(&self, kind: &str) -> helmsmith_protocol::plugin::ResourceStatus {
         let status = self.status().await;
         status
             .resources

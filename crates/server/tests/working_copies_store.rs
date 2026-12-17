@@ -9,13 +9,13 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use common::agent_row;
-use smithagents_core::agent::{Agent, Isolation, Repo, SourceControl};
-use smithagents_core::ids::{AgentId, IntentId, RepoId, WorkSessionId, WorkingCopyId};
-use smithagents_core::intent::{
+use helmsmith_protocol::agent::{Agent, Isolation, Repo, SourceControl};
+use helmsmith_protocol::ids::{AgentId, IntentId, RepoId, WorkSessionId, WorkingCopyId};
+use helmsmith_protocol::intent::{
     Content, Intent, IntentKind, IntentState, IntentVersion, Phase, Seed, SeedSource, VersionAuthor,
 };
-use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
-use smithagents_server::store::{CopyRow, NewCopy, Store, StoreError, UnitKey};
+use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
+use helmsmith_server::store::{CopyRow, NewCopy, Store, StoreError, UnitKey};
 
 /// The branch every copy of these tests is on, unless a test says otherwise.
 const BRANCH: &str = "agent/mercury-1a2b3c4d";

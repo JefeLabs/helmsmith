@@ -76,7 +76,7 @@ fn a_failed_pass_is_logged_by_a_fixed_word_never_the_run_s_text() {
 fn a_held_pass_is_logged_by_class() {
     let sentence = crate::program_hold::hold_sentence(
         AgentProgram::ClaudeCode,
-        smithagents_core::program::HoldReason::Failing,
+        helmsmith_protocol::program::HoldReason::Failing,
         false,
     );
     let held = PassFailure::Held(sentence.clone());

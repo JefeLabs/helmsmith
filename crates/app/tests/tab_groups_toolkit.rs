@@ -22,13 +22,13 @@ use gpui_kit::component::dock::{
 };
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Context, Entity, TestAppContext, Window};
+use helmsmith_app::model::Action;
+use helmsmith_app::views::agent_bar::AgentBar;
+use helmsmith_app::views::chat_panel::{chat_panel_id, saved_agent, ChatPanel};
+use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::AgentId;
 use serde_json::json;
-use smithagents_app::model::Action;
-use smithagents_app::views::agent_bar::AgentBar;
-use smithagents_app::views::chat_panel::{chat_panel_id, saved_agent, ChatPanel};
-use smithagents_core::agent::Agent;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::AgentId;
 
 /// The area's window.
 const SIZE: (f32, f32) = (900., 500.);

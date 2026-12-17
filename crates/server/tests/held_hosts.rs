@@ -9,13 +9,13 @@ use common::hosts::{
     host_manifest, loaded, manager, plugin_row, role, role_with_compare, role_without_git,
     HostPlugin, HOST,
 };
-use smithagents_core::sign_ins::SignInState;
-use smithagents_plugin_host::StaticSecrets;
-use smithagents_server::events::EventBus;
-use smithagents_server::hosts::held_git;
-use smithagents_server::plugins::{Origin, PluginManager};
-use smithagents_server::secrets::HeldGit;
-use smithagents_server::store::Store;
+use helmsmith_plugin_host::StaticSecrets;
+use helmsmith_protocol::sign_ins::SignInState;
+use helmsmith_server::events::EventBus;
+use helmsmith_server::hosts::held_git;
+use helmsmith_server::plugins::{Origin, PluginManager};
+use helmsmith_server::secrets::HeldGit;
+use helmsmith_server::store::Store;
 use tempfile::TempDir;
 
 const PLUG: &str = "hostplug";

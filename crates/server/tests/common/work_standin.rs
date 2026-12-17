@@ -10,7 +10,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use smithagents_plugin_host::CommandFinder;
+use helmsmith_plugin_host::CommandFinder;
 use tempfile::TempDir;
 
 /// A made-up secret holding the two characters a JSON writer may escape (`/`

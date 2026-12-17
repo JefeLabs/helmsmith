@@ -14,11 +14,11 @@ use chrono::{DateTime, Utc};
 use common::intents::{fixed_clock, intent, model_with, FakeIntents, IntentCall};
 use common::ui::open_shell_options;
 use gpui_kit::TestAppContext;
-use smithagents_app::model::{Action, ShellModel};
-use smithagents_app::shell::ShellOptions;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::IntentId;
-use smithagents_core::intent::{AgentDefaults, Intent, IntentState, Phase};
+use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::IntentId;
+use helmsmith_protocol::intent::{AgentDefaults, Intent, IntentState, Phase};
 
 /// `hh:mm` on the day the intents are made.
 fn at(time: &str) -> DateTime<Utc> {

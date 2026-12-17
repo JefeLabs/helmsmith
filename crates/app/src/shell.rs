@@ -69,9 +69,9 @@ use gpui_kit::{
     MouseButton, ParentElement as _, Pixels, Render, Styled as _, Subscription, Task,
     TestSupportExt as _, WeakEntity, WeakFocusHandle, Window,
 };
-use smithagents_center_host::CenterTabHost;
-use smithagents_theme::native::NativeTheme;
-use smithagents_theme::tokens::ThemeSet;
+use helmsmith_center_host::CenterTabHost;
+use helmsmith_theme::native::NativeTheme;
+use helmsmith_theme::tokens::ThemeSet;
 
 use crate::agent_tools_vm::AgentTool;
 use crate::alerts_vm::open_not_muted;

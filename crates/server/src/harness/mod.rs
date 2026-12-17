@@ -20,9 +20,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use smithagents_core::agent::{AgentProgram, Effort, TurnMode};
-use smithagents_core::limits::{RateLimitReading, TurnUsage};
-use smithagents_core::parts::{EntryStatus, PlanEntry, PlanPart, ResourceLink, ToolCall};
+use helmsmith_protocol::agent::{AgentProgram, Effort, TurnMode};
+use helmsmith_protocol::limits::{RateLimitReading, TurnUsage};
+use helmsmith_protocol::parts::{EntryStatus, PlanEntry, PlanPart, ResourceLink, ToolCall};
 
 use crate::engine::container::{InFlight, Labels, Limits};
 use crate::sandbox::SandboxRun;

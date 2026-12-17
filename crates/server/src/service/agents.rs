@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
-use smithagents_core::agent::{is_model_name, AgentCopy, AgentPatch};
-use smithagents_core::ids::WorkSessionId;
-use smithagents_core::sandbox::SandboxChoice;
+use helmsmith_protocol::agent::{is_model_name, AgentCopy, AgentPatch};
+use helmsmith_protocol::ids::WorkSessionId;
+use helmsmith_protocol::sandbox::SandboxChoice;
 
 use super::sandboxes::{new_agent_sandbox, NewSandbox};
 use super::sets::PlanGit;
@@ -387,7 +387,7 @@ impl AgentService {
         };
         let branch = if branch_folder {
             let branch = boxed_branch(opts.branch.as_deref(), name, id);
-            if branch.len() > smithagents_core::agent::MAX_BRANCH_BYTES
+            if branch.len() > helmsmith_protocol::agent::MAX_BRANCH_BYTES
                 || !git::is_valid_branch_name(&repo.path, &branch).await?
             {
                 return Err(ServiceError::InvalidBranch);
@@ -424,7 +424,7 @@ impl AgentService {
     /// `base` can be a stranger's choice (a pull request's head branch), so
     /// no git runs for a plain folder, and otherwise the name is checked by
     /// [`git::is_valid_branch_name`] (and is at most
-    /// [`MAX_BRANCH_BYTES`](smithagents_core::agent::MAX_BRANCH_BYTES)) before
+    /// [`MAX_BRANCH_BYTES`](helmsmith_protocol::agent::MAX_BRANCH_BYTES)) before
     /// git reads it. git reads it once, as `refs/heads/<base>` spelled
     /// exactly so ([`git::local_branch_commit`]): a tag, a remote-tracking
     /// branch, a commit id or another spelling of a branch is never taken.
@@ -489,7 +489,7 @@ impl AgentService {
                 super::FROM_BRANCH,
             ));
         }
-        if base.len() > smithagents_core::agent::MAX_BRANCH_BYTES
+        if base.len() > helmsmith_protocol::agent::MAX_BRANCH_BYTES
             || !git::is_valid_branch_name(&repo.path, base).await?
         {
             return Err(ServiceError::InvalidBranch);
@@ -792,7 +792,7 @@ pub(super) fn new_agent_isolation(
 /// As `create_agent_with_sandbox`'s isolation and sandbox refusals.
 pub(crate) fn default_place(
     repo: &Repo,
-    defaults: &smithagents_core::intent::AgentDefaults,
+    defaults: &helmsmith_protocol::intent::AgentDefaults,
 ) -> Result<(Isolation, Option<SandboxKind>), ServiceError> {
     agent_place(repo, false, (None, None), defaults)
 }
@@ -804,7 +804,7 @@ fn agent_place(
     repo: &Repo,
     from_branch: bool,
     asked: (Option<Isolation>, Option<SandboxChoice>),
-    defaults: &smithagents_core::intent::AgentDefaults,
+    defaults: &helmsmith_protocol::intent::AgentDefaults,
 ) -> Result<(Isolation, Option<SandboxKind>), ServiceError> {
     let isolation = new_agent_isolation(
         asked.0,
@@ -961,11 +961,11 @@ mod tests {
 
     #[test]
     fn a_new_agent_s_place_follows_the_defaults_it_is_given() {
-        use smithagents_core::intent::AgentDefaults;
+        use helmsmith_protocol::intent::AgentDefaults;
         let repo = Repo {
-            id: smithagents_core::ids::RepoId::new(),
+            id: helmsmith_protocol::ids::RepoId::new(),
             path: "/path/to/alpha".into(),
-            source_control: Some(smithagents_core::agent::SourceControl::Git {
+            source_control: Some(helmsmith_protocol::agent::SourceControl::Git {
                 default_branch: "main".into(),
             }),
             created_at: chrono::Utc::now(),
@@ -989,14 +989,14 @@ mod tests {
     /// that branch is reached only if this changes.
     #[test]
     fn a_new_agent_s_place_with_nothing_asked_is_never_refused() {
-        use smithagents_core::intent::AgentDefaults;
+        use helmsmith_protocol::intent::AgentDefaults;
         let repo = |source_control| Repo {
-            id: smithagents_core::ids::RepoId::new(),
+            id: helmsmith_protocol::ids::RepoId::new(),
             path: "/path/to/alpha".into(),
             source_control,
             created_at: chrono::Utc::now(),
         };
-        let git = Some(smithagents_core::agent::SourceControl::Git {
+        let git = Some(helmsmith_protocol::agent::SourceControl::Git {
             default_branch: "main".into(),
         });
         let sandboxes = [

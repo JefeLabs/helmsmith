@@ -29,25 +29,25 @@ use gpui_kit::{
     point, px, AppContext as _, ElementId, Entity, InputEvent as _, Modifiers, MouseButton,
     MouseDownEvent, MouseUpEvent, Role, TestAppContext, WindowHandle,
 };
-use smithagents_app::intent_vm::{polish_failed_text, SectionKind, KIND_CHOICES};
-use smithagents_app::model::{Action, ShellModel};
-use smithagents_app::secrets_vm::OPEN_SECRETS_LABEL;
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::{RightView, ShellState};
-use smithagents_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT};
-use smithagents_app::views::intents::{
+use helmsmith_app::intent_vm::{polish_failed_text, SectionKind, KIND_CHOICES};
+use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_app::secrets_vm::OPEN_SECRETS_LABEL;
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::{RightView, ShellState};
+use helmsmith_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT};
+use helmsmith_app::views::intents::{
     also_works_in_item_id, intent_card_id, kind_item_id, section_header_id, Busy, IntentsPane,
     Screen, ALSO_WORKS_IN_ID, DETAIL_BACK_ID, DETAIL_BODY_ID, DETAIL_KIND_ID, DETAIL_REPO_ID,
     DETAIL_SCROLL_ID, DETAIL_SLUG_ID, DETAIL_STATE_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID,
     INTENT_ERROR_ID, INTENT_LIST_ID, POLISHING_ID, POLISH_FAILED_ID, POLISH_SECRETS_ID, RETRY_ID,
     SEND_ID,
 };
-use smithagents_app::views::rail::RailEntry;
-use smithagents_app::working_copies_vm::ALSO_WORKS_IN;
-use smithagents_core::agent::{Isolation, Repo};
-use smithagents_core::feedback::FeedbackSettings;
-use smithagents_core::ids::RepoId;
-use smithagents_core::intent::{
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::working_copies_vm::ALSO_WORKS_IN;
+use helmsmith_protocol::agent::{Isolation, Repo};
+use helmsmith_protocol::feedback::FeedbackSettings;
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::intent::{
     AgentDefaults, Intent, IntentKind, IntentState, IsolationSettings, Patch, Phase,
 };
 
@@ -477,7 +477,7 @@ fn a_very_long_body_scrolls(cx: &mut TestAppContext) {
         .read_with(cx, |dock, _| dock.dock_size(DockPlacement::Right))
         .expect("the right dock is open");
     with_window(cx, window, |window, _| {
-        let pane = window.find(smithagents_app::shell::INTENTS_PANEL).bounds();
+        let pane = window.find(helmsmith_app::shell::INTENTS_PANEL).bounds();
         assert!(
             pane.size.width <= dock_width,
             "the pane ({:?}) is no wider than the dock ({dock_width:?})",
@@ -818,7 +818,7 @@ fn a_long_unbroken_title_stays_inside_the_pane(cx: &mut TestAppContext) {
             "the title is cut to one line (editable: {editable})"
         );
         with_window(cx, window, |window, _| {
-            let pane = window.find(smithagents_app::shell::INTENTS_PANEL).bounds();
+            let pane = window.find(helmsmith_app::shell::INTENTS_PANEL).bounds();
             assert!(
                 pane.size.width <= dock_width,
                 "the pane ({:?}) is no wider than the dock ({dock_width:?})",

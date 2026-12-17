@@ -25,9 +25,9 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
     Styled as _, TestSupportExt as _, Window,
 };
-use smithagents_core::monitor::AlertLevel;
-use smithagents_theme::native::NativeTheme;
-use smithagents_theme::regions::Part;
+use helmsmith_protocol::monitor::AlertLevel;
+use helmsmith_theme::native::NativeTheme;
+use helmsmith_theme::regions::Part;
 
 use crate::action_runs_vm::changes_button_label;
 use crate::agent_tools_vm::{AgentTool, ToolLight};

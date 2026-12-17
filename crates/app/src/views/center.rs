@@ -14,7 +14,7 @@ use gpui_kit::{
     Window,
 };
 
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::ids::AgentId;
 
 use crate::shell_state::{
     report_agents_center_bounds, ConnectionEvent, ShellServices, WorkspaceAgentsEvent,

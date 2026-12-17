@@ -25,27 +25,27 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{point, px, AppContext as _, ElementId, Entity, Role, TestAppContext, WindowHandle};
-use serde_json::{json, Value};
-use smithagents_app::filters_vm::{
+use helmsmith_app::filters_vm::{
     BOUNDS_CROSSED_TEXT, CHOSEN_FULL_TEXT, COMMA_TEXT, MAX_CHOSEN, MAX_MENU_VALUES,
     NOT_A_NUMBER_TEXT, TOO_MANY_CONDITIONS_TEXT, UNREADABLE_TEXT,
 };
-use smithagents_app::layout_store::MIN_BOTTOM_PANE_HEIGHT;
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::{Clock, ShellState};
-use smithagents_app::tools_vm::tool_button_id;
-use smithagents_app::views::bottom_pane::{BOTTOM_PANE_ID, BOTTOM_PANE_RESIZE_ID};
-use smithagents_app::views::filter_bar::{
+use helmsmith_app::layout_store::MIN_BOTTOM_PANE_HEIGHT;
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::{Clock, ShellState};
+use helmsmith_app::tools_vm::tool_button_id;
+use helmsmith_app::views::bottom_pane::{BOTTOM_PANE_ID, BOTTOM_PANE_RESIZE_ID};
+use helmsmith_app::views::filter_bar::{
     filter_chip_id, filter_item_id, sort_item_id, FILTER_APPLY_ID, FILTER_BAR_ID, FILTER_CHIPS_ID,
     FILTER_EDITOR_CLEAR_ID, FILTER_EDITOR_ID, FILTER_EDITOR_NOTE_ID, FILTER_INPUT_ID,
     FILTER_MAX_INPUT_ID, FILTER_MENU_CLEAR_ID, FILTER_MENU_FULL_ID, FILTER_MENU_NOTE_ID,
     FILTER_REFUSED_ID, RESET_FILTERS_ID, SORT_BUTTON_ID,
 };
-use smithagents_app::views::tool_table::TOOL_TABLE_ID;
-use smithagents_app::views::tool_view::ToolView;
-use smithagents_client::PluginItemsParams;
-use smithagents_core::plugin::{FieldInfo, PluginStatus, ResourceItem, ValuesPage};
+use helmsmith_app::views::tool_table::TOOL_TABLE_ID;
+use helmsmith_app::views::tool_view::ToolView;
+use helmsmith_client::PluginItemsParams;
+use helmsmith_protocol::plugin::{FieldInfo, PluginStatus, ResourceItem, ValuesPage};
+use serde_json::{json, Value};
 
 fn fixed_clock() -> Clock {
     Rc::new(|| DateTime::parse_from_rfc3339("2026-11-29T12:00:00Z").unwrap())

@@ -23,32 +23,32 @@ use gpui_kit::{
     point, px, size, AppContext as _, Background, Bounds, Entity, MouseButton, Pixels, Point, Role,
     TestAppContext, WindowHandle,
 };
-use smithagents_app::layout_store::{
+use helmsmith_app::layout_store::{
     saved_dock, saved_left_pane, status_bar_height, with_left_pane, LayoutStore, LeftPaneLayout,
     COMPACT_LEFT_PANE_WIDTH, DEFAULT_LEFT_PANE_WIDTH, LAYOUT_VERSION, MIN_CENTER_WIDTH,
     MIN_LEFT_PANE_WIDTH,
 };
-use smithagents_app::link::{LinkConfig, LinkFailure};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{
+use helmsmith_app::link::{LinkConfig, LinkFailure};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::{
     Shell, ShellOptions, LEFT_PANE_ID, LEFT_PANE_RESIZE_ID, SETTINGS_PANEL,
 };
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::theme_adapter::{srgb_to_hsla, Region};
-use smithagents_app::view_models::{LeftPaneMode, StatusKind};
-use smithagents_app::views::agents::{EXPANDED_TITLE_ID, LEFT_PANE_CONTENT_ID, NEW_AGENT_ID};
-use smithagents_app::views::banner::BANNER_ID;
-use smithagents_app::views::center::{CENTER_PANEL_ID, EMPTY_HINT_ID};
-use smithagents_app::views::rail::{RailEntry, RAIL_ID, RAIL_WIDTH};
-use smithagents_app::views::status_bar::STATUS_BAR_ID;
-use smithagents_app::views::tab_strip::{close_button_id, tab_id, TOGGLE_AGENTS_ID};
-use smithagents_app::views::title_bar::TITLE_BAR_ID;
-use smithagents_center_host::PixelRect;
-use smithagents_core::agent::{Agent, AgentState};
-use smithagents_core::event::{Event, EventKind};
-use smithagents_theme::regions::Part;
-use smithagents_theme::state::{AppearanceSettings, ThemeChoice};
-use smithagents_theme::tokens::{Appearance, ThemeSet};
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::theme_adapter::{srgb_to_hsla, Region};
+use helmsmith_app::view_models::{LeftPaneMode, StatusKind};
+use helmsmith_app::views::agents::{EXPANDED_TITLE_ID, LEFT_PANE_CONTENT_ID, NEW_AGENT_ID};
+use helmsmith_app::views::banner::BANNER_ID;
+use helmsmith_app::views::center::{CENTER_PANEL_ID, EMPTY_HINT_ID};
+use helmsmith_app::views::rail::{RailEntry, RAIL_ID, RAIL_WIDTH};
+use helmsmith_app::views::status_bar::STATUS_BAR_ID;
+use helmsmith_app::views::tab_strip::{close_button_id, tab_id, TOGGLE_AGENTS_ID};
+use helmsmith_app::views::title_bar::TITLE_BAR_ID;
+use helmsmith_center_host::PixelRect;
+use helmsmith_protocol::agent::{Agent, AgentState};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_theme::regions::Part;
+use helmsmith_theme::state::{AppearanceSettings, ThemeChoice};
+use helmsmith_theme::tokens::{Appearance, ThemeSet};
 
 /// A connected model with `agent` open in a tab.
 fn connected_with_tab(agent: &Agent) -> ShellModel {
@@ -800,7 +800,7 @@ fn the_link_error_is_polled_only_while_disconnected(cx: &mut TestAppContext) {
     let mut link = LinkConfig::new(
         home.path().join("home"),
         missing,
-        smithagents_core::VERSION.to_owned(),
+        helmsmith_protocol::VERSION.to_owned(),
     );
     // One failed start, then a long wait: the test never sees a retry.
     link.backoff_min = Duration::from_secs(3600);

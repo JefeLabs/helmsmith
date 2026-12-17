@@ -44,7 +44,7 @@ pub(super) async fn create_intent_from_record(
     State(s): State<AppState>,
     ApiBytes(body): ApiBytes,
 ) -> Result<(StatusCode, Json<Intent>), ApiError> {
-    let req: smithagents_core::intent::RecordIntentRequest =
+    let req: helmsmith_protocol::intent::RecordIntentRequest =
         json_object(&body).ok_or_else(|| ApiError::bad_request(RECORD_BODY))?;
     let (plugins, store, intents) = (s.plugins, s.store, s.intents);
     let made = async move { crate::record_intent::create(&plugins, &store, &intents, req).await };

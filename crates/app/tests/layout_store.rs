@@ -3,7 +3,7 @@ use std::os::unix::fs::PermissionsExt as _;
 
 use gpui_kit::component::dock::{DockAreaState, DockPlacement, DockState, PanelInfo, PanelState};
 use gpui_kit::{point, px, size, Bounds, Pixels, WindowBounds};
-use smithagents_app::layout_store::{
+use helmsmith_app::layout_store::{
     bottom_pane_extent, fitted_right_width, left_pane_extent, restored_window_bounds,
     saved_bottom_pane, saved_dock, saved_left_pane, saved_window, with_bottom_pane, with_left_pane,
     BottomPaneLayout, LayoutStore, LeftPaneLayout, SavedDock, BOTTOM_PANE_PANEL,
@@ -12,8 +12,8 @@ use smithagents_app::layout_store::{
     MAX_DOCK_SIZE, MAX_LEFT_PANE_WIDTH, MIN_BOTTOM_PANE_HEIGHT, MIN_CENTER_HEIGHT,
     MIN_CENTER_WIDTH, MIN_DOCK_SIZE, MIN_LEFT_PANE_WIDTH, WINDOW_FILE_NAME,
 };
-use smithagents_app::view_models::LeftPaneMode;
-use smithagents_app::views::rail::RAIL_WIDTH;
+use helmsmith_app::view_models::LeftPaneMode;
+use helmsmith_app::views::rail::RAIL_WIDTH;
 
 fn panel(name: &str) -> PanelState {
     PanelState {
@@ -158,7 +158,7 @@ fn bounds(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
     }
 }
 
-fn windowed(x: f32, y: f32, w: f32, h: f32) -> smithagents_app::layout_store::SavedWindow {
+fn windowed(x: f32, y: f32, w: f32, h: f32) -> helmsmith_app::layout_store::SavedWindow {
     saved_window(
         WindowBounds::Windowed(bounds(x, y, w, h + 32.)),
         size(px(w), px(h)),

@@ -1,19 +1,19 @@
 //! The checks of a person's operation, and a plugin's declared operation as
 //! the wire shows it.
 
-use smithagents_core::agent::{is_model_name, Isolation, INVALID_MODEL};
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::monitor::{Monitor, MonitorKind, MonitorTarget};
-use smithagents_core::prompt_operation::{
-    CapSetting, NewPromptOperation, OperationAppliesTo, OperationOutcome, OperationScope,
-    OperationTarget, PromptOperation, PromptOperationOrigin, MAX_RECORD_CAP,
-};
-use smithagents_core::sandbox::SandboxKind;
-use smithagents_core::text::hidden;
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::{
     check_prompt, row_key_known, OperationOutcome as DeclOutcome, OperationScope as DeclScope,
     ResourceDecl, Role, Shape, MESSAGE_BUILT_INS,
 };
+use helmsmith_protocol::agent::{is_model_name, Isolation, INVALID_MODEL};
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::monitor::{Monitor, MonitorKind, MonitorTarget};
+use helmsmith_protocol::prompt_operation::{
+    CapSetting, NewPromptOperation, OperationAppliesTo, OperationOutcome, OperationScope,
+    OperationTarget, PromptOperation, PromptOperationOrigin, MAX_RECORD_CAP,
+};
+use helmsmith_protocol::sandbox::SandboxKind;
+use helmsmith_protocol::text::hidden;
 
 use super::records::Source;
 use super::OperationError;

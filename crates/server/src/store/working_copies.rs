@@ -5,9 +5,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
-use smithagents_core::agent::{Agent, AgentCopy, Repo};
-use smithagents_core::ids::{IntentId, RepoId, WorkSessionId, WorkingCopyId};
-use smithagents_core::sandbox::SandboxKind;
+use helmsmith_protocol::agent::{Agent, AgentCopy, Repo};
+use helmsmith_protocol::ids::{IntentId, RepoId, WorkSessionId, WorkingCopyId};
+use helmsmith_protocol::sandbox::SandboxKind;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqliteConnection};
 

@@ -4,8 +4,8 @@
 
 use std::os::unix::fs::DirBuilderExt;
 
-use smithagents_core::agent::MAX_BRANCH_BYTES;
-use smithagents_core::text;
+use helmsmith_protocol::agent::MAX_BRANCH_BYTES;
+use helmsmith_protocol::text;
 use uuid::Uuid;
 
 use super::*;

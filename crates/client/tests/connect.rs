@@ -16,15 +16,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use smithagents_client::remote::{
+use helmsmith_client::remote::{
     CheckReport, ConnectLimits, Connected, Connector, DaemonFound, ForwardReason, PathInUse,
     Remote, RemoteConfig, RemoteError, Route, SshRemote,
 };
-use smithagents_client::{Client, ClientError, SpawnOptions};
-use smithagents_core::daemon::{
+use helmsmith_client::{Client, ClientError, SpawnOptions};
+use helmsmith_protocol::daemon::{
     read_lockfile, DaemonInfo, DaemonVersion, Fingerprint, HostInfo, TlsEndpoint,
 };
-use smithagents_core::PROTOCOL;
+use helmsmith_protocol::PROTOCOL;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -1265,7 +1265,7 @@ async fn a_remote_daemons_error_body_is_one_bounded_line() {
     );
     // Control characters, a line break among them, are hidden ones.
     assert!(
-        !kept.chars().any(smithagents_core::text::hidden) && !kept.contains('\n'),
+        !kept.chars().any(helmsmith_protocol::text::hidden) && !kept.contains('\n'),
         "{:?}",
         start(&kept)
     );
@@ -1275,7 +1275,7 @@ async fn a_remote_daemons_error_body_is_one_bounded_line() {
     );
     let shown = shown.unwrap();
     assert!(
-        !shown.chars().any(smithagents_core::text::hidden)
+        !shown.chars().any(helmsmith_protocol::text::hidden)
             && shown.starts_with("daemon answered 409 http_409: [31mred txet"),
         "{:?}",
         start(&shown)
@@ -1332,14 +1332,14 @@ impl Remote for GatedChecks {
     fn forward(
         &self,
         remote_port: u16,
-    ) -> futures::future::BoxFuture<'_, Result<smithagents_client::remote::Forward, RemoteError>>
+    ) -> futures::future::BoxFuture<'_, Result<helmsmith_client::remote::Forward, RemoteError>>
     {
         self.inner.forward(remote_port)
     }
 
     fn copy<'a>(
         &'a self,
-        bundle: &'a smithagents_client::remote::Bundle,
+        bundle: &'a helmsmith_client::remote::Bundle,
         expected: &'a DaemonVersion,
         progress: &'a (dyn Fn(u64) + Send + Sync),
     ) -> futures::future::BoxFuture<'a, Result<(), RemoteError>> {
@@ -1356,7 +1356,7 @@ impl Remote for GatedChecks {
 
     fn log(
         &self,
-    ) -> futures::future::BoxFuture<'_, Result<smithagents_client::remote::DaemonLog, RemoteError>>
+    ) -> futures::future::BoxFuture<'_, Result<helmsmith_client::remote::DaemonLog, RemoteError>>
     {
         self.inner.log()
     }
@@ -1364,7 +1364,7 @@ impl Remote for GatedChecks {
     fn check_machine<'a>(
         &'a self,
         connected: &'a (dyn Fn() + Send + Sync),
-    ) -> futures::future::BoxFuture<'a, Result<smithagents_client::remote::MachineCheck, RemoteError>>
+    ) -> futures::future::BoxFuture<'a, Result<helmsmith_client::remote::MachineCheck, RemoteError>>
     {
         self.inner.check_machine(connected)
     }

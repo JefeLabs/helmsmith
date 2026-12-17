@@ -1,5 +1,5 @@
 [package]
-name = "smithagents-plugin-fixture"
+name = "helmsmith-plugin-fixture"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,10 +9,10 @@ publish.workspace = true
 workspace = true
 
 [lib]
-name = "smithagents_plugin_fixture"
+name = "helmsmith_plugin_fixture"
 
 # Kept free of anything platform-specific so the same source builds natively
 # and for wasm32-wasip2.
 [dependencies]
-smithagents-plugin-sdk.workspace = true
+helmsmith-plugin-sdk.workspace = true
 serde_json.workspace = true

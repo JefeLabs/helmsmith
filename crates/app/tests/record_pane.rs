@@ -50,40 +50,38 @@ use gpui_kit::{
     AppContext as _, ElementId, Entity, Focusable as _, InputEvent as _, Modifiers, MouseButton,
     MouseDownEvent, MouseUpEvent, Role, TestAppContext, WindowHandle,
 };
-use serde_json::{json, Value};
-use smithagents_app::layout_store::{saved_dock, LayoutStore};
-use smithagents_app::link::LinkError;
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::record_actions_vm::{
+use helmsmith_app::layout_store::{saved_dock, LayoutStore};
+use helmsmith_app::link::LinkError;
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::record_actions_vm::{
     host_action_id, HostAction, AGENT_STARTED_TEXT, CREATE_INTENT_LABEL, CREATE_INTENT_SILENT_TEXT,
     INTENT_CREATED_TEXT, START_AGENT_LABEL, START_AGENT_SILENT_TEXT,
 };
-use smithagents_app::shell::{Shell, ShellOptions, RECORD_PANEL};
-use smithagents_app::shell_state::{Clock, RightView, SelectedRecord, ShellState};
-use smithagents_app::tools_vm::tool_button_id;
-use smithagents_app::view_models::{
-    CONTAINER_COMMAND_TIMEOUT, NOT_CONNECTED_TEXT, SET_COPY_TIMEOUT,
-};
-use smithagents_app::views::intents::DETAIL_TITLE_ID;
-use smithagents_app::views::rail::RailEntry;
-use smithagents_app::views::record_pane::{
+use helmsmith_app::shell::{Shell, ShellOptions, RECORD_PANEL};
+use helmsmith_app::shell_state::{Clock, RightView, SelectedRecord, ShellState};
+use helmsmith_app::tools_vm::tool_button_id;
+use helmsmith_app::view_models::{CONTAINER_COMMAND_TIMEOUT, NOT_CONNECTED_TEXT, SET_COPY_TIMEOUT};
+use helmsmith_app::views::intents::DETAIL_TITLE_ID;
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::views::record_pane::{
     record_field_id, record_link_id, CREATE_INTENT_CANCEL_ID, CREATE_INTENT_CONFIRM_ID,
     CREATE_INTENT_DESCRIPTION_ID, CREATE_INTENT_TITLE_ID, MATCH_REST, RECORD_ACTIONS_ID,
     RECORD_NOTICE_ID, RECORD_OTHER_ID, RECORD_OTHER_TEXT_ID, RECORD_PANE_ID, RECORD_TITLE_ID,
     START_AGENT_CANCEL_ID, START_AGENT_CONFIRM_ID, START_AGENT_DESCRIPTION_ID,
     START_AGENT_TITLE_ID,
 };
-use smithagents_app::views::settings::SETTINGS_TITLE_ID;
-use smithagents_app::views::tool_table::disclosure_id;
-use smithagents_app::views::tool_view::{ToolView, TOOL_TITLE_ID};
-use smithagents_client::LONG_OP_TOTAL_TIMEOUT;
-use smithagents_core::agent::{Agent, Repo, RepoMatch, SourceControl};
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::RepoId;
-use smithagents_core::intent::{
+use helmsmith_app::views::settings::SETTINGS_TITLE_ID;
+use helmsmith_app::views::tool_table::disclosure_id;
+use helmsmith_app::views::tool_view::{ToolView, TOOL_TITLE_ID};
+use helmsmith_client::LONG_OP_TOTAL_TIMEOUT;
+use helmsmith_protocol::agent::{Agent, Repo, RepoMatch, SourceControl};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::intent::{
     AgentDefaults, Intent, IntentOrigin, IntentState, Phase, RecordIntentRequest,
 };
-use smithagents_core::plugin::{FieldInfo, PluginState, PluginStatus, RecordRef, ResourceItem};
+use helmsmith_protocol::plugin::{FieldInfo, PluginState, PluginStatus, RecordRef, ResourceItem};
+use serde_json::{json, Value};
 
 const NOW: &str = "2026-11-29T12:00:00Z";
 

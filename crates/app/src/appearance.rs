@@ -8,8 +8,8 @@
 use std::io;
 use std::sync::Arc;
 
-use smithagents_theme::state::{AppearanceSettings, ThemeController, ThemeState};
-use smithagents_theme::tokens::{Appearance, ThemeSet};
+use helmsmith_theme::state::{AppearanceSettings, ThemeController, ThemeState};
+use helmsmith_theme::tokens::{Appearance, ThemeSet};
 
 use crate::persistence::PersistenceWorker;
 use crate::settings::{AppSettingsStore, SETTINGS_FILE_NAME};

@@ -7,9 +7,9 @@
 //! `start_page_log.rs` gives: `tracing` keeps whether a statement is enabled
 //! in one cache for the whole process.
 
-use smithagents_app::layout_store::{LayoutStore, LAYOUT_FILE_NAME};
-use smithagents_app::settings::AppSettingsStore;
-use smithagents_test_support::log_capture;
+use helmsmith_app::layout_store::{LayoutStore, LAYOUT_FILE_NAME};
+use helmsmith_app::settings::AppSettingsStore;
+use helmsmith_test_support::log_capture;
 
 #[test]
 fn the_stores_log_no_path_and_no_error_text_for_a_file_they_cannot_use() {

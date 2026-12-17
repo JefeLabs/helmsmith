@@ -2,17 +2,17 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use chrono::Utc;
-use serde_json::{json, Value};
-use smithagents_core::agent::{AgentProgram, ChatMessage, Effort, Role};
-use smithagents_core::feedback::{FeedbackOrigin, IdeaPackage};
-use smithagents_core::ids::{
+use helmsmith_plugin_host::Secret;
+use helmsmith_protocol::agent::{AgentProgram, ChatMessage, Effort, Role};
+use helmsmith_protocol::feedback::{FeedbackOrigin, IdeaPackage};
+use helmsmith_protocol::ids::{
     AgentId, IntentId, ItemId, MessageId, OperationCallId, QuestionId, RepoId,
 };
-use smithagents_core::intent::*;
-use smithagents_core::plugin::RecordRef;
-use smithagents_plugin_host::Secret;
-use smithagents_server::polish::*;
-use smithagents_server::secrets::AgentEnv;
+use helmsmith_protocol::intent::*;
+use helmsmith_protocol::plugin::RecordRef;
+use helmsmith_server::polish::*;
+use helmsmith_server::secrets::AgentEnv;
+use serde_json::{json, Value};
 
 fn content() -> Content {
     Content {

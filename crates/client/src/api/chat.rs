@@ -7,8 +7,8 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use futures::{Stream, StreamExt};
-use smithagents_core::agent::{ChatMessage, SendMessageRequest, TurnMode};
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::agent::{ChatMessage, SendMessageRequest, TurnMode};
+use helmsmith_protocol::ids::AgentId;
 
 use super::{Client, MAX_ANSWER_BYTES};
 use crate::error::{from_reqwest, ClientError};
@@ -362,8 +362,8 @@ mod tests {
     use std::cell::Cell;
 
     use chrono::Utc;
-    use smithagents_core::agent::Role;
-    use smithagents_core::ids::MessageId;
+    use helmsmith_protocol::agent::Role;
+    use helmsmith_protocol::ids::MessageId;
 
     use super::*;
 

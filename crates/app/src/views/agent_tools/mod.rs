@@ -17,9 +17,9 @@ use gpui_kit::{
     div, px, App, Context, FocusHandle, Hsla, InteractiveElement, IntoElement, ParentElement,
     SharedString, Styled, Subscription, TestSupportExt as _,
 };
-use smithagents_core::agent::Agent;
-use smithagents_core::ids::AgentId;
-use smithagents_theme::native::NativeTheme;
+use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_theme::native::NativeTheme;
 
 use crate::agent_tools_vm::{AgentTool, Seen, ToolLight, ToolSubject, REFRESH};
 use crate::shell_state::{RightView, ShellServices, WorkspaceAgentsState};

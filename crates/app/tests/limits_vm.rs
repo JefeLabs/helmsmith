@@ -7,17 +7,17 @@ mod common;
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use common::intents::{intent, model_with};
 use common::programs::{git_missing, held, program_entry, status_of, GIT_MISSING};
-use smithagents_app::limits_vm::*;
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::programs_vm::{GitLineVm, TRY_AGAIN_IN_SETTINGS_TEXT};
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::ids::RepoId;
-use smithagents_core::intent::{AgentDefaults, IntentState, Phase};
-use smithagents_core::limits::{
+use helmsmith_app::limits_vm::*;
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::programs_vm::{GitLineVm, TRY_AGAIN_IN_SETTINGS_TEXT};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::intent::{AgentDefaults, IntentState, Phase};
+use helmsmith_protocol::limits::{
     Hold, Limits, LimitsStatus, MemoryReading, PlanNote, PlanStatus, PlanWindow, GIB,
 };
-use smithagents_core::program::{HoldReason, ProgramState};
-use smithagents_core::sign_ins::{SignInChoice, SignInHoldReason, SignInsOverview};
+use helmsmith_protocol::program::{HoldReason, ProgramState};
+use helmsmith_protocol::sign_ins::{SignInChoice, SignInHoldReason, SignInsOverview};
 
 /// The design's moment: Saturday 2026-11-28, on a machine five hours behind
 /// UTC.

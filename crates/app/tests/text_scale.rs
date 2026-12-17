@@ -30,52 +30,52 @@ use gpui_kit::{
     point, px, size, AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext,
     WindowHandle,
 };
-use smithagents_app::agent_tools_vm::{AgentTool, CHANGES_CUT, COPY_TIMED_OUT, NO_CHANGES};
-use smithagents_app::layout_store::{
+use helmsmith_app::agent_tools_vm::{AgentTool, CHANGES_CUT, COPY_TIMED_OUT, NO_CHANGES};
+use helmsmith_app::layout_store::{
     status_bar_height, title_bar_height, DEFAULT_RIGHT_DOCK_SIZE, MIN_DOCK_SIZE,
 };
-use smithagents_app::link::{AgentCommands, LinkError};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{ShellOptions, CHANGED_FILES_PANEL, LEFT_PANE_ID, SETTINGS_PANEL};
-use smithagents_app::shell_state::ShellState;
-use smithagents_app::update::{UpdateState, Updater};
-use smithagents_app::view_models::{
+use helmsmith_app::link::{AgentCommands, LinkError};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::{ShellOptions, CHANGED_FILES_PANEL, LEFT_PANE_ID, SETTINGS_PANEL};
+use helmsmith_app::shell_state::ShellState;
+use helmsmith_app::update::{UpdateState, Updater};
+use helmsmith_app::view_models::{
     center_rect, AgentMark, DotFill, LeftPaneMode, StatusMessage, MAKING_COPIES_TEXT,
     NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
 };
-use smithagents_app::views::agent_tools::{CHANGED_FILES_COPY_ID, CHANGED_FILES_COPY_NOTE_ID};
-use smithagents_app::views::agents::{
+use helmsmith_app::views::agent_tools::{CHANGED_FILES_COPY_ID, CHANGED_FILES_COPY_NOTE_ID};
+use helmsmith_app::views::agents::{
     agent_mark_id, agent_marker_id, agent_name_id, agent_program_id, agent_row_id, AGENT_CARD_ID,
     LEFT_PANE_CONTENT_ID, NEW_AGENT_ID, NEW_AGENT_NOTE_ID, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
-use smithagents_app::views::chat_panel::chat_content_id;
-use smithagents_app::views::intents::{
+use helmsmith_app::views::chat_panel::chat_content_id;
+use helmsmith_app::views::intents::{
     also_works_in_item_id, intent_card_id, CARD_META_ID, CREATE_SCREEN_ID, DETAIL_SCROLL_ID,
     INTENTS_NEW_ID, INTENT_LIST_ID,
 };
-use smithagents_app::views::rail::RailEntry;
-use smithagents_app::views::settings::{
+use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::views::settings::{
     picture_half_id, picture_part_id, repo_meta_copy_id, PicturePart, THEME_OPTIONS_ID,
 };
-use smithagents_app::views::status_bar::{STATUS_BAR_ID, STATUS_TEXT_ID, STATUS_VERSION_ID};
-use smithagents_app::views::status_dot::dot_look_id;
-use smithagents_app::views::tab_strip::{tab_id, tab_title_id};
-use smithagents_app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID, UPDATE_CHIP_ID};
-use smithagents_app::working_copies_vm::{meta_row_label, META_HOLDS_A_COPY};
-use smithagents_app::workspaces::RuntimeShape;
-use smithagents_center_host::PixelRect;
-use smithagents_core::agent::{
+use helmsmith_app::views::status_bar::{STATUS_BAR_ID, STATUS_TEXT_ID, STATUS_VERSION_ID};
+use helmsmith_app::views::status_dot::dot_look_id;
+use helmsmith_app::views::tab_strip::{tab_id, tab_title_id};
+use helmsmith_app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID, UPDATE_CHIP_ID};
+use helmsmith_app::working_copies_vm::{meta_row_label, META_HOLDS_A_COPY};
+use helmsmith_app::workspaces::RuntimeShape;
+use helmsmith_center_host::PixelRect;
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentCopy, AgentProgram, DeliverAnswer, Isolation, Repo,
 };
-use smithagents_core::agent_files::{
+use helmsmith_protocol::agent_files::{
     AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState,
 };
-use smithagents_core::feedback::FeedbackSettings;
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::intent::{AgentDefaults, Intent, IntentState, Phase};
-use smithagents_core::program::{HoldReason, ProgramState};
-use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind};
-use smithagents_theme::tokens::Appearance;
+use helmsmith_protocol::feedback::FeedbackSettings;
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::intent::{AgentDefaults, Intent, IntentState, Phase};
+use helmsmith_protocol::program::{HoldReason, ProgramState};
+use helmsmith_protocol::sandbox::{AgentSandbox, SandboxChoice, SandboxKind};
+use helmsmith_theme::tokens::Appearance;
 
 /// The largest text scale the design tokens allow.
 const LARGEST: f64 = 1.5;

@@ -11,14 +11,14 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use serde_json::json;
-use smithagents_client::{Client, ClientError, EventStreamError, SpawnOptions};
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::daemon::read_lockfile;
-use smithagents_core::event::Event;
-use smithagents_core::sign_ins::{
+use helmsmith_client::{Client, ClientError, EventStreamError, SpawnOptions};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::daemon::read_lockfile;
+use helmsmith_protocol::event::Event;
+use helmsmith_protocol::sign_ins::{
     SignIn, SignInChoice, SignInHoldReason, SignInState, SignInsOverview,
 };
+use serde_json::json;
 
 use common::{
     chmod, daemon_bin, ensure_ready, fake_claude, no_agy_or_codex, shell_script, stop_daemon,

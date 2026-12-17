@@ -2,27 +2,27 @@
 //! runs and finds, and (Task 7) when the daemon checks it.
 mod common;
 
-use smithagents_core::agent::{Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl};
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::intent::{AgentDefaults, ContainerSettings, IsolationSettings};
-use smithagents_core::palette::palette;
-use smithagents_core::program::{ContainerEngineStatus, EngineState, ImageState, ImageStatus};
-use smithagents_plugin_host::{CommandOverride, OverrideTo};
-use smithagents_server::engine::call::{call, call_with_input, CallFailed, Input, CALL_TIMEOUT};
-use smithagents_server::engine::check::{
+use helmsmith_plugin_host::{CommandOverride, OverrideTo};
+use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl};
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::intent::{AgentDefaults, ContainerSettings, IsolationSettings};
+use helmsmith_protocol::palette::palette;
+use helmsmith_protocol::program::{ContainerEngineStatus, EngineState, ImageState, ImageStatus};
+use helmsmith_server::engine::call::{call, call_with_input, CallFailed, Input, CALL_TIMEOUT};
+use helmsmith_server::engine::check::{
     check_engine, image_missing, BUILT_IMAGE, GUARDED, NOT_INSTALLED, NOT_RUNNING,
 };
-use smithagents_server::engine::container::{
+use helmsmith_server::engine::container::{
     home_label, one_shot_args, volume_ls_args, ContainerNames, Labels, PUSH_SCRIPT, SETUP_SCRIPT,
 };
-use smithagents_server::engine::guard::ContainerGuard;
-use smithagents_server::engine::image::{build_args, DOCKERFILE};
-use smithagents_server::engine::lookup::{EngineFile, EngineLookup};
-use smithagents_server::engine::{
+use helmsmith_server::engine::guard::ContainerGuard;
+use helmsmith_server::engine::image::{build_args, DOCKERFILE};
+use helmsmith_server::engine::lookup::{EngineFile, EngineLookup};
+use helmsmith_server::engine::{
     sweep_after_read, sweep_at_start, BuildEnd, ContainerEngine, SweepFailed, Swept,
 };
-use smithagents_server::store::{ContainerAgentIds, Store, StoreError};
-use smithagents_test_support::FakeDocker;
+use helmsmith_server::store::{ContainerAgentIds, Store, StoreError};
+use helmsmith_test_support::FakeDocker;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -80,7 +80,7 @@ fn the_file_is_the_flag_s_else_the_folders_and_under_the_guard_the_flag_s_only()
     );
     let plain = tmp.path().join("plain-docker");
     std::fs::copy(fake.file(), &plain).unwrap();
-    smithagents_test_support::chmod(&plain, 0o644);
+    helmsmith_test_support::chmod(&plain, 0o644);
     assert!(
         EngineLookup::new(Vec::new(), flag(&plain), true).file()
             == EngineFile::FlagUnusable(plain.clone())
@@ -106,7 +106,7 @@ async fn under_the_guard_docker_named_by_the_flag_is_never_looked_up() {
     let bin = tmp.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let marker = tmp.path().join("ran");
-    let docker = smithagents_test_support::shell_script(
+    let docker = helmsmith_test_support::shell_script(
         &bin.join("docker"),
         &format!("echo ran > '{}'", marker.display()),
     );
@@ -117,7 +117,7 @@ async fn under_the_guard_docker_named_by_the_flag_is_never_looked_up() {
         })
     };
     // `podman` is another command a flag can name: under the guard it is never looked up either.
-    let podman = smithagents_test_support::shell_script(
+    let podman = helmsmith_test_support::shell_script(
         &bin.join("podman"),
         &format!("echo ran > '{}'", marker.display()),
     );
@@ -292,7 +292,7 @@ async fn a_file_that_cannot_start_is_not_installed_from_the_folders_and_unusable
         "#!/nonexistent/sh\n[ -z \"$STAND_IN_WARM_UP\" ] || exit 0\n",
     )
     .unwrap();
-    smithagents_test_support::chmod(&docker, 0o755);
+    helmsmith_test_support::chmod(&docker, 0o755);
     let from_folders = check_engine(
         &EngineLookup::new(vec![bin], None, false),
         BUILT_IMAGE,
@@ -1251,7 +1251,7 @@ async fn a_one_shot_retried_after_one_given_up_starts_after_the_removal() {
         "M='{}'\ncase \"$1\" in\nrm) sleep 1; rm -f \"$M\" ;;\nrun) [ ! -e \"$M\" ] || exit 125; : > \"$M\" ;;\nesac",
         marker.display()
     );
-    let file = smithagents_test_support::shell_script(&tmp.path().join("docker"), &body);
+    let file = helmsmith_test_support::shell_script(&tmp.path().join("docker"), &body);
     let store = Store::open_in_memory()
         .await
         .unwrap_or_else(|e| panic!("store: {e}"));
@@ -1283,7 +1283,7 @@ fn listing_engine(dir: &Path, ps_out: &str, volume_fails: bool) -> (ContainerEng
         "echo \"$*\" >> '{}'\ncase \"$1\" in\nps) {ps_out} ;;\nrm) shift 2; printf '%s\\n' \"$@\" ;;\nvolume) {volume} ;;\nesac",
         log.display()
     );
-    let file = smithagents_test_support::shell_script(&dir.join("docker"), &body);
+    let file = helmsmith_test_support::shell_script(&dir.join("docker"), &body);
     let store = futures::executor::block_on(Store::open_in_memory())
         .unwrap_or_else(|e| panic!("store: {e}"));
     (
@@ -1330,7 +1330,7 @@ async fn a_listing_cut_at_its_cap_drops_its_last_line() {
 async fn an_owed_sweep_whose_listing_was_cut_keeps_its_mark() {
     let tmp = tempfile::tempdir().unwrap();
     let body = "case \"$1\" in\nps) i=0; while [ $i -lt 400 ]; do printf 'container-%07d\\n' $i; i=$((i+1)); done ;;\nrm) shift 2; printf '%s\\n' \"$@\" ;;\nesac";
-    let file = smithagents_test_support::shell_script(&tmp.path().join("docker"), body);
+    let file = helmsmith_test_support::shell_script(&tmp.path().join("docker"), body);
     let store = Store::open_in_memory()
         .await
         .unwrap_or_else(|e| panic!("store: {e}"));
@@ -1393,7 +1393,7 @@ async fn a_call_with_input_hands_its_bytes_and_cuts_its_line_where_told() {
         "-c",
         "printf '%0400d' 0 >&2; exit 1",
     ]);
-    let cut = |c: &smithagents_server::engine::call::Called| {
+    let cut = |c: &helmsmith_server::engine::call::Called| {
         c.last_line.as_ref().map(|l| l.chars().count())
     };
     let at_300 = call_with_input(

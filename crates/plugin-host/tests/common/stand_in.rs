@@ -6,8 +6,8 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use helmsmith_plugin_host::{build_target, MiseRelease};
 use sha2::{Digest, Sha256};
-use smithagents_plugin_host::{build_target, MiseRelease};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 

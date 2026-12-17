@@ -8,10 +8,10 @@
 mod common;
 
 use common::monitors::{alert, monitor};
-use smithagents_app::alert_notice_vm::{
+use helmsmith_app::alert_notice_vm::{
     notice_of, os_notices, status_line, MAX_OS_NOTICES, MORE_TITLE, OS_NOTICE_BODY_CHARS,
 };
-use smithagents_core::monitor::{Alert, AlertLevel, AlertRecord, Monitor};
+use helmsmith_protocol::monitor::{Alert, AlertLevel, AlertRecord, Monitor};
 
 fn alert_with(level: AlertLevel, message: &str) -> Alert {
     let mut a = alert(1, "m1");

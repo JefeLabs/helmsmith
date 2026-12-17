@@ -35,35 +35,35 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     point, px, App, Background, Entity, Subscription, TestAppContext, Window, WindowHandle,
 };
-use smithagents_app::chat_vm::{status_sentence, WORKING};
-use smithagents_app::link::LinkError;
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::{ChatsEvent, ChatsState};
-use smithagents_app::tabs::SharedHost;
-use smithagents_app::theme_adapter::srgb_to_hsla;
-use smithagents_app::view_models::{state_dot, DotFill, StateKind};
-use smithagents_app::views::center::EMPTY_HINT_ID;
-use smithagents_app::views::chat::{
+use helmsmith_app::chat_vm::{status_sentence, WORKING};
+use helmsmith_app::link::LinkError;
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::{ChatsEvent, ChatsState};
+use helmsmith_app::tabs::SharedHost;
+use helmsmith_app::theme_adapter::srgb_to_hsla;
+use helmsmith_app::view_models::{state_dot, DotFill, StateKind};
+use helmsmith_app::views::center::EMPTY_HINT_ID;
+use helmsmith_app::views::chat::{
     message_row_id, mode_mark_id, notice_mark_id, notice_text_id, ChatView, CHAT_DETAIL_ID,
     CHAT_EMPTY_FIRST_ID, CHAT_EMPTY_SECOND_ID, CHAT_ID, CHAT_LIVE_ID, CHAT_RING_ID, CHAT_STATUS_ID,
     CHAT_TITLE_ID, CHAT_WORKING_ID, COMPOSER_EFFORT_ID, COMPOSER_MODEL_ID,
 };
-use smithagents_app::views::chat_panel::chat_content_id;
-use smithagents_app::views::status_dot::dot_look_id;
-use smithagents_app::workspaces::RuntimeShape;
-use smithagents_center_host::{CenterTabHost, RecordingHost};
-use smithagents_client::ReplyChunk;
-use smithagents_core::agent::{
+use helmsmith_app::views::chat_panel::chat_content_id;
+use helmsmith_app::views::status_dot::dot_look_id;
+use helmsmith_app::workspaces::RuntimeShape;
+use helmsmith_center_host::{CenterTabHost, RecordingHost};
+use helmsmith_client::ReplyChunk;
+use helmsmith_protocol::agent::{
     Agent, AgentProgram, AgentState, ChatMessage, Effort, Role, TurnMode, KEY_SOURCE_NOTICE,
     SETTINGS_KEY_NOTICE,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::AgentId;
-use smithagents_core::intent::{AgentDefaults, ProgramDefaults};
-use smithagents_core::parts::NoticeSeverity;
-use smithagents_core::program::{HoldReason, ProgramState, ProgramStatus};
-use smithagents_theme::regions::Part;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::intent::{AgentDefaults, ProgramDefaults};
+use helmsmith_protocol::parts::NoticeSeverity;
+use helmsmith_protocol::program::{HoldReason, ProgramState, ProgramStatus};
+use helmsmith_theme::regions::Part;
 
 /// A reply's chunks, as the test sends them.
 type Reply = UnboundedSender<Result<ReplyChunk, LinkError>>;

@@ -9,14 +9,14 @@ use common::action_runs::{
     in_batch, local_command, proposed, refused, run_id, running, RUN_TIME,
 };
 use common::tools::github_status;
-use smithagents_app::action_runs::NewsKind;
-use smithagents_app::action_runs_vm::{
+use helmsmith_app::action_runs::NewsKind;
+use helmsmith_app::action_runs_vm::{
     action_label, changes_button_label, changes_of_text, handed_over_text, notice, record_text,
     run_notice, run_rows, said, says, RunNotice, RunStatus, DETAILS_LABEL, NO_RUNS_TEXT,
     PLUGIN_TEXT, RESOURCE_TEXT, REVIEW_LABEL, RUNS_UNREAD_TEXT, SENTENCE_BREAK, SHOW_OLDER_LABEL,
 };
-use smithagents_app::model::{Action, ShellModel};
-use smithagents_core::action::ActionRun;
+use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_protocol::action::ActionRun;
 
 fn run_time() -> DateTime<Utc> {
     RUN_TIME.parse().unwrap()
@@ -226,7 +226,8 @@ fn a_run_that_is_open_or_planless_or_not_started_says_nothing_was_handed_over() 
         "the service answered 500 to request 2 of 3",
         2,
     );
-    if let Some(smithagents_core::action::RunPlan::Requests { requests, .. }) = &mut several.plan {
+    if let Some(helmsmith_protocol::action::RunPlan::Requests { requests, .. }) = &mut several.plan
+    {
         let first = requests[0].clone();
         *requests = vec![first.clone(), first.clone(), first];
     }
@@ -472,7 +473,7 @@ fn the_changes_button_counts_what_awaits_and_changes_names_the_runtimes_daemon()
 
 #[test]
 fn the_labels_and_texts_of_the_list_are_the_designs() {
-    use smithagents_app::action_runs_vm::{review_all_label, CHANGES_LABEL};
+    use helmsmith_app::action_runs_vm::{review_all_label, CHANGES_LABEL};
     assert_eq!(CHANGES_LABEL, "Changes");
     assert_eq!(review_all_label(2), "Review all 2…");
     assert_eq!(SHOW_OLDER_LABEL, "Show older");

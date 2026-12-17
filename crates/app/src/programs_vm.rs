@@ -11,14 +11,14 @@
 use std::fmt;
 
 use chrono::{DateTime, Utc};
-use smithagents_core::agent::{AgentProgram, Effort};
-use smithagents_core::intent::{AgentDefaults, ProgramDefaults, ProgramSettings};
-use smithagents_core::limits::LimitsStatus;
-use smithagents_core::plugin::{InstallItem, InstallPlan};
-use smithagents_core::program::{
+use helmsmith_protocol::agent::{AgentProgram, Effort};
+use helmsmith_protocol::intent::{AgentDefaults, ProgramDefaults, ProgramSettings};
+use helmsmith_protocol::limits::LimitsStatus;
+use helmsmith_protocol::plugin::{InstallItem, InstallPlan};
+use helmsmith_protocol::program::{
     GitState, GitStatus, HoldReason, ProgramState, ProgramStatus, ProgramsStatus,
 };
-use smithagents_core::sign_ins::{SignInKind, SignInsOverview};
+use helmsmith_protocol::sign_ins::{SignInKind, SignInsOverview};
 
 use crate::chat_vm::{program_effort_menu, program_model_menu, Menu};
 use crate::limits_vm::{at_text, moment_text, LocalZone};

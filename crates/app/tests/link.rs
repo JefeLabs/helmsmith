@@ -16,32 +16,32 @@ use common::remote::{
     FakeRemote, Forwards, ScriptedRemote, Switch, READY_PATIENCE,
 };
 use common::{daemon_bin, fake_claude, init_repo, KillPidFile, TestHome};
-use smithagents_app::link::{
+use helmsmith_app::link::{
     DaemonLink, DaemonPlace, IntentCommands, LinkConfig, LinkError, LinkErrorKind, LinkFailure,
     SecretCommands,
 };
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::view_models::{banner_text, repo_error_text};
-use smithagents_client::remote::{
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::view_models::{banner_text, repo_error_text};
+use helmsmith_client::remote::{
     DaemonFound, ForwardReason, PathInUse, Remote, RemoteError, SshRemote,
 };
-use smithagents_client::{Client, ClientError, SpawnOptions};
-use smithagents_core::agent::{AddSourceControl, AgentState, Isolation, Repo};
-use smithagents_core::daemon::{
+use helmsmith_client::{Client, ClientError, SpawnOptions};
+use helmsmith_protocol::agent::{AddSourceControl, AgentState, Isolation, Repo};
+use helmsmith_protocol::daemon::{
     lockfile_path, read_lockfile, DaemonInfo, DaemonVersion, HostInfo, TlsEndpoint,
 };
-use smithagents_core::event::EventKind;
-use smithagents_core::feedback::FeedbackSettings;
-use smithagents_core::ids::IntentId;
-use smithagents_core::intent::{
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::feedback::FeedbackSettings;
+use helmsmith_protocol::ids::IntentId;
+use helmsmith_protocol::intent::{
     AgentDefaults, CreateIntentRequest, Intent, IntentKind, IntentState, SeedInput,
 };
-use smithagents_core::limits::{Limits, LimitsStatus};
-use smithagents_core::plugin::{PluginState, PluginStatus, ToolInfo};
-use smithagents_core::secrets::{
+use helmsmith_protocol::limits::{Limits, LimitsStatus};
+use helmsmith_protocol::plugin::{PluginState, PluginStatus, ToolInfo};
+use helmsmith_protocol::secrets::{
     FileState, PointerInput, SecretOrigin, SecretState, SecretsOverview,
 };
-use smithagents_core::{PROTOCOL, VERSION};
+use helmsmith_protocol::{PROTOCOL, VERSION};
 use tokio::sync::mpsc::Receiver;
 
 const WAIT: Duration = Duration::from_secs(20);
@@ -454,7 +454,7 @@ async fn a_plugin_event_is_followed_by_the_tools_the_daemon_lists() {
 
 #[tokio::test]
 async fn another_client_s_vocabulary_change_brings_the_plugin_s_fields_again() {
-    use smithagents_core::overrides::VocabularyOverrides;
+    use helmsmith_protocol::overrides::VocabularyOverrides;
 
     let home = TestHome::new();
     let (_link, mut rx) = connected_ticking(&home).await;
@@ -474,8 +474,8 @@ async fn another_client_s_vocabulary_change_brings_the_plugin_s_fields_again() {
 
 #[tokio::test]
 async fn a_save_of_this_app_brings_its_fields_through_the_plugin_event() {
-    use smithagents_app::link::{VocabularyCommands, VocabularySaved};
-    use smithagents_core::overrides::VocabularyOverrides;
+    use helmsmith_app::link::{VocabularyCommands, VocabularySaved};
+    use helmsmith_protocol::overrides::VocabularyOverrides;
 
     // The app's own save reads no status: the fields come because the daemon
     // published `plugin_updated` before it answered, on the one road every
@@ -1247,7 +1247,7 @@ fn remote_config(remote: Arc<dyn Remote>) -> LinkConfig {
 /// A remote whose every check fails with one error, and which notes when
 /// each check was asked.
 struct FailingChecks {
-    config: smithagents_client::remote::RemoteConfig,
+    config: helmsmith_client::remote::RemoteConfig,
     error: RemoteError,
     asked: std::sync::Mutex<Vec<Instant>>,
 }
@@ -1269,13 +1269,13 @@ impl FailingChecks {
 }
 
 impl Remote for FailingChecks {
-    fn config(&self) -> &smithagents_client::remote::RemoteConfig {
+    fn config(&self) -> &helmsmith_client::remote::RemoteConfig {
         &self.config
     }
 
     fn check(
         &self,
-    ) -> futures::future::BoxFuture<'_, Result<smithagents_client::remote::CheckReport, RemoteError>>
+    ) -> futures::future::BoxFuture<'_, Result<helmsmith_client::remote::CheckReport, RemoteError>>
     {
         self.asked.lock().unwrap().push(Instant::now());
         let error = self.error.clone();
@@ -1288,22 +1288,21 @@ impl Remote for FailingChecks {
 
     fn route(
         &self,
-    ) -> futures::future::BoxFuture<'_, Result<smithagents_client::remote::Route, RemoteError>>
-    {
+    ) -> futures::future::BoxFuture<'_, Result<helmsmith_client::remote::Route, RemoteError>> {
         unreachable!("no check passes")
     }
 
     fn forward(
         &self,
         _remote_port: u16,
-    ) -> futures::future::BoxFuture<'_, Result<smithagents_client::remote::Forward, RemoteError>>
+    ) -> futures::future::BoxFuture<'_, Result<helmsmith_client::remote::Forward, RemoteError>>
     {
         unreachable!("no check passes")
     }
 
     fn copy<'a>(
         &'a self,
-        _bundle: &'a smithagents_client::remote::Bundle,
+        _bundle: &'a helmsmith_client::remote::Bundle,
         _expected: &'a DaemonVersion,
         _progress: &'a (dyn Fn(u64) + Send + Sync),
     ) -> futures::future::BoxFuture<'a, Result<(), RemoteError>> {
@@ -1320,7 +1319,7 @@ impl Remote for FailingChecks {
 
     fn log(
         &self,
-    ) -> futures::future::BoxFuture<'_, Result<smithagents_client::remote::DaemonLog, RemoteError>>
+    ) -> futures::future::BoxFuture<'_, Result<helmsmith_client::remote::DaemonLog, RemoteError>>
     {
         unreachable!("the link reads no log")
     }
@@ -1328,7 +1327,7 @@ impl Remote for FailingChecks {
     fn check_machine<'a>(
         &'a self,
         _connected: &'a (dyn Fn() + Send + Sync),
-    ) -> futures::future::BoxFuture<'a, Result<smithagents_client::remote::MachineCheck, RemoteError>>
+    ) -> futures::future::BoxFuture<'a, Result<helmsmith_client::remote::MachineCheck, RemoteError>>
     {
         unreachable!("the link does not check the machine")
     }
@@ -1567,7 +1566,7 @@ async fn final_failures_stop_the_link_and_transient_ones_retry() {
     // What the check answers, what the start answers, the sentence, its
     // kind, and all that is ever asked.
     type Case = (
-        Result<smithagents_client::remote::CheckReport, RemoteError>,
+        Result<helmsmith_client::remote::CheckReport, RemoteError>,
         Option<Result<DaemonInfo, RemoteError>>,
         String,
         LinkErrorKind,
@@ -2455,9 +2454,9 @@ async fn a_link_dropped_during_a_connect_leaves_nothing_behind() {
 
 #[tokio::test]
 async fn the_run_commands_reach_the_daemons_routes() {
-    use smithagents_app::link::ToolCommands;
-    use smithagents_core::action::{RunApproval, RunFilter, StartRunsRequest};
-    use smithagents_core::ids::{ActionBatchId, ActionRunId};
+    use helmsmith_app::link::ToolCommands;
+    use helmsmith_protocol::action::{RunApproval, RunFilter, StartRunsRequest};
+    use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
 
     let home = TestHome::new();
     let (link, _rx) = connected(&home).await;
@@ -2536,8 +2535,8 @@ async fn the_run_commands_reach_the_daemons_routes() {
 
 #[tokio::test]
 async fn the_vocabulary_and_link_commands_reach_the_daemons_routes() {
-    use smithagents_app::link::{ToolCommands, VocabularyCommands, VocabularySaved};
-    use smithagents_core::overrides::{PluginVocabulary, VocabularyOverrides};
+    use helmsmith_app::link::{ToolCommands, VocabularyCommands, VocabularySaved};
+    use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
 
     let home = TestHome::new();
     let (link, _rx) = connected(&home).await;
@@ -2609,8 +2608,8 @@ async fn the_vocabulary_and_link_commands_reach_the_daemons_routes() {
 
 #[tokio::test]
 async fn a_save_over_a_set_changed_meanwhile_sends_nothing() {
-    use smithagents_app::link::{VocabularyCommands, VocabularySaved};
-    use smithagents_core::overrides::{PluginVocabulary, VocabularyOverrides};
+    use helmsmith_app::link::{VocabularyCommands, VocabularySaved};
+    use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
 
     let home = TestHome::new();
     let (link, _rx) = connected(&home).await;

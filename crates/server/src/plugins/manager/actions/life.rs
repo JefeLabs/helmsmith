@@ -31,9 +31,9 @@ use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use futures::FutureExt;
-use smithagents_core::action::{ActionRun, RunState, StepKind};
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::ActionRunId;
+use helmsmith_protocol::action::{ActionRun, RunState, StepKind};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::ActionRunId;
 use tokio::time::{Instant, MissedTickBehavior};
 
 use super::{cut_short, end, CutShort, NothingDone};

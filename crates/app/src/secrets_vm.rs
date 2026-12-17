@@ -33,9 +33,9 @@
 //! refused ([`name_problem`]), since the daemon's set would replace that
 //! variable's pointer without a word.
 
-use smithagents_client::ClientError;
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::secrets::{
+use helmsmith_client::ClientError;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::secrets::{
     assigns_sign_in, AgentVariable, FileState, PluginSecrets, PointerInput, ProviderInfo,
     SecretOrigin, SecretState, SecretStatus, SecretsOverview, SignInRule, UnusedEntry,
     CLAUDE_CODE_SIGN_IN,

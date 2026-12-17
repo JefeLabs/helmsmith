@@ -115,8 +115,8 @@ use std::sync::Arc;
 
 use aho_corasick::{AhoCorasick, AhoCorasickKind, MatchKind};
 use futures::stream::{self, BoxStream, StreamExt};
+use helmsmith_plugin_host::Secret;
 use serde_json::{Map, Value};
-use smithagents_plugin_host::Secret;
 
 use super::AgentEnv;
 use crate::harness::run::STDERR_TAIL;
@@ -1424,12 +1424,12 @@ mod tests {
     use futures::executor::block_on;
     use futures::stream::{self, BoxStream, StreamExt};
     use futures::FutureExt;
-    use serde_json::{json, Map, Value};
-    use smithagents_core::limits::{PlanStatus, RateLimitReading, TurnUsage};
-    use smithagents_core::parts::{
+    use helmsmith_plugin_host::Secret;
+    use helmsmith_protocol::limits::{PlanStatus, RateLimitReading, TurnUsage};
+    use helmsmith_protocol::parts::{
         EntryMeta, EntryStatus, FoldMeta, PlanEntry, PlanForm, PlanPart, Priority, ToolKind,
     };
-    use smithagents_plugin_host::Secret;
+    use serde_json::{json, Map, Value};
 
     use super::*;
     use crate::harness::run::{keep_line, tail_of, STDERR_TAIL};

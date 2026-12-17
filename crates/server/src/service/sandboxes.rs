@@ -8,13 +8,13 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use futures::FutureExt;
-use smithagents_core::agent::{
+use helmsmith_protocol::agent::{
     next_agent_name, next_color, Agent, AgentProgram, AgentState, Isolation, Repo,
     MAX_BRANCH_BYTES, PLANETS,
 };
-use smithagents_core::ids::{AgentId, MessageId, RepoId, WorkSessionId, WorkingCopyId};
-use smithagents_core::parts::NoticeSeverity;
-use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind};
+use helmsmith_protocol::ids::{AgentId, MessageId, RepoId, WorkSessionId, WorkingCopyId};
+use helmsmith_protocol::parts::NoticeSeverity;
+use helmsmith_protocol::sandbox::{AgentSandbox, SandboxChoice, SandboxKind};
 
 use super::agents::{agent_branch, Placed};
 use super::containers::{refuse, Making, DAEMON_STOPPING};

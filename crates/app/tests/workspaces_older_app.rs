@@ -10,12 +10,12 @@ mod older_app;
 use std::fs;
 use std::path::Path;
 
-use serde_json::{json, Value};
-use smithagents_app::workspaces::{
+use helmsmith_app::workspaces::{
     Place, RemoveRefused, RuntimeEntry, RuntimeId, RuntimeRef, SshRuntime, Workspace, WorkspaceId,
     WorkspaceList, WorkspacesStore, WORKSPACES_FILE,
 };
-use smithagents_client::remote::Destination;
+use helmsmith_client::remote::Destination;
+use serde_json::{json, Value};
 
 /// Studio's id.
 const STUDIO: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";

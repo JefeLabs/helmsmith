@@ -10,19 +10,19 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use common::remote::{FakeRemote, READY_PATIENCE};
-use serde_json::{json, Value};
-use smithagents_app::link::{DaemonLink, DaemonPlace};
-use smithagents_app::model::{Action, Connection};
-use smithagents_app::workspaces::{
+use helmsmith_app::link::{DaemonLink, DaemonPlace};
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::workspaces::{
     make_workspace_folder, save_for_switch, sign_in_folders, workspace_folder, DataPathChoice,
     Kept, LoadedList, Place, Runtime, RuntimeEntry, RuntimeId, SignInFolders, SshRuntime,
     Workspace, WorkspaceId, WorkspaceList, WorkspacesStore, BUILT_IN_NAME, LIST_READ_ONLY_TEXT,
     LIST_SET_ASIDE_TEXT, SET_ASIDE_FILE, WORKSPACES_FILE,
 };
-use smithagents_app::{shell_options, AppConfig};
-use smithagents_client::remote::{Destination, HttpsListen, RemoteHome};
-use smithagents_core::agent::Isolation;
-use smithagents_core::daemon::read_lockfile;
+use helmsmith_app::{shell_options, AppConfig};
+use helmsmith_client::remote::{Destination, HttpsListen, RemoteHome};
+use helmsmith_protocol::agent::Isolation;
+use helmsmith_protocol::daemon::read_lockfile;
+use serde_json::{json, Value};
 
 const A: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";
 const B: &str = "0d3f8a52-9a4e-4f1b-8c2d-5e6f7a8b9c0d";

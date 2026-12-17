@@ -39,34 +39,34 @@ use gpui_kit::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, TestAppContext,
     WindowHandle,
 };
-use smithagents_app::call_vm::{
+use helmsmith_app::call_vm::{
     preview_failed_text, start_silent_text, start_text, FILE_TEXT, HIDDEN_MESSAGE_TEXT,
     OPERATION_CHANGED_TEXT, OPERATION_GONE_TEXT, READ_AGAIN_TEXT,
 };
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::operations::OperationsRead;
-use smithagents_app::operations_vm::{records_target, CalledOn};
-use smithagents_app::record_actions_vm::{
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::operations::OperationsRead;
+use helmsmith_app::operations_vm::{records_target, CalledOn};
+use helmsmith_app::record_actions_vm::{
     AGENT_STARTED_TEXT, AGENT_STARTED_TITLE, INTENT_CREATED_TEXT, INTENT_CREATED_TITLE,
 };
-use smithagents_app::sheet_vm::CLOSE_LABEL;
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::{ChromeEvent, ShellServices, ShellState};
-use smithagents_app::table_vm::LOADING_TEXT;
-use smithagents_app::view_models::{
+use helmsmith_app::sheet_vm::CLOSE_LABEL;
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::{ChromeEvent, ShellServices, ShellState};
+use helmsmith_app::table_vm::LOADING_TEXT;
+use helmsmith_app::view_models::{
     CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT, SET_COPY_TIMEOUT,
 };
-use smithagents_app::views::alerts_watch::REREAD_GAP;
-use smithagents_app::views::call_sheet::{
+use helmsmith_app::views::alerts_watch::REREAD_GAP;
+use helmsmith_app::views::call_sheet::{
     self, message_line_id, CallRequest, CALL_CANCEL_ID, CALL_FILE_ID, CALL_HIDDEN_ID,
     CALL_LEFT_OUT_ID, CALL_MESSAGE_ID, CALL_NOTICE_ID, CALL_NOTICE_TITLE_ID, CALL_ON_ID,
     CALL_READ_AGAIN_ID, CALL_RECORDS_ID, CALL_REPOSITORY_ID, CALL_SAID_ID, CALL_SHEET_ID,
     CALL_SHEET_TITLE_ID, CALL_START_ID, CALL_START_TEXT_ID, CALL_TRY_AGAIN_ID,
 };
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::{AgentId, IntentId};
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::{AgentId, IntentId};
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::prompt_operation::{
     CallStarter, CallState, OperationCall, OperationOutcome, OperationScope, PromptOperation,
 };
 

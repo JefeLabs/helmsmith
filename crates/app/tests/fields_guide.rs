@@ -10,11 +10,11 @@
 
 use std::path::PathBuf;
 
-use smithagents_app::fields_vm::{
+use helmsmith_app::fields_vm::{
     fields_title, ADD_CAPTION, EDIT_FIELDS_LABEL, GIVE_CATEGORY_LABEL, GIVE_ROLE_LABEL,
     REMOVE_LABEL, SAVE_LABEL,
 };
-use smithagents_app::record_actions_vm::{OPEN_AGENT_LABEL, OPEN_INTENT_LABEL, START_AGENT_LABEL};
+use helmsmith_app::record_actions_vm::{OPEN_AGENT_LABEL, OPEN_INTENT_LABEL, START_AGENT_LABEL};
 
 /// The part's heading, and the anchor GitHub gives it.
 const PART: &str = "### Fields and links in the app";
@@ -27,7 +27,7 @@ const OLD_SENTENCES: [&str; 2] = [
 ];
 
 fn repository() -> PathBuf {
-    smithagents_test_support::repo_root().to_path_buf()
+    helmsmith_test_support::repo_root().to_path_buf()
 }
 
 fn guide(name: &str) -> String {

@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 use gpui_kit::RenderImage;
+use helmsmith_capture::{checked, CaptureError, Capturer, WindowTarget, WRONG_SIZE_CAPTURE};
 use image::RgbaImage;
-use smithagents_capture::{checked, CaptureError, Capturer, WindowTarget, WRONG_SIZE_CAPTURE};
 
 use super::annotation::Annotation;
 use super::draft::{

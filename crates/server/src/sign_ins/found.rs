@@ -3,9 +3,9 @@
 //! logging; nothing here holds anything, the service does with what these
 //! say.
 
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::program::HoldReason;
-use smithagents_core::sign_ins::{SignInChoice, TurnFound};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::program::HoldReason;
+use helmsmith_protocol::sign_ins::{SignInChoice, TurnFound};
 
 use super::assignment::parse_under;
 use super::claude::{expected_method, AuthMethod, Expected};

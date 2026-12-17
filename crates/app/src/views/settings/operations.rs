@@ -27,7 +27,7 @@ use gpui_kit::{
     ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
     TestSupportExt as _, Window,
 };
-use smithagents_core::prompt_operation::{PromptOperation, PromptOperationOrigin};
+use helmsmith_protocol::prompt_operation::{PromptOperation, PromptOperationOrigin};
 
 use super::radio_group::Paint;
 use crate::model::{Action, Connection};

@@ -9,8 +9,8 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use smithagents_plugin_host::LoadError;
-use smithagents_server::plugins::{discover, load_backend, Origin, PluginBackend};
+use helmsmith_plugin_host::LoadError;
+use helmsmith_server::plugins::{discover, load_backend, Origin, PluginBackend};
 
 /// The plugin `efforts`: its one command `work` and its resource `effort`.
 const EFFORTS: &str = r#"id = "efforts"

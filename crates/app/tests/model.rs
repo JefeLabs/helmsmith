@@ -5,21 +5,21 @@
 mod sign_ins_fixture;
 
 use chrono::{DateTime, Utc};
-use sign_ins_fixture::{one_row, overview, PRIVATE_VALUES};
-use smithagents_app::model::{Action, Connection, Effect, ShellModel};
-use smithagents_client::remote::{ForwardReason, PathInUse};
-use smithagents_core::agent::{
+use helmsmith_app::model::{Action, Connection, Effect, ShellModel};
+use helmsmith_client::remote::{ForwardReason, PathInUse};
+use helmsmith_protocol::agent::{
     Agent, AgentProgram, AgentState, Effort, Isolation, Repo, SourceControl,
 };
-use smithagents_core::daemon::HostInfo;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::limits::{
+use helmsmith_protocol::daemon::HostInfo;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::limits::{
     Hold, LimitsStatus, MachineStatus, PeriodUsage, PlanNote, PlanStatus, PlanWindow, UsageStatus,
 };
-use smithagents_core::palette::AgentColor;
-use smithagents_core::program::{EngineState, ProgramsStatus};
-use smithagents_core::secrets::SecretsOverview;
+use helmsmith_protocol::palette::AgentColor;
+use helmsmith_protocol::program::{EngineState, ProgramsStatus};
+use helmsmith_protocol::secrets::SecretsOverview;
+use sign_ins_fixture::{one_row, overview, PRIVATE_VALUES};
 
 fn t(min: u32) -> DateTime<Utc> {
     format!("2026-11-24T09:{min:02}:00Z").parse().unwrap()
@@ -346,11 +346,11 @@ fn an_answered_agent_changes_only_its_model_and_thinking() {
 
 #[test]
 fn ignored_kinds_advance_seq_only() {
-    use smithagents_core::agent::{ChatMessage, Role};
+    use helmsmith_protocol::agent::{ChatMessage, Role};
     let a = agent("A", 1);
     let mut m = with(&[&a]);
     let msg = ChatMessage {
-        id: smithagents_core::ids::MessageId::new(),
+        id: helmsmith_protocol::ids::MessageId::new(),
         agent_id: a.id,
         seq: 1,
         role: Role::User,

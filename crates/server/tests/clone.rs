@@ -7,12 +7,12 @@ use std::time::Duration;
 use common::clone::{
     credential, files_holding_token, Answer, Call, World, ADDRESS, BAD_HOOK, TOKEN, USER,
 };
-use smithagents_server::git::{
+use helmsmith_server::git::{
     clone_into, helper_config, prepare_clone, validate_repo, with_git_program, CloneError,
     CloneFolder, GitError, HooksOff,
 };
-use smithagents_server::secrets::GitCredential;
-use smithagents_test_support::shell_script;
+use helmsmith_server::secrets::GitCredential;
+use helmsmith_test_support::shell_script;
 
 /// The folder `name` of the world made, then steps 1 to 3 of its clone, through the world's
 /// stand-in.

@@ -3,9 +3,9 @@
 //! listing's own conditions, so the grammar has one meaning.
 
 use chrono::{DateTime, Utc};
+use helmsmith_plugin_protocol::{Filter, Item, Manifest, ResourceDecl, SortDir, SyncPage};
+use helmsmith_server::store::{ItemsQuery, Store, StoreError};
 use serde_json::{json, Value};
-use smithagents_plugin_protocol::{Filter, Item, Manifest, ResourceDecl, SortDir, SyncPage};
-use smithagents_server::store::{ItemsQuery, Store, StoreError};
 
 const AT: &str = "2026-11-26T10:00:00Z";
 const PLUGIN: &str = "p";

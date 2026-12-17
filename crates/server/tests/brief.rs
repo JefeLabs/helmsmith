@@ -1,12 +1,12 @@
 use chrono::Utc;
-use smithagents_core::feedback::{FeedbackOrigin, IdeaPackage};
-use smithagents_core::ids::{IntentId, ItemId, OperationCallId, QuestionId, RepoId};
-use smithagents_core::intent::{
+use helmsmith_protocol::feedback::{FeedbackOrigin, IdeaPackage};
+use helmsmith_protocol::ids::{IntentId, ItemId, OperationCallId, QuestionId, RepoId};
+use helmsmith_protocol::intent::{
     Answer, Content, Intent, IntentKind, IntentOrigin, IntentState, Item, ItemStatus,
     OperationCallOrigin, Phase, Question, QuestionOption, Seed, SeedSource,
 };
-use smithagents_core::plugin::RecordRef;
-use smithagents_server::brief::{
+use helmsmith_protocol::plugin::RecordRef;
+use helmsmith_server::brief::{
     box_session_append, compose, idea_instructions, sandbox_copy_opening, sandbox_session_append,
     session_append, set_append, CopyLine, DepSummary, Place, SetBrief, CONTAINER_SYSTEM_APPEND,
     DEPENDENCIES_IN_CONTAINER, DEPENDENCIES_IN_PLACE, DEPENDENCIES_IN_SANDBOX, EVIDENCE_TITLE,

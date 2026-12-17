@@ -38,48 +38,48 @@ use common::ui::allow_link_threads;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, Role, TestAppContext, WindowHandle};
-use serde_json::{json, Value};
-use smithagents_app::app_lock::LockState;
-use smithagents_app::app_root::AppRoot;
-use smithagents_app::app_root::AppRootOptions;
-use smithagents_app::app_root::ShellFactory;
-use smithagents_app::check_vm::{CheckTarget, EDIT_ON_OPEN_TEXT, ONE_OPERATION_TEXT};
-use smithagents_app::install_vm::{
+use helmsmith_app::app_lock::LockState;
+use helmsmith_app::app_root::AppRoot;
+use helmsmith_app::app_root::AppRootOptions;
+use helmsmith_app::app_root::ShellFactory;
+use helmsmith_app::check_vm::{CheckTarget, EDIT_ON_OPEN_TEXT, ONE_OPERATION_TEXT};
+use helmsmith_app::install_vm::{
     steps_vm, StepsContext, NOT_FOLLOWED_TEXT, RUNS_ELSEWHERE_TEXT, UNLOCKED_TEXT,
 };
-use smithagents_app::link::{LinkErrorKind, LinkFailure};
-use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::views::banner::BANNER_HINT_ID;
-use smithagents_app::views::status_bar::STATUS_MESSAGE_ID;
-use smithagents_app::views::workspaces::{
+use helmsmith_app::link::{LinkErrorKind, LinkFailure};
+use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::views::banner::BANNER_HINT_ID;
+use helmsmith_app::views::status_bar::STATUS_MESSAGE_ID;
+use helmsmith_app::views::workspaces::{
     check_line_id, runtime_menu_id, ADDRESS_INPUT_ID, CANCEL_FORM_ID, CHECK_AGAIN_ID,
     CHECK_BUTTON_ID, CHECK_ID, CHECK_RUNNING_ID, CHECK_TITLE_ID, CREATE_ID, DESTINATION_ERROR_ID,
     DESTINATION_INPUT_ID, FORM_BUSY_ID, HOME_INPUT_ID, NAME_INPUT_ID, NEW_WORKSPACE_ID,
     PANEL_CLOSE_ID, RUNTIME_NAME_INPUT_ID, WHERE_SSH_ID,
 };
-use smithagents_app::views::workspaces::{
+use helmsmith_app::views::workspaces::{
     log_line_id, LOG_CAPTION_ID, LOG_ERROR_ID, LOG_ID, LOG_NOTE_ID, LOG_READING_ID, LOG_TITLE_ID,
     STEPS_LOG_ID,
 };
-use smithagents_app::views::workspaces::{
+use helmsmith_app::views::workspaces::{
     step_row_id, workspace_choice_id, workspace_open_id, CARD_ID, DAEMON_QUESTION_CANCEL_ID,
     DAEMON_QUESTION_CONFIRM_ID, DAEMON_QUESTION_TEXT_ID, DAEMON_QUESTION_TITLE_ID, STEPS_ENDING_ID,
     STEPS_ID, STEPS_NOTE_ID, STEPS_TITLE_ID, STEPS_WARNINGS_ID, TRY_AGAIN_ID,
 };
-use smithagents_app::views::workspaces::{
+use helmsmith_app::views::workspaces::{
     PageEvent, CANCEL_COPY_ID, CONNECTION_FORWARD_ID, NAME_ERROR_ID, OPERATION_ERROR_ID, PAGE_ID,
     WHERE_LOCAL_ID,
 };
-use smithagents_app::workspace_vm::{remote_failure_text, DESTINATION_INVALID, LAST_RUNTIME_TEXT};
-use smithagents_app::workspaces::{Place, RuntimeId, SshRuntime, WorkspaceId, WORKSPACES_FILE};
-use smithagents_client::remote::{
+use helmsmith_app::workspace_vm::{remote_failure_text, DESTINATION_INVALID, LAST_RUNTIME_TEXT};
+use helmsmith_app::workspaces::{Place, RuntimeId, SshRuntime, WorkspaceId, WORKSPACES_FILE};
+use helmsmith_client::remote::{
     Asked as RunAsked, BinFolder, BinOthers, DaemonFound, DaemonLog, Destination, InstallEvent,
     InstallKind, MachineCheck, PathInUse, RemoteError, Step, StepNote, Tool, ToolFound, Tools,
     Unanswered,
 };
-use smithagents_core::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
-use smithagents_test_support::machine_check;
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
+use helmsmith_test_support::machine_check;
+use serde_json::{json, Value};
 
 /// Studio's id in the lists these tests write.
 const STUDIO: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";

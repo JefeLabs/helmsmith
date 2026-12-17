@@ -9,9 +9,9 @@ pub mod refusal;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use smithagents_core::agent::{Agent, Isolation, Repo, MAX_SET_COPIES};
-use smithagents_core::ids::{IntentId, RepoId};
-use smithagents_core::sandbox::SandboxKind;
+use helmsmith_protocol::agent::{Agent, Isolation, Repo, MAX_SET_COPIES};
+use helmsmith_protocol::ids::{IntentId, RepoId};
+use helmsmith_protocol::sandbox::SandboxKind;
 
 pub use crate::store::UnitKey;
 pub use refusal::{
@@ -234,7 +234,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use chrono::{DateTime, TimeDelta, TimeZone, Utc};
-    use smithagents_core::agent::SourceControl;
+    use helmsmith_protocol::agent::SourceControl;
     use uuid::Uuid;
 
     use super::*;
@@ -611,9 +611,9 @@ mod tests {
 
     /// An agent with a set in `folder`, with one copy of each of `names` in that order.
     fn set_agent(folder: &str, names: &[&str]) -> Agent {
-        use smithagents_core::agent::{AgentCopy, AgentProgram, AgentState};
-        use smithagents_core::ids::AgentId;
-        use smithagents_core::palette::AgentColor;
+        use helmsmith_protocol::agent::{AgentCopy, AgentProgram, AgentState};
+        use helmsmith_protocol::ids::AgentId;
+        use helmsmith_protocol::palette::AgentColor;
 
         Agent {
             id: AgentId::new(),

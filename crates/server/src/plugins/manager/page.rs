@@ -12,10 +12,10 @@
 use std::path::Path;
 use std::time::Duration;
 
+use helmsmith_plugin_host::{mask_secrets, CommandRun, CommandRunError, Secret};
+use helmsmith_plugin_protocol::{ResourceCommand, SyncPage, SyncPageCommandExt, SyncRequest};
+use helmsmith_protocol::action::{command_line_bytes, MAX_COMMAND_LINE_BYTES};
 use serde_json::{Map, Value};
-use smithagents_core::action::{command_line_bytes, MAX_COMMAND_LINE_BYTES};
-use smithagents_plugin_host::{mask_secrets, CommandRun, CommandRunError, Secret};
-use smithagents_plugin_protocol::{ResourceCommand, SyncPage, SyncPageCommandExt, SyncRequest};
 
 use super::{clean_message, commands, Inner, Managed, ManagerError};
 

@@ -18,14 +18,14 @@ use common::remote::{scripted_config, Asked, ScriptedRemote};
 use common::root::{offline_shells, scripted_remote};
 use common::ui::allow_link_threads;
 use gpui_kit::TestAppContext;
-use serde_json::json;
-use smithagents_app::views::workspaces::{
+use helmsmith_app::views::workspaces::{
     check_line_id, CHECK_AGAIN_ID, CHECK_BUTTON_ID, CHECK_RUNNING_ID, DESTINATION_INPUT_ID,
     HOME_INPUT_ID, NEW_WORKSPACE_ID, RUNTIME_NAME_INPUT_ID, WHERE_SSH_ID,
 };
-use smithagents_app::workspaces::WorkspaceId;
-use smithagents_client::remote::{DaemonFound, RemoteError};
-use smithagents_test_support::{log_capture, machine_check};
+use helmsmith_app::workspaces::WorkspaceId;
+use helmsmith_client::remote::{DaemonFound, RemoteError};
+use helmsmith_test_support::{log_capture, machine_check};
+use serde_json::json;
 
 /// Lab's id in the list this test writes.
 const LAB: &str = "8c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f";

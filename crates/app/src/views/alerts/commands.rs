@@ -21,8 +21,8 @@
 use chrono::{DateTime, Utc};
 use futures::future::LocalBoxFuture;
 use gpui_kit::{App, Context, Window};
-use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::{Alert, Monitor};
+use helmsmith_protocol::ids::AlertId;
+use helmsmith_protocol::monitor::{Alert, Monitor};
 
 use super::{
     AlertsView, ALERTS_DELETE_CANCEL_ID, ALERTS_DELETE_CONFIRM_ID, ALERTS_DELETE_TEXT_ID,

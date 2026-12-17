@@ -1,7 +1,7 @@
 use std::os::unix::fs::PermissionsExt;
 
-use smithagents_app::settings::AppSettingsStore;
-use smithagents_theme::state::{AppearanceSettings, SidePaneText, ThemeChoice};
+use helmsmith_app::settings::AppSettingsStore;
+use helmsmith_theme::state::{AppearanceSettings, SidePaneText, ThemeChoice};
 
 fn names(dir: &std::path::Path) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(dir)
@@ -170,10 +170,10 @@ fn stale_temp_file_does_not_break_save_and_is_not_touched() {
 }
 
 mod runtime {
-    use smithagents_app::appearance::AppearanceRuntime;
-    use smithagents_app::settings::AppSettingsStore;
-    use smithagents_theme::state::{AppearanceSettings, ThemeChoice};
-    use smithagents_theme::tokens::{Appearance, ThemeSet};
+    use helmsmith_app::appearance::AppearanceRuntime;
+    use helmsmith_app::settings::AppSettingsStore;
+    use helmsmith_theme::state::{AppearanceSettings, ThemeChoice};
+    use helmsmith_theme::tokens::{Appearance, ThemeSet};
 
     fn light() -> AppearanceSettings {
         AppearanceSettings {

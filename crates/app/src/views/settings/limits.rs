@@ -14,8 +14,8 @@ use gpui_kit::{
     Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
     WeakEntity, Window,
 };
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::limits::Limits;
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::limits::Limits;
 
 use super::agent_defaults::{menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL};
 use super::radio_group::{caption, Paint};

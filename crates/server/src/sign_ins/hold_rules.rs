@@ -3,8 +3,8 @@
 //! hold and the facts, asks [`decide`], and writes the answer through the
 //! program service's `set_hold_if` and `lift_hold_if`.
 
-use smithagents_core::program::HoldReason;
-use smithagents_core::sign_ins::SignInState;
+use helmsmith_protocol::program::HoldReason;
+use helmsmith_protocol::sign_ins::SignInState;
 
 use super::assignment::Origin;
 use super::rows::HoldView;

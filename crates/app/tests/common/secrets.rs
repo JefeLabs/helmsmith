@@ -14,9 +14,9 @@ use std::collections::VecDeque;
 use chrono::{DateTime, Utc};
 use futures::channel::oneshot;
 use futures::FutureExt as _;
-use smithagents_app::link::{LinkError, SecretAnswer, SecretCommands};
-use smithagents_client::ClientError;
-use smithagents_core::secrets::{
+use helmsmith_app::link::{LinkError, SecretAnswer, SecretCommands};
+use helmsmith_client::ClientError;
+use helmsmith_protocol::secrets::{
     AgentVariable, FileState, FileStatus, PluginSecrets, PointerInput, ProviderInfo, SecretOrigin,
     SecretState, SecretStatus, SecretsOverview, UnusedEntry,
 };

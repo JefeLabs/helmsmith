@@ -15,24 +15,24 @@ use gpui_kit::{
     Role, ScaledPixels, Subscription, TestAppContext, Window, WindowBounds, WindowHandle,
     WindowOptions,
 };
-use serde_json::json;
-use smithagents_app::model::ShellModel;
-use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::{ConnectionInfoSource, ShellState};
-use smithagents_app::theme_adapter::{
+use helmsmith_app::model::ShellModel;
+use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::{ConnectionInfoSource, ShellState};
+use helmsmith_app::theme_adapter::{
     srgb_to_hsla, AppearanceListener, Region, SystemAppearanceSource,
 };
-use smithagents_app::views::settings::TEXT_SIZE_ID;
-use smithagents_app::workspaces::{
+use helmsmith_app::views::settings::TEXT_SIZE_ID;
+use helmsmith_app::workspaces::{
     RuntimeId, WorkspaceId, WorkspaceList, WorkspacesStore, WORKSPACES_FILE,
 };
-use smithagents_core::agent::{Agent, AgentProgram, AgentState, Isolation};
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::palette::AgentColor;
-use smithagents_theme::native::NativeTheme;
-use smithagents_theme::regions::Part;
-use smithagents_theme::state::{AppearanceSettings, ThemeController, ThemeState};
-use smithagents_theme::tokens::{Appearance, ThemeSet};
+use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, Isolation};
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::palette::AgentColor;
+use helmsmith_theme::native::NativeTheme;
+use helmsmith_theme::regions::Part;
+use helmsmith_theme::state::{AppearanceSettings, ThemeController, ThemeState};
+use helmsmith_theme::tokens::{Appearance, ThemeSet};
+use serde_json::json;
 
 /// The Smith theme `appearance` resolves to.
 pub fn theme_state(appearance: Appearance) -> ThemeState {
@@ -171,7 +171,7 @@ pub fn open_shell_options(
     }
     cx.update(|cx| {
         gpui_kit::init(cx);
-        smithagents_app::shell::init(cx);
+        helmsmith_app::shell::init(cx);
         let bounds = Bounds {
             origin: Point::default(),
             size: size(px(width), px(height)),

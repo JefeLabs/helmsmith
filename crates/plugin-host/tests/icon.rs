@@ -1,7 +1,7 @@
 //! Icon files: plain shapes pass, and anything that could run, load or draw
 //! something else is refused.
 
-use smithagents_plugin_host::{check_svg, icon_version, IconError, MAX_ICON_BYTES};
+use helmsmith_plugin_host::{check_svg, icon_version, IconError, MAX_ICON_BYTES};
 
 /// The repository's folder: the nearest folder above this crate that holds
 /// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.

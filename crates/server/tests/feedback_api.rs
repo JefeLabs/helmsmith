@@ -20,29 +20,29 @@ use axum::body::{Body, Bytes};
 use axum::http::{header, Method, Request, StatusCode};
 use chrono::{DateTime, TimeZone, Utc};
 use common::feedback::{jpeg, mp4, multipart, multipart_named, png, request_json, FakeCommands};
+use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+use helmsmith_protocol::agent::Repo;
+use helmsmith_protocol::feedback::{AttachmentKind, FeedbackRequest, SubmissionId};
+use helmsmith_protocol::ids::{IntentId, RepoId};
+use helmsmith_protocol::intent::{IntentFilter, Phase};
+use helmsmith_server::api::{router, AppState};
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::feedback::issue::{file_names, render_issue, FileKind, IssueInput};
+use helmsmith_server::feedback::repo::{place_and_commit, FileSource, FolderFile};
+use helmsmith_server::feedback::upload::UploadLimits;
+use helmsmith_server::feedback::FeedbackService;
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig, PolishRunner};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
+use helmsmith_server::queue::{Scheduler, SchedulerHandle};
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::secrets::SecretsService;
+use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::Store;
+use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use smithagents_core::agent::Repo;
-use smithagents_core::feedback::{AttachmentKind, FeedbackRequest, SubmissionId};
-use smithagents_core::ids::{IntentId, RepoId};
-use smithagents_core::intent::{IntentFilter, Phase};
-use smithagents_plugin_host::{CommandFinder, StaticSecrets};
-use smithagents_server::api::{router, AppState};
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::feedback::issue::{file_names, render_issue, FileKind, IssueInput};
-use smithagents_server::feedback::repo::{place_and_commit, FileSource, FolderFile};
-use smithagents_server::feedback::upload::UploadLimits;
-use smithagents_server::feedback::FeedbackService;
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::intents::{IntentError, IntentService, IntentServiceConfig, PolishRunner};
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
-use smithagents_server::queue::{Scheduler, SchedulerHandle};
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::secrets::SecretsService;
-use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::Store;
-use smithagents_server::tasks::TaskScope;
 use tempfile::TempDir;
 use tower::ServiceExt;
 
@@ -331,7 +331,7 @@ impl Fx {
         until(what, || self.feedback_tmp_is_empty()).await;
     }
 
-    async fn intents(&self) -> Vec<smithagents_core::intent::Intent> {
+    async fn intents(&self) -> Vec<helmsmith_protocol::intent::Intent> {
         self.state
             .intents
             .list(IntentFilter {
@@ -550,7 +550,7 @@ async fn a_stored_repository_that_is_gone_reads_as_none() {
         .store
         .set_setting(
             "feedback",
-            &smithagents_core::feedback::FeedbackSettings {
+            &helmsmith_protocol::feedback::FeedbackSettings {
                 meta_repo_id: Some(RepoId::new()),
             },
         )
@@ -2154,7 +2154,7 @@ async fn the_meta_repository_cannot_be_a_plain_folder() {
     assert_eq!(fx.meta_repo_id().await, json!(b.id));
     let (_, body) = fx.call(Method::GET, "/v1/settings/feedback", None).await;
     assert_eq!(body, json!({ "meta_repo_id": null }));
-    let stored: Option<smithagents_core::feedback::FeedbackSettings> =
+    let stored: Option<helmsmith_protocol::feedback::FeedbackSettings> =
         fx.state.store.get_setting("feedback").await.unwrap();
     assert_eq!(stored.and_then(|s| s.meta_repo_id), None);
 

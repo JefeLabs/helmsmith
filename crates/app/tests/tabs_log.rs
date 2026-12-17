@@ -13,14 +13,14 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use common::ui::{agent, theme_state};
+use helmsmith_app::model::Effect;
+use helmsmith_app::tabs::{PlaceholderHost, TabManager};
+use helmsmith_center_host::PixelRect;
+use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::daemon::DaemonToken;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_theme::tokens::Appearance;
 use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
-use smithagents_app::model::Effect;
-use smithagents_app::tabs::{PlaceholderHost, TabManager};
-use smithagents_center_host::PixelRect;
-use smithagents_core::agent::Agent;
-use smithagents_core::daemon::DaemonToken;
-use smithagents_core::ids::AgentId;
-use smithagents_theme::tokens::Appearance;
 
 const PORT: u16 = 4123;
 const TOKEN: &str = "tok-SECRET-first-4123";

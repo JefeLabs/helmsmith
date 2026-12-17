@@ -6,11 +6,11 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 #[cfg(unix)]
-use smithagents_plugin_host::{icon_version, MAX_ICON_BYTES};
-use smithagents_plugin_host::{LoadError, WasmEngine};
-use smithagents_plugin_protocol::HostMode;
-use smithagents_plugins_tool::pack_fixtures_once;
-use smithagents_server::plugins::{
+use helmsmith_plugin_host::{icon_version, MAX_ICON_BYTES};
+use helmsmith_plugin_host::{LoadError, WasmEngine};
+use helmsmith_plugin_protocol::HostMode;
+use helmsmith_plugins_tool::pack_fixtures_once;
+use helmsmith_server::plugins::{
     discover, load_backend, Origin, PluginBackend, FEEDBACK_PLUGIN_ID,
 };
 
@@ -870,11 +870,9 @@ fn no_plugin_folder_may_take_an_agent_provider_s_id() {
 async fn a_wasm_plugin_of_contract_3_acts_and_one_of_contract_1_carries_out_no_actions() {
     use std::sync::Arc;
 
+    use helmsmith_plugin_host::{CallError, CallPurpose, HostServices, HttpPolicy, StaticSecrets};
+    use helmsmith_plugin_protocol::{ActionRequest, PluginError, NO_ACTIONS};
     use serde_json::json;
-    use smithagents_plugin_host::{
-        CallError, CallPurpose, HostServices, HttpPolicy, StaticSecrets,
-    };
-    use smithagents_plugin_protocol::{ActionRequest, PluginError, NO_ACTIONS};
 
     // The packed fixture-wasm, whose manifest says contract 3 (the SDK's), and
     // the same component under a manifest of contract 1.

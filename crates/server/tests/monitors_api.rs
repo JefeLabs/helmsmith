@@ -14,26 +14,26 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use chrono::{DateTime, Utc};
+use helmsmith_plugin_host::{CommandFinder, LinkedRuntime, PluginRuntime, StaticSecrets};
+use helmsmith_plugin_protocol::{HostApi, Plugin, PluginError, SyncPage, SyncRequest};
+use helmsmith_server::api::{router, AppState};
+use helmsmith_server::events::{DeltaHub, EventBus};
+use helmsmith_server::feedback::FeedbackService;
+use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::monitors::{MonitorError, MonitorService};
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{
+    LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
+};
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::secrets::SecretsService;
+use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::{Store, StoreError, StoredMonitor};
+use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;
 use monitors_support::{item, manifest, time};
 use serde_json::{json, Value};
-use smithagents_plugin_host::{CommandFinder, LinkedRuntime, PluginRuntime, StaticSecrets};
-use smithagents_plugin_protocol::{HostApi, Plugin, PluginError, SyncPage, SyncRequest};
-use smithagents_server::api::{router, AppState};
-use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::feedback::FeedbackService;
-use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::intents::{IntentService, IntentServiceConfig};
-use smithagents_server::monitors::{MonitorError, MonitorService};
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{
-    LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
-};
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::secrets::SecretsService;
-use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::{Store, StoreError, StoredMonitor};
-use smithagents_server::tasks::TaskScope;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 use tempfile::TempDir;
@@ -911,7 +911,7 @@ async fn every_refusal_has_its_status_code_and_sentence() {
 async fn a_daemon_that_holds_200_monitors_refuses_the_201st() {
     let fx = fixture(true).await;
     let now: DateTime<Utc> = time("2026-12-05T08:00:00Z");
-    let spec: smithagents_core::monitor::NewMonitor = serde_json::from_value(open_tickets())
+    let spec: helmsmith_protocol::monitor::NewMonitor = serde_json::from_value(open_tickets())
         .unwrap_or_else(|e| panic!("the spec did not parse: {e}"));
     for n in 0..200 {
         let stored = StoredMonitor {

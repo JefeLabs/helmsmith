@@ -92,7 +92,7 @@ fn a_refused_next_link_is_an_error_not_the_end_of_the_listing() {
         let host = Scripted::new().on(FIRST, 200, &[("Link", link)], fixture("issues_page2.json"));
         let err = sync(&host, "issue", None, s()).unwrap_err();
         assert!(
-            matches!(err, smithagents_plugin_protocol::PluginError::Other { .. }),
+            matches!(err, helmsmith_plugin_protocol::PluginError::Other { .. }),
             "{link}"
         );
         assert_eq!(host.urls(), [FIRST], "{link}: nothing else is requested");
@@ -307,7 +307,7 @@ fn a_cursor_that_would_overflow_is_an_error_not_an_invalid_page() {
     );
     let err = sync(&host, "issue", None, s()).unwrap_err();
     assert!(
-        matches!(err, smithagents_plugin_protocol::PluginError::Other { .. }),
+        matches!(err, helmsmith_plugin_protocol::PluginError::Other { .. }),
         "{err:?}"
     );
 }
@@ -318,7 +318,7 @@ fn entry(n: u64, updated: &str) -> serde_json::Value {
            "updated_at": updated, "user": {"login": "mona"}})
 }
 
-fn ids(page: &smithagents_plugin_protocol::SyncPage) -> Vec<&str> {
+fn ids(page: &helmsmith_plugin_protocol::SyncPage) -> Vec<&str> {
     page.upserts.iter().map(|i| i.id.as_str()).collect()
 }
 
@@ -464,15 +464,13 @@ fn an_implausible_updated_at_does_not_move_the_mark_but_the_item_is_kept() {
 const ALPHA: &str = "https://api.github.com/repos/octo/alpha/issues?state=all&sort=updated&direction=desc&per_page=100";
 
 /// The issues of `issues_states.json`, listed for `octo/alpha`.
-fn sync_issues_fixture() -> smithagents_plugin_protocol::SyncPage {
+fn sync_issues_fixture() -> helmsmith_plugin_protocol::SyncPage {
     let host = Scripted::new().ok(ALPHA, fixture("issues_states.json"));
     sync(&host, "issue", None, settings(&["octo/alpha"])).unwrap()
 }
 
 /// Each item's `fields`, by its `number`.
-fn fields_by_number(
-    page: &smithagents_plugin_protocol::SyncPage,
-) -> HashMap<u64, serde_json::Value> {
+fn fields_by_number(page: &helmsmith_plugin_protocol::SyncPage) -> HashMap<u64, serde_json::Value> {
     page.upserts
         .iter()
         .map(|i| (i.fields["number"].as_u64().unwrap(), i.fields.clone()))

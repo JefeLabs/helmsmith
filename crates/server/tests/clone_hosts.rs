@@ -15,27 +15,27 @@ use common::hosts::{
     HOST,
 };
 use common::logs::logs;
-use serde_json::{json, Value};
-use smithagents_core::agent::{Repo, MAX_CLONE_SOURCE_BYTES};
-use smithagents_core::hosts::RepoHostState;
-use smithagents_core::plugin::{PluginState, PluginStatus};
-use smithagents_core::sign_ins::{SignIn, SignInState};
-use smithagents_plugin_host::{Secret, SecretError, SecretSource, Unresolved};
-use smithagents_plugin_protocol::PluginId;
-use smithagents_server::events::EventBus;
-use smithagents_server::git::{runs_hooks_from_configuration, with_git_program, GitError};
-use smithagents_server::hosts::CloneCode::{
+use helmsmith_plugin_host::{Secret, SecretError, SecretSource, Unresolved};
+use helmsmith_plugin_protocol::PluginId;
+use helmsmith_protocol::agent::{Repo, MAX_CLONE_SOURCE_BYTES};
+use helmsmith_protocol::hosts::RepoHostState;
+use helmsmith_protocol::plugin::{PluginState, PluginStatus};
+use helmsmith_protocol::sign_ins::{SignIn, SignInState};
+use helmsmith_server::events::EventBus;
+use helmsmith_server::git::{runs_hooks_from_configuration, with_git_program, GitError};
+use helmsmith_server::hosts::CloneCode::{
     self, CloneNotHttps as NotHttps, InvalidCloneSource as Invalid,
 };
-use smithagents_server::hosts::{
+use helmsmith_server::hosts::{
     clone_credential, clone_repo, clone_source, CLONE_HOOKS_WOULD_RUN, CLONE_NOT_HTTPS,
     INVALID_CLONE_SOURCE,
 };
-use smithagents_server::paths::Paths;
-use smithagents_server::plugins::{Origin, PluginManager};
-use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::service::ServiceError;
-use smithagents_server::store::Store;
+use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::{Origin, PluginManager};
+use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::service::ServiceError;
+use helmsmith_server::store::Store;
+use serde_json::{json, Value};
 use tempfile::TempDir;
 
 const PLUG: &str = "hostplug";
@@ -410,7 +410,7 @@ async fn a_clone_with_the_holders_sign_in_gives_git_the_token_only_by_name() {
     );
     let host = with_git_program(
         c.w.git.clone(),
-        smithagents_server::hosts::host_of(&c.fx.manager, &repo),
+        helmsmith_server::hosts::host_of(&c.fx.manager, &repo),
     )
     .await;
     assert_eq!(

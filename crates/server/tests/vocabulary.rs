@@ -21,7 +21,7 @@ fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
 
 #[test]
 fn the_daemon_and_the_core_never_name_a_workspace() {
-    let root = smithagents_test_support::repo_root();
+    let root = helmsmith_test_support::repo_root();
     let mut files = Vec::new();
     files_under(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),

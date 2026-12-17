@@ -8,22 +8,22 @@ mod operations_support;
 
 use axum::http::{Method, StatusCode};
 use chrono::Utc;
+use helmsmith_protocol::agent::{AddSourceControl, AgentProgram, Isolation};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::{AlertId, RepoId};
+use helmsmith_protocol::intent::{AgentDefaults, IsolationSettings};
+use helmsmith_protocol::monitor::MonitorKind;
+use helmsmith_protocol::program::HoldReason;
+use helmsmith_protocol::prompt_operation::{
+    CallState, CapSetting, NewPromptOperation, OnAlert, OperationOutcome,
+};
+use helmsmith_server::store::Store;
 use operations_support::{
     dataset_op, desk_row_op, ops_fixture, ops_fixture_on, ops_fixture_with_containers,
     ops_fixture_with_follow_ups_sandboxed, ops_fixture_with_programs, ops_fixture_without_repos,
     row_op, selection_op, ticket_monitor, view_call, wait_for_requests, wait_until_settled,
 };
 use serde_json::{json, Value};
-use smithagents_core::agent::{AddSourceControl, AgentProgram, Isolation};
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::{AlertId, RepoId};
-use smithagents_core::intent::{AgentDefaults, IsolationSettings};
-use smithagents_core::monitor::MonitorKind;
-use smithagents_core::program::HoldReason;
-use smithagents_core::prompt_operation::{
-    CallState, CapSetting, NewPromptOperation, OnAlert, OperationOutcome,
-};
-use smithagents_server::store::Store;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 
 /// `value` as JSON.

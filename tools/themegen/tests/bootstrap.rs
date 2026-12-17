@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use smithagents_theme::tokens::ThemeSet;
+use helmsmith_theme::tokens::ThemeSet;
 use themegen::bootstrap::render_bootstrap;
 
 #[test]
