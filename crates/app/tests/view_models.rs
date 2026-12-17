@@ -16,10 +16,11 @@ use smithagents_app::view_models::{
     repo_title, sandbox_offer, state_dot, state_kind, state_label, state_token, status_to_show,
     tab_error_text, tab_title, AgentMark, BannerSeverity, DotFill, DotStyle, LeftPaneMode,
     NewAgentClick, NewAgentPlan, ProgramWarning, RowProgramVm, RowPrograms, StateKind,
-    StatusMessage, CLOSE_AND_DISCARD_LABEL, CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT,
-    CLOSE_SANDBOX_SET_TEXT, CLOSE_SANDBOX_WORKTREE_TEXT, CLOSE_SET_TEXT, CLOSE_WORKTREE_TEXT,
-    CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, MAKING_COPIES_TEXT, NEED_REPO_TEXT,
-    NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED, SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
+    StatusMessage, CLOSE_AND_DISCARD_LABEL, CLOSE_BOX_SET_TEXT, CLOSE_BOX_WORKTREE_TEXT,
+    CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT, CLOSE_SANDBOX_SET_TEXT, CLOSE_SANDBOX_WORKTREE_TEXT,
+    CLOSE_SET_TEXT, CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT,
+    MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED,
+    SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
 };
 use smithagents_app::working_copies_vm::{gets_a_set, new_agents_get_a_set, META_HOLDS_A_COPY};
 use smithagents_app::workspaces::RuntimeShape::{Circle, Triangle};
@@ -3204,8 +3205,41 @@ fn a_docker_sandboxes_agent_with_two_copies_closes_with_the_set_sentence() {
     );
 }
 
+#[test]
+fn a_strands_box_agent_with_a_set_closes_with_its_working_copies_sentence() {
+    let boxed = in_sandbox("Mars", SandboxKind::StrandsBox, AgentState::Idle);
+    for copies in [
+        vec![copy_named("shop-web")],
+        vec![copy_named("shop-web"), copy_named("shop-api")],
+    ] {
+        let count = copies.len();
+        let set = Agent {
+            has_set: true,
+            working_copies: copies,
+            ..boxed.clone()
+        };
+        assert_eq!(
+            close_description(&set),
+            CLOSE_BOX_SET_TEXT,
+            "{count} copies"
+        );
+    }
+    // A Strands Box agent with no set, and a worktree agent with no sandbox, keep theirs.
+    assert_eq!(close_description(&boxed), CLOSE_BOX_WORKTREE_TEXT);
+    assert_eq!(
+        close_description(&worktree_agent(AgentState::Idle)),
+        CLOSE_WORKTREE_TEXT
+    );
+    assert_eq!(
+        CLOSE_BOX_SET_TEXT,
+        "Its chat tab closes and it leaves the list. Its working copies stay on disk. Its \
+         Strands Box profile is removed, so the box can no longer write to them."
+    );
+}
+
 /// A container's close question and a sandbox's come before a set's, of one copy or of two,
-/// but for a Docker Sandboxes agent with two or more copies, whose sentence is its own.
+/// but for a Docker Sandboxes agent with two or more copies and a Strands Box agent with a
+/// set, whose sentences are their own.
 #[test]
 fn a_container_s_or_a_sandbox_s_close_question_comes_before_a_set_s() {
     for copies in [
@@ -3224,10 +3258,10 @@ fn a_container_s_or_a_sandbox_s_close_question_comes_before_a_set_s() {
         );
         for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
             let sandboxed = in_sandbox("Mars", kind, AgentState::Idle);
-            let expected = if kind == SandboxKind::DockerSandboxes && count >= 2 {
-                CLOSE_SANDBOX_SET_TEXT
-            } else {
-                close_description(&sandboxed)
+            let expected = match kind {
+                SandboxKind::DockerSandboxes if count >= 2 => CLOSE_SANDBOX_SET_TEXT,
+                SandboxKind::StrandsBox => CLOSE_BOX_SET_TEXT,
+                _ => close_description(&sandboxed),
             };
             assert_eq!(
                 close_description(&Agent {

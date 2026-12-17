@@ -1301,6 +1301,9 @@ pub const CLOSE_IN_PLACE_TEXT: &str =
 pub const CLOSE_CONTAINER_TEXT: &str = "Its chat tab closes and it leaves the list. Its container's work is removed after it is closed. Deliver it first if you want to keep it.";
 /// What it says of a Strands Box agent with a worktree.
 pub const CLOSE_BOX_WORKTREE_TEXT: &str = "Its chat tab closes and it leaves the list. Its worktree stays on disk. Its Strands Box profile is removed; SmithAgents keeps the records.";
+/// What it says of a Strands Box agent with a set, of one working copy or more: its copies
+/// stay, and its box can no longer write to them.
+pub const CLOSE_BOX_SET_TEXT: &str = "Its chat tab closes and it leaves the list. Its working copies stay on disk. Its Strands Box profile is removed, so the box can no longer write to them.";
 /// What it says of a Strands Box agent that works in place.
 pub const CLOSE_BOX_IN_PLACE_TEXT: &str = "Its chat tab closes and it leaves the list. The folder is not touched. Its Strands Box profile is removed; SmithAgents keeps the records.";
 /// What it says of a Docker Sandboxes agent on a branch: its sandbox goes, its branch stays.
@@ -1317,7 +1320,8 @@ pub const CLOSE_AND_DISCARD_LABEL: &str = "Close and discard";
 /// What closing `agent` does, for the close question's text: a container agent's, else by its
 /// sandbox's tool and whether it works in place; an agent with no sandbox and a set gets
 /// [`CLOSE_SET_TEXT`] for two or more working copies, [`CLOSE_WORKTREE_TEXT`] for one or none,
-/// and a Docker Sandboxes agent with a set of two or more [`CLOSE_SANDBOX_SET_TEXT`].
+/// a Docker Sandboxes agent with a set of two or more [`CLOSE_SANDBOX_SET_TEXT`], and a
+/// Strands Box agent with a set, of any size, [`CLOSE_BOX_SET_TEXT`].
 pub fn close_description(agent: &Agent) -> &'static str {
     if agent.isolation == Isolation::Container {
         return CLOSE_CONTAINER_TEXT;
@@ -1325,6 +1329,7 @@ pub fn close_description(agent: &Agent) -> &'static str {
     let in_place = agent.works_in_place();
     let several = agent.has_set && agent.working_copies.len() >= 2;
     match agent.sandbox.map(|sandbox| sandbox.provider) {
+        Some(SandboxKind::StrandsBox) if agent.has_set => CLOSE_BOX_SET_TEXT,
         Some(SandboxKind::StrandsBox) if in_place => CLOSE_BOX_IN_PLACE_TEXT,
         Some(SandboxKind::StrandsBox) => CLOSE_BOX_WORKTREE_TEXT,
         Some(SandboxKind::DockerSandboxes) if several => CLOSE_SANDBOX_SET_TEXT,
