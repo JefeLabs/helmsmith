@@ -2813,6 +2813,18 @@ async fn implementation_started(
     writer: IdeaWriter,
     meta: bool,
 ) -> (Fx, common::sets::Canaries, Agent, PathBuf, String) {
+    implementation_started_after(writer, meta, false).await
+}
+
+/// [`implementation_started`]; with `interrupted`, the start comes after a first start the
+/// daemon stopped partway: the unit's branch stored, and a worktree of `r1` left at the
+/// primary's place on that branch, cut from the idea agent's branch, with no row. That start
+/// then adopts the worktree.
+async fn implementation_started_after(
+    writer: IdeaWriter,
+    meta: bool,
+    interrupted: bool,
+) -> (Fx, common::sets::Canaries, Agent, PathBuf, String) {
     let fx = fixture_with(Opts {
         turns: 2,
         ..Opts::default()
@@ -2892,9 +2904,16 @@ async fn implementation_started(
         !canaries.hook.exists() && !canaries.filter.exists(),
         "a canary ran before the start"
     );
+    let left = if interrupted {
+        Some(left_by_a_stopped_start(&fx, &repo.path, created.id, &branch, &canaries).await)
+    } else {
+        None
+    };
 
     let implementer = fx.send_intent(created.id).await;
 
+    let adopted = left.as_ref().map(|_| implementer.primary_copy_folder());
+    assert_eq!(adopted, left, "the left worktree was not taken up");
     assert_eq!(implementer.working_copies.len(), if meta { 2 } else { 1 });
     let notes = std::fs::read_to_string(
         implementer
@@ -2905,6 +2924,50 @@ async fn implementation_started(
     assert_eq!(notes, "written in the sandbox\n");
     let path = repo.path.clone();
     (fx, canaries, implementer, path, branch)
+}
+
+/// What a first start of the intent `id`, stopped by the daemon after its primary's worktree
+/// was made and before its row was saved, leaves: the unit's branch stored, and a worktree of
+/// the repository at `repo` at the primary's place on that branch, cut from the idea agent's
+/// `branch` with nothing of the repository's run: none of the `canaries` ran. Answers the
+/// place.
+async fn left_by_a_stopped_start(
+    fx: &Fx,
+    repo: &Path,
+    id: IntentId,
+    branch: &str,
+    canaries: &common::sets::Canaries,
+) -> PathBuf {
+    let name = repo
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_else(|| panic!("the repository's folder has no name"));
+    let paths = Paths {
+        home: fx.tmp.path().join("home"),
+    };
+    let place = paths
+        .unit_worktree_dir(&smithagents_server::store::UnitKey::Intent(id))
+        .join(name);
+    let work = "intent/implement-left";
+    let stored = fx
+        .state
+        .store
+        .fix_intent_work_branch(id, work)
+        .await
+        .unwrap_or_else(|e| panic!("the unit's branch was not stored: {e:?}"));
+    assert_eq!(stored.as_deref(), Some(work));
+    let at = place.to_string_lossy().into_owned();
+    let start = format!("refs/heads/{branch}");
+    let add = ["worktree", "add", "-q", "-b", work, &at, &start];
+    let quiet = [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "filter.canary.smudge=cat",
+    ];
+    common::git(repo, &[&quiet[..], &add[..]].concat());
+    canaries.assert_none_ran();
+    place
 }
 
 #[tokio::test]
@@ -2983,6 +3046,29 @@ async fn the_panels_of_an_implementation_intent_from_an_unboxed_idea_s_branch_re
     assert!(
         panels_run_the_clean_filter(&fx, &implementer, &repo).await,
         "the control: a copy no sandboxed agent wrote is read as configured"
+    );
+}
+
+#[tokio::test]
+async fn the_panels_of_an_adopted_copy_from_a_strands_box_idea_s_branch_run_no_filter() {
+    let (fx, canaries, implementer, repo, _) =
+        implementation_started_after(IdeaWriter::StrandsBox, false, true).await;
+
+    canaries.assert_none_ran();
+    assert!(
+        !panels_run_the_clean_filter(&fx, &implementer, &repo).await,
+        "the panels of the adopted copy ran the filter the idea's branch chose"
+    );
+}
+
+#[tokio::test]
+async fn the_panels_of_an_adopted_copy_from_an_unboxed_idea_s_branch_read_trusted() {
+    let (fx, _, implementer, repo, _) =
+        implementation_started_after(IdeaWriter::Unboxed, false, true).await;
+
+    assert!(
+        panels_run_the_clean_filter(&fx, &implementer, &repo).await,
+        "the control: an adopted copy no sandboxed agent wrote is read as configured"
     );
 }
 

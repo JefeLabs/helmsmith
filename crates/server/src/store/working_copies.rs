@@ -69,8 +69,9 @@ pub struct NewCopy {
     /// Its place in the unit's set.
     pub ord: i64,
     /// It was checked out with nothing of its repository's run on it, because a sandboxed or
-    /// container agent may have written its branch ([`git::Checkout::FromSandbox`]): its
-    /// unit's copies are read guarded from then on
+    /// container agent may have written its branch ([`git::Checkout::FromSandbox`]), or it
+    /// was left by a start stopped partway and taken up where the next start would have
+    /// checked it out so: its unit's copies are read guarded from then on
     /// ([`Store::unit_worked_in_sandbox_or_container`]).
     ///
     /// [`git::Checkout::FromSandbox`]: crate::git::Checkout::FromSandbox

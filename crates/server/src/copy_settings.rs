@@ -165,7 +165,11 @@ fn target_place(copy: &Path) -> Result<bool, &'static str> {
 
 /// `Ok` when git, run in `copy` and never looking above it, ignores [`LOCAL_SETTINGS`] there.
 /// The copy is read as trusted: it was just made from the person's repository, and no agent
-/// has run in it.
+/// of this start has run in it. Its files may still be a sandboxed agent's: a copy cut from,
+/// or made again on, a branch such an agent wrote ([`crate::git::Checkout::FromSandbox`]).
+/// Then that agent's committed `.gitignore` decides whether the local settings are copied
+/// into this agent's copy, which runs with no sandbox and can read the repository's folder
+/// anyway; `check-ignore` runs no hook, filter or diff driver.
 async fn ignored_in(copy: &Path) -> Result<(), &'static str> {
     let top = tokio::fs::canonicalize(copy)
         .await

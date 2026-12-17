@@ -187,7 +187,8 @@ pub(super) struct Made {
     made_at: Option<String>,
     /// Whether this creation made its folder: only those are taken back.
     made_here: bool,
-    /// It was checked out with [`git::Checkout::FromSandbox`]: its row is marked so.
+    /// It was checked out with [`git::Checkout::FromSandbox`], or adopted where this start
+    /// would have checked it out so ([`AgentService::adopt_copy`]): its row is marked so.
     from_sandbox: bool,
 }
 
@@ -436,7 +437,7 @@ impl AgentService {
                 CopyPlace::New(cut) | CopyPlace::Remake(_, cut) => {
                     self.make_copy(member, at, *cut, held, made, how).await?;
                 }
-                CopyPlace::Adopt => self.adopt_copy(member, at, held, made).await?,
+                CopyPlace::Adopt => self.adopt_copy(member, at, held, made, how).await?,
                 CopyPlace::Reuse(_) => {}
             }
         }
@@ -697,12 +698,20 @@ impl AgentService {
     /// Gives `member`'s worktree left at its place a row: its git entry read
     /// under its repository's git lock alone. Nothing is made, so nothing of
     /// it is ever taken back.
+    ///
+    /// The worktree is what an earlier start, stopped partway, left: it may
+    /// hold a tree a sandboxed agent wrote. So the row is marked as cut from a
+    /// sandbox ([`NewCopy::from_sandbox`]) when either checkout this start
+    /// would have made it with, from the member's start (`member.checkout`)
+    /// or on the unit's branch (`how.on_branch`), is
+    /// [`git::Checkout::FromSandbox`].
     async fn adopt_copy(
         &self,
         member: &Planned,
         at: usize,
         held: &Held,
         made: &mut Vec<Made>,
+        how: CopyHow,
     ) -> Result<(), ServiceError> {
         let place = held.worktree.join(&member.name);
         let _git = self.git_lock_or_stop(&member.repo, held.id).await?;
@@ -715,8 +724,7 @@ impl AgentService {
             git_entry,
             made_at: None,
             made_here: false,
-            // Taken up as it is: nothing was checked out.
-            from_sandbox: false,
+            from_sandbox: [member.checkout, how.on_branch].contains(&git::Checkout::FromSandbox),
         });
         Ok(())
     }
