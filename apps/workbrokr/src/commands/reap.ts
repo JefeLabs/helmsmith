@@ -1,7 +1,9 @@
 import chalk from 'chalk';
 import type { Command } from 'commander';
+import type { Lease } from '../core/index.js';
 import { buildCtx } from '../lib/context.js';
 import { reapLeases } from '../lib/effort.js';
+import { isStale } from '../lib/instances.js';
 import { fail, printJson } from './_shared/output.js';
 
 export function registerReap(program: Command): void {
@@ -19,15 +21,20 @@ export function registerReap(program: Command): void {
         const r = await reapLeases(ctx, { dryRun: o.dryRun });
         if (o.json) printJson(r);
         else if (r.reaped.length === 0) console.log(chalk.gray('nothing to reap'));
-        else
-          for (const l of r.reaped)
-            console.log(
-              l.instance
-                ? `${o.dryRun ? 'would reap' : 'reaped'} instance ${l.instance.name} on slot ${l.value} (expired ${l.expires})`
-                : `${o.dryRun ? 'would reap' : 'reaped'} ${l.kind} ${l.value} (${l.owner.session}, expired ${l.expires})`,
-            );
+        else for (const l of r.reaped) console.log(reapLine(l, Boolean(o.dryRun)));
       } catch (err) {
         fail(err, Boolean(o.json));
       }
     });
+}
+
+/** `work reap`'s line for a lease it reaped, or would. A dead start had not reached its expiry. */
+export function reapLine(l: Lease, dryRun: boolean): string {
+  const verb = dryRun ? 'would reap' : 'reaped';
+  if (!l.instance) return `${verb} ${l.kind} ${l.value} (${l.owner.session}, expired ${l.expires})`;
+  const why =
+    l.instance.state === 'starting' && isStale(l)
+      ? 'the command starting it is gone'
+      : `expired ${l.expires}`;
+  return `${verb} instance ${l.instance.name} on slot ${l.value} (${why})`;
 }

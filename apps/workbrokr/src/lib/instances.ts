@@ -196,9 +196,16 @@ export function isStale(lease: Lease): boolean {
   const by =
     info.stepBy ?? (info.state === 'starting' ? { pid: lease.owner.pid, started: '' } : null);
   if (!by) return false;
+  return processGone(by);
+}
+
+/**
+ * The process `by` is gone: its pid is dead, or now another process's (its start time differs).
+ * A start time recorded empty, or one `ps` could not read now, is no proof it is gone.
+ */
+export function processGone(by: StepBy): boolean {
   if (!isAlive(by.pid)) return true;
   if (by.started === '') return false;
-  // a start time `ps` could not read is no proof the command is gone
   const now = pidSignature(by.pid);
   return now !== '' && now !== by.started;
 }
@@ -218,25 +225,32 @@ export interface ReapedInstance {
 }
 
 /**
- * Why a reap at `at` stops the instance, if it does: a start whose command is gone at once
+ * Why a reap at `at` stops the instance, if it does: a start whose command is gone
  * (`start-died`); otherwise once it is past its idle time (`idle`). An instance a live command is
- * at work on (a start, restart or stop) is never reaped.
+ * at work on (a start, restart or stop) is never reaped. A start is taken for dead before its
+ * idle time only when its pid is dead: a live pid whose start time reads differently (a clock
+ * stepped under it) waits for the expiry.
  */
 function reapReason(lease: Lease, at: Date): ReapedInstance['reason'] | undefined {
   const info = lease.instance;
   if (!info) return undefined;
   const stale = isStale(lease);
   if (info.step !== null && !stale) return undefined;
-  if (info.state === 'starting' && stale) return 'start-died';
-  return Date.parse(lease.expires) < at.getTime() ? 'idle' : undefined;
+  const expired = Date.parse(lease.expires) < at.getTime();
+  if (info.state === 'starting' && stale) {
+    const pid = info.stepBy?.pid ?? lease.owner.pid;
+    return !isAlive(pid) || expired ? 'start-died' : undefined;
+  }
+  return expired ? 'idle' : undefined;
 }
 
 /**
  * Expired instances and dead starts of ctx's project: stopped (no purge) and released; their
  * slotsUsed entries kept, so the slot's next holder purges. Never an effort. Each is taken in one
  * update, only while it is as it was read (and, when idle, still expired), so an instance touched,
- * started or stopped meanwhile is left alone. A stop that fails puts the instance back as it was,
- * for the next reap, `up` or `down`, and the others are still reaped.
+ * started or stopped meanwhile is left alone; one a down takes over during the stop is the
+ * down's, and is not listed. A stop that fails puts the instance back as it was, for the next
+ * reap, `up` or `down`, and the others are still reaped.
  */
 export async function reapInstances(
   ctx: Ctx,
@@ -296,7 +310,6 @@ async function stopReaped(ctx: Ctx, r: ReapedInstance, at: Date): Promise<boolea
     });
     return false;
   }
-  // a down that took it over meanwhile releases it itself
-  ctx.registry.releaseInstanceIf(r.lease.id, ours);
-  return true;
+  // a down that took it over meanwhile releases it itself, and it is that down's to report
+  return ctx.registry.releaseInstanceIf(r.lease.id, ours);
 }

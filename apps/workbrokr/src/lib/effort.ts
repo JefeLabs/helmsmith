@@ -39,7 +39,7 @@ import {
   TASK_SLUG,
   WorkkitError,
 } from '../core/index.js';
-import { purgeSlot, reapInstances } from './instances.js';
+import { processGone, purgeSlot, reapInstances, thisProcess } from './instances.js';
 import { secretMasker } from './mask.js';
 import { assertPrittyVersion, type PrittyClient, type PrRecord } from './pritty.js';
 import type { StorybrokrClient } from './storybrokr.js';
@@ -258,18 +258,35 @@ function purgeInstanceLeftovers(ctx: Ctx, slot: number): void {
   const use = ctx.registry.slotUse(m.project, slot);
   const instance = use && instanceNameOf(use.by);
   if (!use || instance === undefined) return;
-  const present = (p: string | undefined) => (p !== undefined && existsSync(p) ? p : undefined);
-  const root = present(use.root) ?? ctx.repoRoot;
-  const repos: Record<string, string> = {};
-  for (const [key, name] of Object.entries(m.stack?.repos ?? {})) {
-    const folder = present(use.repos?.[key]) ?? present(join(dirname(ctx.repoRoot), name));
-    if (folder) repos[key] = folder;
-  }
-  const vars = slotVars(m, { slot, ports: portsForSlot(m, slot), worktree: root, repos });
   // a purge command can print a secret of the stack: masked as `work stack` masks it
   const masker = secretMasker(m.stack?.secrets ?? [], process.env);
   const log = (line: string) => ctx.log(masker.text(line));
   log(`slot ${slot}: clearing what instance ${instance} left`);
+  const present = (p: string | undefined) => (p !== undefined && existsSync(p) ? p : undefined);
+  /** The recorded folder, else `fallback`, said in the log when the recorded one is gone. */
+  const folderOr = (recorded: string | undefined, fallback: string | undefined, what: string) => {
+    const folder = present(recorded);
+    if (folder !== undefined || fallback === undefined) return folder;
+    if (recorded !== undefined)
+      log(
+        `slot ${slot}: purging from ${what} ${fallback}, because instance ${instance}'s folder ${recorded} is gone`,
+      );
+    return fallback;
+  };
+  const root = folderOr(use.root, ctx.repoRoot, 'the main checkout') ?? ctx.repoRoot;
+  const repos: Record<string, string> = {};
+  for (const [key, name] of Object.entries(m.stack?.repos ?? {})) {
+    const sibling = present(join(dirname(ctx.repoRoot), name));
+    const folder = folderOr(use.repos?.[key], sibling, `the main checkout's ${name}`);
+    if (folder) repos[key] = folder;
+  }
+  const vars = slotVars(m, {
+    slot,
+    ports: portsForSlot(m, slot),
+    worktree: root,
+    repos,
+    ...(use.stateDir ? { logDir: join(use.stateDir, 'logs') } : {}),
+  });
   try {
     purgeSlot(ctx, { slot, at: { root, repos }, env: { ...process.env, ...vars }, log });
   } catch (err) {
@@ -1406,8 +1423,11 @@ export async function reapLeases(
   const m = ctx.manifest;
   const at = o.now ?? new Date();
   const efforts = new Map(ctx.registry.efforts({ project: m.project }).map((e) => [e.id, e]));
-  // an instance's lease has no effort and may have no process yet: it is never an orphan here
-  const leases = ctx.registry.leases({ project: m.project }).filter((l) => !l.instance);
+  // an instance's lease has no effort and may have no process yet: it is never an orphan here;
+  // a slot held to purge it (retire) is never freed while the process holding it runs
+  const leases = ctx.registry
+    .leases({ project: m.project })
+    .filter((l) => !l.instance && !(l.heldBy && !processGone(l.heldBy)));
   const doomed = new Set<string>();
   for (const l of leases) {
     const effort = efforts.get(l.effort);
@@ -1622,12 +1642,11 @@ function slotUser(
  * Drop the database of the slot the area last held, in the area's worktree (the slot targets read
  * its `.slot`), but only when no effort holds that slot now and none of its ports answer: slots
  * are shared in turn, so the volume may already belong to someone else. The slot is held while
- * the purge runs (taken in one update, under the effort that last held it), so no start lands on
- * it meanwhile, and released after. A failing purge throws before the worktree is removed, so
- * nothing is lost and retire can be rerun. A retire killed part way leaves its hold: the rerun
- * finds the slot held and skips the purge, then removes the area's efforts, so the hold names an
- * effort that is gone. A reap then frees it as an orphan, and the slot's record, which names that
- * effort too, is nobody's: the slot's next holder purges it.
+ * the purge runs (taken in one update, under the effort that last held it, recording this
+ * process), so no start lands on it meanwhile, and released after; no reap frees it while this
+ * process runs. A failing purge throws before the worktree is removed, so nothing is lost and
+ * retire can be rerun. A retire killed part way leaves its hold: the rerun takes it over, in the
+ * same update, since it is a hold under the same effort whose process is gone, and purges.
  */
 async function purgeLastSlot(
   ctx: Ctx,
@@ -1643,13 +1662,25 @@ async function purgeLastSlot(
     .sort((a, b) => b.lastActivity.localeCompare(a.lastActivity))[0];
   const slot = last?.lastSlot;
   if (slot === undefined) return { purgeSkipped: 'no effort of this area ever held a slot' };
-  const hold = ctx.registry.holdSlot(m.project, m, ctx.owner, slot, last.id);
+  const hold = ctx.registry.holdSlot(
+    m.project,
+    m,
+    ctx.owner,
+    slot,
+    last.id,
+    thisProcess(),
+    (h) => h.effort === last.id && h.heldBy !== undefined && processGone(h.heldBy),
+  );
   const efforts = ctx.registry.efforts({ project: m.project });
   if (hold.holder) {
     const holder = hold.holder;
     if (holder.instance)
       return { purgeSkipped: `slot ${slot} is held by instance ${holder.instance.name}` };
     const e = efforts.find((x) => x.id === holder.effort);
+    if (holder.heldBy)
+      return {
+        purgeSkipped: `slot ${slot} is being purged by another retire of ${e ? effortLabel(e.area, e.task) : holder.owner.session}`,
+      };
     return {
       purgeSkipped: `slot ${slot} is held by ${e ? effortLabel(e.area, e.task) : holder.owner.session}; its next reset or retire covers it`,
     };

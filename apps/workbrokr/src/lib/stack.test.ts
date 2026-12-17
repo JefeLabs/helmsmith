@@ -1398,14 +1398,35 @@ describe('stackUp', () => {
 
     it('touch of an instance released meanwhile is INSTANCE_NOT_FOUND', async () => {
       await stackUp(ctx, { ...upA });
-      ctx.registry.touch = (id) => {
-        throw new WorkkitError('LEASE_NOT_FOUND', id);
+      // released between the touch's lookup and its write
+      const patchInstanceIf = ctx.registry.patchInstanceIf.bind(ctx.registry);
+      ctx.registry.patchInstanceIf = (id, holds, patch) => {
+        ctx.registry.release(id);
+        return patchInstanceIf(id, holds, patch);
       };
       const err = await rejection(stackTouch(ctx, { instance: 'unit-a-branch' }));
       expect([err.code, err.message]).toEqual([
         'INSTANCE_NOT_FOUND',
         'no instance "unit-a-branch" in shop: `work stack status` lists them',
       ]);
+    });
+
+    it('touch of an instance being stopped (a reap or a down took it) is INSTANCE_STOPPING and moves nothing', async () => {
+      await stackUp(ctx, { ...upA });
+      const id = leaseOf('unit-a-branch').id;
+      ctx.registry.patchInstance(id, {
+        state: 'stopping',
+        step: 'Stopping',
+        stepBy: thisProcess(),
+      });
+      const before = leaseOf('unit-a-branch').expires;
+      const err = await rejection(stackTouch(ctx, { instance: 'unit-a-branch' }));
+      expect([err.code, err.message, exitCodeFor(err.code)]).toEqual([
+        'INSTANCE_STOPPING',
+        'unit-a-branch is being stopped; it was not touched',
+        2,
+      ]);
+      expect(leaseOf('unit-a-branch').expires).toBe(before);
     });
   });
 
@@ -1867,6 +1888,43 @@ describe('stackUp', () => {
       expect(ctx.registry.instanceLeases('shop')).toEqual([]);
     });
 
+    it('a live pid whose start signature changed (a clock step) is no dead start until it expires', async () => {
+      const { lease } = ctx.registry.allocateInstance(
+        'shop',
+        m,
+        { session: 's', pid: process.pid },
+        {
+          ...infoA,
+          state: 'starting',
+          step: 'Starting api',
+          stepBy: { pid: process.pid, started: 'read before a clock step' },
+          idleHours: 1,
+        },
+      );
+      expect((await stackReap(ctx, {})).reaped).toEqual([]);
+      expect(ctx.registry.instanceLease('shop', 'unit-a-branch')?.id).toBe(lease.id);
+      const r = await stackReap(ctx, { now: twoHoursOn() });
+      expect(r.reaped.map((x) => [x.instance, x.reason])).toEqual([
+        ['unit-a-branch', 'start-died'],
+      ]);
+    });
+
+    it('an instance a down takes over during the reap is left to the down, and not listed', async () => {
+      await stackUp(ctx, { ...upA, idleHours: 1 });
+      const id = leaseOf('unit-a-branch').id;
+      runner.afterStop = () => {
+        ctx.registry.patchInstance(id, {
+          state: 'stopping',
+          step: 'Stopping',
+          stepBy: { pid: process.pid, started: 'a down' },
+        });
+      };
+      const r = await stackReap(ctx, { now: twoHoursOn() });
+      expect(r.reaped).toEqual([]);
+      expect(runner.stopped).toHaveLength(1);
+      expect(leaseOf('unit-a-branch').instance?.stepBy?.started).toBe('a down');
+    });
+
     it('nothing idle: the message says so', async () => {
       await stackUp(ctx, { ...upA });
       expect(await stackReap(ctx, {})).toEqual({
@@ -1941,16 +1999,20 @@ describe('stackUp', () => {
 
     it('prunes the slot records of slots out of range and of projects the registry does not have', async () => {
       await stackUp(ctx, { ...upA });
+      // slot 7 is out of range but still leased (the slot count was lowered under it): kept
+      ctx.registry.addLease('slot', 'shop', 7, ctx.owner, 'instance:wide', 2);
       for (const use of [
         { project: 'shop', slot: 9 },
         { project: 'gone', slot: 1 },
         { project: 'shop', slot: 2 },
+        { project: 'shop', slot: 7 },
       ])
         ctx.registry.recordSlotUse({ ...use, by: 'instance:old', at: 'T' });
       await stackReap(ctx, {});
       expect(ctx.registry.read().slotsUsed?.map((u) => [u.project, u.slot, u.by])).toEqual([
         ['shop', 1, 'instance:unit-a-branch'],
         ['shop', 2, 'instance:old'],
+        ['shop', 7, 'instance:old'],
       ]);
     });
   });

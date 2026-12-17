@@ -152,6 +152,8 @@ export interface Lease {
   expires: string;
   /** set on the slot lease an instance holds */
   instance?: InstanceInfo;
+  /** set on a slot held only to purge it (retire): the `work` process holding it */
+  heldBy?: StepBy;
 }
 
 export interface Effort {

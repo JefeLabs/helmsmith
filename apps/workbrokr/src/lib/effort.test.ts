@@ -43,6 +43,7 @@ import {
   startEffort,
   statusFor,
 } from './effort.js';
+import { thisProcess } from './instances.js';
 
 const manifest = validateManifest({
   project: 'demo',
@@ -1692,29 +1693,49 @@ describe('database reset: --reset-db, seed after a reset, purge at retire', () =
     expect(ctx.registry.leases()).toEqual([]);
   });
 
-  it('a hold a killed retire left: the rerun skips the purge, then a reap frees the hold', async () => {
+  it('a retire killed during its purge: the rerun takes its hold over and purges', async () => {
     const f = makeRepo();
     cleanup = f.cleanup;
     const ctx = { ...ctxFor(f, markingRunner()), manifest: withLoggingPurge() };
     const r = await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
     await finishEffort(ctx, { area: 'shop/cart' });
     // what a retire killed during its purge leaves: its hold of slot 1, under the area's effort
-    const dead = { session: 's1', pid: 2_147_483_646 };
-    const hold = ctx.registry.holdSlot('demo', ctx.manifest, dead, 1, r.effort.id);
-    expect(hold.held?.value).toBe(1);
+    const dead = { pid: 2_147_483_646, started: 'gone' };
+    const hold = ctx.registry.holdSlot('demo', ctx.manifest, ctx.owner, 1, r.effort.id, dead);
+    expect(hold.held?.heldBy).toEqual(dead);
 
     const retired = await retireArea(ctx, { area: 'shop/cart' });
-    expect(retired.purgeSkipped).toBe(
-      'slot 1 is held by shop/cart; its next reset or retire covers it',
-    );
-    expect(mark('purge.log')).toBe(false);
-    expect(ctx.registry.efforts({ project: 'demo' })).toEqual([]);
-    // the hold names an effort that is gone: an orphan the next reap frees
-    const reaped = await reapLeases(ctx, { now: new Date() });
-    expect(reaped.reaped.map((l) => l.id)).toEqual([hold.held?.id]);
+    expect([retired.purged, retired.purgeSkipped]).toEqual([1, undefined]);
+    expect(readFileSync(join(marks, 'purge.log'), 'utf8')).toBe('demo-s1 1\n');
     expect(ctx.registry.leases()).toEqual([]);
-    // the slot's record names that effort too: nobody's, so the slot's next holder purges
-    expect(ctx.registry.slotUse('demo', 1)).toMatchObject({ by: r.effort.id });
+    expect(ctx.registry.slotUse('demo', 1)).toBeUndefined();
+  });
+
+  it('a retire whose purge another live retire is running skips it, and says so', async () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const ctx = { ...ctxFor(f, markingRunner()), manifest: withLoggingPurge() };
+    const r = await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
+    await finishEffort(ctx, { area: 'shop/cart' });
+    ctx.registry.holdSlot('demo', ctx.manifest, ctx.owner, 1, r.effort.id, thisProcess());
+    const retired = await retireArea(ctx, { area: 'shop/cart' });
+    expect(retired.purgeSkipped).toBe('slot 1 is being purged by another retire of shop/cart');
+    expect(mark('purge.log')).toBe(false);
+  });
+
+  it("reap never frees a retire's hold while the retire runs, even when its effort is gone", async () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const ctx = ctxFor(f);
+    const live = ctx.registry.holdSlot('demo', manifest, ctx.owner, 2, 'eff_gone', thisProcess());
+    // positive control: the same hold, its retire gone, is an orphan the reap frees
+    const dead = ctx.registry.holdSlot('demo', manifest, ctx.owner, 3, 'eff_gone', {
+      pid: 2_147_483_646,
+      started: 'gone',
+    });
+    const out = await reapLeases(ctx, { now: new Date() });
+    expect(out.reaped.map((l) => l.id)).toEqual([dead.held?.id]);
+    expect(ctx.registry.leases().map((l) => l.id)).toEqual([live.held?.id]);
   });
 
   it("an effort that takes a slot an instance left purges it first, in the instance's folder", async () => {
@@ -1758,15 +1779,32 @@ describe('database reset: --reset-db, seed after a reset, purge at retire', () =
         ...db,
         services: {
           ...db.services,
-          postgres: { ...db.services.postgres, purge: 'pwd -P >> "$MARKS/purge.log"' },
+          postgres: {
+            ...db.services.postgres,
+            purge: 'echo "$(pwd -P) $LOG_DIR" >> "$MARKS/purge.log"',
+          },
         },
       }),
     };
+    const lines: string[] = [];
+    ctx.log = (line) => lines.push(line);
     const gone = mkdtempSync(join(tmpdir(), 'wk-instance-root-'));
     rmSync(gone, { recursive: true, force: true });
-    ctx.registry.recordSlotUse({ project: 'demo', slot: 1, by: 'instance:x', at: 'T', root: gone });
+    ctx.registry.recordSlotUse({
+      project: 'demo',
+      slot: 1,
+      by: 'instance:x',
+      at: 'T',
+      root: gone,
+      stateDir: '/path/to/state',
+    });
     await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
-    expect(readFileSync(join(marks, 'purge.log'), 'utf8')).toBe(`${realpathSync(f.main)}\n`);
+    expect(readFileSync(join(marks, 'purge.log'), 'utf8')).toBe(
+      `${realpathSync(f.main)} /path/to/state/logs\n`,
+    );
+    expect(lines).toContain(
+      `slot 1: purging from the main checkout ${f.main}, because instance x's folder ${gone} is gone`,
+    );
   });
 
   it('a failing purge of a slot an instance left fails the start and keeps the record', async () => {

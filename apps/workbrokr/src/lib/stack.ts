@@ -674,22 +674,25 @@ export async function stackStatus(
   };
 }
 
-/** Moves the instance's idle stop to its idle hours from now. */
+/**
+ * Moves the instance's idle stop to its idle hours from now, in one update, and only while no
+ * down or reap is stopping it: then INSTANCE_STOPPING; once released, INSTANCE_NOT_FOUND.
+ */
 export async function stackTouch(ctx: Ctx, o: { instance: string }): Promise<InstanceView> {
   checkInstanceName(o.instance);
   const project = ctx.manifest.project;
   const lease = leaseOfInstance(ctx, o.instance);
   const { name, idleHours } = lease.instance as InstanceInfo;
-  try {
-    ctx.registry.touch(lease.id, idleHours);
-  } catch (err) {
-    // a down released it meanwhile: gone, as an unknown name is
-    if (err instanceof WorkkitError && err.code === 'LEASE_NOT_FOUND')
-      throw instanceNotFound(project, name);
-    throw err;
+  const touched = ctx.registry.patchInstanceIf(lease.id, (i) => i.state !== 'stopping', {
+    touchHours: idleHours,
+  });
+  if (!touched) {
+    // a down or a reap took it meanwhile: gone, as an unknown name is, or still stopping
+    if (!ctx.registry.instanceLease(project, name)) throw instanceNotFound(project, name);
+    throw new WorkkitError('INSTANCE_STOPPING', `${name} is being stopped; it was not touched`, {
+      instance: name,
+    });
   }
-  const touched = ctx.registry.instanceLease(project, name);
-  if (!touched) throw instanceNotFound(project, name);
   return instanceView(ctx.manifest, touched, {
     message: `${name} stops after ${idleHours} h unused, at ${touched.expires}.`,
   });

@@ -22,6 +22,7 @@ import type {
   ProjectEntry,
   RegistryFile,
   SlotUse,
+  StepBy,
 } from './types.js';
 
 export const newId = (prefix: string) => `${prefix}_${randomBytes(4).toString('hex')}`;
@@ -444,15 +445,19 @@ export class Registry {
 
   /**
    * Removes, in one read and write, the entries no slot can use: `m.project`'s outside its slots
-   * (0..count-1), and those of a project the registry has no entry for. Returns how many.
+   * (0..count-1), and those of a project the registry has no entry for. An entry whose slot a
+   * lease still holds is kept. Returns how many were removed.
    */
   pruneSlotUses(m: Manifest): number {
     return this.update((r) => {
       const uses = r.slotsUsed ?? [];
+      const leased = (u: SlotUse) =>
+        r.leases.some((l) => l.project === u.project && l.kind === 'slot' && l.value === u.slot);
       const kept = uses.filter(
         (u) =>
-          Object.hasOwn(r.projects, u.project) &&
-          !(u.project === m.project && (u.slot < 0 || u.slot >= m.slots.count)),
+          leased(u) ||
+          (Object.hasOwn(r.projects, u.project) &&
+            !(u.project === m.project && (u.slot < 0 || u.slot >= m.slots.count))),
       );
       r.slotsUsed = kept;
       return uses.length - kept.length;
@@ -460,9 +465,10 @@ export class Registry {
   }
 
   /**
-   * A lease of `slot` itself for `effort`, in one read and write, so nothing else takes the slot
-   * while it is held. When a lease holds that slot already, nothing is written and that lease is
-   * returned as `holder`.
+   * A lease of `slot` itself for `effort`, held by the process `heldBy` only to purge it, in one
+   * read and write, so nothing else takes the slot meanwhile. When a lease holds that slot already,
+   * nothing is written and that lease is returned as `holder`, unless `takeOver(holder)` says it
+   * is a hold whose process is gone: then it is replaced, in the same update.
    */
   holdSlot(
     project: string,
@@ -470,21 +476,30 @@ export class Registry {
     owner: Owner,
     slot: number,
     effort: string,
+    heldBy: StepBy,
+    takeOver: (holder: Lease) => boolean = () => false,
   ): { held: Lease; holder?: undefined } | { held?: undefined; holder: Lease } {
     return this.update((r) => {
-      const holder = r.leases.find(
+      const i = r.leases.findIndex(
         (l) => l.project === project && l.kind === 'slot' && l.value === slot,
       );
-      if (holder) return { holder };
-      const held = this.lease(
-        project,
-        'slot',
-        slot,
-        owner,
-        effort,
-        m.expiry.slotHours,
-        portsForSlot(m, slot),
-      );
+      if (i >= 0) {
+        const holder = r.leases[i];
+        if (!takeOver(holder)) return { holder };
+        r.leases.splice(i, 1);
+      }
+      const held: Lease = {
+        ...this.lease(
+          project,
+          'slot',
+          slot,
+          owner,
+          effort,
+          m.expiry.slotHours,
+          portsForSlot(m, slot),
+        ),
+        heldBy,
+      };
       r.leases.push(held);
       return { held };
     });
