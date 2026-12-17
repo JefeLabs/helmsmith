@@ -54,6 +54,10 @@ export interface RunnerArgs {
   mode?: 'backend' | 'fullstack';
   onlyServices?: string[];
   onLog?: (line: string) => void;
+  /** the folder a service is spawned and probed in; absent, every service uses `cwd` */
+  cwdFor?: (service: string) => string;
+  /** called just before a service is spawned */
+  onService?: (service: string) => void;
   /** called the moment a service's process exists, before its health is known */
   onSpawn?: (service: string, pid: number, signature: string) => void;
 }
@@ -110,7 +114,7 @@ function spawnService(name: string, spec: ServiceSpec, a: RunnerArgs): number {
   const fd = openSync(join(a.logDir, `${name}.log`), 'a');
   try {
     const child = spawn('sh', ['-c', spec.start], {
-      cwd: a.cwd,
+      cwd: a.cwdFor?.(name) ?? a.cwd,
       env: a.env,
       detached: true,
       stdio: ['ignore', fd, fd],
@@ -139,14 +143,23 @@ export async function startServices(
     return serviceModes(name, spec).includes(targetMode);
   });
   for (const [name, spec] of entries) {
+    a.onService?.(name);
     a.onLog?.(`starting ${name}: ${spec.start}`);
     pids[name] = spawnService(name, spec, a);
     signatures[name] = pidSignature(pids[name]);
     a.onSpawn?.(name, pids[name], signatures[name]);
     try {
-      await waitHealthy({ name, spec, cwd: a.cwd, env: a.env });
+      await waitHealthy({ name, spec, cwd: a.cwdFor?.(name) ?? a.cwd, env: a.env });
     } catch (err) {
-      await stopServices({ m: a.m, cwd: a.cwd, env: a.env, pids, signatures, onLog: a.onLog });
+      await stopServices({
+        m: a.m,
+        cwd: a.cwd,
+        cwdFor: a.cwdFor,
+        env: a.env,
+        pids,
+        signatures,
+        onLog: a.onLog,
+      });
       throw err;
     }
     a.onLog?.(`${name} healthy (pid ${pids[name]})`);
@@ -173,6 +186,8 @@ function killGroup(pid: number, signal: NodeJS.Signals): void {
 export async function stopServices(o: {
   m: Manifest;
   cwd: string;
+  /** the folder each stop command runs in; absent, every one runs in `cwd` */
+  cwdFor?: (service: string) => string;
   env: NodeJS.ProcessEnv;
   pids: Record<string, number>;
   signatures?: Record<string, string>;
@@ -188,7 +203,7 @@ export async function stopServices(o: {
       o.onLog?.(`stopping ${name}: ${spec.stop}`);
       // all of its output read, so a stop command that prints more than 1 MiB is not killed
       const r = runProcess('sh', ['-c', spec.stop], {
-        cwd: o.cwd,
+        cwd: o.cwdFor?.(name) ?? o.cwd,
         env: o.env,
         timeout: STOP_COMMAND_TIMEOUT_MS,
       });

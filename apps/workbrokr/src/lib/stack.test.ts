@@ -1,14 +1,42 @@
-import { existsSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { validateManifest, WorkkitError } from '../core/index.js';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  currentOwner,
+  exitCodeFor,
+  type InstanceInfo,
+  type Lease,
+  type Manifest,
+  Registry,
+  serviceModes,
+  validateManifest,
+  WorkkitError,
+} from '../core/index.js';
 import {
   addCopy,
+  gitIn,
   makeStackFixture as makeFixture,
   type StackFixture,
   stackManifest,
 } from '../core/testing/index.js';
-import { describeStack, parseReposArg, resolveStackFolders } from './stack.js';
+import { buildCtx } from './context.js';
+import type { Ctx, PrittyClient, ServiceRunner, StorybrokrClient } from './effort.js';
+import { instanceEnv, stopInstance } from './instances.js';
+import {
+  describeStack,
+  parseReposArg,
+  resolveStackFolders,
+  type StackUpOptions,
+  stackUp,
+} from './stack.js';
 
 const refusal = (fn: () => unknown): WorkkitError => {
   try {
@@ -20,9 +48,21 @@ const refusal = (fn: () => unknown): WorkkitError => {
   throw new Error('expected a refusal');
 };
 
+/** The refusal a promise settles with; a promise that resolves fails the test. */
+const rejection = async (p: Promise<unknown>): Promise<WorkkitError> => {
+  try {
+    await p;
+  } catch (err) {
+    expect(err).toBeInstanceOf(WorkkitError);
+    return err as WorkkitError;
+  }
+  throw new Error('expected a refusal');
+};
+
 const fixtures: StackFixture[] = [];
-const makeStackFixture = (): StackFixture => {
-  const f = makeFixture();
+const homes: string[] = [];
+const makeStackFixture = (manifest?: object): StackFixture => {
+  const f = makeFixture(manifest);
   fixtures.push(f);
   return f;
 };
@@ -32,7 +72,113 @@ afterEach(() => {
   if (savedHome === undefined) delete process.env.HELMSMITH_HOME;
   else process.env.HELMSMITH_HOME = savedHome;
   for (const f of fixtures.splice(0)) f.cleanup();
+  for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true });
 });
+
+interface FakeStackRunner extends ServiceRunner {
+  /** each started service's folder, as `cwdFor` gave it */
+  cwds: Record<string, string>;
+  /** the last start's environment */
+  env: NodeJS.ProcessEnv;
+  logDirs: string[];
+  /** the `onlyServices` of the last start */
+  onlyServices?: string[];
+  stopped: Record<string, number>[];
+  /** services spawned so far, over every start */
+  spawned: number;
+  /** thrown after spawning `failAt`, or before the first spawn when `failAt` is unset */
+  failWith?: Error;
+  failAt?: string;
+  /** called after each service's `onService` and `onSpawn` */
+  onStart?: () => void;
+}
+
+/** A runner that spawns nothing: each service "runs" as this process, signature 'sig'. */
+const fakeStackRunner = (): FakeStackRunner => {
+  const r: FakeStackRunner = {
+    cwds: {},
+    env: {},
+    logDirs: [],
+    stopped: [],
+    spawned: 0,
+    start: async (a) => {
+      r.env = a.env;
+      r.logDirs.push(a.logDir);
+      r.onlyServices = a.onlyServices;
+      const names = Object.entries(a.m.services)
+        .filter(([name, spec]) =>
+          a.onlyServices
+            ? a.onlyServices.includes(name)
+            : serviceModes(name, spec).includes(a.mode ?? 'fullstack'),
+        )
+        .map(([name]) => name);
+      if (r.failWith && r.failAt === undefined) throw r.failWith;
+      const pids: Record<string, number> = {};
+      const signatures: Record<string, string> = {};
+      for (const name of names) {
+        r.cwds[name] = a.cwdFor?.(name) ?? a.cwd;
+        a.onService?.(name);
+        r.spawned++;
+        pids[name] = process.pid;
+        signatures[name] = 'sig';
+        a.onSpawn?.(name, process.pid, 'sig');
+        r.onStart?.();
+        if (r.failWith && r.failAt === name) throw r.failWith;
+      }
+      return { pids, signatures };
+    },
+    stop: async (o) => {
+      r.stopped.push(o.pids);
+    },
+  };
+  return r;
+};
+
+/** `effort.test.ts`'s context shape over a stack fixture: its own home, the main checkout's manifest. */
+const stackCtx = (
+  f: StackFixture,
+  runner: FakeStackRunner = fakeStackRunner(),
+): Ctx & { runner: FakeStackRunner } => {
+  const home = mkdtempSync(join(tmpdir(), 'wk-stack-home-'));
+  homes.push(home);
+  const repoRoot = realpathSync(f.meta);
+  const manifest = validateManifest(
+    JSON.parse(readFileSync(join(f.meta, 'helmsmith.config.json'), 'utf8')),
+  );
+  const registry = Registry.open(home);
+  registry.upsertProject(manifest.project, { root: repoRoot, ranges: {} });
+  return {
+    home,
+    repoRoot,
+    manifest,
+    registry,
+    owner: currentOwner({ WORK_SESSION: 's1' }),
+    runner,
+    storybrokr: {} as StorybrokrClient,
+    pritty: {} as PrittyClient,
+    log: () => {},
+  };
+};
+
+/** An agent's three copies under <f.dir>/<unit>/worktree/, and its state folder beside them. */
+const unitCopies = (f: StackFixture, unit: string) => {
+  const at = join(f.dir, unit);
+  const meta = addCopy(f.meta, `intent/${unit}`, join(at, 'worktree', 'shop-meta'));
+  const api = addCopy(f.api, `intent/${unit}`, join(at, 'worktree', 'shop-api'));
+  const web = addCopy(f.web, `intent/${unit}`, join(at, 'worktree', 'shop-web'));
+  return { meta, api, web, repos: { api, web }, stateDir: join(at, 'stack', 'branch') };
+};
+
+/** Stops an instance and releases its lease. */
+const stopAndRelease = async (c: Ctx, name: string): Promise<void> => {
+  const lease = c.registry.instanceLease(c.manifest.project, name);
+  if (!lease) return;
+  await stopInstance(c, lease, instanceEnv(c.manifest, lease, process.env));
+  c.registry.release(lease.id);
+};
+
+const mapValues = <T, U>(o: Record<string, T>, fn: (v: T) => U): Record<string, U> =>
+  Object.fromEntries(Object.entries(o).map(([k, v]) => [k, fn(v)]));
 
 describe('describeStack', () => {
   it('reads the main checkout, lists repositories beside it, services in start order, secrets and the browser', async () => {
@@ -119,5 +265,295 @@ describe('describeStack', () => {
     );
     expect(err.code).toBe('USAGE');
     expect(err.message).toBe('--repos names "__proto__", which stack.repos does not declare');
+  });
+});
+
+describe('stackUp', () => {
+  let f: StackFixture;
+  let runner: FakeStackRunner;
+  let ctx: Ctx & { runner: FakeStackRunner };
+  let m: Manifest;
+  let copies: ReturnType<typeof unitCopies>;
+  let repos: Record<string, string>;
+  let upA: StackUpOptions & { stateDir: string };
+  let upB: StackUpOptions & { stateDir: string };
+  let infoA: InstanceInfo;
+
+  const setUp = (manifest?: object) => {
+    f = makeStackFixture(manifest);
+    runner = fakeStackRunner();
+    ctx = stackCtx(f, runner);
+    m = ctx.manifest;
+    copies = unitCopies(f, 'unit-a');
+    repos = copies.repos;
+    const b = unitCopies(f, 'unit-b');
+    upA = {
+      cwd: copies.meta,
+      instance: 'unit-a-branch',
+      repos,
+      stateDir: copies.stateDir,
+      idleHours: 2,
+    };
+    upB = {
+      cwd: b.meta,
+      instance: 'unit-b-branch',
+      repos: b.repos,
+      stateDir: b.stateDir,
+      idleHours: 2,
+    };
+    infoA = {
+      name: 'unit-a-branch',
+      root: realpathSync(copies.meta),
+      repos: { api: realpathSync(copies.api), web: realpathSync(copies.web) },
+      stateDir: copies.stateDir,
+      state: 'running',
+      step: null,
+      idleHours: 2,
+    };
+  };
+  beforeEach(() => setUp());
+
+  /** The instance's lease; a missing one fails the test. */
+  const leaseOf = (name: string): Lease => {
+    const l = ctx.registry.instanceLease('shop', name);
+    if (!l) throw new Error(`no lease for ${name}`);
+    return l;
+  };
+
+  it('up leases a slot, writes its state outside every copy, runs each service in its repository', async () => {
+    const v = await stackUp(ctx, { ...upA });
+    expect(v).toMatchObject({
+      state: 'running',
+      step: null,
+      slot: 1,
+      idleHours: 2,
+      message: 'unit-a-branch runs on slot 1: db 47401, api 47501, web 47601.',
+    });
+    expect(v.services.map((s) => s.healthy)).toEqual([true, true, true]);
+    expect(runner.cwds).toEqual({
+      db: realpathSync(copies.api),
+      api: realpathSync(copies.api),
+      web: realpathSync(copies.web),
+    });
+    expect(readFileSync(join(upA.stateDir, '.slot'), 'utf8')).toBe('1\n');
+    expect(runner.logDirs).toEqual([join(upA.stateDir, 'logs')]);
+    expect(runner.env.REPO_API).toBe(realpathSync(copies.api));
+    expect(runner.env.REPO_WEB).toBe(realpathSync(copies.web));
+    expect(runner.env.WORKTREE).toBe(realpathSync(copies.meta));
+    expect(leaseOf('unit-a-branch').pids).toEqual({
+      db: process.pid,
+      api: process.pid,
+      web: process.pid,
+    });
+    for (const c of [copies.meta, copies.api, copies.web])
+      expect(gitIn(c, 'status', '--porcelain')).toBe('');
+  });
+
+  it("the manifest of the main checkout is read, never the copy's", async () => {
+    // the copy's manifest: another project and other bases, uncommitted
+    writeFileSync(
+      join(copies.meta, 'helmsmith.config.json'),
+      JSON.stringify({
+        ...stackManifest,
+        project: 'evil',
+        ports: { services: { db: { base: 1100 }, api: { base: 1200 }, web: { base: 1300 } } },
+      }),
+    );
+    // the real context builder, from the copy (its home is the scratch HELMSMITH_HOME), with the fake runner
+    const built = { ...(await buildCtx({ cwd: copies.meta, quiet: true })), runner };
+    const v = await stackUp(built, { cwd: copies.meta, instance: 'unit-a-branch', repos });
+    expect(v.project).toBe('shop');
+    expect(v.services.find((s) => s.name === 'web')?.port).toBe(47601);
+    await stopAndRelease(built, 'unit-a-branch');
+  });
+
+  it('two instances take two slots; a second up of a starting instance returns it and leases nothing', async () => {
+    const a = await stackUp(ctx, { ...upA });
+    const b = await stackUp(ctx, { ...upB });
+    expect([a.slot, b.slot]).toEqual([1, 2]);
+    // a start in progress: a lease left `starting` by a live process (this one)
+    ctx.registry.patchInstance(leaseOf('unit-b-branch').id, {
+      state: 'starting',
+      step: 'Starting api',
+    });
+    const again = await stackUp(ctx, { ...upB });
+    expect(again).toMatchObject({
+      state: 'starting',
+      step: 'Starting api',
+      slot: 2,
+      message: 'unit-b-branch is starting on slot 2: Starting api.',
+    });
+    expect(ctx.registry.instanceLeases('shop')).toHaveLength(2);
+  });
+
+  it('a second up of a running instance returns it, touched, from the folders it was started with', async () => {
+    await stackUp(ctx, { ...upA });
+    const before = leaseOf('unit-a-branch');
+    const again = await stackUp(ctx, { ...upA, repos: upB.repos });
+    expect(again).toMatchObject({
+      state: 'running',
+      slot: 1,
+      repos: infoA.repos,
+      message: 'unit-a-branch is already running on slot 1, from the folders it was started with.',
+    });
+    expect(Date.parse(again.touchedAt)).toBeGreaterThanOrEqual(Date.parse(before.touched));
+    expect(runner.logDirs).toHaveLength(1);
+  });
+
+  it('a start whose process died is cleared by the next up', async () => {
+    const dead = 2_147_483_646;
+    ctx.registry.allocateInstance(
+      'shop',
+      m,
+      { session: 's', pid: dead },
+      { ...infoA, state: 'starting', step: 'Starting api' },
+    );
+    const v = await stackUp(ctx, { ...upA });
+    expect(v.state).toBe('running');
+    expect(ctx.registry.instanceLeases('shop')).toHaveLength(1);
+  });
+
+  it('refresh entries run in their own repository, stamped apart even with the same `when`', async () => {
+    setUp({
+      ...stackManifest,
+      refresh: [
+        {
+          repo: 'api',
+          when: 'lock.json',
+          run: 'echo api >> "$LOG_DIR/refreshed"; pwd > "$LOG_DIR/api-at"',
+        },
+        { repo: 'api', when: 'lock.json', run: 'echo api2 >> "$LOG_DIR/refreshed"' },
+        {
+          repo: 'web',
+          when: 'lock.json',
+          run: 'echo web >> "$LOG_DIR/refreshed"; pwd > "$LOG_DIR/web-at"',
+        },
+      ],
+    });
+    await stackUp(ctx, { ...upA });
+    const logs = join(upA.stateDir, 'logs');
+    expect(readFileSync(join(logs, 'refreshed'), 'utf8')).toBe('api\napi2\nweb\n');
+    expect(realpathSync(readFileSync(join(logs, 'api-at'), 'utf8').trim())).toBe(
+      realpathSync(copies.api),
+    );
+    expect(realpathSync(readFileSync(join(logs, 'web-at'), 'utf8').trim())).toBe(
+      realpathSync(copies.web),
+    );
+    expect(existsSync(join(upA.stateDir, 'refresh-stamps', 'api.json'))).toBe(true);
+    expect(existsSync(join(upA.stateDir, 'refresh-stamps', 'web.json'))).toBe(true);
+    await stopAndRelease(ctx, 'unit-a-branch');
+    await stackUp(ctx, { ...upA }); // unchanged lock files: nothing runs again
+    expect(readFileSync(join(logs, 'refreshed'), 'utf8')).toBe('api\napi2\nweb\n');
+  });
+
+  it('a one-repository stack (no stack section) runs every service in the root', async () => {
+    const one = makeStackFixture({
+      ...stackManifest,
+      stack: undefined,
+      services: mapValues(stackManifest.services, ({ repo: _repo, ...s }) => s),
+    });
+    const c = stackCtx(one);
+    const v = await stackUp(c, { cwd: one.meta, instance: 'solo' });
+    expect(Object.values(c.runner.cwds)).toEqual([
+      realpathSync(one.meta),
+      realpathSync(one.meta),
+      realpathSync(one.meta),
+    ]);
+    expect(v.stateDir).toBe(join(c.home, 'instances', 'shop', 'solo')); // the default state folder
+    expect(v.idleHours).toBe(c.manifest.expiry.slotHours);
+  });
+
+  it('NO_FREE_SLOT once every unreserved slot is held (count 4, reserved 0)', async () => {
+    for (const name of ['i1', 'i2', 'i3'])
+      await stackUp(ctx, { ...upA, instance: name, stateDir: join(f.dir, name) });
+    const err = await rejection(
+      stackUp(ctx, { ...upA, instance: 'i4', stateDir: join(f.dir, 'i4') }),
+    );
+    expect([err.code, exitCodeFor(err.code)]).toEqual(['NO_FREE_SLOT', 2]);
+    expect(err.message).toContain('`work status` lists the efforts and instances holding them');
+  });
+
+  it('idle hours take a decimal: half an hour', async () => {
+    const v = await stackUp(ctx, { ...upA, idleHours: 0.5 });
+    expect(Date.parse(v.expiresAt) - Date.parse(v.touchedAt)).toBe(30 * 60_000);
+  });
+
+  it('a lease released part way through a start (a down meanwhile) stops what had spawned', async () => {
+    runner.onStart = () => {
+      if (runner.spawned === 1) ctx.registry.release(leaseOf('unit-a-branch').id);
+    };
+    expect((await rejection(stackUp(ctx, { ...upA }))).code).toBe('LEASE_NOT_FOUND');
+    // the one spawned before the release
+    expect(runner.stopped.flatMap((p) => Object.keys(p)).sort()).toEqual(['db']);
+    expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
+  });
+
+  it('a pid whose lease patch refuses is still stopped', async () => {
+    const patchLease = ctx.registry.patchLease.bind(ctx.registry);
+    ctx.registry.patchLease = (id, patch) => {
+      if (patch.pids?.api !== undefined) throw new WorkkitError('LEASE_NOT_FOUND', id);
+      patchLease(id, patch);
+    };
+    await rejection(stackUp(ctx, { ...upA }));
+    expect(runner.stopped.flatMap((p) => Object.keys(p)).sort()).toEqual(['api', 'db']);
+    expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
+  });
+
+  it('refusals: an absent repository, a bad name, a state folder inside a copy, idle hours out of range', async () => {
+    const gone = join(f.dir, 'gone');
+    const missing = await rejection(stackUp(ctx, { ...upA, repos: { ...repos, web: gone } }));
+    expect([missing.code, exitCodeFor(missing.code)]).toEqual(['REPO_MISSING', 2]);
+    expect(missing.message).toBe(
+      `the stack needs repository "web" (shop-web) at ${gone}, and there is no folder there`,
+    );
+    expect(missing.details).toEqual({ key: 'web', name: 'shop-web', folder: gone });
+    const badName = await rejection(stackUp(ctx, { ...upA, instance: '../x' }));
+    expect(badName.code).toBe('USAGE');
+    expect(badName.message).toBe(
+      '"../x" is not an instance name: letters, digits, ".", "_", "-", at most 64',
+    );
+    const inside = await rejection(stackUp(ctx, { ...upA, stateDir: join(copies.api, 'state') }));
+    expect(inside.code).toBe('USAGE');
+    expect(inside.message).toBe(
+      `--state-dir ${join(copies.api, 'state')} is inside ${realpathSync(copies.api)}; an instance writes nothing into a repository's folder`,
+    );
+    expect((await rejection(stackUp(ctx, { ...upA, stateDir: 'rel/state' }))).code).toBe('USAGE');
+    expect((await rejection(stackUp(ctx, { ...upA, stateDir: copies.meta }))).code).toBe('USAGE');
+    expect((await rejection(stackUp(ctx, { ...upA, idleHours: 0 }))).code).toBe('USAGE');
+    expect((await rejection(stackUp(ctx, { ...upA, idleHours: 168.5 }))).code).toBe('USAGE');
+    expect(existsSync(join(copies.api, 'state'))).toBe(false);
+    expect(existsSync(upA.stateDir)).toBe(false);
+    expect(ctx.registry.instanceLeases('shop')).toEqual([]);
+  });
+
+  it('a failed start releases its slot and keeps no instance', async () => {
+    runner.failWith = new WorkkitError(
+      'HEALTH_TIMEOUT',
+      'service "api" was not healthy within 1 s (last probe: no output)',
+    );
+    expect((await rejection(stackUp(ctx, { ...upA }))).code).toBe('HEALTH_TIMEOUT');
+    expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
+  });
+
+  it('a failed start after a spawn stops what it spawned', async () => {
+    runner.failWith = new WorkkitError('HEALTH_TIMEOUT', 'service "api" was not healthy');
+    runner.failAt = 'api';
+    await rejection(stackUp(ctx, { ...upA }));
+    expect(runner.stopped.flatMap((p) => Object.keys(p)).sort()).toEqual(['api', 'db']);
+    expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
+  });
+
+  it('a failing refresh command releases the slot and starts nothing', async () => {
+    setUp({ ...stackManifest, refresh: [{ repo: 'api', always: true, run: 'exit 3' }] });
+    expect((await rejection(stackUp(ctx, { ...upA }))).code).toBe('INTERNAL');
+    expect(runner.logDirs).toEqual([]);
+    expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
+  });
+
+  it('the steps are persisted while it starts', async () => {
+    const steps: (string | null)[] = [];
+    runner.onStart = () => steps.push(leaseOf('unit-a-branch').instance?.step ?? null);
+    await stackUp(ctx, { ...upA });
+    expect(steps).toEqual(['Starting db', 'Starting api', 'Starting web']);
   });
 });

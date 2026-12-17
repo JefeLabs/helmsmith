@@ -1,6 +1,29 @@
-import { realpathSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
-import { Git, loadManifest, type Manifest, serviceModes, WorkkitError } from '../core/index.js';
+import { appendFileSync, existsSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import {
+  emitInstanceConfig,
+  Git,
+  INSTANCE_NAME,
+  type InstanceInfo,
+  type Lease,
+  loadManifest,
+  MAX_IDLE_HOURS,
+  type Manifest,
+  type RefreshEntry,
+  runRefresh,
+  selectRefresh,
+  serviceModes,
+  WorkkitError,
+} from '../core/index.js';
+import { busyPorts, type Ctx } from './effort.js';
+import {
+  type InstanceView,
+  instanceEnv,
+  instanceView,
+  isDeadStart,
+  serviceFolder,
+  stopInstance,
+} from './instances.js';
 
 export interface StackFolders {
   root: string;
@@ -116,4 +139,240 @@ export async function describeStack(o: {
     slots: m.slots,
     message: `${m.project}: ${services.length} services over ${k + 1} repositories, read from ${mainRoot}.`,
   };
+}
+
+export interface StackUpOptions {
+  /** a folder inside the stack repository's copy the instance runs from */
+  cwd: string;
+  instance: string;
+  repos?: Record<string, string>;
+  /** absolute, outside every folder of the stack; default <home>/instances/<project>/<instance> */
+  stateDir?: string;
+  /** default: the manifest's expiry.slotHours */
+  idleHours?: number;
+  /** the environment the stack's commands run with; default this process's */
+  env?: NodeJS.ProcessEnv;
+}
+
+/** `p` with its deepest existing ancestor resolved to a real path, the rest kept as given. */
+function realAsFarAsItExists(p: string): string {
+  let head = p;
+  const rest: string[] = [];
+  while (!existsSync(head) && dirname(head) !== head) {
+    rest.unshift(basename(head));
+    head = dirname(head);
+  }
+  return join(realpathSync(head), ...rest);
+}
+
+const isWithin = (p: string, folder: string): boolean => {
+  const r = relative(folder, p);
+  return r === '' || (r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r));
+};
+
+/** A given state folder: absolute, and outside every folder of the stack. */
+function checkStateDir(dir: string, folders: string[]): string {
+  if (!isAbsolute(dir))
+    throw new WorkkitError('USAGE', `--state-dir ${dir} is relative; give an absolute folder`);
+  const real = realAsFarAsItExists(dir);
+  for (const folder of folders)
+    if (isWithin(real, folder))
+      throw new WorkkitError(
+        'USAGE',
+        `--state-dir ${dir} is inside ${folder}; an instance writes nothing into a repository's folder`,
+      );
+  return dir;
+}
+
+/** The instance a second `up` of its name finds, returned as it is (a running one is touched). */
+function existingInstance(ctx: Ctx, lease: Lease): InstanceView {
+  const info = lease.instance as InstanceInfo;
+  const { name } = info;
+  const slot = lease.value;
+  if (info.state === 'running') {
+    ctx.registry.touch(lease.id, info.idleHours);
+    const touched = ctx.registry.instanceLease(lease.project, name) ?? lease;
+    return instanceView(ctx.manifest, touched, {
+      message: `${name} is already running on slot ${slot}, from the folders it was started with.`,
+    });
+  }
+  const message =
+    info.state === 'starting'
+      ? `${name} is starting on slot ${slot}: ${info.step}.`
+      : `${name} is stopping; start it again once it has stopped.`;
+  return instanceView(ctx.manifest, lease, { message });
+}
+
+/** `m.refresh`'s entries by repository (none: the root), the groups in the order of their first entry. */
+function refreshGroups(m: Manifest): Map<string | undefined, RefreshEntry[]> {
+  const groups = new Map<string | undefined, RefreshEntry[]>();
+  for (const e of m.refresh) {
+    const group = groups.get(e.repo);
+    if (group) group.push(e);
+    else groups.set(e.repo, [e]);
+  }
+  return groups;
+}
+
+/**
+ * Start one instance of the stack: check the call, lease a slot, write the instance's state into
+ * its state folder, refresh each repository, start every service in its repository's folder. A
+ * second `up` of a name returns the instance as it is. Any failure after the lease stops what had
+ * spawned and releases the slot.
+ */
+export async function stackUp(ctx: Ctx, o: StackUpOptions): Promise<InstanceView> {
+  const m = ctx.manifest;
+  const name = o.instance;
+  if (!INSTANCE_NAME.test(name))
+    throw new WorkkitError(
+      'USAGE',
+      `"${name}" is not an instance name: letters, digits, ".", "_", "-", at most 64`,
+      { instance: name },
+    );
+  const idleHours = o.idleHours ?? m.expiry.slotHours;
+  if (!Number.isFinite(idleHours) || idleHours <= 0 || idleHours > MAX_IDLE_HOURS)
+    throw new WorkkitError(
+      'USAGE',
+      `--idle-hours must be more than 0 and at most ${MAX_IDLE_HOURS}; ${String(idleHours)} is not`,
+      { idleHours: String(idleHours) },
+    );
+  const root = new Git(o.cwd).root();
+  const { folders, places } = resolveStackFolders(m, ctx.repoRoot, root, o.repos);
+  const absent = places.find((p) => !p.present);
+  if (absent)
+    throw new WorkkitError(
+      'REPO_MISSING',
+      `the stack needs repository "${absent.key}" (${absent.name}) at ${absent.folder}, and there is no folder there`,
+      { key: absent.key, name: absent.name, folder: absent.folder },
+    );
+  const stateDir =
+    o.stateDir === undefined
+      ? join(ctx.home, 'instances', m.project, name)
+      : checkStateDir(o.stateDir, [root, ...Object.values(folders.repos)]);
+  const base = o.env ?? process.env;
+  const info: InstanceInfo = {
+    name,
+    root,
+    repos: folders.repos,
+    stateDir,
+    state: 'starting',
+    step: 'Leasing a slot',
+    idleHours,
+  };
+
+  // the slot: a dead start of this name is cleared first; a slot whose ports are busy is skipped
+  const exclude = new Set<number>();
+  let lease: Lease;
+  for (;;) {
+    const r = ctx.registry.allocateInstance(m.project, m, ctx.owner, info, exclude);
+    if (!r.created) {
+      if (!isDeadStart(r.lease)) return existingInstance(ctx, r.lease);
+      await stopInstance(ctx, r.lease, instanceEnv(m, r.lease, base));
+      ctx.registry.release(r.lease.id);
+      continue;
+    }
+    const busy = await busyPorts(r.lease.ports ?? {});
+    if (busy.length === 0) {
+      lease = r.lease;
+      break;
+    }
+    ctx.registry.release(r.lease.id);
+    exclude.add(r.lease.value as number);
+    ctx.log(`slot ${r.lease.value}: ${busy.join(', ')} already in use`);
+  }
+
+  const id = lease.id;
+  const slot = lease.value as number;
+  const cwdFor = (service: string) => serviceFolder(m, info, service);
+  const pids: Record<string, number> = {};
+  const signatures: Record<string, string> = {};
+  let env: NodeJS.ProcessEnv = base;
+  // stop what this start spawned, from its own maps (the lease may be gone), and free the slot
+  const abandon = async () => {
+    if (Object.keys(pids).length > 0)
+      await ctx.runner
+        .stop({
+          m,
+          cwd: root,
+          cwdFor,
+          env,
+          pids: { ...pids },
+          signatures: { ...signatures },
+          onLog: ctx.log,
+        })
+        .catch(() => undefined);
+    ctx.registry.release(id);
+  };
+  const onSignal = () => {
+    abandon().finally(() => process.exit(130));
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+
+  try {
+    const cfg = emitInstanceConfig({
+      m,
+      stateDir,
+      slot,
+      ports: lease.ports ?? {},
+      root,
+      repos: folders.repos,
+    });
+    env = { ...base, ...cfg.vars };
+    const refreshLog = join(cfg.logDir, 'refresh.log');
+    const log = (line: string) => {
+      appendFileSync(refreshLog, `${new Date().toISOString()} ${line}\n`);
+      ctx.log(line);
+    };
+    // one selection per repository: stamped apart, so two entries with one `when` both run
+    for (const [repo, entries] of refreshGroups(m)) {
+      const folder = repo === undefined ? root : folders.repos[repo];
+      ctx.registry.patchInstance(id, { step: `Preparing ${basename(folder)}` });
+      const stampFile = join(stateDir, 'refresh-stamps', `${repo ?? '_root'}.json`);
+      const sel = selectRefresh(entries, [], { worktree: folder, stampFile });
+      runRefresh(sel.runs, folder, log, env, {
+        stampFile,
+        pendingStamps: sel.pendingStamps,
+        restoreFiles: sel.cleanWhenFiles,
+      });
+    }
+
+    const result = await ctx.runner.start({
+      m,
+      cwd: root,
+      cwdFor,
+      env,
+      logDir: cfg.logDir,
+      mode: 'fullstack',
+      onLog: ctx.log,
+      onService: (service) => {
+        ctx.registry.patchInstance(id, { step: `Starting ${service}` });
+      },
+      onSpawn: (service, pid, signature) => {
+        pids[service] = pid;
+        signatures[service] = signature;
+        ctx.registry.patchLease(id, { pids: { ...pids }, signatures: { ...signatures } });
+      },
+    });
+    Object.assign(pids, result.pids);
+    Object.assign(signatures, result.signatures ?? {});
+    ctx.registry.patchLease(id, { pids: { ...pids }, signatures: { ...signatures } });
+
+    ctx.registry.patchInstance(id, { state: 'running', step: null });
+    ctx.registry.touch(id, idleHours);
+    const running = ctx.registry.leases({ project: m.project }).find((l) => l.id === id);
+    if (!running) throw new WorkkitError('LEASE_NOT_FOUND', `no instance lease ${id}`);
+    const view = instanceView(m, running, {
+      message: '',
+      healthy: Object.fromEntries(Object.keys(pids).map((service) => [service, true])),
+    });
+    view.message = `${name} runs on slot ${slot}: ${view.services.map((s) => `${s.name} ${s.port}`).join(', ')}.`;
+    return view;
+  } catch (err) {
+    await abandon();
+    throw err;
+  } finally {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+  }
 }

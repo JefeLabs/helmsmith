@@ -53,11 +53,14 @@ export interface ServiceRunner {
     mode?: 'backend' | 'fullstack';
     onlyServices?: string[];
     onLog?: (l: string) => void;
+    cwdFor?: (service: string) => string;
+    onService?: (service: string) => void;
     onSpawn?: (service: string, pid: number, signature: string) => void;
   }): Promise<{ pids: Record<string, number>; signatures?: Record<string, string> }>;
   stop(o: {
     m: Manifest;
     cwd: string;
+    cwdFor?: (service: string) => string;
     env: NodeJS.ProcessEnv;
     pids: Record<string, number>;
     signatures?: Record<string, string>;
@@ -178,7 +181,8 @@ async function portBusy(port: number): Promise<boolean> {
   return false;
 }
 
-async function busyPorts(ports: Record<string, number>): Promise<string[]> {
+/** `service=port` for each of `ports` that something holds already. */
+export async function busyPorts(ports: Record<string, number>): Promise<string[]> {
   const out: string[] = [];
   for (const [service, port] of Object.entries(ports))
     if (await portBusy(port)) out.push(`${service}=${port}`);
@@ -443,6 +447,12 @@ function writePendingMarks(logDir: string, marks: string[]): void {
   writeFileSync(join(logDir, PENDING_MARKS), `${JSON.stringify(marks)}\n`);
 }
 
+/** The `postgres` service an effort resets, seeds and purges: none when it runs in a sibling repository, whose database is the stack's. */
+function effortDatabase(m: Manifest): Manifest['services'][string] | undefined {
+  const db = m.services.postgres;
+  return db?.repo === undefined ? db : undefined;
+}
+
 /** One sentence per service of `mode` that runs in a sibling repository, which an effort leaves to `work stack up`. */
 function stackServiceWarnings(m: Manifest, mode: 'backend' | 'fullstack'): string[] {
   return Object.entries(m.services).flatMap(([name, { repo, ...spec }]) =>
@@ -651,8 +661,9 @@ export async function startEffort(ctx: Ctx, o: StartOptions): Promise<StartResul
         ...new Set([...sel.marks, ...readPendingMarks(logDir), ...(o.resetDb ? ['db-reset'] : [])]),
       ];
       let didReset = false;
-      if (owedMarks.includes('db-reset') && m.services.postgres?.reset) {
-        runRefresh([m.services.postgres.reset], worktree, (l) => appendLog(refreshLog, l), env);
+      const db = effortDatabase(m);
+      if (owedMarks.includes('db-reset') && db?.reset) {
+        runRefresh([db.reset], worktree, (l) => appendLog(refreshLog, l), env);
         didReset = true;
         writePendingMarks(
           logDir,
@@ -681,8 +692,8 @@ export async function startEffort(ctx: Ctx, o: StartOptions): Promise<StartResul
         pids: result.pids,
         signatures: result.signatures ?? signatures,
       });
-      if (didReset && m.services.postgres?.seed) {
-        runRefresh([m.services.postgres.seed], worktree, (l) => appendLog(refreshLog, l), env);
+      if (didReset && db?.seed) {
+        runRefresh([db.seed], worktree, (l) => appendLog(refreshLog, l), env);
       }
     } else {
       let storybookPort: number | undefined;
@@ -820,7 +831,8 @@ export async function promoteEffort(ctx: Ctx, o: PromoteOptions): Promise<Promot
   // a database reset owed since a start without a database (W10)
   const owed = readPendingMarks(join(open.worktree, m.logs.dir));
   let didReset = false;
-  if (owed.includes('db-reset') && m.services.postgres?.reset) {
+  const db = effortDatabase(m);
+  if (owed.includes('db-reset') && db?.reset) {
     didReset = true;
     const cfgForReset = emitWorktreeConfig({
       m,
@@ -830,7 +842,7 @@ export async function promoteEffort(ctx: Ctx, o: PromoteOptions): Promise<Promot
       area: o.area,
       branch: open.branch,
     });
-    runRefresh([m.services.postgres.reset], open.worktree, ctx.log, {
+    runRefresh([db.reset], open.worktree, ctx.log, {
       ...process.env,
       ...cfgForReset.vars,
     });
@@ -886,8 +898,8 @@ export async function promoteEffort(ctx: Ctx, o: PromoteOptions): Promise<Promot
     });
   }
 
-  if (didReset && m.services.postgres?.seed) {
-    runRefresh([m.services.postgres.seed], open.worktree, ctx.log, env);
+  if (didReset && db?.seed) {
+    runRefresh([db.seed], open.worktree, ctx.log, env);
   }
 
   const updated = ctx.registry.updateEffort(open.id, {
@@ -925,7 +937,15 @@ export interface ResetResult {
  */
 export async function resetEffort(ctx: Ctx, o: ResetOptions): Promise<ResetResult> {
   const m = ctx.manifest;
-  const reset = m.services.postgres?.reset;
+  const stackDb = m.services.postgres?.repo;
+  if (stackDb !== undefined)
+    throw new WorkkitError(
+      'MANIFEST_INVALID',
+      `services.postgres runs in repository "${stackDb}": its database belongs to the stack, which an effort does not reset`,
+      { repo: stackDb },
+    );
+  const db = effortDatabase(m);
+  const reset = db?.reset;
   if (!reset)
     throw new WorkkitError(
       'MANIFEST_INVALID',
@@ -987,8 +1007,8 @@ export async function resetEffort(ctx: Ctx, o: ResetOptions): Promise<ResetResul
     signatures: result.signatures ?? newSigs,
   });
   let seeded = false;
-  if (m.services.postgres?.seed) {
-    runRefresh([m.services.postgres.seed], open.worktree, ctx.log, env);
+  if (db?.seed) {
+    runRefresh([db.seed], open.worktree, ctx.log, env);
     seeded = true;
   }
   const updated = ctx.registry.updateEffort(open.id, { lastActivity: now() });
@@ -1531,7 +1551,7 @@ async function purgeLastSlot(
   worktree: string,
 ): Promise<{ purged?: number; purgeSkipped?: string }> {
   const m = ctx.manifest;
-  const purge = m.services.postgres?.purge;
+  const purge = effortDatabase(m)?.purge;
   if (!purge) return {};
   const slot = ctx.registry
     .efforts({ project: m.project, area })

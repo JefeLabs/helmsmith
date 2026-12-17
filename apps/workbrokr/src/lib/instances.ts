@@ -1,0 +1,138 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  type InstanceInfo,
+  type InstanceState,
+  isAlive,
+  type Lease,
+  type Manifest,
+  serviceModes,
+  slotVars,
+  WorkkitError,
+} from '../core/index.js';
+import type { Ctx } from './effort.js';
+
+/** What `work stack` prints of an instance, and what `--json` returns. */
+export interface InstanceView {
+  instance: string;
+  project: string;
+  state: InstanceState;
+  step: string | null;
+  slot: number;
+  services: {
+    name: string;
+    repo: string | null;
+    folder: string;
+    port: number | null;
+    healthy: boolean | null;
+  }[];
+  root: string;
+  repos: Record<string, string>;
+  stateDir: string;
+  logDir: string;
+  envFile: string;
+  idleHours: number;
+  startedAt: string;
+  touchedAt: string;
+  expiresAt: string;
+  message: string;
+}
+
+function instanceOf(lease: Lease): InstanceInfo {
+  if (!lease.instance)
+    throw new WorkkitError('INTERNAL', `lease ${lease.id} holds no instance`, { lease: lease.id });
+  return lease.instance;
+}
+
+/** The folder a service runs in: its repository's, or the root when it names none. */
+export function serviceFolder(
+  m: Manifest,
+  at: Pick<InstanceInfo, 'root' | 'repos'>,
+  service: string,
+): string {
+  const repo = m.services[service]?.repo;
+  if (repo === undefined) return at.root;
+  const folder = at.repos[repo];
+  if (folder === undefined)
+    throw new WorkkitError(
+      'INTERNAL',
+      `service "${service}" runs in repository "${repo}", which this instance has no folder for`,
+      { service, repo },
+    );
+  return folder;
+}
+
+/** `base` plus the variables of the instance's slot and folders (AREA and BRANCH empty). */
+export function instanceEnv(m: Manifest, lease: Lease, base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const info = instanceOf(lease);
+  const vars = slotVars(m, {
+    slot: lease.value as number,
+    ports: lease.ports ?? {},
+    worktree: info.root,
+    logDir: join(info.stateDir, 'logs'),
+    repos: info.repos,
+  });
+  return { ...base, ...vars };
+}
+
+/** The stack's services, in start order. */
+function stackServices(m: Manifest): string[] {
+  return Object.entries(m.services)
+    .filter(([name, spec]) => serviceModes(name, spec).includes('fullstack'))
+    .map(([name]) => name);
+}
+
+export function instanceView(
+  m: Manifest,
+  lease: Lease,
+  o: { message: string; healthy?: Record<string, boolean> },
+): InstanceView {
+  const info = instanceOf(lease);
+  return {
+    instance: info.name,
+    project: lease.project,
+    state: info.state,
+    step: info.step,
+    slot: lease.value as number,
+    services: stackServices(m).map((name) => ({
+      name,
+      repo: m.services[name].repo ?? null,
+      folder: serviceFolder(m, info, name),
+      port: lease.ports?.[name] ?? null,
+      healthy: o.healthy?.[name] ?? null,
+    })),
+    root: info.root,
+    repos: info.repos,
+    stateDir: info.stateDir,
+    logDir: join(info.stateDir, 'logs'),
+    envFile: join(info.stateDir, m.env.file),
+    idleHours: info.idleHours,
+    startedAt: lease.created,
+    touchedAt: lease.touched,
+    expiresAt: lease.expires,
+    message: o.message,
+  };
+}
+
+/** Stop commands (in each service's folder, skipped when the root is gone), then only the recorded pids. Does not release. */
+export async function stopInstance(ctx: Ctx, lease: Lease, env: NodeJS.ProcessEnv): Promise<void> {
+  const info = instanceOf(lease);
+  const pids = lease.pids ?? {};
+  if (Object.keys(pids).length === 0) return;
+  const m = ctx.manifest;
+  await ctx.runner.stop({
+    m,
+    cwd: info.root,
+    cwdFor: (service) => serviceFolder(m, info, service),
+    env,
+    pids,
+    signatures: lease.signatures,
+    skipStopCommands: !existsSync(info.root),
+    onLog: ctx.log,
+  });
+}
+
+/** A `starting` lease whose starting process is gone. */
+export function isDeadStart(lease: Lease): boolean {
+  return lease.instance?.state === 'starting' && !isAlive(lease.owner.pid);
+}

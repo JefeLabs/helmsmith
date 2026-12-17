@@ -6,7 +6,7 @@ import {
   realpathSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { WorkkitError } from './errors.js';
 import { Git } from './git.js';
 import type { Manifest } from './types.js';
@@ -59,6 +59,8 @@ export function slotVars(
     branch?: string;
     worktree?: string;
     logDir?: string;
+    /** stack.repos key → folder, as `REPO_<KEY>` */
+    repos?: Record<string, string>;
   },
 ): Record<string, string> {
   const vars: Record<string, string> = {
@@ -74,6 +76,8 @@ export function slotVars(
     const p = o.ports[service];
     vars[`PORT_${service.toUpperCase()}`] = p === undefined ? '' : String(p);
   }
+  for (const key of Object.keys(m.stack?.repos ?? {}))
+    vars[`REPO_${key.toUpperCase()}`] = o.repos?.[key] ?? '';
   // The storybrokr instance port wins; a manifest that also declares a `storybook`
   // port service supplies the slot-derived fallback through the loop above.
   if (o.storybookPort !== undefined) vars.PORT_STORYBOOK = String(o.storybookPort);
@@ -126,4 +130,35 @@ export function emitWorktreeConfig(a: EmitConfigArgs): EmittedConfig {
     writeFileSync(slotFile, `${a.slot}\n`);
   }
   return slotFile ? { envFile, slotFile, logDir, vars } : { envFile, logDir, vars };
+}
+
+export interface EmitInstanceArgs {
+  m: Manifest;
+  stateDir: string;
+  slot: number;
+  ports: Record<string, number>;
+  /** the stack repository's folder: WORKTREE */
+  root: string;
+  /** stack.repos key → folder: REPO_<KEY> */
+  repos: Record<string, string>;
+}
+
+/** The env file and .slot in stateDir, logs in <stateDir>/logs; nothing in any repository; no info/exclude. */
+export function emitInstanceConfig(a: EmitInstanceArgs): EmittedConfig {
+  const logDir = join(a.stateDir, 'logs');
+  mkdirSync(logDir, { recursive: true });
+  const vars = slotVars(a.m, {
+    slot: a.slot,
+    ports: a.ports,
+    worktree: a.root,
+    logDir,
+    repos: a.repos,
+  });
+  const envFile = join(a.stateDir, a.m.env.file);
+  mkdirSync(dirname(envFile), { recursive: true });
+  const lines = Object.entries(a.m.env.template).map(([k, v]) => `${k}=${renderTemplate(v, vars)}`);
+  writeFileSync(envFile, `${lines.join('\n')}\n`);
+  const slotFile = join(a.stateDir, '.slot');
+  writeFileSync(slotFile, `${a.slot}\n`);
+  return { envFile, slotFile, logDir, vars };
 }

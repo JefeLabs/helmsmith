@@ -123,6 +123,59 @@ describe('runner', () => {
     });
   });
 
+  it('cwdFor runs each service, its health and its stop in its own folder', async () => {
+    // `cwd` is a third folder: nothing may start, probe or stop there
+    const cwd = mkdtempSync(join(tmpdir(), 'wk-run-cwd-'));
+    const a = mkdtempSync(join(tmpdir(), 'wk-run-a-'));
+    const b = mkdtempSync(join(tmpdir(), 'wk-run-b-'));
+    try {
+      const service = {
+        start: "sh -c 'pwd > started.txt; sleep 30'",
+        stop: 'touch stopped.txt',
+        health: 'test -f started.txt',
+        healthTimeoutMs: 10000,
+      };
+      const m = validateManifest({
+        project: 'demo',
+        baseBranch: 'develop',
+        ports: { services: { one: { base: 42400 }, two: { base: 42500 } } },
+        services: { one: service, two: service },
+        scopes: { frontend: [], backend: [] },
+        areas: { a: {} },
+      });
+      const folders: Record<string, string> = { one: a, two: b };
+      const cwdFor = (s: string) => folders[s];
+      const started: string[] = [];
+      const { pids, signatures } = await startServices({
+        m,
+        cwd,
+        cwdFor,
+        env: process.env,
+        logDir: cwd,
+        onService: (s) => started.push(s),
+      });
+      try {
+        expect(started).toEqual(['one', 'two']);
+        expect(existsSync(join(a, 'started.txt'))).toBe(true);
+        expect(existsSync(join(b, 'started.txt'))).toBe(true);
+        await stopServices({ m, cwd, cwdFor, env: process.env, pids, signatures });
+        expect(existsSync(join(a, 'stopped.txt'))).toBe(true);
+        expect(existsSync(join(b, 'stopped.txt'))).toBe(true);
+        expect(existsSync(join(cwd, 'started.txt')) || existsSync(join(cwd, 'stopped.txt'))).toBe(
+          false,
+        );
+        expect(isAlive(pids.one) || isAlive(pids.two)).toBe(false);
+      } finally {
+        // whatever an assertion left running
+        await stopServices({ m, cwd, env: process.env, pids, signatures, skipStopCommands: true });
+      }
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+      rmSync(a, { recursive: true, force: true });
+      rmSync(b, { recursive: true, force: true });
+    }
+  });
+
   // a command that prints 2 MiB, past spawnSync's default 1 MiB, then its last word
   const twoMiB = `head -c ${2 * 1024 * 1024} /dev/zero | tr '\\0' a; echo`;
 

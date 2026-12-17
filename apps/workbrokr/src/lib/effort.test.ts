@@ -1496,6 +1496,40 @@ describe('database reset: --reset-db, seed after a reset, purge at retire', () =
     expect(mark('purged')).toBe(false);
     await finishEffort(ctx, { area: 'shop/team' });
   });
+
+  it("a postgres that runs in a sibling repository is the stack's: an effort never resets, seeds or purges it", async () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const db = withDb({ refresh: [{ when: 'migrations/**', mark: 'db-reset' }] });
+    const m = validateManifest({
+      ...db,
+      stack: { repos: { api: 'shop-api' }, secrets: [] },
+      services: { ...db.services, postgres: { ...db.services.postgres, repo: 'api' } },
+    });
+    const ctx = { ...ctxFor(f, markingRunner()), manifest: m };
+    // start with --reset-db
+    await startEffort(ctx, {
+      area: 'shop/cart',
+      type: 'feature',
+      mode: 'fullstack',
+      resetDb: true,
+    });
+    await finishEffort(ctx, { area: 'shop/cart' });
+    // promote with a reset owed since a frontend start
+    commitFile(f.main, 'migrations/V1.sql', 'create table t();', 'migration');
+    new Git(f.main).push('develop');
+    await startEffort(ctx, { area: 'shop/team', type: 'feature', mode: 'frontend' });
+    await promoteEffort(ctx, { area: 'shop/team', mode: 'fullstack' });
+    // work reset
+    const refused = resetEffort(ctx, { area: 'shop/team' });
+    await expect(refused).rejects.toMatchObject({ code: 'MANIFEST_INVALID' });
+    await expect(refused).rejects.toThrow(/runs in repository "api"/);
+    await finishEffort(ctx, { area: 'shop/team' });
+    // retire's purge
+    const retired = await retireArea(ctx, { area: 'shop/cart' });
+    expect(retired.purged).toBeUndefined();
+    expect([mark('reset'), mark('seed'), mark('purged')]).toEqual([false, false, false]);
+  });
 });
 
 describe('work reset: a fresh database for an open fullstack effort', () => {
