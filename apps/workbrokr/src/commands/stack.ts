@@ -4,6 +4,7 @@ import {
   describeStack,
   parseReposArg,
   stackDown,
+  stackReap,
   stackRestart,
   stackStatus,
   stackTouch,
@@ -172,6 +173,28 @@ export function registerStack(program: Command): void {
         }
         console.log(d.message);
         if (d.purgeSkipped) console.log(`Its data was not removed: ${d.purgeSkipped}.`);
+      } catch (err) {
+        fail(err, Boolean(o.json));
+      }
+    });
+  stack
+    .command('reap')
+    .description(
+      "Stop the project's instances past their idle time, and starts whose command is gone, and free their slots; their data stays for the slot's next holder to purge. Never an effort",
+    )
+    .option('--dry-run', 'list what would be stopped without touching anything')
+    .option('--json', 'print as JSON')
+    .action(async (o: { dryRun?: boolean; json?: boolean }) => {
+      try {
+        const ctx = await buildCtx({ cwd: process.cwd(), quiet: Boolean(o.json) });
+        const r = await stackReap(ctx, { dryRun: Boolean(o.dryRun) });
+        if (o.json) {
+          printJson(r);
+          return;
+        }
+        console.log(r.message);
+        for (const x of r.reaped)
+          console.log(`  ${x.instance}  slot ${x.slot}  ${x.reason}  expired ${x.expiredAt}`);
       } catch (err) {
         fail(err, Boolean(o.json));
       }

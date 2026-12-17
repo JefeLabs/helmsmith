@@ -39,6 +39,8 @@ import {
   TASK_SLUG,
   WorkkitError,
 } from '../core/index.js';
+import { purgeSlot, reapInstances } from './instances.js';
+import { secretMasker } from './mask.js';
 import { assertPrittyVersion, type PrittyClient, type PrRecord } from './pritty.js';
 import type { StorybrokrClient } from './storybrokr.js';
 
@@ -222,6 +224,14 @@ async function claimFreeSlot(ctx: Ctx, effortId: string, warnings: string[]): Pr
     const busy = await busyPorts(candidate.ports ?? {});
     if (busy.length === 0) {
       if (busyNotes.length) warnings.push(...busyNotes);
+      // what an instance left on the slot is cleared while the slot is held; a failing purge
+      // frees it again and keeps the record, so the next holder purges
+      try {
+        purgeInstanceLeftovers(ctx, candidate.value as number);
+      } catch (err) {
+        ctx.registry.release(candidate.id);
+        throw err;
+      }
       ctx.registry.recordSlotUse({
         project: m.project,
         slot: candidate.value as number,
@@ -234,6 +244,36 @@ async function claimFreeSlot(ctx: Ctx, effortId: string, warnings: string[]): Pr
     exclude.add(candidate.value as number);
     busyNotes.push(`slot ${candidate.value}: ${busy.join(', ')} already in use`);
     ctx.log(busyNotes[busyNotes.length - 1]);
+  }
+}
+
+/**
+ * When an instance used `slot` last, its stack services' purge, as `work stack up` clears a slot
+ * someone else left: in the folders the instance ran from, with the slot's variables. A folder
+ * that is gone (an agent's copy removed since) is the main checkout's own: its sibling for a
+ * repository, else the main checkout. A failing purge throws.
+ */
+function purgeInstanceLeftovers(ctx: Ctx, slot: number): void {
+  const m = ctx.manifest;
+  const use = ctx.registry.slotUse(m.project, slot);
+  const instance = use && instanceNameOf(use.by);
+  if (!use || instance === undefined) return;
+  const present = (p: string | undefined) => (p !== undefined && existsSync(p) ? p : undefined);
+  const root = present(use.root) ?? ctx.repoRoot;
+  const repos: Record<string, string> = {};
+  for (const [key, name] of Object.entries(m.stack?.repos ?? {})) {
+    const folder = present(use.repos?.[key]) ?? present(join(dirname(ctx.repoRoot), name));
+    if (folder) repos[key] = folder;
+  }
+  const vars = slotVars(m, { slot, ports: portsForSlot(m, slot), worktree: root, repos });
+  // a purge command can print a secret of the stack: masked as `work stack` masks it
+  const masker = secretMasker(m.stack?.secrets ?? [], process.env);
+  const log = (line: string) => ctx.log(masker.text(line));
+  log(`slot ${slot}: clearing what instance ${instance} left`);
+  try {
+    purgeSlot(ctx, { slot, at: { root, repos }, env: { ...process.env, ...vars }, log });
+  } catch (err) {
+    throw masker.error(err);
   }
 }
 
@@ -1354,7 +1394,11 @@ export async function finishEffort(ctx: Ctx, o: FinishOptions): Promise<FinishRe
   return finishResult(finished, { pushed: shouldPush, parked, notices });
 }
 
-/** Expire idle efforts as a whole: when any lease is expired (or garbage) every lease of that effort is released and the effort parked. */
+/**
+ * Expire idle efforts as a whole: when any lease is expired (or garbage) every lease of that effort
+ * is released and the effort parked. Then the instances past their idle time, and starts of one
+ * whose command is gone, are stopped and released (`reapInstances`); their leases join `reaped`.
+ */
 export async function reapLeases(
   ctx: Ctx,
   o: { dryRun?: boolean; now?: Date } = {},
@@ -1384,7 +1428,9 @@ export async function reapLeases(
     doomed.add(e.id);
   }
   const reaped = leases.filter((l) => doomed.has(l.effort));
-  if (o.dryRun) return { reaped };
+  const instances = async () =>
+    (await reapInstances(ctx, { dryRun: o.dryRun, now: at })).reaped.map((r) => r.lease);
+  if (o.dryRun) return { reaped: [...reaped, ...(await instances())] };
   for (const lease of reaped) await releaseLease(ctx, efforts.get(lease.effort), lease);
   for (const id of doomed) {
     const effort = efforts.get(id);
@@ -1402,7 +1448,7 @@ export async function reapLeases(
       }
     }
   }
-  return { reaped };
+  return { reaped: [...reaped, ...(await instances())] };
 }
 
 // ── retire / audit ───────────────────────────────────────────────────────────
@@ -1575,8 +1621,13 @@ function slotUser(
 /**
  * Drop the database of the slot the area last held, in the area's worktree (the slot targets read
  * its `.slot`), but only when no effort holds that slot now and none of its ports answer: slots
- * are shared in turn, so the volume may already belong to someone else. A failing purge throws
- * before the worktree is removed, so nothing is lost and retire can be rerun.
+ * are shared in turn, so the volume may already belong to someone else. The slot is held while
+ * the purge runs (taken in one update, under the effort that last held it), so no start lands on
+ * it meanwhile, and released after. A failing purge throws before the worktree is removed, so
+ * nothing is lost and retire can be rerun. A retire killed part way leaves its hold: the rerun
+ * finds the slot held and skips the purge, then removes the area's efforts, so the hold names an
+ * effort that is gone. A reap then frees it as an orphan, and the slot's record, which names that
+ * effort too, is nobody's: the slot's next holder purges it.
  */
 async function purgeLastSlot(
   ctx: Ctx,
@@ -1586,36 +1637,40 @@ async function purgeLastSlot(
   const m = ctx.manifest;
   const purge = effortDatabase(m)?.purge;
   if (!purge) return {};
-  const slot = ctx.registry
+  const last = ctx.registry
     .efforts({ project: m.project, area })
     .filter((e) => e.lastSlot !== undefined)
-    .sort((a, b) => b.lastActivity.localeCompare(a.lastActivity))[0]?.lastSlot;
+    .sort((a, b) => b.lastActivity.localeCompare(a.lastActivity))[0];
+  const slot = last?.lastSlot;
   if (slot === undefined) return { purgeSkipped: 'no effort of this area ever held a slot' };
-  const holder = ctx.registry
-    .leases({ project: m.project, kind: 'slot' })
-    .find((l) => l.value === slot);
-  if (holder?.instance)
-    return { purgeSkipped: `slot ${slot} is held by instance ${holder.instance.name}` };
+  const hold = ctx.registry.holdSlot(m.project, m, ctx.owner, slot, last.id);
   const efforts = ctx.registry.efforts({ project: m.project });
-  if (holder) {
+  if (hold.holder) {
+    const holder = hold.holder;
+    if (holder.instance)
+      return { purgeSkipped: `slot ${slot} is held by instance ${holder.instance.name}` };
     const e = efforts.find((x) => x.id === holder.effort);
     return {
       purgeSkipped: `slot ${slot} is held by ${e ? effortLabel(e.area, e.task) : holder.owner.session}; its next reset or retire covers it`,
     };
   }
-  // the slot's last user, when the registry recorded one: someone else's data is theirs to purge
-  const use = ctx.registry.slotUse(m.project, slot);
-  const user = use && slotUser(efforts, area, use.by);
-  if (user && user !== 'ours' && user !== 'nobody')
-    return {
-      purgeSkipped: `slot ${slot} was used since by ${user.other}; its own purge covers it`,
-    };
-  if (await anyPortAnswers(portsForSlot(m, slot)))
-    return { purgeSkipped: `slot ${slot}'s ports answer; something outside work is using it` };
-  ctx.log(`purging slot ${slot}'s database: ${purge}`);
-  runRefresh([purge], worktree, ctx.log, { ...process.env, ...slotEnv(m, slot) });
-  if (use) ctx.registry.clearSlotUse(m.project, slot, use.by);
-  return { purged: slot };
+  try {
+    // the slot's last user, when the registry recorded one: someone else's data is theirs to purge
+    const use = ctx.registry.slotUse(m.project, slot);
+    const user = use && slotUser(efforts, area, use.by);
+    if (user && user !== 'ours' && user !== 'nobody')
+      return {
+        purgeSkipped: `slot ${slot} was used since by ${user.other}; its own purge covers it`,
+      };
+    if (await anyPortAnswers(portsForSlot(m, slot)))
+      return { purgeSkipped: `slot ${slot}'s ports answer; something outside work is using it` };
+    ctx.log(`purging slot ${slot}'s database: ${purge}`);
+    runRefresh([purge], worktree, ctx.log, { ...process.env, ...slotEnv(m, slot) });
+    if (use) ctx.registry.clearSlotUse(m.project, slot, use.by);
+    return { purged: slot };
+  } finally {
+    ctx.registry.release(hold.held.id);
+  }
 }
 
 // ── pr ───────────────────────────────────────────────────────────────────────
@@ -1763,7 +1818,8 @@ export type FindingKind =
   | 'lease-aging'
   | 'behind-base'
   | 'notice-stale'
-  | 'archive-size';
+  | 'archive-size'
+  | 'instance-orphaned';
 export interface Finding {
   kind: FindingKind;
   area?: string;
@@ -1840,6 +1896,15 @@ export async function auditProject(ctx: Ctx): Promise<Finding[]> {
       findings.push({
         kind: 'lease-aging',
         detail: `${l.kind} ${l.value} held by ${l.owner.session}, last used ${l.touched}, expires ${l.expires}`,
+      });
+  }
+  // an instance whose state folder was removed under it: its env file and logs are gone
+  for (const l of ctx.registry.instanceLeases(m.project)) {
+    const info = l.instance;
+    if (info && !existsSync(info.stateDir))
+      findings.push({
+        kind: 'instance-orphaned',
+        detail: `instance ${info.name} holds slot ${l.value}, and its state folder ${info.stateDir} is gone`,
       });
   }
   for (const area of Object.keys(m.areas)) {

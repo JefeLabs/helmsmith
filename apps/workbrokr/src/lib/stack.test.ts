@@ -37,7 +37,7 @@ import {
 } from '../core/testing/index.js';
 import { buildCtx } from './context.js';
 import type { Ctx, PrittyClient, ServiceRunner, StorybrokrClient } from './effort.js';
-import { instanceEnv, purgeSlot, stopInstance } from './instances.js';
+import { instanceEnv, purgeSlot, stopInstance, thisProcess } from './instances.js';
 import {
   describeStack,
   missingSecrets,
@@ -45,6 +45,7 @@ import {
   resolveStackFolders,
   type StackUpOptions,
   stackDown,
+  stackReap,
   stackRestart,
   stackStatus,
   stackTouch,
@@ -1797,6 +1798,160 @@ describe('stackUp', () => {
       });
       const v = await stackUp(ctx, { ...upA });
       expect([v.state, v.step, v.stale]).toEqual(['running', null, false]);
+    });
+  });
+
+  describe('stack reap', () => {
+    const dead = 2_147_483_646;
+    const twoHoursOn = () => new Date(Date.now() + 2 * 3_600_000);
+    const pid = process.pid;
+    /** unit-a idle for an hour; unit-b touched for two days; a person's effort lease, expired. */
+    const setUpIdle = async () => {
+      const a = await stackUp(ctx, { ...upA, idleHours: 1 });
+      await stackUp(ctx, { ...upB, idleHours: 1 });
+      ctx.registry.touch(leaseOf('unit-b-branch').id, 48);
+      const effortLease = ctx.registry.allocateSlot('shop', m, ctx.owner, 'eff_person');
+      ctx.registry.patchLease(effortLease.id, { expires: '2000-01-01T00:00:00.000Z' });
+      return a;
+    };
+
+    it('stack reap stops expired instances and dead starts, and never an effort', async () => {
+      const a = await setUpIdle();
+      const expires = leaseOf('unit-a-branch').expires;
+      const r = await stackReap(ctx, { now: twoHoursOn() });
+      expect(r.reaped.map((x) => [x.instance, x.reason])).toEqual([['unit-a-branch', 'idle']]);
+      expect(r).toEqual({
+        reaped: [{ instance: 'unit-a-branch', slot: 1, reason: 'idle', expiredAt: expires }],
+        dryRun: false,
+        message: 'Stopped 1 idle instance(s): unit-a-branch.',
+      });
+      expect(ctx.registry.instanceLease('shop', 'unit-a-branch')).toBeUndefined();
+      // kept for the next purge
+      expect(ctx.registry.slotUse('shop', a.slot)).toMatchObject({ by: 'instance:unit-a-branch' });
+      expect(ctx.registry.leases({ effort: 'eff_person' })).toHaveLength(1);
+      expect(leaseOf('unit-b-branch').instance?.state).toBe('running');
+      // its stop commands ran, as a down's do; nothing was purged
+      expect(runner.stopped).toEqual([{ db: pid, api: pid, web: pid }]);
+      expect(runner.signalOnly).toEqual([false]);
+    });
+
+    it('dry run changes nothing', async () => {
+      await setUpIdle();
+      ctx.registry.recordSlotUse({ project: 'shop', slot: 9, by: 'instance:old', at: 'T' });
+      const before = ctx.registry.read();
+      const r = await stackReap(ctx, { now: twoHoursOn(), dryRun: true });
+      expect(r.reaped.map((x) => [x.instance, x.reason])).toEqual([['unit-a-branch', 'idle']]);
+      expect([r.dryRun, r.message]).toEqual([
+        true,
+        'Would stop 1 idle instance(s): unit-a-branch.',
+      ]);
+      expect(ctx.registry.read()).toEqual(before);
+      expect(runner.stopped).toEqual([]);
+    });
+
+    it('a dead start is reaped at once', async () => {
+      const { lease } = ctx.registry.allocateInstance(
+        'shop',
+        m,
+        { session: 's', pid: dead },
+        { ...infoA, state: 'starting', step: 'Starting api' },
+      );
+      // what the killed start had spawned before it died
+      ctx.registry.patchLease(lease.id, { pids: { db: 4242 }, signatures: { db: 'dead-sig' } });
+      const at = new Date();
+      const r = await stackReap(ctx, { now: at });
+      expect(r.reaped).toEqual([
+        { instance: 'unit-a-branch', slot: 1, reason: 'start-died', expiredAt: at.toISOString() },
+      ]);
+      expect(runner.stopped).toEqual([{ db: 4242 }]);
+      expect(ctx.registry.instanceLeases('shop')).toEqual([]);
+    });
+
+    it('nothing idle: the message says so', async () => {
+      await stackUp(ctx, { ...upA });
+      expect(await stackReap(ctx, {})).toEqual({
+        reaped: [],
+        dryRun: false,
+        message: 'No instance was idle.',
+      });
+      expect(runner.stopped).toEqual([]);
+    });
+
+    it('an instance a live command is at work on is not reaped, even past its idle time', async () => {
+      await stackUp(ctx, { ...upA, idleHours: 1 });
+      const id = leaseOf('unit-a-branch').id;
+      // a start in progress, then a restart in progress, each by this (live) process
+      ctx.registry.patchInstance(id, {
+        state: 'starting',
+        step: 'Starting api',
+        stepBy: thisProcess(),
+      });
+      expect((await stackReap(ctx, { now: twoHoursOn() })).reaped).toEqual([]);
+      ctx.registry.patchInstance(id, {
+        state: 'running',
+        step: 'Restarting api',
+        stepBy: thisProcess(),
+      });
+      expect((await stackReap(ctx, { now: twoHoursOn() })).reaped).toEqual([]);
+      expect(runner.stopped).toEqual([]);
+      // once the command is gone, the expired instance is reaped
+      ctx.registry.patchInstance(id, { stepBy: { pid: dead, started: 'gone' } });
+      const r = await stackReap(ctx, { now: twoHoursOn() });
+      expect(r.reaped.map((x) => x.reason)).toEqual(['idle']);
+      expect(runner.stopped).toHaveLength(1);
+    });
+
+    it('an instance touched after the reap read it is not stopped', async () => {
+      await stackUp(ctx, { ...upA, idleHours: 1 });
+      const read = ctx.registry.instanceLeases.bind(ctx.registry);
+      ctx.registry.instanceLeases = (project) => {
+        const leases = read(project);
+        for (const l of leases) ctx.registry.touch(l.id, 48);
+        return leases;
+      };
+      const r = await stackReap(ctx, { now: twoHoursOn() });
+      expect(r.reaped).toEqual([]);
+      expect(runner.stopped).toEqual([]);
+      expect(leaseOf('unit-a-branch').instance).toMatchObject({ state: 'running', step: null });
+    });
+
+    it('a stop that fails keeps that instance as it was, says so, and the next is still reaped', async () => {
+      await stackUp(ctx, { ...upA, idleHours: 1 });
+      await stackUp(ctx, { ...upB, idleHours: 1 });
+      const lines: string[] = [];
+      ctx.log = (line) => lines.push(line);
+      let stops = 0;
+      runner.stopFails = new Error('stop failed');
+      runner.afterStop = () => {
+        stops++;
+        if (stops === 2) runner.stopFails = undefined;
+      };
+      const r = await stackReap(ctx, { now: twoHoursOn() });
+      expect(r.reaped.map((x) => x.instance)).toEqual(['unit-b-branch']);
+      expect(leaseOf('unit-a-branch').instance).toMatchObject({
+        state: 'running',
+        step: null,
+        stepBy: null,
+      });
+      expect(lines).toContain(
+        'could not stop unit-a-branch (stop failed); its lease is kept, so the next reap, up or down can stop it',
+      );
+      expect(ctx.registry.instanceLease('shop', 'unit-b-branch')).toBeUndefined();
+    });
+
+    it('prunes the slot records of slots out of range and of projects the registry does not have', async () => {
+      await stackUp(ctx, { ...upA });
+      for (const use of [
+        { project: 'shop', slot: 9 },
+        { project: 'gone', slot: 1 },
+        { project: 'shop', slot: 2 },
+      ])
+        ctx.registry.recordSlotUse({ ...use, by: 'instance:old', at: 'T' });
+      await stackReap(ctx, {});
+      expect(ctx.registry.read().slotsUsed?.map((u) => [u.project, u.slot, u.by])).toEqual([
+        ['shop', 1, 'instance:unit-a-branch'],
+        ['shop', 2, 'instance:old'],
+      ]);
     });
   });
 });

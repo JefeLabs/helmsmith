@@ -393,6 +393,26 @@ describe('work stack through the bin', () => {
     );
   });
 
+  it('reap stops nothing that is not idle, and keeps the slot records', async () => {
+    const dry = await cli(['stack', 'reap', '--dry-run', '--json'], { cwd: copyB.meta });
+    expect(dry.code, dry.stderr).toBe(0);
+    expect(JSON.parse(dry.stdout)).toEqual({
+      reaped: [],
+      dryRun: true,
+      message: 'No instance was idle.',
+    });
+    const r = await cli(['stack', 'reap', '--json'], { cwd: copyB.meta });
+    expect(r.code, r.stderr).toBe(0);
+    expect(JSON.parse(r.stdout)).toEqual({
+      reaped: [],
+      dryRun: false,
+      message: 'No instance was idle.',
+    });
+    expect(leaseOf('unit-b-branch')?.instance?.state).toBe('running');
+    const reg = JSON.parse(readFileSync(registryFile(home), 'utf8')) as RegistryFile;
+    expect(reg.slotsUsed?.find((u) => u.slot === 2)?.by).toBe('instance:unit-b-branch');
+  });
+
   it('down without --purge stops it and leaves its data: purged is null', async () => {
     const d = await cli(['stack', 'down', '--instance', 'unit-b-branch', '--json'], {
       cwd: copyB.meta,

@@ -356,18 +356,18 @@ export class Registry {
   }
 
   /**
-   * In one read and write, and only while `holds(instance)` is true: sets the instance fields,
-   * pids and signatures given, and touches it for `touchHours`. Returns the lease, or undefined
-   * (nothing written) when the lease is gone or `holds` says no.
+   * In one read and write, and only while `holds(instance, lease)` is true: sets the instance
+   * fields, pids and signatures given, and touches it for `touchHours`. Returns the lease, or
+   * undefined (nothing written) when the lease is gone or `holds` says no.
    */
   patchInstanceIf(
     leaseId: string,
-    holds: (info: InstanceInfo) => boolean,
+    holds: (info: InstanceInfo, lease: Lease) => boolean,
     patch: InstancePatch,
   ): Lease | undefined {
     return this.update((r) => {
       const l = r.leases.find((x) => x.id === leaseId);
-      if (!l?.instance || !holds(l.instance)) return undefined;
+      if (!l?.instance || !holds(l.instance, l)) return undefined;
       if (patch.instance) l.instance = { ...l.instance, ...patch.instance };
       if (patch.pids) l.pids = patch.pids;
       if (patch.signatures) l.signatures = patch.signatures;
@@ -440,6 +440,54 @@ export class Registry {
 
   slotUse(project: string, slot: number): SlotUse | undefined {
     return (this.read().slotsUsed ?? []).find((u) => u.project === project && u.slot === slot);
+  }
+
+  /**
+   * Removes, in one read and write, the entries no slot can use: `m.project`'s outside its slots
+   * (0..count-1), and those of a project the registry has no entry for. Returns how many.
+   */
+  pruneSlotUses(m: Manifest): number {
+    return this.update((r) => {
+      const uses = r.slotsUsed ?? [];
+      const kept = uses.filter(
+        (u) =>
+          Object.hasOwn(r.projects, u.project) &&
+          !(u.project === m.project && (u.slot < 0 || u.slot >= m.slots.count)),
+      );
+      r.slotsUsed = kept;
+      return uses.length - kept.length;
+    });
+  }
+
+  /**
+   * A lease of `slot` itself for `effort`, in one read and write, so nothing else takes the slot
+   * while it is held. When a lease holds that slot already, nothing is written and that lease is
+   * returned as `holder`.
+   */
+  holdSlot(
+    project: string,
+    m: Manifest,
+    owner: Owner,
+    slot: number,
+    effort: string,
+  ): { held: Lease; holder?: undefined } | { held?: undefined; holder: Lease } {
+    return this.update((r) => {
+      const holder = r.leases.find(
+        (l) => l.project === project && l.kind === 'slot' && l.value === slot,
+      );
+      if (holder) return { holder };
+      const held = this.lease(
+        project,
+        'slot',
+        slot,
+        owner,
+        effort,
+        m.expiry.slotHours,
+        portsForSlot(m, slot),
+      );
+      r.leases.push(held);
+      return { held };
+    });
   }
 
   /** Removes the (project, slot) entry only when it is `by`'s; true when it did. */

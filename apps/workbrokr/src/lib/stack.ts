@@ -27,7 +27,10 @@ import {
   instanceView,
   isStale,
   purgeSlot,
+  type ReapedInstance,
+  reapInstances,
   recordedFolder,
+  sameStep,
   serviceFolder,
   stackServices,
   stopInstance,
@@ -194,12 +197,6 @@ function checkStateDir(given: string, folders: string[]): string {
       );
   return dir;
 }
-
-/** `i` still holds the step `was` held: the same sentence, set by the same process. */
-const sameStep = (i: InstanceInfo, was: InstanceInfo): boolean =>
-  i.step === was.step &&
-  i.stepBy?.pid === was.stepBy?.pid &&
-  i.stepBy?.started === was.stepBy?.started;
 
 /**
  * The instance a second `up` of its name finds, returned as it is. A running one is touched, and
@@ -1063,4 +1060,40 @@ async function purgeInstanceLastSlot(
   } finally {
     ctx.registry.release(held.id);
   }
+}
+
+export interface StackReapResult {
+  reaped: Omit<ReapedInstance, 'lease'>[];
+  dryRun: boolean;
+  message: string;
+}
+
+/**
+ * Stop the project's instances past their idle time, and its starts whose command is gone, and
+ * free their slots; their data stays, for the slot's next holder to purge. Never an effort's
+ * lease. Also drops the records of use no slot can have (out of the project's range, or of a
+ * project the registry no longer has). A dry run lists what it would stop and changes nothing.
+ */
+export async function stackReap(
+  ctx: Ctx,
+  o: { dryRun?: boolean; now?: Date },
+): Promise<StackReapResult> {
+  const dryRun = Boolean(o.dryRun);
+  const { reaped } = await reapInstances(ctx, { dryRun, now: o.now });
+  if (!dryRun) ctx.registry.pruneSlotUses(ctx.manifest);
+  const names = reaped.map((r) => r.instance);
+  const message =
+    names.length === 0
+      ? 'No instance was idle.'
+      : `${dryRun ? 'Would stop' : 'Stopped'} ${names.length} idle instance(s): ${names.join(', ')}.`;
+  return {
+    reaped: reaped.map(({ instance, slot, reason, expiredAt }) => ({
+      instance,
+      slot,
+      reason,
+      expiredAt,
+    })),
+    dryRun,
+    message,
+  };
 }

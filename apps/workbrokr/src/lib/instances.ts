@@ -14,6 +14,7 @@ import {
   WorkkitError,
 } from '../core/index.js';
 import type { Ctx } from './effort.js';
+import { secretMasker } from './mask.js';
 
 /** What `work stack` prints of an instance, and what `--json` returns. */
 export interface InstanceView {
@@ -200,4 +201,102 @@ export function isStale(lease: Lease): boolean {
   // a start time `ps` could not read is no proof the command is gone
   const now = pidSignature(by.pid);
   return now !== '' && now !== by.started;
+}
+
+/** `i` still holds the step `was` held: the same sentence, set by the same process. */
+export const sameStep = (i: InstanceInfo, was: InstanceInfo): boolean =>
+  i.step === was.step &&
+  i.stepBy?.pid === was.stepBy?.pid &&
+  i.stepBy?.started === was.stepBy?.started;
+
+export interface ReapedInstance {
+  instance: string;
+  slot: number;
+  reason: 'idle' | 'start-died';
+  expiredAt: string;
+  lease: Lease;
+}
+
+/**
+ * Why a reap at `at` stops the instance, if it does: a start whose command is gone at once
+ * (`start-died`); otherwise once it is past its idle time (`idle`). An instance a live command is
+ * at work on (a start, restart or stop) is never reaped.
+ */
+function reapReason(lease: Lease, at: Date): ReapedInstance['reason'] | undefined {
+  const info = lease.instance;
+  if (!info) return undefined;
+  const stale = isStale(lease);
+  if (info.step !== null && !stale) return undefined;
+  if (info.state === 'starting' && stale) return 'start-died';
+  return Date.parse(lease.expires) < at.getTime() ? 'idle' : undefined;
+}
+
+/**
+ * Expired instances and dead starts of ctx's project: stopped (no purge) and released; their
+ * slotsUsed entries kept, so the slot's next holder purges. Never an effort. Each is taken in one
+ * update, only while it is as it was read (and, when idle, still expired), so an instance touched,
+ * started or stopped meanwhile is left alone. A stop that fails puts the instance back as it was,
+ * for the next reap, `up` or `down`, and the others are still reaped.
+ */
+export async function reapInstances(
+  ctx: Ctx,
+  o: { dryRun?: boolean; now?: Date },
+): Promise<{ reaped: ReapedInstance[] }> {
+  const m = ctx.manifest;
+  const at = o.now ?? new Date();
+  const due: ReapedInstance[] = [];
+  for (const lease of ctx.registry.instanceLeases(m.project)) {
+    const reason = reapReason(lease, at);
+    if (!reason || !lease.instance) continue;
+    due.push({
+      instance: lease.instance.name,
+      slot: lease.value as number,
+      reason,
+      expiredAt: reason === 'idle' ? lease.expires : at.toISOString(),
+      lease,
+    });
+  }
+  if (o.dryRun) return { reaped: due };
+  // a stop command can print a secret of the stack: masked as `up` masks it
+  const masker = secretMasker(m.stack?.secrets ?? [], process.env);
+  const masked: Ctx = { ...ctx, log: (line) => ctx.log(masker.text(line)) };
+  const reaped: ReapedInstance[] = [];
+  for (const r of due) if (await stopReaped(masked, r, at)) reaped.push(r);
+  return { reaped };
+}
+
+/** Takes the instance `r` names as it was read, stops it and releases it; false when it did not. */
+async function stopReaped(ctx: Ctx, r: ReapedInstance, at: Date): Promise<boolean> {
+  const was = r.lease.instance as InstanceInfo;
+  const me = thisProcess();
+  const step = 'Stopping';
+  const claimed = ctx.registry.patchInstanceIf(
+    r.lease.id,
+    (i, l) =>
+      i.state === was.state &&
+      sameStep(i, was) &&
+      (r.reason === 'start-died' || Date.parse(l.expires) < at.getTime()),
+    { instance: { state: 'stopping', step, stepBy: me } },
+  );
+  // touched, taken by another command or released meanwhile: left as it is
+  if (!claimed) return false;
+  const ours = (i: InstanceInfo) =>
+    i.state === 'stopping' &&
+    i.step === step &&
+    i.stepBy?.pid === me.pid &&
+    i.stepBy?.started === me.started;
+  try {
+    await stopInstance(ctx, claimed, instanceEnv(ctx.manifest, claimed, process.env));
+  } catch (err) {
+    ctx.log(
+      `could not stop ${r.instance} (${err instanceof Error ? err.message : String(err)}); its lease is kept, so the next reap, up or down can stop it`,
+    );
+    ctx.registry.patchInstanceIf(r.lease.id, ours, {
+      instance: { state: was.state, step: was.step, stepBy: was.stepBy ?? null },
+    });
+    return false;
+  }
+  // a down that took it over meanwhile releases it itself
+  ctx.registry.releaseInstanceIf(r.lease.id, ours);
+  return true;
 }
