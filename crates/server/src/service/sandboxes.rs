@@ -984,9 +984,10 @@ impl AgentService {
     /// At close: the tool's `remove` of `agent`'s sandbox (`discard`: its
     /// undelivered work may go). A tool that is not provided, is turned off,
     /// has no file or refuses is logged by the agent and the tool and left
-    /// to the sweep; the close stands, and the unit's rows stay live. Once
-    /// the tool has removed it, the copies it held (the unit's live rows with
-    /// no path) are marked removed ([`Self::mark_sandbox_copies_removed`]).
+    /// to the sweep; the close stands, and the unit's rows stay live. The
+    /// rows of the copies it holds are read before the tool is asked
+    /// ([`Self::sandbox_copy_ids`]); once the tool has removed it, those rows,
+    /// and only those, are marked removed.
     pub(super) async fn remove_sandbox(&self, agent: &Agent, discard: bool) {
         let Some(sandbox) = agent.sandbox else {
             return;
@@ -1009,33 +1010,45 @@ impl AgentService {
         };
         let run = sandboxed_agent(agent, sandbox, repository, tool, provider.fixed_env(), None);
         sandboxes.after_sweep().await;
+        let clones = adapter.clones(&run).await;
+        let ids = self.sandbox_copy_ids(agent, &clones).await;
         if adapter.remove(&run, discard).await.is_err() {
             return left_to_the_sweep(agent.id, kind);
         }
-        self.mark_sandbox_copies_removed(agent).await;
+        self.mark_sandbox_copies_removed(agent, &ids).await;
     }
 
-    /// Marks removed, at now, the live rows with no path of `agent`'s unit: the copies its
-    /// sandbox held, gone with it. A row with a folder here is never touched. A store error
-    /// is logged by the agent's id and its class; the close stands.
-    async fn mark_sandbox_copies_removed(&self, agent: &Agent) {
-        let Some(unit) = unit_of(agent) else {
-            return;
+    /// The rows of the copies `agent`'s sandbox holds, read before it is removed: for an
+    /// agent with a set, the live rows with no path of its unit, made with it, that are its
+    /// own repository's or of a clone its sandbox's record lists as made (`clones`, the copy
+    /// names). Never a row of another start of the unit: the unit's live rows are not what
+    /// the sandbox holds. None for an agent with no set, whose sandbox holds no copy with a
+    /// row. A store error is logged by the agent's id and a fixed code, and nothing is marked.
+    async fn sandbox_copy_ids(&self, agent: &Agent, clones: &[String]) -> Vec<WorkingCopyId> {
+        let Some(unit) = unit_of(agent).filter(|_| agent.has_set) else {
+            return Vec::new();
         };
-        let store = &self.inner.store;
-        let marked = async {
-            let ids: Vec<WorkingCopyId> = store
-                .live_copies(unit)
-                .await?
+        match self.inner.store.live_copies(unit).await {
+            Ok(rows) => rows
                 .into_iter()
-                .filter(|row| row.path.is_none())
+                .filter(|row| row.path.is_none() && row.created_at == agent.created_at)
+                .filter(|row| row.repo_id == agent.repo_id || clones.contains(&row.name))
                 .map(|row| row.id)
-                .collect();
-            store.mark_copies_removed(&ids, Utc::now()).await
-        };
-        if let Err(e) = marked.await {
-            let logged = ServiceError::Store(e).logged().into_owned();
-            tracing::warn!(agent_id = %agent.id, "the copies of a removed sandbox were not marked removed: {logged}");
+                .collect(),
+            Err(_) => {
+                tracing::warn!(agent_id = %agent.id, code = "sandbox_copies_unread", "the copies of a sandbox could not be read before its removal; none is marked removed");
+                Vec::new()
+            }
+        }
+    }
+
+    /// Marks the rows `ids` removed at now: the copies `agent`'s removed sandbox held, gone
+    /// with it ([`Self::sandbox_copy_ids`]). A store error is logged by the agent's id and a
+    /// fixed code; the close stands.
+    async fn mark_sandbox_copies_removed(&self, agent: &Agent, ids: &[WorkingCopyId]) {
+        let marked = self.inner.store.mark_copies_removed(ids, Utc::now()).await;
+        if marked.is_err() {
+            tracing::warn!(agent_id = %agent.id, code = "sandbox_copies_unmarked", "the copies of a removed sandbox were not marked removed");
         }
     }
 }

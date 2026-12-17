@@ -9,7 +9,7 @@ use smithagents_core::ids::WorkingCopyId;
 use smithagents_core::intent::Intent;
 use smithagents_core::sandbox::SandboxKind;
 
-use super::agents::works_in_a_session_set;
+use super::agents::{opts_allow_a_session_set, works_in_a_session_set};
 use super::containers::DAEMON_STOPPING;
 use super::sandboxes::{
     left_to_the_sweep, not_available, prepare_sandbox, sandboxed_join_failed, NewSandbox,
@@ -153,27 +153,31 @@ impl AgentService {
     /// ([`Self::runtime_meta`]: its row reads, it has source control and its folder is there;
     /// then [`Self::intent_meta`] with the guarded git: no open agent in a sandbox holds it and
     /// its default branch names a commit). A META that cannot join, or whose choice or row
-    /// cannot be read, leaves the start one repository's, as before sets: the start then
-    /// never depends on it.
+    /// cannot be read, or whose test cannot be made, leaves the start one repository's, as
+    /// before sets: the start then never depends on it. A read that fails is logged by the
+    /// intent's id and a fixed code (`meta_unreadable`, `meta_unchecked`), never the store's
+    /// text.
     async fn set_may_hold_others(&self, intent: &Intent) -> bool {
         if !intent.more_repo_ids.is_empty() {
             return true;
         }
         let meta = match self.runtime_meta(intent).await {
             Ok((_, meta)) => meta,
-            Err(e) => {
-                let logged = e.logged();
-                tracing::debug!(intent_id = %intent.id, "META could not be read, so it does not join a sandbox's start: {logged}");
+            Err(_) => {
+                log_meta_unread(intent, "meta_unreadable");
                 None
             }
         };
         let Some(meta) = meta.filter(|meta| meta.id != intent.repo_id) else {
             return false;
         };
-        matches!(
-            self.intent_meta(intent, meta, PlanGit::Guarded).await,
-            Ok(Some(_))
-        )
+        match self.intent_meta(intent, meta, PlanGit::Guarded).await {
+            Ok(joins) => joins.is_some(),
+            Err(_) => {
+                log_meta_unread(intent, "meta_unchecked");
+                false
+            }
+        }
     }
 
     /// The set of a Docker Sandboxes chat agent of `repo_id` with `opts` and `commit`
@@ -198,10 +202,7 @@ impl AgentService {
         commit: Option<&str>,
     ) -> Result<Option<SetPlan>, ServiceError> {
         // `works_in_a_session_set`'s tests of `opts`, before the store is read.
-        if opts.intent_id.is_some()
-            || opts.branch.is_some()
-            || (opts.base.is_some() && commit.is_none())
-        {
+        if !opts_allow_a_session_set(opts, commit) {
             return Ok(None);
         }
         let read = self.inner.store.readable_repos().await?;
@@ -507,6 +508,18 @@ async fn delete_made_branch(repository: &std::path::Path, held: &Held, commit: &
     if let Err(e) = host.delete_branch_at(&held.branch, commit).await {
         let logged = ServiceError::Git(e).logged().into_owned();
         tracing::warn!(agent_id = %held.id, "could not delete a branch of an unsaved agent: {logged}");
+    }
+}
+
+/// Logs that META does not join a Docker Sandboxes start of `intent` because the store could
+/// not answer (`code`): by the intent's id and the code alone, never the store's text. At
+/// debug when the intent has a start error recorded (a queued intent is tried again on each
+/// pass), as a META left out is logged.
+fn log_meta_unread(intent: &Intent, code: &'static str) {
+    if intent.last_start_error.is_some() {
+        tracing::debug!(intent_id = %intent.id, code, "META does not join a sandbox's start: the store could not answer");
+    } else {
+        tracing::warn!(intent_id = %intent.id, code, "META does not join a sandbox's start: the store could not answer");
     }
 }
 

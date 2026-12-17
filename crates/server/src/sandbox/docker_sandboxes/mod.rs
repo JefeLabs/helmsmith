@@ -466,6 +466,18 @@ impl SandboxAdapter for DockerSandboxes {
         .await
     }
 
+    /// The names of the file's other repositories: each was cloned in the
+    /// sandbox at its making, and a turn whose lost clone cannot be made
+    /// again never runs.
+    async fn clones(&self, agent: &SandboxedAgent) -> Vec<String> {
+        match state::read(&self.config.paths, agent.id).await {
+            Some(state) if is_the_agents(&self.config, agent.id, &state) => {
+                state.others.into_iter().map(|other| other.name).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     async fn sweep(&self, file: &Path, keep: &[AgentId]) {
         close::sweep(file, &self.config, &self.locks, &self.config.paths, keep).await;
     }

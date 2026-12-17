@@ -713,7 +713,7 @@ impl AgentService {
         place: &TurnPlace,
         fence: MessageId,
     ) -> Result<Result<(PathBuf, TurnCopies), SettingsUnwritten>, ServiceError> {
-        if let Some(copies) = sandbox_set_copies(agent, place) {
+        if let Some(copies) = sandbox_set_copies(agent, place).await {
             let (cwd, _) = turn_folders(agent, None);
             return Ok(Ok((cwd, copies)));
         }
@@ -1229,22 +1229,24 @@ enum Next {
 }
 
 /// What a turn of a Docker Sandboxes `agent` with a set at `place` is given beside its own
-/// clone: each other copy's clone inside the sandbox ([`inside_clone`]), in the set's order,
-/// as the program's other folders; no deny rules (each copy's settings are inside the
-/// sandbox, which the daemon does not read) and no links from the set. `None` for any other
-/// agent or place.
-fn sandbox_set_copies(agent: &Agent, place: &TurnPlace) -> Option<TurnCopies> {
+/// clone: each clone its sandbox's record lists as made in it
+/// ([`crate::sandbox::SandboxAdapter::clones`]), at its place inside ([`inside_clone`]), in
+/// the set's order, as the program's other folders; never a copy of the unit that is not in
+/// this sandbox. No deny rules (each copy's settings are inside the sandbox, which the
+/// daemon does not read) and no links from the set. `None` for any other agent or place.
+async fn sandbox_set_copies(agent: &Agent, place: &TurnPlace) -> Option<TurnCopies> {
     let TurnPlace::Sandboxed(run) = place else {
         return None;
     };
     if run.agent.kind != SandboxKind::DockerSandboxes || !agent.has_set {
         return None;
     }
-    let add_dirs = agent
-        .working_copies
+    let add_dirs = run
+        .adapter
+        .clones(&run.agent)
+        .await
         .iter()
-        .filter(|copy| copy.repo_id != agent.repo_id)
-        .map(|copy| inside_clone(&copy.name))
+        .map(|name| inside_clone(name))
         .collect();
     Some(TurnCopies {
         add_dirs,

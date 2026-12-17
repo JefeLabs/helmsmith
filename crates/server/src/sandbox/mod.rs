@@ -117,6 +117,15 @@ pub trait SandboxAdapter: Send + Sync {
         Undelivered::Nothing
     }
 
+    /// The copy names of the other repositories whose clones the record of
+    /// `agent`'s sandbox lists as made in it, in the set's order: the only
+    /// source of what the sandbox holds beside its own repository. None when
+    /// there is no record, or it cannot be read or is not the agent's. By
+    /// default none.
+    async fn clones(&self, _agent: &SandboxedAgent) -> Vec<String> {
+        Vec::new()
+    }
+
     /// A sentence for the turn's exit status, said when the sorter gave
     /// none. By default there is none.
     fn exit_sentence(&self) -> fn(i32) -> Option<&'static str> {

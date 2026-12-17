@@ -666,6 +666,18 @@ impl Store {
         sqlx::query(sql).execute(self.state.writer()).await.unwrap();
     }
 
+    /// For a test of a read that fails: the row of agent `id` is written
+    /// with a state this build does not know, so any list of agents that
+    /// holds it cannot be read.
+    pub(crate) async fn write_agent_unreadable(&self, id: AgentId) {
+        let written = sqlx::query("UPDATE agents SET state = 'SECRET-CANARY-STATE' WHERE id = ?")
+            .bind(id.to_string())
+            .execute(self.state.writer())
+            .await
+            .unwrap();
+        assert_eq!(written.rows_affected(), 1, "no row of {id}");
+    }
+
     /// For a test of what a failed update leaves behind: while `refused`,
     /// the database turns every update of an agent row down.
     pub(crate) async fn refuse_agent_updates(&self, refused: bool) {

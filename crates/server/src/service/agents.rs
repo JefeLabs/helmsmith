@@ -804,10 +804,13 @@ pub(super) fn works_in_a_session_set(
     opts: &CreateAgentOptions,
     commit: Option<&str>,
 ) -> bool {
-    !repo.is_plain()
-        && opts.intent_id.is_none()
-        && opts.branch.is_none()
-        && (opts.base.is_none() || commit.is_some())
+    !repo.is_plain() && opts_allow_a_session_set(opts, commit)
+}
+
+/// [`works_in_a_session_set`]'s tests of `opts` and `commit` alone, which read nothing: no
+/// intent, no branch fixed by the caller, and either no `base` or a `commit`.
+pub(super) fn opts_allow_a_session_set(opts: &CreateAgentOptions, commit: Option<&str>) -> bool {
+    opts.intent_id.is_none() && opts.branch.is_none() && (opts.base.is_none() || commit.is_some())
 }
 
 /// `agent/<lowercase name, spaces as dashes>-<first 8 hex digits of the id>`.

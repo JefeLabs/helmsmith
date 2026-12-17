@@ -8351,3 +8351,109 @@ async fn closing_a_docker_sandboxes_set_agent_marks_its_copies_removed() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(still.len(), 2, "{still:?}");
 }
+
+/// What the intent names once the first sandbox was left to the sweep.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NamedAgain {
+    /// shop-docs alone beside its own repository: the second start is a set's.
+    ShopDocs,
+    /// Nothing beside its own repository: the second start is one repository's.
+    Nothing,
+}
+
+#[tokio::test]
+async fn a_second_sandbox_s_turn_and_close_never_reach_a_copy_left_in_the_first() {
+    for named in [NamedAgain::ShopDocs, NamedAgain::Nothing] {
+        // The first sandbox held the first repository, shop-api and shop-docs. Its removal
+        // was refused at its close, so its three rows stay live.
+        let dx = Dx::with_repos(&["shop-api", "shop-docs"]).await;
+        dx.docker_default().await;
+        let intent = dx
+            .intent_of(
+                &dx.repo,
+                &[dx.repo_named("shop-api"), dx.repo_named("shop-docs")],
+            )
+            .await;
+        let first = dx.start(intent.id).await;
+        let first_rows = live_ids(&dx, &intent).await;
+        assert_eq!(first_rows.len(), 3, "{named:?}: {first_rows:?}");
+        dx.as_startable_again(intent.id, &first).await;
+        dx.sbx.set("rm-exit", "1");
+        dx.close_set_agent(first.id).await;
+        dx.sbx.set("rm-exit", "");
+        assert_eq!(live_ids(&dx, &intent).await, first_rows, "{named:?}");
+        // The intent no longer names shop-api.
+        let mut intent = dx
+            .store
+            .get_intent(intent.id)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("no intent"));
+        intent.more_repo_ids = match named {
+            NamedAgain::ShopDocs => vec![dx.repo_named("shop-docs").id],
+            NamedAgain::Nothing => Vec::new(),
+        };
+        dx.store
+            .save_intent(&intent)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let api = dx.repo_named("shop-api").id;
+        let left = dx
+            .store
+            .live_copies(UnitKey::Intent(intent.id))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .into_iter()
+            .find(|row| row.repo_id == api)
+            .unwrap_or_else(|| panic!("no row of shop-api"))
+            .id
+            .to_string();
+        let execs_before = dx.sbx.calls_named("exec").len();
+
+        let second = dx.start(intent.id).await;
+        dx.as_startable_again(intent.id, &second).await;
+
+        assert_eq!(second.has_set, named == NamedAgain::ShopDocs, "{named:?}");
+        // The second sandbox's turn is given only the clones made in it: never shop-api's.
+        let program = program_words_since(&dx, execs_before);
+        let given: Vec<&String> = program
+            .iter()
+            .zip(program.iter().skip(1))
+            .filter(|(word, _)| *word == "--add-dir")
+            .map(|(_, folder)| folder)
+            .collect();
+        let expected: &[&str] = match named {
+            NamedAgain::ShopDocs => &["/home/agent/repos/shop-docs"],
+            NamedAgain::Nothing => &[],
+        };
+        assert_eq!(given, expected, "{named:?}: {program:?}");
+
+        dx.close_set_agent(second.id).await;
+
+        // The second close marks only its own sandbox's copies: the first sandbox's shop-api
+        // row stays live, and a one-repository sandbox has no copy of its own to mark.
+        let live = live_ids(&dx, &intent).await;
+        match named {
+            NamedAgain::ShopDocs => assert_eq!(live, [left.as_str()], "{named:?}"),
+            NamedAgain::Nothing => assert_eq!(live, first_rows, "{named:?}"),
+        }
+    }
+}
+
+/// The program's own words of the last `exec -i` among sbx's `exec` calls after the first
+/// `since`: what follows `--`.
+fn program_words_since(dx: &Dx, since: usize) -> Vec<String> {
+    let exec = dx
+        .sbx
+        .calls_named("exec")
+        .into_iter()
+        .skip(since)
+        .rfind(|call| call.args.iter().any(|arg| arg == "-i"))
+        .unwrap_or_else(|| panic!("the program did not run"))
+        .args;
+    exec.iter()
+        .skip_while(|a| *a != "--")
+        .skip(1)
+        .cloned()
+        .collect()
+}

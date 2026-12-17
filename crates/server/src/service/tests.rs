@@ -2062,6 +2062,86 @@ async fn a_live_copy_left_in_a_sandbox_is_answered_and_never_named_in_the_brief(
     );
 }
 
+/// A Docker Sandboxes start of an intent of `fx`'s repository that names no other one,
+/// planned while the store cannot answer whether META joins: it is one repository's (no
+/// plan), and `log` holds one line with `code`, by the intent's id, and nothing of `unread`
+/// (the store's own text) or of the canary.
+async fn meta_unread_leaves_one_repository(fx: &Fx, log: &Log, code: &str, unread: &str) {
+    let intent = intent_in(fx.repo.id, "fix-login", IntentState::Complete, false);
+
+    let plan = fx
+        .svc
+        .plan_sandbox_intent_set(&intent, &fx.repo, None)
+        .await
+        .unwrap_or_else(|e| panic!("the start was refused: {e}"));
+
+    assert!(plan.is_none(), "{code}: the start was planned as a set");
+    let lines = log.lines(code);
+    assert_eq!(lines.len(), 1, "{code}: {lines:?}");
+    assert!(lines[0].contains(&intent.id.to_string()), "{lines:?}");
+    assert!(!unread.is_empty());
+    assert!(
+        log.lines(unread).is_empty(),
+        "{code}: the store's text was logged"
+    );
+    assert!(log.lines("SECRET-CANARY").is_empty(), "{code}");
+}
+
+#[tokio::test]
+async fn a_docker_sandboxes_start_whose_meta_choice_cannot_be_read_logs_a_code() {
+    let (log, _capturing) = Log::capture();
+    let fx = fixture(vec![]).await;
+    fx.store
+        .set_setting(
+            crate::feedback::FEEDBACK_KEY,
+            &serde_json::json!({ "meta_repo_id": "SECRET-CANARY" }),
+        )
+        .await
+        .unwrap();
+    let unread = fx
+        .store
+        .get_setting::<smithagents_core::feedback::FeedbackSettings>(crate::feedback::FEEDBACK_KEY)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("the choice was read"))
+        .to_string();
+
+    meta_unread_leaves_one_repository(&fx, &log, "meta_unreadable", &unread).await;
+}
+
+#[tokio::test]
+async fn a_docker_sandboxes_start_whose_meta_cannot_be_checked_logs_a_code() {
+    // META is another repository whose folder is there; whether an open sandboxed folder
+    // agent holds it cannot be checked, since the open agents cannot be read.
+    let (log, _capturing) = Log::capture();
+    let fx = fixture(vec![]).await;
+    let meta = other_repo(&fx).await;
+    fx.store
+        .set_setting(
+            crate::feedback::FEEDBACK_KEY,
+            &smithagents_core::feedback::FeedbackSettings {
+                meta_repo_id: Some(meta.id),
+            },
+        )
+        .await
+        .unwrap();
+    let open = agent_with_no_set(&fx.repo, fx.tmp.path().join("open"));
+    fx.store
+        .insert_agent_with_copies(&open, None, &[], &[])
+        .await
+        .unwrap();
+    fx.store.write_agent_unreadable(open.id).await;
+    let unread = fx
+        .store
+        .list_agents(false)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("the agents were read"))
+        .to_string();
+
+    meta_unread_leaves_one_repository(&fx, &log, "meta_unchecked", &unread).await;
+}
+
 #[tokio::test]
 async fn a_copy_cut_from_a_tag_is_taken_back_with_the_branch_it_made() {
     // The commit the copy's new branch was made at is read from that branch once the add is
