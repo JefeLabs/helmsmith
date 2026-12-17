@@ -15,6 +15,7 @@ import {
   probe,
   type RefreshEntry,
   runRefresh,
+  type StepBy,
   selectRefresh,
   slotVars,
   WorkkitError,
@@ -25,6 +26,7 @@ import {
   instanceEnv,
   instanceView,
   isStale,
+  ownStep,
   purgeSlot,
   type ReapedInstance,
   reapInstances,
@@ -454,12 +456,15 @@ async function up(
   let env: NodeJS.ProcessEnv = base;
   // set when a down took the instance meanwhile: the lease is the down's from then on
   let stoppedMeanwhile = false;
+  const me = info.stepBy as StepBy;
+  /** The instance is still this start's: starting, under the step this process set. */
+  const ours = (i: InstanceInfo) => i.state === 'starting' && ownStep(i, me);
   /**
-   * Every write of this start: one update that holds only while the instance is still starting.
-   * A down meanwhile (the lease stopping or gone) makes it throw INSTANCE_STOPPING.
+   * Every write of this start: one update that holds only while the instance is still this
+   * start's. A down meanwhile (the lease stopping or gone) makes it throw INSTANCE_STOPPING.
    */
   const write = (patch: InstancePatch): Lease => {
-    const l = ctx.registry.patchInstanceIf(id, (i) => i.state === 'starting', patch);
+    const l = ctx.registry.patchInstanceIf(id, ours, patch);
     if (l) return l;
     stoppedMeanwhile = true;
     throw stoppingMeanwhile(name, 'start');
@@ -489,7 +494,7 @@ async function up(
     if (Object.keys(pids).length > 0) {
       const own =
         !stoppedMeanwhile &&
-        ctx.registry.patchInstanceIf(id, (i) => i.state === 'starting', {
+        ctx.registry.patchInstanceIf(id, ours, {
           instance: { step: `Stopping what ${name} had started` },
         }) !== undefined;
       if (!own) stoppedMeanwhile = true;
@@ -510,7 +515,7 @@ async function up(
         );
         if (stoppedMeanwhile) return;
         // the lease is gone, or a down has it, when this writes nothing
-        const kept = ctx.registry.patchInstanceIf(id, (i) => i.state === 'starting', {
+        const kept = ctx.registry.patchInstanceIf(id, ours, {
           pids: { ...pids },
           signatures: { ...signatures },
         });
@@ -520,7 +525,7 @@ async function up(
     }
     if (stoppedMeanwhile) return;
     // a down that stopped what this start waited on has the lease: it is not released here
-    if (!ctx.registry.releaseInstanceIf(id, (i) => i.state === 'starting')) stoppedMeanwhile = true;
+    if (!ctx.registry.releaseInstanceIf(id, ours)) stoppedMeanwhile = true;
   };
   let abandoned: Promise<void> | undefined;
   const abandon = () => {
@@ -548,21 +553,29 @@ async function up(
     env = { ...base, ...cfg.vars };
     const log = refreshLogger(ctx, cfg.logDir, masker);
     // the data the slot's last holder left is cleared before anything of this instance runs;
-    // the slot is recorded as this instance's only once that succeeded
+    // each purge, and the record of the slot as this instance's once they succeeded, only while
+    // the instance is still this start's (checked in the same update): after a down, the slot
+    // may be another's
     const by = instanceEffort(name);
     const previous = ctx.registry.slotUse(m.project, slot);
-    if (previous && previous.by !== by) {
-      write({ instance: { step: `Clearing slot ${slot}` } });
-      purgeSlot(ctx, { slot, at: info, env, log });
-    }
-    ctx.registry.recordSlotUse({
-      project: m.project,
-      slot,
-      by,
-      at: new Date().toISOString(),
-      root,
-      repos: folders.repos,
-      stateDir,
+    if (previous && previous.by !== by)
+      purgeSlot(ctx, {
+        slot,
+        at: info,
+        env,
+        log,
+        before: () => write({ instance: { step: `Clearing slot ${slot}` } }),
+      });
+    write({
+      slotUse: {
+        project: m.project,
+        slot,
+        by,
+        at: new Date().toISOString(),
+        root,
+        repos: folders.repos,
+        stateDir,
+      },
     });
     refreshRepositories(m, info, env, log, (folder) =>
       write({ instance: { step: `Preparing ${basename(folder)}` } }),

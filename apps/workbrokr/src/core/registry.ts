@@ -46,6 +46,8 @@ export interface InstancePatch {
   signatures?: Record<string, string>;
   /** touch the lease: it expires this many hours from now */
   touchHours?: number;
+  /** the slot's record of use, replacing the (project, slot) entry */
+  slotUse?: SlotUse;
 }
 
 /** The lowest slot of `project` that no lease holds, is not reserved and is not in `exclude`. */
@@ -63,6 +65,17 @@ function freeSlot(
     if (!taken.has(n) && !reserved.has(n) && !exclude.has(n)) return n;
   }
   return undefined;
+}
+
+/** Replaces `use`'s (project, slot) entry in `r`; returns the one it replaced. */
+function putSlotUse(r: RegistryFile, use: SlotUse): SlotUse | undefined {
+  const uses = r.slotsUsed ?? [];
+  const i = uses.findIndex((u) => u.project === use.project && u.slot === use.slot);
+  const replaced = i >= 0 ? uses[i] : undefined;
+  if (i >= 0) uses[i] = use;
+  else uses.push(use);
+  r.slotsUsed = uses;
+  return replaced;
 }
 
 const reservedList = (m: Manifest) => [...new Set(m.slots.reserved)].join(',');
@@ -358,8 +371,8 @@ export class Registry {
 
   /**
    * In one read and write, and only while `holds(instance, lease)` is true: sets the instance
-   * fields, pids and signatures given, and touches it for `touchHours`. Returns the lease, or
-   * undefined (nothing written) when the lease is gone or `holds` says no.
+   * fields, pids and signatures given, touches it for `touchHours` and records the slot's use.
+   * Returns the lease, or undefined (nothing written) when the lease is gone or `holds` says no.
    */
   patchInstanceIf(
     leaseId: string,
@@ -373,6 +386,7 @@ export class Registry {
       if (patch.pids) l.pids = patch.pids;
       if (patch.signatures) l.signatures = patch.signatures;
       if (patch.touchHours !== undefined) this.touchLease(l, patch.touchHours);
+      if (patch.slotUse) putSlotUse(r, patch.slotUse);
       return l;
     });
   }
@@ -428,15 +442,7 @@ export class Registry {
 
   /** Replaces the (project, slot) entry; returns the one it replaced. */
   recordSlotUse(use: SlotUse): SlotUse | undefined {
-    return this.update((r) => {
-      const uses = r.slotsUsed ?? [];
-      const i = uses.findIndex((u) => u.project === use.project && u.slot === use.slot);
-      const replaced = i >= 0 ? uses[i] : undefined;
-      if (i >= 0) uses[i] = use;
-      else uses.push(use);
-      r.slotsUsed = uses;
-      return replaced;
-    });
+    return this.update((r) => putSlotUse(r, use));
   }
 
   slotUse(project: string, slot: number): SlotUse | undefined {

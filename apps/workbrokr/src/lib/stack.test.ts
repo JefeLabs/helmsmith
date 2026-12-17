@@ -734,6 +734,60 @@ describe('stackUp', () => {
     expect(runner.logDirs).toEqual([]);
   });
 
+  it("a down between two of an up's purges: no purge after it, the slot's next holder keeps its record", async () => {
+    setUp(withPurge({ db: 'echo db >> "$PURGE_LOG"', web: 'echo web >> "$PURGE_LOG"' }));
+    const purgeLog = join(f.dir, 'purge.log');
+    ctx.registry.recordSlotUse({ project: 'shop', slot: 1, by: 'eff_old', at: 'T' });
+    const released: string[] = [];
+    const release = ctx.registry.release.bind(ctx.registry);
+    ctx.registry.release = (id) => {
+      released.push(id);
+      release(id);
+    };
+    const releaseIf = ctx.registry.releaseInstanceIf.bind(ctx.registry);
+    ctx.registry.releaseInstanceIf = (id, holds, ...rest) => {
+      const done = releaseIf(id, holds, ...rest);
+      if (done) released.push(id);
+      return done;
+    };
+    let id = '';
+    // a down in another process lands once web is purged: it takes the instance and frees the
+    // slot, and an effort takes the slot and records its use
+    ctx.log = (line) => {
+      if (id !== '' || line !== 'slot 1: purging web') return;
+      id = leaseOf('unit-a-branch').id;
+      ctx.registry.patchInstance(id, {
+        state: 'stopping',
+        step: 'Stopping',
+        stepBy: { pid: process.pid, started: 'another down' },
+      });
+      ctx.registry.release(id);
+      const next = ctx.registry.allocateSlot('shop', m, ctx.owner, 'eff_new');
+      ctx.registry.recordSlotUse({
+        project: 'shop',
+        slot: next.value as number,
+        by: 'eff_new',
+        at: 'U',
+      });
+    };
+    const err = await rejection(
+      stackUp(ctx, { ...upA, env: { ...process.env, PURGE_LOG: purgeLog } }),
+    );
+    expect(err.code).toBe('INSTANCE_STOPPING');
+    expect(readFileSync(purgeLog, 'utf8')).toBe('web\n');
+    expect(ctx.registry.slotUse('shop', 1)).toEqual({
+      project: 'shop',
+      slot: 1,
+      by: 'eff_new',
+      at: 'U',
+    });
+    expect(ctx.registry.leases({ project: 'shop' }).map((l) => [l.effort, l.value])).toEqual([
+      ['eff_new', 1],
+    ]);
+    expect(released.filter((x) => x === id)).toHaveLength(1);
+    expect(runner.logDirs).toEqual([]);
+  });
+
   it("purgeSlot runs each service's purge in reverse start order, each in its own folder", () => {
     setUp(
       withPurge({

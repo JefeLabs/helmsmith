@@ -152,7 +152,12 @@ export async function stopInstance(ctx: Ctx, lease: Lease, env: NodeJS.ProcessEn
   });
 }
 
-/** Every stack service's `purge`, reverse start order, each in its service's folder, with the slot's env. Returns the services purged. A failing command throws. */
+/**
+ * Every stack service's `purge`, reverse start order, each in its service's folder, with the
+ * slot's env. `before`, when given, runs before each purge and stops the rest by throwing: the
+ * caller checks there that the slot is still its own. Returns the services purged. A failing
+ * command throws.
+ */
 export function purgeSlot(
   ctx: Ctx,
   o: {
@@ -160,6 +165,7 @@ export function purgeSlot(
     at: Pick<InstanceInfo, 'root' | 'repos'>;
     env: NodeJS.ProcessEnv;
     log: (line: string) => void;
+    before?: (service: string) => void;
   },
 ): string[] {
   const m = ctx.manifest;
@@ -167,6 +173,7 @@ export function purgeSlot(
   for (const service of stackServices(m).reverse()) {
     const purge = m.services[service].purge;
     if (!purge) continue;
+    o.before?.(service);
     o.log(`slot ${o.slot}: purging ${service}`);
     // a service moved into a repository the instance has no folder for is purged from the root
     runRefresh([purge], recordedFolder(m, o.at, service), o.log, o.env);
@@ -219,6 +226,10 @@ export function holdGone(lease: Lease, at: Date = new Date()): boolean {
   if (!isAlive(by.pid)) return true;
   return processGone(by) && Date.parse(lease.expires) < at.getTime();
 }
+
+/** `i`'s step is the one `me` set: recorded by this same process (its pid and start time). */
+export const ownStep = (i: InstanceInfo, me: StepBy): boolean =>
+  i.stepBy?.pid === me.pid && i.stepBy?.started === me.started;
 
 /** `i` still holds the step `was` held: the same sentence, set by the same process. */
 export const sameStep = (i: InstanceInfo, was: InstanceInfo): boolean =>
