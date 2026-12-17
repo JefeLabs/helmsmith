@@ -404,6 +404,7 @@ fn copy_in(unit: &Path, repo: &Repo, name: &str, ord: i64) -> NewCopy {
         base: "main".into(),
         git_entry: None,
         ord,
+        from_sandbox: false,
     }
 }
 

@@ -8612,6 +8612,7 @@ async fn a_close_marks_only_the_rows_made_with_its_own_agent() {
             base: row.base.clone(),
             git_entry: None,
             ord: row.ord,
+            from_sandbox: false,
         })
         .collect();
     let remade: Vec<WorkingCopyId> = first_rows.iter().map(|row| row.id).collect();

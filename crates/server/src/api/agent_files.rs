@@ -61,7 +61,8 @@ pub(super) async fn agent_changes(
 
 /// The unit of `agent` when the daemon's git guards its copies: an agent with a set whose
 /// unit any agent row that ran in a sandbox (of any kind) or in a container belongs to, open
-/// or closed (such an agent may have planted what git would run,
+/// or closed, or any of whose copy rows is marked as cut from, or checked out on, a branch
+/// such an agent may have written (either may have planted what git would run,
 /// [`Store::unit_worked_in_sandbox_or_container`](crate::store::Store::unit_worked_in_sandbox_or_container)).
 /// `None` for any other, whose copies are `Trusted`. Asked once per request; a store that
 /// cannot answer fails the request.

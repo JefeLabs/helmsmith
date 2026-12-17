@@ -187,6 +187,8 @@ pub(super) struct Made {
     made_at: Option<String>,
     /// Whether this creation made its folder: only those are taken back.
     made_here: bool,
+    /// It was checked out with [`git::Checkout::FromSandbox`]: its row is marked so.
+    from_sandbox: bool,
 }
 
 impl AgentService {
@@ -628,6 +630,10 @@ impl AgentService {
         let repo = member.repo.path.as_path();
         let _git = self.git_lock_or_stop(&member.repo, held.id).await?;
         forget_stale_registration(repo, &place, held.id).await;
+        let checkout = match cut {
+            Cut::FromStart => member.checkout,
+            Cut::OnBranch => how.on_branch,
+        };
         let made_at = match cut {
             Cut::FromStart => Some(self.cut_from_start(member, &place, held).await?),
             Cut::OnBranch => {
@@ -649,6 +655,7 @@ impl AgentService {
             git_entry,
             made_at: made_at.flatten(),
             made_here: true,
+            from_sandbox: checkout == git::Checkout::FromSandbox,
         });
         if let Some(e) = unread {
             return Err(copy_refused(member, held, e));
@@ -708,6 +715,8 @@ impl AgentService {
             git_entry,
             made_at: None,
             made_here: false,
+            // Taken up as it is: nothing was checked out.
+            from_sandbox: false,
         });
         Ok(())
     }
@@ -1565,6 +1574,7 @@ pub(super) fn new_row(plan: &SetPlan, held: &Held, copy: &Made) -> Option<NewCop
         base: member.base.clone(),
         git_entry: copy.git_entry.clone(),
         ord: member.ord,
+        from_sandbox: copy.from_sandbox,
     })
 }
 

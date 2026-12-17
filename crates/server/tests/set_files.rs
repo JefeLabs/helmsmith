@@ -209,6 +209,7 @@ async fn copy_of(world: &World, worktree: &Path, name: &str, ord: i64) -> (Repo,
         base: "main".into(),
         git_entry,
         ord,
+        from_sandbox: false,
     };
     (repo, row)
 }

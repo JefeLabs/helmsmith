@@ -455,6 +455,9 @@ impl AgentService {
                 base: member.base.clone(),
                 git_entry: None,
                 ord: member.ord,
+                // Inside the sandbox: nothing is checked out on this computer, and the
+                // agent's own row marks the unit.
+                from_sandbox: false,
             })
             .collect();
         let removed: Vec<WorkingCopyId> = plan

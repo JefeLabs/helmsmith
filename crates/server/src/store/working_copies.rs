@@ -68,6 +68,13 @@ pub struct NewCopy {
     pub git_entry: Option<String>,
     /// Its place in the unit's set.
     pub ord: i64,
+    /// It was checked out with nothing of its repository's run on it, because a sandboxed or
+    /// container agent may have written its branch ([`git::Checkout::FromSandbox`]): its
+    /// unit's copies are read guarded from then on
+    /// ([`Store::unit_worked_in_sandbox_or_container`]).
+    ///
+    /// [`git::Checkout::FromSandbox`]: crate::git::Checkout::FromSandbox
+    pub from_sandbox: bool,
 }
 
 /// A stored copy.
@@ -290,8 +297,8 @@ pub(crate) async fn insert_copies_in(
     for copy in copies {
         sqlx::query(
             "INSERT INTO working_copies (id, intent_id, work_session_id, repo_id, name, path, \
-             branch, base, ord, created_at, last_used_at, git_entry) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             branch, base, ord, created_at, last_used_at, git_entry, from_sandbox) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(copy.id.to_string())
         .bind(intent_id.as_deref())
@@ -309,6 +316,7 @@ pub(crate) async fn insert_copies_in(
         .bind(&at)
         .bind(&at)
         .bind(copy.git_entry.as_deref())
+        .bind(copy.from_sandbox)
         .execute(&mut *conn)
         .await?;
     }
@@ -752,9 +760,10 @@ impl Store {
     }
 
     /// Whether any agent row of `unit`, open or closed, ran in a sandbox (of any kind) or in a
-    /// container: one whose commits may be on the unit's branch on this computer, so a copy
-    /// checked out on that branch here trusts nothing of it, and the panels' git guards the
-    /// unit's copies.
+    /// container, or any copy row of it, removed ones too, is marked `from_sandbox` (cut from,
+    /// or checked out on, a branch such an agent may have written): commits such an agent
+    /// wrote may be on the unit's branch on this computer, so a copy checked out on that branch
+    /// here trusts nothing of it, and the panels' git guards the unit's copies.
     ///
     /// # Errors
     ///
@@ -767,14 +776,18 @@ impl Store {
         let sql = match unit {
             UnitKey::Intent(_) => {
                 "SELECT EXISTS(SELECT 1 FROM agents WHERE intent_id = ? \
-                 AND (isolation = 'container' OR sandbox_json IS NOT NULL))"
+                 AND (isolation = 'container' OR sandbox_json IS NOT NULL)) \
+                 OR EXISTS(SELECT 1 FROM working_copies WHERE intent_id = ? AND from_sandbox = 1)"
             }
             UnitKey::Session(_) => {
                 "SELECT EXISTS(SELECT 1 FROM agents WHERE work_session_id = ? AND intent_id IS NULL \
-                 AND (isolation = 'container' OR sandbox_json IS NOT NULL))"
+                 AND (isolation = 'container' OR sandbox_json IS NOT NULL)) \
+                 OR EXISTS(SELECT 1 FROM working_copies WHERE work_session_id = ? \
+                 AND from_sandbox = 1)"
             }
         };
         let exists: i64 = sqlx::query_scalar(sql)
+            .bind(unit.id())
             .bind(unit.id())
             .fetch_one(self.state.reader())
             .await?;
@@ -785,8 +798,10 @@ impl Store {
     /// sandboxed or container agent wrote: an agent row, open or closed, that ran in a sandbox
     /// (of any kind) or in a container, and either is that repository's agent on `branch`, or
     /// belongs to a unit with a copy of that repository on `branch` (any of its copy rows,
-    /// removed ones too: a set agent's row names its primary repository alone). A checkout of
-    /// that branch on this computer then trusts nothing of it.
+    /// removed ones too: a set agent's row names its primary repository alone). So is a branch
+    /// with a copy of that repository on it marked `from_sandbox`: one cut from, or checked out
+    /// on, such a branch, whose history holds what that agent wrote. A checkout of that branch
+    /// on this computer then trusts nothing of it.
     ///
     /// # Errors
     ///
@@ -802,9 +817,13 @@ impl Store {
              AND ((a.repo_id = ? AND a.branch = ?) \
              OR EXISTS(SELECT 1 FROM working_copies AS w WHERE w.repo_id = ? AND w.branch = ? \
              AND ((a.intent_id IS NOT NULL AND w.intent_id = a.intent_id) \
-             OR (a.intent_id IS NULL AND w.work_session_id = a.work_session_id)))))";
+             OR (a.intent_id IS NULL AND w.work_session_id = a.work_session_id))))) \
+             OR EXISTS(SELECT 1 FROM working_copies WHERE repo_id = ? AND branch = ? \
+             AND from_sandbox = 1)";
         let repo = repo_id.to_string();
         let exists: i64 = sqlx::query_scalar(sql)
+            .bind(&repo)
+            .bind(branch)
             .bind(&repo)
             .bind(branch)
             .bind(&repo)

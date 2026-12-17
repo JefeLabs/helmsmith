@@ -106,6 +106,7 @@ fn copy_at(repo: &Repo, name: &str, path: &Path, ord: i64) -> NewCopy {
         base: "main".into(),
         git_entry: None,
         ord,
+        from_sandbox: false,
     }
 }
 
@@ -808,4 +809,51 @@ async fn a_branch_was_worked_in_a_sandbox_through_its_agent_s_row_or_its_unit_s_
         !worked(w.web_repo.id, "intent/fix-login").await,
         "the intent has no copy of shop-web on it"
     );
+}
+
+#[tokio::test]
+async fn a_copy_marked_from_a_sandbox_marks_its_unit_and_its_branch_removed_or_not() {
+    let w = World::stored()
+        .await
+        .unwrap_or_else(|e| panic!("no world: {e:?}"));
+    let unit = w.intent_unit();
+    let [web, mut api] = w.intent_copies();
+    api.from_sandbox = true;
+    let stored = w.store.insert_copies(unit, &[web], w.at).await;
+    stored.unwrap_or_else(|e| panic!("the unmarked copy was not stored: {e:?}"));
+    assert!(!unit_marked(&w, unit).await, "an unmarked copy");
+    assert!(!branch_marked(&w, w.web_repo.id).await, "an unmarked copy");
+
+    let stored = w.store.insert_copies(unit, &[api.clone()], w.at).await;
+    stored.unwrap_or_else(|e| panic!("the marked copy was not stored: {e:?}"));
+    let removed = w.store.mark_copies_removed(&[api.id], w.at).await;
+    removed.unwrap_or_else(|e| panic!("the marked copy was not removed: {e:?}"));
+    assert!(
+        unit_marked(&w, unit).await,
+        "its unit, after the copy's removal too"
+    );
+    assert!(
+        branch_marked(&w, w.api_repo.id).await,
+        "its repository's branch"
+    );
+    assert!(
+        !branch_marked(&w, w.web_repo.id).await,
+        "another repository's copy on that branch, unmarked"
+    );
+    assert!(!unit_marked(&w, w.unit).await, "another unit");
+}
+
+/// Whether the store reads `unit` as worked in a sandbox or a container.
+async fn unit_marked(w: &World, unit: UnitKey) -> bool {
+    let read = w.store.unit_worked_in_sandbox_or_container(unit).await;
+    read.unwrap_or_else(|e| panic!("the unit was not read: {e:?}"))
+}
+
+/// Whether the store reads `intent/fix-login` of `repo` as worked in a sandbox or a container.
+async fn branch_marked(w: &World, repo: RepoId) -> bool {
+    let read = w
+        .store
+        .branch_worked_in_sandbox_or_container(repo, "intent/fix-login")
+        .await;
+    read.unwrap_or_else(|e| panic!("the branch was not read: {e:?}"))
 }

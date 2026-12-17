@@ -2037,6 +2037,7 @@ async fn a_live_copy_left_in_a_sandbox_is_answered_and_never_named_in_the_brief(
         base: "main".into(),
         git_entry: None,
         ord: 0,
+        from_sandbox: false,
     };
     fx.store
         .insert_agent_with_copies(&earlier, None, &[left], &[])

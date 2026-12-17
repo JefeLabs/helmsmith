@@ -3412,6 +3412,7 @@ async fn a_container_intent_s_branch_passes_over_a_live_copy_s_branch() {
         base: "main".into(),
         git_entry: None,
         ord: 0,
+        from_sandbox: false,
     };
     cx.store
         .insert_copies(UnitKey::Session(WorkSessionId::new()), &[held], Utc::now())
