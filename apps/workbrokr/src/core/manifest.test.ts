@@ -2,8 +2,19 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { loadManifest, validateManifest } from './manifest.js';
-import { minimal } from './testing/manifests.js';
+import { WorkkitError } from './errors.js';
+import { isReservedEnvName, loadManifest, validateManifest } from './manifest.js';
+import { minimal, stackManifest } from './testing/manifests.js';
+
+const refusal = (fn: () => unknown): WorkkitError => {
+  try {
+    fn();
+  } catch (err) {
+    expect(err).toBeInstanceOf(WorkkitError);
+    return err as WorkkitError;
+  }
+  throw new Error('expected a refusal');
+};
 
 describe('validateManifest', () => {
   it('fills defaults', () => {
@@ -103,5 +114,87 @@ describe('branch names', () => {
     expect(validateManifest({ ...minimal, baseBranch: 'release/v1.2' }).baseBranch).toBe(
       'release/v1.2',
     );
+  });
+});
+
+describe('stack section', () => {
+  it('accepts the stack fixture and keeps repo keys, secrets and browser', () => {
+    const m = validateManifest(stackManifest);
+    expect(m.stack?.repos).toEqual({ api: 'shop-api', web: 'shop-web' });
+    expect(m.services.api.repo).toBe('api');
+    expect(m.stack?.browser).toEqual({ open: 'web', allow: [] });
+  });
+  it('a manifest with no stack section is unchanged', () => {
+    expect(validateManifest(minimal).stack).toBeUndefined();
+  });
+  it.each([
+    [
+      {
+        services: {
+          ...stackManifest.services,
+          api: { ...stackManifest.services.api, repo: 'docs' },
+        },
+      },
+      'service "api" names repo "docs", which stack.repos does not declare',
+    ],
+    [
+      { refresh: [{ repo: 'docs', always: true, run: 'true' }] },
+      'refresh[0] names repo "docs", which stack.repos does not declare',
+    ],
+    [
+      { stack: { ...stackManifest.stack, repos: { api: 'shop-api', web: 'shop-api' } } },
+      'stack.repos.api and stack.repos.web both name "shop-api"',
+    ],
+    [
+      { stack: { ...stackManifest.stack, secrets: ['PORT_X'] } },
+      'stack.secrets names PORT_X, which workbrokr sets itself or the system needs; choose another name',
+    ],
+    [
+      { stack: { ...stackManifest.stack, secrets: ['KEY_A', 'KEY_A'] } },
+      'stack.secrets names KEY_A twice',
+    ],
+    [
+      { stack: { ...stackManifest.stack, browser: { open: 'queue', allow: [] } } },
+      'stack.browser.open names "queue", which is not a service with a port',
+    ],
+  ])('refuses %j with its sentence', (over, sentence) => {
+    const err = refusal(() => validateManifest({ ...stackManifest, ...over }));
+    expect(err.code).toBe('MANIFEST_INVALID');
+    expect(err.message).toContain(sentence);
+  });
+  it('refuses a repo key, folder name or host that is not plain', () => {
+    for (const stack of [
+      { ...stackManifest.stack, repos: { API: 'shop-api' } },
+      { ...stackManifest.stack, repos: { api: '../shop-api' } },
+      { ...stackManifest.stack, repos: { api: '..' } },
+      { ...stackManifest.stack, browser: { open: 'web', allow: ['https://x'] } },
+    ])
+      expect(refusal(() => validateManifest({ ...stackManifest, stack })).code).toBe(
+        'MANIFEST_INVALID',
+      );
+  });
+  it('strips stack.snapshots and stack.measures, which this release does not read', () => {
+    const m = validateManifest({
+      ...stackManifest,
+      stack: { ...stackManifest.stack, snapshots: { seed: {} }, measures: {} },
+    });
+    expect(Object.keys(m.stack ?? {}).sort()).toEqual(['browser', 'repos', 'secrets']);
+  });
+  it('isReservedEnvName', () => {
+    for (const n of [
+      'SLOT',
+      'PATH',
+      'HOME',
+      'COMPOSE_PROJECT_NAME',
+      'PORT_WEB',
+      'REPO_API',
+      'HELMSMITH_HOME',
+      'LD_PRELOAD',
+      'DYLD_X',
+      'AREA',
+      'MODE',
+    ])
+      expect(isReservedEnvName(n)).toBe(true);
+    expect(isReservedEnvName('PAYMENTS_TEST_KEY')).toBe(false);
   });
 });

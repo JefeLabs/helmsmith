@@ -16,6 +16,7 @@ import {
   assertNotProtected,
   commonsTouched,
   type Effort,
+  effortServices,
   emitWorktreeConfig,
   ensureExcluded,
   expandScopes,
@@ -442,6 +443,17 @@ function writePendingMarks(logDir: string, marks: string[]): void {
   writeFileSync(join(logDir, PENDING_MARKS), `${JSON.stringify(marks)}\n`);
 }
 
+/** One sentence per service of `mode` that runs in a sibling repository, which an effort leaves to `work stack up`. */
+function stackServiceWarnings(m: Manifest, mode: 'backend' | 'fullstack'): string[] {
+  return Object.entries(m.services).flatMap(([name, { repo, ...spec }]) =>
+    repo === undefined || !serviceModes(name, spec).includes(mode)
+      ? []
+      : [
+          `service "${name}" runs in repository "${repo}" (${m.stack?.repos[repo] ?? repo}): \`work stack up\` starts it, an effort does not`,
+        ],
+  );
+}
+
 export async function startEffort(ctx: Ctx, o: StartOptions): Promise<StartResult> {
   const m = ctx.manifest;
   // pre-flight (spec §8.4): expired leases and dead starts must not hold slots or areas
@@ -584,7 +596,12 @@ export async function startEffort(ctx: Ctx, o: StartOptions): Promise<StartResul
         (n) => wg.isAncestor(`origin/${n.from}`, 'HEAD') || wg.isAncestor(n.from, 'HEAD'),
       );
     }
-    const sel = selectRefresh(m.refresh, changed, { worktree, stampFile });
+    // an entry of a sibling repository is `work stack up`'s to run, not an effort's
+    const sel = selectRefresh(
+      m.refresh.filter((e) => !e.repo),
+      changed,
+      { worktree, stampFile },
+    );
     runRefresh(
       sel.runs,
       worktree,
@@ -645,12 +662,14 @@ export async function startEffort(ctx: Ctx, o: StartOptions): Promise<StartResul
       ctx.registry.updateEffort(effort.id, { lastSlot: slot.value as number });
       const pids: Record<string, number> = {};
       const signatures: Record<string, string> = {};
+      warnings.push(...stackServiceWarnings(m, o.mode));
       const result = await ctx.runner.start({
         m,
         cwd: worktree,
         env,
         logDir,
         mode: o.mode,
+        onlyServices: effortServices(m, o.mode),
         onLog: ctx.log,
         onSpawn: (service, pid, signature) => {
           pids[service] = pid;
@@ -835,9 +854,13 @@ export async function promoteEffort(ctx: Ctx, o: PromoteOptions): Promise<Promot
 
   const existingPids = { ...(slot.pids ?? {}) };
   const existingSigs = { ...(slot.signatures ?? {}) };
-  const missingServices = Object.entries(m.services)
-    .filter(([name, spec]) => serviceModes(name, spec).includes(o.mode) && !existingPids[name])
-    .map(([name]) => name);
+  const modeServices =
+    effortServices(m, o.mode) ??
+    Object.entries(m.services)
+      .filter(([name, spec]) => serviceModes(name, spec).includes(o.mode))
+      .map(([name]) => name);
+  const missingServices = modeServices.filter((name) => !existingPids[name]);
+  warnings.push(...stackServiceWarnings(m, o.mode));
 
   if (missingServices.length > 0) {
     const result = await ctx.runner.start({
@@ -951,6 +974,7 @@ export async function resetEffort(ctx: Ctx, o: ResetOptions): Promise<ResetResul
     env,
     logDir,
     mode,
+    onlyServices: effortServices(m, mode),
     onLog: ctx.log,
     onSpawn: (service, pid, signature) => {
       newPids[service] = pid;

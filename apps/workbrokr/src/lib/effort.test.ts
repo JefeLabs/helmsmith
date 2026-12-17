@@ -56,13 +56,16 @@ const manifest = validateManifest({
 interface FakeRunner extends ServiceRunner {
   calls: string[];
   stopped: Record<string, number>[];
+  /** the `onlyServices` of the last start */
+  onlyServices?: string[];
 }
 const fakeRunner = (): FakeRunner => {
   const r: FakeRunner = {
     calls: [],
     stopped: [],
-    start: async () => {
+    start: async (a) => {
       r.calls.push('start');
+      r.onlyServices = a.onlyServices;
       return { pids: { backend: process.pid } };
     },
     stop: async (o) => {
@@ -278,6 +281,40 @@ describe('startEffort', () => {
       story: 'components/cart/Cart.stories.tsx',
     });
     expect(r.leases.map((l) => `${l.kind}:${l.value}`)).toEqual(['storybook:sb_1']);
+  });
+
+  it('an effort skips services and refresh entries of another repository, and says so', async () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const stacked = validateManifest({
+      ...manifest,
+      stack: { repos: { api: 'shop-api' } },
+      ports: { services: { ...manifest.ports.services, queue: { base: 43200 } } },
+      services: {
+        ...manifest.services,
+        queue: { repo: 'api', start: 'true', stop: 'true', health: 'true' },
+      },
+      refresh: [...manifest.refresh, { repo: 'api', always: true, run: 'touch api.marker' }],
+    });
+    const ctx = { ...ctxFor(f), manifest: stacked };
+    const r = await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
+    expect(ctx.runner.onlyServices).toEqual(['backend', 'frontend']);
+    expect(existsSync(join(r.effort.worktree, 'api.marker'))).toBe(false);
+    expect(r.warnings).toContain(
+      'service "queue" runs in repository "api" (shop-api): `work stack up` starts it, an effort does not',
+    );
+
+    // the plain manifest: no service names a repository, so the runner picks by mode as before
+    const g = makeRepo();
+    const plain = ctxFor(g);
+    try {
+      const p = await startEffort(plain, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
+      expect(plain.runner.calls).toEqual(['start']);
+      expect(plain.runner.onlyServices).toBeUndefined();
+      expect(p.warnings.some((w) => w.includes('work stack up'))).toBe(false);
+    } finally {
+      g.cleanup();
+    }
   });
 });
 

@@ -33,6 +33,19 @@ export function serviceModes(name: string, spec: ServiceSpec): ('backend' | 'ful
   return name === 'frontend' ? ['fullstack'] : ['backend', 'fullstack'];
 }
 
+/**
+ * The services an effort in `mode` starts, in manifest order: `undefined` when no service names a
+ * `repo` (the runner then picks by mode alone); otherwise the mode's services that name no `repo`,
+ * since a service of a sibling repository is `work stack up`'s to start.
+ */
+export function effortServices(m: Manifest, mode: 'backend' | 'fullstack'): string[] | undefined {
+  const services = Object.entries(m.services);
+  if (!services.some(([, spec]) => spec.repo !== undefined)) return undefined;
+  return services
+    .filter(([name, spec]) => spec.repo === undefined && serviceModes(name, spec).includes(mode))
+    .map(([name]) => name);
+}
+
 export interface RunnerArgs {
   m: Manifest;
   cwd: string;

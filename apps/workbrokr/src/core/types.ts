@@ -17,6 +17,8 @@ export interface ServiceSpec {
   healthTimeoutMs?: number;
   /** Which slot-bearing modes start this service. Default: ['fullstack'] for 'frontend', else ['backend', 'fullstack']. */
   modes?: ('backend' | 'fullstack')[];
+  /** A key of `stack.repos`: the service runs in that sibling repository, started by `work stack up`, never by an effort. */
+  repo?: string;
 }
 
 export interface RefreshEntry {
@@ -26,6 +28,16 @@ export interface RefreshEntry {
   mark?: string;
   /** Restore clean `when`-matched files if the refresh command dirties them (default true when `when` is set). */
   restoreWhenIfClean?: boolean;
+  /** A key of `stack.repos`: the entry belongs to that sibling repository; an effort's start skips it. */
+  repo?: string;
+}
+
+export interface StackSpec {
+  /** key → the name of a folder beside the stack repository */
+  repos: Record<string, string>;
+  /** environment variables `work stack up` and `restart` must be given */
+  secrets: string[];
+  browser?: { open: string; allow: string[] };
 }
 
 export type ExtraScopesSpec =
@@ -69,6 +81,7 @@ export interface Manifest {
   commons: Record<string, string[]>;
   expiry: { slotHours: number; commonsHours: number; storybookHours: number };
   archive: ArchiveSpec;
+  stack?: StackSpec;
 }
 
 export interface Owner {

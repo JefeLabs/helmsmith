@@ -12,4 +12,11 @@ process.env.GIT_CONFIG_NOSYSTEM = '1';
 // else ~/.config/git, whatever any config names (gitignore(5), gitattributes(5)): an empty folder.
 const emptyConfigHome = mkdtempSync(join(tmpdir(), 'wk-xdg-'));
 process.env.XDG_CONFIG_HOME = emptyConfigHome;
-afterAll(() => rmSync(emptyConfigHome, { recursive: true, force: true }));
+// Nor the person's own registry: a code path that falls back to the default home lands in a
+// scratch folder of its own. Tests still pass their own home wherever they open a registry.
+const scratchHome = mkdtempSync(join(tmpdir(), 'wk-home-'));
+process.env.HELMSMITH_HOME = scratchHome;
+afterAll(() => {
+  rmSync(emptyConfigHome, { recursive: true, force: true });
+  rmSync(scratchHome, { recursive: true, force: true });
+});
