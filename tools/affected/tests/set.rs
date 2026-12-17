@@ -382,20 +382,229 @@ fn every_name_in_this_repository_s_config_is_a_crate() {
 
 #[test]
 fn this_repository_runs_every_always_test() {
-    let target = |package: &str, test: &str| TestTarget {
+    let target = |package: &str, test: &str, filters: &[&str]| TestTarget {
         package: package.to_owned(),
         test: Some(test.to_owned()),
+        filters: filters.iter().map(|name| (*name).to_owned()).collect(),
     };
     assert_eq!(
         repo_config().always,
         vec![
-            target("smithagents-core", "wire_schema"),
-            target("smithagents-test-support", "no_climbs"),
-            target("smithagents-server", "vocabulary"),
-            target("smithagentsd", "daemon_process"),
-            target("smithagents-app", "notifier"),
-            target("smithagents-app", "vocabulary"),
+            target("smithagents-core", "wire_schema", &[]),
+            target("smithagents-test-support", "no_climbs", &[]),
+            target("smithagents-server", "vocabulary", &[]),
+            // Only its scanner: the rest of the file starts daemons.
+            target(
+                "smithagentsd",
+                "daemon_process",
+                &["every_cleared_environment_keeps_the_four_switches"]
+            ),
+            target(
+                "smithagents-app",
+                "notifier",
+                &["no_notifier_is_the_default_and_the_platform_one_is_built_in_one_place"]
+            ),
+            target("smithagents-app", "vocabulary", &[]),
         ]
+    );
+}
+
+#[test]
+fn each_always_filter_names_a_test_in_its_file() {
+    let root = repo_root_on_disk();
+    let ws = repo();
+    for target in repo_config().always {
+        let Some(krate) = ws.crates.iter().find(|k| k.name == target.package) else {
+            panic!("{} is not a crate", target.package);
+        };
+        let Some(test) = &target.test else {
+            continue;
+        };
+        let file = root
+            .join(&krate.dir)
+            .join("tests")
+            .join(format!("{test}.rs"));
+        let text = std::fs::read_to_string(&file)
+            .unwrap_or_else(|e| panic!("{} --test {test}: {e}", target.package));
+        for filter in &target.filters {
+            assert!(
+                text.contains(&format!("fn {filter}(")),
+                "{} --test {test} has no test named {filter}",
+                target.package
+            );
+        }
+    }
+}
+
+#[test]
+fn an_always_entry_reads_its_filters() {
+    let config = config(
+        r#"
+[[always]]
+package = "shop-app"
+test = "scan"
+filters = ["one_scanner", "another"]
+"#,
+    );
+    assert_eq!(
+        config.always,
+        vec![TestTarget {
+            package: "shop-app".to_owned(),
+            test: Some("scan".to_owned()),
+            filters: vec!["one_scanner".to_owned(), "another".to_owned()],
+        }]
+    );
+}
+
+/// The repository's root on disk: the first folder above this crate's that
+/// holds `Cargo.lock` and a Cargo workspace manifest.
+fn repo_root_on_disk() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .skip(1)
+        .find(|dir| {
+            dir.join("Cargo.lock").is_file()
+                && std::fs::read_to_string(dir.join("Cargo.toml"))
+                    .is_ok_and(|text| text.contains("[workspace]"))
+        })
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| panic!("no Cargo workspace root above the affected crate"))
+}
+
+/// Every `.rs` file under `dir`, into `found`.
+fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) {
+    let entries =
+        std::fs::read_dir(dir).unwrap_or_else(|e| panic!("reading {}: {e}", dir.display()));
+    for entry in entries {
+        let path = entry
+            .unwrap_or_else(|e| panic!("reading {}: {e}", dir.display()))
+            .path();
+        if path.is_dir() {
+            rust_files(&path, found);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            found.push(path);
+        }
+    }
+}
+
+/// `base` joined to `literal`, with `.` and `..` resolved; `None` when it
+/// climbs above the repository's root.
+fn resolved(base: &Path, literal: &str) -> Option<PathBuf> {
+    let mut parts: Vec<&str> = base.iter().filter_map(|part| part.to_str()).collect();
+    for part in literal.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    Some(parts.iter().collect())
+}
+
+/// The string literal right after each `needle` in `flat`.
+fn literals_after<'a>(flat: &'a str, needle: &str) -> Vec<&'a str> {
+    flat.match_indices(needle)
+        .filter_map(|(at, _)| {
+            let rest = &flat[at + needle.len()..];
+            rest.split_once('"').map(|(literal, _)| literal)
+        })
+        .collect()
+}
+
+/// The paths a source file reads by a literal, from the repository's root:
+/// `include_str!` and `include_bytes!` from the file's folder,
+/// `env!("CARGO_MANIFEST_DIR")` joined to a literal from its crate's folder,
+/// and `repo_root()` or `repository()` joined to a literal from the root.
+fn literal_reads(text: &str, file_dir: &Path, crate_dir: &Path) -> Vec<PathBuf> {
+    // White space taken out, so a call split over lines reads as one. The
+    // needles are built in pieces so this file does not match itself.
+    let flat: String = text.split_whitespace().collect();
+    let quote = "\"";
+    let manifest = concat!("env!(\"CARGO_MANIFEST", "_DIR\")");
+    let mut reads = Vec::new();
+    for macro_name in ["include_str", "include_bytes"] {
+        for literal in literals_after(&flat, &format!("{macro_name}!({quote}")) {
+            reads.extend(resolved(file_dir, literal));
+        }
+    }
+    for needle in [
+        format!("{manifest},{quote}"),
+        format!("{manifest}).join({quote}"),
+    ] {
+        for literal in literals_after(&flat, &needle) {
+            reads.extend(resolved(crate_dir, literal));
+        }
+    }
+    for function in ["repo_root", "repository"] {
+        for literal in literals_after(&flat, &format!("{function}().join({quote}")) {
+            reads.extend(resolved(Path::new(""), literal));
+        }
+    }
+    reads
+}
+
+/// Every file a crate's code includes or reads by a literal path outside
+/// its own folder must select that crate when it changes: through Cargo's
+/// dependencies, an extra edge or a reader. A read nothing selects is a
+/// test that the affected check would skip.
+#[test]
+fn every_read_from_outside_a_crate_selects_the_crate_that_reads_it() {
+    let root = repo_root_on_disk();
+    let ws = repo();
+    let config = repo_config();
+    let mut checked = 0;
+    let mut missed = BTreeSet::new();
+    for krate in &ws.crates {
+        let mut files = Vec::new();
+        rust_files(&root.join(&krate.dir), &mut files);
+        for file in files {
+            let relative = file
+                .strip_prefix(&root)
+                .unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+            // A crate inside this one's folder reads for itself.
+            let owner = ws
+                .crates
+                .iter()
+                .filter(|k| relative.starts_with(&k.dir))
+                .max_by_key(|k| k.dir.components().count());
+            if owner.map(|k| &k.name) != Some(&krate.name) {
+                continue;
+            }
+            let text = std::fs::read_to_string(&file)
+                .unwrap_or_else(|e| panic!("{}: {e}", relative.display()));
+            let file_dir = relative.parent().unwrap_or(Path::new(""));
+            for target in literal_reads(&text, file_dir, &krate.dir) {
+                // Sample text in a test, not a read: nothing is there.
+                if target.starts_with(&krate.dir) || !root.join(&target).exists() {
+                    continue;
+                }
+                checked += 1;
+                let change = Change {
+                    path: target.clone(),
+                    before: None,
+                    after: None,
+                };
+                let selected = match verdict(&ws, &config, &[change], LayoutRule::Full) {
+                    Verdict::Full(_) => true,
+                    Verdict::Crates(crates) => crates.contains(&krate.name),
+                    Verdict::Nothing => false,
+                };
+                if !selected {
+                    missed.insert(format!("{} reads {}", krate.name, target.display()));
+                }
+            }
+        }
+    }
+    assert!(
+        checked > 10,
+        "only {checked} reads from outside a crate were found"
+    );
+    assert!(
+        missed.is_empty(),
+        "a change to these files would not select the crate that reads them; \
+         add a reader to affected.toml: {missed:#?}"
     );
 }
 
@@ -453,7 +662,7 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
 
 #[test]
 fn this_repository_s_unknown_files_are_a_full_check_and_ignored_ones_select_nothing() {
-    for path in ["clippy.toml", "scripts/x.sh", "package.json"] {
+    for path in ["clippy.toml", "scripts/x.sh", "Makefile"] {
         assert_eq!(
             repo_verdict(path),
             Verdict::Full(FullReason::UnknownFile(PathBuf::from(path))),
@@ -466,6 +675,12 @@ fn this_repository_s_unknown_files_are_a_full_check_and_ignored_ones_select_noth
         ".changeset/a.md",
         "apps/web/index.ts",
         "platform/x/y.ts",
+        "web/src/main.ts",
+        "package.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "biome.json",
+        "tsconfig.base.json",
         "README.md",
         "docs/superpowers/plans/a-plan.md",
     ] {

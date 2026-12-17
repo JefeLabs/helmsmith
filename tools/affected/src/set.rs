@@ -154,7 +154,8 @@ pub struct Config {
     pub ignore: Vec<String>,
 }
 
-/// Tests to run: one `--test` target of a package, or all its tests.
+/// Tests to run: one `--test` target of a package, or all its tests, and
+/// within them only the tests the filters name, if there are any.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TestTarget {
@@ -162,6 +163,10 @@ pub struct TestTarget {
     /// The `--test` name; `None` runs the package's tests.
     #[serde(default)]
     pub test: Option<String>,
+    /// Test names given to the test binary as filters; empty runs every
+    /// test of the target.
+    #[serde(default)]
+    pub filters: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -187,7 +192,7 @@ struct IgnoreTable {
 /// Reads the check's config: `extra-edges`, a list of `[used, user]` pairs;
 /// `[readers]`, a table from a path pattern to the crates that read the
 /// files it matches; `[ignore]`, whose `paths` lists patterns no check
-/// reads; and `always`, a list of `{ package, test }` tables.
+/// reads; and `always`, a list of `{ package, test, filters }` tables.
 ///
 /// # Errors
 ///
