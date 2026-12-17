@@ -164,6 +164,22 @@ pub fn baselines_text(baselines: &Baselines) -> String {
     text
 }
 
+/// The baselines with each crate renamed in place (`(old, new)`) counted
+/// under its new name, so it is never judged as a new crate with none.
+#[must_use]
+pub fn carried_baselines(before: &Baselines, renames: &[(String, String)]) -> Baselines {
+    let mut crates = before.crates.clone();
+    for (old, new) in renames {
+        if let Some(count) = crates.remove(old) {
+            *crates.entry(new.clone()).or_insert(0) += count;
+        }
+    }
+    Baselines {
+        crates,
+        total: before.total,
+    }
+}
+
 /// The baselines after a clean run: the measured crates take their counts,
 /// the crates gone from the Cargo workspace leave, and every other crate,
 /// which clippy did not lint, keeps its own. [`NO_CRATE`] is never kept.

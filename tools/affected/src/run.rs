@@ -303,6 +303,20 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String
     })
 }
 
+/// The crates renamed in place since the base, as `(old, new)`: a crate at
+/// the base (`at_base`: each folder with its name then) whose folder holds
+/// a crate of another name now.
+#[must_use]
+pub fn renamed_in_place(at_base: &[(PathBuf, String)], ws: &Workspace) -> Vec<(String, String)> {
+    at_base
+        .iter()
+        .filter_map(|(dir, old)| {
+            let now = ws.crates.iter().find(|krate| krate.dir == *dir)?;
+            (now.name != *old).then(|| (old.clone(), now.name.clone()))
+        })
+        .collect()
+}
+
 /// The crates among `names` that the Cargo workspace no longer holds.
 #[must_use]
 pub fn gone_crates<'a>(

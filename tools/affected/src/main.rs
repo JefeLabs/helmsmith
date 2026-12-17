@@ -15,11 +15,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use affected::{
-    baselines_text, changed_files, counts_by_crate, gone_crates, judge, moved_crates, package_name,
-    parse_args, plan_commands, read_baselines, read_config, renamed_files, updated_baselines,
-    verdict, workspace_from_metadata, workspace_members, Action, Args, Baselines, Change,
-    CommandLine, Verdict, Workspace, EXIT_CLEAN, EXIT_FAILED, EXIT_FULL, EXIT_TOOL, NO_CRATE,
-    USAGE,
+    baselines_text, carried_baselines, changed_files, counts_by_crate, gone_crates, judge,
+    moved_crates, package_name, parse_args, plan_commands, read_baselines, read_config,
+    renamed_files, renamed_in_place, updated_baselines, verdict, workspace_from_metadata,
+    workspace_members, Action, Args, Baselines, Change, CommandLine, Verdict, Workspace,
+    EXIT_CLEAN, EXIT_FAILED, EXIT_FULL, EXIT_TOOL, NO_CRATE, USAGE,
 };
 
 /// The check's config, from the repository's root.
@@ -97,7 +97,20 @@ fn run(
     commands: &[CommandLine],
 ) -> Result<u8, String> {
     let baselines_file = args.baselines.as_deref().ok_or("run needs --baselines")?;
-    let before = read_baselines(&read(baselines_file)?).map_err(|e| e.to_string())?;
+    let read_before = read_baselines(&read(baselines_file)?).map_err(|e| e.to_string())?;
+    // A crate renamed in place keeps its row under its new name, and is
+    // neither gone nor new.
+    let mut at_base = crates_at_base(&args.base);
+    let renames = renamed_in_place(&at_base, ws);
+    for (old, new) in &renames {
+        println!("renamed in place: {old} -> {new}");
+    }
+    for (_, name) in &mut at_base {
+        if let Some((_, new)) = renames.iter().find(|(old, _)| old == name) {
+            name.clone_from(new);
+        }
+    }
+    let before = carried_baselines(&read_before, &renames);
     let mut failed = false;
     let mut clippy_log = None;
     for command in commands {
@@ -118,7 +131,6 @@ fn run(
     };
     // Only the crates this change removed leave the baselines: a crate
     // another branch made is kept, though this Cargo workspace lacks it.
-    let at_base = crates_at_base(&args.base);
     let gone = gone_crates(at_base.iter().map(|(_, name)| name), ws);
     let (now, rose) = lint_counts(args, ws, selected, &log, &before, &at_base, &gone)?;
     if failed || rose {

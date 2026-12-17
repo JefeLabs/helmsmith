@@ -8,10 +8,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use affected::{
-    baselines_text, changed_files, counts_by_crate, gone_crates, judge, moved_crates, package_name,
-    parse_args, plan_commands, read_baselines, read_config, renamed_files, updated_baselines,
-    workspace_from_metadata, workspace_members, Action, Args, Baselines, CommandLine, Config,
-    FullReason, LayoutRule, Verdict, Workspace, NO_CRATE,
+    baselines_text, carried_baselines, changed_files, counts_by_crate, gone_crates, judge,
+    moved_crates, package_name, parse_args, plan_commands, read_baselines, read_config,
+    renamed_files, renamed_in_place, updated_baselines, workspace_from_metadata, workspace_members,
+    Action, Args, Baselines, CommandLine, Config, FullReason, LayoutRule, Verdict, Workspace,
+    NO_CRATE,
 };
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
@@ -355,6 +356,45 @@ fn written_baselines_change_only_the_measured_crates() {
             total: 9,
         }
     );
+}
+
+#[test]
+fn a_crate_renamed_in_place_keeps_its_baseline_under_its_new_name() {
+    // `crates/shop-model` held `old-model` at the base: same manifest path,
+    // new name.
+    let at_base = [
+        (PathBuf::from("crates/shop-model"), "old-model".to_owned()),
+        (PathBuf::from("crates/shop-app"), "shop-app".to_owned()),
+    ];
+    let renames = renamed_in_place(&at_base, &shop());
+    assert_eq!(renames, [("old-model".to_owned(), "shop-model".to_owned())]);
+    let before = Baselines {
+        crates: map([("old-model", 3), ("shop-app", 1)]),
+        total: 4,
+    };
+    let carried = carried_baselines(&before, &renames);
+    assert_eq!(carried, base(3, 1));
+    // Judged under its new name, it did not rise from 0 to 3.
+    assert!(judge(&carried, &map([("shop-model", 3)]), &set([])).is_ok());
+    assert_eq!(
+        judge(&carried, &map([("shop-model", 4)]), &set([])),
+        Err(vec!["shop-model 3 -> 4".into()])
+    );
+}
+
+#[test]
+fn a_partial_run_never_drops_a_row() {
+    let before = Baselines {
+        crates: map([("shop-model", 3), ("shop-app", 2), ("shop-cli", 1)]),
+        total: 6,
+    };
+    let after = updated_baselines(&before, &map([("shop-app", 0)]), &set([]));
+    for name in before.crates.keys() {
+        assert!(after.crates.contains_key(name), "{name} was dropped");
+    }
+    assert_eq!(after.crates["shop-model"], 3);
+    assert_eq!(after.crates["shop-cli"], 1);
+    assert_eq!(after.total, 4);
 }
 
 #[test]

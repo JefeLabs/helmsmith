@@ -10,12 +10,13 @@ mod run;
 mod set;
 
 pub use lints::{
-    baselines_text, counts_by_crate, judge, read_baselines, updated_baselines, Baselines, NO_CRATE,
+    baselines_text, carried_baselines, counts_by_crate, judge, read_baselines, updated_baselines,
+    Baselines, NO_CRATE,
 };
 pub use run::{
     changed_files, gone_crates, moved_crates, package_name, parse_args, plan_commands,
-    renamed_files, workspace_members, Action, Args, CommandLine, EXIT_CLEAN, EXIT_FAILED,
-    EXIT_FULL, EXIT_TOOL, USAGE,
+    renamed_files, renamed_in_place, workspace_members, Action, Args, CommandLine, EXIT_CLEAN,
+    EXIT_FAILED, EXIT_FULL, EXIT_TOOL, USAGE,
 };
 pub use set::{
     crates_missing_an_edge, read_config, verdict, workspace_from_metadata, Change, Config,
