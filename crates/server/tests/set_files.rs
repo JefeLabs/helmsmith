@@ -1186,6 +1186,65 @@ async fn a_strands_box_agent_s_files_and_changes_browse_its_whole_set() {
 }
 
 #[tokio::test]
+async fn files_inside_a_copy_opened_as_the_strands_box_agent_are_read_guarded() {
+    let fx = fx_boxed([true, true]).await;
+    let marker = plant_canary(&fx, false);
+    write(&fx.api_copy, ".gitignore", "build/\n");
+    mkdir(&fx.api_copy, "build");
+    mkdir(&fx.api_copy, "src");
+
+    let (status, listing) = fx.world.get(&files(fx.agent.id, "shop-api")).await;
+    assert_eq!(status, 200, "{listing}");
+    let (status, body) = fx.world.get(&changes(fx.agent.id)).await;
+    assert_eq!(status, 200, "{body}");
+
+    let listed = names(&listing);
+    assert!(listed.contains(&"src".to_owned()), "{listing}");
+    assert!(!listed.contains(&"build".to_owned()), "{listing}");
+    assert!(
+        paths_of(&body["copies"][1]).contains(&"tracked.txt".to_owned()),
+        "{body}"
+    );
+    assert!(!marker.exists(), "the planted driver ran");
+}
+
+#[tokio::test]
+async fn a_strands_box_set_agent_with_no_unit_is_never_read_trusted() {
+    let fx = fx().await;
+    // A Strands Box agent with a set whose row names no intent and no session: no record can
+    // guard its copies.
+    let unitless = Agent {
+        id: AgentId::new(),
+        work_session_id: None,
+        intent_id: None,
+        sandbox: Some(AgentSandbox {
+            provider: SandboxKind::StrandsBox,
+            policy: Some(BoxPolicy::Locked),
+        }),
+        ..fx.agent.clone()
+    };
+    fx.world
+        .store
+        .insert_agent(&unitless)
+        .await
+        .unwrap_or_else(|e| panic!("the agent was not stored: {e:?}"));
+    let before = calls(&fx.world);
+
+    for uri in [
+        files(unitless.id, "shop-web"),
+        changes(unitless.id),
+        files(unitless.id, ""),
+    ] {
+        assert_eq!(
+            refusal(fx.world.get(&uri).await),
+            (409, "agent_files_unavailable".to_owned()),
+            "{uri}"
+        );
+    }
+    assert_eq!(calls(&fx.world), before, "git ran for it");
+}
+
+#[tokio::test]
 async fn a_rewritten_git_file_in_a_boxed_copy_is_never_followed() {
     let fx = fx_boxed([true, true]).await;
     // A repository the agent made, holding a file of its own committed, and shop-api's `.git`

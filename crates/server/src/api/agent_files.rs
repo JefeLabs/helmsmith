@@ -63,8 +63,14 @@ pub(super) async fn agent_changes(
 /// unit any container or Strands Box agent row belongs to, open or closed (such an agent may
 /// have planted what git would run). `None` for any other, whose copies are `Trusted`. Asked
 /// once per request; a store that cannot answer fails the request.
+///
+/// A sandboxed agent is never read `Trusted`: one with a set whose row names no unit (no
+/// record could guard its copies) answers 409 `agent_files_unavailable`, and no git runs.
 async fn guarded_unit(s: &AppState, agent: &Agent) -> Result<Option<UnitKey>, ApiError> {
     let Some(unit) = unit_of(agent).filter(|_| agent.has_set) else {
+        if agent.sandbox.is_some() {
+            return Err(ServiceError::AgentFiles(FilesRefusal::Unavailable).into());
+        }
         return Ok(None);
     };
     Ok(s.store
@@ -106,12 +112,14 @@ async fn folder_content(s: &AppState, agent: &Agent, path: &str) -> Result<Conte
 
 /// The live copies of the unit of `agent`, which has working copies, in the set's order, each
 /// against its own base, and guarded when its unit is ([`guarded_unit`]). A copy with no
-/// folder of its own here (inside a sandbox) is left out, and an agent with no unit has none.
+/// folder of its own here (inside a sandbox) is left out, and an agent with no unit has none
+/// (a sandboxed one is refused).
 async fn set_copies(s: &AppState, agent: &Agent) -> Result<Vec<CopyToRead>, ApiError> {
+    // Asked first, so a sandboxed agent with no unit is refused ([`guarded_unit`]).
+    let guarded = guarded_unit(s, agent).await?.is_some();
     let Some(unit) = unit_of(agent) else {
         return Ok(Vec::new());
     };
-    let guarded = guarded_unit(s, agent).await?.is_some();
     let rows = s.store.live_copies(unit).await?;
     let repositories = if guarded {
         Some(repositories_of(s, &rows).await?)
