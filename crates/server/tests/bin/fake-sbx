@@ -150,7 +150,8 @@
 #   hang-in        a copy's name: an `exec -w /home/agent/repos/<name> … git …`
 #                  (any git in that clone) starts `sleep 60` instead, its pids
 #                  written and waited for as `hang`'s are; `<name> <subcommand>`
-#                  hangs only that git subcommand there
+#                  hangs only that git subcommand there; `<name> test` hangs
+#                  the `test` of that clone's place (below)
 #   forbidden      written by a call the daemon must never make: `secret ls`,
 #                  `login`, `logout`, `reset`, `prune`, `settings`, `daemon`,
 #                  `policy init|reset|allow|deny`, and any call whose first
@@ -526,6 +527,7 @@ exec_in_sandbox() {
         case ${10} in
           /home/agent/repos/?*)
             no_climb "${10}"
+            holds hang-in "${10#/home/agent/repos/} test" && hang_here
             repos=$(inside_place /home/agent/repos)
             [ -d "$repos" ] && [ -x "$repos" ] && [ ! -e "$(inside_place "${10}")" ]
             exit $? ;;
@@ -554,11 +556,7 @@ exec_in_sandbox() {
     /home/agent/repos/?*)
       copy=${work_in#/home/agent/repos/}
       if holds hang-in "$copy" || holds hang-in "$copy $sub"; then
-        sleep 60 &
-        printf '%s\n' "$!" > "$dir/hang.child.pid"
-        printf '%s\n' "$$" > "$dir/hang.pid.tmp" && mv "$dir/hang.pid.tmp" "$dir/hang.pid"
-        wait
-        exit 0
+        hang_here
       fi ;;
   esac
   if code=$(number_of exec-git-exit); then
@@ -652,6 +650,18 @@ exec_in_sandbox() {
     [ -n "$dest" ] && [ -d "$dest" ] && mount_remotes "$dest"
   fi
   exit $status
+}
+
+# What `hang-in` asks of a call: `sleep 60` in the background, its process
+# id written to hang.child.pid, then this call's to hang.pid (last, whole,
+# through a temporary name), then a wait that only a kill of the call's
+# process group ends.
+hang_here() {
+  sleep 60 &
+  printf '%s\n' "$!" > "$dir/hang.child.pid"
+  printf '%s\n' "$$" > "$dir/hang.pid.tmp" && mv "$dir/hang.pid.tmp" "$dir/hang.pid"
+  wait
+  exit 0
 }
 
 # Refuses a place inside the sandbox that has a `..` part, which could climb

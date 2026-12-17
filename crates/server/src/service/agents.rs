@@ -172,12 +172,17 @@ impl AgentService {
     /// from 2.36 up, or refuses ([`git::Checkout::Untrusted`]). On a
     /// repository with no source control it is `NeedsSourceControl`.
     ///
-    /// An agent with no sandbox, of a repository with source control, with
-    /// no intent and no branch fixed by `opts.branch`, and either no
-    /// `opts.base` or a `commit`, works in a session's set
-    /// ([`Self::create_session_set_agent`]): with `commit`, its own
-    /// repository's copy is the one cut from it. Any other gets one folder
-    /// or worktree as before.
+    /// An agent of a repository with source control, with no intent and no
+    /// branch fixed by `opts.branch`, and either no `opts.base` or a
+    /// `commit`, works in a session's set: with no sandbox, the set made on
+    /// this computer ([`Self::create_session_set_agent`]); a Docker Sandboxes
+    /// worktree agent, the set cloned in its sandbox when this runtime has
+    /// another repository that can join it
+    /// ([`Self::plan_sandbox_session_set`], then
+    /// [`Self::create_sandbox_set_agent`]). With `commit`, its own
+    /// repository's copy is the one cut from it. Any other (a Docker
+    /// Sandboxes agent whose set would hold its own repository alone among
+    /// them) gets one folder or worktree as before.
     pub(super) async fn create_agent_at(
         &self,
         repo_id: RepoId,
@@ -197,19 +202,11 @@ impl AgentService {
             if new.sandbox.provider == SandboxKind::DockerSandboxes
                 && opts.isolation == Isolation::Worktree
             {
-                let repo = self
-                    .inner
-                    .store
-                    .get_repo(repo_id)
-                    .await?
-                    .ok_or(ServiceError::RepoNotFound)?;
-                if works_in_a_session_set(&repo, &opts, commit.as_deref()) {
-                    let plan = self.plan_session_set(repo, commit.clone()).await?;
-                    if plan.members.len() > 1 {
-                        let names = plan.members.iter().map(|m| m.name.as_str());
-                        super::sandbox_sets::refuse_colon_names(names)?;
-                        return self.create_sandbox_set_agent(plan, opts, new).await;
-                    }
+                let planned = self
+                    .plan_sandbox_session_set(repo_id, &opts, commit.as_deref())
+                    .await?;
+                if let Some(plan) = planned {
+                    return self.create_sandbox_set_agent(plan, opts, new).await;
                 }
             }
             return self
@@ -799,8 +796,14 @@ pub(super) fn copy_with_base(repo: &Repo, agent: &Agent, intent_base: Option<&st
 /// Whether [`AgentService::create_agent_at`] makes the agent of `repo` in a
 /// session's set: a repository with source control, no intent, no branch
 /// fixed by the caller, and either no `base` or a `commit` (an agent made
-/// from a branch). The caller has decided it gets no sandbox and no container.
-fn works_in_a_session_set(repo: &Repo, opts: &CreateAgentOptions, commit: Option<&str>) -> bool {
+/// from a branch). The caller has decided it gets no container, and either no
+/// sandbox (the set made on this computer) or Docker Sandboxes (the set
+/// cloned in its sandbox, [`AgentService::plan_sandbox_session_set`]).
+pub(super) fn works_in_a_session_set(
+    repo: &Repo,
+    opts: &CreateAgentOptions,
+    commit: Option<&str>,
+) -> bool {
     !repo.is_plain()
         && opts.intent_id.is_none()
         && opts.branch.is_none()

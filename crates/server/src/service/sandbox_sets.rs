@@ -5,19 +5,24 @@
 
 use chrono::Utc;
 use smithagents_core::agent::{Agent, AgentState, Isolation, MAX_BRANCH_BYTES};
+use smithagents_core::feedback::FeedbackSettings;
 use smithagents_core::ids::WorkingCopyId;
 use smithagents_core::intent::Intent;
 use smithagents_core::sandbox::SandboxKind;
 
+use super::agents::works_in_a_session_set;
 use super::containers::DAEMON_STOPPING;
-use super::sandboxes::{left_to_the_sweep, prepare_sandbox, sandboxed_join_failed, NewSandbox};
+use super::sandboxes::{
+    left_to_the_sweep, not_available, prepare_sandbox, sandboxed_join_failed, NewSandbox,
+};
 use super::sets::{
-    copies_once_saved, copy_refused, members_of, plan_failed, stored_names, CopyPlace, Cut, Held,
-    IntentCopy, Planned, SetPlan,
+    copies_once_saved, copy_refused, is_folder, members_of, plan_failed, stored_names, CopyPlace,
+    Cut, Held, IntentCopy, PlanGit, Planned, SetPlan,
 };
 use super::{AgentService, CreateAgentOptions, ServiceError};
 use crate::brief::sandbox_session_append;
-use crate::git::{self, GitError, HostGit};
+use crate::feedback::FEEDBACK_KEY;
+use crate::git::{self, GitError, HostGit, Unguarded};
 use crate::paths::ensure_private_dir;
 use crate::sandbox::service::does_not_guard;
 use crate::sandbox::{OtherRepo, SandboxCode, SandboxRefusal};
@@ -38,8 +43,15 @@ impl AgentService {
     /// this computer is a copy's place: a live row whose folder is here refuses
     /// (`sandbox_over_host_copies`); any other live row is made again (`Remake`); each member is
     /// `Cut::OnBranch` when this computer has the unit's branch, else `Cut::FromStart`. A copy
-    /// name with `:` refuses (`sandbox_copy_name_refused`) before git runs. `None`: the set
-    /// would hold the primary alone, and the start is a sandbox's own copy as before sets.
+    /// name with `:` refuses (`sandbox_copy_name_refused`) before git runs. Every read of git
+    /// is the guarded git's ([`PlanGit::Guarded`]), as the making's.
+    ///
+    /// `None`: the set would hold the primary alone, and the start is a sandbox's own copy
+    /// as before sets. An intent that names no other repository, on a runtime whose META is
+    /// none or its own repository ([`Self::set_may_hold_others`]), is that before anything
+    /// is planned: nothing of the planning runs, and none of its refusals can stop the start.
+    /// One whose other repositories all drop out of the set (a META that cannot join) is that
+    /// once its members are read.
     ///
     /// # Errors
     ///
@@ -50,8 +62,12 @@ impl AgentService {
         primary: &smithagents_core::agent::Repo,
         base: Option<&str>,
     ) -> Result<Option<SetPlan>, ServiceError> {
+        if !self.set_may_hold_others(intent).await {
+            return Ok(None);
+        }
+        let guarded = PlanGit::Guarded;
         let unit = UnitKey::Intent(intent.id);
-        let (members, meta_id) = self.intent_set_members(intent, primary).await?;
+        let (members, meta_id) = self.intent_set_members(intent, primary, guarded).await?;
         if members.len() < 2 {
             return Ok(None);
         }
@@ -69,7 +85,7 @@ impl AgentService {
             .await?;
         let from_base = base.is_some();
         let branch = self
-            .unit_branch_of(intent, &members, &names, from_base)
+            .unit_branch_of(intent, &members, &names, from_base, guarded)
             .await?;
         let live: Vec<_> = rows.iter().filter(|row| row.removed_at.is_none()).collect();
         for row in &live {
@@ -94,10 +110,14 @@ impl AgentService {
         for (at, (member, name)) in members.iter().zip(&names).enumerate() {
             let primary_base = base.filter(|_| at == 0);
             let passes = primary_base.is_some();
-            let cut = match git::branch_exists(&member.repo.path, &branch).await {
-                Ok(true) => Cut::OnBranch,
-                Ok(false) => Cut::FromStart,
-                Err(e) => return Err(plan_failed(intent, name, passes, e)),
+            let failed = |e| plan_failed(intent, name, passes, e);
+            let cut = if guarded
+                .has_branch(&member.repo.path, &branch, failed)
+                .await?
+            {
+                Cut::OnBranch
+            } else {
+                Cut::FromStart
             };
             let row = live.iter().find(|row| row.repo_id == member.repo.id);
             let place = match row {
@@ -129,13 +149,79 @@ impl AgentService {
         }))
     }
 
+    /// Whether the set of a Docker Sandboxes start of `intent` may hold more than its own
+    /// repository, from the intent's repositories alone, before any of the planning runs: it
+    /// names another one, or the runtime's chosen META (read from the settings, which runs no
+    /// git) is not its own repository. A choice that cannot be read may name another one.
+    async fn set_may_hold_others(&self, intent: &Intent) -> bool {
+        if !intent.more_repo_ids.is_empty() {
+            return true;
+        }
+        let stored = self
+            .inner
+            .store
+            .get_setting::<FeedbackSettings>(FEEDBACK_KEY)
+            .await;
+        match stored {
+            Ok(stored) => stored
+                .and_then(|settings| settings.meta_repo_id)
+                .is_some_and(|meta| meta != intent.repo_id),
+            Err(_) => true,
+        }
+    }
+
+    /// The set of a Docker Sandboxes chat agent of `repo_id` with `opts` and `commit`
+    /// ([`super::agents::works_in_a_session_set`]), as [`Self::plan_session_set`] decides it
+    /// with the guarded git ([`PlanGit::Guarded`]), its copy names refused when one has `:`
+    /// ([`refuse_colon_names`]).
+    ///
+    /// `None`: the agent is made as before sets. That is so, before anything is planned,
+    /// when the runtime's repositories (read from the store, which runs no git) hold no other
+    /// one with source control and a folder there, or the agent does not work in a set; and,
+    /// once planned, when the set would hold its own repository alone.
+    ///
+    /// # Errors
+    ///
+    /// The store's; the colon's refusal.
+    pub(super) async fn plan_sandbox_session_set(
+        &self,
+        repo_id: smithagents_core::ids::RepoId,
+        opts: &CreateAgentOptions,
+        commit: Option<&str>,
+    ) -> Result<Option<SetPlan>, ServiceError> {
+        let read = self.inner.store.readable_repos().await?;
+        let mut others = false;
+        for repo in read.repos.iter().filter(|repo| repo.id != repo_id) {
+            if !repo.is_plain() && is_folder(&repo.path).await {
+                others = true;
+                break;
+            }
+        }
+        let primary = read.repos.into_iter().find(|repo| repo.id == repo_id);
+        let Some(primary) =
+            primary.filter(|primary| others && works_in_a_session_set(primary, opts, commit))
+        else {
+            return Ok(None);
+        };
+        let commit = commit.map(str::to_owned);
+        let plan = self
+            .plan_session_set(primary, commit, PlanGit::Guarded)
+            .await?;
+        if plan.members.len() < 2 {
+            return Ok(None);
+        }
+        refuse_colon_names(plan.members.iter().map(|member| member.name.as_str()))?;
+        Ok(Some(plan))
+    }
+
     /// Makes a Docker Sandboxes agent with `plan`'s set: the name held; each member's branch
     /// made on this computer at its start (`HostGit`, one repository's lock at a time) or read
     /// where it is; the agent's empty folder; the sandbox prepared with the others; then the
     /// agent, its session and one row per member with no path and no entry, each made-again
     /// row marked removed, in one transaction. A failure takes back the sandbox, the branches
-    /// it made while they still point where they were made, and the folder. With no sandbox
-    /// asked for in `opts`, the set is made on this computer ([`Self::make_set_agent`]).
+    /// it made while they still point where they were made, and the folder. `opts` must ask
+    /// for a sandbox: with none, nothing is made and Docker Sandboxes is refused as not
+    /// available (the plan and its brief are a sandbox's, never a set's on this computer).
     ///
     /// # Errors
     ///
@@ -150,12 +236,13 @@ impl AgentService {
         };
         match self.check_sandbox_of(primary.repo.id, &opts).await? {
             Some(new) => self.create_sandbox_set_agent(plan, opts, new).await,
-            None => self.make_set_agent(plan, opts).await,
+            None => Err(not_available(SandboxKind::DockerSandboxes)),
         }
     }
 
-    /// [`Self::make_sandbox_set_agent`] once the sandbox is checked, in a task of its own, so
-    /// a request that is dropped cannot leave a sandbox or a branch with no row.
+    /// [`Self::make_sandbox_set_agent`] once the sandbox is checked, in a task of its own
+    /// (which runs the caller's git program, [`git::carried`]), so a request that is dropped
+    /// cannot leave a sandbox or a branch with no row.
     pub(super) async fn create_sandbox_set_agent(
         &self,
         plan: SetPlan,
@@ -163,7 +250,8 @@ impl AgentService {
         new: NewSandbox,
     ) -> Result<Agent, ServiceError> {
         let service = self.clone();
-        tokio::spawn(async move { service.make_in_sandbox(plan, opts, new).await })
+        let making = async move { service.make_in_sandbox(plan, opts, new).await };
+        tokio::spawn(git::carried(making))
             .await
             .unwrap_or_else(sandboxed_join_failed)
     }
@@ -283,11 +371,9 @@ impl AgentService {
     ) -> Result<String, ServiceError> {
         self.unless_stopping(held.id)?;
         let _git = self.git_lock_or_stop(&member.repo, held.id).await?;
-        let host = HostGit::open(&member.repo.path, None).await.map_err(|e| {
-            let label = SandboxKind::DockerSandboxes.label();
-            let sentence = format!("{label} could not set up this agent: {}.", e.line());
-            sandbox_refused(SandboxCode::SetupFailed, sentence)
-        })?;
+        let host = HostGit::open(&member.repo.path, None)
+            .await
+            .map_err(unguarded)?;
         let branch = held.branch.as_str();
         if branch.len() > MAX_BRANCH_BYTES || !host.valid_branch_name(branch).await? {
             return Err(ServiceError::InvalidBranch);
@@ -426,6 +512,15 @@ pub(super) fn refuse_colon_names<'a>(
         }
         None => Ok(()),
     }
+}
+
+/// The refusal of a Docker Sandboxes set whose guarded git cannot be opened over one of its
+/// repositories, in its planning or its making: set-up failed, with the fixed line `e` gives
+/// (no path).
+pub(super) fn unguarded(e: Unguarded) -> ServiceError {
+    let label = SandboxKind::DockerSandboxes.label();
+    let sentence = format!("{label} could not set up this agent: {}.", e.line());
+    sandbox_refused(SandboxCode::SetupFailed, sentence)
 }
 
 fn sandbox_refused(code: SandboxCode, sentence: String) -> ServiceError {

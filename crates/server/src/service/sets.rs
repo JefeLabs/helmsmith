@@ -17,6 +17,7 @@ use super::*;
 use crate::brief::{session_append, CopyLine, SetBrief};
 use crate::copy_settings::{copy_local_settings, LocalCopy};
 use crate::feedback::{readable_meta_repo, ReadMeta, FEEDBACK_KEY};
+use crate::git::HostGit;
 use crate::store::{CopyRow, NewCopy, UnitKey};
 use crate::working_copies::{
     branch_checked_out, branch_taken, copy_failed, copy_names, in_the_way, intent_members,
@@ -89,8 +90,8 @@ pub(crate) struct SetPlan {
     /// The unit's branch; `None`: the agent's own ([`agent_branch`]).
     pub branch: Option<String>,
     pub members: Vec<Planned>,
-    /// Live copies of the unit outside the set: kept, and named but for
-    /// `left_out_meta`'s.
+    /// Live copies of the unit outside the set with a folder here: kept, and
+    /// named but for `left_out_meta`'s.
     pub outside: Vec<CopyRow>,
     /// META's copy name when it is in the set and is not the primary.
     pub meta: Option<String>,
@@ -191,12 +192,15 @@ impl AgentService {
         opts: CreateAgentOptions,
         commit: Option<String>,
     ) -> Result<Agent, ServiceError> {
-        let plan = self.plan_session_set(repo, commit).await?;
+        let plan = self
+            .plan_session_set(repo, commit, PlanGit::Isolated)
+            .await?;
         self.make_set_agent(plan, opts).await
     }
 
     /// The set of a chat agent of `repo`, as [`Self::create_session_set_agent`] decides it,
-    /// before anything is made: for a new session, on the agent's own branch.
+    /// before anything is made: for a new session, on the agent's own branch. Its reads of
+    /// git run `plan_git`'s.
     ///
     /// # Errors
     ///
@@ -205,6 +209,7 @@ impl AgentService {
         &self,
         repo: Repo,
         commit: Option<String>,
+        plan_git: PlanGit,
     ) -> Result<SetPlan, ServiceError> {
         let store = &self.inner.store;
         let read = store.readable_repos().await?;
@@ -218,7 +223,7 @@ impl AgentService {
                 usable.push(other);
             }
         }
-        let usable = self.joinable(repo.id, usable).await?;
+        let usable = self.joinable(repo.id, usable, plan_git).await?;
         let (members, left_out) = session_members(repo, usable, meta);
         let names = copy_names(&members, &HashMap::new());
         let meta = members
@@ -253,7 +258,7 @@ impl AgentService {
     /// git may not be given) keeps it: its copy is then made, or refused, as
     /// any other. Each one left out is logged once, by its id and a fixed
     /// class. The set's own checks still refuse a repository that a
-    /// sandboxed folder agent opened since holds.
+    /// sandboxed folder agent opened since holds. git is `plan_git`'s.
     ///
     /// # Errors
     ///
@@ -262,11 +267,12 @@ impl AgentService {
         &self,
         primary: RepoId,
         usable: Vec<Repo>,
+        plan_git: PlanGit,
     ) -> Result<Vec<Repo>, ServiceError> {
         let unheld = self.not_under_folder_agents(primary, usable).await?;
         let mut joinable = Vec::with_capacity(unheld.len());
         for repo in unheld {
-            if repo.id != primary && names_no_commit(&repo).await {
+            if repo.id != primary && plan_git.names_no_commit(&repo).await {
                 LeftOut::NoCommit.log(repo.id);
                 continue;
             }
@@ -769,7 +775,8 @@ impl AgentService {
     /// ([`copy_names`]); the sandboxed folder agents' test, under the creation lock and before
     /// git runs in any of them; the unit's branch ([`Self::unit_branch_of`]); each member's
     /// place ([`Self::place_of`]). The unit's live copies of repositories outside the set are
-    /// kept as they are, and never checked; one of a META left out is not named in the brief.
+    /// kept as they are, and never checked; one of a META left out is not named in the brief,
+    /// nor is one with no folder here (a copy that was made in a sandbox).
     /// Each copy is cut from its repository's default branch, which its changes are counted
     /// against; the primary's from `base` when the intent has one, and then its git errors
     /// pass through as a single worktree's did.
@@ -786,7 +793,8 @@ impl AgentService {
         base: Option<&str>,
     ) -> Result<SetPlan, ServiceError> {
         let unit = UnitKey::Intent(intent.id);
-        let (members, meta_id) = self.intent_set_members(intent, primary).await?;
+        let isolated = PlanGit::Isolated;
+        let (members, meta_id) = self.intent_set_members(intent, primary, isolated).await?;
         let rows = self.inner.store.copies_of_unit(unit).await?;
         let names = copy_names(&members, &stored_names(&rows));
         let pairs: Vec<(&str, &Repo)> = members
@@ -800,7 +808,7 @@ impl AgentService {
             .await?;
         let from_base = base.is_some();
         let branch = self
-            .unit_branch_of(intent, &members, &names, from_base)
+            .unit_branch_of(intent, &members, &names, from_base, isolated)
             .await?;
         let view = UnitView {
             intent,
@@ -833,9 +841,10 @@ impl AgentService {
             .zip(&names)
             .find(|(member, _)| member.meta && !member.primary)
             .map(|(_, name)| name.clone());
+        // A copy left in a closed sandbox has no folder here: it is not named.
         let outside = rows
             .iter()
-            .filter(|row| row.removed_at.is_none())
+            .filter(|row| row.removed_at.is_none() && row.path.is_some())
             .filter(|row| !members.iter().any(|member| member.repo.id == row.repo_id))
             .cloned()
             .collect();
@@ -852,11 +861,12 @@ impl AgentService {
     }
 
     /// The members of `intent`'s set, as [`Self::plan_intent_set`] reads them, and the
-    /// runtime's META's id when it is known.
+    /// runtime's META's id when it is known. git is `plan_git`'s.
     pub(super) async fn intent_set_members(
         &self,
         intent: &Intent,
         primary: &Repo,
+        plan_git: PlanGit,
     ) -> Result<(Vec<Member>, Option<RepoId>), ServiceError> {
         let primary = usable_member(Some(primary.clone())).await?;
         let mut more = Vec::with_capacity(intent.more_repo_ids.len());
@@ -867,7 +877,7 @@ impl AgentService {
         let (meta_id, meta) = self.runtime_meta(intent).await?;
         let named = |id: RepoId| id == primary.id || intent.more_repo_ids.contains(&id);
         let meta = match meta {
-            Some(meta) if !named(meta.id) => self.intent_meta(intent, meta).await?,
+            Some(meta) if !named(meta.id) => self.intent_meta(intent, meta, plan_git).await?,
             meta => meta,
         };
         Ok((intent_members(primary, more, meta), meta_id))
@@ -917,8 +927,13 @@ impl AgentService {
     /// names no commit. Any other answer of git keeps it: its copy is then
     /// made, or refused, as any other. One left out is logged once, by its id
     /// and a fixed class. The set's own checks still refuse it when a
-    /// sandboxed folder agent opened since holds it.
-    async fn intent_meta(&self, intent: &Intent, meta: Repo) -> Result<Option<Repo>, ServiceError> {
+    /// sandboxed folder agent opened since holds it. git is `plan_git`'s.
+    async fn intent_meta(
+        &self,
+        intent: &Intent,
+        meta: Repo,
+        plan_git: PlanGit,
+    ) -> Result<Option<Repo>, ServiceError> {
         let store = &self.inner.store;
         let held = self
             .inner
@@ -927,7 +942,7 @@ impl AgentService {
             .await?;
         let left_out = if held {
             Some(LeftOut::FolderAgent)
-        } else if names_no_commit(&meta).await {
+        } else if plan_git.names_no_commit(&meta).await {
             Some(LeftOut::NoCommit)
         } else {
             None
@@ -946,29 +961,27 @@ impl AgentService {
     /// stays). Decided: `intent/<slug>` unless a member's repository holds it
     /// ([`Self::holder_of`]), else `intent/<slug>-<6 hex of the intent's
     /// id>`; both held is `branch_exists`, naming the first repository that
-    /// holds the second.
+    /// holds the second. git is `plan_git`'s.
     pub(super) async fn unit_branch_of(
         &self,
         intent: &Intent,
         members: &[Member],
         names: &[String],
         primary_passes: bool,
+        plan_git: PlanGit,
     ) -> Result<String, ServiceError> {
         let store = &self.inner.store;
         if let Some(stored) = store.intent_work_branch(intent.id).await? {
             return Ok(stored);
         }
+        let asked = (intent, plan_git, primary_passes);
         let plain = unit_branch(&intent.slug, intent.id, false);
-        let held = self
-            .holder_of(intent, members, names, &plain, primary_passes)
-            .await?;
+        let held = self.holder_of(asked, members, names, &plain).await?;
         let chosen = if held.is_none() {
             plain
         } else {
             let suffixed = unit_branch(&intent.slug, intent.id, true);
-            let held = self
-                .holder_of(intent, members, names, &suffixed, primary_passes)
-                .await?;
+            let held = self.holder_of(asked, members, names, &suffixed).await?;
             if let Some(name) = held {
                 return Err(ServiceError::Set(branch_taken(name, &suffixed)));
             }
@@ -982,21 +995,22 @@ impl AgentService {
     /// local branch, or as the branch of an agent row of it (open or closed)
     /// or of a live copy of it in any unit. git's failure to say is that
     /// member's `git_error` ([`plan_failed`]); the primary's passes through
-    /// when `primary_passes`.
+    /// when `primary_passes`. `asked`: the intent, the git that is asked
+    /// ([`PlanGit::has_branch`]) and `primary_passes`.
     async fn holder_of<'a>(
         &self,
-        intent: &Intent,
+        (intent, plan_git, primary_passes): (&Intent, PlanGit, bool),
         members: &[Member],
         names: &'a [String],
         branch: &str,
-        primary_passes: bool,
     ) -> Result<Option<&'a str>, ServiceError> {
         for (at, (member, name)) in members.iter().zip(names).enumerate() {
             let held = self.inner.store.held_branches(member.repo.id).await?;
+            let failed = |e| plan_failed(intent, name, at == 0 && primary_passes, e);
             let holds = held.iter().any(|held| held == branch)
-                || git::branch_exists(&member.repo.path, branch)
-                    .await
-                    .map_err(|e| plan_failed(intent, name, at == 0 && primary_passes, e))?;
+                || plan_git
+                    .has_branch(&member.repo.path, branch, failed)
+                    .await?;
             if holds {
                 return Ok(Some(name));
             }
@@ -1288,18 +1302,73 @@ async fn under_folder_agents(store: &Store, repo: &Repo) -> Result<bool, Service
     }
 }
 
-/// Whether git says the default branch of `repo`, which has source
-/// control, names no commit (`Ok(None)` of [`git::rev_parse`]); any error
-/// is not that. The same read [`AgentService::make_copy`] makes of a
-/// member's start, through git's isolated settings: it takes no lock, runs
-/// no hook, filter or file-system monitor, and changes nothing.
-async fn names_no_commit(repo: &Repo) -> bool {
-    let start = crate::hosts::base_branch_of(None, repo);
-    matches!(git::rev_parse(&repo.path, &start).await, Ok(None))
+/// The git a set's planning reads refs with: git's isolated settings for a
+/// set made on this computer, whose making runs them; the guarded git
+/// ([`HostGit`], opened over each repository it reads) for a Docker
+/// Sandboxes set, whose making on this computer runs that one alone.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum PlanGit {
+    Isolated,
+    Guarded,
+}
+
+impl PlanGit {
+    /// Whether `repo` has the local branch `branch`. git's failure is `on_git`'s; a
+    /// guarded git that cannot be opened refuses as a Docker Sandboxes making does
+    /// ([`super::sandbox_sets::unguarded`]). The guarded git lists the branch only once it
+    /// takes `branch` as a branch's name; a name it refuses is no branch here, as the
+    /// isolated git's `show-ref` answers it.
+    pub(super) async fn has_branch(
+        self,
+        repo: &Path,
+        branch: &str,
+        on_git: impl FnOnce(GitError) -> ServiceError,
+    ) -> Result<bool, ServiceError> {
+        match self {
+            PlanGit::Isolated => git::branch_exists(repo, branch).await.map_err(on_git),
+            PlanGit::Guarded => {
+                let host = HostGit::open(repo, None)
+                    .await
+                    .map_err(super::sandbox_sets::unguarded)?;
+                let listed = async {
+                    if !host.valid_branch_name(branch).await? {
+                        return Ok(None);
+                    }
+                    host.branch_commit(branch).await
+                };
+                let commit = listed.await.map_err(on_git)?;
+                Ok(commit.is_some())
+            }
+        }
+    }
+
+    /// Whether git says the default branch of `repo`, which has source control, names no
+    /// commit; any error, and a guarded git that cannot be opened, is not that. The
+    /// isolated git asks `refs/heads/<branch>^{commit}` ([`git::rev_parse`]'s `Ok(None)`);
+    /// the guarded git lists the local branch spelled exactly so
+    /// ([`HostGit::branch_commit`]'s `None`), once git takes its name as a branch's. Both
+    /// take no lock, run no hook, filter or file-system monitor, and change nothing.
+    async fn names_no_commit(self, repo: &Repo) -> bool {
+        let start = crate::hosts::base_branch_of(None, repo);
+        match self {
+            PlanGit::Isolated => {
+                matches!(git::rev_parse(&repo.path, &start).await, Ok(None))
+            }
+            PlanGit::Guarded => {
+                let Ok(host) = HostGit::open(&repo.path, None).await else {
+                    return false;
+                };
+                if !matches!(host.valid_branch_name(&start).await, Ok(true)) {
+                    return false;
+                }
+                matches!(host.branch_commit(&start).await, Ok(None))
+            }
+        }
+    }
 }
 
 /// Whether a folder is at `path` (a link to one counts).
-async fn is_folder(path: &Path) -> bool {
+pub(super) async fn is_folder(path: &Path) -> bool {
     tokio::fs::metadata(path)
         .await
         .is_ok_and(|meta| meta.is_dir())

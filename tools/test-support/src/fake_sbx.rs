@@ -21,7 +21,7 @@ const PID_WAIT: Duration = Duration::from_secs(60);
 /// `exec-git-exit` and `exec-git-exit-<word>` (one git subcommand alone),
 /// `clone-fail` (one other repository's clone inside), `bundle-fail` (one
 /// clone's `bundle create`), `hang-in` (git in one clone hangs, or one git
-/// subcommand there), as the script's header lists;
+/// subcommand there, or the `test` of its place), as the script's header lists;
 /// [`FakeSbx::set`] writes one and [`FakeSbx::calls`] reads the record.
 /// Its drop makes the script's read-only views of `/sources` writable again,
 /// so the folder it was made in must be removed after it.
@@ -1499,13 +1499,46 @@ mod tests {
         }
     }
 
+    #[test]
+    fn hang_in_a_copy_s_test_sleeps_the_test_of_its_place_alone() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
+        let (fake, _docs) = a_sandbox_with_shop_docs(tmp.path());
+        let r = "/home/agent/repos";
+        let place = |copy: &str| format!("{r}/{copy}");
+        let test = |copy: &str| {
+            let place = place(copy);
+            let mut call = vec!["--no-input", "exec", "-w", "/home/agent", SANDBOX, "--"];
+            call.extend_from_slice(&["test", "-d", r, "-a", "-x", r, "-a", "!", "-e"]);
+            call.push(place.as_str());
+            call.into_iter().map(str::to_owned).collect::<Vec<_>>()
+        };
+        fake.set("hang-in", "shop-docs test");
+        // Another copy's place, and git in the copy's own clone, answer.
+        let other = test("shop-web");
+        let other: Vec<&str> = other.iter().map(String::as_str).collect();
+        assert_eq!(run(&fake, &other, None).status.code(), Some(0));
+        assert_eq!(
+            exec_git(&fake, "/home/agent", &["version"]).status.code(),
+            Some(0)
+        );
+        hangs_until_its_group_is_killed(&fake, &test("shop-docs"));
+    }
+
     /// `git status` in the clone at `inside` sleeps, its pids written, until
     /// its process group is killed.
     fn status_hangs_until_its_group_is_killed(fake: &FakeSbx, inside: &str) {
+        let mut call = vec!["--no-input", "exec", "-w", inside, SANDBOX];
+        call.extend_from_slice(&["--", "git", "status"]);
+        let call: Vec<String> = call.into_iter().map(str::to_owned).collect();
+        hangs_until_its_group_is_killed(fake, &call);
+    }
+
+    /// The call `call` of the stand-in sleeps, its pids written, until its process group is
+    /// killed.
+    fn hangs_until_its_group_is_killed(fake: &FakeSbx, call: &[String]) {
         use std::os::unix::process::CommandExt;
         let mut client = Command::new(fake.file())
-            .args(["--no-input", "exec", "-w", inside, SANDBOX, "--", "git"])
-            .arg("status")
+            .args(call)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

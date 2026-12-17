@@ -500,6 +500,8 @@ mod tests {
     #[test]
     fn a_docker_sandboxes_worktree_start_gets_a_set() {
         assert!(gets_set(true, Isolation::Worktree, None));
+        assert!(!gets_set(false, Isolation::Worktree, None));
+        assert!(!gets_set(true, Isolation::Folder, None));
         assert!(gets_set(
             true,
             Isolation::Worktree,

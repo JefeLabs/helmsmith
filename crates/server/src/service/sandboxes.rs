@@ -170,7 +170,7 @@ pub(super) fn not_for_container() -> ServiceError {
 
 /// What a sandboxed agent is answered when no sandbox service is connected:
 /// the tool is not available, so nothing is made.
-fn not_available(kind: SandboxKind) -> ServiceError {
+pub(super) fn not_available(kind: SandboxKind) -> ServiceError {
     refused(SandboxCode::Unavailable, not_provided(kind))
 }
 
@@ -299,7 +299,8 @@ impl AgentService {
         })
     }
 
-    /// Makes a sandboxed agent in a task of its own, so a request that is
+    /// Makes a sandboxed agent in a task of its own (which runs the caller's
+    /// git program, [`crate::git::carried`]), so a request that is
     /// dropped (a client that disconnects) cannot leave a profile or a
     /// worktree with no row: the making ends with its row or takes back what
     /// it made.
@@ -311,11 +312,11 @@ impl AgentService {
         new: NewSandbox,
     ) -> Result<Agent, ServiceError> {
         let service = self.clone();
-        tokio::spawn(async move {
+        tokio::spawn(crate::git::carried(async move {
             service
                 .make_sandboxed_agent(repo_id, opts, commit, new)
                 .await
-        })
+        }))
         .await
         .unwrap_or_else(sandboxed_join_failed)
     }

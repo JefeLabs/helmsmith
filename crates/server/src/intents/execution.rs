@@ -161,7 +161,9 @@ impl IntentService {
     }
 
     /// Takes out of `open` each intent whose start would make working copies
-    /// ([`would_get_set`], by the runtime's isolation defaults) while one of
+    /// on this computer ([`would_get_set`], by the runtime's isolation
+    /// defaults: a Docker Sandboxes start makes its copies inside its
+    /// sandbox, and never waits here) while one of
     /// its other repositories, or META, is among `low`, the repositories
     /// whose disk is under the floor: it waits, and takes no slot, as an
     /// intent of such a repository does. A repository row that cannot be
@@ -875,8 +877,8 @@ impl FloorRepos {
 }
 
 /// Whether `intent` waits while `low`, the repositories whose disk is under
-/// the floor, is not empty: its start would make working copies
-/// ([`would_get_set`]) and one of its other repositories, or META, is among
+/// the floor, is not empty: its start would make working copies on this
+/// computer ([`would_get_set`]) and one of its other repositories, or META, is among
 /// `low`. Its own repository's disk is the held folders' part. A repository
 /// whose row cannot be read never lets an intent pass by being left out: an
 /// intent of one waits, and so does one whose start would make a set with
@@ -907,16 +909,18 @@ fn waits_for_a_low_disk(
         .any(|id| low.contains(id) || repos.unreadable.contains(id))
 }
 
-/// Whether `intent`'s start would make working copies ([`gets_set`]), its
-/// primary having source control or not, by the isolation and the sandbox
-/// its start chooses from `defaults` ([`start_isolation`]).
+/// Whether `intent`'s start would make working copies on this computer
+/// ([`gets_set`] with no sandbox), its primary having source control or not,
+/// by the isolation and the sandbox its start chooses from `defaults`
+/// ([`start_isolation`]). A Docker Sandboxes start's set is cloned inside its
+/// sandbox: only its branches are made here.
 fn would_get_set(
     intent: &Intent,
     primary_has_source_control: bool,
     defaults: &IsolationSettings,
 ) -> bool {
     let (isolation, sandbox) = start_isolation(intent, !primary_has_source_control, defaults);
-    gets_set(primary_has_source_control, isolation, sandbox)
+    sandbox.is_none() && gets_set(primary_has_source_control, isolation, sandbox)
 }
 
 /// The isolation and the sandbox of `intent`'s agent, its repository plain
@@ -1304,6 +1308,33 @@ mod tests {
             &low_api,
             &sandboxed
         ));
+    }
+
+    #[test]
+    fn a_docker_sandboxes_start_never_waits_for_a_low_disk_here() {
+        let (web, api, meta) = (RepoId::new(), RepoId::new(), RepoId::new());
+        let host = IsolationSettings {
+            default: Isolation::Worktree,
+            ..IsolationSettings::default()
+        };
+        let mut docker = host.clone();
+        docker.sandbox.default = Some(SandboxKind::DockerSandboxes);
+        let repos = FloorRepos {
+            with_source_control: HashSet::from([web, api, meta]),
+            unreadable: HashSet::new(),
+            meta: ReadMeta::Known(Some(meta)),
+        };
+        let both = intent_naming(web, vec![api]);
+        let alone = intent_naming(web, vec![]);
+        let (low_api, low_meta) = (HashSet::from([api]), HashSet::from([meta]));
+
+        // Its copies are made inside its sandbox: neither another repository's disk nor
+        // META's holds it.
+        assert!(!waits_for_a_low_disk(&both, &repos, &low_api, &docker));
+        assert!(!waits_for_a_low_disk(&alone, &repos, &low_meta, &docker));
+        // The same starts with no sandbox make their copies here, and wait.
+        assert!(waits_for_a_low_disk(&both, &repos, &low_api, &host));
+        assert!(waits_for_a_low_disk(&alone, &repos, &low_meta, &host));
     }
 
     #[test]

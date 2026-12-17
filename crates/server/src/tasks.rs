@@ -78,14 +78,15 @@ impl TaskScope {
     }
 
     /// Spawns `fut` once on the tracker and awaits it, withholding any panic
-    /// payload and converting `JoinError` into [`DetachedError`].
+    /// payload and converting `JoinError` into [`DetachedError`]. `fut` runs
+    /// the caller's git program ([`crate::git::carried`]).
     pub async fn run_detached<T, E, F>(&self, fut: F) -> Result<T, DetachedError<E>>
     where
         T: Send + 'static,
         E: Send + 'static,
         F: Future<Output = Result<T, E>> + Send + 'static,
     {
-        match self.tracker.spawn(fut).await {
+        match self.tracker.spawn(crate::git::carried(fut)).await {
             Ok(Ok(val)) => Ok(val),
             Ok(Err(err)) => Err(DetachedError::Service(err)),
             Err(join_err) => {
