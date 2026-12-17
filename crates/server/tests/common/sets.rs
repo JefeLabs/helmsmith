@@ -529,3 +529,67 @@ impl GitRuns {
             .collect()
     }
 }
+
+/// What a sandboxed agent's branch would run on this computer, were it checked out as the
+/// repository's configuration says: each canary writes its own marker.
+pub struct Canaries {
+    /// Written by the repository's `post-checkout` hook.
+    pub hook: PathBuf,
+    /// Written by the repository's `canary` smudge filter, which the branch's
+    /// `.gitattributes` chooses for every file.
+    pub filter: PathBuf,
+}
+
+/// The file [`plant_canaries`] commits beside the `.gitattributes`.
+pub const AGENT_FILE: &str = "agent-notes.txt";
+
+/// As a sandboxed agent would, commits in `checkout` (a checkout of the branch) a
+/// `.gitattributes` choosing the filter `canary` for every file, and [`AGENT_FILE`]; then, as
+/// the person's own setup, gives the repository at `repo` a `post-checkout` hook and the
+/// `canary` smudge filter in its configuration, each writing its marker in `markers`.
+/// Nothing runs them here.
+pub fn plant_canaries(repo: &Path, checkout: &Path, markers: &Path) -> Canaries {
+    write_file(&checkout.join(".gitattributes"), b"* filter=canary\n");
+    write_file(&checkout.join(AGENT_FILE), b"written in the sandbox\n");
+    scratch_git(checkout, &["add", "-A"]);
+    scratch_git(checkout, &["commit", "-q", "-m", "the agent's work"]);
+    std::fs::create_dir_all(markers).unwrap_or_else(|e| panic!("no folder for the markers: {e}"));
+    let canaries = Canaries {
+        hook: markers.join("hook-ran"),
+        filter: markers.join("filter-ran"),
+    };
+    let hooks = repo.join(".git").join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap_or_else(|e| panic!("no hooks folder: {e}"));
+    smithagents_test_support::shell_script(
+        &hooks.join("post-checkout"),
+        &format!("echo ran > '{}'", canaries.hook.display()),
+    );
+    let smudge = format!("echo ran > '{}'; cat", canaries.filter.display());
+    scratch_git(repo, &["config", "filter.canary.smudge", &smudge]);
+    canaries
+}
+
+impl Canaries {
+    /// Neither marker is there.
+    pub fn assert_none_ran(&self) {
+        assert!(
+            !self.hook.exists(),
+            "the repository's post-checkout hook ran"
+        );
+        assert!(!self.filter.exists(), "the canary smudge filter ran");
+    }
+
+    /// The positive control: a plain detached checkout of `branch` in `repo`, at `place`, as
+    /// the person's own git makes one, runs both canaries. Its worktree is removed after.
+    pub fn assert_a_plain_checkout_runs_both(&self, repo: &Path, branch: &str, place: &Path) {
+        let at = place.to_string_lossy().into_owned();
+        scratch_git(repo, &["worktree", "add", "-q", "--detach", &at, branch]);
+        let ran = (self.hook.exists(), self.filter.exists());
+        scratch_git(repo, &["worktree", "remove", "--force", &at]);
+        assert_eq!(
+            ran,
+            (true, true),
+            "a plain checkout did not run the canaries"
+        );
+    }
+}

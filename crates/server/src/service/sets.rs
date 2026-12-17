@@ -66,6 +66,15 @@ pub(crate) enum Cut {
     OnBranch,
 }
 
+/// How [`AgentService::make_copies`] makes each copy of a set.
+#[derive(Clone, Copy)]
+struct CopyHow {
+    /// The start has a sandbox: no local settings file is copied.
+    sandboxed: bool,
+    /// How a copy on the unit's branch as it is ([`Cut::OnBranch`]) is checked out.
+    on_branch: git::Checkout,
+}
+
 /// One repository of a set, decided and checked.
 pub(crate) struct Planned {
     pub repo: Repo,
@@ -108,6 +117,11 @@ pub(crate) struct SetPlan {
     /// cannot be shared into a box ([`AgentService::box_left_out`]); empty for every other
     /// set.
     pub unshared: Vec<String>,
+    /// Whether the unit's branch may hold commits a sandboxed agent wrote: an agent of the
+    /// unit, open or closed, ran in a sandbox or a container. A copy checked out on that
+    /// branch as it is ([`Cut::OnBranch`]) then runs nothing of the repository's
+    /// ([`git::Checkout::FromSandbox`]).
+    pub branch_from_sandbox: bool,
 }
 
 impl SetPlan {
@@ -255,6 +269,8 @@ impl AgentService {
             left_out_meta: None,
             left_out,
             unshared: Vec::new(),
+            // A new session: no agent has worked on its branch.
+            branch_from_sandbox: false,
         })
     }
 
@@ -392,7 +408,9 @@ impl AgentService {
     /// The unit's folders, then each copy in the set's order (made, made again, adopted, or
     /// kept as it is), the daemon's stop looked at before each copy and once more after the
     /// last, as [`Self::make_and_save`] says. `sandboxed`: the start has a sandbox, so no
-    /// local settings file is copied.
+    /// local settings file is copied. A copy on the unit's branch as it is runs nothing of
+    /// its repository's ([`git::Checkout::FromSandbox`]) when the start has a sandbox or a
+    /// sandboxed agent may have written the branch ([`SetPlan::branch_from_sandbox`]).
     pub(super) async fn make_copies(
         &self,
         plan: &SetPlan,
@@ -401,12 +419,19 @@ impl AgentService {
         sandboxed: bool,
     ) -> Result<(), ServiceError> {
         self.make_unit_folders(plan, held).await?;
+        let how = CopyHow {
+            sandboxed,
+            on_branch: if sandboxed || plan.branch_from_sandbox {
+                git::Checkout::FromSandbox
+            } else {
+                git::Checkout::Configured
+            },
+        };
         for (at, member) in plan.members.iter().enumerate() {
             self.unless_stopping(held.id)?;
             match &member.place {
                 CopyPlace::New(cut) | CopyPlace::Remake(_, cut) => {
-                    self.make_copy(member, at, *cut, held, made, sandboxed)
-                        .await?;
+                    self.make_copy(member, at, *cut, held, made, how).await?;
                 }
                 CopyPlace::Adopt => self.adopt_copy(member, at, held, made).await?,
                 CopyPlace::Reuse(_) => {}
@@ -569,16 +594,24 @@ impl AgentService {
     /// branch that was there before; a copy made keeps the commit its branch
     /// points at, read just after the add, for the take-back's compare. On a
     /// branch already there: the branch is checked out as it is
-    /// ([`git::add_worktree_on_branch`]) and never deleted, whatever happens.
-    /// Either way, a place whose folder is gone while git still has it
-    /// registered has that one registration removed first.
+    /// ([`git::add_worktree_on_branch_with`], with `how.on_branch`) and never
+    /// deleted, whatever happens. Either way, a place whose folder is gone
+    /// while git still has it registered has that one registration removed
+    /// first.
+    ///
+    /// The rule for a unit a sandboxed agent worked on: no checkout on this
+    /// computer of a tree such an agent wrote runs a hook of the repository's
+    /// or a filter its configuration defines ([`git::Checkout::FromSandbox`]).
+    /// Such a copy is filled with no attribute-driven conversion: a Git LFS
+    /// file stays a pointer, and a plain `git status` there may show files an
+    /// attribute converts as changed until the person checks them out again.
     ///
     /// The repository's git lock is held for this copy alone and given back
     /// before the next copy's is taken: a set's making never holds two
     /// repositories' locks at once, so two makings never wait on each other.
     ///
     /// The set's first copy, the agent's own, of a start with no sandbox
-    /// (`sandboxed` false), gets its repository's local settings once its
+    /// (`how.sandboxed` false), gets its repository's local settings once its
     /// entry is read ([`copy_local_settings`]); one left out is logged by its
     /// class alone, and the copy stands.
     async fn make_copy(
@@ -588,7 +621,7 @@ impl AgentService {
         cut: Cut,
         held: &Held,
         made: &mut Vec<Made>,
-        sandboxed: bool,
+        how: CopyHow,
     ) -> Result<(), ServiceError> {
         let place = held.worktree.join(&member.name);
         let repo = member.repo.path.as_path();
@@ -597,7 +630,7 @@ impl AgentService {
         let made_at = match cut {
             Cut::FromStart => Some(self.cut_from_start(member, &place, held).await?),
             Cut::OnBranch => {
-                git::add_worktree_on_branch(repo, &place, &held.branch)
+                git::add_worktree_on_branch_with(repo, &place, &held.branch, how.on_branch)
                     .await
                     .map_err(|e| copy_refused(member, held, e))?;
                 None
@@ -608,7 +641,7 @@ impl AgentService {
             Ok(entry) => (entry, None),
             Err(e) => (None, Some(e)),
         };
-        let own = (at == 0 && !sandboxed).then(|| place.clone());
+        let own = (at == 0 && !how.sandboxed).then(|| place.clone());
         made.push(Made {
             at,
             place,
@@ -908,6 +941,12 @@ impl AgentService {
             .cloned()
             .collect();
         let left_out_meta = meta_id.filter(|id| !members.iter().any(|m| m.repo.id == *id));
+        let branch_from_sandbox = boxed
+            || self
+                .inner
+                .store
+                .unit_worked_in_sandbox_or_container(unit)
+                .await?;
         Ok(SetPlan {
             unit: Some(unit),
             branch: Some(branch.clone()),
@@ -917,6 +956,7 @@ impl AgentService {
             left_out_meta,
             left_out: 0,
             unshared,
+            branch_from_sandbox,
         })
     }
 

@@ -775,6 +775,35 @@ impl Store {
         Ok(exists != 0)
     }
 
+    /// Whether any agent row of `unit`, open or closed, ran in a sandbox (of any kind) or in a
+    /// container: one whose commits may be on the unit's branch on this computer, so a copy
+    /// checked out on that branch here trusts nothing of it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    pub async fn unit_worked_in_sandbox_or_container(
+        &self,
+        unit: UnitKey,
+    ) -> Result<bool, StoreError> {
+        // An agent's unit is its intent's, else its session's (`unit_of`).
+        let sql = match unit {
+            UnitKey::Intent(_) => {
+                "SELECT EXISTS(SELECT 1 FROM agents WHERE intent_id = ? \
+                 AND (isolation = 'container' OR sandbox_json IS NOT NULL))"
+            }
+            UnitKey::Session(_) => {
+                "SELECT EXISTS(SELECT 1 FROM agents WHERE work_session_id = ? AND intent_id IS NULL \
+                 AND (isolation = 'container' OR sandbox_json IS NOT NULL))"
+            }
+        };
+        let exists: i64 = sqlx::query_scalar(sql)
+            .bind(unit.id())
+            .fetch_one(self.state.reader())
+            .await?;
+        Ok(exists != 0)
+    }
+
     /// The session's `created_at`; `None` when there is no such session.
     ///
     /// # Errors

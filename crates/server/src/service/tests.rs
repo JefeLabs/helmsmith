@@ -1728,6 +1728,7 @@ fn one_copy_plan(fx: &Fx, unit: UnitKey) -> super::sets::SetPlan {
         left_out_meta: None,
         left_out: 0,
         unshared: Vec::new(),
+        branch_from_sandbox: false,
     }
 }
 

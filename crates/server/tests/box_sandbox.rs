@@ -3019,3 +3019,47 @@ async fn a_strands_box_chat_agent_gets_a_session_set_on_its_boxed_branch() {
     }
     assert_eq!(bx.project_of(agent.id), agent.worktree_path);
 }
+
+#[tokio::test]
+async fn a_second_strands_box_start_remakes_a_copy_with_no_hook_or_filter_of_the_repository() {
+    let bx = Bx::with_repos(&["shop-api"]).await;
+    bx.box_default().await;
+    let intent = bx.intent_of(&bx.repo, &[bx.repo_named("shop-api")]).await;
+    let first = bx.start(intent.id).await;
+    bx.as_startable_again(intent.id, &first).await;
+    let primary = repo_folder_name(&bx.repo.path);
+    let copy = first.worktree_path.join(&primary);
+    let branch = first.branch.clone().unwrap_or_else(|| panic!("no branch"));
+    // What the boxed agent committed on its branch, and the person's own hook and filter.
+    let canaries = common::sets::plant_canaries(&bx.repo.path, &copy, &bx.root().join("markers"));
+    bx.close(&first).await;
+    std::fs::remove_dir_all(&copy).unwrap_or_else(|e| panic!("the copy stayed: {e}"));
+
+    let second = bx.start(intent.id).await;
+
+    canaries.assert_none_ran();
+    assert_eq!(second.branch.as_deref(), Some(branch.as_str()));
+    let remade = second.worktree_path.join(&primary);
+    let head = common::scratch_git(&remade, &["symbolic-ref", "HEAD"]);
+    assert_eq!(head.trim(), format!("refs/heads/{branch}"));
+    let notes = std::fs::read_to_string(remade.join(common::sets::AGENT_FILE))
+        .unwrap_or_else(|e| panic!("the copy was not filled: {e}"));
+    assert_eq!(notes, "written in the sandbox\n");
+    let rows = bx
+        .store
+        .live_copies(UnitKey::Intent(intent.id))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let row = rows
+        .iter()
+        .find(|row| row.name == primary)
+        .unwrap_or_else(|| panic!("no row of {primary}"));
+    assert_eq!(row.path.as_deref(), Some(remade.as_path()));
+    assert!(row.git_entry.is_some());
+    let hex = &intent.id.0.simple().to_string()[..8];
+    let refs = bx.repo.path.join(".git/refs/heads/intent").join(hex);
+    assert!(bx
+        .profile_text(second.id)
+        .contains(&refs.to_string_lossy().into_owned()));
+    canaries.assert_a_plain_checkout_runs_both(&bx.repo.path, &branch, &bx.root().join("control"));
+}

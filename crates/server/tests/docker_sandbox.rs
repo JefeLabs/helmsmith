@@ -7762,6 +7762,40 @@ async fn a_later_worktree_start_makes_the_set_again_on_this_computer() {
 }
 
 #[tokio::test]
+async fn a_later_worktree_start_checks_out_the_sandbox_s_branch_with_no_hook_or_filter() {
+    let dx = Dx::with_repos(&["shop-api"]).await;
+    dx.docker_default().await;
+    let intent = dx.intent_of(&dx.repo, &[dx.repo_named("shop-api")]).await;
+    let boxed = dx.start(intent.id).await;
+    dx.as_startable_again(intent.id, &boxed).await;
+    dx.close_set_agent(boxed.id).await;
+    let branch = boxed.branch.clone().unwrap_or_else(|| panic!("no branch"));
+    // What the sandbox's commits brought back to this computer's branch, and the person's
+    // own hook and filter.
+    let scratch = dx.root().join("brought-back");
+    let at = scratch.to_string_lossy().into_owned();
+    common::scratch_git(&dx.repo.path, &["worktree", "add", "-q", &at, &branch]);
+    let markers = dx.root().join("markers");
+    let canaries = common::sets::plant_canaries(&dx.repo.path, &scratch, &markers);
+    common::scratch_git(&dx.repo.path, &["worktree", "remove", &at]);
+    dx.no_default().await;
+
+    let here = dx.start(intent.id).await;
+
+    canaries.assert_none_ran();
+    assert_eq!(here.branch.as_deref(), Some(branch.as_str()));
+    let primary = repo_folder_name(&dx.repo.path);
+    let copy = here.worktree_path.join(&primary);
+    let head = common::scratch_git(&copy, &["symbolic-ref", "HEAD"]);
+    assert_eq!(head.trim(), format!("refs/heads/{branch}"));
+    let notes = std::fs::read_to_string(copy.join(common::sets::AGENT_FILE))
+        .unwrap_or_else(|e| panic!("the copy was not filled: {e}"));
+    assert_eq!(notes, "written in the sandbox\n");
+    let control = dx.root().join("control");
+    canaries.assert_a_plain_checkout_runs_both(&dx.repo.path, &branch, &control);
+}
+
+#[tokio::test]
 async fn a_start_while_the_sandbox_agent_is_open_is_refused_and_its_rows_stay_live() {
     let dx = Dx::with_repos(&["shop-api"]).await;
     dx.docker_default().await;

@@ -11,8 +11,8 @@ use std::time::Duration;
 use rustix::fs::{Mode, OFlags};
 use smithagents_core::ids::WorkSessionId;
 use smithagents_server::git::{
-    add_worktree_on_branch, create_worktree_at, list_worktrees, with_git_program, with_git_timeout,
-    worktree_entry_of, Checkout, GitError,
+    add_worktree_on_branch, add_worktree_on_branch_with, create_worktree_at, list_worktrees,
+    with_git_program, with_git_timeout, worktree_entry_of, Checkout, GitError,
 };
 use smithagents_server::paths::Paths;
 use smithagents_server::store::UnitKey;
@@ -336,6 +336,60 @@ async fn a_tag_of_the_branch_s_name_is_not_checked_out() {
             .unwrap_err();
         assert!(matches!(e, GitError::BranchMissing), "{e:?}");
         assert_nothing_made(&world, &web, &place).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_copy_from_a_sandbox_in_a_repository_with_info_attributes_is_not_made() {
+    let Fx {
+        world, web, place, ..
+    } = fx().await;
+    with_git_program(world.git.clone(), async {
+        world.git_in(&web, &["branch", "intent/fix-login"]);
+        let tip = world.git_in(&web, &["rev-parse", "intent/fix-login"]);
+        // `--attr-source` does not cover the repository's own attributes file.
+        let info = web.join(".git/info");
+        std::fs::create_dir_all(&info).unwrap_or_else(|e| panic!("no info folder: {e}"));
+        std::fs::write(info.join("attributes"), "* text\n")
+            .unwrap_or_else(|e| panic!("no attributes file: {e}"));
+        let branch = "intent/fix-login";
+        let e = add_worktree_on_branch_with(&web, &place, branch, Checkout::FromSandbox)
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("the copy was made"));
+        assert!(matches!(e, GitError::NotSafe), "{e:?}");
+        assert!(!place.exists(), "a folder was left at the place");
+        let listed = list_worktrees(&web)
+            .await
+            .unwrap_or_else(|e| panic!("no list of worktrees: {e}"));
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        // The branch was there before, and stays as it was.
+        assert_eq!(world.git_in(&web, &["rev-parse", "intent/fix-login"]), tip);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_copy_from_a_sandbox_of_a_branch_checked_out_elsewhere_is_branch_exists() {
+    let Fx {
+        world,
+        web,
+        place,
+        other_place,
+    } = fx().await;
+    with_git_program(world.git.clone(), async {
+        world.git_in(&web, &["branch", "intent/fix-login"]);
+        add_worktree_on_branch(&web, &place, "intent/fix-login")
+            .await
+            .unwrap_or_else(|e| panic!("the first copy was not made: {e}"));
+        let branch = "intent/fix-login";
+        let e = add_worktree_on_branch_with(&web, &other_place, branch, Checkout::FromSandbox)
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("the second copy was made"));
+        assert!(matches!(e, GitError::BranchExists(_)), "{e:?}");
+        assert!(!other_place.exists());
     })
     .await;
 }

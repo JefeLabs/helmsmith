@@ -145,6 +145,8 @@ impl AgentService {
             left_out_meta,
             left_out: 0,
             unshared: Vec::new(),
+            // This start's copies are made in its sandbox, never checked out here.
+            branch_from_sandbox: true,
         }))
     }
 
