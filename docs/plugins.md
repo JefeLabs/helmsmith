@@ -219,7 +219,7 @@ name = "GitHub"
 version = "0.1.0"             # semantic version
 contract = 1                  # the contract version this plugin was written for
 host = "dylib"                # "dylib", "wasm" or "command"; "process" and "in-process" are not loadable
-entry = "libsmithagents_plugin_github_dylib.dylib"   # a plain file name, no path
+entry = "libhelmsmith_plugin_github_dylib.dylib"     # a plain file name, no path
 icon = "github"               # optional: a catalog name, or { file = "icons/github.svg" }
 hosts = ["api.github.com"]    # the only hosts the plugin may call
 
