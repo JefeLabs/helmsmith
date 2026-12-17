@@ -16,7 +16,7 @@ name = "smithagents-plugins"
 path = "src/main.rs"
 
 [dependencies]
-smithagents-plugin-protocol = { path = "../../crates/plugin-protocol" }
+smithagents-plugin-protocol.workspace = true
 thiserror.workspace = true
 toml_edit.workspace = true
 

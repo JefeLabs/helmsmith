@@ -17,9 +17,9 @@ axum.workspace = true
 fs2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-smithagents-core = { path = "../core" }
-smithagents-plugin-host = { path = "../plugin-host" }
-smithagents-server = { path = "../server" }
+smithagents-core.workspace = true
+smithagents-plugin-host.workspace = true
+smithagents-server.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
@@ -34,8 +34,8 @@ futures.workspace = true
 log = "0.4"
 rustls = { workspace = true, features = ["tls12"] }
 serde_json.workspace = true
-smithagents-client = { path = "../client" }
-smithagents-test-support = { path = "../../tools/test-support" }
+smithagents-client.workspace = true
+smithagents-test-support.workspace = true
 tempfile.workspace = true
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true

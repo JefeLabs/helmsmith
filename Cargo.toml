@@ -1,5 +1,38 @@
 [workspace]
-members = ["crates/*", "plugins/*", "tools/*"]
+# Every crate by name, in three blocks: the shared crates, the daemon's side
+# and the desktop's side. A crate's line goes only in its own side's block, so
+# changes on the two sides merge without a conflict. Each block stays sorted.
+members = [
+    # shared
+    "crates/core",
+    "crates/plugin-protocol",
+    "crates/plugin-sdk",
+    "plugins/fixture",
+    "plugins/fixture-wasm",
+    "plugins/fixture-wasm-fs",
+    "plugins/github",
+    "plugins/github-wasm",
+    "plugins/workbrokr",
+    "tools/contractgen",
+    "tools/fake-ssh",
+    "tools/plugins",
+    "tools/test-support",
+    "tools/themegen",
+
+    # daemon track
+    "crates/plugin-host",
+    "crates/server",
+    "crates/smithagentsd",
+
+    # desktop track
+    "crates/app",
+    "crates/capture",
+    "crates/center-host",
+    "crates/client",
+    "crates/host-desktop",
+    "crates/ssh-options",
+    "crates/theme",
+]
 resolver = "2"
 
 [workspace.package]
@@ -106,6 +139,34 @@ xcap = "=0.9.10"
 # Already in the lock through GPUI (and re-exported by xcap); only the formats
 # feedback reads and writes.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+
+# The Cargo workspace's own crates that another crate depends on, in the same
+# three blocks as `members`. A crate names another as `<name>.workspace =
+# true`, so moving a crate changes its one line here and no other crate's
+# manifest. A crate nothing depends on has no line here: Cargo warns of an
+# unused one.
+
+# shared
+smithagents-core = { path = "crates/core" }
+smithagents-plugin-fixture = { path = "plugins/fixture" }
+smithagents-plugin-github = { path = "plugins/github" }
+smithagents-plugin-protocol = { path = "crates/plugin-protocol" }
+smithagents-plugin-sdk = { path = "crates/plugin-sdk" }
+smithagents-plugin-workbrokr = { path = "plugins/workbrokr" }
+smithagents-plugins-tool = { path = "tools/plugins" }
+smithagents-test-support = { path = "tools/test-support" }
+
+# daemon track
+smithagents-plugin-host = { path = "crates/plugin-host" }
+smithagents-server = { path = "crates/server" }
+
+# desktop track
+smithagents-app = { path = "crates/app" }
+smithagents-capture = { path = "crates/capture" }
+smithagents-center-host = { path = "crates/center-host" }
+smithagents-client = { path = "crates/client" }
+smithagents-ssh-options = { path = "crates/ssh-options" }
+smithagents-theme = { path = "crates/theme" }
 
 # Image work (decoding, drawing the annotated PNG, thumbnails, encoding) is
 # unusably slow unoptimized: these few packages are built optimized in debug

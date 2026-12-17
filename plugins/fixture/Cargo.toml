@@ -14,5 +14,5 @@ name = "smithagents_plugin_fixture"
 # Kept free of anything platform-specific so the same source builds natively
 # and for wasm32-wasip2.
 [dependencies]
-smithagents-plugin-sdk = { path = "../../crates/plugin-sdk" }
+smithagents-plugin-sdk.workspace = true
 serde_json.workspace = true

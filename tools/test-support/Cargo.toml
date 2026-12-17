@@ -13,8 +13,8 @@ workspace = true
 # integration tests,
 # never a dependency of anything built into the app or the daemon.
 [dependencies]
-smithagents-client = { path = "../../crates/client" }
-smithagents-core = { path = "../../crates/core" }
+smithagents-client.workspace = true
+smithagents-core.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
 futures.workspace = true

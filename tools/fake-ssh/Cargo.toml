@@ -11,7 +11,7 @@ workspace = true
 
 # The standard library only (plus zero-dep shared option constants).
 [dependencies]
-smithagents-ssh-options = { path = "../../crates/ssh-options" }
+smithagents-ssh-options.workspace = true
 
 [[bin]]
 name = "fake-ssh"

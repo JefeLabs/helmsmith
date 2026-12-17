@@ -16,4 +16,4 @@ name = "smithagents_plugin_workbrokr"
 [dependencies]
 
 [dev-dependencies]
-smithagents-plugin-protocol = { path = "../../crates/plugin-protocol" }
+smithagents-plugin-protocol.workspace = true

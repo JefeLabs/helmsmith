@@ -12,5 +12,5 @@ schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-smithagents-core = { path = "../../crates/core", features = ["schema"] }
+smithagents-core = { workspace = true, features = ["schema"] }
 uuid.workspace = true

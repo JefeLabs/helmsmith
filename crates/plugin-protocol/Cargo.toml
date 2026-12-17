@@ -16,7 +16,7 @@ wasm-guest = ["smithagents-plugin-sdk/wasm-guest"]
 test-util = []
 
 [dependencies]
-smithagents-plugin-sdk = { path = "../plugin-sdk" }
+smithagents-plugin-sdk.workspace = true
 chrono.workspace = true
 semver.workspace = true
 serde.workspace = true
