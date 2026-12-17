@@ -8,7 +8,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 use smithagents_test_support::shell_script;
 
@@ -66,6 +66,10 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
 }
 
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("reading {}: {e}", path.display()))
+}
+
 /// The folder of the `git` this test process finds on its own `PATH`.
 fn git_folder() -> PathBuf {
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -92,98 +96,158 @@ fn metadata(root: &Path) -> String {
     )
 }
 
+fn manifest(name: &str) -> String {
+    format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+}
+
+/// The scratch repository at two commits, the stand-in cargo and a
+/// baselines file.
+struct Shop {
+    /// Holds the scratch folder until the test ends.
+    tmp: tempfile::TempDir,
+    scratch: Scratch,
+    repo: PathBuf,
+    /// The first commit.
+    base: String,
+    /// The stand-in's record of its calls, one line each.
+    calls: PathBuf,
+    baselines: PathBuf,
+}
+
+impl Shop {
+    /// At the base, `crates/shop-model` holds a crate named `model_at_base`;
+    /// at HEAD it is named `shop-model` and `shop-app` changed. The stand-in
+    /// cargo exits `test_exit` for `test` and 0 for everything else, and
+    /// prints no warning.
+    fn new(model_at_base: &str, test_exit: u8, baselines: &str) -> Self {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch folder: {e}"));
+        let bin = tmp.path().join("bin");
+        let home = tmp.path().join("home");
+        for dir in [&bin, &home] {
+            std::fs::create_dir_all(dir)
+                .unwrap_or_else(|e| panic!("making {}: {e}", dir.display()));
+        }
+        let git_config = tmp.path().join("gitconfig");
+        write(&git_config, "");
+        let folders = [bin.clone(), git_folder(), "/usr/bin".into(), "/bin".into()];
+        let scratch = Scratch {
+            path: std::env::join_paths(folders).unwrap_or_else(|e| panic!("PATH: {e}")),
+            home,
+            git_config,
+        };
+
+        let repo = tmp.path().join("shop");
+        std::fs::create_dir_all(&repo).unwrap_or_else(|e| panic!("making the repository: {e}"));
+        scratch.git(&repo, &["init", "-q", "-b", "main"]);
+        write(
+            &repo.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/shop-app\", \"crates/shop-model\"]\n",
+        );
+        for (dir, name) in [("shop-model", model_at_base), ("shop-app", "shop-app")] {
+            write(
+                &repo.join(format!("crates/{dir}/Cargo.toml")),
+                &manifest(name),
+            );
+            write(
+                &repo.join(format!("crates/{dir}/src/lib.rs")),
+                "//! A crate.\n",
+            );
+        }
+        write(
+            &repo.join("tools/affected/affected.toml"),
+            "[[always]]\npackage = \"shop-model\"\ntest = \"vocabulary\"\nfilters = [\"no_old_words\"]\n",
+        );
+        scratch.git(&repo, &["add", "-A"]);
+        scratch.git(&repo, &["commit", "-q", "-m", "the shop"]);
+        let base = scratch.git(&repo, &["rev-parse", "HEAD"]);
+        write(
+            &repo.join("crates/shop-model/Cargo.toml"),
+            &manifest("shop-model"),
+        );
+        write(
+            &repo.join("crates/shop-app/src/lib.rs"),
+            "//! A crate, changed.\n",
+        );
+        scratch.git(&repo, &["commit", "-q", "-am", "one change in shop-app"]);
+
+        // The stand-in cargo: it records each call and answers `metadata`.
+        let calls = tmp.path().join("cargo-calls.txt");
+        let answer = tmp.path().join("metadata.json");
+        write(&answer, &metadata(&repo));
+        shell_script(
+            &bin.join("cargo"),
+            &format!(
+                "printf '%s\\n' \"$*\" >> '{}'\n[ \"$1\" = metadata ] && cat '{}'\n[ \"$1\" = test ] && exit {test_exit}\nexit 0",
+                calls.display(),
+                answer.display()
+            ),
+        );
+        let baselines_file = tmp.path().join("baselines.toml");
+        write(&baselines_file, baselines);
+        Self {
+            tmp,
+            scratch,
+            repo,
+            base,
+            calls,
+            baselines: baselines_file,
+        }
+    }
+
+    /// Commits `text` as the repository's file `path`.
+    fn commit(&self, path: &str, text: &str) {
+        write(&self.repo.join(path), text);
+        self.scratch.git(&self.repo, &["add", "-A"]);
+        self.scratch
+            .git(&self.repo, &["commit", "-q", "-m", "one more change"]);
+    }
+
+    /// Runs `affected <action> --base <base> --baselines <file> <rest>`;
+    /// what it printed, and its output.
+    fn affected(&self, action: &str, rest: &[&OsStr]) -> (String, Output) {
+        let out = self
+            .scratch
+            .command(env!("CARGO_BIN_EXE_affected"), &self.repo)
+            .args([action, "--base", &self.base, "--baselines"])
+            .arg(&self.baselines)
+            .args(rest)
+            .output()
+            .unwrap_or_else(|e| panic!("running affected: {e}"));
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        (stdout, out)
+    }
+
+    fn calls(&self) -> Vec<String> {
+        read(&self.calls).lines().map(String::from).collect()
+    }
+}
+
+/// What a run printed, both streams, for an assertion's message.
+fn said(stdout: &str, out: &Output) -> String {
+    format!("{stdout}\n{}", String::from_utf8_lossy(&out.stderr))
+}
+
+const METADATA: &str = "metadata --no-deps --format-version 1";
+
 #[test]
 fn a_run_after_a_one_crate_change_runs_the_planned_commands_with_cargo() {
-    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch folder: {e}"));
-    let bin = tmp.path().join("bin");
-    let home = tmp.path().join("home");
-    for dir in [&bin, &home] {
-        std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("making {}: {e}", dir.display()));
-    }
-    let git_config = tmp.path().join("gitconfig");
-    write(&git_config, "");
-    let folders = [bin.clone(), git_folder(), "/usr/bin".into(), "/bin".into()];
-    let scratch = Scratch {
-        path: std::env::join_paths(folders).unwrap_or_else(|e| panic!("PATH: {e}")),
-        home,
-        git_config,
-    };
-
-    // The repository: `shop-app` on `shop-model`, one commit, then one
-    // change in `shop-app` alone.
-    let repo = tmp.path().join("shop");
-    std::fs::create_dir_all(&repo).unwrap_or_else(|e| panic!("making the repository: {e}"));
-    scratch.git(&repo, &["init", "-q", "-b", "main"]);
-    write(
-        &repo.join("Cargo.toml"),
-        "[workspace]\nmembers = [\"crates/shop-app\", \"crates/shop-model\"]\n",
-    );
-    for name in ["shop-model", "shop-app"] {
-        write(
-            &repo.join(format!("crates/{name}/Cargo.toml")),
-            &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
-        );
-        write(
-            &repo.join(format!("crates/{name}/src/lib.rs")),
-            "//! A crate.\n",
-        );
-    }
-    write(
-        &repo.join("tools/affected/affected.toml"),
-        "[[always]]\npackage = \"shop-model\"\ntest = \"vocabulary\"\nfilters = [\"no_old_words\"]\n",
-    );
-    scratch.git(&repo, &["add", "-A"]);
-    scratch.git(&repo, &["commit", "-q", "-m", "the shop"]);
-    let base = scratch.git(&repo, &["rev-parse", "HEAD"]);
-    write(
-        &repo.join("crates/shop-app/src/lib.rs"),
-        "//! A crate, changed.\n",
-    );
-    scratch.git(&repo, &["commit", "-q", "-am", "one change in shop-app"]);
-
-    // The stand-in cargo: it records each call and answers `metadata`.
-    let calls = tmp.path().join("cargo-calls.txt");
-    let answer = tmp.path().join("metadata.json");
-    write(&answer, &metadata(&repo));
-    shell_script(
-        &bin.join("cargo"),
-        &format!(
-            "printf '%s\\n' \"$*\" >> '{}'\n[ \"$1\" = metadata ] && cat '{}'\nexit 0",
-            calls.display(),
-            answer.display()
-        ),
-    );
-    let baselines = tmp.path().join("baselines.toml");
     let counts = "total = 2\n\n[crates]\n\"shop-app\" = 0\n\"shop-model\" = 2\n";
-    write(&baselines, counts);
-
-    let out = scratch
-        .command(env!("CARGO_BIN_EXE_affected"), &repo)
-        .args(["run", "--base", &base, "--baselines"])
-        .arg(&baselines)
-        .output()
-        .unwrap_or_else(|e| panic!("running affected: {e}"));
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let shop = Shop::new("shop-model", 0, counts);
+    let (stdout, out) = shop.affected("run", &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&stdout, &out));
     assert!(stdout.contains("selected: shop-app\n"), "{stdout}");
     assert!(stdout.contains("lint counts: none rose"), "{stdout}");
 
     // Only the changed crate, then the always test and the protocol's check.
-    let recorded = std::fs::read_to_string(&calls).unwrap_or_else(|e| panic!("the calls: {e}"));
     let lints = "--force-warn=clippy::unwrap_used --force-warn=clippy::expect_used \
                  --force-warn=clippy::missing_errors_doc --force-warn=clippy::too_many_lines \
                  --force-warn=clippy::cognitive_complexity --force-warn=clippy::cast_possible_wrap";
     let clippy =
         format!("clippy -p shop-app --all-targets --message-format=short -- -D warnings {lints}");
     assert_eq!(
-        recorded.lines().collect::<Vec<_>>(),
+        shop.calls(),
         [
-            "metadata --no-deps --format-version 1",
+            METADATA,
             "fmt --all --check",
             "test -p shop-app --no-fail-fast",
             clippy.as_str(),
@@ -192,8 +256,104 @@ fn a_run_after_a_one_crate_change_runs_the_planned_commands_with_cargo() {
         ]
     );
     // Without `--write-baselines`, the baselines are judged, never written.
-    assert_eq!(
-        std::fs::read_to_string(&baselines).unwrap_or_else(|e| panic!("the baselines: {e}")),
-        counts
+    assert_eq!(read(&shop.baselines), counts);
+}
+
+#[test]
+fn a_failing_run_writes_nothing_not_even_a_carried_row() {
+    // `crates/shop-model` was `old-model` at the base: its row is carried.
+    let counts = "total = 2\n\n[crates]\n\"old-model\" = 2\n\"shop-app\" = 0\n";
+    let write = [OsStr::new("--write-baselines")];
+    let shop = Shop::new("old-model", 1, counts);
+    let (stdout, out) = shop.affected("run", &write);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&stdout, &out));
+    assert!(
+        stdout.contains("renamed in place: old-model -> shop-model\n"),
+        "{stdout}"
     );
+    // Every command ran, though the tests failed.
+    assert_eq!(
+        shop.calls().last().map(String::as_str),
+        Some("run -q -p contractgen -- check")
+    );
+    assert_eq!(read(&shop.baselines), counts);
+
+    // The same run passing writes the counts, the carried row under its
+    // new name.
+    let passing = Shop::new("old-model", 0, counts);
+    let (stdout, out) = passing.affected("run", &write);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&stdout, &out));
+    let written = read(&passing.baselines);
+    assert!(
+        written.contains("total = 0\n") && written.contains("\"shop-model\" = 0\n"),
+        "{written}"
+    );
+    assert!(!written.contains("old-model"), "{written}");
+}
+
+#[test]
+fn judge_names_the_crate_that_rose_and_writes_only_after_a_pass() {
+    // `old-model`'s row is carried to `shop-model`: 2 -> 1 fell, while
+    // `shop-app` rose 1 -> 2.
+    let counts = "total = 3\n\n[crates]\n\"old-model\" = 2\n\"shop-app\" = 1\n";
+    let shop = Shop::new("old-model", 0, counts);
+    let log = shop.tmp.path().join("gate.log.clippy");
+    write(
+        &log,
+        "crates/shop-model/src/lib.rs:1:1: warning: used `unwrap()` on a `Result` value\n\
+         crates/shop-app/src/lib.rs:1:1: warning: used `unwrap()` on a `Result` value\n\
+         crates/shop-app/src/lib.rs:2:1: warning: used `expect()` on an `Option` value\n",
+    );
+    let rest = [
+        OsStr::new("--clippy-log"),
+        log.as_os_str(),
+        OsStr::new("--write-baselines"),
+    ];
+    let (stdout, out) = shop.affected("judge", &rest);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&stdout, &out));
+    assert!(
+        stdout.contains("LINT COUNT ROSE: shop-app 1 -> 2\n"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("LINT COUNT ROSE: shop-model"), "{stdout}");
+    assert_eq!(read(&shop.baselines), counts);
+    // It runs nothing: cargo is asked only for the metadata.
+    assert_eq!(shop.calls(), [METADATA]);
+
+    // With `shop-app` back at 1, it passes and writes every crate's count.
+    write(
+        &log,
+        "crates/shop-model/src/lib.rs:1:1: warning: used `unwrap()` on a `Result` value\n\
+         crates/shop-app/src/lib.rs:1:1: warning: used `unwrap()` on a `Result` value\n",
+    );
+    let (stdout, out) = shop.affected("judge", &rest);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&stdout, &out));
+    assert!(stdout.contains("lint counts: none rose"), "{stdout}");
+    assert_eq!(
+        read(&shop.baselines)
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .collect::<Vec<_>>(),
+        [
+            "total = 2",
+            "",
+            "[crates]",
+            "\"shop-app\" = 1",
+            "\"shop-model\" = 1"
+        ]
+    );
+}
+
+#[test]
+fn a_change_to_the_lock_asks_for_the_full_check_and_runs_nothing() {
+    let counts = "total = 0\n\n[crates]\n";
+    let shop = Shop::new("shop-model", 0, counts);
+    shop.commit("Cargo.lock", "version = 4\n");
+    let (stdout, out) = shop.affected("run", &[]);
+    assert_eq!(out.status.code(), Some(3), "{}", said(&stdout, &out));
+    assert!(
+        stdout.contains("FULL CHECK NEEDED: Cargo.lock changed\n"),
+        "{stdout}"
+    );
+    assert_eq!(shop.calls(), [METADATA]);
 }

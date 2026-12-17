@@ -154,8 +154,8 @@ pub fn read_baselines(toml: &str) -> Result<Baselines, AffectedError> {
 pub fn baselines_text(baselines: &Baselines) -> String {
     let mut text = String::from(
         "# Clippy's counted warnings per package, unique by place and message, each given to the\n\
-         # package whose folder holds the warning's file. Written by `affected run --write-baselines`;\n\
-         # the counts sum to the total.\n",
+         # package whose folder holds the warning's file. Written by `affected run` or `affected judge`\n\
+         # with `--write-baselines`, after a passing verdict; the counts sum to the total.\n",
     );
     let _ = writeln!(text, "total = {}\n\n[crates]", baselines.total);
     for (name, count) in &baselines.crates {
@@ -166,18 +166,39 @@ pub fn baselines_text(baselines: &Baselines) -> String {
 
 /// The baselines with each crate renamed in place (`(old, new)`) counted
 /// under its new name, so it is never judged as a new crate with none.
-#[must_use]
-pub fn carried_baselines(before: &Baselines, renames: &[(String, String)]) -> Baselines {
-    let mut crates = before.crates.clone();
-    for (old, new) in renames {
-        if let Some(count) = crates.remove(old) {
-            *crates.entry(new.clone()).or_insert(0) += count;
+/// Every carry is read from `before` at once, so two crates that swap names
+/// each keep their own row; an old name without a row carries nothing.
+///
+/// # Errors
+///
+/// [`AffectedError::CarryOntoRow`] when a carried row's new name keeps a
+/// row of its own: the two are never added.
+pub fn carried_baselines(
+    before: &Baselines,
+    renames: &[(String, String)],
+) -> Result<Baselines, AffectedError> {
+    let carried: Vec<(&String, &String, usize)> = renames
+        .iter()
+        .filter_map(|(old, new)| Some((old, new, *before.crates.get(old)?)))
+        .collect();
+    let mut crates: BTreeMap<String, usize> = before
+        .crates
+        .iter()
+        .filter(|(name, _)| !carried.iter().any(|(old, _, _)| old == name))
+        .map(|(name, count)| (name.clone(), *count))
+        .collect();
+    for (old, new, count) in carried {
+        if crates.insert(new.clone(), count).is_some() {
+            return Err(AffectedError::CarryOntoRow {
+                old: old.clone(),
+                new: new.clone(),
+            });
         }
     }
-    Baselines {
+    Ok(Baselines {
         crates,
         total: before.total,
-    }
+    })
 }
 
 /// The baselines after a clean run: the measured crates take their counts,
@@ -205,37 +226,41 @@ pub fn updated_baselines(
 }
 
 /// Whether the counts `now` (the crates clippy linted) stayed at or below
-/// `before`. A crate the baselines do not hold had none. The crates of a move
-/// (`moved`) are judged together: their sum may not rise, so a warning may
-/// pass from the crate a file left to the crate it joined; a moved crate
-/// `now` does not hold is gone and has none.
+/// `before`. A crate the baselines do not hold had none. The crates of each
+/// pool of moves (`pools`) are judged together: their sum may not rise, so
+/// a warning may pass from the crate a file left to the crate it joined,
+/// but never from one pool to another; a moved crate `now` does not hold is
+/// gone and has none.
 ///
 /// # Errors
 ///
-/// Each count that rose, as `<crate> <before> -> <now>`, then the move's, as
-/// `moved <crate>, <crate> <before> -> <now>`.
+/// Each count that rose, as `<crate> <before> -> <now>`, then each pool's,
+/// as `moved <crate>, <crate> <before> -> <now>`.
 pub fn judge(
     before: &Baselines,
     now: &BTreeMap<String, usize>,
-    moved: &BTreeSet<String>,
+    pools: &[BTreeSet<String>],
 ) -> Result<(), Vec<String>> {
     let was = |name: &str| before.crates.get(name).copied().unwrap_or(0);
+    let pooled = |name: &String| pools.iter().any(|pool| pool.contains(name));
     let mut rose: Vec<String> = now
         .iter()
-        .filter(|(name, count)| !moved.contains(*name) && **count > was(name))
+        .filter(|(name, count)| !pooled(name) && **count > was(name))
         .map(|(name, count)| format!("{name} {} -> {count}", was(name)))
         .collect();
-    let moved_before: usize = moved.iter().map(|name| was(name)).sum();
-    let moved_now: usize = moved
-        .iter()
-        .map(|name| now.get(name).copied().unwrap_or(0))
-        .sum();
-    if moved_now > moved_before {
-        let names: Vec<&str> = moved.iter().map(String::as_str).collect();
-        rose.push(format!(
-            "moved {} {moved_before} -> {moved_now}",
-            names.join(", ")
-        ));
+    for pool in pools {
+        let pool_before: usize = pool.iter().map(|name| was(name)).sum();
+        let pool_now: usize = pool
+            .iter()
+            .map(|name| now.get(name).copied().unwrap_or(0))
+            .sum();
+        if pool_now > pool_before {
+            let names: Vec<&str> = pool.iter().map(String::as_str).collect();
+            rose.push(format!(
+                "moved {} {pool_before} -> {pool_now}",
+                names.join(", ")
+            ));
+        }
     }
     if rose.is_empty() {
         Ok(())

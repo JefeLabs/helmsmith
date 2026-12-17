@@ -5,10 +5,14 @@
 //!
 //! `affected print --base <rev> [--layout-changes full|affected]`
 //! `affected run --base <rev> --baselines <file> [--layout-changes …] [--write-baselines]`
+//! `affected judge --clippy-log <file> --baselines <file> --base <rev> [--write-baselines]`
 //!
 //! `run` exits 0 when clean, 1 when a command failed or a lint count rose,
 //! 2 when it could not read its inputs, and 3, printing `FULL CHECK NEEDED:
-//! <reason>`, when the change asks for the full check.
+//! <reason>`, when the change asks for the full check. `judge` runs nothing:
+//! it judges every crate's count in the clippy log the full check wrote, and
+//! exits 0, 1 or 2 alike. Either writes the baselines only when asked and
+//! only after a passing verdict.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -56,13 +60,14 @@ fn check(args: &Args) -> Result<u8, String> {
         );
     }
     let ws = workspace(&root)?;
-    let config = read_config(&read(&root.join(CONFIG))?).map_err(|e| e.to_string())?;
-    // Before the verdict: a rename in place is itself a full check, and its
-    // rows must still reach their new names.
+    // Before the verdict, so a rename in place, itself a full check, says
+    // where its rows go.
     let lints = match args.action {
+        Action::Judge => return judge_log(args, &ws, &prepared_baselines(args, &ws)?),
         Action::Run => Some(prepared_baselines(args, &ws)?),
         Action::Print => None,
     };
+    let config = read_config(&read(&root.join(CONFIG))?).map_err(|e| e.to_string())?;
     let changes = changes(&args.base)?;
     println!(
         "affected: {} changed files from {} to HEAD",
@@ -79,7 +84,11 @@ fn check(args: &Args) -> Result<u8, String> {
         Verdict::Nothing => BTreeSet::new(),
     };
     let names: Vec<&str> = selected.iter().map(String::as_str).collect();
-    println!("selected: {}", names.join(" "));
+    if names.is_empty() {
+        println!("selected: (none)");
+    } else {
+        println!("selected: {}", names.join(" "));
+    }
     let commands = plan_commands(&verdict, &config);
     match lints {
         None => {
@@ -103,11 +112,13 @@ struct Lints {
 }
 
 /// Reads the baselines and carries each crate renamed in place to its new
-/// name, so it is neither gone nor new. With `--write-baselines` the carried
-/// names are written at once, whatever the run finds: the step that renames
-/// is a full check, and the next one's base already has the new names.
+/// name, so it is neither gone nor new. Nothing is written here: the carried
+/// rows reach the file only with the counts of a passing verdict.
 fn prepared_baselines(args: &Args, ws: &Workspace) -> Result<Lints, String> {
-    let file = args.baselines.clone().ok_or("run needs --baselines")?;
+    let file = args
+        .baselines
+        .clone()
+        .ok_or("run and judge need --baselines")?;
     let read_before = read_baselines(&read(&file)?).map_err(|e| e.to_string())?;
     let mut at_base = crates_at_base(&args.base);
     let renames = renamed_in_place(&at_base, ws);
@@ -119,11 +130,7 @@ fn prepared_baselines(args: &Args, ws: &Workspace) -> Result<Lints, String> {
             name.clone_from(new);
         }
     }
-    let before = carried_baselines(&read_before, &renames);
-    if args.write_baselines && before != read_before {
-        write(&file, &baselines_text(&before))?;
-        println!("baselines written: renamed rows carried to their new names");
-    }
+    let before = carried_baselines(&read_before, &renames).map_err(|e| e.to_string())?;
     Ok(Lints {
         file,
         before,
@@ -143,9 +150,7 @@ fn run(
     lints: &Lints,
 ) -> Result<u8, String> {
     let Lints {
-        file: baselines_file,
-        before,
-        at_base,
+        before, at_base, ..
     } = lints;
     let mut failed = false;
     let mut clippy_log = None;
@@ -172,15 +177,42 @@ fn run(
     if failed || rose {
         return Ok(EXIT_FAILED);
     }
+    written_after_a_pass(args, lints, &now, &gone)?;
+    Ok(EXIT_CLEAN)
+}
+
+/// Judges every crate's count in the clippy log the full check wrote, which
+/// linted every crate of the Cargo workspace; runs nothing.
+fn judge_log(args: &Args, ws: &Workspace, lints: &Lints) -> Result<u8, String> {
+    let file = args.clippy_log.as_ref().ok_or("judge needs --clippy-log")?;
+    let log = read(file)?;
+    let every: BTreeSet<String> = ws.crates.iter().map(|krate| krate.name.clone()).collect();
+    let gone = gone_crates(lints.at_base.iter().map(|(_, name)| name), ws);
+    let (now, rose) = lint_counts(args, ws, &every, &log, &lints.before, &lints.at_base, &gone)?;
+    if rose {
+        return Ok(EXIT_FAILED);
+    }
+    written_after_a_pass(args, lints, &now, &gone)?;
+    Ok(EXIT_CLEAN)
+}
+
+/// With `--write-baselines`, writes the counts `now` into the baselines,
+/// the carried rows with them. Called only after a passing verdict.
+fn written_after_a_pass(
+    args: &Args,
+    lints: &Lints,
+    now: &BTreeMap<String, usize>,
+    gone: &BTreeSet<String>,
+) -> Result<(), String> {
     if args.write_baselines {
-        let after = updated_baselines(before, &now, &gone);
-        write(baselines_file, &baselines_text(&after))?;
+        let after = updated_baselines(&lints.before, now, gone);
+        write(&lints.file, &baselines_text(&after))?;
         println!(
             "baselines written: total {} -> {}",
-            before.total, after.total
+            lints.before.total, after.total
         );
     }
-    Ok(EXIT_CLEAN)
+    Ok(())
 }
 
 /// The selected crates' counts (and those no crate owns), printed and
@@ -207,12 +239,17 @@ fn lint_counts(
     }
     // A moved crate clippy did not lint, and that is not gone, cannot be
     // counted: it is left out, which judges the move more strictly.
-    let moved: BTreeSet<String> = moved(&args.base, at_base, ws)?
+    let moved: Vec<BTreeSet<String>> = moved(&args.base, at_base, ws)?
         .into_iter()
-        .filter(|name| selected.contains(name) || gone.contains(name))
+        .map(|pool| {
+            pool.into_iter()
+                .filter(|name| selected.contains(name) || gone.contains(name))
+                .collect::<BTreeSet<String>>()
+        })
+        .filter(|pool| !pool.is_empty())
         .collect();
-    if !moved.is_empty() {
-        let names: Vec<&str> = moved.iter().map(String::as_str).collect();
+    for pool in &moved {
+        let names: Vec<&str> = pool.iter().map(String::as_str).collect();
         println!("moved between: {}", names.join(", "));
     }
     match judge(before, &now, &moved) {
@@ -229,13 +266,21 @@ fn lint_counts(
     }
 }
 
-/// The crates whose files a rename moved from one to another since `base`.
+/// The pools of crates whose files a rename moved from one to another since
+/// `base`. Only a file kept nearly whole (90% alike) counts as moved.
 fn moved(
     base: &str,
     at_base: &[(PathBuf, String)],
     ws: &Workspace,
-) -> Result<BTreeSet<String>, String> {
-    let renames = renamed_files(&git(&["diff", "-M", "--name-status", "-z", base, "HEAD"])?);
+) -> Result<Vec<BTreeSet<String>>, String> {
+    let renames = renamed_files(&git(&[
+        "diff",
+        "-M90%",
+        "--name-status",
+        "-z",
+        base,
+        "HEAD",
+    ])?);
     Ok(moved_crates(&renames, at_base, ws))
 }
 

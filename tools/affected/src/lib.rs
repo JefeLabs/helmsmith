@@ -49,4 +49,13 @@ pub enum AffectedError {
         /// The file's `total`.
         total: usize,
     },
+    /// A crate renamed in place would carry its row onto a name that has
+    /// its own: adding them would let the crate rise by the other's count.
+    #[error("{old} was renamed to {new}, and the lint baselines already hold a row for {new}: carry the row by hand")]
+    CarryOntoRow {
+        /// The crate's name at the base.
+        old: String,
+        /// Its name now.
+        new: String,
+    },
 }

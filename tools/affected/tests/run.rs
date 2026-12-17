@@ -11,8 +11,8 @@ use affected::{
     baselines_text, carried_baselines, changed_files, counts_by_crate, gone_crates, judge,
     moved_crates, package_name, parse_args, plan_commands, read_baselines, read_config,
     renamed_files, renamed_in_place, updated_baselines, workspace_from_metadata, workspace_members,
-    Action, Args, Baselines, CommandLine, Config, FullReason, LayoutRule, Verdict, Workspace,
-    NO_CRATE,
+    Action, AffectedError, Args, Baselines, CommandLine, Config, FullReason, LayoutRule, Verdict,
+    Workspace, NO_CRATE,
 };
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
@@ -212,24 +212,15 @@ fn a_warning_in_a_file_no_crate_owns_is_counted_apart() {
 #[test]
 fn a_crate_whose_count_rose_is_named() {
     assert_eq!(
-        judge(
-            &base(1, 1),
-            &map([("shop-model", 2), ("shop-app", 1)]),
-            &set([])
-        ),
+        judge(&base(1, 1), &map([("shop-model", 2), ("shop-app", 1)]), &[]),
         Err(vec!["shop-model 1 -> 2".into()])
     );
     // A crate the baselines do not hold had none.
     assert_eq!(
-        judge(&base(1, 1), &map([("shop-cli", 1)]), &set([])),
+        judge(&base(1, 1), &map([("shop-cli", 1)]), &[]),
         Err(vec!["shop-cli 0 -> 1".into()])
     );
-    assert!(judge(
-        &base(1, 1),
-        &map([("shop-model", 0), ("shop-app", 1)]),
-        &set([])
-    )
-    .is_ok());
+    assert!(judge(&base(1, 1), &map([("shop-model", 0), ("shop-app", 1)]), &[]).is_ok());
 }
 
 #[test]
@@ -237,14 +228,14 @@ fn in_a_move_the_count_may_pass_between_the_step_s_crates() {
     assert!(judge(
         &base(3, 0),
         &map([("shop-model", 1), ("shop-app", 2)]),
-        &set(["shop-model", "shop-app"])
+        &[set(["shop-model", "shop-app"])]
     )
     .is_ok());
     // A crate the move removed holds none now.
     assert!(judge(
         &base(3, 0),
         &map([("shop-app", 3)]),
-        &set(["shop-model", "shop-app"])
+        &[set(["shop-model", "shop-app"])]
     )
     .is_ok());
 }
@@ -255,7 +246,7 @@ fn in_a_move_the_step_s_crates_may_not_rise_together() {
         judge(
             &base(3, 0),
             &map([("shop-model", 2), ("shop-app", 2), ("shop-cli", 1)]),
-            &set(["shop-model", "shop-app"])
+            &[set(["shop-model", "shop-app"])]
         ),
         Err(vec![
             "shop-cli 0 -> 1".into(),
@@ -275,15 +266,64 @@ fn a_renamed_file_that_changed_crate_puts_both_crates_in_the_move() {
                   M\0crates/shop-model/src/lib.rs\0";
     let renames = renamed_files(status);
     assert_eq!(renames.len(), 3);
-    let at_base = [
+    // Both moves joined `shop-app`: one pool.
+    assert_eq!(
+        moved_crates(&renames, &shop_at_base(), &shop()),
+        [set(["old-orders", "shop-app", "shop-cli"])]
+    );
+}
+
+/// The shop's crates at the base, with `old-orders`, which is gone now.
+fn shop_at_base() -> [(PathBuf, String); 4] {
+    [
         (PathBuf::from("crates/shop-model"), "shop-model".to_owned()),
         (PathBuf::from("crates/shop-app"), "shop-app".to_owned()),
         (PathBuf::from("crates/shop-cli"), "shop-cli".to_owned()),
         (PathBuf::from("crates/old-orders"), "old-orders".to_owned()),
-    ];
+    ]
+}
+
+#[test]
+fn two_independent_moves_are_two_pools() {
+    let status = "R100\0crates/shop-cli/src/args.rs\0crates/shop-app/src/args.rs\0\
+                  R095\0crates/old-orders/src/orders.rs\0crates/shop-model/src/orders.rs\0";
+    let pools = moved_crates(&renamed_files(status), &shop_at_base(), &shop());
     assert_eq!(
-        moved_crates(&renames, &at_base, &shop()),
-        set(["old-orders", "shop-app", "shop-cli"])
+        pools,
+        [
+            set(["old-orders", "shop-model"]),
+            set(["shop-app", "shop-cli"])
+        ]
+    );
+    // A drop in one pool never pays for a rise in the other.
+    let before = Baselines {
+        crates: map([("shop-cli", 1), ("old-orders", 5)]),
+        total: 6,
+    };
+    assert_eq!(
+        judge(&before, &map([("shop-app", 2), ("shop-model", 1)]), &pools),
+        Err(vec!["moved shop-app, shop-cli 1 -> 2".into()])
+    );
+}
+
+#[test]
+fn a_deleted_crate_and_a_new_crate_sharing_only_boilerplate_are_judged_apart() {
+    // `old-orders` is deleted and `shop-app` is new; git pairs their
+    // near-empty files, which moved no code.
+    let status = "R095\0crates/old-orders/Cargo.toml\0crates/shop-app/Cargo.toml\0\
+                  R100\0crates/old-orders/src/lib.rs\0crates/shop-app/src/lib.rs\0\
+                  R092\0crates/old-orders/build.rs\0crates/shop-app/build.rs\0\
+                  R100\0crates/old-orders/src/main.rs\0crates/shop-app/src/main.rs\0\
+                  R100\0crates/old-orders/src/db/mod.rs\0crates/shop-app/src/db/mod.rs\0";
+    let pools = moved_crates(&renamed_files(status), &shop_at_base(), &shop());
+    assert!(pools.is_empty(), "{pools:?}");
+    let before = Baselines {
+        crates: map([("old-orders", 4)]),
+        total: 4,
+    };
+    assert_eq!(
+        judge(&before, &map([("shop-app", 1)]), &pools),
+        Err(vec!["shop-app 0 -> 1".into()])
     );
 }
 
@@ -372,14 +412,52 @@ fn a_crate_renamed_in_place_keeps_its_baseline_under_its_new_name() {
         crates: map([("old-model", 3), ("shop-app", 1)]),
         total: 4,
     };
-    let carried = carried_baselines(&before, &renames);
+    let carried =
+        carried_baselines(&before, &renames).unwrap_or_else(|e| panic!("carrying the rows: {e}"));
     assert_eq!(carried, base(3, 1));
     // Judged under its new name, it did not rise from 0 to 3.
-    assert!(judge(&carried, &map([("shop-model", 3)]), &set([])).is_ok());
+    assert!(judge(&carried, &map([("shop-model", 3)]), &[]).is_ok());
     assert_eq!(
-        judge(&carried, &map([("shop-model", 4)]), &set([])),
+        judge(&carried, &map([("shop-model", 4)]), &[]),
         Err(vec!["shop-model 3 -> 4".into()])
     );
+}
+
+fn pair(old: &str, new: &str) -> (String, String) {
+    (old.to_owned(), new.to_owned())
+}
+
+#[test]
+fn crates_that_swap_names_each_keep_their_own_row() {
+    let swap = [
+        pair("shop-model", "shop-app"),
+        pair("shop-app", "shop-model"),
+    ];
+    let carried =
+        carried_baselines(&base(3, 1), &swap).unwrap_or_else(|e| panic!("carrying the rows: {e}"));
+    assert_eq!(carried, base(1, 3));
+}
+
+#[test]
+fn a_carry_onto_a_name_that_has_its_own_row_is_refused() {
+    let before = Baselines {
+        crates: map([("old-model", 3), ("shop-model", 1)]),
+        total: 4,
+    };
+    let renames = [pair("old-model", "shop-model")];
+    let refused = carried_baselines(&before, &renames);
+    assert!(
+        matches!(&refused, Err(AffectedError::CarryOntoRow { old, new }) if old == "old-model" && new == "shop-model"),
+        "{refused:?}"
+    );
+    // A crate with no row has nothing to carry: the new name's row stands.
+    let only_new = Baselines {
+        crates: map([("shop-model", 1)]),
+        total: 1,
+    };
+    let carried =
+        carried_baselines(&only_new, &renames).unwrap_or_else(|e| panic!("carrying the rows: {e}"));
+    assert_eq!(carried, only_new);
 }
 
 #[test]
@@ -407,6 +485,7 @@ fn the_arguments_are_read() {
             base: "abc123".into(),
             layout: LayoutRule::Full,
             baselines: None,
+            clippy_log: None,
             write_baselines: false,
         })
     );
@@ -417,9 +496,25 @@ fn the_arguments_are_read() {
             base: "main".into(),
             layout: LayoutRule::Affected,
             baselines: Some(PathBuf::from("/path/to/b.toml")),
+            clippy_log: None,
             write_baselines: true,
         })
     );
+    assert_eq!(
+        args("judge --clippy-log /path/to/c.log --baselines /path/to/b.toml --base main"),
+        Ok(Args {
+            action: Action::Judge,
+            base: "main".into(),
+            layout: LayoutRule::Full,
+            baselines: Some(PathBuf::from("/path/to/b.toml")),
+            clippy_log: Some(PathBuf::from("/path/to/c.log")),
+            write_baselines: false,
+        })
+    );
+    assert!(args("judge --base main --baselines /path/to/b.toml").is_err());
+    assert!(args("judge --base main --clippy-log /path/to/c.log").is_err());
+    assert!(args("judge --base main --baselines b --clippy-log c --layout-changes full").is_err());
+    assert!(args("run --base main --baselines b --clippy-log c").is_err());
     assert!(args("run --base main").is_err(), "run needs its baselines");
     assert!(args("print").is_err(), "a base is needed");
     assert!(args("print --base main --layout-changes some").is_err());

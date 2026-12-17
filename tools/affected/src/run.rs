@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::set::{owner, Config, FullReason, LayoutRule, Verdict, Workspace};
 
@@ -170,28 +170,56 @@ pub fn renamed_files(name_status: &str) -> Vec<(PathBuf, PathBuf)> {
     renames
 }
 
-/// The crates of a move: for each renamed file whose crate at the base
-/// (`at_base`: each crate's folder and name then) is not its crate now, both
-/// crates. Every other crate is judged alone.
+/// Files every crate has, near-empty in a new one: git pairs a deleted
+/// crate's with a new crate's, though no code moved. Never a move.
+const BOILERPLATE: [&str; 5] = ["Cargo.toml", "build.rs", "lib.rs", "main.rs", "mod.rs"];
+
+/// The pools of a move: for each renamed file whose crate at the base
+/// (`at_base`: each crate's folder and name then) is another crate now, the
+/// two crates are joined, and each group of crates joined this way is one
+/// pool, in order. A rename of a [`BOILERPLATE`] file, or from or to a file
+/// no crate holds, joins nothing. Every crate in no pool is judged alone.
 #[must_use]
 pub fn moved_crates(
     renames: &[(PathBuf, PathBuf)],
     at_base: &[(PathBuf, String)],
     ws: &Workspace,
-) -> BTreeSet<String> {
-    let mut moved = BTreeSet::new();
+) -> Vec<BTreeSet<String>> {
+    let boilerplate = |path: &Path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| BOILERPLATE.contains(&name))
+    };
+    let mut pools: Vec<BTreeSet<String>> = Vec::new();
     for (from, to) in renames {
+        if boilerplate(from) || boilerplate(to) {
+            continue;
+        }
         let left = at_base
             .iter()
             .filter(|(dir, _)| from.starts_with(dir))
             .max_by_key(|(dir, _)| dir.components().count())
-            .map(|(_, name)| name.as_str());
-        let joined = owner(ws, to).map(|krate| krate.name.as_str());
-        if left != joined {
-            moved.extend(left.into_iter().chain(joined).map(String::from));
+            .map(|(_, name)| name.clone());
+        let joined = owner(ws, to).map(|krate| krate.name.clone());
+        let (Some(left), Some(joined)) = (left, joined) else {
+            continue;
+        };
+        if left == joined {
+            continue;
         }
+        // The pools either crate is in, merged with both.
+        let mut pool: BTreeSet<String> = [left, joined].into();
+        pools.retain(|other| {
+            let meets = !other.is_disjoint(&pool);
+            if meets {
+                pool.extend(other.iter().cloned());
+            }
+            !meets
+        });
+        pools.push(pool);
     }
-    moved
+    pools.sort();
+    pools
 }
 
 /// The folders `workspace.members` lists in a root `Cargo.toml`. A pattern
@@ -235,6 +263,9 @@ pub enum Action {
     Print,
     /// Run them and judge the lint counts.
     Run,
+    /// Judge the lint counts of a clippy log the full check wrote, every
+    /// crate's; run nothing.
+    Judge,
 }
 
 /// The check's arguments.
@@ -244,41 +275,50 @@ pub struct Args {
     /// The revision the change is measured from.
     pub base: String,
     pub layout: LayoutRule,
-    /// The lint baselines file; `run` needs one.
+    /// The lint baselines file; `run` and `judge` need one.
     pub baselines: Option<PathBuf>,
-    /// After a clean run, write the measured counts into the baselines.
+    /// The full check's clippy log; `judge` needs one.
+    pub clippy_log: Option<PathBuf>,
+    /// After a passing verdict, and only then, write the measured counts
+    /// into the baselines.
     pub write_baselines: bool,
 }
 
 /// How the check is called.
 pub const USAGE: &str = "usage: affected print --base <rev> [--layout-changes full|affected]\n       \
-     affected run --base <rev> --baselines <file> [--layout-changes full|affected] [--write-baselines]";
+     affected run --base <rev> --baselines <file> [--layout-changes full|affected] [--write-baselines]\n       \
+     affected judge --clippy-log <file> --baselines <file> --base <rev> [--write-baselines]";
 
 /// Reads the arguments after the program's name.
 ///
 /// # Errors
 ///
 /// What is wrong with them, in a sentence: an unknown action or flag, a flag
-/// without its value, no base, or `run` without its baselines.
+/// without its value or not its action's, no base, or `run` or `judge`
+/// without its files.
 pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut args = args.into_iter();
     let action = match args.next().as_deref() {
         Some("print") => Action::Print,
         Some("run") => Action::Run,
+        Some("judge") => Action::Judge,
         Some(other) => return Err(format!("unknown action {other}")),
         None => return Err("no action given".to_owned()),
     };
+    let judges = action != Action::Print;
     let mut base = None;
     let mut layout = LayoutRule::Full;
     let mut baselines = None;
+    let mut clippy_log = None;
     let mut write_baselines = false;
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{flag} needs a value"));
         match flag.as_str() {
             "--base" => base = Some(value()?),
-            "--baselines" if action == Action::Run => baselines = Some(PathBuf::from(value()?)),
-            "--write-baselines" if action == Action::Run => write_baselines = true,
-            "--layout-changes" => {
+            "--baselines" if judges => baselines = Some(PathBuf::from(value()?)),
+            "--write-baselines" if judges => write_baselines = true,
+            "--clippy-log" if action == Action::Judge => clippy_log = Some(PathBuf::from(value()?)),
+            "--layout-changes" if action != Action::Judge => {
                 layout = match value()?.as_str() {
                     "full" => LayoutRule::Full,
                     "affected" => LayoutRule::Affected,
@@ -291,14 +331,18 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String
         }
     }
     let base = base.ok_or("no --base given")?;
-    if action == Action::Run && baselines.is_none() {
-        return Err("run needs --baselines".to_owned());
+    if judges && baselines.is_none() {
+        return Err("run and judge need --baselines".to_owned());
+    }
+    if action == Action::Judge && clippy_log.is_none() {
+        return Err("judge needs --clippy-log".to_owned());
     }
     Ok(Args {
         action,
         base,
         layout,
         baselines,
+        clippy_log,
         write_baselines,
     })
 }

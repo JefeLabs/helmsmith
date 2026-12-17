@@ -469,15 +469,22 @@ fn each_always_filter_names_a_test_in_its_file() {
 
 /// Whether `text` has `fn <name>(` with `#[test]` or `#[tokio::test…]` on
 /// the line right above it: not a helper, nor a test another attribute
-/// (such as a `cfg`) stands between.
+/// (such as a `cfg`) stands between. An `#[ignore]` anywhere in the
+/// attributes and comments above it makes it no test: it would not run.
 fn is_a_test(text: &str, name: &str) -> bool {
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
-    lines.windows(2).any(|pair| {
-        let declares = pair[1]
+    lines.iter().enumerate().skip(1).any(|(at, line)| {
+        let declares = line
             .strip_prefix("async ")
-            .unwrap_or(pair[1])
+            .unwrap_or(line)
             .starts_with(&format!("fn {name}("));
-        declares && (pair[0] == "#[test]" || pair[0].starts_with("#[tokio::test"))
+        let above = lines[at - 1];
+        let ignored = lines[..at]
+            .iter()
+            .rev()
+            .take_while(|l| l.starts_with("#[") || l.starts_with("//"))
+            .any(|l| l.starts_with("#[ignore"));
+        declares && !ignored && (above == "#[test]" || above.starts_with("#[tokio::test"))
     })
 }
 
@@ -489,6 +496,15 @@ fn an_always_filter_must_name_a_test_not_a_helper() {
     assert!(!is_a_test(text, "helper"));
     assert!(!is_a_test(text, "gated"));
     assert!(!is_a_test(text, "scan"));
+}
+
+#[test]
+fn an_always_filter_may_not_name_an_ignored_test() {
+    // It would run no test and pass.
+    let text = "#[ignore]\n#[test]\nfn skipped() {}\n\n#[ignore = \"slow\"]\n// The slow one.\n#[tokio::test]\nasync fn slow() {}\n\n#[test]\nfn runs() {}\n";
+    assert!(!is_a_test(text, "skipped"));
+    assert!(!is_a_test(text, "slow"));
+    assert!(is_a_test(text, "runs"));
 }
 
 #[test]
@@ -681,45 +697,64 @@ fn literal_reads(
 }
 
 /// String literals that name a path outside their crate but are not reads,
-/// as `(crate, literal, why)`. Each is reviewed.
-const NOT_READS: [(&str, &str, &str); 9] = [
+/// as `(file, literal, why)`: only that file's literal is let off, so the
+/// same text in another file is checked. Each is reviewed.
+const NOT_READS: [(&str, &str, &str); 11] = [
     (
-        "smithagents-app",
+        "crates/app/tests/agent_tools.rs",
         "README.md",
         "a file name in an agent-tools test's sample folder",
     ),
     (
-        "smithagents-app",
+        "crates/app/tests/vocabulary.rs",
         "crates/host-desktop/src",
         "read by the app's vocabulary test, which every check runs (always)",
     ),
     (
-        "smithagents-core",
+        "crates/core/src/feedback.rs",
         "platform",
         "a JSON key of a feedback report",
     ),
     (
-        "smithagents-server",
+        "crates/server/src/feedback/repo.rs",
         "README.md",
         "a file of the feedback tests' scratch repositories",
     ),
     (
-        "smithagents-server",
+        "crates/server/tests/feedback_repo.rs",
+        "README.md",
+        "a file of the feedback tests' scratch repositories",
+    ),
+    (
+        "crates/server/tests/common/feedback.rs",
         "platform",
         "a JSON key of a feedback report",
     ),
     (
-        "smithagents-server",
+        "crates/server/tests/feedback_api.rs",
+        "platform",
+        "a JSON key of a feedback report",
+    ),
+    (
+        "crates/server/tests/copy_settings.rs",
         "web",
         "a repository's name in a copy test's scratch folder",
     ),
     (
-        "smithagentsd",
+        "crates/smithagentsd/tests/daemon_process.rs",
         "tools/affected/tests/run_end_to_end.rs",
         "named by the cleared-environment scan, which every check runs (always)",
     ),
-    ("themegen", "apps", "a folder the colour scan skips"),
-    ("themegen", "platform", "a folder the colour scan skips"),
+    (
+        "tools/themegen/src/lint.rs",
+        "apps",
+        "a folder the colour scan skips",
+    ),
+    (
+        "tools/themegen/src/lint.rs",
+        "platform",
+        "a folder the colour scan skips",
+    ),
 ];
 
 /// Every path outside its own folder that a crate's code names in a string
@@ -757,9 +792,9 @@ fn every_read_from_outside_a_crate_selects_the_crate_that_reads_it() {
             for (literal, target) in literal_reads(&text, &root, file_dir, &krate.dir) {
                 if let Some(allowed) = NOT_READS
                     .iter()
-                    .find(|(name, text, _)| *name == krate.name && *text == literal)
+                    .find(|(file, text, _)| Path::new(file) == relative && *text == literal)
                 {
-                    allowed_used.insert(allowed.1);
+                    allowed_used.insert((allowed.0, allowed.1));
                     continue;
                 }
                 checked += 1;
@@ -788,10 +823,10 @@ fn every_read_from_outside_a_crate_selects_the_crate_that_reads_it() {
         checked > 10,
         "only {checked} reads from outside a crate were found"
     );
-    let stale: Vec<&str> = NOT_READS
+    let stale: Vec<(&str, &str)> = NOT_READS
         .iter()
-        .map(|(_, literal, _)| *literal)
-        .filter(|literal| !allowed_used.contains(literal))
+        .map(|(file, literal, _)| (*file, *literal))
+        .filter(|entry| !allowed_used.contains(entry))
         .collect();
     assert!(
         stale.is_empty(),
