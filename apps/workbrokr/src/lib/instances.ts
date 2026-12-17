@@ -216,6 +216,28 @@ export function processGone(by: StepBy): boolean {
 }
 
 /**
+ * The process `by`, which holds a step or a hold on a lease expiring at `expires`, is gone: its
+ * pid is dead, or its start time no longer matches and the lease is past its expiry. A start time
+ * that reads differently alone (a clock stepped under a live process) never counts before then.
+ */
+export function ownerGone(by: StepBy, expires: string, at: Date = new Date()): boolean {
+  if (!isAlive(by.pid)) return true;
+  return processGone(by) && Date.parse(expires) < at.getTime();
+}
+
+/**
+ * The instance's step belongs to a command that is gone, by `ownerGone`. A step recorded with no
+ * process (a `starting` lease from before steps recorded one) is judged by the lease's owner.
+ */
+export function stepGone(lease: Lease, at: Date = new Date()): boolean {
+  const info = lease.instance;
+  if (!info || info.step === null) return false;
+  const by =
+    info.stepBy ?? (info.state === 'starting' ? { pid: lease.owner.pid, started: '' } : null);
+  return by !== null && ownerGone(by, lease.expires, at);
+}
+
+/**
  * The process holding a slot to purge it (retire) is gone, by the rule a dead start is judged by:
  * its pid is dead, or its start time no longer matches and the hold is past its hours. A start
  * time that reads differently alone (a clock stepped under a live process) never counts.

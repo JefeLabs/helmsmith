@@ -392,15 +392,24 @@ export class Registry {
   }
 
   /**
-   * Releases an instance's lease in one read and write, only while `holds(instance)` is true.
+   * Releases an instance's lease in one read and write, only while `holds(instance)` is true, and
+   * with `clearSlotUse` removes its slot's record of use when that record is `clearSlotUse`'s.
    * Returns whether it did; false (nothing written) when the lease is gone or `holds` says no.
    */
-  releaseInstanceIf(leaseId: string, holds: (info: InstanceInfo) => boolean): boolean {
+  releaseInstanceIf(
+    leaseId: string,
+    holds: (info: InstanceInfo) => boolean,
+    o: { clearSlotUse?: string } = {},
+  ): boolean {
     return this.update((r) => {
       const i = r.leases.findIndex((x) => x.id === leaseId);
-      const info = r.leases[i]?.instance;
-      if (!info || !holds(info)) return false;
+      const l = r.leases[i];
+      if (!l?.instance || !holds(l.instance)) return false;
       r.leases.splice(i, 1);
+      if (o.clearSlotUse !== undefined)
+        r.slotsUsed = (r.slotsUsed ?? []).filter(
+          (u) => !(u.project === l.project && u.slot === l.value && u.by === o.clearSlotUse),
+        );
       return true;
     });
   }

@@ -34,6 +34,7 @@ import {
   sameStep,
   serviceFolder,
   stackServices,
+  stepGone,
   stopInstance,
   thisProcess,
 } from './instances.js';
@@ -951,7 +952,8 @@ export interface StackDownResult {
  * Stop an instance and free its slot. With `purge`, the slot's data is removed while the slot is
  * still held, then its record of use is cleared; a failed purge keeps that record (so the slot's
  * next holder purges) and is thrown once the slot is released. An instance that is not running
- * is no error; with `purge`, the slot it last used is still cleared when no one holds it now.
+ * is no error; with `purge`, the slot it last used is still cleared when no one holds it now. An
+ * instance another live command is stopping (a down, a reap, a purge) is INSTANCE_BUSY.
  */
 export async function stackDown(
   ctx: Ctx,
@@ -959,6 +961,47 @@ export async function stackDown(
 ): Promise<StackDownResult> {
   const env = o.env ?? process.env;
   return withMasking(ctx, env, (c) => down(c, o, env));
+}
+
+/** INSTANCE_STOPPING: another command took over the stop of `name` from this down. */
+const stopTakenOver = (name: string) =>
+  new WorkkitError(
+    'INSTANCE_STOPPING',
+    `the stop of ${name} was taken over by another command meanwhile (one that took this \`work stack down\` for gone); this down purged no more and left the slot to it`,
+    { instance: name },
+  );
+
+/**
+ * The steps of a down after it took the instance (`stopping`, its step this process's): the
+ * check before each purge, and the release, each in one update that holds only while the stop is
+ * still this down's. The release also clears the slot's record when the slot was purged.
+ */
+function ownStop(ctx: Ctx, lease: Lease, me: StepBy) {
+  const name = (lease.instance as InstanceInfo).name;
+  const slot = lease.value as number;
+  const ours = (i: InstanceInfo) => i.state === 'stopping' && ownStep(i, me);
+  let lost = false;
+  return {
+    /** Before each purge: throws INSTANCE_STOPPING once the stop is not this down's. */
+    beforePurge: () => {
+      if (
+        ctx.registry.patchInstanceIf(lease.id, ours, {
+          instance: { step: `Clearing slot ${slot}` },
+        })
+      )
+        return;
+      lost = true;
+      throw stopTakenOver(name);
+    },
+    /** Frees the slot, and clears its record when `purged`; false once the stop is not this down's. */
+    release: (purged: boolean): boolean =>
+      !lost &&
+      ctx.registry.releaseInstanceIf(
+        lease.id,
+        ours,
+        purged ? { clearSlotUse: instanceEffort(name) } : {},
+      ),
+  };
 }
 
 async function down(
@@ -969,51 +1012,50 @@ async function down(
   const m = ctx.manifest;
   const name = o.instance;
   checkInstanceName(name);
-  const lease = ctx.registry.instanceLease(m.project, name);
-  if (!lease) return purgeInstanceLastSlot(ctx, name, Boolean(o.purge), base);
-  const slot = lease.value as number;
-  // the stop is recorded first, in one update, so an up or a restart running meanwhile writes
-  // nothing more and stops what it spawns; a command killed part way is taken over
-  let stopping: Lease;
-  try {
-    stopping = ctx.registry.patchInstance(lease.id, {
-      state: 'stopping',
-      step: 'Stopping',
-      stepBy: thisProcess(),
-    });
-  } catch (err) {
-    // another down released it meanwhile
-    if (err instanceof WorkkitError && err.code === 'LEASE_NOT_FOUND')
-      return purgeInstanceLastSlot(ctx, name, Boolean(o.purge), base);
-    throw err;
+  const me = thisProcess();
+  // the stop is taken in one update, so an up or a restart running meanwhile writes nothing more
+  // and stops what it spawns; a stop whose command is gone is taken over, one whose command lives
+  // is refused
+  let stopping: Lease | undefined;
+  while (!stopping) {
+    const lease = ctx.registry.instanceLease(m.project, name);
+    if (!lease) return purgeInstanceLastSlot(ctx, name, Boolean(o.purge), base);
+    const was = lease.instance as InstanceInfo;
+    if (was.state === 'stopping' && !stepGone(lease))
+      throw instanceBusy(name, was.step ?? 'Stopping');
+    // changed meanwhile: looked at again
+    stopping = ctx.registry.patchInstanceIf(
+      lease.id,
+      (i) =>
+        was.state === 'stopping'
+          ? i.state === 'stopping' && sameStep(i, was)
+          : i.state !== 'stopping',
+      { instance: { state: 'stopping', step: 'Stopping', stepBy: me } },
+    );
   }
+  const slot = stopping.value as number;
+  const own = ownStop(ctx, stopping, me);
   let purged: number | null = null;
-  let purgeSkipped: string | null = null;
   try {
     const env = instanceEnv(m, stopping, base);
     await stopInstance(ctx, stopping, env);
     if (o.purge) {
-      // purged only while this lease still holds the slot: once another down released it, the
-      // slot may be someone else's
-      const held = ctx.registry.patchInstanceIf(lease.id, () => true, {
-        instance: { step: `Clearing slot ${slot}` },
-      });
-      if (held) {
-        purgeSlot(ctx, { slot, at: stopping.instance as InstanceInfo, env, log: ctx.log });
-        ctx.registry.clearSlotUse(m.project, slot, instanceEffort(name));
-        purged = slot;
-      } else
-        purgeSkipped = `its lease of slot ${slot} was released meanwhile (another \`work stack down\`)`;
+      const at = stopping.instance as InstanceInfo;
+      purgeSlot(ctx, { slot, at, env, log: ctx.log, before: own.beforePurge });
+      purged = slot;
     }
-  } finally {
-    ctx.registry.release(lease.id);
+  } catch (err) {
+    // a failed stop or purge still frees the slot while it is this down's; the record is kept
+    own.release(false);
+    throw err;
   }
+  if (!own.release(purged !== null)) throw stopTakenOver(name);
   return {
     instance: name,
     stopped: true,
     slot,
     purged,
-    purgeSkipped,
+    purgeSkipped: null,
     message: `${name} stopped; slot ${slot} is free.${purgedSentence(purged)}`,
   };
 }
@@ -1045,6 +1087,7 @@ async function purgeInstanceLastSlot(
     message: `${name} was not running.${purgedSentence(o.purged ?? null)}`,
   });
   if (!purge) return result(null);
+  const me = thisProcess();
   const by = instanceEffort(name);
   const use = (ctx.registry.read().slotsUsed ?? []).find(
     (u) => u.project === m.project && u.by === by,
@@ -1058,21 +1101,26 @@ async function purgeInstanceLastSlot(
     stateDir: use.stateDir ?? join(ctx.home, 'instances', m.project, name),
     state: 'stopping',
     step: `Clearing slot ${slot}`,
-    stepBy: thisProcess(),
+    stepBy: me,
     idleHours: m.expiry.slotHours,
   });
   if (!held) return result(slot, { skipped: `slot ${slot} is held now` });
-  try {
-    const ports = portsForSlot(m, slot);
-    if (await anyPortAnswers(ports))
-      return result(slot, { skipped: `slot ${slot}'s ports answer` });
-    const vars = slotVars(m, { slot, ports, worktree: at.root, repos: at.repos });
-    purgeSlot(ctx, { slot, at, env: { ...base, ...vars }, log: ctx.log });
-    ctx.registry.clearSlotUse(m.project, slot, by);
-    return result(slot, { purged: slot });
-  } finally {
-    ctx.registry.release(held.id);
+  // the hold is a stop of this instance: each purge, and the release, only while it is this one's
+  const own = ownStop(ctx, held, me);
+  const ports = portsForSlot(m, slot);
+  if (await anyPortAnswers(ports)) {
+    if (!own.release(false)) throw stopTakenOver(name);
+    return result(slot, { skipped: `slot ${slot}'s ports answer` });
   }
+  try {
+    const vars = slotVars(m, { slot, ports, worktree: at.root, repos: at.repos });
+    purgeSlot(ctx, { slot, at, env: { ...base, ...vars }, log: ctx.log, before: own.beforePurge });
+  } catch (err) {
+    own.release(false);
+    throw err;
+  }
+  if (!own.release(true)) throw stopTakenOver(name);
+  return result(slot, { purged: slot });
 }
 
 export interface StackReapResult {

@@ -1602,6 +1602,76 @@ describe('stackUp', () => {
       expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
     });
 
+    it('a second down while a live down purges is INSTANCE_BUSY and changes nothing', async () => {
+      setUp(withPurge({ db: 'echo db >> "$PURGE_LOG"', web: 'echo web >> "$PURGE_LOG"' }));
+      const purgeLog = join(f.dir, 'purge.log');
+      const env = { ...process.env, PURGE_LOG: purgeLog };
+      await stackUp(ctx, { ...upA, env });
+      let second: Promise<unknown> | undefined;
+      let stepThen: string | null | undefined;
+      // a caller's retry lands while the first down purges web: the first is alive
+      ctx.log = (line) => {
+        if (second || line !== 'slot 1: purging web') return;
+        second = stackDown(ctx, { instance: 'unit-a-branch', env });
+        second.catch(() => {});
+        stepThen = leaseOf('unit-a-branch').instance?.step;
+      };
+      const d = await stackDown(ctx, { instance: 'unit-a-branch', purge: true, env });
+      const err = await rejection(second as Promise<unknown>);
+      expect([err.code, exitCodeFor(err.code), err.details]).toEqual([
+        'INSTANCE_BUSY',
+        2,
+        { instance: 'unit-a-branch', step: 'Clearing slot 1' },
+      ]);
+      // the retry took nothing: the first down kept its step, purged both and freed the slot
+      expect(stepThen).toBe('Clearing slot 1');
+      expect(readFileSync(purgeLog, 'utf8')).toBe('web\ndb\n');
+      expect([d.stopped, d.purged, d.purgeSkipped]).toEqual([true, 1, null]);
+      expect(runner.stopped).toHaveLength(1);
+      expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
+      expect(ctx.registry.slotUse('shop', 1)).toBeUndefined();
+    });
+
+    it('a down whose stop another command takes over meanwhile purges no more, frees nothing and fails INSTANCE_STOPPING', async () => {
+      setUp(withPurge({ db: 'echo db >> "$PURGE_LOG"', web: 'echo web >> "$PURGE_LOG"' }));
+      const purgeLog = join(f.dir, 'purge.log');
+      const env = { ...process.env, PURGE_LOG: purgeLog };
+      await stackUp(ctx, { ...upA, env });
+      // a command in another process, taking this down for gone, takes the stop over once web is purged
+      ctx.log = (line) => {
+        if (line === 'slot 1: purging web')
+          ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
+            step: 'Stopping',
+            stepBy: { pid: process.pid, started: 'another down' },
+          });
+      };
+      const err = await rejection(stackDown(ctx, { instance: 'unit-a-branch', purge: true, env }));
+      expect([err.code, exitCodeFor(err.code)]).toEqual(['INSTANCE_STOPPING', 2]);
+      expect(readFileSync(purgeLog, 'utf8')).toBe('web\n');
+      // the lease and the slot's record are the other command's to finish
+      expect(leaseOf('unit-a-branch').instance?.stepBy?.started).toBe('another down');
+      expect(ctx.registry.slotUse('shop', 1)).toMatchObject({ by: 'instance:unit-a-branch' });
+    });
+
+    it('a down killed part way: the next down takes it over, purges and frees the slot', async () => {
+      setUp(withPurge({ db: 'echo db >> "$PURGE_LOG"' }));
+      const purgeLog = join(f.dir, 'purge.log');
+      const env = { ...process.env, PURGE_LOG: purgeLog };
+      await stackUp(ctx, { ...upA, env });
+      distinctPids('unit-a-branch');
+      ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
+        state: 'stopping',
+        step: 'Clearing slot 1',
+        stepBy: { pid: dead, started: 'gone' },
+      });
+      const d = await stackDown(ctx, { instance: 'unit-a-branch', purge: true, env });
+      expect([d.stopped, d.slot, d.purged, d.purgeSkipped]).toEqual([true, 1, 1, null]);
+      expect(runner.stopped.at(-1)).toEqual({ db: 1001, api: 1002, web: 1003 });
+      expect(readFileSync(purgeLog, 'utf8')).toBe('db\n');
+      expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
+      expect(ctx.registry.slotUse('shop', 1)).toBeUndefined();
+    });
+
     it('a step whose pid now belongs to another process is stale', async () => {
       await stackUp(ctx, { ...upA });
       ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
@@ -1745,31 +1815,25 @@ describe('stackUp', () => {
       expect(runner.signalOnly.at(-1)).toBe(true);
     });
 
-    it('down --purge whose lease another down released meanwhile skips the purge and says so', async () => {
+    it('down --purge whose lease was released under it purges nothing and fails INSTANCE_STOPPING', async () => {
       setUp(withPurge({ db: 'echo purged >> "$PURGE_LOG"' }));
       const purgeLog = join(f.dir, 'purge.log');
       const env = { ...process.env, PURGE_LOG: purgeLog };
       await stackUp(ctx, { ...upA, env });
       let once = false;
-      // another down releases unit-a while this one stops it, and unit-b takes the slot
+      // a command that took this down for gone releases unit-a while it stops, and unit-b takes the slot
       runner.afterStop = async () => {
         if (once) return;
         once = true;
         ctx.registry.release(leaseOf('unit-a-branch').id);
         await stackUp(ctx, { ...upB, env });
       };
-      const d = await stackDown(ctx, { instance: 'unit-a-branch', purge: true, env });
-      expect(d).toEqual({
-        instance: 'unit-a-branch',
-        stopped: true,
-        slot: 1,
-        purged: null,
-        purgeSkipped: 'its lease of slot 1 was released meanwhile (another `work stack down`)',
-        message: 'unit-a-branch stopped; slot 1 is free.',
-      });
+      const err = await rejection(stackDown(ctx, { instance: 'unit-a-branch', purge: true, env }));
+      expect(err.code).toBe('INSTANCE_STOPPING');
       // the one purge is unit-b's own, of the data unit-a left, before it started
       expect(readFileSync(purgeLog, 'utf8')).toBe('purged\n');
       expect(leaseOf('unit-b-branch')).toMatchObject({ value: 1, instance: { state: 'running' } });
+      expect(ctx.registry.slotUse('shop', 1)).toMatchObject({ by: 'instance:unit-b-branch' });
     });
 
     it('a second up of an instance a down takes meanwhile answers with it as it is now', async () => {
