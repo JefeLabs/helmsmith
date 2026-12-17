@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { Git, loadManifest, type Manifest, serviceModes, WorkkitError } from '../core/index.js';
 
@@ -17,7 +17,7 @@ export interface RepoPlace {
 /**
  * `repos` from --repos wins per key; else <dirname(mainRoot)>/<name>. Unknown keys and relative paths: USAGE.
  * Every folder that exists is returned as its real path (realpathSync), as Git.root() returns the root;
- * an absent one as given, with present: false.
+ * an absent one (or a path that is not a directory) as given, with present: false.
  */
 export function resolveStackFolders(
   m: Manifest,
@@ -38,7 +38,7 @@ export function resolveStackFolders(
   const places = Object.entries(declared).map(([key, name]): RepoPlace => {
     const given = Object.hasOwn(repos, key) ? repos[key] : undefined;
     const folder = given ?? join(dirname(mainRoot), name);
-    const present = existsSync(folder);
+    const present = statSync(folder, { throwIfNoEntry: false })?.isDirectory() === true;
     return { key, name, folder: present ? realpathSync(folder) : folder, present };
   });
   const folders = { root, repos: Object.fromEntries(places.map((p) => [p.key, p.folder])) };
@@ -58,13 +58,13 @@ export function parseReposArg(json: string): Record<string, string> {
   }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
     throw new WorkkitError('USAGE', '--repos must be a JSON object of key to absolute folder');
-  const repos: Record<string, string> = {};
-  for (const [key, folder] of Object.entries(raw)) {
+  const entries = Object.entries(raw);
+  for (const [key, folder] of entries) {
     if (typeof folder !== 'string' || !isAbsolute(folder))
       throw new WorkkitError('USAGE', `--repos gives "${key}" no absolute folder`);
-    repos[key] = folder;
   }
-  return repos;
+  // own data properties, so a "__proto__" key survives and is refused as undeclared later
+  return Object.fromEntries(entries) as Record<string, string>;
 }
 
 export interface StackDescription {

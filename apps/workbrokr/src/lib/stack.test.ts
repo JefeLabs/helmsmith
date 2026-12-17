@@ -29,7 +29,8 @@ const makeStackFixture = (): StackFixture => {
 const savedHome = process.env.HELMSMITH_HOME;
 
 afterEach(() => {
-  process.env.HELMSMITH_HOME = savedHome;
+  if (savedHome === undefined) delete process.env.HELMSMITH_HOME;
+  else process.env.HELMSMITH_HOME = savedHome;
   for (const f of fixtures.splice(0)) f.cleanup();
 });
 
@@ -73,6 +74,13 @@ describe('describeStack', () => {
     expect(d.repositories[0]).toMatchObject({ key: 'api', present: false });
     expect(d.repositories[1]).toMatchObject({ key: 'web', present: true });
   });
+  it('a plain file where a repository should be is listed as absent', async () => {
+    const f = makeStackFixture();
+    const file = join(f.dir, 'a-file');
+    writeFileSync(file, 'not a folder');
+    const d = await describeStack({ cwd: f.meta, repos: { api: file } });
+    expect(d.repositories[0]).toMatchObject({ key: 'api', folder: file, present: false });
+  });
   it('writes nothing: HELMSMITH_HOME is not even made', async () => {
     const f = makeStackFixture();
     const home = join(f.dir, 'no-home');
@@ -94,5 +102,22 @@ describe('describeStack', () => {
     );
     expect(err.code).toBe('USAGE');
     expect(err.message).toBe('--repos names "docs", which stack.repos does not declare');
+  });
+  it('resolveStackFolders refuses a relative folder', () => {
+    const m = validateManifest(stackManifest);
+    const err = refusal(() =>
+      resolveStackFolders(m, '/path/to/shop-meta', '/path/to/shop-meta', { api: 'rel/path' }),
+    );
+    expect(err.code).toBe('USAGE');
+  });
+  it('a "__proto__" key is refused as undeclared, not dropped', () => {
+    const m = validateManifest(stackManifest);
+    const repos = parseReposArg('{"__proto__":"/path/to/x"}');
+    expect(Object.keys(repos)).toEqual(['__proto__']);
+    const err = refusal(() =>
+      resolveStackFolders(m, '/path/to/shop-meta', '/path/to/shop-meta', repos),
+    );
+    expect(err.code).toBe('USAGE');
+    expect(err.message).toBe('--repos names "__proto__", which stack.repos does not declare');
   });
 });
