@@ -18,12 +18,12 @@ use tokio::time::Instant;
 
 use super::back::{
     bring_back, call_answer, forget_secrets, locked_call, locked_call_until, remove_secrets,
-    LockedUntil,
+    Brought, LockedUntil,
 };
 use super::create::{git_args, is_gone, remove_sandbox, start_args, stop_args};
 use super::env::SbxConfig;
 use super::name::{is_sandbox_name, sandbox_name};
-use super::others::{bring_back_others, inside_clone};
+use super::others::{bring_back_others_at_close, clone_is_gone, inside_clone};
 use super::runner::{call_sbx, SbxCall, SbxCallError, SbxOut, SbxOutput, SBX_CALL_FOR};
 use super::state::{self, AgentFile};
 use crate::git::{is_commit_id, HostGit};
@@ -58,6 +58,26 @@ pub fn held_not_copied(branch: &str) -> String {
     format!("This agent's sandbox holds commits that are not on this computer's {branch}, and they could not be copied here. Close it and discard them only if you do not need them.")
 }
 
+/// [`HELD_UNCOMMITTED`] for the copy `repo` of another repository of the
+/// set.
+#[must_use]
+pub fn held_uncommitted_in(repo: &str) -> String {
+    format!("This agent's sandbox holds changes in {repo} that are not committed, and they are lost when it is closed. Send it a message to commit them, or close it and discard them.")
+}
+
+/// [`held_commits`] for the copy `repo` of another repository of the set,
+/// whose ref is in that repository.
+#[must_use]
+pub fn held_commits_in(branch: &str, repo: &str, name: &str) -> String {
+    format!("This agent's sandbox holds commits in {repo} that are not on this computer's {branch}. They are under refs/sandboxes/{name}/{branch} there until the agent is closed. Close it and discard them only if you do not need them.")
+}
+
+/// [`held_not_copied`] for the copy `repo` of another repository of the set.
+#[must_use]
+pub fn held_not_copied_in(branch: &str, repo: &str) -> String {
+    format!("This agent's sandbox holds commits in {repo} that are not on this computer's {branch}, and they could not be copied here. Close it and discard them only if you do not need them.")
+}
+
 fn cannot_ask() -> Undelivered {
     Undelivered::Held(CANNOT_ASK.to_owned())
 }
@@ -78,12 +98,41 @@ enum Inside {
 }
 
 /// One repository of the agent's sandbox, as the question asks it: its
-/// copy's folder inside the sandbox, its folder on this computer, and its
-/// branch there.
+/// copy's folder inside the sandbox, its folder on this computer, its branch
+/// there, and the copy's name for another repository of the set (`None` for
+/// the agent's own).
 struct Asked {
     inside: PathBuf,
     repository: PathBuf,
     branch: String,
+    copy: Option<String>,
+}
+
+impl Asked {
+    /// Changes that are not committed: said as today for the agent's own
+    /// repository, naming the copy for another.
+    fn uncommitted(&self) -> Undelivered {
+        Undelivered::Held(match &self.copy {
+            None => HELD_UNCOMMITTED.to_owned(),
+            Some(copy) => held_uncommitted_in(copy),
+        })
+    }
+
+    /// Commits the branch lacks, kept under the sandbox `name`'s ref.
+    fn commits(&self, name: &str) -> Undelivered {
+        Undelivered::Held(match &self.copy {
+            None => held_commits(&self.branch, name),
+            Some(copy) => held_commits_in(&self.branch, copy, name),
+        })
+    }
+
+    /// Commits the branch lacks that could not be copied here.
+    fn not_copied(&self) -> Undelivered {
+        Undelivered::Held(match &self.copy {
+            None => held_not_copied(&self.branch),
+            Some(copy) => held_not_copied_in(&self.branch, copy),
+        })
+    }
 }
 
 /// The repositories of the agent's sandbox, in the order they are asked:
@@ -94,11 +143,13 @@ fn asked_in_order(state: &AgentFile, repository: &Path, branch: &str) -> Vec<Ask
         inside: repository.to_path_buf(),
         repository: repository.to_path_buf(),
         branch: branch.to_owned(),
+        copy: None,
     };
     let others = state.others.iter().map(|other| Asked {
         inside: inside_clone(&other.name),
         repository: other.repository.clone(),
         branch: other.branch.clone(),
+        copy: Some(other.name.clone()),
     });
     std::iter::once(own).chain(others).collect()
 }
@@ -138,7 +189,7 @@ async fn inside(
 /// removal, which deletes them.
 async fn asked_of_every_ref(config: &SbxConfig, name: &str, order: &[Asked]) -> Undelivered {
     for asked in order {
-        let answer = asked_of_the_refs(config, &asked.repository, name, &asked.branch).await;
+        let answer = asked_of_the_refs(config, asked, name).await;
         if answer != Undelivered::Nothing {
             return answer;
         }
@@ -146,18 +197,15 @@ async fn asked_of_every_ref(config: &SbxConfig, name: &str, order: &[Asked]) -> 
     Undelivered::Nothing
 }
 
-/// What only the refs fetched into `repository` from the sandbox `name`
-/// hold of `branch`.
-async fn asked_of_the_refs(
-    config: &SbxConfig,
-    repository: &Path,
-    name: &str,
-    branch: &str,
-) -> Undelivered {
+/// What only the refs fetched into `asked`'s repository from the sandbox
+/// `name` hold of its branch: commits when `refs/sandboxes/<name>/<branch>`
+/// is neither the branch's commit nor one of its ancestors.
+async fn asked_of_the_refs(config: &SbxConfig, asked: &Asked, name: &str) -> Undelivered {
     let env = config.env.call_env(&[]);
-    let Ok(host) = HostGit::open(repository, Some(env.as_slice())).await else {
+    let Ok(host) = HostGit::open(&asked.repository, Some(env.as_slice())).await else {
         return cannot_ask();
     };
+    let branch = asked.branch.as_str();
     match host
         .ref_commit(&format!("refs/sandboxes/{name}/{branch}"))
         .await
@@ -165,71 +213,111 @@ async fn asked_of_the_refs(
         Ok(None) => Undelivered::Nothing,
         Ok(Some(tip)) => match host.is_on_branch(&tip, branch).await {
             Ok(true) => Undelivered::Nothing,
-            Ok(false) => Undelivered::Held(held_commits(branch, name)),
+            Ok(false) => asked.commits(name),
             Err(_) => cannot_ask(),
         },
         Err(_) => cannot_ask(),
     }
 }
 
-/// What is left before `until` for one call inside, at most an ordinary
-/// call's bound; `None` when nothing is left.
-fn left_for_a_call(until: Instant) -> Option<Duration> {
-    let left = until
-        .saturating_duration_since(Instant::now())
-        .min(SBX_CALL_FOR);
+/// What is left before `until` for one call inside, at most `most`; `None`
+/// when nothing is left.
+fn left_for_a_call(until: Instant, most: Duration) -> Option<Duration> {
+    let left = until.saturating_duration_since(Instant::now()).min(most);
     (!left.is_zero()).then_some(left)
 }
 
-/// With the sandbox running and its branches brought here: whether the copy
-/// of `asked` inside holds changes that are not committed, then whether its
-/// head is on that repository's branch on this computer. Each call has what
-/// is left before `until`, and one with nothing left is not made.
+/// With the sandbox running and its branches brought here, whether the copy
+/// of `asked` inside holds work this computer lacks; the first of these that
+/// holds decides:
+/// - changes that are not committed (`git status --porcelain`);
+/// - a head, or a tip of its branch inside, whose commits that repository's
+///   branch here lacks (both read by one `git rev-parse`);
+/// - a way back that failed at this close (`not_copied`);
+/// - its waiting ref ([`asked_of_the_refs`]).
+///
+/// Another repository's clone that is gone answers from its refs. Each call
+/// inside has what is left before `until`, at most
+/// [`SbxConfig::asked_call_for`]; one with nothing left is not made, and one
+/// that is cut cannot ask.
 async fn asked_inside(
     file: &Path,
     config: &SbxConfig,
     name: &str,
-    asked: &Asked,
+    (asked, not_copied): (&Asked, bool),
     until: Instant,
 ) -> Undelivered {
-    let (folder, branch) = (asked.inside.as_path(), asked.branch.as_str());
-    let Some(left) = left_for_a_call(until) else {
+    let folder = asked.inside.as_path();
+    let Some(left) = left_for_a_call(until, config.asked_call_for) else {
         return cannot_ask();
     };
     let status = ["status", "--porcelain"];
     match inside(file, config, name, folder, &status, (STATUS_MAX, left)).await {
         Inside::Said(said) if said.is_empty() => {}
-        Inside::Said(_) | Inside::Much => return Undelivered::Held(HELD_UNCOMMITTED.to_owned()),
-        Inside::Failed => return cannot_ask(),
+        Inside::Said(_) | Inside::Much => return asked.uncommitted(),
+        Inside::Failed => {
+            return match &asked.copy {
+                Some(copy) if clone_is_gone(file, config, name, copy).await => {
+                    asked_of_the_refs(config, asked, name).await
+                }
+                _ => cannot_ask(),
+            };
+        }
     }
-    let Some(left) = left_for_a_call(until) else {
+    let Some(left) = left_for_a_call(until, config.asked_call_for) else {
         return cannot_ask();
     };
-    let head = ["rev-parse", "HEAD"];
-    let Inside::Said(said) = inside(file, config, name, folder, &head, (HEAD_MAX, left)).await
+    let tip = format!("refs/heads/{}^{{commit}}", asked.branch);
+    let heads = ["rev-parse", "HEAD", tip.as_str()];
+    let Inside::Said(said) = inside(file, config, name, folder, &heads, (HEAD_MAX, left)).await
     else {
-        return cannot_ask();
+        return if not_copied {
+            asked.not_copied()
+        } else {
+            cannot_ask()
+        };
     };
-    let head = String::from_utf8_lossy(&said).trim().to_owned();
-    if !is_commit_id(&head) {
+    let said = String::from_utf8_lossy(&said);
+    let commits: Vec<&str> = said.lines().map(str::trim).collect();
+    if commits.len() != 2 || !commits.iter().all(|commit| is_commit_id(commit)) {
         return cannot_ask();
     }
+    match held_by_the_commits(config, asked, name, &commits).await {
+        Undelivered::Nothing if not_copied => asked.not_copied(),
+        Undelivered::Nothing => asked_of_the_refs(config, asked, name).await,
+        held => held,
+    }
+}
+
+/// Whether any of `commits` (read inside the copy of `asked`) is one that
+/// repository's branch here lacks: its commits, when the sandbox `name`'s
+/// ref is at it, else commits that could not be copied.
+async fn held_by_the_commits(
+    config: &SbxConfig,
+    asked: &Asked,
+    name: &str,
+    commits: &[&str],
+) -> Undelivered {
     let env = config.env.call_env(&[]);
     let Ok(host) = HostGit::open(&asked.repository, Some(env.as_slice())).await else {
         return cannot_ask();
     };
-    match host.is_on_branch(&head, branch).await {
-        Ok(true) => Undelivered::Nothing,
-        Ok(false) => {
-            let ours = format!("refs/sandboxes/{name}/{branch}");
-            match host.ref_commit(&ours).await {
-                Ok(Some(copied)) if copied == head => Undelivered::Held(held_commits(branch, name)),
-                Ok(_) => Undelivered::Held(held_not_copied(branch)),
-                Err(_) => cannot_ask(),
+    let branch = asked.branch.as_str();
+    for commit in commits {
+        match host.is_on_branch(commit, branch).await {
+            Ok(true) => {}
+            Ok(false) => {
+                let ours = format!("refs/sandboxes/{name}/{branch}");
+                return match host.ref_commit(&ours).await {
+                    Ok(Some(copied)) if copied == *commit => asked.commits(name),
+                    Ok(_) => asked.not_copied(),
+                    Err(_) => cannot_ask(),
+                };
             }
+            Err(_) => return cannot_ask(),
         }
-        Err(_) => cannot_ask(),
     }
+    Undelivered::Nothing
 }
 
 /// The question's steps, which start the sandbox (`started` says that a start
@@ -285,12 +373,15 @@ async fn ask(
         }
         _ => return cannot_ask(),
     }
-    bring_back(file, config, locks, paths, id, state, false).await;
-    // What the others' way back says is not said: the answer says what is
-    // held.
-    bring_back_others(file, config, locks, paths, id, state).await;
-    for asked in &order {
-        let answer = asked_inside(file, config, &state.name, asked, until).await;
+    // What the ways back say is not said: the answer says what is held. A
+    // way back that failed holds its repository.
+    let (own, _) = bring_back(file, config, locks, paths, id, state, false).await;
+    let others = bring_back_others_at_close(file, config, locks, paths, id, state).await;
+    let brought: Vec<Brought> = std::iter::once(own).chain(others).collect();
+    for (at, asked) in order.iter().enumerate() {
+        // A repository with no way back of its own counts as one that failed.
+        let not_copied = brought.get(at).is_none_or(|b| *b == Brought::NotCopied);
+        let answer = asked_inside(file, config, &state.name, (asked, not_copied), until).await;
         if answer != Undelivered::Nothing {
             return answer;
         }
@@ -301,22 +392,24 @@ async fn ask(
 /// Asks the agent's sandbox whether it holds work this computer lacks, as a
 /// close does before the agent is closed: the sandbox is started, the
 /// branch brought here and then each other repository's
-/// ([`bring_back_others`], whose sentences are not said), `git status
-/// --porcelain` and `git rev-parse HEAD` asked inside each copy, the agent's
-/// own first, each against that repository's branch on this computer (the
-/// first copy that holds work decides the answer), and the sandbox is always
-/// stopped again when the question started it. A sandbox sbx no longer has
-/// is answered from the refs fetched from it, in every repository in the
-/// same order. A file that is missing, does not read or names another
-/// sandbox, a step that fails, and a time-out, all give [`CANNOT_ASK`]; a
-/// folder agent holds nothing, and no call is made for it.
+/// (`bring_back_others_at_close`: no sentence said, each `remade` kept),
+/// then each copy asked (`asked_inside`), the agent's own first, against
+/// that repository's branch on this computer: its changes that are not
+/// committed, its head and its branch's tip inside, a way back that failed,
+/// and its waiting ref. The first copy that holds work decides the answer;
+/// the agent's own says today's sentences and another names its copy. The
+/// sandbox is always stopped again when the question started it. A sandbox
+/// sbx no longer has is answered from the refs fetched from it, in every
+/// repository in the same order. A file that is missing, does not read or
+/// names another sandbox, a step that fails, and a time-out, all give
+/// [`CANNOT_ASK`]; a folder agent holds nothing, and no call is made for it.
 ///
 /// One deadline bounds it all: now plus [`SbxConfig::undelivered_for`] (20 s
 /// in production). Each step is given what is left of it (the repository
-/// lock's wait, the start's call, each call inside), the ways back are cut
-/// by it, and a step with nothing left is not made:
-/// the question answers [`CANNOT_ASK`] having started and stopped nothing it
-/// has not made. The one exception is the stop of a sandbox the question
+/// lock's wait, the start's call, each call inside, which also has at most
+/// [`SbxConfig::asked_call_for`]), the ways back are cut by it, and a step
+/// with nothing left is not made: the question answers [`CANNOT_ASK`] having
+/// started and stopped nothing it has not made. The one exception is the stop of a sandbox the question
 /// started: it is never skipped for lack of time, and, as nothing is shutting
 /// down, it is an ordinary sbx call: it is given what is left of the deadline
 /// or [`SBX_CALL_FOR`] (30 s), whichever is more, for its wait for the
@@ -510,6 +603,22 @@ mod tests {
         );
         // A branch that looks like a placeholder is said as it is.
         assert!(held_not_copied("{x}").contains("computer's {x},"));
+    }
+
+    #[test]
+    fn held_sentences_of_another_repository_name_it() {
+        assert_eq!(
+            held_uncommitted_in("shop-api"),
+            "This agent's sandbox holds changes in shop-api that are not committed, and they are lost when it is closed. Send it a message to commit them, or close it and discard them."
+        );
+        assert_eq!(
+            held_commits_in("agent/a", "shop-api", NAME),
+            "This agent's sandbox holds commits in shop-api that are not on this computer's agent/a. They are under refs/sandboxes/sa-000000-000000000000/agent/a there until the agent is closed. Close it and discard them only if you do not need them."
+        );
+        assert_eq!(
+            held_not_copied_in("agent/a", "shop-api"),
+            "This agent's sandbox holds commits in shop-api that are not on this computer's agent/a, and they could not be copied here. Close it and discard them only if you do not need them."
+        );
     }
 
     #[test]

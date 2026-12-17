@@ -447,14 +447,14 @@ impl SandboxAdapter for DockerSandboxes {
     }
 
     /// Starts the sandbox, brings each repository's branch here and asks
-    /// inside each copy; always stops it again. One deadline bounds it all,
-    /// `SbxConfig::undelivered_for` (20 s in production), each step given
-    /// what is left of it and a step with nothing left not made. The stop
-    /// of a sandbox the question started is never skipped: nothing is
-    /// shutting down, so it is an
-    /// ordinary sbx call and has what is left or `SBX_CALL_FOR` (30 s),
-    /// whichever is more, so a close waits 50 s at the most in production
-    /// (`UNDELIVERED_FOR` plus `SBX_CALL_FOR`).
+    /// inside each copy; always stops it again. Any repository that holds
+    /// work, or whose way back failed, holds the close. One deadline bounds
+    /// it all, `SbxConfig::undelivered_for` (20 s in production), each step
+    /// given what is left of it and a step with nothing left not made. The
+    /// stop of a sandbox the question started is never skipped: nothing is
+    /// shutting down, so it is an ordinary sbx call and has what is left or
+    /// `SBX_CALL_FOR` (30 s), whichever is more, so a close waits 50 s at the
+    /// most in production (`UNDELIVERED_FOR` plus `SBX_CALL_FOR`).
     async fn undelivered(&self, agent: &SandboxedAgent) -> super::Undelivered {
         close::undelivered(
             &agent.tool,

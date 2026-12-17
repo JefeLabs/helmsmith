@@ -20,8 +20,8 @@ const PID_WAIT: Duration = Duration::from_secs(60);
 /// `create-err`, `rm-exit`, `stop-exit`, `ls-exit`, `exec-exit`, `exec-err`,
 /// `exec-git-exit` and `exec-git-exit-<word>` (one git subcommand alone),
 /// `clone-fail` (one other repository's clone inside), `bundle-fail` (one
-/// clone's `bundle create`), `hang-in` (every exec in one clone hangs), as
-/// the script's header lists;
+/// clone's `bundle create`), `hang-in` (git in one clone hangs, or one git
+/// subcommand there), as the script's header lists;
 /// [`FakeSbx::set`] writes one and [`FakeSbx::calls`] reads the record.
 /// Its drop makes the script's read-only views of `/sources` writable again,
 /// so the folder it was made in must be removed after it.
@@ -1436,7 +1436,6 @@ mod tests {
 
     #[test]
     fn an_exec_in_the_clone_hang_in_names_sleeps_until_its_group_is_killed() {
-        use std::os::unix::process::CommandExt;
         let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
         let (fake, _docs) = a_sandbox_with_shop_docs(tmp.path());
         let inside = "/home/agent/repos/shop-docs";
@@ -1446,12 +1445,29 @@ mod tests {
             &["clone", "/sources/shop-docs", inside],
         );
         assert_eq!(cloned.status.code(), Some(0));
-        fake.set("hang-in", "shop-docs");
-        // An exec anywhere else answers.
-        assert_eq!(
-            exec_git(&fake, "/home/agent", &["version"]).status.code(),
-            Some(0)
-        );
+        // The copy's name hangs every git there; the name and a subcommand,
+        // that subcommand alone.
+        for control in ["shop-docs", "shop-docs status"] {
+            fake.set("hang-in", control);
+            if control != "shop-docs" {
+                assert_eq!(exec_git(&fake, inside, &["version"]).status.code(), Some(0));
+            }
+            // An exec anywhere else answers.
+            assert_eq!(
+                exec_git(&fake, "/home/agent", &["version"]).status.code(),
+                Some(0)
+            );
+            for pid in ["hang.pid", "hang.child.pid"] {
+                let _ = fs::remove_file(fake.dir().join(pid));
+            }
+            status_hangs_until_its_group_is_killed(&fake, inside);
+        }
+    }
+
+    /// `git status` in the clone at `inside` sleeps, its pids written, until
+    /// its process group is killed.
+    fn status_hangs_until_its_group_is_killed(fake: &FakeSbx, inside: &str) {
+        use std::os::unix::process::CommandExt;
         let mut client = Command::new(fake.file())
             .args(["--no-input", "exec", "-w", inside, SANDBOX, "--", "git"])
             .arg("status")

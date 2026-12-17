@@ -51,7 +51,8 @@ use smithagents_server::sandbox::docker_sandboxes::back::{
 };
 use smithagents_server::sandbox::docker_sandboxes::check::check_sbx;
 use smithagents_server::sandbox::docker_sandboxes::close::{
-    held_commits, held_not_copied, sweep, undelivered, HELD_UNCOMMITTED,
+    held_commits, held_commits_in, held_not_copied, held_not_copied_in, held_uncommitted_in, sweep,
+    undelivered, HELD_UNCOMMITTED,
 };
 use smithagents_server::sandbox::docker_sandboxes::create::{
     create_args, git_args, ls_args, make_sandbox, remove_sandbox, rm_args, sandbox_size,
@@ -6690,9 +6691,14 @@ async fn a_close_s_question_finds_work_held_in_another_repository() {
     let primary = t.ask().await;
     assert!(matches!(primary, Undelivered::Held(_)));
     std::fs::remove_file(t.clone_dir().join("held.txt")).unwrap();
-    // ...is the answer for uncommitted work in another repository's clone.
+    // ...which keeps today's sentence for the agent's own repository...
+    assert_eq!(primary, Undelivered::Held(HELD_UNCOMMITTED.to_owned()));
+    // ...and is said for another repository's clone, naming it.
     std::fs::write(t.other_clone_dir("shop-api").join("held.txt"), "x").unwrap();
-    assert_eq!(t.ask().await, primary);
+    assert_eq!(
+        t.ask().await,
+        Undelivered::Held(held_uncommitted_in("shop-api"))
+    );
 }
 
 #[tokio::test]
@@ -6764,7 +6770,7 @@ async fn a_sandbox_that_is_gone_is_asked_about_through_every_repository_s_refs()
     assert!(removed.status.success());
     assert_eq!(
         t.ask().await,
-        Undelivered::Held(held_commits(BRANCH, &name)),
+        Undelivered::Held(held_commits_in(BRANCH, "shop-api", &name)),
         "the commits only another repository's refs hold were not asked about"
     );
     assert_eq!(t.git_at("shop-api", &["rev-parse", &ours]), waiting);
@@ -6774,4 +6780,227 @@ async fn a_sandbox_that_is_gone_is_asked_about_through_every_repository_s_refs()
         &["update-ref", &format!("refs/heads/{BRANCH}"), &waiting],
     );
     assert_eq!(t.ask().await, Undelivered::Nothing);
+}
+
+// The close holds while any repository holds work; only when none does is
+// anything removed.
+
+impl MadeSet {
+    /// This computer's branch in the repository `name`, moved on by a commit
+    /// made here; gives it.
+    fn move_other_branch_here(&self, name: &str) -> String {
+        let now = self.git_at(name, &["rev-parse", BRANCH]);
+        let tree = format!("{now}^{{tree}}");
+        let here = self.git_at(name, &["commit-tree", "-p", &now, "-m", "made here", &tree]);
+        self.git_at(
+            name,
+            &["update-ref", &format!("refs/heads/{BRANCH}"), &here],
+        );
+        here
+    }
+
+    /// The agent's removal, as a close that may go on asks for it.
+    async fn remove(&self) -> Result<(), SandboxRefusal> {
+        remove_sandbox(self.sbx.file(), &self.config, &self.locks, self.agent.id).await
+    }
+}
+
+#[tokio::test]
+async fn a_clone_left_off_its_branch_while_its_commits_wait_holds_the_close() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let name = t.state().await.name;
+    let ours = format!("refs/sandboxes/{name}/{BRANCH}");
+    let base = t.git_at("shop-api", &["rev-parse", BRANCH]);
+    t.move_other_branch_here("shop-api");
+    let made = t.commit_inside_other("shop-api", "one");
+    t.after().await; // the branch here moved, so `made` waits under the ref
+    assert_eq!(t.git_at("shop-api", &["rev-parse", &ours]), made);
+    // The clone's head left its branch, at a commit this computer has.
+    t.git_inside_other("shop-api", &["checkout", "-q", "--detach", &base]);
+    let held = Undelivered::Held(held_commits_in(BRANCH, "shop-api", &name));
+    assert_eq!(t.ask().await, held, "the branch inside was not asked about");
+    assert_eq!(t.git_at("shop-api", &["rev-parse", &ours]), made);
+    // The branch inside put back too: only the ref holds `made` now.
+    t.git_inside_other("shop-api", &["branch", "-f", BRANCH, &base]);
+    assert_eq!(t.ask().await, held, "the waiting ref was not asked about");
+    assert_eq!(t.git_at("shop-api", &["rev-parse", &ours]), made);
+}
+
+#[tokio::test]
+async fn a_way_back_that_fails_at_close_holds_it_and_deletes_nothing() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let made = t.commit_inside_other("shop-api", "one");
+    t.git_inside_other("shop-api", &["checkout", "-q", "--detach", "HEAD~1"]);
+    t.sbx.set("bundle-fail", "shop-api");
+    let held = Undelivered::Held(held_not_copied_in(BRANCH, "shop-api"));
+    assert_eq!(t.ask().await, held);
+    // A repository that stays busy through the close's way back holds it too.
+    t.sbx.set("bundle-fail", "");
+    let api = t.other_state("shop-api").await.repository;
+    let busy = t.locks.lock(&api).await;
+    assert_eq!(t.ask().await, held);
+    drop(busy);
+    assert!(t.sbx.running().is_empty());
+    // Nothing went: the sandbox's file, and the commit inside.
+    assert!(state::read(&t.paths, t.agent.id).await.is_some());
+    assert_eq!(t.git_inside_other("shop-api", &["rev-parse", BRANCH]), made);
+}
+
+#[tokio::test]
+async fn the_agent_s_own_clone_left_off_its_branch_holds_the_close() {
+    let t = T::with_made_sandbox().await;
+    let name = t.state().await.name;
+    let base = t.git(&["rev-parse", BRANCH]);
+    t.move_branch_here();
+    let made = t.commit_inside("one");
+    t.git_inside(&["checkout", "-q", "--detach", &base]);
+    // The close's way back fetches `made`, which waits under the ref.
+    assert_eq!(
+        t.ask().await,
+        Undelivered::Held(held_commits(BRANCH, &name))
+    );
+    let ours = format!("refs/sandboxes/{name}/{BRANCH}");
+    assert_eq!(t.git(&["rev-parse", &ours]), made);
+}
+
+#[tokio::test]
+async fn the_agent_s_own_way_back_that_fails_at_close_holds_it() {
+    let mut t = T::with_made_sandbox().await;
+    let made = t.commit_inside("one");
+    t.git_inside(&["checkout", "-q", "--detach", "HEAD~1"]);
+    // No address for the fetch: the way back fails.
+    t.config.system = System::Other;
+    assert_eq!(t.ask().await, Undelivered::Held(held_not_copied(BRANCH)));
+    assert_eq!(t.git_inside(&["rev-parse", BRANCH]), made);
+}
+
+/// A pin: it passed before the fix that made the close hold for every
+/// repository, and keeps the close that has nothing to hold going.
+#[tokio::test]
+async fn every_repository_clean_lets_the_close_remove_and_clear() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    t.commit_inside("own");
+    t.commit_inside_other("shop-api", "api");
+    t.after().await; // both brought here
+    assert!(!t.git(&["for-each-ref", "refs/sandboxes/"]).is_empty());
+    assert!(!t.waiting_in("shop-api").await.is_empty());
+    assert_eq!(t.ask().await, Undelivered::Nothing);
+    t.remove()
+        .await
+        .unwrap_or_else(|e| panic!("the removal was refused: {e:?}"));
+    assert!(t.git(&["for-each-ref", "refs/sandboxes/"]).is_empty());
+    assert!(t
+        .git_at("shop-api", &["for-each-ref", "refs/sandboxes/"])
+        .is_empty());
+    assert!(state::read(&t.paths, t.agent.id).await.is_none());
+}
+
+#[tokio::test]
+async fn one_slow_answer_inside_is_cut_by_its_own_bound_and_the_close_holds() {
+    let mut t = T::with_made_set(&["shop-api"]).await;
+    // The question keeps its whole deadline; one call inside has a second.
+    t.config.asked_call_for = Duration::from_secs(1);
+    t.sbx.set("hang-in", "shop-api status"); // the question's status there sleeps
+    let started = Instant::now();
+    assert_eq!(t.ask().await, Undelivered::Held(CANNOT_ASK.to_owned()));
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the slow answer was waited for: {:?}",
+        started.elapsed()
+    );
+    t.wait_until_gone(&t.sbx.pid_of("hang.child.pid"));
+    assert!(t.sbx.running().is_empty());
+}
+
+#[tokio::test]
+async fn a_close_keeps_a_lost_clone_s_word_for_the_next_turn() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    t.lose_clone("shop-api");
+    t.before()
+        .await
+        .unwrap_or_else(|e| panic!("the turn was refused: {e:?}"));
+    assert!(t.other_state("shop-api").await.remade);
+    assert_eq!(t.ask().await, Undelivered::Nothing);
+    assert!(
+        t.other_state("shop-api").await.remade,
+        "the close cleared what the next turn says"
+    );
+}
+
+#[tokio::test]
+async fn a_lost_clone_at_close_is_answered_from_its_refs() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let name = t.state().await.name;
+    t.move_other_branch_here("shop-api");
+    let made = t.commit_inside_other("shop-api", "one");
+    t.after().await; // the branch here moved, so `made` waits under the ref
+    t.lose_clone("shop-api");
+    assert_eq!(
+        t.ask().await,
+        Undelivered::Held(held_commits_in(BRANCH, "shop-api", &name))
+    );
+    // Once this computer's branch has them, the lost clone holds nothing.
+    t.git_at(
+        "shop-api",
+        &["update-ref", &format!("refs/heads/{BRANCH}"), &made],
+    );
+    assert_eq!(t.ask().await, Undelivered::Nothing);
+}
+
+#[tokio::test]
+async fn a_removal_whose_other_repository_stays_busy_keeps_the_file_for_the_sweep() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let name = t.state().await.name;
+    t.git_at(
+        "shop-api",
+        &[
+            "update-ref",
+            &format!("refs/sandboxes/{name}/{BRANCH}"),
+            "main",
+        ],
+    );
+    let api = t.other_state("shop-api").await.repository;
+    let busy = t.locks.lock(&api).await;
+    assert!(
+        t.remove().await.is_err(),
+        "the refs were left with no file to find them by"
+    );
+    assert!(state::read(&t.paths, t.agent.id).await.is_some());
+    assert!(!t.waiting_in("shop-api").await.is_empty());
+    drop(busy);
+    // The next removal, the sweep's, clears them.
+    t.remove()
+        .await
+        .unwrap_or_else(|e| panic!("the removal was refused: {e:?}"));
+    assert!(t
+        .git_at("shop-api", &["for-each-ref", "refs/sandboxes/"])
+        .is_empty());
+    assert!(state::read(&t.paths, t.agent.id).await.is_none());
+}
+
+/// A pin: an empty folder at another clone's place that sits inside some
+/// other repository (git names a prefix there) is made again, as one that
+/// does not is.
+#[tokio::test]
+async fn an_empty_folder_inside_another_repository_at_a_clone_s_place_is_made_again() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let made = t.commit_inside_other("shop-api", "one");
+    t.after().await; // brought back: the branch here is `made`
+    t.lose_clone("shop-api");
+    let place = t.other_clone_dir("shop-api");
+    let repos = place
+        .parent()
+        .unwrap_or_else(|| panic!("no folder of clones"))
+        .to_path_buf();
+    t.git_in(&repos, &["init", "-q"]); // the clones' folder is a repository
+    std::fs::create_dir_all(&place).unwrap_or_else(|e| panic!("{e}"));
+    t.before()
+        .await
+        .unwrap_or_else(|e| panic!("the turn was refused: {e:?}"));
+    assert!(t.other_state("shop-api").await.remade);
+    assert_eq!(t.git_inside_other("shop-api", &["rev-parse", "HEAD"]), made);
+    assert_eq!(
+        t.git_inside_other("shop-api", &["rev-parse", "--show-prefix"]),
+        ""
+    );
 }

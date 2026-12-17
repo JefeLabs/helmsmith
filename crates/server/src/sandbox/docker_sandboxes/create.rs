@@ -654,15 +654,16 @@ pub async fn make_sandbox(
 /// for as long as the configuration says; never two at once), then its file.
 /// A sandbox with no file is already gone and nothing runs. A failed `rm` of
 /// a name that a readable `ls --json` does not list counts as removed. Refs
-/// that cannot be deleted, or whose repository stayed busy, are left, and
-/// logged by agent id.
+/// that cannot be deleted are left, and logged by agent id.
 ///
 /// # Errors
 /// `SetupFailed` when the repository's lock is not had within the time the
 /// configuration gives, when the file cannot be looked at or read, when its
 /// name is not a sandbox's or is another daemon's, or when `rm` does not
 /// answer 0 and sbx still lists the name (or its list cannot be read): the
-/// file is kept, and the sandbox is the next sweep's.
+/// file is kept, and the sandbox is the next sweep's. `SetupFailed` too when
+/// another repository of its set stays busy: the sandbox is removed, but the
+/// file is kept so that the next sweep deletes that repository's refs.
 pub async fn remove_sandbox(
     file: &Path,
     config: &SbxConfig,
@@ -713,14 +714,20 @@ pub async fn remove_sandbox(
         delete_fetched_refs(config, repository, &kept.name, id).await;
     }
     drop(held);
-    // Each other repository's under its own lock, one at a time.
+    // Each other repository's under its own lock, one at a time. One that
+    // stays busy keeps the file, by which the next sweep finds its refs.
+    let mut busy = false;
     for other in &kept.others {
         let Some(held) = locks.lock_within(&other.repository, config.repo_wait).await else {
-            tracing::warn!(agent_id = %id, "the refs fetched from a removed sandbox were left: their repository was busy");
+            busy = true;
             continue;
         };
         delete_fetched_refs(config, &other.repository, &kept.name, id).await;
         drop(held);
+    }
+    if busy {
+        tracing::warn!(agent_id = %id, "the refs fetched from a removed sandbox were left for the sweep: their repository was busy");
+        return Err(removal_failed("one of its repositories is busy"));
     }
     state::forget(&config.paths, id).await;
     Ok(())

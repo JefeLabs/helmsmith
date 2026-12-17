@@ -143,9 +143,10 @@
 #                  to hang.child.pid, then its own to hang.pid (last, whole,
 #                  through a temporary name: when hang.pid is there, both are),
 #                  and waits; only a kill of its process group ends both
-#   hang-in        a copy's name: an `exec -w /home/agent/repos/<name> …` (any
-#                  exec in that clone) starts `sleep 60` instead, its pids
-#                  written and waited for as `hang`'s are
+#   hang-in        a copy's name: an `exec -w /home/agent/repos/<name> … git …`
+#                  (any git in that clone) starts `sleep 60` instead, its pids
+#                  written and waited for as `hang`'s are; `<name> <subcommand>`
+#                  hangs only that git subcommand there
 #   forbidden      written by a call the daemon must never make: `secret ls`,
 #                  `login`, `logout`, `reset`, `prune`, `settings`, `daemon`,
 #                  `policy init|reset|allow|deny`, and any call whose first
@@ -475,18 +476,6 @@ exec_in_sandbox() {
     start_sandbox "$name"
     echo "✓ sandbox $name — started" >&2
   fi
-  # An exec in the clone of the copy `hang-in` names sleeps 60 s, as `hang`
-  # does: in its own process group, its pids written the same way.
-  case $work_in in
-    /home/agent/repos/?*)
-      if holds hang-in "${work_in#/home/agent/repos/}"; then
-        sleep 60 &
-        printf '%s\n' "$!" > "$dir/hang.child.pid"
-        printf '%s\n' "$$" > "$dir/hang.pid.tmp" && mv "$dir/hang.pid.tmp" "$dir/hang.pid"
-        wait
-        exit 0
-      fi ;;
-  esac
   # A git run sees /sources through a fresh read-only view.
   view=$sandboxes/$name/sources-view/none
   [ "$1" = git ] && make_view
@@ -538,6 +527,20 @@ exec_in_sandbox() {
       *) sub=$a; break ;;
     esac
   done
+  # git in the clone of the copy `hang-in` names (every subcommand, or only
+  # the one named after the copy's name) sleeps 60 s, as `hang` does: in its
+  # own process group, its pids written the same way.
+  case $work_in in
+    /home/agent/repos/?*)
+      copy=${work_in#/home/agent/repos/}
+      if holds hang-in "$copy" || holds hang-in "$copy $sub"; then
+        sleep 60 &
+        printf '%s\n' "$!" > "$dir/hang.child.pid"
+        printf '%s\n' "$$" > "$dir/hang.pid.tmp" && mv "$dir/hang.pid.tmp" "$dir/hang.pid"
+        wait
+        exit 0
+      fi ;;
+  esac
   if code=$(number_of exec-git-exit); then
     echo "error: could not run git" >&2
     exit "$code"

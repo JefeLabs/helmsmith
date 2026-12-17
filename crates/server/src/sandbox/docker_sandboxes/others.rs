@@ -162,27 +162,41 @@ enum Place {
 /// the clone is removed when it is empty ([`removed_if_empty`]), and is then
 /// lost.
 async fn place_of(file: &Path, config: &SbxConfig, name: &str, copy: &str) -> Place {
+    match seen_at(file, config, name, copy).await {
+        Place::NotRepository if removed_if_empty(file, config, name, &inside_clone(copy)).await => {
+            Place::Lost
+        }
+        seen => seen,
+    }
+}
+
+/// [`place_of`] without the removal: a folder there that is not the clone,
+/// empty or not, is [`Place::NotRepository`].
+async fn seen_at(file: &Path, config: &SbxConfig, name: &str, copy: &str) -> Place {
     let inside = inside_clone(copy);
     let place = inside.to_string_lossy();
     let home = Path::new(SANDBOX_HOME);
     let git = ["-C", place.as_ref(), "rev-parse", "--show-prefix"];
     match ask_inside(file, config, name, home, &git).await {
-        Asked::Said(prefix) if prefix.is_empty() => return Place::Clone,
-        Asked::Said(_) => {}
-        Asked::Failed => return Place::Unknown,
+        Asked::Said(prefix) if prefix.is_empty() => Place::Clone,
+        Asked::Said(_) => Place::NotRepository,
+        Asked::Failed => Place::Unknown,
         Asked::Refused => {
             match ask_inside(file, config, name, home, &["-C", place.as_ref(), "version"]).await {
-                Asked::Said(_) => {}
-                Asked::Refused => return Place::Lost,
-                Asked::Failed => return Place::Unknown,
+                Asked::Said(_) => Place::NotRepository,
+                Asked::Refused => Place::Lost,
+                Asked::Failed => Place::Unknown,
             }
         }
     }
-    if removed_if_empty(file, config, name, &inside).await {
-        Place::Lost
-    } else {
-        Place::NotRepository
-    }
+}
+
+/// Whether nothing git can change to is at the place of the clone of `copy`
+/// inside the sandbox `name`, which must be running: the clone is lost. Only
+/// asks; a folder there, empty or not, is not called lost, and nothing is
+/// removed.
+pub(super) async fn clone_is_gone(file: &Path, config: &SbxConfig, name: &str, copy: &str) -> bool {
+    matches!(seen_at(file, config, name, copy).await, Place::Lost)
 }
 
 /// `rmdir <place>` inside the sandbox `name`, run in `/home/agent`: whether
@@ -238,9 +252,10 @@ async fn commit_here(config: &SbxConfig, name: &str, other: &OtherFile) -> Resul
 /// again ([`place_of`]).
 ///
 /// # Errors
-/// A refusal as a start that failed is refused when the place holds a folder
-/// that is not a repository and is not empty ([`NOT_A_REPOSITORY`]), or saying the copy could
-/// not be copied when sbx does not let git say what is there.
+/// A refusal as a start that failed is refused when the place holds a
+/// folder that is not a repository and is not empty ([`NOT_A_REPOSITORY`]),
+/// or saying the copy could not be copied when sbx does not let git say what
+/// is there.
 async fn is_lost(
     file: &Path,
     config: &SbxConfig,
@@ -302,8 +317,8 @@ async fn identity_of(config: &SbxConfig, state: &AgentFile) -> Identity {
 
 /// Before a turn, in the running sandbox: each other clone that is not at its
 /// place, or whose place is an empty folder ([`place_of`]), is cloned again
-/// from its source and switched to its
-/// branch at the commit this computer holds for it: the commit of
+/// from its source and switched to its branch at the commit this computer
+/// holds for it: the commit of
 /// `refs/sandboxes/<sandbox name>/<branch>` when that ref holds commits the
 /// branch lacks, else the branch's, resolved on this computer and given
 /// inside as an id (`switch -C <branch> <id>`, as the making does): the clone
@@ -357,7 +372,8 @@ pub async fn keep_clones(
 /// After a turn: each other repository brought back in order, its bundle
 /// taken under its own repository's lock ([`bring_back_other`]); the
 /// sentences to say, a lost clone's ([`SAID_LOST`]) before its repository's,
-/// and each `remade` cleared and the file saved. With no other repository, nothing runs.
+/// and each `remade` cleared and the file saved. With no other repository,
+/// nothing runs.
 pub async fn bring_back_others(
     file: &Path,
     config: &SbxConfig,
@@ -366,31 +382,85 @@ pub async fn bring_back_others(
     id: AgentId,
     state: &mut AgentFile,
 ) -> Vec<String> {
-    let mut said = Vec::new();
-    for at in 0..state.others.len() {
-        let Some(other) = state.others.get(at).cloned() else {
-            continue;
-        };
-        if other.remade {
-            said.push(said_lost(&other.name));
-            if let Some(kept) = state.others.get_mut(at) {
-                kept.remade = false;
+    let ways = Ways {
+        file,
+        config,
+        locks,
+        paths,
+        id,
+    };
+    ways.bring_back_each(state, true).await.0
+}
+
+/// At a close: each other repository brought back as after a turn
+/// ([`bring_back_others`]), but no sentence is said and each `remade` stays
+/// for the next turn to say. What each way back did, in the file's order.
+pub(super) async fn bring_back_others_at_close(
+    file: &Path,
+    config: &SbxConfig,
+    locks: &RepoLocks,
+    paths: &Paths,
+    id: AgentId,
+    state: &mut AgentFile,
+) -> Vec<Brought> {
+    let ways = Ways {
+        file,
+        config,
+        locks,
+        paths,
+        id,
+    };
+    ways.bring_back_each(state, false).await.1
+}
+
+/// What the ways back of the other repositories share.
+struct Ways<'a> {
+    file: &'a Path,
+    config: &'a SbxConfig,
+    locks: &'a RepoLocks,
+    paths: &'a Paths,
+    id: AgentId,
+}
+
+impl Ways<'_> {
+    /// Each other repository brought back in order: the sentences to say,
+    /// and what each way back did. With `say_lost`, a lost clone's sentence
+    /// comes before its repository's and its `remade` is cleared, the file
+    /// saved.
+    async fn bring_back_each(
+        &self,
+        state: &mut AgentFile,
+        say_lost: bool,
+    ) -> (Vec<String>, Vec<Brought>) {
+        let (file, config, paths, id) = (self.file, self.config, self.paths, self.id);
+        let mut said = Vec::new();
+        let mut brought = Vec::new();
+        for at in 0..state.others.len() {
+            let Some(other) = state.others.get(at).cloned() else {
+                continue;
+            };
+            if say_lost && other.remade {
+                said.push(said_lost(&other.name));
+                if let Some(kept) = state.others.get_mut(at) {
+                    kept.remade = false;
+                }
+                save(paths, id, state).await;
             }
-            save(paths, id, state).await;
+            let way = Way {
+                file,
+                config,
+                paths,
+                id,
+                name: state.name.clone(),
+                branch: other.branch.clone(),
+                repo: Some(other.name.clone()),
+            };
+            let (done, line) = bring_back_other(&way, self.locks, state, at, &other).await;
+            brought.push(done);
+            said.extend(line);
         }
-        let way = Way {
-            file,
-            config,
-            paths,
-            id,
-            name: state.name.clone(),
-            branch: other.branch.clone(),
-            repo: Some(other.name.clone()),
-        };
-        let (_, line) = bring_back_other(&way, locks, state, at, &other).await;
-        said.extend(line);
+        (said, brought)
     }
-    said
 }
 
 /// One other repository's way back: the guarded git (with the alternates
