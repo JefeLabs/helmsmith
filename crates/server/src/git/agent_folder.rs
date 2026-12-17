@@ -35,8 +35,9 @@ use super::*;
 /// repository using `git sparse-checkout` has it on), when the common folder's
 /// `info/attributes` is there and not empty (`--attr-source` does not cover it), and when its
 /// git refuses `--attr-source` (a git older than 2.40). A repository that is a partial clone
-/// reads the same way whenever a diff needs an object it has not fetched. A guarded read
-/// never runs unguarded.
+/// reads the same way whenever a diff needs an object it has not fetched, and so does a
+/// folder inside a gitlink (Files answers it 409): git takes it for a repository of its own.
+/// A guarded read never runs unguarded.
 #[derive(Clone, PartialEq, Eq)]
 pub enum ContentGit {
     Trusted,
@@ -777,5 +778,32 @@ mod tests {
         );
         assert_eq!(ceiling("/shop-web"), Some(PathBuf::from("/")));
         assert_eq!(ceiling("/"), None);
+    }
+
+    #[test]
+    fn a_guarded_command_is_given_the_record_s_folders_and_fetches_nothing() {
+        // A work tree whose path is not UTF-8 is given whole.
+        let work_tree = PathBuf::from(OsStr::from_bytes(b"/path/to/worktree/shop-\xffweb"));
+        let folders = GitFolders {
+            git_dir: PathBuf::from("/path/to/shop-web/.git/worktrees/shop-web"),
+            common_dir: PathBuf::from("/path/to/shop-web/.git"),
+            work_tree: work_tree.clone(),
+        };
+        let mut cmd = isolated_command(Path::new("."), &["status"]);
+        folders.apply(&mut cmd);
+        let envs: HashMap<_, _> = cmd.as_std().get_envs().collect();
+        let val = |name: &str| envs.get(OsStr::new(name)).copied().flatten();
+        assert_eq!(
+            val("GIT_DIR"),
+            Some(OsStr::new("/path/to/shop-web/.git/worktrees/shop-web"))
+        );
+        assert_eq!(val("GIT_WORK_TREE"), Some(work_tree.as_os_str()));
+        assert_eq!(
+            val("GIT_COMMON_DIR"),
+            Some(OsStr::new("/path/to/shop-web/.git"))
+        );
+        assert_eq!(val("GIT_NO_LAZY_FETCH"), Some(OsStr::new("1")));
+        // Set, and empty: no transport is allowed.
+        assert_eq!(val("GIT_ALLOW_PROTOCOL"), Some(OsStr::new("")));
     }
 }
