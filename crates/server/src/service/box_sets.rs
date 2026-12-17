@@ -1,7 +1,7 @@
 //! A Strands Box worktree agent with a set: its copies are made on this computer, as a
 //! worktree agent's are, in its unit's `worktree/` folder, which is the box's project; its
-//! profile grants each copy's git folders (Decision P27). Its rows hold each copy's path and
-//! git entry, from which every turn's grants are read again (Decision P28).
+//! profile grants each copy's git folders. Its rows hold each copy's path and git entry, from
+//! which every turn's grants are read again.
 
 use std::path::PathBuf;
 
