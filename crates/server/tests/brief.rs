@@ -750,6 +750,7 @@ fn a_folder_that_is_not_repository_relative_is_never_rendered() {
             copies: vec![line(primary), line("shop-api")],
             meta: None,
             left_out: 0,
+            unshared: Vec::new(),
         };
         let mut i = fixture();
         i.origin = Some(origin("docs/issues/x").into());
@@ -1021,6 +1022,7 @@ fn three() -> SetBrief {
         copies: vec![line("shop-web"), line("shop-api"), line("shop-meta")],
         meta: Some("shop-meta".into()),
         left_out: 0,
+        unshared: Vec::new(),
     }
 }
 
@@ -1183,6 +1185,7 @@ fn a_primary_whose_name_is_not_one_plain_line_is_named_safely() {
         copies: vec![line("shop`web"), line("shop-api")],
         meta: None,
         left_out: 0,
+        unshared: Vec::new(),
     };
     let mut i = fixture();
     i.origin = Some(origin("docs/issues/2026-11-26-fix-login").into());
@@ -1233,6 +1236,7 @@ fn a_repository_s_name_never_starts_a_line_of_the_append() {
         copies: vec![line("shop\nweb"), line("shop`api")],
         meta: None,
         left_out: 0,
+        unshared: Vec::new(),
     };
     let idea = idea_intent("docs/issues/x", idea(true, false, false));
     let idea_append = compose(&idea, &[], Place::Set(set.clone()), &[]).system_append;
@@ -1427,6 +1431,41 @@ fn a_strands_box_idea_agent_is_told_where_its_issue_folder_is() {
     );
     assert!(b.first_message.contains(&package), "{}", b.first_message);
     assert!(!b.first_message.contains(DEPENDENCIES_IN_SANDBOX));
+}
+
+#[test]
+fn a_strands_box_agent_is_told_of_each_repository_left_out_of_its_box() {
+    const LEFT_OUT: &str = "shop-ops was left out: its git setup (sparse checkout or reftable refs) cannot be shared into a box.";
+    let set = SetBrief {
+        unshared: vec!["shop-ops".into()],
+        ..three()
+    };
+    let intent = compose(&fixture(), &[], Place::BoxSet(set.clone()), &[]).system_append;
+    assert!(
+        intent.contains(&format!(
+            "Run git inside a repository's folder. {LEFT_OUT} Satisfy every"
+        )),
+        "{intent}"
+    );
+    let idea = idea_intent("docs/issues/x", idea(true, false, false));
+    let idea = compose(&idea, &[], Place::BoxSet(set.clone()), &[]).system_append;
+    assert!(
+        idea.contains(&format!("from main). {LEFT_OUT} The issue folder")),
+        "{idea}"
+    );
+    let chat = box_session_append(&set);
+    assert!(
+        chat.contains(&format!(
+            "Run git inside a repository's folder. {LEFT_OUT} {SANDBOX_REFUSALS}"
+        )),
+        "{chat}"
+    );
+    // A name that is not one plain line is written safely.
+    let odd = box_session_append(&SetBrief {
+        unshared: vec!["shop\nops".into()],
+        ..three()
+    });
+    assert!(!odd.contains('\n'), "{odd}");
 }
 
 #[test]

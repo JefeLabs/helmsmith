@@ -154,8 +154,9 @@ impl HostGit {
 
     /// What in the repository's own configuration keeps a Strands Box agent from being
     /// limited to its own folders, read as git reads its extensions: the repository's
-    /// configuration file alone (`--local`), with no file it includes. A value that is not a
-    /// boolean, or more than one value, is never taken as off.
+    /// configuration file alone (`--local`), with no file it includes. A key given more than
+    /// once is read by its last value, as git reads it; a value that is not a boolean is
+    /// never taken as off.
     ///
     /// # Errors
     /// git's failure, a value of `extensions.worktreeConfig` that is not a boolean included.

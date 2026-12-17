@@ -144,6 +144,7 @@ impl AgentService {
             meta,
             left_out_meta,
             left_out: 0,
+            unshared: Vec::new(),
         }))
     }
 
@@ -546,7 +547,12 @@ pub(super) fn refuse_colon_names<'a>(
 /// repositories, in its planning or its making: set-up failed, with the fixed line `e` gives
 /// (no path).
 pub(super) fn unguarded(e: Unguarded) -> ServiceError {
-    let label = SandboxKind::DockerSandboxes.label();
+    unguarded_in(SandboxKind::DockerSandboxes, e)
+}
+
+/// [`unguarded`] for a set of `kind`: the sentence names that tool.
+pub(super) fn unguarded_in(kind: SandboxKind, e: Unguarded) -> ServiceError {
+    let label = kind.label();
     let sentence = format!("{label} could not set up this agent: {}.", e.line());
     sandbox_refused(SandboxCode::SetupFailed, sentence)
 }

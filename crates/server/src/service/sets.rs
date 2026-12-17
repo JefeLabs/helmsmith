@@ -104,6 +104,10 @@ pub(crate) struct SetPlan {
     /// How many of the runtime's repositories have no copy, past the most a
     /// set holds.
     pub left_out: usize,
+    /// The copy names of the members left out of a Strands Box set because their git setup
+    /// cannot be shared into a box ([`AgentService::box_left_out`]); empty for every other
+    /// set.
+    pub unshared: Vec<String>,
 }
 
 impl SetPlan {
@@ -138,6 +142,7 @@ impl SetPlan {
             copies: members.chain(outside).collect(),
             meta: self.meta.clone(),
             left_out: self.left_out,
+            unshared: self.unshared.clone(),
         }
     }
 }
@@ -249,6 +254,7 @@ impl AgentService {
             meta,
             left_out_meta: None,
             left_out,
+            unshared: Vec::new(),
         })
     }
 
@@ -821,7 +827,9 @@ impl AgentService {
     /// the primary of an intent with a base, as git gave it; the store's.
     ///
     /// `boxed`: a Strands Box start, whose members' repositories are also put to
-    /// [`Self::check_box_repos`] and whose unit's branch has a folder of its own
+    /// [`Self::box_left_out`] (a member other than the primary whose git setup cannot be
+    /// shared into a box is left out, named in the plan's `unshared`; the primary's refuses)
+    /// and whose unit's branch has a folder of its own
     /// ([`Self::unit_branch_of`]). A start with no sandbox (`!boxed`) on a unit whose copies
     /// a Strands Box agent with a set worked in ([`Store::unit_set_worked_in_box`]) refuses
     /// with [`boxed_unit_refused`] before anything else is read.
@@ -851,9 +859,12 @@ impl AgentService {
             .repo_coord
             .with_create_lock(|| self.check_set_repos(UnitKind::Intent, &pairs))
             .await?;
-        if boxed {
-            self.check_box_repos(&pairs).await?;
-        }
+        let out = if boxed {
+            self.box_left_out(&pairs).await?
+        } else {
+            Vec::new()
+        };
+        let (members, names, unshared) = without(members, names, &out);
         let from_base = base.is_some();
         let branch = self
             .unit_branch_of(intent, &members, &names, (from_base, boxed), isolated)
@@ -905,6 +916,7 @@ impl AgentService {
             meta,
             left_out_meta,
             left_out: 0,
+            unshared,
         })
     }
 
@@ -1431,6 +1443,27 @@ pub(super) async fn is_folder(path: &Path) -> bool {
     tokio::fs::metadata(path)
         .await
         .is_ok_and(|meta| meta.is_dir())
+}
+
+/// `members` and their copy `names` less those at the places `out` names, and the names of
+/// those left out, in the set's order.
+fn without(
+    members: Vec<Member>,
+    names: Vec<String>,
+    out: &[usize],
+) -> (Vec<Member>, Vec<String>, Vec<String>) {
+    let mut kept_members = Vec::with_capacity(members.len());
+    let mut kept_names = Vec::with_capacity(names.len());
+    let mut left = Vec::with_capacity(out.len());
+    for (at, (member, name)) in members.into_iter().zip(names).enumerate() {
+        if out.contains(&at) {
+            left.push(name);
+        } else {
+            kept_members.push(member);
+            kept_names.push(name);
+        }
+    }
+    (kept_members, kept_names, left)
 }
 
 /// `branch`, the unit's, as a start takes it up: a Strands Box start (`boxed`) refuses one

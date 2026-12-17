@@ -1749,6 +1749,33 @@ impl Bx {
         intent
     }
 
+    /// `agent` was made with its set less `shop-api`: its copies are the primary's and
+    /// `others`'s, there is no `shop-api` folder and no grant of its git folder, and its
+    /// append says why.
+    async fn assert_left_out_of_the_box(&self, agent: &Agent, others: &[&str]) {
+        let primary = repo_folder_name(&self.repo.path);
+        let names: Vec<&str> = agent
+            .working_copies
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect();
+        let mut kept = vec![primary.as_str()];
+        kept.extend_from_slice(others);
+        assert_eq!(names, kept);
+        assert!(!agent.worktree_path.join("shop-api").exists());
+        let api_git = self.root().join("repos/shop-api/.git");
+        assert!(!self
+            .profile_text(agent.id)
+            .contains(&api_git.to_string_lossy().into_owned()));
+        let append = self
+            .store
+            .agent_system_prompt_append(agent.id)
+            .await
+            .unwrap_or_else(|e| panic!("the append could not be read: {e}"))
+            .unwrap_or_default();
+        assert!(append.contains(API_LEFT_OUT), "{append}");
+    }
+
     /// A closed agent row of `intent` saved as it is, as an earlier start would have left
     /// it: its isolation, its sandbox (`None`: none) and whether it had a set.
     async fn closed_row_of(
@@ -2802,33 +2829,83 @@ async fn a_worktree_start_after_a_strands_box_agent_with_no_set_is_not_refused()
 }
 
 #[tokio::test]
-async fn a_repository_with_worktree_config_or_other_refs_is_refused_by_name() {
+async fn a_sparse_repository_beside_the_primary_is_left_out_of_a_strands_box_set() {
     let bx = Bx::with_repos(&["shop-api", "shop-ops"]).await;
     bx.git_at("shop-api", &["config", "extensions.worktreeConfig", "true"]);
     bx.box_default().await;
-    let intent = bx.intent_of(&bx.repo, &[bx.repo_named("shop-api")]).await;
-    let refused = bx.intents.start(intent.id).await.unwrap_err();
-    assert_eq!(refused.to_string(), "shop-api cannot be worked on by a sandboxed agent: its configuration turns on extensions.worktreeConfig, which would let the agent change the repository's settings.");
-    assert!(!bx
-        .paths
-        .unit_dir(&UnitKey::Intent(intent.id))
-        .join("worktree/shop-api")
-        .exists());
+    let more = [bx.repo_named("shop-api"), bx.repo_named("shop-ops")];
+    let intent = bx.intent_of(&bx.repo, &more).await;
+    let agent = bx.start(intent.id).await;
+    bx.assert_left_out_of_the_box(&agent, &["shop-ops"]).await;
 }
 
 #[tokio::test]
-async fn a_repository_whose_refs_are_not_files_is_refused_by_name() {
+async fn a_repository_whose_refs_are_not_files_beside_the_primary_is_left_out() {
     let bx = Bx::with_repos(&["shop-api"]).await;
-    // As a repository made with `--ref-format=reftable` says it: git refuses a format 0
-    // repository with this extension, and every read of it fails.
-    bx.git_at("shop-api", &["config", "core.repositoryformatversion", "1"]);
-    bx.git_at("shop-api", &["config", "extensions.refStorage", "reftable"]);
+    reftable(&bx.root().join("repos/shop-api"));
+    bx.box_default().await;
+    let intent = bx.intent_of(&bx.repo, &[bx.repo_named("shop-api")]).await;
+    let agent = bx.start(intent.id).await;
+    bx.assert_left_out_of_the_box(&agent, &[]).await;
+}
+
+#[tokio::test]
+async fn a_strands_box_chat_agent_leaves_a_sparse_repository_of_the_runtime_out() {
+    let bx = Bx::with_repos(&["shop-api"]).await;
+    bx.git_at("shop-api", &["config", "extensions.worktreeConfig", "true"]);
+    let agent = bx
+        .svc
+        .create_agent_with_sandbox(
+            bx.repo.id,
+            None,
+            None,
+            Some(Isolation::Worktree),
+            Some(SandboxChoice::StrandsBox),
+        )
+        .await
+        .unwrap();
+    bx.assert_left_out_of_the_box(&agent, &[]).await;
+}
+
+#[tokio::test]
+async fn a_sparse_primary_refuses_a_strands_box_start_by_name() {
+    let bx = Bx::with_repos(&["shop-api"]).await;
+    common::scratch_git(
+        &bx.repo.path,
+        &["config", "extensions.worktreeConfig", "true"],
+    );
     bx.box_default().await;
     let intent = bx.intent_of(&bx.repo, &[bx.repo_named("shop-api")]).await;
     let refused = bx.intents.start(intent.id).await.unwrap_err();
     assert_eq!(refused.status_and_code().1, "repository_unusable");
-    assert_eq!(refused.to_string(), "shop-api cannot be worked on by a sandboxed agent: its branches are not kept as files, so the agent cannot be limited to its own.");
+    assert_eq!(refused.to_string(), "alpha cannot be worked on by a sandboxed agent: its configuration turns on extensions.worktreeConfig, which would let the agent change the repository's settings.");
+    assert!(!bx
+        .paths
+        .unit_dir(&UnitKey::Intent(intent.id))
+        .join("worktree/alpha")
+        .exists());
 }
+
+#[tokio::test]
+async fn a_primary_whose_refs_are_not_files_refuses_a_strands_box_start_by_name() {
+    let bx = Bx::with_repos(&["shop-api"]).await;
+    reftable(&bx.repo.path);
+    bx.box_default().await;
+    let intent = bx.intent_of(&bx.repo, &[bx.repo_named("shop-api")]).await;
+    let refused = bx.intents.start(intent.id).await.unwrap_err();
+    assert_eq!(refused.status_and_code().1, "repository_unusable");
+    assert_eq!(refused.to_string(), "alpha cannot be worked on by a sandboxed agent: its branches are not kept as files, so the agent cannot be limited to its own.");
+}
+
+/// The configuration of a repository made with `--ref-format=reftable`: git refuses a
+/// format 0 repository with this extension, and every read of it fails.
+fn reftable(repo: &Path) {
+    common::scratch_git(repo, &["config", "core.repositoryformatversion", "1"]);
+    common::scratch_git(repo, &["config", "extensions.refStorage", "reftable"]);
+}
+
+/// The sentence a Strands Box agent is given for `shop-api`, left out of its set.
+const API_LEFT_OUT: &str = "shop-api was left out: its git setup (sparse checkout or reftable refs) cannot be shared into a box.";
 
 #[tokio::test]
 async fn each_turn_makes_every_copy_s_ref_folders_from_the_rows() {

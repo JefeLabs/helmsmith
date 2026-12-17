@@ -11,7 +11,7 @@ use smithagents_core::ids::{RepoId, WorkingCopyId};
 use smithagents_core::sandbox::SandboxKind;
 
 use super::containers::DAEMON_STOPPING;
-use super::sandbox_sets::unguarded;
+use super::sandbox_sets::unguarded_in;
 use super::sandboxes::{
     left_to_the_sweep, not_available, prepare_sandbox, sandboxed_join_failed, NewSandbox,
 };
@@ -21,17 +21,13 @@ use crate::brief::box_session_append;
 use crate::git::{self, BoxLimits, HostGit};
 use crate::sandbox::service::does_not_guard;
 use crate::sandbox::strands_box::grant::grant_folder;
+use crate::sandbox::strands_box::profile::could_not_set_up;
 use crate::sandbox::{CopyGrant, SandboxCode, SandboxRefusal};
 use crate::store::{NewCopy, UnitKey};
 use crate::working_copies::{
     boxed_branch_refused, copy_failed, ref_storage_refused, worktree_config_refused, SetCode,
     UnitKind,
 };
-
-/// The refusal of a Strands Box set's making when a copy it made, or keeps, has no git entry
-/// to grant.
-const BOX_COPY_UNREAD: &str =
-    "Strands Box could not set up this agent: a working copy's git folder could not be read.";
 
 impl AgentService {
     /// A Strands Box agent of an intent in `plan`'s set: the sandbox checked once, then
@@ -56,22 +52,29 @@ impl AgentService {
 
     /// The making of a Strands Box agent in `plan`'s set, once the sandbox is checked, in a
     /// task of its own (which runs the caller's git program, [`git::carried`]), so a request
-    /// that is dropped cannot leave copies or a profile with no row. A chat agent's set is
-    /// first put to [`Self::check_box_repos`] (an intent's was, when it was planned).
+    /// that is dropped cannot leave copies or a profile with no row. The provider must guard a
+    /// worktree before anything is made. A chat agent's set is first put to
+    /// [`Self::box_left_out`] (an intent's was, when it was planned), and the members it
+    /// leaves out are taken out of the plan.
     ///
     /// # Errors
     ///
     /// A set's refusals, as [`Self::make_set_agent`]'s; the sandbox's refusals; the store's.
     pub(super) async fn create_boxed_set_agent(
         &self,
-        plan: SetPlan,
+        mut plan: SetPlan,
         opts: CreateAgentOptions,
         new: NewSandbox,
     ) -> Result<Agent, ServiceError> {
+        if !new.ready.provider.guards.contains(&Isolation::Worktree) {
+            let sentence = does_not_guard(new.sandbox.provider, Isolation::Worktree);
+            return Err(sandbox_refused(SandboxCode::Unavailable, sentence));
+        }
         let service = self.clone();
         let making = async move {
             if plan.kind() == UnitKind::Session {
-                service.check_box_repos(&members_of(&plan)).await?;
+                let out = service.box_left_out(&members_of(&plan)).await?;
+                leave_out(&mut plan, &out);
             }
             let held = service.reserve_set_agent(&plan, true).await?;
             let mut made = Vec::new();
@@ -89,37 +92,52 @@ impl AgentService {
             .unwrap_or_else(sandboxed_join_failed)
     }
 
-    /// Each repository of `members` (its copy's name, its repository) read for a Strands Box
-    /// start, outside every lock ([`HostGit::box_limits`]): `extensions.worktreeConfig` on
-    /// refuses with [`worktree_config_refused`], refs kept other than as files with
-    /// [`ref_storage_refused`], and git that cannot read either as [`copy_failed`]; each
-    /// logged by its code and the repository's id.
-    pub(super) async fn check_box_repos(
+    /// Each repository of `members` (its copy's name, its repository; the primary first) read
+    /// for a Strands Box start, outside every lock ([`HostGit::box_limits`]). A member other
+    /// than the first whose git setup cannot be shared into a box (`extensions.worktreeConfig`
+    /// on, or refs kept other than as files) is left out: its place is answered, and logged
+    /// by the repository's id and a fixed class. The first refuses with
+    /// [`worktree_config_refused`] or [`ref_storage_refused`]. git that cannot read either
+    /// refuses as [`copy_failed`] for any member, and a guarded git that cannot be opened with
+    /// Strands Box's set-up failure; each refusal logged by its code and the repository's id.
+    ///
+    /// # Errors
+    ///
+    /// Those refusals.
+    pub(super) async fn box_left_out(
         &self,
         members: &[(&str, &Repo)],
-    ) -> Result<(), ServiceError> {
-        for &(name, repo) in members {
-            let host = HostGit::open(&repo.path, None).await.map_err(unguarded)?;
-            let refusal = match host.box_limits().await {
-                Ok(BoxLimits {
-                    worktree_config: true,
-                    ..
-                }) => worktree_config_refused(name),
-                Ok(BoxLimits {
-                    other_refs: true, ..
-                }) => ref_storage_refused(name),
-                Ok(_) => continue,
-                Err(_) => copy_failed(name),
+    ) -> Result<Vec<usize>, ServiceError> {
+        let mut out = Vec::new();
+        for (at, &(name, repo)) in members.iter().enumerate() {
+            let refused = match HostGit::open(&repo.path, None).await {
+                Err(e) => unguarded_in(SandboxKind::StrandsBox, e),
+                Ok(host) => match host.box_limits().await {
+                    Ok(BoxLimits {
+                        worktree_config: false,
+                        other_refs: false,
+                    }) => continue,
+                    Ok(_) if at > 0 => {
+                        tracing::debug!(repo_id = %repo.id, class = "unshared_git_setup", "a repository was left out of a Strands Box set");
+                        out.push(at);
+                        continue;
+                    }
+                    Ok(BoxLimits {
+                        worktree_config: true,
+                        ..
+                    }) => ServiceError::Set(worktree_config_refused(name)),
+                    Ok(_) => ServiceError::Set(ref_storage_refused(name)),
+                    Err(_) => ServiceError::Set(copy_failed(name)),
+                },
             };
-            let refused = ServiceError::Set(refusal);
             tracing::debug!(repo_id = %repo.id, "{}", refused.logged());
             return Err(refused);
         }
-        Ok(())
+        Ok(out)
     }
 
-    /// The copies made as a worktree agent's (no local settings copied), the provider's
-    /// guard, the sweep's wait and the stop check, then the box prepared with one grant per
+    /// The copies made as a worktree agent's (no local settings copied), the sweep's wait and
+    /// the stop check, then the box prepared with one grant per
     /// copy, then the agent saved. `saved` is set once the rows are stored. A failure once
     /// the box is prepared asks the tool to remove it (else leaves it to the sweep).
     async fn box_and_save(
@@ -141,10 +159,6 @@ impl AgentService {
         }
         self.make_copies(plan, held, made, true).await?;
         let agent = boxed_agent(opts, new, held, primary.repo.id);
-        if !new.ready.provider.guards.contains(&agent.isolation) {
-            let sentence = does_not_guard(new.sandbox.provider, agent.isolation);
-            return Err(sandbox_refused(SandboxCode::Unavailable, sentence));
-        }
         // A profile being made must not meet the start sweep.
         self.after_sandbox_sweep().await;
         // The tool's own making can take minutes: not begun once the daemon stops.
@@ -183,7 +197,7 @@ impl AgentService {
     ) -> Result<Vec<CopyGrant>, ServiceError> {
         let unread = || {
             tracing::warn!(agent_id = %held.id, "a Strands Box set's working copy has no git entry");
-            sandbox_refused(SandboxCode::SetupFailed, BOX_COPY_UNREAD.to_owned())
+            ServiceError::Sandbox(could_not_set_up("its repository could not be read"))
         };
         let mut grants = Vec::with_capacity(plan.members.len() + plan.outside.len());
         for (at, member) in plan.members.iter().enumerate() {
@@ -210,7 +224,8 @@ impl AgentService {
                 .get_repo(row.repo_id)
                 .await?
                 .ok_or(ServiceError::RepoNotFound)?;
-            self.check_box_repos(&[(row.name.as_str(), &repo)]).await?;
+            // One alone: it is already in the box's project, so it refuses, never left out.
+            self.box_left_out(&[(row.name.as_str(), &repo)]).await?;
             let entry = row.git_entry.clone().ok_or_else(unread)?;
             grants.push(CopyGrant {
                 repository: repo.path,
@@ -307,7 +322,39 @@ fn stop_as_the_sandbox_s(e: ServiceError) -> ServiceError {
     }
 }
 
+/// `plan` less its members at the places `out` names ([`AgentService::box_left_out`]): each
+/// one's copy name is kept in `unshared`, and META's name is dropped when it is one of them.
+fn leave_out(plan: &mut SetPlan, out: &[usize]) {
+    let members = std::mem::take(&mut plan.members);
+    for (at, member) in members.into_iter().enumerate() {
+        if !out.contains(&at) {
+            plan.members.push(member);
+            continue;
+        }
+        if plan.meta.as_deref() == Some(member.name.as_str()) {
+            plan.meta = None;
+        }
+        plan.unshared.push(member.name);
+    }
+}
+
 /// A sandbox's refusal with `code` and `sentence`.
 fn sandbox_refused(code: SandboxCode, sentence: String) -> ServiceError {
     ServiceError::Sandbox(SandboxRefusal { code, sentence })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::Unguarded;
+
+    #[test]
+    fn a_strands_box_set_whose_guarded_git_cannot_be_opened_is_refused_in_its_own_name() {
+        let refused = unguarded_in(SandboxKind::StrandsBox, Unguarded::GitTooOld);
+        let ServiceError::Sandbox(refusal) = refused else {
+            panic!("not a sandbox's refusal: {refused:?}")
+        };
+        assert_eq!(refusal.code, SandboxCode::SetupFailed);
+        assert_eq!(refusal.sentence, "Strands Box could not set up this agent: this computer's git is older than 2.45, or did not say its version.");
+    }
 }

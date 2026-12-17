@@ -692,7 +692,9 @@ impl AgentService {
     /// Each live copy of a Strands Box set agent's unit as box's grant needs it, from the rows
     /// alone: a copy's `.git` file is in the folder the agent writes, so it is never read.
     /// A store error, no row, a row with no entry or a repository not found refuses the
-    /// turn before box is run.
+    /// turn before box is run. The profile's grant tables are written by the agent's making
+    /// alone: a turn only makes the folders they name, so a change that adds a copy to a unit
+    /// while its Strands Box agent is open must also write the profile again.
     async fn box_copy_grants(&self, agent: &Agent) -> Result<Vec<CopyGrant>, ServiceError> {
         let unreadable = |class: &'static str| {
             tracing::warn!(agent_id = %agent.id, class, "a Strands Box agent's working copies could not be read");

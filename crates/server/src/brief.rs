@@ -224,6 +224,9 @@ pub struct SetBrief {
     /// How many of the runtime's repositories a session's folder has no
     /// copy of, past [`MAX_SET_COPIES`].
     pub left_out: usize,
+    /// The copy names of the repositories left out of a Strands Box set because their git
+    /// setup cannot be shared into a box; empty for every other set.
+    pub unshared: Vec<String>,
 }
 
 impl SetBrief {
@@ -290,12 +293,25 @@ pub fn session_append(set: &SetBrief) -> String {
 /// and ends with [`SANDBOX_REFUSALS`]; any other's ends with [`SANDBOX_SET_COMMIT`].
 fn box_set_append(intent: &Intent, set: &SetBrief) -> String {
     let list = set.list();
+    let unshared = unshared_sentences(set);
     if idea_of(intent).is_some() {
         let primary = set.primary_text();
-        return format!("{IDEA_SYSTEM_APPEND} You work in a folder that holds a working copy of each repository of this intent, each a git worktree on a branch of its own: {list}. The issue folder is in `{primary}/`: run git inside that repository's folder. {SANDBOX_REFUSALS}");
+        return format!("{IDEA_SYSTEM_APPEND} You work in a folder that holds a working copy of each repository of this intent, each a git worktree on a branch of its own: {list}.{unshared} The issue folder is in `{primary}/`: run git inside that repository's folder. {SANDBOX_REFUSALS}");
     }
     let meta = meta_sentence(set, "the intent");
-    format!("You work in a folder that holds one working copy of each repository of this intent, so each one is at `<name>/` from here. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder. Satisfy every acceptance criterion in the intent you are given. {SANDBOX_REFUSALS} {SANDBOX_SET_COMMIT}")
+    format!("You work in a folder that holds one working copy of each repository of this intent, so each one is at `<name>/` from here. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder.{unshared} Satisfy every acceptance criterion in the intent you are given. {SANDBOX_REFUSALS} {SANDBOX_SET_COMMIT}")
+}
+
+/// ` {name} was left out: …` for each repository left out of a Strands Box set
+/// ([`SetBrief::unshared`]), each name as [`name_text`] writes it; empty when none is.
+fn unshared_sentences(set: &SetBrief) -> String {
+    set.unshared
+        .iter()
+        .map(|name| {
+            let name = name_text(name);
+            format!(" {name} was left out: its git setup (sparse checkout or reftable refs) cannot be shared into a box.")
+        })
+        .collect()
 }
 
 /// The system-prompt append of a Strands Box chat agent that works in `set`, with how many
@@ -306,7 +322,8 @@ pub fn box_session_append(set: &SetBrief) -> String {
     let list = set.list();
     let meta = meta_sentence(set, "the person");
     let left_out = left_out_of_session(set);
-    format!("You work in a folder that holds a working copy of each repository with source control on this runtime, so each one is at `<name>/` from here. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder.{left_out} {SANDBOX_REFUSALS} {SANDBOX_SET_COMMIT}")
+    let unshared = unshared_sentences(set);
+    format!("You work in a folder that holds a working copy of each repository with source control on this runtime, so each one is at `<name>/` from here. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder.{left_out}{unshared} {SANDBOX_REFUSALS} {SANDBOX_SET_COMMIT}")
 }
 
 /// What a session's append says of the runtime's repositories with no copy in `set`, with its

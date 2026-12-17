@@ -478,6 +478,7 @@ fn set_of_repo(branch: &str) -> Place {
         }],
         meta: None,
         left_out: 0,
+        unshared: Vec::new(),
     })
 }
 
