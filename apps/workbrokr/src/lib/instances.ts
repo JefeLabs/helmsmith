@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   type InstanceInfo,
   type InstanceState,
@@ -111,7 +111,7 @@ export function instanceView(
     project: lease.project,
     state: info.state,
     step: info.step,
-    stale: isStale(lease),
+    stale: stepGone(lease),
     slot: lease.value as number,
     services: stackServices(m).map((name) => ({
       name,
@@ -182,6 +182,47 @@ export function purgeSlot(
   return purged;
 }
 
+/**
+ * The folders to purge `slot` from for the instance `instance`, from the ones it `recorded`: each
+ * that is gone (an agent's copy removed since) is the main checkout's own, its sibling for a
+ * repository, else the main checkout, said in `log`; so is a repository of a record that names
+ * no folders. A repository with neither, or one a record with folders leaves out, is left out
+ * (its services are purged from the root).
+ */
+export function purgeFolders(
+  ctx: Ctx,
+  o: {
+    slot: number;
+    instance: string;
+    recorded: { root?: string; repos?: Record<string, string> };
+    log: (line: string) => void;
+  },
+): Pick<InstanceInfo, 'root' | 'repos'> {
+  const m = ctx.manifest;
+  const present = (p: string | undefined) => (p !== undefined && existsSync(p) ? p : undefined);
+  /** The recorded folder, else `fallback`, said in the log when the recorded one is gone. */
+  const folderOr = (recorded: string | undefined, fallback: string | undefined, what: string) => {
+    const folder = present(recorded);
+    if (folder !== undefined || fallback === undefined) return folder;
+    if (recorded !== undefined)
+      o.log(
+        `slot ${o.slot}: purging from ${what} ${fallback}, because instance ${o.instance}'s folder ${recorded} is gone`,
+      );
+    return fallback;
+  };
+  const root = folderOr(o.recorded.root, ctx.repoRoot, 'the main checkout') ?? ctx.repoRoot;
+  const repos: Record<string, string> = {};
+  for (const [key, name] of Object.entries(m.stack?.repos ?? {})) {
+    // a repository the instance recorded no folder for (the manifest moved a service since):
+    // its services are purged from the root, as they were stopped
+    if (o.recorded.repos !== undefined && !Object.hasOwn(o.recorded.repos, key)) continue;
+    const sibling = present(join(dirname(ctx.repoRoot), name));
+    const folder = folderOr(o.recorded.repos?.[key], sibling, `the main checkout's ${name}`);
+    if (folder) repos[key] = folder;
+  }
+  return { root, repos };
+}
+
 let self: StepBy | undefined;
 
 /** This `work` process, as a step records the process doing it. */
@@ -191,24 +232,11 @@ export function thisProcess(): StepBy {
 }
 
 /**
- * The instance's step belongs to a command that is gone (killed part way): its recorded process
- * is dead, or its pid is now another process's. A step recorded with no process (a `starting`
- * lease from before steps recorded one) is judged by the lease's owner.
+ * The process `by` reads as another one now: its pid is dead, or its start time differs. A start
+ * time recorded empty, or one `ps` could not read now, is no proof. Alone this is not "gone" (a
+ * clock stepped under a live process moves its start time): `ownerGone` decides that.
  */
-export function isStale(lease: Lease): boolean {
-  const info = lease.instance;
-  if (!info || info.step === null) return false;
-  const by =
-    info.stepBy ?? (info.state === 'starting' ? { pid: lease.owner.pid, started: '' } : null);
-  if (!by) return false;
-  return processGone(by);
-}
-
-/**
- * The process `by` is gone: its pid is dead, or now another process's (its start time differs).
- * A start time recorded empty, or one `ps` could not read now, is no proof it is gone.
- */
-export function processGone(by: StepBy): boolean {
+function processGone(by: StepBy): boolean {
   if (!isAlive(by.pid)) return true;
   if (by.started === '') return false;
   const now = pidSignature(by.pid);
@@ -237,16 +265,10 @@ export function stepGone(lease: Lease, at: Date = new Date()): boolean {
   return by !== null && ownerGone(by, lease.expires, at);
 }
 
-/**
- * The process holding a slot to purge it (retire) is gone, by the rule a dead start is judged by:
- * its pid is dead, or its start time no longer matches and the hold is past its hours. A start
- * time that reads differently alone (a clock stepped under a live process) never counts.
- */
+/** The process holding a slot to purge it (retire) is gone, by `ownerGone`. */
 export function holdGone(lease: Lease, at: Date = new Date()): boolean {
   const by = lease.heldBy;
-  if (!by) return false;
-  if (!isAlive(by.pid)) return true;
-  return processGone(by) && Date.parse(lease.expires) < at.getTime();
+  return by !== undefined && ownerGone(by, lease.expires, at);
 }
 
 /** `i`'s step is the one `me` set: recorded by this same process (its pid and start time). */
@@ -270,21 +292,16 @@ export interface ReapedInstance {
 /**
  * Why a reap at `at` stops the instance, if it does: a start whose command is gone
  * (`start-died`); otherwise once it is past its idle time (`idle`). An instance a live command is
- * at work on (a start, restart or stop) is never reaped. A start is taken for dead before its
- * idle time only when its pid is dead: a live pid whose start time reads differently (a clock
- * stepped under it) waits for the expiry.
+ * at work on (a start, restart or stop) is never reaped. Gone is `ownerGone`'s rule, so a live pid
+ * whose start time reads differently (a clock stepped under it) waits for the expiry.
  */
 function reapReason(lease: Lease, at: Date): ReapedInstance['reason'] | undefined {
   const info = lease.instance;
   if (!info) return undefined;
-  const stale = isStale(lease);
-  if (info.step !== null && !stale) return undefined;
-  const expired = Date.parse(lease.expires) < at.getTime();
-  if (info.state === 'starting' && stale) {
-    const pid = info.stepBy?.pid ?? lease.owner.pid;
-    return !isAlive(pid) || expired ? 'start-died' : undefined;
-  }
-  return expired ? 'idle' : undefined;
+  const gone = stepGone(lease, at);
+  if (info.step !== null && !gone) return undefined;
+  if (info.state === 'starting' && gone) return 'start-died';
+  return Date.parse(lease.expires) < at.getTime() ? 'idle' : undefined;
 }
 
 /**
@@ -337,11 +354,7 @@ async function stopReaped(ctx: Ctx, r: ReapedInstance, at: Date): Promise<boolea
   );
   // touched, taken by another command or released meanwhile: left as it is
   if (!claimed) return false;
-  const ours = (i: InstanceInfo) =>
-    i.state === 'stopping' &&
-    i.step === step &&
-    i.stepBy?.pid === me.pid &&
-    i.stepBy?.started === me.started;
+  const ours = (i: InstanceInfo) => i.state === 'stopping' && i.step === step && ownStep(i, me);
   try {
     await stopInstance(ctx, claimed, instanceEnv(ctx.manifest, claimed, process.env));
   } catch (err) {

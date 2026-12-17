@@ -40,7 +40,7 @@ import {
   TASK_SLUG,
   WorkkitError,
 } from '../core/index.js';
-import { holdGone, purgeSlot, reapInstances, thisProcess } from './instances.js';
+import { holdGone, purgeFolders, purgeSlot, reapInstances, thisProcess } from './instances.js';
 import { secretMasker } from './mask.js';
 import { assertPrittyVersion, type PrittyClient, type PrRecord } from './pritty.js';
 import type { StorybrokrClient } from './storybrokr.js';
@@ -263,24 +263,7 @@ function purgeInstanceLeftovers(ctx: Ctx, slot: number): void {
   const masker = secretMasker(m.stack?.secrets ?? [], process.env);
   const log = (line: string) => ctx.log(masker.text(line));
   log(`slot ${slot}: clearing what instance ${instance} left`);
-  const present = (p: string | undefined) => (p !== undefined && existsSync(p) ? p : undefined);
-  /** The recorded folder, else `fallback`, said in the log when the recorded one is gone. */
-  const folderOr = (recorded: string | undefined, fallback: string | undefined, what: string) => {
-    const folder = present(recorded);
-    if (folder !== undefined || fallback === undefined) return folder;
-    if (recorded !== undefined)
-      log(
-        `slot ${slot}: purging from ${what} ${fallback}, because instance ${instance}'s folder ${recorded} is gone`,
-      );
-    return fallback;
-  };
-  const root = folderOr(use.root, ctx.repoRoot, 'the main checkout') ?? ctx.repoRoot;
-  const repos: Record<string, string> = {};
-  for (const [key, name] of Object.entries(m.stack?.repos ?? {})) {
-    const sibling = present(join(dirname(ctx.repoRoot), name));
-    const folder = folderOr(use.repos?.[key], sibling, `the main checkout's ${name}`);
-    if (folder) repos[key] = folder;
-  }
+  const { root, repos } = purgeFolders(ctx, { slot, instance, recorded: use, log });
   const vars = slotVars(m, {
     slot,
     ports: portsForSlot(m, slot),

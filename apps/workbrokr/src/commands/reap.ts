@@ -3,7 +3,7 @@ import type { Command } from 'commander';
 import type { Lease } from '../core/index.js';
 import { buildCtx } from '../lib/context.js';
 import { reapLeases } from '../lib/effort.js';
-import { isStale } from '../lib/instances.js';
+import { stepGone } from '../lib/instances.js';
 import { fail, printJson } from './_shared/output.js';
 
 export function registerReap(program: Command): void {
@@ -33,7 +33,7 @@ export function reapLine(l: Lease, dryRun: boolean): string {
   const verb = dryRun ? 'would reap' : 'reaped';
   if (!l.instance) return `${verb} ${l.kind} ${l.value} (${l.owner.session}, expired ${l.expires})`;
   const why =
-    l.instance.state === 'starting' && isStale(l)
+    l.instance.state === 'starting' && stepGone(l)
       ? 'the command starting it is gone'
       : `expired ${l.expires}`;
   return `${verb} instance ${l.instance.name} on slot ${l.value} (${why})`;

@@ -37,7 +37,7 @@ import {
 } from '../core/testing/index.js';
 import { buildCtx } from './context.js';
 import type { Ctx, PrittyClient, ServiceRunner, StorybrokrClient } from './effort.js';
-import { instanceEnv, purgeSlot, stopInstance, thisProcess } from './instances.js';
+import { instanceEnv, ownerGone, purgeSlot, stopInstance, thisProcess } from './instances.js';
 import {
   describeStack,
   missingSecrets,
@@ -296,6 +296,34 @@ describe('describeStack', () => {
     );
     expect(err.code).toBe('USAGE');
     expect(err.message).toBe('--repos names "__proto__", which stack.repos does not declare');
+  });
+});
+
+describe('ownerGone: the one rule for a command that is gone', () => {
+  const past = '2000-01-01T00:00:00.000Z';
+  const future = '2999-01-01T00:00:00.000Z';
+  const live = () => ({ pid: process.pid, started: pidSignature(process.pid) });
+
+  it('a dead pid is gone at once, whatever the expiry', () => {
+    expect(ownerGone({ pid: 2_147_483_646, started: 'x' }, future)).toBe(true);
+  });
+
+  it('a live pid with its own start time is never gone, even past the expiry', () => {
+    expect(ownerGone(live(), past)).toBe(false);
+  });
+
+  it('a live pid whose start time reads differently is gone only past the expiry', () => {
+    const stepped = { pid: process.pid, started: 'read before a clock step' };
+    expect(ownerGone(stepped, future)).toBe(false);
+    expect(ownerGone(stepped, past)).toBe(true);
+    // `at` decides the expiry
+    expect(ownerGone(stepped, '2026-12-01T10:00:00.000Z', new Date('2026-12-01T11:00:00Z'))).toBe(
+      true,
+    );
+  });
+
+  it('a start time recorded empty is no proof it is gone', () => {
+    expect(ownerGone({ pid: process.pid, started: '' }, past)).toBe(false);
   });
 });
 
@@ -1393,6 +1421,52 @@ describe('stackUp', () => {
       expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
     });
 
+    it('down --purge of a reaped instance skips a slot used since it read the record', async () => {
+      setUp(withPurge({ db: 'echo purged >> "$PURGE_LOG"' }));
+      const purgeLog = join(f.dir, 'purge.log');
+      const env = { ...process.env, PURGE_LOG: purgeLog };
+      await stackUp(ctx, { ...upA, env });
+      await stopAndRelease(ctx, 'unit-a-branch');
+      // between the read of the record and the hold, an effort takes slot 1, uses it and leaves
+      const hold = ctx.registry.holdSlotForInstance.bind(ctx.registry);
+      ctx.registry.holdSlotForInstance = (...args) => {
+        ctx.registry.recordSlotUse({ project: 'shop', slot: 1, by: 'eff_since', at: 'U' });
+        return hold(...args);
+      };
+      const d = await stackDown(ctx, { instance: 'unit-a-branch', purge: true, env });
+      expect([d.stopped, d.slot, d.purged, d.purgeSkipped]).toEqual([
+        false,
+        1,
+        null,
+        'slot 1 was used since',
+      ]);
+      expect(existsSync(purgeLog)).toBe(false);
+      expect(ctx.registry.slotUse('shop', 1)).toMatchObject({ by: 'eff_since' });
+      expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
+    });
+
+    it("down --purge once the instance's folders are gone purges from the main checkout, and says so", async () => {
+      setUp(withPurge({ db: 'echo "$(pwd) $WORKTREE $REPO_API" >> "$PURGE_LOG"' }));
+      const purgeLog = join(f.dir, 'purge.log');
+      const env = { ...process.env, PURGE_LOG: purgeLog };
+      const lines: string[] = [];
+      ctx.log = (line) => lines.push(line);
+      await stackUp(ctx, { ...upA, env });
+      // a caller removes the agent's copies, then brings the instance down
+      for (const copy of [copies.meta, copies.api, copies.web])
+        rmSync(copy, { recursive: true, force: true });
+      const d = await stackDown(ctx, { instance: 'unit-a-branch', purge: true, env });
+      expect([d.stopped, d.purged, d.purgeSkipped]).toEqual([true, 1, null]);
+      const mainApi = realpathSync(f.api);
+      const [cwd, worktree, repoApi] = readFileSync(purgeLog, 'utf8').trim().split(' ');
+      expect([realpathSync(cwd), worktree, repoApi]).toEqual([mainApi, ctx.repoRoot, mainApi]);
+      expect(lines).toContain(
+        `slot 1: purging from the main checkout's shop-api ${mainApi}, because instance unit-a-branch's folder ${infoA.repos.api} is gone`,
+      );
+      expect(ctx.registry.slotUse('shop', 1)).toBeUndefined();
+      expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
+    });
+
     it('down --purge of a reaped instance skips a slot held now, or whose ports answer', async () => {
       setUp(withPurge({ db: 'echo purged >> "$PURGE_LOG"' }));
       const purgeLog = join(f.dir, 'purge.log');
@@ -1672,13 +1746,36 @@ describe('stackUp', () => {
       expect(ctx.registry.slotUse('shop', 1)).toBeUndefined();
     });
 
-    it('a step whose pid now belongs to another process is stale', async () => {
+    it('a live pid whose start time reads differently is gone only once the lease expires: status, up, restart and down agree', async () => {
       await stackUp(ctx, { ...upA });
-      ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
-        step: 'Restarting web',
-        stepBy: { pid: process.pid, started: 'an earlier start' },
+      const id = leaseOf('unit-a-branch').id;
+      const clockStepped = { pid: process.pid, started: 'read before a clock step' };
+      ctx.registry.patchInstance(id, { step: 'Restarting web', stepBy: clockStepped });
+      expect((await stackStatus(ctx, { probe: false })).instances[0].stale).toBe(false);
+      expect((await rejection(stackRestart(ctx, { instance: 'unit-a-branch' }))).code).toBe(
+        'INSTANCE_BUSY',
+      );
+      // a second up leaves the restart's step as it is
+      expect((await stackUp(ctx, { ...upA })).step).toBe('Restarting web');
+      // a start: a second up answers with it as it is, and stops nothing
+      ctx.registry.patchInstance(id, {
+        state: 'starting',
+        step: 'Starting api',
+        stepBy: clockStepped,
       });
+      const again = await stackUp(ctx, { ...upA });
+      expect([again.state, again.stale]).toEqual(['starting', false]);
+      // a stop: a down is refused
+      ctx.registry.patchInstance(id, { state: 'stopping', step: 'Stopping', stepBy: clockStepped });
+      expect((await rejection(stackDown(ctx, { instance: 'unit-a-branch' }))).code).toBe(
+        'INSTANCE_BUSY',
+      );
+      expect(runner.stopped).toEqual([]);
+      // once the lease has expired, the command is gone: stale, and the down takes it over
+      ctx.registry.patchLease(id, { expires: '2000-01-01T00:00:00.000Z' });
       expect((await stackStatus(ctx, { probe: false })).instances[0].stale).toBe(true);
+      expect((await stackDown(ctx, { instance: 'unit-a-branch' })).stopped).toBe(true);
+      expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
     });
 
     it('two restarts at once: the second is INSTANCE_BUSY and changes nothing', async () => {
@@ -2041,6 +2138,19 @@ describe('stackUp', () => {
       expect(r.reaped).toEqual([]);
       expect(runner.stopped).toHaveLength(1);
       expect(leaseOf('unit-a-branch').instance?.stepBy?.started).toBe('a down');
+    });
+
+    it('a down killed part way is reaped once its lease expires', async () => {
+      await stackUp(ctx, { ...upA, idleHours: 1 });
+      ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
+        state: 'stopping',
+        step: 'Stopping',
+        stepBy: { pid: dead, started: 'gone' },
+      });
+      expect((await stackReap(ctx, {})).reaped).toEqual([]);
+      const r = await stackReap(ctx, { now: twoHoursOn() });
+      expect(r.reaped.map((x) => [x.instance, x.reason])).toEqual([['unit-a-branch', 'idle']]);
+      expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
     });
 
     it('nothing idle: the message says so', async () => {

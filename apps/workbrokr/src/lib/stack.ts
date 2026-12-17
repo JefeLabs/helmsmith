@@ -25,8 +25,8 @@ import {
   type InstanceView,
   instanceEnv,
   instanceView,
-  isStale,
   ownStep,
+  purgeFolders,
   purgeSlot,
   type ReapedInstance,
   reapInstances,
@@ -207,7 +207,7 @@ function existingInstance(ctx: Ctx, lease: Lease): InstanceView | undefined {
   const { name } = info;
   const slot = lease.value;
   if (info.state === 'running') {
-    const stale = isStale(lease);
+    const stale = stepGone(lease);
     const touched = ctx.registry.patchInstanceIf(
       lease.id,
       (i) => i.state === 'running' && (!stale || sameStep(i, info)),
@@ -429,7 +429,7 @@ async function up(
     const r = ctx.registry.allocateInstance(m.project, m, ctx.owner, info, exclude);
     if (!r.created) {
       const was = r.lease.instance as InstanceInfo;
-      if (was.state === 'running' || !isStale(r.lease)) {
+      if (was.state === 'running' || !stepGone(r.lease)) {
         const existing = existingInstance(ctx, r.lease);
         if (existing) return existing;
         continue;
@@ -742,7 +742,7 @@ async function restart(
   requireSecrets(m, base, 'restart');
   const info = lease.instance as InstanceInfo;
   if (info.state !== 'running') return notRunning(m, lease);
-  if (info.step !== null && !isStale(lease)) throw instanceBusy(name, info.step);
+  if (info.step !== null && !stepGone(lease)) throw instanceBusy(name, info.step);
 
   const names = o.service === undefined ? services : [o.service];
   // a service whose repository this instance has no folder for could not start again: refused
@@ -780,11 +780,7 @@ async function restart(
   const write = (patch: InstancePatch): Lease => {
     const l = ctx.registry.patchInstanceIf(
       id,
-      (i) =>
-        i.state === 'running' &&
-        i.step === step &&
-        i.stepBy?.pid === me.pid &&
-        i.stepBy?.started === me.started,
+      (i) => i.state === 'running' && i.step === step && ownStep(i, me),
       patch,
     );
     if (l) return l;
@@ -1037,11 +1033,25 @@ async function down(
   const own = ownStop(ctx, stopping, me);
   let purged: number | null = null;
   try {
-    const env = instanceEnv(m, stopping, base);
-    await stopInstance(ctx, stopping, env);
+    await stopInstance(ctx, stopping, instanceEnv(m, stopping, base));
     if (o.purge) {
-      const at = stopping.instance as InstanceInfo;
-      purgeSlot(ctx, { slot, at, env, log: ctx.log, before: own.beforePurge });
+      // folders removed since the start (an agent's copies) are the main checkout's own
+      const info = stopping.instance as InstanceInfo;
+      const at = purgeFolders(ctx, { slot, instance: name, recorded: info, log: ctx.log });
+      const vars = slotVars(m, {
+        slot,
+        ports: stopping.ports ?? {},
+        worktree: at.root,
+        logDir: join(info.stateDir, 'logs'),
+        repos: at.repos,
+      });
+      purgeSlot(ctx, {
+        slot,
+        at,
+        env: { ...base, ...vars },
+        log: ctx.log,
+        before: own.beforePurge,
+      });
       purged = slot;
     }
   } catch (err) {
@@ -1094,17 +1104,28 @@ async function purgeInstanceLastSlot(
   );
   if (!use) return result(null, { skipped: `${name} left no data on any slot` });
   const slot = use.slot;
-  const at = { root: use.root ?? ctx.repoRoot, repos: use.repos ?? {} };
-  const held = ctx.registry.holdSlotForInstance(m.project, m, ctx.owner, slot, {
-    name,
-    ...at,
-    stateDir: use.stateDir ?? join(ctx.home, 'instances', m.project, name),
-    state: 'stopping',
-    step: `Clearing slot ${slot}`,
-    stepBy: me,
-    idleHours: m.expiry.slotHours,
-  });
-  if (!held) return result(slot, { skipped: `slot ${slot} is held now` });
+  // the hold is taken only while the record still names this instance: a slot used since holds
+  // someone else's data
+  const hold = ctx.registry.holdSlotForInstance(
+    m.project,
+    m,
+    ctx.owner,
+    slot,
+    {
+      name,
+      root: use.root ?? ctx.repoRoot,
+      repos: use.repos ?? {},
+      stateDir: use.stateDir ?? join(ctx.home, 'instances', m.project, name),
+      state: 'stopping',
+      step: `Clearing slot ${slot}`,
+      stepBy: me,
+      idleHours: m.expiry.slotHours,
+    },
+    by,
+  );
+  if (hold.refused === 'held') return result(slot, { skipped: `slot ${slot} is held now` });
+  if (hold.refused) return result(slot, { skipped: `slot ${slot} was used since` });
+  const held = hold.held;
   // the hold is a stop of this instance: each purge, and the release, only while it is this one's
   const own = ownStop(ctx, held, me);
   const ports = portsForSlot(m, slot);
@@ -1113,7 +1134,15 @@ async function purgeInstanceLastSlot(
     return result(slot, { skipped: `slot ${slot}'s ports answer` });
   }
   try {
-    const vars = slotVars(m, { slot, ports, worktree: at.root, repos: at.repos });
+    // folders removed since (an agent's copies) are the main checkout's own
+    const at = purgeFolders(ctx, { slot, instance: name, recorded: use, log: ctx.log });
+    const vars = slotVars(m, {
+      slot,
+      ports,
+      worktree: at.root,
+      repos: at.repos,
+      ...(use.stateDir ? { logDir: join(use.stateDir, 'logs') } : {}),
+    });
     purgeSlot(ctx, { slot, at, env: { ...base, ...vars }, log: ctx.log, before: own.beforePurge });
   } catch (err) {
     own.release(false);

@@ -415,8 +415,10 @@ export class Registry {
   }
 
   /**
-   * A lease of `slot` itself for the instance `info.name`, in one read and write: undefined when
-   * any lease holds that slot, or the instance holds one already.
+   * A lease of `slot` itself for the instance `info.name`, in one read and write, only while the
+   * slot's record of use is still `usedBy`'s. Refused, with nothing written, as `held` when any
+   * lease holds that slot or the instance holds one already, and as `used-since` when the record
+   * names someone else now, or is gone.
    */
   holdSlotForInstance(
     project: string,
@@ -424,14 +426,17 @@ export class Registry {
     owner: Owner,
     slot: number,
     info: InstanceInfo,
-  ): Lease | undefined {
+    usedBy: string,
+  ): { held: Lease; refused?: undefined } | { held?: undefined; refused: 'held' | 'used-since' } {
     return this.update((r) => {
       const taken = r.leases.some(
         (l) =>
           l.project === project &&
           ((l.kind === 'slot' && l.value === slot) || l.instance?.name === info.name),
       );
-      if (taken) return undefined;
+      if (taken) return { refused: 'held' as const };
+      const use = (r.slotsUsed ?? []).find((u) => u.project === project && u.slot === slot);
+      if (use?.by !== usedBy) return { refused: 'used-since' as const };
       const lease: Lease = {
         ...this.lease(
           project,
@@ -445,7 +450,7 @@ export class Registry {
         instance: info,
       };
       r.leases.push(lease);
-      return lease;
+      return { held: lease };
     });
   }
 
