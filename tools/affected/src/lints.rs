@@ -154,8 +154,8 @@ pub fn read_baselines(toml: &str) -> Result<Baselines, AffectedError> {
 pub fn baselines_text(baselines: &Baselines) -> String {
     let mut text = String::from(
         "# Clippy's counted warnings per package, unique by place and message, each given to the\n\
-         # package whose folder holds the warning's file. Written by `affected run --write-baselines`\n\
-         # after a clean run; the counts sum to the total.\n",
+         # package whose folder holds the warning's file. Written by `affected run --write-baselines`;\n\
+         # the counts sum to the total.\n",
     );
     let _ = writeln!(text, "total = {}\n\n[crates]", baselines.total);
     for (name, count) in &baselines.crates {

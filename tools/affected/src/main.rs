@@ -57,6 +57,12 @@ fn check(args: &Args) -> Result<u8, String> {
     }
     let ws = workspace(&root)?;
     let config = read_config(&read(&root.join(CONFIG))?).map_err(|e| e.to_string())?;
+    // Before the verdict: a rename in place is itself a full check, and its
+    // rows must still reach their new names.
+    let lints = match args.action {
+        Action::Run => Some(prepared_baselines(args, &ws)?),
+        Action::Print => None,
+    };
     let changes = changes(&args.base)?;
     println!(
         "affected: {} changed files from {} to HEAD",
@@ -75,31 +81,34 @@ fn check(args: &Args) -> Result<u8, String> {
     let names: Vec<&str> = selected.iter().map(String::as_str).collect();
     println!("selected: {}", names.join(" "));
     let commands = plan_commands(&verdict, &config);
-    match args.action {
-        Action::Print => {
+    match lints {
+        None => {
             for command in &commands {
                 println!("{command}");
             }
             Ok(EXIT_CLEAN)
         }
-        Action::Run => run(args, &root, &ws, &selected, &commands),
+        Some(lints) => run(args, &root, &ws, &selected, &commands, &lints),
     }
 }
 
-/// Reads the baselines, runs the commands in order, all of them whatever
-/// fails, then judges the lint counts of clippy's run and, when everything
-/// is clean and asked to, writes them into the baselines.
-fn run(
-    args: &Args,
-    root: &Path,
-    ws: &Workspace,
-    selected: &BTreeSet<String>,
-    commands: &[CommandLine],
-) -> Result<u8, String> {
-    let baselines_file = args.baselines.as_deref().ok_or("run needs --baselines")?;
-    let read_before = read_baselines(&read(baselines_file)?).map_err(|e| e.to_string())?;
-    // A crate renamed in place keeps its row under its new name, and is
-    // neither gone nor new.
+/// The lint baselines a run judges against, and the crates at the base.
+struct Lints {
+    file: PathBuf,
+    /// Each crate renamed in place counted under its new name.
+    before: Baselines,
+    /// Each crate's folder at the base, with its name now when it was
+    /// renamed in place.
+    at_base: Vec<(PathBuf, String)>,
+}
+
+/// Reads the baselines and carries each crate renamed in place to its new
+/// name, so it is neither gone nor new. With `--write-baselines` the carried
+/// names are written at once, whatever the run finds: the step that renames
+/// is a full check, and the next one's base already has the new names.
+fn prepared_baselines(args: &Args, ws: &Workspace) -> Result<Lints, String> {
+    let file = args.baselines.clone().ok_or("run needs --baselines")?;
+    let read_before = read_baselines(&read(&file)?).map_err(|e| e.to_string())?;
     let mut at_base = crates_at_base(&args.base);
     let renames = renamed_in_place(&at_base, ws);
     for (old, new) in &renames {
@@ -111,6 +120,33 @@ fn run(
         }
     }
     let before = carried_baselines(&read_before, &renames);
+    if args.write_baselines && before != read_before {
+        write(&file, &baselines_text(&before))?;
+        println!("baselines written: renamed rows carried to their new names");
+    }
+    Ok(Lints {
+        file,
+        before,
+        at_base,
+    })
+}
+
+/// Runs the commands in order, all of them whatever fails, then judges the
+/// lint counts of clippy's run and, when everything is clean and asked to,
+/// writes them into the baselines.
+fn run(
+    args: &Args,
+    root: &Path,
+    ws: &Workspace,
+    selected: &BTreeSet<String>,
+    commands: &[CommandLine],
+    lints: &Lints,
+) -> Result<u8, String> {
+    let Lints {
+        file: baselines_file,
+        before,
+        at_base,
+    } = lints;
     let mut failed = false;
     let mut clippy_log = None;
     for command in commands {
@@ -132,12 +168,12 @@ fn run(
     // Only the crates this change removed leave the baselines: a crate
     // another branch made is kept, though this Cargo workspace lacks it.
     let gone = gone_crates(at_base.iter().map(|(_, name)| name), ws);
-    let (now, rose) = lint_counts(args, ws, selected, &log, &before, &at_base, &gone)?;
+    let (now, rose) = lint_counts(args, ws, selected, &log, before, at_base, &gone)?;
     if failed || rose {
         return Ok(EXIT_FAILED);
     }
     if args.write_baselines {
-        let after = updated_baselines(&before, &now, &gone);
+        let after = updated_baselines(before, &now, &gone);
         write(baselines_file, &baselines_text(&after))?;
         println!(
             "baselines written: total {} -> {}",
