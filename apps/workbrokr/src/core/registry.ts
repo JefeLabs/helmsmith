@@ -13,6 +13,7 @@ import { lockDir, registryFile } from './paths.js';
 import { portsForSlot } from './ports.js';
 import type {
   Effort,
+  InstanceInfo,
   Lease,
   LeaseKind,
   Manifest,
@@ -20,9 +21,33 @@ import type {
   Owner,
   ProjectEntry,
   RegistryFile,
+  SlotUse,
 } from './types.js';
 
 export const newId = (prefix: string) => `${prefix}_${randomBytes(4).toString('hex')}`;
+
+/** The `effort` an instance's lease holds in place of an effort id. */
+export const instanceEffort = (name: string) => `instance:${name}`;
+export const INSTANCE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/** The lowest slot of `project` that no lease holds, is not reserved and is not in `exclude`. */
+function freeSlot(
+  r: RegistryFile,
+  project: string,
+  m: Manifest,
+  exclude: Set<number>,
+): number | undefined {
+  const taken = new Set(
+    r.leases.filter((l) => l.project === project && l.kind === 'slot').map((l) => l.value),
+  );
+  const reserved = new Set(m.slots.reserved);
+  for (let n = 0; n < m.slots.count; n++) {
+    if (!taken.has(n) && !reserved.has(n) && !exclude.has(n)) return n;
+  }
+  return undefined;
+}
+
+const reservedList = (m: Manifest) => [...new Set(m.slots.reserved)].join(',');
 
 const EMPTY: RegistryFile = { version: 1, projects: {}, leases: [], efforts: [] };
 // The lock is held for microseconds, so anything older than the stale threshold belongs to a
@@ -61,12 +86,15 @@ export function readRegistry(home: string): RegistryFile {
       { file },
     );
   }
+  // a key this build does not know, written by a later one, survives the next write
   return {
+    ...r,
     version: 1,
     projects: r.projects ?? {},
     leases: r.leases ?? [],
     efforts: r.efforts ?? [],
     notices: r.notices ?? [],
+    slotsUsed: r.slotsUsed ?? [],
   };
 }
 
@@ -222,23 +250,11 @@ export class Registry {
     exclude: Set<number> = new Set(),
   ): Lease {
     return this.update((r) => {
-      const taken = new Set(
-        r.leases
-          .filter((l) => l.project === project && l.kind === 'slot')
-          .map((l) => l.value as number),
-      );
-      const reserved = new Set(m.slots.reserved);
-      let slot = -1;
-      for (let n = 0; n < m.slots.count; n++) {
-        if (!taken.has(n) && !reserved.has(n) && !exclude.has(n)) {
-          slot = n;
-          break;
-        }
-      }
-      if (slot < 0) {
+      const slot = freeSlot(r, project, m, exclude);
+      if (slot === undefined) {
         throw new WorkkitError(
           'NO_FREE_SLOT',
-          `no free slot in ${project} (0..${m.slots.count - 1}, reserved ${[...reserved].join(',')}): \`work status\` lists the efforts holding them; \`work finish\` or \`work reap\` frees one`,
+          `no free slot in ${project} (0..${m.slots.count - 1}, reserved ${reservedList(m)}): \`work status\` lists the efforts holding them; \`work finish\` or \`work reap\` frees one`,
         );
       }
       const lease = this.lease(
@@ -252,6 +268,93 @@ export class Registry {
       );
       r.leases.push(lease);
       return lease;
+    });
+  }
+
+  /**
+   * The slot lease of the instance `info.name` in `project`: the one it holds already, or a new
+   * one on the lowest free slot (the same search as an effort's), expiring `info.idleHours` from
+   * now. One read and write, so two calls for one name never lease two slots.
+   */
+  allocateInstance(
+    project: string,
+    m: Manifest,
+    owner: Owner,
+    info: InstanceInfo,
+    exclude: Set<number> = new Set(),
+  ): { lease: Lease; created: boolean } {
+    return this.update((r) => {
+      const existing = r.leases.find(
+        (l) => l.project === project && l.instance?.name === info.name,
+      );
+      if (existing) return { lease: existing, created: false };
+      const slot = freeSlot(r, project, m, exclude);
+      if (slot === undefined) {
+        throw new WorkkitError(
+          'NO_FREE_SLOT',
+          `no free slot in ${project} (0..${m.slots.count - 1}, reserved ${reservedList(m)}): \`work status\` lists the efforts and instances holding them; \`work stack down\`, \`work finish\` or \`work reap\` frees one`,
+        );
+      }
+      const lease: Lease = {
+        ...this.lease(
+          project,
+          'slot',
+          slot,
+          owner,
+          instanceEffort(info.name),
+          info.idleHours,
+          portsForSlot(m, slot),
+        ),
+        instance: info,
+      };
+      r.leases.push(lease);
+      return { lease, created: true };
+    });
+  }
+
+  instanceLease(project: string, name: string): Lease | undefined {
+    return this.read().leases.find((l) => l.project === project && l.instance?.name === name);
+  }
+
+  instanceLeases(project: string): Lease[] {
+    return this.read().leases.filter((l) => l.project === project && l.instance !== undefined);
+  }
+
+  patchInstance(leaseId: string, patch: Partial<InstanceInfo>): Lease {
+    return this.update((r) => {
+      const l = r.leases.find((x) => x.id === leaseId);
+      if (!l?.instance) throw new WorkkitError('LEASE_NOT_FOUND', `no instance lease ${leaseId}`);
+      l.instance = { ...l.instance, ...patch };
+      return l;
+    });
+  }
+
+  /** Replaces the (project, slot) entry; returns the one it replaced. */
+  recordSlotUse(use: SlotUse): SlotUse | undefined {
+    return this.update((r) => {
+      const uses = r.slotsUsed ?? [];
+      const i = uses.findIndex((u) => u.project === use.project && u.slot === use.slot);
+      const replaced = i >= 0 ? uses[i] : undefined;
+      if (i >= 0) uses[i] = use;
+      else uses.push(use);
+      r.slotsUsed = uses;
+      return replaced;
+    });
+  }
+
+  slotUse(project: string, slot: number): SlotUse | undefined {
+    return (this.read().slotsUsed ?? []).find((u) => u.project === project && u.slot === slot);
+  }
+
+  /** Removes the (project, slot) entry only when it is `by`'s; true when it did. */
+  clearSlotUse(project: string, slot: number, by: string): boolean {
+    return this.update((r) => {
+      const uses = r.slotsUsed ?? [];
+      const i = uses.findIndex((u) => u.project === project && u.slot === slot && u.by === by);
+      if (i < 0) return false;
+      uses.splice(i, 1);
+      r.slotsUsed = uses;
+      return true;
     });
   }
 

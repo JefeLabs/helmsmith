@@ -448,6 +448,31 @@ describe('finishEffort / reapLeases', () => {
     expect(ctx.registry.efforts({ area: 'shop/cart' })[0].parkedReason).toMatch(/idle/);
     expect(ctx.runner.stopped).toEqual([{ backend: process.pid }]);
   });
+
+  it("reap and a start's pre-flight reap leave a live instance lease alone, even with no worktree and quiet ports", async () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const ctx = ctxFor(f);
+    const { lease: instance } = ctx.registry.allocateInstance('demo', manifest, ctx.owner, {
+      name: 'x',
+      root: '/path/to/meta',
+      repos: {},
+      stateDir: '/path/to/state',
+      state: 'running',
+      step: null,
+      idleHours: 2,
+    });
+    // positive control: an effort-less lease that is no instance, its ports quiet, is garbage
+    const garbage = ctx.registry.addLease('slot', 'demo', 3, ctx.owner, 'eff_gone', 2, {
+      ports: { frontend: 47403, backend: 47503 },
+    });
+    const out = await reapLeases(ctx, { now: new Date() });
+    expect(out.reaped.map((l) => l.id)).toEqual([garbage.id]);
+    expect(ctx.registry.instanceLease('demo', 'x')?.id).toBe(instance.id);
+    const r = await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
+    expect(ctx.registry.instanceLease('demo', 'x')?.id).toBe(instance.id);
+    expect(r.leases[0].value).toBe(2); // the instance's slot stays taken
+  });
 });
 
 describe('retireArea / auditProject', () => {

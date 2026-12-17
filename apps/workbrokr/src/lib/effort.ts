@@ -1328,7 +1328,8 @@ export async function reapLeases(
   const m = ctx.manifest;
   const at = o.now ?? new Date();
   const efforts = new Map(ctx.registry.efforts({ project: m.project }).map((e) => [e.id, e]));
-  const leases = ctx.registry.leases({ project: m.project });
+  // an instance's lease has no effort and may have no process yet: it is never an orphan here
+  const leases = ctx.registry.leases({ project: m.project }).filter((l) => !l.instance);
   const doomed = new Set<string>();
   for (const l of leases) {
     const effort = efforts.get(l.effort);

@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { type Effort, type Lease, type RegistryFile, WorkkitError } from '../core/index.js';
+import {
+  type Effort,
+  type InstanceInfo,
+  type Lease,
+  type RegistryFile,
+  WorkkitError,
+} from '../core/index.js';
 
 /**
  * `work plugin sync <resource> [--cursor <cursor>]`: what the registry holds, as one page of a
@@ -26,7 +32,7 @@ import { type Effort, type Lease, type RegistryFile, WorkkitError } from '../cor
  *   record does, also when a change in the registry did not touch its activity time.
  */
 
-export const SYNC_RESOURCES = ['effort', 'lease'] as const;
+export const SYNC_RESOURCES = ['effort', 'lease', 'instance'] as const;
 export type SyncResource = (typeof SYNC_RESOURCES)[number];
 
 export interface SyncItem {
@@ -236,11 +242,52 @@ function effortDraft(
   };
 }
 
+/** A lease's value (a slot number, an instance id or a name) as text. */
+const valueText = (v: unknown): string | undefined =>
+  typeof v === 'number' && Number.isFinite(v) ? String(v) : text(v);
+
+const INSTANCE_STATES: readonly unknown[] = ['starting', 'running', 'stopping'];
+
+/** An instance, listed from the slot lease it holds: `<project>/<name>`, which is unique. */
+function instanceDraft(l: Lease): Draft {
+  const i: Partial<InstanceInfo> = l.instance ?? {};
+  const project = text(l.project);
+  const name = text(i.name);
+  const slot = valueText(l.value);
+  const idleHours =
+    typeof i.idleHours === 'number' && Number.isFinite(i.idleHours)
+      ? String(i.idleHours)
+      : undefined;
+  return {
+    // an empty id is not listed
+    id: project !== undefined && name !== undefined ? `${project}/${name}` : '',
+    title: slot === undefined ? (name ?? '') : `${name} (slot ${slot})`,
+    url: null,
+    updated_at: time(l.touched) ?? null,
+    fields: present([
+      ['project', project],
+      ['instance', name],
+      ['state', INSTANCE_STATES.includes(i.state) ? i.state : undefined],
+      ['step', text(i.step)],
+      ['slot', slot],
+      ['ports', tags(entriesOf(l.ports).map(([service, port]) => `${service}=${String(port)}`))],
+      // the services it holds a pid for
+      ['services', tags(entriesOf(l.pids).map(([service]) => service))],
+      ['root', text(i.root)],
+      ['state_dir', text(i.stateDir)],
+      ['idle_hours', idleHours],
+      ['started_at', time(l.created)],
+      ['expires_at', time(l.expires)],
+      ['touched_at', time(l.touched)],
+    ]),
+  };
+}
+
 function leaseDraft(l: Lease): Draft {
   const kind = text(l.kind);
-  const value =
-    typeof l.value === 'number' && Number.isFinite(l.value) ? String(l.value) : text(l.value);
-  const effort = text(l.effort);
+  const value = valueText(l.value);
+  // an instance's lease holds `instance:<name>` there, which names no effort
+  const effort = l.instance ? undefined : text(l.effort);
   return {
     id: text(l.id) as string,
     title: [kind, value].filter((part) => part !== undefined).join(' '),
@@ -284,7 +331,7 @@ export function syncPage(
   if (!isResource(resource)) {
     throw new WorkkitError(
       'RESOURCE_UNKNOWN',
-      `work plugin sync lists ${SYNC_RESOURCES.join(' and ')}; "${resource}" is neither`,
+      `work plugin sync lists ${SYNC_RESOURCES.slice(0, -1).join(', ')} and ${SYNC_RESOURCES.at(-1)}; "${resource}" is none of them`,
       { resource, resources: [...SYNC_RESOURCES] },
     );
   }
@@ -300,7 +347,9 @@ export function syncPage(
   const drafts =
     resource === 'effort'
       ? r.efforts.map((e) => effortDraft(e, r.projects, ownCheckout))
-      : r.leases.map(leaseDraft);
+      : resource === 'lease'
+        ? r.leases.map(leaseDraft)
+        : r.leases.filter((l) => l.instance).map(instanceDraft);
   const seen = new Set<string>();
   const items: SyncItem[] = [];
   for (const d of drafts) {

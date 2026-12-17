@@ -95,6 +95,34 @@ export interface Notice {
   at: string;
 }
 
+export type InstanceState = 'starting' | 'running' | 'stopping';
+
+/** A running copy of a project's stack, which holds a slot lease with no effort. */
+export interface InstanceInfo {
+  name: string;
+  /** the stack repository's folder this instance runs from */
+  root: string;
+  /** stack.repos key → the folder it runs from */
+  repos: Record<string, string>;
+  stateDir: string;
+  state: InstanceState;
+  /** what a start, restart or stop is doing now, as a sentence; null when idle */
+  step: string | null;
+  idleHours: number;
+}
+
+/** Who used a slot last, so its purge commands run only when it is someone else's turn. */
+export interface SlotUse {
+  project: string;
+  slot: number;
+  /** an effort id, or `instance:<name>` */
+  by: string;
+  at: string;
+  /** an instance's folders, where its purge commands run */
+  root?: string;
+  repos?: Record<string, string>;
+}
+
 export interface Lease {
   id: string;
   project: string;
@@ -107,10 +135,13 @@ export interface Lease {
   /** service → start-time signature of that pid, checked before any signal (pid reuse) */
   signatures?: Record<string, string>;
   owner: Owner;
+  /** an effort id, or `instance:<name>` for an instance's lease */
   effort: string;
   created: string;
   touched: string;
   expires: string;
+  /** set on the slot lease an instance holds */
+  instance?: InstanceInfo;
 }
 
 export interface Effort {
@@ -158,4 +189,6 @@ export interface RegistryFile {
   efforts: Effort[];
   /** informational, per area, kept until the area is retired */
   notices?: AreaNotice[];
+  /** per (project, slot): who used it last */
+  slotsUsed?: SlotUse[];
 }
