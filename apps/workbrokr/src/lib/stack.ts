@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   emitInstanceConfig,
   Git,
@@ -170,10 +170,11 @@ const isWithin = (p: string, folder: string): boolean => {
   return r === '' || (r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r));
 };
 
-/** A given state folder: absolute, and outside every folder of the stack. */
-function checkStateDir(dir: string, folders: string[]): string {
-  if (!isAbsolute(dir))
-    throw new WorkkitError('USAGE', `--state-dir ${dir} is relative; give an absolute folder`);
+/** A given state folder, resolved: absolute, and outside every folder of the stack. */
+function checkStateDir(given: string, folders: string[]): string {
+  if (!isAbsolute(given))
+    throw new WorkkitError('USAGE', `--state-dir ${given} is relative; give an absolute folder`);
+  const dir = resolve(given);
   const real = realAsFarAsItExists(dir);
   for (const folder of folders)
     if (isWithin(real, folder))
@@ -287,24 +288,49 @@ export async function stackUp(ctx: Ctx, o: StackUpOptions): Promise<InstanceView
   const pids: Record<string, number> = {};
   const signatures: Record<string, string> = {};
   let env: NodeJS.ProcessEnv = base;
-  // stop what this start spawned, from its own maps (the lease may be gone), and free the slot
-  const abandon = async () => {
-    if (Object.keys(pids).length > 0)
-      await ctx.runner
-        .stop({
-          m,
-          cwd: root,
-          cwdFor,
-          env,
-          pids: { ...pids },
-          signatures: { ...signatures },
-          onLog: ctx.log,
-        })
-        .catch(() => undefined);
+  // set the moment a signal starts the abandon: from then on nothing new is spawned
+  let abandoning = false;
+  const refuseIfAbandoning = (service: string) => {
+    if (abandoning)
+      throw new WorkkitError(
+        'SERVICE_FAILED',
+        `service "${service}" was not started: the start of ${name} was interrupted`,
+        { service },
+      );
+  };
+  /**
+   * Stop what this start spawned, from its own live maps (the lease may be gone), and free the
+   * slot. A stop that fails keeps the lease, with the pids, so the next `up` or a reap can stop
+   * them. Run once; a second call waits on the first.
+   */
+  const stopSpawned = async () => {
+    if (Object.keys(pids).length > 0) {
+      try {
+        await ctx.runner.stop({ m, cwd: root, cwdFor, env, pids, signatures, onLog: ctx.log });
+      } catch (err) {
+        ctx.log(
+          `could not stop what ${name} had started (${err instanceof Error ? err.message : String(err)}); its lease is kept, so the next up or a reap can stop it`,
+        );
+        try {
+          ctx.registry.patchLease(id, { pids: { ...pids }, signatures: { ...signatures } });
+        } catch {
+          // the lease is gone (a down ran meanwhile): nothing is left to keep the pids on
+        }
+        return;
+      }
+    }
     ctx.registry.release(id);
   };
+  let abandoned: Promise<void> | undefined;
+  const abandon = () => {
+    abandoned ??= stopSpawned();
+    return abandoned;
+  };
   const onSignal = () => {
-    abandon().finally(() => process.exit(130));
+    abandoning = true;
+    abandon()
+      .catch((err) => ctx.log(err instanceof Error ? err.message : String(err)))
+      .finally(() => process.exit(130));
   };
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
@@ -346,6 +372,7 @@ export async function stackUp(ctx: Ctx, o: StackUpOptions): Promise<InstanceView
       mode: 'fullstack',
       onLog: ctx.log,
       onService: (service) => {
+        refuseIfAbandoning(service);
         ctx.registry.patchInstance(id, { step: `Starting ${service}` });
       },
       onSpawn: (service, pid, signature) => {
@@ -356,6 +383,8 @@ export async function stackUp(ctx: Ctx, o: StackUpOptions): Promise<InstanceView
     });
     Object.assign(pids, result.pids);
     Object.assign(signatures, result.signatures ?? {});
+    if (abandoning)
+      throw new WorkkitError('SERVICE_FAILED', `the start of ${name} was interrupted`);
     ctx.registry.patchLease(id, { pids: { ...pids }, signatures: { ...signatures } });
 
     ctx.registry.patchInstance(id, { state: 'running', step: null });

@@ -662,6 +662,11 @@ export async function startEffort(ctx: Ctx, o: StartOptions): Promise<StartResul
       ];
       let didReset = false;
       const db = effortDatabase(m);
+      const stackDb = m.services.postgres?.repo;
+      if (o.resetDb && stackDb !== undefined)
+        warnings.push(
+          `--reset-db: the database is the stack's (repository "${stackDb}"); nothing was reset`,
+        );
       if (owedMarks.includes('db-reset') && db?.reset) {
         runRefresh([db.reset], worktree, (l) => appendLog(refreshLog, l), env);
         didReset = true;

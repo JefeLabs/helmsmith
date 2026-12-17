@@ -1508,12 +1508,15 @@ describe('database reset: --reset-db, seed after a reset, purge at retire', () =
     });
     const ctx = { ...ctxFor(f, markingRunner()), manifest: m };
     // start with --reset-db
-    await startEffort(ctx, {
+    const started = await startEffort(ctx, {
       area: 'shop/cart',
       type: 'feature',
       mode: 'fullstack',
       resetDb: true,
     });
+    expect(started.warnings).toContain(
+      '--reset-db: the database is the stack\'s (repository "api"); nothing was reset',
+    );
     await finishEffort(ctx, { area: 'shop/cart' });
     // promote with a reset owed since a frontend start
     commitFile(f.main, 'migrations/V1.sql', 'create table t();', 'migration');

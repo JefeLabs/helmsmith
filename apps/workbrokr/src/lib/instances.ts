@@ -114,16 +114,22 @@ export function instanceView(
   };
 }
 
-/** Stop commands (in each service's folder, skipped when the root is gone), then only the recorded pids. Does not release. */
+/** Stop commands (in each service's folder, else the root; skipped when the root is gone), then only the recorded pids. Does not release. */
 export async function stopInstance(ctx: Ctx, lease: Lease, env: NodeJS.ProcessEnv): Promise<void> {
   const info = instanceOf(lease);
   const pids = lease.pids ?? {};
   if (Object.keys(pids).length === 0) return;
   const m = ctx.manifest;
+  // the manifest may have moved a service into a repository this instance has no folder for:
+  // its stop then runs in the root, so the recorded pids are still stopped
+  const cwdFor = (service: string) => {
+    const repo = m.services[service]?.repo;
+    return (repo === undefined ? undefined : info.repos[repo]) ?? info.root;
+  };
   await ctx.runner.stop({
     m,
     cwd: info.root,
-    cwdFor: (service) => serviceFolder(m, info, service),
+    cwdFor,
     env,
     pids,
     signatures: lease.signatures,

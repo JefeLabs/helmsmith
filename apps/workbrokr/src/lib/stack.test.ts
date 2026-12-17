@@ -8,7 +8,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   currentOwner,
   exitCodeFor,
@@ -83,7 +83,12 @@ interface FakeStackRunner extends ServiceRunner {
   logDirs: string[];
   /** the `onlyServices` of the last start */
   onlyServices?: string[];
+  /** the pids of each stop, as they were when it was called */
   stopped: Record<string, number>[];
+  /** each stopped service's folder, as the stop's `cwdFor` gave it */
+  stopCwds: Record<string, string>;
+  /** thrown by every stop when set, after it is recorded */
+  stopFails?: Error;
   /** services spawned so far, over every start */
   spawned: number;
   /** thrown after spawning `failAt`, or before the first spawn when `failAt` is unset */
@@ -100,6 +105,7 @@ const fakeStackRunner = (): FakeStackRunner => {
     env: {},
     logDirs: [],
     stopped: [],
+    stopCwds: {},
     spawned: 0,
     start: async (a) => {
       r.env = a.env;
@@ -128,7 +134,9 @@ const fakeStackRunner = (): FakeStackRunner => {
       return { pids, signatures };
     },
     stop: async (o) => {
-      r.stopped.push(o.pids);
+      r.stopped.push({ ...o.pids });
+      for (const name of Object.keys(o.pids)) r.stopCwds[name] = o.cwdFor?.(name) ?? o.cwd;
+      if (r.stopFails) throw r.stopFails;
     },
   };
   return r;
@@ -336,6 +344,17 @@ describe('stackUp', () => {
       web: realpathSync(copies.web),
     });
     expect(readFileSync(join(upA.stateDir, '.slot'), 'utf8')).toBe('1\n');
+    expect(v.envFile).toBe(join(upA.stateDir, '.env.slot'));
+    const envLines = readFileSync(v.envFile, 'utf8').split('\n');
+    expect(envLines).toEqual(
+      expect.arrayContaining([
+        'SLOT=1',
+        `LOG_DIR=${join(upA.stateDir, 'logs')}`,
+        'PORT_DB=47401',
+        'PORT_API=47501',
+        'PORT_WEB=47601',
+      ]),
+    );
     expect(runner.logDirs).toEqual([join(upA.stateDir, 'logs')]);
     expect(runner.env.REPO_API).toBe(realpathSync(copies.api));
     expect(runner.env.REPO_WEB).toBe(realpathSync(copies.web));
@@ -402,15 +421,31 @@ describe('stackUp', () => {
 
   it('a start whose process died is cleared by the next up', async () => {
     const dead = 2_147_483_646;
-    ctx.registry.allocateInstance(
+    const { lease } = ctx.registry.allocateInstance(
       'shop',
       m,
       { session: 's', pid: dead },
       { ...infoA, state: 'starting', step: 'Starting api' },
     );
+    // what the killed start had spawned before it died
+    ctx.registry.patchLease(lease.id, { pids: { db: 4242 }, signatures: { db: 'dead-sig' } });
     const v = await stackUp(ctx, { ...upA });
     expect(v.state).toBe('running');
+    expect(runner.stopped[0]).toEqual({ db: 4242 });
+    expect(runner.stopCwds.db).toBe(infoA.repos.api);
     expect(ctx.registry.instanceLeases('shop')).toHaveLength(1);
+  });
+
+  it("stopInstance runs a stop in the root when the instance has no folder for the service's repository", async () => {
+    // a lease from before the main manifest moved `web` into a repository the instance never had
+    const { lease } = ctx.registry.allocateInstance('shop', m, ctx.owner, {
+      ...infoA,
+      repos: { api: infoA.repos.api },
+    });
+    ctx.registry.patchLease(lease.id, { pids: { web: 4242 }, signatures: { web: 'sig' } });
+    await stopAndRelease(ctx, 'unit-a-branch');
+    expect(runner.stopped).toEqual([{ web: 4242 }]);
+    expect(runner.stopCwds.web).toBe(infoA.root);
   });
 
   it('refresh entries run in their own repository, stamped apart even with the same `when`', async () => {
@@ -541,6 +576,52 @@ describe('stackUp', () => {
     await rejection(stackUp(ctx, { ...upA }));
     expect(runner.stopped.flatMap((p) => Object.keys(p)).sort()).toEqual(['api', 'db']);
     expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
+  });
+
+  it('a signal mid-start spawns nothing more, stops what had spawned and exits 130', async () => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    try {
+      runner.onStart = () => {
+        if (runner.spawned !== 1) return;
+        // a caller's time-out lands while db's health wait sleeps; the runner then moves on to api
+        const onSignal = process.listeners('SIGTERM').at(-1) as () => void;
+        onSignal();
+      };
+      const err = await rejection(stackUp(ctx, { ...upA }));
+      expect(err.code).toBe('SERVICE_FAILED');
+      expect(err.message).toBe(
+        'service "api" was not started: the start of unit-a-branch was interrupted',
+      );
+      expect(runner.spawned).toBe(1);
+      expect(runner.stopped).toEqual([{ db: process.pid }]);
+      await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(130));
+      expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
+    } finally {
+      exit.mockRestore();
+    }
+  });
+
+  it('a stop that fails keeps the lease and its pids, and says so', async () => {
+    const logs: string[] = [];
+    ctx.log = (line) => logs.push(line);
+    runner.failWith = new WorkkitError('HEALTH_TIMEOUT', 'service "api" was not healthy');
+    runner.failAt = 'api';
+    runner.stopFails = new Error('the stop broke');
+    expect((await rejection(stackUp(ctx, { ...upA }))).code).toBe('HEALTH_TIMEOUT');
+    const kept = leaseOf('unit-a-branch');
+    expect(kept.pids).toEqual({ db: process.pid, api: process.pid });
+    expect(kept.instance?.state).toBe('starting');
+    expect(logs).toContain(
+      'could not stop what unit-a-branch had started (the stop broke); its lease is kept, so the next up or a reap can stop it',
+    );
+  });
+
+  it('a state folder given with ".." is used resolved', async () => {
+    const given = `${f.dir}/unit-a/stack/x/../branch`;
+    const v = await stackUp(ctx, { ...upA, stateDir: given });
+    expect(v.stateDir).toBe(upA.stateDir);
+    expect(readFileSync(join(upA.stateDir, '.slot'), 'utf8')).toBe('1\n');
+    expect(existsSync(join(f.dir, 'unit-a', 'stack', 'x'))).toBe(false);
   });
 
   it('a failing refresh command releases the slot and starts nothing', async () => {

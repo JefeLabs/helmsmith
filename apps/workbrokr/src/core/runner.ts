@@ -120,6 +120,8 @@ function spawnService(name: string, spec: ServiceSpec, a: RunnerArgs): number {
       stdio: ['ignore', fd, fd],
     });
     child.unref();
+    // a spawn that fails (its folder gone) also emits 'error'; the throw below reports it
+    child.once('error', () => {});
     if (child.pid === undefined) {
       throw new WorkkitError('SERVICE_FAILED', `service "${name}" did not spawn: ${spec.start}`, {
         service: name,

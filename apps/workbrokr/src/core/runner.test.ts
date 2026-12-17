@@ -176,6 +176,26 @@ describe('runner', () => {
     }
   });
 
+  it('a service whose folder is gone is refused, not an uncaught error', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'wk-run-'));
+    try {
+      const m = manifest({ start: 'sleep 30', healthTimeoutMs: 1000 });
+      await expect(
+        startServices({
+          m,
+          cwd,
+          cwdFor: () => join(cwd, 'gone'),
+          env: process.env,
+          logDir: cwd,
+        }),
+      ).rejects.toMatchObject({ code: 'SERVICE_FAILED' });
+      // the failed child's 'error' event fires after the spawn returns
+      await new Promise((r) => setTimeout(r, 100));
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   // a command that prints 2 MiB, past spawnSync's default 1 MiB, then its last word
   const twoMiB = `head -c ${2 * 1024 * 1024} /dev/zero | tr '\\0' a; echo`;
 
