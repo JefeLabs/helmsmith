@@ -222,6 +222,24 @@ pub struct SandboxedAgent {
     pub made_with: Option<MadeWith>,
     /// The other repositories of its set, at its making only; empty otherwise.
     pub others: Vec<OtherRepo>,
+    /// Each copy of a Strands Box agent's set, in the set's order; empty for every other agent.
+    pub copy_grants: Vec<CopyGrant>,
+}
+
+/// One copy of a sandboxed agent's set, from its row: its repository's own folder, its entry
+/// under the repository's git folder (`git_entry`, the entry's name under `worktrees/`), and
+/// its branch. Never read from a copy. `Debug`: none of them.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CopyGrant {
+    pub repository: PathBuf,
+    pub entry: PathBuf,
+    pub branch: String,
+}
+
+impl fmt::Debug for CopyGrant {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CopyGrant").finish_non_exhaustive()
+    }
 }
 
 /// Another repository of a Docker Sandboxes agent's set, as its making is given it:
@@ -589,6 +607,11 @@ mod tests {
                     repository: "/path/to/shop-api".into(),
                     branch: "agent/one".into(),
                     start: "1".repeat(40),
+                }],
+                copy_grants: vec![CopyGrant {
+                    repository: "/path/to/shop-api".into(),
+                    entry: "shop-api".into(),
+                    branch: "agent/one".into(),
                 }],
             },
             adapter: Arc::new(fake::FakeSandbox::new()),

@@ -136,6 +136,19 @@ pub enum Place {
     /// A Docker Sandboxes copy of the primary at `repository` in the sandbox, with the set's
     /// other copies cloned beside it at /home/agent/repos/<name>.
     SandboxSet { repository: String, set: SetBrief },
+    /// A Strands Box set: the program runs in the folder that holds the copies (`worktree/`).
+    BoxSet(SetBrief),
+}
+
+impl Place {
+    /// The primary's copy, when the program runs in the folder that holds the copies (a
+    /// Strands Box set): a folder of the intent is then named under it (`{primary}/...`).
+    fn primary_below(&self) -> Option<&str> {
+        match self {
+            Place::BoxSet(set) => set.primary(),
+            _ => None,
+        }
+    }
 }
 
 /// The closing sentence of a sandboxed agent with a set.
@@ -271,6 +284,31 @@ pub fn session_append(set: &SetBrief) -> String {
     )
 }
 
+/// The system-prompt append of an intent's Strands Box agent that works in `set`: its program
+/// runs in the folder that holds the copies, so each one is at `<name>/`. An idea intent's
+/// keeps [`IDEA_SYSTEM_APPEND`], names the primary's copy as the one holding the issue folder
+/// and ends with [`SANDBOX_REFUSALS`]; any other's ends with [`SANDBOX_SET_COMMIT`].
+fn box_set_append(intent: &Intent, set: &SetBrief) -> String {
+    let list = set.list();
+    if idea_of(intent).is_some() {
+        let primary = set.primary_text();
+        return format!("{IDEA_SYSTEM_APPEND} You work in a folder that holds a working copy of each repository of this intent, each a git worktree on a branch of its own: {list}. The issue folder is in `{primary}/`: run git inside that repository's folder. {SANDBOX_REFUSALS}");
+    }
+    let meta = meta_sentence(set, "the intent");
+    format!("You work in a folder that holds one working copy of each repository of this intent, so each one is at `<name>/` from here. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder. Satisfy every acceptance criterion in the intent you are given. {SANDBOX_REFUSALS} {SANDBOX_SET_COMMIT}")
+}
+
+/// The system-prompt append of a Strands Box chat agent that works in `set`, with how many
+/// repositories have no copy in it: its program runs in the folder that holds the copies, so
+/// each one is at `<name>/`.
+#[must_use]
+pub fn box_session_append(set: &SetBrief) -> String {
+    let list = set.list();
+    let meta = meta_sentence(set, "the person");
+    let left_out = left_out_of_session(set);
+    format!("You work in a folder that holds a working copy of each repository with source control on this runtime, so each one is at `<name>/` from here. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder.{left_out} {SANDBOX_REFUSALS} {SANDBOX_SET_COMMIT}")
+}
+
 /// What a session's append says of the runtime's repositories with no copy in `set`, with its
 /// leading space; nothing when there are none.
 fn left_out_of_session(set: &SetBrief) -> String {
@@ -301,7 +339,12 @@ fn set_brief_append(intent: &Intent, set: &SetBrief) -> String {
 /// each as [`name_text`] writes it): nothing for an agent with a set, or
 /// when it names none.
 fn left_out_sentence(place: &Place, left_out: &[String]) -> String {
-    if left_out.is_empty() || matches!(place, Place::Set(_) | Place::SandboxSet { .. }) {
+    if left_out.is_empty()
+        || matches!(
+            place,
+            Place::Set(_) | Place::SandboxSet { .. } | Place::BoxSet(_)
+        )
+    {
         return String::new();
     }
     let names: Vec<String> = left_out.iter().map(|name| name_text(name)).collect();
@@ -489,9 +532,11 @@ pub fn compose(intent: &Intent, deps: &[DepSummary], place: Place, left_out: &[S
         parts.push(format!("## Current behavior\n\n{behavior}"));
     }
     // An agent with a set starts in its own copy, which holds the folder: it
-    // is named from there, as for an agent with no set.
-    parts.extend(evidence(intent, None));
-    parts.extend(idea_section(intent, None));
+    // is named from there, as for an agent with no set, but in a Strands Box
+    // set ([`Place::primary_below`]).
+    let primary = place.primary_below();
+    parts.extend(evidence(intent, primary));
+    parts.extend(idea_section(intent, primary));
     parts.extend(section("Preconditions", bullets(&c.preconditions)));
     let criteria = accepted(&c.criteria)
         .enumerate()
@@ -549,10 +594,15 @@ pub fn compose(intent: &Intent, deps: &[DepSummary], place: Place, left_out: &[S
             // to fetch, and an idea's agent is told nothing, as in a worktree.
             Place::SandboxedFolder => parts.push(format!("{depends}\n\n{DEPENDENCIES_IN_PLACE}")),
             Place::SandboxedWorktree if idea_of(intent).is_some() => parts.push(depends),
-            Place::SandboxCopy { .. } | Place::SandboxSet { .. } if idea_of(intent).is_some() => {
+            Place::SandboxCopy { .. } | Place::SandboxSet { .. } | Place::BoxSet(_)
+                if idea_of(intent).is_some() =>
+            {
                 parts.push(depends);
             }
-            Place::SandboxedWorktree | Place::SandboxCopy { .. } | Place::SandboxSet { .. } => {
+            Place::SandboxedWorktree
+            | Place::SandboxCopy { .. }
+            | Place::SandboxSet { .. }
+            | Place::BoxSet(_) => {
                 parts.push(format!("{depends}\n\n{DEPENDENCIES_IN_SANDBOX}"));
             }
         }
@@ -587,6 +637,7 @@ pub fn compose(intent: &Intent, deps: &[DepSummary], place: Place, left_out: &[S
             sandbox_copy_opening(repository)
         ),
         Place::Set(set) => set_brief_append(intent, set),
+        Place::BoxSet(set) => box_set_append(intent, set),
         Place::SandboxSet { repository, set } => sandbox_set_append(intent, repository, set),
     };
     system_append.push_str(&left_out_sentence(&place, left_out));

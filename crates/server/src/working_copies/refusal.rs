@@ -194,6 +194,52 @@ pub fn sandbox_copy_name_refused(name: &str) -> SetRefusal {
     }
 }
 
+/// A Strands Box start on a unit whose stored `branch` has no folder of its own, so the
+/// agent's git could not be limited to it: `branch_exists`, the design's sentence.
+#[must_use]
+pub fn boxed_branch_refused(branch: &str) -> SetRefusal {
+    SetRefusal {
+        code: SetCode::BranchExists,
+        sentence: format!("This intent's working copies are on {branch}, a branch a container or sandboxed agent cannot be limited to. Start it as a worktree agent, or make a new intent."),
+    }
+}
+
+/// The sentence of [`boxed_unit_refused`].
+const BOXED_UNIT: &str = "This intent's working copies were worked on in a sandbox, so only a container or sandboxed agent can take them up. Make a new intent to work without one.";
+
+/// A start with no sandbox on an intent a container or Strands Box agent worked in:
+/// `repository_unusable`.
+#[must_use]
+pub fn boxed_unit_refused() -> SetRefusal {
+    SetRefusal {
+        code: SetCode::RepositoryUnusable,
+        sentence: BOXED_UNIT.to_owned(),
+    }
+}
+
+/// A Strands Box set over a repository whose configuration turns on
+/// `extensions.worktreeConfig`: `repository_unusable`, the sentence naming it (made safe as
+/// every name in a sentence is).
+#[must_use]
+pub fn worktree_config_refused(name: &str) -> SetRefusal {
+    let name = crate::brief::name_text(name);
+    SetRefusal {
+        code: SetCode::RepositoryUnusable,
+        sentence: format!("{name} cannot be worked on by a sandboxed agent: its configuration turns on extensions.worktreeConfig, which would let the agent change the repository's settings."),
+    }
+}
+
+/// A Strands Box set over a repository whose refs are not kept as files:
+/// `repository_unusable`, the sentence naming it (made safe as every name in a sentence is).
+#[must_use]
+pub fn ref_storage_refused(name: &str) -> SetRefusal {
+    let name = crate::brief::name_text(name);
+    SetRefusal {
+        code: SetCode::RepositoryUnusable,
+        sentence: format!("{name} cannot be worked on by a sandboxed agent: its branches are not kept as files, so the agent cannot be limited to its own."),
+    }
+}
+
 /// Any other git failure while a copy is made: `{name} cannot be set up: git
 /// could not make its working copy.` What git said is not kept, as its words
 /// can quote paths.

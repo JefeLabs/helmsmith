@@ -518,14 +518,23 @@ impl IntentService {
             };
             return Ok((brief::compose(intent, &deps, set, &[]), Some(plan)));
         }
+        // A Strands Box start's set is made on this computer, as a worktree
+        // agent's, and its program runs in the folder that holds the copies.
+        let boxed = matches!(place, Place::SandboxedWorktree);
         let plan = self
             .inner
             .agents
-            .plan_intent_set(intent, repo, base)
+            .plan_intent_set(intent, repo, base, boxed)
             .await
             .map_err(|e| start_failed(intent, base.is_some(), e))?;
         let branch = plan.branch.clone().unwrap_or_default();
-        let brief = brief::compose(intent, &deps, Place::Set(plan.brief(&branch)), &[]);
+        let set = plan.brief(&branch);
+        let place = if boxed {
+            Place::BoxSet(set)
+        } else {
+            Place::Set(set)
+        };
+        let brief = brief::compose(intent, &deps, place, &[]);
         Ok((brief, Some(plan)))
     }
 

@@ -7,10 +7,12 @@
 # `smithagents_test_support::FakeBox` makes): the daemon gives box only its
 # own variables, so no variable of a test reaches it. Files there:
 #   calls.log  each call, one JSON line:
-#              {"args":[...],"env":[names, sorted],"set":{...}}
+#              {"args":[...],"env":[names, sorted],"set":{...},"cwd":"..."}
 #              `set` holds the values of BOX_TELEMETRY, DO_NOT_TRACK,
 #              NO_COLOR, HOME, BOX_HOME, RUSTUP_HOME and CARGO_HOME that are
-#              set, and no other value: every other variable is only named
+#              set, and no other value: every other variable is only named;
+#              `cwd` is the folder the call ran in, through every link (box
+#              makes a profile's project of the folder `profile create` runs in)
 #   version    `--version` prints this file, else `box 0.3.3`
 #   hang       holds a subcommand word (`--version`, `create`, `run`,
 #              `history`, `clean`, `delete`): that call starts `sleep 600` in
@@ -78,7 +80,7 @@ for n in BOX_TELEMETRY DO_NOT_TRACK NO_COLOR HOME BOX_HOME RUSTUP_HOME CARGO_HOM
   eval "value=\$$n"
   line="$line$sep\"$n\":$(json_string "$value")"; sep=,
 done
-printf '%s}}\n' "$line" >> "$dir/calls.log"
+printf '%s},"cwd":%s}\n' "$line" "$(json_string "$(pwd -P)")" >> "$dir/calls.log"
 
 # The subcommand word a `hang` file names.
 word=$1

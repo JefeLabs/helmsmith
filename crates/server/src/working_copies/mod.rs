@@ -15,8 +15,9 @@ use smithagents_core::sandbox::SandboxKind;
 
 pub use crate::store::UnitKey;
 pub use refusal::{
-    branch_checked_out, branch_taken, copy_failed, in_the_way, sandbox_copy_name_refused,
-    sandbox_over_host_copies, stopping, unusable, SetCode, SetRefusal, UnitKind, Unusable,
+    boxed_branch_refused, boxed_unit_refused, branch_checked_out, branch_taken, copy_failed,
+    in_the_way, ref_storage_refused, sandbox_copy_name_refused, sandbox_over_host_copies, stopping,
+    unusable, worktree_config_refused, SetCode, SetRefusal, UnitKind, Unusable,
 };
 
 use crate::git;
@@ -185,8 +186,9 @@ pub fn unit_branch(slug: &str, id: IntentId, taken: bool) -> String {
 }
 
 /// Whether a start of this kind makes a set: a primary with source control,
-/// in a worktree, with no sandbox (the set on this computer) or in Docker
-/// Sandboxes (the set cloned in its sandbox). Any other start makes none.
+/// in a worktree, with no sandbox or in Strands Box (the set on this computer,
+/// the box's project its folder) or in Docker Sandboxes (the set cloned in its
+/// sandbox). Any other start makes none.
 #[must_use]
 pub fn gets_set(
     primary_has_source_control: bool,
@@ -195,7 +197,19 @@ pub fn gets_set(
 ) -> bool {
     primary_has_source_control
         && isolation == Isolation::Worktree
-        && matches!(sandbox, None | Some(SandboxKind::DockerSandboxes))
+        && matches!(
+            sandbox,
+            None | Some(SandboxKind::DockerSandboxes | SandboxKind::StrandsBox)
+        )
+}
+
+/// The branch of an intent's unit whose agent is a Strands Box one, so its tool can be given
+/// the branch's own folder: [`unit_branch`]'s `intent/<slug>` with the first 8 hex digits
+/// of the intent's id as the folder after `intent/`: `intent/<8 hex>/<slug>`.
+#[must_use]
+pub fn boxed_unit_branch(slug: &str, id: IntentId) -> String {
+    let hex = id.0.simple().to_string();
+    format!("intent/{}/{slug}", &hex[..8])
 }
 
 /// Where a host turn of `agent` runs, and the folders it is given beside it: with
@@ -507,7 +521,7 @@ mod tests {
             Isolation::Worktree,
             Some(SandboxKind::DockerSandboxes)
         ));
-        assert!(!gets_set(
+        assert!(gets_set(
             true,
             Isolation::Worktree,
             Some(SandboxKind::StrandsBox)

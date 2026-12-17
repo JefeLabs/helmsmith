@@ -1466,6 +1466,7 @@ mod tests {
                 fixed_env: Vec::new(),
                 made_with: None,
                 others: Vec::new(),
+                copy_grants: Vec::new(),
             },
             adapter: Arc::new(FakeSandbox::new()),
             routes: crate::sandbox::routes::RouteTable::default(),

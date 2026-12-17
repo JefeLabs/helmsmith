@@ -83,7 +83,7 @@ impl AgentService {
             .await?;
         let from_base = base.is_some();
         let branch = self
-            .unit_branch_of(intent, &members, &names, from_base, guarded)
+            .unit_branch_of(intent, &members, &names, (from_base, false), guarded)
             .await?;
         let live: Vec<_> = rows.iter().filter(|row| row.removed_at.is_none()).collect();
         for row in &live {
@@ -280,7 +280,7 @@ impl AgentService {
         opts: CreateAgentOptions,
         new: NewSandbox,
     ) -> Result<Agent, ServiceError> {
-        let held = self.reserve_set_agent(&plan).await?;
+        let held = self.reserve_set_agent(&plan, false).await?;
         let mut made = Vec::new();
         let created = self
             .branch_and_prepare(&plan, &opts, &new, &held, &mut made)
@@ -362,7 +362,7 @@ impl AgentService {
                 start: start.clone(),
             })
             .collect();
-        let prepared = prepare_sandbox(new, &agent, &primary.repo.path, others).await?;
+        let prepared = prepare_sandbox(new, &agent, &primary.repo.path, others, Vec::new()).await?;
         match self.save_sandbox_set_agent(plan, opts, held, &agent).await {
             Ok(copies) => Ok(self.publish_created(agent, copies).await),
             Err(e) => {

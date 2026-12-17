@@ -2044,7 +2044,7 @@ async fn a_live_copy_left_in_a_sandbox_is_answered_and_never_named_in_the_brief(
 
     let plan = fx
         .svc
-        .plan_intent_set(&intent, &fx.repo, None)
+        .plan_intent_set(&intent, &fx.repo, None, false)
         .await
         .unwrap();
 

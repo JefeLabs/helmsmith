@@ -7,8 +7,8 @@ use smithagents_core::intent::{
 };
 use smithagents_core::plugin::RecordRef;
 use smithagents_server::brief::{
-    compose, idea_instructions, sandbox_copy_opening, sandbox_session_append, session_append,
-    set_append, CopyLine, DepSummary, Place, SetBrief, CONTAINER_SYSTEM_APPEND,
+    box_session_append, compose, idea_instructions, sandbox_copy_opening, sandbox_session_append,
+    session_append, set_append, CopyLine, DepSummary, Place, SetBrief, CONTAINER_SYSTEM_APPEND,
     DEPENDENCIES_IN_CONTAINER, DEPENDENCIES_IN_PLACE, DEPENDENCIES_IN_SANDBOX, EVIDENCE_TITLE,
     IDEA_SYSTEM_APPEND, OPERATION_SOURCE_NOTE, OUTSIDE_TICKET_MARK, OUTSIDE_TICKET_NOTE,
     PLAIN_SYSTEM_APPEND, REBASE_IN_EACH, SANDBOX_REFUSALS, SANDBOX_SENTENCE, SANDBOX_SET_COMMIT,
@@ -1385,4 +1385,57 @@ fn a_docker_sandboxes_chat_agent_is_told_of_each_clone() {
             "Run git inside a repository's folder. {SANDBOX_REFUSALS} {SANDBOX_SET_COMMIT}"
         ))
     );
+}
+
+#[test]
+fn a_strands_box_set_agent_is_told_it_works_in_the_folder_that_holds_the_copies() {
+    let b = compose(&fixture(), &deps(), Place::BoxSet(three()), &[]);
+    assert_eq!(b.system_append, format!("You work in a folder that holds one working copy of each repository of this intent, so each one is at `<name>/` from here. Each is a git worktree on a branch of its own: shop-web (branch intent/fix-login, from main), shop-api (branch intent/fix-login, from main), shop-meta (branch intent/fix-login, from main). `shop-meta` is this runtime's META repository: it holds intents and feedback. Change it only when the intent asks you to. Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder. Satisfy every acceptance criterion in the intent you are given. {SANDBOX_REFUSALS} {SANDBOX_SET_COMMIT}"));
+    assert!(!b.system_append.contains("You start in"));
+    assert!(b.system_append.ends_with(SANDBOX_SET_COMMIT));
+    assert!(!b.system_append.contains("on the current branch"));
+    assert!(
+        b.first_message.contains(DEPENDENCIES_IN_SANDBOX),
+        "{}",
+        b.first_message
+    );
+    assert!(!b.first_message.contains("fetch it and rebase"));
+    // Its folders are named under the primary's copy.
+    let mut i = fixture();
+    i.origin = Some(origin("docs/issues/2026-11-26-fix-login").into());
+    let b = compose(&i, &[], Place::BoxSet(three()), &[]);
+    assert!(
+        b.first_message
+            .contains(&evidence("shop-web/docs/issues/2026-11-26-fix-login")),
+        "{}",
+        b.first_message
+    );
+}
+
+#[test]
+fn a_strands_box_idea_agent_is_told_where_its_issue_folder_is() {
+    let b = compose(
+        &idea_intent("docs/issues/2026-11-26-fix-login", idea(true, false, false)),
+        &deps(),
+        Place::BoxSet(three()),
+        &[],
+    );
+    assert_eq!(b.system_append, format!("{IDEA_SYSTEM_APPEND} You work in a folder that holds a working copy of each repository of this intent, each a git worktree on a branch of its own: shop-web (branch intent/fix-login, from main), shop-api (branch intent/fix-login, from main), shop-meta (branch intent/fix-login, from main). The issue folder is in `shop-web/`: run git inside that repository's folder. {SANDBOX_REFUSALS}"));
+    let package = idea_instructions(
+        "shop-web/docs/issues/2026-11-26-fix-login",
+        &idea(true, false, false),
+    );
+    assert!(b.first_message.contains(&package), "{}", b.first_message);
+    assert!(!b.first_message.contains(DEPENDENCIES_IN_SANDBOX));
+}
+
+#[test]
+fn a_strands_box_chat_agent_with_a_set_is_told_it_works_in_the_folder_that_holds_the_copies() {
+    assert_eq!(box_session_append(&SetBrief { left_out: 8, ..three() }), format!("You work in a folder that holds a working copy of each repository with source control on this runtime, so each one is at `<name>/` from here. Each is a git worktree on a branch of its own: shop-web (branch intent/fix-login, from main), shop-api (branch intent/fix-login, from main), shop-meta (branch intent/fix-login, from main). `shop-meta` is this runtime's META repository: it holds intents and feedback. Change it only when the person asks you to. Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder. 8 other repositories of this runtime have no working copy here: a folder holds at most 32. {SANDBOX_REFUSALS} {SANDBOX_SET_COMMIT}"));
+    assert!(!box_session_append(&three()).contains("on the current branch"));
+    assert!(box_session_append(&SetBrief {
+        meta: None,
+        ..three()
+    })
+    .contains("(branch intent/fix-login, from main). Each repository may"));
 }

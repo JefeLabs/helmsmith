@@ -315,6 +315,7 @@ impl T {
             fixed_env: Vec::new(),
             made_with: None,
             others: Vec::new(),
+            copy_grants: Vec::new(),
         }
     }
 

@@ -7,7 +7,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -16,8 +16,10 @@ use smithagents_core::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role,
 };
 use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::AgentId;
-use smithagents_core::intent::{AgentDefaults, IsolationSettings};
+use smithagents_core::ids::{AgentId, IntentId};
+use smithagents_core::intent::{
+    AgentDefaults, CreateIntentRequest, Intent, IntentState, IsolationSettings, Phase, SeedInput,
+};
 use smithagents_core::sandbox::{
     AgentSandbox, BoxPolicy, RouteHeader, RouteKind, SandboxChoice, SandboxKind, SandboxSettings,
     SandboxState, SecretRoute,
@@ -26,11 +28,13 @@ use smithagents_plugin_host::{
     CommandFinder, CommandOverride, CommandState, OverrideTo, Secret, StaticSecrets,
 };
 use smithagents_plugin_protocol::Manifest;
+use smithagents_server::copy_settings::LOCAL_SETTINGS;
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::harness::claude::ClaudeCodeHarness;
 use smithagents_server::harness::programs::Programs;
 use smithagents_server::harness::{Harness, TurnCopies, TurnPlace, TurnRequest};
-use smithagents_server::paths::Paths;
+use smithagents_server::intents::{IntentError, IntentService, IntentServiceConfig};
+use smithagents_server::paths::{repo_folder_name, Paths};
 use smithagents_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
     STRANDS_BOX_PLUGIN_ID,
@@ -45,11 +49,12 @@ use smithagents_server::sandbox::{SandboxAdapters, SANDBOX_STOP_GRACE};
 use smithagents_server::secrets::{AgentEnvSource, GitCredential};
 use smithagents_server::service::{AgentService, AgentServiceConfig, ServiceError};
 use smithagents_server::sign_ins::turn::TurnSignal;
-use smithagents_server::store::Store;
+use smithagents_server::store::{Store, UnitKey};
 use smithagents_server::tasks::TaskScope;
 use tokio::sync::broadcast;
 
 use common::sandbox::STRANDS_BOX_MANIFEST;
+use common::sets::{ignore_local_settings, write_file};
 use smithagents_server::sandbox::routes::{InjectRoute, RouteTable};
 use smithagents_server::sandbox::strands_box::check::check_box;
 use smithagents_server::sandbox::strands_box::env::{BoxConfig, BoxEnv};
@@ -356,6 +361,7 @@ fn an_agent(dir: &Path, isolation: Isolation) -> SandboxedAgent {
             sign_in: vec!["ANTHROPIC_API_KEY".to_owned()],
         }),
         others: Vec::new(),
+        copy_grants: Vec::new(),
     }
 }
 
@@ -1466,8 +1472,29 @@ struct Bx {
     paths: Paths,
     bus: EventBus,
     svc: AgentService,
+    /// The intents over `svc`, each start run by the tests' git wrapper.
+    intents: BxIntents,
     fake: FakeBox,
-    git: Repo,
+    repo: Repo,
+    /// The repositories [`Bx::with_repos`] added, in order.
+    more: Vec<Repo>,
+    /// The bus subscription of the start or the message sent last, for `until_idle`.
+    live: Mutex<Option<broadcast::Receiver<Event>>>,
+}
+
+/// [`IntentService`] whose `start` runs every git of the start through the tests' wrapper,
+/// kept from the system's and the user's configuration, as `Dx` runs its starts.
+struct BxIntents(IntentService);
+
+impl BxIntents {
+    async fn start(&self, id: IntentId) -> Result<Intent, IntentError> {
+        let wrapper = common::sets::daemon_git_wrapper().to_path_buf();
+        smithagents_server::git::with_git_program(wrapper, self.0.start(id)).await
+    }
+
+    async fn create(&self, request: CreateIntentRequest) -> Result<Intent, IntentError> {
+        self.0.create(request).await
+    }
 }
 
 /// The agent environment: the three variables of `Bx::values`.
@@ -1606,18 +1633,28 @@ impl Bx {
             store: store.clone(),
             bus: bus.clone(),
             deltas: DeltaHub::new(),
-            harness,
+            harness: harness.clone(),
             paths: paths.clone(),
             quiet_after: Duration::from_secs(3600),
-            tasks,
+            tasks: tasks.clone(),
             repo_coord: RepoCoordinator::new(store.clone(), paths.clone()),
             limits: None,
             programs: Some(programs),
             agent_env: Some(Arc::new(BxEnv(values_of(&mark)))),
         });
+        let intents = IntentService::new(IntentServiceConfig {
+            store: store.clone(),
+            bus: bus.clone(),
+            harness,
+            agents: svc.clone(),
+            paths: paths.clone(),
+            kicker: None,
+            tasks,
+        })
+        .with_polish_runner(Arc::new(common::sets::Recorder::default()));
         let repository = root.join("alpha");
         init_repo(&repository);
-        let git = svc
+        let repo = svc
             .add_repo(&repository, AddSourceControl::Git)
             .await
             .unwrap_or_else(|e| panic!("could not add the repository: {e}"));
@@ -1627,16 +1664,199 @@ impl Bx {
             paths,
             bus,
             svc,
+            intents: BxIntents(intents),
             fake,
-            git,
+            repo,
+            more: Vec::new(),
+            live: Mutex::new(None),
         };
         bx.save_routes().await;
         bx
     }
 
+    /// A world with more repositories with source control, each `repos/<name>` beside the
+    /// test's own, in this order.
+    async fn with_repos(names: &[&str]) -> Bx {
+        let mut bx = Bx::new().await;
+        for name in names {
+            let dir = bx.root().join("repos").join(name);
+            common::scratch_repo(&dir);
+            let repo = bx
+                .svc
+                .add_repo(&dir, AddSourceControl::Git)
+                .await
+                .unwrap_or_else(|e| panic!("could not add {name}: {e}"));
+            bx.more.push(repo);
+        }
+        bx
+    }
+
+    fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// The repository [`Bx::with_repos`] added as `repos/<name>`.
+    fn repo_named(&self, name: &str) -> Repo {
+        let dir = self.root().join("repos").join(name);
+        self.more
+            .iter()
+            .find(|repo| repo.path == dir)
+            .cloned()
+            .unwrap_or_else(|| panic!("no repository {name}"))
+    }
+
+    /// The real git in the repository `repos/<name>`.
+    fn git_at(&self, name: &str, args: &[&str]) -> String {
+        common::scratch_git(&self.root().join("repos").join(name), args)
+    }
+
+    /// Strands Box is the default sandbox of new agents and intents' starts.
+    async fn box_default(&self) {
+        self.save_defaults(Some(SandboxKind::StrandsBox)).await;
+    }
+
+    /// No sandbox is the default.
+    async fn no_default(&self) {
+        self.save_defaults(None).await;
+    }
+
+    /// An intent on `primary` naming `more`, made as a person makes one, then given the slug
+    /// `fix-login` and moved to `Complete` as polish and review would.
+    async fn intent_of(&self, primary: &Repo, more: &[Repo]) -> Intent {
+        let made = self
+            .intents
+            .create(CreateIntentRequest {
+                kind: None,
+                repo_id: Some(primary.id),
+                seed: SeedInput::Text("fix the login".into()),
+                more_repo_ids: more.iter().map(|repo| repo.id).collect(),
+            })
+            .await
+            .unwrap_or_else(|e| panic!("the intent was not made: {e:?}"));
+        let mut intent = self
+            .store
+            .get_intent(made.id)
+            .await
+            .unwrap_or_else(|e| panic!("the intent could not be read: {e:?}"))
+            .unwrap_or_else(|| panic!("no intent"));
+        intent.slug = "fix-login".into();
+        intent.phase = Phase::Review;
+        intent.state = IntentState::Complete;
+        self.store
+            .save_intent(&intent)
+            .await
+            .unwrap_or_else(|e| panic!("the intent was not saved: {e:?}"));
+        intent
+    }
+
+    /// Subscribes to the bus for [`Bx::until_idle`].
+    fn listen(&self) {
+        let live = match self.bus.subscribe(None) {
+            Ok(subscription) => subscription.live,
+            Err(e) => panic!("no subscription: {e:?}"),
+        };
+        *self.live.lock().unwrap_or_else(PoisonError::into_inner) = Some(live);
+    }
+
+    /// `intents.start(id)`, and its agent read back; its first turn's end is waited for by
+    /// [`Bx::until_idle`].
+    async fn start(&self, id: IntentId) -> Agent {
+        self.listen();
+        let started = self
+            .intents
+            .start(id)
+            .await
+            .unwrap_or_else(|e| panic!("the intent did not start: {e:?} {e}"));
+        let agent = started
+            .agent_id
+            .unwrap_or_else(|| panic!("the intent started with no agent"));
+        self.store
+            .get_agent(agent)
+            .await
+            .unwrap_or_else(|e| panic!("the agent was not read: {e:?}"))
+            .unwrap_or_else(|| panic!("no agent {agent}"))
+    }
+
+    /// Leaves the intent `id` as a failed start leaves it, so it can be started again: once
+    /// `agent`'s first turn is over, the intent saved `Complete` with no agent. The agent is
+    /// left as it is.
+    async fn as_startable_again(&self, id: IntentId, agent: &Agent) {
+        tokio::time::timeout(PATIENCE, async {
+            while self.svc.turn_in_flight(agent.id) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the agent's turn did not end"));
+        let mut intent = self
+            .store
+            .get_intent(id)
+            .await
+            .unwrap_or_else(|e| panic!("the intent was not read: {e:?}"))
+            .unwrap_or_else(|| panic!("no intent {id}"));
+        intent.state = IntentState::Complete;
+        intent.agent_id = None;
+        intent.sent_at = None;
+        self.store
+            .save_intent(&intent)
+            .await
+            .unwrap_or_else(|e| panic!("the intent was not saved: {e:?}"));
+    }
+
+    /// Sends `text` to the agent; the turn's end is waited for by [`Bx::until_idle`].
+    async fn send(&self, id: AgentId, text: &str) -> Result<(), ServiceError> {
+        self.listen();
+        self.svc.send_message(id, text.to_owned()).await.map(|_| ())
+    }
+
+    /// The state the turn started or sent last ends in, read at the event that says so.
+    async fn until_idle(&self, id: AgentId) -> AgentState {
+        let taken = self
+            .live
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let mut live = taken.unwrap_or_else(|| panic!("nothing was started or sent"));
+        turn_end(&mut live, id).await
+    }
+
+    /// The text of agent `id`'s profile.
+    fn profile_text(&self, id: AgentId) -> String {
+        let box_home = self.paths.home.join("box");
+        self.fake.profile_text(&box_home, &profile_name(id))
+    }
+
+    /// The folder `box profile create` ran in for agent `id`'s profile: its project.
+    fn project_of(&self, id: AgentId) -> PathBuf {
+        let name = profile_name(id);
+        self.fake
+            .calls()
+            .into_iter()
+            .find(|call| {
+                call.args.get(..3)
+                    == Some(&["profile".to_owned(), "create".to_owned(), name.clone()][..])
+            })
+            .and_then(|call| call.cwd)
+            .unwrap_or_else(|| panic!("no profile create ran for {name}"))
+    }
+
+    /// Every call of box whose first word is `word`.
+    fn box_calls_named(&self, word: &str) -> Vec<FakeBoxCall> {
+        self.fake
+            .calls()
+            .into_iter()
+            .filter(|call| call.args.first().map(String::as_str) == Some(word))
+            .collect()
+    }
+
     /// `GH_TOKEN` is injected for `api.github.com` as a bearer, `LOG_LEVEL`
     /// is passed as it is.
     async fn save_routes(&self) {
+        self.save_defaults(None).await;
+    }
+
+    /// The defaults of [`Bx::save_routes`], with `default` as the default sandbox.
+    async fn save_defaults(&self, default: Option<SandboxKind>) {
         let route = |variable: &str, kind, hosts: &[&str], header| SecretRoute {
             variable: variable.to_owned(),
             kind,
@@ -1646,6 +1866,7 @@ impl Bx {
         let defaults = AgentDefaults {
             isolation: IsolationSettings {
                 sandbox: SandboxSettings {
+                    default,
                     routes: vec![
                         route(
                             "GH_TOKEN",
@@ -1687,7 +1908,7 @@ impl Bx {
     async fn try_boxed_agent(&self) -> Result<Agent, ServiceError> {
         self.svc
             .create_agent_with_sandbox(
-                self.git.id,
+                self.repo.id,
                 None,
                 None,
                 Some(Isolation::Worktree),
@@ -2426,4 +2647,223 @@ async fn the_plugin_manager_never_runs_box() {
         checked.states
     );
     assert!(fake.calls().is_empty(), "the plugin manager ran box");
+}
+
+#[tokio::test]
+async fn a_strands_box_intent_agent_gets_its_set_and_one_grant_per_copy() {
+    let bx = Bx::with_repos(&["shop-api"]).await;
+    bx.box_default().await;
+    // The primary repository ignores and holds a local settings file: a sandboxed start never
+    // copies it into the box's project.
+    ignore_local_settings(&bx.repo.path);
+    write_file(
+        &bx.repo.path.join(LOCAL_SETTINGS),
+        br#"{"env":{"X":"1"},"permissions":{"deny":[]}}"#,
+    );
+    let intent = bx.intent_of(&bx.repo, &[bx.repo_named("shop-api")]).await;
+    let agent = bx.start(intent.id).await;
+    let primary_name = repo_folder_name(&bx.repo.path);
+    assert!(!agent
+        .worktree_path
+        .join(&primary_name)
+        .join(LOCAL_SETTINGS)
+        .exists());
+    let hex = &intent.id.0.simple().to_string()[..8];
+    let branch = agent.branch.clone().unwrap();
+    assert!(branch.starts_with(&format!("intent/{hex}/")), "{branch}");
+    assert!(agent.has_set);
+    assert_eq!(
+        agent.worktree_path,
+        bx.paths.unit_worktree_dir(&UnitKey::Intent(intent.id))
+    );
+    let primary = repo_folder_name(&bx.repo.path);
+    for name in [primary.as_str(), "shop-api"] {
+        assert!(
+            agent.worktree_path.join(name).join(".git").is_file(),
+            "{name}"
+        );
+    }
+    // The profile's project is `worktree/`; each table names both copies' four folders.
+    let profile = bx.profile_text(agent.id);
+    assert_eq!(bx.project_of(agent.id), agent.worktree_path);
+    for repo in [&bx.repo.path, &bx.repo_named("shop-api").path] {
+        let refs = repo.join(".git/refs/heads/intent").join(hex);
+        assert!(
+            profile.contains(&refs.to_string_lossy().into_owned()),
+            "{}",
+            refs.display()
+        );
+    }
+    assert_eq!(bx.store.agent_start_copy(agent.id).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_strands_box_start_on_an_intent_whose_branch_has_no_folder_is_refused() {
+    let bx = Bx::with_repos(&["shop-api"]).await;
+    let intent = bx.intent_of(&bx.repo, &[bx.repo_named("shop-api")]).await;
+    let first = bx.start(intent.id).await; // a worktree agent: `intent/<slug>`
+    bx.as_startable_again(intent.id, &first).await;
+    bx.svc.close_agent(first.id).await.unwrap();
+    bx.box_default().await;
+    let refused = bx.intents.start(intent.id).await.unwrap_err();
+    assert_eq!(refused.status_and_code().1, "branch_exists");
+    assert_eq!(refused.to_string(), format!(
+        "This intent's working copies are on {}, a branch a container or sandboxed agent cannot be limited to. Start it as a worktree agent, or make a new intent.",
+        first.branch.unwrap()));
+    assert!(bx.box_calls_named("profile").is_empty());
+}
+
+#[tokio::test]
+async fn a_worktree_start_after_a_strands_box_agent_is_refused() {
+    let bx = Bx::with_repos(&["shop-api"]).await;
+    bx.box_default().await;
+    let intent = bx.intent_of(&bx.repo, &[bx.repo_named("shop-api")]).await;
+    let boxed = bx.start(intent.id).await;
+    bx.as_startable_again(intent.id, &boxed).await;
+    bx.svc.close_agent(boxed.id).await.unwrap();
+    bx.no_default().await;
+    let refused = bx.intents.start(intent.id).await.unwrap_err();
+    assert_eq!(refused.to_string(), "This intent's working copies were worked on in a sandbox, so only a container or sandboxed agent can take them up. Make a new intent to work without one.");
+}
+
+#[tokio::test]
+async fn a_repository_with_worktree_config_or_other_refs_is_refused_by_name() {
+    let bx = Bx::with_repos(&["shop-api", "shop-ops"]).await;
+    bx.git_at("shop-api", &["config", "extensions.worktreeConfig", "true"]);
+    bx.box_default().await;
+    let intent = bx.intent_of(&bx.repo, &[bx.repo_named("shop-api")]).await;
+    let refused = bx.intents.start(intent.id).await.unwrap_err();
+    assert_eq!(refused.to_string(), "shop-api cannot be worked on by a sandboxed agent: its configuration turns on extensions.worktreeConfig, which would let the agent change the repository's settings.");
+    assert!(!bx
+        .paths
+        .unit_dir(&UnitKey::Intent(intent.id))
+        .join("worktree/shop-api")
+        .exists());
+}
+
+#[tokio::test]
+async fn a_repository_whose_refs_are_not_files_is_refused_by_name() {
+    let bx = Bx::with_repos(&["shop-api"]).await;
+    // As a repository made with `--ref-format=reftable` says it: git refuses a format 0
+    // repository with this extension, and every read of it fails.
+    bx.git_at("shop-api", &["config", "core.repositoryformatversion", "1"]);
+    bx.git_at("shop-api", &["config", "extensions.refStorage", "reftable"]);
+    bx.box_default().await;
+    let intent = bx.intent_of(&bx.repo, &[bx.repo_named("shop-api")]).await;
+    let refused = bx.intents.start(intent.id).await.unwrap_err();
+    assert_eq!(refused.status_and_code().1, "repository_unusable");
+    assert_eq!(refused.to_string(), "shop-api cannot be worked on by a sandboxed agent: its branches are not kept as files, so the agent cannot be limited to its own.");
+}
+
+#[tokio::test]
+async fn each_turn_makes_every_copy_s_ref_folders_from_the_rows() {
+    let bx = Bx::with_repos(&["shop-api"]).await;
+    bx.box_default().await;
+    let intent = bx.intent_of(&bx.repo, &[bx.repo_named("shop-api")]).await;
+    let agent = bx.start(intent.id).await;
+    bx.until_idle(agent.id).await;
+    let hex = &intent.id.0.simple().to_string()[..8];
+    let api = bx.repo_named("shop-api").path;
+    let logs = |repo: &Path| repo.join(".git/logs/refs/heads/intent").join(hex);
+    for repo in [&bx.repo.path, &api] {
+        std::fs::remove_dir_all(logs(repo)).unwrap();
+    }
+    // The copy's `.git` file, which the agent can write, names a folder that is not there.
+    let decoy = bx.root().join("decoy-git");
+    std::fs::write(
+        agent.worktree_path.join("shop-api/.git"),
+        format!("gitdir: {}\n", decoy.display()),
+    )
+    .unwrap();
+
+    bx.send(agent.id, "again").await.unwrap();
+    bx.until_idle(agent.id).await;
+
+    for repo in [&bx.repo.path, &api] {
+        assert!(logs(repo).is_dir(), "{}", repo.display());
+    }
+    assert!(!decoy.exists());
+    assert!(!bx.profile_text(agent.id).contains("decoy-git"));
+}
+
+#[tokio::test]
+async fn a_strands_box_set_agent_with_no_rows_is_refused_its_turn_and_never_reads_a_git_file() {
+    let bx = Bx::with_repos(&["shop-api"]).await;
+    bx.box_default().await;
+    let intent = bx.intent_of(&bx.repo, &[bx.repo_named("shop-api")]).await;
+    let agent = bx.start(intent.id).await;
+    bx.until_idle(agent.id).await;
+    let profile_before = bx.profile_text(agent.id);
+    // Its rows are gone, and a copy's `.git` file names a folder that is not there.
+    let rows = bx
+        .store
+        .live_copies(UnitKey::Intent(intent.id))
+        .await
+        .unwrap();
+    let ids: Vec<_> = rows.iter().map(|r| r.id).collect();
+    bx.store
+        .mark_copies_removed(&ids, chrono::Utc::now())
+        .await
+        .unwrap();
+    let decoy = bx.root().join("decoy-git");
+    std::fs::write(
+        agent.worktree_path.join("shop-api/.git"),
+        format!("gitdir: {}\n", decoy.display()),
+    )
+    .unwrap();
+
+    let refused = bx
+        .svc
+        .send_message(agent.id, "again".into())
+        .await
+        .unwrap_err();
+
+    let ServiceError::Sandbox(refusal) = refused else {
+        panic!("not the sandbox's refusal: {refused:?}")
+    };
+    assert_eq!(refusal.code, SandboxCode::SetupFailed);
+    assert_eq!(refusal.sentence, "This agent's working copies could not be read, so its sandbox could not be limited to them. Close it and start a new agent.");
+    assert!(!decoy.exists());
+    assert_eq!(
+        bx.profile_text(agent.id),
+        profile_before,
+        "no grant was written from a `.git` file"
+    );
+}
+
+#[tokio::test]
+async fn a_strands_box_chat_agent_gets_a_session_set_on_its_boxed_branch() {
+    let bx = Bx::with_repos(&["shop-api"]).await;
+    let agent = bx
+        .svc
+        .create_agent_with_sandbox(
+            bx.repo.id,
+            None,
+            None,
+            Some(Isolation::Worktree),
+            Some(SandboxChoice::StrandsBox),
+        )
+        .await
+        .unwrap();
+    let hex = &agent.id.0.simple().to_string()[..8];
+    let branch = agent.branch.clone().unwrap();
+    assert!(branch.starts_with(&format!("agent/{hex}/")), "{branch}");
+    assert!(agent.has_set);
+    let primary = repo_folder_name(&bx.repo.path);
+    let names: Vec<_> = agent
+        .working_copies
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect();
+    assert_eq!(names, [primary.as_str(), "shop-api"]);
+    let profile = bx.profile_text(agent.id);
+    for repo in [&bx.repo.path, &bx.repo_named("shop-api").path] {
+        let refs = repo.join(".git/refs/heads/agent").join(hex);
+        assert!(
+            profile.contains(&refs.to_string_lossy().into_owned()),
+            "{}",
+            refs.display()
+        );
+    }
+    assert_eq!(bx.project_of(agent.id), agent.worktree_path);
 }

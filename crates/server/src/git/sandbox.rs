@@ -67,6 +67,18 @@ impl Unguarded {
     }
 }
 
+/// What in a repository's configuration keeps a Strands Box agent from being limited to its
+/// own folders ([`HostGit::box_limits`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoxLimits {
+    /// `extensions.worktreeConfig` is on: a copy's own entry, which the agent writes, would
+    /// hold configuration git reads.
+    pub worktree_config: bool,
+    /// The refs are not kept as files (`extensions.refStorage` other than `files`): a branch
+    /// has no folder of its own to grant.
+    pub other_refs: bool,
+}
+
 /// A guarded git over one repository, opened once for a sequence of steps.
 /// It holds the names the repository's configuration gives hooks and, for
 /// a git given an exact environment, that environment, so it has no `Debug`.
@@ -138,6 +150,49 @@ impl HostGit {
     /// Runs a guarded git command and gives what it printed.
     async fn ran(&self, args: &[&str]) -> Result<Ran, GitError> {
         run(self.command(args), local_timeout(), None, OUTPUT_MAX).await
+    }
+
+    /// What in the repository's own configuration keeps a Strands Box agent from being
+    /// limited to its own folders, read as git reads its extensions: the repository's
+    /// configuration file alone (`--local`), with no file it includes. A value that is not a
+    /// boolean, or more than one value, is never taken as off.
+    ///
+    /// # Errors
+    /// git's failure, a value of `extensions.worktreeConfig` that is not a boolean included.
+    pub async fn box_limits(&self) -> Result<BoxLimits, GitError> {
+        let worktree = self
+            .ran(&[
+                "config",
+                "--local",
+                "--no-includes",
+                "--type=bool",
+                "--get",
+                "extensions.worktreeConfig",
+            ])
+            .await?;
+        let worktree_config = match worktree.status.code() {
+            Some(0) => worktree.stdout_text() != "false",
+            Some(1) => false,
+            status => return Err(GitError::Failed { status }),
+        };
+        let refs = self
+            .ran(&[
+                "config",
+                "--local",
+                "--no-includes",
+                "--get",
+                "extensions.refStorage",
+            ])
+            .await?;
+        let other_refs = match refs.status.code() {
+            Some(0) => refs.stdout_text() != "files",
+            Some(1) => false,
+            status => return Err(GitError::Failed { status }),
+        };
+        Ok(BoxLimits {
+            worktree_config,
+            other_refs,
+        })
     }
 
     /// Whether `name` is usable as the name of a local branch: the rules

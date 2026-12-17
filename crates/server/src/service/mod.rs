@@ -581,6 +581,7 @@ impl AgentService {
 }
 
 mod agents;
+mod box_sets;
 mod containers;
 mod error;
 mod key_source;

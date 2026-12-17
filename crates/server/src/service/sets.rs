@@ -11,17 +11,19 @@ use smithagents_core::feedback::FeedbackSettings;
 use smithagents_core::ids::{WorkSessionId, WorkingCopyId};
 use smithagents_core::intent::Intent;
 
-use super::agents::agent_branch;
+use super::agents::{agent_branch, boxed_branch};
 use super::containers::Making;
 use super::*;
 use crate::brief::{session_append, CopyLine, SetBrief};
 use crate::copy_settings::{copy_local_settings, LocalCopy};
 use crate::feedback::{readable_meta_repo, ReadMeta, FEEDBACK_KEY};
 use crate::git::HostGit;
+use crate::sandbox::strands_box::grant::grant_folder;
 use crate::store::{CopyRow, NewCopy, UnitKey};
 use crate::working_copies::{
-    branch_checked_out, branch_taken, copy_failed, copy_names, in_the_way, intent_members,
-    session_members, stopping, unit_branch, unusable, Member, UnitKind, Unusable,
+    boxed_branch_refused, boxed_unit_branch, boxed_unit_refused, branch_checked_out, branch_taken,
+    copy_failed, copy_names, in_the_way, intent_members, session_members, stopping, unit_branch,
+    unusable, Member, UnitKind, Unusable,
 };
 
 /// What a set's member whose repository's row cannot be read is answered
@@ -154,12 +156,12 @@ pub(super) struct Held {
 }
 
 /// A copy this creation made, or adopted: each gets a row.
-struct Made {
+pub(super) struct Made {
     /// Its member's place in the set.
-    at: usize,
+    pub(super) at: usize,
     place: PathBuf,
     /// Its entry in the repository's git folder, read once it was made.
-    git_entry: Option<String>,
+    pub(super) git_entry: Option<String>,
     /// The commit its branch pointed at once this creation made the branch;
     /// `None` when it made no branch, or the commit could not be read, and a
     /// take-back then keeps the branch.
@@ -325,6 +327,10 @@ impl AgentService {
     /// points at the commit it was made at), then the unit's `worktree/`
     /// folder and the unit's folder while they are empty.
     ///
+    /// A start in Strands Box (`opts.sandbox`) is made by
+    /// [`Self::make_boxed_set_agent`]: the same copies, then the box prepared with a grant
+    /// for each. Any other sandbox is not available here.
+    ///
     /// # Errors
     ///
     /// A set's refusals ([`ServiceError::Set`]): `repository_unusable`,
@@ -332,13 +338,18 @@ impl AgentService {
     /// code and the git error's, and `working_copies_unavailable` while the
     /// daemon stops, logged by its code; a git error of a copy whose errors
     /// pass through, as git gave it; the sandboxed folder agents' refusal;
-    /// the store's.
+    /// the store's; a Strands Box start's, as [`Self::make_boxed_set_agent`]'s.
     pub(crate) async fn make_set_agent(
         &self,
         plan: SetPlan,
         opts: CreateAgentOptions,
     ) -> Result<Agent, ServiceError> {
-        let held = self.reserve_set_agent(&plan).await?;
+        match opts.sandbox {
+            None => {}
+            Some(SandboxKind::StrandsBox) => return self.make_boxed_set_agent(plan, opts).await,
+            Some(kind) => return Err(super::sandboxes::not_available(kind)),
+        }
+        let held = self.reserve_set_agent(&plan, false).await?;
         let mut made = Vec::new();
         let mut saved = false;
         let created = self
@@ -367,8 +378,23 @@ impl AgentService {
         made: &mut Vec<Made>,
         saved: &mut bool,
     ) -> Result<Agent, ServiceError> {
+        self.make_copies(plan, held, made, opts.sandbox.is_some())
+            .await?;
+        self.save_set_agent(plan, opts, held, made, saved).await
+    }
+
+    /// The unit's folders, then each copy in the set's order (made, made again, adopted, or
+    /// kept as it is), the daemon's stop looked at before each copy and once more after the
+    /// last, as [`Self::make_and_save`] says. `sandboxed`: the start has a sandbox, so no
+    /// local settings file is copied.
+    pub(super) async fn make_copies(
+        &self,
+        plan: &SetPlan,
+        held: &Held,
+        made: &mut Vec<Made>,
+        sandboxed: bool,
+    ) -> Result<(), ServiceError> {
         self.make_unit_folders(plan, held).await?;
-        let sandboxed = opts.sandbox.is_some();
         for (at, member) in plan.members.iter().enumerate() {
             self.unless_stopping(held.id)?;
             match &member.place {
@@ -380,8 +406,7 @@ impl AgentService {
                 CopyPlace::Reuse(_) => {}
             }
         }
-        self.unless_stopping(held.id)?;
-        self.save_set_agent(plan, opts, held, made, saved).await
+        self.unless_stopping(held.id)
     }
 
     /// [`stopped`] once the daemon is stopping, logged by its code for the
@@ -409,8 +434,13 @@ impl AgentService {
 
     /// Under the creation lock: the repositories checked, then the name,
     /// colour and id chosen and held, the unit (the plan's, or a new
-    /// session) and its branch (the plan's, or the agent's own).
-    pub(super) async fn reserve_set_agent(&self, plan: &SetPlan) -> Result<Held, ServiceError> {
+    /// session) and its branch (the plan's, or the agent's own: in a folder
+    /// of its own, [`boxed_branch`], when `boxed`, a Strands Box start).
+    pub(super) async fn reserve_set_agent(
+        &self,
+        plan: &SetPlan,
+        boxed: bool,
+    ) -> Result<Held, ServiceError> {
         self.inner
             .repo_coord
             .with_create_lock(|| async {
@@ -424,10 +454,11 @@ impl AgentService {
                 let unit = plan
                     .unit
                     .unwrap_or_else(|| UnitKey::Session(WorkSessionId::new()));
-                let branch = plan
-                    .branch
-                    .clone()
-                    .unwrap_or_else(|| agent_branch(&name, id));
+                let branch = match &plan.branch {
+                    Some(branch) => branch.clone(),
+                    None if boxed => boxed_branch(None, &name, id),
+                    None => agent_branch(&name, id),
+                };
                 Ok(Held {
                     _making: making,
                     id,
@@ -729,7 +760,7 @@ impl AgentService {
     /// it still points at the commit it was made at. A copy that cannot be
     /// removed keeps its branch. Then the unit's `worktree/` folder and the
     /// unit's folder, each only when empty. Logs codes only.
-    async fn take_back_set(&self, plan: &SetPlan, held: &Held, made: &[Made]) {
+    pub(super) async fn take_back_set(&self, plan: &SetPlan, held: &Held, made: &[Made]) {
         for copy in made.iter().rev().filter(|copy| copy.made_here) {
             let Some(member) = plan.members.get(copy.at) else {
                 continue;
@@ -788,13 +819,25 @@ impl AgentService {
     /// A set's refusals ([`ServiceError::Set`]): `repository_unusable`, `worktree_exists`,
     /// `branch_exists` and `git_error`; the sandboxed folder agents' refusal; a git error of
     /// the primary of an intent with a base, as git gave it; the store's.
+    ///
+    /// `boxed`: a Strands Box start, whose members' repositories are also put to
+    /// [`Self::check_box_repos`] and whose unit's branch has a folder of its own
+    /// ([`Self::unit_branch_of`]). A start with no sandbox (`!boxed`) on a unit a container
+    /// or Strands Box agent worked in refuses with [`boxed_unit_refused`] before anything
+    /// else is read.
     pub(crate) async fn plan_intent_set(
         &self,
         intent: &Intent,
         primary: &Repo,
         base: Option<&str>,
+        boxed: bool,
     ) -> Result<SetPlan, ServiceError> {
         let unit = UnitKey::Intent(intent.id);
+        if !boxed && self.inner.store.unit_worked_by_boxed_agent(unit).await? {
+            let refused = ServiceError::Set(boxed_unit_refused());
+            tracing::debug!(intent_id = %intent.id, "{}", refused.logged());
+            return Err(refused);
+        }
         let isolated = PlanGit::Isolated;
         let (members, meta_id) = self.intent_set_members(intent, primary, isolated).await?;
         let rows = self.inner.store.copies_of_unit(unit).await?;
@@ -808,9 +851,12 @@ impl AgentService {
             .repo_coord
             .with_create_lock(|| self.check_set_repos(UnitKind::Intent, &pairs))
             .await?;
+        if boxed {
+            self.check_box_repos(&pairs).await?;
+        }
         let from_base = base.is_some();
         let branch = self
-            .unit_branch_of(intent, &members, &names, from_base, isolated)
+            .unit_branch_of(intent, &members, &names, (from_base, boxed), isolated)
             .await?;
         let view = UnitView {
             intent,
@@ -964,33 +1010,44 @@ impl AgentService {
     /// ([`Self::holder_of`]), else `intent/<slug>-<6 hex of the intent's
     /// id>`; both held is `branch_exists`, naming the first repository that
     /// holds the second. git is `plan_git`'s.
+    ///
+    /// `boxed`, a Strands Box start, whose tool is given the branch's own
+    /// folder: decided, the branch is [`boxed_unit_branch`] (held is
+    /// `branch_exists`); a branch stored, or stored first by another start,
+    /// that has no folder of its own refuses with [`boxed_branch_refused`].
     pub(super) async fn unit_branch_of(
         &self,
         intent: &Intent,
         members: &[Member],
         names: &[String],
-        primary_passes: bool,
+        (primary_passes, boxed): (bool, bool),
         plan_git: PlanGit,
     ) -> Result<String, ServiceError> {
         let store = &self.inner.store;
         if let Some(stored) = store.intent_work_branch(intent.id).await? {
-            return Ok(stored);
+            return with_a_folder_if_boxed(stored, boxed);
         }
         let asked = (intent, plan_git, primary_passes);
-        let plain = unit_branch(&intent.slug, intent.id, false);
-        let held = self.holder_of(asked, members, names, &plain).await?;
-        let chosen = if held.is_none() {
-            plain
+        let first = if boxed {
+            boxed_unit_branch(&intent.slug, intent.id)
         } else {
-            let suffixed = unit_branch(&intent.slug, intent.id, true);
-            let held = self.holder_of(asked, members, names, &suffixed).await?;
-            if let Some(name) = held {
-                return Err(ServiceError::Set(branch_taken(name, &suffixed)));
+            unit_branch(&intent.slug, intent.id, false)
+        };
+        let held = self.holder_of(asked, members, names, &first).await?;
+        let chosen = match held {
+            None => first,
+            Some(name) if boxed => return Err(ServiceError::Set(branch_taken(name, &first))),
+            Some(_) => {
+                let suffixed = unit_branch(&intent.slug, intent.id, true);
+                let held = self.holder_of(asked, members, names, &suffixed).await?;
+                if let Some(name) = held {
+                    return Err(ServiceError::Set(branch_taken(name, &suffixed)));
+                }
+                suffixed
             }
-            suffixed
         };
         let stored = store.fix_intent_work_branch(intent.id, &chosen).await?;
-        Ok(stored.unwrap_or(chosen))
+        with_a_folder_if_boxed(stored.unwrap_or(chosen), boxed)
     }
 
     /// The name of the first member whose repository holds `branch`: as a
@@ -1376,8 +1433,19 @@ pub(super) async fn is_folder(path: &Path) -> bool {
         .is_ok_and(|meta| meta.is_dir())
 }
 
+/// `branch`, the unit's, as a start takes it up: a Strands Box start (`boxed`) refuses one
+/// with no folder of its own ([`boxed_branch_refused`]), logged by its code.
+fn with_a_folder_if_boxed(branch: String, boxed: bool) -> Result<String, ServiceError> {
+    if boxed && grant_folder(&branch).is_none() {
+        let refused = ServiceError::Set(boxed_branch_refused(&branch));
+        tracing::debug!("{}", refused.logged());
+        return Err(refused);
+    }
+    Ok(branch)
+}
+
 /// The row of `copy`, made or adopted by this creation, in `held`'s unit.
-fn new_row(plan: &SetPlan, held: &Held, copy: &Made) -> Option<NewCopy> {
+pub(super) fn new_row(plan: &SetPlan, held: &Held, copy: &Made) -> Option<NewCopy> {
     let member = plan.members.get(copy.at)?;
     Some(NewCopy {
         id: WorkingCopyId::new(),

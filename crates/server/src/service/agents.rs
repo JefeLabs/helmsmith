@@ -4,7 +4,8 @@ use smithagents_core::agent::{is_model_name, AgentCopy, AgentPatch};
 use smithagents_core::ids::WorkSessionId;
 use smithagents_core::sandbox::SandboxChoice;
 
-use super::sandboxes::new_agent_sandbox;
+use super::sandboxes::{new_agent_sandbox, NewSandbox};
+use super::sets::PlanGit;
 use super::*;
 use crate::paths::repo_folder_name;
 
@@ -182,7 +183,9 @@ impl AgentService {
     /// [`Self::create_sandbox_set_agent`]). With `commit`, its own
     /// repository's copy is the one cut from it. Any other (a Docker
     /// Sandboxes agent whose set would hold its own repository alone among
-    /// them) gets one folder or worktree as before.
+    /// them) gets one folder or worktree as before. A Strands Box worktree
+    /// agent's session set is made on this computer, the box's project its
+    /// folder ([`Self::create_boxed_set_agent`]).
     pub(super) async fn create_agent_at(
         &self,
         repo_id: RepoId,
@@ -196,22 +199,7 @@ impl AgentService {
         // A sandboxed agent is made in a task of its own, and the tool's
         // set-up runs outside the creation lock.
         if let Some(new) = sandbox {
-            // A Docker Sandboxes chat agent of a repository with source
-            // control works in a session's set cloned in its sandbox, when
-            // the set holds more than its own repository.
-            if new.sandbox.provider == SandboxKind::DockerSandboxes
-                && opts.isolation == Isolation::Worktree
-            {
-                let planned = self
-                    .plan_sandbox_session_set(repo_id, &opts, commit.as_deref())
-                    .await?;
-                if let Some(plan) = planned {
-                    return self.create_sandbox_set_agent(plan, opts, new).await;
-                }
-            }
-            return self
-                .create_sandboxed_agent(repo_id, opts, commit, new)
-                .await;
+            return self.create_in_sandbox(repo_id, opts, commit, new).await;
         }
         // The repository's own lock comes first (lock order: a repository's
         // lock, then the repositories' lock, then the creation lock), so a
@@ -293,6 +281,45 @@ impl AgentService {
                 let copy = own_copy(&repo, &agent, &opts);
                 Ok(self.publish_created(agent, vec![copy]).await)
             })
+            .await
+    }
+
+    /// [`Self::create_agent_at`] for an agent in `new`, its sandbox checked: a chat agent of a
+    /// repository with source control in a worktree works in a session's set, cloned in a
+    /// Docker Sandboxes sandbox when the set holds more than its own repository, made on
+    /// this computer for Strands Box (the box's project the set's folder); any other gets one
+    /// folder or worktree ([`Self::create_sandboxed_agent`]).
+    async fn create_in_sandbox(
+        &self,
+        repo_id: RepoId,
+        opts: CreateAgentOptions,
+        commit: Option<String>,
+        new: NewSandbox,
+    ) -> Result<Agent, ServiceError> {
+        let in_worktree = opts.isolation == Isolation::Worktree;
+        if new.sandbox.provider == SandboxKind::DockerSandboxes && in_worktree {
+            let planned = self
+                .plan_sandbox_session_set(repo_id, &opts, commit.as_deref())
+                .await?;
+            if let Some(plan) = planned {
+                return self.create_sandbox_set_agent(plan, opts, new).await;
+            }
+        }
+        if new.sandbox.provider == SandboxKind::StrandsBox && in_worktree {
+            let repo = self
+                .inner
+                .store
+                .get_repo(repo_id)
+                .await?
+                .ok_or(ServiceError::RepoNotFound)?;
+            if works_in_a_session_set(&repo, &opts, commit.as_deref()) {
+                let plan = self
+                    .plan_session_set(repo, commit, PlanGit::Isolated)
+                    .await?;
+                return self.create_boxed_set_agent(plan, opts, new).await;
+            }
+        }
+        self.create_sandboxed_agent(repo_id, opts, commit, new)
             .await
     }
 
@@ -797,8 +824,9 @@ pub(super) fn copy_with_base(repo: &Repo, agent: &Agent, intent_base: Option<&st
 /// session's set: a repository with source control, no intent, no branch
 /// fixed by the caller, and either no `base` or a `commit` (an agent made
 /// from a branch). The caller has decided it gets no container, and either no
-/// sandbox (the set made on this computer) or Docker Sandboxes (the set
-/// cloned in its sandbox, [`AgentService::plan_sandbox_session_set`]).
+/// sandbox or Strands Box (the set made on this computer; for Strands Box,
+/// the box's project its folder) or Docker Sandboxes (the set cloned in its
+/// sandbox, [`AgentService::plan_sandbox_session_set`]).
 pub(super) fn works_in_a_session_set(
     repo: &Repo,
     opts: &CreateAgentOptions,

@@ -16,7 +16,7 @@ use toml_edit::{Array, DocumentMut, Item, Table, TableLike};
 use super::profile::could_not_set_up;
 use super::rewrite::RewriteError;
 use crate::git;
-use crate::sandbox::{SandboxRefusal, SandboxedAgent};
+use crate::sandbox::{CopyGrant, SandboxRefusal, SandboxedAgent};
 
 /// The folders box is given for a worktree agent's git folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -207,31 +207,125 @@ pub async fn grant_of(agent: &SandboxedAgent) -> Result<Option<GitGrant>, Sandbo
         .ok_or_else(|| could_not_set_up("its branch has no folder of its own"))
 }
 
-/// The ref and log folders of a worktree agent's grant (`None` for a folder
-/// agent), from the stored repository and branch alone: nothing is read from
-/// the agent's own folder.
+/// The ref and log folders of a worktree agent's grant (none for a folder
+/// agent; one per copy for a set agent), from the stored repositories and
+/// branches alone: nothing is read from the agent's own folder.
 ///
 /// # Errors
-/// `sandbox_setup_failed` when git cannot read the repository or the branch
-/// has no folder of its own.
-pub async fn turn_ref_folders(agent: &SandboxedAgent) -> Result<Option<GitGrant>, SandboxRefusal> {
+/// `sandbox_setup_failed` when git cannot read a repository or a branch has
+/// no folder of its own.
+pub async fn turn_ref_folders(agent: &SandboxedAgent) -> Result<Vec<GitGrant>, SandboxRefusal> {
     if agent.isolation != Isolation::Worktree {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    let common = git::common_dir(&agent.repository)
+    if !agent.copy_grants.is_empty() {
+        let mut grants = Vec::with_capacity(agent.copy_grants.len());
+        for copy in &agent.copy_grants {
+            let common = common_of(&copy.repository).await?;
+            grants.push(branch_folders(&common, &copy.branch)?);
+        }
+        return Ok(grants);
+    }
+    let common = common_of(&agent.repository).await?;
+    let branch = agent.branch.as_deref().unwrap_or_default();
+    Ok(vec![branch_folders(&common, branch)?])
+}
+
+/// The full grant of each copy of a set (`objects`, its branch's ref and log
+/// folders, and its own entry under `worktrees/`), from the rows alone: the
+/// entry is the name the row holds, joined to the repository's git folder,
+/// and no copy's `.git` file is read.
+///
+/// # Errors
+/// `sandbox_setup_failed` when git cannot read a repository, an entry is not
+/// one plain name, or a branch has no folder of its own.
+pub async fn grants_of_set(copies: &[CopyGrant]) -> Result<Vec<GitGrant>, SandboxRefusal> {
+    let mut grants = Vec::with_capacity(copies.len());
+    for copy in copies {
+        let common = common_of(&copy.repository).await?;
+        let mut parts = copy.entry.components();
+        let entry = match (parts.next(), parts.next()) {
+            (Some(Component::Normal(name)), None) => common.join("worktrees").join(name),
+            _ => return Err(could_not_set_up("its repository could not be read")),
+        };
+        let grant = git_grant(&common, &entry, &copy.branch)
+            .ok_or_else(|| could_not_set_up("its branch has no folder of its own"))?;
+        grants.push(grant);
+    }
+    Ok(grants)
+}
+
+/// The git folder that holds `repository`'s objects and refs.
+async fn common_of(repository: &Path) -> Result<PathBuf, SandboxRefusal> {
+    git::common_dir(repository)
         .await
-        .map_err(|_| could_not_set_up("its repository could not be read"))?;
-    agent
-        .branch
-        .as_deref()
-        .and_then(|branch| ref_folders(&common, branch))
-        .map(Some)
+        .map_err(|_| could_not_set_up("its repository could not be read"))
+}
+
+/// [`ref_folders`], refused when the branch has no folder of its own.
+fn branch_folders(common: &Path, branch: &str) -> Result<GitGrant, SandboxRefusal> {
+    ref_folders(common, branch)
         .ok_or_else(|| could_not_set_up("its branch has no folder of its own"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `write` array of `table` (`agent.filesystem` or `tool.git.filesystem`) in the
+    /// profile text `text`, in order.
+    fn writes_of(text: &str, table: &str) -> Vec<String> {
+        let doc: DocumentMut = text.parse().unwrap_or_else(|e| panic!("{e}"));
+        let item = match table {
+            "agent.filesystem" => &doc["agent"]["filesystem"]["write"],
+            "tool.git.filesystem" => &doc["tool"]["git"]["filesystem"]["write"],
+            other => panic!("no table {other}"),
+        };
+        item.as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn two_copies_grant_two_sets_of_folders_and_no_more() {
+        let api = git_grant(
+            Path::new("/r/shop-api/.git"),
+            Path::new("/r/shop-api/.git/worktrees/shop-api"),
+            "intent/0123abcd/fix",
+        )
+        .unwrap();
+        let web = git_grant(
+            Path::new("/r/shop-web/.git"),
+            Path::new("/r/shop-web/.git/worktrees/shop-web"),
+            "intent/0123abcd/fix",
+        )
+        .unwrap();
+        let mut doc = DocumentMut::new();
+        grant_tables(&mut doc, &web).unwrap();
+        grant_tables(&mut doc, &api).unwrap();
+        let text = doc.to_string();
+        for table in ["agent.filesystem", "tool.git.filesystem"] {
+            let writes = writes_of(&text, table);
+            assert_eq!(
+                writes,
+                [
+                    "/r/shop-web/.git/objects",
+                    "/r/shop-web/.git/refs/heads/intent/0123abcd",
+                    "/r/shop-web/.git/logs/refs/heads/intent/0123abcd",
+                    "/r/shop-web/.git/worktrees/shop-web",
+                    "/r/shop-api/.git/objects",
+                    "/r/shop-api/.git/refs/heads/intent/0123abcd",
+                    "/r/shop-api/.git/logs/refs/heads/intent/0123abcd",
+                    "/r/shop-api/.git/worktrees/shop-api",
+                ],
+                "{table}"
+            );
+        }
+    }
 
     #[test]
     fn the_grant_names_only_this_agent_s_folders() {

@@ -40,7 +40,7 @@ use smithagents_core::sandbox::{
 use smithagents_plugin_host::{CommandFinder, CommandOverride, OverrideTo, Secret, StaticSecrets};
 use smithagents_plugin_protocol::Manifest;
 use smithagents_server::api::{router, AppState};
-use smithagents_server::brief::SANDBOX_SENTENCE;
+use smithagents_server::brief::SANDBOX_SET_COMMIT;
 use smithagents_server::engine::check::NOT_INSTALLED;
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::feedback::FeedbackService;
@@ -77,6 +77,7 @@ use smithagents_server::service::{
 };
 use smithagents_server::sign_ins::turn::TurnSignal;
 use smithagents_server::store::Store;
+use smithagents_server::store::UnitKey;
 use smithagents_server::tasks::TaskScope;
 use tempfile::TempDir;
 use tokio::sync::{broadcast, Notify};
@@ -508,6 +509,7 @@ impl Sx {
                 fixed_env: Vec::new(),
                 made_with: None,
                 others: Vec::new(),
+                copy_grants: Vec::new(),
             },
             adapter: self.fake.clone(),
             routes,
@@ -713,13 +715,16 @@ async fn a_strands_box_agent_is_checked_prepared_and_kept_with_its_sandbox() {
         .unwrap_or_else(|e| panic!("the agent was refused: {e}"));
     assert_eq!(agent.sandbox, Some(want));
     assert_eq!(agent.isolation, Isolation::Worktree);
-    // A sandboxed agent gets no set: one worktree of its own repository, a
-    // session of its own, and the one copy its row gives; the event says so.
-    assert!(!agent.has_set);
-    assert!(agent
-        .worktree_path
-        .starts_with(sx.paths.repo_worktrees_dir(&sx.git)));
-    assert!(agent.work_session_id.is_some());
+    // A Strands Box worktree agent gets a set: here of the one repository with source control,
+    // in its session's unit folder.
+    assert!(agent.has_set);
+    let ws = agent
+        .work_session_id
+        .unwrap_or_else(|| panic!("no session"));
+    assert_eq!(
+        agent.worktree_path,
+        sx.paths.unit_worktree_dir(&UnitKey::Session(ws))
+    );
     assert_eq!(agent.working_copies.len(), 1, "{:?}", agent.working_copies);
     assert_eq!(agent.working_copies[0].repo_id, sx.git.id);
     assert_eq!(agent.working_copies[0].branch, agent.branch);
@@ -754,6 +759,8 @@ async fn a_strands_box_agent_is_checked_prepared_and_kept_with_its_sandbox() {
     assert_eq!(prepared.isolation, Isolation::Worktree);
     assert_eq!(prepared.program, AgentProgram::ClaudeCode);
     assert_eq!(prepared.folder, agent.worktree_path);
+    assert_eq!(prepared.copy_grants.len(), 1);
+    assert_eq!(prepared.copy_grants[0].repository, sx.git.path);
     assert_eq!(prepared.repository, sx.git.path);
     assert_eq!(prepared.branch, agent.branch);
     assert_eq!(prepared.tool, sx.tools.path().join("box"));
@@ -1269,24 +1276,19 @@ async fn an_intent_s_agent_takes_the_default_sandbox() {
             policy: Some(BoxPolicy::Open)
         })
     );
-    // A sandboxed agent of an intent gets no set: one worktree of its own repository, where
-    // it was before (the repository's worktrees folder, named after its branch), and no unit
-    // folder.
-    assert!(!agent.has_set);
+    // A Strands Box agent of an intent gets the intent's set, in the unit's folder, on the
+    // boxed branch `intent/<8 hex>/<slug>`.
+    assert!(agent.has_set);
+    assert_eq!(
+        agent.worktree_path,
+        sx.paths.unit_worktree_dir(&UnitKey::Intent(queued.id))
+    );
+    let hex = &queued.id.0.simple().to_string()[..8];
     let branch = agent
         .branch
         .as_deref()
         .unwrap_or_else(|| panic!("the agent has no branch"));
-    assert_eq!(
-        agent.worktree_path,
-        sx.paths
-            .repo_worktrees_dir(&sx.git)
-            .join(branch.replace('/', "-"))
-    );
-    assert!(!sx
-        .paths
-        .unit_dir(&smithagents_server::store::UnitKey::Intent(queued.id))
-        .exists());
+    assert!(branch.starts_with(&format!("intent/{hex}/")), "{branch}");
     let calls = sx.fake.calls();
     assert_eq!(
         calls.get(..2),
@@ -1316,8 +1318,10 @@ async fn an_intent_s_sandboxed_agent_gets_the_sandbox_s_brief() {
         .unwrap_or_else(|e| panic!("the append could not be read: {e}"))
         .unwrap_or_else(|| panic!("the agent has no append"));
 
-    assert!(append.ends_with(SANDBOX_SENTENCE), "{append}");
+    assert!(append.ends_with(SANDBOX_SET_COMMIT), "{append}");
     assert!(!append.contains("open the pull request when"), "{append}");
+    assert!(append.starts_with("You work in a folder that holds one working copy of each repository of this intent, so each one is at `<name>/` from here."), "{append}");
+    assert!(!append.contains("You start in"), "{append}");
     sx.assert_the_tool_never_ran();
 }
 
@@ -3496,9 +3500,16 @@ async fn a_creation_that_fails_after_prepare_removes_the_sandbox_and_the_worktre
     let made = making
         .await
         .unwrap_or_else(|e| panic!("the making's task failed: {e}"));
-    assert!(
-        matches!(made, Err(ServiceError::NeedsSourceControl)),
-        "{made:?}"
+    // A Strands Box chat agent works in a session's set: its repositories are read again at
+    // the save as every set's are.
+    let refused = made.err().unwrap_or_else(|| panic!("the agent was made"));
+    let ServiceError::Set(refusal) = refused else {
+        panic!("not a set's refusal: {refused:?}")
+    };
+    assert_eq!(refusal.code.code(), "repository_unusable");
+    assert_eq!(
+        refusal.sentence,
+        "alpha cannot be used: it has no source control."
     );
     let removed = sx
         .fake
@@ -3747,7 +3758,17 @@ async fn an_agent_whose_repository_was_removed_while_it_was_prepared_is_refused_
         sx.forget_the_repository(),
     )
     .await;
-    assert!(matches!(made, Err(ServiceError::RepoNotFound)), "{made:?}");
+    // A Strands Box chat agent works in a session's set: its repositories are read again at
+    // the save as every set's are.
+    let refused = made.err().unwrap_or_else(|| panic!("the agent was made"));
+    let ServiceError::Set(refusal) = refused else {
+        panic!("not a set's refusal: {refused:?}")
+    };
+    assert_eq!(refusal.code.code(), "repository_unusable");
+    assert_eq!(
+        refusal.sentence,
+        "alpha cannot be used: it is not on this runtime."
+    );
     assert_removed_once_and_no_row(&sx).await;
     assert!(
         !sx.fake.prepared()[0].folder.exists(),

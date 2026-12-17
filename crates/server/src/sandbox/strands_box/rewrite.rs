@@ -211,12 +211,12 @@ pub fn edit_profile(
 pub async fn prepare_turn(box_home: &Path, run: &SandboxRun) -> Result<(), SandboxRefusal> {
     // The agent's own `.git` file is never read here: it is in the folder the
     // boxed agent writes.
-    if let Some(grant) = turn_ref_folders(&run.agent).await? {
-        tokio::task::spawn_blocking(move || make_ref_folders(&grant))
-            .await
-            .map_err(|_| could_not_set_up("its repository could not be read"))?
-            .map_err(|_| could_not_set_up("its repository could not be read"))?;
-    }
+    // A set agent's folders are each copy's, from its rows.
+    let grants = turn_ref_folders(&run.agent).await?;
+    tokio::task::spawn_blocking(move || grants.iter().try_for_each(make_ref_folders))
+        .await
+        .map_err(|_| could_not_set_up("its repository could not be read"))?
+        .map_err(|_| could_not_set_up("its repository could not be read"))?;
     let file = profile_file(box_home, run.agent.id);
     let pack = model_pack(&run.routes.sign_in);
     let (inject, plain) = (run.routes.inject.clone(), run.routes.plain.clone());

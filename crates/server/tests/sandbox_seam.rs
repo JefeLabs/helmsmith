@@ -122,6 +122,7 @@ fn seam_running(dir: tempfile::TempDir, more: &[(&str, &str)], body: &str) -> Se
             fixed_env: Vec::new(),
             made_with: None,
             others: Vec::new(),
+            copy_grants: Vec::new(),
         },
         adapter,
         routes: RouteTable {

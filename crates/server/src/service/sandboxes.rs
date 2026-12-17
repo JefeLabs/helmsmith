@@ -33,11 +33,15 @@ use crate::sandbox::record::{keep, log_kept, TurnNotes};
 use crate::sandbox::routes::{route_table, RouteTable};
 use crate::sandbox::service::{does_not_guard, not_provided, ReadySandbox};
 use crate::sandbox::{
-    MadeWith, OtherRepo, SandboxCode, SandboxRefusal, SandboxRun, SandboxTurnEnd, SandboxedAgent,
-    ToolRecord, Undelivered, CANNOT_ASK,
+    CopyGrant, MadeWith, OtherRepo, SandboxCode, SandboxRefusal, SandboxRun, SandboxTurnEnd,
+    SandboxedAgent, ToolRecord, Undelivered, CANNOT_ASK,
 };
 use crate::secrets::{AgentEnv, Masker};
 use crate::store::{unit_of, NewSandboxRecord};
+
+/// The refusal of a Strands Box set agent's turn when its working copies' rows cannot be
+/// read: its sandbox is limited to the copies the rows name, never to a copy's `.git` file.
+pub(super) const BOX_ROWS_UNREADABLE: &str = "This agent's working copies could not be read, so its sandbox could not be limited to them. Close it and start a new agent.";
 
 /// How long a turn's after-steps may run once the daemon has begun to stop.
 pub const AFTER_TURN_WHEN_STOPPING: Duration = Duration::from_secs(2);
@@ -383,14 +387,15 @@ impl AgentService {
                 DAEMON_STOPPING.to_owned(),
             ));
         }
-        let prepared = match prepare_sandbox(&new, &agent, &repository.path, Vec::new()).await {
-            Ok(prepared) => prepared,
-            Err(e) => {
-                self.take_back_unsaved(&repository.path, &agent, base, own_copy)
-                    .await;
-                return Err(e);
-            }
-        };
+        let prepared =
+            match prepare_sandbox(&new, &agent, &repository.path, Vec::new(), Vec::new()).await {
+                Ok(prepared) => prepared,
+                Err(e) => {
+                    self.take_back_unsaved(&repository.path, &agent, base, own_copy)
+                        .await;
+                    return Err(e);
+                }
+            };
         let append = opts.system_prompt_append.as_deref();
         if let Err(e) = self.save_sandboxed_agent(&agent, append).await {
             if new.ready.adapter.remove(&prepared, true).await.is_err() {
@@ -656,6 +661,11 @@ impl AgentService {
             .await?
             .ok_or(ServiceError::RepoNotFound)?
             .path;
+        let copy_grants = if kind == SandboxKind::StrandsBox && agent.has_set {
+            self.box_copy_grants(agent).await?
+        } else {
+            Vec::new()
+        };
         let run = SandboxRun {
             agent: sandboxed_agent(
                 agent,
@@ -664,6 +674,7 @@ impl AgentService {
                 ready.file,
                 ready.provider.fixed_env(),
                 None,
+                copy_grants,
             ),
             adapter: ready.adapter,
             routes,
@@ -676,6 +687,48 @@ impl AgentService {
             .await
             .map_err(ServiceError::Sandbox)?;
         Ok(TurnPlace::Sandboxed(Arc::new(run)))
+    }
+
+    /// Each live copy of a Strands Box set agent's unit as box's grant needs it, from the rows
+    /// alone: a copy's `.git` file is in the folder the agent writes, so it is never read.
+    /// A store error, no row, a row with no entry or a repository not found refuses the
+    /// turn before box is run.
+    async fn box_copy_grants(&self, agent: &Agent) -> Result<Vec<CopyGrant>, ServiceError> {
+        let unreadable = |class: &'static str| {
+            tracing::warn!(agent_id = %agent.id, class, "a Strands Box agent's working copies could not be read");
+            refused(SandboxCode::SetupFailed, BOX_ROWS_UNREADABLE.to_owned())
+        };
+        let Some(unit) = unit_of(agent) else {
+            return Err(unreadable("no unit"));
+        };
+        let store = &self.inner.store;
+        // A copy with no folder here (one left in a sandbox) is not in the box's project.
+        let rows: Vec<_> = store
+            .live_copies(unit)
+            .await
+            .map_err(|_| unreadable("store"))?
+            .into_iter()
+            .filter(|row| row.path.is_some())
+            .collect();
+        if rows.is_empty() {
+            return Err(unreadable("no rows"));
+        }
+        let mut grants = Vec::with_capacity(rows.len());
+        for row in rows {
+            let entry = row.git_entry.ok_or_else(|| unreadable("no entry"))?;
+            let repository = store
+                .get_repo(row.repo_id)
+                .await
+                .map_err(|_| unreadable("store"))?
+                .ok_or_else(|| unreadable("no repository"))?
+                .path;
+            grants.push(CopyGrant {
+                repository,
+                entry: PathBuf::from(entry),
+                branch: row.branch,
+            });
+        }
+        Ok(grants)
     }
 
     /// What follows a sandboxed turn however it ended: the tool's
@@ -973,7 +1026,8 @@ impl AgentService {
         let Ok(Some(repo)) = self.inner.store.get_repo(agent.repo_id).await else {
             return Err(cannot_ask());
         };
-        let run = sandboxed_agent(agent, sandbox, repo.path, tool, provider.fixed_env(), None);
+        let fixed = provider.fixed_env();
+        let run = sandboxed_agent(agent, sandbox, repo.path, tool, fixed, None, Vec::new());
         sandboxes.after_sweep().await;
         match adapter.undelivered(&run).await {
             Undelivered::Nothing => Ok(()),
@@ -1010,7 +1064,8 @@ impl AgentService {
             Ok(Some(repo)) => repo.path,
             _ => return left_to_the_sweep(agent.id, kind),
         };
-        let run = sandboxed_agent(agent, sandbox, repository, tool, provider.fixed_env(), None);
+        let fixed = provider.fixed_env();
+        let run = sandboxed_agent(agent, sandbox, repository, tool, fixed, None, Vec::new());
         sandboxes.after_sweep().await;
         let clones = adapter.clones(&run).await;
         let ids = self.sandbox_copy_ids(agent, &clones).await;
@@ -1109,16 +1164,18 @@ struct Made {
 
 /// The tool's `prepare` for `agent`, whose folder or worktree is made and
 /// whose row is not yet saved, with `others`, the other repositories of its
-/// set (none for every agent but a Docker Sandboxes one with a set): the agent
-/// as the tool will be given it to remove again if the row is not saved (what
-/// it was made with and its others go to `prepare` only). A refusal is the
-/// answer as the adapter gave it, and the tool leaves nothing of the agent
-/// behind.
+/// set (none for every agent but a Docker Sandboxes one with a set), and
+/// `copy_grants`, each copy of its set (none for every agent but a Strands Box
+/// one with a set): the agent as the tool will be given it to remove again if
+/// the row is not saved (what it was made with and its others go to `prepare`
+/// only). A refusal is the answer as the adapter gave it, and the tool leaves
+/// nothing of the agent behind.
 pub(super) async fn prepare_sandbox(
     new: &NewSandbox,
     agent: &Agent,
     repository: &Path,
     others: Vec<OtherRepo>,
+    copy_grants: Vec<CopyGrant>,
 ) -> Result<SandboxedAgent, ServiceError> {
     let run = SandboxedAgent {
         others,
@@ -1129,6 +1186,7 @@ pub(super) async fn prepare_sandbox(
             new.ready.file.clone(),
             new.ready.provider.fixed_env(),
             Some(new.made_with.clone()),
+            copy_grants,
         )
     };
     match new.ready.adapter.prepare(&run).await {
@@ -1154,7 +1212,9 @@ pub(super) fn sandboxed_join_failed(e: tokio::task::JoinError) -> Result<Agent, 
     }
 }
 
-/// `agent` as the tool's adapter is given it.
+/// `agent` as the tool's adapter is given it, with `copy_grants`, each copy of a Strands Box
+/// agent's set as its caller read them from the rows (none for every other agent, and for
+/// the close's question, the removal and the sweep, none of which writes a grant).
 fn sandboxed_agent(
     agent: &Agent,
     sandbox: AgentSandbox,
@@ -1162,6 +1222,7 @@ fn sandboxed_agent(
     tool: PathBuf,
     fixed_env: Vec<(String, String)>,
     made_with: Option<MadeWith>,
+    copy_grants: Vec<CopyGrant>,
 ) -> SandboxedAgent {
     SandboxedAgent {
         id: agent.id,
@@ -1176,6 +1237,7 @@ fn sandboxed_agent(
         fixed_env,
         made_with,
         others: Vec::new(),
+        copy_grants,
     }
 }
 

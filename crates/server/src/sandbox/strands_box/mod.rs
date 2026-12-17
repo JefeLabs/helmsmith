@@ -29,7 +29,7 @@ use smithagents_core::ids::AgentId;
 
 use self::check::check_box;
 use self::env::{BoxConfig, BoxEnv};
-use self::grant::{grant_of, grant_tables, make_ref_folders, GitGrant};
+use self::grant::{grant_of, grant_tables, grants_of_set, make_ref_folders, GitGrant};
 use self::history::{after_box_turn, clean_box_again};
 use self::profile::{could_not_set_up, create_profile, delete_profile, profile_name};
 use self::rewrite::{edit_profile, prepare_turn, profile_file};
@@ -57,17 +57,27 @@ impl StrandsBox {
     }
 
     /// The git grant of a worktree agent, written into its profile and its
-    /// ref folders made; nothing for a folder agent.
+    /// ref folders made: one per copy for a set agent, in one edit of the
+    /// profile; nothing for a folder agent.
     async fn write_grant(&self, agent: &SandboxedAgent) -> Result<(), SandboxRefusal> {
-        let Some(grant) = grant_of(agent).await? else {
-            return Ok(());
+        let grants = if agent.copy_grants.is_empty() {
+            grant_of(agent).await?.into_iter().collect()
+        } else {
+            grants_of_set(&agent.copy_grants).await?
         };
+        if grants.is_empty() {
+            return Ok(());
+        }
         let file = profile_file(&self.config.box_home(), agent.id);
-        let tables = grant.clone();
-        tokio::task::spawn_blocking(move || edit_profile(&file, |doc| grant_tables(doc, &tables)))
-            .await
-            .map_err(|_| could_not_set_up("its profile could not be written"))??;
-        make_folders(grant).await
+        let tables = grants.clone();
+        tokio::task::spawn_blocking(move || {
+            edit_profile(&file, |doc| {
+                tables.iter().try_for_each(|grant| grant_tables(doc, grant))
+            })
+        })
+        .await
+        .map_err(|_| could_not_set_up("its profile could not be written"))??;
+        make_folders(grants).await
     }
 
     /// What box is given for a turn: the agent's fixed variables, then the
@@ -100,10 +110,10 @@ impl StrandsBox {
     }
 }
 
-/// Makes the ref and log folders of `grant` on a blocking thread.
-async fn make_folders(grant: GitGrant) -> Result<(), SandboxRefusal> {
+/// Makes the ref and log folders of each grant on a blocking thread.
+async fn make_folders(grants: Vec<GitGrant>) -> Result<(), SandboxRefusal> {
     let unreadable = || could_not_set_up("its repository could not be read");
-    tokio::task::spawn_blocking(move || make_ref_folders(&grant))
+    tokio::task::spawn_blocking(move || grants.iter().try_for_each(make_ref_folders))
         .await
         .map_err(|_| unreadable())?
         .map_err(|_| unreadable())
