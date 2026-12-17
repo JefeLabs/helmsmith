@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdtempSync,
@@ -101,6 +102,8 @@ interface FakeStackRunner extends ServiceRunner {
   stopCwds: Record<string, string>;
   /** each stop's `skipStopCommands`: true when it only signals its pids */
   signalOnly: boolean[];
+  /** when set, a stop runs each service's stop command (sh, in its folder, with the stop's env) as the real runner does */
+  runStopCommands?: boolean;
   /** thrown by every stop when set, after it is recorded */
   stopFails?: Error;
   /** services spawned so far, over every start */
@@ -157,6 +160,12 @@ const fakeStackRunner = (): FakeStackRunner => {
       r.stopped.push({ ...o.pids });
       r.signalOnly.push(o.skipStopCommands === true);
       for (const name of Object.keys(o.pids)) r.stopCwds[name] = o.cwdFor?.(name) ?? o.cwd;
+      if (r.runStopCommands && !o.skipStopCommands)
+        for (const name of Object.keys(o.pids))
+          spawnSync('sh', ['-c', o.m.services[name].stop], {
+            cwd: o.cwdFor?.(name) ?? o.cwd,
+            env: o.env,
+          });
       await r.afterStop?.();
       if (r.stopFails) throw r.stopFails;
     },
@@ -1597,23 +1606,53 @@ describe('stackUp', () => {
       expect([kept.instance?.state, kept.instance?.step]).toEqual(['stopping', 'Stopping']);
     });
 
+    /** db as a detaching service: only its stop command (logged to STOP_LOG) stops it */
+    const withDetachingDb = () => ({
+      ...stackManifest,
+      services: {
+        ...stackManifest.services,
+        db: { ...stackManifest.services.db, stop: 'echo "$COMPOSE_PROJECT_NAME" >> "$STOP_LOG"' },
+      },
+    });
+
+    it('an up that fails with no down meanwhile runs its stop commands while it holds its slot', async () => {
+      setUp(withDetachingDb());
+      runner.runStopCommands = true;
+      const stopLog = join(f.dir, 'stop.log');
+      runner.failAt = 'api';
+      runner.failWith = new WorkkitError('HEALTH_TIMEOUT', 'api did not answer');
+      const err = await rejection(
+        stackUp(ctx, { ...upA, env: { ...process.env, STOP_LOG: stopLog } }),
+      );
+      expect(err.code).toBe('HEALTH_TIMEOUT');
+      expect(runner.stopped).toEqual([{ db: process.pid, api: process.pid }]);
+      expect(runner.signalOnly).toEqual([false]);
+      expect(readFileSync(stopLog, 'utf8')).toBe('shop-s1\n');
+      expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
+    });
+
     it('an up backing out after a down, with the slot taken by another instance: that one keeps running', async () => {
+      setUp(withDetachingDb());
+      runner.runStopCommands = true;
+      const stopLog = join(f.dir, 'stop.log');
+      const env = { ...process.env, STOP_LOG: stopLog };
       let once = false;
       runner.onStart = async () => {
         if (once) return;
         once = true;
         // a whole down of unit-a, then unit-b takes the slot it freed; then unit-a's wait fails
-        await stackDown(ctx, { instance: 'unit-a-branch' });
-        await stackUp(ctx, { ...upB });
+        await stackDown(ctx, { instance: 'unit-a-branch', env });
+        await stackUp(ctx, { ...upB, env });
         runner.failAt = 'db';
         runner.failWith = new WorkkitError('HEALTH_TIMEOUT', 'db did not answer');
       };
-      const err = await rejection(stackUp(ctx, { ...upA }));
+      const err = await rejection(stackUp(ctx, { ...upA, env }));
       expect(err.code).toBe('INSTANCE_STOPPING');
       // the down ran its stop commands; unit-a's back-out only signalled its own db, by pid and
-      // signature, and ran no stop command under the slot's project
+      // signature, and ran no stop command under the slot's project, now unit-b's
       expect(runner.signalOnly.at(-1)).toBe(true);
       expect(runner.stopped.at(-1)).toEqual({ db: process.pid });
+      expect(readFileSync(stopLog, 'utf8')).toBe('shop-s1\n');
       const b = leaseOf('unit-b-branch');
       expect([b.value, b.instance?.state, Object.keys(b.pids ?? {})]).toEqual([
         1,

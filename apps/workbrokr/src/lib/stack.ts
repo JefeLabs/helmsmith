@@ -482,14 +482,23 @@ async function up(
   };
   /**
    * Stop what this start spawned, from its own live maps (the lease may be gone), and free the
-   * slot. Only its own processes are signalled, each while its pid still carries the signature
-   * recorded at spawn; no stop command runs, since under the slot's project name it would reach
-   * whatever holds the slot by then. A stop that fails keeps the lease, with the pids, so the next
-   * `up` or a reap can stop them. After a down took the instance, the lease is the down's: it is
-   * neither written nor released here. Run once; a second call waits on the first.
+   * slot. While the lease is still this start's (checked in one registry update, which records the
+   * step), no one else can hold the slot: the stop commands run too, since a service that detaches
+   * (a container) stops only through its own. Once a down has taken the instance, it has run them
+   * while it held the slot, and the slot may be another's by now: only this start's own processes
+   * are signalled, each while its pid still carries the signature recorded at spawn. A stop that
+   * fails keeps the lease, with the pids, so the next `up` or a reap can stop them. After a down,
+   * the lease is the down's: it is neither written nor released here. Run once; a second call
+   * waits on the first.
    */
   const stopSpawned = async () => {
     if (Object.keys(pids).length > 0) {
+      const own =
+        !stoppedMeanwhile &&
+        ctx.registry.patchInstanceIf(id, (i) => i.state === 'starting', {
+          instance: { step: `Stopping what ${name} had started` },
+        }) !== undefined;
+      if (!own) stoppedMeanwhile = true;
       try {
         await ctx.runner.stop({
           m,
@@ -498,7 +507,7 @@ async function up(
           env,
           pids,
           signatures,
-          skipStopCommands: true,
+          skipStopCommands: !own,
           onLog: ctx.log,
         });
       } catch (err) {
