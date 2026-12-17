@@ -208,7 +208,7 @@ async function portAnswers(port: number): Promise<boolean> {
   return (await portAnswersOn(port, '127.0.0.1')) || (await portAnswersOn(port, '::1'));
 }
 
-async function anyPortAnswers(ports: Record<string, number> | undefined): Promise<boolean> {
+export async function anyPortAnswers(ports: Record<string, number> | undefined): Promise<boolean> {
   for (const port of Object.values(ports ?? {})) if (await portAnswers(port)) return true;
   return false;
 }

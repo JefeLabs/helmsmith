@@ -45,3 +45,12 @@ export function addCopy(repo: string, branch: string, path: string): string {
   gitIn(repo, 'worktree', 'add', '-q', '-b', branch, path);
   return path;
 }
+
+/** An agent's three copies under <f.dir>/<unit>/worktree/, and its state folder beside them. */
+export function unitCopies(f: Pick<StackFixture, 'dir' | 'meta' | 'api' | 'web'>, unit: string) {
+  const at = join(f.dir, unit);
+  const meta = addCopy(f.meta, `intent/${unit}`, join(at, 'worktree', 'shop-meta'));
+  const api = addCopy(f.api, `intent/${unit}`, join(at, 'worktree', 'shop-api'));
+  const web = addCopy(f.web, `intent/${unit}`, join(at, 'worktree', 'shop-web'));
+  return { meta, api, web, repos: { api, web }, stateDir: join(at, 'stack', 'branch') };
+}

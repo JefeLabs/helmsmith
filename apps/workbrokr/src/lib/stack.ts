@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, realpathSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   emitInstanceConfig,
@@ -10,20 +10,25 @@ import {
   loadManifest,
   MAX_IDLE_HOURS,
   type Manifest,
+  portsForSlot,
+  probe,
   type RefreshEntry,
   runRefresh,
   selectRefresh,
   serviceModes,
+  slotVars,
   WorkkitError,
 } from '../core/index.js';
-import { busyPorts, type Ctx } from './effort.js';
+import { anyPortAnswers, busyPorts, type Ctx } from './effort.js';
 import {
   type InstanceView,
   instanceEnv,
   instanceView,
   isDeadStart,
   purgeSlot,
+  recordedFolder,
   serviceFolder,
+  stackServices,
   stopInstance,
 } from './instances.js';
 import { type Masker, secretMasker } from './mask.js';
@@ -218,6 +223,79 @@ function refreshGroups(m: Manifest): Map<string | undefined, RefreshEntry[]> {
   return groups;
 }
 
+/**
+ * Runs the refresh entries of each repository (none: the root) in its own folder, one selection
+ * per repository, stamped apart in the state folder, so two entries with one `when` both run.
+ * `only`, when given, names the repositories to refresh.
+ */
+function refreshRepositories(
+  m: Manifest,
+  at: Pick<InstanceInfo, 'root' | 'repos' | 'stateDir'>,
+  env: NodeJS.ProcessEnv,
+  log: (line: string) => void,
+  onRepository: (folder: string) => void,
+  only?: Set<string | undefined>,
+): void {
+  for (const [repo, entries] of refreshGroups(m)) {
+    if (only && !only.has(repo)) continue;
+    const folder = repo === undefined ? at.root : at.repos[repo];
+    onRepository(folder);
+    const stampFile = join(at.stateDir, 'refresh-stamps', `${repo ?? '_root'}.json`);
+    const sel = selectRefresh(entries, [], { worktree: folder, stampFile });
+    runRefresh(sel.runs, folder, log, env, {
+      stampFile,
+      pendingStamps: sel.pendingStamps,
+      restoreFiles: sel.cleanWhenFiles,
+    });
+  }
+}
+
+/**
+ * The log of an instance's refresh and purge commands: each line masked (their output can print a
+ * secret), appended to `refresh.log` in its log folder, and given to the context's log.
+ */
+function refreshLogger(ctx: Ctx, logDir: string, masker: Masker): (line: string) => void {
+  const refreshLog = join(logDir, 'refresh.log');
+  return (line) => {
+    const safe = masker.text(line);
+    appendFileSync(refreshLog, `${new Date().toISOString()} ${safe}\n`);
+    ctx.log(safe);
+  };
+}
+
+/** USAGE unless `name` is an instance name. */
+function checkInstanceName(name: string): void {
+  if (!INSTANCE_NAME.test(name))
+    throw new WorkkitError(
+      'USAGE',
+      `"${name}" is not an instance name: letters, digits, ".", "_", "-", at most 64`,
+      { instance: name },
+    );
+}
+
+/** The lease of the instance `name`; INSTANCE_NOT_FOUND when the registry records none. */
+function leaseOfInstance(ctx: Ctx, name: string): Lease {
+  const project = ctx.manifest.project;
+  const lease = ctx.registry.instanceLease(project, name);
+  if (!lease)
+    throw new WorkkitError(
+      'INSTANCE_NOT_FOUND',
+      `no instance "${name}" in ${project}: \`work stack status\` lists them`,
+      { instance: name },
+    );
+  return lease;
+}
+
+/** What an instance is doing, as a sentence: where it runs, or the step it is at. */
+function instanceMessage(v: InstanceView): string {
+  if (v.state !== 'running')
+    return `${v.instance} is ${v.state} on slot ${v.slot}${v.step ? `: ${v.step}` : ''}.`;
+  const ports = v.services.map((s) => `${s.name} ${s.port ?? '-'}`).join(', ');
+  const unhealthy = v.services.filter((s) => s.healthy === false).map((s) => s.name);
+  const note = unhealthy.length > 0 ? ` Not healthy: ${unhealthy.join(', ')}.` : '';
+  return `${v.instance} runs on slot ${v.slot}: ${ports}.${note}`;
+}
+
 /** The secrets `m` declares that are absent or empty in `env`, in manifest order. */
 export function missingSecrets(m: Manifest, env: NodeJS.ProcessEnv): string[] {
   return (m.stack?.secrets ?? []).filter((name) => !(Object.hasOwn(env, name) && env[name]));
@@ -273,12 +351,7 @@ async function up(
 ): Promise<InstanceView> {
   const m = ctx.manifest;
   const name = o.instance;
-  if (!INSTANCE_NAME.test(name))
-    throw new WorkkitError(
-      'USAGE',
-      `"${name}" is not an instance name: letters, digits, ".", "_", "-", at most 64`,
-      { instance: name },
-    );
+  checkInstanceName(name);
   const idleHours = o.idleHours ?? m.expiry.slotHours;
   if (!Number.isFinite(idleHours) || idleHours <= 0 || idleHours > MAX_IDLE_HOURS)
     throw new WorkkitError(
@@ -395,13 +468,7 @@ async function up(
       repos: folders.repos,
     });
     env = { ...base, ...cfg.vars };
-    const refreshLog = join(cfg.logDir, 'refresh.log');
-    // a refresh or purge command's output can print a secret: masked before it reaches the file
-    const log = (line: string) => {
-      const safe = masker.text(line);
-      appendFileSync(refreshLog, `${new Date().toISOString()} ${safe}\n`);
-      ctx.log(safe);
-    };
+    const log = refreshLogger(ctx, cfg.logDir, masker);
     // the data the slot's last holder left is cleared before anything of this instance runs;
     // the slot is recorded as this instance's only once that succeeded
     const by = instanceEffort(name);
@@ -418,18 +485,9 @@ async function up(
       root,
       repos: folders.repos,
     });
-    // one selection per repository: stamped apart, so two entries with one `when` both run
-    for (const [repo, entries] of refreshGroups(m)) {
-      const folder = repo === undefined ? root : folders.repos[repo];
-      ctx.registry.patchInstance(id, { step: `Preparing ${basename(folder)}` });
-      const stampFile = join(stateDir, 'refresh-stamps', `${repo ?? '_root'}.json`);
-      const sel = selectRefresh(entries, [], { worktree: folder, stampFile });
-      runRefresh(sel.runs, folder, log, env, {
-        stampFile,
-        pendingStamps: sel.pendingStamps,
-        restoreFiles: sel.cleanWhenFiles,
-      });
-    }
+    refreshRepositories(m, info, env, log, (folder) =>
+      ctx.registry.patchInstance(id, { step: `Preparing ${basename(folder)}` }),
+    );
 
     const result = await ctx.runner.start({
       m,
@@ -463,7 +521,7 @@ async function up(
       message: '',
       healthy: Object.fromEntries(Object.keys(pids).map((service) => [service, true])),
     });
-    view.message = `${name} runs on slot ${slot}: ${view.services.map((s) => `${s.name} ${s.port}`).join(', ')}.`;
+    view.message = instanceMessage(view);
     return view;
   } catch (err) {
     await abandon();
@@ -472,4 +530,305 @@ async function up(
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
   }
+}
+
+/** How long `status` gives each service's health check. */
+const STATUS_PROBE_MS = 2_000;
+
+/** Each stack service's health, probed once in its folder with the instance's env. */
+function probeInstance(m: Manifest, lease: Lease): Record<string, boolean> {
+  const info = lease.instance as InstanceInfo;
+  const env = instanceEnv(m, lease, process.env);
+  const healthy: Record<string, boolean> = {};
+  for (const service of stackServices(m)) {
+    // a service added to the manifest since the start has no port of this instance: not probed
+    if (lease.ports?.[service] === undefined) continue;
+    const spec = m.services[service];
+    healthy[service] = probe(spec, recordedFolder(m, info, service), env, STATUS_PROBE_MS).healthy;
+  }
+  return healthy;
+}
+
+/**
+ * The project's instances, or the one named, as they are recorded. With `probe` (the default) a
+ * running instance's services are each probed once. Reading the status is not activity: it does
+ * not touch.
+ */
+export async function stackStatus(
+  ctx: Ctx,
+  o: { instance?: string; probe?: boolean },
+): Promise<{ project: string; instances: InstanceView[]; message: string }> {
+  const m = ctx.manifest;
+  let leases: Lease[];
+  if (o.instance === undefined) leases = ctx.registry.instanceLeases(m.project);
+  else {
+    checkInstanceName(o.instance);
+    leases = [leaseOfInstance(ctx, o.instance)];
+  }
+  const instances = leases.map((lease) => {
+    const probed = o.probe !== false && lease.instance?.state === 'running';
+    const view = instanceView(m, lease, {
+      message: '',
+      healthy: probed ? probeInstance(m, lease) : undefined,
+    });
+    view.message = instanceMessage(view);
+    return view;
+  });
+  return {
+    project: m.project,
+    instances,
+    message: `${instances.length} instance(s) of ${m.project}.`,
+  };
+}
+
+/** Moves the instance's idle stop to its idle hours from now. */
+export async function stackTouch(ctx: Ctx, o: { instance: string }): Promise<InstanceView> {
+  checkInstanceName(o.instance);
+  const lease = leaseOfInstance(ctx, o.instance);
+  const { name, idleHours } = lease.instance as InstanceInfo;
+  ctx.registry.touch(lease.id, idleHours);
+  const touched = ctx.registry.instanceLease(ctx.manifest.project, name) ?? lease;
+  return instanceView(ctx.manifest, touched, {
+    message: `${name} stops after ${idleHours} h unused, at ${touched.expires}.`,
+  });
+}
+
+/**
+ * Restart one service of a running instance, or all of them: stop them, run the refresh entries
+ * of their repositories, start them again, touch it. The stack's declared secrets must be in
+ * `o.env`, as for `up`, and are masked in all it says. A failure leaves the other services running
+ * and the instance recorded, without the service that failed, and is thrown.
+ */
+export async function stackRestart(
+  ctx: Ctx,
+  o: { instance: string; service?: string; env?: NodeJS.ProcessEnv },
+): Promise<InstanceView> {
+  const env = o.env ?? process.env;
+  return withMasking(ctx, env, (c, masker) => restart(c, o, env, masker));
+}
+
+async function restart(
+  ctx: Ctx,
+  o: { instance: string; service?: string },
+  base: NodeJS.ProcessEnv,
+  masker: Masker,
+): Promise<InstanceView> {
+  const m = ctx.manifest;
+  const name = o.instance;
+  checkInstanceName(name);
+  const services = stackServices(m);
+  if (o.service !== undefined && !services.includes(o.service))
+    throw new WorkkitError('USAGE', `no service "${o.service}" in the stack`, {
+      service: o.service,
+    });
+  requireSecrets(m, base, 'restart');
+  const lease = leaseOfInstance(ctx, name);
+  const info = lease.instance as InstanceInfo;
+  if (info.state !== 'running')
+    return instanceView(m, lease, {
+      message: `${name} is ${info.state}; restart it once it runs.`,
+    });
+
+  const names = o.service === undefined ? services : [o.service];
+  // a service whose repository this instance has no folder for could not start again: refused
+  // before anything stops
+  const cwdFor = (service: string) => serviceFolder(m, info, service);
+  for (const service of names) cwdFor(service);
+  const id = lease.id;
+  const slot = lease.value as number;
+  const env = instanceEnv(m, lease, base);
+  const logDir = join(info.stateDir, 'logs');
+  const pids = { ...(lease.pids ?? {}) };
+  const signatures = { ...(lease.signatures ?? {}) };
+  const spawned: Record<string, number> = {};
+  const record = () =>
+    ctx.registry.patchLease(id, { pids: { ...pids }, signatures: { ...signatures } });
+  ctx.registry.patchInstance(id, { step: `Restarting ${o.service ?? 'the stack'}` });
+  try {
+    const running = Object.fromEntries(
+      names.filter((s) => pids[s] !== undefined).map((s) => [s, pids[s]]),
+    );
+    if (Object.keys(running).length > 0)
+      await ctx.runner.stop({
+        m,
+        cwd: info.root,
+        cwdFor: (service) => recordedFolder(m, info, service),
+        env,
+        pids: running,
+        signatures,
+        onLog: ctx.log,
+      });
+    for (const service of names) {
+      delete pids[service];
+      delete signatures[service];
+    }
+    record();
+    mkdirSync(logDir, { recursive: true });
+    const repos = new Set(names.map((service) => m.services[service].repo));
+    refreshRepositories(m, info, env, refreshLogger(ctx, logDir, masker), () => {}, repos);
+    const result = await ctx.runner.start({
+      m,
+      cwd: info.root,
+      cwdFor,
+      env,
+      logDir,
+      mode: 'fullstack',
+      onlyServices: names,
+      onLog: ctx.log,
+      onSpawn: (service, pid, signature) => {
+        spawned[service] = pid;
+        pids[service] = pid;
+        signatures[service] = signature;
+        record();
+      },
+    });
+    Object.assign(pids, result.pids);
+    Object.assign(signatures, result.signatures ?? {});
+    record();
+  } catch (err) {
+    await dropSpawned(ctx, { m, info, env, spawned, signatures });
+    for (const service of Object.keys(spawned)) {
+      delete pids[service];
+      delete signatures[service];
+    }
+    try {
+      record();
+      ctx.registry.patchInstance(id, { step: null });
+    } catch {
+      // the lease is gone (a down ran meanwhile): nothing is left to record
+    }
+    throw err;
+  }
+  ctx.registry.patchInstance(id, { state: 'running', step: null });
+  ctx.registry.touch(id, info.idleHours);
+  const restarted = ctx.registry.instanceLease(m.project, name) ?? lease;
+  return instanceView(m, restarted, {
+    message: `${name} restarted ${names.join(', ')} on slot ${slot}.`,
+    healthy: Object.fromEntries(names.map((service) => [service, true])),
+  });
+}
+
+/** Stops the processes a failed restart spawned (a runner stops its own on a failed health already). */
+async function dropSpawned(
+  ctx: Ctx,
+  o: {
+    m: Manifest;
+    info: InstanceInfo;
+    env: NodeJS.ProcessEnv;
+    spawned: Record<string, number>;
+    signatures: Record<string, string>;
+  },
+): Promise<void> {
+  if (Object.keys(o.spawned).length === 0) return;
+  try {
+    await ctx.runner.stop({
+      m: o.m,
+      cwd: o.info.root,
+      cwdFor: (service) => recordedFolder(o.m, o.info, service),
+      env: o.env,
+      pids: o.spawned,
+      signatures: o.signatures,
+      skipStopCommands: true,
+      onLog: ctx.log,
+    });
+  } catch (err) {
+    ctx.log(
+      `could not stop what the restart of ${o.info.name} had started (${err instanceof Error ? err.message : String(err)})`,
+    );
+  }
+}
+
+export interface StackDownResult {
+  instance: string;
+  stopped: boolean;
+  slot: number | null;
+  /** the slot whose data was removed */
+  purged: number | null;
+  purgeSkipped?: string;
+  message: string;
+}
+
+/**
+ * Stop an instance and free its slot. With `purge`, the slot's data is removed while the slot is
+ * still held, then its record of use is cleared; a failed purge keeps that record (so the slot's
+ * next holder purges) and is thrown once the slot is released. An instance that is not running
+ * is no error; with `purge`, the slot it last used is still cleared when no one holds it now.
+ */
+export async function stackDown(
+  ctx: Ctx,
+  o: { instance: string; purge?: boolean; env?: NodeJS.ProcessEnv },
+): Promise<StackDownResult> {
+  const env = o.env ?? process.env;
+  return withMasking(ctx, env, (c) => down(c, o, env));
+}
+
+async function down(
+  ctx: Ctx,
+  o: { instance: string; purge?: boolean },
+  base: NodeJS.ProcessEnv,
+): Promise<StackDownResult> {
+  const m = ctx.manifest;
+  const name = o.instance;
+  checkInstanceName(name);
+  const lease = ctx.registry.instanceLease(m.project, name);
+  if (!lease) return purgeLastSlot(ctx, name, Boolean(o.purge), base);
+  const slot = lease.value as number;
+  let purged: number | null = null;
+  try {
+    const stopping = ctx.registry.patchInstance(lease.id, { state: 'stopping', step: 'Stopping' });
+    const env = instanceEnv(m, stopping, base);
+    await stopInstance(ctx, stopping, env);
+    if (o.purge) {
+      ctx.registry.patchInstance(lease.id, { step: `Clearing slot ${slot}` });
+      purgeSlot(ctx, { slot, at: stopping.instance as InstanceInfo, env, log: ctx.log });
+      ctx.registry.clearSlotUse(m.project, slot, instanceEffort(name));
+      purged = slot;
+    }
+  } finally {
+    ctx.registry.release(lease.id);
+  }
+  return {
+    instance: name,
+    stopped: true,
+    slot,
+    purged,
+    message: `${name} stopped; slot ${slot} is free.${purgedSentence(purged)}`,
+  };
+}
+
+const purgedSentence = (purged: number | null) =>
+  purged === null ? '' : ` Its data on slot ${purged} was removed.`;
+
+/** `down` of an instance with no lease: with `purge`, the slot it last used, when free and quiet. */
+async function purgeLastSlot(
+  ctx: Ctx,
+  name: string,
+  purge: boolean,
+  base: NodeJS.ProcessEnv,
+): Promise<StackDownResult> {
+  const m = ctx.manifest;
+  const result = (slot: number | null, o: { purged?: number; skipped?: string } = {}) => ({
+    instance: name,
+    stopped: false,
+    slot,
+    purged: o.purged ?? null,
+    ...(o.skipped === undefined ? {} : { purgeSkipped: o.skipped }),
+    message: `${name} was not running.${purgedSentence(o.purged ?? null)}`,
+  });
+  if (!purge) return result(null);
+  const by = instanceEffort(name);
+  const use = (ctx.registry.read().slotsUsed ?? []).find(
+    (u) => u.project === m.project && u.by === by,
+  );
+  if (!use) return result(null, { skipped: `${name} left no data on any slot` });
+  const slot = use.slot;
+  if (ctx.registry.leases({ project: m.project, kind: 'slot' }).some((l) => l.value === slot))
+    return result(slot, { skipped: `slot ${slot} is held now` });
+  const ports = portsForSlot(m, slot);
+  if (await anyPortAnswers(ports)) return result(slot, { skipped: `slot ${slot}'s ports answer` });
+  const at = { root: use.root ?? ctx.repoRoot, repos: use.repos ?? {} };
+  const vars = slotVars(m, { slot, ports, worktree: at.root, repos: at.repos });
+  purgeSlot(ctx, { slot, at, env: { ...base, ...vars }, log: ctx.log });
+  ctx.registry.clearSlotUse(m.project, slot, by);
+  return result(slot, { purged: slot });
 }

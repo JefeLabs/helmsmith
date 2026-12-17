@@ -6,6 +6,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,6 +31,7 @@ import {
   makeStackFixture as makeFixture,
   type StackFixture,
   stackManifest,
+  unitCopies,
 } from '../core/testing/index.js';
 import { buildCtx } from './context.js';
 import type { Ctx, PrittyClient, ServiceRunner, StorybrokrClient } from './effort.js';
@@ -40,6 +42,10 @@ import {
   parseReposArg,
   resolveStackFolders,
   type StackUpOptions,
+  stackDown,
+  stackRestart,
+  stackStatus,
+  stackTouch,
   stackUp,
 } from './stack.js';
 
@@ -171,15 +177,6 @@ const stackCtx = (
     pritty: {} as PrittyClient,
     log: () => {},
   };
-};
-
-/** An agent's three copies under <f.dir>/<unit>/worktree/, and its state folder beside them. */
-const unitCopies = (f: StackFixture, unit: string) => {
-  const at = join(f.dir, unit);
-  const meta = addCopy(f.meta, `intent/${unit}`, join(at, 'worktree', 'shop-meta'));
-  const api = addCopy(f.api, `intent/${unit}`, join(at, 'worktree', 'shop-api'));
-  const web = addCopy(f.web, `intent/${unit}`, join(at, 'worktree', 'shop-web'));
-  return { meta, api, web, repos: { api, web }, stateDir: join(at, 'stack', 'branch') };
 };
 
 /** Stops an instance and releases its lease. */
@@ -923,6 +920,379 @@ describe('stackUp', () => {
       expect(readFileSync(join(v.logDir, 'refresh.log'), 'utf8').includes('key is short')).toBe(
         true,
       );
+    });
+  });
+
+  describe('status, touch, restart and down', () => {
+    /** Each step and state an instance is patched with, in order. */
+    const recordSteps = (): string[] => {
+      const seen: string[] = [];
+      const patchInstance = ctx.registry.patchInstance.bind(ctx.registry);
+      ctx.registry.patchInstance = (id, patch) => {
+        seen.push([patch.state, patch.step].filter((x) => x !== undefined && x !== null).join(' '));
+        return patchInstance(id, patch);
+      };
+      return seen;
+    };
+    /** Distinct pids, so a stop of one service is told from the others'. */
+    const distinctPids = (name: string) =>
+      ctx.registry.patchLease(leaseOf(name).id, { pids: { db: 1001, api: 1002, web: 1003 } });
+    const notFound = 'no instance "nobody" in shop: `work stack status` lists them';
+
+    it('status probes every instance in its folders with its env: a health that fails is not healthy', async () => {
+      // healthy only in a repository's copy (lock.json) with the slot's own Compose project
+      const inCopy = 'test -f lock.json && test "$COMPOSE_PROJECT_NAME" = "shop-s$SLOT"';
+      setUp({
+        ...stackManifest,
+        services: {
+          db: { ...stackManifest.services.db, health: inCopy },
+          api: { ...stackManifest.services.api, health: inCopy },
+          web: { ...stackManifest.services.web, health: 'false' },
+        },
+      });
+      await stackUp(ctx, { ...upA });
+      await stackUp(ctx, { ...upB });
+      const s = await stackStatus(ctx, { probe: true });
+      expect(s.project).toBe('shop');
+      expect(s.message).toBe('2 instance(s) of shop.');
+      expect(s.instances.map((v) => [v.instance, v.services.map((x) => x.healthy)])).toEqual([
+        ['unit-a-branch', [true, true, false]],
+        ['unit-b-branch', [true, true, false]],
+      ]);
+      expect(s.instances[1].message).toBe(
+        'unit-b-branch runs on slot 2: db 47402, api 47502, web 47602. Not healthy: web.',
+      );
+      const unprobed = await stackStatus(ctx, { instance: 'unit-a-branch', probe: false });
+      expect(unprobed.instances.map((v) => v.services.map((x) => x.healthy))).toEqual([
+        [null, null, null],
+      ]);
+      expect(unprobed.instances[0].message).toBe(
+        'unit-a-branch runs on slot 1: db 47401, api 47501, web 47601.',
+      );
+    });
+
+    it('status of a starting instance gives its step and probes nothing', async () => {
+      setUp({
+        ...stackManifest,
+        services: mapValues(stackManifest.services, (s) => ({ ...s, health: 'false' })),
+      });
+      await stackUp(ctx, { ...upA });
+      ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
+        state: 'starting',
+        step: 'Starting api',
+      });
+      const s = await stackStatus(ctx, { instance: 'unit-a-branch' });
+      expect(s.message).toBe('1 instance(s) of shop.');
+      expect(s.instances[0]).toMatchObject({
+        state: 'starting',
+        step: 'Starting api',
+        message: 'unit-a-branch is starting on slot 1: Starting api.',
+      });
+      expect(s.instances[0].services.map((x) => x.healthy)).toEqual([null, null, null]);
+    });
+
+    it('status does not move the idle time; touch moves it to now plus the idle hours', async () => {
+      await stackUp(ctx, { ...upA });
+      const before = leaseOf('unit-a-branch');
+      await stackStatus(ctx, {});
+      await stackStatus(ctx, { instance: 'unit-a-branch' });
+      expect([leaseOf('unit-a-branch').touched, leaseOf('unit-a-branch').expires]).toEqual([
+        before.touched,
+        before.expires,
+      ]);
+      const from = Date.now();
+      const v = await stackTouch(ctx, { instance: 'unit-a-branch' });
+      const to = Date.now();
+      expect(Date.parse(v.expiresAt)).toBeGreaterThanOrEqual(from + 2 * 3_600_000);
+      expect(Date.parse(v.expiresAt)).toBeLessThanOrEqual(to + 2 * 3_600_000);
+      expect(leaseOf('unit-a-branch').expires).toBe(v.expiresAt);
+      expect(v.message).toBe(`unit-a-branch stops after 2 h unused, at ${v.expiresAt}.`);
+    });
+
+    it('an unknown name is INSTANCE_NOT_FOUND, a bad one USAGE; down of either is no error', async () => {
+      const calls = [
+        () => stackStatus(ctx, { instance: 'nobody' }),
+        () => stackTouch(ctx, { instance: 'nobody' }),
+        () => stackRestart(ctx, { instance: 'nobody' }),
+      ];
+      for (const call of calls) {
+        const err = await rejection(call());
+        expect([err.code, exitCodeFor(err.code), err.message]).toEqual([
+          'INSTANCE_NOT_FOUND',
+          2,
+          notFound,
+        ]);
+      }
+      const bad = [
+        () => stackStatus(ctx, { instance: '../x' }),
+        () => stackTouch(ctx, { instance: '../x' }),
+        () => stackRestart(ctx, { instance: '../x' }),
+        () => stackDown(ctx, { instance: '../x' }),
+      ];
+      for (const call of bad) expect((await rejection(call())).code).toBe('USAGE');
+      expect(await stackDown(ctx, { instance: 'nobody' })).toEqual({
+        instance: 'nobody',
+        stopped: false,
+        slot: null,
+        purged: null,
+        message: 'nobody was not running.',
+      });
+      expect(await stackDown(ctx, { instance: 'nobody', purge: true })).toEqual({
+        instance: 'nobody',
+        stopped: false,
+        slot: null,
+        purged: null,
+        purgeSkipped: 'nobody left no data on any slot',
+        message: 'nobody was not running.',
+      });
+    });
+
+    it('restart --service api stops only api, refreshes only its repository, starts only api', async () => {
+      setUp({
+        ...stackManifest,
+        refresh: [
+          { repo: 'api', always: true, run: 'echo api >> "$LOG_DIR/refreshed"' },
+          { repo: 'web', always: true, run: 'echo web >> "$LOG_DIR/refreshed"' },
+        ],
+      });
+      await stackUp(ctx, { ...upA });
+      distinctPids('unit-a-branch');
+      const steps = recordSteps();
+      const v = await stackRestart(ctx, { instance: 'unit-a-branch', service: 'api' });
+      expect(runner.stopped.at(-1)).toEqual({ api: 1002 });
+      expect(runner.onlyServices).toEqual(['api']);
+      expect(runner.cwds.api).toBe(realpathSync(copies.api));
+      expect(runner.env.COMPOSE_PROJECT_NAME).toBe('shop-s1');
+      expect(readFileSync(join(upA.stateDir, 'logs', 'refreshed'), 'utf8')).toBe('api\nweb\napi\n');
+      expect(leaseOf('unit-a-branch').pids).toEqual({ db: 1001, api: process.pid, web: 1003 });
+      expect(steps).toEqual(['Restarting api', 'running']);
+      expect(v).toMatchObject({
+        state: 'running',
+        step: null,
+        slot: 1,
+        message: 'unit-a-branch restarted api on slot 1.',
+      });
+      expect(v.services.map((s) => s.healthy)).toEqual([null, true, null]);
+    });
+
+    it('restart with no service restarts the whole stack and touches it', async () => {
+      await stackUp(ctx, { ...upA });
+      distinctPids('unit-a-branch');
+      const before = leaseOf('unit-a-branch');
+      const steps = recordSteps();
+      const v = await stackRestart(ctx, { instance: 'unit-a-branch' });
+      expect(runner.stopped.at(-1)).toEqual({ db: 1001, api: 1002, web: 1003 });
+      expect(runner.onlyServices).toEqual(['db', 'api', 'web']);
+      expect(steps[0]).toBe('Restarting the stack');
+      expect(v.message).toBe('unit-a-branch restarted db, api, web on slot 1.');
+      expect(Date.parse(v.touchedAt)).toBeGreaterThanOrEqual(Date.parse(before.touched));
+    });
+
+    it('restart of an instance that is not running returns it as it is', async () => {
+      await stackUp(ctx, { ...upA });
+      ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
+        state: 'starting',
+        step: 'Starting web',
+      });
+      const stops = runner.stopped.length;
+      const v = await stackRestart(ctx, { instance: 'unit-a-branch' });
+      expect(v).toMatchObject({
+        state: 'starting',
+        message: 'unit-a-branch is starting; restart it once it runs.',
+      });
+      expect(runner.stopped).toHaveLength(stops);
+    });
+
+    it('restart refuses an unknown service, then a missing secret, then an unknown instance', async () => {
+      const SECRET = 'sk_test_0000restart0000';
+      setUp({
+        ...stackManifest,
+        stack: { ...stackManifest.stack, secrets: ['PAYMENTS_TEST_KEY'] },
+        refresh: [{ repo: 'api', always: true, run: 'echo "key is $PAYMENTS_TEST_KEY"' }],
+      });
+      const withKey = { ...process.env, PAYMENTS_TEST_KEY: SECRET };
+      await stackUp(ctx, { ...upA, env: withKey });
+      const service = await rejection(
+        stackRestart(ctx, { instance: 'nobody', service: 'cache', env: {} }),
+      );
+      expect([service.code, service.message]).toEqual(['USAGE', 'no service "cache" in the stack']);
+      const secret = await rejection(stackRestart(ctx, { instance: 'nobody', env: {} }));
+      expect([secret.code, secret.message]).toEqual([
+        'SECRET_MISSING',
+        'the stack needs PAYMENTS_TEST_KEY in the environment of `work stack restart`; it is missing or empty',
+      ]);
+      expect(runner.stopped).toEqual([]);
+      // with the secret: passed to the stack's commands, masked in all it says and writes
+      const logged: string[] = [];
+      const v = await stackRestart(
+        { ...ctx, log: (l) => logged.push(l) },
+        { instance: 'unit-a-branch', service: 'api', env: withKey },
+      );
+      expect(runner.env.PAYMENTS_TEST_KEY === SECRET).toBe(true); // positive control: it was passed
+      const refreshLog = readFileSync(join(v.logDir, 'refresh.log'), 'utf8');
+      expect(refreshLog.split('key is [secret]').length - 1).toBe(2);
+      expect([refreshLog, ...logged, JSON.stringify(v)].some((t) => t.includes(SECRET))).toBe(
+        false,
+      );
+    });
+
+    it('a failed restart keeps the other services and the instance; the failed pid is dropped', async () => {
+      await stackUp(ctx, { ...upA });
+      distinctPids('unit-a-branch');
+      runner.failWith = new WorkkitError('HEALTH_TIMEOUT', 'service "api" was not healthy');
+      runner.failAt = 'api';
+      const err = await rejection(stackRestart(ctx, { instance: 'unit-a-branch', service: 'api' }));
+      expect(err.code).toBe('HEALTH_TIMEOUT');
+      // the restart's own stop, then the api it spawned
+      expect(runner.stopped).toEqual([{ api: 1002 }, { api: process.pid }]);
+      const kept = leaseOf('unit-a-branch');
+      expect(kept.pids).toEqual({ db: 1001, web: 1003 });
+      expect(kept.instance).toMatchObject({ state: 'running', step: null });
+    });
+
+    it('restart refuses a service whose repository the instance has no folder for, before any stop', async () => {
+      const { lease } = ctx.registry.allocateInstance('shop', m, ctx.owner, {
+        ...infoA,
+        repos: { api: infoA.repos.api },
+      });
+      ctx.registry.patchLease(lease.id, { pids: { web: 4242 } });
+      const err = await rejection(stackRestart(ctx, { instance: 'unit-a-branch', service: 'web' }));
+      expect(err.code).toBe('INTERNAL');
+      expect(runner.stopped).toEqual([]);
+    });
+
+    it('an instance from before the manifest moved a service: status, a second up and down still answer', async () => {
+      // `web` now runs in a repository this instance has no folder for: its folder is the root
+      const { lease } = ctx.registry.allocateInstance('shop', m, ctx.owner, {
+        ...infoA,
+        repos: { api: infoA.repos.api },
+      });
+      ctx.registry.patchLease(lease.id, { pids: { web: 4242 } });
+      const s = await stackStatus(ctx, { probe: false });
+      expect(s.instances[0].services.find((x) => x.name === 'web')?.folder).toBe(infoA.root);
+      const again = await stackUp(ctx, { ...upA });
+      expect(again.message).toBe(
+        'unit-a-branch is already running on slot 1, from the folders it was started with.',
+      );
+      expect(await stackDown(ctx, { instance: 'unit-a-branch' })).toMatchObject({
+        stopped: true,
+        slot: 1,
+      });
+      expect(runner.stopped).toEqual([{ web: 4242 }]);
+    });
+
+    it('down --purge purges while it still holds the slot, then clears its record and releases', async () => {
+      // the purge counts the instance leases the registry holds while it runs
+      const count =
+        'node -e \'const fs=require("node:fs");const r=JSON.parse(fs.readFileSync(process.env.REG,"utf8"));fs.appendFileSync(process.env.PURGE_LOG,r.leases.filter((l)=>l.instance).length+"\\n")\'';
+      setUp(withPurge({ db: count }));
+      const purgeLog = join(f.dir, 'purge.log');
+      const env = { ...process.env, REG: registryFile(ctx.home), PURGE_LOG: purgeLog };
+      await stackUp(ctx, { ...upA, env });
+      const steps = recordSteps();
+      const d = await stackDown(ctx, { instance: 'unit-a-branch', purge: true, env });
+      expect(d).toEqual({
+        instance: 'unit-a-branch',
+        stopped: true,
+        slot: 1,
+        purged: 1,
+        message: 'unit-a-branch stopped; slot 1 is free. Its data on slot 1 was removed.',
+      });
+      expect(steps[0]).toBe('stopping Stopping');
+      expect(runner.stopped.at(-1)).toEqual({
+        db: process.pid,
+        api: process.pid,
+        web: process.pid,
+      });
+      expect(readFileSync(purgeLog, 'utf8')).toBe('1\n');
+      expect(ctx.registry.slotUse('shop', 1)).toBeUndefined();
+      expect(ctx.registry.instanceLeases('shop')).toEqual([]);
+    });
+
+    it('down without --purge keeps the slot record, so the next holder purges', async () => {
+      await stackUp(ctx, { ...upA });
+      await stackUp(ctx, { ...upB });
+      expect(await stackDown(ctx, { instance: 'unit-b-branch' })).toEqual({
+        instance: 'unit-b-branch',
+        stopped: true,
+        slot: 2,
+        purged: null,
+        message: 'unit-b-branch stopped; slot 2 is free.',
+      });
+      expect(ctx.registry.slotUse('shop', 2)).toMatchObject({ by: 'instance:unit-b-branch' });
+      expect(ctx.registry.instanceLeases('shop').map((l) => l.instance?.name)).toEqual([
+        'unit-a-branch',
+      ]);
+    });
+
+    it('purged names the slot: down --purge of the instance on slot 2', async () => {
+      setUp(withPurge({ db: 'echo "$COMPOSE_PROJECT_NAME" >> "$PURGE_LOG"' }));
+      const purgeLog = join(f.dir, 'purge.log');
+      const env = { ...process.env, PURGE_LOG: purgeLog };
+      await stackUp(ctx, { ...upA, env });
+      await stackUp(ctx, { ...upB, env });
+      const d = await stackDown(ctx, { instance: 'unit-b-branch', purge: true, env });
+      expect([d.slot, d.purged]).toEqual([2, 2]);
+      expect(readFileSync(purgeLog, 'utf8')).toBe('shop-s2\n');
+    });
+
+    it('down --purge of an instance reaped earlier purges the slot it last used, in its folders', async () => {
+      setUp(withPurge({ db: 'echo "$COMPOSE_PROJECT_NAME $(pwd)" >> "$PURGE_LOG"' }));
+      const purgeLog = join(f.dir, 'purge.log');
+      const env = { ...process.env, PURGE_LOG: purgeLog };
+      await stackUp(ctx, { ...upA, env });
+      await stopAndRelease(ctx, 'unit-a-branch');
+      const d = await stackDown(ctx, { instance: 'unit-a-branch', purge: true, env });
+      expect(d).toEqual({
+        instance: 'unit-a-branch',
+        stopped: false,
+        slot: 1,
+        purged: 1,
+        message: 'unit-a-branch was not running. Its data on slot 1 was removed.',
+      });
+      const [project, at] = readFileSync(purgeLog, 'utf8').trim().split(' ');
+      expect([project, realpathSync(at)]).toEqual(['shop-s1', infoA.repos.api]);
+      expect(ctx.registry.slotUse('shop', 1)).toBeUndefined();
+    });
+
+    it('down --purge of a reaped instance skips a slot held now, or whose ports answer', async () => {
+      setUp(withPurge({ db: 'echo purged >> "$PURGE_LOG"' }));
+      const purgeLog = join(f.dir, 'purge.log');
+      const env = { ...process.env, PURGE_LOG: purgeLog };
+      await stackUp(ctx, { ...upA, env });
+      await stopAndRelease(ctx, 'unit-a-branch');
+      // an effort's lease on slot 1, its use not recorded yet
+      const held = ctx.registry.allocateSlot('shop', m, ctx.owner, 'eff_other');
+      expect(held.value).toBe(1);
+      expect(await stackDown(ctx, { instance: 'unit-a-branch', purge: true, env })).toEqual({
+        instance: 'unit-a-branch',
+        stopped: false,
+        slot: 1,
+        purged: null,
+        purgeSkipped: 'slot 1 is held now',
+        message: 'unit-a-branch was not running.',
+      });
+      ctx.registry.release(held.id);
+      const server = createServer();
+      await new Promise<void>((resolve) => server.listen(47401, '127.0.0.1', resolve));
+      try {
+        const d = await stackDown(ctx, { instance: 'unit-a-branch', purge: true, env });
+        expect([d.purged, d.purgeSkipped]).toEqual([null, "slot 1's ports answer"]);
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+      expect(existsSync(purgeLog)).toBe(false);
+      expect(ctx.registry.slotUse('shop', 1)).toMatchObject({ by: 'instance:unit-a-branch' });
+    });
+
+    it('a failing purge on down still releases the lease, keeps the slot record, and is thrown', async () => {
+      setUp(withPurge({ db: 'exit 4' }));
+      await stackUp(ctx, { ...upA });
+      expect(
+        (await rejection(stackDown(ctx, { instance: 'unit-a-branch', purge: true }))).code,
+      ).toBe('INTERNAL');
+      expect(ctx.registry.instanceLeases('shop')).toEqual([]);
+      expect(ctx.registry.slotUse('shop', 1)).toMatchObject({ by: 'instance:unit-a-branch' });
     });
   });
 });

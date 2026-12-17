@@ -63,6 +63,20 @@ export function serviceFolder(
   return folder;
 }
 
+/**
+ * The folder a recorded instance's service is found in: its repository's, else the root. The
+ * manifest may have moved the service into a repository the instance has no folder for since it
+ * started; what it recorded is still reported and stopped.
+ */
+export function recordedFolder(
+  m: Manifest,
+  at: Pick<InstanceInfo, 'root' | 'repos'>,
+  service: string,
+): string {
+  const repo = m.services[service]?.repo;
+  return (repo === undefined ? undefined : at.repos[repo]) ?? at.root;
+}
+
 /** `base` plus the variables of the instance's slot and folders (AREA and BRANCH empty). */
 export function instanceEnv(m: Manifest, lease: Lease, base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const info = instanceOf(lease);
@@ -77,7 +91,7 @@ export function instanceEnv(m: Manifest, lease: Lease, base: NodeJS.ProcessEnv):
 }
 
 /** The stack's services, in start order. */
-function stackServices(m: Manifest): string[] {
+export function stackServices(m: Manifest): string[] {
   return Object.entries(m.services)
     .filter(([name, spec]) => serviceModes(name, spec).includes('fullstack'))
     .map(([name]) => name);
@@ -98,7 +112,7 @@ export function instanceView(
     services: stackServices(m).map((name) => ({
       name,
       repo: m.services[name].repo ?? null,
-      folder: serviceFolder(m, info, name),
+      folder: recordedFolder(m, info, name),
       port: lease.ports?.[name] ?? null,
       healthy: o.healthy?.[name] ?? null,
     })),
@@ -121,16 +135,11 @@ export async function stopInstance(ctx: Ctx, lease: Lease, env: NodeJS.ProcessEn
   const pids = lease.pids ?? {};
   if (Object.keys(pids).length === 0) return;
   const m = ctx.manifest;
-  // the manifest may have moved a service into a repository this instance has no folder for:
-  // its stop then runs in the root, so the recorded pids are still stopped
-  const cwdFor = (service: string) => {
-    const repo = m.services[service]?.repo;
-    return (repo === undefined ? undefined : info.repos[repo]) ?? info.root;
-  };
   await ctx.runner.stop({
     m,
     cwd: info.root,
-    cwdFor,
+    // a service moved into a repository this instance has no folder for is stopped from the root
+    cwdFor: (service) => recordedFolder(m, info, service),
     env,
     pids,
     signatures: lease.signatures,
