@@ -8,9 +8,9 @@ workspace = true
 
 [dependencies]
 chrono.workspace = true
+helmsmith-protocol = { workspace = true, features = ["schema"] }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-helmsmith-protocol = { workspace = true, features = ["schema"] }
 uuid.workspace = true

@@ -113,16 +113,16 @@ test = "repo"
 filters = ["repo_has_no_literal_colors"]
 
 # daemon track
-[[always]]
-package = "helmsmith-server"
-test = "vocabulary"
-
 # Only the test that reads every crate's sources: the rest of the file
 # starts daemons.
 [[always]]
 package = "helmsmith-runtime"
 test = "daemon_process"
 filters = ["every_cleared_environment_keeps_the_four_switches"]
+
+[[always]]
+package = "helmsmith-server"
+test = "vocabulary"
 
 # desktop track
 # Only the test that reads every crate's sources.

@@ -423,13 +423,13 @@ fn this_repository_runs_every_always_test() {
             target("helmsmith-test-support", "no_climbs", &[]),
             // Only its colour scan, which walks the whole repository.
             target("themegen", "repo", &["repo_has_no_literal_colors"]),
-            target("helmsmith-server", "vocabulary", &[]),
             // Only its scanner: the rest of the file starts daemons.
             target(
                 "helmsmith-runtime",
                 "daemon_process",
                 &["every_cleared_environment_keeps_the_four_switches"]
             ),
+            target("helmsmith-server", "vocabulary", &[]),
             target(
                 "helmsmith-app",
                 "notifier",

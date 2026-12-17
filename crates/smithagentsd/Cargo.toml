@@ -15,11 +15,11 @@ path = "src/main.rs"
 [dependencies]
 axum.workspace = true
 fs2.workspace = true
+helmsmith-plugin-host.workspace = true
+helmsmith-protocol.workspace = true
+helmsmith-server.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-helmsmith-protocol.workspace = true
-helmsmith-plugin-host.workspace = true
-helmsmith-server.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
@@ -31,11 +31,11 @@ rustix = { workspace = true, features = ["process", "fs"] }
 [dev-dependencies]
 chrono.workspace = true
 futures.workspace = true
+helmsmith-client.workspace = true
+helmsmith-test-support.workspace = true
 log = "0.4"
 rustls = { workspace = true, features = ["tls12"] }
 serde_json.workspace = true
-helmsmith-client.workspace = true
-helmsmith-test-support.workspace = true
 tempfile.workspace = true
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
