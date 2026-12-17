@@ -2794,7 +2794,13 @@ only that branch's name and commit ids, with none of the branch's files
 present.) Git LFS files stay pointers until you or the agent run `git lfs
 pull`. Your other git filters that the branch's `.gitattributes` selects
 still run on its files, each given a file's content, and so do git's own
-conversions. A start that is refused or fails takes back what it made, in
+conversions; but not on a branch an agent in a sandbox or a container
+worked on: there no attribute is read, so none of your filters runs and no
+conversion an attribute asks for is made, and the start needs git 2.40 or
+later and a repository whose `.git/info/attributes` is absent or empty, or
+it is refused with `checkout_not_safe`
+([isolation](isolation.md#a-copy-made-again-on-a-branch-a-sandboxed-agent-worked-on)).
+A start that is refused or fails takes back what it made, in
 every repository: each copy it made, its registration and the branch it made
 for it. When the daemon is stopped in the middle, or git holds a lock, a
 `session-<id>/` folder under the daemon's `worktrees/` folder and the branch
