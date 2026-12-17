@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use smithagents_core::ids::AgentId;
 
 use super::back::{save, Brought, Way, Whose, BUSY, FETCH_FAILED};
-use super::create::{git_args, InSandbox, NOT_COPIED};
+use super::create::{exited_zero, git_args, InSandbox, NOT_COPIED};
 use super::env::SbxConfig;
-use super::runner::{call_sbx, SbxCall, SbxCallError, SbxOut, SBX_CALL_FOR, SBX_CREATE_FOR};
+use super::runner::{args, call_sbx, SbxCall, SbxCallError, SbxOut, SBX_CALL_FOR, SBX_CREATE_FOR};
 use super::state::{self, AgentFile, OtherFile};
 use super::turn::{refused, START_FAILED};
 use crate::engine::container::Identity;
@@ -83,8 +83,8 @@ const NOT_VERIFIED: &str = "the sandbox's commits did not verify";
 const FILE_NOT_WRITTEN: &str = "its file could not be written";
 
 /// Said, as a start that failed, of another repository whose clone's place
-/// inside holds a folder that is not a repository (`{name}` its copy's name;
-/// no path, nothing git said).
+/// inside holds a folder that is not a repository and is not empty (`{name}`
+/// its copy's name; no path, nothing git said).
 pub(super) const NOT_A_REPOSITORY: &str = "{name}'s folder inside the sandbox is not a repository";
 
 /// The most of `rev-parse`'s and of `--show-prefix`'s answers that is read.
@@ -145,9 +145,10 @@ async fn ask_inside(
 enum Place {
     /// The clone: git finds a repository whose top is the place.
     Clone,
-    /// Nothing git can change to.
+    /// Nothing git can change to, or an empty folder (now removed).
     Lost,
-    /// A folder that is not the clone: no repository, or inside another one.
+    /// A folder that holds something and is not the clone: no repository,
+    /// or inside another one.
     NotRepository,
     /// sbx did not let git answer.
     Unknown,
@@ -157,7 +158,9 @@ enum Place {
 /// in `/home/agent`: `git -C /home/agent/repos/<copy> rev-parse
 /// --show-prefix` exits 0 with nothing before the place for the clone; when
 /// git refuses, `git -C <place> version`, which runs only when git can change
-/// to the place, tells a folder there from none.
+/// to the place, tells a folder there from none. A folder there that is not
+/// the clone is removed when it is empty ([`removed_if_empty`]), and is then
+/// lost.
 async fn place_of(file: &Path, config: &SbxConfig, name: &str, copy: &str) -> Place {
     let inside = inside_clone(copy);
     let place = inside.to_string_lossy();
@@ -165,15 +168,41 @@ async fn place_of(file: &Path, config: &SbxConfig, name: &str, copy: &str) -> Pl
     let git = ["-C", place.as_ref(), "rev-parse", "--show-prefix"];
     match ask_inside(file, config, name, home, &git).await {
         Asked::Said(prefix) if prefix.is_empty() => return Place::Clone,
-        Asked::Said(_) => return Place::NotRepository,
+        Asked::Said(_) => {}
         Asked::Failed => return Place::Unknown,
-        Asked::Refused => {}
+        Asked::Refused => {
+            match ask_inside(file, config, name, home, &["-C", place.as_ref(), "version"]).await {
+                Asked::Said(_) => {}
+                Asked::Refused => return Place::Lost,
+                Asked::Failed => return Place::Unknown,
+            }
+        }
     }
-    match ask_inside(file, config, name, home, &["-C", place.as_ref(), "version"]).await {
-        Asked::Said(_) => Place::NotRepository,
-        Asked::Refused => Place::Lost,
-        Asked::Failed => Place::Unknown,
+    if removed_if_empty(file, config, name, &inside).await {
+        Place::Lost
+    } else {
+        Place::NotRepository
     }
+}
+
+/// `rmdir <place>` inside the sandbox `name`, run in `/home/agent`: whether
+/// it exited 0. `rmdir` removes only a folder that holds nothing, so a folder
+/// that holds anything (and a call sbx did not answer) stays as it was.
+async fn removed_if_empty(file: &Path, config: &SbxConfig, name: &str, place: &Path) -> bool {
+    let place = place.to_string_lossy();
+    let answer = call_sbx(
+        file,
+        SbxCall {
+            args: args(&["exec", "-w", SANDBOX_HOME, name, "--", "rmdir", &place]),
+            cwd: config.paths.home.clone(),
+            env: config.env.call_env(&[]),
+            stdin: None,
+            stdout: SbxOut::Drop,
+            timeout: SBX_CALL_FOR,
+        },
+    )
+    .await;
+    exited_zero(&answer)
 }
 
 /// The commit this computer holds for `other`'s branch in the sandbox
@@ -210,7 +239,7 @@ async fn commit_here(config: &SbxConfig, name: &str, other: &OtherFile) -> Resul
 ///
 /// # Errors
 /// A refusal as a start that failed is refused when the place holds a folder
-/// that is not a repository ([`NOT_A_REPOSITORY`]), or saying the copy could
+/// that is not a repository and is not empty ([`NOT_A_REPOSITORY`]), or saying the copy could
 /// not be copied when sbx does not let git say what is there.
 async fn is_lost(
     file: &Path,
@@ -272,7 +301,8 @@ async fn identity_of(config: &SbxConfig, state: &AgentFile) -> Identity {
 }
 
 /// Before a turn, in the running sandbox: each other clone that is not at its
-/// place ([`place_of`]) is cloned again from its source and switched to its
+/// place, or whose place is an empty folder ([`place_of`]), is cloned again
+/// from its source and switched to its
 /// branch at the commit this computer holds for it: the commit of
 /// `refs/sandboxes/<sandbox name>/<branch>` when that ref holds commits the
 /// branch lacks, else the branch's, resolved on this computer and given
@@ -286,7 +316,8 @@ async fn identity_of(config: &SbxConfig, state: &AgentFile) -> Identity {
 /// A refusal as a start that failed is refused, saying the copy's name (or
 /// that the file could not be written), when a step fails, when the place
 /// holds a folder that is not a repository ([`NOT_A_REPOSITORY`]), or when
-/// sbx does not let git say what is there; the caller stops the sandbox.
+/// sbx does not let git say what is there; the caller stops the sandbox. A
+/// place that is a folder holding something is never cloned into.
 pub async fn keep_clones(
     file: &Path,
     config: &SbxConfig,

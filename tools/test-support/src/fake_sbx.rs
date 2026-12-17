@@ -1402,4 +1402,34 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&refused.stderr), "fatal: refused\n");
         assert!(refused.stdout.is_empty());
     }
+
+    #[test]
+    fn rmdir_of_a_clone_s_place_removes_only_an_empty_folder() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
+        let (fake, _docs) = a_sandbox_with_shop_docs(tmp.path());
+        let repos = fake.repos_of(SANDBOX);
+        let rmdir = |words: &[&str]| {
+            let mut call = vec!["--no-input", "exec", "-w", "/home/agent", SANDBOX, "--"];
+            call.extend_from_slice(words);
+            run(&fake, &call, None).status.code()
+        };
+        fs::create_dir_all(repos.join("empty")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(rmdir(&["rmdir", "/home/agent/repos/empty"]), Some(0));
+        assert!(!repos.join("empty").exists());
+        fs::create_dir_all(repos.join("full")).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(repos.join("full/.kept"), "x").unwrap_or_else(|e| panic!("{e}"));
+        assert_ne!(rmdir(&["rmdir", "/home/agent/repos/full"]), Some(0));
+        assert!(repos.join("full/.kept").exists());
+        // A place that climbs, or any other rmdir, is refused.
+        assert_eq!(
+            rmdir(&["rmdir", "/home/agent/repos/../repos/full"]),
+            Some(1)
+        );
+        assert_eq!(rmdir(&["rmdir", "/home/agent"]), Some(64));
+        assert_eq!(
+            rmdir(&["rmdir", "/home/agent/repos/a", "/home/agent/repos/b"]),
+            Some(64)
+        );
+        assert!(!fake.forbidden_ran());
+    }
 }

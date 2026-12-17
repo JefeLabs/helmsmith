@@ -5020,3 +5020,46 @@ async fn the_tool_s_exit_sentence_follows_its_exit_status() {
     let said = sx.last_message_text(agent.id).await;
     assert!(said.contains("the fake's exit sentence"), "{said}");
 }
+
+// A close never asks the sandbox while a turn's steps after it (its way back)
+// still run: the turn holds the agent until they end, so the close is refused
+// as a turn in progress and asks nothing; once the turn lets the agent go,
+// the close asks and closes.
+#[tokio::test]
+async fn a_close_during_a_turn_s_way_back_is_refused_and_never_asks_meanwhile() {
+    let sx = Sx::docker().await;
+    sx.fake.with_after_turn_taking(Duration::from_millis(1500));
+    let agent = sx
+        .create_worktree_agent()
+        .await
+        .unwrap_or_else(|e| panic!("the agent was refused: {e}"));
+    let mut rx = live(&sx);
+    assert!(sx.svc.send_message(agent.id, "go".into()).await.is_ok());
+    sx.until_call("after_turn").await; // `FakeSandbox` records `AfterTurn` before it waits
+    let refused = sx
+        .svc
+        .close_agent(agent.id)
+        .await
+        .expect_err("a close during the turn's way back was accepted");
+    assert_eq!(
+        refused.status_and_code(),
+        (StatusCode::CONFLICT, "turn_in_progress")
+    );
+    assert!(
+        !sx.asked().contains(&"undelivered"),
+        "the close asked the sandbox while the turn's way back ran: {:?}",
+        sx.asked()
+    );
+    turn_end(&mut rx, agent.id).await;
+    sx.svc
+        .close_agent(agent.id)
+        .await
+        .unwrap_or_else(|e| panic!("the close after the turn was refused: {e}"));
+    let asked = sx.asked();
+    let after = asked.iter().position(|w| *w == "after_turn");
+    let question = asked.iter().position(|w| *w == "undelivered");
+    assert!(
+        matches!((after, question), (Some(a), Some(q)) if a < q),
+        "{asked:?}"
+    );
+}

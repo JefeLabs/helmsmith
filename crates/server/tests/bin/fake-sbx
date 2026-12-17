@@ -134,6 +134,9 @@
 #   followed there); no test's source holds one. An exec starts a stopped sandbox,
 #   saying so on stderr. Real git runs on local
 #   folders only, with no system file, no global one and a home of its own.
+#   `exec -w W N -- rmdir /home/agent/repos/<name>` runs the real rmdir on the
+#   folder that stands for that clone (it removes only an empty folder, and
+#   exits as rmdir does); any other `rmdir` exits 64.
 #   hang           holds a subcommand word (`--version`, `diagnose`, `policy`,
 #                  `secret`, a pair such as `policy ls`): that call starts
 #                  `sleep 600` in the background, writes the sleep's process id
@@ -496,6 +499,17 @@ exec_in_sandbox() {
     exit "$code"
   fi
   [ "$1" = claude ] && run_claude "$@"
+  # `rmdir` of one clone's place inside: the folder that stands for it.
+  if [ "$1" = rmdir ]; then
+    case $#:$2 in
+      2:/home/agent/repos/?*)
+        no_climb "$2"
+        rmdir "$(inside_place "$2")"
+        exit $? ;;
+    esac
+    echo "fake-sbx: this rmdir is not faked" >&2
+    exit 64
+  fi
   [ "$1" = git ] || { echo "fake-sbx: this exec is not faked" >&2; exit 64; }
   shift
   # The git subcommand is the first word that is not an option (a `-c` or

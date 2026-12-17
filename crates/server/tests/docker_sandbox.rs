@@ -6319,6 +6319,27 @@ async fn a_clone_s_place_holding_a_folder_that_is_not_a_repository_refuses_the_t
 }
 
 #[tokio::test]
+async fn an_empty_folder_at_a_clone_s_place_is_a_lost_clone_made_again() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let made = t.commit_inside_other("shop-api", "one");
+    t.after().await; // brought back: the branch here is `made`
+    t.lose_clone("shop-api");
+    std::fs::create_dir_all(t.other_clone_dir("shop-api")).unwrap_or_else(|e| panic!("{e}"));
+    t.before()
+        .await
+        .unwrap_or_else(|e| panic!("the turn was refused: {e:?}"));
+    assert!(t.other_state("shop-api").await.remade);
+    let head = t.git_inside_other("shop-api", &["rev-parse", "HEAD"]);
+    let branch = t.git_inside_other("shop-api", &["branch", "--show-current"]);
+    assert_eq!((head.as_str(), branch.as_str()), (made.as_str(), BRANCH));
+    let said = t.after().await.said.unwrap_or_default();
+    assert_eq!(
+        said,
+        "The sandbox's copy of shop-api was lost and made again from this computer; what it held after the last turn is gone."
+    );
+}
+
+#[tokio::test]
 async fn a_clone_sbx_cannot_be_asked_about_is_not_made_again() {
     let t = T::with_made_set(&["shop-api"]).await;
     t.sbx.set("exec-git-exit-rev-parse", "1"); // sbx's failure, not git's
@@ -6341,11 +6362,25 @@ async fn a_clone_sbx_cannot_be_asked_about_is_not_made_again() {
 async fn a_bundle_git_will_not_verify_is_not_fetched() {
     let t = T::with_made_set(&["shop-api"]).await;
     let before = t.git_at("shop-api", &["rev-parse", BRANCH]);
-    t.commit_inside_other("shop-api", "one");
-    t.sbx.set(
-        "exec-git-out-bundle",
-        "# v2 git bundle\nnot what git writes\n",
+    // A real bundle of what follows a commit this computer never had: its
+    // header is whole and carries no filter, so git's own verification is
+    // what refuses it (its prerequisite is missing here).
+    let first = t.commit_inside_other("shop-api", "one");
+    t.commit_inside_other("shop-api", "two");
+    let unverifiable = t.dir().join("unverifiable.bundle");
+    t.git_in(
+        &t.other_clone_dir("shop-api"),
+        &[
+            "bundle",
+            "create",
+            "-q",
+            &unverifiable.to_string_lossy(),
+            &format!("{first}..{BRANCH}"),
+        ],
     );
+    let bytes = std::fs::read(&unverifiable).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(t.sbx.dir().join("exec-git-out-bundle"), bytes)
+        .unwrap_or_else(|e| panic!("{e}"));
     let said = t.after().await.said.unwrap_or_default();
     assert!(
         said.contains(&format!(
