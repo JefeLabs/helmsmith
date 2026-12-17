@@ -29,6 +29,8 @@ export const newId = (prefix: string) => `${prefix}_${randomBytes(4).toString('h
 /** The `effort` an instance's lease holds in place of an effort id. */
 export const instanceEffort = (name: string) => `instance:${name}`;
 export const INSTANCE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/** An instance's idle time is in (0, MAX_IDLE_HOURS] hours. */
+export const MAX_IDLE_HOURS = 168;
 
 /** The lowest slot of `project` that no lease holds, is not reserved and is not in `exclude`. */
 function freeSlot(
@@ -283,6 +285,14 @@ export class Registry {
     info: InstanceInfo,
     exclude: Set<number> = new Set(),
   ): { lease: Lease; created: boolean } {
+    const hours = info.idleHours;
+    if (!Number.isFinite(hours) || hours <= 0 || hours > MAX_IDLE_HOURS) {
+      throw new WorkkitError(
+        'USAGE',
+        `an instance's idle hours must be more than 0 and at most ${MAX_IDLE_HOURS}; ${String(hours)} is not`,
+        { idleHours: String(hours) },
+      );
+    }
     return this.update((r) => {
       const existing = r.leases.find(
         (l) => l.project === project && l.instance?.name === info.name,
@@ -320,7 +330,8 @@ export class Registry {
     return this.read().leases.filter((l) => l.project === project && l.instance !== undefined);
   }
 
-  patchInstance(leaseId: string, patch: Partial<InstanceInfo>): Lease {
+  /** An instance keeps its name: `allocateInstance` relies on one lease per name. */
+  patchInstance(leaseId: string, patch: Partial<Omit<InstanceInfo, 'name'>>): Lease {
     return this.update((r) => {
       const l = r.leases.find((x) => x.id === leaseId);
       if (!l?.instance) throw new WorkkitError('LEASE_NOT_FOUND', `no instance lease ${leaseId}`);

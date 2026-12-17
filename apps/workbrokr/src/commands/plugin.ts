@@ -1,6 +1,6 @@
 import type { Command } from 'commander';
 import { homeDir, readRegistry } from '../core/index.js';
-import { SYNC_RESOURCES, syncPage } from '../lib/plugin-sync.js';
+import { SYNC_RESOURCES, SYNC_RESOURCES_TEXT, syncPage } from '../lib/plugin-sync.js';
 import { fail } from './_shared/output.js';
 
 /**
@@ -15,7 +15,7 @@ export function registerPlugin(program: Command): void {
   plugin
     .command('sync')
     .description(
-      `One page of JSON of every ${SYNC_RESOURCES.join(' or ')} in the registry; give the page's next_cursor back for the next one`,
+      `One page of JSON of every ${SYNC_RESOURCES_TEXT} in the registry; give the page's next_cursor back for the next one`,
     )
     .argument('<resource>', SYNC_RESOURCES.join(' | '))
     .option('--cursor <cursor>', "the previous page's next_cursor (none: the first page)")

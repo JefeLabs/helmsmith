@@ -34,6 +34,8 @@ import {
 
 export const SYNC_RESOURCES = ['effort', 'lease', 'instance'] as const;
 export type SyncResource = (typeof SYNC_RESOURCES)[number];
+/** The resources as a sentence names them: "effort, lease and instance". */
+export const SYNC_RESOURCES_TEXT = `${SYNC_RESOURCES.slice(0, -1).join(', ')} and ${SYNC_RESOURCES.at(-1)}`;
 
 export interface SyncItem {
   id: string;
@@ -331,7 +333,7 @@ export function syncPage(
   if (!isResource(resource)) {
     throw new WorkkitError(
       'RESOURCE_UNKNOWN',
-      `work plugin sync lists ${SYNC_RESOURCES.slice(0, -1).join(', ')} and ${SYNC_RESOURCES.at(-1)}; "${resource}" is none of them`,
+      `work plugin sync lists ${SYNC_RESOURCES_TEXT}; "${resource}" is none of them`,
       { resource, resources: [...SYNC_RESOURCES] },
     );
   }

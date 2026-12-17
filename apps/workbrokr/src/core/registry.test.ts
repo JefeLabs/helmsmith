@@ -322,6 +322,33 @@ describe('instances: slot leases with no effort, and the slots they used', () =>
     expect(r.instanceLeases('shop')).toHaveLength(3);
   });
 
+  it('refuses idle hours that are not a number of hours in (0, 168], and leases nothing', () => {
+    const r = Registry.open(home);
+    const m = validateManifest(stackManifest);
+    const info = {
+      name: 'x',
+      root: '/path/to/meta',
+      repos: {},
+      stateDir: '/path/to/state',
+      state: 'starting' as const,
+      step: null,
+      idleHours: 2,
+    };
+    for (const idleHours of [Number.NaN, Number.POSITIVE_INFINITY, 0, -1, 168.5]) {
+      expect(() => r.allocateInstance('shop', m, owner, { ...info, idleHours })).toThrow(
+        expect.objectContaining({
+          code: 'USAGE',
+          message: `an instance's idle hours must be more than 0 and at most 168; ${String(idleHours)} is not`,
+        }),
+      );
+    }
+    expect(r.read().leases).toEqual([]);
+    expect(r.allocateInstance('shop', m, owner, { ...info, idleHours: 168 }).created).toBe(true);
+    expect(
+      r.allocateInstance('shop', m, owner, { ...info, name: 'y', idleHours: 0.5 }).created,
+    ).toBe(true);
+  });
+
   it('patchInstance changes only the fields it is given, and refuses a lease that is no instance', () => {
     const r = Registry.open(home);
     const m = validateManifest(stackManifest);
@@ -356,6 +383,9 @@ describe('instances: slot leases with no effort, and the slots they used', () =>
   });
 
   it('a registry written by an older build keeps instance leases; unknown top-level keys survive a write', () => {
+    // What this models: a file with a top-level key this build does not know, as a later build
+    // would write it, read and rewritten here; and an instance lease kept whole across a write.
+    // An older build's own handling of such a file is not run here.
     writeFileSync(
       registryFile(home),
       JSON.stringify({ version: 1, projects: {}, leases: [], efforts: [], later: { x: 1 } }),
