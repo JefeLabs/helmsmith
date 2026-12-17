@@ -18,8 +18,11 @@ use smithagents_core::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role, TurnMode,
 };
 use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::AgentId;
-use smithagents_core::intent::{AgentDefaults, IsolationSettings};
+use smithagents_core::feedback::FeedbackSettings;
+use smithagents_core::ids::{AgentId, IntentId};
+use smithagents_core::intent::{
+    AgentDefaults, CreateIntentRequest, Intent, IntentState, IsolationSettings, Phase, SeedInput,
+};
 use smithagents_core::limits::MemoryReading;
 use smithagents_core::sandbox::{
     AgentSandbox, RouteHeader, RouteKind, SandboxChoice, SandboxKind, SandboxSettings,
@@ -37,8 +40,9 @@ use smithagents_server::harness::programs::Programs;
 use smithagents_server::harness::{
     Harness, HarnessError, HarnessEvent, TurnCopies, TurnPlace, TurnRequest,
 };
+use smithagents_server::intents::{IntentService, IntentServiceConfig};
 use smithagents_server::limits::{MachineProbe, ScriptedProbe};
-use smithagents_server::paths::Paths;
+use smithagents_server::paths::{repo_folder_name, Paths};
 use smithagents_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
     DOCKER_SANDBOXES_PLUGIN_ID,
@@ -84,7 +88,7 @@ use smithagents_server::service::{
     AgentService, AgentServiceConfig, ServiceError, AFTER_TURN_WHEN_STOPPING,
 };
 use smithagents_server::sign_ins::turn::TurnSignal;
-use smithagents_server::store::Store;
+use smithagents_server::store::{Store, UnitKey};
 use smithagents_server::tasks::TaskScope;
 use smithagents_test_support::{claude_fixture, fake_claude, shell_script, FakeSbx, FakeSbxCall};
 use tokio::sync::broadcast;
@@ -4677,9 +4681,13 @@ struct Dx {
     paths: Paths,
     bus: EventBus,
     svc: AgentService,
+    /// The intents over `svc`, as `common::sets::SetFx` builds its own.
+    intents: IntentService,
     sbx: FakeSbx,
     repo: Repo,
     plain: Repo,
+    /// The repositories [`Dx::with_repos`] added, in order.
+    more: Vec<Repo>,
     /// The repository locks the adapter takes its turns' and stops' locks from.
     locks: RepoLocks,
     /// The bus subscription of the message sent last, for `until_idle`.
@@ -4769,6 +4777,28 @@ fn init_scratch_repo(scratch: &Path, dir: &Path) {
     }
 }
 
+/// The intents over `svc`, as `common::sets::SetFx` builds its own: no kicker, and a polish
+/// runner that records.
+fn intents_over(
+    svc: &AgentService,
+    store: &Store,
+    bus: &EventBus,
+    harness: Arc<dyn Harness>,
+    paths: &Paths,
+    tasks: TaskScope,
+) -> IntentService {
+    IntentService::new(IntentServiceConfig {
+        store: store.clone(),
+        bus: bus.clone(),
+        harness,
+        agents: svc.clone(),
+        paths: paths.clone(),
+        kicker: None,
+        tasks,
+    })
+    .with_polish_runner(Arc::new(common::sets::Recorder::default()))
+}
+
 /// The program inside the sandboxes: the tree's fake-claude (copied and
 /// warmed here) behind a script that names the fixture it prints and the file
 /// where it records the values of two variables, never the whole environment.
@@ -4847,6 +4877,42 @@ impl Dx {
         Dx::tuned(|_| {}).await
     }
 
+    /// A world with more repositories with source control, each `repos/<name>` beside the
+    /// first, `shop-meta` the runtime's META when it is among them; this computer has a
+    /// `claude` of its own (the program inside, run here), so an agent with no sandbox runs.
+    async fn with_repos(names: &[&str]) -> Dx {
+        let mut dx = Dx::tuned(|_| {}).await;
+        // The finder's folder: a `claude` that runs the program inside (`claude_inside`'s
+        // script), for starts with no sandbox.
+        shell_script(
+            &dx.root().join("tools").join("claude"),
+            &format!(
+                "exec '{}' \"$@\"",
+                dx.root().join("claude-inside").display()
+            ),
+        );
+        for name in names {
+            let dir = dx.root().join("repos").join(name);
+            init_scratch_repo(&dx.root().join("git-home"), &dir);
+            let repo = dx
+                .svc
+                .add_repo(&dir, AddSourceControl::Git)
+                .await
+                .unwrap_or_else(|e| panic!("could not add {name}: {e}"));
+            if *name == "shop-meta" {
+                let meta = FeedbackSettings {
+                    meta_repo_id: Some(repo.id),
+                };
+                dx.store
+                    .set_setting("feedback", &meta)
+                    .await
+                    .unwrap_or_else(|e| panic!("META was not set: {e}"));
+            }
+            dx.more.push(repo);
+        }
+        dx
+    }
+
     /// A world whose adapter's configuration `tune` changed.
     async fn tuned(tune: impl FnOnce(&mut SbxConfig)) -> Dx {
         // The log is captured from here on, whatever this test does.
@@ -4921,15 +4987,16 @@ impl Dx {
             store: store.clone(),
             bus: bus.clone(),
             deltas: DeltaHub::new(),
-            harness,
+            harness: harness.clone(),
             paths: paths.clone(),
             quiet_after: Duration::from_secs(3600),
-            tasks,
+            tasks: tasks.clone(),
             repo_coord,
             limits: None,
             programs: Some(programs),
             agent_env: Some(Arc::new(DxEnv(values_of(&mark_of(&root))))),
         });
+        let intents = intents_over(&svc, &store, &bus, harness, &paths, tasks);
         let (repo, plain) = add_repos(&svc, &root).await;
         let dx = Dx {
             dir,
@@ -4937,9 +5004,11 @@ impl Dx {
             paths,
             bus,
             svc,
+            intents,
             sbx,
             repo,
             plain,
+            more: Vec::new(),
             locks,
             live: Mutex::new(None),
         };
@@ -4949,6 +5018,11 @@ impl Dx {
 
     /// `GH_TOKEN` is injected for `api.github.com` as a bearer.
     async fn save_routes(&self) {
+        self.save_defaults(None).await;
+    }
+
+    /// The defaults of [`Dx::save_routes`], with `default` as the default sandbox.
+    async fn save_defaults(&self, default: Option<SandboxKind>) {
         let route = SecretRoute {
             variable: "GH_TOKEN".to_owned(),
             kind: RouteKind::Inject,
@@ -4958,6 +5032,7 @@ impl Dx {
         let defaults = AgentDefaults {
             isolation: IsolationSettings {
                 sandbox: SandboxSettings {
+                    default,
                     routes: vec![route],
                     ..SandboxSettings::default()
                 },
@@ -4969,6 +5044,106 @@ impl Dx {
             .set_setting("agent_defaults", &defaults)
             .await
             .unwrap_or_else(|e| panic!("could not save the defaults: {e}"));
+    }
+
+    /// Docker Sandboxes is the default sandbox of new agents and intents' starts.
+    async fn docker_default(&self) {
+        self.save_defaults(Some(SandboxKind::DockerSandboxes)).await;
+    }
+
+    /// No sandbox is the default.
+    async fn no_default(&self) {
+        self.save_defaults(None).await;
+    }
+
+    /// The repository [`Dx::with_repos`] added as `repos/<name>`.
+    fn repo_named(&self, name: &str) -> Repo {
+        let dir = self.root().join("repos").join(name);
+        self.more
+            .iter()
+            .find(|repo| repo.path == dir)
+            .cloned()
+            .unwrap_or_else(|| panic!("no repository {name}"))
+    }
+
+    /// The real git in the repository `repos/<name>`.
+    fn git_at(&self, name: &str, args: &[&str]) -> String {
+        let dir = self.root().join("repos").join(name);
+        scratch_git(&self.root().join("git-home"), &dir, args)
+    }
+
+    /// An intent on `primary` naming `more`, made as a person makes one, then given the slug
+    /// `fix-login` and moved to `Complete` as polish and review would.
+    async fn intent_of(&self, primary: &Repo, more: &[Repo]) -> Intent {
+        let made = self
+            .intents
+            .create(CreateIntentRequest {
+                kind: None,
+                repo_id: Some(primary.id),
+                seed: SeedInput::Text("fix the login".into()),
+                more_repo_ids: more.iter().map(|repo| repo.id).collect(),
+            })
+            .await
+            .unwrap_or_else(|e| panic!("the intent was not made: {e:?}"));
+        let mut intent = self
+            .store
+            .get_intent(made.id)
+            .await
+            .unwrap_or_else(|e| panic!("the intent could not be read: {e:?}"))
+            .unwrap_or_else(|| panic!("no intent"));
+        intent.slug = "fix-login".into();
+        intent.phase = Phase::Review;
+        intent.state = IntentState::Complete;
+        self.store
+            .save_intent(&intent)
+            .await
+            .unwrap_or_else(|e| panic!("the intent was not saved: {e:?}"));
+        intent
+    }
+
+    /// `intents.start(id)`, and its agent read back. The start's own git (a set made on this
+    /// computer) runs through the tests' wrapper, kept from the system's and the user's
+    /// configuration; the rest of this binary runs the daemon's own git, which the wrapper
+    /// would change for every test if it were set for the process.
+    async fn start(&self, id: IntentId) -> Agent {
+        let wrapper = common::sets::daemon_git_wrapper().to_path_buf();
+        let started = smithagents_server::git::with_git_program(wrapper, self.intents.start(id))
+            .await
+            .unwrap_or_else(|e| panic!("the intent did not start: {e:?} {e}"));
+        let agent = started
+            .agent_id
+            .unwrap_or_else(|| panic!("the intent started with no agent"));
+        self.store
+            .get_agent(agent)
+            .await
+            .unwrap_or_else(|e| panic!("the agent was not read: {e:?}"))
+            .unwrap_or_else(|| panic!("no agent {agent}"))
+    }
+
+    /// Leaves the intent `id` as a failed start leaves it, so it can be started again: once
+    /// `agent`'s first turn is over, the intent saved `Complete` with no agent. The agent is
+    /// left as it is.
+    async fn as_startable_again(&self, id: IntentId, agent: &Agent) {
+        tokio::time::timeout(PATIENCE, async {
+            while self.svc.turn_in_flight(agent.id) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the agent's turn did not end"));
+        let mut intent = self
+            .store
+            .get_intent(id)
+            .await
+            .unwrap_or_else(|e| panic!("the intent was not read: {e:?}"))
+            .unwrap_or_else(|| panic!("no intent {id}"));
+        intent.state = IntentState::Complete;
+        intent.agent_id = None;
+        intent.sent_at = None;
+        self.store
+            .save_intent(&intent)
+            .await
+            .unwrap_or_else(|e| panic!("the intent was not saved: {e:?}"));
     }
 
     fn root(&self) -> &Path {
@@ -7293,4 +7468,240 @@ async fn a_refused_close_removes_nothing() {
         .git(&["for-each-ref", &format!("refs/sandboxes/{name}/")])
         .is_empty());
     assert!(state::read(&dx.paths, agent.id).await.is_some());
+}
+
+// A Docker Sandboxes worktree agent gets the whole set: a clone of each other repository in
+// its sandbox, a row of each with no path, and a brief that names each clone.
+
+#[tokio::test]
+async fn a_docker_sandboxes_chat_agent_gets_a_copy_of_every_repository_in_its_sandbox() {
+    let dx = Dx::with_repos(&["shop-api", "shop-meta"]).await;
+    let agent = dx
+        .create_worktree_agent()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(agent.has_set);
+    let names: Vec<_> = agent
+        .working_copies
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect();
+    let primary = repo_folder_name(&dx.repo.path);
+    assert_eq!(names, [primary.as_str(), "shop-api", "shop-meta"]);
+    let ws = agent
+        .work_session_id
+        .unwrap_or_else(|| panic!("no session"));
+    let rows = dx
+        .store
+        .live_copies(UnitKey::Session(ws))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        assert_eq!((row.path, row.git_entry), (None, None));
+    }
+    assert_eq!(agent.worktree_path, dx.paths.sandbox_agent_dir(agent.id));
+    assert_eq!(
+        dx.store
+            .agent_start_copy(agent.id)
+            .await
+            .unwrap_or_else(|e| panic!("{e}")),
+        None
+    );
+    let branch = agent.branch.clone().unwrap_or_else(|| panic!("no branch"));
+    let clones = dx.sbx.repos_of(&dx.sandbox_name(agent.id));
+    for name in ["shop-api", "shop-meta"] {
+        assert_eq!(
+            dx.git_at(name, &["branch", "--list", &branch])
+                .trim_start_matches(['*', ' ']),
+            branch
+        );
+        assert!(clones.join(name).is_dir(), "{name}");
+    }
+    let append = dx
+        .store
+        .agent_system_prompt_append(agent.id)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("no append"));
+    assert!(append.starts_with("You work in "), "{append}");
+    assert!(
+        append.contains(&format!(
+            "shop-api at /home/agent/repos/shop-api (branch {branch}, from main)"
+        )),
+        "{append}"
+    );
+}
+
+#[tokio::test]
+async fn a_docker_sandboxes_intent_start_gets_its_set_and_its_brief() {
+    let dx = Dx::with_repos(&["shop-api", "shop-meta"]).await;
+    dx.docker_default().await;
+    let intent = dx.intent_of(&dx.repo, &[dx.repo_named("shop-api")]).await;
+    let agent = dx.start(intent.id).await;
+    let rows = dx
+        .store
+        .live_copies(UnitKey::Intent(intent.id))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
+    let primary = repo_folder_name(&dx.repo.path);
+    assert_eq!(names, [primary.as_str(), "shop-api", "shop-meta"]);
+    assert!(rows
+        .iter()
+        .all(|r| r.path.is_none() && Some(r.branch.as_str()) == agent.branch.as_deref()));
+    let append = dx
+        .store
+        .agent_system_prompt_append(agent.id)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("no append"));
+    assert!(
+        append.starts_with("You work in ")
+            && append.contains("a copy of this intent's own repository made for you"),
+        "{append}"
+    );
+}
+
+#[tokio::test]
+async fn a_docker_sandboxes_start_on_a_unit_with_copies_here_is_refused() {
+    let dx = Dx::with_repos(&["shop-api"]).await;
+    let intent = dx.intent_of(&dx.repo, &[dx.repo_named("shop-api")]).await;
+    let first = dx.start(intent.id).await; // a worktree agent: its copies are on this computer
+    dx.as_startable_again(intent.id, &first).await;
+    dx.svc
+        .close_agent(first.id)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    dx.docker_default().await;
+    let creates_before = dx.sbx.calls_named("create").len();
+
+    let refused = dx
+        .intents
+        .start(intent.id)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("the start was not refused"));
+
+    // The wire's code, as the API maps it (`IntentError::code` says `service_error` for
+    // every refusal of the agent service).
+    assert_eq!(
+        refused.status_and_code(),
+        (StatusCode::CONFLICT, "branch_exists")
+    );
+    assert_eq!(refused.to_string(), "This intent has working copies on this computer that hold its branches, so a sandbox's commits could not be put on them. Start it without Docker Sandboxes, or make a new intent.");
+    assert_eq!(dx.sbx.calls_named("create").len(), creates_before);
+}
+
+#[tokio::test]
+async fn a_docker_sandboxes_set_with_a_colon_in_a_copy_s_name_is_refused_by_name() {
+    let dx = Dx::with_repos(&["shop:api"]).await;
+    let refused = dx
+        .create_worktree_agent()
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("the agent was made"));
+    let ServiceError::Set(refusal) = refused else {
+        panic!("not a set's refusal: {refused:?}")
+    };
+    assert_eq!(refusal.code.code(), "repository_unusable");
+    assert_eq!(refusal.sentence, "shop:api cannot be worked on in Docker Sandboxes: its working copy's name has a colon, which Docker Sandboxes cannot be given.");
+    assert!(dx.sbx.calls_named("create").is_empty());
+    assert!(dx
+        .store
+        .list_agents(true)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .is_empty());
+    assert_eq!(dx.git_at("shop:api", &["branch", "--list", "agent/*"]), "");
+}
+
+#[tokio::test]
+async fn a_failed_sandbox_making_takes_back_every_branch_it_made() {
+    let dx = Dx::with_repos(&["shop-api", "shop-meta"]).await;
+    dx.sbx.set("create-exit", "1");
+    let refused = dx.create_worktree_agent().await;
+    assert!(refused.is_err());
+    assert!(dx
+        .store
+        .list_agents(true)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .is_empty());
+    for name in ["shop-api", "shop-meta"] {
+        assert_eq!(
+            dx.git_at(name, &["branch", "--list", "agent/*"]),
+            "",
+            "{name}"
+        );
+    }
+    assert_eq!(dx.git(&["branch", "--list", "agent/*"]), "");
+}
+
+#[tokio::test]
+async fn a_later_worktree_start_makes_the_set_again_on_this_computer() {
+    let dx = Dx::with_repos(&["shop-api"]).await;
+    dx.docker_default().await;
+    let intent = dx.intent_of(&dx.repo, &[dx.repo_named("shop-api")]).await;
+    let boxed = dx.start(intent.id).await;
+    dx.as_startable_again(intent.id, &boxed).await;
+    dx.svc
+        .close_agent(boxed.id)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    dx.no_default().await;
+
+    let here = dx.start(intent.id).await;
+
+    let rows = dx
+        .store
+        .live_copies(UnitKey::Intent(intent.id))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(rows.iter().all(|r| r.path.is_some()), "{rows:?}");
+    assert!(here.worktree_path.join("shop-api").join(".git").exists());
+    assert_eq!(here.branch, boxed.branch);
+}
+
+#[tokio::test]
+async fn a_start_while_the_sandbox_agent_is_open_is_refused_and_its_rows_stay_live() {
+    let dx = Dx::with_repos(&["shop-api"]).await;
+    dx.docker_default().await;
+    let intent = dx.intent_of(&dx.repo, &[dx.repo_named("shop-api")]).await;
+    let boxed = dx.start(intent.id).await;
+    dx.as_startable_again(intent.id, &boxed).await;
+    dx.no_default().await;
+
+    let refused = dx
+        .intents
+        .start(intent.id)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("the start was not refused"));
+
+    assert!(
+        refused
+            .to_string()
+            .contains("is already attached to this intent; close it to start again"),
+        "{refused}"
+    );
+    let rows = dx
+        .store
+        .live_copies(UnitKey::Intent(intent.id))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| r.path.is_none()));
+    assert_eq!(
+        dx.git_at("shop-api", &["worktree", "list", "--porcelain"])
+            .matches("worktree ")
+            .count(),
+        1
+    );
+    assert!(dx
+        .store
+        .get_agent(boxed.id)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .is_some());
 }

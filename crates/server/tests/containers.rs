@@ -3405,7 +3405,9 @@ async fn a_container_intent_s_branch_passes_over_a_live_copy_s_branch() {
         id: WorkingCopyId::new(),
         repo_id: repo.id,
         name: "repo".into(),
-        path: PathBuf::from("/path/to/home/worktrees/session-x/worktree/repo"),
+        path: Some(PathBuf::from(
+            "/path/to/home/worktrees/session-x/worktree/repo",
+        )),
         branch: "intent/fix-login".into(),
         base: "main".into(),
         git_entry: None,

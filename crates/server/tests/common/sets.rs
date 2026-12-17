@@ -41,8 +41,20 @@ use super::{scratch_git, scratch_repo};
 /// its tasks. The daemon's git is set once for the process; when something set it first,
 /// every call panics.
 pub fn daemon_git() {
+    let wrapper = daemon_git_wrapper();
+    git::set_program(wrapper.to_path_buf());
+    assert!(
+        git::program_file().as_deref() == Some(wrapper),
+        "the daemon's git is not the tests' wrapper: something set it first"
+    );
+}
+
+/// [`daemon_git`]'s wrapper, written once per binary and set as nothing: for a test binary
+/// whose other tests run the daemon's own git, to be given to one test's task alone
+/// (`with_git_program`).
+pub fn daemon_git_wrapper() -> &'static Path {
     static WRAPPER: OnceLock<PathBuf> = OnceLock::new();
-    let wrapper = WRAPPER.get_or_init(|| {
+    WRAPPER.get_or_init(|| {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("daemon-git-{}", env!("CARGO_CRATE_NAME")));
         std::fs::create_dir_all(dir.join("home/.config"))
@@ -59,14 +71,8 @@ pub fn daemon_git() {
             home = home.display(),
             real = real.display(),
         );
-        let wrapper = smithagents_test_support::shell_script(&dir.join("git"), &body);
-        git::set_program(wrapper.clone());
-        wrapper
-    });
-    assert!(
-        git::program_file().as_deref() == Some(wrapper.as_path()),
-        "the daemon's git is not the tests' wrapper: something set it first"
-    );
+        smithagents_test_support::shell_script(&dir.join("git"), &body)
+    })
 }
 
 /// A polish runner that only records the passes it is asked to start.

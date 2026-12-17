@@ -1,0 +1,433 @@
+//! A Docker Sandboxes worktree agent with a set: each repository of the set
+//! is cloned inside its sandbox, so nothing of the set is made on this
+//! computer but each repository's branch and the agent's empty folder. Its
+//! rows have no path and no git entry.
+
+use chrono::Utc;
+use smithagents_core::agent::{Agent, AgentState, Isolation, MAX_BRANCH_BYTES};
+use smithagents_core::ids::WorkingCopyId;
+use smithagents_core::intent::Intent;
+use smithagents_core::sandbox::SandboxKind;
+
+use super::containers::DAEMON_STOPPING;
+use super::sandboxes::{left_to_the_sweep, prepare_sandbox, sandboxed_join_failed, NewSandbox};
+use super::sets::{
+    copies_once_saved, copy_refused, members_of, plan_failed, stored_names, CopyPlace, Cut, Held,
+    IntentCopy, Planned, SetPlan,
+};
+use super::{AgentService, CreateAgentOptions, ServiceError};
+use crate::brief::sandbox_session_append;
+use crate::git::{self, GitError, HostGit};
+use crate::paths::ensure_private_dir;
+use crate::sandbox::service::does_not_guard;
+use crate::sandbox::{OtherRepo, SandboxCode, SandboxRefusal};
+use crate::store::{NewCopy, UnitKey};
+use crate::working_copies::{
+    copy_names, sandbox_copy_name_refused, sandbox_over_host_copies, UnitKind,
+};
+
+/// A branch a Docker Sandboxes set's making made on this computer: the
+/// member it was made in (its place in the set) and the commit it was made at.
+struct MadeBranch {
+    at: usize,
+    commit: String,
+}
+
+impl AgentService {
+    /// The set of a Docker Sandboxes start of `intent`: as `plan_intent_set`, but nothing of
+    /// this computer is a copy's place: a live row whose folder is here refuses
+    /// (`sandbox_over_host_copies`); any other live row is made again (`Remake`); each member is
+    /// `Cut::OnBranch` when this computer has the unit's branch, else `Cut::FromStart`. A copy
+    /// name with `:` refuses (`sandbox_copy_name_refused`) before git runs. `None`: the set
+    /// would hold the primary alone, and the start is a sandbox's own copy as before sets.
+    ///
+    /// # Errors
+    ///
+    /// As `plan_intent_set`, and those two refusals.
+    pub(crate) async fn plan_sandbox_intent_set(
+        &self,
+        intent: &Intent,
+        primary: &smithagents_core::agent::Repo,
+        base: Option<&str>,
+    ) -> Result<Option<SetPlan>, ServiceError> {
+        let unit = UnitKey::Intent(intent.id);
+        let (members, meta_id) = self.intent_set_members(intent, primary).await?;
+        if members.len() < 2 {
+            return Ok(None);
+        }
+        let rows = self.inner.store.copies_of_unit(unit).await?;
+        let names = copy_names(&members, &stored_names(&rows));
+        refuse_colon_names(names.iter().map(String::as_str))?;
+        let pairs: Vec<(&str, &smithagents_core::agent::Repo)> = members
+            .iter()
+            .zip(&names)
+            .map(|(member, name)| (name.as_str(), &member.repo))
+            .collect();
+        self.inner
+            .repo_coord
+            .with_create_lock(|| self.check_set_repos(UnitKind::Intent, &pairs))
+            .await?;
+        let from_base = base.is_some();
+        let branch = self
+            .unit_branch_of(intent, &members, &names, from_base)
+            .await?;
+        let live: Vec<_> = rows.iter().filter(|row| row.removed_at.is_none()).collect();
+        for row in &live {
+            if let Some(path) = &row.path {
+                let gone = matches!(
+                    tokio::fs::symlink_metadata(path).await,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound
+                );
+                if !gone {
+                    let refused = ServiceError::Set(sandbox_over_host_copies());
+                    tracing::debug!(intent_id = %intent.id, "{}", refused.logged());
+                    return Err(refused);
+                }
+            }
+        }
+        let mut next_ord = rows
+            .iter()
+            .map(|row| row.ord)
+            .max()
+            .map_or(0, |ord| ord.saturating_add(1));
+        let mut planned = Vec::with_capacity(members.len());
+        for (at, (member, name)) in members.iter().zip(&names).enumerate() {
+            let primary_base = base.filter(|_| at == 0);
+            let passes = primary_base.is_some();
+            let cut = match git::branch_exists(&member.repo.path, &branch).await {
+                Ok(true) => Cut::OnBranch,
+                Ok(false) => Cut::FromStart,
+                Err(e) => return Err(plan_failed(intent, name, passes, e)),
+            };
+            let row = live.iter().find(|row| row.repo_id == member.repo.id);
+            let place = match row {
+                Some(row) => CopyPlace::Remake((*row).clone(), cut),
+                None => CopyPlace::New(cut),
+            };
+            let copy = IntentCopy {
+                repo: member.repo.clone(),
+                name: name.clone(),
+                place,
+                base: primary_base,
+            };
+            planned.push(copy.planned(&mut next_ord));
+        }
+        let meta = members
+            .iter()
+            .zip(&names)
+            .find(|(member, _)| member.meta && !member.primary)
+            .map(|(_, name)| name.clone());
+        let left_out_meta = meta_id.filter(|id| !members.iter().any(|m| m.repo.id == *id));
+        Ok(Some(SetPlan {
+            unit: Some(unit),
+            branch: Some(branch),
+            members: planned,
+            outside: Vec::new(),
+            meta,
+            left_out_meta,
+            left_out: 0,
+        }))
+    }
+
+    /// Makes a Docker Sandboxes agent with `plan`'s set: the name held; each member's branch
+    /// made on this computer at its start (`HostGit`, one repository's lock at a time) or read
+    /// where it is; the agent's empty folder; the sandbox prepared with the others; then the
+    /// agent, its session and one row per member with no path and no entry, each made-again
+    /// row marked removed, in one transaction. A failure takes back the sandbox, the branches
+    /// it made while they still point where they were made, and the folder. With no sandbox
+    /// asked for in `opts`, the set is made on this computer ([`Self::make_set_agent`]).
+    ///
+    /// # Errors
+    ///
+    /// The sandbox's refusals, a set's refusals, the store's.
+    pub(crate) async fn make_sandbox_set_agent(
+        &self,
+        plan: SetPlan,
+        opts: CreateAgentOptions,
+    ) -> Result<Agent, ServiceError> {
+        let Some(primary) = plan.members.first() else {
+            return Err(ServiceError::RepoNotFound);
+        };
+        match self.check_sandbox_of(primary.repo.id, &opts).await? {
+            Some(new) => self.create_sandbox_set_agent(plan, opts, new).await,
+            None => self.make_set_agent(plan, opts).await,
+        }
+    }
+
+    /// [`Self::make_sandbox_set_agent`] once the sandbox is checked, in a task of its own, so
+    /// a request that is dropped cannot leave a sandbox or a branch with no row.
+    pub(super) async fn create_sandbox_set_agent(
+        &self,
+        plan: SetPlan,
+        opts: CreateAgentOptions,
+        new: NewSandbox,
+    ) -> Result<Agent, ServiceError> {
+        let service = self.clone();
+        tokio::spawn(async move { service.make_in_sandbox(plan, opts, new).await })
+            .await
+            .unwrap_or_else(sandboxed_join_failed)
+    }
+
+    /// The making itself; on a failure, what it made on this computer is taken back once the
+    /// sandbox is (by [`Self::branch_and_prepare`]).
+    async fn make_in_sandbox(
+        &self,
+        plan: SetPlan,
+        opts: CreateAgentOptions,
+        new: NewSandbox,
+    ) -> Result<Agent, ServiceError> {
+        let held = self.reserve_set_agent(&plan).await?;
+        let mut made = Vec::new();
+        let created = self
+            .branch_and_prepare(&plan, &opts, &new, &held, &mut made)
+            .await;
+        if created.is_err() {
+            self.take_back_sandbox_set(&plan, &held, &made).await;
+        }
+        created
+    }
+
+    /// Each member's branch, the agent's folder, the provider's guard, the sweep's wait, the
+    /// stop check and the sandbox prepared with the others; then the agent saved. A failure
+    /// once the sandbox is prepared asks the tool to remove it (else leaves it to the sweep).
+    async fn branch_and_prepare(
+        &self,
+        plan: &SetPlan,
+        opts: &CreateAgentOptions,
+        new: &NewSandbox,
+        held: &Held,
+        made: &mut Vec<MadeBranch>,
+    ) -> Result<Agent, ServiceError> {
+        let Some(primary) = plan.members.first() else {
+            return Err(ServiceError::RepoNotFound);
+        };
+        let mut starts = Vec::with_capacity(plan.members.len());
+        for (at, member) in plan.members.iter().enumerate() {
+            starts.push(self.branch_of_member(member, at, held, made).await?);
+        }
+        let paths = &self.inner.paths;
+        let folder = paths.sandbox_agent_dir(held.id);
+        ensure_private_dir(&paths.sandboxes_dir())
+            .and_then(|()| ensure_private_dir(&folder))
+            .map_err(|e| ServiceError::Git(GitError::Io(e)))?;
+        let agent = Agent {
+            id: held.id,
+            name: held.name.clone(),
+            color: held.color,
+            repo_id: primary.repo.id,
+            isolation: Isolation::Worktree,
+            worktree_path: folder,
+            branch: Some(held.branch.clone()),
+            harness_session_id: None,
+            state: AgentState::Idle,
+            created_at: Utc::now(),
+            closed_at: None,
+            intent_id: opts.intent_id,
+            program: opts.program,
+            delivery: None,
+            sandbox: Some(new.sandbox),
+            model: None,
+            effort: None,
+            work_session_id: match held.unit {
+                UnitKey::Session(id) => Some(id),
+                UnitKey::Intent(_) => None,
+            },
+            working_copies: Vec::new(),
+            has_set: true,
+        };
+        if !new.ready.provider.guards.contains(&agent.isolation) {
+            let sentence = does_not_guard(new.sandbox.provider, agent.isolation);
+            return Err(sandbox_refused(SandboxCode::Unavailable, sentence));
+        }
+        // A sandbox being made must not meet the start sweep.
+        self.after_sandbox_sweep().await;
+        // The tool's own making can take minutes: not begun once the daemon stops.
+        if self.inner.tasks.token().is_cancelled() {
+            let sentence = DAEMON_STOPPING.to_owned();
+            return Err(sandbox_refused(SandboxCode::Unavailable, sentence));
+        }
+        let others = plan
+            .members
+            .iter()
+            .zip(&starts)
+            .skip(1)
+            .map(|(member, start)| OtherRepo {
+                name: member.name.clone(),
+                repository: member.repo.path.clone(),
+                branch: held.branch.clone(),
+                start: start.clone(),
+            })
+            .collect();
+        let prepared = prepare_sandbox(new, &agent, &primary.repo.path, others).await?;
+        match self.save_sandbox_set_agent(plan, opts, held, &agent).await {
+            Ok(copies) => Ok(self.publish_created(agent, copies).await),
+            Err(e) => {
+                if new.ready.adapter.remove(&prepared, true).await.is_err() {
+                    left_to_the_sweep(agent.id, new.sandbox.provider);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// The commit `member`'s branch starts at on this computer, under its repository's git
+    /// lock alone (given back before the next member's is taken). `Cut::FromStart`: the
+    /// branch made at the commit `member.start` names, and recorded in `made`; one already
+    /// there is `branch_exists`. `Cut::OnBranch`: the branch read as it is, never made.
+    async fn branch_of_member(
+        &self,
+        member: &Planned,
+        at: usize,
+        held: &Held,
+        made: &mut Vec<MadeBranch>,
+    ) -> Result<String, ServiceError> {
+        self.unless_stopping(held.id)?;
+        let _git = self.git_lock_or_stop(&member.repo, held.id).await?;
+        let host = HostGit::open(&member.repo.path, None).await.map_err(|e| {
+            let label = SandboxKind::DockerSandboxes.label();
+            let sentence = format!("{label} could not set up this agent: {}.", e.line());
+            sandbox_refused(SandboxCode::SetupFailed, sentence)
+        })?;
+        let branch = held.branch.as_str();
+        if branch.len() > MAX_BRANCH_BYTES || !host.valid_branch_name(branch).await? {
+            return Err(ServiceError::InvalidBranch);
+        }
+        let on_branch = matches!(
+            member.place,
+            CopyPlace::New(Cut::OnBranch)
+                | CopyPlace::Remake(_, Cut::OnBranch)
+                | CopyPlace::Reuse(_)
+                | CopyPlace::Adopt
+        );
+        let refused = |e: GitError| copy_refused(member, held, e);
+        let there = host.branch_commit(branch).await.map_err(refused)?;
+        if on_branch {
+            return there.ok_or_else(|| refused(GitError::Failed { status: None }));
+        }
+        if there.is_some() {
+            return Err(refused(GitError::BranchExists(branch.to_owned())));
+        }
+        let commit = host.commit_of(&member.start).await.map_err(|e| match e {
+            GitError::Failed { .. } if member.git_error_passes => ServiceError::BranchNotFound,
+            e => refused(e),
+        })?;
+        host.create_branch(branch, &commit).await.map_err(refused)?;
+        made.push(MadeBranch {
+            at,
+            commit: commit.clone(),
+        });
+        Ok(commit)
+    }
+
+    /// Under the creation lock: the repositories checked again, then the agent saved with its
+    /// append, its unit's rows (one per member, no path, no entry) and each made-again row
+    /// marked removed, in one transaction. Answers the copies the agent is published with.
+    async fn save_sandbox_set_agent(
+        &self,
+        plan: &SetPlan,
+        opts: &CreateAgentOptions,
+        held: &Held,
+        agent: &Agent,
+    ) -> Result<Vec<smithagents_core::agent::AgentCopy>, ServiceError> {
+        let rows: Vec<NewCopy> = plan
+            .members
+            .iter()
+            .map(|member| NewCopy {
+                id: WorkingCopyId::new(),
+                repo_id: member.repo.id,
+                name: member.name.clone(),
+                path: None,
+                branch: held.branch.clone(),
+                base: member.base.clone(),
+                git_entry: None,
+                ord: member.ord,
+            })
+            .collect();
+        let removed: Vec<WorkingCopyId> = plan
+            .members
+            .iter()
+            .filter_map(|member| match &member.place {
+                CopyPlace::Remake(old, _) => Some(old.id),
+                _ => None,
+            })
+            .collect();
+        let append = match held.unit {
+            UnitKey::Session(_) => plan.members.first().map(|primary| {
+                let repository = primary.repo.path.display().to_string();
+                sandbox_session_append(&repository, &plan.brief(&held.branch))
+            }),
+            UnitKey::Intent(_) => opts.system_prompt_append.clone(),
+        };
+        self.inner
+            .repo_coord
+            .with_create_lock(|| async {
+                self.check_set_repos(plan.kind(), &members_of(plan)).await?;
+                self.inner
+                    .store
+                    .insert_agent_with_copies(agent, append.as_deref(), &rows, &removed)
+                    .await?;
+                Ok::<(), ServiceError>(())
+            })
+            .await?;
+        Ok(copies_once_saved(plan, &rows))
+    }
+
+    /// Takes back, newest first and each under its repository's git lock alone, each branch
+    /// this making made while it still points at the commit it was made at; then the agent's
+    /// folder while it is empty. Logs codes only.
+    async fn take_back_sandbox_set(&self, plan: &SetPlan, held: &Held, made: &[MadeBranch]) {
+        for branch in made.iter().rev() {
+            let Some(member) = plan.members.get(branch.at) else {
+                continue;
+            };
+            let _git = self.inner.repo_coord.git_lock_of(&member.repo).await;
+            delete_made_branch(&member.repo.path, held, &branch.commit).await;
+        }
+        let folder = self.inner.paths.sandbox_agent_dir(held.id);
+        if let Err(e) = tokio::fs::remove_dir(&folder).await {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(agent_id = %held.id, kind = ?e.kind(), "could not remove the folder of an unsaved agent");
+            }
+        }
+    }
+}
+
+/// Deletes `held`'s branch in the repository at `repository` while it still points at
+/// `commit`, where this making made it; the caller holds the repository's git lock. Logs
+/// codes only.
+async fn delete_made_branch(repository: &std::path::Path, held: &Held, commit: &str) {
+    let host = match HostGit::open(repository, None).await {
+        Ok(host) => host,
+        Err(e) => {
+            tracing::warn!(agent_id = %held.id, "a branch of an unsaved agent was left: {}", e.line());
+            return;
+        }
+    };
+    if let Err(e) = host.delete_branch_at(&held.branch, commit).await {
+        let logged = ServiceError::Git(e).logged().into_owned();
+        tracing::warn!(agent_id = %held.id, "could not delete a branch of an unsaved agent: {logged}");
+    }
+}
+
+/// The refusal of a Docker Sandboxes set holding a copy named with `:`, the first one named,
+/// logged by its code.
+///
+/// # Errors
+///
+/// That refusal.
+pub(super) fn refuse_colon_names<'a>(
+    mut names: impl Iterator<Item = &'a str>,
+) -> Result<(), ServiceError> {
+    match names.find(|name| name.contains(':')) {
+        Some(name) => {
+            let refused = ServiceError::Set(sandbox_copy_name_refused(name));
+            tracing::debug!("{}", refused.logged());
+            Err(refused)
+        }
+        None => Ok(()),
+    }
+}
+
+fn sandbox_refused(code: SandboxCode, sentence: String) -> ServiceError {
+    ServiceError::Sandbox(SandboxRefusal { code, sentence })
+}

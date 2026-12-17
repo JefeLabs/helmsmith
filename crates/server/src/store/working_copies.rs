@@ -58,7 +58,8 @@ pub struct NewCopy {
     pub repo_id: RepoId,
     /// Its folder's name in the unit's `worktree/` folder.
     pub name: String,
-    pub path: PathBuf,
+    /// Its folder as made; `None` for a copy inside a sandbox, stored as null.
+    pub path: Option<PathBuf>,
     pub branch: String,
     /// The branch its changes are counted against.
     pub base: String,
@@ -296,7 +297,11 @@ pub(crate) async fn insert_copies_in(
         .bind(session_id.as_deref())
         .bind(copy.repo_id.to_string())
         .bind(&copy.name)
-        .bind(copy.path.to_string_lossy().into_owned())
+        .bind(
+            copy.path
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned()),
+        )
         .bind(&copy.branch)
         .bind(&copy.base)
         .bind(copy.ord)

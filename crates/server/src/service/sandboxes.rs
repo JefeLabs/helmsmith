@@ -33,8 +33,8 @@ use crate::sandbox::record::{keep, log_kept, TurnNotes};
 use crate::sandbox::routes::{route_table, RouteTable};
 use crate::sandbox::service::{does_not_guard, not_provided, ReadySandbox};
 use crate::sandbox::{
-    MadeWith, SandboxCode, SandboxRefusal, SandboxRun, SandboxTurnEnd, SandboxedAgent, ToolRecord,
-    Undelivered, CANNOT_ASK,
+    MadeWith, OtherRepo, SandboxCode, SandboxRefusal, SandboxRun, SandboxTurnEnd, SandboxedAgent,
+    ToolRecord, Undelivered, CANNOT_ASK,
 };
 use crate::secrets::{AgentEnv, Masker};
 use crate::store::NewSandboxRecord;
@@ -382,7 +382,7 @@ impl AgentService {
                 DAEMON_STOPPING.to_owned(),
             ));
         }
-        let prepared = match prepare_sandbox(&new, &agent, &repository.path).await {
+        let prepared = match prepare_sandbox(&new, &agent, &repository.path, Vec::new()).await {
             Ok(prepared) => prepared,
             Err(e) => {
                 self.take_back_unsaved(&repository.path, &agent, base, own_copy)
@@ -928,7 +928,7 @@ impl AgentService {
 
     /// Answers once the daemon's start sweep of the sandbox tools is over
     /// (at once when none was begun, or no sandbox service is connected).
-    async fn after_sandbox_sweep(&self) {
+    pub(super) async fn after_sandbox_sweep(&self) {
         if let Some(sandboxes) = self
             .programs()
             .and_then(|programs| programs.sandboxes().cloned())
@@ -1058,26 +1058,33 @@ struct Made {
 }
 
 /// The tool's `prepare` for `agent`, whose folder or worktree is made and
-/// whose row is not yet saved: the agent as the tool will be given it to
-/// remove again if the row is not saved (what it was made with goes to
-/// `prepare` only). A refusal is the answer as the adapter gave it, and the
-/// tool leaves nothing of the agent behind.
-async fn prepare_sandbox(
+/// whose row is not yet saved, with `others`, the other repositories of its
+/// set (none for every agent but a Docker Sandboxes one with a set): the agent
+/// as the tool will be given it to remove again if the row is not saved (what
+/// it was made with and its others go to `prepare` only). A refusal is the
+/// answer as the adapter gave it, and the tool leaves nothing of the agent
+/// behind.
+pub(super) async fn prepare_sandbox(
     new: &NewSandbox,
     agent: &Agent,
     repository: &Path,
+    others: Vec<OtherRepo>,
 ) -> Result<SandboxedAgent, ServiceError> {
-    let run = sandboxed_agent(
-        agent,
-        new.sandbox,
-        repository.to_path_buf(),
-        new.ready.file.clone(),
-        new.ready.provider.fixed_env(),
-        Some(new.made_with.clone()),
-    );
+    let run = SandboxedAgent {
+        others,
+        ..sandboxed_agent(
+            agent,
+            new.sandbox,
+            repository.to_path_buf(),
+            new.ready.file.clone(),
+            new.ready.provider.fixed_env(),
+            Some(new.made_with.clone()),
+        )
+    };
     match new.ready.adapter.prepare(&run).await {
         Ok(()) => Ok(SandboxedAgent {
             made_with: None,
+            others: Vec::new(),
             ..run
         }),
         Err(refusal) => Err(ServiceError::Sandbox(refusal)),
@@ -1087,7 +1094,7 @@ async fn prepare_sandbox(
 /// What a making's task that did not return its answer ends as. A panic is
 /// raised again (it is a bug); a cancelled task (only at the runtime's
 /// shutdown) answers that the daemon is stopping.
-fn sandboxed_join_failed(e: tokio::task::JoinError) -> Result<Agent, ServiceError> {
+pub(super) fn sandboxed_join_failed(e: tokio::task::JoinError) -> Result<Agent, ServiceError> {
     match e.try_into_panic() {
         Ok(panic) => std::panic::resume_unwind(panic),
         Err(_cancelled) => Err(refused(
@@ -1124,7 +1131,7 @@ fn sandboxed_agent(
 
 /// A sandbox that could not be removed at close: logged by the agent and the
 /// tool, never by a path or the tool's sentence.
-fn left_to_the_sweep(agent: AgentId, kind: SandboxKind) {
+pub(super) fn left_to_the_sweep(agent: AgentId, kind: SandboxKind) {
     tracing::warn!(
         agent_id = %agent,
         provider = %kind.word(),

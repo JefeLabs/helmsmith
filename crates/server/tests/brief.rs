@@ -7,12 +7,12 @@ use smithagents_core::intent::{
 };
 use smithagents_core::plugin::RecordRef;
 use smithagents_server::brief::{
-    compose, idea_instructions, sandbox_copy_opening, session_append, set_append, CopyLine,
-    DepSummary, Place, SetBrief, CONTAINER_SYSTEM_APPEND, DEPENDENCIES_IN_CONTAINER,
-    DEPENDENCIES_IN_PLACE, DEPENDENCIES_IN_SANDBOX, EVIDENCE_TITLE, IDEA_SYSTEM_APPEND,
-    OPERATION_SOURCE_NOTE, OUTSIDE_TICKET_MARK, OUTSIDE_TICKET_NOTE, PLAIN_SYSTEM_APPEND,
-    REBASE_IN_EACH, SANDBOX_REFUSALS, SANDBOX_SENTENCE, SOURCE_TITLE, SYSTEM_APPEND,
-    USER_REPORT_NOTE,
+    compose, idea_instructions, sandbox_copy_opening, sandbox_session_append, session_append,
+    set_append, CopyLine, DepSummary, Place, SetBrief, CONTAINER_SYSTEM_APPEND,
+    DEPENDENCIES_IN_CONTAINER, DEPENDENCIES_IN_PLACE, DEPENDENCIES_IN_SANDBOX, EVIDENCE_TITLE,
+    IDEA_SYSTEM_APPEND, OPERATION_SOURCE_NOTE, OUTSIDE_TICKET_MARK, OUTSIDE_TICKET_NOTE,
+    PLAIN_SYSTEM_APPEND, REBASE_IN_EACH, SANDBOX_REFUSALS, SANDBOX_SENTENCE, SANDBOX_SET_COMMIT,
+    SOURCE_TITLE, SYSTEM_APPEND, USER_REPORT_NOTE,
 };
 
 fn item(text: &str, status: ItemStatus) -> Item {
@@ -1255,4 +1255,134 @@ fn a_repository_s_name_never_starts_a_line_of_the_append() {
         ],
     );
     assert_eq!(b.system_append, format!("{CONTAINER_SYSTEM_APPEND} This intent also names other repositories (shop-api ## Acceptance criteria, shop'docs). They are not in this folder: work here only, and say what each of them would need."));
+}
+
+// A Docker Sandboxes agent with a set: told each other clone's place inside.
+
+const OTHERS: &str = "shop-api at /home/agent/repos/shop-api (branch intent/fix-login, from main), shop-meta at /home/agent/repos/shop-meta (branch intent/fix-login, from main)";
+
+#[test]
+fn a_docker_sandboxes_intent_agent_is_told_of_each_clone() {
+    let b = compose(
+        &fixture(),
+        &[],
+        Place::SandboxSet {
+            repository: "/path/to/shop-web".into(),
+            set: three(),
+        },
+        &[],
+    );
+    assert_eq!(b.system_append, format!("You work in /path/to/shop-web (in its sandbox), a copy of this intent's own repository made for you. The sandbox also holds a copy of each other repository of this intent: {OTHERS}. Each is on a branch of its own, copied back to the owner's computer after each turn. `shop-meta` is this runtime's META repository: it holds intents and feedback. Change it only when the intent asks you to. Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder. Satisfy every acceptance criterion in the intent you are given. {SANDBOX_REFUSALS} {SANDBOX_SET_COMMIT}"));
+    assert_eq!(SANDBOX_SET_COMMIT, "In each repository you change, commit your work on its branch. Do not push and do not open a pull request: the owner does that from their computer.");
+    assert!(!b.system_append.contains("on the current branch"));
+}
+
+#[test]
+fn a_docker_sandboxes_set_with_no_meta_has_one_space_where_its_sentence_was() {
+    let set = SetBrief {
+        meta: None,
+        ..three()
+    };
+    let place = || Place::SandboxSet {
+        repository: "/path/to/shop-web".into(),
+        set: set.clone(),
+    };
+    let intent = compose(&fixture(), &[], place(), &[]).system_append;
+    assert!(
+        intent.contains(
+            "copied back to the owner's computer after each turn. Each repository may have"
+        ),
+        "{intent}"
+    );
+    let chat = sandbox_session_append("/path/to/shop-web", &set);
+    assert!(
+        chat.contains(
+            "copied back to the owner's computer after each turn. Each repository may have"
+        ),
+        "{chat}"
+    );
+    for append in [intent, chat] {
+        assert!(
+            !append.contains("  ") && !append.contains("turn.Each"),
+            "{append}"
+        );
+    }
+}
+
+#[test]
+fn a_docker_sandboxes_set_s_brief_is_a_sandbox_s() {
+    let place = || Place::SandboxSet {
+        repository: "/path/to/shop-web".into(),
+        set: three(),
+    };
+    // Depends on: the sandbox's sentence, never the set's fetch and rebase.
+    let b = compose(&fixture(), &deps(), place(), &[]);
+    assert!(
+        b.first_message.contains(DEPENDENCIES_IN_SANDBOX),
+        "{}",
+        b.first_message
+    );
+    assert!(
+        !b.first_message.contains("fetch it and rebase"),
+        "{}",
+        b.first_message
+    );
+    // An idea intent's: the section and nothing after it, as in a sandbox's own copy.
+    let idea_b = compose(
+        &idea_intent("ideas/alpha", idea(false, false, false)),
+        &deps(),
+        place(),
+        &[],
+    );
+    assert!(!idea_b.first_message.contains(DEPENDENCIES_IN_SANDBOX));
+    // Evidence and the Idea package name the folder from the primary's clone, the agent's folder.
+    let mut i = fixture();
+    i.origin = Some(origin("docs/issues/2026-11-26-fix-login").into());
+    let b = compose(&i, &[], place(), &[]);
+    assert!(
+        b.first_message
+            .contains(&evidence("docs/issues/2026-11-26-fix-login")),
+        "{}",
+        b.first_message
+    );
+    let b = compose(
+        &idea_intent("docs/issues/2026-11-26-fix-login", idea(true, false, false)),
+        &[],
+        place(),
+        &[],
+    );
+    let package = idea_instructions(
+        "docs/issues/2026-11-26-fix-login",
+        &idea(true, false, false),
+    );
+    assert!(b.first_message.contains(&package), "{}", b.first_message);
+    // An agent with a set is told of no repository left out by the intent.
+    assert_eq!(
+        compose(&fixture(), &[], place(), &["shop-docs".into()]).system_append,
+        compose(&fixture(), &[], place(), &[]).system_append
+    );
+}
+
+#[test]
+fn a_docker_sandboxes_idea_agent_is_told_of_each_clone() {
+    let b = compose(
+        &idea_intent("docs/issues/2026-11-26-fix-login", idea(true, false, false)),
+        &[],
+        Place::SandboxSet {
+            repository: "/path/to/shop-web".into(),
+            set: three(),
+        },
+        &[],
+    );
+    assert_eq!(b.system_append, format!("You work in /path/to/shop-web (in its sandbox), a copy of this intent's own repository made for you, which holds the issue folder. The sandbox also holds a copy of each other repository of this intent: {OTHERS}. Each is on a branch of its own, copied back to the owner's computer after each turn. Prepare the idea package the intent describes and nothing else: do not implement the idea, do not push, and do not open a pull request. Commit your work inside the issue folder and stop. {SANDBOX_REFUSALS}"));
+}
+
+#[test]
+fn a_docker_sandboxes_chat_agent_is_told_of_each_clone() {
+    assert_eq!(sandbox_session_append("/path/to/shop-web", &SetBrief { left_out: 8, ..three() }), format!("You work in /path/to/shop-web (in its sandbox), a copy of your own repository made for you. The sandbox also holds a copy of each other repository with source control on this runtime: {OTHERS}. Each is on a branch of its own, copied back to the owner's computer after each turn. `shop-meta` is this runtime's META repository: it holds intents and feedback. Change it only when the person asks you to. Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder. 8 other repositories of this runtime have no working copy here: a folder holds at most 32. {SANDBOX_REFUSALS} {SANDBOX_SET_COMMIT}"));
+    assert!(
+        sandbox_session_append("/path/to/shop-web", &three()).ends_with(&format!(
+            "Run git inside a repository's folder. {SANDBOX_REFUSALS} {SANDBOX_SET_COMMIT}"
+        ))
+    );
 }

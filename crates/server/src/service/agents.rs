@@ -191,6 +191,27 @@ impl AgentService {
         // A sandboxed agent is made in a task of its own, and the tool's
         // set-up runs outside the creation lock.
         if let Some(new) = sandbox {
+            // A Docker Sandboxes chat agent of a repository with source
+            // control works in a session's set cloned in its sandbox, when
+            // the set holds more than its own repository.
+            if new.sandbox.provider == SandboxKind::DockerSandboxes
+                && opts.isolation == Isolation::Worktree
+            {
+                let repo = self
+                    .inner
+                    .store
+                    .get_repo(repo_id)
+                    .await?
+                    .ok_or(ServiceError::RepoNotFound)?;
+                if works_in_a_session_set(&repo, &opts, commit.as_deref()) {
+                    let plan = self.plan_session_set(repo, commit.clone()).await?;
+                    if plan.members.len() > 1 {
+                        let names = plan.members.iter().map(|m| m.name.as_str());
+                        super::sandbox_sets::refuse_colon_names(names)?;
+                        return self.create_sandbox_set_agent(plan, opts, new).await;
+                    }
+                }
+            }
             return self
                 .create_sandboxed_agent(repo_id, opts, commit, new)
                 .await;

@@ -586,6 +586,7 @@ mod error;
 mod key_source;
 mod parts;
 mod repos;
+mod sandbox_sets;
 mod sandboxes;
 mod sets;
 mod turn;

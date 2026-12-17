@@ -100,7 +100,7 @@ fn copy_at(repo: &Repo, name: &str, path: &Path, ord: i64) -> NewCopy {
         id: WorkingCopyId::new(),
         repo_id: repo.id,
         name: name.into(),
-        path: path.to_path_buf(),
+        path: Some(path.to_path_buf()),
         branch: BRANCH.into(),
         base: "main".into(),
         git_entry: None,
@@ -128,7 +128,7 @@ fn row_of(copy: &NewCopy, unit: UnitKey, at: DateTime<Utc>) -> CopyRow {
         unit,
         repo_id: copy.repo_id,
         name: copy.name.clone(),
-        path: Some(copy.path.clone()),
+        path: copy.path.clone(),
         branch: copy.branch.clone(),
         base: copy.base.clone(),
         created_at: at,
@@ -288,7 +288,7 @@ async fn a_removed_copy_leaves_the_live_ones_and_frees_its_place() {
         Some(w.later)
     );
     // Its repository and path may hold a live copy again.
-    let same_path = w.web.path.clone();
+    let same_path = w.web.path.clone().unwrap();
     w.store
         .insert_copies(
             w.unit,

@@ -45,7 +45,7 @@ async fn fx() -> Fx {
         .join(format!("worktrees/session-{session}/worktree"));
     let (web, web_row) = copy_of(&world, &worktree, "shop-web", 0).await;
     let (_, api_row) = copy_of(&world, &worktree, "shop-api", 1).await;
-    let (web_copy, api_copy) = (web_row.path.clone(), api_row.path.clone());
+    let (web_copy, api_copy) = (worktree.join("shop-web"), worktree.join("shop-api"));
     let agent = Agent {
         has_set: true,
         work_session_id: Some(session),
@@ -81,7 +81,7 @@ async fn copy_of(world: &World, worktree: &Path, name: &str, ord: i64) -> (Repo,
         id: WorkingCopyId::new(),
         repo_id: repo.id,
         name: name.into(),
-        path: copy,
+        path: Some(copy),
         branch: BRANCH.into(),
         base: "main".into(),
         git_entry: None,

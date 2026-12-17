@@ -20,6 +20,8 @@ use smithagents_core::feedback::IdeaPackage;
 use smithagents_core::intent::{Answer, Intent, IntentKind, Item, ItemStatus};
 use smithagents_core::text::line;
 
+use crate::sandbox::docker_sandboxes::others::SANDBOX_REPOS;
+
 /// Title of the section that points a feedback intent's agent at its files.
 pub const EVIDENCE_TITLE: &str = "Evidence";
 
@@ -131,6 +133,62 @@ pub enum Place {
     SandboxCopy { repository: String },
     /// A folder of working copies, the primary first.
     Set(SetBrief),
+    /// A Docker Sandboxes copy of the primary at `repository` in the sandbox, with the set's
+    /// other copies cloned beside it at /home/agent/repos/<name>.
+    SandboxSet { repository: String, set: SetBrief },
+}
+
+/// The closing sentence of a sandboxed agent with a set.
+pub const SANDBOX_SET_COMMIT: &str = "In each repository you change, commit your work on its branch. Do not push and do not open a pull request: the owner does that from their computer.";
+
+/// `{others}`: each copy of `set` after the primary as `{name} at /home/agent/repos/{name}
+/// (branch {branch}, from {base})`, joined by `, `, its name as [`name_text`] writes it.
+fn sandbox_others(set: &SetBrief) -> String {
+    let others: Vec<String> = set
+        .copies
+        .iter()
+        .skip(1)
+        .map(|c| {
+            let name = name_text(&c.name);
+            format!(
+                "{name} at {SANDBOX_REPOS}/{name} (branch {}, from {})",
+                c.branch, c.base
+            )
+        })
+        .collect();
+    others.join(", ")
+}
+
+/// `{meta_sentence}`: META's sentence with its leading space, `who` the one it names as
+/// asking ("the intent", "the person"), or nothing when the set has no META.
+fn meta_sentence(set: &SetBrief, who: &str) -> String {
+    set.meta.as_ref().map_or_else(String::new, |meta| {
+        let meta = name_text(meta);
+        format!(" `{meta}` is this runtime's META repository: it holds intents and feedback. Change it only when {who} asks you to.")
+    })
+}
+
+/// The system-prompt append of an intent's Docker Sandboxes agent that works in `set`, its
+/// primary's clone at `repository` in the sandbox: an idea intent's keeps the idea's words and
+/// ends with [`SANDBOX_REFUSALS`]; any other's ends with [`SANDBOX_SET_COMMIT`].
+fn sandbox_set_append(intent: &Intent, repository: &str, set: &SetBrief) -> String {
+    let others = sandbox_others(set);
+    if idea_of(intent).is_some() {
+        return format!("You work in {repository} (in its sandbox), a copy of this intent's own repository made for you, which holds the issue folder. The sandbox also holds a copy of each other repository of this intent: {others}. Each is on a branch of its own, copied back to the owner's computer after each turn. Prepare the idea package the intent describes and nothing else: do not implement the idea, do not push, and do not open a pull request. Commit your work inside the issue folder and stop. {SANDBOX_REFUSALS}");
+    }
+    let meta = meta_sentence(set, "the intent");
+    format!("You work in {repository} (in its sandbox), a copy of this intent's own repository made for you. The sandbox also holds a copy of each other repository of this intent: {others}. Each is on a branch of its own, copied back to the owner's computer after each turn.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder. Satisfy every acceptance criterion in the intent you are given. {SANDBOX_REFUSALS} {SANDBOX_SET_COMMIT}")
+}
+
+/// The system-prompt append of a chat agent of Docker Sandboxes that works in `set`, its
+/// primary's clone at `repository` in the sandbox, with how many repositories have no copy in
+/// it.
+#[must_use]
+pub fn sandbox_session_append(repository: &str, set: &SetBrief) -> String {
+    let others = sandbox_others(set);
+    let meta = meta_sentence(set, "the person");
+    let left_out = left_out_of_session(set);
+    format!("You work in {repository} (in its sandbox), a copy of your own repository made for you. The sandbox also holds a copy of each other repository with source control on this runtime: {others}. Each is on a branch of its own, copied back to the owner's computer after each turn.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder.{left_out} {SANDBOX_REFUSALS} {SANDBOX_SET_COMMIT}")
 }
 
 /// One working copy as a brief names it: its folder's name in the agent's
@@ -192,10 +250,7 @@ pub const REBASE_IN_EACH: &str = "Before you start: in each repository that has 
 /// The system-prompt append of an intent's agent that works in `set`.
 #[must_use]
 pub fn set_append(set: &SetBrief) -> String {
-    let meta = set.meta.as_ref().map_or_else(String::new, |meta| {
-        let meta = name_text(meta);
-        format!(" `{meta}` is this runtime's META repository: it holds intents and feedback. Change it only when the intent asks you to.")
-    });
+    let meta = meta_sentence(set, "the intent");
     format!(
         "You start in `{primary}`, the working copy of this intent's own repository. Its parent folder holds one working copy of each repository of this intent, so each other one is at `../<name>` from here. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder. Satisfy every acceptance criterion in the intent you are given. In each repository you change, commit your work on its branch, and open its pull request when you are done; leave the repositories you did not change as they are. Check `git remote` in each: a GitHub remote is not required, and where a repository has none, leave the commits on its branch, skip its pull request, and say so.",
         primary = set.primary_text(),
@@ -207,20 +262,23 @@ pub fn set_append(set: &SetBrief) -> String {
 /// how many repositories have no copy in it.
 #[must_use]
 pub fn session_append(set: &SetBrief) -> String {
-    let meta = set.meta.as_ref().map_or_else(String::new, |meta| {
-        let meta = name_text(meta);
-        format!(" `{meta}` is this runtime's META repository: it holds intents and feedback. Change it only when the person asks you to.")
-    });
-    let left_out = match set.left_out {
-        0 => String::new(),
-        1 => format!(" 1 other repository of this runtime has no working copy here: a folder holds at most {MAX_SET_COPIES}."),
-        n => format!(" {n} other repositories of this runtime have no working copy here: a folder holds at most {MAX_SET_COPIES}."),
-    };
+    let meta = meta_sentence(set, "the person");
+    let left_out = left_out_of_session(set);
     format!(
         "You start in `{primary}`, the working copy of your own repository. Its parent folder holds a working copy of each repository with source control on this runtime, so each other one is at `../<name>` from here. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder.{left_out}",
         primary = set.primary_text(),
         list = set.list()
     )
+}
+
+/// What a session's append says of the runtime's repositories with no copy in `set`, with its
+/// leading space; nothing when there are none.
+fn left_out_of_session(set: &SetBrief) -> String {
+    match set.left_out {
+        0 => String::new(),
+        1 => format!(" 1 other repository of this runtime has no working copy here: a folder holds at most {MAX_SET_COPIES}."),
+        n => format!(" {n} other repositories of this runtime have no working copy here: a folder holds at most {MAX_SET_COPIES}."),
+    }
 }
 
 /// The system-prompt append of an intent's agent that works in `set`: an
@@ -243,7 +301,7 @@ fn set_brief_append(intent: &Intent, set: &SetBrief) -> String {
 /// each as [`name_text`] writes it): nothing for an agent with a set, or
 /// when it names none.
 fn left_out_sentence(place: &Place, left_out: &[String]) -> String {
-    if left_out.is_empty() || matches!(place, Place::Set(_)) {
+    if left_out.is_empty() || matches!(place, Place::Set(_) | Place::SandboxSet { .. }) {
         return String::new();
     }
     let names: Vec<String> = left_out.iter().map(|name| name_text(name)).collect();
@@ -491,8 +549,10 @@ pub fn compose(intent: &Intent, deps: &[DepSummary], place: Place, left_out: &[S
             // to fetch, and an idea's agent is told nothing, as in a worktree.
             Place::SandboxedFolder => parts.push(format!("{depends}\n\n{DEPENDENCIES_IN_PLACE}")),
             Place::SandboxedWorktree if idea_of(intent).is_some() => parts.push(depends),
-            Place::SandboxCopy { .. } if idea_of(intent).is_some() => parts.push(depends),
-            Place::SandboxedWorktree | Place::SandboxCopy { .. } => {
+            Place::SandboxCopy { .. } | Place::SandboxSet { .. } if idea_of(intent).is_some() => {
+                parts.push(depends);
+            }
+            Place::SandboxedWorktree | Place::SandboxCopy { .. } | Place::SandboxSet { .. } => {
                 parts.push(format!("{depends}\n\n{DEPENDENCIES_IN_SANDBOX}"));
             }
         }
@@ -527,6 +587,7 @@ pub fn compose(intent: &Intent, deps: &[DepSummary], place: Place, left_out: &[S
             sandbox_copy_opening(repository)
         ),
         Place::Set(set) => set_brief_append(intent, set),
+        Place::SandboxSet { repository, set } => sandbox_set_append(intent, repository, set),
     };
     system_append.push_str(&left_out_sentence(&place, left_out));
     Brief {

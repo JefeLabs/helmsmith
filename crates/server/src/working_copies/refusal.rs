@@ -170,6 +170,30 @@ pub fn stopping(sentence: &str) -> SetRefusal {
     }
 }
 
+/// The sentence of [`sandbox_over_host_copies`].
+const OVER_HOST_COPIES: &str = "This intent has working copies on this computer that hold its branches, so a sandbox's commits could not be put on them. Start it without Docker Sandboxes, or make a new intent.";
+
+/// A Docker Sandboxes start on a unit whose copies on this computer hold its branches:
+/// `branch_exists`, the design's sentence.
+#[must_use]
+pub fn sandbox_over_host_copies() -> SetRefusal {
+    SetRefusal {
+        code: SetCode::BranchExists,
+        sentence: OVER_HOST_COPIES.to_owned(),
+    }
+}
+
+/// A Docker Sandboxes start whose set holds a copy named with `:`: `repository_unusable`,
+/// the sentence naming it (made safe as every name in a sentence is).
+#[must_use]
+pub fn sandbox_copy_name_refused(name: &str) -> SetRefusal {
+    let name = crate::brief::name_text(name);
+    SetRefusal {
+        code: SetCode::RepositoryUnusable,
+        sentence: format!("{name} cannot be worked on in Docker Sandboxes: its working copy's name has a colon, which Docker Sandboxes cannot be given."),
+    }
+}
+
 /// Any other git failure while a copy is made: `{name} cannot be set up: git
 /// could not make its working copy.` What git said is not kept, as its words
 /// can quote paths.

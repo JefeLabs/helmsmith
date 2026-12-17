@@ -15,8 +15,8 @@ use smithagents_core::sandbox::SandboxKind;
 
 pub use crate::store::UnitKey;
 pub use refusal::{
-    branch_checked_out, branch_taken, copy_failed, in_the_way, stopping, unusable, SetCode,
-    SetRefusal, UnitKind, Unusable,
+    branch_checked_out, branch_taken, copy_failed, in_the_way, sandbox_copy_name_refused,
+    sandbox_over_host_copies, stopping, unusable, SetCode, SetRefusal, UnitKind, Unusable,
 };
 
 use crate::git;
@@ -185,14 +185,17 @@ pub fn unit_branch(slug: &str, id: IntentId, taken: bool) -> String {
 }
 
 /// Whether a start of this kind makes a set: a primary with source control,
-/// in a worktree, with no sandbox. Any other start makes none.
+/// in a worktree, with no sandbox (the set on this computer) or in Docker
+/// Sandboxes (the set cloned in its sandbox). Any other start makes none.
 #[must_use]
 pub fn gets_set(
     primary_has_source_control: bool,
     isolation: Isolation,
     sandbox: Option<SandboxKind>,
 ) -> bool {
-    primary_has_source_control && isolation == Isolation::Worktree && sandbox.is_none()
+    primary_has_source_control
+        && isolation == Isolation::Worktree
+        && matches!(sandbox, None | Some(SandboxKind::DockerSandboxes))
 }
 
 /// Where a host turn of `agent` runs, and the folders it is given beside it: with
@@ -495,18 +498,26 @@ mod tests {
     }
 
     #[test]
-    fn only_a_worktree_with_no_sandbox_and_source_control_gets_a_set() {
+    fn a_docker_sandboxes_worktree_start_gets_a_set() {
         assert!(gets_set(true, Isolation::Worktree, None));
-        assert!(!gets_set(false, Isolation::Worktree, None));
-        assert!(!gets_set(true, Isolation::Container, None));
-        assert!(!gets_set(true, Isolation::Folder, None));
+        assert!(gets_set(
+            true,
+            Isolation::Worktree,
+            Some(SandboxKind::DockerSandboxes)
+        ));
         assert!(!gets_set(
             true,
             Isolation::Worktree,
             Some(SandboxKind::StrandsBox)
         ));
+        assert!(!gets_set(true, Isolation::Container, None));
         assert!(!gets_set(
             true,
+            Isolation::Folder,
+            Some(SandboxKind::DockerSandboxes)
+        ));
+        assert!(!gets_set(
+            false,
             Isolation::Worktree,
             Some(SandboxKind::DockerSandboxes)
         ));

@@ -105,7 +105,7 @@ pub(crate) struct SetPlan {
 impl SetPlan {
     /// What the set is made for: an intent's unit, else a chat agent's
     /// session (a new one when the plan names no unit).
-    fn kind(&self) -> UnitKind {
+    pub(super) fn kind(&self) -> UnitKind {
         match self.unit {
             Some(UnitKey::Intent(_)) => UnitKind::Intent,
             Some(UnitKey::Session(_)) | None => UnitKind::Session,
@@ -140,14 +140,14 @@ impl SetPlan {
 /// What a creation holds from its reservation on: the agent's name, colour
 /// and id (kept from every other choice until it is dropped), its unit, its
 /// branch and the unit's `worktree/` folder.
-struct Held {
+pub(super) struct Held {
     _making: Making,
-    id: AgentId,
-    name: String,
-    color: AgentColor,
-    unit: UnitKey,
-    branch: String,
-    worktree: PathBuf,
+    pub(super) id: AgentId,
+    pub(super) name: String,
+    pub(super) color: AgentColor,
+    pub(super) unit: UnitKey,
+    pub(super) branch: String,
+    pub(super) worktree: PathBuf,
 }
 
 /// A copy this creation made, or adopted: each gets a row.
@@ -191,6 +191,21 @@ impl AgentService {
         opts: CreateAgentOptions,
         commit: Option<String>,
     ) -> Result<Agent, ServiceError> {
+        let plan = self.plan_session_set(repo, commit).await?;
+        self.make_set_agent(plan, opts).await
+    }
+
+    /// The set of a chat agent of `repo`, as [`Self::create_session_set_agent`] decides it,
+    /// before anything is made: for a new session, on the agent's own branch.
+    ///
+    /// # Errors
+    ///
+    /// The store's.
+    pub(super) async fn plan_session_set(
+        &self,
+        repo: Repo,
+        commit: Option<String>,
+    ) -> Result<SetPlan, ServiceError> {
         let store = &self.inner.store;
         let read = store.readable_repos().await?;
         let meta = match readable_meta_repo(store, &read).await? {
@@ -217,7 +232,7 @@ impl AgentService {
             .zip(0_i64..)
             .map(|((member, name), ord)| session_copy(member, name, ord, commit.as_deref()))
             .collect();
-        let plan = SetPlan {
+        Ok(SetPlan {
             unit: None,
             branch: None,
             members,
@@ -225,8 +240,7 @@ impl AgentService {
             meta,
             left_out_meta: None,
             left_out,
-        };
-        self.make_set_agent(plan, opts).await
+        })
     }
 
     /// The repositories of `usable` that can join the set of a chat agent of
@@ -364,7 +378,7 @@ impl AgentService {
 
     /// [`stopped`] once the daemon is stopping, logged by its code for the
     /// creation of the agent `agent_id`.
-    fn unless_stopping(&self, agent_id: AgentId) -> Result<(), ServiceError> {
+    pub(super) fn unless_stopping(&self, agent_id: AgentId) -> Result<(), ServiceError> {
         if self.inner.tasks.is_cancelled() {
             return Err(stopped(agent_id));
         }
@@ -373,7 +387,7 @@ impl AgentService {
 
     /// `repo`'s git lock, its wait raced with the daemon's stop, which ends
     /// it with [`stopped`].
-    async fn git_lock_or_stop(
+    pub(super) async fn git_lock_or_stop(
         &self,
         repo: &Repo,
         agent_id: AgentId,
@@ -388,7 +402,7 @@ impl AgentService {
     /// Under the creation lock: the repositories checked, then the name,
     /// colour and id chosen and held, the unit (the plan's, or a new
     /// session) and its branch (the plan's, or the agent's own).
-    async fn reserve_set_agent(&self, plan: &SetPlan) -> Result<Held, ServiceError> {
+    pub(super) async fn reserve_set_agent(&self, plan: &SetPlan) -> Result<Held, ServiceError> {
         self.inner
             .repo_coord
             .with_create_lock(|| async {
@@ -429,7 +443,7 @@ impl AgentService {
     /// one: for a member other than the primary, that refusal's sentence
     /// starts with the member's name (the log says its code and the
     /// repository's id). The caller holds the creation lock.
-    async fn check_set_repos(
+    pub(super) async fn check_set_repos(
         &self,
         kind: UnitKind,
         members: &[(&str, &Repo)],
@@ -839,7 +853,7 @@ impl AgentService {
 
     /// The members of `intent`'s set, as [`Self::plan_intent_set`] reads them, and the
     /// runtime's META's id when it is known.
-    async fn intent_set_members(
+    pub(super) async fn intent_set_members(
         &self,
         intent: &Intent,
         primary: &Repo,
@@ -933,7 +947,7 @@ impl AgentService {
     /// ([`Self::holder_of`]), else `intent/<slug>-<6 hex of the intent's
     /// id>`; both held is `branch_exists`, naming the first repository that
     /// holds the second.
-    async fn unit_branch_of(
+    pub(super) async fn unit_branch_of(
         &self,
         intent: &Intent,
         members: &[Member],
@@ -1054,12 +1068,12 @@ impl AgentService {
 }
 
 /// One repository of an intent's set, decided.
-struct IntentCopy<'a> {
-    repo: Repo,
-    name: String,
-    place: CopyPlace,
+pub(super) struct IntentCopy<'a> {
+    pub(super) repo: Repo,
+    pub(super) name: String,
+    pub(super) place: CopyPlace,
     /// The intent's base branch, for the primary of an intent with one.
-    base: Option<&'a str>,
+    pub(super) base: Option<&'a str>,
 }
 
 impl IntentCopy<'_> {
@@ -1068,7 +1082,7 @@ impl IntentCopy<'_> {
     /// against; a copy kept, or made again on its branch, is counted against
     /// what its row says. A copy with no row yet takes the place `next_ord`,
     /// which moves on.
-    fn planned(self, next_ord: &mut i64) -> Planned {
+    pub(super) fn planned(self, next_ord: &mut i64) -> Planned {
         let IntentCopy {
             repo,
             name,
@@ -1136,7 +1150,7 @@ async fn usable_member(repo: Option<Repo>) -> Result<Repo, ServiceError> {
 }
 
 /// The name each repository's newest row of the unit gives its copy.
-fn stored_names(rows: &[CopyRow]) -> HashMap<RepoId, String> {
+pub(super) fn stored_names(rows: &[CopyRow]) -> HashMap<RepoId, String> {
     let mut newest: HashMap<RepoId, &CopyRow> = HashMap::new();
     for row in rows {
         let kept = newest.entry(row.repo_id).or_insert(row);
@@ -1171,7 +1185,7 @@ async fn left_on_branch(repo: &Path, place: &Path, branch: &str) -> Result<bool,
 /// logged by the intent's id, the refusal's code and the git error's code,
 /// never git's words or a path; at debug when the intent has recorded that
 /// refusal already (a queued intent is tried again on each pass).
-fn plan_failed(intent: &Intent, name: &str, passes: bool, e: GitError) -> ServiceError {
+pub(super) fn plan_failed(intent: &Intent, name: &str, passes: bool, e: GitError) -> ServiceError {
     if passes {
         return ServiceError::Git(e);
     }
@@ -1298,7 +1312,7 @@ fn new_row(plan: &SetPlan, held: &Held, copy: &Made) -> Option<NewCopy> {
         id: WorkingCopyId::new(),
         repo_id: member.repo.id,
         name: member.name.clone(),
-        path: copy.place.clone(),
+        path: Some(copy.place.clone()),
         branch: held.branch.clone(),
         base: member.base.clone(),
         git_entry: copy.git_entry.clone(),
@@ -1308,7 +1322,7 @@ fn new_row(plan: &SetPlan, held: &Held, copy: &Made) -> Option<NewCopy> {
 
 /// Each member of `plan`: its copy's name and its repository, the primary
 /// first.
-fn members_of(plan: &SetPlan) -> Vec<(&str, &Repo)> {
+pub(super) fn members_of(plan: &SetPlan) -> Vec<(&str, &Repo)> {
     plan.members
         .iter()
         .map(|member| (member.name.as_str(), &member.repo))
@@ -1327,7 +1341,7 @@ fn stopped(agent_id: AgentId) -> ServiceError {
 /// copies it made or adopted), in the unit's order as a read gives them:
 /// those rows, each copy it kept as it is, and the copies outside its set.
 /// What the agent is answered with when it cannot be read back.
-fn copies_once_saved(plan: &SetPlan, rows: &[NewCopy]) -> Vec<AgentCopy> {
+pub(super) fn copies_once_saved(plan: &SetPlan, rows: &[NewCopy]) -> Vec<AgentCopy> {
     let entry = |repo_id: RepoId, name: &str, branch: &str, base: &str| AgentCopy {
         repo_id,
         name: name.to_owned(),
@@ -1366,7 +1380,7 @@ fn copies_once_saved(plan: &SetPlan, rows: &[NewCopy]) -> Vec<AgentCopy> {
 /// `copy_failed`. Logged by the agent's id, the refusal's code and the git
 /// error's code, never git's words or a path. A copy whose git errors pass
 /// through answers `e` as it is, unlogged here.
-fn copy_refused(member: &Planned, held: &Held, e: GitError) -> ServiceError {
+pub(super) fn copy_refused(member: &Planned, held: &Held, e: GitError) -> ServiceError {
     if member.git_error_passes {
         return ServiceError::Git(e);
     }

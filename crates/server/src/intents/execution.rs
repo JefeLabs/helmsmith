@@ -479,9 +479,10 @@ impl IntentService {
 
     /// The brief of `intent`'s start in `place`; when the start makes a set
     /// (`set`), the set's plan too, decided and checked before anything is
-    /// made ([`AgentService::plan_intent_set`]), and the brief then names
-    /// each copy on the unit's branch. `base` is the intent's base branch,
-    /// checked.
+    /// made ([`AgentService::plan_intent_set`], or for a Docker Sandboxes
+    /// start [`AgentService::plan_sandbox_intent_set`]), and the brief then
+    /// names each copy on the unit's branch. `base` is the intent's base
+    /// branch, checked.
     async fn plan_and_compose(
         &self,
         intent: &Intent,
@@ -495,6 +496,26 @@ impl IntentService {
             let left_out = self.left_out_names(intent).await;
             return Ok((brief::compose(intent, &deps, place, &left_out), None));
         }
+        // A Docker Sandboxes start's set is cloned in its sandbox; one that
+        // would hold the primary alone is the sandbox's own copy, as before.
+        if let Place::SandboxCopy { repository } = &place {
+            let planned = self
+                .inner
+                .agents
+                .plan_sandbox_intent_set(intent, repo, base)
+                .await
+                .map_err(|e| start_failed(intent, base.is_some(), e))?;
+            let Some(plan) = planned else {
+                let left_out = self.left_out_names(intent).await;
+                return Ok((brief::compose(intent, &deps, place, &left_out), None));
+            };
+            let branch = plan.branch.clone().unwrap_or_default();
+            let set = Place::SandboxSet {
+                repository: repository.clone(),
+                set: plan.brief(&branch),
+            };
+            return Ok((brief::compose(intent, &deps, set, &[]), Some(plan)));
+        }
         let plan = self
             .inner
             .agents
@@ -507,7 +528,8 @@ impl IntentService {
     }
 
     /// Makes the agent of an intent's start as `made` says: with a set's
-    /// plan, the set ([`AgentService::make_set_agent`]). A container agent's
+    /// plan, the set ([`AgentService::make_set_agent`], or in Docker
+    /// Sandboxes [`AgentService::make_sandbox_set_agent`]). A container agent's
     /// refusal is the start's error, its sentence unchanged: nothing retries
     /// it as a worktree.
     async fn create_intent_agent(
@@ -559,6 +581,9 @@ impl IntentService {
                     .await
             }
             Isolation::Worktree => match plan {
+                Some(plan) if sandbox == Some(SandboxKind::DockerSandboxes) => {
+                    agents.make_sandbox_set_agent(plan, options(None)).await
+                }
                 Some(plan) => agents.make_set_agent(plan, options(None)).await,
                 None => {
                     let branch = unit_branch(&intent.slug, intent.id, false);
