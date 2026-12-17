@@ -380,6 +380,33 @@ fn every_name_in_this_repository_s_config_is_a_crate() {
     );
 }
 
+/// The tests of this file that read the repository, not only the config.
+const REPOSITORY_SCANS: [&str; 3] = [
+    "each_always_filter_names_a_test_in_its_file",
+    "each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads",
+    "every_read_from_outside_a_crate_selects_the_crate_that_reads_it",
+];
+
+#[test]
+fn a_change_in_another_crate_runs_the_read_guard() {
+    // Nothing the theme builds into selects this crate: the guard runs
+    // because it is always run.
+    let verdict = repo_verdict("crates/theme/src/lib.rs");
+    let Verdict::Crates(selected) = &verdict else {
+        panic!("crates/theme/src/lib.rs selects no crates: {verdict:?}");
+    };
+    assert!(!selected.contains("affected"), "{selected:?}");
+    let guard = CommandLine {
+        program: "cargo".to_owned(),
+        args: ["test", "-p", "affected", "--test", "set", "--"]
+            .into_iter()
+            .chain(REPOSITORY_SCANS)
+            .map(String::from)
+            .collect(),
+    };
+    assert!(plan_commands(&verdict, &repo_config()).contains(&guard));
+}
+
 #[test]
 fn this_repository_runs_every_always_test() {
     let target = |package: &str, test: &str, filters: &[&str]| TestTarget {
@@ -390,6 +417,8 @@ fn this_repository_runs_every_always_test() {
     assert_eq!(
         repo_config().always,
         vec![
+            // Only the check's tests that read the repository.
+            target("affected", "set", &REPOSITORY_SCANS),
             target("smithagents-core", "wire_schema", &[]),
             target("smithagents-test-support", "no_climbs", &[]),
             // Only its colour scan, which walks the whole repository.
@@ -653,7 +682,7 @@ fn literal_reads(
 
 /// String literals that name a path outside their crate but are not reads,
 /// as `(crate, literal, why)`. Each is reviewed.
-const NOT_READS: [(&str, &str, &str); 8] = [
+const NOT_READS: [(&str, &str, &str); 9] = [
     (
         "smithagents-app",
         "README.md",
@@ -683,6 +712,11 @@ const NOT_READS: [(&str, &str, &str); 8] = [
         "smithagents-server",
         "web",
         "a repository's name in a copy test's scratch folder",
+    ),
+    (
+        "smithagentsd",
+        "tools/affected/tests/run_end_to_end.rs",
+        "named by the cleared-environment scan, which every check runs (always)",
     ),
     ("themegen", "apps", "a folder the colour scan skips"),
     ("themegen", "platform", "a folder the colour scan skips"),

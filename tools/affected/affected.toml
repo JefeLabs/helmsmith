@@ -87,6 +87,17 @@ paths = [
 ]
 
 # shared
+# Only the check's own tests that read the repository: a read from outside
+# a crate, added anywhere, must meet the guard at the step that adds it.
+[[always]]
+package = "affected"
+test = "set"
+filters = [
+    "each_always_filter_names_a_test_in_its_file",
+    "each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads",
+    "every_read_from_outside_a_crate_selects_the_crate_that_reads_it",
+]
+
 [[always]]
 package = "smithagents-core"
 test = "wire_schema"
