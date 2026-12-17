@@ -1,0 +1,59 @@
+{
+  "workspace_root": "/path/to/shop",
+  "packages": [
+    {
+      "name": "shop-model",
+      "manifest_path": "/path/to/shop/crates/shop-model/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "serde",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "req": "^1.0.200",
+          "kind": null
+        }
+      ]
+    },
+    {
+      "name": "shop-service",
+      "manifest_path": "/path/to/shop/crates/shop-service/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "serde",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "req": "^1.0.200",
+          "kind": null
+        },
+        {
+          "name": "shop-model",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "path": "/path/to/shop/crates/shop-model"
+        }
+      ]
+    },
+    {
+      "name": "shop-app",
+      "manifest_path": "/path/to/shop/crates/shop-app/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "shop-service",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "path": "/path/to/shop/crates/shop-service"
+        }
+      ]
+    },
+    {
+      "name": "shop-cli",
+      "manifest_path": "/path/to/shop/crates/shop-cli/Cargo.toml",
+      "dependencies": []
+    },
+    {
+      "name": "shop-fake",
+      "manifest_path": "/path/to/shop/tools/shop-fake/Cargo.toml",
+      "dependencies": []
+    }
+  ]
+}

@@ -1,0 +1,431 @@
+{
+  "workspace_root": "/path/to/repo",
+  "packages": [
+    {
+      "name": "smithagents-core",
+      "manifest_path": "/path/to/repo/crates/core/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-plugin-protocol",
+          "kind": null,
+          "path": "/path/to/repo/crates/plugin-protocol"
+        }
+      ]
+    },
+    {
+      "name": "smithagents-plugin-protocol",
+      "manifest_path": "/path/to/repo/crates/plugin-protocol/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-plugin-sdk",
+          "kind": null,
+          "path": "/path/to/repo/crates/plugin-sdk"
+        }
+      ]
+    },
+    {
+      "name": "smithagents-plugin-sdk",
+      "manifest_path": "/path/to/repo/crates/plugin-sdk/Cargo.toml",
+      "dependencies": []
+    },
+    {
+      "name": "smithagents-plugin-fixture",
+      "manifest_path": "/path/to/repo/plugins/fixture/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-plugin-sdk",
+          "kind": null,
+          "path": "/path/to/repo/crates/plugin-sdk"
+        }
+      ]
+    },
+    {
+      "name": "smithagents-plugin-fixture-wasm",
+      "manifest_path": "/path/to/repo/plugins/fixture-wasm/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-plugin-fixture",
+          "kind": null,
+          "path": "/path/to/repo/plugins/fixture"
+        },
+        {
+          "name": "smithagents-plugin-sdk",
+          "kind": null,
+          "path": "/path/to/repo/crates/plugin-sdk"
+        }
+      ]
+    },
+    {
+      "name": "smithagents-plugin-fixture-wasm-fs",
+      "manifest_path": "/path/to/repo/plugins/fixture-wasm-fs/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-plugin-sdk",
+          "kind": null,
+          "path": "/path/to/repo/crates/plugin-sdk"
+        }
+      ]
+    },
+    {
+      "name": "smithagents-plugin-github",
+      "manifest_path": "/path/to/repo/plugins/github/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-plugin-sdk",
+          "kind": null,
+          "path": "/path/to/repo/crates/plugin-sdk"
+        },
+        {
+          "name": "smithagents-plugin-protocol",
+          "kind": "dev",
+          "path": "/path/to/repo/crates/plugin-protocol"
+        }
+      ]
+    },
+    {
+      "name": "smithagents-plugin-github-wasm",
+      "manifest_path": "/path/to/repo/plugins/github-wasm/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-plugin-github",
+          "kind": null,
+          "path": "/path/to/repo/plugins/github"
+        },
+        {
+          "name": "smithagents-plugin-sdk",
+          "kind": null,
+          "path": "/path/to/repo/crates/plugin-sdk"
+        }
+      ]
+    },
+    {
+      "name": "smithagents-plugin-workbrokr",
+      "manifest_path": "/path/to/repo/plugins/workbrokr/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-plugin-protocol",
+          "kind": "dev",
+          "path": "/path/to/repo/crates/plugin-protocol"
+        }
+      ]
+    },
+    {
+      "name": "affected",
+      "manifest_path": "/path/to/repo/tools/affected/Cargo.toml",
+      "dependencies": []
+    },
+    {
+      "name": "contractgen",
+      "manifest_path": "/path/to/repo/tools/contractgen/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-core",
+          "kind": null,
+          "path": "/path/to/repo/crates/core"
+        }
+      ]
+    },
+    {
+      "name": "fake-ssh",
+      "manifest_path": "/path/to/repo/tools/fake-ssh/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-ssh-options",
+          "kind": null,
+          "path": "/path/to/repo/crates/ssh-options"
+        }
+      ]
+    },
+    {
+      "name": "smithagents-ssh-options",
+      "manifest_path": "/path/to/repo/crates/ssh-options/Cargo.toml",
+      "dependencies": []
+    },
+    {
+      "name": "smithagents-plugins-tool",
+      "manifest_path": "/path/to/repo/tools/plugins/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-plugin-protocol",
+          "kind": null,
+          "path": "/path/to/repo/crates/plugin-protocol"
+        }
+      ]
+    },
+    {
+      "name": "smithagents-test-support",
+      "manifest_path": "/path/to/repo/tools/test-support/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-client",
+          "kind": null,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "smithagents-core",
+          "kind": null,
+          "path": "/path/to/repo/crates/core"
+        }
+      ]
+    },
+    {
+      "name": "smithagents-client",
+      "manifest_path": "/path/to/repo/crates/client/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-core",
+          "kind": null,
+          "path": "/path/to/repo/crates/core"
+        },
+        {
+          "name": "smithagents-ssh-options",
+          "kind": null,
+          "path": "/path/to/repo/crates/ssh-options"
+        },
+        {
+          "name": "smithagents-plugin-host",
+          "kind": "dev",
+          "path": "/path/to/repo/crates/plugin-host"
+        },
+        {
+          "name": "smithagents-plugins-tool",
+          "kind": "dev",
+          "path": "/path/to/repo/tools/plugins"
+        },
+        {
+          "name": "smithagents-test-support",
+          "kind": "dev",
+          "path": "/path/to/repo/tools/test-support"
+        }
+      ]
+    },
+    {
+      "name": "smithagents-plugin-host",
+      "manifest_path": "/path/to/repo/crates/plugin-host/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-core",
+          "kind": null,
+          "path": "/path/to/repo/crates/core"
+        },
+        {
+          "name": "smithagents-plugin-protocol",
+          "kind": null,
+          "path": "/path/to/repo/crates/plugin-protocol"
+        },
+        {
+          "name": "smithagents-plugin-fixture",
+          "kind": "dev",
+          "path": "/path/to/repo/plugins/fixture"
+        },
+        {
+          "name": "smithagents-plugin-protocol",
+          "kind": "dev",
+          "path": "/path/to/repo/crates/plugin-protocol"
+        },
+        {
+          "name": "smithagents-plugins-tool",
+          "kind": "dev",
+          "path": "/path/to/repo/tools/plugins"
+        }
+      ]
+    },
+    {
+      "name": "themegen",
+      "manifest_path": "/path/to/repo/tools/themegen/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-theme",
+          "kind": null,
+          "path": "/path/to/repo/crates/theme"
+        }
+      ]
+    },
+    {
+      "name": "smithagents-theme",
+      "manifest_path": "/path/to/repo/crates/theme/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-core",
+          "kind": "dev",
+          "path": "/path/to/repo/crates/core"
+        }
+      ]
+    },
+    {
+      "name": "smithagents-server",
+      "manifest_path": "/path/to/repo/crates/server/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-core",
+          "kind": null,
+          "path": "/path/to/repo/crates/core"
+        },
+        {
+          "name": "smithagents-plugin-host",
+          "kind": null,
+          "path": "/path/to/repo/crates/plugin-host"
+        },
+        {
+          "name": "smithagents-plugin-protocol",
+          "kind": null,
+          "path": "/path/to/repo/crates/plugin-protocol"
+        },
+        {
+          "name": "smithagents-client",
+          "kind": "dev",
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "smithagents-plugin-fixture",
+          "kind": "dev",
+          "path": "/path/to/repo/plugins/fixture"
+        },
+        {
+          "name": "smithagents-plugin-github",
+          "kind": "dev",
+          "path": "/path/to/repo/plugins/github"
+        },
+        {
+          "name": "smithagents-plugin-protocol",
+          "kind": "dev",
+          "path": "/path/to/repo/crates/plugin-protocol"
+        },
+        {
+          "name": "smithagents-plugin-workbrokr",
+          "kind": "dev",
+          "path": "/path/to/repo/plugins/workbrokr"
+        },
+        {
+          "name": "smithagents-plugins-tool",
+          "kind": "dev",
+          "path": "/path/to/repo/tools/plugins"
+        },
+        {
+          "name": "smithagents-server",
+          "kind": "dev",
+          "path": "/path/to/repo/crates/server"
+        },
+        {
+          "name": "smithagents-test-support",
+          "kind": "dev",
+          "path": "/path/to/repo/tools/test-support"
+        }
+      ]
+    },
+    {
+      "name": "smithagentsd",
+      "manifest_path": "/path/to/repo/crates/smithagentsd/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-core",
+          "kind": null,
+          "path": "/path/to/repo/crates/core"
+        },
+        {
+          "name": "smithagents-plugin-host",
+          "kind": null,
+          "path": "/path/to/repo/crates/plugin-host"
+        },
+        {
+          "name": "smithagents-server",
+          "kind": null,
+          "path": "/path/to/repo/crates/server"
+        },
+        {
+          "name": "smithagents-client",
+          "kind": "dev",
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "smithagents-test-support",
+          "kind": "dev",
+          "path": "/path/to/repo/tools/test-support"
+        }
+      ]
+    },
+    {
+      "name": "smithagents-app",
+      "manifest_path": "/path/to/repo/crates/app/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-capture",
+          "kind": null,
+          "path": "/path/to/repo/crates/capture"
+        },
+        {
+          "name": "smithagents-center-host",
+          "kind": null,
+          "path": "/path/to/repo/crates/center-host"
+        },
+        {
+          "name": "smithagents-client",
+          "kind": null,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "smithagents-core",
+          "kind": null,
+          "path": "/path/to/repo/crates/core"
+        },
+        {
+          "name": "smithagents-theme",
+          "kind": null,
+          "path": "/path/to/repo/crates/theme"
+        },
+        {
+          "name": "smithagents-app",
+          "kind": "dev",
+          "path": "/path/to/repo/crates/app"
+        },
+        {
+          "name": "smithagents-plugin-host",
+          "kind": "dev",
+          "path": "/path/to/repo/crates/plugin-host"
+        },
+        {
+          "name": "smithagents-test-support",
+          "kind": "dev",
+          "path": "/path/to/repo/tools/test-support"
+        }
+      ]
+    },
+    {
+      "name": "smithagents-capture",
+      "manifest_path": "/path/to/repo/crates/capture/Cargo.toml",
+      "dependencies": []
+    },
+    {
+      "name": "smithagents-center-host",
+      "manifest_path": "/path/to/repo/crates/center-host/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-core",
+          "kind": null,
+          "path": "/path/to/repo/crates/core"
+        },
+        {
+          "name": "smithagents-theme",
+          "kind": null,
+          "path": "/path/to/repo/crates/theme"
+        }
+      ]
+    },
+    {
+      "name": "host-desktop",
+      "manifest_path": "/path/to/repo/crates/host-desktop/Cargo.toml",
+      "dependencies": [
+        {
+          "name": "smithagents-app",
+          "kind": null,
+          "path": "/path/to/repo/crates/app"
+        },
+        {
+          "name": "smithagents-core",
+          "kind": null,
+          "path": "/path/to/repo/crates/core"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+# The affected check's config for this repository.
+#
+# `extra-edges`: dependencies Cargo cannot see, as `[used, user]`: a change
+# that selects `used` also selects `user`, whose tests run `used`'s binary.
+# Every crate nothing depends on is the used side of at least one edge (its
+# own tests say so); a crate whose own tests are all that use it names
+# itself. The edges sit in the same three blocks as the root `Cargo.toml`'s
+# `members`, by the used crate's side, one edge per line, each block sorted.
+#
+# `always`: tests every check runs, whatever changed.
+
+extra-edges = [
+    # shared
+    ["affected", "affected"],
+    ["contractgen", "contractgen"],
+    ["fake-ssh", "smithagents-client"],
+    ["smithagents-plugin-fixture-wasm", "smithagents-plugin-host"],
+    ["smithagents-plugin-fixture-wasm", "smithagents-server"],
+    ["smithagents-plugin-fixture-wasm-fs", "smithagents-plugin-host"],
+    ["smithagents-plugin-fixture-wasm-fs", "smithagents-server"],
+    ["smithagents-plugin-github-wasm", "smithagents-plugin-host"],
+    ["smithagents-plugin-github-wasm", "smithagents-server"],
+    ["themegen", "themegen"],
+
+    # daemon track
+    # The tests that start the built daemon (`daemon_bin()`).
+    ["smithagentsd", "smithagents-app"],
+    ["smithagentsd", "smithagents-client"],
+    ["smithagentsd", "smithagents-server"],
+
+    # desktop track
+    ["host-desktop", "host-desktop"],
+]
+
+# shared
+[[always]]
+package = "smithagents-core"
+test = "wire_schema"
+
+# daemon track
+[[always]]
+package = "smithagents-server"
+test = "vocabulary"
+
+# desktop track
+[[always]]
+package = "smithagents-app"
+test = "vocabulary"
