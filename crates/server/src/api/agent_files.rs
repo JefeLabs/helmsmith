@@ -60,9 +60,11 @@ pub(super) async fn agent_changes(
 }
 
 /// The unit of `agent` when the daemon's git guards its copies: an agent with a set whose
-/// unit any container or Strands Box agent row belongs to, open or closed (such an agent may
-/// have planted what git would run). `None` for any other, whose copies are `Trusted`. Asked
-/// once per request; a store that cannot answer fails the request.
+/// unit any agent row that ran in a sandbox (of any kind) or in a container belongs to, open
+/// or closed (such an agent may have planted what git would run,
+/// [`Store::unit_worked_in_sandbox_or_container`](crate::store::Store::unit_worked_in_sandbox_or_container)).
+/// `None` for any other, whose copies are `Trusted`. Asked once per request; a store that
+/// cannot answer fails the request.
 ///
 /// A sandboxed agent is never read `Trusted`: one with a set whose row names no unit (no
 /// record could guard its copies) answers 409 `agent_files_unavailable`, and no git runs.
@@ -74,7 +76,7 @@ async fn guarded_unit(s: &AppState, agent: &Agent) -> Result<Option<UnitKey>, Ap
         return Ok(None);
     };
     Ok(s.store
-        .unit_worked_by_boxed_agent(unit)
+        .unit_worked_in_sandbox_or_container(unit)
         .await?
         .then_some(unit))
 }

@@ -109,27 +109,33 @@ async fn fx_guarded() -> Fx {
 /// `fx`, with a closed Strands Box agent's row added to its session: its unit is guarded
 /// from now on.
 async fn guarded(fx: Fx) -> Fx {
-    let boxed = Agent {
-        sandbox: Some(AgentSandbox {
+    worked_in(
+        fx,
+        AgentSandbox {
             provider: SandboxKind::StrandsBox,
             policy: Some(BoxPolicy::Locked),
-        }),
-        ..fx.agent.clone()
-    };
+        },
+    )
+    .await
+}
+
+/// `fx`, with a closed agent's row in `sandbox` added to its session.
+async fn worked_in(fx: Fx, sandbox: AgentSandbox) -> Fx {
     let boxed = Agent {
         id: AgentId::new(),
-        ..boxed
+        sandbox: Some(sandbox),
+        ..fx.agent.clone()
     };
     fx.world
         .store
         .insert_agent(&boxed)
         .await
-        .unwrap_or_else(|e| panic!("the boxed agent was not stored: {e:?}"));
+        .unwrap_or_else(|e| panic!("the sandboxed agent was not stored: {e:?}"));
     fx.world
         .store
         .close_agent(boxed.id, Utc::now())
         .await
-        .unwrap_or_else(|e| panic!("the boxed agent was not closed: {e:?}"));
+        .unwrap_or_else(|e| panic!("the sandboxed agent was not closed: {e:?}"));
     fx
 }
 
@@ -709,6 +715,76 @@ async fn a_driver_planted_through_staged_attributes_never_runs_in_a_guarded_unit
     assert!(
         !marker.exists(),
         "the planted driver ran from the index's attributes"
+    );
+}
+
+/// As an agent would, commits on shop-api's copy's branch the `.gitattributes` [`plant_canary`]
+/// writes, so the branch's own tree chooses the `canary` filter and diff driver; then changes
+/// a tracked file. Committing runs the filter once, here, so its marker is taken away.
+fn plant_committed_canary(fx: &Fx) -> PathBuf {
+    let marker = plant_canary(fx, false);
+    fx.world.git_in(&fx.api_copy, &["add", ".gitattributes"]);
+    fx.world.git_in(
+        &fx.api_copy,
+        &["commit", "-q", "-m", "the agent's attributes"],
+    );
+    std::fs::remove_file(&marker).unwrap_or_else(|e| panic!("the commit ran no filter: {e}"));
+    marker
+}
+
+/// Whether the `canary` filter [`plant_committed_canary`] plants ran in any of the panels'
+/// reads of `fx`'s agent: Files of its folder and of shop-api, and its changes, read at once,
+/// read again, and read after the agent changed a tracked file once more.
+async fn panels_run_the_committed_canary(fx: Fx) -> bool {
+    let marker = plant_committed_canary(&fx);
+    for round in 0..3 {
+        if round == 2 {
+            write(&fx.api_copy, "tracked.txt", "three\n");
+        }
+        for uri in [files(fx.agent.id, ""), files(fx.agent.id, "shop-api")] {
+            let (status, body) = fx.world.get(&uri).await;
+            assert_eq!(status, 200, "{uri}: {body}");
+        }
+        let (status, body) = fx.world.get(&changes(fx.agent.id)).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["copies"][1]["name"], "shop-api");
+        assert!(
+            paths_of(&body["copies"][1]).contains(&"tracked.txt".to_owned()),
+            "round {round}: {body}"
+        );
+    }
+    marker.exists()
+}
+
+#[tokio::test]
+async fn a_filter_the_branch_s_own_attributes_choose_never_runs_in_a_guarded_read() {
+    assert!(
+        !panels_run_the_committed_canary(fx_guarded().await).await,
+        "a guarded read ran the filter the branch's attributes chose"
+    );
+}
+
+#[tokio::test]
+async fn the_filter_the_branch_s_own_attributes_choose_runs_in_a_trusted_read() {
+    assert!(
+        panels_run_the_committed_canary(fx().await).await,
+        "the control: a trusted read runs it"
+    );
+}
+
+#[tokio::test]
+async fn a_unit_a_docker_sandboxes_agent_worked_on_is_read_guarded() {
+    let fx = worked_in(
+        fx().await,
+        AgentSandbox {
+            provider: SandboxKind::DockerSandboxes,
+            policy: None,
+        },
+    )
+    .await;
+    assert!(
+        !panels_run_the_committed_canary(fx).await,
+        "the filter the Docker Sandboxes agent's branch chose ran"
     );
 }
 

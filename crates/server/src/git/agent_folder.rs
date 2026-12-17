@@ -11,7 +11,7 @@ use super::*;
 
 /// How the panels' git treats a copy: `Trusted` as the panels read a copy today, git finding
 /// its folders from the copy; `Guarded` trusts nothing in the copy or its git folders that
-/// an agent can write, for a copy a boxed agent may have worked in.
+/// an agent can write, for a copy a sandboxed or container agent may have worked in.
 ///
 /// A guarded call:
 /// - takes the copy's git folders from the daemon's record ([`CopyRecord`]), never from the
