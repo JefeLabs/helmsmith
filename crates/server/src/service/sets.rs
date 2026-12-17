@@ -90,8 +90,9 @@ pub(crate) struct SetPlan {
     /// The unit's branch; `None`: the agent's own ([`agent_branch`]).
     pub branch: Option<String>,
     pub members: Vec<Planned>,
-    /// Live copies of the unit outside the set with a folder here: kept, and
-    /// named but for `left_out_meta`'s.
+    /// Live copies of the unit outside the set: kept, and named but for
+    /// `left_out_meta`'s and those with no folder here (a copy left in a
+    /// sandbox).
     pub outside: Vec<CopyRow>,
     /// META's copy name when it is in the set and is not the primary.
     pub meta: Option<String>,
@@ -114,7 +115,8 @@ impl SetPlan {
     }
 
     /// The brief's view of the set once its branch is known: every live copy, the set's
-    /// first, but a copy of META when it was left out.
+    /// first, but a copy of META when it was left out and a copy with no folder here (one
+    /// left in a sandbox), which is never at `../<name>`.
     pub(crate) fn brief(&self, branch: &str) -> SetBrief {
         let members = self.members.iter().map(|m| CopyLine {
             name: m.name.clone(),
@@ -124,7 +126,7 @@ impl SetPlan {
         let outside = self
             .outside
             .iter()
-            .filter(|c| Some(c.repo_id) != self.left_out_meta)
+            .filter(|c| Some(c.repo_id) != self.left_out_meta && c.path.is_some())
             .map(|c| CopyLine {
                 name: c.name.clone(),
                 branch: c.branch.clone(),
@@ -841,10 +843,10 @@ impl AgentService {
             .zip(&names)
             .find(|(member, _)| member.meta && !member.primary)
             .map(|(_, name)| name.clone());
-        // A copy left in a closed sandbox has no folder here: it is not named.
+        // A copy left in a closed sandbox has no folder here: it is kept, never named.
         let outside = rows
             .iter()
-            .filter(|row| row.removed_at.is_none() && row.path.is_some())
+            .filter(|row| row.removed_at.is_none())
             .filter(|row| !members.iter().any(|member| member.repo.id == row.repo_id))
             .cloned()
             .collect();
@@ -891,7 +893,7 @@ impl AgentService {
     /// read, it has source control and its folder is there. With no stored
     /// choice, a row that cannot be read is not known to be META: neither is
     /// given.
-    async fn runtime_meta(
+    pub(super) async fn runtime_meta(
         &self,
         intent: &Intent,
     ) -> Result<(Option<RepoId>, Option<Repo>), ServiceError> {
@@ -928,7 +930,7 @@ impl AgentService {
     /// made, or refused, as any other. One left out is logged once, by its id
     /// and a fixed class. The set's own checks still refuse it when a
     /// sandboxed folder agent opened since holds it. git is `plan_git`'s.
-    async fn intent_meta(
+    pub(super) async fn intent_meta(
         &self,
         intent: &Intent,
         meta: Repo,

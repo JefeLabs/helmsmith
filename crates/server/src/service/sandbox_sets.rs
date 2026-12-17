@@ -5,7 +5,6 @@
 
 use chrono::Utc;
 use smithagents_core::agent::{Agent, AgentState, Isolation, MAX_BRANCH_BYTES};
-use smithagents_core::feedback::FeedbackSettings;
 use smithagents_core::ids::WorkingCopyId;
 use smithagents_core::intent::Intent;
 use smithagents_core::sandbox::SandboxKind;
@@ -21,7 +20,6 @@ use super::sets::{
 };
 use super::{AgentService, CreateAgentOptions, ServiceError};
 use crate::brief::sandbox_session_append;
-use crate::feedback::FEEDBACK_KEY;
 use crate::git::{self, GitError, HostGit, Unguarded};
 use crate::paths::ensure_private_dir;
 use crate::sandbox::service::does_not_guard;
@@ -48,10 +46,10 @@ impl AgentService {
     ///
     /// `None`: the set would hold the primary alone, and the start is a sandbox's own copy
     /// as before sets. An intent that names no other repository, on a runtime whose META is
-    /// none or its own repository ([`Self::set_may_hold_others`]), is that before anything
-    /// is planned: nothing of the planning runs, and none of its refusals can stop the start.
-    /// One whose other repositories all drop out of the set (a META that cannot join) is that
-    /// once its members are read.
+    /// none, its own repository, or one that cannot join ([`Self::set_may_hold_others`]), is
+    /// that before anything is planned: nothing of the planning runs, and none of its
+    /// refusals can stop the start. One whose META drops out of the set between that check
+    /// and the planning is that once its members are read.
     ///
     /// # Errors
     ///
@@ -150,24 +148,32 @@ impl AgentService {
     }
 
     /// Whether the set of a Docker Sandboxes start of `intent` may hold more than its own
-    /// repository, from the intent's repositories alone, before any of the planning runs: it
-    /// names another one, or the runtime's chosen META (read from the settings, which runs no
-    /// git) is not its own repository. A choice that cannot be read may name another one.
+    /// repository, before any of the planning runs: it names another one, or the runtime's
+    /// META is another repository that can join, as the planning decides it
+    /// ([`Self::runtime_meta`]: its row reads, it has source control and its folder is there;
+    /// then [`Self::intent_meta`] with the guarded git: no open agent in a sandbox holds it and
+    /// its default branch names a commit). A META that cannot join, or whose choice or row
+    /// cannot be read, leaves the start one repository's, as before sets: the start then
+    /// never depends on it.
     async fn set_may_hold_others(&self, intent: &Intent) -> bool {
         if !intent.more_repo_ids.is_empty() {
             return true;
         }
-        let stored = self
-            .inner
-            .store
-            .get_setting::<FeedbackSettings>(FEEDBACK_KEY)
-            .await;
-        match stored {
-            Ok(stored) => stored
-                .and_then(|settings| settings.meta_repo_id)
-                .is_some_and(|meta| meta != intent.repo_id),
-            Err(_) => true,
-        }
+        let meta = match self.runtime_meta(intent).await {
+            Ok((_, meta)) => meta,
+            Err(e) => {
+                let logged = e.logged();
+                tracing::debug!(intent_id = %intent.id, "META could not be read, so it does not join a sandbox's start: {logged}");
+                None
+            }
+        };
+        let Some(meta) = meta.filter(|meta| meta.id != intent.repo_id) else {
+            return false;
+        };
+        matches!(
+            self.intent_meta(intent, meta, PlanGit::Guarded).await,
+            Ok(Some(_))
+        )
     }
 
     /// The set of a Docker Sandboxes chat agent of `repo_id` with `opts` and `commit`
@@ -175,10 +181,12 @@ impl AgentService {
     /// with the guarded git ([`PlanGit::Guarded`]), its copy names refused when one has `:`
     /// ([`refuse_colon_names`]).
     ///
-    /// `None`: the agent is made as before sets. That is so, before anything is planned,
-    /// when the runtime's repositories (read from the store, which runs no git) hold no other
-    /// one with source control and a folder there, or the agent does not work in a set; and,
-    /// once planned, when the set would hold its own repository alone.
+    /// `None`: the agent is made as before sets. That is so, before anything is read, when
+    /// `opts` make it an intent's agent or one on a branch of its own (no store read and no
+    /// git runs for it); before anything is planned, when the runtime's repositories (read
+    /// from the store, which runs no git) hold no other one with source control and a folder
+    /// there, or the agent does not work in a set; and, once planned, when the set would hold
+    /// its own repository alone.
     ///
     /// # Errors
     ///
@@ -189,6 +197,13 @@ impl AgentService {
         opts: &CreateAgentOptions,
         commit: Option<&str>,
     ) -> Result<Option<SetPlan>, ServiceError> {
+        // `works_in_a_session_set`'s tests of `opts`, before the store is read.
+        if opts.intent_id.is_some()
+            || opts.branch.is_some()
+            || (opts.base.is_some() && commit.is_none())
+        {
+            return Ok(None);
+        }
         let read = self.inner.store.readable_repos().await?;
         let mut others = false;
         for repo in read.repos.iter().filter(|repo| repo.id != repo_id) {

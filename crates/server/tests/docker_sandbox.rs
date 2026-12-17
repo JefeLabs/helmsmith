@@ -8054,6 +8054,48 @@ async fn a_one_repository_docker_sandboxes_start_is_never_refused_by_a_set_s_pla
     assert_eq!(refused.to_string(), "Docker Sandboxes could not set up this agent: the repository's git configuration could not be read.");
 }
 
+#[tokio::test]
+async fn a_docker_sandboxes_start_whose_meta_cannot_join_is_never_refused_by_a_set_s_planning() {
+    // Two repositories, the intent's own and META. META cannot join (its folder is gone,
+    // or its default branch names no commit), so the start is one repository's, as before
+    // sets, and never meets a set's planning.
+    for cannot_join in ["its folder is gone", "it has no commit"] {
+        let dx = Dx::with_repos(&["shop-meta"]).await;
+        dx.docker_default().await;
+        let intent = dx.intent_of(&dx.repo, &[]).await;
+        let meta = dx.repo_named("shop-meta").path;
+        let meta_moved = dx.root().join("meta-moved");
+        if cannot_join == "its folder is gone" {
+            std::fs::rename(&meta, &meta_moved).unwrap_or_else(|e| panic!("{e}"));
+        } else {
+            dx.git_at("shop-meta", &["branch", "-m", "main", "trunk"]);
+        }
+        // The repository's own folder is gone too: a set's planning refuses that first.
+        let moved = dx.root().join("moved");
+        std::fs::rename(&dx.repo.path, &moved).unwrap_or_else(|e| panic!("{e}"));
+
+        let refused = dx
+            .try_start(intent.id)
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("the start was not refused ({cannot_join})"));
+
+        std::fs::rename(&moved, &dx.repo.path).unwrap_or_else(|e| panic!("{e}"));
+        if meta_moved.exists() {
+            std::fs::rename(&meta_moved, &meta).unwrap_or_else(|e| panic!("{e}"));
+        }
+        // Today's answer: the sandbox's making cannot read the repository.
+        assert_eq!(
+            (refused.status_and_code(), refused.to_string()),
+            (
+                (StatusCode::BAD_GATEWAY, "sandbox_setup_failed"),
+                "Docker Sandboxes could not set up this agent: the repository's git configuration could not be read.".to_owned()
+            ),
+            "META: {cannot_join}"
+        );
+    }
+}
+
 // A second Docker Sandboxes start of an intent whose first Docker Sandboxes agent was
 // closed: every repository has the unit's branch, which is worked on as it is.
 

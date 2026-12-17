@@ -2014,6 +2014,55 @@ async fn a_set_agent_whose_read_back_fails_is_answered_with_the_copies_it_kept()
 }
 
 #[tokio::test]
+async fn a_live_copy_left_in_a_sandbox_is_answered_and_never_named_in_the_brief() {
+    // A closed agent of the intent left other-repo's copy in its sandbox: a live row of the
+    // unit with no folder here, of a repository the intent does not name.
+    let fx = fixture(vec![]).await;
+    let other = other_repo(&fx).await;
+    let intent = intent_in(fx.repo.id, "fix-login", IntentState::Complete, false);
+    insert_intent(&fx.store, &intent).await;
+    let earlier = Agent {
+        intent_id: Some(intent.id),
+        has_set: true,
+        ..agent_with_no_set(&fx.repo, fx.tmp.path().join("sandboxed"))
+    };
+    let left = crate::store::NewCopy {
+        id: smithagents_core::ids::WorkingCopyId::new(),
+        repo_id: other.id,
+        name: "other-repo".into(),
+        path: None,
+        branch: "intent/fix-login".into(),
+        base: "main".into(),
+        git_entry: None,
+        ord: 0,
+    };
+    fx.store
+        .insert_agent_with_copies(&earlier, None, &[left], &[])
+        .await
+        .unwrap();
+    fx.store.close_agent(earlier.id, Utc::now()).await.unwrap();
+
+    let plan = fx
+        .svc
+        .plan_intent_set(&intent, &fx.repo, None)
+        .await
+        .unwrap();
+
+    // Answered when the agent cannot be read back, as a read gives the unit's live copies.
+    let answered = super::sets::copies_once_saved(&plan, &[]);
+    assert!(
+        answered.iter().any(|copy| copy.name == "other-repo"),
+        "{answered:?}"
+    );
+    // Never named in the brief as a folder beside the agent's own.
+    let brief = plan.brief("intent/fix-login");
+    assert!(
+        brief.copies.iter().all(|copy| copy.name != "other-repo"),
+        "the brief names a copy with no folder here"
+    );
+}
+
+#[tokio::test]
 async fn a_copy_cut_from_a_tag_is_taken_back_with_the_branch_it_made() {
     // The commit the copy's new branch was made at is read from that branch once the add is
     // done: the start, a tag here, names no local branch.
