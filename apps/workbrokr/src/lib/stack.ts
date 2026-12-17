@@ -444,7 +444,9 @@ async function up(
       lease = r.lease;
       break;
     }
-    ctx.registry.release(r.lease.id);
+    // released only while still this start's: a down that took it meanwhile has it, and wins
+    const mine = (i: InstanceInfo) => i.state === 'starting' && ownStep(i, info.stepBy as StepBy);
+    if (!ctx.registry.releaseInstanceIf(r.lease.id, mine)) throw stoppingMeanwhile(name, 'start');
     exclude.add(r.lease.value as number);
     ctx.log(`slot ${r.lease.value}: ${busy.join(', ')} already in use`);
   }

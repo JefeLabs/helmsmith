@@ -1856,6 +1856,52 @@ describe('database reset: --reset-db, seed after a reset, purge at retire', () =
     expect(mark('started')).toBe(false);
   });
 
+  it("SLOT_PURGE_FAILED never shows a declared secret's value", async () => {
+    // made up: no real secret is ever read by these tests
+    const secret = 'sk_test_unit_0123456789abcdef';
+    const saved = process.env.PAYMENTS_TEST_KEY;
+    process.env.PAYMENTS_TEST_KEY = secret;
+    try {
+      const f = makeRepo();
+      cleanup = f.cleanup;
+      const db = withDb();
+      const lines: string[] = [];
+      const ctx = {
+        ...ctxFor(f, markingRunner()),
+        log: (line: string) => lines.push(line),
+        manifest: validateManifest({
+          ...db,
+          stack: { secrets: ['PAYMENTS_TEST_KEY'] },
+          services: {
+            ...db.services,
+            // the command itself, its output and its failure all carry the value
+            postgres: {
+              ...db.services.postgres,
+              purge: `echo "$PAYMENTS_TEST_KEY" >&2; test "$PAYMENTS_TEST_KEY" = "${secret}" && exit 3`,
+            },
+          },
+        }),
+      };
+      ctx.registry.recordSlotUse({ project: 'demo', slot: 1, by: 'instance:x', at: 'T' });
+      const err = await startEffort(ctx, {
+        area: 'shop/cart',
+        type: 'feature',
+        mode: 'fullstack',
+      }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(WorkkitError);
+      const { code, message, details } = err as WorkkitError;
+      expect(code).toBe('SLOT_PURGE_FAILED');
+      expect(message.includes(secret)).toBe(false);
+      expect(JSON.stringify(details).includes(secret)).toBe(false);
+      expect(lines.some((line) => line.includes(secret))).toBe(false);
+      // masked, not dropped
+      expect(message.includes('[secret]')).toBe(true);
+    } finally {
+      if (saved === undefined) delete process.env.PAYMENTS_TEST_KEY;
+      else process.env.PAYMENTS_TEST_KEY = saved;
+    }
+  });
+
   it('a registry with no record of the slot still purges, as before', async () => {
     const f = makeRepo();
     cleanup = f.cleanup;

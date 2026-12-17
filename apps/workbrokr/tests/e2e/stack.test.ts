@@ -332,6 +332,21 @@ describe('work stack through the bin', () => {
     });
     expect(s.code).toBe(2);
     expect(JSON.parse(s.stdout).code).toBe('INSTANCE_NOT_FOUND');
+    // a down of an instance that is not running is no error: the lease-less shape
+    const again = await cli(['stack', 'down', '--instance', 'unit-a-branch', '--purge', '--json'], {
+      cwd: copyA.meta,
+    });
+    expect(again.code, again.stderr).toBe(0);
+    const notRunning = JSON.parse(again.stdout);
+    expect(keysOf(notRunning)).toEqual(keysOf(readContract('stack-down-not-running.json')));
+    expect(notRunning).toEqual({
+      instance: 'unit-a-branch',
+      stopped: false,
+      slot: null,
+      purged: null,
+      purgeSkipped: 'unit-a-branch left no data on any slot',
+      message: 'unit-a-branch was not running.',
+    });
   });
 
   it('an up killed part way leaves a start that the next up of its name clears', async () => {

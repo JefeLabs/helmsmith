@@ -77,9 +77,13 @@ export type ErrorCode =
   | 'SECRET_MISSING'
   /** No stack instance of that name is recorded. */
   | 'INSTANCE_NOT_FOUND'
-  /** A `work stack down` stopped the instance while an up or a restart of it ran; that one stopped what it had started. */
+  /**
+   * A `work stack down` stopped the instance while an up or a restart of it ran (that one stopped
+   * what it had started), a `touch` came while it was being stopped, or another command took over
+   * a down's stop (that down purged no more and freed nothing).
+   */
   | 'INSTANCE_STOPPING'
-  /** Another command (a restart) is at work on the instance now. */
+  /** Another command is at work on the instance now: a restart, or a down or a reap stopping it. */
   | 'INSTANCE_BUSY'
   /**
    * An effort's start could not clear what an instance left on the slot it took: `slot`,

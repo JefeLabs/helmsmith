@@ -816,6 +816,82 @@ describe('stackUp', () => {
     expect(runner.logDirs).toEqual([]);
   });
 
+  it("a down during an up's last purge: the up records nothing, and the next holder keeps its record", async () => {
+    setUp(withPurge({ db: 'echo db >> "$PURGE_LOG"', web: 'echo web >> "$PURGE_LOG"' }));
+    const purgeLog = join(f.dir, 'purge.log');
+    ctx.registry.recordSlotUse({ project: 'shop', slot: 1, by: 'eff_old', at: 'T' });
+    const released: string[] = [];
+    const releaseIf = ctx.registry.releaseInstanceIf.bind(ctx.registry);
+    ctx.registry.releaseInstanceIf = (id, holds, ...rest) => {
+      const done = releaseIf(id, holds, ...rest);
+      if (done) released.push(id);
+      return done;
+    };
+    let id = '';
+    // a down in another process lands as db, the last purge, runs: it frees the slot, and an
+    // effort takes it and records its use
+    ctx.log = (line) => {
+      if (id !== '' || line !== 'slot 1: purging db') return;
+      id = leaseOf('unit-a-branch').id;
+      ctx.registry.patchInstance(id, {
+        state: 'stopping',
+        step: 'Stopping',
+        stepBy: { pid: process.pid, started: 'another down' },
+      });
+      ctx.registry.release(id);
+      released.push(id);
+      const next = ctx.registry.allocateSlot('shop', m, ctx.owner, 'eff_new');
+      ctx.registry.recordSlotUse({
+        project: 'shop',
+        slot: next.value as number,
+        by: 'eff_new',
+        at: 'U',
+      });
+    };
+    const err = await rejection(
+      stackUp(ctx, { ...upA, env: { ...process.env, PURGE_LOG: purgeLog } }),
+    );
+    expect(err.code).toBe('INSTANCE_STOPPING');
+    expect(readFileSync(purgeLog, 'utf8')).toBe('web\ndb\n');
+    expect(ctx.registry.slotUse('shop', 1)).toEqual({
+      project: 'shop',
+      slot: 1,
+      by: 'eff_new',
+      at: 'U',
+    });
+    expect(released.filter((x) => x === id)).toHaveLength(1);
+    expect(runner.logDirs).toEqual([]);
+  });
+
+  it("a down while up finds the slot's ports busy: the up leaves the lease to the down and fails INSTANCE_STOPPING", async () => {
+    const allocate = ctx.registry.allocateInstance.bind(ctx.registry);
+    // a down in another process takes the fresh lease while the up checks its ports
+    ctx.registry.allocateInstance = (...args) => {
+      const r = allocate(...args);
+      if (r.created && r.lease.value === 1)
+        ctx.registry.patchInstance(r.lease.id, {
+          state: 'stopping',
+          step: 'Stopping',
+          stepBy: { pid: process.pid, started: 'another down' },
+        });
+      return r;
+    };
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(47401, '127.0.0.1', resolve));
+    try {
+      const err = await rejection(stackUp(ctx, { ...upA }));
+      expect([err.code, exitCodeFor(err.code)]).toEqual(['INSTANCE_STOPPING', 2]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+    // the lease is the down's: not released, and the up took no other slot
+    const leases = ctx.registry.leases({ project: 'shop' });
+    expect(leases.map((l) => [l.value, l.instance?.state, l.instance?.stepBy?.started])).toEqual([
+      [1, 'stopping', 'another down'],
+    ]);
+    expect(runner.logDirs).toEqual([]);
+  });
+
   it("purgeSlot runs each service's purge in reverse start order, each in its own folder", () => {
     setUp(
       withPurge({
@@ -1723,6 +1799,26 @@ describe('stackUp', () => {
       expect([err.code, exitCodeFor(err.code)]).toEqual(['INSTANCE_STOPPING', 2]);
       expect(readFileSync(purgeLog, 'utf8')).toBe('web\n');
       // the lease and the slot's record are the other command's to finish
+      expect(leaseOf('unit-a-branch').instance?.stepBy?.started).toBe('another down');
+      expect(ctx.registry.slotUse('shop', 1)).toMatchObject({ by: 'instance:unit-a-branch' });
+    });
+
+    it('a down whose stop is taken over during its last purge does not free the slot or clear the record', async () => {
+      setUp(withPurge({ db: 'echo db >> "$PURGE_LOG"', web: 'echo web >> "$PURGE_LOG"' }));
+      const purgeLog = join(f.dir, 'purge.log');
+      const env = { ...process.env, PURGE_LOG: purgeLog };
+      await stackUp(ctx, { ...upA, env });
+      // a command in another process, taking this down for gone, takes the stop over as db runs
+      ctx.log = (line) => {
+        if (line === 'slot 1: purging db')
+          ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
+            step: 'Stopping',
+            stepBy: { pid: process.pid, started: 'another down' },
+          });
+      };
+      const err = await rejection(stackDown(ctx, { instance: 'unit-a-branch', purge: true, env }));
+      expect([err.code, exitCodeFor(err.code)]).toEqual(['INSTANCE_STOPPING', 2]);
+      expect(readFileSync(purgeLog, 'utf8')).toBe('web\ndb\n');
       expect(leaseOf('unit-a-branch').instance?.stepBy?.started).toBe('another down');
       expect(ctx.registry.slotUse('shop', 1)).toMatchObject({ by: 'instance:unit-a-branch' });
     });
