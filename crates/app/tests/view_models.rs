@@ -2772,8 +2772,9 @@ fn a_worktree_agent_waits_as_long_as_a_container() {
 
 /// Before the defaults load, a create of a repository with source control waits as for a set
 /// unless what it chose rules one out: the daemon may make one under its own worktree default,
-/// and a wait is only a ceiling. A chosen container, folder or sandbox rules one out. What says
-/// that new agents get a set, or that one is being made, still waits for the defaults.
+/// and a wait is only a ceiling. A chosen container or folder rules one out; a sandbox does not.
+/// What says that new agents get a set, or that one is being made, still waits for the
+/// defaults.
 #[test]
 fn before_the_defaults_load_a_create_waits_as_for_a_set_unless_its_choice_rules_one_out() {
     use std::time::Duration;
@@ -2823,15 +2824,27 @@ fn before_the_defaults_load_a_create_waits_as_for_a_set_unless_its_choice_rules_
     );
     assert_eq!(
         create_wait_placed(None, Some(SandboxChoice::StrandsBox), true, 2, None, t),
-        t,
+        Duration::from_secs(1260),
         "Strands Box chosen"
     );
     assert_eq!(
         create_wait_placed(None, Some(SandboxChoice::DockerSandboxes), true, 2, None, t),
-        SANDBOX_CREATE_TIMEOUT,
+        Duration::from_secs(1260),
         "Docker Sandboxes chosen"
     );
-    assert!(!gets_a_set(None, None, true, None));
+    assert_eq!(
+        create_wait_placed(
+            None,
+            Some(SandboxChoice::DockerSandboxes),
+            false,
+            2,
+            None,
+            t
+        ),
+        SANDBOX_CREATE_TIMEOUT,
+        "Docker Sandboxes chosen, no source control"
+    );
+    assert!(!gets_a_set(None, true, None));
     assert!(!new_agents_get_a_set(None));
 }
 
@@ -2975,13 +2988,13 @@ fn a_docker_sandboxes_create_waits_ten_minutes() {
         wait(None, Some(SandboxChoice::DockerSandboxes), false, &none),
         SANDBOX_CREATE_TIMEOUT
     );
-    // A sandboxed agent gets no set.
+    // A sandboxed worktree agent gets the set, and waits as one with no sandbox does.
     assert_eq!(
         wait(None, Some(SandboxChoice::StrandsBox), true, &none),
-        Duration::from_secs(60)
+        CONTAINER_COMMAND_TIMEOUT
     );
     let docker = sandbox_default(Some(SandboxKind::DockerSandboxes));
-    assert_eq!(wait(None, None, true, &docker), SANDBOX_CREATE_TIMEOUT);
+    assert_eq!(wait(None, None, true, &docker), CONTAINER_COMMAND_TIMEOUT);
     // No sandbox chosen over the default: a worktree agent in a set.
     assert_eq!(
         wait(None, Some(SandboxChoice::None), true, &docker),
@@ -3003,6 +3016,36 @@ fn a_docker_sandboxes_create_waits_ten_minutes() {
         ),
         Duration::from_secs(900),
         "never less than the command's own timeout"
+    );
+}
+
+/// A sandboxed worktree agent's create makes every copy before the daemon answers: Strands
+/// Box's on this computer, Docker Sandboxes' inside its sandbox. It waits each copy's
+/// allowance and a minute more, as a set with no sandbox does, and a Docker Sandboxes create
+/// never less than its own ten minutes.
+#[test]
+fn a_sandboxed_set_create_waits_for_every_copy() {
+    use std::time::Duration;
+
+    let t = Duration::from_secs(60);
+    for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
+        let d = sandbox_default(Some(kind));
+        for (copies, wait) in [
+            (2, Duration::from_secs(1260)),
+            (3, LONG_OP_TOTAL_TIMEOUT),
+            (32, LONG_OP_TOTAL_TIMEOUT),
+        ] {
+            assert_eq!(
+                create_wait_placed(None, None, true, copies, Some(&d), t),
+                wait,
+                "{kind:?}, {copies} copies"
+            );
+        }
+    }
+    let docker = sandbox_default(Some(SandboxKind::DockerSandboxes));
+    assert!(
+        create_wait_placed(None, None, true, 1, Some(&docker), t) >= SANDBOX_CREATE_TIMEOUT,
+        "a Docker Sandboxes create waits at least its own ten minutes"
     );
 }
 

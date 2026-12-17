@@ -3782,7 +3782,7 @@ fn before_the_defaults_load_new_agent_waits_as_for_a_set_and_says_nothing_of_cop
 }
 
 #[gpui_kit::test]
-fn new_agent_in_docker_sandboxes_sends_its_sandbox_and_waits_ten_minutes(cx: &mut TestAppContext) {
+fn new_agent_in_docker_sandboxes_sends_its_sandbox_and_waits_for_its_set(cx: &mut TestAppContext) {
     let alpha = repo("/path/to/alpha", 0);
     let fake = Rc::new(FakeCommands::default());
     // Docker Sandboxes' held status is ready: its entry is offered, with no agent in it.
@@ -3814,13 +3814,16 @@ fn new_agent_in_docker_sandboxes_sends_its_sandbox_and_waits_ten_minutes(cx: &mu
         *fake.sandboxes.borrow(),
         [Some(SandboxChoice::DockerSandboxes)]
     );
-    cx.executor()
-        .advance_clock(SANDBOX_CREATE_TIMEOUT - Duration::from_secs(1));
+    // A worktree agent gets the set in Docker Sandboxes too: one copy's ten minutes and a
+    // minute more, past Docker Sandboxes' own ten minutes.
+    let wait = SET_COPY_TIMEOUT + Duration::from_secs(60);
+    assert!(wait > SANDBOX_CREATE_TIMEOUT);
+    cx.executor().advance_clock(wait - Duration::from_secs(1));
     cx.run_until_parked();
     assert_eq!(
         notice(cx, window),
         None,
-        "still waited for a second before ten minutes"
+        "still waited for a second before eleven minutes"
     );
     // A notice hides itself after a while: the button says the wait goes on.
     cx.update_window(window.into(), |_, window, cx| {
@@ -3828,7 +3831,7 @@ fn new_agent_in_docker_sandboxes_sends_its_sandbox_and_waits_ten_minutes(cx: &mu
         assert_eq!(
             window.find(NEW_AGENT_ID).disabled(),
             Some(true),
-            "still waiting just before ten minutes"
+            "still waiting just before eleven minutes"
         );
     })
     .unwrap_or_else(|e| panic!("the window: {e}"));
@@ -4551,24 +4554,10 @@ fn the_chooser_says_nothing_of_working_copies_when_new_agents_get_none(cx: &mut 
             })
             .collect::<Vec<_>>()
     };
-    let docker = AgentDefaults {
-        isolation: IsolationSettings {
-            sandbox: SandboxSettings {
-                default: Some(SandboxKind::DockerSandboxes),
-                ..Default::default()
-            },
-            ..defaults_with(Isolation::Worktree).isolation
-        },
-        ..Default::default()
-    };
     for (what, model) in [
         (
             "a container default",
             connected_with(git(), defaults_with(Isolation::Container), None),
-        ),
-        (
-            "a Docker Sandboxes default",
-            connected_with(git(), docker, None),
         ),
         ("no defaults loaded", connected(vec![], git())),
         (
@@ -4593,6 +4582,34 @@ fn the_chooser_says_nothing_of_working_copies_when_new_agents_get_none(cx: &mut 
             )
             .is_some(),
             "{what}: the entries as before"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn the_chooser_s_last_line_shows_under_a_sandbox_default(cx: &mut TestAppContext) {
+    // A worktree agent in Strands Box or Docker Sandboxes gets the set, as one with none does.
+    let git = || vec![repo("/path/to/shop-web", 0), repo("/path/to/shop-api", 1)];
+    for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
+        let sandboxed = AgentDefaults {
+            isolation: IsolationSettings {
+                sandbox: SandboxSettings {
+                    default: Some(kind),
+                    ..Default::default()
+                },
+                ..defaults_with(Isolation::Worktree).isolation
+            },
+            ..Default::default()
+        };
+        let model = connected_with(git(), sandboxed, None);
+        let fake = Rc::new(FakeCommands::default());
+        let (window, _state) = open_with_commands(cx, with_programs(model), &fake, None);
+        click(cx, window, NEW_AGENT_PROGRAM_ID);
+        assert!(menu_open(cx, window), "{kind:?}: the chooser opens");
+        assert_eq!(
+            menu_entry(cx, window, NEW_AGENT_SET_NOTE_ID),
+            Some((NEW_AGENTS_GET_A_SET.to_owned(), false)),
+            "{kind:?}"
         );
     }
 }

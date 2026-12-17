@@ -1187,16 +1187,18 @@ pub fn create_wait(
 pub const SET_COPY_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// How long a create of a chat agent is waited for: `CONTAINER_COMMAND_TIMEOUT` when the agent
-/// will be in a container; when it gets a set ([`gets_a_set`]), `copies` × [`SET_COPY_TIMEOUT`]
-/// and a minute more, capped at the client's `LONG_OP_TOTAL_TIMEOUT`, which cuts every create,
-/// unless `command_timeout` is longer; `SANDBOX_CREATE_TIMEOUT` when it will be in Docker
-/// Sandboxes; else `command_timeout`. Never less than `command_timeout`. `copies` is
-/// [`new_set_copies`] of the shown runtime's repositories; below 1 it counts as 1.
+/// will be in a container; when it gets a set ([`gets_a_set`], with or without a sandbox: the
+/// daemon makes every copy before it answers), `copies` × [`SET_COPY_TIMEOUT`] and a minute
+/// more, capped at the client's `LONG_OP_TOTAL_TIMEOUT`, which cuts every create, unless
+/// `command_timeout` is longer, and never less than `SANDBOX_CREATE_TIMEOUT` in Docker
+/// Sandboxes; `SANDBOX_CREATE_TIMEOUT` when it will be in Docker Sandboxes with no set; else
+/// `command_timeout`. Never less than `command_timeout`. `copies` is [`new_set_copies`] of the
+/// shown runtime's repositories; below 1 it counts as 1.
 ///
 /// Before the defaults load, a create of a repository with source control waits as for a set
-/// unless what it chose rules one out (a container, a folder or a sandbox): the daemon may make
-/// one under its own worktree default, and the wait is only a ceiling. [`gets_a_set`] itself
-/// stays false then, so nothing says a set is made before the defaults are known.
+/// unless what it chose rules one out (a container or a folder): the daemon may make one under
+/// its own worktree default, and the wait is only a ceiling. [`gets_a_set`] itself stays false
+/// then, so nothing says a set is made before the defaults are known.
 pub fn create_wait_placed(
     isolation: Option<Isolation>,
     sandbox: Option<SandboxChoice>,
@@ -1217,16 +1219,20 @@ pub fn create_wait_placed(
     };
     let may_get_a_set = defaults.is_none()
         && has_source_control
-        && isolation.is_none_or(|chosen| chosen == Isolation::Worktree)
-        && sandbox.is_none_or(|chosen| chosen == SandboxChoice::None);
+        && isolation.is_none_or(|chosen| chosen == Isolation::Worktree);
     if in_container {
         CONTAINER_COMMAND_TIMEOUT.max(command_timeout)
-    } else if may_get_a_set || gets_a_set(isolation, sandbox, has_source_control, defaults) {
-        SET_COPY_TIMEOUT
+    } else if may_get_a_set || gets_a_set(isolation, has_source_control, defaults) {
+        let set = SET_COPY_TIMEOUT
             .saturating_mul(u32::try_from(copies.max(1)).unwrap_or(u32::MAX))
             .saturating_add(Duration::from_secs(60))
             .min(LONG_OP_TOTAL_TIMEOUT)
-            .max(command_timeout)
+            .max(command_timeout);
+        if in_docker_sandboxes {
+            set.max(SANDBOX_CREATE_TIMEOUT)
+        } else {
+            set
+        }
     } else if in_docker_sandboxes {
         SANDBOX_CREATE_TIMEOUT.max(command_timeout)
     } else {

@@ -181,8 +181,7 @@ impl AgentsPane {
             )
         };
         let defaults = self.services.intents.read(cx).agent_defaults();
-        let making_copies =
-            gets_a_set(isolation, sandbox, has_source_control, defaults) && copies >= 2;
+        let making_copies = gets_a_set(isolation, has_source_control, defaults) && copies >= 2;
         let (create, timeout) = {
             let conn = self.services.connection.read(cx);
             (

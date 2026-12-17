@@ -311,27 +311,38 @@ fn defaults(isolation: Isolation) -> AgentDefaults {
 #[gpui_kit::test]
 fn the_meta_line_shows_only_while_new_agents_get_working_copies(cx: &mut TestAppContext) {
     let repos = vec![repo("/path/to/shop-web"), repo("/path/to/shop-meta")];
-    // A stored `folder` default is read as a worktree.
-    for isolation in [Isolation::Worktree, Isolation::Folder] {
-        let opened = open_with(cx, repos.clone(), Some(Some(1)), Some(defaults(isolation)));
+    // A stored `folder` default is read as a worktree; a sandboxed worktree agent gets the set
+    // too.
+    let sandboxed = |kind| {
+        let mut sandboxed = defaults(Isolation::Worktree);
+        sandboxed.isolation.sandbox.default = Some(kind);
+        sandboxed
+    };
+    for (what, loaded) in [
+        ("a worktree default", defaults(Isolation::Worktree)),
+        ("a folder default", defaults(Isolation::Folder)),
+        ("a Strands Box default", sandboxed(SandboxKind::StrandsBox)),
+        (
+            "a Docker Sandboxes default",
+            sandboxed(SandboxKind::DockerSandboxes),
+        ),
+    ] {
+        let opened = open_with(cx, repos.clone(), Some(Some(1)), Some(loaded));
         assert_eq!(
             label_of(cx, opened.window, repo_meta_copy_id(repos[1].id)).as_deref(),
             Some(META_HOLDS_A_COPY),
-            "{isolation:?}"
+            "{what}"
         );
         assert_eq!(
             label_of(cx, opened.window, repo_meta_copy_id(repos[0].id)),
             None,
-            "{isolation:?}: META's row alone"
+            "{what}: META's row alone"
         );
     }
 
-    // Under a container default, a sandbox default, or with no defaults loaded: not drawn.
-    let mut sandboxed = defaults(Isolation::Worktree);
-    sandboxed.isolation.sandbox.default = Some(SandboxKind::StrandsBox);
+    // Under a container default, or with no defaults loaded: not drawn.
     for (what, loaded) in [
         ("a container default", Some(defaults(Isolation::Container))),
-        ("a sandbox default", Some(sandboxed)),
         ("no defaults loaded", None),
     ] {
         let opened = open_with(cx, repos.clone(), Some(Some(1)), loaded);
