@@ -3,6 +3,12 @@
 # Test double for Docker Sandboxes' command line (`sbx`). It never reaches a
 # real sbx, Docker, a model or the network.
 #
+# It is not a real sandbox: it runs git on this computer as the same user. It
+# gives each /sources/<name> as a read-only copy and refuses `..` in the places
+# it maps, but a command that names a folder of this computer directly reaches
+# it. So a test checks the repository on this computer (its refs and files),
+# never only an exit code.
+#
 # Its control folder is `<this script's folder>/../sbx` (the layout
 # `smithagents_test_support::FakeSbx` makes): the daemon gives sbx only its
 # own variables, so no variable of a test reaches it. Files there:
@@ -552,20 +558,28 @@ exec_in_sandbox() {
   fi
   rm -f "$err"
   # git inside records the mount as a clone's remote: each remote of the new
-  # clone whose address is in the view. The clone is the last word after the
-  # subcommand that is no option; when that word is the source (in the
-  # view), the clone is the folder git names for it in the working folder.
+  # clone whose address is in the view. After the subcommand, the first word
+  # that is neither an option nor the value of an option that takes one is
+  # the source, the second the clone; with no second, the clone is the
+  # folder git names for the source in the working folder.
   if [ "$status" = 0 ] && [ "$sub" = clone ]; then
-    past=false; dest=
+    past=false; skip=false; src=; dest=
     for a in "$@"; do
-      if [ "$past" = true ]; then
-        case $a in -*) ;; *) dest=$a ;; esac
-      elif [ "$a" = clone ]; then
-        past=true
+      if [ "$past" != true ]; then
+        [ "$a" = clone ] && past=true
+        continue
       fi
+      if [ "$skip" = true ]; then skip=false; continue; fi
+      case $a in
+        --depth|-b|--branch|-o|--origin|-u|--upload-pack|--reference|--reference-if-able|\
+        --separate-git-dir|-c|--config|-j|--jobs|--template|--shallow-since|\
+        --shallow-exclude|--server-option|--filter|--bundle-uri|--revision) skip=true ;;
+        -*) ;;
+        *) if [ -z "$src" ]; then src=$a; elif [ -z "$dest" ]; then dest=$a; fi ;;
+      esac
     done
+    if [ -z "$dest" ] && [ -n "$src" ]; then dest=$work/$(basename -- "$src"); fi
     case $dest in
-      "$view"|"$view"/*) dest=$work/$(basename -- "$dest") ;;
       /*) ;;
       ?*) dest=$work/$dest ;;
     esac

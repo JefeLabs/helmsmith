@@ -1223,7 +1223,8 @@ mod tests {
             "/sources/shop-docs"
         );
         // So does one with an option before its source or after its
-        // destination: the clone is the last word that is no option.
+        // destination, an option's value among them: the clone is the second
+        // word after `clone` that is neither an option nor an option's value.
         for (git, folder) in [
             (&["clone", "-q", "/sources/shop-docs", "q"][..], "home/q"),
             (
@@ -1234,6 +1235,26 @@ mod tests {
                     "--quiet",
                 ],
                 "repos/d",
+            ),
+            (
+                &[
+                    "clone",
+                    "/sources/shop-docs",
+                    "/home/agent/repos/e",
+                    "--depth",
+                    "1",
+                ],
+                "repos/e",
+            ),
+            (
+                &[
+                    "clone",
+                    "--origin",
+                    "origin",
+                    "/sources/shop-docs",
+                    "/home/agent/repos/f",
+                ],
+                "repos/f",
             ),
         ] {
             let cloned = exec("/home/agent", git);
