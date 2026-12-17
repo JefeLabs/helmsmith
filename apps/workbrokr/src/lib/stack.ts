@@ -205,21 +205,29 @@ const sameStep = (i: InstanceInfo, was: InstanceInfo): boolean =>
  * The instance a second `up` of its name finds, returned as it is. A running one is touched, and
  * the step a restart killed part way left on it is cleared.
  */
-function existingInstance(ctx: Ctx, lease: Lease): InstanceView {
+function existingInstance(ctx: Ctx, lease: Lease): InstanceView | undefined {
   const info = lease.instance as InstanceInfo;
   const { name } = info;
   const slot = lease.value;
   if (info.state === 'running') {
     const stale = isStale(lease);
-    const touched =
-      ctx.registry.patchInstanceIf(
-        lease.id,
-        (i) => i.state === 'running' && (!stale || sameStep(i, info)),
-        {
-          ...(stale ? { instance: { step: null, stepBy: null } } : {}),
-          touchHours: info.idleHours,
-        },
-      ) ?? lease;
+    const touched = ctx.registry.patchInstanceIf(
+      lease.id,
+      (i) => i.state === 'running' && (!stale || sameStep(i, info)),
+      {
+        ...(stale ? { instance: { step: null, stepBy: null } } : {}),
+        touchHours: info.idleHours,
+      },
+    );
+    if (!touched) {
+      // another command changed it meanwhile: answered as it is now; gone, it is started anew
+      const now = ctx.registry.instanceLease(lease.project, name);
+      if (!now) return undefined;
+      if (now.instance?.state !== 'running') return existingInstance(ctx, now);
+      return instanceView(ctx.manifest, now, {
+        message: `${name} is already running on slot ${now.value}, from the folders it was started with.`,
+      });
+    }
     return instanceView(ctx.manifest, touched, {
       message: `${name} is already running on slot ${slot}, from the folders it was started with.`,
     });
@@ -424,7 +432,11 @@ async function up(
     const r = ctx.registry.allocateInstance(m.project, m, ctx.owner, info, exclude);
     if (!r.created) {
       const was = r.lease.instance as InstanceInfo;
-      if (was.state === 'running' || !isStale(r.lease)) return existingInstance(ctx, r.lease);
+      if (was.state === 'running' || !isStale(r.lease)) {
+        const existing = existingInstance(ctx, r.lease);
+        if (existing) return existing;
+        continue;
+      }
       await stopInstance(ctx, r.lease, instanceEnv(m, r.lease, base));
       // released only while no other command has taken it over meanwhile
       ctx.registry.releaseInstanceIf(r.lease.id, (i) => i.state === was.state && sameStep(i, was));
@@ -470,14 +482,25 @@ async function up(
   };
   /**
    * Stop what this start spawned, from its own live maps (the lease may be gone), and free the
-   * slot. A stop that fails keeps the lease, with the pids, so the next `up` or a reap can stop
-   * them. After a down took the instance, the lease is the down's: it is neither written nor
-   * released here. Run once; a second call waits on the first.
+   * slot. Only its own processes are signalled, each while its pid still carries the signature
+   * recorded at spawn; no stop command runs, since under the slot's project name it would reach
+   * whatever holds the slot by then. A stop that fails keeps the lease, with the pids, so the next
+   * `up` or a reap can stop them. After a down took the instance, the lease is the down's: it is
+   * neither written nor released here. Run once; a second call waits on the first.
    */
   const stopSpawned = async () => {
     if (Object.keys(pids).length > 0) {
       try {
-        await ctx.runner.stop({ m, cwd: root, cwdFor, env, pids, signatures, onLog: ctx.log });
+        await ctx.runner.stop({
+          m,
+          cwd: root,
+          cwdFor,
+          env,
+          pids,
+          signatures,
+          skipStopCommands: true,
+          onLog: ctx.log,
+        });
       } catch (err) {
         ctx.log(
           `could not stop what ${name} had started (${err instanceof Error ? err.message : String(err)}); its lease is kept, so the next up or a reap can stop it`,
@@ -946,16 +969,22 @@ async function down(
     throw err;
   }
   let purged: number | null = null;
+  let purgeSkipped: string | null = null;
   try {
     const env = instanceEnv(m, stopping, base);
     await stopInstance(ctx, stopping, env);
     if (o.purge) {
-      ctx.registry.patchInstanceIf(lease.id, () => true, {
+      // purged only while this lease still holds the slot: once another down released it, the
+      // slot may be someone else's
+      const held = ctx.registry.patchInstanceIf(lease.id, () => true, {
         instance: { step: `Clearing slot ${slot}` },
       });
-      purgeSlot(ctx, { slot, at: stopping.instance as InstanceInfo, env, log: ctx.log });
-      ctx.registry.clearSlotUse(m.project, slot, instanceEffort(name));
-      purged = slot;
+      if (held) {
+        purgeSlot(ctx, { slot, at: stopping.instance as InstanceInfo, env, log: ctx.log });
+        ctx.registry.clearSlotUse(m.project, slot, instanceEffort(name));
+        purged = slot;
+      } else
+        purgeSkipped = `its lease of slot ${slot} was released meanwhile (another \`work stack down\`)`;
     }
   } finally {
     ctx.registry.release(lease.id);
@@ -965,7 +994,7 @@ async function down(
     stopped: true,
     slot,
     purged,
-    purgeSkipped: null,
+    purgeSkipped,
     message: `${name} stopped; slot ${slot} is free.${purgedSentence(purged)}`,
   };
 }

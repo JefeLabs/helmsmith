@@ -22,9 +22,18 @@ export function isAlive(pid: number): boolean {
   }
 }
 
+/**
+ * The environment `ps` runs in for a signature: the C locale and UTC, so every caller (a terminal,
+ * a daemon) prints one start time the same way, and the caller's PATH. Nothing else of the
+ * caller's environment.
+ */
+export function signatureEnv(parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return { PATH: parent.PATH ?? '/usr/bin:/bin', LC_ALL: 'C', TZ: 'UTC' };
+}
+
 /** The process's start time as `ps` prints it: a pid plus this string identifies one process, not a reused number. */
 export function pidSignature(pid: number): string {
-  const r = runProcess('ps', ['-o', 'lstart=', '-p', String(pid)]);
+  const r = runProcess('ps', ['-o', 'lstart=', '-p', String(pid)], { env: signatureEnv() });
   return r.status === 0 ? (r.stdout ?? '').trim() : '';
 }
 

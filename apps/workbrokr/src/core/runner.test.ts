@@ -5,7 +5,15 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { validateManifest } from './manifest.js';
-import { isAlive, pidSignature, probe, startServices, stopServices } from './runner.js';
+import { runProcess } from './proc.js';
+import {
+  isAlive,
+  pidSignature,
+  probe,
+  signatureEnv,
+  startServices,
+  stopServices,
+} from './runner.js';
 
 const svc = fileURLToPath(new URL('./testing/http-service.mjs', import.meta.url));
 const manifest = (overrides: Record<string, unknown> = {}) =>
@@ -54,6 +62,42 @@ describe('runner', () => {
       startServices({ m, cwd, env: { ...process.env, PORT_API: '42109' }, logDir: cwd }),
     ).rejects.toMatchObject({ code: 'HEALTH_TIMEOUT' });
     expect(Date.now() - t0).toBeLessThan(4000);
+  });
+
+  it("a pid's signature is the same whatever time zone and locale the caller runs in", () => {
+    const ps = (env: NodeJS.ProcessEnv) =>
+      runProcess('ps', ['-o', 'lstart=', '-p', String(process.pid)], { env }).stdout.trim();
+    const path = process.env.PATH;
+    // a positive control: ps itself prints the start time in the zone it is given
+    expect(ps({ PATH: path, TZ: 'Asia/Tokyo' })).not.toBe(
+      ps({ PATH: path, TZ: 'America/Los_Angeles' }),
+    );
+    const saved = { TZ: process.env.TZ, LC_ALL: process.env.LC_ALL };
+    const under = (tz: string, locale: string) => {
+      process.env.TZ = tz;
+      process.env.LC_ALL = locale;
+      return pidSignature(process.pid);
+    };
+    try {
+      const tokyo = under('Asia/Tokyo', 'fr_FR.UTF-8');
+      const losAngeles = under('America/Los_Angeles', 'en_GB.UTF-8');
+      expect(tokyo).toBe(losAngeles);
+      // as `ps` prints it in the C locale and UTC
+      expect(tokyo).toBe(ps({ PATH: path, LC_ALL: 'C', TZ: 'UTC' }));
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+
+  it('ps for a signature gets PATH, LC_ALL=C and TZ=UTC, and nothing else of the caller', () => {
+    expect(signatureEnv({ PATH: '/x/bin', TZ: 'Asia/Tokyo', LANG: 'fr_FR', OTHER: 'y' })).toEqual({
+      PATH: '/x/bin',
+      LC_ALL: 'C',
+      TZ: 'UTC',
+    });
   });
 
   it('records a pid signature at spawn and refuses to signal a pid whose signature changed', async () => {

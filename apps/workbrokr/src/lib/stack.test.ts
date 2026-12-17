@@ -99,6 +99,8 @@ interface FakeStackRunner extends ServiceRunner {
   stopped: Record<string, number>[];
   /** each stopped service's folder, as the stop's `cwdFor` gave it */
   stopCwds: Record<string, string>;
+  /** each stop's `skipStopCommands`: true when it only signals its pids */
+  signalOnly: boolean[];
   /** thrown by every stop when set, after it is recorded */
   stopFails?: Error;
   /** services spawned so far, over every start */
@@ -122,6 +124,7 @@ const fakeStackRunner = (): FakeStackRunner => {
     logDirs: [],
     stopped: [],
     stopCwds: {},
+    signalOnly: [],
     spawned: 0,
     start: async (a) => {
       r.env = a.env;
@@ -152,6 +155,7 @@ const fakeStackRunner = (): FakeStackRunner => {
     },
     stop: async (o) => {
       r.stopped.push({ ...o.pids });
+      r.signalOnly.push(o.skipStopCommands === true);
       for (const name of Object.keys(o.pids)) r.stopCwds[name] = o.cwdFor?.(name) ?? o.cwd;
       await r.afterStop?.();
       if (r.stopFails) throw r.stopFails;
@@ -1538,6 +1542,134 @@ describe('stackUp', () => {
       ]);
       expect(runner.stopped).toEqual([{ api: 1002 }]);
       expect(leaseOf('unit-a-branch').pids).toEqual({ db: 1001, api: process.pid, web: 1003 });
+    });
+
+    it('two restarts that both read the instance idle: the one whose take comes second is INSTANCE_BUSY', async () => {
+      await stackUp(ctx, { ...upA });
+      distinctPids('unit-a-branch');
+      // the web restart is started between the api restart's read and its take, so both have
+      // passed the read; the web restart takes the step first
+      const take = ctx.registry.patchInstanceIf.bind(ctx.registry);
+      let web: Promise<unknown> | undefined;
+      let started = false;
+      let takes = 0;
+      ctx.registry.patchInstanceIf = (id, holds, patch) => {
+        if (patch.instance?.step?.startsWith('Restarting')) {
+          takes++;
+          if (!started) {
+            started = true;
+            web = stackRestart(ctx, { instance: 'unit-a-branch', service: 'web' });
+          }
+        }
+        return take(id, holds, patch);
+      };
+      const api = await rejection(stackRestart(ctx, { instance: 'unit-a-branch', service: 'api' }));
+      await web;
+      expect(takes).toBe(2);
+      expect([api.code, exitCodeFor(api.code), api.message]).toEqual([
+        'INSTANCE_BUSY',
+        2,
+        'unit-a-branch is busy: Restarting web; try again once that is done',
+      ]);
+      expect(runner.stopped).toEqual([{ web: 1003 }]);
+      const after = leaseOf('unit-a-branch');
+      expect([after.instance?.step, after.pids]).toEqual([
+        null,
+        { db: 1001, api: 1002, web: process.pid },
+      ]);
+    });
+
+    it("an up's final record refused by a down: INSTANCE_STOPPING, and it only signals what it spawned", async () => {
+      // the down's first step lands after web, the last service, is up
+      runner.onStart = () => {
+        if (runner.spawned === 3)
+          ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
+            state: 'stopping',
+            step: 'Stopping',
+            stepBy: self(),
+          });
+      };
+      const err = await rejection(stackUp(ctx, { ...upA }));
+      expect([err.code, err.message]).toEqual(['INSTANCE_STOPPING', stopping]);
+      expect(runner.stopped).toEqual([{ db: process.pid, api: process.pid, web: process.pid }]);
+      expect(runner.signalOnly).toEqual([true]);
+      const kept = leaseOf('unit-a-branch');
+      expect([kept.instance?.state, kept.instance?.step]).toEqual(['stopping', 'Stopping']);
+    });
+
+    it('an up backing out after a down, with the slot taken by another instance: that one keeps running', async () => {
+      let once = false;
+      runner.onStart = async () => {
+        if (once) return;
+        once = true;
+        // a whole down of unit-a, then unit-b takes the slot it freed; then unit-a's wait fails
+        await stackDown(ctx, { instance: 'unit-a-branch' });
+        await stackUp(ctx, { ...upB });
+        runner.failAt = 'db';
+        runner.failWith = new WorkkitError('HEALTH_TIMEOUT', 'db did not answer');
+      };
+      const err = await rejection(stackUp(ctx, { ...upA }));
+      expect(err.code).toBe('INSTANCE_STOPPING');
+      // the down ran its stop commands; unit-a's back-out only signalled its own db, by pid and
+      // signature, and ran no stop command under the slot's project
+      expect(runner.signalOnly.at(-1)).toBe(true);
+      expect(runner.stopped.at(-1)).toEqual({ db: process.pid });
+      const b = leaseOf('unit-b-branch');
+      expect([b.value, b.instance?.state, Object.keys(b.pids ?? {})]).toEqual([
+        1,
+        'running',
+        ['db', 'api', 'web'],
+      ]);
+    });
+
+    it('a restart backing out only signals what it spawned', async () => {
+      await stackUp(ctx, { ...upA });
+      runner.failAt = 'api';
+      runner.failWith = new WorkkitError('HEALTH_TIMEOUT', 'api did not answer');
+      await rejection(stackRestart(ctx, { instance: 'unit-a-branch', service: 'api' }));
+      expect(runner.signalOnly.at(-1)).toBe(true);
+    });
+
+    it('down --purge whose lease another down released meanwhile skips the purge and says so', async () => {
+      setUp(withPurge({ db: 'echo purged >> "$PURGE_LOG"' }));
+      const purgeLog = join(f.dir, 'purge.log');
+      const env = { ...process.env, PURGE_LOG: purgeLog };
+      await stackUp(ctx, { ...upA, env });
+      let once = false;
+      // another down releases unit-a while this one stops it, and unit-b takes the slot
+      runner.afterStop = async () => {
+        if (once) return;
+        once = true;
+        ctx.registry.release(leaseOf('unit-a-branch').id);
+        await stackUp(ctx, { ...upB, env });
+      };
+      const d = await stackDown(ctx, { instance: 'unit-a-branch', purge: true, env });
+      expect(d).toEqual({
+        instance: 'unit-a-branch',
+        stopped: true,
+        slot: 1,
+        purged: null,
+        purgeSkipped: 'its lease of slot 1 was released meanwhile (another `work stack down`)',
+        message: 'unit-a-branch stopped; slot 1 is free.',
+      });
+      // the one purge is unit-b's own, of the data unit-a left, before it started
+      expect(readFileSync(purgeLog, 'utf8')).toBe('purged\n');
+      expect(leaseOf('unit-b-branch')).toMatchObject({ value: 1, instance: { state: 'running' } });
+    });
+
+    it('a second up of an instance a down takes meanwhile answers with it as it is now', async () => {
+      await stackUp(ctx, { ...upA });
+      const touch = ctx.registry.patchInstanceIf.bind(ctx.registry);
+      ctx.registry.patchInstanceIf = (id, holds, patch) => {
+        if (patch.touchHours !== undefined && patch.instance === undefined)
+          ctx.registry.patchInstance(id, { state: 'stopping', step: 'Stopping', stepBy: self() });
+        return touch(id, holds, patch);
+      };
+      const v = await stackUp(ctx, { ...upA });
+      expect([v.state, v.message]).toEqual([
+        'stopping',
+        'unit-a-branch is stopping; start it again once it has stopped.',
+      ]);
     });
 
     it("a restart's final record refused by a down is INSTANCE_STOPPING, and what it spawned is stopped", async () => {
