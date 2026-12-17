@@ -66,6 +66,12 @@ export type ErrorCode =
    * still marked, and a rerun finishes once that is fixed. No rule said no: exit 1.
    */
   | 'REMOVAL_FAILED'
+  /** A repository the stack declares is not where it was looked for (beside the main checkout, or --repos). */
+  | 'REPO_MISSING'
+  /** A secret the stack declares is absent or empty in the caller's environment. */
+  | 'SECRET_MISSING'
+  /** No stack instance of that name is recorded. */
+  | 'INSTANCE_NOT_FOUND'
   /** A malformed call (an unknown or missing option): the caller's mistake, exit 1 as commander's own. */
   | 'USAGE'
   | 'INTERNAL';
@@ -106,6 +112,9 @@ const REFUSALS = new Set<ErrorCode>([
   'FOLDER_UNWRITABLE',
   'MOUNT_POINT',
   'NAME_NOT_UTF8',
+  'REPO_MISSING',
+  'SECRET_MISSING',
+  'INSTANCE_NOT_FOUND',
 ]);
 
 /** 2 = refused (a rule said no), 1 = something broke. */

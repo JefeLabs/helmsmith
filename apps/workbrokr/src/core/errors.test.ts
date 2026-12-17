@@ -23,6 +23,12 @@ describe('WorkkitError', () => {
   ] as const)('exits 2 for retire --worktree’s refusal %s', (code) => {
     expect(exitCodeFor(code)).toBe(2);
   });
+  it.each(['REPO_MISSING', 'SECRET_MISSING', 'INSTANCE_NOT_FOUND'] as const)(
+    'exits 2 for the stack refusal %s',
+    (code) => {
+      expect(exitCodeFor(code)).toBe(2);
+    },
+  );
   it('exits 1 for a removal that failed part way, REMOVAL_FAILED: no rule said no', () => {
     expect(exitCodeFor('REMOVAL_FAILED')).toBe(1);
   });
