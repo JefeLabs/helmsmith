@@ -2951,16 +2951,20 @@ async fn a_making_that_met_the_daemon_s_stop_at_the_sweep_prepares_nothing() {
     let sx = Sx::new(a_harness()).await;
     let worktrees = sx.worktree_count();
     let gate = sx.sandboxes().begin_sweep();
+    let waiters = sx.sandboxes().sweep_waiters();
     let (svc, repo) = (sx.svc.clone(), sx.git.id);
     let making = tokio::spawn(async move {
         svc.create_agent_with_sandbox(repo, None, None, None, Some(SandboxChoice::StrandsBox))
             .await
     });
-    // The worktree is made before the gate is waited for.
-    sx.until_worktrees(worktrees + 1).await;
-    for _ in 0..5 {
-        let_others_run().await;
-    }
+    // The making waits at the sweep, its worktree made.
+    let waited = tokio::time::timeout(WAIT, async {
+        while sx.sandboxes().sweep_waiters() != waiters + 1 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(waited.is_ok(), "the making never waited at the sweep");
     // The daemon begins to stop while the making waits, and the sweep then ends.
     sx.tasks.cancel();
     drop(gate);

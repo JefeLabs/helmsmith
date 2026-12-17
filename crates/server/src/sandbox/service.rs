@@ -246,6 +246,13 @@ impl SandboxService {
         let _ = gate.wait_for(|held| !*held).await;
     }
 
+    /// How many paths wait in [`Self::after_sweep`] now (each holds the sweep channel while
+    /// it waits), so a test can tell a making reached the wait.
+    #[must_use]
+    pub fn sweep_waiters(&self) -> usize {
+        self.inner.sweeping.receiver_count()
+    }
+
     /// One entry per honoured provider, in kind order: the held answer, else
     /// `unknown`; a turned-off one always `unknown`. Runs nothing.
     pub fn status(&self) -> Vec<SandboxStatus> {
