@@ -1103,7 +1103,7 @@ describe('stackUp', () => {
       expect(runner.stopped).toHaveLength(stops);
     });
 
-    it('restart refuses an unknown service, then a missing secret, then an unknown instance', async () => {
+    it('restart refuses an unknown service, then an unknown instance, then a missing secret', async () => {
       const SECRET = 'sk_test_0000restart0000';
       setUp({
         ...stackManifest,
@@ -1116,7 +1116,10 @@ describe('stackUp', () => {
         stackRestart(ctx, { instance: 'nobody', service: 'cache', env: {} }),
       );
       expect([service.code, service.message]).toEqual(['USAGE', 'no service "cache" in the stack']);
-      const secret = await rejection(stackRestart(ctx, { instance: 'nobody', env: {} }));
+      // a name that does not exist is said so before the environment is looked at
+      const unknown = await rejection(stackRestart(ctx, { instance: 'nobody', env: {} }));
+      expect([unknown.code, unknown.message]).toEqual(['INSTANCE_NOT_FOUND', notFound]);
+      const secret = await rejection(stackRestart(ctx, { instance: 'unit-a-branch', env: {} }));
       expect([secret.code, secret.message]).toEqual([
         'SECRET_MISSING',
         'the stack needs PAYMENTS_TEST_KEY in the environment of `work stack restart`; it is missing or empty',
@@ -1142,12 +1145,49 @@ describe('stackUp', () => {
       runner.failWith = new WorkkitError('HEALTH_TIMEOUT', 'service "api" was not healthy');
       runner.failAt = 'api';
       const err = await rejection(stackRestart(ctx, { instance: 'unit-a-branch', service: 'api' }));
-      expect(err.code).toBe('HEALTH_TIMEOUT');
+      expect([err.code, exitCodeFor(err.code), err.message]).toEqual([
+        'RESTART_FAILED',
+        1,
+        'api of unit-a-branch did not restart: service "api" was not healthy',
+      ]);
+      expect(err.details).toEqual({
+        instance: 'unit-a-branch',
+        service: 'api',
+        cause: 'HEALTH_TIMEOUT',
+      });
       // the restart's own stop, then the api it spawned
       expect(runner.stopped).toEqual([{ api: 1002 }, { api: process.pid }]);
       const kept = leaseOf('unit-a-branch');
       expect(kept.pids).toEqual({ db: 1001, web: 1003 });
       expect(kept.instance).toMatchObject({ state: 'running', step: null });
+      // afterwards status shows that service as not healthy, the others as they answer
+      const s = await stackStatus(ctx, { instance: 'unit-a-branch' });
+      expect(s.instances[0].services.map((x) => [x.name, x.healthy])).toEqual([
+        ['db', true],
+        ['api', false],
+        ['web', true],
+      ]);
+      expect(s.instances[0].message).toBe(
+        'unit-a-branch runs on slot 1: db 47401, api 47501, web 47601. Not healthy: api.',
+      );
+    });
+
+    it('a restart whose refresh fails names the services it was restarting; they are left down', async () => {
+      setUp({
+        ...stackManifest,
+        refresh: [{ repo: 'web', always: true, run: 'test ! -f "$LOG_DIR/fail" || exit 3' }],
+      });
+      await stackUp(ctx, { ...upA });
+      distinctPids('unit-a-branch');
+      // the next refresh of web fails
+      writeFileSync(join(upA.stateDir, 'logs', 'fail'), '');
+      const err = await rejection(stackRestart(ctx, { instance: 'unit-a-branch' }));
+      expect(err.code).toBe('RESTART_FAILED');
+      expect(err.message.startsWith('db, api, web of unit-a-branch did not restart: ')).toBe(true);
+      expect(err.details).toMatchObject({ service: null, cause: 'INTERNAL' });
+      expect(leaseOf('unit-a-branch').pids).toEqual({});
+      const s = await stackStatus(ctx, { instance: 'unit-a-branch' });
+      expect(s.instances[0].services.map((x) => x.healthy)).toEqual([false, false, false]);
     });
 
     it('restart refuses a service whose repository the instance has no folder for, before any stop', async () => {

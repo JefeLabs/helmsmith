@@ -346,6 +346,50 @@ describe('work stack through the bin', () => {
     expect(leaseOf('unit-d-branch')?.pids?.db).not.toBe(dbPid);
   });
 
+  it('a restart that fails is RESTART_FAILED, prints no secret, and status shows the service down', async () => {
+    // api's health check prints the secret and fails
+    const r = await cli(
+      ['stack', 'restart', '--instance', 'unit-b-branch', '--service', 'api', '--json'],
+      { cwd: copyB.meta, env: { ...env, FAIL_HEALTH: '1' }, timeoutMs: 60_000 },
+    );
+    expect(r.code).toBe(1);
+    expect(JSON.parse(r.stdout)).toMatchObject({
+      code: 'RESTART_FAILED',
+      details: { instance: 'unit-b-branch', service: 'api', cause: 'HEALTH_TIMEOUT' },
+    });
+    expect([r.stdout, r.stderr].map((t) => t.includes('[secret]'))).toEqual([true, true]);
+    expect([r.stdout, r.stderr].some((t) => t.includes(SECRET))).toBe(false);
+    const s = await cli(['stack', 'status', '--instance', 'unit-b-branch', '--json'], {
+      cwd: copyB.meta,
+    });
+    expect(s.code, s.stderr).toBe(0);
+    const v = JSON.parse(s.stdout).instances[0];
+    expect(v.services.map((x: { name: string; healthy: boolean }) => [x.name, x.healthy])).toEqual([
+      ['db', true],
+      ['api', false],
+      ['web', true],
+    ]);
+    expect(v.message).toBe(
+      'unit-b-branch runs on slot 2: db 47702, api 47802, web 47902. Not healthy: api.',
+    );
+  });
+
+  it('down without --purge stops it and leaves its data: purged is null', async () => {
+    const d = await cli(['stack', 'down', '--instance', 'unit-b-branch', '--json'], {
+      cwd: copyB.meta,
+    });
+    expect(d.code, d.stderr).toBe(0);
+    expect(JSON.parse(d.stdout)).toEqual({
+      instance: 'unit-b-branch',
+      stopped: true,
+      slot: 2,
+      purged: null,
+      message: 'unit-b-branch stopped; slot 2 is free.',
+    });
+    expect(readFileSync(join(PROOF_DIR, 'purged'), 'utf8')).toBe('shop-e2e-s1\n');
+    expect(await answers('http://127.0.0.1:47902/')).toBe(false);
+  });
+
   it('no call printed the secret', () => {
     expect(allOutput.length).toBeGreaterThan(0);
     expect(allOutput.some((t) => t.includes(SECRET))).toBe(false);

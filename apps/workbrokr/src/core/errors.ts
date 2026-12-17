@@ -23,6 +23,11 @@ export type ErrorCode =
   | 'UNPUSHED'
   | 'HEALTH_TIMEOUT'
   | 'SERVICE_FAILED'
+  /**
+   * `work stack restart` could not bring a service back: `service` names it (null when it failed
+   * before any service started), `cause` the code of the failure. Exit 1.
+   */
+  | 'RESTART_FAILED'
   | 'STORYBROKR_FAILED'
   | 'GIT_FAILED'
   | 'PUSH_REJECTED'

@@ -535,7 +535,10 @@ async function up(
 /** How long `status` gives each service's health check. */
 const STATUS_PROBE_MS = 2_000;
 
-/** Each stack service's health, probed once in its folder with the instance's env. */
+/**
+ * Each stack service's health, probed once in its folder with the instance's env. A service with
+ * no recorded process (one a failed restart left down) is not healthy, unprobed.
+ */
 function probeInstance(m: Manifest, lease: Lease): Record<string, boolean> {
   const info = lease.instance as InstanceInfo;
   const env = instanceEnv(m, lease, process.env);
@@ -543,6 +546,10 @@ function probeInstance(m: Manifest, lease: Lease): Record<string, boolean> {
   for (const service of stackServices(m)) {
     // a service added to the manifest since the start has no port of this instance: not probed
     if (lease.ports?.[service] === undefined) continue;
+    if (lease.pids?.[service] === undefined) {
+      healthy[service] = false;
+      continue;
+    }
     const spec = m.services[service];
     healthy[service] = probe(spec, recordedFolder(m, info, service), env, STATUS_PROBE_MS).healthy;
   }
@@ -597,7 +604,7 @@ export async function stackTouch(ctx: Ctx, o: { instance: string }): Promise<Ins
  * Restart one service of a running instance, or all of them: stop them, run the refresh entries
  * of their repositories, start them again, touch it. The stack's declared secrets must be in
  * `o.env`, as for `up`, and are masked in all it says. A failure leaves the other services running
- * and the instance recorded, without the service that failed, and is thrown.
+ * and the instance recorded, without the service that failed, and is thrown as RESTART_FAILED.
  */
 export async function stackRestart(
   ctx: Ctx,
@@ -621,8 +628,9 @@ async function restart(
     throw new WorkkitError('USAGE', `no service "${o.service}" in the stack`, {
       service: o.service,
     });
-  requireSecrets(m, base, 'restart');
+  // a name that does not exist is said so before the environment is looked at
   const lease = leaseOfInstance(ctx, name);
+  requireSecrets(m, base, 'restart');
   const info = lease.instance as InstanceInfo;
   if (info.state !== 'running')
     return instanceView(m, lease, {
@@ -641,6 +649,8 @@ async function restart(
   const pids = { ...(lease.pids ?? {}) };
   const signatures = { ...(lease.signatures ?? {}) };
   const spawned: Record<string, number> = {};
+  // the service being started when a failure came
+  let starting: string | undefined;
   const record = () =>
     ctx.registry.patchLease(id, { pids: { ...pids }, signatures: { ...signatures } });
   ctx.registry.patchInstance(id, { step: `Restarting ${o.service ?? 'the stack'}` });
@@ -675,6 +685,9 @@ async function restart(
       mode: 'fullstack',
       onlyServices: names,
       onLog: ctx.log,
+      onService: (service) => {
+        starting = service;
+      },
       onSpawn: (service, pid, signature) => {
         spawned[service] = pid;
         pids[service] = pid;
@@ -697,7 +710,7 @@ async function restart(
     } catch {
       // the lease is gone (a down ran meanwhile): nothing is left to record
     }
-    throw err;
+    throw restartFailed(name, starting ?? o.service ?? null, names, err);
   }
   ctx.registry.patchInstance(id, { state: 'running', step: null });
   ctx.registry.touch(id, info.idleHours);
@@ -706,6 +719,26 @@ async function restart(
     message: `${name} restarted ${names.join(', ')} on slot ${slot}.`,
     healthy: Object.fromEntries(names.map((service) => [service, true])),
   });
+}
+
+/**
+ * RESTART_FAILED for `err`, naming the service that did not come back (null when the failure came
+ * before any service started) and keeping the failure's own code and details.
+ */
+function restartFailed(
+  name: string,
+  service: string | null,
+  names: string[],
+  err: unknown,
+): WorkkitError {
+  const cause = err instanceof WorkkitError ? err.code : 'INTERNAL';
+  const details = err instanceof WorkkitError ? err.details : undefined;
+  const why = err instanceof Error ? err.message : String(err);
+  return new WorkkitError(
+    'RESTART_FAILED',
+    `${service ?? names.join(', ')} of ${name} did not restart: ${why}`,
+    { ...details, instance: name, service, cause },
+  );
 }
 
 /** Stops the processes a failed restart spawned (a runner stops its own on a failed health already). */
