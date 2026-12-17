@@ -12,7 +12,7 @@ const SELF: &str = "tools/test-support/tests/no_climbs.rs";
 /// One statement of a source file: the line it starts on, its code with
 /// every string literal left out, those literals with their lines, the
 /// depth of braces it sits at, and the lowest depth the file went back to
-/// since the statement before it ended.
+/// since the statement before it started.
 struct Statement {
     line: usize,
     code: String,
@@ -165,7 +165,9 @@ impl Lexer {
     /// A character literal is passed over; a lifetime's `'` is code.
     fn quote(&mut self) {
         if self.char_at(self.at + 1) == Some('\\') {
-            self.at += 2;
+            // Past the opening quote, the backslash and the escaped character
+            // (itself a quote in `'\''`), then to the closing quote.
+            self.at += 3;
             self.skip_past("'");
         } else if self.char_at(self.at + 2) == Some('\'') {
             self.skip(3);
@@ -176,17 +178,18 @@ impl Lexer {
     }
 
     fn step(&mut self, c: char) {
+        if matches!(c, 'r' | 'b') {
+            if let Some((opening, hashes)) = self.raw_opening() {
+                self.raw_string(opening, hashes);
+                return;
+            }
+        }
         let next = self.char_at(self.at + 1);
         match (c, next) {
             ('/', Some('/')) => self.skip_past("\n"),
             ('/', Some('*')) => self.skip_past("*/"),
             ('"', _) => self.string(1),
             ('b', Some('"')) if !self.follows_a_name() => self.string(2),
-            ('r' | 'b', _) if self.raw_opening().is_some() => {
-                if let Some((opening, hashes)) = self.raw_opening() {
-                    self.raw_string(opening, hashes);
-                }
-            }
             ('\'', _) => self.quote(),
             (';' | '{' | '}', _) => self.end(c),
             _ if c.is_whitespace() => {
@@ -236,9 +239,15 @@ fn bound(code: &str) -> Vec<String> {
 /// The lines of `text` that climb from the crate's own folder: in a
 /// statement that starts from `CARGO_MANIFEST_DIR` (or from a variable an
 /// earlier such statement of the same block bound, like `manifest`), an
-/// `ancestors().nth(`, two parent steps, or a string with a `..` segment.
+/// `ancestors().nth(`, two parent steps, one parent step followed by a
+/// `join` (into a sibling crate), or a string with a `..` segment.
 /// `include_str!` and `include_bytes!` are left out: the compiler names them
 /// when a move breaks them.
+///
+/// The check reads one statement at a time, so two kinds of climb are not
+/// found: one made in steps across statements (`let up = manifest.parent()?;`
+/// then `up.parent()` in the next), and a list of `..` paths that another
+/// statement joins to the crate's folder later.
 fn climbs_in(text: &str) -> Vec<usize> {
     // Each rooted variable with the depth of the block that bound it.
     let mut rooted: Vec<(String, usize)> = Vec::new();
@@ -264,8 +273,16 @@ fn climbs_in(text: &str) -> Vec<usize> {
                 .into_iter()
                 .map(|name| (name, statement.depth)),
         );
-        let parents = flat.matches(".parent()").count() + flat.matches("Path::parent").count();
-        if flat.contains("ancestors().nth(") || parents >= 2 {
+        let steps: Vec<usize> = flat
+            .match_indices(".parent()")
+            .chain(flat.match_indices("Path::parent"))
+            .map(|(at, _)| at)
+            .collect();
+        let joined_after_a_step = steps
+            .iter()
+            .min()
+            .is_some_and(|first| flat[*first..].contains(".join("));
+        if flat.contains("ancestors().nth(") || steps.len() >= 2 || joined_after_a_step {
             lines.push(statement.line);
         }
         lines.extend(
@@ -347,6 +364,19 @@ fn no_test_or_tool_climbs_to_the_repository() {
 #[test]
 fn a_climb_to_a_sibling_crate_is_found() {
     let sample = r#"const X: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../x");"#;
+    assert_eq!(climbs_in(sample), [1]);
+}
+
+#[test]
+fn one_parent_step_then_a_join_is_a_climb() {
+    let sample =
+        r#"let p = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("server");"#;
+    assert_eq!(climbs_in(sample), [1]);
+}
+
+#[test]
+fn an_escaped_quote_character_hides_no_string_after_it() {
+    let sample = r#"let q = ['\'','"']; let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../x");"#;
     assert_eq!(climbs_in(sample), [1]);
 }
 

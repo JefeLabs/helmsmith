@@ -11,8 +11,8 @@
 //! would see a second copy of the client's types. Each crate's
 //! `tests/common` re-exports what its tests use from here. The server's
 //! integration tests are a third user, of [`daemon_bin`], [`warm`], [`repo_root`],
-//! [`no_program_looked_up`], [`no_mise_installed`], [`FakeDocker`],
-//! [`FakeBox`] and [`FakeSbx`] alone;
+//! [`no_program_looked_up`], [`no_mise_installed`], [`no_provider_named_in`],
+//! [`FakeDocker`], [`FakeBox`] and [`FakeSbx`] alone;
 //! the daemon's process tests (`crates/smithagentsd/tests`) use
 //! [`FakeDocker`] and [`repo_root`] too.
 
@@ -21,6 +21,7 @@ mod docker;
 mod fake_box;
 mod fake_sbx;
 mod logs;
+mod provider_names;
 mod remote;
 
 use std::ffi::OsString;
@@ -39,6 +40,7 @@ pub use docker::{FakeDocker, FakeDockerCall};
 pub use fake_box::{FakeBox, FakeBoxCall};
 pub use fake_sbx::{FakeSbx, FakeSbxCall};
 pub use logs::{log_capture, Captured};
+pub use provider_names::no_provider_named_in;
 pub use remote::{
     check_report, https_on, machine_check, not_running, running, scripted_config, Asked,
     FakeRemote, FakeSsh, Forwards, ScriptedRemote,

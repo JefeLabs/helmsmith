@@ -2,24 +2,10 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// The repository's folder: the nearest folder above `start` that holds
-/// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
-fn repo_root(start: &Path) -> Option<PathBuf> {
-    start
-        .ancestors()
-        .skip(1)
-        .find(|dir| {
-            dir.join("Cargo.lock").is_file()
-                && std::fs::read_to_string(dir.join("Cargo.toml"))
-                    .is_ok_and(|text| text.contains("[workspace]"))
-        })
-        .map(Path::to_path_buf)
-}
-
 fn workspace_root() -> Result<PathBuf, String> {
     let from_manifest = env::var("CARGO_MANIFEST_DIR")
         .ok()
-        .and_then(|manifest_dir| repo_root(Path::new(&manifest_dir)));
+        .and_then(|manifest_dir| contractgen::repo_root(Path::new(&manifest_dir)));
     if let Some(root) = from_manifest {
         return Ok(root);
     }

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -72,6 +72,21 @@ const WIRE_SCHEMA_REL: &str = "crates/core/wire-schema.json";
 const WIRE_TS_REL: &str = "web/src/generated/wire.ts";
 const WIRE_GOLDEN_REL: &str = "crates/server/tests/fixtures/wire_golden.json";
 const API_MOD_REL: &str = "crates/server/src/api/mod.rs";
+
+/// The repository's folder: the nearest folder above `start` that holds
+/// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
+#[must_use]
+pub fn repo_root(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .skip(1)
+        .find(|dir| {
+            dir.join("Cargo.lock").is_file()
+                && fs::read_to_string(dir.join("Cargo.toml"))
+                    .is_ok_and(|text| text.contains("[workspace]"))
+        })
+        .map(Path::to_path_buf)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 struct RouteSpec {
@@ -918,20 +933,6 @@ mod tests {
     /// The folders whose code reads and writes the routes' bodies: the
     /// daemon's handlers and the client's calls.
     const ROUTE_CODE: [&str; 2] = ["crates/server/src/api", "crates/client/src/api"];
-
-    /// The repository's folder: the nearest folder above `start` that holds
-    /// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
-    fn repo_root(start: &Path) -> Option<PathBuf> {
-        start
-            .ancestors()
-            .skip(1)
-            .find(|dir| {
-                dir.join("Cargo.lock").is_file()
-                    && std::fs::read_to_string(dir.join("Cargo.toml"))
-                        .is_ok_and(|text| text.contains("[workspace]"))
-            })
-            .map(Path::to_path_buf)
-    }
 
     fn workspace_root() -> PathBuf {
         repo_root(Path::new(env!("CARGO_MANIFEST_DIR")))

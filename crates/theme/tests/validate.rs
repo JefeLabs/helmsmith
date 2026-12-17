@@ -466,4 +466,11 @@ fn build_script_fails_on_out_of_gamut_fixture_token() {
         stdout.contains("cargo:error="),
         "expected cargo:error= output, got: {stdout}"
     );
+    // It fails on the token, not for some other reason (such as finding no
+    // Cargo workspace root above the scratch crate).
+    assert!(
+        stdout.contains("design token validation failed")
+            && stdout.contains("outside the sRGB gamut"),
+        "expected the out-of-gamut error, got: {stdout}"
+    );
 }
