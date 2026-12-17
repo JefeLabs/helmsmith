@@ -11,9 +11,11 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use chrono::Utc;
 use serde_json::json;
 use smithagents_core::agent::{Agent, Repo};
-use smithagents_core::ids::{WorkSessionId, WorkingCopyId};
+use smithagents_core::ids::{AgentId, WorkSessionId, WorkingCopyId};
+use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 use smithagents_server::copy_settings::{copy_local_settings, LocalCopy};
 use smithagents_server::git::with_git_timeout;
 use smithagents_server::store::NewCopy;
@@ -64,6 +66,78 @@ async fn fx() -> Fx {
         web_copy,
         api_copy,
     }
+}
+
+/// [`fx`], with a closed Strands Box agent's row in the same session: its unit is guarded.
+async fn fx_guarded() -> Fx {
+    let fx = fx().await;
+    let boxed = Agent {
+        sandbox: Some(AgentSandbox {
+            provider: SandboxKind::StrandsBox,
+            policy: Some(BoxPolicy::Locked),
+        }),
+        ..fx.agent.clone()
+    };
+    let boxed = Agent {
+        id: AgentId::new(),
+        ..boxed
+    };
+    fx.world
+        .store
+        .insert_agent(&boxed)
+        .await
+        .unwrap_or_else(|e| panic!("the boxed agent was not stored: {e:?}"));
+    fx.world
+        .store
+        .close_agent(boxed.id, Utc::now())
+        .await
+        .unwrap_or_else(|e| panic!("the boxed agent was not closed: {e:?}"));
+    fx
+}
+
+/// Plants a filter and a diff driver named `canary` in shop-api: its repository's
+/// configuration defines both as a stand-in that writes the returned marker and passes its
+/// input through; the attributes that choose them are in the copy's `.gitattributes`, or in
+/// the repository's `info/attributes` when `in_info`; a tracked file of the copy is changed.
+fn plant_canary(fx: &Fx, in_info: bool) -> PathBuf {
+    let w = &fx.world;
+    write(&fx.api_copy, "tracked.txt", "one\n");
+    w.git_in(&fx.api_copy, &["add", "tracked.txt"]);
+    w.git_in(&fx.api_copy, &["commit", "-q", "-m", "tracked"]);
+    let marker = w.root.join("canary-ran");
+    let script = smithagents_test_support::shell_script(
+        &w.root.join("canary"),
+        &format!("touch '{}'\ncat", marker.display()),
+    );
+    let script = script
+        .to_str()
+        .unwrap_or_else(|| panic!("the scratch folder's path is not UTF-8"));
+    for key in [
+        "filter.canary.clean",
+        "filter.canary.smudge",
+        "diff.canary.textconv",
+    ] {
+        w.git_in(&fx.api_copy, &["config", key, script]);
+    }
+    let common = PathBuf::from(w.git_in(
+        &fx.api_copy,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    ));
+    if in_info {
+        write(
+            &common.join("info"),
+            "attributes",
+            "* filter=canary diff=canary\n",
+        );
+    } else {
+        write(
+            &fx.api_copy,
+            ".gitattributes",
+            "* filter=canary diff=canary\n",
+        );
+    }
+    write(&fx.api_copy, "tracked.txt", "two\n");
+    marker
 }
 
 /// The repository `<root>/<name>` on `main`, stored, and its copy `<worktree>/<name>` made by
@@ -533,4 +607,108 @@ async fn a_copied_local_settings_file_is_no_change() {
             .all(|c| c["files"].as_array().unwrap().is_empty()),
         "{body}"
     );
+}
+
+#[tokio::test]
+async fn a_driver_planted_through_a_copy_s_attributes_never_runs_in_a_guarded_unit() {
+    let fx = fx_guarded().await;
+    let marker = plant_canary(&fx, false);
+    let (status, _) = fx.world.get(&files(fx.agent.id, "")).await;
+    assert_eq!(status, 200);
+    let (status, _) = fx.world.get(&files(fx.agent.id, "shop-api")).await;
+    assert_eq!(status, 200);
+    let (status, body) = fx.world.get(&changes(fx.agent.id)).await;
+    assert_eq!(status, 200);
+    let api = &body["copies"][1];
+    assert_eq!(api["name"], "shop-api");
+    assert!(paths_of(api).contains(&"tracked.txt".to_owned()), "{body}");
+    assert!(!marker.exists(), "the planted driver ran");
+}
+
+#[tokio::test]
+async fn the_same_driver_runs_in_an_unguarded_unit() {
+    let fx = fx().await;
+    let marker = plant_canary(&fx, false);
+    let (status, _) = fx.world.get(&changes(fx.agent.id)).await;
+    assert_eq!(status, 200);
+    assert!(
+        marker.exists(),
+        "the control: the driver runs where nothing guards it"
+    );
+}
+
+#[tokio::test]
+async fn a_driver_planted_through_staged_attributes_never_runs_in_a_guarded_unit() {
+    let fx = fx_guarded().await;
+    let marker = plant_canary(&fx, false);
+    // Staged, the attributes are in the index too; staging runs the driver once, here.
+    fx.world.git_in(&fx.api_copy, &["add", ".gitattributes"]);
+    let _ = std::fs::remove_file(&marker);
+    let (status, body) = fx.world.get(&changes(fx.agent.id)).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["copies"][1]["name"], "shop-api");
+    assert!(
+        paths_of(&body["copies"][1]).contains(&"tracked.txt".to_owned()),
+        "{body}"
+    );
+    assert!(
+        !marker.exists(),
+        "the planted driver ran from the index's attributes"
+    );
+}
+
+#[tokio::test]
+async fn a_planted_info_attributes_makes_the_copy_unreadable_in_a_guarded_unit() {
+    let fx = fx_guarded().await;
+    let marker = plant_canary(&fx, true);
+    let (status, body) = fx.world.get(&changes(fx.agent.id)).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["copies"][0]["name"], "shop-web");
+    assert_ne!(body["copies"][0]["state"], "unreadable", "{body}");
+    assert_eq!(body["copies"][1]["state"], "unreadable", "{body}");
+    assert!(!marker.exists());
+}
+
+#[tokio::test]
+async fn files_of_a_guarded_copy_whose_git_cannot_be_guarded_are_unavailable() {
+    let fx = fx_guarded().await;
+    let marker = plant_canary(&fx, true);
+
+    let answer = fx.world.get(&files(fx.agent.id, "shop-api")).await;
+
+    assert_eq!(refusal(answer), (409, "agent_files_unavailable".to_owned()));
+    let (status, listing) = fx.world.get(&files(fx.agent.id, "shop-web")).await;
+    assert_eq!(status, 200, "{listing}");
+    assert!(!marker.exists());
+}
+
+#[tokio::test]
+async fn a_git_that_refuses_the_guard_never_reads_a_guarded_unit_unguarded() {
+    let fx = fx_guarded().await;
+    let marker = plant_canary(&fx, false);
+    // A git older than 2.40 knows no `--attr-source`, and refuses it as any unknown option.
+    let dir = fx.world.git_dir.display();
+    let body = format!(
+        "export HOME='{dir}/home' XDG_CONFIG_HOME='{dir}/home/.config' \
+         GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null\n\
+         for word in \"$@\"; do case \"$word\" in --attr-source=*) exit 129 ;; esac; done\n\
+         exec '{real}' \"$@\"",
+        real = fx.world.real.display()
+    );
+    let old = smithagents_test_support::shell_script(&fx.world.git_dir.join("git-old"), &body);
+
+    let (status, body) = fx.world.get_with(&old, &changes(fx.agent.id)).await;
+    let listing = fx
+        .world
+        .get_with(&old, &files(fx.agent.id, "shop-api"))
+        .await;
+
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["copies"][0]["state"], "unreadable", "{body}");
+    assert_eq!(body["copies"][1]["state"], "unreadable", "{body}");
+    assert_eq!(
+        refusal(listing),
+        (409, "agent_files_unavailable".to_owned())
+    );
+    assert!(!marker.exists(), "a guarded read ran unguarded");
 }

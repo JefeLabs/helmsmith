@@ -2,7 +2,7 @@ use smithagents_core::agent_files::{AgentChanges, FolderListing};
 
 use super::*;
 use crate::agent_files::{changes_of, list_folder_of, CopyToRead, FilesRefusal};
-use crate::git::GitError;
+use crate::git::{ContentGit, GitError};
 use crate::paths::repo_folder_name;
 use crate::store::{unit_of, CopyRow};
 
@@ -25,7 +25,8 @@ pub(super) async fn agent_files(
 ) -> Result<Json<FolderListing>, ApiError> {
     let (agent, repo) = readable_agent(&s, &id).await?;
     let path = folder_path(&uri)?;
-    in_time(list_folder_of(&agent, &repo, &path))
+    let content = content_git(&s, &agent).await?;
+    in_time(list_folder_of(&agent, &repo, &path, content))
         .await
         .map(Json)
 }
@@ -45,12 +46,28 @@ pub(super) async fn agent_changes(
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<AgentChanges>, ApiError> {
     let (agent, repo) = readable_agent(&s, &id).await?;
+    let content = content_git(&s, &agent).await?;
     let copies = if agent.has_set {
         set_copies(&s, &agent).await?
     } else {
         vec![own_copy(&s, &agent, &repo).await?]
     };
-    Ok(Json(changes_of(agent.id, copies).await?))
+    Ok(Json(changes_of(agent.id, copies, content).await?))
+}
+
+/// How the daemon's git treats the content of `agent`'s copies: `Guarded` for an agent with
+/// a set whose unit any container or Strands Box agent row belongs to, open or closed (such
+/// an agent may have planted what git would run); `Trusted` for any other. Asked once per
+/// request; a store that cannot answer fails the request.
+async fn content_git(s: &AppState, agent: &Agent) -> Result<ContentGit, ApiError> {
+    let Some(unit) = unit_of(agent).filter(|_| agent.has_set) else {
+        return Ok(ContentGit::Trusted);
+    };
+    Ok(if s.store.unit_worked_by_boxed_agent(unit).await? {
+        ContentGit::Guarded
+    } else {
+        ContentGit::Trusted
+    })
 }
 
 /// The live copies of the unit of `agent`, which has working copies, in the set's order, each

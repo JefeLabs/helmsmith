@@ -164,12 +164,14 @@ fn target_place(copy: &Path) -> Result<bool, &'static str> {
 }
 
 /// `Ok` when git, run in `copy` and never looking above it, ignores [`LOCAL_SETTINGS`] there.
+/// The copy is read as trusted: it was just made from the person's repository, and no agent
+/// has run in it.
 async fn ignored_in(copy: &Path) -> Result<(), &'static str> {
     let top = tokio::fs::canonicalize(copy)
         .await
         .map_err(|_| "ignore_unknown")?;
     let names = [LOCAL_SETTINGS.to_owned()];
-    let ignored = git::ignored_names(copy, &top, &names)
+    let ignored = git::ignored_names(copy, &top, &names, git::ContentGit::Trusted)
         .await
         .map_err(|_| "ignore_unknown")?;
     if ignored.contains(LOCAL_SETTINGS) {

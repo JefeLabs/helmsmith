@@ -1,8 +1,98 @@
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 
 use smithagents_core::agent_files::{ChangeStatus, ChangedFile};
 
 use super::*;
+
+/// How the panels' git treats a copy's content: `Trusted` as the panels read a copy today;
+/// `Guarded` reads no attributes of the copy (`.gitattributes` anywhere in it, and
+/// `info/attributes`), so no filter, diff driver or text conversion is chosen, and passes
+/// `--no-ext-diff` and `--no-textconv` to every command that takes them, with Git LFS's
+/// smudge skipped.
+///
+/// A guarded call is given the repository's empty tree as the only source of attributes
+/// (`--attr-source`), no attributes file of the person's (`core.attributesFile=/dev/null`)
+/// or of the system's (`GIT_ATTR_NOSYSTEM`). `--attr-source` does not cover the repository's
+/// own `info/attributes`, so a copy whose common git folder holds one that is not empty
+/// answers as git could not read it; so does a copy whose git refuses `--attr-source` (a git
+/// older than 2.40). A guarded read never runs unguarded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContentGit {
+    Trusted,
+    Guarded,
+}
+
+/// What a guarded git call is given before its command.
+struct Guard {
+    /// `--attr-source=<the repository's empty tree>`.
+    attr_source: String,
+}
+
+impl ContentGit {
+    /// The guard of git in `folder` (`top` as [`ignored_names`] takes it): none when
+    /// `Trusted`. When `Guarded`: the repository's common git folder is asked for, its
+    /// `info/attributes` must be absent or an empty file, and the empty tree's id is the
+    /// repository's own (a SHA-256 repository gets its own).
+    ///
+    /// # Errors
+    ///
+    /// As [`start_of`]; `Failed` for an `info/attributes` that is there and not empty, or
+    /// that cannot be looked at, and for a common folder git does not give as an absolute
+    /// path.
+    async fn guard(self, folder: &Path, top: &Path) -> Result<Option<Guard>, GitError> {
+        if self == ContentGit::Trusted {
+            return Ok(None);
+        }
+        let not_guarded = || GitError::Failed { status: None };
+        let common = read_in(
+            folder,
+            top,
+            None,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )
+        .await?;
+        common.ok()?;
+        let common = common.stdout.strip_suffix(b"\n").unwrap_or(&common.stdout);
+        let common = Path::new(OsStr::from_bytes(common));
+        if !common.is_absolute() {
+            return Err(not_guarded());
+        }
+        let info = common.join("info").join("attributes");
+        match tokio::fs::symlink_metadata(&info).await {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(meta) if meta.is_file() && meta.len() == 0 => {}
+            _ => return Err(not_guarded()),
+        }
+        // From nothing on stdin and with no path, so no attributes are looked up.
+        let tree = read_in(folder, top, None, &["hash-object", "-t", "tree", "--stdin"]).await?;
+        tree.ok()?;
+        Ok(Some(Guard {
+            attr_source: format!("--attr-source={}", tree.stdout_text()),
+        }))
+    }
+}
+
+/// [`isolated_command`] for `args` in `folder`, with `guard`'s options before the command and
+/// its environment when there is one.
+fn guarded_command(folder: &Path, guard: Option<&Guard>, args: &[&str]) -> Command {
+    let Some(guard) = guard else {
+        return isolated_command(folder, args);
+    };
+    let all: Vec<&str> = [
+        guard.attr_source.as_str(),
+        "-c",
+        "core.attributesFile=/dev/null",
+    ]
+    .into_iter()
+    .chain(args.iter().copied())
+    .collect();
+    let mut cmd = isolated_command(folder, &all);
+    cmd.env("GIT_ATTR_NOSYSTEM", "1")
+        .env("GIT_LFS_SKIP_SMUDGE", "1");
+    cmd
+}
 
 /// The names among `names`, entries of `folder`, that git ignores there: `git check-ignore -z
 /// --stdin`, run in `folder` with the names NUL-separated on its input, so the rules of the
@@ -10,22 +100,26 @@ use super::*;
 /// of the agent, or of the working copy, that `folder` is (or is in), canonical: git never
 /// looks for a repository above it ([`stop_above`]). A tracked entry is never ignored. It
 /// takes no lock and writes no index (`GIT_OPTIONAL_LOCKS=0`), so the agent's own git can run
-/// in the same folder meanwhile. No git runs for no names.
+/// in the same folder meanwhile. No git runs for no names. `content` says how the copy's
+/// content is treated ([`ContentGit`]).
 ///
 /// # Errors
 ///
 /// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be started; `Io` of
 /// kind `NotFound` when it cannot be started because `folder` is gone (git is not recorded
-/// as missing then); `Failed` when git fails (what it printed is not kept), and when `top`
-/// has no repository of its own; `Io` when it cannot be run.
+/// as missing then); `Failed` when git fails (what it printed is not kept), when `top`
+/// has no repository of its own, and when a guarded read cannot be guarded; `Io` when it
+/// cannot be run.
 pub async fn ignored_names(
     folder: &Path,
     top: &Path,
     names: &[String],
+    content: ContentGit,
 ) -> Result<HashSet<String>, GitError> {
     if names.is_empty() {
         return Ok(HashSet::new());
     }
+    let guard = content.guard(folder, top).await?;
     // Each name after `./`, so one that starts with `:` is never read as pathspec magic.
     // `check-ignore` refuses all magic, so every setting that asks for it is taken out:
     // `GIT_LITERAL_PATHSPECS`, and the glob, noglob and icase ones the daemon may inherit.
@@ -38,7 +132,7 @@ pub async fn ignored_names(
         input.extend_from_slice(name.as_bytes());
         input.push(0);
     }
-    let mut cmd = isolated_command(folder, &["check-ignore", "-z", "--stdin"]);
+    let mut cmd = guarded_command(folder, guard.as_ref(), &["check-ignore", "-z", "--stdin"]);
     stop_above(&mut cmd, top);
     cmd.env("GIT_OPTIONAL_LOCKS", "0")
         .env_remove("GIT_LITERAL_PATHSPECS")
@@ -88,10 +182,22 @@ fn ceiling_of(top: &Path) -> Option<&Path> {
 
 /// `git <args>` run in `folder`, a working copy's own folder, while the agent's own git may
 /// run there: isolated, never looking for a repository above `folder` ([`stop_above`]), and
-/// taking no lock (`GIT_OPTIONAL_LOCKS=0`), for at most [`local_timeout`].
-async fn read_only(folder: &Path, args: &[&str]) -> Result<Ran, GitError> {
-    let mut cmd = isolated_command(folder, args);
-    stop_above(&mut cmd, folder);
+/// taking no lock (`GIT_OPTIONAL_LOCKS=0`), for at most [`local_timeout`]; guarded by `guard`
+/// when there is one ([`ContentGit`]).
+async fn read_only(folder: &Path, guard: Option<&Guard>, args: &[&str]) -> Result<Ran, GitError> {
+    read_in(folder, folder, guard, args).await
+}
+
+/// [`read_only`] in `folder`, which is `top` or a folder in it: git never looks for a
+/// repository above `top`.
+async fn read_in(
+    folder: &Path,
+    top: &Path,
+    guard: Option<&Guard>,
+    args: &[&str],
+) -> Result<Ran, GitError> {
+    let mut cmd = guarded_command(folder, guard, args);
+    stop_above(&mut cmd, top);
     cmd.env("GIT_OPTIONAL_LOCKS", "0");
     match run(cmd, local_timeout(), None, OUTPUT_MAX).await {
         Ok(ran) => Ok(ran),
@@ -123,35 +229,38 @@ async fn not_started_in(folder: &Path, e: GitError) -> GitError {
 /// from: where its `HEAD` left `base` (`git merge-base`); when `base` names no branch or
 /// commit there, or shares no commit with `HEAD`, `HEAD`'s own commit; and when `HEAD` names
 /// a branch with no commit yet (one begun with `--orphan`), the empty tree, so every file is
-/// added. git never looks for a repository above `folder` ([`read_only`]).
+/// added. git never looks for a repository above `folder` ([`read_only`]). `content` says how
+/// the copy's content is treated ([`ContentGit`]).
 ///
 /// # Errors
 ///
 /// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be started; `Io` of
 /// kind `NotFound` when it cannot be started because `folder` is gone (git is not recorded
 /// as missing then); `Failed` when git fails (what it printed is not kept), when `folder`
-/// has no repository of its own, and when `HEAD` names a commit that is not there; `Io` when
-/// it cannot be run.
-pub async fn start_of(folder: &Path, base: &str) -> Result<String, GitError> {
+/// has no repository of its own, when `HEAD` names a commit that is not there, and when a
+/// guarded read cannot be guarded; `Io` when it cannot be run.
+pub async fn start_of(folder: &Path, base: &str, content: ContentGit) -> Result<String, GitError> {
+    let guard = content.guard(folder, folder).await?;
+    let guard = guard.as_ref();
     // A name that starts with `-` names no branch, and is counted from `HEAD` as one.
     if let Ok(base) = branch_or_commit(base) {
-        let ran = read_only(folder, &["merge-base", &base, "HEAD"]).await?;
+        let ran = read_only(folder, guard, &["merge-base", &base, "HEAD"]).await?;
         if ran.status.success() {
             return Ok(ran.stdout_text());
         }
     }
-    let head = read_only(folder, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+    let head = read_only(folder, guard, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
     if head.status.success() {
         return Ok(head.stdout_text());
     }
-    if !head_is_unborn(folder).await? {
+    if !head_is_unborn(folder, guard).await? {
         return Err(GitError::Failed {
             status: head.status.code(),
         });
     }
     // The empty tree's id, from nothing on stdin and written nowhere: the repository's own
     // hash names it.
-    let ran = read_only(folder, &["hash-object", "-t", "tree", "--stdin"]).await?;
+    let ran = read_only(folder, guard, &["hash-object", "-t", "tree", "--stdin"]).await?;
     ran.ok()?;
     Ok(ran.stdout_text())
 }
@@ -159,12 +268,12 @@ pub async fn start_of(folder: &Path, base: &str) -> Result<String, GitError> {
 /// Whether `folder`'s `HEAD` names a branch with no commit yet: it names a branch
 /// (`symbolic-ref -q`), and that branch names nothing (`rev-parse --verify -q`). A `HEAD`
 /// naming a commit that is not there resolves, and is not one.
-async fn head_is_unborn(folder: &Path) -> Result<bool, GitError> {
-    let branch = read_only(folder, &["symbolic-ref", "-q", "HEAD"]).await?;
+async fn head_is_unborn(folder: &Path, guard: Option<&Guard>) -> Result<bool, GitError> {
+    let branch = read_only(folder, guard, &["symbolic-ref", "-q", "HEAD"]).await?;
     if !branch.status.success() {
         return Ok(false);
     }
-    let resolved = read_only(folder, &["rev-parse", "--verify", "-q", "HEAD"]).await?;
+    let resolved = read_only(folder, guard, &["rev-parse", "--verify", "-q", "HEAD"]).await?;
     Ok(!resolved.status.success())
 }
 
@@ -172,14 +281,20 @@ async fn head_is_unborn(folder: &Path) -> Result<bool, GitError> {
 /// `git diff` with `--name-status` and with `--numstat` (`-z`, renames found, no external
 /// diff or text conversion), joined by [`parse_tracked`]. Neither refreshes the index
 /// (`diff.autoRefreshIndex=false`) nor takes a lock, so the agent's own git may run
-/// meanwhile.
+/// meanwhile. `content` says how the copy's content is treated ([`ContentGit`]).
 ///
 /// # Errors
 ///
 /// `UnsafeArgument` for a `start` that starts with `-`; otherwise as [`start_of`], `Failed`
 /// when git fails.
-pub async fn tracked_changes(folder: &Path, start: &str) -> Result<Vec<ChangedFile>, GitError> {
+pub async fn tracked_changes(
+    folder: &Path,
+    start: &str,
+    content: ContentGit,
+) -> Result<Vec<ChangedFile>, GitError> {
     refuse_option_like(start)?;
+    let guard = content.guard(folder, folder).await?;
+    let guard = guard.as_ref();
     let diff = |format| {
         [
             "-c",
@@ -194,23 +309,26 @@ pub async fn tracked_changes(folder: &Path, start: &str) -> Result<Vec<ChangedFi
             "--",
         ]
     };
-    let name_status = read_only(folder, &diff("--name-status")).await?;
+    let name_status = read_only(folder, guard, &diff("--name-status")).await?;
     name_status.ok()?;
-    let numstat = read_only(folder, &diff("--numstat")).await?;
+    let numstat = read_only(folder, guard, &diff("--numstat")).await?;
     numstat.ok()?;
     Ok(parse_tracked(&name_status.stdout, &numstat.stdout))
 }
 
 /// The files in `folder` that are neither tracked nor ignored (`git ls-files --others
 /// --exclude-standard -z`), each relative to it; a repository of its own inside it is one
-/// path, ending in `/`. A path that is not UTF-8 is left out.
+/// path, ending in `/`. A path that is not UTF-8 is left out. `content` says how the copy's
+/// content is treated ([`ContentGit`]).
 ///
 /// # Errors
 ///
 /// As [`tracked_changes`].
-pub async fn untracked_paths(folder: &Path) -> Result<Vec<String>, GitError> {
+pub async fn untracked_paths(folder: &Path, content: ContentGit) -> Result<Vec<String>, GitError> {
+    let guard = content.guard(folder, folder).await?;
     let ran = read_only(
         folder,
+        guard.as_ref(),
         &["ls-files", "--others", "--exclude-standard", "-z"],
     )
     .await?;
@@ -416,9 +534,13 @@ mod tests {
         let (tmp, program) = scratch();
         let gone = tmp.path().join("gone");
         let names = vec!["a.rs".to_owned()];
-        let ignored = with_git_program(program.clone(), ignored_names(&gone, &gone, &names)).await;
+        let ignored = with_git_program(
+            program.clone(),
+            ignored_names(&gone, &gone, &names, ContentGit::Trusted),
+        )
+        .await;
         assert!(not_found(&ignored), "check-ignore: {:?}", ignored.err());
-        let start = with_git_program(program, start_of(&gone, "main")).await;
+        let start = with_git_program(program, start_of(&gone, "main", ContentGit::Trusted)).await;
         assert!(not_found(&start), "merge-base: {:?}", start.err());
     }
 
@@ -426,8 +548,11 @@ mod tests {
     async fn git_that_cannot_start_in_a_folder_that_is_there_is_not_installed() {
         let (tmp, program) = scratch();
         let names = vec!["a.rs".to_owned()];
-        let ignored =
-            with_git_program(program, ignored_names(tmp.path(), tmp.path(), &names)).await;
+        let ignored = with_git_program(
+            program,
+            ignored_names(tmp.path(), tmp.path(), &names, ContentGit::Trusted),
+        )
+        .await;
         assert!(
             matches!(ignored, Err(GitError::NotInstalled)),
             "{:?}",

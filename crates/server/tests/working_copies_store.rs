@@ -9,11 +9,12 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use common::agent_row;
-use smithagents_core::agent::{Agent, Repo, SourceControl};
+use smithagents_core::agent::{Agent, Isolation, Repo, SourceControl};
 use smithagents_core::ids::{AgentId, IntentId, RepoId, WorkSessionId, WorkingCopyId};
 use smithagents_core::intent::{
     Content, Intent, IntentKind, IntentState, IntentVersion, Phase, Seed, SeedSource, VersionAuthor,
 };
+use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 use smithagents_server::store::{CopyRow, NewCopy, Store, StoreError, UnitKey};
 
 /// The branch every copy of these tests is on, unless a test says otherwise.
@@ -630,5 +631,54 @@ async fn a_start_copy_is_stored_with_its_agent_and_none_for_one_made_before() {
     assert_eq!(
         w.store.agent_start_copy(AgentId::new()).await.unwrap(),
         None
+    );
+}
+
+#[tokio::test]
+async fn a_unit_is_worked_by_a_boxed_agent_through_any_row_open_or_closed() {
+    let w = World::stored().await.unwrap();
+    let unit = UnitKey::Session(w.ws);
+    let in_unit = |agent: Agent| Agent {
+        has_set: true,
+        work_session_id: Some(w.ws),
+        ..agent
+    };
+    let plain = in_unit(agent_row(&w.web_repo, None));
+    w.store.insert_agent(&plain).await.unwrap();
+    let docker = in_unit(Agent {
+        sandbox: Some(AgentSandbox {
+            provider: SandboxKind::DockerSandboxes,
+            policy: None,
+        }),
+        ..agent_row(&w.web_repo, None)
+    });
+    w.store.insert_agent(&docker).await.unwrap();
+    assert!(!w.store.unit_worked_by_boxed_agent(unit).await.unwrap());
+
+    let boxed = in_unit(Agent {
+        sandbox: Some(AgentSandbox {
+            provider: SandboxKind::StrandsBox,
+            policy: Some(BoxPolicy::Locked),
+        }),
+        ..agent_row(&w.web_repo, None)
+    });
+    w.store.insert_agent(&boxed).await.unwrap();
+    w.store.close_agent(boxed.id, w.at).await.unwrap();
+    assert!(
+        w.store.unit_worked_by_boxed_agent(unit).await.unwrap(),
+        "a closed Strands Box row"
+    );
+
+    let other_ws = WorkSessionId::new();
+    let other = UnitKey::Session(other_ws);
+    let container = Agent {
+        isolation: Isolation::Container,
+        work_session_id: Some(other_ws),
+        ..agent_row(&w.web_repo, None)
+    };
+    w.store.insert_agent(&container).await.unwrap();
+    assert!(
+        w.store.unit_worked_by_boxed_agent(other).await.unwrap(),
+        "an open container row"
     );
 }
