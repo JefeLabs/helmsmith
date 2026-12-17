@@ -201,8 +201,9 @@ impl AgentService {
     /// META left out, leaves unnamed). A repository whose row cannot be read
     /// is left out, and fails nothing. Each copy is cut from its
     /// repository's default branch, but with `commit` the primary's, from
-    /// that commit in a checkout that runs nothing of the content
-    /// ([`git::Checkout::Untrusted`]), whose git errors pass through as a
+    /// that commit in a checkout that runs no hook on the content, and for a
+    /// branch a sandboxed agent may have written no filter either, as
+    /// `commit` says ([`FromCommit`]), whose git errors pass through as a
     /// single worktree's did. `repo` is never left out: its own trouble
     /// refuses the agent.
     ///
@@ -213,7 +214,7 @@ impl AgentService {
         &self,
         repo: Repo,
         opts: CreateAgentOptions,
-        commit: Option<String>,
+        commit: Option<FromCommit>,
     ) -> Result<Agent, ServiceError> {
         let plan = self
             .plan_session_set(repo, commit, PlanGit::Isolated)
@@ -231,7 +232,7 @@ impl AgentService {
     pub(super) async fn plan_session_set(
         &self,
         repo: Repo,
-        commit: Option<String>,
+        commit: Option<FromCommit>,
         plan_git: PlanGit,
     ) -> Result<SetPlan, ServiceError> {
         let store = &self.inner.store;
@@ -258,7 +259,7 @@ impl AgentService {
             .into_iter()
             .zip(names)
             .zip(0_i64..)
-            .map(|((member, name), ord)| session_copy(member, name, ord, commit.as_deref()))
+            .map(|((member, name), ord)| session_copy(member, name, ord, commit.as_ref()))
             .collect();
         Ok(SetPlan {
             unit: None,
@@ -915,6 +916,7 @@ impl AgentService {
             .map(|row| row.ord)
             .max()
             .map_or(0, |ord| ord.saturating_add(1));
+        let base_checkout = self.base_checkout(primary, base).await?;
         let mut planned = Vec::with_capacity(members.len());
         for (at, (member, name)) in members.iter().zip(&names).enumerate() {
             let primary_base = base.filter(|_| at == 0);
@@ -925,6 +927,7 @@ impl AgentService {
                 name: name.clone(),
                 place,
                 base: primary_base,
+                base_checkout,
             };
             planned.push(copy.planned(&mut next_ord));
         }
@@ -957,6 +960,35 @@ impl AgentService {
             left_out: 0,
             unshared,
             branch_from_sandbox,
+        })
+    }
+
+    /// How a copy cut from `base`, a local branch of `repo`, is checked out on this computer:
+    /// with nothing of the repository's run on it ([`git::Checkout::FromSandbox`]) when a
+    /// sandboxed or container agent may have written that branch
+    /// ([`Store::branch_worked_in_sandbox_or_container`]), else, and with no `base`, as the
+    /// repository's configuration says.
+    ///
+    /// # Errors
+    ///
+    /// The store's.
+    pub(super) async fn base_checkout(
+        &self,
+        repo: &Repo,
+        base: Option<&str>,
+    ) -> Result<git::Checkout, ServiceError> {
+        let Some(base) = base else {
+            return Ok(git::Checkout::Configured);
+        };
+        let from_sandbox = self
+            .inner
+            .store
+            .branch_worked_in_sandbox_or_container(repo.id, base)
+            .await?;
+        Ok(if from_sandbox {
+            git::Checkout::FromSandbox
+        } else {
+            git::Checkout::Configured
         })
     }
 
@@ -1199,20 +1231,24 @@ pub(super) struct IntentCopy<'a> {
     pub(super) place: CopyPlace,
     /// The intent's base branch, for the primary of an intent with one.
     pub(super) base: Option<&'a str>,
+    /// How a copy cut from the intent's base branch is checked out on this computer
+    /// ([`AgentService::base_checkout`]); a copy with no `base` is checked out as the
+    /// repository's configuration says.
+    pub(super) base_checkout: git::Checkout,
 }
 
 impl IntentCopy<'_> {
-    /// Planned: cut from `refs/heads/<base>` with a base, else from its
-    /// repository's default branch, which its changes are then counted
-    /// against; a copy kept, or made again on its branch, is counted against
-    /// what its row says. A copy with no row yet takes the place `next_ord`,
-    /// which moves on.
+    /// Planned: cut from `refs/heads/<base>` with a base (checked out as `base_checkout`
+    /// says), else from its repository's default branch, which its changes are then counted
+    /// against; a copy kept, or made again on its branch, is counted against what its row
+    /// says. A copy with no row yet takes the place `next_ord`, which moves on.
     pub(super) fn planned(self, next_ord: &mut i64) -> Planned {
         let IntentCopy {
             repo,
             name,
             place,
             base,
+            base_checkout,
         } = self;
         let counted = crate::hosts::base_branch_of(base, &repo);
         let start = base.map_or_else(
@@ -1236,7 +1272,11 @@ impl IntentCopy<'_> {
             name,
             base: counted,
             start,
-            checkout: git::Checkout::Configured,
+            checkout: if base.is_some() {
+                base_checkout
+            } else {
+                git::Checkout::Configured
+            },
             place,
             ord,
         }
@@ -1329,18 +1369,14 @@ pub(super) fn plan_failed(intent: &Intent, name: &str, passes: bool, e: GitError
 
 /// `member` of a session's set, named `name` and `ord`-th in it, as a new
 /// copy: cut from its repository's default branch, which its changes are
-/// counted against; but the primary's, with `commit`, from that commit in an
-/// untrusted checkout, its git errors passing through.
-fn session_copy(member: Member, name: String, ord: i64, commit: Option<&str>) -> Planned {
+/// counted against; but the primary's, with `commit`, from that commit in the
+/// checkout `commit` says, its git errors passing through.
+fn session_copy(member: Member, name: String, ord: i64, commit: Option<&FromCommit>) -> Planned {
     let base = crate::hosts::base_branch_of(None, &member.repo);
     let from_commit = commit.filter(|_| member.primary);
     Planned {
-        start: from_commit.map_or_else(|| base.clone(), str::to_owned),
-        checkout: if from_commit.is_some() {
-            git::Checkout::Untrusted
-        } else {
-            git::Checkout::Configured
-        },
+        start: from_commit.map_or_else(|| base.clone(), |commit| commit.id.clone()),
+        checkout: from_commit.map_or(git::Checkout::Configured, |commit| commit.checkout),
         git_error_passes: from_commit.is_some(),
         place: CopyPlace::New(Cut::FromStart),
         repo: member.repo,

@@ -3771,7 +3771,14 @@ async fn a_start_from_a_commit_needs_source_control() {
     let plain = fx.svc.add_repo(&dir, AddSourceControl::None).await.unwrap();
     let err = fx
         .svc
-        .create_agent_at(plain.id, CreateAgentOptions::default(), Some(commit))
+        .create_agent_at(
+            plain.id,
+            CreateAgentOptions::default(),
+            Some(FromCommit {
+                id: commit,
+                checkout: git::Checkout::Untrusted,
+            }),
+        )
         .await
         .unwrap_err();
     assert!(matches!(err, ServiceError::NeedsSourceControl), "{err:?}");

@@ -663,7 +663,10 @@ async fn a_unit_s_set_was_worked_in_a_box_only_through_a_strands_box_row_with_a_
     w.store.insert_agent(&alone).await.unwrap();
     assert!(!w.store.unit_set_worked_in_box(unit).await.unwrap());
     assert!(
-        w.store.unit_worked_by_boxed_agent(unit).await.unwrap(),
+        w.store
+            .unit_worked_in_sandbox_or_container(unit)
+            .await
+            .unwrap(),
         "the panels' read stays broad"
     );
 
@@ -677,42 +680,61 @@ async fn a_unit_s_set_was_worked_in_a_box_only_through_a_strands_box_row_with_a_
 }
 
 #[tokio::test]
-async fn a_unit_is_worked_by_a_boxed_agent_through_any_row_open_or_closed() {
+async fn a_unit_is_worked_in_a_sandbox_or_container_through_any_row_open_or_closed() {
     let w = World::stored().await.unwrap();
-    let unit = UnitKey::Session(w.ws);
-    let in_unit = |agent: Agent| Agent {
+    let worked = |unit: UnitKey| {
+        let store = w.store.clone();
+        async move {
+            store
+                .unit_worked_in_sandbox_or_container(unit)
+                .await
+                .unwrap()
+        }
+    };
+    let in_session = |ws: WorkSessionId, agent: Agent| Agent {
         has_set: true,
-        work_session_id: Some(w.ws),
+        work_session_id: Some(ws),
         ..agent
     };
-    let plain = in_unit(agent_row(&w.web_repo, None));
+    let plain = in_session(w.ws, agent_row(&w.web_repo, None));
     w.store.insert_agent(&plain).await.unwrap();
-    let docker = in_unit(Agent {
-        sandbox: Some(AgentSandbox {
-            provider: SandboxKind::DockerSandboxes,
-            policy: None,
-        }),
-        ..agent_row(&w.web_repo, None)
-    });
-    w.store.insert_agent(&docker).await.unwrap();
-    assert!(!w.store.unit_worked_by_boxed_agent(unit).await.unwrap());
+    assert!(!worked(UnitKey::Session(w.ws)).await);
 
-    let boxed = in_unit(Agent {
-        sandbox: Some(AgentSandbox {
-            provider: SandboxKind::StrandsBox,
-            policy: Some(BoxPolicy::Locked),
-        }),
-        ..agent_row(&w.web_repo, None)
-    });
-    w.store.insert_agent(&boxed).await.unwrap();
-    w.store.close_agent(boxed.id, w.at).await.unwrap();
+    let docker = in_session(
+        w.ws,
+        Agent {
+            sandbox: Some(AgentSandbox {
+                provider: SandboxKind::DockerSandboxes,
+                policy: None,
+            }),
+            ..agent_row(&w.web_repo, None)
+        },
+    );
+    w.store.insert_agent(&docker).await.unwrap();
+    w.store.close_agent(docker.id, w.at).await.unwrap();
     assert!(
-        w.store.unit_worked_by_boxed_agent(unit).await.unwrap(),
-        "a closed Strands Box row"
+        worked(UnitKey::Session(w.ws)).await,
+        "a closed Docker Sandboxes row"
+    );
+
+    let boxed_ws = WorkSessionId::new();
+    let boxed = in_session(
+        boxed_ws,
+        Agent {
+            sandbox: Some(AgentSandbox {
+                provider: SandboxKind::StrandsBox,
+                policy: Some(BoxPolicy::Locked),
+            }),
+            ..agent_row(&w.web_repo, None)
+        },
+    );
+    w.store.insert_agent(&boxed).await.unwrap();
+    assert!(
+        worked(UnitKey::Session(boxed_ws)).await,
+        "an open Strands Box row"
     );
 
     let other_ws = WorkSessionId::new();
-    let other = UnitKey::Session(other_ws);
     let container = Agent {
         isolation: Isolation::Container,
         work_session_id: Some(other_ws),
@@ -720,7 +742,70 @@ async fn a_unit_is_worked_by_a_boxed_agent_through_any_row_open_or_closed() {
     };
     w.store.insert_agent(&container).await.unwrap();
     assert!(
-        w.store.unit_worked_by_boxed_agent(other).await.unwrap(),
+        worked(UnitKey::Session(other_ws)).await,
         "an open container row"
+    );
+    assert!(!worked(UnitKey::Session(WorkSessionId::new())).await);
+}
+
+#[tokio::test]
+async fn a_branch_was_worked_in_a_sandbox_through_its_agent_s_row_or_its_unit_s_copies() {
+    let w = World::stored().await.unwrap();
+    let worked = |repo: RepoId, branch: &'static str| {
+        let store = w.store.clone();
+        async move {
+            store
+                .branch_worked_in_sandbox_or_container(repo, branch)
+                .await
+                .unwrap()
+        }
+    };
+    // An agent with no sandbox, in the session whose copies are on BRANCH.
+    let plain = Agent {
+        has_set: true,
+        work_session_id: Some(w.ws),
+        ..agent_row(&w.web_repo, None)
+    };
+    w.store.insert_agent(&plain).await.unwrap();
+    assert!(!worked(w.web_repo.id, BRANCH).await);
+    assert!(!worked(w.api_repo.id, BRANCH).await);
+
+    // A closed Strands Box agent of that session, with a set: shop-web's BRANCH through its
+    // own row, and shop-api's through the session's copy of shop-api on it.
+    let boxed = Agent {
+        sandbox: Some(AgentSandbox {
+            provider: SandboxKind::StrandsBox,
+            policy: Some(BoxPolicy::Locked),
+        }),
+        ..plain.clone()
+    };
+    let boxed = Agent {
+        id: AgentId::new(),
+        ..boxed
+    };
+    w.store.insert_agent(&boxed).await.unwrap();
+    w.store.close_agent(boxed.id, w.at).await.unwrap();
+    assert!(worked(w.web_repo.id, BRANCH).await, "its own row");
+    assert!(worked(w.api_repo.id, BRANCH).await, "its session's copy");
+    assert!(!worked(w.api_repo.id, "main").await, "another branch");
+
+    // A container agent of the intent, on a branch of its own: its repository's branch, and
+    // the intent's copy of shop-api on `intent/fix-login`.
+    w.store
+        .insert_copies(w.intent_unit(), &w.intent_copies()[1..], w.at)
+        .await
+        .unwrap();
+    let container = Agent {
+        isolation: Isolation::Container,
+        branch: Some("intent/container".into()),
+        ..agent_row(&w.web_repo, Some(w.intent.id))
+    };
+    w.store.insert_agent(&container).await.unwrap();
+    assert!(worked(w.web_repo.id, "intent/container").await);
+    assert!(!worked(w.api_repo.id, "intent/container").await);
+    assert!(worked(w.api_repo.id, "intent/fix-login").await);
+    assert!(
+        !worked(w.web_repo.id, "intent/fix-login").await,
+        "the intent has no copy of shop-web on it"
     );
 }

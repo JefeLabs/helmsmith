@@ -387,6 +387,77 @@ async fn a_chat_agent_from_a_branch_cuts_its_primary_from_that_branch() {
     assert_eq!(api.id, agent.working_copies[1].repo_id);
 }
 
+/// A new agent of `shop-web` (beside `shop-api`) made from its branch `feature`, on which,
+/// as an agent would, a `.gitattributes` choosing the filter `canary` was committed, the
+/// person's `shop-web` having a `post-checkout` hook and that smudge filter
+/// ([`common::sets::plant_canaries`]). With `writer`, a closed agent row in that sandbox on
+/// `feature` says who wrote it. Answers the world, the canaries and the agent.
+async fn agent_from_a_planted_branch(
+    writer: Option<smithagents_core::sandbox::AgentSandbox>,
+) -> (SetFx, common::sets::Canaries, Agent) {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let _api = fx.repo("shop-api").await;
+    let checkout = fx.tmp.path().join("feature-checkout");
+    let at = checkout.to_string_lossy().into_owned();
+    scratch_git(&web.path, &["worktree", "add", "-q", "-b", "feature", &at]);
+    let canaries =
+        common::sets::plant_canaries(&web.path, &checkout, &fx.tmp.path().join("markers"));
+    scratch_git(&web.path, &["worktree", "remove", &at]);
+    if let Some(sandbox) = writer {
+        let row = Agent {
+            branch: Some("feature".into()),
+            sandbox: Some(sandbox),
+            ..common::agent_row(&web, None)
+        };
+        fx.store
+            .insert_agent(&row)
+            .await
+            .unwrap_or_else(|e| panic!("the writer's row was not stored: {e:?}"));
+        fx.store
+            .close_agent(row.id, chrono::Utc::now())
+            .await
+            .unwrap_or_else(|e| panic!("the writer's row was not closed: {e:?}"));
+    }
+
+    let agent = fx
+        .agents
+        .create_agent_from_branch(web.id, "feature")
+        .await
+        .unwrap_or_else(|e| panic!("no agent from the branch: {e:?}"));
+
+    assert_eq!(names(&agent.working_copies), ["shop-web", "shop-api"]);
+    let notes = std::fs::read_to_string(agent.primary_copy_folder().join(common::sets::AGENT_FILE))
+        .unwrap_or_else(|e| panic!("the copy was not filled from the branch: {e}"));
+    assert_eq!(notes, "written in the sandbox\n");
+    (fx, canaries, agent)
+}
+
+#[tokio::test]
+async fn an_agent_from_a_branch_a_docker_sandboxes_agent_wrote_runs_no_hook_or_filter() {
+    let (fx, canaries, _) =
+        agent_from_a_planted_branch(Some(smithagents_core::sandbox::AgentSandbox {
+            provider: smithagents_core::sandbox::SandboxKind::DockerSandboxes,
+            policy: None,
+        }))
+        .await;
+
+    canaries.assert_none_ran();
+    let web = fx.tmp.path().join("shop-web");
+    canaries.assert_a_plain_checkout_runs_both(&web, "feature", &fx.tmp.path().join("control"));
+}
+
+#[tokio::test]
+async fn an_agent_from_a_branch_no_sandboxed_agent_wrote_runs_no_hook_and_the_filter() {
+    let (_fx, canaries, _) = agent_from_a_planted_branch(None).await;
+
+    assert_eq!(
+        (canaries.hook.exists(), canaries.filter.exists()),
+        (false, true),
+        "a branch no sandboxed agent wrote is checked out with hooks off and filters on"
+    );
+}
+
 #[tokio::test]
 async fn a_folder_agent_and_a_sandboxed_agent_get_no_set() {
     let fx = SetFx::new().await;

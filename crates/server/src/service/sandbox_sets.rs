@@ -18,7 +18,7 @@ use super::sets::{
     copies_once_saved, copy_refused, is_folder, members_of, plan_failed, stored_names, CopyPlace,
     Cut, Held, IntentCopy, PlanGit, Planned, SetPlan,
 };
-use super::{AgentService, CreateAgentOptions, ServiceError};
+use super::{AgentService, CreateAgentOptions, FromCommit, ServiceError};
 use crate::brief::sandbox_session_append;
 use crate::git::{self, GitError, HostGit, Unguarded};
 use crate::paths::ensure_private_dir;
@@ -111,6 +111,7 @@ impl AgentService {
             .map(|row| row.ord)
             .max()
             .map_or(0, |ord| ord.saturating_add(1));
+        let base_checkout = self.base_checkout(primary, base).await?;
         let mut planned = Vec::with_capacity(members.len());
         for (at, (member, name)) in members.iter().zip(&names).enumerate() {
             let primary_base = base.filter(|_| at == 0);
@@ -134,6 +135,7 @@ impl AgentService {
                 name: name.clone(),
                 place,
                 base: primary_base,
+                base_checkout,
             };
             planned.push(copy.planned(&mut next_ord));
         }
@@ -209,7 +211,7 @@ impl AgentService {
         &self,
         repo_id: smithagents_core::ids::RepoId,
         opts: &CreateAgentOptions,
-        commit: Option<&str>,
+        commit: Option<&FromCommit>,
     ) -> Result<Option<SetPlan>, ServiceError> {
         // `works_in_a_session_set`'s tests of `opts`, before the store is read.
         if !opts_allow_a_session_set(opts, commit) {
@@ -229,7 +231,7 @@ impl AgentService {
         else {
             return Ok(None);
         };
-        let commit = commit.map(str::to_owned);
+        let commit = commit.cloned();
         let plan = self
             .plan_session_set(primary, commit, PlanGit::Guarded)
             .await?;

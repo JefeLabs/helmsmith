@@ -99,6 +99,18 @@ pub struct CreateAgentOptions {
     pub sandbox: Option<SandboxKind>,
 }
 
+/// The commit a new agent made from a branch is cut from (what that branch, which someone
+/// else may have written, pointed at), and how its checkout on this computer runs:
+/// [`git::Checkout::Untrusted`], or [`git::Checkout::FromSandbox`] for a branch a sandboxed
+/// or container agent may have written
+/// ([`Store::branch_worked_in_sandbox_or_container`]).
+#[derive(Debug, Clone)]
+pub(super) struct FromCommit {
+    /// The commit's id.
+    pub(super) id: String,
+    pub(super) checkout: git::Checkout,
+}
+
 /// What an agent is reserved for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Slot {

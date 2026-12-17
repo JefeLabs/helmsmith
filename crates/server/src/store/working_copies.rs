@@ -722,35 +722,11 @@ impl Store {
         Ok(sources)
     }
 
-    /// Whether any agent row of `unit`, open or closed, is a container agent or a Strands Box one.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn unit_worked_by_boxed_agent(&self, unit: UnitKey) -> Result<bool, StoreError> {
-        // An agent's unit is its intent's, else its session's (`unit_of`).
-        let sql = match unit {
-            UnitKey::Intent(_) => {
-                "SELECT EXISTS(SELECT 1 FROM agents WHERE intent_id = ? \
-                 AND (isolation = 'container' OR json_extract(sandbox_json, '$.provider') = ?))"
-            }
-            UnitKey::Session(_) => {
-                "SELECT EXISTS(SELECT 1 FROM agents WHERE work_session_id = ? AND intent_id IS NULL \
-                 AND (isolation = 'container' OR json_extract(sandbox_json, '$.provider') = ?))"
-            }
-        };
-        let exists: i64 = sqlx::query_scalar(sql)
-            .bind(unit.id())
-            .bind(SandboxKind::StrandsBox.word())
-            .fetch_one(self.state.reader())
-            .await?;
-        Ok(exists != 0)
-    }
-
     /// Whether any agent row of `unit`, open or closed, is a Strands Box agent with a set: one
     /// that worked in the unit's copies in its box. A start with no sandbox reads this; a
     /// container agent (which clones in its container) and a Strands Box agent with no set (a
-    /// worktree of its own) never count. The panels read [`Self::unit_worked_by_boxed_agent`].
+    /// worktree of its own) never count. The panels read
+    /// [`Self::unit_worked_in_sandbox_or_container`].
     ///
     /// # Errors
     ///
@@ -777,7 +753,8 @@ impl Store {
 
     /// Whether any agent row of `unit`, open or closed, ran in a sandbox (of any kind) or in a
     /// container: one whose commits may be on the unit's branch on this computer, so a copy
-    /// checked out on that branch here trusts nothing of it.
+    /// checked out on that branch here trusts nothing of it, and the panels' git guards the
+    /// unit's copies.
     ///
     /// # Errors
     ///
@@ -799,6 +776,39 @@ impl Store {
         };
         let exists: i64 = sqlx::query_scalar(sql)
             .bind(unit.id())
+            .fetch_one(self.state.reader())
+            .await?;
+        Ok(exists != 0)
+    }
+
+    /// Whether the local branch `branch` of the repository `repo_id` may hold commits a
+    /// sandboxed or container agent wrote: an agent row, open or closed, that ran in a sandbox
+    /// (of any kind) or in a container, and either is that repository's agent on `branch`, or
+    /// belongs to a unit with a copy of that repository on `branch` (any of its copy rows,
+    /// removed ones too: a set agent's row names its primary repository alone). A checkout of
+    /// that branch on this computer then trusts nothing of it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    pub async fn branch_worked_in_sandbox_or_container(
+        &self,
+        repo_id: RepoId,
+        branch: &str,
+    ) -> Result<bool, StoreError> {
+        // An agent's unit is its intent's, else its session's (`unit_of`).
+        let sql = "SELECT EXISTS(SELECT 1 FROM agents AS a \
+             WHERE (a.isolation = 'container' OR a.sandbox_json IS NOT NULL) \
+             AND ((a.repo_id = ? AND a.branch = ?) \
+             OR EXISTS(SELECT 1 FROM working_copies AS w WHERE w.repo_id = ? AND w.branch = ? \
+             AND ((a.intent_id IS NOT NULL AND w.intent_id = a.intent_id) \
+             OR (a.intent_id IS NULL AND w.work_session_id = a.work_session_id)))))";
+        let repo = repo_id.to_string();
+        let exists: i64 = sqlx::query_scalar(sql)
+            .bind(&repo)
+            .bind(branch)
+            .bind(&repo)
+            .bind(branch)
             .fetch_one(self.state.reader())
             .await?;
         Ok(exists != 0)

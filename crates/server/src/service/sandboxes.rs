@@ -19,7 +19,9 @@ use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind};
 use super::agents::{agent_branch, Placed};
 use super::containers::{refuse, Making, DAEMON_STOPPING};
 use super::ContainerCode;
-use super::{discard_unsaved, AgentService, CreateAgentOptions, Reservation, ServiceError, Slot};
+use super::{
+    discard_unsaved, AgentService, CreateAgentOptions, FromCommit, Reservation, ServiceError, Slot,
+};
 use crate::git::{GitError, HostGit};
 use crate::harness::TurnPlace;
 use crate::paths::ensure_private_dir;
@@ -312,7 +314,7 @@ impl AgentService {
         &self,
         repo_id: RepoId,
         opts: CreateAgentOptions,
-        commit: Option<String>,
+        commit: Option<FromCommit>,
         new: NewSandbox,
     ) -> Result<Agent, ServiceError> {
         let service = self.clone();
@@ -333,7 +335,7 @@ impl AgentService {
         &self,
         repo_id: RepoId,
         opts: CreateAgentOptions,
-        commit: Option<String>,
+        commit: Option<FromCommit>,
         new: NewSandbox,
     ) -> Result<Agent, ServiceError> {
         // The repository's own lock comes first (a repository's lock, then
@@ -420,7 +422,7 @@ impl AgentService {
         &self,
         repo_id: RepoId,
         opts: &CreateAgentOptions,
-        commit: Option<String>,
+        commit: Option<FromCommit>,
         new: &NewSandbox,
     ) -> Result<Made, ServiceError> {
         self.inner
@@ -503,7 +505,7 @@ impl AgentService {
         &self,
         repo: &Repo,
         opts: &CreateAgentOptions,
-        commit: Option<String>,
+        commit: Option<FromCommit>,
         id: AgentId,
         name: &str,
     ) -> Result<Placed, ServiceError> {
@@ -523,7 +525,7 @@ impl AgentService {
             return Err(GitError::BranchExists(branch).into());
         }
         let base = match (&commit, &opts.base) {
-            (Some(commit), _) => host.commit_of(commit).await.map_err(|e| match e {
+            (Some(commit), _) => host.commit_of(&commit.id).await.map_err(|e| match e {
                 GitError::Failed { .. } => ServiceError::BranchNotFound,
                 e => e.into(),
             })?,

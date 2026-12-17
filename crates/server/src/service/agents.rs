@@ -165,13 +165,16 @@ impl AgentService {
         default_place(repo, &defaults)
     }
 
-    /// [`Self::create_agent_with`]; with `commit` (a commit id: what a
-    /// branch someone else may have written pointed at), the agent's branch
-    /// is cut from that commit, whatever `opts.base` says, in a checkout
-    /// that runs no hook on its files, starts no file-system monitor, runs
-    /// no git transport and downloads nothing through Git LFS, on every git
-    /// from 2.36 up, or refuses ([`git::Checkout::Untrusted`]). On a
-    /// repository with no source control it is `NeedsSourceControl`.
+    /// [`Self::create_agent_with`]; with `commit` (what a branch someone
+    /// else may have written pointed at), the agent's branch is cut from
+    /// that commit, whatever `opts.base` says, in a checkout that runs no
+    /// hook on its files, starts no file-system monitor, runs no git
+    /// transport and downloads nothing through Git LFS, on every git from
+    /// 2.36 up, or refuses ([`git::Checkout::Untrusted`]); and, for a branch a
+    /// sandboxed or container agent may have written, reads no attribute
+    /// either, so no filter of the repository's runs on its files
+    /// ([`git::Checkout::FromSandbox`]): as `commit` says ([`FromCommit`]).
+    /// On a repository with no source control it is `NeedsSourceControl`.
     ///
     /// An agent of a repository with source control, with no intent and no
     /// branch fixed by `opts.branch`, and either no `opts.base` or a
@@ -190,7 +193,7 @@ impl AgentService {
         &self,
         repo_id: RepoId,
         opts: CreateAgentOptions,
-        commit: Option<String>,
+        commit: Option<FromCommit>,
     ) -> Result<Agent, ServiceError> {
         // The sandbox's checks come before the lock and before anything is
         // made, and nothing unsandboxed is made under a sandbox that was
@@ -214,7 +217,7 @@ impl AgentService {
             .ok_or(ServiceError::RepoNotFound)?;
         // A chat agent works in a set, whose making takes each repository's
         // lock in turn and the creation lock by itself: none is held here.
-        if works_in_a_session_set(&repo, &opts, commit.as_deref()) {
+        if works_in_a_session_set(&repo, &opts, commit.as_ref()) {
             return self.create_session_set_agent(repo, opts, commit).await;
         }
         let _git = self.inner.repo_coord.git_lock_of(&repo).await;
@@ -293,13 +296,13 @@ impl AgentService {
         &self,
         repo_id: RepoId,
         opts: CreateAgentOptions,
-        commit: Option<String>,
+        commit: Option<FromCommit>,
         new: NewSandbox,
     ) -> Result<Agent, ServiceError> {
         let in_worktree = opts.isolation == Isolation::Worktree;
         if new.sandbox.provider == SandboxKind::DockerSandboxes && in_worktree {
             let planned = self
-                .plan_sandbox_session_set(repo_id, &opts, commit.as_deref())
+                .plan_sandbox_session_set(repo_id, &opts, commit.as_ref())
                 .await?;
             if let Some(plan) = planned {
                 return self.create_sandbox_set_agent(plan, opts, new).await;
@@ -312,7 +315,7 @@ impl AgentService {
                 .get_repo(repo_id)
                 .await?
                 .ok_or(ServiceError::RepoNotFound)?;
-            if works_in_a_session_set(&repo, &opts, commit.as_deref()) {
+            if works_in_a_session_set(&repo, &opts, commit.as_ref()) {
                 let plan = self
                     .plan_session_set(repo, commit, PlanGit::Isolated)
                     .await?;
@@ -363,7 +366,7 @@ impl AgentService {
         &self,
         repo: &Repo,
         opts: &CreateAgentOptions,
-        commit: Option<String>,
+        commit: Option<FromCommit>,
         id: AgentId,
         name: &str,
         branch_folder: bool,
@@ -399,14 +402,11 @@ impl AgentService {
         // Fully qualified, so a tag or remote-tracking ref of the same name is
         // never taken instead.
         let base = match (&commit, &opts.base) {
-            (Some(commit), _) => commit.clone(),
+            (Some(commit), _) => commit.id.clone(),
             (None, Some(base)) => format!("refs/heads/{base}"),
             (None, None) => default_branch.to_owned(),
         };
-        let checkout = match commit {
-            Some(_) => git::Checkout::Untrusted,
-            None => git::Checkout::Configured,
-        };
+        let checkout = commit.map_or(git::Checkout::Configured, |commit| commit.checkout);
         let worktree_path =
             git::create_worktree_with(&repo.path, &worktrees, &branch, &base, checkout).await?;
         Ok(Placed {
@@ -445,7 +445,12 @@ impl AgentService {
     /// given a file's content) and git's own conversions; making the
     /// worktree can run a `reference-transaction` hook of the owner's in
     /// the owner's repository, given the daemon's branch name and commit
-    /// ids only. The local branch does not move and is checked out
+    /// ids only. But for a branch a sandboxed or container agent may have
+    /// written ([`Store::branch_worked_in_sandbox_or_container`]), no
+    /// attribute is read either, so no filter of the repository's runs on
+    /// the content ([`git::Checkout::FromSandbox`]: a git older than 2.40,
+    /// or a repository whose `info/attributes` is not empty, is then
+    /// `CheckoutNotSafe`). The local branch does not move and is checked out
     /// nowhere; the agent's branch and folder are named as every agent's,
     /// with nothing of `base`. What git prints when the worktree cannot be
     /// made can quote the content's paths: the answer is a fixed sentence,
@@ -489,10 +494,20 @@ impl AgentService {
         {
             return Err(ServiceError::InvalidBranch);
         }
-        let Some(commit) = git::local_branch_commit(&repo.path, base).await? else {
+        let Some(id) = git::local_branch_commit(&repo.path, base).await? else {
             return Err(ServiceError::BranchNotFound);
         };
-        self.create_agent_at(repo_id, opts, Some(commit))
+        let from_sandbox = self
+            .inner
+            .store
+            .branch_worked_in_sandbox_or_container(repo_id, base)
+            .await?;
+        let checkout = if from_sandbox {
+            git::Checkout::FromSandbox
+        } else {
+            git::Checkout::Untrusted
+        };
+        self.create_agent_at(repo_id, opts, Some(FromCommit { id, checkout }))
             .await
             .map_err(|e| match e {
                 ServiceError::Git(GitError::NotFetched) => ServiceError::BranchNotFetched,
@@ -830,14 +845,17 @@ pub(super) fn copy_with_base(repo: &Repo, agent: &Agent, intent_base: Option<&st
 pub(super) fn works_in_a_session_set(
     repo: &Repo,
     opts: &CreateAgentOptions,
-    commit: Option<&str>,
+    commit: Option<&FromCommit>,
 ) -> bool {
     !repo.is_plain() && opts_allow_a_session_set(opts, commit)
 }
 
 /// [`works_in_a_session_set`]'s tests of `opts` and `commit` alone, which read nothing: no
 /// intent, no branch fixed by the caller, and either no `base` or a `commit`.
-pub(super) fn opts_allow_a_session_set(opts: &CreateAgentOptions, commit: Option<&str>) -> bool {
+pub(super) fn opts_allow_a_session_set(
+    opts: &CreateAgentOptions,
+    commit: Option<&FromCommit>,
+) -> bool {
     opts.intent_id.is_none() && opts.branch.is_none() && (opts.base.is_none() || commit.is_some())
 }
 
