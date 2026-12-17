@@ -62,6 +62,7 @@ Every sentence below is quoted exactly where it is used. "Design" marks the desi
 | A Docker Sandboxes start on a unit with live copies on this computer (409 `branch_exists`) | `This intent has working copies on this computer that hold its branches, so a sandbox's commits could not be put on them. Start it without Docker Sandboxes, or make a new intent.` | Design 8.12 (P11) |
 | Docker Sandboxes set-up failure line, a repository whose path holds `:` | `a repository's folder has a colon in its path, which Docker Sandboxes cannot be given` | Plan (P19) |
 | Docker Sandboxes set-up failure line, another repository whose clone inside, or a step of its branch there, failed (`{name}` its copy's name; no path, nothing git said) | `{name} could not be copied into its sandbox` | Coordinator's ruling (Task 5's review) |
+| Docker Sandboxes set-up failure line, another repository whose clone's place inside holds a folder that is not a repository (`{name}` its copy's name; no path, nothing git said) | `{name}'s folder inside the sandbox is not a repository` | Coordinator's ruling (Task 6's review) |
 | After a turn, another repository's branch not moved | `This computer's {branch} in {repo} has changed or is checked out, so the sandbox's commits were not put on it. They are under refs/sandboxes/{name}/{branch} there.` | Plan (P13); `{name}` is the sandbox's name (`sandbox_name`), `{repo}` the copy's |
 | After a turn, another repository's commits not copied | `The sandbox's commits on {branch} in {repo} could not be copied to this computer: {line}. SmithAgents tries again after the next turn and when the agent is closed.` | Plan (P13) |
 | After a turn, another repository whose last place is not known | `SmithAgents cannot tell where it last left this computer's {branch} in {repo}, so the sandbox's commits were not put on it. They are under refs/sandboxes/{name}/{branch} there.` | Plan (P13); `{name}` is the sandbox's name (`sandbox_name`), `{repo}` the copy's |
@@ -85,7 +86,7 @@ Every sentence below is quoted exactly where it is used. "Design" marks the desi
 2. **A stranger's settings file never fails a turn or reaches the log, and is never silently dropped.** Another copy's `.claude/settings.json` that is a link, too large or not JSON gives no rules, the turn runs, the chat says which repository's rules do not apply, and the log holds a code and no name, path or text. Pinned in Task 4 (`a_settings_file_that_cannot_be_read_gives_no_rules_and_the_turn_runs`).
 3. **The person's local settings never become a change.** `.claude/settings.local.json` is copied only where git ignores it, never over a file and never through a linked `.claude`, so it never shows in Changed files or reaches a commit. Pinned in Task 3 (`a_local_settings_file_git_does_not_ignore_is_not_copied`).
 4. **One repository's trouble in a sandbox never costs another's work.** After a turn, a bring-back of one other repository that fails, or cannot move its branch, leaves its commits under `refs/sandboxes/<sandbox name>/<branch>` in that repository, says so naming it, and every other repository is still brought back. Pinned in Task 6 (`one_repository_s_failed_bring_back_does_not_stop_the_others`).
-5. **A lost clone is made again from what this computer has, nothing more lost than said.** A clone missing before a turn is cloned again and switched to the commits waiting under `refs/sandboxes/<sandbox name>/<branch>` when there are some, else to the branch (the commit's id resolved on this computer and given inside); the turn says so naming the repository. Pinned in Task 6 (`a_lost_clone_is_made_again_from_its_waiting_commits`).
+5. **A lost clone is made again from what this computer has, nothing more lost than said.** A clone missing before a turn is cloned again and switched to the commits waiting under `refs/sandboxes/<sandbox name>/<branch>` when that ref holds commits this computer's branch lacks (it is neither the branch's tip nor an ancestor of it), else to the branch's tip (the commit's id resolved on this computer and given inside); the turn says so naming the repository. A clone's place holding a folder that is not a repository refuses the turn in its own words. Pinned in Task 6 (`a_lost_clone_is_made_again_from_its_waiting_commits`, `a_lost_clone_is_made_again_at_the_branch_the_person_moved_here`, `a_clone_s_place_holding_a_folder_that_is_not_a_repository_refuses_the_turn_in_its_own_words`).
 
 ---
 
@@ -1418,14 +1419,15 @@ env PATH=/opt/homebrew/bin:/usr/bin:/bin HELMSMITH_HOME="$(mktemp -d)" git commi
   pub bundle_max: u64,
   /// Before a turn, in the running sandbox: each other clone that git does not find at its
   /// place is cloned again from its source and switched to its branch at the commit this
-  /// computer holds for it: the commit of `refs/sandboxes/<sandbox name>/<branch>` when there,
-  /// else of the branch, resolved on this computer (`HostGit::ref_commit`) and given inside as
+  /// computer holds for it: the commit of `refs/sandboxes/<sandbox name>/<branch>` when that ref
+  /// holds commits the branch lacks (neither the branch's tip nor an ancestor of it), else the
+  /// branch's tip, resolved on this computer (`HostGit::ref_commit`) and given inside as
   /// an id (`switch -c <branch> <id>`): the clone of a path copies every object of its source,
   /// so the commit is there though no ref inside names it; its `remade` is set and the file saved. A step that fails refuses the turn as a start
   /// that failed does.
   pub async fn keep_clones(file: &Path, config: &SbxConfig, state: &mut AgentFile, id: AgentId) -> Result<(), SandboxRefusal>;
-  /// After a turn: each other repository brought back in order, under its own repository's
-  /// lock; the sentences to say (Texts, P13 and P14), each `remade` cleared.
+  /// After a turn: each other repository brought back in order, its bundle made without
+  /// this computer's lock and verified, fetched and moved under its own repository's lock; the sentences to say (Texts, P13 and P14), each `remade` cleared.
   pub async fn bring_back_others(file: &Path, config: &SbxConfig, locks: &RepoLocks, paths: &Paths, id: AgentId, state: &mut AgentFile) -> Vec<String>;
   // git/sandbox.rs
   /// `git bundle verify <bundle>` in the repository. # Errors  As the other `HostGit` calls.

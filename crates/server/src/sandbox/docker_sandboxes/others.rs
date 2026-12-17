@@ -82,8 +82,20 @@ const NOT_VERIFIED: &str = "the sandbox's commits did not verify";
 /// Said of a file the turn's start could not write.
 const FILE_NOT_WRITTEN: &str = "its file could not be written";
 
+/// Said, as a start that failed, of another repository whose clone's place
+/// inside holds a folder that is not a repository (`{name}` its copy's name;
+/// no path, nothing git said).
+pub(super) const NOT_A_REPOSITORY: &str = "{name}'s folder inside the sandbox is not a repository";
+
 /// The most of `rev-parse`'s and of `--show-prefix`'s answers that is read.
 const ANSWER_MAX: usize = 4096;
+
+/// The most of a bundle's header that is read for its capabilities.
+const HEADER_MAX: u64 = 1024 * 1024;
+
+/// git's exit status when it refuses (`fatal:`), as for a folder that is not
+/// a repository or not there.
+const GIT_REFUSED: i32 = 128;
 
 /// [`SAID_LOST`] for the copy `repo`.
 #[must_use]
@@ -91,15 +103,25 @@ pub fn said_lost(repo: &str) -> String {
     SAID_LOST.replace("{repo}", repo)
 }
 
+/// What one git command inside answered.
+enum Asked {
+    /// It exited 0: what it printed, trimmed.
+    Said(String),
+    /// git refused: it exited [`GIT_REFUSED`].
+    Refused,
+    /// sbx could not run it, ended it, or it exited with any other status.
+    Failed,
+}
+
 /// One git command run in `folder` inside the sandbox `name`, its answer
-/// kept up to [`ANSWER_MAX`]: what it printed, trimmed, when it exited 0.
+/// kept up to [`ANSWER_MAX`].
 async fn ask_inside(
     file: &Path,
     config: &SbxConfig,
     name: &str,
     folder: &Path,
     git: &[&str],
-) -> Option<String> {
+) -> Asked {
     let answer = call_sbx(
         file,
         SbxCall {
@@ -112,47 +134,127 @@ async fn ask_inside(
         },
     )
     .await;
-    match answer {
-        Ok(out) if out.code == Some(0) => {
-            Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
-        }
-        _ => None,
+    match answer.map(|out| (out.code, out.stdout)) {
+        Ok((Some(0), stdout)) => Asked::Said(String::from_utf8_lossy(&stdout).trim().to_owned()),
+        Ok((Some(GIT_REFUSED), _)) => Asked::Refused,
+        _ => Asked::Failed,
     }
 }
 
-/// Whether git finds the clone of `copy` at its place inside the sandbox
-/// `name`: `git -C /home/agent/repos/<copy> rev-parse --show-prefix`, run in
-/// `/home/agent`, exits 0 with nothing before the clone's own folder. A
-/// folder that is gone, holds no repository or is inside another one is not
-/// the clone.
-async fn clone_found(file: &Path, config: &SbxConfig, name: &str, copy: &str) -> bool {
+/// What is at the place of a clone inside.
+enum Place {
+    /// The clone: git finds a repository whose top is the place.
+    Clone,
+    /// Nothing git can change to.
+    Lost,
+    /// A folder that is not the clone: no repository, or inside another one.
+    NotRepository,
+    /// sbx did not let git answer.
+    Unknown,
+}
+
+/// What is at the clone of `copy`'s place inside the sandbox `name`, asked
+/// in `/home/agent`: `git -C /home/agent/repos/<copy> rev-parse
+/// --show-prefix` exits 0 with nothing before the place for the clone; when
+/// git refuses, `git -C <place> version`, which runs only when git can change
+/// to the place, tells a folder there from none.
+async fn place_of(file: &Path, config: &SbxConfig, name: &str, copy: &str) -> Place {
     let inside = inside_clone(copy);
     let place = inside.to_string_lossy();
+    let home = Path::new(SANDBOX_HOME);
     let git = ["-C", place.as_ref(), "rev-parse", "--show-prefix"];
-    ask_inside(file, config, name, Path::new(SANDBOX_HOME), &git)
-        .await
-        .is_some_and(|prefix| prefix.is_empty())
+    match ask_inside(file, config, name, home, &git).await {
+        Asked::Said(prefix) if prefix.is_empty() => return Place::Clone,
+        Asked::Said(_) => return Place::NotRepository,
+        Asked::Failed => return Place::Unknown,
+        Asked::Refused => {}
+    }
+    match ask_inside(file, config, name, home, &["-C", place.as_ref(), "version"]).await {
+        Asked::Said(_) => Place::NotRepository,
+        Asked::Refused => Place::Lost,
+        Asked::Failed => Place::Unknown,
+    }
 }
 
 /// The commit this computer holds for `other`'s branch in the sandbox
-/// `name`: `refs/sandboxes/<name>/<branch>` when there, else the branch;
-/// else the line that says why not.
+/// `name`: `refs/sandboxes/<name>/<branch>` when it holds commits the branch
+/// lacks (it is neither the branch's commit nor one of its ancestors), else
+/// the branch's; else the line that says why not.
 async fn commit_here(config: &SbxConfig, name: &str, other: &OtherFile) -> Result<String, String> {
     let env = config.env.call_env(&[]);
     let host = HostGit::open(&other.repository, Some(env.as_slice()))
         .await
         .map_err(|unguarded| unguarded.line().to_owned())?;
-    let waiting = format!("refs/sandboxes/{name}/{}", other.branch);
     let not_copied = || NOT_COPIED.replace("{name}", &other.name);
-    match host.ref_commit(&waiting).await {
-        Ok(Some(commit)) => return Ok(commit),
-        Ok(None) => {}
-        Err(_) => return Err(not_copied()),
+    let waiting = host
+        .ref_commit(&format!("refs/sandboxes/{name}/{}", other.branch))
+        .await
+        .map_err(|_| not_copied())?;
+    if let Some(waiting) = waiting {
+        let on_branch = host
+            .is_on_branch(&waiting, &other.branch)
+            .await
+            .map_err(|_| not_copied())?;
+        if !on_branch {
+            return Ok(waiting);
+        }
     }
     match host.branch_commit(&other.branch).await {
         Ok(Some(commit)) => Ok(commit),
         _ => Err(not_copied()),
     }
+}
+
+/// Whether the clone of `copy` inside the sandbox `name` is lost, to be made
+/// again ([`place_of`]).
+///
+/// # Errors
+/// A refusal as a start that failed is refused when the place holds a folder
+/// that is not a repository ([`NOT_A_REPOSITORY`]), or saying the copy could
+/// not be copied when sbx does not let git say what is there.
+async fn is_lost(
+    file: &Path,
+    config: &SbxConfig,
+    name: &str,
+    copy: &str,
+    id: AgentId,
+) -> Result<bool, SandboxRefusal> {
+    match place_of(file, config, name, copy).await {
+        Place::Clone => Ok(false),
+        Place::Lost => Ok(true),
+        Place::NotRepository => {
+            tracing::warn!(agent_id = %id, "another repository's place in a sandbox holds a folder that is not a repository");
+            let line = NOT_A_REPOSITORY.replace("{name}", copy);
+            Err(refused(START_FAILED, &line))
+        }
+        Place::Unknown => {
+            tracing::warn!(agent_id = %id, "another repository's clone in a sandbox could not be asked about");
+            let line = NOT_COPIED.replace("{name}", copy);
+            Err(refused(START_FAILED, &line))
+        }
+    }
+}
+
+/// Clones `other` again inside the sandbox `name`, from its source, at the
+/// commit [`commit_here`] gives, with `identity`; the line that says why not.
+async fn remake(
+    file: &Path,
+    config: &SbxConfig,
+    name: &str,
+    other: &OtherFile,
+    identity: &Identity,
+) -> Result<(), String> {
+    let from = commit_here(config, name, other).await?;
+    let cwd = config.paths.home.clone();
+    let inside = InSandbox {
+        file,
+        config,
+        cwd: &cwd,
+        name,
+    };
+    inside
+        .clone_other(identity, &other.name, &other.branch, &from)
+        .await
 }
 
 /// The person's identity, as the making gives each clone: the agent's own
@@ -169,21 +271,22 @@ async fn identity_of(config: &SbxConfig, state: &AgentFile) -> Identity {
     Identity::or_default(name, email)
 }
 
-/// Before a turn, in the running sandbox: each other clone that git does not
-/// find at its place is cloned again from its source and switched to its
+/// Before a turn, in the running sandbox: each other clone that is not at its
+/// place ([`place_of`]) is cloned again from its source and switched to its
 /// branch at the commit this computer holds for it: the commit of
-/// `refs/sandboxes/<sandbox name>/<branch>` when there, else of the branch,
-/// resolved on this computer (`HostGit::ref_commit`) and given inside as an
-/// id (`switch -C <branch> <id>`, as the making does): the clone of a path
-/// copies every object of its source, so the commit is there though no ref
-/// inside names it. The clone gets the person's identity, as the making
-/// gives it; its `remade` is set and the file saved. With no other
+/// `refs/sandboxes/<sandbox name>/<branch>` when that ref holds commits the
+/// branch lacks, else the branch's, resolved on this computer and given
+/// inside as an id (`switch -C <branch> <id>`, as the making does): the clone
+/// of a path copies every object of its source, so the commit is there though
+/// no ref inside names it. The clone gets the person's identity, as the
+/// making gives it; its `remade` is set and the file saved. With no other
 /// repository, nothing runs.
 ///
 /// # Errors
 /// A refusal as a start that failed is refused, saying the copy's name (or
-/// that the file could not be written), when a step fails; the caller stops
-/// the sandbox.
+/// that the file could not be written), when a step fails, when the place
+/// holds a folder that is not a repository ([`NOT_A_REPOSITORY`]), or when
+/// sbx does not let git say what is there; the caller stops the sandbox.
 pub async fn keep_clones(
     file: &Path,
     config: &SbxConfig,
@@ -191,36 +294,20 @@ pub async fn keep_clones(
     id: AgentId,
 ) -> Result<(), SandboxRefusal> {
     let name = state.name.clone();
-    let mut identity = None;
+    let mut known_identity = None;
     for at in 0..state.others.len() {
         let Some(other) = state.others.get(at).cloned() else {
             continue;
         };
-        if clone_found(file, config, &name, &other.name).await {
+        if !is_lost(file, config, &name, &other.name, id).await? {
             continue;
         }
-        let from = commit_here(config, &name, &other).await;
-        if identity.is_none() {
-            identity = Some(identity_of(config, state).await);
-        }
-        let Some(identity) = &identity else {
-            continue;
+        let identity = match known_identity.take() {
+            Some(identity) => identity,
+            None => identity_of(config, state).await,
         };
-        let cwd = config.paths.home.clone();
-        let inside = InSandbox {
-            file,
-            config,
-            cwd: &cwd,
-            name: &name,
-        };
-        let made = match from {
-            Ok(from) => {
-                inside
-                    .clone_other(identity, &other.name, &other.branch, &from)
-                    .await
-            }
-            Err(line) => Err(line),
-        };
+        let made = remake(file, config, &name, &other, &identity).await;
+        known_identity = Some(identity);
         if let Err(line) = made {
             tracing::warn!(agent_id = %id, "another repository's clone in a sandbox could not be made again");
             return Err(refused(START_FAILED, &line));
@@ -236,10 +323,10 @@ pub async fn keep_clones(
     Ok(())
 }
 
-/// After a turn: each other repository brought back in order, under its own
-/// repository's lock ([`bring_back_other`]); the sentences to say, a lost
-/// clone's ([`SAID_LOST`]) before its repository's, and each `remade`
-/// cleared and the file saved. With no other repository, nothing runs.
+/// After a turn: each other repository brought back in order, its bundle
+/// taken under its own repository's lock ([`bring_back_other`]); the
+/// sentences to say, a lost clone's ([`SAID_LOST`]) before its repository's,
+/// and each `remade` cleared and the file saved. With no other repository, nothing runs.
 pub async fn bring_back_others(
     file: &Path,
     config: &SbxConfig,
@@ -275,12 +362,12 @@ pub async fn bring_back_others(
     said
 }
 
-/// One other repository's way back, under its repository's lock: the
-/// guarded git (with the alternates refusal), the branch's commit inside;
-/// when it is not where the daemon last left this computer's branch, a
-/// bundle of what is new ([`fetch_other`]) fetched into
-/// `refs/sandboxes/<sandbox name>/<branch>`, then today's move, over that
-/// repository's `last_fetch` and `moving_to`.
+/// One other repository's way back: the guarded git (with the alternates
+/// refusal) and a bundle of what is new in the branch inside
+/// ([`bundle_new`]), made without this computer's lock; then, under that
+/// repository's lock, the bundle verified and fetched into
+/// `refs/sandboxes/<sandbox name>/<branch>` ([`take_bundle`]) and
+/// [`Way::move_to`] over that repository's `last_fetch` and `moving_to`.
 async fn bring_back_other(
     way: &Way<'_>,
     locks: &RepoLocks,
@@ -288,26 +375,32 @@ async fn bring_back_other(
     at: usize,
     other: &OtherFile,
 ) -> (Brought, Option<String>) {
+    let host = match way.guarded(&other.repository).await {
+        Ok(host) => host,
+        Err(line) => return way.not_copied(&line),
+    };
+    let bundle = match bundle_new(way, &host, other).await {
+        Ok(Some(bundle)) => bundle,
+        Ok(None) => return (Brought::Same, None),
+        Err(line) => return way.not_copied(line),
+    };
     let Some(held) = locks
         .lock_within(&other.repository, way.config.repo_wait)
         .await
     else {
         return way.not_copied(BUSY);
     };
-    let outcome = match way.guarded(&other.repository).await {
-        Err(line) => way.not_copied(&line),
-        Ok(host) => match fetch_other(way, &host, other).await {
-            Err(line) => way.not_copied(line),
-            Ok(None) => (Brought::Same, None),
-            Ok(Some(fetched)) => way.move_to(&host, state, Whose::Other(at), fetched).await,
-        },
+    let outcome = match take_bundle(way, &host, other, &bundle).await {
+        Ok(fetched) => way.move_to(&host, state, Whose::Other(at), fetched).await,
+        Err(line) => way.not_copied(line),
     };
     drop(held);
     outcome
 }
 
 /// The bundle file of an agent, removed when this is dropped, however the
-/// way back ends.
+/// way back ends. The removal blocks its thread, as long as one file's
+/// removal takes.
 struct BundleFile(PathBuf);
 
 impl Drop for BundleFile {
@@ -317,39 +410,38 @@ impl Drop for BundleFile {
     }
 }
 
-/// The commit of `other`'s branch inside, fetched here from a bundle of what
-/// is new since its `last_fetch` (all of the branch when there is none):
-/// `None` when the branch inside is where the daemon last left this
-/// computer's. The bundle is written to `<home>/sandboxes/<agent id>.bundle`
-/// (any file left there first removed), at most `bundle_max` bytes, verified
-/// here and removed however this ends. The line that says why not.
-async fn fetch_other(
+/// A bundle of what is new in `other`'s branch inside since its
+/// `last_fetch` (all of the branch when there is none): `None` when the
+/// branch inside is at `last_fetch` or behind it (an ancestor of it this
+/// computer holds), so it holds nothing this computer lacks. Written to
+/// `<home>/sandboxes/<agent id>.bundle` ([`state::bundle_of`], any file left
+/// there first removed), at most `bundle_max` bytes, and refused when its
+/// header carries a filter; removed when it is dropped. The line that says
+/// why not.
+async fn bundle_new(
     way: &Way<'_>,
     host: &HostGit,
     other: &OtherFile,
-) -> Result<Option<String>, &'static str> {
+) -> Result<Option<BundleFile>, &'static str> {
     let (file, config) = (way.file, way.config);
     let inside = inside_clone(&other.name);
     let head = format!("refs/heads/{}", other.branch);
     let verify = format!("{head}^{{commit}}");
-    let commit = ask_inside(
-        file,
-        config,
-        &way.name,
-        &inside,
-        &["rev-parse", "--verify", &verify],
-    )
-    .await
-    .filter(|commit| is_commit_id(commit))
-    .ok_or(FETCH_FAILED)?;
-    if other.last_fetch.as_deref() == Some(commit.as_str()) {
-        return Ok(None);
+    let git = ["rev-parse", "--verify", verify.as_str()];
+    let commit = match ask_inside(file, config, &way.name, &inside, &git).await {
+        Asked::Said(commit) if is_commit_id(&commit) => commit,
+        _ => return Err(FETCH_FAILED),
+    };
+    if let Some(last) = &other.last_fetch {
+        if *last == commit || host.is_ancestor(&commit, last).await.unwrap_or(false) {
+            return Ok(None);
+        }
     }
     let range = match &other.last_fetch {
         Some(last) => format!("{last}..{head}"),
         None => head,
     };
-    let bundle = BundleFile(way.paths.sandboxes_dir().join(format!("{}.bundle", way.id)));
+    let bundle = BundleFile(state::bundle_of(way.paths, way.id));
     match tokio::fs::remove_file(&bundle.0).await {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(FETCH_FAILED),
         _ => {}
@@ -374,6 +466,43 @@ async fn fetch_other(
         Err(SbxCallError::TooLarge) => return Err(TOO_LARGE),
         _ => return Err(FETCH_FAILED),
     }
+    if carries_filter(&bundle.0).await {
+        return Err(NOT_VERIFIED);
+    }
+    Ok(Some(bundle))
+}
+
+/// Whether the bundle's header may carry a `@filter` capability: true for a
+/// line of it that is one, and for a header whose first empty line is not
+/// read within [`HEADER_MAX`] bytes (cut, too long, or not read at all). git
+/// verifies a filtered bundle though it lacks objects, and its fetch leaves
+/// part of them behind.
+async fn carries_filter(bundle: &Path) -> bool {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+    let Ok(opened) = tokio::fs::File::open(bundle).await else {
+        return true;
+    };
+    let mut lines = BufReader::new(opened.take(HEADER_MAX)).split(b'\n');
+    while let Ok(Some(line)) = lines.next_segment().await {
+        if line.is_empty() {
+            return false;
+        }
+        if line.starts_with(b"@filter") {
+            return true;
+        }
+    }
+    true
+}
+
+/// The commit of `other`'s branch in `bundle`, fetched here into
+/// `refs/sandboxes/<sandbox name>/<branch>` once git verifies the bundle.
+/// The line that says why not.
+async fn take_bundle(
+    way: &Way<'_>,
+    host: &HostGit,
+    other: &OtherFile,
+    bundle: &BundleFile,
+) -> Result<String, &'static str> {
     match host.verify_bundle(&bundle.0).await {
         Ok(true) => {}
         Ok(false) => return Err(NOT_VERIFIED),
@@ -381,7 +510,7 @@ async fn fetch_other(
     }
     let ours = format!("refs/sandboxes/{}/{}", way.name, other.branch);
     match host.fetch_bundle(&bundle.0, &other.branch, &ours).await {
-        Ok(Some(fetched)) => Ok(Some(fetched)),
+        Ok(Some(fetched)) => Ok(fetched),
         _ => Err(FETCH_FAILED),
     }
 }
@@ -401,6 +530,10 @@ mod tests {
             "the sandbox's commits were too large to bring back"
         );
         assert_eq!(NOT_VERIFIED, "the sandbox's commits did not verify");
+        assert_eq!(
+            NOT_A_REPOSITORY.replace("{name}", "shop-api"),
+            "shop-api's folder inside the sandbox is not a repository"
+        );
         assert_eq!(BUNDLE_MAX, 2 * 1024 * 1024 * 1024);
     }
 }

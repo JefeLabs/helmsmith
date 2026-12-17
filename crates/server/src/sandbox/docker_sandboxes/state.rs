@@ -78,6 +78,13 @@ pub fn file_of(paths: &Paths, id: AgentId) -> PathBuf {
     paths.sandboxes_dir().join(format!("{id}.json"))
 }
 
+/// The file the way back of another repository writes its bundle to:
+/// `<home>/sandboxes/<agent id>.bundle`.
+#[must_use]
+pub fn bundle_of(paths: &Paths, id: AgentId) -> PathBuf {
+    paths.sandboxes_dir().join(format!("{id}.bundle"))
+}
+
 /// The agent's file as it reads; `None` when it is not there or cannot be
 /// read.
 pub async fn read(paths: &Paths, id: AgentId) -> Option<AgentFile> {
@@ -101,10 +108,12 @@ pub async fn write(paths: &Paths, id: AgentId, file: &AgentFile) -> std::io::Res
     .map_err(std::io::Error::other)?
 }
 
-/// Removes the agent's file and its empty folder `<home>/sandboxes/<id>/`,
-/// each when it is there; a folder that holds anything stays.
+/// Removes the agent's file, a bundle left of it ([`bundle_of`]) and its
+/// empty folder `<home>/sandboxes/<id>/`, each when it is there; a folder
+/// that holds anything stays.
 pub async fn forget(paths: &Paths, id: AgentId) {
     let _ = tokio::fs::remove_file(file_of(paths, id)).await;
+    let _ = tokio::fs::remove_file(bundle_of(paths, id)).await;
     // Fails for a folder that is not empty, which stays.
     let _ = tokio::fs::remove_dir(paths.sandbox_agent_dir(id)).await;
 }
@@ -288,11 +297,14 @@ mod tests {
         }
         std::fs::write(paths.sandbox_agent_dir(other).join("kept"), "x")
             .unwrap_or_else(|e| panic!("{e}"));
+        // A bundle a daemon stopped in the middle of a way back left.
+        std::fs::write(bundle_of(&paths, id), "left").unwrap_or_else(|e| panic!("{e}"));
         forget(&paths, id).await;
         forget(&paths, other).await;
         // Forgetting what is gone is fine.
         forget(&paths, id).await;
         assert!(!file_of(&paths, id).exists());
+        assert!(!bundle_of(&paths, id).exists(), "a bundle left was kept");
         assert!(!paths.sandbox_agent_dir(id).exists());
         assert!(!file_of(&paths, other).exists());
         assert!(

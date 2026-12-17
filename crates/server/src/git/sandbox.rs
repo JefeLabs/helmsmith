@@ -559,6 +559,32 @@ impl HostGit {
         }
     }
 
+    /// Whether the repository holds both commits and `commit` is `of` or one
+    /// of its ancestors: `merge-base --is-ancestor <commit> <of>`. A commit
+    /// it does not hold is no ancestor.
+    ///
+    /// # Errors
+    /// [`GitError::UnsafeArgument`] for either that is not a full commit id;
+    /// git's failure.
+    pub async fn is_ancestor(&self, commit: &str, of: &str) -> Result<bool, GitError> {
+        if !is_commit_id(commit) || !is_commit_id(of) {
+            return Err(GitError::UnsafeArgument);
+        }
+        for held in [commit, of] {
+            if self.commit_at(held).await?.as_deref() != Some(held) {
+                return Ok(false);
+            }
+        }
+        let ran = self
+            .ran(&["merge-base", "--is-ancestor", commit, of])
+            .await?;
+        match ran.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            status => Err(GitError::Failed { status }),
+        }
+    }
+
     /// The commit `rev` names, `None` when it names none: `rev-parse
     /// --verify --quiet --end-of-options <rev>^{commit}`.
     async fn commit_at(&self, rev: &str) -> Result<Option<String>, GitError> {
@@ -2009,6 +2035,40 @@ mod tests {
             matches!(on("main", "main").await, Err(GitError::UnsafeArgument)),
             "a name is no commit id"
         );
+    }
+
+    #[tokio::test]
+    async fn is_ancestor_answers_for_two_commits_this_repository_holds() {
+        let tmp = tmp();
+        let repo = repo(&tmp, "alpha");
+        let first = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["commit", "--allow-empty", "-m", "second"]);
+        let tip = git(&repo, &["rev-parse", "HEAD"]);
+        let host = HostGit::open(&repo, None)
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        let is = |commit: &str, of: &str| {
+            let (host, commit, of) = (&host, commit.to_owned(), of.to_owned());
+            async move { host.is_ancestor(&commit, &of).await }
+        };
+        assert_eq!(is(&first, &tip).await.ok(), Some(true), "an ancestor");
+        assert_eq!(is(&tip, &tip).await.ok(), Some(true), "the commit itself");
+        assert_eq!(is(&tip, &first).await.ok(), Some(false), "a descendant");
+        let missing = "1".repeat(40);
+        assert_eq!(
+            is(&missing, &tip).await.ok(),
+            Some(false),
+            "a commit this repository does not have"
+        );
+        assert_eq!(is(&first, &missing).await.ok(), Some(false), "nor of one");
+        assert!(matches!(
+            is("main", &tip).await,
+            Err(GitError::UnsafeArgument)
+        ));
+        assert!(matches!(
+            is(&first, &tip[..12]).await,
+            Err(GitError::UnsafeArgument)
+        ));
     }
 
     #[tokio::test]

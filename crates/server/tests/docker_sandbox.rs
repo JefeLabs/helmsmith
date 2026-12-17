@@ -6205,11 +6205,18 @@ async fn one_repository_s_failed_bring_back_does_not_stop_the_others() {
     let said = steps.said.unwrap_or_default();
     assert!(
         said.contains(&format!(
-            "The sandbox's commits on {BRANCH} in shop-api could not be copied to this computer: "
+            "The sandbox's commits on {BRANCH} in shop-api could not be copied to this computer: the fetch from the sandbox failed. "
         )),
         "{said}"
     );
     assert!(!said.contains("shop-meta"), "{said}");
+    let name = t.state().await.name;
+    assert!(t
+        .git_at(
+            "shop-api",
+            &["for-each-ref", &format!("refs/sandboxes/{name}/")]
+        )
+        .is_empty());
     // The primary's bring-back ran as it always does.
     assert!(t.state().await.last_fetch.is_some());
 }
@@ -6224,6 +6231,294 @@ async fn nothing_new_in_another_clone_makes_no_bundle() {
         .iter()
         .any(|call| format!("{call:?}").contains("bundle")));
     assert_eq!(steps.said, None);
+}
+
+impl MadeSet {
+    /// How many `exec` calls ran `git` with `word` as one of its words.
+    fn execs_with(&self, word: &str) -> usize {
+        self.sbx
+            .calls_named("exec")
+            .iter()
+            .filter(|call| call.args.iter().any(|arg| arg == word))
+            .count()
+    }
+
+    /// The refs under `refs/sandboxes/<sandbox name>/` in the repository
+    /// `name`, each as `<ref> <commit>`.
+    async fn waiting_in(&self, name: &str) -> String {
+        let sandbox = self.state().await.name;
+        self.git_at(
+            name,
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                &format!("refs/sandboxes/{sandbox}/"),
+            ],
+        )
+    }
+
+    /// The bundles in `<home>/sandboxes/`.
+    fn bundles_left(&self) -> usize {
+        std::fs::read_dir(self.paths.sandboxes_dir())
+            .unwrap_or_else(|e| panic!("no folder of sandboxes: {e}"))
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().is_some_and(|x| x == "bundle"))
+            .count()
+    }
+
+    /// The clone of `name` inside lost, as a person or a program inside could
+    /// lose it.
+    fn lose_clone(&self, name: &str) {
+        std::fs::remove_dir_all(self.other_clone_dir(name))
+            .unwrap_or_else(|e| panic!("the clone was not removed: {e}"));
+    }
+}
+
+#[tokio::test]
+async fn a_branch_inside_reset_behind_its_last_fetch_brings_nothing_back() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let one = t.commit_inside_other("shop-api", "one");
+    t.after().await; // brought back: the branch here and its last fetch are `one`
+    let waiting = t.waiting_in("shop-api").await;
+    t.git_inside_other("shop-api", &["reset", "-q", "--hard", "HEAD~1"]);
+    let bundled = t.execs_with("bundle");
+    let steps = t.after().await;
+    assert_eq!(steps.said, None);
+    assert_eq!(t.execs_with("bundle"), bundled, "a bundle was made");
+    assert_eq!(t.git_at("shop-api", &["rev-parse", BRANCH]), one);
+    assert_eq!(t.waiting_in("shop-api").await, waiting);
+    assert_eq!(
+        t.other_state("shop-api").await.last_fetch.as_deref(),
+        Some(one.as_str())
+    );
+}
+
+#[tokio::test]
+async fn a_clone_s_place_holding_a_folder_that_is_not_a_repository_refuses_the_turn_in_its_own_words(
+) {
+    let t = T::with_made_set(&["shop-api"]).await;
+    t.lose_clone("shop-api");
+    let place = t.other_clone_dir("shop-api");
+    std::fs::create_dir_all(&place).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(place.join("notes.txt"), "kept\n").unwrap_or_else(|e| panic!("{e}"));
+    let cloned = t.execs_with("clone"); // the making's
+    let refused = t
+        .before()
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("a folder that is not a repository was let through"));
+    assert_eq!(refused.code, SandboxCode::SetupFailed);
+    assert_eq!(
+        refused.sentence,
+        "Docker Sandboxes could not start this agent's sandbox: shop-api's folder inside the sandbox is not a repository."
+    );
+    assert_eq!(t.execs_with("clone"), cloned);
+    assert!(place.join("notes.txt").exists());
+    assert!(t.sbx.running().is_empty());
+    assert!(!t.other_state("shop-api").await.remade);
+}
+
+#[tokio::test]
+async fn a_clone_sbx_cannot_be_asked_about_is_not_made_again() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    t.sbx.set("exec-git-exit-rev-parse", "1"); // sbx's failure, not git's
+    let cloned = t.execs_with("clone"); // the making's
+    let refused = t
+        .before()
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("a clone that could not be asked about was let through"));
+    assert_eq!(
+        refused.sentence,
+        "Docker Sandboxes could not start this agent's sandbox: shop-api could not be copied into its sandbox."
+    );
+    assert_eq!(t.execs_with("clone"), cloned);
+    assert!(t.other_clone_dir("shop-api").join(".git").exists());
+    assert!(!t.other_state("shop-api").await.remade);
+}
+
+#[tokio::test]
+async fn a_bundle_git_will_not_verify_is_not_fetched() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let before = t.git_at("shop-api", &["rev-parse", BRANCH]);
+    t.commit_inside_other("shop-api", "one");
+    t.sbx.set(
+        "exec-git-out-bundle",
+        "# v2 git bundle\nnot what git writes\n",
+    );
+    let said = t.after().await.said.unwrap_or_default();
+    assert!(
+        said.contains(&format!(
+            "The sandbox's commits on {BRANCH} in shop-api could not be copied to this computer: the sandbox's commits did not verify. "
+        )),
+        "{said}"
+    );
+    assert_eq!(t.git_at("shop-api", &["rev-parse", BRANCH]), before);
+    assert_eq!(t.waiting_in("shop-api").await, "");
+    assert_eq!(t.bundles_left(), 0);
+}
+
+#[tokio::test]
+async fn a_bundle_that_carries_a_filter_is_refused_before_any_fetch() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let before = t.git_at("shop-api", &["rev-parse", BRANCH]);
+    // A file this computer does not have, so the bundle leaves out a blob.
+    std::fs::write(t.other_clone_dir("shop-api").join("new.txt"), "new\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    t.git_inside_other("shop-api", &["add", "new.txt"]);
+    let mut git = IDENTITY.to_vec();
+    git.extend(["commit", "-q", "-m", "one"]);
+    t.git_inside_other("shop-api", &git);
+    // A bundle git verifies whole but cannot fetch: its blobs were left out.
+    let filtered = t.dir().join("filtered.bundle");
+    t.git_in(
+        &t.other_clone_dir("shop-api"),
+        &[
+            "bundle",
+            "create",
+            "-q",
+            &filtered.to_string_lossy(),
+            "--filter=blob:none",
+            BRANCH,
+        ],
+    );
+    let bytes = std::fs::read(&filtered).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(t.sbx.dir().join("exec-git-out-bundle"), bytes)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let said = t.after().await.said.unwrap_or_default();
+    assert!(
+        said.contains("in shop-api could not be copied to this computer: the sandbox's commits did not verify. "),
+        "{said}"
+    );
+    assert_eq!(t.git_at("shop-api", &["rev-parse", BRANCH]), before);
+    assert_eq!(t.waiting_in("shop-api").await, "");
+    let packs = t.dir().join("repos/shop-api/.git/objects/pack");
+    let promised = std::fs::read_dir(&packs)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|entry| entry.path().extension().is_some_and(|x| x == "promisor"))
+                .count()
+        })
+        .unwrap_or(0);
+    assert_eq!(promised, 0, "a fetch from the filtered bundle began");
+}
+
+#[tokio::test]
+async fn a_bundle_left_from_an_earlier_way_back_is_removed_before_a_new_one() {
+    // A pin: the new bundle is written only to a file that is not there.
+    let t = T::with_made_set(&["shop-api"]).await;
+    let made = t.commit_inside_other("shop-api", "one");
+    std::fs::write(
+        state::bundle_of(&t.paths, t.agent.id),
+        "left by a stopped daemon",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let said = t.after().await.said.unwrap_or_default();
+    assert!(!said.contains("shop-api"), "{said}");
+    assert_eq!(t.git_at("shop-api", &["rev-parse", BRANCH]), made);
+    assert_eq!(t.bundles_left(), 0);
+}
+
+#[tokio::test]
+async fn another_repository_that_is_busy_keeps_its_commits_in_the_sandbox() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let before = t.git_at("shop-api", &["rev-parse", BRANCH]);
+    t.commit_inside_other("shop-api", "one");
+    // `config.repo_wait` is 300 ms in tests.
+    let held = t.locks.lock(&t.dir().join("repos/shop-api")).await;
+    let said = t.after().await.said.unwrap_or_default();
+    drop(held);
+    assert!(
+        said.contains(&format!(
+            "The sandbox's commits on {BRANCH} in shop-api could not be copied to this computer: its repository was busy. "
+        )),
+        "{said}"
+    );
+    // The bundle is made inside without this computer's lock.
+    assert_eq!(t.execs_with("bundle"), 1);
+    assert_eq!(t.git_at("shop-api", &["rev-parse", BRANCH]), before);
+    assert_eq!(t.waiting_in("shop-api").await, "");
+    assert_eq!(t.bundles_left(), 0);
+}
+
+#[tokio::test]
+async fn another_repository_whose_last_fetch_is_not_known_keeps_its_commits_waiting() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let before = t.git_at("shop-api", &["rev-parse", BRANCH]);
+    let made = t.commit_inside_other("shop-api", "one");
+    let mut file = t.state().await;
+    for other in &mut file.others {
+        other.last_fetch = None;
+    }
+    state::write(&t.paths, t.agent.id, &file)
+        .await
+        .unwrap_or_else(|e| panic!("not written: {e}"));
+    let said = t.after().await.said.unwrap_or_default();
+    let name = file.name;
+    assert!(
+        said.contains(&format!(
+            "SmithAgents cannot tell where it last left this computer's {BRANCH} in shop-api, so the sandbox's commits were not put on it. They are under refs/sandboxes/{name}/{BRANCH} there."
+        )),
+        "{said}"
+    );
+    assert_eq!(t.git_at("shop-api", &["rev-parse", BRANCH]), before);
+    assert_eq!(
+        t.waiting_in("shop-api").await,
+        format!("refs/sandboxes/{name}/{BRANCH} {made}")
+    );
+}
+
+#[tokio::test]
+async fn another_repository_that_borrows_objects_is_never_fetched() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let before = t.git_at("shop-api", &["rev-parse", BRANCH]);
+    t.commit_inside_other("shop-api", "one");
+    // Written after the making (the making refuses a repository that borrows objects).
+    let info = t.dir().join("repos/shop-api/.git/objects/info");
+    std::fs::create_dir_all(&info).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(info.join("alternates"), "/path/to/other/objects\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let said = t.after().await.said.unwrap_or_default();
+    assert!(
+        said.contains(&format!(
+            "The sandbox's commits on {BRANCH} in shop-api could not be copied to this computer: this repository borrows another repository's objects. "
+        )),
+        "{said}"
+    );
+    assert_eq!(t.execs_with("bundle"), 0);
+    assert_eq!(t.git_at("shop-api", &["rev-parse", BRANCH]), before);
+    assert_eq!(t.waiting_in("shop-api").await, "");
+}
+
+#[tokio::test]
+async fn a_lost_clone_is_made_again_at_the_branch_the_person_moved_here() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let made = t.commit_inside_other("shop-api", "one");
+    // Brought back: the branch here and the waiting ref are `made`; then the
+    // person commits on this computer's branch.
+    t.after().await;
+    let tree = t.git_at("shop-api", &["rev-parse", &format!("{made}^{{tree}}")]);
+    let mut git = IDENTITY.to_vec();
+    git.extend(["commit-tree", &tree, "-p", &made, "-m", "here"]);
+    let here = t.git_at("shop-api", &git);
+    t.git_at(
+        "shop-api",
+        &["update-ref", &format!("refs/heads/{BRANCH}"), &here, &made],
+    );
+    t.lose_clone("shop-api");
+    t.before()
+        .await
+        .unwrap_or_else(|e| panic!("the turn was refused: {e:?}"));
+    let head = t.git_inside_other("shop-api", &["rev-parse", "HEAD"]);
+    let branch = t.git_inside_other("shop-api", &["branch", "--show-current"]);
+    assert_eq!((head.as_str(), branch.as_str()), (here.as_str(), BRANCH));
+    let said = t.after().await.said.unwrap_or_default();
+    assert_eq!(
+        said,
+        "The sandbox's copy of shop-api was lost and made again from this computer; what it held after the last turn is gone."
+    );
+    assert_eq!(t.git_at("shop-api", &["rev-parse", BRANCH]), here);
 }
 
 #[tokio::test]
