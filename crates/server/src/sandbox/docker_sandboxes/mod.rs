@@ -35,7 +35,7 @@ use self::back::{
 };
 use self::check::check_sbx;
 use self::close::is_the_agents;
-use self::create::{make_sandbox, remove_sandbox, stop_args};
+use self::create::{is_gone, make_sandbox, remove_sandbox, stop_args};
 use self::env::SbxConfig;
 use self::name::sandbox_name;
 use self::others::keep_clones;
@@ -444,6 +444,14 @@ impl SandboxAdapter for DockerSandboxes {
     /// close discards it, so `discard` changes nothing here.
     async fn remove(&self, agent: &SandboxedAgent, _discard: bool) -> Result<(), SandboxRefusal> {
         remove_sandbox(&agent.tool, &self.config, &self.locks, agent.id).await
+    }
+
+    /// Whether sbx does not list the agent's sandbox, by the name the daemon gives it: a
+    /// readable `ls --json` that does not name it. A removal refused once sbx had removed it
+    /// (another repository of its set stayed busy) is one.
+    async fn is_gone(&self, agent: &SandboxedAgent) -> bool {
+        let name = sandbox_name(&self.config.paths.home, agent.id);
+        is_gone(&agent.tool, &self.config, &name, agent.id).await
     }
 
     /// Starts the sandbox, brings each repository's branch here and asks

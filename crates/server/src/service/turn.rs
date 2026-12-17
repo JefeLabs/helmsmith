@@ -1234,6 +1234,9 @@ enum Next {
 /// the set's order, as the program's other folders; never a copy of the unit that is not in
 /// this sandbox. No deny rules (each copy's settings are inside the sandbox, which the
 /// daemon does not read) and no links from the set. `None` for any other agent or place.
+/// A record that lists no clone (a set always has another repository; a record that cannot
+/// be read refuses the turn's start before this) gives the turn none, and the agent's id is
+/// logged with a fixed code.
 async fn sandbox_set_copies(agent: &Agent, place: &TurnPlace) -> Option<TurnCopies> {
     let TurnPlace::Sandboxed(run) = place else {
         return None;
@@ -1241,13 +1244,11 @@ async fn sandbox_set_copies(agent: &Agent, place: &TurnPlace) -> Option<TurnCopi
     if run.agent.kind != SandboxKind::DockerSandboxes || !agent.has_set {
         return None;
     }
-    let add_dirs = run
-        .adapter
-        .clones(&run.agent)
-        .await
-        .iter()
-        .map(|name| inside_clone(name))
-        .collect();
+    let clones = run.adapter.clones(&run.agent).await;
+    if clones.is_empty() {
+        tracing::warn!(agent_id = %agent.id, code = "sandbox_record_unread", "a sandbox's record named none of its clones; its turn is given none");
+    }
+    let add_dirs = clones.iter().map(|name| inside_clone(name)).collect();
     Some(TurnCopies {
         add_dirs,
         ..TurnCopies::default()

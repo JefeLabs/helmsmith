@@ -984,10 +984,12 @@ impl AgentService {
     /// At close: the tool's `remove` of `agent`'s sandbox (`discard`: its
     /// undelivered work may go). A tool that is not provided, is turned off,
     /// has no file or refuses is logged by the agent and the tool and left
-    /// to the sweep; the close stands, and the unit's rows stay live. The
-    /// rows of the copies it holds are read before the tool is asked
-    /// ([`Self::sandbox_copy_ids`]); once the tool has removed it, those rows,
-    /// and only those, are marked removed.
+    /// to the sweep; the close stands. The rows of the copies it holds are
+    /// read before the tool is asked ([`Self::sandbox_copy_ids`]); once the
+    /// tool has removed it, those rows, and only those, are marked removed.
+    /// After a refusal the tool is asked whether the sandbox is gone
+    /// ([`crate::sandbox::SandboxAdapter::is_gone`]): gone, they are marked removed as well;
+    /// still there, or not known, they stay live.
     pub(super) async fn remove_sandbox(&self, agent: &Agent, discard: bool) {
         let Some(sandbox) = agent.sandbox else {
             return;
@@ -1013,7 +1015,10 @@ impl AgentService {
         let clones = adapter.clones(&run).await;
         let ids = self.sandbox_copy_ids(agent, &clones).await;
         if adapter.remove(&run, discard).await.is_err() {
-            return left_to_the_sweep(agent.id, kind);
+            left_to_the_sweep(agent.id, kind);
+            if !adapter.is_gone(&run).await {
+                return;
+            }
         }
         self.mark_sandbox_copies_removed(agent, &ids).await;
     }

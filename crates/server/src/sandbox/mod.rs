@@ -139,6 +139,13 @@ pub trait SandboxAdapter: Send + Sync {
     /// A [`SandboxRefusal`] when the tool cannot take the agent's sandbox away.
     async fn remove(&self, agent: &SandboxedAgent, discard: bool) -> Result<(), SandboxRefusal>;
 
+    /// After a [`Self::remove`] that was refused: whether the tool is known to hold no
+    /// sandbox of `agent` (it was asked, and its answer lists none). A question it cannot
+    /// answer is no answer. By default it is not known.
+    async fn is_gone(&self, _agent: &SandboxedAgent) -> bool {
+        false
+    }
+
     /// At the daemon's start, before anything is prepared: removes what the
     /// tool holds of any agent not in `keep` (the open agents of its kind: a
     /// closed agent and one with no row are both left out) and what earlier

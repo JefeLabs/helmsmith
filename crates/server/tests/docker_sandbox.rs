@@ -13,13 +13,14 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use axum::http::StatusCode;
+use chrono::Utc;
 use futures::StreamExt;
 use smithagents_core::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role, TurnMode,
 };
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::feedback::FeedbackSettings;
-use smithagents_core::ids::{AgentId, IntentId};
+use smithagents_core::ids::{AgentId, IntentId, WorkingCopyId};
 use smithagents_core::intent::{
     AgentDefaults, CreateIntentRequest, Intent, IntentState, IsolationSettings, Phase, SeedInput,
 };
@@ -89,7 +90,7 @@ use smithagents_server::service::{
     AgentService, AgentServiceConfig, ServiceError, AFTER_TURN_WHEN_STOPPING,
 };
 use smithagents_server::sign_ins::turn::TurnSignal;
-use smithagents_server::store::{Store, UnitKey};
+use smithagents_server::store::{NewCopy, Store, UnitKey};
 use smithagents_server::tasks::TaskScope;
 use smithagents_test_support::{claude_fixture, fake_claude, shell_script, FakeSbx, FakeSbxCall};
 use tokio::sync::broadcast;
@@ -4882,7 +4883,12 @@ impl Dx {
     /// first, `shop-meta` the runtime's META when it is among them; this computer has a
     /// `claude` of its own (the program inside, run here), so an agent with no sandbox runs.
     async fn with_repos(names: &[&str]) -> Dx {
-        let mut dx = Dx::tuned(|_| {}).await;
+        Dx::with_repos_tuned(names, |_| {}).await
+    }
+
+    /// As [`Dx::with_repos`], over an adapter's configuration `tune` changed.
+    async fn with_repos_tuned(names: &[&str], tune: impl FnOnce(&mut SbxConfig)) -> Dx {
+        let mut dx = Dx::tuned(tune).await;
         // The finder's folder: a `claude` that runs the program inside (`claude_inside`'s
         // script), for starts with no sandbox.
         shell_script(
@@ -8251,21 +8257,8 @@ async fn a_docker_sandboxes_set_s_turn_names_each_other_clone() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     dx.until_idle(agent.id).await;
-    // The program's own words: what follows `--` on the last `exec -i` that ran it (the
-    // questions asked inside after the turn run with no `-i`).
-    let exec = dx
-        .sbx
-        .calls_named("exec")
-        .into_iter()
-        .rfind(|call| call.args.iter().any(|arg| arg == "-i"))
-        .unwrap_or_else(|| panic!("the program did not run"))
-        .args;
-    let program: Vec<String> = exec
-        .iter()
-        .skip_while(|a| *a != "--")
-        .skip(1)
-        .cloned()
-        .collect();
+    // The program's own words (the questions asked inside after the turn run with no `-i`).
+    let program = program_words_since(&dx, 0);
     let at = program
         .iter()
         .position(|a| a == "--add-dir")
@@ -8456,4 +8449,210 @@ fn program_words_since(dx: &Dx, since: usize) -> Vec<String> {
         .skip(1)
         .cloned()
         .collect()
+}
+
+impl Dx {
+    /// `close_agent_with(id, true)`, which must be accepted: the close that discards what
+    /// the sandbox may hold, so nothing is asked inside it first. Its git is the tests'
+    /// wrapper, as [`Dx::close_set_agent`]'s is.
+    async fn close_discarding(&self, id: AgentId) {
+        let wrapper = common::sets::daemon_git_wrapper().to_path_buf();
+        smithagents_server::git::with_git_program(wrapper, self.svc.close_agent_with(id, true))
+            .await
+            .unwrap_or_else(|e| panic!("the agent was not closed: {e}"));
+    }
+
+    /// A Docker Sandboxes agent with a set of the first repository and `shop-api`: an
+    /// intent's, started and its first turn over, when `intent`, else a chat agent's. The
+    /// agent and its unit, which holds its two rows.
+    async fn a_docker_set_agent(&self, intent: bool) -> (Agent, UnitKey) {
+        let (agent, unit) = if intent {
+            self.docker_default().await;
+            let intent = self
+                .intent_of(&self.repo, &[self.repo_named("shop-api")])
+                .await;
+            let agent = self.start(intent.id).await;
+            self.as_startable_again(intent.id, &agent).await;
+            (agent, UnitKey::Intent(intent.id))
+        } else {
+            let agent = self
+                .create_set_agent()
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            let session = agent
+                .work_session_id
+                .unwrap_or_else(|| panic!("no session"));
+            (agent, UnitKey::Session(session))
+        };
+        let live = self
+            .store
+            .live_copies(unit)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(live.len(), 2, "{live:?}");
+        (agent, unit)
+    }
+
+    /// The live rows of `unit`.
+    async fn live_of(&self, unit: UnitKey) -> Vec<String> {
+        self.store
+            .live_copies(unit)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .iter()
+            .map(|row| row.id.to_string())
+            .collect()
+    }
+}
+
+/// A pin of whose rows a close marks: only those made with its own agent. While the first
+/// agent of an intent is still open, a second start of it remakes the unit's rows; the
+/// first agent's close then marks none of them, and the second's marks its own. An intent's
+/// start refuses while an agent of it is open, so the second agent, its rows (the first's
+/// marked removed, as a start's remaking marks them) and its sandbox's record are written
+/// here as a start writes them.
+#[tokio::test]
+async fn a_close_marks_only_the_rows_made_with_its_own_agent() {
+    let dx = Dx::with_repos(&["shop-api"]).await;
+    let (first, unit) = dx.a_docker_set_agent(true).await;
+    let first_rows = dx
+        .store
+        .live_copies(unit)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let second = Agent {
+        id: AgentId::new(),
+        name: format!("{} again", first.name),
+        created_at: Utc::now(),
+        ..first.clone()
+    };
+    let copies: Vec<NewCopy> = first_rows
+        .iter()
+        .map(|row| NewCopy {
+            id: WorkingCopyId::new(),
+            repo_id: row.repo_id,
+            name: row.name.clone(),
+            path: None,
+            branch: row.branch.clone(),
+            base: row.base.clone(),
+            git_entry: None,
+            ord: row.ord,
+        })
+        .collect();
+    let remade: Vec<WorkingCopyId> = first_rows.iter().map(|row| row.id).collect();
+    dx.store
+        .insert_agent_with_copies(&second, None, &copies, &remade)
+        .await
+        .unwrap_or_else(|e| panic!("the second agent was not stored: {e}"));
+    let mut record = state::read(&dx.paths, first.id)
+        .await
+        .unwrap_or_else(|| panic!("no record of the first sandbox"));
+    record.name = dx.sandbox_name(second.id);
+    state::write(&dx.paths, second.id, &record)
+        .await
+        .unwrap_or_else(|e| panic!("the second record was not written: {e}"));
+    let second_rows: Vec<String> = copies.iter().map(|copy| copy.id.to_string()).collect();
+    assert_eq!(dx.live_of(unit).await, second_rows);
+
+    dx.close_set_agent(first.id).await;
+
+    assert!(
+        state::read(&dx.paths, first.id).await.is_none(),
+        "the first sandbox was not removed"
+    );
+    assert_eq!(
+        dx.live_of(unit).await,
+        second_rows,
+        "the first close marked the second start's rows"
+    );
+
+    dx.close_discarding(second.id).await;
+
+    assert!(dx.live_of(unit).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_sandbox_gone_after_its_refused_removal_has_its_copies_marked_removed() {
+    for intent in [false, true] {
+        let dx = Dx::with_repos_tuned(&["shop-api"], |config| {
+            config.repo_wait = Duration::from_millis(300);
+        })
+        .await;
+        let (agent, unit) = dx.a_docker_set_agent(intent).await;
+        let name = dx.sandbox_name(agent.id);
+        let api = state::read(&dx.paths, agent.id)
+            .await
+            .unwrap_or_else(|| panic!("no record"))
+            .others
+            .remove(0)
+            .repository;
+        // shop-api stays busy: sbx removes the sandbox, and the removal is refused for the
+        // refs it may have left there.
+        let busy = dx.locks.lock(&api).await;
+
+        dx.close_discarding(agent.id).await;
+
+        drop(busy);
+        assert!(
+            !dx.sbx.dir().join("sandboxes").join(&name).exists(),
+            "intent {intent}: the sandbox is still there"
+        );
+        assert!(
+            state::read(&dx.paths, agent.id).await.is_some(),
+            "intent {intent}: the removal was not refused"
+        );
+        let live = dx.live_of(unit).await;
+        assert!(live.is_empty(), "intent {intent}: {live:?}");
+    }
+}
+
+/// A pin: a removal refused while sbx still lists the sandbox, or whose list cannot be read,
+/// leaves the rows live.
+#[tokio::test]
+async fn a_refused_removal_of_a_sandbox_that_may_still_be_there_leaves_its_rows() {
+    for ls_fails in [false, true] {
+        let dx = Dx::with_repos(&["shop-api"]).await;
+        let (agent, unit) = dx.a_docker_set_agent(false).await;
+        let rows = dx.live_of(unit).await;
+        dx.sbx.set("rm-exit", "1");
+        if ls_fails {
+            dx.sbx.set("ls-exit", "1");
+        }
+
+        dx.close_discarding(agent.id).await;
+
+        assert_eq!(dx.live_of(unit).await, rows, "ls fails: {ls_fails}");
+    }
+}
+
+#[tokio::test]
+async fn a_set_turn_whose_record_names_no_clone_is_given_none_and_logs_a_code() {
+    let logs = common::logs::logs();
+    let dx = Dx::with_repos(&["shop-api"]).await;
+    let (agent, _) = dx.a_docker_set_agent(false).await;
+    // A record that cannot be read refuses the turn at its start; one that reads and names
+    // no clone lets it run.
+    let mut record = state::read(&dx.paths, agent.id)
+        .await
+        .unwrap_or_else(|| panic!("no record"));
+    record.others.clear();
+    state::write(&dx.paths, agent.id, &record)
+        .await
+        .unwrap_or_else(|e| panic!("the record was not written: {e}"));
+    let execs_before = dx.sbx.calls_named("exec").len();
+
+    dx.send(agent.id, "go")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    dx.until_idle(agent.id).await;
+
+    let program = program_words_since(&dx, execs_before);
+    assert!(!program.iter().any(|a| a == "--add-dir"), "{program:?}");
+    let id = agent.id.to_string();
+    let said = logs.lines_with(&["agent_id", &id, "sandbox_record_unread"]);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        !said[0].contains(&dx.root().display().to_string()),
+        "{said:?}"
+    );
 }
