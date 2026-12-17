@@ -6,10 +6,10 @@ import {
   isAlive,
   type Lease,
   type Manifest,
+  modeServices,
   pidSignature,
   runRefresh,
   type StepBy,
-  serviceModes,
   slotVars,
   WorkkitError,
 } from '../core/index.js';
@@ -97,9 +97,7 @@ export function instanceEnv(m: Manifest, lease: Lease, base: NodeJS.ProcessEnv):
 
 /** The stack's services, in start order. */
 export function stackServices(m: Manifest): string[] {
-  return Object.entries(m.services)
-    .filter(([name, spec]) => serviceModes(name, spec).includes('fullstack'))
-    .map(([name]) => name);
+  return modeServices(m, 'fullstack');
 }
 
 export function instanceView(

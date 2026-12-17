@@ -8,6 +8,7 @@ import { validateManifest } from './manifest.js';
 import { runProcess } from './proc.js';
 import {
   isAlive,
+  modeServices,
   pidSignature,
   probe,
   signatureEnv,
@@ -273,5 +274,40 @@ describe('runner', () => {
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }
+  });
+});
+
+describe('modeServices', () => {
+  const service = (extra: Record<string, unknown> = {}) => ({
+    start: 'true',
+    stop: 'true',
+    health: 'true',
+    ...extra,
+  });
+  const m = validateManifest({
+    project: 'demo',
+    baseBranch: 'develop',
+    ports: {
+      services: {
+        postgres: { base: 47410 },
+        frontend: { base: 47420 },
+        worker: { base: 47430 },
+        api: { base: 47440 },
+      },
+    },
+    services: {
+      postgres: service(),
+      frontend: service(),
+      worker: service({ modes: ['backend'] }),
+      api: service(),
+    },
+    scopes: { frontend: [], backend: [] },
+    areas: { a: {} },
+  });
+
+  it("lists the services a mode starts, in the manifest's order, by each one's modes", () => {
+    // the frontend runs in fullstack only by default; a service's own modes win
+    expect(modeServices(m, 'fullstack')).toEqual(['postgres', 'frontend', 'api']);
+    expect(modeServices(m, 'backend')).toEqual(['postgres', 'worker', 'api']);
   });
 });

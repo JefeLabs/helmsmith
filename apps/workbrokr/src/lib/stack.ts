@@ -16,7 +16,6 @@ import {
   type RefreshEntry,
   runRefresh,
   selectRefresh,
-  serviceModes,
   slotVars,
   WorkkitError,
 } from '../core/index.js';
@@ -130,14 +129,12 @@ export async function describeStack(o: {
   const mainRoot = git.mainRoot();
   const m = await loadManifest(mainRoot);
   const { places } = resolveStackFolders(m, mainRoot, root, o.repos);
-  const services = Object.entries(m.services)
-    .filter(([name, spec]) => serviceModes(name, spec).includes('fullstack'))
-    .map(([name, spec]) => ({
-      name,
-      repo: spec.repo ?? null,
-      // validateManifest refuses a service without a port base
-      portBase: m.ports.services[name].base,
-    }));
+  const services = stackServices(m).map((name) => ({
+    name,
+    repo: m.services[name].repo ?? null,
+    // validateManifest refuses a service without a port base
+    portBase: m.ports.services[name].base,
+  }));
   const k = Object.keys(m.stack?.repos ?? {}).length;
   return {
     project: m.project,

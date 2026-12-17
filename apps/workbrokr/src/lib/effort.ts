@@ -26,6 +26,7 @@ import {
   type Lease,
   type Manifest,
   type Mode,
+  modeServices,
   type Notice,
   newId,
   type Owner,
@@ -935,12 +936,8 @@ export async function promoteEffort(ctx: Ctx, o: PromoteOptions): Promise<Promot
 
   const existingPids = { ...(slot.pids ?? {}) };
   const existingSigs = { ...(slot.signatures ?? {}) };
-  const modeServices =
-    effortServices(m, o.mode) ??
-    Object.entries(m.services)
-      .filter(([name, spec]) => serviceModes(name, spec).includes(o.mode))
-      .map(([name]) => name);
-  const missingServices = modeServices.filter((name) => !existingPids[name]);
+  const wanted = effortServices(m, o.mode) ?? modeServices(m, o.mode);
+  const missingServices = wanted.filter((name) => !existingPids[name]);
   warnings.push(...stackServiceWarnings(m, o.mode));
 
   if (missingServices.length > 0) {
