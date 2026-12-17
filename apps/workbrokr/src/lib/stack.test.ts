@@ -17,8 +17,10 @@ import {
   type Manifest,
   portsForSlot,
   Registry,
+  registryFile,
   serviceModes,
   slotVars,
+  toErrorBody,
   validateManifest,
   WorkkitError,
 } from '../core/index.js';
@@ -34,6 +36,7 @@ import type { Ctx, PrittyClient, ServiceRunner, StorybrokrClient } from './effor
 import { instanceEnv, purgeSlot, stopInstance } from './instances.js';
 import {
   describeStack,
+  missingSecrets,
   parseReposArg,
   resolveStackFolders,
   type StackUpOptions,
@@ -745,5 +748,111 @@ describe('stackUp', () => {
     expect(realpathSync(ran[0][2])).toBe(infoA.repos.web);
     expect(realpathSync(ran[1][2])).toBe(infoA.repos.api);
     expect(lines).toContain('$ echo "web $COMPOSE_PROJECT_NAME $(pwd)" >> "$PURGE_LOG"');
+  });
+
+  describe('declared secrets', () => {
+    // made up: no real secret is ever read by these tests
+    const SECRET = 'sk_test_0000mask0000';
+    const secretStack = {
+      ...stackManifest,
+      stack: { ...stackManifest.stack, secrets: ['PAYMENTS_TEST_KEY'] },
+      refresh: [{ repo: 'api', always: true, run: 'echo "key is $PAYMENTS_TEST_KEY"' }],
+    };
+    beforeEach(() => setUp(secretStack));
+
+    it('refuses an up whose declared secret is missing or empty, before any lease, naming it', async () => {
+      for (const env of [{}, { PAYMENTS_TEST_KEY: '' }]) {
+        const err = await rejection(stackUp(ctx, { ...upA, env }));
+        expect(err.code).toBe('SECRET_MISSING');
+        expect(err.message).toBe(
+          'the stack needs PAYMENTS_TEST_KEY in the environment of `work stack up`; it is missing or empty',
+        );
+      }
+      expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
+    });
+
+    it("passes the secret to the stack's commands and writes it to no file workbrokr writes", async () => {
+      const logged: string[] = [];
+      const v = await stackUp(
+        { ...ctx, log: (l) => logged.push(l) },
+        { ...upA, env: { ...process.env, PAYMENTS_TEST_KEY: SECRET } },
+      );
+      expect(runner.env.PAYMENTS_TEST_KEY === SECRET).toBe(true); // positive control: it was passed
+      const written = [
+        v.envFile,
+        join(v.stateDir, '.slot'),
+        join(v.logDir, 'refresh.log'),
+        registryFile(ctx.home),
+      ].map((p) => readFileSync(p, 'utf8'));
+      expect(written.some((t) => t.includes(SECRET))).toBe(false);
+      expect(readFileSync(join(v.logDir, 'refresh.log'), 'utf8')).toContain('key is [secret]');
+      expect([...logged, JSON.stringify(v)].some((t) => t.includes(SECRET))).toBe(false);
+    });
+
+    it('masks a failure whose probe printed the secret', async () => {
+      runner.failWith = new WorkkitError(
+        'HEALTH_TIMEOUT',
+        `service "api" was not healthy within 1 s (last probe: ${SECRET})`,
+        { service: 'api', last: SECRET },
+      );
+      const err = await rejection(
+        stackUp(ctx, { ...upA, env: { ...process.env, PAYMENTS_TEST_KEY: SECRET } }),
+      );
+      expect(JSON.stringify(toErrorBody(err)).includes(SECRET)).toBe(false);
+      expect(err.message).toContain('(last probe: [secret])');
+    });
+
+    it('a refresh that fails after printing the secret leaves it out of refresh.log, the log and the error', async () => {
+      setUp({
+        ...secretStack,
+        refresh: [
+          {
+            repo: 'api',
+            always: true,
+            run: 'echo "out $PAYMENTS_TEST_KEY"; echo "err $PAYMENTS_TEST_KEY" >&2; exit 3',
+          },
+        ],
+      });
+      const logged: string[] = [];
+      const err = await rejection(
+        stackUp(
+          { ...ctx, log: (l) => logged.push(l) },
+          { ...upA, env: { ...process.env, PAYMENTS_TEST_KEY: SECRET } },
+        ),
+      );
+      expect(err.code).toBe('INTERNAL');
+      const refreshLog = readFileSync(join(upA.stateDir, 'logs', 'refresh.log'), 'utf8');
+      // `includes`, so a failure never prints the log, which could hold the value
+      expect(['out [secret]', 'err [secret]'].map((t) => refreshLog.includes(t))).toEqual([
+        true,
+        true,
+      ]);
+      const seen = [refreshLog, ...logged, JSON.stringify(toErrorBody(err))];
+      expect(seen.some((t) => t.includes(SECRET))).toBe(false);
+    });
+
+    it('names every missing secret, in manifest order, and refuses before checking anything else', async () => {
+      setUp({
+        ...secretStack,
+        stack: { ...secretStack.stack, secrets: ['B_KEY', 'A_KEY', 'C_KEY'] },
+      });
+      expect(missingSecrets(m, { A_KEY: 'x', C_KEY: '' })).toEqual(['B_KEY', 'C_KEY']);
+      expect(missingSecrets(m, { A_KEY: 'x', B_KEY: 'y', C_KEY: 'z' })).toEqual([]);
+      // a bad instance name too: the missing secrets are what it says
+      const err = await rejection(stackUp(ctx, { ...upA, instance: '../x', env: { A_KEY: 'x' } }));
+      expect([err.code, exitCodeFor(err.code)]).toEqual(['SECRET_MISSING', 2]);
+      expect(err.message).toBe(
+        'the stack needs B_KEY, C_KEY in the environment of `work stack up`; they are missing or empty',
+      );
+      expect(err.details).toEqual({ missing: ['B_KEY', 'C_KEY'] });
+      expect(existsSync(upA.stateDir)).toBe(false);
+      expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
+    });
+
+    it('a secret shorter than 8 bytes is passed but not masked', async () => {
+      const v = await stackUp(ctx, { ...upA, env: { ...process.env, PAYMENTS_TEST_KEY: 'short' } });
+      expect(runner.env.PAYMENTS_TEST_KEY).toBe('short');
+      expect(readFileSync(join(v.logDir, 'refresh.log'), 'utf8')).toContain('key is short');
+    });
   });
 });

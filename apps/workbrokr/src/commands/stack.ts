@@ -39,7 +39,7 @@ export function registerStack(program: Command): void {
   stack
     .command('up')
     .description(
-      'Start one instance of the stack on a leased slot, from the folders it is handed; its state is kept outside them',
+      "Start one instance of the stack on a leased slot, from the folders it is handed; its state is kept outside them. The secrets the stack declares must be in this command's environment; their values are masked as [secret] in all it prints",
     )
     .requiredOption(
       '--instance <name>',

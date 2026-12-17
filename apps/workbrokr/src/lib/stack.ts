@@ -26,6 +26,7 @@ import {
   serviceFolder,
   stopInstance,
 } from './instances.js';
+import { type Masker, secretMasker } from './mask.js';
 
 export interface StackFolders {
   root: string;
@@ -217,14 +218,61 @@ function refreshGroups(m: Manifest): Map<string | undefined, RefreshEntry[]> {
   return groups;
 }
 
+/** The secrets `m` declares that are absent or empty in `env`, in manifest order. */
+export function missingSecrets(m: Manifest, env: NodeJS.ProcessEnv): string[] {
+  return (m.stack?.secrets ?? []).filter((name) => !(Object.hasOwn(env, name) && env[name]));
+}
+
+/** SECRET_MISSING when a declared secret is absent or empty in `env`; `verb` is the command's own. */
+function requireSecrets(m: Manifest, env: NodeJS.ProcessEnv, verb: string): void {
+  const names = missingSecrets(m, env);
+  if (names.length === 0) return;
+  throw new WorkkitError(
+    'SECRET_MISSING',
+    `the stack needs ${names.join(', ')} in the environment of \`work stack ${verb}\`; ${names.length > 1 ? 'they are' : 'it is'} missing or empty`,
+    { missing: names },
+  );
+}
+
+/**
+ * Runs a stack verb with the stack's declared secrets, as `env` holds them, masked in all it says:
+ * every line given to the context's `log`, the result it returns and the error it throws. The verb
+ * gets the masker too, for what it writes to a file itself.
+ */
+export async function withMasking<T>(
+  ctx: Ctx,
+  env: NodeJS.ProcessEnv,
+  run: (ctx: Ctx, masker: Masker) => Promise<T>,
+): Promise<T> {
+  const masker = secretMasker(ctx.manifest.stack?.secrets ?? [], env);
+  const masked: Ctx = { ...ctx, log: (line) => ctx.log(masker.text(line)) };
+  try {
+    return masker.deep(await run(masked, masker));
+  } catch (err) {
+    throw masker.error(err);
+  }
+}
+
 /**
  * Start one instance of the stack: check the call, lease a slot, write the instance's state into
  * its state folder, refresh each repository, start every service in its repository's folder. A
  * second `up` of a name returns the instance as it is. Any failure after the lease stops what had
- * spawned and releases the slot.
+ * spawned and releases the slot. The stack's declared secrets must be in `o.env` (they reach its
+ * commands through the environment only) and are masked in everything it logs, writes or returns.
  */
 export async function stackUp(ctx: Ctx, o: StackUpOptions): Promise<InstanceView> {
+  const env = o.env ?? process.env;
+  return withMasking(ctx, env, (c, masker) => up(c, o, env, masker));
+}
+
+async function up(
+  ctx: Ctx,
+  o: StackUpOptions,
+  base: NodeJS.ProcessEnv,
+  masker: Masker,
+): Promise<InstanceView> {
   const m = ctx.manifest;
+  requireSecrets(m, base, 'up');
   const name = o.instance;
   if (!INSTANCE_NAME.test(name))
     throw new WorkkitError(
@@ -252,7 +300,6 @@ export async function stackUp(ctx: Ctx, o: StackUpOptions): Promise<InstanceView
     o.stateDir === undefined
       ? join(ctx.home, 'instances', m.project, name)
       : checkStateDir(o.stateDir, [root, ...Object.values(folders.repos)]);
-  const base = o.env ?? process.env;
   const info: InstanceInfo = {
     name,
     root,
@@ -348,9 +395,11 @@ export async function stackUp(ctx: Ctx, o: StackUpOptions): Promise<InstanceView
     });
     env = { ...base, ...cfg.vars };
     const refreshLog = join(cfg.logDir, 'refresh.log');
+    // a refresh or purge command's output can print a secret: masked before it reaches the file
     const log = (line: string) => {
-      appendFileSync(refreshLog, `${new Date().toISOString()} ${line}\n`);
-      ctx.log(line);
+      const safe = masker.text(line);
+      appendFileSync(refreshLog, `${new Date().toISOString()} ${safe}\n`);
+      ctx.log(safe);
     };
     // the data the slot's last holder left is cleared before anything of this instance runs;
     // the slot is recorded as this instance's only once that succeeded
