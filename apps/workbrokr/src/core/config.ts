@@ -82,7 +82,22 @@ export function slotVars(
   // port service supplies the slot-derived fallback through the loop above.
   if (o.storybookPort !== undefined) vars.PORT_STORYBOOK = String(o.storybookPort);
   else if (vars.PORT_STORYBOOK === undefined) vars.PORT_STORYBOOK = '';
+  // each slot is its own Compose project; a template that names one keeps its own, rendered last
+  // so it may build on every variable above, the default name included
+  vars.COMPOSE_PROJECT_NAME = o.slot === undefined ? '' : `${m.project}-s${o.slot}`;
+  const own = m.env.template.COMPOSE_PROJECT_NAME;
+  if (own !== undefined && o.slot !== undefined)
+    vars.COMPOSE_PROJECT_NAME = renderTemplate(own, vars);
   return vars;
+}
+
+/** The env file's lines: the template rendered, except a Compose project name already derived. */
+function envLines(m: Manifest, vars: Record<string, string>, slot: number | undefined): string[] {
+  return Object.entries(m.env.template).map(([k, v]) =>
+    k === 'COMPOSE_PROJECT_NAME' && slot !== undefined
+      ? `${k}=${vars.COMPOSE_PROJECT_NAME}`
+      : `${k}=${renderTemplate(v, vars)}`,
+  );
 }
 
 /**
@@ -122,8 +137,7 @@ export function emitWorktreeConfig(a: EmitConfigArgs): EmittedConfig {
   mkdirSync(logDir, { recursive: true });
   const vars = slotVars(a.m, { ...a, logDir });
   const envFile = join(a.worktree, a.m.env.file);
-  const lines = Object.entries(a.m.env.template).map(([k, v]) => `${k}=${renderTemplate(v, vars)}`);
-  writeFileSync(envFile, `${lines.join('\n')}\n`);
+  writeFileSync(envFile, `${envLines(a.m, vars, a.slot).join('\n')}\n`);
   let slotFile: string | undefined;
   if (a.slot !== undefined) {
     slotFile = join(a.worktree, '.slot');
@@ -156,8 +170,7 @@ export function emitInstanceConfig(a: EmitInstanceArgs): EmittedConfig {
   });
   const envFile = join(a.stateDir, a.m.env.file);
   mkdirSync(dirname(envFile), { recursive: true });
-  const lines = Object.entries(a.m.env.template).map(([k, v]) => `${k}=${renderTemplate(v, vars)}`);
-  writeFileSync(envFile, `${lines.join('\n')}\n`);
+  writeFileSync(envFile, `${envLines(a.m, vars, a.slot).join('\n')}\n`);
   const slotFile = join(a.stateDir, '.slot');
   writeFileSync(slotFile, `${a.slot}\n`);
   return { envFile, slotFile, logDir, vars };

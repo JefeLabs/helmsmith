@@ -6,6 +6,7 @@ import {
   isAlive,
   type Lease,
   type Manifest,
+  runRefresh,
   serviceModes,
   slotVars,
   WorkkitError,
@@ -136,6 +137,28 @@ export async function stopInstance(ctx: Ctx, lease: Lease, env: NodeJS.ProcessEn
     skipStopCommands: !existsSync(info.root),
     onLog: ctx.log,
   });
+}
+
+/** Every stack service's `purge`, reverse start order, each in its service's folder, with the slot's env. Returns the services purged. A failing command throws. */
+export function purgeSlot(
+  ctx: Ctx,
+  o: {
+    slot: number;
+    at: Pick<InstanceInfo, 'root' | 'repos'>;
+    env: NodeJS.ProcessEnv;
+    log: (line: string) => void;
+  },
+): string[] {
+  const m = ctx.manifest;
+  const purged: string[] = [];
+  for (const service of stackServices(m).reverse()) {
+    const purge = m.services[service].purge;
+    if (!purge) continue;
+    o.log(`slot ${o.slot}: purging ${service}`);
+    runRefresh([purge], serviceFolder(m, o.at, service), o.log, o.env);
+    purged.push(service);
+  }
+  return purged;
 }
 
 /** A `starting` lease whose starting process is gone. */

@@ -144,6 +144,7 @@ const Schema = z.object({
 /** Variables the env template may reference. */
 export function templateVariables(m: {
   ports: { services: Record<string, unknown> };
+  stack?: { repos?: Record<string, string> };
 }): Set<string> {
   const vars = new Set([
     'SLOT',
@@ -154,8 +155,10 @@ export function templateVariables(m: {
     'WORKTREE',
     'PORT_STORYBOOK',
     'STORYBROKR_HOST',
+    'COMPOSE_PROJECT_NAME',
   ]);
   for (const s of Object.keys(m.ports.services)) vars.add(`PORT_${s.toUpperCase()}`);
+  for (const key of Object.keys(m.stack?.repos ?? {})) vars.add(`REPO_${key.toUpperCase()}`);
   return vars;
 }
 

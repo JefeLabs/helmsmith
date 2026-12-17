@@ -5,6 +5,7 @@ import {
   Git,
   INSTANCE_NAME,
   type InstanceInfo,
+  instanceEffort,
   type Lease,
   loadManifest,
   MAX_IDLE_HOURS,
@@ -21,6 +22,7 @@ import {
   instanceEnv,
   instanceView,
   isDeadStart,
+  purgeSlot,
   serviceFolder,
   stopInstance,
 } from './instances.js';
@@ -350,6 +352,22 @@ export async function stackUp(ctx: Ctx, o: StackUpOptions): Promise<InstanceView
       appendFileSync(refreshLog, `${new Date().toISOString()} ${line}\n`);
       ctx.log(line);
     };
+    // the data the slot's last holder left is cleared before anything of this instance runs;
+    // the slot is recorded as this instance's only once that succeeded
+    const by = instanceEffort(name);
+    const previous = ctx.registry.slotUse(m.project, slot);
+    if (previous && previous.by !== by) {
+      ctx.registry.patchInstance(id, { step: `Clearing slot ${slot}` });
+      purgeSlot(ctx, { slot, at: info, env, log });
+    }
+    ctx.registry.recordSlotUse({
+      project: m.project,
+      slot,
+      by,
+      at: new Date().toISOString(),
+      root,
+      repos: folders.repos,
+    });
     // one selection per repository: stamped apart, so two entries with one `when` both run
     for (const [repo, entries] of refreshGroups(m)) {
       const folder = repo === undefined ? root : folders.repos[repo];

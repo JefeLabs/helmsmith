@@ -22,6 +22,7 @@ import {
   expandScopes,
   Git,
   globsOverlap,
+  instanceEffort,
   type Lease,
   type Manifest,
   type Mode,
@@ -221,6 +222,12 @@ async function claimFreeSlot(ctx: Ctx, effortId: string, warnings: string[]): Pr
     const busy = await busyPorts(candidate.ports ?? {});
     if (busy.length === 0) {
       if (busyNotes.length) warnings.push(...busyNotes);
+      ctx.registry.recordSlotUse({
+        project: m.project,
+        slot: candidate.value as number,
+        by: effortId,
+        at: new Date().toISOString(),
+      });
       return candidate;
     }
     ctx.registry.release(candidate.id);
@@ -546,7 +553,7 @@ export async function startEffort(ctx: Ctx, o: StartOptions): Promise<StartResul
           .stop({
             m,
             cwd: effort.worktree,
-            env: process.env,
+            env: leaseEnv(ctx, effort, l),
             pids: l.pids,
             signatures: l.signatures,
             onLog: ctx.log,
@@ -1119,7 +1126,9 @@ async function releaseLease(ctx: Ctx, effort: Effort | undefined, lease: Lease):
       await ctx.runner.stop({
         m: ctx.manifest,
         cwd: hasWorktree && effort ? effort.worktree : ctx.repoRoot,
-        env: effort ? leaseEnv(ctx, effort, lease) : process.env,
+        env: effort
+          ? leaseEnv(ctx, effort, lease)
+          : { ...process.env, ...slotEnv(ctx.manifest, lease.value as number) },
         pids: lease.pids,
         signatures: lease.signatures,
         skipStopCommands: !hasWorktree,
@@ -1566,16 +1575,33 @@ async function purgeLastSlot(
   const holder = ctx.registry
     .leases({ project: m.project, kind: 'slot' })
     .find((l) => l.value === slot);
+  if (holder?.instance)
+    return { purgeSkipped: `slot ${slot} is held by instance ${holder.instance.name}` };
+  const efforts = ctx.registry.efforts({ project: m.project });
   if (holder) {
-    const e = ctx.registry.efforts({ project: m.project }).find((x) => x.id === holder.effort);
+    const e = efforts.find((x) => x.id === holder.effort);
     return {
       purgeSkipped: `slot ${slot} is held by ${e ? effortLabel(e.area, e.task) : holder.owner.session}; its next reset or retire covers it`,
     };
+  }
+  // the slot's last user, when the registry recorded one: someone else's data is theirs to purge
+  const use = ctx.registry.slotUse(m.project, slot);
+  const ours = use !== undefined && efforts.some((e) => e.id === use.by && e.area === area);
+  if (use && !ours) {
+    const prefix = instanceEffort('');
+    const e = efforts.find((x) => x.id === use.by);
+    const who = use.by.startsWith(prefix)
+      ? `instance ${use.by.slice(prefix.length)}`
+      : e
+        ? effortLabel(e.area, e.task)
+        : use.by;
+    return { purgeSkipped: `slot ${slot} was used since by ${who}; its own purge covers it` };
   }
   if (await anyPortAnswers(portsForSlot(m, slot)))
     return { purgeSkipped: `slot ${slot}'s ports answer; something outside work is using it` };
   ctx.log(`purging slot ${slot}'s database: ${purge}`);
   runRefresh([purge], worktree, ctx.log, { ...process.env, ...slotEnv(m, slot) });
+  if (use) ctx.registry.clearSlotUse(m.project, slot, use.by);
   return { purged: slot };
 }
 

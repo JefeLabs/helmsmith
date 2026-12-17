@@ -15,8 +15,10 @@ import {
   type InstanceInfo,
   type Lease,
   type Manifest,
+  portsForSlot,
   Registry,
   serviceModes,
+  slotVars,
   validateManifest,
   WorkkitError,
 } from '../core/index.js';
@@ -29,7 +31,7 @@ import {
 } from '../core/testing/index.js';
 import { buildCtx } from './context.js';
 import type { Ctx, PrittyClient, ServiceRunner, StorybrokrClient } from './effort.js';
-import { instanceEnv, stopInstance } from './instances.js';
+import { instanceEnv, purgeSlot, stopInstance } from './instances.js';
 import {
   describeStack,
   parseReposArg,
@@ -636,5 +638,99 @@ describe('stackUp', () => {
     runner.onStart = () => steps.push(leaseOf('unit-a-branch').instance?.step ?? null);
     await stackUp(ctx, { ...upA });
     expect(steps).toEqual(['Starting db', 'Starting api', 'Starting web']);
+  });
+
+  /** The stack fixture with a `purge` on the services given. */
+  const withPurge = (purges: Record<string, string>) => ({
+    ...stackManifest,
+    services: Object.fromEntries(
+      Object.entries(stackManifest.services).map(([name, s]) => [
+        name,
+        purges[name] === undefined ? s : { ...s, purge: purges[name] },
+      ]),
+    ),
+  });
+
+  it('up purges a slot whose last holder was someone else, and only then', async () => {
+    setUp(withPurge({ db: 'echo "$COMPOSE_PROJECT_NAME $SLOT" >> "$PURGE_LOG"' }));
+    const purgeLog = join(f.dir, 'purge.log');
+    const steps: (string | null)[] = [];
+    const patchInstance = ctx.registry.patchInstance.bind(ctx.registry);
+    ctx.registry.patchInstance = (id, patch) => {
+      if (patch.step) steps.push(patch.step);
+      return patchInstance(id, patch);
+    };
+    ctx.registry.recordSlotUse({ project: 'shop', slot: 1, by: 'eff_old', at: 'T' });
+    const v = await stackUp(ctx, { ...upA, env: { ...process.env, PURGE_LOG: purgeLog } });
+    expect(readFileSync(purgeLog, 'utf8')).toBe('shop-s1 1\n');
+    expect(steps[0]).toBe('Clearing slot 1');
+    expect(runner.env.COMPOSE_PROJECT_NAME).toBe('shop-s1');
+    expect(ctx.registry.slotUse('shop', 1)).toMatchObject({
+      by: 'instance:unit-a-branch',
+      root: v.root,
+      repos: v.repos,
+    });
+    await stopAndRelease(ctx, 'unit-a-branch');
+    // itself last: no purge
+    await stackUp(ctx, { ...upA, env: { ...process.env, PURGE_LOG: purgeLog } });
+    expect(readFileSync(purgeLog, 'utf8')).toBe('shop-s1 1\n');
+  });
+
+  it('a slot never used before is not purged', async () => {
+    setUp(withPurge({ db: 'echo "$COMPOSE_PROJECT_NAME $SLOT" >> "$PURGE_LOG"' }));
+    const purgeLog = join(f.dir, 'purge.log');
+    await stackUp(ctx, { ...upA, env: { ...process.env, PURGE_LOG: purgeLog } });
+    expect(existsSync(purgeLog)).toBe(false);
+    expect(ctx.registry.slotUse('shop', 1)).toMatchObject({ by: 'instance:unit-a-branch' });
+  });
+
+  it('a failing purge fails the up: the slot is released, its record kept, nothing started', async () => {
+    setUp(withPurge({ db: 'exit 4' }));
+    ctx.registry.recordSlotUse({ project: 'shop', slot: 1, by: 'eff_old', at: 'T' });
+    expect((await rejection(stackUp(ctx, { ...upA }))).code).toBe('INTERNAL');
+    expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
+    expect(ctx.registry.slotUse('shop', 1)).toEqual({
+      project: 'shop',
+      slot: 1,
+      by: 'eff_old',
+      at: 'T',
+    });
+    expect(runner.logDirs).toEqual([]);
+  });
+
+  it("purgeSlot runs each service's purge in reverse start order, each in its own folder", () => {
+    setUp(
+      withPurge({
+        db: 'echo "db $COMPOSE_PROJECT_NAME $(pwd)" >> "$PURGE_LOG"',
+        web: 'echo "web $COMPOSE_PROJECT_NAME $(pwd)" >> "$PURGE_LOG"',
+      }),
+    );
+    const purgeLog = join(f.dir, 'purge.log');
+    const lines: string[] = [];
+    const at = { root: infoA.root, repos: infoA.repos };
+    const vars = slotVars(m, {
+      slot: 2,
+      ports: portsForSlot(m, 2),
+      worktree: at.root,
+      repos: at.repos,
+    });
+    const purged = purgeSlot(ctx, {
+      slot: 2,
+      at,
+      env: { ...process.env, ...vars, PURGE_LOG: purgeLog },
+      log: (line) => lines.push(line),
+    });
+    expect(purged).toEqual(['web', 'db']);
+    const ran = readFileSync(purgeLog, 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => l.split(' '));
+    expect(ran.map(([service, project]) => [service, project])).toEqual([
+      ['web', 'shop-s2'],
+      ['db', 'shop-s2'],
+    ]);
+    expect(realpathSync(ran[0][2])).toBe(infoA.repos.web);
+    expect(realpathSync(ran[1][2])).toBe(infoA.repos.api);
+    expect(lines).toContain('$ echo "web $COMPOSE_PROJECT_NAME $(pwd)" >> "$PURGE_LOG"');
   });
 });

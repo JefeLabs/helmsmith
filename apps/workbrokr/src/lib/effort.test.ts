@@ -12,7 +12,14 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { currentOwner, ensureExcluded, Git, Registry, validateManifest } from '../core/index.js';
+import {
+  currentOwner,
+  ensureExcluded,
+  Git,
+  Registry,
+  validateManifest,
+  WorkkitError,
+} from '../core/index.js';
 import { commitFile, makeRepo } from '../core/testing/index.js';
 import {
   ARCHIVE_DIR,
@@ -58,19 +65,27 @@ interface FakeRunner extends ServiceRunner {
   stopped: Record<string, number>[];
   /** the `onlyServices` of the last start */
   onlyServices?: string[];
+  /** the last start's environment */
+  lastEnv: NodeJS.ProcessEnv;
+  /** each stop's environment */
+  stopEnvs: NodeJS.ProcessEnv[];
 }
 const fakeRunner = (): FakeRunner => {
   const r: FakeRunner = {
     calls: [],
     stopped: [],
+    lastEnv: {},
+    stopEnvs: [],
     start: async (a) => {
       r.calls.push('start');
       r.onlyServices = a.onlyServices;
+      r.lastEnv = a.env;
       return { pids: { backend: process.pid } };
     },
     stop: async (o) => {
       r.calls.push('stop');
       r.stopped.push(o.pids);
+      r.stopEnvs.push(o.env);
     },
   };
   return r;
@@ -472,6 +487,33 @@ describe('finishEffort / reapLeases', () => {
     const r = await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
     expect(ctx.registry.instanceLease('demo', 'x')?.id).toBe(instance.id);
     expect(r.leases[0].value).toBe(2); // the instance's slot stays taken
+  });
+
+  it("a failed start's stop and an orphaned lease's stop run with their slot's variables", async () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const runner = fakeRunner();
+    runner.start = async (a) => {
+      a.onSpawn?.('backend', process.pid, 'sig');
+      throw new WorkkitError('HEALTH_TIMEOUT', 'service "backend" was not healthy');
+    };
+    const ctx = ctxFor(f, runner);
+    await expect(
+      startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' }),
+    ).rejects.toMatchObject({ code: 'HEALTH_TIMEOUT' });
+    expect(runner.stopEnvs.map((e) => [e.COMPOSE_PROJECT_NAME, e.SLOT])).toEqual([
+      ['demo-s1', '1'],
+    ]);
+    // a slot lease whose effort is gone, with a pid that no longer runs
+    ctx.registry.addLease('slot', 'demo', 3, ctx.owner, 'eff_gone', 2, {
+      ports: { frontend: 47403, backend: 47503 },
+      pids: { backend: 2_147_483_646 },
+    });
+    await reapLeases(ctx, { now: new Date() });
+    expect(runner.stopEnvs.map((e) => [e.COMPOSE_PROJECT_NAME, e.SLOT])).toEqual([
+      ['demo-s1', '1'],
+      ['demo-s3', '3'],
+    ]);
   });
 });
 
@@ -1414,13 +1456,122 @@ describe('database reset: --reset-db, seed after a reset, purge at retire', () =
     });
   const markingRunner = () => {
     const r = fakeRunner();
-    r.start = async () => {
+    r.start = async (a) => {
       r.calls.push('start');
+      r.lastEnv = a.env;
       writeFileSync(join(process.env.MARKS ?? '', 'started'), '');
       return { pids: { postgres: process.pid, backend: process.pid } };
     };
     return r;
   };
+  /** postgres.purge appends the Compose project and the slot it ran with to $MARKS/purge.log. */
+  const withLoggingPurge = (over: Record<string, unknown> = {}) => {
+    const db = withDb(over);
+    return validateManifest({
+      ...db,
+      services: {
+        ...db.services,
+        postgres: {
+          ...db.services.postgres,
+          purge: 'echo "$COMPOSE_PROJECT_NAME $SLOT" >> "$MARKS/purge.log"',
+        },
+      },
+    });
+  };
+
+  it("an effort's services, `work env --slot` and retire's purge all get the slot's Compose project", async () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const runner = markingRunner();
+    const ctx = { ...ctxFor(f, runner), manifest: withLoggingPurge() };
+    const r = await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
+    expect(runner.lastEnv.COMPOSE_PROJECT_NAME).toBe('demo-s1');
+    expect(slotEnv(ctx.manifest, 4).COMPOSE_PROJECT_NAME).toBe('demo-s4');
+    expect(ctx.registry.slotUse('demo', 1)).toMatchObject({ by: r.effort.id });
+    await finishEffort(ctx, { area: 'shop/cart' });
+    expect(runner.stopEnvs.at(-1)?.COMPOSE_PROJECT_NAME).toBe('demo-s1');
+    const retired = await retireArea(ctx, { area: 'shop/cart' });
+    expect(retired.purged).toBe(1);
+    expect(readFileSync(join(marks, 'purge.log'), 'utf8')).toBe('demo-s1 1\n');
+    // the area's own entry is cleared once its purge ran
+    expect(ctx.registry.slotUse('demo', 1)).toBeUndefined();
+  });
+
+  it('retire skips the purge when an instance used the slot since', async () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const ctx = { ...ctxFor(f, markingRunner()), manifest: withLoggingPurge() };
+    await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
+    await finishEffort(ctx, { area: 'shop/cart' });
+    ctx.registry.recordSlotUse({ project: 'demo', slot: 1, by: 'instance:x', at: 'T' });
+
+    const retired = await retireArea(ctx, { area: 'shop/cart' });
+    expect(retired.purged).toBeUndefined();
+    expect(retired.purgeSkipped).toBe(
+      'slot 1 was used since by instance x; its own purge covers it',
+    );
+    expect(mark('purge.log')).toBe(false);
+    expect(ctx.registry.slotUse('demo', 1)).toMatchObject({ by: 'instance:x' });
+  });
+
+  it('retire skips the purge when another area used the slot since, and names it', async () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const ctx = {
+      ...ctxFor(f, markingRunner()),
+      manifest: withLoggingPurge({ slots: { count: 2, reserved: [0] } }),
+    };
+    await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
+    await finishEffort(ctx, { area: 'shop/cart' });
+    await startEffort(ctx, { area: 'shop/team', type: 'feature', mode: 'fullstack' });
+    await finishEffort(ctx, { area: 'shop/team' });
+
+    const retired = await retireArea(ctx, { area: 'shop/cart' });
+    expect(retired.purgeSkipped).toBe(
+      'slot 1 was used since by shop/team; its own purge covers it',
+    );
+    expect(mark('purge.log')).toBe(false);
+  });
+
+  it('retire skips the purge while an instance holds the slot', async () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const ctx = {
+      ...ctxFor(f, markingRunner()),
+      manifest: withLoggingPurge({ slots: { count: 2, reserved: [0] } }),
+    };
+    await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
+    await finishEffort(ctx, { area: 'shop/cart' });
+    ctx.registry.allocateInstance('demo', ctx.manifest, ctx.owner, {
+      name: 'x',
+      root: '/path/to/meta',
+      repos: {},
+      stateDir: '/path/to/state',
+      state: 'running',
+      step: null,
+      idleHours: 2,
+    });
+
+    const retired = await retireArea(ctx, { area: 'shop/cart' });
+    expect(retired.purgeSkipped).toBe('slot 1 is held by instance x');
+    expect(mark('purge.log')).toBe(false);
+  });
+
+  it('a registry with no record of the slot still purges, as before', async () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const ctx = { ...ctxFor(f, markingRunner()), manifest: withLoggingPurge() };
+    await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
+    await finishEffort(ctx, { area: 'shop/cart' });
+    // a registry written before slots were recorded
+    ctx.registry.update((reg) => {
+      reg.slotsUsed = [];
+    });
+
+    const retired = await retireArea(ctx, { area: 'shop/cart' });
+    expect(retired.purged).toBe(1);
+    expect(readFileSync(join(marks, 'purge.log'), 'utf8')).toBe('demo-s1 1\n');
+  });
 
   it('the manifest keeps postgres.seed and postgres.purge', () => {
     const m = withDb();

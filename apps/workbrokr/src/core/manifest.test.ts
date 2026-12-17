@@ -182,6 +182,26 @@ describe('stack section', () => {
     });
     expect(Object.keys(m.stack ?? {}).sort()).toEqual(['browser', 'repos', 'secrets']);
   });
+  it('a template may reference COMPOSE_PROJECT_NAME and REPO_<KEY>', () => {
+    expect(() =>
+      validateManifest({
+        ...stackManifest,
+        env: {
+          file: '.env.slot',
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: manifest placeholder syntax
+          template: { C: '${COMPOSE_PROJECT_NAME}', A: '${REPO_API}' },
+        },
+      }),
+    ).not.toThrow();
+    // a key the stack does not declare is still refused
+    expect(() =>
+      validateManifest({
+        ...stackManifest,
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: manifest placeholder syntax
+        env: { file: '.env.slot', template: { D: '${REPO_DOCS}' } },
+      }),
+    ).toThrow(/REPO_DOCS/);
+  });
   it('isReservedEnvName', () => {
     for (const n of [
       'SLOT',
