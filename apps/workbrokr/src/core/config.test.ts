@@ -78,11 +78,52 @@ describe('config', () => {
 
 describe('COMPOSE_PROJECT_NAME and REPO_<KEY>', () => {
   const m = validateManifest(minimal);
-  it('a slot names its Compose project; no slot, no name', () => {
+  it('a slot names its Compose project; no slot leaves the name unset', () => {
     expect(slotVars(m, { slot: 3, ports: portsForSlot(m, 3) }).COMPOSE_PROJECT_NAME).toBe(
       'demo-s3',
     );
-    expect(slotVars(m, { ports: {} }).COMPOSE_PROJECT_NAME).toBe('');
+    expect(Object.hasOwn(slotVars(m, { ports: {} }), 'COMPOSE_PROJECT_NAME')).toBe(false);
+  });
+  it('with no slot, the env file has no COMPOSE_PROJECT_NAME line and other lines see it empty', () => {
+    const own = validateManifest({
+      ...minimal,
+      env: {
+        file: '.env.slot',
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: manifest placeholder syntax
+        template: { COMPOSE_PROJECT_NAME: 'x-${SLOT}', C: 'c-${COMPOSE_PROJECT_NAME}' },
+      },
+    });
+    const wt = mkdtempSync(join(tmpdir(), 'wk-cfg-'));
+    const out = emitWorktreeConfig({
+      m: own,
+      worktree: wt,
+      ports: {},
+      area: 'shop/cart',
+      branch: 'feature/shop/cart',
+    });
+    expect(readFileSync(out.envFile, 'utf8')).toBe('C=c-\n');
+    expect(Object.hasOwn(out.vars, 'COMPOSE_PROJECT_NAME')).toBe(false);
+  });
+  it('a template whose rendered name Compose would refuse is refused, without the value', () => {
+    for (const template of [
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: manifest placeholder syntax
+      { COMPOSE_PROJECT_NAME: '${BRANCH}-${SLOT}' },
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: manifest placeholder syntax
+      { COMPOSE_PROJECT_NAME: 'Shop-${SLOT}' },
+    ]) {
+      const own = validateManifest({ ...minimal, env: { file: '.env.slot', template } });
+      let err: unknown;
+      try {
+        slotVars(own, { slot: 2, ports: portsForSlot(own, 2), branch: 'feature/shop/cart' });
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toMatchObject({
+        code: 'MANIFEST_INVALID',
+        message:
+          'env.template.COMPOSE_PROJECT_NAME does not render to a Compose project name for slot 2: lowercase letters, digits, "-" and "_", starting with a letter or digit',
+      });
+    }
   });
   it('a template that sets COMPOSE_PROJECT_NAME keeps its own', () => {
     const own = validateManifest({

@@ -82,22 +82,41 @@ export function slotVars(
   // port service supplies the slot-derived fallback through the loop above.
   if (o.storybookPort !== undefined) vars.PORT_STORYBOOK = String(o.storybookPort);
   else if (vars.PORT_STORYBOOK === undefined) vars.PORT_STORYBOOK = '';
-  // each slot is its own Compose project; a template that names one keeps its own, rendered last
-  // so it may build on every variable above, the default name included
-  vars.COMPOSE_PROJECT_NAME = o.slot === undefined ? '' : `${m.project}-s${o.slot}`;
+  // each slot is its own Compose project, and with no slot the name is left unset; a template
+  // that names one keeps its own, rendered last so it may build on every variable above, the
+  // default name included
+  if (o.slot === undefined) return vars;
+  vars.COMPOSE_PROJECT_NAME = `${m.project}-s${o.slot}`;
   const own = m.env.template.COMPOSE_PROJECT_NAME;
-  if (own !== undefined && o.slot !== undefined)
-    vars.COMPOSE_PROJECT_NAME = renderTemplate(own, vars);
+  if (own !== undefined) {
+    const name = renderTemplate(own, vars);
+    // the value is not repeated: it may hold a folder or a branch
+    if (!COMPOSE_PROJECT.test(name))
+      throw new WorkkitError(
+        'MANIFEST_INVALID',
+        `env.template.COMPOSE_PROJECT_NAME does not render to a Compose project name for slot ${o.slot}: lowercase letters, digits, "-" and "_", starting with a letter or digit`,
+        { slot: o.slot },
+      );
+    vars.COMPOSE_PROJECT_NAME = name;
+  }
   return vars;
 }
 
-/** The env file's lines: the template rendered, except a Compose project name already derived. */
+/** What Compose accepts as a project name. */
+const COMPOSE_PROJECT = /^[a-z0-9][a-z0-9_-]*$/;
+
+/**
+ * The env file's lines: the template rendered, except the Compose project name, which is the one
+ * already derived for a slot and no line at all without one.
+ */
 function envLines(m: Manifest, vars: Record<string, string>, slot: number | undefined): string[] {
-  return Object.entries(m.env.template).map(([k, v]) =>
-    k === 'COMPOSE_PROJECT_NAME' && slot !== undefined
-      ? `${k}=${vars.COMPOSE_PROJECT_NAME}`
-      : `${k}=${renderTemplate(v, vars)}`,
-  );
+  const lines: string[] = [];
+  for (const [k, v] of Object.entries(m.env.template)) {
+    if (k === 'COMPOSE_PROJECT_NAME') {
+      if (slot !== undefined) lines.push(`${k}=${vars.COMPOSE_PROJECT_NAME}`);
+    } else lines.push(`${k}=${renderTemplate(v, { COMPOSE_PROJECT_NAME: '', ...vars })}`);
+  }
+  return lines;
 }
 
 /**

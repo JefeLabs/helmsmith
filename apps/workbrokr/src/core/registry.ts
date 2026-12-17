@@ -27,7 +27,13 @@ import type {
 export const newId = (prefix: string) => `${prefix}_${randomBytes(4).toString('hex')}`;
 
 /** The `effort` an instance's lease holds in place of an effort id. */
-export const instanceEffort = (name: string) => `instance:${name}`;
+const INSTANCE_EFFORT_PREFIX = 'instance:';
+export const instanceEffort = (name: string) => `${INSTANCE_EFFORT_PREFIX}${name}`;
+/** The instance an `effort` field names, when it names one. */
+export const instanceNameOf = (effort: string): string | undefined =>
+  effort.startsWith(INSTANCE_EFFORT_PREFIX)
+    ? effort.slice(INSTANCE_EFFORT_PREFIX.length)
+    : undefined;
 export const INSTANCE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** An instance's idle time is in (0, MAX_IDLE_HOURS] hours. */
 export const MAX_IDLE_HOURS = 168;

@@ -56,7 +56,11 @@ const Service = z.object({
   reset: z.string().optional(),
   /** Run after the services are up whenever `reset` ran (postgres only): seeds the fresh database. */
   seed: z.string().optional(),
-  /** Run by `work retire` in the area's worktree when the slot it last used is free (postgres only): drops the slot's container and volume. */
+  /**
+   * Drops the slot's containers and volumes. `work retire` runs postgres's in the area's worktree
+   * when the slot it last used is free; `work stack up` runs every stack service's, in its folder,
+   * when the slot's last user was someone else.
+   */
   purge: z.string().optional(),
   healthTimeoutMs: z.number().int().positive().optional(),
   modes: z.array(z.enum(['backend', 'fullstack'])).optional(),
@@ -246,6 +250,12 @@ export function validateManifest(raw: unknown): Manifest {
   }
   const env = m.env ?? defaultEnv(Object.keys(m.ports.services));
   const allowed = templateVariables(m);
+  const compose = env.template.COMPOSE_PROJECT_NAME;
+  if (compose !== undefined && !/\$\{(SLOT|COMPOSE_PROJECT_NAME)\}/.test(compose))
+    problems.push(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the message names the placeholders
+      'env.template.COMPOSE_PROJECT_NAME must contain ${SLOT} or ${COMPOSE_PROJECT_NAME}, so that each slot is its own Compose project',
+    );
   for (const [k, v] of Object.entries(env.template)) {
     for (const [, name] of v.matchAll(/\$\{([A-Z0-9_]+)\}/g)) {
       if (!allowed.has(name)) {

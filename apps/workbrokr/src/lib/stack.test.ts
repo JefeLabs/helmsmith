@@ -676,6 +676,19 @@ describe('stackUp', () => {
     expect(readFileSync(purgeLog, 'utf8')).toBe('shop-s1 1\n');
   });
 
+  it('two live instances are two Compose projects', async () => {
+    await stackUp(ctx, { ...upA });
+    expect(runner.env.COMPOSE_PROJECT_NAME).toBe('shop-s1');
+    await stackUp(ctx, { ...upB });
+    expect(runner.env.COMPOSE_PROJECT_NAME).toBe('shop-s2');
+    // both still run: each one's lease, slot and variables are its own
+    const leases = ctx.registry.instanceLeases('shop');
+    expect(leases.map((l) => instanceEnv(m, l, {}).COMPOSE_PROJECT_NAME).sort()).toEqual([
+      'shop-s1',
+      'shop-s2',
+    ]);
+  });
+
   it('a slot never used before is not purged', async () => {
     setUp(withPurge({ db: 'echo "$COMPOSE_PROJECT_NAME $SLOT" >> "$PURGE_LOG"' }));
     const purgeLog = join(f.dir, 'purge.log');

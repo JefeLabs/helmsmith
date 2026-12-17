@@ -22,7 +22,7 @@ import {
   expandScopes,
   Git,
   globsOverlap,
-  instanceEffort,
+  instanceNameOf,
   type Lease,
   type Manifest,
   type Mode,
@@ -1554,6 +1554,25 @@ export async function retireArea(ctx: Ctx, o: { area: string }): Promise<RetireR
 }
 
 /**
+ * Whose a slot record is, for `area`'s retire:
+ * - `ours`: an effort of the area, open or finished;
+ * - `nobody`: an effort id with no effort record left (a failed start, a finished task effort, a
+ *   retired area), whose data nobody else will purge;
+ * - `other`: an instance (stopped or not: its data waits for its next up) or another area's effort.
+ */
+function slotUser(
+  efforts: Effort[],
+  area: string,
+  by: string,
+): 'ours' | 'nobody' | { other: string } {
+  const instance = instanceNameOf(by);
+  if (instance !== undefined) return { other: `instance ${instance}` };
+  const e = efforts.find((x) => x.id === by);
+  if (!e) return 'nobody';
+  return e.area === area ? 'ours' : { other: effortLabel(e.area, e.task) };
+}
+
+/**
  * Drop the database of the slot the area last held, in the area's worktree (the slot targets read
  * its `.slot`), but only when no effort holds that slot now and none of its ports answer: slots
  * are shared in turn, so the volume may already belong to someone else. A failing purge throws
@@ -1586,17 +1605,11 @@ async function purgeLastSlot(
   }
   // the slot's last user, when the registry recorded one: someone else's data is theirs to purge
   const use = ctx.registry.slotUse(m.project, slot);
-  const ours = use !== undefined && efforts.some((e) => e.id === use.by && e.area === area);
-  if (use && !ours) {
-    const prefix = instanceEffort('');
-    const e = efforts.find((x) => x.id === use.by);
-    const who = use.by.startsWith(prefix)
-      ? `instance ${use.by.slice(prefix.length)}`
-      : e
-        ? effortLabel(e.area, e.task)
-        : use.by;
-    return { purgeSkipped: `slot ${slot} was used since by ${who}; its own purge covers it` };
-  }
+  const user = use && slotUser(efforts, area, use.by);
+  if (user && user !== 'ours' && user !== 'nobody')
+    return {
+      purgeSkipped: `slot ${slot} was used since by ${user.other}; its own purge covers it`,
+    };
   if (await anyPortAnswers(portsForSlot(m, slot)))
     return { purgeSkipped: `slot ${slot}'s ports answer; something outside work is using it` };
   ctx.log(`purging slot ${slot}'s database: ${purge}`);

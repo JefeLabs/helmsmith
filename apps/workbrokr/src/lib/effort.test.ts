@@ -1511,7 +1511,52 @@ describe('database reset: --reset-db, seed after a reset, purge at retire', () =
       'slot 1 was used since by instance x; its own purge covers it',
     );
     expect(mark('purge.log')).toBe(false);
+    // an instance with no lease is stopped, not gone: its data waits for its next up
+    expect(ctx.registry.instanceLease('demo', 'x')).toBeUndefined();
     expect(ctx.registry.slotUse('demo', 1)).toMatchObject({ by: 'instance:x' });
+  });
+
+  it("a failed start leaves its slot to nobody: retire purges the area's own slot", async () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const runner = markingRunner();
+    const ctx = { ...ctxFor(f, runner), manifest: withLoggingPurge() };
+    await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
+    await finishEffort(ctx, { area: 'shop/cart' });
+    runner.start = async () => {
+      throw new WorkkitError('HEALTH_TIMEOUT', 'service "backend" was not healthy');
+    };
+    await expect(
+      startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' }),
+    ).rejects.toMatchObject({ code: 'HEALTH_TIMEOUT' });
+    // the failed start's effort is gone; its record of slot 1 names no effort
+    const orphan = ctx.registry.slotUse('demo', 1);
+    expect(ctx.registry.efforts({ project: 'demo' }).some((e) => e.id === orphan?.by)).toBe(false);
+
+    const retired = await retireArea(ctx, { area: 'shop/cart' });
+    expect(retired.purged).toBe(1);
+    expect(readFileSync(join(marks, 'purge.log'), 'utf8')).toBe('demo-s1 1\n');
+    expect(ctx.registry.slotUse('demo', 1)).toBeUndefined();
+  });
+
+  it("a finished task effort leaves its slot to nobody: the area's retire purges it", async () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const ctx = { ...ctxFor(f, markingRunner()), manifest: withLoggingPurge() };
+    await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
+    await finishEffort(ctx, { area: 'shop/cart' });
+    const task = await startEffort(ctx, {
+      area: 'shop/cart',
+      task: 'api',
+      type: 'feature',
+      mode: 'fullstack',
+    });
+    expect(ctx.registry.slotUse('demo', 1)).toMatchObject({ by: task.effort.id });
+    await finishEffort(ctx, { area: 'shop/cart', task: 'api' });
+
+    const retired = await retireArea(ctx, { area: 'shop/cart' });
+    expect(retired.purged).toBe(1);
+    expect(readFileSync(join(marks, 'purge.log'), 'utf8')).toBe('demo-s1 1\n');
   });
 
   it('retire skips the purge when another area used the slot since, and names it', async () => {

@@ -202,6 +202,22 @@ describe('stack section', () => {
       }),
     ).toThrow(/REPO_DOCS/);
   });
+  it('a COMPOSE_PROJECT_NAME template that drops the slot is refused', () => {
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: manifest placeholder syntax
+    for (const name of ['shop', 'x-${AREA}']) {
+      const err = refusal(() =>
+        validateManifest({
+          ...minimal,
+          env: { file: '.env.slot', template: { COMPOSE_PROJECT_NAME: name } },
+        }),
+      );
+      expect(err.code).toBe('MANIFEST_INVALID');
+      expect(err.message).toBe(
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: the message names the placeholders
+        'env.template.COMPOSE_PROJECT_NAME must contain ${SLOT} or ${COMPOSE_PROJECT_NAME}, so that each slot is its own Compose project',
+      );
+    }
+  });
   it('isReservedEnvName', () => {
     for (const n of [
       'SLOT',
