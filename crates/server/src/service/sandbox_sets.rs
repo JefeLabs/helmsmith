@@ -26,7 +26,7 @@ use crate::sandbox::service::does_not_guard;
 use crate::sandbox::{OtherRepo, SandboxCode, SandboxRefusal};
 use crate::store::{NewCopy, UnitKey};
 use crate::working_copies::{
-    copy_names, sandbox_copy_name_refused, sandbox_over_host_copies, UnitKind,
+    boxed_unit_refused, copy_names, sandbox_copy_name_refused, sandbox_over_host_copies, UnitKind,
 };
 
 /// A branch a Docker Sandboxes set's making made on this computer: the
@@ -39,7 +39,8 @@ struct MadeBranch {
 impl AgentService {
     /// The set of a Docker Sandboxes start of `intent`: as `plan_intent_set`, but nothing of
     /// this computer is a copy's place: a live row whose folder is here refuses
-    /// (`sandbox_over_host_copies`); any other live row is made again (`Remake`); each member is
+    /// (`sandbox_over_host_copies`, or `boxed_unit_refused` when a Strands Box agent with a set
+    /// worked on the unit); any other live row is made again (`Remake`); each member is
     /// `Cut::OnBranch` when this computer has the unit's branch, else `Cut::FromStart`. A copy
     /// name with `:` refuses (`sandbox_copy_name_refused`) before git runs. Every read of git
     /// is the guarded git's ([`PlanGit::Guarded`]), as the making's.
@@ -93,7 +94,13 @@ impl AgentService {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound
                 );
                 if !gone {
-                    let refused = ServiceError::Set(sandbox_over_host_copies());
+                    // Copies a Strands Box agent worked on can be taken up by Strands Box alone.
+                    let refusal = if self.inner.store.unit_set_worked_in_box(unit).await? {
+                        boxed_unit_refused()
+                    } else {
+                        sandbox_over_host_copies()
+                    };
+                    let refused = ServiceError::Set(refusal);
                     tracing::debug!(intent_id = %intent.id, "{}", refused.logged());
                     return Err(refused);
                 }

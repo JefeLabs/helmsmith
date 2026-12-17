@@ -7689,6 +7689,46 @@ async fn a_docker_sandboxes_start_on_a_unit_with_copies_here_is_refused() {
 }
 
 #[tokio::test]
+async fn a_docker_sandboxes_start_over_copies_a_strands_box_agent_worked_on_points_at_strands_box()
+{
+    let dx = Dx::with_repos(&["shop-api"]).await;
+    let intent = dx.intent_of(&dx.repo, &[dx.repo_named("shop-api")]).await;
+    let first = dx.start(intent.id).await; // its copies are on this computer
+    dx.as_startable_again(intent.id, &first).await;
+    dx.close_set_agent(first.id).await;
+    // A closed Strands Box agent with a set of the intent, as one that worked in those
+    // copies in its box leaves its row.
+    let boxed = Agent {
+        id: AgentId::new(),
+        sandbox: Some(AgentSandbox {
+            provider: SandboxKind::StrandsBox,
+            policy: None,
+        }),
+        has_set: true,
+        ..common::agent_row(&dx.repo, Some(intent.id))
+    };
+    dx.store
+        .insert_agent(&boxed)
+        .await
+        .unwrap_or_else(|e| panic!("the row was not saved: {e:?}"));
+    dx.store
+        .close_agent(boxed.id, Utc::now())
+        .await
+        .unwrap_or_else(|e| panic!("the row was not closed: {e:?}"));
+    dx.docker_default().await;
+    let creates_before = dx.sbx.calls_named("create").len();
+
+    let refused = dx
+        .try_start(intent.id)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("the start was not refused"));
+
+    assert_eq!(refused.to_string(), "A Strands Box agent worked on this intent's copies. Start a Strands Box agent on it, or make a new intent.");
+    assert_eq!(dx.sbx.calls_named("create").len(), creates_before);
+}
+
+#[tokio::test]
 async fn a_docker_sandboxes_set_with_a_colon_in_a_copy_s_name_is_refused_by_name() {
     let dx = Dx::with_repos(&["shop:api"]).await;
     let refused = dx

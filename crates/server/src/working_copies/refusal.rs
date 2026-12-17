@@ -205,10 +205,11 @@ pub fn boxed_branch_refused(branch: &str) -> SetRefusal {
 }
 
 /// The sentence of [`boxed_unit_refused`].
-const BOXED_UNIT: &str = "This intent's working copies were worked on in a sandbox, so only a container or sandboxed agent can take them up. Make a new intent to work without one.";
+const BOXED_UNIT: &str = "A Strands Box agent worked on this intent's copies. Start a Strands Box agent on it, or make a new intent.";
 
-/// A start with no sandbox on an intent a container or Strands Box agent worked in:
-/// `repository_unusable`.
+/// A start with no sandbox, or a Docker Sandboxes start over copies on this computer, of an
+/// intent a Strands Box agent with a set worked on: `repository_unusable`. It names the one
+/// start that can take the copies up.
 #[must_use]
 pub fn boxed_unit_refused() -> SetRefusal {
     SetRefusal {

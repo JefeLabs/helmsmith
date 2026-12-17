@@ -2796,7 +2796,7 @@ async fn a_worktree_start_after_a_strands_box_agent_is_refused() {
     bx.svc.close_agent(boxed.id).await.unwrap();
     bx.no_default().await;
     let refused = bx.intents.start(intent.id).await.unwrap_err();
-    assert_eq!(refused.to_string(), "This intent's working copies were worked on in a sandbox, so only a container or sandboxed agent can take them up. Make a new intent to work without one.");
+    assert_eq!(refused.to_string(), "A Strands Box agent worked on this intent's copies. Start a Strands Box agent on it, or make a new intent.");
 }
 
 #[tokio::test]
