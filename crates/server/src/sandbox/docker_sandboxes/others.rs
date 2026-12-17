@@ -7,6 +7,7 @@
 //! folder of this computer is ever writable from the sandbox.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use smithagents_core::ids::AgentId;
 
@@ -103,6 +104,9 @@ pub fn said_lost(repo: &str) -> String {
     SAID_LOST.replace("{repo}", repo)
 }
 
+/// What one call inside has when it is made; `None`: it is not made.
+pub(super) type CallFor<'a> = &'a (dyn Fn() -> Option<Duration> + Sync);
+
 /// What one git command inside answered.
 enum Asked {
     /// It exited 0: what it printed, trimmed.
@@ -114,13 +118,13 @@ enum Asked {
 }
 
 /// One git command run in `folder` inside the sandbox `name`, its answer
-/// kept up to [`ANSWER_MAX`], within [`SbxConfig::others_call_for`].
+/// kept up to [`ANSWER_MAX`], within `call_for`.
 async fn ask_inside(
     file: &Path,
     config: &SbxConfig,
-    name: &str,
-    folder: &Path,
+    (name, folder): (&str, &Path),
     git: &[&str],
+    call_for: Duration,
 ) -> Asked {
     let answer = call_sbx(
         file,
@@ -130,7 +134,7 @@ async fn ask_inside(
             env: config.env.call_env(&[]),
             stdin: None,
             stdout: SbxOut::Keep { max: ANSWER_MAX },
-            timeout: config.others_call_for,
+            timeout: call_for,
         },
     )
     .await;
@@ -160,9 +164,10 @@ enum Place {
 /// git refuses, `git -C <place> version`, which runs only when git can change
 /// to the place, tells a folder there from none. A folder there that is not
 /// the clone is removed when it is empty ([`removed_if_empty`]), and is then
-/// lost.
+/// lost. Each call inside has [`SbxConfig::others_call_for`].
 async fn place_of(file: &Path, config: &SbxConfig, name: &str, copy: &str) -> Place {
-    match seen_at(file, config, name, copy).await {
+    let call_for = || Some(config.others_call_for);
+    match seen_at(file, config, (name, copy), &call_for).await {
         Place::NotRepository if removed_if_empty(file, config, name, &inside_clone(copy)).await => {
             Place::Lost
         }
@@ -171,18 +176,31 @@ async fn place_of(file: &Path, config: &SbxConfig, name: &str, copy: &str) -> Pl
 }
 
 /// [`place_of`] without the removal: a folder there that is not the clone,
-/// empty or not, is [`Place::NotRepository`].
-async fn seen_at(file: &Path, config: &SbxConfig, name: &str, copy: &str) -> Place {
+/// empty or not, is [`Place::NotRepository`]. Each call inside has what
+/// `call_for` gives when it is made; none is made when it gives nothing, and
+/// the place is then [`Place::Unknown`].
+async fn seen_at(
+    file: &Path,
+    config: &SbxConfig,
+    (name, copy): (&str, &str),
+    call_for: CallFor<'_>,
+) -> Place {
     let inside = inside_clone(copy);
     let place = inside.to_string_lossy();
-    let home = Path::new(SANDBOX_HOME);
+    let at = (name, Path::new(SANDBOX_HOME));
     let git = ["-C", place.as_ref(), "rev-parse", "--show-prefix"];
-    match ask_inside(file, config, name, home, &git).await {
+    let Some(left) = call_for() else {
+        return Place::Unknown;
+    };
+    match ask_inside(file, config, at, &git, left).await {
         Asked::Said(prefix) if prefix.is_empty() => Place::Clone,
         Asked::Said(_) => Place::NotRepository,
         Asked::Failed => Place::Unknown,
         Asked::Refused => {
-            match ask_inside(file, config, name, home, &["-C", place.as_ref(), "version"]).await {
+            let Some(left) = call_for() else {
+                return Place::Unknown;
+            };
+            match ask_inside(file, config, at, &["-C", place.as_ref(), "version"], left).await {
                 Asked::Said(_) => Place::NotRepository,
                 Asked::Refused => Place::Lost,
                 Asked::Failed => Place::Unknown,
@@ -193,13 +211,28 @@ async fn seen_at(file: &Path, config: &SbxConfig, name: &str, copy: &str) -> Pla
 
 /// Whether the place of the clone of `copy` inside the sandbox `name`, which
 /// must be running, is verifiably absent: git cannot change to it, and `test
-/// ! -e <place>` exits 0 (a folder there that git cannot read is there). Only
-/// asks; a folder there, empty, unreadable or not, is not called gone, and
-/// nothing is removed.
-pub(super) async fn clone_is_gone(file: &Path, config: &SbxConfig, name: &str, copy: &str) -> bool {
-    if !matches!(seen_at(file, config, name, copy).await, Place::Lost) {
+/// -d <clones> -a -x <clones> -a ! -e <place>` exits 0, so the folder of the
+/// clones is there and can be searched (a folder there that git cannot read
+/// is there, and one in a folder that cannot be searched is not known to be
+/// gone). Only asks; a folder there, empty, unreadable or not, is not called
+/// gone, and nothing is removed. Each call inside has what `call_for` gives
+/// when it is made (the close's own bound); none is made when it gives
+/// nothing, and the clone is then not called gone.
+pub(super) async fn clone_is_gone(
+    file: &Path,
+    config: &SbxConfig,
+    (name, copy): (&str, &str),
+    call_for: CallFor<'_>,
+) -> bool {
+    if !matches!(
+        seen_at(file, config, (name, copy), call_for).await,
+        Place::Lost
+    ) {
         return false;
     }
+    let Some(left) = call_for() else {
+        return false;
+    };
     let place = inside_clone(copy);
     let place = place.to_string_lossy();
     let answer = call_sbx(
@@ -212,6 +245,12 @@ pub(super) async fn clone_is_gone(file: &Path, config: &SbxConfig, name: &str, c
                 name,
                 "--",
                 "test",
+                "-d",
+                SANDBOX_REPOS,
+                "-a",
+                "-x",
+                SANDBOX_REPOS,
+                "-a",
                 "!",
                 "-e",
                 &place,
@@ -220,7 +259,7 @@ pub(super) async fn clone_is_gone(file: &Path, config: &SbxConfig, name: &str, c
             env: config.env.call_env(&[]),
             stdin: None,
             stdout: SbxOut::Drop,
-            timeout: config.others_call_for,
+            timeout: left,
         },
     )
     .await;
@@ -557,7 +596,8 @@ async fn bundle_new(
     let head = format!("refs/heads/{}", other.branch);
     let verify = format!("{head}^{{commit}}");
     let git = ["rev-parse", "--verify", verify.as_str()];
-    let commit = match ask_inside(file, config, &way.name, &inside, &git).await {
+    let at = (way.name.as_str(), inside.as_path());
+    let commit = match ask_inside(file, config, at, &git, config.others_call_for).await {
         Asked::Said(commit) if is_commit_id(&commit) => commit,
         _ => return Err(FETCH_FAILED),
     };

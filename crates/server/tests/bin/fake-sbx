@@ -136,9 +136,11 @@
 #   folders only, with no system file, no global one and a home of its own.
 #   `exec -w W N -- rmdir /home/agent/repos/<name>` runs the real rmdir on the
 #   folder that stands for that clone (it removes only an empty folder, and
-#   exits as rmdir does); any other `rmdir` exits 64. `exec -w W N -- test !
-#   -e /home/agent/repos/<name>` runs the shell's test on that folder (0 only
-#   when nothing is there); any other `test` exits 64.
+#   exits as rmdir does); any other `rmdir` exits 64. `exec -w W N -- test -d
+#   /home/agent/repos -a -x /home/agent/repos -a ! -e /home/agent/repos/<name>`
+#   runs the shell's test on the folders that stand for them (0 only when the
+#   clones' folder can be searched and nothing is at the place); any other
+#   `test` exits 64.
 #   hang           holds a subcommand word (`--version`, `diagnose`, `policy`,
 #                  `secret`, a pair such as `policy ls`): that call starts
 #                  `sleep 600` in the background, writes the sleep's process id
@@ -516,13 +518,18 @@ exec_in_sandbox() {
     echo "fake-sbx: this rmdir is not faked" >&2
     exit 64
   fi
-  # `test ! -e` of one clone's place inside: whether nothing is there.
+  # `test -d R -a -x R -a ! -e` of one clone's place inside (R the clones'
+  # folder): whether that folder can be searched and nothing is there.
   if [ "$1" = test ]; then
-    case $#:$2:$3:$4 in
-      4:!:-e:/home/agent/repos/?*)
-        no_climb "$4"
-        [ ! -e "$(inside_place "$4")" ]
-        exit $? ;;
+    case $#:$2:$3:$4:$5:$6:$7:$8:$9 in
+      10:-d:/home/agent/repos:-a:-x:/home/agent/repos:-a:!:-e)
+        case ${10} in
+          /home/agent/repos/?*)
+            no_climb "${10}"
+            repos=$(inside_place /home/agent/repos)
+            [ -d "$repos" ] && [ -x "$repos" ] && [ ! -e "$(inside_place "${10}")" ]
+            exit $? ;;
+        esac ;;
     esac
     echo "fake-sbx: this test is not faked" >&2
     exit 64

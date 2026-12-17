@@ -81,12 +81,13 @@ pub struct SbxConfig {
     /// included: `close::UNDELIVERED_FOR` (20 s) in production. Tests give
     /// less where they time it.
     pub undelivered_for: Duration,
-    /// The most one call inside the sandbox has in the close's question,
-    /// within what is left of `undelivered_for`: `close::ASKED_CALL_FOR`
-    /// (10 s) in production. Tests give less.
+    /// The most one call inside the sandbox has in the close's question (the
+    /// questions there about a clone's place included), within what is left
+    /// of `undelivered_for`: `close::ASKED_CALL_FOR` (10 s) in production.
+    /// Tests give less.
     pub asked_call_for: Duration,
     /// The most one git call inside another repository's clone has outside
-    /// the close's own question (the way back's read of its branch, the
+    /// the close's own question (the way back's read of its branch, a turn's
     /// questions about its place): `SBX_CALL_FOR` (30 s) in production.
     /// Tests give less.
     pub others_call_for: Duration,

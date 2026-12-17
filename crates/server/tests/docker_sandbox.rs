@@ -7179,6 +7179,22 @@ async fn a_clone_that_is_there_and_cannot_be_read_holds_the_close() {
     assert_eq!(answer, Undelivered::Held(CANNOT_ASK.to_owned()));
 }
 
+#[tokio::test]
+async fn a_clone_whose_folder_of_clones_cannot_be_searched_holds_the_close() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = T::with_made_set(&["shop-api"]).await;
+    let clones = t.other_clone_dir("shop-api");
+    let clones = clones
+        .parent()
+        .unwrap_or_else(|| panic!("no folder of clones"));
+    std::fs::set_permissions(clones, std::fs::Permissions::from_mode(0o000))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let answer = t.ask().await;
+    std::fs::set_permissions(clones, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(answer, Undelivered::Held(CANNOT_ASK.to_owned()));
+}
+
 // A one-repository agent's close answers as it did before other
 // repositories, with its way back working and with no address.
 

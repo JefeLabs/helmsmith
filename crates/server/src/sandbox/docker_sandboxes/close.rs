@@ -260,7 +260,8 @@ fn left_for_a_call(until: Instant, most: Duration) -> Option<Duration> {
 /// and shows nothing beyond this computer's branch, the branch holds nothing
 /// to copy. Another repository's clone whose place is verifiably absent
 /// ([`clone_is_gone`]) answers from its refs; one there that cannot be read
-/// cannot ask. Each call inside has what is left before `until`, at most
+/// cannot ask. Each call inside, the questions about a clone's place
+/// included, has what is left before `until`, at most
 /// [`SbxConfig::asked_call_for`]; one with nothing left is not made, and one
 /// that is cut cannot ask.
 async fn asked_inside(
@@ -279,8 +280,9 @@ async fn asked_inside(
         Inside::Said(said) if said.is_empty() => {}
         Inside::Said(_) | Inside::Much => return asked.uncommitted(),
         Inside::Failed => {
+            let call_for = || left_for_a_call(until, config.asked_call_for);
             return match &asked.copy {
-                Some(copy) if clone_is_gone(file, config, name, copy).await => {
+                Some(copy) if clone_is_gone(file, config, (name, copy), &call_for).await => {
                     asked_of_the_refs(config, asked, name).await
                 }
                 _ => cannot_ask(),

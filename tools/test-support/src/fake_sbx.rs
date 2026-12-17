@@ -1444,13 +1444,27 @@ mod tests {
             call.extend_from_slice(words);
             run(&fake, &call, None).status.code()
         };
-        let absent = |place: &str| test(&["test", "!", "-e", place]);
+        let r = "/home/agent/repos";
+        let absent = |place: &str| test(&["test", "-d", r, "-a", "-x", r, "-a", "!", "-e", place]);
         assert_eq!(absent("/home/agent/repos/none"), Some(0));
         fs::create_dir_all(repos.join("there")).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(absent("/home/agent/repos/there"), Some(1));
+        // A clones' folder that cannot be searched says nothing is gone.
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |m| fs::Permissions::from_mode(m);
+            fs::set_permissions(&repos, mode(0o000)).unwrap_or_else(|e| panic!("{e}"));
+            let unsearched = absent("/home/agent/repos/none");
+            fs::set_permissions(&repos, mode(0o755)).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(unsearched, Some(1));
+        }
         // A place that climbs, or any other test, is refused.
         assert_eq!(absent("/home/agent/repos/../repos/none"), Some(1));
         assert_eq!(absent("/home/agent"), Some(64));
+        assert_eq!(
+            test(&["test", "!", "-e", "/home/agent/repos/none"]),
+            Some(64)
+        );
         assert_eq!(test(&["test", "-e", "/home/agent/repos/there"]), Some(64));
         assert!(!fake.forbidden_ran());
     }
