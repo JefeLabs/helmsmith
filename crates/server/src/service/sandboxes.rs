@@ -1029,6 +1029,10 @@ impl AgentService {
     /// names). Never a row of another start of the unit: the unit's live rows are not what
     /// the sandbox holds. None for an agent with no set, whose sandbox holds no copy with a
     /// row. A store error is logged by the agent's id and a fixed code, and nothing is marked.
+    /// A record that cannot be read lists no clone, so only the own repository's row is
+    /// marked and the other repositories' rows stay live: nothing reads them (the panels pass
+    /// over a row with no folder here, and a turn names only the clones its record lists),
+    /// and the unit's next start marks them removed when it makes its own.
     async fn sandbox_copy_ids(&self, agent: &Agent, clones: &[String]) -> Vec<WorkingCopyId> {
         let Some(unit) = unit_of(agent).filter(|_| agent.has_set) else {
             return Vec::new();

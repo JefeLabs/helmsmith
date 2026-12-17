@@ -1246,7 +1246,7 @@ async fn sandbox_set_copies(agent: &Agent, place: &TurnPlace) -> Option<TurnCopi
     }
     let clones = run.adapter.clones(&run.agent).await;
     if clones.is_empty() {
-        tracing::warn!(agent_id = %agent.id, code = "sandbox_record_unread", "a sandbox's record named none of its clones; its turn is given none");
+        tracing::warn!(agent_id = %agent.id, code = "sandbox_record_names_no_clone", "a sandbox's record named none of its clones; its turn is given none");
     }
     let add_dirs = clones.iter().map(|name| inside_clone(name)).collect();
     Some(TurnCopies {

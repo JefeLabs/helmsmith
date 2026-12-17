@@ -171,7 +171,7 @@ async fn ignored_in(copy: &Path) -> Result<(), &'static str> {
         .await
         .map_err(|_| "ignore_unknown")?;
     let names = [LOCAL_SETTINGS.to_owned()];
-    let ignored = git::ignored_names(copy, &top, &names, git::ContentGit::Trusted)
+    let ignored = git::ignored_names(copy, &top, &names, &git::ContentGit::Trusted)
         .await
         .map_err(|_| "ignore_unknown")?;
     if ignored.contains(LOCAL_SETTINGS) {

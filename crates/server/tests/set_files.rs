@@ -39,6 +39,12 @@ struct Fx {
 }
 
 async fn fx() -> Fx {
+    fx_with(|_| {}).await
+}
+
+/// [`fx`], with `edit` given the two rows before they are stored (shop-web's, then
+/// shop-api's).
+async fn fx_with(edit: impl FnOnce(&mut [NewCopy])) -> Fx {
     common::sets::daemon_git();
     let world = World::new().await;
     let session = WorkSessionId::new();
@@ -47,6 +53,8 @@ async fn fx() -> Fx {
         .join(format!("worktrees/session-{session}/worktree"));
     let (web, web_row) = copy_of(&world, &worktree, "shop-web", 0).await;
     let (_, api_row) = copy_of(&world, &worktree, "shop-api", 1).await;
+    let mut rows = [web_row, api_row];
+    edit(&mut rows);
     let (web_copy, api_copy) = (worktree.join("shop-web"), worktree.join("shop-api"));
     let agent = Agent {
         has_set: true,
@@ -56,7 +64,7 @@ async fn fx() -> Fx {
     };
     world
         .store
-        .insert_agent_with_copies(&agent, None, &[web_row, api_row], &[])
+        .insert_agent_with_copies(&agent, None, &rows, &[])
         .await
         .unwrap_or_else(|e| panic!("the agent and its copies were not stored: {e:?}"));
     Fx {
@@ -70,7 +78,12 @@ async fn fx() -> Fx {
 
 /// [`fx`], with a closed Strands Box agent's row in the same session: its unit is guarded.
 async fn fx_guarded() -> Fx {
-    let fx = fx().await;
+    guarded(fx().await).await
+}
+
+/// `fx`, with a closed Strands Box agent's row added to its session: its unit is guarded
+/// from now on.
+async fn guarded(fx: Fx) -> Fx {
     let boxed = Agent {
         sandbox: Some(AgentSandbox {
             provider: SandboxKind::StrandsBox,
@@ -141,7 +154,8 @@ fn plant_canary(fx: &Fx, in_info: bool) -> PathBuf {
 }
 
 /// The repository `<root>/<name>` on `main`, stored, and its copy `<worktree>/<name>` made by
-/// git on a new branch, as the row that stores it at place `ord` with base `main`.
+/// git on a new branch, as the row that stores it at place `ord` with base `main` and the
+/// copy's entry in the repository's git folder, as the daemon reads it when it makes a copy.
 async fn copy_of(world: &World, worktree: &Path, name: &str, ord: i64) -> (Repo, NewCopy) {
     let dir = world.folder(name);
     world.commit_all(&dir);
@@ -151,6 +165,10 @@ async fn copy_of(world: &World, worktree: &Path, name: &str, ord: i64) -> (Repo,
         .unwrap_or_else(|| panic!("the scratch folder's path is not UTF-8"));
     world.git_in(&dir, &["worktree", "add", "-q", "-b", BRANCH, place]);
     let repo = world.repo(&dir, true).await;
+    let git_entry = smithagents_server::git::worktree_entry_of(&dir, &copy)
+        .await
+        .unwrap_or_else(|e| panic!("the copy's entry was not read: {e}"));
+    assert!(git_entry.is_some(), "the copy has an entry");
     let row = NewCopy {
         id: WorkingCopyId::new(),
         repo_id: repo.id,
@@ -158,7 +176,7 @@ async fn copy_of(world: &World, worktree: &Path, name: &str, ord: i64) -> (Repo,
         path: Some(copy),
         branch: BRANCH.into(),
         base: "main".into(),
-        git_entry: None,
+        git_entry,
         ord,
     };
     (repo, row)
@@ -458,6 +476,18 @@ async fn a_copy_whose_repository_moved_away_is_unreadable_and_the_other_is_read(
 }
 
 #[tokio::test]
+async fn a_guarded_copy_whose_repository_moved_away_is_unreadable_and_the_other_is_read() {
+    // Its common folder is asked for at the registered folder, which is gone: that copy's
+    // trouble alone, never git recorded as missing.
+    unreadable_beside_a_read_copy(fx_guarded().await, |fx| {
+        let repo = fx.world.root.join("shop-api");
+        std::fs::rename(&repo, fx.world.root.join("shop-api-moved"))
+            .unwrap_or_else(|e| panic!("not moved: {e}"));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_copy_without_its_git_file_never_reads_a_repository_above_it() {
     unreadable_beside_a_read_copy(fx().await, |fx| {
         // A repository right above the copies (as a home folder kept in git would be): git,
@@ -711,4 +741,405 @@ async fn a_git_that_refuses_the_guard_never_reads_a_guarded_unit_unguarded() {
         (409, "agent_files_unavailable".to_owned())
     );
     assert!(!marker.exists(), "a guarded read ran unguarded");
+}
+
+// ------------------------------------------- what a boxed agent can write in its git folders
+//
+// A Strands Box agent can write its copy's files, its copy's `.git` file, its entry in the
+// repository's git folder (`worktrees/<name>/`, its `commondir` and `config.worktree`
+// included) and the repository's objects. Each test plants one of these so that git, reading
+// it, would run a command that makes a marker; the marker must never be made.
+
+/// shop-api's git folder, the repository's own: its common folder.
+fn api_common(fx: &Fx) -> PathBuf {
+    fx.world.root.join("shop-api/.git")
+}
+
+/// A change in shop-api's copy whose count reads a blob of the repository: `tracked.txt`,
+/// committed on `main` as `one` and brought into the copy, then changed there to `two`.
+/// Answers the id of `one`'s blob.
+fn a_change_reading_a_blob(fx: &Fx) -> String {
+    let w = &fx.world;
+    let repo = w.root.join("shop-api");
+    write(&repo, "tracked.txt", "one\n");
+    w.git_in(&repo, &["add", "tracked.txt"]);
+    w.git_in(&repo, &["commit", "-q", "-m", "tracked"]);
+    w.git_in(&fx.api_copy, &["merge", "-q", "--ff-only", "main"]);
+    write(&fx.api_copy, "tracked.txt", "two\n");
+    w.git_in(&fx.api_copy, &["rev-parse", "HEAD:tracked.txt"])
+}
+
+/// Removes the loose object `id` from the git folder `git`.
+fn remove_object(git: &Path, id: &str) {
+    let (folder, file) = id.split_at(2);
+    std::fs::remove_file(git.join("objects").join(folder).join(file))
+        .unwrap_or_else(|e| panic!("the object was not removed: {e}"));
+}
+
+/// Sets `key` to `value` in the configuration file `config`.
+fn configure(w: &World, config: &Path, key: &str, value: &str) {
+    let config = config
+        .to_str()
+        .unwrap_or_else(|| panic!("the scratch folder's path is not UTF-8"));
+    w.git_in(&w.root, &["config", "--file", config, key, value]);
+}
+
+/// A promisor remote `evil` in the configuration file `config`, with the `ext` transport
+/// allowed: fetching a missing object from it runs a command that makes the returned marker.
+fn plant_promisor(w: &World, config: &Path, marker: &str) -> PathBuf {
+    let marker = w.root.join(marker);
+    let url = format!("ext::sh -c touch% {}", marker.display());
+    for (key, value) in [
+        ("core.repositoryformatversion", "1"),
+        ("remote.evil.url", url.as_str()),
+        ("remote.evil.promisor", "true"),
+        ("protocol.ext.allow", "always"),
+    ] {
+        configure(w, config, key, value);
+    }
+    marker
+}
+
+/// `from`'s files and folders copied into `to`.
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap_or_else(|e| panic!("no folder: {e}"));
+    let entries = std::fs::read_dir(from).unwrap_or_else(|e| panic!("no listing: {e}"));
+    for entry in entries {
+        let entry = entry.unwrap_or_else(|e| panic!("no entry: {e}"));
+        let kind = entry
+            .file_type()
+            .unwrap_or_else(|e| panic!("no file type: {e}"));
+        let to = to.join(entry.file_name());
+        if kind.is_dir() {
+            copy_folder(&entry.path(), &to);
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), &to).unwrap_or_else(|e| panic!("not copied: {e}"));
+        }
+    }
+}
+
+/// The state of each copy of `body`, a changes answer, by name.
+fn states(body: &serde_json::Value) -> Vec<(String, String)> {
+    body["copies"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no copies: {body}"))
+        .iter()
+        .map(|copy| {
+            let text = |key: &str| copy[key].as_str().unwrap_or_default().to_owned();
+            (text("name"), text("state"))
+        })
+        .collect()
+}
+
+/// `(name, state)` for shop-web read and shop-api in `api`.
+fn web_read_and_api(api: &str) -> Vec<(String, String)> {
+    vec![
+        ("shop-web".to_owned(), "read".to_owned()),
+        ("shop-api".to_owned(), api.to_owned()),
+    ]
+}
+
+#[tokio::test]
+async fn a_git_folder_planted_through_the_copy_s_git_file_runs_nothing() {
+    let fx = fx_guarded().await;
+    let w = &fx.world;
+    let blob = a_change_reading_a_blob(&fx);
+    // A git folder of the agent's: the repository's, as the copy's entry has it, missing the
+    // blob, with a promisor remote that runs a command.
+    let (common, planted) = (api_common(&fx), w.root.join("planted.git"));
+    copy_folder(&common, &planted);
+    let entry = common.join("worktrees/shop-api");
+    for file in ["HEAD", "index"] {
+        std::fs::copy(entry.join(file), planted.join(file))
+            .unwrap_or_else(|e| panic!("not copied: {e}"));
+    }
+    remove_object(&planted, &blob);
+    let marker = plant_promisor(w, &planted.join("config"), "planted-gitdir-ran");
+    write(
+        &fx.api_copy,
+        ".git",
+        format!("gitdir: {}\n", planted.display()),
+    );
+
+    let (status, body) = w.get(&changes(fx.agent.id)).await;
+    let listing = w.get(&files(fx.agent.id, "shop-api")).await;
+
+    assert!(!marker.exists(), "the planted command ran");
+    assert_eq!(status, 200, "{body}");
+    // The copy's `.git` names another git folder than its entry: what the agent sees is not
+    // what the record holds.
+    assert_eq!(states(&body), web_read_and_api("unreadable"), "{body}");
+    assert_eq!(
+        refusal(listing),
+        (409, "agent_files_unavailable".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_rewritten_commondir_runs_nothing_and_the_copy_is_read_from_the_record() {
+    let fx = fx_guarded().await;
+    let w = &fx.world;
+    let blob = a_change_reading_a_blob(&fx);
+    // The entry's `commondir` names a git folder of the agent's, missing the blob, with a
+    // promisor remote that runs a command.
+    let (common, planted) = (api_common(&fx), w.root.join("planted-common.git"));
+    copy_folder(&common, &planted);
+    remove_object(&planted, &blob);
+    let marker = plant_promisor(w, &planted.join("config"), "planted-commondir-ran");
+    write(
+        &common.join("worktrees/shop-api"),
+        "commondir",
+        format!("{}\n", planted.display()),
+    );
+
+    let (status, body) = w.get(&changes(fx.agent.id)).await;
+
+    assert!(!marker.exists(), "the planted command ran");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(states(&body), web_read_and_api("read"), "{body}");
+    assert_eq!(paths_of(&body["copies"][1]), ["tracked.txt"], "{body}");
+}
+
+#[tokio::test]
+async fn a_planted_config_worktree_runs_nothing_and_its_extension_is_refused() {
+    let fx = fx_guarded().await;
+    let w = &fx.world;
+    let blob = a_change_reading_a_blob(&fx);
+    // The person's repository reads each worktree's own configuration; the agent writes its
+    // entry's, naming a promisor remote that runs a command, and removes the blob.
+    let common = api_common(&fx);
+    let config = common.join("config");
+    configure(w, &config, "core.repositoryformatversion", "1");
+    configure(w, &config, "extensions.worktreeConfig", "true");
+    remove_object(&common, &blob);
+    let marker = plant_promisor(
+        w,
+        &common.join("worktrees/shop-api/config.worktree"),
+        "planted-config-worktree-ran",
+    );
+
+    let (status, body) = w.get(&changes(fx.agent.id)).await;
+    let listing = w.get(&files(fx.agent.id, "shop-api")).await;
+
+    assert!(!marker.exists(), "the planted command ran");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(states(&body), web_read_and_api("unreadable"), "{body}");
+    assert_eq!(
+        refusal(listing),
+        (409, "agent_files_unavailable".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_repository_that_reads_each_worktree_s_configuration_is_unreadable_when_guarded() {
+    let fx = fx_guarded().await;
+    let w = &fx.world;
+    a_change_reading_a_blob(&fx);
+    // Nothing planted, and every object there: the extension alone refuses the copy.
+    let config = api_common(&fx).join("config");
+    configure(w, &config, "core.repositoryformatversion", "1");
+    configure(w, &config, "extensions.worktreeConfig", "true");
+
+    let (status, body) = w.get(&changes(fx.agent.id)).await;
+    let listing = w.get(&files(fx.agent.id, "shop-api")).await;
+
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(states(&body), web_read_and_api("unreadable"), "{body}");
+    assert_eq!(
+        refusal(listing),
+        (409, "agent_files_unavailable".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_nested_repository_s_filter_never_runs_in_a_guarded_unit() {
+    let fx = fx_guarded().await;
+    let w = &fx.world;
+    // A repository of the agent's inside its copy, committed there as a gitlink, whose own
+    // `info/attributes` chooses a filter that makes a marker.
+    let sub = mkdir(&fx.api_copy, "sub");
+    w.git_in(&sub, &["init", "-q", "-b", "main"]);
+    write(&sub, "s.txt", "x\n");
+    w.git_in(&sub, &["add", "s.txt"]);
+    w.git_in(&sub, &["commit", "-q", "-m", "s"]);
+    let marker = w.root.join("nested-filter-ran");
+    let script = smithagents_test_support::shell_script(
+        &w.root.join("nested-filter"),
+        &format!("touch '{}'\ncat", marker.display()),
+    );
+    let script = script
+        .to_str()
+        .unwrap_or_else(|| panic!("the scratch folder's path is not UTF-8"));
+    w.git_in(&sub, &["config", "filter.canary.clean", script]);
+    write(&sub.join(".git/info"), "attributes", "* filter=canary\n");
+    w.git_in(&fx.api_copy, &["add", "sub"]);
+    w.git_in(&fx.api_copy, &["commit", "-q", "-m", "gitlink"]);
+    // The same text at another time: git must read the file through its filter to know that
+    // it is unchanged.
+    write(&sub, "s.txt", "x\n");
+    std::fs::File::options()
+        .write(true)
+        .open(sub.join("s.txt"))
+        .and_then(|file| file.set_modified(std::time::SystemTime::now() + Duration::from_secs(120)))
+        .unwrap_or_else(|e| panic!("the time was not set: {e}"));
+    let _ = std::fs::remove_file(&marker);
+
+    let (status, body) = w.get(&changes(fx.agent.id)).await;
+    let (inside, _) = w.get(&files(fx.agent.id, "shop-api/sub")).await;
+
+    assert!(!marker.exists(), "the nested repository's filter ran");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(states(&body), web_read_and_api("read"), "{body}");
+    assert_eq!(paths_of(&body["copies"][1]), ["sub"], "{body}");
+    // Inside the gitlink, git reads the copy's repository, which names `sub` a repository of
+    // its own: that folder is not read.
+    assert_eq!(inside, 409);
+}
+
+#[tokio::test]
+async fn a_file_remote_s_upload_command_is_refused_by_the_empty_allow_list() {
+    let fx = fx_guarded().await;
+    let w = &fx.world;
+    let blob = a_change_reading_a_blob(&fx);
+    // The repository's own configuration names a promisor remote reached over `file://`,
+    // whose upload command makes a marker; the blob is fetched from it once missing here.
+    let common = api_common(&fx);
+    let source = w.root.join("source.git");
+    copy_folder(&common, &source);
+    remove_object(&common, &blob);
+    let marker = w.root.join("upload-pack-ran");
+    let config = common.join("config");
+    configure(w, &config, "core.repositoryformatversion", "1");
+    configure(
+        w,
+        &config,
+        "remote.evil.url",
+        &format!("file://{}", source.display()),
+    );
+    configure(w, &config, "remote.evil.promisor", "true");
+    configure(
+        w,
+        &config,
+        "remote.evil.uploadpack",
+        &format!("touch '{}'; git-upload-pack", marker.display()),
+    );
+    // A git from 2.40 to 2.44 knows no `GIT_NO_LAZY_FETCH`: the allow-list alone must hold.
+    let dir = w.git_dir.display();
+    let lazy = smithagents_test_support::shell_script(
+        &w.git_dir.join("git-lazy"),
+        &format!(
+            "export HOME='{dir}/home' XDG_CONFIG_HOME='{dir}/home/.config' \
+             GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null\n\
+             unset GIT_NO_LAZY_FETCH\n\
+             exec '{real}' \"$@\"",
+            real = w.real.display()
+        ),
+    );
+
+    let (status, body) = w.get_with(&lazy, &changes(fx.agent.id)).await;
+
+    assert!(!marker.exists(), "the remote's upload command ran");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(states(&body), web_read_and_api("unreadable"), "{body}");
+}
+
+#[tokio::test]
+async fn a_guarded_copy_whose_row_names_no_entry_is_unreadable() {
+    let fx = guarded(
+        fx_with(|rows| {
+            rows[1].git_entry = None;
+        })
+        .await,
+    )
+    .await;
+    // A folder with no entry but git's own runs no git: give each copy a file.
+    write(&fx.api_copy, "b.rs", "new\n");
+    write(&fx.web_copy, "a.txt", "changed\n");
+
+    let (status, body) = fx.world.get(&changes(fx.agent.id)).await;
+    let api = fx.world.get(&files(fx.agent.id, "shop-api")).await;
+    let (web, listing) = fx.world.get(&files(fx.agent.id, "shop-web")).await;
+
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(states(&body), web_read_and_api("unreadable"), "{body}");
+    assert_eq!(refusal(api), (409, "agent_files_unavailable".to_owned()));
+    assert_eq!(web, 200, "{listing}");
+}
+
+/// Every answer of the panels for `fx`'s agent: its changes, then Files of each of `paths`.
+async fn answers(fx: &Fx, paths: &[&str]) -> Vec<(u16, serde_json::Value)> {
+    let mut all = vec![fx.world.get(&changes(fx.agent.id)).await];
+    for path in paths {
+        all.push(fx.world.get(&files(fx.agent.id, path)).await);
+    }
+    all
+}
+
+/// `fx`'s answers before and after its unit is guarded: the same, each read.
+async fn the_same_guarded_and_trusted(fx: Fx, paths: &[&str]) {
+    let trusted = answers(&fx, paths).await;
+    assert!(
+        trusted.iter().all(|(status, _)| *status == 200),
+        "{trusted:?}"
+    );
+    assert!(
+        states(&trusted[0].1)
+            .iter()
+            .all(|(_, state)| state == "read"),
+        "{trusted:?}"
+    );
+    let fx = guarded(fx).await;
+
+    let guarded = answers(&fx, paths).await;
+
+    assert_eq!(guarded, trusted);
+}
+
+#[tokio::test]
+async fn a_clean_copy_answers_the_same_guarded_and_trusted() {
+    // shop-web: a rename from its start, a change, untracked files at its root and in `dir`,
+    // ignore rules anchored to each (so a name read at the wrong level answers otherwise),
+    // and an untracked repository of its own. shop-api: a branch with no commit yet.
+    let fx = fx().await;
+    let w = &fx.world;
+    let web = &fx.web_copy;
+    write(web, ".gitignore", "/a.tmp\ndir/b.tmp\n");
+    write(web, "old.txt", "a\nb\nc\n");
+    let dir = mkdir(web, "dir");
+    write(&dir, "kept.txt", "k\n");
+    w.git_in(web, &["add", "-A"]);
+    w.git_in(web, &["commit", "-q", "-m", "files"]);
+    w.git_in(
+        &w.root.join("shop-web"),
+        &["merge", "-q", "--ff-only", BRANCH],
+    );
+    w.git_in(web, &["mv", "old.txt", "renamed.txt"]);
+    write(&dir, "kept.txt", "k\nk2\n");
+    write(web, "new.txt", "n\n");
+    write(&dir, "new2.txt", "n2\n");
+    for folder in [web, &dir] {
+        write(folder, "a.tmp", "t\n");
+        write(folder, "b.tmp", "t\n");
+    }
+    w.git_in(&mkdir(web, "nested"), &["init", "-q", "-b", "main"]);
+    w.git_in(
+        &fx.api_copy,
+        &["checkout", "-q", "--orphan", "agent/unborn"],
+    );
+    write(&fx.api_copy, "first.rs", "f\n");
+
+    the_same_guarded_and_trusted(fx, &["", "shop-web", "shop-web/dir", "shop-api"]).await;
+}
+
+#[tokio::test]
+async fn a_copy_counted_from_its_head_answers_the_same_guarded_and_trusted() {
+    // shop-api's base names nothing there: its changes are counted from its `HEAD`.
+    let fx = fx_with(|rows| {
+        rows[1].base = "gone".into();
+    })
+    .await;
+    write(&fx.api_copy, "b.rs", "new\n");
+    write(&fx.web_copy, "a.txt", "changed\n");
+
+    the_same_guarded_and_trusted(fx, &["shop-api"]).await;
 }

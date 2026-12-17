@@ -8649,7 +8649,7 @@ async fn a_set_turn_whose_record_names_no_clone_is_given_none_and_logs_a_code() 
     let program = program_words_since(&dx, execs_before);
     assert!(!program.iter().any(|a| a == "--add-dir"), "{program:?}");
     let id = agent.id.to_string();
-    let said = logs.lines_with(&["agent_id", &id, "sandbox_record_unread"]);
+    let said = logs.lines_with(&["agent_id", &id, "sandbox_record_names_no_clone"]);
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(
         !said[0].contains(&dx.root().display().to_string()),

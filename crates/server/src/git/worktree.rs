@@ -549,7 +549,7 @@ pub async fn add_worktree_on_branch(
 }
 
 /// The most of a worktree entry's `gitdir` file that is read.
-const GITDIR_MAX: u64 = 4 * 1024;
+pub(super) const GITDIR_MAX: u64 = 4 * 1024;
 
 /// The name of the entry under the repository's `<common dir>/worktrees/`
 /// whose `gitdir` names `copy`'s `.git`, compared on canonical paths; read

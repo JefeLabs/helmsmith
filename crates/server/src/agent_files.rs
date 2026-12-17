@@ -75,13 +75,14 @@ const ANSWER_READ_MAX: u64 = 64 * 1024 * 1024;
 /// The folder `path` names in the agent's folder, its entries sorted and cut at
 /// [`MAX_FOLDER_ENTRIES`]. Git's own folder is left out at every level, and what git ignores
 /// there when [`reads_ignores`] says git is read (a plain folder runs no git), its content
-/// treated as `content` says. A guarded folder whose git fails (one that cannot be guarded
-/// included) is not read: `agent_files_unavailable`.
+/// treated as `content`, that of the copy the path's first part names, says. A guarded folder
+/// whose git fails (one that cannot be guarded included) is not read:
+/// `agent_files_unavailable`.
 pub(crate) async fn list_folder_of(
     agent: &Agent,
     repo: &Repo,
     path: &str,
-    content: ContentGit,
+    content: &ContentGit,
 ) -> Result<FolderListing, ServiceError> {
     let segments = segments(path)?;
     let folder = open_folder(&agent.worktree_path, &segments).await?;
@@ -95,7 +96,7 @@ pub(crate) async fn list_folder_of(
         let ignored = git::ignored_names(&folder.path, &top, &names, content)
             .await
             .map_err(|e| match (content, e) {
-                (ContentGit::Guarded, GitError::Failed { .. }) => {
+                (ContentGit::Guarded(_), GitError::Failed { .. }) => {
                     ServiceError::AgentFiles(FilesRefusal::Unavailable)
                 }
                 (_, e) => git_refused(e),
@@ -138,7 +139,8 @@ fn repository_top(agent: &Agent, root: &Path, segments: &[&str]) -> PathBuf {
 /// others are still answered.
 pub(crate) const COPY_READ_TIME: Duration = Duration::from_secs(20);
 
-/// One copy to read: its name, repository, folder, base, and whether it has source control.
+/// One copy to read: its name, repository, folder, base, whether it has source control, and
+/// how its git is run.
 pub(crate) struct CopyToRead {
     pub name: String,
     pub repo_id: RepoId,
@@ -149,6 +151,8 @@ pub(crate) struct CopyToRead {
     pub within: Option<PathBuf>,
     pub base: Option<String>,
     pub git: bool,
+    /// How the daemon's git treats the copy ([`ContentGit`]).
+    pub content: ContentGit,
 }
 
 impl CopyToRead {
@@ -167,11 +171,10 @@ impl CopyToRead {
 /// runs no git; one whose read runs past its time answers `timed_out`, with no files; one
 /// whose read fails otherwise answers as [`state_after`] says (a guarded copy that cannot be
 /// guarded is `unreadable`). The untracked files of all the copies are read from
-/// [`ANSWER_READ_MAX`], shared evenly. Each copy's content is treated as `content` says.
+/// [`ANSWER_READ_MAX`], shared evenly. Each copy's git is run as its `content` says.
 pub(crate) async fn changes_of(
     agent: AgentId,
     copies: Vec<CopyToRead>,
-    content: ContentGit,
 ) -> Result<AgentChanges, ServiceError> {
     let shares = u64::try_from(copies.len()).unwrap_or(u64::MAX).max(1);
     let read_max = ANSWER_READ_MAX / shares;
@@ -179,7 +182,7 @@ pub(crate) async fn changes_of(
     // In this task, not spawned: each read keeps the task's git and its time.
     let reads = copies
         .into_iter()
-        .map(|copy| copy_changes(agent, copy, read_max, time, content));
+        .map(|copy| copy_changes(agent, copy, read_max, time));
     let copies = futures::future::join_all(reads)
         .await
         .into_iter()
@@ -188,13 +191,13 @@ pub(crate) async fn changes_of(
 }
 
 /// One copy's changes, as [`changes_of`] reads it: its untracked files from at most
-/// `read_max` bytes, and within `time`, its content treated as `content` says.
+/// `read_max` bytes, and within `time` (its guard's git included), its git run as its
+/// `content` says.
 async fn copy_changes(
     agent: AgentId,
     copy: CopyToRead,
     read_max: u64,
     time: Duration,
-    content: ContentGit,
 ) -> Result<CopyChanges, ServiceError> {
     let (listing, state) = if !copy.git {
         (ChangesListing::plain(), CopyState::Read)
@@ -203,7 +206,7 @@ async fn copy_changes(
     } else {
         let base = copy.base.as_deref().unwrap_or_default();
         let (from, segments) = copy.opened_as();
-        let read = list_changes_in(from, &segments, base, read_max, content);
+        let read = list_changes_in(from, &segments, base, read_max, &copy.content);
         match tokio::time::timeout(time, read).await {
             Ok(Ok(listing)) => (listing, CopyState::Read),
             Ok(Err(ServiceError::Git(GitError::TimedOut))) | Err(_) => {
@@ -301,7 +304,7 @@ pub(crate) async fn list_changes_in(
     segments: &[&str],
     base: &str,
     read_max: u64,
-    content: ContentGit,
+    content: &ContentGit,
 ) -> Result<ChangesListing, ServiceError> {
     // The folder is opened before git runs there: one that is gone, a file in its place, or
     // a link where a segment names it, is refused first.
@@ -888,19 +891,14 @@ mod tests {
             within: None,
             base: Some("main".into()),
             git: true,
+            content: ContentGit::Trusted,
         };
 
         let read = git::with_git_program(
             slow,
             git::with_git_timeout(
                 Duration::from_millis(300),
-                copy_changes(
-                    AgentId::new(),
-                    copy,
-                    1024,
-                    Duration::from_secs(30),
-                    ContentGit::Trusted,
-                ),
+                copy_changes(AgentId::new(), copy, 1024, Duration::from_secs(30)),
             ),
         )
         .await;

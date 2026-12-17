@@ -2,9 +2,14 @@ use smithagents_core::agent_files::{AgentChanges, FolderListing};
 
 use super::*;
 use crate::agent_files::{changes_of, list_folder_of, CopyToRead, FilesRefusal};
-use crate::git::{ContentGit, GitError};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use smithagents_core::ids::RepoId;
+
+use crate::git::{ContentGit, CopyRecord, GitError};
 use crate::paths::repo_folder_name;
-use crate::store::{unit_of, CopyRow};
+use crate::store::{unit_of, CopyRow, UnitKey};
 
 // ------------------------------------------------------- the agent's folder
 //
@@ -25,8 +30,8 @@ pub(super) async fn agent_files(
 ) -> Result<Json<FolderListing>, ApiError> {
     let (agent, repo) = readable_agent(&s, &id).await?;
     let path = folder_path(&uri)?;
-    let content = content_git(&s, &agent).await?;
-    in_time(list_folder_of(&agent, &repo, &path, content))
+    let content = folder_content(&s, &agent, &path).await?;
+    in_time(list_folder_of(&agent, &repo, &path, &content))
         .await
         .map(Json)
 }
@@ -46,54 +51,126 @@ pub(super) async fn agent_changes(
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<AgentChanges>, ApiError> {
     let (agent, repo) = readable_agent(&s, &id).await?;
-    let content = content_git(&s, &agent).await?;
     let copies = if agent.has_set {
         set_copies(&s, &agent).await?
     } else {
         vec![own_copy(&s, &agent, &repo).await?]
     };
-    Ok(Json(changes_of(agent.id, copies, content).await?))
+    Ok(Json(changes_of(agent.id, copies).await?))
 }
 
-/// How the daemon's git treats the content of `agent`'s copies: `Guarded` for an agent with
-/// a set whose unit any container or Strands Box agent row belongs to, open or closed (such
-/// an agent may have planted what git would run); `Trusted` for any other. Asked once per
-/// request; a store that cannot answer fails the request.
-async fn content_git(s: &AppState, agent: &Agent) -> Result<ContentGit, ApiError> {
+/// The unit of `agent` when the daemon's git guards its copies: an agent with a set whose
+/// unit any container or Strands Box agent row belongs to, open or closed (such an agent may
+/// have planted what git would run). `None` for any other, whose copies are `Trusted`. Asked
+/// once per request; a store that cannot answer fails the request.
+async fn guarded_unit(s: &AppState, agent: &Agent) -> Result<Option<UnitKey>, ApiError> {
     let Some(unit) = unit_of(agent).filter(|_| agent.has_set) else {
+        return Ok(None);
+    };
+    Ok(s.store
+        .unit_worked_by_boxed_agent(unit)
+        .await?
+        .then_some(unit))
+}
+
+/// How the daemon's git treats the folder `path` names for Files: `Trusted`, or, in a guarded
+/// unit ([`guarded_unit`]), `Guarded` with the record of the live copy the path's first part
+/// names. When no such copy has a folder here, the record names no repository and no entry,
+/// so git never runs guarded there. The record's folders are found only when git runs.
+async fn folder_content(s: &AppState, agent: &Agent, path: &str) -> Result<ContentGit, ApiError> {
+    let Some(unit) = guarded_unit(s, agent).await? else {
         return Ok(ContentGit::Trusted);
     };
-    Ok(if s.store.unit_worked_by_boxed_agent(unit).await? {
-        ContentGit::Guarded
-    } else {
-        ContentGit::Trusted
-    })
+    let name = path.split('/').next().unwrap_or_default();
+    let copy = s
+        .store
+        .live_copies(unit)
+        .await?
+        .into_iter()
+        .filter(|row| row.name == name)
+        .find_map(|row| Some((row.path?, row.repo_id, row.git_entry)));
+    let Some((work_tree, repo_id, entry)) = copy else {
+        return Ok(ContentGit::Guarded(CopyRecord {
+            repository: None,
+            entry: None,
+            work_tree: agent.worktree_path.join(name),
+        }));
+    };
+    let repository = s.store.get_repo(repo_id).await?.map(|repo| repo.path);
+    Ok(ContentGit::Guarded(CopyRecord {
+        repository,
+        entry,
+        work_tree,
+    }))
 }
 
 /// The live copies of the unit of `agent`, which has working copies, in the set's order, each
-/// against its own base. A copy with no folder of its own here (inside a sandbox) is left
-/// out, and an agent with no unit has none.
+/// against its own base, and guarded when its unit is ([`guarded_unit`]). A copy with no
+/// folder of its own here (inside a sandbox) is left out, and an agent with no unit has none.
 async fn set_copies(s: &AppState, agent: &Agent) -> Result<Vec<CopyToRead>, ApiError> {
     let Some(unit) = unit_of(agent) else {
         return Ok(Vec::new());
     };
+    let guarded = guarded_unit(s, agent).await?.is_some();
     let rows = s.store.live_copies(unit).await?;
-    Ok(copies_to_read(&agent.worktree_path, rows))
+    let repositories = if guarded {
+        Some(repositories_of(s, &rows).await?)
+    } else {
+        None
+    };
+    Ok(copies_to_read(
+        &agent.worktree_path,
+        rows,
+        repositories.as_ref(),
+    ))
+}
+
+/// The folder each repository of `rows` is registered at, by its id; one the store no longer
+/// has is left out.
+async fn repositories_of(
+    s: &AppState,
+    rows: &[CopyRow],
+) -> Result<HashMap<RepoId, PathBuf>, ApiError> {
+    let mut folders = HashMap::new();
+    for row in rows {
+        if folders.contains_key(&row.repo_id) {
+            continue;
+        }
+        if let Some(repo) = s.store.get_repo(row.repo_id).await? {
+            folders.insert(row.repo_id, repo.path);
+        }
+    }
+    Ok(folders)
 }
 
 /// The copies of `rows`, the live copies of a unit whose agent's folder is `agent_folder`, to
 /// read: in their order, each opened from that folder by its name, against its own base, and
-/// with no row that has no folder of its own here.
-fn copies_to_read(agent_folder: &std::path::Path, rows: Vec<CopyRow>) -> Vec<CopyToRead> {
+/// with no row that has no folder of its own here. With `repositories` (the folder each
+/// repository is registered at), each is `Guarded` with its row's record; else `Trusted`.
+fn copies_to_read(
+    agent_folder: &Path,
+    rows: Vec<CopyRow>,
+    repositories: Option<&HashMap<RepoId, PathBuf>>,
+) -> Vec<CopyToRead> {
     rows.into_iter()
         .filter_map(|row| {
+            let folder = row.path?;
+            let content = match repositories {
+                Some(repositories) => ContentGit::Guarded(CopyRecord {
+                    repository: repositories.get(&row.repo_id).cloned(),
+                    entry: row.git_entry,
+                    work_tree: folder.clone(),
+                }),
+                None => ContentGit::Trusted,
+            };
             Some(CopyToRead {
-                folder: row.path?,
+                folder,
                 within: Some(agent_folder.to_path_buf()),
                 name: row.name,
                 repo_id: row.repo_id,
                 base: Some(row.base),
                 git: true,
+                content,
             })
         })
         .collect()
@@ -125,6 +202,7 @@ async fn own_copy(s: &AppState, agent: &Agent, repo: &Repo) -> Result<CopyToRead
         within: None,
         base,
         git: !repo.is_plain(),
+        content: ContentGit::Trusted,
     })
 }
 
@@ -172,13 +250,10 @@ fn folder_path(uri: &Uri) -> Result<String, ApiError> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
-
     use chrono::Utc;
-    use smithagents_core::ids::{RepoId, WorkSessionId, WorkingCopyId};
+    use smithagents_core::ids::{WorkSessionId, WorkingCopyId};
 
     use super::*;
-    use crate::store::UnitKey;
 
     /// A live copy of a session named `name`, at `path`.
     fn row(name: &str, path: Option<PathBuf>, ord: i64) -> CopyRow {
@@ -207,7 +282,7 @@ mod tests {
             row("shop-meta", Some(folder.join("shop-meta")), 2),
         ];
 
-        let copies = copies_to_read(folder, rows);
+        let copies = copies_to_read(folder, rows, None);
 
         let names: Vec<&str> = copies.iter().map(|copy| copy.name.as_str()).collect();
         assert_eq!(names, ["shop-web", "shop-meta"]);
@@ -219,6 +294,41 @@ mod tests {
                 .iter()
                 .all(|copy| copy.within.as_deref() == Some(folder)),
             "a copy of a set is opened from the agent's folder"
+        );
+        assert!(copies
+            .iter()
+            .all(|copy| copy.content == ContentGit::Trusted));
+    }
+
+    #[test]
+    fn a_guarded_copy_is_read_with_its_own_row_s_record() {
+        let folder = Path::new("/path/to/worktree");
+        let web = CopyRow {
+            git_entry: Some("shop-web1".into()),
+            ..row("shop-web", Some(folder.join("shop-web")), 0)
+        };
+        let api = row("shop-api", Some(folder.join("shop-api")), 1);
+        let registered = PathBuf::from("/path/to/shop-web");
+        let repositories = HashMap::from([(web.repo_id, registered.clone())]);
+
+        let copies = copies_to_read(folder, vec![web, api], Some(&repositories));
+
+        let records: Vec<&ContentGit> = copies.iter().map(|copy| &copy.content).collect();
+        assert_eq!(
+            records,
+            [
+                &ContentGit::Guarded(CopyRecord {
+                    repository: Some(registered),
+                    entry: Some("shop-web1".into()),
+                    work_tree: folder.join("shop-web"),
+                }),
+                // A repository the store no longer has, and no entry: never read.
+                &ContentGit::Guarded(CopyRecord {
+                    repository: None,
+                    entry: None,
+                    work_tree: folder.join("shop-api"),
+                }),
+            ]
         );
     }
 }
