@@ -16,6 +16,7 @@ import {
   type InstanceInfo,
   type Lease,
   type Manifest,
+  pidSignature,
   portsForSlot,
   Registry,
   registryFile,
@@ -106,7 +107,11 @@ interface FakeStackRunner extends ServiceRunner {
   failWith?: Error;
   failAt?: string;
   /** called after each service's `onService` and `onSpawn` */
-  onStart?: () => void;
+  onStart?: () => void | Promise<void>;
+  /** called between a service's `onService` and its spawn */
+  beforeSpawn?: (service: string) => void | Promise<void>;
+  /** called after each stop is recorded */
+  afterStop?: () => void | Promise<void>;
 }
 
 /** A runner that spawns nothing: each service "runs" as this process, signature 'sig'. */
@@ -135,11 +140,12 @@ const fakeStackRunner = (): FakeStackRunner => {
       for (const name of names) {
         r.cwds[name] = a.cwdFor?.(name) ?? a.cwd;
         a.onService?.(name);
+        await r.beforeSpawn?.(name);
         r.spawned++;
         pids[name] = process.pid;
         signatures[name] = 'sig';
         a.onSpawn?.(name, process.pid, 'sig');
-        r.onStart?.();
+        await r.onStart?.();
         if (r.failWith && r.failAt === name) throw r.failWith;
       }
       return { pids, signatures };
@@ -147,6 +153,7 @@ const fakeStackRunner = (): FakeStackRunner => {
     stop: async (o) => {
       r.stopped.push({ ...o.pids });
       for (const name of Object.keys(o.pids)) r.stopCwds[name] = o.cwdFor?.(name) ?? o.cwd;
+      await r.afterStop?.();
       if (r.stopFails) throw r.stopFails;
     },
   };
@@ -519,17 +526,19 @@ describe('stackUp', () => {
     runner.onStart = () => {
       if (runner.spawned === 1) ctx.registry.release(leaseOf('unit-a-branch').id);
     };
-    expect((await rejection(stackUp(ctx, { ...upA }))).code).toBe('LEASE_NOT_FOUND');
-    // the one spawned before the release
+    const err = await rejection(stackUp(ctx, { ...upA }));
+    expect([err.code, exitCodeFor(err.code)]).toEqual(['INSTANCE_STOPPING', 2]);
+    // the one spawned before the release; nothing spawned after it
     expect(runner.stopped.flatMap((p) => Object.keys(p)).sort()).toEqual(['db']);
+    expect(runner.spawned).toBe(1);
     expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
   });
 
-  it('a pid whose lease patch refuses is still stopped', async () => {
-    const patchLease = ctx.registry.patchLease.bind(ctx.registry);
-    ctx.registry.patchLease = (id, patch) => {
-      if (patch.pids?.api !== undefined) throw new WorkkitError('LEASE_NOT_FOUND', id);
-      patchLease(id, patch);
+  it('a pid whose lease record refuses is still stopped', async () => {
+    const patchInstanceIf = ctx.registry.patchInstanceIf.bind(ctx.registry);
+    ctx.registry.patchInstanceIf = (id, holds, patch) => {
+      if (patch.pids?.api !== undefined) throw new WorkkitError('INTERNAL', 'the write broke');
+      return patchInstanceIf(id, holds, patch);
     };
     await rejection(stackUp(ctx, { ...upA }));
     expect(runner.stopped.flatMap((p) => Object.keys(p)).sort()).toEqual(['api', 'db']);
@@ -655,10 +664,10 @@ describe('stackUp', () => {
     setUp(withPurge({ db: 'echo "$COMPOSE_PROJECT_NAME $SLOT" >> "$PURGE_LOG"' }));
     const purgeLog = join(f.dir, 'purge.log');
     const steps: (string | null)[] = [];
-    const patchInstance = ctx.registry.patchInstance.bind(ctx.registry);
-    ctx.registry.patchInstance = (id, patch) => {
-      if (patch.step) steps.push(patch.step);
-      return patchInstance(id, patch);
+    const patchInstanceIf = ctx.registry.patchInstanceIf.bind(ctx.registry);
+    ctx.registry.patchInstanceIf = (id, holds, patch) => {
+      if (patch.instance?.step) steps.push(patch.instance.step);
+      return patchInstanceIf(id, holds, patch);
     };
     ctx.registry.recordSlotUse({ project: 'shop', slot: 1, by: 'eff_old', at: 'T' });
     const v = await stackUp(ctx, { ...upA, env: { ...process.env, PURGE_LOG: purgeLog } });
@@ -923,20 +932,31 @@ describe('stackUp', () => {
     });
   });
 
+  /** Distinct pids, so a stop of one service is told from the others'. */
+  const distinctPids = (name: string) =>
+    ctx.registry.patchLease(leaseOf(name).id, { pids: { db: 1001, api: 1002, web: 1003 } });
+
   describe('status, touch, restart and down', () => {
     /** Each step and state an instance is patched with, in order. */
     const recordSteps = (): string[] => {
       const seen: string[] = [];
+      const note = (patch: Partial<InstanceInfo>) => {
+        const words = [patch.state, patch.step].filter((x) => x !== undefined && x !== null);
+        if (words.length > 0) seen.push(words.join(' '));
+      };
       const patchInstance = ctx.registry.patchInstance.bind(ctx.registry);
       ctx.registry.patchInstance = (id, patch) => {
-        seen.push([patch.state, patch.step].filter((x) => x !== undefined && x !== null).join(' '));
+        note(patch);
         return patchInstance(id, patch);
+      };
+      const patchInstanceIf = ctx.registry.patchInstanceIf.bind(ctx.registry);
+      ctx.registry.patchInstanceIf = (id, holds, patch) => {
+        const l = patchInstanceIf(id, holds, patch);
+        if (l) note(patch.instance ?? {});
+        return l;
       };
       return seen;
     };
-    /** Distinct pids, so a stop of one service is told from the others'. */
-    const distinctPids = (name: string) =>
-      ctx.registry.patchLease(leaseOf(name).id, { pids: { db: 1001, api: 1002, web: 1003 } });
     const notFound = 'no instance "nobody" in shop: `work stack status` lists them';
 
     it('status probes every instance in its folders with its env: a health that fails is not healthy', async () => {
@@ -1035,6 +1055,7 @@ describe('stackUp', () => {
         stopped: false,
         slot: null,
         purged: null,
+        purgeSkipped: null,
         message: 'nobody was not running.',
       });
       expect(await stackDown(ctx, { instance: 'nobody', purge: true })).toEqual({
@@ -1236,6 +1257,7 @@ describe('stackUp', () => {
         stopped: true,
         slot: 1,
         purged: 1,
+        purgeSkipped: null,
         message: 'unit-a-branch stopped; slot 1 is free. Its data on slot 1 was removed.',
       });
       expect(steps[0]).toBe('stopping Stopping');
@@ -1257,6 +1279,7 @@ describe('stackUp', () => {
         stopped: true,
         slot: 2,
         purged: null,
+        purgeSkipped: null,
         message: 'unit-b-branch stopped; slot 2 is free.',
       });
       expect(ctx.registry.slotUse('shop', 2)).toMatchObject({ by: 'instance:unit-b-branch' });
@@ -1276,10 +1299,13 @@ describe('stackUp', () => {
       expect(readFileSync(purgeLog, 'utf8')).toBe('shop-s2\n');
     });
 
-    it('down --purge of an instance reaped earlier purges the slot it last used, in its folders', async () => {
-      setUp(withPurge({ db: 'echo "$COMPOSE_PROJECT_NAME $(pwd)" >> "$PURGE_LOG"' }));
+    it('down --purge of an instance reaped earlier holds the slot it last used and purges it, in its folders', async () => {
+      // the purge prints its project and folder, then how many leases hold slot 1 while it runs
+      const holders =
+        'node -e \'const fs=require("node:fs");const r=JSON.parse(fs.readFileSync(process.env.REG,"utf8"));fs.appendFileSync(process.env.PURGE_LOG,r.leases.filter((l)=>l.value===1&&l.instance&&l.instance.name==="unit-a-branch").length+"\\n")\'';
+      setUp(withPurge({ db: `echo "$COMPOSE_PROJECT_NAME $(pwd)" >> "$PURGE_LOG"; ${holders}` }));
       const purgeLog = join(f.dir, 'purge.log');
-      const env = { ...process.env, PURGE_LOG: purgeLog };
+      const env = { ...process.env, REG: registryFile(ctx.home), PURGE_LOG: purgeLog };
       await stackUp(ctx, { ...upA, env });
       await stopAndRelease(ctx, 'unit-a-branch');
       const d = await stackDown(ctx, { instance: 'unit-a-branch', purge: true, env });
@@ -1288,11 +1314,15 @@ describe('stackUp', () => {
         stopped: false,
         slot: 1,
         purged: 1,
+        purgeSkipped: null,
         message: 'unit-a-branch was not running. Its data on slot 1 was removed.',
       });
-      const [project, at] = readFileSync(purgeLog, 'utf8').trim().split(' ');
-      expect([project, realpathSync(at)]).toEqual(['shop-s1', infoA.repos.api]);
+      const [first, held] = readFileSync(purgeLog, 'utf8').trim().split('\n');
+      const [project, at] = first.split(' ');
+      expect([project, realpathSync(at), held]).toEqual(['shop-s1', infoA.repos.api, '1']);
       expect(ctx.registry.slotUse('shop', 1)).toBeUndefined();
+      // the slot it held for the purge is free again
+      expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
     });
 
     it('down --purge of a reaped instance skips a slot held now, or whose ports answer', async () => {
@@ -1323,6 +1353,7 @@ describe('stackUp', () => {
       }
       expect(existsSync(purgeLog)).toBe(false);
       expect(ctx.registry.slotUse('shop', 1)).toMatchObject({ by: 'instance:unit-a-branch' });
+      expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
     });
 
     it('a failing purge on down still releases the lease, keeps the slot record, and is thrown', async () => {
@@ -1333,6 +1364,268 @@ describe('stackUp', () => {
       ).toBe('INTERNAL');
       expect(ctx.registry.instanceLeases('shop')).toEqual([]);
       expect(ctx.registry.slotUse('shop', 1)).toMatchObject({ by: 'instance:unit-a-branch' });
+    });
+
+    it('down --purge of an instance from before the manifest moved a service purges it from the root', async () => {
+      setUp(withPurge({ web: 'pwd >> "$PURGE_LOG"' }));
+      const purgeLog = join(f.dir, 'purge.log');
+      ctx.registry.allocateInstance('shop', m, ctx.owner, {
+        ...infoA,
+        repos: { api: infoA.repos.api },
+      });
+      const d = await stackDown(ctx, {
+        instance: 'unit-a-branch',
+        purge: true,
+        env: { ...process.env, PURGE_LOG: purgeLog },
+      });
+      expect([d.stopped, d.purged]).toEqual([true, 1]);
+      expect(realpathSync(readFileSync(purgeLog, 'utf8').trim())).toBe(infoA.root);
+    });
+
+    it('touch of an instance released meanwhile is INSTANCE_NOT_FOUND', async () => {
+      await stackUp(ctx, { ...upA });
+      ctx.registry.touch = (id) => {
+        throw new WorkkitError('LEASE_NOT_FOUND', id);
+      };
+      const err = await rejection(stackTouch(ctx, { instance: 'unit-a-branch' }));
+      expect([err.code, err.message]).toEqual([
+        'INSTANCE_NOT_FOUND',
+        'no instance "unit-a-branch" in shop: `work stack status` lists them',
+      ]);
+    });
+  });
+
+  describe('overlapping and interrupted commands', () => {
+    const dead = 2_147_483_646;
+    const self = () => ({ pid: process.pid, started: pidSignature(process.pid) });
+    const stopping =
+      'unit-a-branch was stopped during its start (a `work stack down` ran meanwhile); what the start had started is stopped again';
+
+    it('a down that starts during an up: the up stops what it spawned, records nothing, fails INSTANCE_STOPPING', async () => {
+      // a down's first step lands between the up's onService for api and api's spawn
+      runner.beforeSpawn = (service) => {
+        if (service === 'api')
+          ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
+            state: 'stopping',
+            step: 'Stopping',
+            stepBy: self(),
+          });
+      };
+      const err = await rejection(stackUp(ctx, { ...upA }));
+      expect([err.code, exitCodeFor(err.code), err.message]).toEqual([
+        'INSTANCE_STOPPING',
+        2,
+        stopping,
+      ]);
+      expect(runner.spawned).toBe(2);
+      expect(runner.stopped.at(-1)).toEqual({ db: process.pid, api: process.pid });
+      // the down owns the lease now: the up left it as it was, api not recorded
+      const kept = leaseOf('unit-a-branch');
+      expect([kept.instance?.state, kept.pids]).toEqual(['stopping', { db: process.pid }]);
+    });
+
+    it('a whole down during an up: the up starts nothing more and fails INSTANCE_STOPPING', async () => {
+      let downed: Awaited<ReturnType<typeof stackDown>> | undefined;
+      runner.onStart = async () => {
+        if (runner.spawned === 1) downed = await stackDown(ctx, { instance: 'unit-a-branch' });
+      };
+      expect((await rejection(stackUp(ctx, { ...upA }))).code).toBe('INSTANCE_STOPPING');
+      expect(downed).toMatchObject({ stopped: true, slot: 1 });
+      expect(runner.spawned).toBe(1);
+      expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
+    });
+
+    it('a down during a restart: the restart stops the service it spawned and fails INSTANCE_STOPPING', async () => {
+      await stackUp(ctx, { ...upA });
+      distinctPids('unit-a-branch');
+      let downed: Awaited<ReturnType<typeof stackDown>> | undefined;
+      runner.beforeSpawn = async (service) => {
+        if (service === 'api') downed = await stackDown(ctx, { instance: 'unit-a-branch' });
+      };
+      const err = await rejection(stackRestart(ctx, { instance: 'unit-a-branch', service: 'api' }));
+      expect([err.code, err.message]).toEqual([
+        'INSTANCE_STOPPING',
+        'unit-a-branch was stopped during its restart (a `work stack down` ran meanwhile); what the restart had started is stopped again',
+      ]);
+      expect(downed).toMatchObject({ stopped: true });
+      // the restart's stop of api, the down's of the rest, then the api the restart spawned
+      expect(runner.stopped).toEqual([
+        { api: 1002 },
+        { db: 1001, web: 1003 },
+        { api: process.pid },
+      ]);
+      expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
+    });
+
+    it("a down that stops the service an up waits on: INSTANCE_STOPPING, and the lease stays the down's", async () => {
+      // the down records its stop, then kills db: the up's wait on db fails on its own
+      runner.onStart = () => {
+        ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
+          state: 'stopping',
+          step: 'Stopping',
+          stepBy: self(),
+        });
+      };
+      runner.failAt = 'db';
+      runner.failWith = new WorkkitError('HEALTH_TIMEOUT', 'db did not answer');
+      const err = await rejection(stackUp(ctx, { ...upA }));
+      expect([err.code, err.message]).toEqual(['INSTANCE_STOPPING', stopping]);
+      expect(runner.stopped.at(-1)).toEqual({ db: process.pid });
+      expect(leaseOf('unit-a-branch').instance?.state).toBe('stopping');
+    });
+
+    it('a down that stops the service a restart waits on: INSTANCE_STOPPING, nothing recorded', async () => {
+      await stackUp(ctx, { ...upA });
+      distinctPids('unit-a-branch');
+      runner.onStart = () => {
+        ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
+          state: 'stopping',
+          step: 'Stopping',
+          stepBy: self(),
+        });
+      };
+      runner.failAt = 'api';
+      runner.failWith = new WorkkitError('HEALTH_TIMEOUT', 'api did not answer');
+      const err = await rejection(stackRestart(ctx, { instance: 'unit-a-branch', service: 'api' }));
+      expect(err.code).toBe('INSTANCE_STOPPING');
+      expect(runner.stopped.at(-1)).toEqual({ api: process.pid });
+      // the lease is the down's, as the down found it (api recorded before it began, so it stops
+      // api too); the restart's failure wrote nothing after
+      const kept = leaseOf('unit-a-branch');
+      expect([kept.instance?.state, kept.instance?.step, kept.pids]).toEqual([
+        'stopping',
+        'Stopping',
+        { db: 1001, api: process.pid, web: 1003 },
+      ]);
+    });
+
+    it('a down takes over a stop whose command is gone', async () => {
+      await stackUp(ctx, { ...upA });
+      distinctPids('unit-a-branch');
+      ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
+        state: 'stopping',
+        step: 'Stopping',
+        stepBy: { pid: dead, started: 'gone' },
+      });
+      const d = await stackDown(ctx, { instance: 'unit-a-branch' });
+      expect([d.stopped, d.slot]).toEqual([true, 1]);
+      expect(runner.stopped.at(-1)).toEqual({ db: 1001, api: 1002, web: 1003 });
+      expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);
+    });
+
+    it('a step whose pid now belongs to another process is stale', async () => {
+      await stackUp(ctx, { ...upA });
+      ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
+        step: 'Restarting web',
+        stepBy: { pid: process.pid, started: 'an earlier start' },
+      });
+      expect((await stackStatus(ctx, { probe: false })).instances[0].stale).toBe(true);
+    });
+
+    it('two restarts at once: the second is INSTANCE_BUSY and changes nothing', async () => {
+      await stackUp(ctx, { ...upA });
+      distinctPids('unit-a-branch');
+      const [first, second] = await Promise.allSettled([
+        stackRestart(ctx, { instance: 'unit-a-branch', service: 'api' }),
+        stackRestart(ctx, { instance: 'unit-a-branch', service: 'web' }),
+      ]);
+      expect(first.status).toBe('fulfilled');
+      const busy = (second as PromiseRejectedResult).reason as WorkkitError;
+      expect([busy.code, exitCodeFor(busy.code), busy.message]).toEqual([
+        'INSTANCE_BUSY',
+        2,
+        'unit-a-branch is busy: Restarting api; try again once that is done',
+      ]);
+      expect(runner.stopped).toEqual([{ api: 1002 }]);
+      expect(leaseOf('unit-a-branch').pids).toEqual({ db: 1001, api: process.pid, web: 1003 });
+    });
+
+    it("a restart's final record refused by a down is INSTANCE_STOPPING, and what it spawned is stopped", async () => {
+      await stackUp(ctx, { ...upA });
+      distinctPids('unit-a-branch');
+      // the down's first step lands after api is up, before the restart records `running`
+      runner.onStart = () => {
+        ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
+          state: 'stopping',
+          step: 'Stopping',
+          stepBy: self(),
+        });
+      };
+      const err = await rejection(stackRestart(ctx, { instance: 'unit-a-branch', service: 'api' }));
+      expect(err.code).toBe('INSTANCE_STOPPING');
+      expect(runner.stopped.at(-1)).toEqual({ api: process.pid });
+      expect(leaseOf('unit-a-branch').instance?.state).toBe('stopping');
+    });
+
+    it('status says when the command a state belongs to is gone: stale', async () => {
+      await stackUp(ctx, { ...upA });
+      await stackUp(ctx, { ...upB });
+      ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
+        state: 'starting',
+        step: 'Starting api',
+        stepBy: { pid: dead, started: 'gone' },
+      });
+      ctx.registry.patchInstance(leaseOf('unit-b-branch').id, {
+        state: 'stopping',
+        step: 'Stopping',
+        stepBy: self(),
+      });
+      const s = await stackStatus(ctx, {});
+      expect(s.instances.map((v) => [v.instance, v.state, v.stale])).toEqual([
+        ['unit-a-branch', 'starting', true],
+        ['unit-b-branch', 'stopping', false],
+      ]);
+      expect(s.instances[0].message).toBe(
+        'unit-a-branch is starting on slot 1: Starting api, but the command doing it is gone; `work stack up` or `work stack down` recovers it.',
+      );
+      expect(s.instances[1].message).toBe('unit-b-branch is stopping on slot 2: Stopping.');
+      // a running instance with no step is never stale
+      ctx.registry.patchInstance(leaseOf('unit-b-branch').id, {
+        state: 'running',
+        step: null,
+        stepBy: null,
+      });
+      expect((await stackStatus(ctx, { instance: 'unit-b-branch' })).instances[0].stale).toBe(
+        false,
+      );
+    });
+
+    it('the next up recovers a stop whose command is gone, and a restart takes over one', async () => {
+      await stackUp(ctx, { ...upA });
+      distinctPids('unit-a-branch');
+      ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
+        state: 'stopping',
+        step: 'Stopping',
+        stepBy: { pid: dead, started: 'gone' },
+      });
+      const v = await stackUp(ctx, { ...upA });
+      expect([v.state, v.slot, v.stale]).toEqual(['running', 1, false]);
+      expect(runner.stopped.at(-1)).toEqual({ db: 1001, api: 1002, web: 1003 });
+      // a restart whose command is gone: the next restart goes ahead
+      ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
+        step: 'Restarting web',
+        stepBy: { pid: dead, started: 'gone' },
+      });
+      const r = await stackRestart(ctx, { instance: 'unit-a-branch', service: 'api' });
+      expect([r.state, r.step, r.stale]).toEqual(['running', null, false]);
+      // and one whose command is alive is busy
+      ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
+        step: 'Restarting web',
+        stepBy: self(),
+      });
+      expect(
+        (await rejection(stackRestart(ctx, { instance: 'unit-a-branch', service: 'api' }))).code,
+      ).toBe('INSTANCE_BUSY');
+    });
+
+    it('a second up clears the step a dead restart left on a running instance', async () => {
+      await stackUp(ctx, { ...upA });
+      ctx.registry.patchInstance(leaseOf('unit-a-branch').id, {
+        step: 'Restarting web',
+        stepBy: { pid: dead, started: 'gone' },
+      });
+      const v = await stackUp(ctx, { ...upA });
+      expect([v.state, v.step, v.stale]).toEqual(['running', null, false]);
     });
   });
 });

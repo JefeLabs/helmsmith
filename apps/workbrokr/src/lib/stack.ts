@@ -5,6 +5,7 @@ import {
   Git,
   INSTANCE_NAME,
   type InstanceInfo,
+  type InstancePatch,
   instanceEffort,
   type Lease,
   loadManifest,
@@ -24,12 +25,13 @@ import {
   type InstanceView,
   instanceEnv,
   instanceView,
-  isDeadStart,
+  isStale,
   purgeSlot,
   recordedFolder,
   serviceFolder,
   stackServices,
   stopInstance,
+  thisProcess,
 } from './instances.js';
 import { type Masker, secretMasker } from './mask.js';
 
@@ -193,14 +195,31 @@ function checkStateDir(given: string, folders: string[]): string {
   return dir;
 }
 
-/** The instance a second `up` of its name finds, returned as it is (a running one is touched). */
+/** `i` still holds the step `was` held: the same sentence, set by the same process. */
+const sameStep = (i: InstanceInfo, was: InstanceInfo): boolean =>
+  i.step === was.step &&
+  i.stepBy?.pid === was.stepBy?.pid &&
+  i.stepBy?.started === was.stepBy?.started;
+
+/**
+ * The instance a second `up` of its name finds, returned as it is. A running one is touched, and
+ * the step a restart killed part way left on it is cleared.
+ */
 function existingInstance(ctx: Ctx, lease: Lease): InstanceView {
   const info = lease.instance as InstanceInfo;
   const { name } = info;
   const slot = lease.value;
   if (info.state === 'running') {
-    ctx.registry.touch(lease.id, info.idleHours);
-    const touched = ctx.registry.instanceLease(lease.project, name) ?? lease;
+    const stale = isStale(lease);
+    const touched =
+      ctx.registry.patchInstanceIf(
+        lease.id,
+        (i) => i.state === 'running' && (!stale || sameStep(i, info)),
+        {
+          ...(stale ? { instance: { step: null, stepBy: null } } : {}),
+          touchHours: info.idleHours,
+        },
+      ) ?? lease;
     return instanceView(ctx.manifest, touched, {
       message: `${name} is already running on slot ${slot}, from the folders it was started with.`,
     });
@@ -273,21 +292,33 @@ function checkInstanceName(name: string): void {
     );
 }
 
+const instanceNotFound = (project: string, name: string) =>
+  new WorkkitError(
+    'INSTANCE_NOT_FOUND',
+    `no instance "${name}" in ${project}: \`work stack status\` lists them`,
+    { instance: name },
+  );
+
 /** The lease of the instance `name`; INSTANCE_NOT_FOUND when the registry records none. */
 function leaseOfInstance(ctx: Ctx, name: string): Lease {
   const project = ctx.manifest.project;
   const lease = ctx.registry.instanceLease(project, name);
-  if (!lease)
-    throw new WorkkitError(
-      'INSTANCE_NOT_FOUND',
-      `no instance "${name}" in ${project}: \`work stack status\` lists them`,
-      { instance: name },
-    );
+  if (!lease) throw instanceNotFound(project, name);
   return lease;
 }
 
+/** INSTANCE_STOPPING: a down ran while this start or restart of `name` did. */
+const stoppingMeanwhile = (name: string, verb: 'start' | 'restart') =>
+  new WorkkitError(
+    'INSTANCE_STOPPING',
+    `${name} was stopped during its ${verb} (a \`work stack down\` ran meanwhile); what the ${verb} had started is stopped again`,
+    { instance: name },
+  );
+
 /** What an instance is doing, as a sentence: where it runs, or the step it is at. */
 function instanceMessage(v: InstanceView): string {
+  if (v.stale)
+    return `${v.instance} is ${v.state} on slot ${v.slot}: ${v.step}, but the command doing it is gone; \`work stack up\` or \`work stack down\` recovers it.`;
   if (v.state !== 'running')
     return `${v.instance} is ${v.state} on slot ${v.slot}${v.step ? `: ${v.step}` : ''}.`;
   const ports = v.services.map((s) => `${s.name} ${s.port ?? '-'}`).join(', ');
@@ -381,18 +412,22 @@ async function up(
     stateDir,
     state: 'starting',
     step: 'Leasing a slot',
+    stepBy: thisProcess(),
     idleHours,
   };
 
-  // the slot: a dead start of this name is cleared first; a slot whose ports are busy is skipped
+  // the slot: a start or stop of this name killed part way is cleared first; a slot whose ports
+  // are busy is skipped
   const exclude = new Set<number>();
   let lease: Lease;
   for (;;) {
     const r = ctx.registry.allocateInstance(m.project, m, ctx.owner, info, exclude);
     if (!r.created) {
-      if (!isDeadStart(r.lease)) return existingInstance(ctx, r.lease);
+      const was = r.lease.instance as InstanceInfo;
+      if (was.state === 'running' || !isStale(r.lease)) return existingInstance(ctx, r.lease);
       await stopInstance(ctx, r.lease, instanceEnv(m, r.lease, base));
-      ctx.registry.release(r.lease.id);
+      // released only while no other command has taken it over meanwhile
+      ctx.registry.releaseInstanceIf(r.lease.id, (i) => i.state === was.state && sameStep(i, was));
       continue;
     }
     const busy = await busyPorts(r.lease.ports ?? {});
@@ -411,6 +446,18 @@ async function up(
   const pids: Record<string, number> = {};
   const signatures: Record<string, string> = {};
   let env: NodeJS.ProcessEnv = base;
+  // set when a down took the instance meanwhile: the lease is the down's from then on
+  let stoppedMeanwhile = false;
+  /**
+   * Every write of this start: one update that holds only while the instance is still starting.
+   * A down meanwhile (the lease stopping or gone) makes it throw INSTANCE_STOPPING.
+   */
+  const write = (patch: InstancePatch): Lease => {
+    const l = ctx.registry.patchInstanceIf(id, (i) => i.state === 'starting', patch);
+    if (l) return l;
+    stoppedMeanwhile = true;
+    throw stoppingMeanwhile(name, 'start');
+  };
   // set the moment a signal starts the abandon: from then on nothing new is spawned
   let abandoning = false;
   const refuseIfAbandoning = (service: string) => {
@@ -424,7 +471,8 @@ async function up(
   /**
    * Stop what this start spawned, from its own live maps (the lease may be gone), and free the
    * slot. A stop that fails keeps the lease, with the pids, so the next `up` or a reap can stop
-   * them. Run once; a second call waits on the first.
+   * them. After a down took the instance, the lease is the down's: it is neither written nor
+   * released here. Run once; a second call waits on the first.
    */
   const stopSpawned = async () => {
     if (Object.keys(pids).length > 0) {
@@ -434,15 +482,19 @@ async function up(
         ctx.log(
           `could not stop what ${name} had started (${err instanceof Error ? err.message : String(err)}); its lease is kept, so the next up or a reap can stop it`,
         );
-        try {
-          ctx.registry.patchLease(id, { pids: { ...pids }, signatures: { ...signatures } });
-        } catch {
-          // the lease is gone (a down ran meanwhile): nothing is left to keep the pids on
-        }
+        if (stoppedMeanwhile) return;
+        // the lease is gone, or a down has it, when this writes nothing
+        const kept = ctx.registry.patchInstanceIf(id, (i) => i.state === 'starting', {
+          pids: { ...pids },
+          signatures: { ...signatures },
+        });
+        if (!kept) stoppedMeanwhile = true;
         return;
       }
     }
-    ctx.registry.release(id);
+    if (stoppedMeanwhile) return;
+    // a down that stopped what this start waited on has the lease: it is not released here
+    if (!ctx.registry.releaseInstanceIf(id, (i) => i.state === 'starting')) stoppedMeanwhile = true;
   };
   let abandoned: Promise<void> | undefined;
   const abandon = () => {
@@ -474,7 +526,7 @@ async function up(
     const by = instanceEffort(name);
     const previous = ctx.registry.slotUse(m.project, slot);
     if (previous && previous.by !== by) {
-      ctx.registry.patchInstance(id, { step: `Clearing slot ${slot}` });
+      write({ instance: { step: `Clearing slot ${slot}` } });
       purgeSlot(ctx, { slot, at: info, env, log });
     }
     ctx.registry.recordSlotUse({
@@ -484,9 +536,10 @@ async function up(
       at: new Date().toISOString(),
       root,
       repos: folders.repos,
+      stateDir,
     });
     refreshRepositories(m, info, env, log, (folder) =>
-      ctx.registry.patchInstance(id, { step: `Preparing ${basename(folder)}` }),
+      write({ instance: { step: `Preparing ${basename(folder)}` } }),
     );
 
     const result = await ctx.runner.start({
@@ -499,24 +552,25 @@ async function up(
       onLog: ctx.log,
       onService: (service) => {
         refuseIfAbandoning(service);
-        ctx.registry.patchInstance(id, { step: `Starting ${service}` });
+        write({ instance: { step: `Starting ${service}` } });
       },
       onSpawn: (service, pid, signature) => {
         pids[service] = pid;
         signatures[service] = signature;
-        ctx.registry.patchLease(id, { pids: { ...pids }, signatures: { ...signatures } });
+        write({ pids: { ...pids }, signatures: { ...signatures } });
       },
     });
     Object.assign(pids, result.pids);
     Object.assign(signatures, result.signatures ?? {});
     if (abandoning)
       throw new WorkkitError('SERVICE_FAILED', `the start of ${name} was interrupted`);
-    ctx.registry.patchLease(id, { pids: { ...pids }, signatures: { ...signatures } });
 
-    ctx.registry.patchInstance(id, { state: 'running', step: null });
-    ctx.registry.touch(id, idleHours);
-    const running = ctx.registry.leases({ project: m.project }).find((l) => l.id === id);
-    if (!running) throw new WorkkitError('LEASE_NOT_FOUND', `no instance lease ${id}`);
+    const running = write({
+      pids: { ...pids },
+      signatures: { ...signatures },
+      instance: { state: 'running', step: null, stepBy: null },
+      touchHours: idleHours,
+    });
     const view = instanceView(m, running, {
       message: '',
       healthy: Object.fromEntries(Object.keys(pids).map((service) => [service, true])),
@@ -525,6 +579,9 @@ async function up(
     return view;
   } catch (err) {
     await abandon();
+    // a down meanwhile is what made the start fail: that is what is said
+    if (stoppedMeanwhile && !(err instanceof WorkkitError && err.code === 'INSTANCE_STOPPING'))
+      throw stoppingMeanwhile(name, 'start');
     throw err;
   } finally {
     process.off('SIGINT', onSignal);
@@ -591,10 +648,19 @@ export async function stackStatus(
 /** Moves the instance's idle stop to its idle hours from now. */
 export async function stackTouch(ctx: Ctx, o: { instance: string }): Promise<InstanceView> {
   checkInstanceName(o.instance);
+  const project = ctx.manifest.project;
   const lease = leaseOfInstance(ctx, o.instance);
   const { name, idleHours } = lease.instance as InstanceInfo;
-  ctx.registry.touch(lease.id, idleHours);
-  const touched = ctx.registry.instanceLease(ctx.manifest.project, name) ?? lease;
+  try {
+    ctx.registry.touch(lease.id, idleHours);
+  } catch (err) {
+    // a down released it meanwhile: gone, as an unknown name is
+    if (err instanceof WorkkitError && err.code === 'LEASE_NOT_FOUND')
+      throw instanceNotFound(project, name);
+    throw err;
+  }
+  const touched = ctx.registry.instanceLease(project, name);
+  if (!touched) throw instanceNotFound(project, name);
   return instanceView(ctx.manifest, touched, {
     message: `${name} stops after ${idleHours} h unused, at ${touched.expires}.`,
   });
@@ -632,10 +698,8 @@ async function restart(
   const lease = leaseOfInstance(ctx, name);
   requireSecrets(m, base, 'restart');
   const info = lease.instance as InstanceInfo;
-  if (info.state !== 'running')
-    return instanceView(m, lease, {
-      message: `${name} is ${info.state}; restart it once it runs.`,
-    });
+  if (info.state !== 'running') return notRunning(m, lease);
+  if (info.step !== null && !isStale(lease)) throw instanceBusy(name, info.step);
 
   const names = o.service === undefined ? services : [o.service];
   // a service whose repository this instance has no folder for could not start again: refused
@@ -651,9 +715,41 @@ async function restart(
   const spawned: Record<string, number> = {};
   // the service being started when a failure came
   let starting: string | undefined;
-  const record = () =>
-    ctx.registry.patchLease(id, { pids: { ...pids }, signatures: { ...signatures } });
-  ctx.registry.patchInstance(id, { step: `Restarting ${o.service ?? 'the stack'}` });
+
+  // the step is taken in one update, so of two restarts at once the second is busy; a step whose
+  // command is gone is taken over
+  const step = `Restarting ${o.service ?? 'the stack'}`;
+  const me = thisProcess();
+  const taken = ctx.registry.patchInstanceIf(
+    id,
+    (i) => i.state === 'running' && (i.step === null || sameStep(i, info)),
+    { instance: { step, stepBy: me } },
+  );
+  if (!taken) {
+    const now = ctx.registry.instanceLease(m.project, name);
+    if (!now) throw instanceNotFound(m.project, name);
+    if (now.instance?.state !== 'running') return notRunning(m, now);
+    throw instanceBusy(name, now.instance.step ?? step);
+  }
+  // set when a down took the instance meanwhile: the lease is the down's from then on
+  let stoppedMeanwhile = false;
+  /** Every write of this restart: one update that holds only while its step is still set. */
+  const write = (patch: InstancePatch): Lease => {
+    const l = ctx.registry.patchInstanceIf(
+      id,
+      (i) =>
+        i.state === 'running' &&
+        i.step === step &&
+        i.stepBy?.pid === me.pid &&
+        i.stepBy?.started === me.started,
+      patch,
+    );
+    if (l) return l;
+    stoppedMeanwhile = true;
+    throw stoppingMeanwhile(name, 'restart');
+  };
+  const record = () => write({ pids: { ...pids }, signatures: { ...signatures } });
+  let done: Lease;
   try {
     const running = Object.fromEntries(
       names.filter((s) => pids[s] !== undefined).map((s) => [s, pids[s]]),
@@ -697,29 +793,56 @@ async function restart(
     });
     Object.assign(pids, result.pids);
     Object.assign(signatures, result.signatures ?? {});
-    record();
+    done = write({
+      pids: { ...pids },
+      signatures: { ...signatures },
+      instance: { state: 'running', step: null, stepBy: null },
+      touchHours: info.idleHours,
+    });
   } catch (err) {
     await dropSpawned(ctx, { m, info, env, spawned, signatures });
-    for (const service of Object.keys(spawned)) {
-      delete pids[service];
-      delete signatures[service];
+    if (!stoppedMeanwhile) {
+      for (const service of Object.keys(spawned)) {
+        delete pids[service];
+        delete signatures[service];
+      }
+      try {
+        write({
+          pids: { ...pids },
+          signatures: { ...signatures },
+          instance: { step: null, stepBy: null },
+        });
+      } catch {
+        // a down took it meanwhile (said below), or the record failed: the failure is what is said
+      }
     }
-    try {
-      record();
-      ctx.registry.patchInstance(id, { step: null });
-    } catch {
-      // the lease is gone (a down ran meanwhile): nothing is left to record
+    // a down has the instance now: nothing is recorded, and that is what is said
+    if (stoppedMeanwhile) {
+      if (err instanceof WorkkitError && err.code === 'INSTANCE_STOPPING') throw err;
+      throw stoppingMeanwhile(name, 'restart');
     }
     throw restartFailed(name, starting ?? o.service ?? null, names, err);
   }
-  ctx.registry.patchInstance(id, { state: 'running', step: null });
-  ctx.registry.touch(id, info.idleHours);
-  const restarted = ctx.registry.instanceLease(m.project, name) ?? lease;
-  return instanceView(m, restarted, {
+  return instanceView(m, done, {
     message: `${name} restarted ${names.join(', ')} on slot ${slot}.`,
     healthy: Object.fromEntries(names.map((service) => [service, true])),
   });
 }
+
+/** A restart of an instance that is not running: the instance as it is. */
+const notRunning = (m: Manifest, lease: Lease): InstanceView => {
+  const info = lease.instance as InstanceInfo;
+  return instanceView(m, lease, {
+    message: `${info.name} is ${info.state}; restart it once it runs.`,
+  });
+};
+
+/** INSTANCE_BUSY: another command is at `step` on the instance now. */
+const instanceBusy = (name: string, step: string) =>
+  new WorkkitError('INSTANCE_BUSY', `${name} is busy: ${step}; try again once that is done`, {
+    instance: name,
+    step,
+  });
 
 /**
  * RESTART_FAILED for `err`, naming the service that did not come back (null when the failure came
@@ -775,9 +898,10 @@ export interface StackDownResult {
   instance: string;
   stopped: boolean;
   slot: number | null;
-  /** the slot whose data was removed */
+  /** the slot whose data was removed; null when no purge ran */
   purged: number | null;
-  purgeSkipped?: string;
+  /** why a purge asked for did not run; null when it ran or was not asked for */
+  purgeSkipped: string | null;
   message: string;
 }
 
@@ -804,15 +928,31 @@ async function down(
   const name = o.instance;
   checkInstanceName(name);
   const lease = ctx.registry.instanceLease(m.project, name);
-  if (!lease) return purgeLastSlot(ctx, name, Boolean(o.purge), base);
+  if (!lease) return purgeInstanceLastSlot(ctx, name, Boolean(o.purge), base);
   const slot = lease.value as number;
+  // the stop is recorded first, in one update, so an up or a restart running meanwhile writes
+  // nothing more and stops what it spawns; a command killed part way is taken over
+  let stopping: Lease;
+  try {
+    stopping = ctx.registry.patchInstance(lease.id, {
+      state: 'stopping',
+      step: 'Stopping',
+      stepBy: thisProcess(),
+    });
+  } catch (err) {
+    // another down released it meanwhile
+    if (err instanceof WorkkitError && err.code === 'LEASE_NOT_FOUND')
+      return purgeInstanceLastSlot(ctx, name, Boolean(o.purge), base);
+    throw err;
+  }
   let purged: number | null = null;
   try {
-    const stopping = ctx.registry.patchInstance(lease.id, { state: 'stopping', step: 'Stopping' });
     const env = instanceEnv(m, stopping, base);
     await stopInstance(ctx, stopping, env);
     if (o.purge) {
-      ctx.registry.patchInstance(lease.id, { step: `Clearing slot ${slot}` });
+      ctx.registry.patchInstanceIf(lease.id, () => true, {
+        instance: { step: `Clearing slot ${slot}` },
+      });
       purgeSlot(ctx, { slot, at: stopping.instance as InstanceInfo, env, log: ctx.log });
       ctx.registry.clearSlotUse(m.project, slot, instanceEffort(name));
       purged = slot;
@@ -825,6 +965,7 @@ async function down(
     stopped: true,
     slot,
     purged,
+    purgeSkipped: null,
     message: `${name} stopped; slot ${slot} is free.${purgedSentence(purged)}`,
   };
 }
@@ -832,20 +973,27 @@ async function down(
 const purgedSentence = (purged: number | null) =>
   purged === null ? '' : ` Its data on slot ${purged} was removed.`;
 
-/** `down` of an instance with no lease: with `purge`, the slot it last used, when free and quiet. */
-async function purgeLastSlot(
+/**
+ * `down` of an instance with no lease: with `purge`, the slot it last used, when free and quiet.
+ * The slot is held for the instance while it is purged, taken in one update as `up` takes one, so
+ * no start lands on it meanwhile; it is released after.
+ */
+async function purgeInstanceLastSlot(
   ctx: Ctx,
   name: string,
   purge: boolean,
   base: NodeJS.ProcessEnv,
 ): Promise<StackDownResult> {
   const m = ctx.manifest;
-  const result = (slot: number | null, o: { purged?: number; skipped?: string } = {}) => ({
+  const result = (
+    slot: number | null,
+    o: { purged?: number; skipped?: string } = {},
+  ): StackDownResult => ({
     instance: name,
     stopped: false,
     slot,
     purged: o.purged ?? null,
-    ...(o.skipped === undefined ? {} : { purgeSkipped: o.skipped }),
+    purgeSkipped: o.skipped ?? null,
     message: `${name} was not running.${purgedSentence(o.purged ?? null)}`,
   });
   if (!purge) return result(null);
@@ -855,13 +1003,26 @@ async function purgeLastSlot(
   );
   if (!use) return result(null, { skipped: `${name} left no data on any slot` });
   const slot = use.slot;
-  if (ctx.registry.leases({ project: m.project, kind: 'slot' }).some((l) => l.value === slot))
-    return result(slot, { skipped: `slot ${slot} is held now` });
-  const ports = portsForSlot(m, slot);
-  if (await anyPortAnswers(ports)) return result(slot, { skipped: `slot ${slot}'s ports answer` });
   const at = { root: use.root ?? ctx.repoRoot, repos: use.repos ?? {} };
-  const vars = slotVars(m, { slot, ports, worktree: at.root, repos: at.repos });
-  purgeSlot(ctx, { slot, at, env: { ...base, ...vars }, log: ctx.log });
-  ctx.registry.clearSlotUse(m.project, slot, by);
-  return result(slot, { purged: slot });
+  const held = ctx.registry.holdSlotForInstance(m.project, m, ctx.owner, slot, {
+    name,
+    ...at,
+    stateDir: use.stateDir ?? join(ctx.home, 'instances', m.project, name),
+    state: 'stopping',
+    step: `Clearing slot ${slot}`,
+    stepBy: thisProcess(),
+    idleHours: m.expiry.slotHours,
+  });
+  if (!held) return result(slot, { skipped: `slot ${slot} is held now` });
+  try {
+    const ports = portsForSlot(m, slot);
+    if (await anyPortAnswers(ports))
+      return result(slot, { skipped: `slot ${slot}'s ports answer` });
+    const vars = slotVars(m, { slot, ports, worktree: at.root, repos: at.repos });
+    purgeSlot(ctx, { slot, at, env: { ...base, ...vars }, log: ctx.log });
+    ctx.registry.clearSlotUse(m.project, slot, by);
+    return result(slot, { purged: slot });
+  } finally {
+    ctx.registry.release(held.id);
+  }
 }

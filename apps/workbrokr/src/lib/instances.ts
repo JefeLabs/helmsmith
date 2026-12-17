@@ -6,7 +6,9 @@ import {
   isAlive,
   type Lease,
   type Manifest,
+  pidSignature,
   runRefresh,
+  type StepBy,
   serviceModes,
   slotVars,
   WorkkitError,
@@ -19,6 +21,8 @@ export interface InstanceView {
   project: string;
   state: InstanceState;
   step: string | null;
+  /** the command doing the step is gone (killed part way): `up` or `down` recovers it */
+  stale: boolean;
   slot: number;
   services: {
     name: string;
@@ -108,6 +112,7 @@ export function instanceView(
     project: lease.project,
     state: info.state,
     step: info.step,
+    stale: isStale(lease),
     slot: lease.value as number,
     services: stackServices(m).map((name) => ({
       name,
@@ -164,13 +169,35 @@ export function purgeSlot(
     const purge = m.services[service].purge;
     if (!purge) continue;
     o.log(`slot ${o.slot}: purging ${service}`);
-    runRefresh([purge], serviceFolder(m, o.at, service), o.log, o.env);
+    // a service moved into a repository the instance has no folder for is purged from the root
+    runRefresh([purge], recordedFolder(m, o.at, service), o.log, o.env);
     purged.push(service);
   }
   return purged;
 }
 
-/** A `starting` lease whose starting process is gone. */
-export function isDeadStart(lease: Lease): boolean {
-  return lease.instance?.state === 'starting' && !isAlive(lease.owner.pid);
+let self: StepBy | undefined;
+
+/** This `work` process, as a step records the process doing it. */
+export function thisProcess(): StepBy {
+  self ??= { pid: process.pid, started: pidSignature(process.pid) };
+  return self;
+}
+
+/**
+ * The instance's step belongs to a command that is gone (killed part way): its recorded process
+ * is dead, or its pid is now another process's. A step recorded with no process (a `starting`
+ * lease from before steps recorded one) is judged by the lease's owner.
+ */
+export function isStale(lease: Lease): boolean {
+  const info = lease.instance;
+  if (!info || info.step === null) return false;
+  const by =
+    info.stepBy ?? (info.state === 'starting' ? { pid: lease.owner.pid, started: '' } : null);
+  if (!by) return false;
+  if (!isAlive(by.pid)) return true;
+  if (by.started === '') return false;
+  // a start time `ps` could not read is no proof the command is gone
+  const now = pidSignature(by.pid);
+  return now !== '' && now !== by.started;
 }

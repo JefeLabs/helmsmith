@@ -108,7 +108,15 @@ export interface InstanceInfo {
   state: InstanceState;
   /** what a start, restart or stop is doing now, as a sentence; null when idle */
   step: string | null;
+  /** the `work` process doing the step; when it is gone, the step is stale */
+  stepBy?: StepBy | null;
   idleHours: number;
+}
+
+/** A process: its pid and its start time as `ps` prints it, so a reused pid is told apart. */
+export interface StepBy {
+  pid: number;
+  started: string;
 }
 
 /** Who used a slot last, so its purge commands run only when it is someone else's turn. */
@@ -121,6 +129,8 @@ export interface SlotUse {
   /** an instance's folders, where its purge commands run */
   root?: string;
   repos?: Record<string, string>;
+  /** an instance's state folder */
+  stateDir?: string;
 }
 
 export interface Lease {

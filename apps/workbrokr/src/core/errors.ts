@@ -77,6 +77,10 @@ export type ErrorCode =
   | 'SECRET_MISSING'
   /** No stack instance of that name is recorded. */
   | 'INSTANCE_NOT_FOUND'
+  /** A `work stack down` stopped the instance while an up or a restart of it ran; that one stopped what it had started. */
+  | 'INSTANCE_STOPPING'
+  /** Another command (a restart) is at work on the instance now. */
+  | 'INSTANCE_BUSY'
   /** A malformed call (an unknown or missing option): the caller's mistake, exit 1 as commander's own. */
   | 'USAGE'
   | 'INTERNAL';
@@ -120,6 +124,8 @@ const REFUSALS = new Set<ErrorCode>([
   'REPO_MISSING',
   'SECRET_MISSING',
   'INSTANCE_NOT_FOUND',
+  'INSTANCE_STOPPING',
+  'INSTANCE_BUSY',
 ]);
 
 /** 2 = refused (a rule said no), 1 = something broke. */

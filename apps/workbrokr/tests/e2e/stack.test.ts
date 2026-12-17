@@ -12,11 +12,13 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { type Lease, type RegistryFile, registryFile } from '../../src/core/index.js';
+import { type Lease, pidSignature, type RegistryFile, registryFile } from '../../src/core/index.js';
 import { gitIn, unitCopies } from '../../src/core/testing/index.js';
 import { APP_ROOT, makeHome, runCli, spawnCli } from './helpers.js';
 
 const FIXTURE = join(APP_ROOT, 'tests', 'e2e', 'fixtures', 'stack');
+const CONTRACT = join(APP_ROOT, 'tests', 'e2e', 'fixtures', 'contract');
+const keysOf = (o: object) => Object.keys(o).sort();
 // made up: no real secret is ever read by these tests
 const SECRET = 'sk_test_e2e_0123456789abcdef';
 const NAMES = ['unit-a-branch', 'unit-b-branch', 'unit-c-branch', 'unit-d-branch'];
@@ -126,15 +128,19 @@ describe('work stack through the bin', () => {
       await cli(['stack', 'down', '--instance', name, '--purge', '--json'], {
         cwd: main.meta,
       }).catch(() => undefined);
-    // what a failed down left running is stopped here, so no later run finds its ports taken
-    for (const name of NAMES)
-      for (const pid of Object.values(leaseOf(name)?.pids ?? {})) {
+    // what a failed down left running is stopped here, so no later run finds its ports taken;
+    // only a process still the one recorded, never a reused pid
+    for (const name of NAMES) {
+      const lease = leaseOf(name);
+      for (const [service, pid] of Object.entries(lease?.pids ?? {})) {
+        if (!alive(pid) || pidSignature(pid) !== lease?.signatures?.[service]) continue;
         try {
           process.kill(-pid, 'SIGKILL');
         } catch {
           // gone already
         }
       }
+    }
     cleanHome();
     rmSync(base, { recursive: true, force: true });
   });
@@ -234,10 +240,18 @@ describe('work stack through the bin', () => {
       ['api', true],
       ['web', true],
     ]);
-    // `work status` shows the instance's lease by its name
+    // the JSON a caller reads: the contract fixture's keys, no more and no fewer
+    const contract = JSON.parse(readFileSync(join(CONTRACT, 'instance-status.json'), 'utf8'));
+    expect(keysOf(status)).toEqual(keysOf(contract));
+    expect(keysOf(status.instances[0])).toEqual(keysOf(contract.instances[0]));
+    expect(keysOf(status.instances[0].services[0])).toEqual(
+      keysOf(contract.instances[0].services[0]),
+    );
+    expect(status.instances[0].stale).toBe(false);
+    // `work status` shows the instance's lease by its name, in the VALUE column after KIND `slot`
     const person = await cli(['status'], { cwd: main.meta });
     expect(person.code, person.stderr).toBe(0);
-    expect(person.stdout).toContain('slot 1 unit-a-branch');
+    expect(person.stdout).toMatch(/^slot {7}1 unit-a-branch /m);
 
     const before = leaseOf('unit-a-branch')?.pids ?? {};
     const r = await cli(
@@ -294,7 +308,12 @@ describe('work stack through the bin', () => {
       cwd: copyA.meta,
     });
     expect(d.code, d.stderr).toBe(0);
-    expect(JSON.parse(d.stdout)).toMatchObject({ stopped: true, slot: 1, purged: 1 });
+    expect(JSON.parse(d.stdout)).toMatchObject({
+      stopped: true,
+      slot: 1,
+      purged: 1,
+      purgeSkipped: null,
+    });
     expect(readFileSync(join(PROOF_DIR, 'purged'), 'utf8')).toBe('shop-e2e-s1\n');
     expect(await answers('http://127.0.0.1:47901/')).toBe(false);
     const s = await cli(['stack', 'status', '--instance', 'unit-a-branch', '--json'], {
@@ -384,6 +403,7 @@ describe('work stack through the bin', () => {
       stopped: true,
       slot: 2,
       purged: null,
+      purgeSkipped: null,
       message: 'unit-b-branch stopped; slot 2 is free.',
     });
     expect(readFileSync(join(PROOF_DIR, 'purged'), 'utf8')).toBe('shop-e2e-s1\n');

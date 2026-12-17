@@ -38,6 +38,15 @@ export const INSTANCE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** An instance's idle time is in (0, MAX_IDLE_HOURS] hours. */
 export const MAX_IDLE_HOURS = 168;
 
+/** What `Registry.patchInstanceIf` writes in its one update. */
+export interface InstancePatch {
+  instance?: Partial<Omit<InstanceInfo, 'name'>>;
+  pids?: Record<string, number>;
+  signatures?: Record<string, string>;
+  /** touch the lease: it expires this many hours from now */
+  touchHours?: number;
+}
+
 /** The lowest slot of `project` that no lease holds, is not reserved and is not in `exclude`. */
 function freeSlot(
   r: RegistryFile,
@@ -346,6 +355,76 @@ export class Registry {
     });
   }
 
+  /**
+   * In one read and write, and only while `holds(instance)` is true: sets the instance fields,
+   * pids and signatures given, and touches it for `touchHours`. Returns the lease, or undefined
+   * (nothing written) when the lease is gone or `holds` says no.
+   */
+  patchInstanceIf(
+    leaseId: string,
+    holds: (info: InstanceInfo) => boolean,
+    patch: InstancePatch,
+  ): Lease | undefined {
+    return this.update((r) => {
+      const l = r.leases.find((x) => x.id === leaseId);
+      if (!l?.instance || !holds(l.instance)) return undefined;
+      if (patch.instance) l.instance = { ...l.instance, ...patch.instance };
+      if (patch.pids) l.pids = patch.pids;
+      if (patch.signatures) l.signatures = patch.signatures;
+      if (patch.touchHours !== undefined) this.touchLease(l, patch.touchHours);
+      return l;
+    });
+  }
+
+  /**
+   * Releases an instance's lease in one read and write, only while `holds(instance)` is true.
+   * Returns whether it did; false (nothing written) when the lease is gone or `holds` says no.
+   */
+  releaseInstanceIf(leaseId: string, holds: (info: InstanceInfo) => boolean): boolean {
+    return this.update((r) => {
+      const i = r.leases.findIndex((x) => x.id === leaseId);
+      const info = r.leases[i]?.instance;
+      if (!info || !holds(info)) return false;
+      r.leases.splice(i, 1);
+      return true;
+    });
+  }
+
+  /**
+   * A lease of `slot` itself for the instance `info.name`, in one read and write: undefined when
+   * any lease holds that slot, or the instance holds one already.
+   */
+  holdSlotForInstance(
+    project: string,
+    m: Manifest,
+    owner: Owner,
+    slot: number,
+    info: InstanceInfo,
+  ): Lease | undefined {
+    return this.update((r) => {
+      const taken = r.leases.some(
+        (l) =>
+          l.project === project &&
+          ((l.kind === 'slot' && l.value === slot) || l.instance?.name === info.name),
+      );
+      if (taken) return undefined;
+      const lease: Lease = {
+        ...this.lease(
+          project,
+          'slot',
+          slot,
+          owner,
+          instanceEffort(info.name),
+          info.idleHours,
+          portsForSlot(m, slot),
+        ),
+        instance: info,
+      };
+      r.leases.push(lease);
+      return lease;
+    });
+  }
+
   /** Replaces the (project, slot) entry; returns the one it replaced. */
   recordSlotUse(use: SlotUse): SlotUse | undefined {
     return this.update((r) => {
@@ -419,10 +498,14 @@ export class Registry {
     this.update((r) => {
       const l = r.leases.find((x) => x.id === leaseId);
       if (!l) throw new WorkkitError('LEASE_NOT_FOUND', leaseId);
-      const now = this.now();
-      l.touched = now.toISOString();
-      l.expires = new Date(now.getTime() + hours * 3_600_000).toISOString();
+      this.touchLease(l, hours);
     });
+  }
+
+  private touchLease(l: Lease, hours: number): void {
+    const now = this.now();
+    l.touched = now.toISOString();
+    l.expires = new Date(now.getTime() + hours * 3_600_000).toISOString();
   }
 
   patchLease(leaseId: string, patch: Partial<Lease>): void {
