@@ -19,6 +19,8 @@ import { APP_ROOT, makeHome, runCli, spawnCli } from './helpers.js';
 const FIXTURE = join(APP_ROOT, 'tests', 'e2e', 'fixtures', 'stack');
 const CONTRACT = join(APP_ROOT, 'tests', 'e2e', 'fixtures', 'contract');
 const keysOf = (o: object) => Object.keys(o).sort();
+/** A contract fixture: the JSON a caller reads, with made-up values. */
+const readContract = (file: string) => JSON.parse(readFileSync(join(CONTRACT, file), 'utf8'));
 // made up: no real secret is ever read by these tests
 const SECRET = 'sk_test_e2e_0123456789abcdef';
 const NAMES = ['unit-a-branch', 'unit-b-branch', 'unit-c-branch', 'unit-d-branch'];
@@ -160,6 +162,13 @@ describe('work stack through the bin', () => {
     );
     expect(json.code, json.stderr).toBe(0);
     const d = JSON.parse(json.stdout);
+    // the JSON a caller reads: the contract fixture's keys, no more and no fewer
+    const contract = readContract('stack-describe.json');
+    expect(keysOf(d)).toEqual(keysOf(contract));
+    expect(keysOf(d.repositories[0])).toEqual(keysOf(contract.repositories[0]));
+    expect(keysOf(d.services[0])).toEqual(keysOf(contract.services[0]));
+    expect(keysOf(d.browser)).toEqual(keysOf(contract.browser));
+    expect(keysOf(d.slots)).toEqual(keysOf(contract.slots));
     expect(d).toMatchObject({
       project: 'shop-e2e',
       root: realpathSync(copyA.meta),
@@ -241,7 +250,7 @@ describe('work stack through the bin', () => {
       ['web', true],
     ]);
     // the JSON a caller reads: the contract fixture's keys, no more and no fewer
-    const contract = JSON.parse(readFileSync(join(CONTRACT, 'instance-status.json'), 'utf8'));
+    const contract = readContract('instance-status.json');
     expect(keysOf(status)).toEqual(keysOf(contract));
     expect(keysOf(status.instances[0])).toEqual(keysOf(contract.instances[0]));
     expect(keysOf(status.instances[0].services[0])).toEqual(
@@ -308,7 +317,9 @@ describe('work stack through the bin', () => {
       cwd: copyA.meta,
     });
     expect(d.code, d.stderr).toBe(0);
-    expect(JSON.parse(d.stdout)).toMatchObject({
+    const down = JSON.parse(d.stdout);
+    expect(keysOf(down)).toEqual(keysOf(readContract('stack-down-purge.json')));
+    expect(down).toMatchObject({
       stopped: true,
       slot: 1,
       purged: 1,
@@ -357,6 +368,15 @@ describe('work stack through the bin', () => {
     }
     expect(leaseOf('unit-d-branch')?.instance?.state).toBe('starting');
     expect(alive(dbPid)).toBe(true);
+    // a reap would stop it now: the start's command is gone
+    const dry = await cli(['stack', 'reap', '--dry-run', '--json'], { cwd: copyA.meta });
+    expect(dry.code, dry.stderr).toBe(0);
+    const reap = JSON.parse(dry.stdout);
+    const contract = readContract('stack-reap.json');
+    expect(keysOf(reap)).toEqual(keysOf(contract));
+    expect(reap.reaped.map((x: { instance: string }) => x.instance)).toEqual(['unit-d-branch']);
+    expect(keysOf(reap.reaped[0])).toEqual(keysOf(contract.reaped[0]));
+    expect(reap.reaped[0]).toMatchObject({ slot: 1, reason: 'start-died' });
 
     const r = await up('unit-d-branch', copyA, { stateDir: stateD });
     expect(r.code, r.stderr).toBe(0);
@@ -418,6 +438,7 @@ describe('work stack through the bin', () => {
       cwd: copyB.meta,
     });
     expect(d.code, d.stderr).toBe(0);
+    expect(keysOf(JSON.parse(d.stdout))).toEqual(keysOf(readContract('stack-down.json')));
     expect(JSON.parse(d.stdout)).toEqual({
       instance: 'unit-b-branch',
       stopped: true,

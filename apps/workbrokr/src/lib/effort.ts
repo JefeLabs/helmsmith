@@ -252,7 +252,7 @@ async function claimFreeSlot(ctx: Ctx, effortId: string, warnings: string[]): Pr
  * When an instance used `slot` last, its stack services' purge, as `work stack up` clears a slot
  * someone else left: in the folders the instance ran from, with the slot's variables. A folder
  * that is gone (an agent's copy removed since) is the main checkout's own: its sibling for a
- * repository, else the main checkout. A failing purge throws.
+ * repository, else the main checkout. A failing purge throws SLOT_PURGE_FAILED.
  */
 function purgeInstanceLeftovers(ctx: Ctx, slot: number): void {
   const m = ctx.manifest;
@@ -291,8 +291,20 @@ function purgeInstanceLeftovers(ctx: Ctx, slot: number): void {
   try {
     purgeSlot(ctx, { slot, at: { root, repos }, env: { ...process.env, ...vars }, log });
   } catch (err) {
-    throw masker.error(err);
+    throw slotPurgeFailed(slot, instance, masker.error(err));
   }
+}
+
+/** SLOT_PURGE_FAILED for `err`: names the slot, the instance that left it and the way out, and keeps the failure's own code and details. */
+function slotPurgeFailed(slot: number, instance: string, err: unknown): WorkkitError {
+  const cause = err instanceof WorkkitError ? err.code : 'INTERNAL';
+  const details = err instanceof WorkkitError ? err.details : undefined;
+  const why = err instanceof Error ? err.message : String(err);
+  return new WorkkitError(
+    'SLOT_PURGE_FAILED',
+    `slot ${slot}: clearing what instance ${instance} left failed (${cause}: ${why}); fix its cause and start again, or run \`work stack down --instance ${instance} --purge\` from the stack repository`,
+    { ...details, slot, instance, cause },
+  );
 }
 
 // ── start ────────────────────────────────────────────────────────────────────

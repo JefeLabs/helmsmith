@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   currentOwner,
   ensureExcluded,
+  exitCodeFor,
   Git,
   Registry,
   type RegistryFile,
@@ -1838,9 +1839,18 @@ describe('database reset: --reset-db, seed after a reset, purge at retire', () =
       }),
     };
     ctx.registry.recordSlotUse({ project: 'demo', slot: 1, by: 'instance:x', at: 'T' });
-    await expect(
-      startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' }),
-    ).rejects.toThrow();
+    const err = await startEffort(ctx, {
+      area: 'shop/cart',
+      type: 'feature',
+      mode: 'fullstack',
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(WorkkitError);
+    const { code, message, details } = err as WorkkitError;
+    expect([code, exitCodeFor(code)]).toEqual(['SLOT_PURGE_FAILED', 1]);
+    expect(details).toMatchObject({ slot: 1, instance: 'x', cause: 'INTERNAL' });
+    expect(message).toBe(
+      'slot 1: clearing what instance x left failed (INTERNAL: refresh command failed (3): exit 3); fix its cause and start again, or run `work stack down --instance x --purge` from the stack repository',
+    );
     expect(ctx.registry.leases()).toEqual([]);
     expect(ctx.registry.slotUse('demo', 1)).toMatchObject({ by: 'instance:x' });
     expect(mark('started')).toBe(false);

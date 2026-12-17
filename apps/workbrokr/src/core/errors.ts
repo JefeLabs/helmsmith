@@ -81,6 +81,12 @@ export type ErrorCode =
   | 'INSTANCE_STOPPING'
   /** Another command (a restart) is at work on the instance now. */
   | 'INSTANCE_BUSY'
+  /**
+   * An effort's start could not clear what an instance left on the slot it took: `slot`,
+   * `instance` and `cause` (the purge's own code) in its details; the slot is freed, its record
+   * kept. Exit 1.
+   */
+  | 'SLOT_PURGE_FAILED'
   /** A malformed call (an unknown or missing option): the caller's mistake, exit 1 as commander's own. */
   | 'USAGE'
   | 'INTERNAL';

@@ -1,0 +1,8 @@
+{
+  "instance": "unit-a-branch",
+  "stopped": true,
+  "slot": 3,
+  "purged": 3,
+  "purgeSkipped": null,
+  "message": "unit-a-branch stopped; slot 3 is free. Its data on slot 3 was removed."
+}

@@ -29,6 +29,9 @@ describe('WorkkitError', () => {
       expect(exitCodeFor(code)).toBe(2);
     },
   );
+  it("exits 1 for an effort start whose purge of an instance's leftovers failed, SLOT_PURGE_FAILED", () => {
+    expect(exitCodeFor('SLOT_PURGE_FAILED')).toBe(1);
+  });
   it('exits 1 for a removal that failed part way, REMOVAL_FAILED: no rule said no', () => {
     expect(exitCodeFor('REMOVAL_FAILED')).toBe(1);
   });
