@@ -1,0 +1,317 @@
+//! What the check runs after a verdict, and the pieces of its command line
+//! and of git's answers it reads. Running the commands is `main.rs`'s.
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::path::PathBuf;
+
+use crate::set::{owner, Config, FullReason, LayoutRule, Verdict, Workspace};
+
+/// Every command ran and passed, and no lint count rose.
+pub const EXIT_CLEAN: u8 = 0;
+/// A command failed or a lint count rose.
+pub const EXIT_FAILED: u8 = 1;
+/// The check could not read its inputs or its arguments.
+pub const EXIT_TOOL: u8 = 2;
+/// The change asks for the full check; nothing was run.
+pub const EXIT_FULL: u8 = 3;
+
+/// The lints the full check keeps as counted warnings, as it gives them;
+/// every other lint denies.
+const COUNTED_LINTS: [&str; 6] = [
+    "--force-warn=clippy::unwrap_used",
+    "--force-warn=clippy::expect_used",
+    "--force-warn=clippy::missing_errors_doc",
+    "--force-warn=clippy::too_many_lines",
+    "--force-warn=clippy::cognitive_complexity",
+    "--force-warn=clippy::cast_possible_wrap",
+];
+
+/// The protocol's check of the web side's generated types, which no test
+/// runs: every check runs it last.
+const PROTOCOL_CHECK: [&str; 6] = ["run", "-q", "-p", "contractgen", "--", "check"];
+
+/// One command to run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandLine {
+    pub program: String,
+    pub args: Vec<String>,
+}
+
+impl CommandLine {
+    fn cargo<'a>(args: impl IntoIterator<Item = &'a str>) -> Self {
+        Self {
+            program: "cargo".to_owned(),
+            args: args.into_iter().map(String::from).collect(),
+        }
+    }
+
+    /// Whether this is the clippy run, whose output the lint counts read.
+    #[must_use]
+    pub fn is_clippy(&self) -> bool {
+        self.args.first().is_some_and(|arg| arg == "clippy")
+    }
+}
+
+impl fmt::Display for CommandLine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.program)?;
+        for arg in &self.args {
+            write!(f, " {arg}")?;
+        }
+        Ok(())
+    }
+}
+
+/// The commands a check after `verdict` runs, in order: `cargo fmt`; the
+/// selected crates' tests and clippy, each in one cargo run so it builds
+/// once; each always-run test whose package is not selected (a selected
+/// package's run holds it); the protocol's check. A full verdict plans
+/// nothing: the caller says the full check is needed.
+#[must_use]
+pub fn plan_commands(verdict: &Verdict, config: &Config) -> Vec<CommandLine> {
+    let selected = match verdict {
+        Verdict::Full(_) => return Vec::new(),
+        Verdict::Crates(crates) => crates.clone(),
+        Verdict::Nothing => BTreeSet::new(),
+    };
+    let mut commands = vec![CommandLine::cargo(["fmt", "--all", "--check"])];
+    // With no `-p`, cargo would run every crate.
+    if !selected.is_empty() {
+        let packages: Vec<&str> = selected
+            .iter()
+            .flat_map(|name| ["-p", name.as_str()])
+            .collect();
+        commands.push(CommandLine::cargo(
+            ["test"]
+                .into_iter()
+                .chain(packages.iter().copied())
+                .chain(["--no-fail-fast"]),
+        ));
+        commands.push(CommandLine::cargo(
+            ["clippy"]
+                .into_iter()
+                .chain(packages.iter().copied())
+                .chain([
+                    "--all-targets",
+                    "--message-format=short",
+                    "--",
+                    "-D",
+                    "warnings",
+                ])
+                .chain(COUNTED_LINTS),
+        ));
+    }
+    for target in config
+        .always
+        .iter()
+        .filter(|target| !selected.contains(&target.package))
+    {
+        let mut args = vec!["test", "-p", target.package.as_str()];
+        if let Some(test) = &target.test {
+            args.extend(["--test", test.as_str()]);
+        }
+        if !target.filters.is_empty() {
+            args.push("--");
+            args.extend(target.filters.iter().map(String::as_str));
+        }
+        commands.push(CommandLine::cargo(args));
+    }
+    commands.push(CommandLine::cargo(PROTOCOL_CHECK));
+    commands
+}
+
+impl fmt::Display for FullReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Lock => write!(f, "Cargo.lock changed"),
+            Self::WorkspaceManifest => write!(f, "the root Cargo.toml changed"),
+            Self::BuildScript(path) => write!(f, "the build script {} changed", path.display()),
+            Self::Toolchain => write!(f, "the toolchain file changed"),
+            Self::CargoConfig => write!(f, "a Cargo config changed"),
+            Self::CheckTool => write!(f, "the check tool itself changed"),
+            Self::UnknownFile(path) => write!(
+                f,
+                "{} is outside every crate, and no reader or ignore pattern names it",
+                path.display()
+            ),
+        }
+    }
+}
+
+/// The files of `git diff --name-only -z`.
+#[must_use]
+pub fn changed_files(name_only: &str) -> Vec<PathBuf> {
+    name_only
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// The renamed files of `git diff -M --name-status -z`, as `(from, to)`.
+#[must_use]
+pub fn renamed_files(name_status: &str) -> Vec<(PathBuf, PathBuf)> {
+    let mut fields = name_status.split('\0').filter(|field| !field.is_empty());
+    let mut renames = Vec::new();
+    while let Some(status) = fields.next() {
+        // A rename or a copy names two paths; every other status one.
+        if status.starts_with('R') || status.starts_with('C') {
+            let (Some(from), Some(to)) = (fields.next(), fields.next()) else {
+                break;
+            };
+            if status.starts_with('R') {
+                renames.push((PathBuf::from(from), PathBuf::from(to)));
+            }
+        } else {
+            fields.next();
+        }
+    }
+    renames
+}
+
+/// The crates of a move: for each renamed file whose crate at the base
+/// (`at_base`: each crate's folder and name then) is not its crate now, both
+/// crates. Every other crate is judged alone.
+#[must_use]
+pub fn moved_crates(
+    renames: &[(PathBuf, PathBuf)],
+    at_base: &[(PathBuf, String)],
+    ws: &Workspace,
+) -> BTreeSet<String> {
+    let mut moved = BTreeSet::new();
+    for (from, to) in renames {
+        let left = at_base
+            .iter()
+            .filter(|(dir, _)| from.starts_with(dir))
+            .max_by_key(|(dir, _)| dir.components().count())
+            .map(|(_, name)| name.as_str());
+        let joined = owner(ws, to).map(|krate| krate.name.as_str());
+        if left != joined {
+            moved.extend(left.into_iter().chain(joined).map(String::from));
+        }
+    }
+    moved
+}
+
+/// The folders `workspace.members` lists in a root `Cargo.toml`. A pattern
+/// cannot be read without the files it matched: it is left out, so its
+/// crates are judged alone.
+#[must_use]
+pub fn workspace_members(manifest: &str) -> Vec<PathBuf> {
+    let Ok(value) = toml::from_str::<toml::Value>(manifest) else {
+        return Vec::new();
+    };
+    value
+        .get("workspace")
+        .and_then(|workspace| workspace.get("members"))
+        .and_then(toml::Value::as_array)
+        .map(|members| {
+            members
+                .iter()
+                .filter_map(toml::Value::as_str)
+                .filter(|member| !member.contains(['*', '?', '[']))
+                .map(PathBuf::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The `[package]` name of a crate's `Cargo.toml`.
+#[must_use]
+pub fn package_name(manifest: &str) -> Option<String> {
+    let value = toml::from_str::<toml::Value>(manifest).ok()?;
+    value
+        .get("package")?
+        .get("name")?
+        .as_str()
+        .map(String::from)
+}
+
+/// What the check is asked to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// Print the verdict and the commands it plans.
+    Print,
+    /// Run them and judge the lint counts.
+    Run,
+}
+
+/// The check's arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Args {
+    pub action: Action,
+    /// The revision the change is measured from.
+    pub base: String,
+    pub layout: LayoutRule,
+    /// The lint baselines file; `run` needs one.
+    pub baselines: Option<PathBuf>,
+    /// After a clean run, write the measured counts into the baselines.
+    pub write_baselines: bool,
+}
+
+/// How the check is called.
+pub const USAGE: &str = "usage: affected print --base <rev> [--layout-changes full|affected]\n       \
+     affected run --base <rev> --baselines <file> [--layout-changes full|affected] [--write-baselines]";
+
+/// Reads the arguments after the program's name.
+///
+/// # Errors
+///
+/// What is wrong with them, in a sentence: an unknown action or flag, a flag
+/// without its value, no base, or `run` without its baselines.
+pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
+    let mut args = args.into_iter();
+    let action = match args.next().as_deref() {
+        Some("print") => Action::Print,
+        Some("run") => Action::Run,
+        Some(other) => return Err(format!("unknown action {other}")),
+        None => return Err("no action given".to_owned()),
+    };
+    let mut base = None;
+    let mut layout = LayoutRule::Full;
+    let mut baselines = None;
+    let mut write_baselines = false;
+    while let Some(flag) = args.next() {
+        let mut value = || args.next().ok_or_else(|| format!("{flag} needs a value"));
+        match flag.as_str() {
+            "--base" => base = Some(value()?),
+            "--baselines" if action == Action::Run => baselines = Some(PathBuf::from(value()?)),
+            "--write-baselines" if action == Action::Run => write_baselines = true,
+            "--layout-changes" => {
+                layout = match value()?.as_str() {
+                    "full" => LayoutRule::Full,
+                    "affected" => LayoutRule::Affected,
+                    other => {
+                        return Err(format!("--layout-changes is full or affected, not {other}"))
+                    }
+                }
+            }
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    let base = base.ok_or("no --base given")?;
+    if action == Action::Run && baselines.is_none() {
+        return Err("run needs --baselines".to_owned());
+    }
+    Ok(Args {
+        action,
+        base,
+        layout,
+        baselines,
+        write_baselines,
+    })
+}
+
+/// The crates among `names` that the Cargo workspace no longer holds.
+#[must_use]
+pub fn gone_crates<'a>(
+    names: impl IntoIterator<Item = &'a String>,
+    ws: &Workspace,
+) -> BTreeSet<String> {
+    names
+        .into_iter()
+        .filter(|name| !ws.crates.iter().any(|krate| krate.name == **name))
+        .cloned()
+        .collect()
+}

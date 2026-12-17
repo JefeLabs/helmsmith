@@ -1,0 +1,388 @@
+//! The affected check's runner: the commands a verdict plans, the clippy
+//! warnings each crate holds, and the judgement of those counts against the
+//! baselines. The fixture is the made-up Cargo workspace of `set.rs`:
+//! `shop-model`; `shop-service` on it; `shop-app` on `shop-service`;
+//! `shop-cli`; and `shop-fake`. Nothing here runs cargo or git.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use affected::{
+    baselines_text, changed_files, counts_by_crate, gone_crates, judge, moved_crates, package_name,
+    parse_args, plan_commands, read_baselines, read_config, renamed_files, updated_baselines,
+    workspace_from_metadata, workspace_members, Action, Args, Baselines, CommandLine, Config,
+    FullReason, LayoutRule, Verdict, Workspace, NO_CRATE,
+};
+
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+
+fn fixture(name: &str) -> String {
+    let path = Path::new(FIXTURES).join(name);
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("reading the fixture {name}: {e}"))
+}
+
+fn shop() -> Workspace {
+    workspace_from_metadata(&fixture("metadata.json"), Path::new("/path/to/shop"))
+        .unwrap_or_else(|e| panic!("reading the shop's metadata: {e}"))
+}
+
+/// Three tests every check runs: one in a crate the verdict selects (its
+/// whole run covers it), one with filters, and one of a whole package.
+fn shop_config() -> Config {
+    read_config(
+        r#"
+[[always]]
+package = "shop-cli"
+test = "vocabulary"
+
+[[always]]
+package = "shop-service"
+test = "notifier"
+filters = ["one_notifier", "built_in_one_place"]
+
+[[always]]
+package = "shop-app"
+test = "wire_schema"
+
+[[always]]
+package = "shop-fake"
+"#,
+    )
+    .unwrap_or_else(|e| panic!("reading the config: {e}"))
+}
+
+fn set<const N: usize>(names: [&str; N]) -> BTreeSet<String> {
+    names.into_iter().map(String::from).collect()
+}
+
+fn map<const N: usize>(counts: [(&str, usize); N]) -> BTreeMap<String, usize> {
+    counts
+        .into_iter()
+        .map(|(name, count)| (name.to_owned(), count))
+        .collect()
+}
+
+fn base(model: usize, app: usize) -> Baselines {
+    Baselines {
+        crates: map([("shop-model", model), ("shop-app", app)]),
+        total: model + app,
+    }
+}
+
+fn cargo(args: &[&str]) -> CommandLine {
+    CommandLine {
+        program: "cargo".to_owned(),
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+    }
+}
+
+const CLIPPY_TAIL: [&str; 9] = [
+    "--",
+    "-D",
+    "warnings",
+    "--force-warn=clippy::unwrap_used",
+    "--force-warn=clippy::expect_used",
+    "--force-warn=clippy::missing_errors_doc",
+    "--force-warn=clippy::too_many_lines",
+    "--force-warn=clippy::cognitive_complexity",
+    "--force-warn=clippy::cast_possible_wrap",
+];
+
+fn strings(args: &[&str]) -> Vec<String> {
+    args.iter().map(|arg| (*arg).to_owned()).collect()
+}
+
+#[test]
+fn the_commands_build_once_for_every_selected_crate() {
+    let config = shop_config();
+    let cmds = plan_commands(&Verdict::Crates(set(["shop-model", "shop-app"])), &config);
+    assert_eq!(cmds[0].args, ["fmt", "--all", "--check"]);
+    assert_eq!(
+        cmds[1].args,
+        [
+            "test",
+            "-p",
+            "shop-app",
+            "-p",
+            "shop-model",
+            "--no-fail-fast"
+        ]
+    );
+    assert!(cmds[2]
+        .args
+        .starts_with(&["clippy".into(), "-p".into(), "shop-app".into()]));
+    let mut clippy = strings(&[
+        "clippy",
+        "-p",
+        "shop-app",
+        "-p",
+        "shop-model",
+        "--all-targets",
+        "--message-format=short",
+    ]);
+    clippy.extend(strings(&CLIPPY_TAIL));
+    assert_eq!(cmds[2].args, clippy);
+    // Then each always-run target, as `test -p <package> --test <name>`,
+    // its filters given to the test binary; `shop-app`'s is skipped, as its
+    // package's whole run above holds it. Then the protocol's check.
+    assert_eq!(
+        cmds[3..],
+        [
+            cargo(&["test", "-p", "shop-cli", "--test", "vocabulary"]),
+            cargo(&[
+                "test",
+                "-p",
+                "shop-service",
+                "--test",
+                "notifier",
+                "--",
+                "one_notifier",
+                "built_in_one_place",
+            ]),
+            cargo(&["test", "-p", "shop-fake"]),
+            cargo(&["run", "-q", "-p", "contractgen", "--", "check"]),
+        ]
+    );
+    assert!(cmds.iter().all(|cmd| cmd.program == "cargo"));
+}
+
+#[test]
+fn a_full_verdict_plans_no_command() {
+    assert!(plan_commands(&Verdict::Full(FullReason::Lock), &shop_config()).is_empty());
+}
+
+#[test]
+fn an_empty_set_runs_no_cargo_workspace_wide_command() {
+    // `cargo test` or `cargo clippy` with no `-p` would run every crate.
+    let cmds = plan_commands(&Verdict::Nothing, &shop_config());
+    assert_eq!(
+        cmds,
+        [
+            cargo(&["fmt", "--all", "--check"]),
+            cargo(&["test", "-p", "shop-cli", "--test", "vocabulary"]),
+            cargo(&[
+                "test",
+                "-p",
+                "shop-service",
+                "--test",
+                "notifier",
+                "--",
+                "one_notifier",
+                "built_in_one_place",
+            ]),
+            cargo(&["test", "-p", "shop-app", "--test", "wire_schema"]),
+            cargo(&["test", "-p", "shop-fake"]),
+            cargo(&["run", "-q", "-p", "contractgen", "--", "check"]),
+        ]
+    );
+}
+
+#[test]
+fn a_full_reason_is_said_in_words() {
+    assert_eq!(
+        FullReason::UnknownFile(PathBuf::from("notes/todo.txt")).to_string(),
+        "notes/todo.txt is outside every crate, and no reader or ignore pattern names it"
+    );
+    assert_eq!(FullReason::Lock.to_string(), "Cargo.lock changed");
+}
+
+#[test]
+fn warnings_are_counted_once_by_place_and_message_and_given_to_their_crate() {
+    // The fixture: the same warning twice in short format and once in long
+    // format, and two crates; an error's and a note's places are not counted.
+    const LOG: &str = include_str!("fixtures/clippy-short.log");
+    let ws = shop();
+    assert_eq!(
+        counts_by_crate(LOG, &ws),
+        map([("shop-model", 2), ("shop-app", 1)])
+    );
+}
+
+#[test]
+fn a_warning_in_a_file_no_crate_owns_is_counted_apart() {
+    let log = "notes/gen.rs:1:1: warning: used `unwrap()` on a `Result` value\n\
+               crates/shop-cli/src/main.rs:3:9: warning: used `expect()` on an `Option` value\n";
+    assert_eq!(
+        counts_by_crate(log, &shop()),
+        map([(NO_CRATE, 1), ("shop-cli", 1)])
+    );
+}
+
+#[test]
+fn a_crate_whose_count_rose_is_named() {
+    assert_eq!(
+        judge(
+            &base(1, 1),
+            &map([("shop-model", 2), ("shop-app", 1)]),
+            &set([])
+        ),
+        Err(vec!["shop-model 1 -> 2".into()])
+    );
+    // A crate the baselines do not hold had none.
+    assert_eq!(
+        judge(&base(1, 1), &map([("shop-cli", 1)]), &set([])),
+        Err(vec!["shop-cli 0 -> 1".into()])
+    );
+    assert!(judge(
+        &base(1, 1),
+        &map([("shop-model", 0), ("shop-app", 1)]),
+        &set([])
+    )
+    .is_ok());
+}
+
+#[test]
+fn in_a_move_the_count_may_pass_between_the_step_s_crates() {
+    assert!(judge(
+        &base(3, 0),
+        &map([("shop-model", 1), ("shop-app", 2)]),
+        &set(["shop-model", "shop-app"])
+    )
+    .is_ok());
+    // A crate the move removed holds none now.
+    assert!(judge(
+        &base(3, 0),
+        &map([("shop-app", 3)]),
+        &set(["shop-model", "shop-app"])
+    )
+    .is_ok());
+}
+
+#[test]
+fn in_a_move_the_step_s_crates_may_not_rise_together() {
+    assert_eq!(
+        judge(
+            &base(3, 0),
+            &map([("shop-model", 2), ("shop-app", 2), ("shop-cli", 1)]),
+            &set(["shop-model", "shop-app"])
+        ),
+        Err(vec![
+            "shop-cli 0 -> 1".into(),
+            "moved shop-app, shop-model 3 -> 4".into()
+        ])
+    );
+}
+
+#[test]
+fn a_renamed_file_that_changed_crate_puts_both_crates_in_the_move() {
+    // `git diff -M --name-status -z`: a rename within `shop-model`, one from
+    // a crate that is gone to `shop-app`, one from `shop-cli` to `shop-app`,
+    // and a plain change.
+    let status = "R100\0crates/shop-model/src/a.rs\0crates/shop-model/src/b.rs\0\
+                  R097\0crates/old-orders/src/orders.rs\0crates/shop-app/src/orders.rs\0\
+                  R100\0crates/shop-cli/src/args.rs\0crates/shop-app/src/args.rs\0\
+                  M\0crates/shop-model/src/lib.rs\0";
+    let renames = renamed_files(status);
+    assert_eq!(renames.len(), 3);
+    let at_base = [
+        (PathBuf::from("crates/shop-model"), "shop-model".to_owned()),
+        (PathBuf::from("crates/shop-app"), "shop-app".to_owned()),
+        (PathBuf::from("crates/shop-cli"), "shop-cli".to_owned()),
+        (PathBuf::from("crates/old-orders"), "old-orders".to_owned()),
+    ];
+    assert_eq!(
+        moved_crates(&renames, &at_base, &shop()),
+        set(["old-orders", "shop-app", "shop-cli"])
+    );
+}
+
+#[test]
+fn the_crates_at_the_base_are_read_from_its_manifests() {
+    // A pattern cannot be read without the files it matched: left out.
+    let root = "[workspace]\nmembers = [\n    \"crates/shop-model\",\n    \"plugins/*\",\n    \"tools/shop-fake\",\n]\n";
+    assert_eq!(
+        workspace_members(root),
+        [
+            PathBuf::from("crates/shop-model"),
+            PathBuf::from("tools/shop-fake")
+        ]
+    );
+    assert_eq!(
+        package_name("[package]\nname = \"shop-model\"\nversion.workspace = true\n"),
+        Some("shop-model".to_owned())
+    );
+    assert_eq!(package_name("[workspace]\n"), None);
+    assert_eq!(
+        changed_files("Cargo.toml\0crates/shop-app/src/a b.rs\0"),
+        [
+            PathBuf::from("Cargo.toml"),
+            PathBuf::from("crates/shop-app/src/a b.rs")
+        ]
+    );
+}
+
+#[test]
+fn the_baselines_are_read_and_written_back() {
+    let text = "# a comment\ntotal = 4\n\n[crates]\n\"shop-app\" = 1\n\"shop-model\" = 3\n";
+    let read = read_baselines(text).unwrap_or_else(|e| panic!("reading the baselines: {e}"));
+    assert_eq!(read, base(3, 1));
+    let again = read_baselines(&baselines_text(&read))
+        .unwrap_or_else(|e| panic!("reading the written baselines: {e}"));
+    assert_eq!(again, read);
+}
+
+#[test]
+fn baselines_that_do_not_add_up_are_refused() {
+    assert!(read_baselines("total = 5\n\n[crates]\n\"shop-app\" = 1\n").is_err());
+}
+
+#[test]
+fn written_baselines_change_only_the_measured_crates() {
+    // `old-orders` was at the base and is gone; `other-track` was made on
+    // another branch, so neither the base nor this Cargo workspace has it.
+    let before = Baselines {
+        crates: map([
+            ("shop-model", 3),
+            ("shop-app", 2),
+            ("old-orders", 4),
+            ("other-track", 5),
+        ]),
+        total: 14,
+    };
+    let at_base = ["shop-model".to_owned(), "old-orders".to_owned()];
+    let gone = gone_crates(&at_base, &shop());
+    assert_eq!(gone, set(["old-orders"]));
+    let after = updated_baselines(&before, &map([("shop-app", 1), ("shop-cli", 0)]), &gone);
+    assert_eq!(
+        after,
+        Baselines {
+            crates: map([
+                ("shop-model", 3),
+                ("shop-app", 1),
+                ("shop-cli", 0),
+                ("other-track", 5)
+            ]),
+            total: 9,
+        }
+    );
+}
+
+#[test]
+fn the_arguments_are_read() {
+    let args = |line: &str| parse_args(line.split_whitespace().map(String::from));
+    assert_eq!(
+        args("print --base abc123"),
+        Ok(Args {
+            action: Action::Print,
+            base: "abc123".into(),
+            layout: LayoutRule::Full,
+            baselines: None,
+            write_baselines: false,
+        })
+    );
+    assert_eq!(
+        args("run --base main --baselines /path/to/b.toml --layout-changes affected --write-baselines"),
+        Ok(Args {
+            action: Action::Run,
+            base: "main".into(),
+            layout: LayoutRule::Affected,
+            baselines: Some(PathBuf::from("/path/to/b.toml")),
+            write_baselines: true,
+        })
+    );
+    assert!(args("run --base main").is_err(), "run needs its baselines");
+    assert!(args("print").is_err(), "a base is needed");
+    assert!(args("print --base main --layout-changes some").is_err());
+    assert!(args("print --base main --write-baselines").is_err());
+    assert!(args("check --base main").is_err());
+}

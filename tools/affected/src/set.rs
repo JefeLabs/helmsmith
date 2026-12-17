@@ -437,7 +437,7 @@ fn lock_touch(ws: &Workspace, change: &Change, rule: LayoutRule) -> Touch {
 
 /// The crate whose folder holds `path`: the longest folder that does, so a
 /// crate inside another crate's folder owns its own files.
-fn owner<'a>(ws: &'a Workspace, path: &Path) -> Option<&'a CrateInfo> {
+pub(crate) fn owner<'a>(ws: &'a Workspace, path: &Path) -> Option<&'a CrateInfo> {
     ws.crates
         .iter()
         .filter(|krate| path.starts_with(&krate.dir))

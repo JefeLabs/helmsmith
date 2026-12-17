@@ -1,11 +1,22 @@
 //! The affected check: which crates of the Cargo workspace a change touches,
 //! through Cargo's own dependencies and a hand-kept table of the ones Cargo
-//! cannot see, and which changes ask for the full check instead.
+//! cannot see, and which changes ask for the full check instead; the
+//! commands a check after it runs, and clippy's counted warnings per crate.
 
 mod glob;
+mod lints;
 mod manifest_diff;
+mod run;
 mod set;
 
+pub use lints::{
+    baselines_text, counts_by_crate, judge, read_baselines, updated_baselines, Baselines, NO_CRATE,
+};
+pub use run::{
+    changed_files, gone_crates, moved_crates, package_name, parse_args, plan_commands,
+    renamed_files, workspace_members, Action, Args, CommandLine, EXIT_CLEAN, EXIT_FAILED,
+    EXIT_FULL, EXIT_TOOL, USAGE,
+};
 pub use set::{
     crates_missing_an_edge, read_config, verdict, workspace_from_metadata, Change, Config,
     CrateInfo, FullReason, LayoutRule, TestTarget, Verdict, Workspace,
@@ -25,5 +36,16 @@ pub enum AffectedError {
     OutsideRoot {
         /// The package's name.
         package: String,
+    },
+    /// The lint baselines file is not the TOML the check reads.
+    #[error("the lint baselines could not be read: {0}")]
+    Baselines(toml::de::Error),
+    /// The lint baselines' counts do not add up to their total.
+    #[error("the lint baselines' counts add up to {sum}, not their total {total}")]
+    BaselinesTotal {
+        /// The sum of the crates' counts.
+        sum: usize,
+        /// The file's `total`.
+        total: usize,
     },
 }
