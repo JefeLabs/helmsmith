@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use smithagents_core::agent::{Agent, AgentCopy, Repo};
 use smithagents_core::ids::{IntentId, RepoId, WorkSessionId, WorkingCopyId};
+use smithagents_core::sandbox::SandboxKind;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqliteConnection};
 
@@ -58,7 +59,8 @@ pub struct NewCopy {
     pub repo_id: RepoId,
     /// Its folder's name in the unit's `worktree/` folder.
     pub name: String,
-    pub path: PathBuf,
+    /// Its folder as made; `None` for a copy inside a sandbox, stored as null.
+    pub path: Option<PathBuf>,
     pub branch: String,
     /// The branch its changes are counted against.
     pub base: String,
@@ -66,6 +68,14 @@ pub struct NewCopy {
     pub git_entry: Option<String>,
     /// Its place in the unit's set.
     pub ord: i64,
+    /// It was checked out with nothing of its repository's run on it, because a sandboxed or
+    /// container agent may have written its branch ([`git::Checkout::FromSandbox`]), or it
+    /// was left by a start stopped partway and taken up where the next start would have
+    /// checked it out so: its unit's copies are read guarded from then on
+    /// ([`Store::unit_worked_in_sandbox_or_container`]).
+    ///
+    /// [`git::Checkout::FromSandbox`]: crate::git::Checkout::FromSandbox
+    pub from_sandbox: bool,
 }
 
 /// A stored copy.
@@ -288,21 +298,26 @@ pub(crate) async fn insert_copies_in(
     for copy in copies {
         sqlx::query(
             "INSERT INTO working_copies (id, intent_id, work_session_id, repo_id, name, path, \
-             branch, base, ord, created_at, last_used_at, git_entry) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             branch, base, ord, created_at, last_used_at, git_entry, from_sandbox) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(copy.id.to_string())
         .bind(intent_id.as_deref())
         .bind(session_id.as_deref())
         .bind(copy.repo_id.to_string())
         .bind(&copy.name)
-        .bind(copy.path.to_string_lossy().into_owned())
+        .bind(
+            copy.path
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned()),
+        )
         .bind(&copy.branch)
         .bind(&copy.base)
         .bind(copy.ord)
         .bind(&at)
         .bind(&at)
         .bind(copy.git_entry.as_deref())
+        .bind(copy.from_sandbox)
         .execute(&mut *conn)
         .await?;
     }
@@ -569,12 +584,65 @@ impl Store {
         copies: &[NewCopy],
         removed: &[WorkingCopyId],
     ) -> Result<(), StoreError> {
+        self.insert_agent_with_copies_starting_in(
+            agent,
+            system_prompt_append,
+            copies,
+            removed,
+            None,
+        )
+        .await
+    }
+
+    /// As [`Self::insert_agent_with_copies`], with `agents.start_copy` set to
+    /// `start_copy` in the same transaction.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::insert_agent_with_copies`].
+    pub async fn insert_agent_starting_in(
+        &self,
+        agent: &Agent,
+        system_prompt_append: Option<&str>,
+        copies: &[NewCopy],
+        removed: &[WorkingCopyId],
+        start_copy: &str,
+    ) -> Result<(), StoreError> {
+        self.insert_agent_with_copies_starting_in(
+            agent,
+            system_prompt_append,
+            copies,
+            removed,
+            Some(start_copy),
+        )
+        .await
+    }
+
+    /// The one transaction of [`Self::insert_agent_with_copies`] and
+    /// [`Self::insert_agent_starting_in`]: the agent row with its append and
+    /// its start copy when there is one, the copies `removed` marked removed,
+    /// and `copies` stored in the agent's unit.
+    async fn insert_agent_with_copies_starting_in(
+        &self,
+        agent: &Agent,
+        system_prompt_append: Option<&str>,
+        copies: &[NewCopy],
+        removed: &[WorkingCopyId],
+        start_copy: Option<&str>,
+    ) -> Result<(), StoreError> {
         let unit = unit_of(agent);
         if unit.is_none() && !copies.is_empty() {
             return Err(corrupt("working copies of an agent with no unit"));
         }
         let mut tx = self.state.begin_write().await?;
         insert_agent_in(&mut tx, agent, system_prompt_append).await?;
+        if let Some(start_copy) = start_copy {
+            sqlx::query("UPDATE agents SET start_copy = ? WHERE id = ?")
+                .bind(start_copy)
+                .bind(agent.id.to_string())
+                .execute(&mut *tx)
+                .await?;
+        }
         mark_removed_in(&mut tx, removed, agent.created_at).await?;
         if let Some(unit) = unit {
             insert_copies_in(&mut tx, unit, copies, agent.created_at).await?;
@@ -661,6 +729,109 @@ impl Store {
             }
         }
         Ok(sources)
+    }
+
+    /// Whether any agent row of `unit`, open or closed, is a Strands Box agent with a set: one
+    /// that worked in the unit's copies in its box. A start with no sandbox reads this; a
+    /// container agent (which clones in its container) and a Strands Box agent with no set (a
+    /// worktree of its own) never count. The panels read
+    /// [`Self::unit_worked_in_sandbox_or_container`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    pub async fn unit_set_worked_in_box(&self, unit: UnitKey) -> Result<bool, StoreError> {
+        // An agent's unit is its intent's, else its session's (`unit_of`).
+        let sql = match unit {
+            UnitKey::Intent(_) => {
+                "SELECT EXISTS(SELECT 1 FROM agents WHERE intent_id = ? AND has_set = 1 \
+                 AND json_extract(sandbox_json, '$.provider') = ?)"
+            }
+            UnitKey::Session(_) => {
+                "SELECT EXISTS(SELECT 1 FROM agents WHERE work_session_id = ? AND intent_id IS NULL \
+                 AND has_set = 1 AND json_extract(sandbox_json, '$.provider') = ?)"
+            }
+        };
+        let exists: i64 = sqlx::query_scalar(sql)
+            .bind(unit.id())
+            .bind(SandboxKind::StrandsBox.word())
+            .fetch_one(self.state.reader())
+            .await?;
+        Ok(exists != 0)
+    }
+
+    /// Whether any agent row of `unit`, open or closed, ran in a sandbox (of any kind) or in a
+    /// container, or any copy row of it, removed ones too, is marked `from_sandbox` (cut from,
+    /// or checked out on, a branch such an agent may have written): commits such an agent
+    /// wrote may be on the unit's branch on this computer, so a copy checked out on that branch
+    /// here trusts nothing of it, and the panels' git guards the unit's copies.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    pub async fn unit_worked_in_sandbox_or_container(
+        &self,
+        unit: UnitKey,
+    ) -> Result<bool, StoreError> {
+        // An agent's unit is its intent's, else its session's (`unit_of`).
+        let sql = match unit {
+            UnitKey::Intent(_) => {
+                "SELECT EXISTS(SELECT 1 FROM agents WHERE intent_id = ? \
+                 AND (isolation = 'container' OR sandbox_json IS NOT NULL)) \
+                 OR EXISTS(SELECT 1 FROM working_copies WHERE intent_id = ? AND from_sandbox = 1)"
+            }
+            UnitKey::Session(_) => {
+                "SELECT EXISTS(SELECT 1 FROM agents WHERE work_session_id = ? AND intent_id IS NULL \
+                 AND (isolation = 'container' OR sandbox_json IS NOT NULL)) \
+                 OR EXISTS(SELECT 1 FROM working_copies WHERE work_session_id = ? \
+                 AND from_sandbox = 1)"
+            }
+        };
+        let exists: i64 = sqlx::query_scalar(sql)
+            .bind(unit.id())
+            .bind(unit.id())
+            .fetch_one(self.state.reader())
+            .await?;
+        Ok(exists != 0)
+    }
+
+    /// Whether the local branch `branch` of the repository `repo_id` may hold commits a
+    /// sandboxed or container agent wrote: an agent row, open or closed, that ran in a sandbox
+    /// (of any kind) or in a container, and either is that repository's agent on `branch`, or
+    /// belongs to a unit with a copy of that repository on `branch` (any of its copy rows,
+    /// removed ones too: a set agent's row names its primary repository alone). So is a branch
+    /// with a copy of that repository on it marked `from_sandbox`: one cut from, or checked out
+    /// on, such a branch, whose history holds what that agent wrote. A checkout of that branch
+    /// on this computer then trusts nothing of it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    pub async fn branch_worked_in_sandbox_or_container(
+        &self,
+        repo_id: RepoId,
+        branch: &str,
+    ) -> Result<bool, StoreError> {
+        // An agent's unit is its intent's, else its session's (`unit_of`).
+        let sql = "SELECT EXISTS(SELECT 1 FROM agents AS a \
+             WHERE (a.isolation = 'container' OR a.sandbox_json IS NOT NULL) \
+             AND ((a.repo_id = ? AND a.branch = ?) \
+             OR EXISTS(SELECT 1 FROM working_copies AS w WHERE w.repo_id = ? AND w.branch = ? \
+             AND ((a.intent_id IS NOT NULL AND w.intent_id = a.intent_id) \
+             OR (a.intent_id IS NULL AND w.work_session_id = a.work_session_id))))) \
+             OR EXISTS(SELECT 1 FROM working_copies WHERE repo_id = ? AND branch = ? \
+             AND from_sandbox = 1)";
+        let repo = repo_id.to_string();
+        let exists: i64 = sqlx::query_scalar(sql)
+            .bind(&repo)
+            .bind(branch)
+            .bind(&repo)
+            .bind(branch)
+            .bind(&repo)
+            .bind(branch)
+            .fetch_one(self.state.reader())
+            .await?;
+        Ok(exists != 0)
     }
 
     /// The session's `created_at`; `None` when there is no such session.

@@ -191,6 +191,9 @@ pub(crate) struct RunShape {
     /// the tail, and its sentence, if any, follows the exit status. `None`:
     /// every line is kept.
     pub(crate) stderr: Option<Box<dyn StderrSorter>>,
+    /// What must outlive the program: dropped only once the program has been reaped (waited
+    /// for), however the turn ended. `None`: nothing.
+    pub(crate) keep: Option<Box<dyn Send + Sync>>,
 }
 
 /// A turn's sorter, shared by the task that reads its stderr and the task that
@@ -343,14 +346,22 @@ pub(crate) struct FirstStep {
 /// [`DRAIN_AFTER_EXIT`] at a time and for [`READ_AFTER_EXIT_MAX`] at most. A
 /// stream that is dropped asks the program's group to stop, then kills it. A
 /// non-zero exit or an output that can no longer be read ends the stream
-/// with `Failed`, whose message holds the tail.
+/// with `Failed`, whose message holds the tail. `keep` is dropped only once
+/// the program has been reaped ([`RunShape::keep`]).
 pub(crate) fn turn_events(
     child: Child,
     prompt: String,
     parser: impl RunParser,
     word: &'static str,
+    keep: Option<Box<dyn Send + Sync>>,
 ) -> BoxStream<'static, HarnessEvent> {
-    turn_events_with(child, prompt, parser, word, |_| None)
+    let shape = RunShape {
+        explain: |_| None,
+        stop_grace: STOP_GRACE,
+        stderr: None,
+        keep,
+    };
+    turn_events_shaped(child, prompt, parser, word, shape)
 }
 
 /// [`turn_events`], whose failure message for exit status N is followed by
@@ -367,6 +378,7 @@ pub(crate) fn turn_events_with(
         explain,
         stop_grace: STOP_GRACE,
         stderr: None,
+        keep: None,
     };
     turn_events_shaped(child, prompt, parser, word, shape)
 }
@@ -384,6 +396,7 @@ pub(crate) fn turn_events_shaped(
         explain,
         stop_grace: grace,
         stderr: sorter,
+        keep,
     } = shape;
     let sorter: Option<SharedSorter> = sorter.map(|sorter| Arc::new(Mutex::new(sorter)));
     let stdin = child.stdin.take().expect("stdin piped");
@@ -395,16 +408,18 @@ pub(crate) fn turn_events_shaped(
 
     let (tx, rx) = mpsc::channel::<HarnessEvent>(64);
     tokio::spawn(async move {
-        // `child` lives in this task; dropping it (kill_on_drop) kills the
-        // process, and dropping the task handles stops the prompt writer
+        // `child` lives in this task, with what the run keeps; dropping it
+        // kills the process and lets `keep` go once the process is reaped
+        // ([`Reaped`]), and dropping the task handles stops the prompt writer
         // (which a process holding stdin open could otherwise block
         // forever) and the stderr reader.
-        let mut child = child;
         // A turn that is given up on (the stream is dropped, or the
         // daemon stops) takes down what the program started as well: a dev
         // server, an MCP server. Once the program has ended on its own, what
         // it left running is left alone.
-        let mut group = GroupKiller::of(child.id());
+        let leader = child.id();
+        let mut child = Reaped::new(child, keep);
+        let mut group = GroupKiller::of(leader);
         let _stdin_task = stdin_task;
         let mut stderr_task = stderr_task;
         let mut stdout_reader = BufReader::new(stdout);
@@ -565,6 +580,60 @@ pub(crate) fn turn_events_shaped(
     });
 
     ReceiverStream::new(rx).boxed()
+}
+
+/// A turn's program and what its run keeps beside it. Dropped, it kills the
+/// program and, once the program has been reaped, drops what it keeps, so
+/// that outlives the program however the turn ended (with no runtime to wait
+/// in, it is dropped at once).
+struct Reaped {
+    child: Option<Child>,
+    keep: Option<Box<dyn Send + Sync>>,
+}
+
+impl Reaped {
+    fn new(child: Child, keep: Option<Box<dyn Send + Sync>>) -> Reaped {
+        Reaped {
+            child: Some(child),
+            keep,
+        }
+    }
+
+    /// The program's wait ([`Child::wait`]).
+    async fn wait(&mut self) -> io::Result<ExitStatus> {
+        match &mut self.child {
+            Some(child) => child.wait().await,
+            None => Err(io::Error::other("the program is gone")),
+        }
+    }
+
+    /// The program's kill ([`Child::kill`]).
+    async fn kill(&mut self) -> io::Result<()> {
+        match &mut self.child {
+            Some(child) => child.kill().await,
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for Reaped {
+    fn drop(&mut self) {
+        let keep = self.keep.take();
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        // An error for a program already waited on says nothing new.
+        let _ = child.start_kill();
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn(async move {
+                    let _ = child.wait().await;
+                    drop(keep);
+                });
+            }
+            Err(_) => drop(keep),
+        }
+    }
 }
 
 /// When the run's first step is due, while the parser still holds a limit
@@ -750,6 +819,8 @@ pub(crate) async fn run_to_end(
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     /// Each line, then what the end gives: a parser of the test's own.
@@ -826,10 +897,51 @@ mod tests {
             explain: |_| None,
             stop_grace: STOP_GRACE,
             stderr: None,
+            keep: None,
         };
         turn_events_shaped(child, String::new(), parser, "sh", shape)
             .collect()
             .await
+    }
+
+    /// Dropped when the value it holds is.
+    struct Marker(PathBuf);
+    impl Drop for Marker {
+        fn drop(&mut self) {
+            std::fs::write(&self.0, "dropped").unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn what_a_run_keeps_outlives_its_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let exited = dir.path().join("exited");
+        let dropped = dir.path().join("dropped");
+        // The program takes a while to end after TERM, and says when it does.
+        let script = format!(
+            "trap 'sleep 0.5; echo x > {}; exit 0' TERM; echo init; while :; do sleep 0.05; done",
+            exited.display()
+        );
+        let cmd = command(Path::new("/bin/sh"), vec!["-c".into(), script], dir.path());
+        let child = spawn(cmd, dir.path(), "sh").await.unwrap();
+        let shape = RunShape {
+            explain: |_| None,
+            stop_grace: Duration::from_secs(2),
+            stderr: None,
+            keep: Some(Box::new(Marker(dropped.clone()))),
+        };
+        let mut events = turn_events_shaped(child, String::new(), Lines, "sh", shape);
+        let _first = events.next().await;
+        drop(events); // the turn is given up on
+        let gone = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !dropped.exists() && tokio::time::Instant::now() < gone {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(dropped.exists(), "the kept value was never dropped");
+        assert!(
+            exited.exists(),
+            "the kept value was dropped before the program ended"
+        );
     }
 
     #[tokio::test]
@@ -911,6 +1023,7 @@ mod tests {
             explain: |_| None,
             stop_grace: STOP_GRACE,
             stderr: None,
+            keep: None,
         };
         let parser = Steps::within(Duration::from_millis(1));
         let mut stream = turn_events_shaped(child, String::new(), parser, "sh", shape);
@@ -939,7 +1052,7 @@ mod tests {
             cwd.path(),
         );
         let child = spawn(cmd, cwd.path(), "sh").await.unwrap();
-        let events: Vec<_> = turn_events(child, String::new(), Lines, "sh")
+        let events: Vec<_> = turn_events(child, String::new(), Lines, "sh", None)
             .collect()
             .await;
         assert_eq!(
@@ -965,7 +1078,7 @@ mod tests {
             cwd.path(),
         );
         let child = spawn(cmd, cwd.path(), "sh").await.unwrap();
-        let events: Vec<_> = turn_events(child, String::new(), Lines, "sh")
+        let events: Vec<_> = turn_events(child, String::new(), Lines, "sh", None)
             .collect()
             .await;
         assert_eq!(events.len(), 3, "{events:?}");
@@ -1007,7 +1120,7 @@ mod tests {
         let child = spawn(cmd, cwd, "sh").await.unwrap();
         let events: Vec<_> = match explain {
             Some(explain) => turn_events_with(child, String::new(), Lines, "sh", explain),
-            None => turn_events(child, String::new(), Lines, "sh"),
+            None => turn_events(child, String::new(), Lines, "sh", None),
         }
         .collect()
         .await;
@@ -1207,7 +1320,7 @@ mod tests {
         let cmd = command(Path::new("/bin/sh"), vec!["-c".into(), script], cwd.path());
         let child = spawn(cmd, cwd.path(), "sh").await.unwrap();
 
-        let events: Vec<_> = turn_events(child, String::new(), Lines, "sh")
+        let events: Vec<_> = turn_events(child, String::new(), Lines, "sh", None)
             .collect()
             .await;
         let pid = wait_for_pid_file(&pid_file).await;
@@ -1231,7 +1344,7 @@ mod tests {
             cwd.path(),
         );
         let child = spawn(cmd, cwd.path(), "sh").await.unwrap();
-        let events: Vec<_> = turn_events(child, String::new(), Lines, "sh")
+        let events: Vec<_> = turn_events(child, String::new(), Lines, "sh", None)
             .collect()
             .await;
         assert!(

@@ -296,11 +296,12 @@ async fn an_agent_with_a_set_answers_its_unit_s_live_copies_in_order() {
         id: WorkingCopyId::new(),
         repo_id: repo.id,
         name: name.into(),
-        path: unit_dir.join(name),
+        path: Some(unit_dir.join(name)),
         branch: "agent/mercury-1a2b3c4d".into(),
         base: "main".into(),
         git_entry: None,
         ord,
+        from_sandbox: false,
     };
     let copies = [
         new_copy(&web, "shop-web", 0),
@@ -336,11 +337,12 @@ fn set_copy(unit_dir: &std::path::Path, repo: &Repo, name: &str) -> NewCopy {
         id: WorkingCopyId::new(),
         repo_id: repo.id,
         name: name.into(),
-        path: unit_dir.join(name),
+        path: Some(unit_dir.join(name)),
         branch: "agent/mercury-1a2b3c4d".into(),
         base: "main".into(),
         git_entry: None,
         ord: 0,
+        from_sandbox: false,
     }
 }
 

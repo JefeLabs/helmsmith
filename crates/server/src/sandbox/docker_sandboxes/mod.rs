@@ -12,6 +12,7 @@ pub mod close;
 pub mod create;
 pub mod env;
 pub mod name;
+pub mod others;
 pub mod record;
 pub mod runner;
 pub mod state;
@@ -34,9 +35,10 @@ use self::back::{
 };
 use self::check::check_sbx;
 use self::close::is_the_agents;
-use self::create::{make_sandbox, remove_sandbox, stop_args};
+use self::create::{is_gone, make_sandbox, remove_sandbox, stop_args};
 use self::env::SbxConfig;
 use self::name::sandbox_name;
+use self::others::keep_clones;
 use self::state::AgentFile;
 use self::turn::{
     exec_args, exit_sentence, give_key, refused, set_custom, start_saying_if_run, work_folder,
@@ -242,8 +244,9 @@ impl SandboxAdapter for DockerSandboxes {
         false
     }
 
-    /// Starts the agent's sandbox and gives it the turn's secrets; a refusal
-    /// stops it again and refuses the turn.
+    /// Starts the agent's sandbox, makes again each other repository's clone
+    /// that is lost ([`keep_clones`]) and gives it the turn's secrets; a
+    /// refusal stops it again and refuses the turn.
     async fn before_turn(&self, run: &SandboxRun) -> Result<(), SandboxRefusal> {
         let (file, id) = (run.agent.tool.as_path(), run.agent.id);
         let Some(mut state) = state::read(&self.config.paths, id).await else {
@@ -261,6 +264,10 @@ impl SandboxAdapter for DockerSandboxes {
             if was_run {
                 self.stop_after_refusal(file, &mut state, id).await;
             }
+            return Err(refusal);
+        }
+        if let Err(refusal) = keep_clones(file, &self.config, &mut state, id).await {
+            self.stop_after_refusal(file, &mut state, id).await;
             return Err(refusal);
         }
         match self.give_secrets(run, &mut state).await {
@@ -439,14 +446,23 @@ impl SandboxAdapter for DockerSandboxes {
         remove_sandbox(&agent.tool, &self.config, &self.locks, agent.id).await
     }
 
-    /// Starts the sandbox, brings the branch here and asks inside; always
-    /// stops it again. One deadline bounds it all, `SbxConfig::undelivered_for`
-    /// (20 s in production), each step given what is left of it and a step
-    /// with nothing left not made. The stop of a sandbox the question
-    /// started is never skipped: nothing is shutting down, so it is an
-    /// ordinary sbx call and has what is left or `SBX_CALL_FOR` (30 s),
-    /// whichever is more, so a close waits 50 s at the most in production
-    /// (`UNDELIVERED_FOR` plus `SBX_CALL_FOR`).
+    /// Whether sbx does not list the agent's sandbox, by the name the daemon gives it: a
+    /// readable `ls --json` that does not name it. A removal refused once sbx had removed it
+    /// (another repository of its set stayed busy) is one.
+    async fn is_gone(&self, agent: &SandboxedAgent) -> bool {
+        let name = sandbox_name(&self.config.paths.home, agent.id);
+        is_gone(&agent.tool, &self.config, &name, agent.id).await
+    }
+
+    /// Starts the sandbox, brings each repository's branch here and asks
+    /// inside each copy; always stops it again. Any repository that holds
+    /// work, or whose way back failed, holds the close. One deadline bounds
+    /// it all, `SbxConfig::undelivered_for` (20 s in production), each step
+    /// given what is left of it and a step with nothing left not made. The
+    /// stop of a sandbox the question started is never skipped: nothing is
+    /// shutting down, so it is an ordinary sbx call and has what is left or
+    /// `SBX_CALL_FOR` (30 s), whichever is more, so a close waits 50 s at the
+    /// most in production (`UNDELIVERED_FOR` plus `SBX_CALL_FOR`).
     async fn undelivered(&self, agent: &SandboxedAgent) -> super::Undelivered {
         close::undelivered(
             &agent.tool,
@@ -456,6 +472,18 @@ impl SandboxAdapter for DockerSandboxes {
             agent.id,
         )
         .await
+    }
+
+    /// The names of the file's other repositories: each was cloned in the
+    /// sandbox at its making, and a turn whose lost clone cannot be made
+    /// again never runs.
+    async fn clones(&self, agent: &SandboxedAgent) -> Vec<String> {
+        match state::read(&self.config.paths, agent.id).await {
+            Some(state) if is_the_agents(&self.config, agent.id, &state) => {
+                state.others.into_iter().map(|other| other.name).collect()
+            }
+            _ => Vec::new(),
+        }
     }
 
     async fn sweep(&self, file: &Path, keep: &[AgentId]) {

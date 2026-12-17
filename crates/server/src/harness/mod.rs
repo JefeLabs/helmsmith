@@ -11,6 +11,7 @@ pub mod fake;
 pub mod programs;
 pub(crate) mod run;
 pub mod structured;
+pub mod turn_settings;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -49,6 +50,38 @@ pub struct TurnRequest {
     /// with a line for the mode runs it; any other is refused before it
     /// starts.
     pub mode: TurnMode,
+    /// The other folders and deny rules of an agent with a start copy; the default otherwise.
+    pub copies: TurnCopies,
+}
+
+/// What a turn is given beside its working folder. Empty for every agent with no start copy.
+/// `Debug` prints counts and whether each is set, never a path or a rule.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct TurnCopies {
+    /// The other folders of its set, in the set's order (Claude Code's `--add-dir`).
+    pub add_dirs: Vec<PathBuf>,
+    /// The deny rules gathered from them, in order, as `settings_file` holds them.
+    pub deny: Vec<String>,
+    /// The private file holding `{"permissions":{"deny":deny}}` (Claude Code's `--settings`);
+    /// `None` when `deny` is empty.
+    pub settings_file: Option<PathBuf>,
+    /// Whether the turn's chat links are made relative to the folder above the working
+    /// folder (the set's `worktree/`), so a file in any copy gets its link.
+    pub links_from_set: bool,
+    /// The settings file itself, handed to the program's run so it is removed after the program.
+    pub keep: Option<Arc<turn_settings::TurnSettingsFile>>,
+}
+
+impl fmt::Debug for TurnCopies {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TurnCopies")
+            .field("add_dirs", &self.add_dirs.len())
+            .field("deny", &self.deny.len())
+            .field("settings_file", &self.settings_file.is_some())
+            .field("links_from_set", &self.links_from_set)
+            .field("keep", &self.keep.is_some())
+            .finish()
+    }
 }
 
 /// Where a turn's program runs.

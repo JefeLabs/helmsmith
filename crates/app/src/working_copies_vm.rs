@@ -3,7 +3,6 @@
 use smithagents_core::agent::{Isolation, Repo};
 use smithagents_core::ids::RepoId;
 use smithagents_core::intent::AgentDefaults;
-use smithagents_core::sandbox::SandboxChoice;
 
 use crate::view_models::repo_title;
 
@@ -14,13 +13,13 @@ pub const NEW_AGENTS_GET_A_SET: &str =
 /// Under META's tag in Settings, Source repositories, while new agents get working copies.
 pub const META_HOLDS_A_COPY: &str = "Every agent's folder holds a working copy of it.";
 
-/// Whether a new agent gets a working copy of each repository: its repository has source control,
-/// the isolation (`isolation`, else the default; a stored default of `folder` read as `worktree`,
-/// a chosen `folder` not) is a worktree, no sandbox (`sandbox`, else the default) is used, and the
-/// defaults are loaded.
+/// Whether a new agent gets a working copy of each repository, as the daemon decides it: its
+/// repository has source control, the isolation (`isolation`, else the default; a stored default
+/// of `folder` read as `worktree`, a chosen `folder` not) is a worktree, and the defaults are
+/// loaded. A sandbox does not change it: a worktree agent in Strands Box or Docker Sandboxes
+/// gets the set too.
 pub fn gets_a_set(
     isolation: Option<Isolation>,
-    sandbox: Option<SandboxChoice>,
     has_source_control: bool,
     defaults: Option<&AgentDefaults>,
 ) -> bool {
@@ -31,16 +30,12 @@ pub fn gets_a_set(
         Some(chosen) => chosen == Isolation::Worktree,
         None => defaults.isolation.default != Isolation::Container,
     };
-    let no_sandbox = match sandbox {
-        Some(chosen) => chosen == SandboxChoice::None,
-        None => defaults.isolation.sandbox.default.is_none(),
-    };
-    has_source_control && worktree && no_sandbox
+    has_source_control && worktree
 }
 
 /// [`gets_a_set`] of a new agent made with the runtime's defaults in a repository with source control.
 pub fn new_agents_get_a_set(defaults: Option<&AgentDefaults>) -> bool {
-    gets_a_set(None, None, true, defaults)
+    gets_a_set(None, true, defaults)
 }
 
 /// The intent editor's list's label.

@@ -40,8 +40,8 @@ use smithagents_server::events::EventBus;
 use smithagents_server::harness::agy::{AgyCredential, AgyFolders};
 use smithagents_server::harness::programs::Programs;
 use smithagents_server::harness::{
-    ContainerRun, Harness, HarnessError, HarnessEvent, Refusal, StructuredRequest, TurnPlace,
-    TurnRequest,
+    ContainerRun, Harness, HarnessError, HarnessEvent, Refusal, StructuredRequest, TurnCopies,
+    TurnPlace, TurnRequest,
 };
 use smithagents_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use smithagents_server::paths::Paths;
@@ -1307,6 +1307,7 @@ fn turn(program: AgentProgram, cwd: &Path) -> TurnRequest {
         env: AgentEnv::default(),
         place: TurnPlace::Host,
         mode: TurnMode::Agent,
+        copies: TurnCopies::default(),
     }
 }
 

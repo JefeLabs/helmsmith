@@ -399,11 +399,12 @@ fn copy_in(unit: &Path, repo: &Repo, name: &str, ord: i64) -> NewCopy {
         id: WorkingCopyId::new(),
         repo_id: repo.id,
         name: name.into(),
-        path: unit.join(name),
+        path: Some(unit.join(name)),
         branch: "agent/mercury-1a2b3c4d".into(),
         base: "main".into(),
         git_entry: None,
         ord,
+        from_sandbox: false,
     }
 }
 

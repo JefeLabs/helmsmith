@@ -3,18 +3,21 @@
 //! copies share, and which starts make a set. Pure: no store, no disk, no
 //! git.
 
+pub mod deny;
 pub mod refusal;
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
-use smithagents_core::agent::{Isolation, Repo, MAX_SET_COPIES};
+use smithagents_core::agent::{Agent, Isolation, Repo, MAX_SET_COPIES};
 use smithagents_core::ids::{IntentId, RepoId};
 use smithagents_core::sandbox::SandboxKind;
 
 pub use crate::store::UnitKey;
 pub use refusal::{
-    branch_checked_out, branch_taken, copy_failed, in_the_way, stopping, unusable, SetCode,
-    SetRefusal, UnitKind, Unusable,
+    boxed_branch_refused, boxed_unit_refused, branch_checked_out, branch_taken, copy_failed,
+    in_the_way, ref_storage_refused, sandbox_copy_name_refused, sandbox_over_host_copies, stopping,
+    unusable, worktree_config_refused, SetCode, SetRefusal, UnitKind, Unusable,
 };
 
 use crate::git;
@@ -183,14 +186,47 @@ pub fn unit_branch(slug: &str, id: IntentId, taken: bool) -> String {
 }
 
 /// Whether a start of this kind makes a set: a primary with source control,
-/// in a worktree, with no sandbox. Any other start makes none.
+/// in a worktree, with no sandbox or in Strands Box (the set on this computer,
+/// the box's project its folder) or in Docker Sandboxes (the set cloned in its
+/// sandbox). Any other start makes none.
 #[must_use]
 pub fn gets_set(
     primary_has_source_control: bool,
     isolation: Isolation,
     sandbox: Option<SandboxKind>,
 ) -> bool {
-    primary_has_source_control && isolation == Isolation::Worktree && sandbox.is_none()
+    primary_has_source_control
+        && isolation == Isolation::Worktree
+        && matches!(
+            sandbox,
+            None | Some(SandboxKind::DockerSandboxes | SandboxKind::StrandsBox)
+        )
+}
+
+/// The branch of an intent's unit whose agent is a Strands Box one, so its tool can be given
+/// the branch's own folder: [`unit_branch`]'s `intent/<slug>` with the first 8 hex digits
+/// of the intent's id as the folder after `intent/`: `intent/<8 hex>/<slug>`.
+#[must_use]
+pub fn boxed_unit_branch(slug: &str, id: IntentId) -> String {
+    let hex = id.0.simple().to_string();
+    format!("intent/{}/{slug}", &hex[..8])
+}
+
+/// Where a host turn of `agent` runs, and the folders it is given beside it: with
+/// `start_copy`, `worktree_path/<start_copy>` and every other folder of `copy_folders()` in
+/// the set's order; without, `worktree_path` and none.
+#[must_use]
+pub fn turn_folders(agent: &Agent, start_copy: Option<&str>) -> (PathBuf, Vec<PathBuf>) {
+    let Some(start_copy) = start_copy else {
+        return (agent.worktree_path.clone(), Vec::new());
+    };
+    let start = agent.worktree_path.join(start_copy);
+    let others = agent
+        .copy_folders()
+        .into_iter()
+        .filter(|folder| *folder != start)
+        .collect();
+    (start, others)
 }
 
 #[cfg(test)]
@@ -476,18 +512,28 @@ mod tests {
     }
 
     #[test]
-    fn only_a_worktree_with_no_sandbox_and_source_control_gets_a_set() {
+    fn a_docker_sandboxes_worktree_start_gets_a_set() {
         assert!(gets_set(true, Isolation::Worktree, None));
         assert!(!gets_set(false, Isolation::Worktree, None));
-        assert!(!gets_set(true, Isolation::Container, None));
         assert!(!gets_set(true, Isolation::Folder, None));
-        assert!(!gets_set(
+        assert!(gets_set(
+            true,
+            Isolation::Worktree,
+            Some(SandboxKind::DockerSandboxes)
+        ));
+        assert!(gets_set(
             true,
             Isolation::Worktree,
             Some(SandboxKind::StrandsBox)
         ));
+        assert!(!gets_set(true, Isolation::Container, None));
         assert!(!gets_set(
             true,
+            Isolation::Folder,
+            Some(SandboxKind::DockerSandboxes)
+        ));
+        assert!(!gets_set(
+            false,
             Isolation::Worktree,
             Some(SandboxKind::DockerSandboxes)
         ));
@@ -561,5 +607,73 @@ mod tests {
     fn a_refusal_prints_its_code_only() {
         let refused = branch_taken("shop-api", "intent/fix-login");
         assert_eq!(format!("{refused:?}"), "SetRefusal(\"branch_exists\")");
+    }
+
+    /// An agent with a set in `folder`, with one copy of each of `names` in that order.
+    fn set_agent(folder: &str, names: &[&str]) -> Agent {
+        use smithagents_core::agent::{AgentCopy, AgentProgram, AgentState};
+        use smithagents_core::ids::AgentId;
+        use smithagents_core::palette::AgentColor;
+
+        Agent {
+            id: AgentId::new(),
+            name: "Mercury".into(),
+            color: AgentColor {
+                l: 0.5,
+                c: 0.25,
+                h: 180.0,
+            },
+            repo_id: RepoId::new(),
+            isolation: Isolation::Worktree,
+            worktree_path: PathBuf::from(folder),
+            branch: Some("agent/mercury-1a2b3c4d".into()),
+            harness_session_id: None,
+            state: AgentState::Idle,
+            created_at: added(0),
+            closed_at: None,
+            intent_id: None,
+            program: AgentProgram::ClaudeCode,
+            delivery: None,
+            sandbox: None,
+            model: None,
+            effort: None,
+            work_session_id: None,
+            working_copies: names
+                .iter()
+                .map(|name| AgentCopy {
+                    repo_id: RepoId::new(),
+                    name: (*name).to_owned(),
+                    branch: Some("agent/mercury-1a2b3c4d".into()),
+                    base: Some("main".into()),
+                })
+                .collect(),
+            has_set: true,
+        }
+    }
+
+    #[test]
+    fn a_turn_starts_in_its_start_copy_and_is_given_the_others_in_order() {
+        let agent = set_agent(
+            "/h/worktrees/session-x/worktree",
+            &["shop-web", "shop-api", "shop-meta"],
+        );
+        let (cwd, others) = turn_folders(&agent, Some("shop-web"));
+        assert_eq!(cwd, Path::new("/h/worktrees/session-x/worktree/shop-web"));
+        assert_eq!(
+            others,
+            [
+                Path::new("/h/worktrees/session-x/worktree/shop-api"),
+                Path::new("/h/worktrees/session-x/worktree/shop-meta")
+            ]
+        );
+    }
+
+    #[test]
+    fn with_no_start_copy_a_turn_runs_in_its_folder_with_nothing_beside_it() {
+        let agent = set_agent("/h/worktrees/session-x/worktree", &["shop-web", "shop-api"]);
+        assert_eq!(
+            turn_folders(&agent, None),
+            (PathBuf::from("/h/worktrees/session-x/worktree"), vec![])
+        );
     }
 }

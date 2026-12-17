@@ -38,6 +38,18 @@ pub enum Checkout {
     /// the owner's repository, as for any branch made there: it is given
     /// the daemon's branch name and commit ids, nothing of the content.
     Untrusted,
+    /// For a tree a sandboxed agent may have written (a branch it worked on
+    /// in its sandbox, checked out again on this computer): as `Untrusted`,
+    /// and no attribute is read either, so no filter the repository's
+    /// configuration defines runs on the content, whatever its
+    /// `.gitattributes` choose ([`no_attributes`]). Nothing of the
+    /// repository's runs on the content. The cost: the copy is filled with no
+    /// attribute-driven conversion (no line-ending, `ident` or encoding
+    /// conversion an attribute asks for, and a Git LFS file stays a pointer),
+    /// so a plain `git status` there may show such files as changed until a
+    /// checkout of the person's own. A git older than 2.40, or a repository
+    /// whose `info/attributes` is not empty, is [`GitError::NotSafe`].
+    FromSandbox,
 }
 
 impl Checkout {
@@ -45,9 +57,53 @@ impl Checkout {
     pub(super) fn command(self, cwd: &Path, args: &[&str]) -> Command {
         match self {
             Checkout::Configured => git_command(cwd, args),
-            Checkout::Untrusted => untrusted_command(cwd, &[], args),
+            Checkout::Untrusted | Checkout::FromSandbox => untrusted_command(cwd, &[], args),
         }
     }
+}
+
+/// The first git that knows `--attr-source`.
+pub(super) const ATTR_SOURCE: Version = (2, 40, 0);
+
+/// The settings with which git, run in `dir` (a new worktree), reads no attribute: the
+/// repository's empty tree as the only source of attributes (`--attr-source`) and no
+/// attributes file of the person's (`core.attributesFile=/dev/null`); the caller adds
+/// `GIT_ATTR_NOSYSTEM`, so no system attributes file is read either. The empty tree's id is
+/// the repository's own (a SHA-256 repository gets its own), hashed from nothing and with no
+/// path, so no attribute is looked up for it.
+///
+/// # Errors
+///
+/// [`GitError::NotSafe`] on a git older than [`ATTR_SOURCE`], which knows no
+/// `--attr-source`, and when the repository's `info/attributes` is there and is not an empty
+/// file (`--attr-source` does not cover it), or cannot be looked at; git's own failure as it
+/// gives it.
+async fn no_attributes(dir: &Path, version: Version) -> Result<Vec<String>, GitError> {
+    if version < ATTR_SOURCE {
+        return Err(GitError::NotSafe);
+    }
+    let common = super::common_dir(dir)
+        .await
+        .map_err(|_| GitError::NotSafe)?;
+    let info = common.join("info").join("attributes");
+    match tokio::fs::symlink_metadata(&info).await {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(meta) if meta.is_file() && meta.len() == 0 => {}
+        _ => return Err(GitError::NotSafe),
+    }
+    let tree = run(
+        untrusted_command(dir, &[], &["hash-object", "-t", "tree", "--stdin"]),
+        local_timeout(),
+        Some(&[]),
+        OUTPUT_MAX,
+    )
+    .await?;
+    tree.ok()?;
+    Ok(vec![
+        format!("--attr-source={}", tree.stdout_text()),
+        "-c".to_owned(),
+        "core.attributesFile=/dev/null".to_owned(),
+    ])
 }
 
 /// The git command `args` with the settings and environment of
@@ -253,9 +309,10 @@ pub(super) async fn lacks_objects(repo_root: &Path, commit: &str) -> Result<bool
         .any(|line| line.first() == Some(&b'?')))
 }
 
-/// [`create_worktree_with`] for [`Checkout::Untrusted`], in steps, so that
-/// no hook runs on the files of `commit`, a commit someone else may have
-/// written:
+/// [`create_worktree_with`] for [`Checkout::Untrusted`] or
+/// [`Checkout::FromSandbox`] (`checkout`), in steps, so that no hook runs on
+/// the files of `commit`, a commit someone else may have written (and, for
+/// `FromSandbox`, no attribute is read: [`fill`]):
 /// 0. Before anything is made, the version of the git in use is read (at
 ///    every checkout, never from an earlier one: [`program_version`]); one
 ///    that cannot be read is [`GitError::NotSafe`]. A partial clone that
@@ -285,6 +342,7 @@ pub(super) async fn untrusted_worktree(
     dir: PathBuf,
     branch: &str,
     commit: &str,
+    checkout: Checkout,
 ) -> Result<PathBuf, GitError> {
     let Some(version) = program_version().await? else {
         return Err(GitError::NotSafe);
@@ -334,7 +392,7 @@ pub(super) async fn untrusted_worktree(
         }
         return Err(failed);
     }
-    match fill_untrusted(&dir, version).await {
+    match fill(&dir, version, checkout).await {
         Ok(()) => Ok(dir),
         Err(e) => {
             take_back_worktree(repo_root, &dir, branch, commit).await;
@@ -346,7 +404,18 @@ pub(super) async fn untrusted_worktree(
 /// Steps 2 and 3 of [`untrusted_worktree`], in `dir`, a new worktree that
 /// holds no file yet.
 pub(super) async fn fill_untrusted(dir: &Path, version: Version) -> Result<(), GitError> {
-    let mut switches = Vec::new();
+    fill(dir, version, Checkout::Untrusted).await
+}
+
+/// [`fill_untrusted`] as `checkout` says: for [`Checkout::FromSandbox`], every git of it also
+/// with [`no_attributes`]'s settings, and the filling with `GIT_ATTR_NOSYSTEM`.
+async fn fill(dir: &Path, version: Version, checkout: Checkout) -> Result<(), GitError> {
+    let unattributed = checkout == Checkout::FromSandbox;
+    let mut switches = if unattributed {
+        no_attributes(dir, version).await?
+    } else {
+        Vec::new()
+    };
     if version >= HOOKS_FROM_CONFIGURATION {
         let mut read = HOOK_KEYS.to_vec();
         read.push(HOOK_KEYS_PATTERN);
@@ -356,20 +425,18 @@ pub(super) async fn fill_untrusted(dir: &Path, version: Version) -> Result<(), G
         if !names.iter().all(|name| is_hook_name(name)) {
             return Err(GitError::NotSafe);
         }
-        switches = switched_off(&names);
+        switches.extend(switched_off(&names));
         for event in FILL_EVENTS {
             if !no_hook_would_run(dir, &switches, event).await {
                 return Err(GitError::NotSafe);
             }
         }
     }
-    let ran = run(
-        untrusted_command(dir, &switches, &FILL),
-        checkout_timeout(),
-        None,
-        OUTPUT_MAX,
-    )
-    .await?;
+    let mut filling = untrusted_command(dir, &switches, &FILL);
+    if unattributed {
+        filling.env("GIT_ATTR_NOSYSTEM", "1");
+    }
+    let ran = run(filling, checkout_timeout(), None, OUTPUT_MAX).await?;
     if ran.status.success() {
         Ok(())
     } else {
@@ -446,8 +513,8 @@ pub async fn create_worktree_at(
     if is_taken(dir).await? {
         return Err(GitError::WorktreeExists(dir.to_path_buf()));
     }
-    if checkout == Checkout::Untrusted {
-        untrusted_worktree(repo_root, dir.to_path_buf(), branch, base).await?;
+    if checkout != Checkout::Configured {
+        untrusted_worktree(repo_root, dir.to_path_buf(), branch, base, checkout).await?;
         return Ok(());
     }
     let dir_arg = dir.to_string_lossy().into_owned();
@@ -510,6 +577,27 @@ pub async fn add_worktree_on_branch(
     dir: &Path,
     branch: &str,
 ) -> Result<(), GitError> {
+    add_worktree_on_branch_with(repo_root, dir, branch, Checkout::Configured).await
+}
+
+/// [`add_worktree_on_branch`] with its checkout run as `checkout` says. For any but
+/// [`Checkout::Configured`], in the steps of [`untrusted_worktree`]: the version of the git
+/// in use read (none is [`GitError::NotSafe`]), a partial clone that lacks some of the
+/// branch's files [`GitError::NotFetched`], both before anything is made; the worktree made
+/// with no files (`worktree add --no-checkout`, so no `post-checkout` hook runs), then filled
+/// as `checkout` says ([`fill`]). A failure of the filling takes back the folder and its
+/// registration ([`take_back_folder`]), never the branch.
+///
+/// # Errors
+///
+/// As [`add_worktree_on_branch`]'s; and, but for [`Checkout::Configured`],
+/// [`GitError::NotSafe`] and [`GitError::NotFetched`] as above, and the filling's.
+pub async fn add_worktree_on_branch_with(
+    repo_root: &Path,
+    dir: &Path,
+    branch: &str,
+    checkout: Checkout,
+) -> Result<(), GitError> {
     if is_taken(dir).await? {
         return Err(GitError::WorktreeExists(dir.to_path_buf()));
     }
@@ -517,14 +605,43 @@ pub async fn add_worktree_on_branch(
     if !git_ok(repo_root, &["show-ref", "--verify", "--quiet", &reference]).await? {
         return Err(GitError::BranchMissing);
     }
+    if checkout == Checkout::Configured {
+        let dir_arg = dir.to_string_lossy().into_owned();
+        let add = git_command(repo_root, &["worktree", "add", "--", &dir_arg, branch]);
+        let added = run(add, checkout_timeout(), None, OUTPUT_MAX).await;
+        return added_on_branch(added, repo_root, dir, branch).await;
+    }
+    let Some(version) = program_version().await? else {
+        return Err(GitError::NotSafe);
+    };
+    if lacks_objects(repo_root, &reference).await? {
+        return Err(GitError::NotFetched);
+    }
     let dir_arg = dir.to_string_lossy().into_owned();
-    let added = run(
-        Checkout::Configured.command(repo_root, &["worktree", "add", "--", &dir_arg, branch]),
-        checkout_timeout(),
-        None,
-        OUTPUT_MAX,
-    )
-    .await;
+    let add = untrusted_command(
+        repo_root,
+        &[],
+        &["worktree", "add", "--no-checkout", "--", &dir_arg, branch],
+    );
+    let added = run(add, checkout_timeout(), None, OUTPUT_MAX).await;
+    added_on_branch(added, repo_root, dir, branch).await?;
+    if let Err(e) = fill(dir, version, checkout).await {
+        take_back_folder(repo_root, dir).await;
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// What `added`, the run of `git worktree add -- <dir> <branch>` for
+/// [`add_worktree_on_branch_with`], answers: a time-out takes back the folder and its
+/// registration, never the branch; a branch checked out elsewhere is
+/// [`GitError::BranchExists`]; any other failure as [`worktree_add_failure`] reads it.
+async fn added_on_branch(
+    added: Result<Ran, GitError>,
+    repo_root: &Path,
+    dir: &Path,
+    branch: &str,
+) -> Result<(), GitError> {
     let out = match added {
         Ok(out) => out,
         Err(GitError::TimedOut) => {
@@ -549,7 +666,7 @@ pub async fn add_worktree_on_branch(
 }
 
 /// The most of a worktree entry's `gitdir` file that is read.
-const GITDIR_MAX: u64 = 4 * 1024;
+pub(super) const GITDIR_MAX: u64 = 4 * 1024;
 
 /// The name of the entry under the repository's `<common dir>/worktrees/`
 /// whose `gitdir` names `copy`'s `.git`, compared on canonical paths; read

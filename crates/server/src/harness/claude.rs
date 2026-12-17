@@ -207,7 +207,9 @@ const PLAN_LINE: [&str; 7] = [
 /// option and its size is not bounded by the argv limit. Its permissions
 /// follow the turn's mode: an Agent turn bypasses them and keeps the user's
 /// settings and MCP servers; an Ask turn has [`ASK_LINE`] and a Plan turn
-/// [`PLAN_LINE`].
+/// [`PLAN_LINE`]. After the model and the effort come the other folders of
+/// the turn's set, each with `--add-dir`, then the file of their deny rules
+/// with `--settings`: the rules themselves are never on the line.
 fn build_args(req: &TurnRequest) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
@@ -229,6 +231,15 @@ fn build_args(req: &TurnRequest) -> Vec<String> {
         args.extend(["--resume".into(), id.clone()]);
     }
     args.extend(model_and_effort(&req.model, req.effort));
+    for folder in &req.copies.add_dirs {
+        args.extend([
+            "--add-dir".to_owned(),
+            folder.to_string_lossy().into_owned(),
+        ]);
+    }
+    if let Some(file) = &req.copies.settings_file {
+        args.extend(["--settings".to_owned(), file.to_string_lossy().into_owned()]);
+    }
     if let Some(s) = &req.system_prompt_append {
         args.extend(["--append-system-prompt".into(), s.clone()]);
     }
@@ -301,16 +312,19 @@ fn config_folder_of(cmd: &Command) -> Option<PathBuf> {
 
 /// The reader of `req`'s turn, whose command is `cmd`: it knows the turn's
 /// mode wherever the turn runs. On the host it also knows the configuration
-/// folder `cmd` gives the program ([`config_folder_of`]); a container's or a
-/// sandbox's folder is its own, which the daemon does not know.
+/// folder `cmd` gives the program ([`config_folder_of`]), and whether its
+/// links are made from the set's folder ([`super::TurnCopies::links_from_set`]);
+/// a container's or a sandbox's folder is its own, which the daemon does not
+/// know.
 fn reader_of(req: &TurnRequest, cmd: &Command) -> ClaudeLines {
-    let config_dir = match req.place {
-        TurnPlace::Host => config_folder_of(cmd),
-        TurnPlace::Container(_) | TurnPlace::Sandboxed(_) => None,
+    let (config_dir, links_from_set) = match req.place {
+        TurnPlace::Host => (config_folder_of(cmd), req.copies.links_from_set),
+        TurnPlace::Container(_) | TurnPlace::Sandboxed(_) => (None, false),
     };
     ClaudeLines::new(TurnFacts {
         config_dir,
         mode: req.mode,
+        links_from_set,
     })
 }
 
@@ -459,7 +473,7 @@ fn option_refusal(version: Option<&semver::Version>, option: &'static str) -> Ha
 
 /// Every long option a turn's line may hold, a host turn's options with
 /// them: the daemon's own names.
-const TURN_OPTIONS: [&str; 14] = [
+const TURN_OPTIONS: [&str; 16] = [
     "--output-format",
     "--verbose",
     "--include-partial-messages",
@@ -472,6 +486,8 @@ const TURN_OPTIONS: [&str; 14] = [
     "--resume",
     "--model",
     "--effort",
+    "--add-dir",
+    "--settings",
     "--append-system-prompt",
     "--thinking-display",
 ];
@@ -620,7 +636,7 @@ impl ClaudeCodeHarness {
 impl Harness for ClaudeCodeHarness {
     async fn run_turn(
         &self,
-        req: TurnRequest,
+        mut req: TurnRequest,
     ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError> {
         // The program's own arguments, wherever it runs: an option it refuses
         // is read against them, in each of the three places.
@@ -649,6 +665,7 @@ impl Harness for ClaudeCodeHarness {
                 explain: place.adapter.exit_sentence(),
                 stop_grace: place.adapter.stop().grace,
                 stderr: Some(place.adapter.stderr_sorter(place)),
+                keep: None,
             };
             let events = run::turn_events_shaped(child, req.prompt, lines, WORD, shape);
             return Ok(said_by_the_daemon(events, args, version));
@@ -663,8 +680,14 @@ impl Harness for ClaudeCodeHarness {
             cmd.env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1");
         }
         let lines = reader_of(&req, &cmd);
+        // The turn's settings file stays until the program has been reaped.
+        let keep = req
+            .copies
+            .keep
+            .take()
+            .map(|file| Box::new(file) as Box<dyn Send + Sync>);
         let child = run::spawn(cmd, &req.cwd, WORD).await?;
-        let events = run::turn_events(child, req.prompt, lines, WORD);
+        let events = run::turn_events(child, req.prompt, lines, WORD, keep);
         Ok(said_by_the_daemon(events, line, version))
     }
 
@@ -706,6 +729,7 @@ mod tests {
     use smithagents_core::sandbox::SandboxKind;
 
     use super::*;
+    use crate::harness::TurnCopies;
 
     fn structured(model: Option<&str>) -> StructuredRequest {
         StructuredRequest {
@@ -733,6 +757,7 @@ mod tests {
             env: AgentEnv::default(),
             place: TurnPlace::Host,
             mode: TurnMode::Agent,
+            copies: TurnCopies::default(),
         }
     }
 
@@ -953,6 +978,85 @@ mod tests {
         // A line without it: not this turn's option.
         let plain = turn_line(&turn(None, None, None), TurnOptions::default());
         assert_eq!(refused_turn_option(refused, &plain), None);
+    }
+
+    #[test]
+    fn a_turn_names_each_other_folder_then_its_settings_file() {
+        let mut req = turn(None, None, Some("brief"));
+        req.copies = TurnCopies {
+            add_dirs: vec![PathBuf::from("/w/shop-api"), PathBuf::from("/w/shop-meta")],
+            deny: vec!["Bash(rm -rf*)".to_owned()],
+            settings_file: Some(PathBuf::from("/run/turn-settings/a.json")),
+            links_from_set: true,
+            ..TurnCopies::default()
+        };
+        let args = build_args(&req);
+        let at = args.iter().position(|a| a == "--add-dir").unwrap();
+        assert_eq!(
+            &args[at..at + 6],
+            [
+                "--add-dir",
+                "/w/shop-api",
+                "--add-dir",
+                "/w/shop-meta",
+                "--settings",
+                "/run/turn-settings/a.json"
+            ]
+        );
+        // The append stays last; no rule's text is on the line.
+        assert_eq!(args[args.len() - 2], "--append-system-prompt");
+        assert!(!args.iter().any(|a| a.contains("rm -rf")));
+    }
+
+    #[test]
+    fn a_turn_with_no_other_folder_and_no_rule_is_what_it_was() {
+        let req = turn(Some("s1"), Some("opus"), Some("brief"));
+        assert_eq!(req.copies, TurnCopies::default());
+        assert_eq!(
+            build_args(&req),
+            [
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+                "--dangerously-skip-permissions",
+                "--resume",
+                "s1",
+                "--model",
+                "opus",
+                "--append-system-prompt",
+                "brief",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refused_add_dir_or_settings_is_the_turn_s_own_option() {
+        let mut req = turn(None, None, None);
+        req.copies.add_dirs = vec![PathBuf::from("/w/shop-api")];
+        req.copies.settings_file = Some(PathBuf::from("/run/turn-settings/a.json"));
+        let args = build_args(&req);
+        for option in ["--add-dir", "--settings"] {
+            let failure =
+                format!("claude exited with 1{STDERR_TAIL}error: unknown option '{option}'");
+            assert_eq!(refused_turn_option(&failure, &args), Some(option));
+        }
+    }
+
+    #[test]
+    fn turn_copies_print_counts_only() {
+        let copies = TurnCopies {
+            add_dirs: vec![PathBuf::from("/w/shop-api")],
+            deny: vec!["Read(//w/shop-api/secret.txt)".to_owned()],
+            settings_file: Some(PathBuf::from("/run/turn-settings/a.json")),
+            links_from_set: true,
+            ..TurnCopies::default()
+        };
+        let printed = format!("{copies:?}");
+        for word in ["shop-api", "secret", "turn-settings", "/w"] {
+            assert!(!printed.contains(word), "{printed}");
+        }
     }
 
     #[test]
@@ -1361,6 +1465,8 @@ mod tests {
                 tool: PathBuf::from("/path/to/tool"),
                 fixed_env: Vec::new(),
                 made_with: None,
+                others: Vec::new(),
+                copy_grants: Vec::new(),
             },
             adapter: Arc::new(FakeSandbox::new()),
             routes: crate::sandbox::routes::RouteTable::default(),
@@ -1494,6 +1600,37 @@ mod tests {
                     "{where_}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn only_a_host_reader_makes_links_from_the_set_and_only_when_its_turn_says_so() {
+        let cmd = command_with(&[]);
+        for (where_, place, from_set) in [
+            ("the host", TurnPlace::Host, true),
+            ("a container", container_place(), false),
+            (
+                "Docker Sandboxes",
+                sandbox_place(SandboxKind::DockerSandboxes),
+                false,
+            ),
+            ("Strands Box", sandbox_place(SandboxKind::StrandsBox), false),
+        ] {
+            let mut req = TurnRequest {
+                place,
+                ..turn(None, None, None)
+            };
+            req.copies.links_from_set = true;
+            assert_eq!(
+                reader_of(&req, &cmd).cards.facts().links_from_set,
+                from_set,
+                "{where_}"
+            );
+            req.copies.links_from_set = false;
+            assert!(
+                !reader_of(&req, &cmd).cards.facts().links_from_set,
+                "{where_}"
+            );
         }
     }
 }

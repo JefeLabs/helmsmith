@@ -6739,6 +6739,7 @@ async fn a_daemon_removes_a_sandbox_no_agent_owns_at_its_start() {
             totals: None,
             placeholders: Vec::new(),
             secrets_held: false,
+            others: Vec::new(),
         },
     )
     .await

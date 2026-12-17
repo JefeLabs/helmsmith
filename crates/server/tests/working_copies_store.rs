@@ -9,11 +9,12 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use common::agent_row;
-use smithagents_core::agent::{Agent, Repo, SourceControl};
-use smithagents_core::ids::{IntentId, RepoId, WorkSessionId, WorkingCopyId};
+use smithagents_core::agent::{Agent, Isolation, Repo, SourceControl};
+use smithagents_core::ids::{AgentId, IntentId, RepoId, WorkSessionId, WorkingCopyId};
 use smithagents_core::intent::{
     Content, Intent, IntentKind, IntentState, IntentVersion, Phase, Seed, SeedSource, VersionAuthor,
 };
+use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 use smithagents_server::store::{CopyRow, NewCopy, Store, StoreError, UnitKey};
 
 /// The branch every copy of these tests is on, unless a test says otherwise.
@@ -100,11 +101,12 @@ fn copy_at(repo: &Repo, name: &str, path: &Path, ord: i64) -> NewCopy {
         id: WorkingCopyId::new(),
         repo_id: repo.id,
         name: name.into(),
-        path: path.to_path_buf(),
+        path: Some(path.to_path_buf()),
         branch: BRANCH.into(),
         base: "main".into(),
         git_entry: None,
         ord,
+        from_sandbox: false,
     }
 }
 
@@ -128,7 +130,7 @@ fn row_of(copy: &NewCopy, unit: UnitKey, at: DateTime<Utc>) -> CopyRow {
         unit,
         repo_id: copy.repo_id,
         name: copy.name.clone(),
-        path: Some(copy.path.clone()),
+        path: copy.path.clone(),
         branch: copy.branch.clone(),
         base: copy.base.clone(),
         created_at: at,
@@ -288,7 +290,7 @@ async fn a_removed_copy_leaves_the_live_ones_and_frees_its_place() {
         Some(w.later)
     );
     // Its repository and path may hold a live copy again.
-    let same_path = w.web.path.clone();
+    let same_path = w.web.path.clone().unwrap();
     w.store
         .insert_copies(
             w.unit,
@@ -594,4 +596,264 @@ fn a_unit_s_folder_name_writes_its_id_with_hyphens() {
         UnitKey::Session(id).folder_name(),
         "session-6f1c2d3e-0000-4000-8000-000000000002"
     );
+}
+
+#[tokio::test]
+async fn a_start_copy_is_stored_with_its_agent_and_none_for_one_made_before() {
+    let w = World::stored().await.unwrap();
+    // As every agent was saved before the start copy.
+    let before = agent_row(&w.web_repo, None);
+    w.store
+        .insert_agent_with_copies(&before, None, &[], &[])
+        .await
+        .unwrap();
+    let new = Agent {
+        id: AgentId::new(),
+        ..agent_row(&w.web_repo, None)
+    };
+    w.store
+        .insert_agent_starting_in(&new, Some("brief"), &[], &[], "shop-web")
+        .await
+        .unwrap();
+
+    assert_eq!(w.store.agent_start_copy(before.id).await.unwrap(), None);
+    assert_eq!(
+        w.store.agent_start_copy(new.id).await.unwrap().as_deref(),
+        Some("shop-web")
+    );
+    assert_eq!(
+        w.store
+            .agent_system_prompt_append(new.id)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("brief")
+    );
+    assert_eq!(
+        w.store.agent_start_copy(AgentId::new()).await.unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_unit_s_set_was_worked_in_a_box_only_through_a_strands_box_row_with_a_set() {
+    let w = World::stored().await.unwrap();
+    let unit = UnitKey::Session(w.ws);
+    let in_unit = |agent: Agent| Agent {
+        work_session_id: Some(w.ws),
+        ..agent
+    };
+    let boxed = |has_set: bool| {
+        in_unit(Agent {
+            sandbox: Some(AgentSandbox {
+                provider: SandboxKind::StrandsBox,
+                policy: Some(BoxPolicy::Locked),
+            }),
+            has_set,
+            ..agent_row(&w.web_repo, None)
+        })
+    };
+    // A container agent clones in its container, and a Strands Box agent with no set has
+    // a worktree of its own: neither worked in the unit's copies.
+    let container = in_unit(Agent {
+        isolation: Isolation::Container,
+        ..agent_row(&w.web_repo, None)
+    });
+    w.store.insert_agent(&container).await.unwrap();
+    let alone = boxed(false);
+    w.store.insert_agent(&alone).await.unwrap();
+    assert!(!w.store.unit_set_worked_in_box(unit).await.unwrap());
+    assert!(
+        w.store
+            .unit_worked_in_sandbox_or_container(unit)
+            .await
+            .unwrap(),
+        "the panels' read stays broad"
+    );
+
+    let set = boxed(true);
+    w.store.insert_agent(&set).await.unwrap();
+    w.store.close_agent(set.id, w.at).await.unwrap();
+    assert!(
+        w.store.unit_set_worked_in_box(unit).await.unwrap(),
+        "a closed Strands Box row with a set"
+    );
+}
+
+#[tokio::test]
+async fn a_unit_is_worked_in_a_sandbox_or_container_through_any_row_open_or_closed() {
+    let w = World::stored().await.unwrap();
+    let worked = |unit: UnitKey| {
+        let store = w.store.clone();
+        async move {
+            store
+                .unit_worked_in_sandbox_or_container(unit)
+                .await
+                .unwrap()
+        }
+    };
+    let in_session = |ws: WorkSessionId, agent: Agent| Agent {
+        has_set: true,
+        work_session_id: Some(ws),
+        ..agent
+    };
+    let plain = in_session(w.ws, agent_row(&w.web_repo, None));
+    w.store.insert_agent(&plain).await.unwrap();
+    assert!(!worked(UnitKey::Session(w.ws)).await);
+
+    let docker = in_session(
+        w.ws,
+        Agent {
+            sandbox: Some(AgentSandbox {
+                provider: SandboxKind::DockerSandboxes,
+                policy: None,
+            }),
+            ..agent_row(&w.web_repo, None)
+        },
+    );
+    w.store.insert_agent(&docker).await.unwrap();
+    w.store.close_agent(docker.id, w.at).await.unwrap();
+    assert!(
+        worked(UnitKey::Session(w.ws)).await,
+        "a closed Docker Sandboxes row"
+    );
+
+    let boxed_ws = WorkSessionId::new();
+    let boxed = in_session(
+        boxed_ws,
+        Agent {
+            sandbox: Some(AgentSandbox {
+                provider: SandboxKind::StrandsBox,
+                policy: Some(BoxPolicy::Locked),
+            }),
+            ..agent_row(&w.web_repo, None)
+        },
+    );
+    w.store.insert_agent(&boxed).await.unwrap();
+    assert!(
+        worked(UnitKey::Session(boxed_ws)).await,
+        "an open Strands Box row"
+    );
+
+    let other_ws = WorkSessionId::new();
+    let container = Agent {
+        isolation: Isolation::Container,
+        work_session_id: Some(other_ws),
+        ..agent_row(&w.web_repo, None)
+    };
+    w.store.insert_agent(&container).await.unwrap();
+    assert!(
+        worked(UnitKey::Session(other_ws)).await,
+        "an open container row"
+    );
+    assert!(!worked(UnitKey::Session(WorkSessionId::new())).await);
+}
+
+#[tokio::test]
+async fn a_branch_was_worked_in_a_sandbox_through_its_agent_s_row_or_its_unit_s_copies() {
+    let w = World::stored().await.unwrap();
+    let worked = |repo: RepoId, branch: &'static str| {
+        let store = w.store.clone();
+        async move {
+            store
+                .branch_worked_in_sandbox_or_container(repo, branch)
+                .await
+                .unwrap()
+        }
+    };
+    // An agent with no sandbox, in the session whose copies are on BRANCH.
+    let plain = Agent {
+        has_set: true,
+        work_session_id: Some(w.ws),
+        ..agent_row(&w.web_repo, None)
+    };
+    w.store.insert_agent(&plain).await.unwrap();
+    assert!(!worked(w.web_repo.id, BRANCH).await);
+    assert!(!worked(w.api_repo.id, BRANCH).await);
+
+    // A closed Strands Box agent of that session, with a set: shop-web's BRANCH through its
+    // own row, and shop-api's through the session's copy of shop-api on it.
+    let boxed = Agent {
+        sandbox: Some(AgentSandbox {
+            provider: SandboxKind::StrandsBox,
+            policy: Some(BoxPolicy::Locked),
+        }),
+        ..plain.clone()
+    };
+    let boxed = Agent {
+        id: AgentId::new(),
+        ..boxed
+    };
+    w.store.insert_agent(&boxed).await.unwrap();
+    w.store.close_agent(boxed.id, w.at).await.unwrap();
+    assert!(worked(w.web_repo.id, BRANCH).await, "its own row");
+    assert!(worked(w.api_repo.id, BRANCH).await, "its session's copy");
+    assert!(!worked(w.api_repo.id, "main").await, "another branch");
+
+    // A container agent of the intent, on a branch of its own: its repository's branch, and
+    // the intent's copy of shop-api on `intent/fix-login`.
+    w.store
+        .insert_copies(w.intent_unit(), &w.intent_copies()[1..], w.at)
+        .await
+        .unwrap();
+    let container = Agent {
+        isolation: Isolation::Container,
+        branch: Some("intent/container".into()),
+        ..agent_row(&w.web_repo, Some(w.intent.id))
+    };
+    w.store.insert_agent(&container).await.unwrap();
+    assert!(worked(w.web_repo.id, "intent/container").await);
+    assert!(!worked(w.api_repo.id, "intent/container").await);
+    assert!(worked(w.api_repo.id, "intent/fix-login").await);
+    assert!(
+        !worked(w.web_repo.id, "intent/fix-login").await,
+        "the intent has no copy of shop-web on it"
+    );
+}
+
+#[tokio::test]
+async fn a_copy_marked_from_a_sandbox_marks_its_unit_and_its_branch_removed_or_not() {
+    let w = World::stored()
+        .await
+        .unwrap_or_else(|e| panic!("no world: {e:?}"));
+    let unit = w.intent_unit();
+    let [web, mut api] = w.intent_copies();
+    api.from_sandbox = true;
+    let stored = w.store.insert_copies(unit, &[web], w.at).await;
+    stored.unwrap_or_else(|e| panic!("the unmarked copy was not stored: {e:?}"));
+    assert!(!unit_marked(&w, unit).await, "an unmarked copy");
+    assert!(!branch_marked(&w, w.web_repo.id).await, "an unmarked copy");
+
+    let stored = w.store.insert_copies(unit, &[api.clone()], w.at).await;
+    stored.unwrap_or_else(|e| panic!("the marked copy was not stored: {e:?}"));
+    let removed = w.store.mark_copies_removed(&[api.id], w.at).await;
+    removed.unwrap_or_else(|e| panic!("the marked copy was not removed: {e:?}"));
+    assert!(
+        unit_marked(&w, unit).await,
+        "its unit, after the copy's removal too"
+    );
+    assert!(
+        branch_marked(&w, w.api_repo.id).await,
+        "its repository's branch"
+    );
+    assert!(
+        !branch_marked(&w, w.web_repo.id).await,
+        "another repository's copy on that branch, unmarked"
+    );
+    assert!(!unit_marked(&w, w.unit).await, "another unit");
+}
+
+/// Whether the store reads `unit` as worked in a sandbox or a container.
+async fn unit_marked(w: &World, unit: UnitKey) -> bool {
+    let read = w.store.unit_worked_in_sandbox_or_container(unit).await;
+    read.unwrap_or_else(|e| panic!("the unit was not read: {e:?}"))
+}
+
+/// Whether the store reads `intent/fix-login` of `repo` as worked in a sandbox or a container.
+async fn branch_marked(w: &World, repo: RepoId) -> bool {
+    let read = w
+        .store
+        .branch_worked_in_sandbox_or_container(repo, "intent/fix-login")
+        .await;
+    read.unwrap_or_else(|e| panic!("the branch was not read: {e:?}"))
 }

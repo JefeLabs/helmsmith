@@ -13,10 +13,11 @@ use chrono::Utc;
 use smithagents_core::agent::{Agent, AgentCopy, Isolation, Repo};
 use smithagents_core::ids::{IntentId, RepoId};
 use smithagents_core::intent::{CreateIntentRequest, IntentState, Phase, SeedInput};
+use smithagents_server::copy_settings::LOCAL_SETTINGS;
 use smithagents_server::store::UnitKey;
 
 use common::logs::logs;
-use common::sets::{ReadOnly, SetFx};
+use common::sets::{ignore_local_settings, write_file, ReadOnly, SetFx};
 use common::{agent_row, scratch_git};
 
 /// The names of `copies`, in order.
@@ -1115,4 +1116,43 @@ async fn a_planning_failure_met_again_is_logged_once_as_a_warning() {
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(lines[0].contains("WARN"), "{lines:?}");
     assert!(lines[1].contains("DEBUG"), "{lines:?}");
+}
+
+#[tokio::test]
+async fn an_intent_s_agent_starts_in_its_primary_copy() {
+    let w = world().await;
+    let agent = w.fx.start(w.id).await;
+    // The start sends the intent's first message: the harness's first request is that turn's.
+    let req = w.fx.first_request().await;
+    let unit = w.fx.paths.unit_worktree_dir(&UnitKey::Intent(w.id));
+    assert_eq!(agent.worktree_path, unit);
+    assert_eq!(req.cwd, unit.join("shop-web"));
+    assert_eq!(
+        req.copies.add_dirs,
+        [unit.join("shop-api"), unit.join("shop-meta")]
+    );
+    assert!(req.copies.links_from_set);
+}
+
+#[tokio::test]
+async fn a_reused_own_copy_gets_no_new_local_file() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let api = fx.repo("shop-api").await;
+    ignore_local_settings(&web.path);
+    write_file(
+        &web.path.join(LOCAL_SETTINGS),
+        br#"{"permissions":{"deny":[]}}"#,
+    );
+    let id = complete_intent(&fx, &web, vec![api.id]).await;
+    let first = fx.start(id).await;
+    let copied = first.worktree_path.join("shop-web").join(LOCAL_SETTINGS);
+    assert!(copied.exists());
+    std::fs::remove_file(&copied).unwrap();
+    fx.as_after_a_failed_start(id, &first).await;
+
+    let again = fx.start(id).await;
+
+    assert_eq!(again.worktree_path, first.worktree_path);
+    assert!(!copied.exists());
 }

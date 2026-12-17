@@ -2790,6 +2790,350 @@ async fn a_pull_request_in_a_public_repository_needs_the_acknowledgement() {
     assert!(bare_branches(&bare).is_empty());
 }
 
+// ------------------- the implementation intent of an idea a sandboxed agent may have written
+
+/// Who wrote the idea agent's branch, for [`implementation_started`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IdeaWriter {
+    /// The idea's own agent, with no sandbox.
+    Unboxed,
+    /// A Strands Box agent of the idea intent, on the idea agent's branch: a closed row of
+    /// its own (a box agent's start, saved as the daemon saves one).
+    StrandsBox,
+}
+
+/// The canaries an implementation intent's start ran, once it was made from an idea of `r1`
+/// whose agent's branch `writer` wrote, and started: with `meta`, the runtime also has a
+/// META repository, so the implementation agent's set holds two copies. As the writer would,
+/// the branch gets a `.gitattributes` choosing the filter `canary`, and the person's `r1` a
+/// `post-checkout` hook and that smudge filter ([`common::sets::plant_canaries`]). Answers
+/// the canaries, the implementation agent, and `r1`'s folder and the idea agent's branch for
+/// the positive control.
+async fn implementation_started(
+    writer: IdeaWriter,
+    meta: bool,
+) -> (Fx, common::sets::Canaries, Agent, PathBuf, String) {
+    implementation_started_after(writer, meta, false).await
+}
+
+/// [`implementation_started`]; with `interrupted`, the start comes after a first start the
+/// daemon stopped partway: the unit's branch stored, and a worktree of `r1` left at the
+/// primary's place on that branch, cut from the idea agent's branch, with no row. That start
+/// then adopts the worktree.
+async fn implementation_started_after(
+    writer: IdeaWriter,
+    meta: bool,
+    interrupted: bool,
+) -> (Fx, common::sets::Canaries, Agent, PathBuf, String) {
+    let fx = fixture_with(Opts {
+        turns: 2,
+        ..Opts::default()
+    })
+    .await;
+    let (repo, _bare) = fx.github_repo("r1").await;
+    if meta {
+        let meta = fx.add_repo("meta").await;
+        fx.state
+            .store
+            .set_setting(
+                "feedback",
+                &smithagents_core::feedback::FeedbackSettings {
+                    meta_repo_id: Some(meta.id),
+                },
+            )
+            .await
+            .unwrap_or_else(|e| panic!("META was not set: {e:?}"));
+    }
+    let (idea, agent, _) = fx.sent_idea(&repo).await;
+    let branch = agent
+        .branch
+        .clone()
+        .unwrap_or_else(|| panic!("the idea agent has no branch"));
+    let canaries = common::sets::plant_canaries(
+        &repo.path,
+        &agent.primary_copy_folder(),
+        &fx.tmp.path().join("markers"),
+    );
+    if writer == IdeaWriter::StrandsBox {
+        let boxed = Agent {
+            id: smithagents_core::ids::AgentId::new(),
+            sandbox: Some(smithagents_core::sandbox::AgentSandbox {
+                provider: smithagents_core::sandbox::SandboxKind::StrandsBox,
+                policy: Some(smithagents_core::sandbox::BoxPolicy::Locked),
+            }),
+            ..agent.clone()
+        };
+        fx.state
+            .store
+            .insert_agent(&boxed)
+            .await
+            .unwrap_or_else(|e| panic!("the box agent's row was not stored: {e:?}"));
+        fx.state
+            .store
+            .close_agent(boxed.id, now())
+            .await
+            .unwrap_or_else(|e| panic!("the box agent's row was not closed: {e:?}"));
+    }
+    let (status, body) = fx.implement(idea.id).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let created: Intent =
+        serde_json::from_value(body).unwrap_or_else(|e| panic!("the answer is not an intent: {e}"));
+    assert_eq!(created.base_branch.as_deref(), Some(branch.as_str()));
+    let (status, body) = fx
+        .call(
+            Method::POST,
+            &format!("/v1/intents/{}/resolve", idea.id),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut ready = fx
+        .state
+        .intents
+        .get(created.id)
+        .await
+        .unwrap_or_else(|e| panic!("the implementation intent was not read: {e:?}"));
+    ready.state = IntentState::Complete;
+    ready.phase = Phase::Review;
+    fx.state
+        .store
+        .save_intent(&ready)
+        .await
+        .unwrap_or_else(|e| panic!("the implementation intent was not saved: {e:?}"));
+    assert!(
+        !canaries.hook.exists() && !canaries.filter.exists(),
+        "a canary ran before the start"
+    );
+    let left = if interrupted {
+        Some(left_by_a_stopped_start(&fx, &repo.path, created.id, &branch, &canaries).await)
+    } else {
+        None
+    };
+
+    let implementer = fx.send_intent(created.id).await;
+
+    let adopted = left.as_ref().map(|_| implementer.primary_copy_folder());
+    assert_eq!(adopted, left, "the left worktree was not taken up");
+    assert_eq!(implementer.working_copies.len(), if meta { 2 } else { 1 });
+    let notes = std::fs::read_to_string(
+        implementer
+            .primary_copy_folder()
+            .join(common::sets::AGENT_FILE),
+    )
+    .unwrap_or_else(|e| panic!("the copy was not filled from the idea's branch: {e}"));
+    assert_eq!(notes, "written in the sandbox\n");
+    let path = repo.path.clone();
+    (fx, canaries, implementer, path, branch)
+}
+
+/// What a first start of the intent `id`, stopped by the daemon after its primary's worktree
+/// was made and before its row was saved, leaves: the unit's branch stored, and a worktree of
+/// the repository at `repo` at the primary's place on that branch, cut from the idea agent's
+/// `branch` with nothing of the repository's run: none of the `canaries` ran. Answers the
+/// place.
+async fn left_by_a_stopped_start(
+    fx: &Fx,
+    repo: &Path,
+    id: IntentId,
+    branch: &str,
+    canaries: &common::sets::Canaries,
+) -> PathBuf {
+    let name = repo
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_else(|| panic!("the repository's folder has no name"));
+    let paths = Paths {
+        home: fx.tmp.path().join("home"),
+    };
+    let place = paths
+        .unit_worktree_dir(&smithagents_server::store::UnitKey::Intent(id))
+        .join(name);
+    let work = "intent/implement-left";
+    let stored = fx
+        .state
+        .store
+        .fix_intent_work_branch(id, work)
+        .await
+        .unwrap_or_else(|e| panic!("the unit's branch was not stored: {e:?}"));
+    assert_eq!(stored.as_deref(), Some(work));
+    let at = place.to_string_lossy().into_owned();
+    let start = format!("refs/heads/{branch}");
+    let add = ["worktree", "add", "-q", "-b", work, &at, &start];
+    let quiet = [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "filter.canary.smudge=cat",
+    ];
+    common::git(repo, &[&quiet[..], &add[..]].concat());
+    canaries.assert_none_ran();
+    place
+}
+
+#[tokio::test]
+async fn an_implementation_intent_from_a_strands_box_idea_s_branch_runs_no_hook_or_filter() {
+    let (fx, canaries, _, repo, branch) =
+        implementation_started(IdeaWriter::StrandsBox, false).await;
+
+    canaries.assert_none_ran();
+    canaries.assert_a_plain_checkout_runs_both(&repo, &branch, &fx.tmp.path().join("control"));
+}
+
+#[tokio::test]
+async fn an_implementation_set_from_a_strands_box_idea_s_branch_runs_no_hook_or_filter() {
+    let (fx, canaries, _, repo, branch) =
+        implementation_started(IdeaWriter::StrandsBox, true).await;
+
+    canaries.assert_none_ran();
+    canaries.assert_a_plain_checkout_runs_both(&repo, &branch, &fx.tmp.path().join("control"));
+}
+
+#[tokio::test]
+async fn an_implementation_intent_from_an_unboxed_idea_s_branch_is_checked_out_as_configured() {
+    let (_fx, canaries, _, _, _) = implementation_started(IdeaWriter::Unboxed, false).await;
+
+    assert_eq!(
+        (canaries.hook.exists(), canaries.filter.exists()),
+        (true, true),
+        "the person's own hook and filter run on a branch no sandboxed agent wrote"
+    );
+}
+
+/// Whether the panels of `agent` ran a clean filter the person's repository at `repo` now
+/// defines as `canary`, which the `.gitattributes` [`common::sets::plant_canaries`] committed
+/// chooses: Files of the agent's own copy and its changes, read at once, read again, and read
+/// after the agent changed a tracked file of that copy.
+async fn panels_run_the_clean_filter(fx: &Fx, agent: &Agent, repo: &Path) -> bool {
+    let marker = fx.tmp.path().join("markers/clean-ran");
+    let clean = format!("echo ran > '{}'; cat", marker.display());
+    common::git(repo, &["config", "filter.canary.clean", &clean]);
+    let copy = agent.primary_copy_folder();
+    let name = copy
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_else(|| panic!("the copy has no name"))
+        .to_owned();
+    for round in 0..3 {
+        if round == 2 {
+            let written = std::fs::write(copy.join(common::sets::AGENT_FILE), "changed\n");
+            written.unwrap_or_else(|e| panic!("the file was not changed: {e}"));
+        }
+        for uri in [
+            format!("/v1/agents/{}/files?path={name}", agent.id),
+            format!("/v1/agents/{}/changes", agent.id),
+        ] {
+            let (status, body) = fx.call(Method::GET, &uri, None).await;
+            assert_eq!(status, StatusCode::OK, "round {round}, {uri}: {body}");
+        }
+    }
+    marker.exists()
+}
+
+#[tokio::test]
+async fn the_panels_of_an_implementation_intent_from_a_strands_box_idea_s_branch_run_no_filter() {
+    let (fx, _, implementer, repo, _) = implementation_started(IdeaWriter::StrandsBox, false).await;
+
+    assert!(
+        !panels_run_the_clean_filter(&fx, &implementer, &repo).await,
+        "the panels ran the filter the idea's branch chose"
+    );
+}
+
+#[tokio::test]
+async fn the_panels_of_an_implementation_intent_from_an_unboxed_idea_s_branch_read_trusted() {
+    let (fx, _, implementer, repo, _) = implementation_started(IdeaWriter::Unboxed, false).await;
+
+    assert!(
+        panels_run_the_clean_filter(&fx, &implementer, &repo).await,
+        "the control: a copy no sandboxed agent wrote is read as configured"
+    );
+}
+
+#[tokio::test]
+async fn the_panels_of_an_adopted_copy_from_a_strands_box_idea_s_branch_run_no_filter() {
+    let (fx, canaries, implementer, repo, _) =
+        implementation_started_after(IdeaWriter::StrandsBox, false, true).await;
+
+    canaries.assert_none_ran();
+    assert!(
+        !panels_run_the_clean_filter(&fx, &implementer, &repo).await,
+        "the panels of the adopted copy ran the filter the idea's branch chose"
+    );
+}
+
+#[tokio::test]
+async fn the_panels_of_an_adopted_copy_from_an_unboxed_idea_s_branch_read_trusted() {
+    let (fx, _, implementer, repo, _) =
+        implementation_started_after(IdeaWriter::Unboxed, false, true).await;
+
+    assert!(
+        panels_run_the_clean_filter(&fx, &implementer, &repo).await,
+        "the control: an adopted copy no sandboxed agent wrote is read as configured"
+    );
+}
+
+/// A new agent of `r1` made from its branch `feature`, on which a `.gitattributes` choosing
+/// `canary` was committed ([`common::sets::plant_canaries`]); with `docker`, a closed Docker
+/// Sandboxes agent row of `r1` on `feature` says such an agent wrote it. Answers the world,
+/// the agent and `r1`'s folder.
+async fn agent_from_a_planted_branch(docker: bool) -> (Fx, Agent, PathBuf) {
+    let fx = fixture(false).await;
+    let repo = fx.add_repo("r1").await;
+    let checkout = fx.tmp.path().join("feature-checkout");
+    let at = checkout.to_string_lossy().into_owned();
+    common::git(&repo.path, &["worktree", "add", "-q", "-b", "feature", &at]);
+    common::sets::plant_canaries(&repo.path, &checkout, &fx.tmp.path().join("markers"));
+    common::git(&repo.path, &["worktree", "remove", &at]);
+    if docker {
+        let row = Agent {
+            branch: Some("feature".into()),
+            sandbox: Some(smithagents_core::sandbox::AgentSandbox {
+                provider: smithagents_core::sandbox::SandboxKind::DockerSandboxes,
+                policy: None,
+            }),
+            ..common::agent_row(&repo, None)
+        };
+        fx.state
+            .store
+            .insert_agent(&row)
+            .await
+            .unwrap_or_else(|e| panic!("the writer's row was not stored: {e:?}"));
+        fx.state
+            .store
+            .close_agent(row.id, now())
+            .await
+            .unwrap_or_else(|e| panic!("the writer's row was not closed: {e:?}"));
+    }
+    let agent = fx
+        .state
+        .service
+        .create_agent_from_branch(repo.id, "feature")
+        .await
+        .unwrap_or_else(|e| panic!("no agent from the branch: {e:?}"));
+    let path = repo.path.clone();
+    (fx, agent, path)
+}
+
+#[tokio::test]
+async fn the_panels_of_an_agent_from_a_branch_a_docker_sandboxes_agent_wrote_run_no_filter() {
+    let (fx, agent, repo) = agent_from_a_planted_branch(true).await;
+
+    assert!(
+        !panels_run_the_clean_filter(&fx, &agent, &repo).await,
+        "the panels ran the filter the branch chose"
+    );
+}
+
+#[tokio::test]
+async fn the_panels_of_an_agent_from_a_branch_no_sandboxed_agent_wrote_read_trusted() {
+    let (fx, agent, repo) = agent_from_a_planted_branch(false).await;
+
+    assert!(
+        panels_run_the_clean_filter(&fx, &agent, &repo).await,
+        "the control: a branch no sandboxed agent wrote is read as configured"
+    );
+}
+
 #[tokio::test]
 async fn a_pull_request_in_a_private_repository_needs_no_acknowledgement() {
     let fx = fixture_with(Opts {

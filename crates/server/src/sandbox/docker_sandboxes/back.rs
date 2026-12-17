@@ -16,6 +16,7 @@ use tokio::time::Instant;
 
 use super::create::{exited_zero, start_args, stop_args, BORROWS_OBJECTS};
 use super::env::{SbxConfig, System};
+use super::others::bring_back_others;
 use super::record::{read_totals, turn_record, with_sandbox_name, HostTotal};
 use super::runner::{args, call_sbx, SbxCall, SbxCallError, SbxOut, SbxOutput, SBX_CALL_FOR};
 use super::state::{self, AgentFile};
@@ -53,8 +54,18 @@ pub const SAID_NOT_COPIED: &str = "The sandbox's commits on {branch} could not b
 /// Said when the daemon does not know where it last left the branch.
 pub const SAID_CANNOT_TELL: &str = "SmithAgents cannot tell where it last left this computer's {branch}, so the sandbox's commits were not put on it. They are under refs/sandboxes/{name}/{branch}.";
 
-const BUSY: &str = "its repository was busy";
-const FETCH_FAILED: &str = "the fetch from the sandbox failed";
+/// [`SAID_LEFT`] for another repository of the set, `{repo}` its copy's name.
+pub const SAID_LEFT_IN: &str = "This computer's {branch} in {repo} has changed or is checked out, so the sandbox's commits were not put on it. They are under refs/sandboxes/{name}/{branch} there.";
+
+/// [`SAID_NOT_COPIED`] for another repository of the set.
+pub const SAID_NOT_COPIED_IN: &str = "The sandbox's commits on {branch} in {repo} could not be copied to this computer: {line}. SmithAgents tries again after the next turn and when the agent is closed.";
+
+/// [`SAID_CANNOT_TELL`] for another repository of the set.
+pub const SAID_CANNOT_TELL_IN: &str = "SmithAgents cannot tell where it last left this computer's {branch} in {repo}, so the sandbox's commits were not put on it. They are under refs/sandboxes/{name}/{branch} there.";
+
+pub(super) const BUSY: &str = "its repository was busy";
+pub(super) const FETCH_FAILED: &str = "the fetch from the sandbox failed";
+const NOT_KEPT: &str = "the commits already waiting on this computer could not be kept first";
 const START_FAILED: &str = "its sandbox could not be started";
 const GIT_FOLDER_UNREAD: &str = "the repository's git folder could not be read";
 const ADDRESS_UNASKED: &str = "git could not ask for the sandbox's address";
@@ -111,6 +122,21 @@ pub fn said_not_copied(branch: &str, line: &str) -> String {
 #[must_use]
 pub fn said_cannot_tell(branch: &str, name: &str) -> String {
     fill(SAID_CANNOT_TELL, &[("{branch}", branch), ("{name}", name)])
+}
+
+/// The sentence `template` for another repository: `branch`, the copy's
+/// name `repo`, the sandbox `name` and the reason `line`, each filled once.
+#[must_use]
+pub fn said_in(template: &str, branch: &str, repo: &str, name: &str, line: &str) -> String {
+    fill(
+        template,
+        &[
+            ("{branch}", branch),
+            ("{repo}", repo),
+            ("{name}", name),
+            ("{line}", line),
+        ],
+    )
 }
 
 /// `word` quoted for the shell git hands the command to.
@@ -268,7 +294,7 @@ pub async fn locked_call_until(
 }
 
 /// The agent's file, written; logged by agent id when it cannot be.
-async fn save(paths: &Paths, id: AgentId, state: &AgentFile) -> bool {
+pub(super) async fn save(paths: &Paths, id: AgentId, state: &AgentFile) -> bool {
     let written = state::write(paths, id, state).await.is_ok();
     if !written {
         tracing::warn!(agent_id = %id, "an agent's sandbox file could not be written");
@@ -276,37 +302,103 @@ async fn save(paths: &Paths, id: AgentId, state: &AgentFile) -> bool {
     written
 }
 
-/// One way back of one agent: what its steps share.
-struct Way<'a> {
-    file: &'a Path,
-    config: &'a SbxConfig,
-    paths: &'a Paths,
-    id: AgentId,
-    name: String,
-    branch: String,
+/// Whose branch a way back moves: the agent's own repository's, or that of
+/// the other repository at this place in the file's `others`. The move reads
+/// and writes that repository's `last_fetch` and `moving_to` alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Whose {
+    Own,
+    Other(usize),
+}
+
+/// `whose` `last_fetch` and `moving_to` in `state`; none for another
+/// repository the file does not hold.
+fn marks_of(state: &AgentFile, whose: Whose) -> (Option<String>, Option<String>) {
+    match whose {
+        Whose::Own => (state.last_fetch.clone(), state.moving_to.clone()),
+        Whose::Other(at) => state.others.get(at).map_or((None, None), |other| {
+            (other.last_fetch.clone(), other.moving_to.clone())
+        }),
+    }
+}
+
+/// Sets `whose` `last_fetch` and `moving_to` in `state`.
+fn put_marks(
+    state: &mut AgentFile,
+    whose: Whose,
+    last_fetch: Option<String>,
+    moving_to: Option<String>,
+) {
+    let marks = match whose {
+        Whose::Own => Some((&mut state.last_fetch, &mut state.moving_to)),
+        Whose::Other(at) => state
+            .others
+            .get_mut(at)
+            .map(|other| (&mut other.last_fetch, &mut other.moving_to)),
+    };
+    if let Some((last, moving)) = marks {
+        *last = last_fetch;
+        *moving = moving_to;
+    }
+}
+
+/// One way back of one repository of an agent: what its steps share.
+/// `repo` is the copy's name for another repository of the set, whose
+/// sentences name it; `None` for the agent's own.
+pub(super) struct Way<'a> {
+    pub(super) file: &'a Path,
+    pub(super) config: &'a SbxConfig,
+    pub(super) paths: &'a Paths,
+    pub(super) id: AgentId,
+    pub(super) name: String,
+    pub(super) branch: String,
+    pub(super) repo: Option<String>,
 }
 
 impl Way<'_> {
-    fn not_copied(&self, line: &str) -> (Brought, Option<String>) {
-        (
-            Brought::NotCopied,
-            Some(said_not_copied(&self.branch, line)),
-        )
+    pub(super) fn not_copied(&self, line: &str) -> (Brought, Option<String>) {
+        let said = match &self.repo {
+            None => said_not_copied(&self.branch, line),
+            Some(repo) => said_in(SAID_NOT_COPIED_IN, &self.branch, repo, &self.name, line),
+        };
+        (Brought::NotCopied, Some(said))
+    }
+
+    fn left(&self) -> (Brought, Option<String>) {
+        let said = match &self.repo {
+            None => said_left(&self.branch, &self.name),
+            Some(repo) => said_in(SAID_LEFT_IN, &self.branch, repo, &self.name, ""),
+        };
+        (Brought::Left, Some(said))
+    }
+
+    fn cannot_tell(&self) -> (Brought, Option<String>) {
+        let said = match &self.repo {
+            None => said_cannot_tell(&self.branch, &self.name),
+            Some(repo) => said_in(SAID_CANNOT_TELL_IN, &self.branch, repo, &self.name, ""),
+        };
+        (Brought::CannotTell, Some(said))
+    }
+
+    /// The guarded git over `repository`, which must borrow no other
+    /// repository's objects; else the line that says why not.
+    pub(super) async fn guarded(&self, repository: &Path) -> Result<HostGit, String> {
+        let env = self.config.env.call_env(&[]);
+        let host = HostGit::open(repository, Some(env.as_slice()))
+            .await
+            .map_err(|unguarded| unguarded.line().to_owned())?;
+        match host.borrows_objects().await {
+            Ok(false) => Ok(host),
+            Ok(true) => Err(BORROWS_OBJECTS.to_owned()),
+            Err(_) => Err(GIT_FOLDER_UNREAD.to_owned()),
+        }
     }
 
     /// The guarded git, and the words of the fetch's command, once every
     /// check that comes before a fetch has passed; else the line that says
     /// why not.
     async fn open(&self, repository: &Path) -> Result<(HostGit, String), String> {
-        let env = self.config.env.call_env(&[]);
-        let host = HostGit::open(repository, Some(env.as_slice()))
-            .await
-            .map_err(|unguarded| unguarded.line().to_owned())?;
-        match host.borrows_objects().await {
-            Ok(false) => {}
-            Ok(true) => return Err(BORROWS_OBJECTS.to_owned()),
-            Err(_) => return Err(GIT_FOLDER_UNREAD.to_owned()),
-        }
+        let host = self.guarded(repository).await?;
         let home = self.config.env.user_home();
         let Some(words) = upload_pack_command(self.config.system, self.file, &self.name, home)
         else {
@@ -316,6 +408,51 @@ impl Way<'_> {
             Ok(true) => Ok((host, words)),
             Ok(false) => Err(REWRITTEN.to_owned()),
             Err(_) => Err(ADDRESS_UNASKED.to_owned()),
+        }
+    }
+
+    /// Before a fetch into this way's waiting ref
+    /// (`refs/sandboxes/<name>/<branch>`): the commit it holds, kept first
+    /// under `refs/sandboxes/<name>/kept/<n>/<branch>` ([`HostGit::keep_ref`])
+    /// so that no fetch rewinds it away, with that ref; `None` when there is
+    /// no waiting ref. The line that says why not.
+    pub(super) async fn keep_waiting(
+        &self,
+        host: &HostGit,
+    ) -> Result<Option<(String, String)>, &'static str> {
+        let ours = format!("refs/sandboxes/{}/{}", self.name, self.branch);
+        match host.ref_commit(&ours).await {
+            Ok(None) => Ok(None),
+            Ok(Some(commit)) => match host.keep_ref(&self.name, &self.branch, &commit).await {
+                Ok(kept) => Ok(Some((kept, commit))),
+                Err(_) => Err(NOT_KEPT),
+            },
+            Err(_) => Err(NOT_KEPT),
+        }
+    }
+
+    /// After the fetch, whatever it did: the ref [`Way::keep_waiting`] made
+    /// is deleted again when the waiting ref still reaches its commit (the
+    /// fetch moved it on, or left it), so only a commit a fetch rewound away
+    /// stays kept. A ref that cannot be deleted stays, which loses nothing.
+    pub(super) async fn drop_kept_if_reached(
+        &self,
+        host: &HostGit,
+        kept: Option<(String, String)>,
+    ) {
+        let Some((reference, commit)) = kept else {
+            return;
+        };
+        let ours = format!("refs/sandboxes/{}/{}", self.name, self.branch);
+        let reached = match host.ref_commit(&ours).await {
+            Ok(Some(now)) => {
+                now == commit || host.is_ancestor(&commit, &now).await.unwrap_or(false)
+            }
+            _ => false,
+        };
+        if reached {
+            // A kept ref left behind holds a commit the waiting ref reaches.
+            let _ = host.delete_kept_at(&reference, &commit).await;
         }
     }
 
@@ -350,12 +487,15 @@ impl Way<'_> {
         }
     }
 
-    /// Puts the branch at `fetched` when it is where the daemon left it and
-    /// no worktree has it.
-    async fn move_to(
+    /// Puts `whose` branch at `fetched` when it is where the daemon left it
+    /// and no worktree has it, reading and writing that repository's
+    /// `last_fetch` and `moving_to`; the whole file is written before the
+    /// move and after it.
+    pub(super) async fn move_to(
         &self,
         host: &HostGit,
         state: &mut AgentFile,
+        whose: Whose,
         fetched: String,
     ) -> (Brought, Option<String>) {
         let here = match host.branch_commit(&self.branch).await {
@@ -363,32 +503,33 @@ impl Way<'_> {
             Ok(None) => return self.not_copied(BRANCH_NOT_HERE),
             Err(_) => return self.not_copied(BRANCH_UNREAD),
         };
-        if state.last_fetch.is_none() {
-            return (
-                Brought::CannotTell,
-                Some(said_cannot_tell(&self.branch, &self.name)),
-            );
-        }
+        let (last_fetch, moving_to) = marks_of(state, whose);
+        let Some(last_fetch) = last_fetch else {
+            return self.cannot_tell();
+        };
         if fetched == here {
-            if state.last_fetch.as_deref() != Some(&here) || state.moving_to.is_some() {
-                state.last_fetch = Some(here);
-                state.moving_to = None;
+            if last_fetch != here || moving_to.is_some() {
+                put_marks(state, whose, Some(here), None);
                 if !save(self.paths, self.id, state).await {
                     return self.not_copied(FILE_NOT_WRITTEN);
                 }
             }
             return (Brought::Same, None);
         }
-        let left_here =
-            state.last_fetch.as_deref() == Some(&here) || state.moving_to.as_deref() == Some(&here);
+        let left_here = last_fetch == here || moving_to.as_deref() == Some(&here);
         // A branch that cannot be asked about is taken as checked out.
         let held_elsewhere = host.branch_checked_out(&self.branch).await.unwrap_or(true);
         if !left_here || held_elsewhere {
-            return (Brought::Left, Some(said_left(&self.branch, &self.name)));
+            return self.left();
         }
-        let before = state.moving_to.replace(fetched.clone());
+        put_marks(
+            state,
+            whose,
+            Some(last_fetch.clone()),
+            Some(fetched.clone()),
+        );
         if !save(self.paths, self.id, state).await {
-            state.moving_to = before;
+            put_marks(state, whose, Some(last_fetch), moving_to);
             return self.not_copied(FILE_NOT_WRITTEN);
         }
         if host
@@ -396,17 +537,16 @@ impl Way<'_> {
             .await
             .is_ok()
         {
-            state.last_fetch = Some(fetched);
-            state.moving_to = None;
+            put_marks(state, whose, Some(fetched), None);
             // A file not written leaves `moving_to`, which keeps the move
             // movable again.
             save(self.paths, self.id, state).await;
             (Brought::Moved, None)
         } else {
             // The branch moved between the read and the move.
-            state.moving_to = None;
+            put_marks(state, whose, Some(last_fetch), None);
             save(self.paths, self.id, state).await;
-            (Brought::Left, Some(said_left(&self.branch, &self.name)))
+            self.left()
         }
     }
 }
@@ -443,15 +583,23 @@ pub async fn bring_back(
         id,
         name: state.name.clone(),
         branch,
+        repo: None,
     };
     let Some(held) = locks.lock_within(&repository, config.repo_wait).await else {
         return way.not_copied(BUSY);
     };
     let outcome = match way.open(&repository).await {
         Err(line) => way.not_copied(&line),
-        Ok((host, words)) => match way.fetch(&host, &words, start_if_stopped).await {
+        Ok((host, words)) => match way.keep_waiting(&host).await {
             Err(line) => way.not_copied(line),
-            Ok(fetched) => way.move_to(&host, state, fetched).await,
+            Ok(kept) => {
+                let fetched = way.fetch(&host, &words, start_if_stopped).await;
+                way.drop_kept_if_reached(&host, kept).await;
+                match fetched {
+                    Err(line) => way.not_copied(line),
+                    Ok(fetched) => way.move_to(&host, state, Whose::Own, fetched).await,
+                }
+            }
         },
     };
     drop(held);
@@ -637,6 +785,13 @@ async fn while_stopping(
     nothing_read()
 }
 
+/// `said`, then each of `more`, with a space between; `None` when there is
+/// nothing to say.
+fn joined(said: Option<String>, more: Vec<String>) -> Option<String> {
+    let all: Vec<String> = said.into_iter().chain(more).collect();
+    (!all.is_empty()).then(|| all.join(" "))
+}
+
 fn nothing_read() -> AfterSteps {
     AfterSteps {
         record: ToolRecord::Unreadable,
@@ -673,7 +828,9 @@ async fn stop_and_start_again(
 /// only the request that sbx remove the key and the stop
 /// (`SbxConfig::stopping_for` is all they have); otherwise, for a turn that
 /// did not end by itself, the stop and a start again; the way back
-/// ([`bring_back`]); the record; the request that sbx remove the key and the
+/// ([`bring_back`]), then each other repository's ([`bring_back_others`]),
+/// whose sentences follow the primary's with a space between, on every path
+/// that brings the primary back; the record; the request that sbx remove the key and the
 /// placeholders; and the last stop. A step whose repository's
 /// lock was not had in time is skipped: a skipped start or fetch is said, a
 /// skipped stop leaves `cleaned` false. When the first stop did not happen (a
@@ -721,7 +878,8 @@ pub async fn after_steps(
                 (Brought::Moved | Brought::Same, Some(branch)) => Some(said_brought(branch)),
                 _ => None,
             };
-            (said, brought)
+            let others = bring_back_others(file, config, locks, paths, id, &mut state).await;
+            (joined(said, others), brought)
         }
     };
     // What the way back left in the file (it writes its own changes). The file
@@ -842,6 +1000,10 @@ mod tests {
         assert_eq!(BRANCH_UNREAD, "git could not read this computer's branch");
         assert_eq!(FETCH_FAILED, "the fetch from the sandbox failed");
         assert_eq!(START_FAILED, "its sandbox could not be started");
+        assert_eq!(
+            NOT_KEPT,
+            "the commits already waiting on this computer could not be kept first"
+        );
     }
 
     #[test]
@@ -858,6 +1020,27 @@ mod tests {
         assert_eq!(
             said_not_copied("{line}", "x"),
             "The sandbox's commits on {line} could not be copied to this computer: x. SmithAgents tries again after the next turn and when the agent is closed."
+        );
+    }
+
+    #[test]
+    fn another_repository_s_sentences_name_it_and_the_refs_there() {
+        assert_eq!(
+            said_in(SAID_LEFT_IN, "agent/a", "shop-api", NAME, ""),
+            "This computer's agent/a in shop-api has changed or is checked out, so the sandbox's commits were not put on it. They are under refs/sandboxes/sa-000000-000000000000/agent/a there."
+        );
+        assert_eq!(
+            said_in(SAID_NOT_COPIED_IN, "agent/a", "shop-api", NAME, "x"),
+            "The sandbox's commits on agent/a in shop-api could not be copied to this computer: x. SmithAgents tries again after the next turn and when the agent is closed."
+        );
+        assert_eq!(
+            said_in(SAID_CANNOT_TELL_IN, "agent/a", "shop-api", NAME, ""),
+            "SmithAgents cannot tell where it last left this computer's agent/a in shop-api, so the sandbox's commits were not put on it. They are under refs/sandboxes/sa-000000-000000000000/agent/a there."
+        );
+        // A copy's name that looks like a placeholder is never filled again.
+        assert_eq!(
+            said_in(SAID_NOT_COPIED_IN, "agent/a", "{line}", NAME, "x"),
+            "The sandbox's commits on agent/a in {line} could not be copied to this computer: x. SmithAgents tries again after the next turn and when the agent is closed."
         );
     }
 }

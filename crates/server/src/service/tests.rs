@@ -1727,6 +1727,8 @@ fn one_copy_plan(fx: &Fx, unit: UnitKey) -> super::sets::SetPlan {
         meta: None,
         left_out_meta: None,
         left_out: 0,
+        unshared: Vec::new(),
+        branch_from_sandbox: false,
     }
 }
 
@@ -2014,6 +2016,136 @@ async fn a_set_agent_whose_read_back_fails_is_answered_with_the_copies_it_kept()
 }
 
 #[tokio::test]
+async fn a_live_copy_left_in_a_sandbox_is_answered_and_never_named_in_the_brief() {
+    // A closed agent of the intent left other-repo's copy in its sandbox: a live row of the
+    // unit with no folder here, of a repository the intent does not name.
+    let fx = fixture(vec![]).await;
+    let other = other_repo(&fx).await;
+    let intent = intent_in(fx.repo.id, "fix-login", IntentState::Complete, false);
+    insert_intent(&fx.store, &intent).await;
+    let earlier = Agent {
+        intent_id: Some(intent.id),
+        has_set: true,
+        ..agent_with_no_set(&fx.repo, fx.tmp.path().join("sandboxed"))
+    };
+    let left = crate::store::NewCopy {
+        id: smithagents_core::ids::WorkingCopyId::new(),
+        repo_id: other.id,
+        name: "other-repo".into(),
+        path: None,
+        branch: "intent/fix-login".into(),
+        base: "main".into(),
+        git_entry: None,
+        ord: 0,
+        from_sandbox: false,
+    };
+    fx.store
+        .insert_agent_with_copies(&earlier, None, &[left], &[])
+        .await
+        .unwrap();
+    fx.store.close_agent(earlier.id, Utc::now()).await.unwrap();
+
+    let plan = fx
+        .svc
+        .plan_intent_set(&intent, &fx.repo, None, false)
+        .await
+        .unwrap();
+
+    // Answered when the agent cannot be read back, as a read gives the unit's live copies.
+    let answered = super::sets::copies_once_saved(&plan, &[]);
+    assert!(
+        answered.iter().any(|copy| copy.name == "other-repo"),
+        "{answered:?}"
+    );
+    // Never named in the brief as a folder beside the agent's own.
+    let brief = plan.brief("intent/fix-login");
+    assert!(
+        brief.copies.iter().all(|copy| copy.name != "other-repo"),
+        "the brief names a copy with no folder here"
+    );
+}
+
+/// A Docker Sandboxes start of an intent of `fx`'s repository that names no other one,
+/// planned while the store cannot answer whether META joins: it is one repository's (no
+/// plan), and `log` holds one line with `code`, by the intent's id, and nothing of `unread`
+/// (the store's own text) or of the canary.
+async fn meta_unread_leaves_one_repository(fx: &Fx, log: &Log, code: &str, unread: &str) {
+    let intent = intent_in(fx.repo.id, "fix-login", IntentState::Complete, false);
+
+    let plan = fx
+        .svc
+        .plan_sandbox_intent_set(&intent, &fx.repo, None)
+        .await
+        .unwrap_or_else(|e| panic!("the start was refused: {e}"));
+
+    assert!(plan.is_none(), "{code}: the start was planned as a set");
+    let lines = log.lines(code);
+    assert_eq!(lines.len(), 1, "{code}: {lines:?}");
+    assert!(lines[0].contains(&intent.id.to_string()), "{lines:?}");
+    assert!(!unread.is_empty());
+    assert!(
+        log.lines(unread).is_empty(),
+        "{code}: the store's text was logged"
+    );
+    assert!(log.lines("SECRET-CANARY").is_empty(), "{code}");
+}
+
+#[tokio::test]
+async fn a_docker_sandboxes_start_whose_meta_choice_cannot_be_read_logs_a_code() {
+    let (log, _capturing) = Log::capture();
+    let fx = fixture(vec![]).await;
+    fx.store
+        .set_setting(
+            crate::feedback::FEEDBACK_KEY,
+            &serde_json::json!({ "meta_repo_id": "SECRET-CANARY" }),
+        )
+        .await
+        .unwrap();
+    let unread = fx
+        .store
+        .get_setting::<smithagents_core::feedback::FeedbackSettings>(crate::feedback::FEEDBACK_KEY)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("the choice was read"))
+        .to_string();
+
+    meta_unread_leaves_one_repository(&fx, &log, "meta_unreadable", &unread).await;
+}
+
+#[tokio::test]
+async fn a_docker_sandboxes_start_whose_meta_cannot_be_checked_logs_a_code() {
+    // META is another repository whose folder is there; whether an open sandboxed folder
+    // agent holds it cannot be checked, since the open agents cannot be read.
+    let (log, _capturing) = Log::capture();
+    let fx = fixture(vec![]).await;
+    let meta = other_repo(&fx).await;
+    fx.store
+        .set_setting(
+            crate::feedback::FEEDBACK_KEY,
+            &smithagents_core::feedback::FeedbackSettings {
+                meta_repo_id: Some(meta.id),
+            },
+        )
+        .await
+        .unwrap();
+    let open = agent_with_no_set(&fx.repo, fx.tmp.path().join("open"));
+    fx.store
+        .insert_agent_with_copies(&open, None, &[], &[])
+        .await
+        .unwrap();
+    fx.store.write_agent_unreadable(open.id).await;
+    let unread = fx
+        .store
+        .list_agents(false)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("the agents were read"))
+        .to_string();
+
+    meta_unread_leaves_one_repository(&fx, &log, "meta_unchecked", &unread).await;
+}
+
+#[tokio::test]
 async fn a_copy_cut_from_a_tag_is_taken_back_with_the_branch_it_made() {
     // The commit the copy's new branch was made at is read from that branch once the add is
     // done: the start, a tag here, names no local branch.
@@ -2293,7 +2425,8 @@ async fn send_message_persists_and_streams_reply() {
     let reqs = fx.harness.requests();
     assert_eq!(reqs.len(), 1);
     assert_eq!(reqs[0].prompt, "hi");
-    assert_eq!(reqs[0].cwd, agent.worktree_path);
+    // Its program starts in its own repository's copy.
+    assert_eq!(reqs[0].cwd, agent.primary_copy_folder());
     assert_eq!(reqs[0].resume_session_id, None);
     assert_eq!(fx.svc.running_agent_count(), 0);
 }
@@ -3639,7 +3772,14 @@ async fn a_start_from_a_commit_needs_source_control() {
     let plain = fx.svc.add_repo(&dir, AddSourceControl::None).await.unwrap();
     let err = fx
         .svc
-        .create_agent_at(plain.id, CreateAgentOptions::default(), Some(commit))
+        .create_agent_at(
+            plain.id,
+            CreateAgentOptions::default(),
+            Some(FromCommit {
+                id: commit,
+                checkout: git::Checkout::Untrusted,
+            }),
+        )
         .await
         .unwrap_err();
     assert!(matches!(err, ServiceError::NeedsSourceControl), "{err:?}");

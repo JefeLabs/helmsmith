@@ -634,6 +634,21 @@ impl Store {
                 .await?;
         Ok(v.flatten())
     }
+
+    /// The start copy of agent `id` (`agents.start_copy`); `None` for one
+    /// with none or not stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    pub async fn agent_start_copy(&self, id: AgentId) -> Result<Option<String>, StoreError> {
+        let v: Option<Option<String>> =
+            sqlx::query_scalar("SELECT start_copy FROM agents WHERE id = ?")
+                .bind(id.to_string())
+                .fetch_optional(self.state.reader())
+                .await?;
+        Ok(v.flatten())
+    }
 }
 
 #[cfg(test)]
@@ -649,6 +664,18 @@ impl Store {
             "DROP TRIGGER refuse_new_agents"
         };
         sqlx::query(sql).execute(self.state.writer()).await.unwrap();
+    }
+
+    /// For a test of a read that fails: the row of agent `id` is written
+    /// with a state this build does not know, so any list of agents that
+    /// holds it cannot be read.
+    pub(crate) async fn write_agent_unreadable(&self, id: AgentId) {
+        let written = sqlx::query("UPDATE agents SET state = 'SECRET-CANARY-STATE' WHERE id = ?")
+            .bind(id.to_string())
+            .execute(self.state.writer())
+            .await
+            .unwrap();
+        assert_eq!(written.rows_affected(), 1, "no row of {id}");
     }
 
     /// For a test of what a failed update leaves behind: while `refused`,

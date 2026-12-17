@@ -32,6 +32,10 @@ pub enum SbxOut {
     Keep { max: usize },
     /// Never reads it and never keeps it (`secret rm` shows part of a value).
     Drop,
+    /// Writes it to `path` (made new, 0600), at most `max` bytes; one byte
+    /// more is [`SbxCallError::TooLarge`]. What was written stays for the
+    /// caller to remove, whatever the call's end.
+    ToFile { path: PathBuf, max: u64 },
 }
 
 /// One call of `sbx`. No `Debug`: the environment and the standard input hold
@@ -68,6 +72,10 @@ pub enum SbxCallError {
     TimedOut,
     /// It said more than the call keeps; the process group was killed.
     TooLarge,
+    /// The file its stdout was to be written to could not be made (nothing
+    /// was started), or what it said could not be read or written there
+    /// (the process group was killed).
+    NotWritten(std::io::ErrorKind),
 }
 
 /// `--no-input`, then `words`: every sbx call begins so.
@@ -81,8 +89,9 @@ pub fn args(words: &[&str]) -> Vec<String> {
 
 /// Runs `file` with `call`'s arguments in its own process group, with
 /// exactly `call.env` (through `set_sandbox_env`); `call.stdin` is written to
-/// it whole and closed, and past `timeout`, or past the kept stdout's limit,
-/// the group is killed. A call dropped before its end (its future given up)
+/// it whole and closed, and past `timeout`, or past the limit of the stdout
+/// kept or written to a file, the group is killed. A file for its stdout is
+/// made before anything starts. A call dropped before its end (its future given up)
 /// kills the group too.
 ///
 /// The group's guard is disarmed once the leader has been waited for, so a
@@ -90,8 +99,8 @@ pub fn args(words: &[&str]) -> Vec<String> {
 /// once the leader is reaped its group id may name an unrelated group.
 ///
 /// # Errors
-/// [`SbxCallError`] when it cannot start, does not end in time, or says too
-/// much.
+/// [`SbxCallError`] when it cannot start, does not end in time, says too
+/// much, or its stdout's file cannot be made or written.
 pub async fn call_sbx(file: &Path, call: SbxCall) -> Result<SbxOutput, SbxCallError> {
     let SbxCall {
         args,
@@ -101,6 +110,16 @@ pub async fn call_sbx(file: &Path, call: SbxCall) -> Result<SbxOutput, SbxCallEr
         stdout,
         timeout,
     } = call;
+    // The file is made before anything starts: one that cannot be made runs
+    // nothing.
+    let target = match stdout {
+        SbxOut::Keep { max } => Target::Keep(max),
+        SbxOut::Drop => Target::Drop,
+        SbxOut::ToFile { path, max } => match new_private_file(&path).await {
+            Ok(written) => Target::File(written, max),
+            Err(e) => return Err(SbxCallError::NotWritten(e.kind())),
+        },
+    };
     let mut cmd = command(file, args, &cwd);
     set_sandbox_env(&mut cmd, &env);
     cmd.stdin(if stdin.is_some() {
@@ -108,13 +127,9 @@ pub async fn call_sbx(file: &Path, call: SbxCall) -> Result<SbxOutput, SbxCallEr
     } else {
         Stdio::null()
     });
-    let max = match stdout {
-        SbxOut::Keep { max } => max,
-        SbxOut::Drop => {
-            cmd.stdout(Stdio::null());
-            0
-        }
-    };
+    if matches!(target, Target::Drop) {
+        cmd.stdout(Stdio::null());
+    }
     let spawned = cmd.spawn();
     // The command holds the values of the environment: gone before any wait.
     drop(cmd);
@@ -133,7 +148,7 @@ pub async fn call_sbx(file: &Path, call: SbxCall) -> Result<SbxOutput, SbxCallEr
                 write_value(pipe, stdin).await;
                 Ok::<_, SbxCallError>(())
             },
-            read_limited(out, max),
+            read_out(out, target),
             async { Ok::<_, SbxCallError>(read_kept(err).await) }
         )?;
         // A wait that fails is no exit code.
@@ -200,6 +215,58 @@ async fn end_group(
     // The leader was killed: reap it.
     let _ = child.wait().await;
     error
+}
+
+/// Where a call's stdout goes once it runs.
+enum Target {
+    Keep(usize),
+    Drop,
+    /// The file made for it, and the most bytes it may hold.
+    File(tokio::fs::File, u64),
+}
+
+/// `path` made new for writing, 0600: one that is there, a link among them,
+/// is never opened.
+async fn new_private_file(path: &Path) -> std::io::Result<tokio::fs::File> {
+    tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .await
+}
+
+/// What `stream` said, kept or written as `target` says; nothing for a
+/// dropped stdout.
+async fn read_out<R: AsyncRead + Unpin>(
+    stream: Option<R>,
+    target: Target,
+) -> Result<Vec<u8>, SbxCallError> {
+    match target {
+        Target::Keep(max) => read_limited(stream, max).await,
+        Target::Drop => Ok(Vec::new()),
+        Target::File(file, max) => write_limited(stream, file, max).await.map(|()| Vec::new()),
+    }
+}
+
+/// The first `max` bytes of `stream`, written to `file` and flushed; one
+/// byte more is `TooLarge`.
+async fn write_limited<R: AsyncRead + Unpin>(
+    stream: Option<R>,
+    mut file: tokio::fs::File,
+    max: u64,
+) -> Result<(), SbxCallError> {
+    let not_written = |e: std::io::Error| SbxCallError::NotWritten(e.kind());
+    if let Some(stream) = stream {
+        let mut limited = stream.take(max.saturating_add(1));
+        let written = tokio::io::copy(&mut limited, &mut file)
+            .await
+            .map_err(not_written)?;
+        if written > max {
+            return Err(SbxCallError::TooLarge);
+        }
+    }
+    file.flush().await.map_err(not_written)
 }
 
 /// The first `max` bytes of `stream`; one byte more is `TooLarge`.

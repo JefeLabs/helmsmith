@@ -3,6 +3,12 @@
 # Test double for Docker Sandboxes' command line (`sbx`). It never reaches a
 # real sbx, Docker, a model or the network.
 #
+# It is not a real sandbox: it runs git on this computer as the same user. It
+# gives each /sources/<name> as a read-only copy and refuses `..` in the places
+# it maps, but a command that names a folder of this computer directly reaches
+# it. So a test checks the repository on this computer (its refs and files),
+# never only an exit code.
+#
 # Its control folder is `<this script's folder>/../sbx` (the layout
 # `smithagents_test_support::FakeSbx` makes): the daemon gives sbx only its
 # own variables, so no variable of a test reaches it. Files there:
@@ -28,7 +34,19 @@
 #   sandboxes/N/   a sandbox the daemon made: `created`; for a worktree
 #                  sandbox `repo` (the host repository's path) and `clone`
 #                  (a real `git clone` of it, borrowing its objects, with no
-#                  identity); for a folder sandbox `folder` (the path)
+#                  identity); for a folder sandbox `folder` (the path).
+#                  `extras`: the words `create` was given after the primary
+#                  folder, one a line, each `PATH:/sources/<name>:ro` (any
+#                  other word fails the create with 64, making nothing); for
+#                  each, `sources/<name>` holding PATH. `repos/<name>`: a clone made inside at
+#                  `/home/agent/repos/<name>`; `home`: `/home/agent`;
+#                  `sources-view/<k>/`: the read-only views of /sources (below)
+#   clone-fail     a copy's name: an `exec … git … clone` of `/sources/<name>`
+#                  prints `fatal: refused` and exits 128, cloning nothing
+#   bundle-fail    a copy's name: an `exec -w /home/agent/repos/<name> … git …
+#                  bundle …` prints `fatal: refused` and exits 1, git not run.
+#                  Any other `bundle create - <range>` is git's own, its
+#                  bundle written to the stand-in's stdout byte for byte
 #   running        the names of the sandboxes that run, one a line
 #   create-exit    a number: `create` says `create-err` on stderr (else two
 #                  lines ending `error: could not create sandbox`), makes
@@ -92,15 +110,48 @@
 #   remote sbx writes (`remote.sandbox-N.url` = `/sandbox/N` and its two fetch
 #   specs); a stop and `rm` take the remote and its `refs/remotes/sandbox-N/`
 #   away and leave `refs/sandboxes/N/`. `exec -w W N -- git …` runs real git in
-#   the clone (W must be the host repository's path) or in the folder; it
-#   starts a stopped sandbox, saying so on stderr. Real git runs on local
+#   the clone (W the host repository's path) or in the folder, or, with W
+#   mapped, in `repos/<name>` (W `/home/agent/repos/<name>`), `home` (W
+#   `/home/agent`) or the view of `/sources`. git is never given a PATH
+#   recorded under `sources/`: before each `exec … git`, each is copied whole
+#   into a fresh numbered folder `sources-view/<k>/<name>`, which is made
+#   read-only (`chmod -R a-w`) and never made writable again while the
+#   sandbox lives (`rm` makes its folder writable, then removes it; FakeSbx's
+#   drop is the backstop), and `/sources` stands for that view: a word (or an
+#   option's `=value`) `/sources/…`, `/home/agent/…` or a W there is given git
+#   as its folder, and a remote whose address is under `/sources` is read
+#   from the view (git's `insteadOf`). Such a word, value or W with a `..`
+#   part is refused (exit 1, git not run), so none climbs out of the place it
+#   names. A clone's remotes whose address is in the view are given back
+#   their `/sources/<name>`, as git inside records them; an address stored
+#   in any other way keeps the view of the exec that stored it, which stays
+#   read-only. A write there fails because the folder is read-only, however
+#   it is spelled; git's stderr is passed on with the view written
+#   `/sources`, then, when git failed on a view or on a permission,
+#   `… Read-only file system`. The limit: a view is copied with `cp -R`,
+#   links kept as links, so it is no boundary for a link in a source that
+#   points out of it (an absolute link to this computer's repository is
+#   followed there); no test's source holds one. An exec starts a stopped sandbox,
+#   saying so on stderr. Real git runs on local
 #   folders only, with no system file, no global one and a home of its own.
+#   `exec -w W N -- rmdir /home/agent/repos/<name>` runs the real rmdir on the
+#   folder that stands for that clone (it removes only an empty folder, and
+#   exits as rmdir does); any other `rmdir` exits 64. `exec -w W N -- test -d
+#   /home/agent/repos -a -x /home/agent/repos -a ! -e /home/agent/repos/<name>`
+#   runs the shell's test on the folders that stand for them (0 only when the
+#   clones' folder can be searched and nothing is at the place); any other
+#   `test` exits 64.
 #   hang           holds a subcommand word (`--version`, `diagnose`, `policy`,
 #                  `secret`, a pair such as `policy ls`): that call starts
 #                  `sleep 600` in the background, writes the sleep's process id
 #                  to hang.child.pid, then its own to hang.pid (last, whole,
 #                  through a temporary name: when hang.pid is there, both are),
 #                  and waits; only a kill of its process group ends both
+#   hang-in        a copy's name: an `exec -w /home/agent/repos/<name> … git …`
+#                  (any git in that clone) starts `sleep 60` instead, its pids
+#                  written and waited for as `hang`'s are; `<name> <subcommand>`
+#                  hangs only that git subcommand there; `<name> test` hangs
+#                  the `test` of that clone's place (below)
 #   forbidden      written by a call the daemon must never make: `secret ls`,
 #                  `login`, `logout`, `reset`, `prune`, `settings`, `daemon`,
 #                  `policy init|reset|allow|deny`, and any call whose first
@@ -260,7 +311,7 @@ stop_sandbox() {
   done
 }
 
-# create --name N --cpus C --memory Mm --skills=off [--clone] claude <path>
+# create --name N --cpus C --memory Mm --skills=off [--clone] claude <path> [EXTRA…]
 create_sandbox() {
   shift 2
   name=; clone=false; path=
@@ -270,7 +321,8 @@ create_sandbox() {
       --cpus|--memory) shift 2 ;;
       --skills=off) shift ;;
       --clone) clone=true; shift ;;
-      claude) path=$2; shift 2 ;;
+      # What follows the primary folder is the extra mounts.
+      claude) path=$2; shift 2; break ;;
       *) echo "fake-sbx: create: unexpected $1" >&2; exit 64 ;;
     esac
   done
@@ -283,7 +335,27 @@ create_sandbox() {
     fi
     exit "$code"
   fi
+  # Each word after the primary folder must be a read-only source.
+  for extra in "$@"; do
+    spec=${extra%:ro}
+    source_name=${spec##*:/sources/}
+    case $extra in
+      ?*:/sources/?*:ro) ;;
+      *) echo "fake-sbx: create: unexpected $extra" >&2; exit 64 ;;
+    esac
+    case $source_name in
+      */*|*:*|.|..) echo "fake-sbx: create: unexpected $extra" >&2; exit 64 ;;
+    esac
+  done
   mkdir -p "$sandboxes/$name"
+  : > "$sandboxes/$name/extras"
+  for extra in "$@"; do
+    printf '%s\n' "$extra" >> "$sandboxes/$name/extras"
+    spec=${extra%:ro}
+    source_name=${spec##*:/sources/}
+    mkdir -p "$sandboxes/$name/sources"
+    printf '%s\n' "${spec%:/sources/*}" > "$sandboxes/$name/sources/$source_name"
+  done
   if [ "$clone" = true ]; then
     g clone --quiet --no-hardlinks "$path" "$sandboxes/$name/clone" || {
       echo "error: could not clone the repository" >&2; exit 1
@@ -409,17 +481,26 @@ exec_in_sandbox() {
     start_sandbox "$name"
     echo "✓ sandbox $name — started" >&2
   fi
-  if [ -d "$sandboxes/$name/clone" ]; then
-    [ "$work_in" = "$(cat "$sandboxes/$name/repo")" ] || {
-      echo "fake-sbx: the sandbox has no copy of that folder" >&2; exit 2
-    }
-    work=$sandboxes/$name/clone
-  else
-    [ "$work_in" = "$(cat "$sandboxes/$name/folder")" ] || {
-      echo "fake-sbx: the sandbox has no copy of that folder" >&2; exit 2
-    }
-    work=$work_in
-  fi
+  # A git run sees /sources through a fresh read-only view.
+  view=$sandboxes/$name/sources-view/none
+  [ "$1" = git ] && make_view
+  case $work_in in
+    /sources|/sources/*|/home/agent|/home/agent/repos/?*)
+      no_climb "$work_in"
+      work=$(inside_place "$work_in") ;;
+    *)
+      if [ -d "$sandboxes/$name/clone" ]; then
+        [ "$work_in" = "$(cat "$sandboxes/$name/repo")" ] || {
+          echo "fake-sbx: the sandbox has no copy of that folder" >&2; exit 2
+        }
+        work=$sandboxes/$name/clone
+      else
+        [ "$work_in" = "$(cat "$sandboxes/$name/folder")" ] || {
+          echo "fake-sbx: the sandbox has no copy of that folder" >&2; exit 2
+        }
+        work=$work_in
+      fi ;;
+  esac
   # A turn's exec (`-i`) that sbx itself ends: `exec-err` on stderr, no
   # program run, and the exit status `exec-exit` holds.
   if [ "$1" = claude ] && [ "$interactive" = true ] && code=$(number_of exec-exit); then
@@ -427,14 +508,57 @@ exec_in_sandbox() {
     exit "$code"
   fi
   [ "$1" = claude ] && run_claude "$@"
+  # `rmdir` of one clone's place inside: the folder that stands for it.
+  if [ "$1" = rmdir ]; then
+    case $#:$2 in
+      2:/home/agent/repos/?*)
+        no_climb "$2"
+        rmdir "$(inside_place "$2")"
+        exit $? ;;
+    esac
+    echo "fake-sbx: this rmdir is not faked" >&2
+    exit 64
+  fi
+  # `test -d R -a -x R -a ! -e` of one clone's place inside (R the clones'
+  # folder): whether that folder can be searched and nothing is there.
+  if [ "$1" = test ]; then
+    case $#:$2:$3:$4:$5:$6:$7:$8:$9 in
+      10:-d:/home/agent/repos:-a:-x:/home/agent/repos:-a:!:-e)
+        case ${10} in
+          /home/agent/repos/?*)
+            no_climb "${10}"
+            holds hang-in "${10#/home/agent/repos/} test" && hang_here
+            repos=$(inside_place /home/agent/repos)
+            [ -d "$repos" ] && [ -x "$repos" ] && [ ! -e "$(inside_place "${10}")" ]
+            exit $? ;;
+        esac ;;
+    esac
+    echo "fake-sbx: this test is not faked" >&2
+    exit 64
+  fi
   [ "$1" = git ] || { echo "fake-sbx: this exec is not faked" >&2; exit 64; }
   shift
-  # The git subcommand is the first word that is not a `-c` pair.
+  # The git subcommand is the first word that is not an option (a `-c` or
+  # `-C` pair, or another word starting with `-`).
   sub=; skip=false
   for a in "$@"; do
     if [ "$skip" = true ]; then skip=false; continue; fi
-    case $a in -c) skip=true ;; *) sub=$a; break ;; esac
+    case $a in
+      -c|-C) skip=true ;;
+      -*) ;;
+      *) sub=$a; break ;;
+    esac
   done
+  # git in the clone of the copy `hang-in` names (every subcommand, or only
+  # the one named after the copy's name) sleeps 60 s, as `hang` does: in its
+  # own process group, its pids written the same way.
+  case $work_in in
+    /home/agent/repos/?*)
+      copy=${work_in#/home/agent/repos/}
+      if holds hang-in "$copy" || holds hang-in "$copy $sub"; then
+        hang_here
+      fi ;;
+  esac
   if code=$(number_of exec-git-exit); then
     echo "error: could not run git" >&2
     exit "$code"
@@ -450,8 +574,155 @@ exec_in_sandbox() {
     cat "$dir/exec-git-out-$sub"
     exit 0
   fi
-  g -C "$work" "$@"
-  exit $?
+  if [ "$sub" = clone ]; then
+    for a in "$@"; do
+      case $a in
+        /sources/?*)
+          if holds clone-fail "${a#/sources/}"; then
+            echo "fatal: refused" >&2
+            exit 128
+          fi ;;
+      esac
+    done
+  fi
+  # `bundle create` in the clone of the copy `bundle-fail` names is refused.
+  if [ "$sub" = bundle ]; then
+    case $work_in in
+      /home/agent/repos/?*)
+        if holds bundle-fail "${work_in#/home/agent/repos/}"; then
+          echo "fatal: refused" >&2
+          exit 1
+        fi ;;
+    esac
+  fi
+  # The places inside are given git as the folders that stand for them: a
+  # word that is one, or an option's `=value` that is one.
+  count=$#
+  for a in "$@"; do
+    case $a in
+      /sources|/sources/*|/home/agent|/home/agent/*)
+        no_climb "$a"
+        a=$(inside_place "$a") ;;
+      --*=/sources|--*=/sources/*|--*=/home/agent|--*=/home/agent/*)
+        no_climb "${a#*=}"
+        a="${a%%=*}=$(inside_place "${a#*=}")" ;;
+    esac
+    set -- "$@" "$a"
+  done
+  shift "$count"
+  # A remote whose address is under /sources is read from the view too.
+  set -- -c "url.$view/.insteadOf=/sources/" "$@"
+  err=$sandboxes/$name/git-stderr.$$
+  g -C "$work" "$@" 2> "$err"
+  status=$?
+  # What git said, with the view written as the place it stands for.
+  sed "s|$sandboxes/$name/sources-view/[0-9][0-9]*|/sources|g" "$err" >&2
+  if [ "$status" != 0 ] && grep -q -e "$sandboxes/$name/sources-view/" -e "ermission denied" -e "insufficient permission" "$err"; then
+    echo "fatal: /sources is mounted read-only: Read-only file system" >&2
+  fi
+  rm -f "$err"
+  # git inside records the mount as a clone's remote: each remote of the new
+  # clone whose address is in the view. After the subcommand, the first word
+  # that is neither an option nor the value of an option that takes one is
+  # the source, the second the clone; with no second, the clone is the
+  # folder git names for the source in the working folder.
+  if [ "$status" = 0 ] && [ "$sub" = clone ]; then
+    past=false; skip=false; src=; dest=
+    for a in "$@"; do
+      if [ "$past" != true ]; then
+        [ "$a" = clone ] && past=true
+        continue
+      fi
+      if [ "$skip" = true ]; then skip=false; continue; fi
+      case $a in
+        --depth|-b|--branch|-o|--origin|-u|--upload-pack|--reference|--reference-if-able|\
+        --separate-git-dir|-c|--config|-j|--jobs|--template|--shallow-since|\
+        --shallow-exclude|--server-option|--filter|--bundle-uri|--revision) skip=true ;;
+        -*) ;;
+        *) if [ -z "$src" ]; then src=$a; elif [ -z "$dest" ]; then dest=$a; fi ;;
+      esac
+    done
+    if [ -z "$dest" ] && [ -n "$src" ]; then dest=$work/$(basename -- "$src"); fi
+    case $dest in
+      /*) ;;
+      ?*) dest=$work/$dest ;;
+    esac
+    [ -n "$dest" ] && [ -d "$dest" ] && mount_remotes "$dest"
+  fi
+  exit $status
+}
+
+# What `hang-in` asks of a call: `sleep 60` in the background, its process
+# id written to hang.child.pid, then this call's to hang.pid (last, whole,
+# through a temporary name), then a wait that only a kill of the call's
+# process group ends.
+hang_here() {
+  sleep 60 &
+  printf '%s\n' "$!" > "$dir/hang.child.pid"
+  printf '%s\n' "$$" > "$dir/hang.pid.tmp" && mv "$dir/hang.pid.tmp" "$dir/hang.pid"
+  wait
+  exit 0
+}
+
+# Refuses a place inside the sandbox that has a `..` part, which could climb
+# out of the folder that stands for it.
+no_climb() {
+  case /$1/ in
+    */../*)
+      echo "fatal: $1: a place inside the sandbox may not climb with .." >&2
+      exit 1 ;;
+  esac
+}
+
+# A fresh read-only view of each recorded source, for this exec only: a new
+# numbered folder under sources-view/ holding a whole copy of each, its
+# files and folders then made read-only. No view is made writable again
+# while the sandbox lives, so a path to an earlier view stays read-only.
+# git is never given the recorded path itself.
+make_view() {
+  [ -d "$sandboxes/$name/sources" ] || return 0
+  views=$sandboxes/$name/sources-view
+  mkdir -p "$views"
+  n=0
+  while [ -d "$views/$((n + 1))" ]; do n=$((n + 1)); done
+  while ! mkdir "$views/$((n + 1))" 2>/dev/null; do n=$((n + 1)); done
+  view=$views/$((n + 1))
+  for recorded in "$sandboxes/$name/sources"/*; do
+    [ -f "$recorded" ] || continue
+    from=$(cat "$recorded")
+    [ -d "$from" ] && cp -R "$from" "$view/$(basename "$recorded")"
+  done
+  chmod -R a-w "$view"
+}
+
+# The folder that stands for a place inside the sandbox: `/sources/…` in
+# this exec's view, `/home/agent/repos/…` and `/home/agent` in the sandbox's
+# own folders.
+inside_place() {
+  case $1 in
+    /sources) printf '%s' "$view" ;;
+    /sources/*) printf '%s/%s' "$view" "${1#/sources/}" ;;
+    /home/agent/repos) mkdir -p "$sandboxes/$name/repos"; printf '%s' "$sandboxes/$name/repos" ;;
+    /home/agent/repos/*)
+      mkdir -p "$sandboxes/$name/repos"
+      printf '%s/%s' "$sandboxes/$name/repos" "${1#/home/agent/repos/}" ;;
+    /home/agent) mkdir -p "$sandboxes/$name/home"; printf '%s' "$sandboxes/$name/home" ;;
+    /home/agent/*)
+      mkdir -p "$sandboxes/$name/home"
+      printf '%s/%s' "$sandboxes/$name/home" "${1#/home/agent/}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# Each remote of the repository at $1 whose address is in this exec's view
+# is given back its place under /sources.
+mount_remotes() {
+  g -C "$1" config --local --get-regexp '^remote\..*\.url$' 2>/dev/null |
+    while read -r key url; do
+      case $url in
+        "$view"/*) g -C "$1" config --local "$key" "/sources/${url#"$view"/}" ;;
+      esac
+    done
 }
 
 case $2 in
@@ -500,6 +771,8 @@ case $2 in
     fi
     [ -d "$sandboxes/$4" ] || { echo "error: sandbox $4 not found" >&2; exit 1; }
     stop_sandbox "$4"
+    # Its read-only views are made writable first, so the removal is whole.
+    chmod -R u+w "$sandboxes/$4"
     rm -rf "$sandboxes/$4"
     exit 0 ;;
   --version)

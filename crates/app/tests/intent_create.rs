@@ -38,6 +38,7 @@ use smithagents_core::intent::{
     AgentDefaults, CreateIntentRequest, IntentKind, IntentState, IsolationSettings, Phase,
     SeedInput,
 };
+use smithagents_core::sandbox::SandboxKind;
 
 /// The text box's accessible name.
 const TEXT_LABEL: &str = "Describe what you want";
@@ -1015,6 +1016,23 @@ fn the_ticks_are_cleared_with_the_text_after_a_create(cx: &mut TestAppContext) {
         boxes(cx, window, &[api.id]),
         [drawn("shop-api", false, false)]
     );
+}
+
+#[gpui_kit::test]
+fn under_a_sandbox_default_meta_joins_and_its_row_is_ticked_and_fixed(cx: &mut TestAppContext) {
+    // A worktree agent in Strands Box or Docker Sandboxes gets the set, META included.
+    let (web, api, meta) = shop_repos();
+    for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
+        let mut sandboxed = isolation_default(Isolation::Worktree);
+        sandboxed.isolation.sandbox.default = Some(kind);
+        let repos = vec![web.clone(), api.clone(), meta.clone()];
+        let opened = open_with(cx, repos, Some(meta.id), Some(sandboxed));
+        assert_eq!(
+            boxes(cx, opened.window, &[meta.id]),
+            [drawn("shop-meta (META, always included)", true, true)],
+            "{kind:?}"
+        );
+    }
 }
 
 #[gpui_kit::test]

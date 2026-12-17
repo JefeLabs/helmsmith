@@ -2,6 +2,7 @@ pub mod agent_files;
 pub mod api;
 pub mod brief;
 mod child_env;
+pub mod copy_settings;
 pub mod engine;
 pub mod events;
 pub mod feedback;

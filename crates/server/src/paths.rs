@@ -164,6 +164,12 @@ impl Paths {
         self.run_dir().join("schemas")
     }
 
+    /// Where a turn's file of deny rules is written for the turn alone:
+    /// `<run dir>/turn-settings`.
+    pub fn turn_settings_dir(&self) -> PathBuf {
+        self.run_dir().join("turn-settings")
+    }
+
     /// Where the daemon finds secrets: pointers, never values.
     pub fn secrets_path(&self) -> PathBuf {
         self.home.join("secrets.toml")

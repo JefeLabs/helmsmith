@@ -519,6 +519,8 @@ mod tests {
             tool: PathBuf::from("/path/to/sbx"),
             fixed_env: Vec::new(),
             made_with: None,
+            others: Vec::new(),
+            copy_grants: Vec::new(),
         };
         assert_eq!(
             work_folder(&agent(Isolation::Worktree)),

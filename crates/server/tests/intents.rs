@@ -4086,12 +4086,10 @@ async fn send_starts_the_agent_from_the_base_branch() {
         feedback_tip
     );
     assert_eq!(git_out(&dir, &["branch", "--show-current"]), "main");
-    // The brief tells the agent where the evidence is.
+    // The brief tells the agent where the evidence is, from the copy it starts in.
     let first = f.first_message(&agent).await;
     assert!(
-        first.contains(
-            "## Evidence\n\nThe feedback files are in `r1/docs/issues/x/` on this branch."
-        ),
+        first.contains("## Evidence\n\nThe feedback files are in `docs/issues/x/` on this branch."),
         "{first}"
     );
 }
@@ -5497,7 +5495,8 @@ mod agent_env {
         assert_eq!(agent.branch.as_deref(), Some("intent/fix-login"));
         // Asked once for the start: the first message is given what the
         // start resolved, and does not ask again.
-        let brief = fx.h.turn_in(&agent.worktree_path).await;
+        // Its program starts in its own repository's copy.
+        let brief = fx.h.turn_in(&agent.primary_copy_folder()).await;
         assert_eq!(brief.env.get("GH_TOKEN").map(Secret::expose), Some(VALUE));
         assert_eq!(fx.asked(), asked + 1);
     }

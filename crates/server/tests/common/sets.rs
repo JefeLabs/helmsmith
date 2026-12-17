@@ -8,15 +8,20 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use chrono::Utc;
-use smithagents_core::agent::{AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo};
+use smithagents_core::agent::{
+    AddSourceControl, Agent, AgentProgram, AgentState, ChatMessage, Isolation, Repo, Role,
+};
 use smithagents_core::feedback::FeedbackSettings;
 use smithagents_core::ids::{AgentId, IntentId, RepoId};
 use smithagents_core::intent::IntentState;
 use smithagents_core::palette::AgentColor;
+use smithagents_core::parts::{Part, PartKind};
 use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
+use smithagents_server::copy_settings::LOCAL_SETTINGS;
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::git;
 use smithagents_server::harness::fake::FakeHarness;
+use smithagents_server::harness::TurnRequest;
 use smithagents_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
 use smithagents_server::paths::Paths;
 use smithagents_server::repo_coord::RepoCoordinator;
@@ -36,8 +41,20 @@ use super::{scratch_git, scratch_repo};
 /// its tasks. The daemon's git is set once for the process; when something set it first,
 /// every call panics.
 pub fn daemon_git() {
+    let wrapper = daemon_git_wrapper();
+    git::set_program(wrapper.to_path_buf());
+    assert!(
+        git::program_file().as_deref() == Some(wrapper),
+        "the daemon's git is not the tests' wrapper: something set it first"
+    );
+}
+
+/// [`daemon_git`]'s wrapper, written once per binary and set as nothing: for a test binary
+/// whose other tests run the daemon's own git, to be given to one test's task alone
+/// (`with_git_program`).
+pub fn daemon_git_wrapper() -> &'static Path {
     static WRAPPER: OnceLock<PathBuf> = OnceLock::new();
-    let wrapper = WRAPPER.get_or_init(|| {
+    WRAPPER.get_or_init(|| {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("daemon-git-{}", env!("CARGO_CRATE_NAME")));
         std::fs::create_dir_all(dir.join("home/.config"))
@@ -54,14 +71,8 @@ pub fn daemon_git() {
             home = home.display(),
             real = real.display(),
         );
-        let wrapper = smithagents_test_support::shell_script(&dir.join("git"), &body);
-        git::set_program(wrapper.clone());
-        wrapper
-    });
-    assert!(
-        git::program_file().as_deref() == Some(wrapper.as_path()),
-        "the daemon's git is not the tests' wrapper: something set it first"
-    );
+        smithagents_test_support::shell_script(&dir.join("git"), &body)
+    })
 }
 
 /// A polish runner that only records the passes it is asked to start.
@@ -87,6 +98,9 @@ pub struct SetFx {
     pub paths: Paths,
     pub agents: AgentService,
     pub intents: IntentService,
+    /// The agents' harness: with its empty script, each turn records its request and then
+    /// fails.
+    pub harness: Arc<FakeHarness>,
 }
 
 impl SetFx {
@@ -140,7 +154,7 @@ impl SetFx {
         let intents = IntentService::new(IntentServiceConfig {
             store: store.clone(),
             bus: bus.clone(),
-            harness,
+            harness: harness.clone(),
             agents: agents.clone(),
             paths: paths.clone(),
             kicker: None,
@@ -154,7 +168,49 @@ impl SetFx {
             paths,
             agents,
             intents,
+            harness,
         }
+    }
+
+    /// The first turn request the harness was given, waiting at most 10 s for one.
+    pub async fn first_request(&self) -> TurnRequest {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(first) = self.harness.requests().into_iter().next() {
+                    return first;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the harness was given no turn"))
+    }
+
+    /// Sends `"go"` to agent `id`, and returns the first turn request the harness was given.
+    pub async fn first_turn(&self, id: AgentId) -> TurnRequest {
+        self.agents
+            .send_message(id, "go".into())
+            .await
+            .unwrap_or_else(|e| panic!("the message was not sent: {e:?}"));
+        self.first_request().await
+    }
+
+    /// Agent `id`'s row written with no start copy, as an agent made before the start copy
+    /// was stored, through a connection of its own to the store's file: for a world made
+    /// [`Self::on_disk`].
+    pub async fn as_made_before(&self, id: AgentId) {
+        let raw = sqlx::SqlitePool::connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new().filename(Self::db_file(&self.tmp)),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("no connection to the store's file: {e}"));
+        let written = sqlx::query("UPDATE agents SET start_copy = NULL WHERE id = ?")
+            .bind(id.to_string())
+            .execute(&raw)
+            .await
+            .unwrap_or_else(|e| panic!("the row was not written: {e}"));
+        assert_eq!(written.rows_affected(), 1, "no row of {id}");
+        raw.close().await;
     }
 
     /// A repository named `name` with source control on `main`, made with `scratch_repo`.
@@ -326,6 +382,96 @@ impl SetFx {
             .find(|row| row.repo_id == repo)
             .unwrap_or_else(|| panic!("no live copy of {repo}"))
     }
+
+    /// Agent `id`'s chat rows, in order.
+    async fn chat_of(&self, id: AgentId) -> Vec<ChatMessage> {
+        self.store
+            .list_messages(id, 0, 1000)
+            .await
+            .unwrap_or_else(|e| panic!("the messages could not be read: {e:?}"))
+    }
+
+    /// The text of each of agent `id`'s own rows (`Role::Assistant`), in order.
+    pub async fn replies_of(&self, id: AgentId) -> Vec<String> {
+        self.chat_of(id)
+            .await
+            .into_iter()
+            .filter(|message| message.role == Role::Assistant)
+            .map(|message| message.text)
+            .collect()
+    }
+
+    /// The title of each notice part in agent `id`'s chat, in order.
+    pub async fn notices_of(&self, id: AgentId) -> Vec<String> {
+        self.chat_of(id)
+            .await
+            .iter()
+            .filter_map(ChatMessage::decoded_part)
+            .filter_map(|part| match part {
+                Ok(Part::Notice(notice)) => Some(notice.title),
+                Ok(_) => None,
+                Err(e) => panic!("a part could not be read: {e:?}"),
+            })
+            .collect()
+    }
+
+    /// The kind of each part stored after the person's first message in agent `id`'s chat
+    /// (`"notice"`, `"text"` and so on, as the kinds serialize), in order; a row stored
+    /// before parts is `"text"`.
+    pub async fn part_kinds_after_message(&self, id: AgentId) -> Vec<String> {
+        let chat = self.chat_of(id).await;
+        let first = chat
+            .iter()
+            .position(|message| message.role == Role::User)
+            .unwrap_or_else(|| panic!("the person said nothing"));
+        chat[first + 1..]
+            .iter()
+            .map(|message| {
+                let kind = message.kind.unwrap_or(PartKind::Text);
+                match serde_json::to_value(kind) {
+                    Ok(serde_json::Value::String(word)) => word,
+                    other => panic!("a kind is not a word: {other:?}"),
+                }
+            })
+            .collect()
+    }
+}
+
+/// Writes `text` to `name` in the repository at `repo` (its parent folders made first) and
+/// commits it there with `scratch_git`.
+pub fn commit_file(repo: &Path, name: &str, text: &str) {
+    write_file(&repo.join(name), text.as_bytes());
+    scratch_git(repo, &["add", name]);
+    scratch_git(repo, &["commit", "-q", "-m", &format!("add {name}")]);
+}
+
+/// Waits until `done` holds, looking every 50 ms; panics after 10 s.
+pub async fn wait_until(done: impl Fn() -> bool) {
+    let until = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "what was waited for did not happen within 10 s"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Commits, in the repository at `repo`, a `.gitignore` that names the local settings file
+/// ([`LOCAL_SETTINGS`]), so git ignores it there and in every copy made after.
+pub fn ignore_local_settings(repo: &Path) {
+    std::fs::write(repo.join(".gitignore"), format!("{LOCAL_SETTINGS}\n"))
+        .unwrap_or_else(|e| panic!("no .gitignore: {e}"));
+    scratch_git(repo, &["add", ".gitignore"]);
+    scratch_git(repo, &["commit", "-q", "-m", "ignore the local settings"]);
+}
+
+/// Writes `bytes` to the file `path`, its parent folders made first.
+pub fn write_file(path: &Path, bytes: &[u8]) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("no folder: {e}"));
+    }
+    std::fs::write(path, bytes).unwrap_or_else(|e| panic!("no file: {e}"));
 }
 
 /// A folder made read-only (mode 0o555) for a test, its mode put back when it drops.
@@ -381,5 +527,69 @@ impl GitRuns {
             .filter_map(|line| line.strip_prefix(&prefix))
             .map(str::to_owned)
             .collect()
+    }
+}
+
+/// What a sandboxed agent's branch would run on this computer, were it checked out as the
+/// repository's configuration says: each canary writes its own marker.
+pub struct Canaries {
+    /// Written by the repository's `post-checkout` hook.
+    pub hook: PathBuf,
+    /// Written by the repository's `canary` smudge filter, which the branch's
+    /// `.gitattributes` chooses for every file.
+    pub filter: PathBuf,
+}
+
+/// The file [`plant_canaries`] commits beside the `.gitattributes`.
+pub const AGENT_FILE: &str = "agent-notes.txt";
+
+/// As a sandboxed agent would, commits in `checkout` (a checkout of the branch) a
+/// `.gitattributes` choosing the filter `canary` for every file, and [`AGENT_FILE`]; then, as
+/// the person's own setup, gives the repository at `repo` a `post-checkout` hook and the
+/// `canary` smudge filter in its configuration, each writing its marker in `markers`.
+/// Nothing runs them here.
+pub fn plant_canaries(repo: &Path, checkout: &Path, markers: &Path) -> Canaries {
+    write_file(&checkout.join(".gitattributes"), b"* filter=canary\n");
+    write_file(&checkout.join(AGENT_FILE), b"written in the sandbox\n");
+    scratch_git(checkout, &["add", "-A"]);
+    scratch_git(checkout, &["commit", "-q", "-m", "the agent's work"]);
+    std::fs::create_dir_all(markers).unwrap_or_else(|e| panic!("no folder for the markers: {e}"));
+    let canaries = Canaries {
+        hook: markers.join("hook-ran"),
+        filter: markers.join("filter-ran"),
+    };
+    let hooks = repo.join(".git").join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap_or_else(|e| panic!("no hooks folder: {e}"));
+    smithagents_test_support::shell_script(
+        &hooks.join("post-checkout"),
+        &format!("echo ran > '{}'", canaries.hook.display()),
+    );
+    let smudge = format!("echo ran > '{}'; cat", canaries.filter.display());
+    scratch_git(repo, &["config", "filter.canary.smudge", &smudge]);
+    canaries
+}
+
+impl Canaries {
+    /// Neither marker is there.
+    pub fn assert_none_ran(&self) {
+        assert!(
+            !self.hook.exists(),
+            "the repository's post-checkout hook ran"
+        );
+        assert!(!self.filter.exists(), "the canary smudge filter ran");
+    }
+
+    /// The positive control: a plain detached checkout of `branch` in `repo`, at `place`, as
+    /// the person's own git makes one, runs both canaries. Its worktree is removed after.
+    pub fn assert_a_plain_checkout_runs_both(&self, repo: &Path, branch: &str, place: &Path) {
+        let at = place.to_string_lossy().into_owned();
+        scratch_git(repo, &["worktree", "add", "-q", "--detach", &at, branch]);
+        let ran = (self.hook.exists(), self.filter.exists());
+        scratch_git(repo, &["worktree", "remove", "--force", &at]);
+        assert_eq!(
+            ran,
+            (true, true),
+            "a plain checkout did not run the canaries"
+        );
     }
 }

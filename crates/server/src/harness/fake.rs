@@ -65,8 +65,11 @@ impl FakeHarness {
 impl Harness for FakeHarness {
     async fn run_turn(
         &self,
-        req: TurnRequest,
+        mut req: TurnRequest,
     ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError> {
+        // The turn's settings file goes when the stream answered is dropped, as a real run
+        // holds it until its program is reaped; the requests kept hold none.
+        let keep = req.copies.keep.take();
         self.requests.lock().unwrap().push(req);
         let events = self.scripts.lock().unwrap().pop_front().unwrap_or_else(|| {
             vec![HarnessEvent::Failed {
@@ -75,11 +78,14 @@ impl Harness for FakeHarness {
         });
         let delay = self.delay;
         Ok(stream::iter(events)
-            .then(move |event| async move {
-                if !delay.is_zero() {
-                    tokio::time::sleep(delay).await;
+            .then(move |event| {
+                let _keep = &keep;
+                async move {
+                    if !delay.is_zero() {
+                        tokio::time::sleep(delay).await;
+                    }
+                    event
                 }
-                event
             })
             .boxed())
     }
@@ -125,6 +131,7 @@ mod tests {
             env: AgentEnv::default(),
             place: crate::harness::TurnPlace::Host,
             mode: smithagents_core::agent::TurnMode::Agent,
+            copies: crate::harness::TurnCopies::default(),
         }
     }
 

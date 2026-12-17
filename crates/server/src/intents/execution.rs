@@ -161,7 +161,9 @@ impl IntentService {
     }
 
     /// Takes out of `open` each intent whose start would make working copies
-    /// ([`would_get_set`], by the runtime's isolation defaults) while one of
+    /// on this computer ([`would_get_set`], by the runtime's isolation
+    /// defaults: a Docker Sandboxes start makes its copies inside its
+    /// sandbox, and never waits here) while one of
     /// its other repositories, or META, is among `low`, the repositories
     /// whose disk is under the floor: it waits, and takes no slot, as an
     /// intent of such a repository does. A repository row that cannot be
@@ -479,9 +481,10 @@ impl IntentService {
 
     /// The brief of `intent`'s start in `place`; when the start makes a set
     /// (`set`), the set's plan too, decided and checked before anything is
-    /// made ([`AgentService::plan_intent_set`]), and the brief then names
-    /// each copy on the unit's branch. `base` is the intent's base branch,
-    /// checked.
+    /// made ([`AgentService::plan_intent_set`], or for a Docker Sandboxes
+    /// start [`AgentService::plan_sandbox_intent_set`]), and the brief then
+    /// names each copy on the unit's branch. `base` is the intent's base
+    /// branch, checked.
     async fn plan_and_compose(
         &self,
         intent: &Intent,
@@ -495,19 +498,49 @@ impl IntentService {
             let left_out = self.left_out_names(intent).await;
             return Ok((brief::compose(intent, &deps, place, &left_out), None));
         }
+        // A Docker Sandboxes start's set is cloned in its sandbox; one that
+        // would hold the primary alone is the sandbox's own copy, as before.
+        if let Place::SandboxCopy { repository } = &place {
+            let planned = self
+                .inner
+                .agents
+                .plan_sandbox_intent_set(intent, repo, base)
+                .await
+                .map_err(|e| start_failed(intent, base.is_some(), e))?;
+            let Some(plan) = planned else {
+                let left_out = self.left_out_names(intent).await;
+                return Ok((brief::compose(intent, &deps, place, &left_out), None));
+            };
+            let branch = plan.branch.clone().unwrap_or_default();
+            let set = Place::SandboxSet {
+                repository: repository.clone(),
+                set: plan.brief(&branch),
+            };
+            return Ok((brief::compose(intent, &deps, set, &[]), Some(plan)));
+        }
+        // A Strands Box start's set is made on this computer, as a worktree
+        // agent's, and its program runs in the folder that holds the copies.
+        let boxed = matches!(place, Place::SandboxedWorktree);
         let plan = self
             .inner
             .agents
-            .plan_intent_set(intent, repo, base)
+            .plan_intent_set(intent, repo, base, boxed)
             .await
             .map_err(|e| start_failed(intent, base.is_some(), e))?;
         let branch = plan.branch.clone().unwrap_or_default();
-        let brief = brief::compose(intent, &deps, Place::Set(plan.brief(&branch)), &[]);
+        let set = plan.brief(&branch);
+        let place = if boxed {
+            Place::BoxSet(set)
+        } else {
+            Place::Set(set)
+        };
+        let brief = brief::compose(intent, &deps, place, &[]);
         Ok((brief, Some(plan)))
     }
 
     /// Makes the agent of an intent's start as `made` says: with a set's
-    /// plan, the set ([`AgentService::make_set_agent`]). A container agent's
+    /// plan, the set ([`AgentService::make_set_agent`], or in Docker
+    /// Sandboxes [`AgentService::make_sandbox_set_agent`]). A container agent's
     /// refusal is the start's error, its sentence unchanged: nothing retries
     /// it as a worktree.
     async fn create_intent_agent(
@@ -559,6 +592,9 @@ impl IntentService {
                     .await
             }
             Isolation::Worktree => match plan {
+                Some(plan) if sandbox == Some(SandboxKind::DockerSandboxes) => {
+                    agents.make_sandbox_set_agent(plan, options(None)).await
+                }
                 Some(plan) => agents.make_set_agent(plan, options(None)).await,
                 None => {
                     let branch = unit_branch(&intent.slug, intent.id, false);
@@ -850,8 +886,8 @@ impl FloorRepos {
 }
 
 /// Whether `intent` waits while `low`, the repositories whose disk is under
-/// the floor, is not empty: its start would make working copies
-/// ([`would_get_set`]) and one of its other repositories, or META, is among
+/// the floor, is not empty: its start would make working copies on this
+/// computer ([`would_get_set`]) and one of its other repositories, or META, is among
 /// `low`. Its own repository's disk is the held folders' part. A repository
 /// whose row cannot be read never lets an intent pass by being left out: an
 /// intent of one waits, and so does one whose start would make a set with
@@ -882,16 +918,18 @@ fn waits_for_a_low_disk(
         .any(|id| low.contains(id) || repos.unreadable.contains(id))
 }
 
-/// Whether `intent`'s start would make working copies ([`gets_set`]), its
-/// primary having source control or not, by the isolation and the sandbox
-/// its start chooses from `defaults` ([`start_isolation`]).
+/// Whether `intent`'s start would make working copies on this computer
+/// ([`gets_set`] with no sandbox), its primary having source control or not,
+/// by the isolation and the sandbox its start chooses from `defaults`
+/// ([`start_isolation`]). A Docker Sandboxes start's set is cloned inside its
+/// sandbox: only its branches are made here.
 fn would_get_set(
     intent: &Intent,
     primary_has_source_control: bool,
     defaults: &IsolationSettings,
 ) -> bool {
     let (isolation, sandbox) = start_isolation(intent, !primary_has_source_control, defaults);
-    gets_set(primary_has_source_control, isolation, sandbox)
+    sandbox.is_none() && gets_set(primary_has_source_control, isolation, sandbox)
 }
 
 /// The isolation and the sandbox of `intent`'s agent, its repository plain
@@ -1279,6 +1317,33 @@ mod tests {
             &low_api,
             &sandboxed
         ));
+    }
+
+    #[test]
+    fn a_docker_sandboxes_start_never_waits_for_a_low_disk_here() {
+        let (web, api, meta) = (RepoId::new(), RepoId::new(), RepoId::new());
+        let host = IsolationSettings {
+            default: Isolation::Worktree,
+            ..IsolationSettings::default()
+        };
+        let mut docker = host.clone();
+        docker.sandbox.default = Some(SandboxKind::DockerSandboxes);
+        let repos = FloorRepos {
+            with_source_control: HashSet::from([web, api, meta]),
+            unreadable: HashSet::new(),
+            meta: ReadMeta::Known(Some(meta)),
+        };
+        let both = intent_naming(web, vec![api]);
+        let alone = intent_naming(web, vec![]);
+        let (low_api, low_meta) = (HashSet::from([api]), HashSet::from([meta]));
+
+        // Its copies are made inside its sandbox: neither another repository's disk nor
+        // META's holds it.
+        assert!(!waits_for_a_low_disk(&both, &repos, &low_api, &docker));
+        assert!(!waits_for_a_low_disk(&alone, &repos, &low_meta, &docker));
+        // The same starts with no sandbox make their copies here, and wait.
+        assert!(waits_for_a_low_disk(&both, &repos, &low_api, &host));
+        assert!(waits_for_a_low_disk(&alone, &repos, &low_meta, &host));
     }
 
     #[test]

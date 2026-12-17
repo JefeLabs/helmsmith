@@ -17,7 +17,7 @@ use super::worktree::{HOOK_KEYS, HOOK_KEYS_PATTERN};
 use super::{branch_name_refused, is_commit_id, GitError};
 use crate::child_env::set_sandbox_env;
 use crate::sandbox::docker_sandboxes::name::is_sandbox_name;
-use crate::sandbox::docker_sandboxes::runner::SBX_CALL_FOR;
+use crate::sandbox::docker_sandboxes::runner::{SBX_CALL_FOR, SBX_CREATE_FOR};
 
 /// The first git whose guards can all be made: `GIT_NO_LAZY_FETCH` is read
 /// from git 2.45, and an older git ignores it without a word.
@@ -65,6 +65,18 @@ impl Unguarded {
             Unguarded::ConfigUnread => "the repository's git configuration could not be read",
         }
     }
+}
+
+/// What in a repository's configuration keeps a Strands Box agent from being limited to its
+/// own folders ([`HostGit::box_limits`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoxLimits {
+    /// `extensions.worktreeConfig` is on: a copy's own entry, which the agent writes, would
+    /// hold configuration git reads.
+    pub worktree_config: bool,
+    /// The refs are not kept as files (`extensions.refStorage` other than `files`): a branch
+    /// has no folder of its own to grant.
+    pub other_refs: bool,
 }
 
 /// A guarded git over one repository, opened once for a sequence of steps.
@@ -138,6 +150,50 @@ impl HostGit {
     /// Runs a guarded git command and gives what it printed.
     async fn ran(&self, args: &[&str]) -> Result<Ran, GitError> {
         run(self.command(args), local_timeout(), None, OUTPUT_MAX).await
+    }
+
+    /// What in the repository's own configuration keeps a Strands Box agent from being
+    /// limited to its own folders, read as git reads its extensions: the repository's
+    /// configuration file alone (`--local`), with no file it includes. A key given more than
+    /// once is read by its last value, as git reads it; a value that is not a boolean is
+    /// never taken as off.
+    ///
+    /// # Errors
+    /// git's failure, a value of `extensions.worktreeConfig` that is not a boolean included.
+    pub async fn box_limits(&self) -> Result<BoxLimits, GitError> {
+        let worktree = self
+            .ran(&[
+                "config",
+                "--local",
+                "--no-includes",
+                "--type=bool",
+                "--get",
+                "extensions.worktreeConfig",
+            ])
+            .await?;
+        let worktree_config = match worktree.status.code() {
+            Some(0) => worktree.stdout_text() != "false",
+            Some(1) => false,
+            status => return Err(GitError::Failed { status }),
+        };
+        let refs = self
+            .ran(&[
+                "config",
+                "--local",
+                "--no-includes",
+                "--get",
+                "extensions.refStorage",
+            ])
+            .await?;
+        let other_refs = match refs.status.code() {
+            Some(0) => refs.stdout_text() != "files",
+            Some(1) => false,
+            status => return Err(GitError::Failed { status }),
+        };
+        Ok(BoxLimits {
+            worktree_config,
+            other_refs,
+        })
     }
 
     /// Whether `name` is usable as the name of a local branch: the rules
@@ -329,6 +385,115 @@ impl HostGit {
         Ok(deleted)
     }
 
+    /// Each ref under `refs/sandboxes/<sandbox>/`, with its commit, in git's
+    /// order: `for-each-ref --format=%(objectname) %(refname) <that prefix>`,
+    /// of which only the refs under it count.
+    ///
+    /// # Errors
+    /// [`GitError::UnsafeArgument`] for a `sandbox` that is not a sandbox's
+    /// name (git is not run); git's failure.
+    pub async fn refs_of_sandbox(&self, sandbox: &str) -> Result<Vec<(String, String)>, GitError> {
+        if !is_sandbox_name(sandbox) {
+            return Err(GitError::UnsafeArgument);
+        }
+        let prefix = format!("refs/sandboxes/{sandbox}/");
+        let ran = self
+            .ran(&["for-each-ref", "--format=%(objectname) %(refname)", &prefix])
+            .await?;
+        ran.ok()?;
+        Ok(ran
+            .stdout_text()
+            .lines()
+            .filter_map(|line| {
+                let (commit, reference) = line.split_once(' ')?;
+                (reference.starts_with(&prefix) && is_commit_id(commit))
+                    .then(|| (reference.to_owned(), commit.to_owned()))
+            })
+            .collect())
+    }
+
+    /// Keeps `commit` (a full commit id) under
+    /// `refs/sandboxes/<sandbox>/kept/<n>/<branch>`, `<n>` one more than the
+    /// highest number kept for `branch` (1 for the first): `update-ref -m
+    /// "smithagents: a waiting commit kept" <ref> <commit> <the zero id>`,
+    /// which makes the ref only while there is none. Gives the ref.
+    ///
+    /// # Errors
+    /// [`GitError::UnsafeArgument`] (git is not run) for a `sandbox` that is
+    /// not a sandbox's name, a `commit` that is not a full commit id, or a
+    /// `branch` the rules refuse, that could be part of a refspec, or that is
+    /// `kept` or starts with `kept/` (its waiting ref would sit among the kept
+    /// ones); git's failure, as when the ref was made meanwhile.
+    pub async fn keep_ref(
+        &self,
+        sandbox: &str,
+        branch: &str,
+        commit: &str,
+    ) -> Result<String, GitError> {
+        let in_a_refspec = |c: char| matches!(c, ':' | '*' | '?' | '[' | '\\' | '^' | '~');
+        let among_kept = branch == "kept" || branch.starts_with("kept/");
+        let usable = is_commit_id(commit) && !commit.bytes().all(|b| b == b'0');
+        if !is_sandbox_name(sandbox)
+            || branch_name_refused(branch)
+            || branch.contains(in_a_refspec)
+            || among_kept
+            || !usable
+        {
+            return Err(GitError::UnsafeArgument);
+        }
+        let kept = format!("refs/sandboxes/{sandbox}/kept/");
+        let highest = self
+            .refs_of_sandbox(sandbox)
+            .await?
+            .iter()
+            .filter_map(|(reference, _)| {
+                let (number, rest) = reference.strip_prefix(&kept)?.split_once('/')?;
+                (rest == branch).then(|| number.parse::<u64>().ok())?
+            })
+            .max()
+            .unwrap_or(0);
+        let reference = format!("{kept}{}/{branch}", highest.saturating_add(1));
+        let none = "0".repeat(commit.len());
+        self.ran(&[
+            "update-ref",
+            "-m",
+            "smithagents: a waiting commit kept",
+            &reference,
+            commit,
+            &none,
+        ])
+        .await?
+        .ok()?;
+        Ok(reference)
+    }
+
+    /// Deletes `reference`, a ref [`HostGit::keep_ref`] made (under
+    /// `refs/sandboxes/<a sandbox's name>/kept/`), only while it is at
+    /// `commit`: `update-ref -d <reference> <commit>`.
+    ///
+    /// # Errors
+    /// [`GitError::UnsafeArgument`] for any other ref or a `commit` that is
+    /// not a full commit id (git is not run); [`GitError::Failed`] when the
+    /// ref is not at `commit`.
+    pub async fn delete_kept_at(&self, reference: &str, commit: &str) -> Result<(), GitError> {
+        let in_a_refspec = |c: char| matches!(c, ':' | '*' | '?' | '[' | '\\' | '^' | '~');
+        let kept = reference
+            .strip_prefix("refs/sandboxes/")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(sandbox, rest)| {
+                is_sandbox_name(sandbox)
+                    && rest.starts_with("kept/")
+                    && !rest.contains(in_a_refspec)
+            });
+        let usable = is_commit_id(commit) && !commit.bytes().all(|b| b == b'0');
+        if !kept || !usable {
+            return Err(GitError::UnsafeArgument);
+        }
+        self.ran(&["update-ref", "-d", reference, commit])
+            .await?
+            .ok()
+    }
+
     /// Whether git takes the address `/sandbox/<sandbox>` as it is: `ls-remote
     /// --upload-pack=<upload_pack> --get-url /sandbox/<sandbox>` prints the
     /// address after the repository's `url.<base>.insteadOf` settings, and
@@ -404,6 +569,67 @@ impl HostGit {
         .await?;
         ran.ok()?;
         self.ref_commit(&ours).await
+    }
+
+    /// `git bundle verify <bundle>` in the repository: whether git takes the
+    /// bundle and the repository holds every commit it starts from. Only the
+    /// exit status is read.
+    ///
+    /// # Errors
+    /// [`GitError::UnsafeArgument`] for a path that is not valid text or does
+    /// not start with `/`; git's failure to run.
+    pub async fn verify_bundle(&self, bundle: &Path) -> Result<bool, GitError> {
+        let path = bundle_path(bundle)?;
+        let ran = self.ran(&["bundle", "verify", path]).await?;
+        Ok(ran.status.success())
+    }
+
+    /// Fetches `refs/heads/<branch>` of `bundle` and nothing else into
+    /// `refname`, which must be under `refs/sandboxes/`: `fetch --no-tags
+    /// --no-recurse-submodules --no-prune --no-write-fetch-head
+    /// --no-auto-maintenance <bundle> +refs/heads/<branch>:<refname>`, given a
+    /// path and no remote's name. Gives the commit the ref is at after it,
+    /// `None` when it is not there. The bundle's verification is the
+    /// caller's.
+    ///
+    /// # Errors
+    /// [`GitError::UnsafeArgument`] for a `bundle` that is not valid text or
+    /// does not start with `/`, a `branch` that could be an option, a path or
+    /// part of a refspec, or a `refname` that is not under `refs/sandboxes/`
+    /// or could be part of a refspec; [`GitError::Failed`] when the fetch
+    /// fails; [`GitError::TimedOut`].
+    pub async fn fetch_bundle(
+        &self,
+        bundle: &Path,
+        branch: &str,
+        refname: &str,
+    ) -> Result<Option<String>, GitError> {
+        let path = bundle_path(bundle)?;
+        let in_a_refspec = |c: char| matches!(c, ':' | '*' | '?' | '[' | '\\' | '^' | '~');
+        let usable_ref = refname
+            .strip_prefix("refs/sandboxes/")
+            .is_some_and(|rest| !rest.is_empty() && !rest.contains(in_a_refspec));
+        if branch_name_refused(branch) || branch.contains(in_a_refspec) || !usable_ref {
+            return Err(GitError::UnsafeArgument);
+        }
+        let ran = run(
+            self.command(&[
+                "fetch",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--no-prune",
+                "--no-write-fetch-head",
+                "--no-auto-maintenance",
+                path,
+                &format!("+refs/heads/{branch}:{refname}"),
+            ]),
+            SBX_CREATE_FOR,
+            None,
+            OUTPUT_MAX,
+        )
+        .await?;
+        ran.ok()?;
+        self.ref_commit(refname).await
     }
 
     /// The commit the ref spelled exactly `refname` points at, `None` when
@@ -490,6 +716,32 @@ impl HostGit {
         }
         let ran = self
             .ran(&["merge-base", "--is-ancestor", commit, &tip])
+            .await?;
+        match ran.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            status => Err(GitError::Failed { status }),
+        }
+    }
+
+    /// Whether the repository holds both commits and `commit` is `of` or one
+    /// of its ancestors: `merge-base --is-ancestor <commit> <of>`. A commit
+    /// it does not hold is no ancestor.
+    ///
+    /// # Errors
+    /// [`GitError::UnsafeArgument`] for either that is not a full commit id;
+    /// git's failure.
+    pub async fn is_ancestor(&self, commit: &str, of: &str) -> Result<bool, GitError> {
+        if !is_commit_id(commit) || !is_commit_id(of) {
+            return Err(GitError::UnsafeArgument);
+        }
+        for held in [commit, of] {
+            if self.commit_at(held).await?.as_deref() != Some(held) {
+                return Ok(false);
+            }
+        }
+        let ran = self
+            .ran(&["merge-base", "--is-ancestor", commit, of])
             .await?;
         match ran.status.code() {
             Some(0) => Ok(true),
@@ -596,6 +848,15 @@ impl HostGit {
         }
         Ok(names)
     }
+}
+
+/// A bundle's path as git is given it: valid text that starts with `/`, so it
+/// is never read as an option or a remote's name.
+fn bundle_path(bundle: &Path) -> Result<&str, GitError> {
+    bundle
+        .to_str()
+        .filter(|path| path.starts_with('/'))
+        .ok_or(GitError::UnsafeArgument)
 }
 
 #[cfg(test)]
@@ -1440,6 +1701,97 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_waiting_commit_is_kept_under_the_next_number_and_dropped_only_at_it() {
+        let tmp = tmp();
+        let repo = repo(&tmp, "alpha");
+        let first = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["commit", "--allow-empty", "-m", "two"]);
+        let second = git(&repo, &["rev-parse", "HEAD"]);
+        let mine = "sa-b54ddc-0123456789ab";
+        let other = "sa-b54ddc-000000000001";
+        git(
+            &repo,
+            &[
+                "update-ref",
+                &format!("refs/sandboxes/{other}/kept/7/agent/x"),
+                &first,
+            ],
+        );
+        git(
+            &repo,
+            &[
+                "update-ref",
+                &format!("refs/sandboxes/{mine}/kept/4/agent/y"),
+                &first,
+            ],
+        );
+        let host = HostGit::open(&repo, None)
+            .await
+            .unwrap_or_else(|e| panic!("not opened: {e:?}"));
+        let kept = |n: u32| format!("refs/sandboxes/{mine}/kept/{n}/agent/x");
+        // Numbers count per sandbox and per branch.
+        assert_eq!(
+            host.keep_ref(mine, "agent/x", &first).await.ok(),
+            Some(kept(1))
+        );
+        assert_eq!(
+            host.keep_ref(mine, "agent/x", &second).await.ok(),
+            Some(kept(2))
+        );
+        let listed = host
+            .refs_of_sandbox(mine)
+            .await
+            .unwrap_or_else(|e| panic!("not listed: {e:?}"));
+        assert_eq!(
+            listed,
+            [
+                (kept(1), first.clone()),
+                (kept(2), second.clone()),
+                (
+                    format!("refs/sandboxes/{mine}/kept/4/agent/y"),
+                    first.clone()
+                ),
+            ]
+        );
+        // Deleted only while at the commit given.
+        assert!(host.delete_kept_at(&kept(1), &second).await.is_err());
+        assert!(host.delete_kept_at(&kept(1), &first).await.is_ok());
+        assert_eq!(
+            host.refs_of_sandbox(mine).await.map(|refs| refs.len()).ok(),
+            Some(2)
+        );
+        // Refused before git runs.
+        for (sandbox, branch, commit) in [
+            ("main", "agent/x", first.as_str()),
+            (mine, "kept", first.as_str()),
+            (mine, "kept/1/agent/x", first.as_str()),
+            (mine, "a:b", first.as_str()),
+            (mine, "agent/x", "HEAD"),
+        ] {
+            assert!(
+                matches!(
+                    host.keep_ref(sandbox, branch, commit).await,
+                    Err(GitError::UnsafeArgument)
+                ),
+                "{sandbox} {branch} {commit}"
+            );
+        }
+        for reference in [
+            format!("refs/sandboxes/{mine}/agent/x"),
+            "refs/heads/main".to_owned(),
+            format!("refs/sandboxes/{mine}/kept/2/a:b"),
+        ] {
+            assert!(
+                matches!(
+                    host.delete_kept_at(&reference, &second).await,
+                    Err(GitError::UnsafeArgument)
+                ),
+                "{reference}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn a_prefix_that_is_not_one_sandbox_s_is_refused_before_git_runs() {
         let tmp = tmp();
         let repo = repo(&tmp, "alpha");
@@ -1942,6 +2294,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn is_ancestor_answers_for_two_commits_this_repository_holds() {
+        let tmp = tmp();
+        let repo = repo(&tmp, "alpha");
+        let first = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["commit", "--allow-empty", "-m", "second"]);
+        let tip = git(&repo, &["rev-parse", "HEAD"]);
+        let host = HostGit::open(&repo, None)
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        let is = |commit: &str, of: &str| {
+            let (host, commit, of) = (&host, commit.to_owned(), of.to_owned());
+            async move { host.is_ancestor(&commit, &of).await }
+        };
+        assert_eq!(is(&first, &tip).await.ok(), Some(true), "an ancestor");
+        assert_eq!(is(&tip, &tip).await.ok(), Some(true), "the commit itself");
+        assert_eq!(is(&tip, &first).await.ok(), Some(false), "a descendant");
+        let missing = "1".repeat(40);
+        assert_eq!(
+            is(&missing, &tip).await.ok(),
+            Some(false),
+            "a commit this repository does not have"
+        );
+        assert_eq!(is(&first, &missing).await.ok(), Some(false), "nor of one");
+        assert!(matches!(
+            is("main", &tip).await,
+            Err(GitError::UnsafeArgument)
+        ));
+        assert!(matches!(
+            is(&first, &tip[..12]).await,
+            Err(GitError::UnsafeArgument)
+        ));
+    }
+
+    #[tokio::test]
     async fn a_ref_is_read_byte_for_byte() {
         let tmp = tmp();
         let repo = repo(&tmp, "alpha");
@@ -1979,6 +2365,89 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_bundle_is_verified_here_and_only_its_branch_is_fetched_into_the_ref_named() {
+        let tmp = tmp();
+        let alpha = repo(&tmp, "alpha");
+        let start = git(&alpha, &["rev-parse", "HEAD"]);
+        // A clone that went on by one commit, bundled from where `alpha` is.
+        let inside = tmp.path().join("inside");
+        let (from, to) = (alpha.to_string_lossy(), inside.to_string_lossy());
+        git(tmp.path(), &["clone", "-q", from.as_ref(), to.as_ref()]);
+        git(&inside, &["commit", "--allow-empty", "-m", "inside"]);
+        let made = git(&inside, &["rev-parse", "HEAD"]);
+        let bundle = tmp.path().join("one.bundle");
+        let range = format!("{start}..main");
+        git(
+            &inside,
+            &[
+                "bundle",
+                "create",
+                bundle.to_string_lossy().as_ref(),
+                &range,
+            ],
+        );
+        let host = HostGit::open(&alpha, None)
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(host
+            .verify_bundle(&bundle)
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}")));
+        let ours = "refs/sandboxes/sa-000000-000000000000/main";
+        assert_eq!(
+            host.fetch_bundle(&bundle, "main", ours)
+                .await
+                .unwrap_or_else(|e| panic!("{e:?}")),
+            Some(made.clone())
+        );
+        assert_eq!(git(&alpha, &["rev-parse", ours]), made);
+        // The branch here is not moved, and nothing else was written.
+        assert_eq!(git(&alpha, &["rev-parse", "main"]), start);
+        assert_eq!(
+            git(&alpha, &["for-each-ref", "--format=%(refname)"]),
+            format!("refs/heads/main\n{ours}")
+        );
+        assert!(!alpha.join(".git/FETCH_HEAD").exists());
+        // A bundle whose first commit this repository lacks does not verify
+        // (an `init` made the same way would be the same commit).
+        let stranger = repo(&tmp, "stranger");
+        git(&stranger, &["commit", "--allow-empty", "-m", "two"]);
+        git(&stranger, &["commit", "--allow-empty", "-m", "three"]);
+        let foreign = tmp.path().join("foreign.bundle");
+        git(
+            &stranger,
+            &[
+                "bundle",
+                "create",
+                foreign.to_string_lossy().as_ref(),
+                "HEAD~1..main",
+            ],
+        );
+        assert!(!host
+            .verify_bundle(&foreign)
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}")));
+        // A branch or a ref that could be an option, part of a refspec, or
+        // another ref than a sandbox's never reaches git.
+        for (branch, refname) in [
+            ("-x", ours),
+            ("ma:in", ours),
+            ("main", "-x"),
+            ("main", "refs/heads/main"),
+            ("main", "refs/sandboxes/a:b"),
+        ] {
+            assert!(
+                matches!(
+                    host.fetch_bundle(&bundle, branch, refname).await,
+                    Err(GitError::UnsafeArgument)
+                ),
+                "{branch} {refname}"
+            );
+        }
+        assert_eq!(git(&alpha, &["rev-parse", ours]), made);
+    }
+
+    #[tokio::test]
     async fn each_way_back_call_carries_the_guards() {
         let tmp = tmp();
         let inside = repo(&tmp, "inside");
@@ -1987,9 +2456,13 @@ mod tests {
         let pack = upload_pack_in(&tmp, &inside);
         let words = pack.to_str().unwrap_or_default().to_owned();
         let head = git(&repo, &["rev-parse", "HEAD"]);
+        let bundle = Path::new("/path/to/one.bundle");
+        let bundled = format!("refs/sandboxes/{name}/bundled");
         let ((), log) = logged(&tmp, &repo, |host| {
-            let (words, head) = (words.clone(), head.clone());
+            let (words, head, bundled) = (words.clone(), head.clone(), bundled.clone());
             async move {
+                let _ = host.verify_bundle(bundle).await;
+                let _ = host.fetch_bundle(bundle, "main", &bundled).await;
                 let _ = host.sandbox_address(&words, name).await;
                 let _ = host.fetch_sandbox_branch(&words, name, "main").await;
                 let _ = host
@@ -2002,7 +2475,18 @@ mod tests {
         })
         .await;
         let up = format!("[--upload-pack={words}]");
+        let into = format!("+refs/heads/main:{bundled}");
         let calls = [
+            (
+                "verify",
+                "[bundle] [verify] [/path/to/one.bundle]".to_owned(),
+            ),
+            (
+                into.as_str(),
+                format!(
+                    "[fetch] [--no-tags] [--no-recurse-submodules] [--no-prune] [--no-write-fetch-head] [--no-auto-maintenance] [/path/to/one.bundle] [{into}]"
+                ),
+            ),
             (
                 "ls-remote",
                 format!("[ls-remote] {up} [--get-url] [/sandbox/{name}]"),

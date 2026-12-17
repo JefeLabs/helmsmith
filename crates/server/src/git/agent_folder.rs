@@ -1,8 +1,294 @@
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
+use std::fmt;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Component;
 
 use smithagents_core::agent_files::{ChangeStatus, ChangedFile};
 
+use super::worktree::GITDIR_MAX;
 use super::*;
+
+/// How the panels' git treats a copy: `Trusted` as the panels read a copy today, git finding
+/// its folders from the copy; `Guarded` trusts nothing in the copy or its git folders that
+/// an agent can write, for a copy a sandboxed or container agent may have worked in.
+///
+/// A guarded call:
+/// - takes the copy's git folders from the daemon's record ([`CopyRecord`]), never from the
+///   copy's `.git` file or its entry's `commondir`, which the agent can rewrite: its entry
+///   in the repository's git folder, the repository's common git folder (found from the
+///   repository's registered folder) and the copy's folder ([`GitFolders`]);
+/// - fetches nothing: no lazy fetch of a missing object, and no transport allowed, so no
+///   remote named in a configuration runs a command;
+/// - reads no attributes of the copy (`.gitattributes` anywhere in it, in its index, and
+///   `info/attributes`), so no filter, diff driver or text conversion is chosen: the
+///   repository's empty tree is the only source of attributes (`--attr-source`), with no
+///   attributes file of the person's (`core.attributesFile=/dev/null`) or of the system's
+///   (`GIT_ATTR_NOSYSTEM`), and Git LFS's smudge skipped;
+/// - never looks into a repository nested in the copy behind a gitlink (its own git folder is
+///   the agent's): `--ignore-submodules=dirty` on both diffs, which still list the gitlink.
+///
+/// A guarded copy answers as git could not read it, and runs nothing more, when its row
+/// names no entry, when its `.git` file does not name that entry (the panels would show what
+/// the agent does not see), when the repository's configuration turns on
+/// `extensions.worktreeConfig` (the entry's own configuration would then be read; a
+/// repository using `git sparse-checkout` has it on), when the common folder's
+/// `info/attributes` is there and not empty (`--attr-source` does not cover it), and when its
+/// git refuses `--attr-source` (a git older than 2.40). A repository that is a partial clone
+/// reads the same way whenever a diff needs an object it has not fetched, and so does a
+/// folder inside a gitlink (Files answers it 409): git takes it for a repository of its own.
+/// A guarded read never runs unguarded.
+#[derive(Clone, PartialEq, Eq)]
+pub enum ContentGit {
+    Trusted,
+    Guarded(CopyRecord),
+}
+
+impl fmt::Debug for ContentGit {
+    /// The variant only: the record's paths are the person's own.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Trusted => "Trusted",
+            Self::Guarded(_) => "Guarded",
+        })
+    }
+}
+
+/// What the daemon recorded of a copy, for a guarded read ([`ContentGit`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct CopyRecord {
+    /// The folder the copy's repository is registered at; `None` when the store has no such
+    /// repository.
+    pub repository: Option<PathBuf>,
+    /// The copy's entry under `<common git folder>/worktrees/`, as its row names it.
+    pub entry: Option<String>,
+    /// The copy's folder, as its row names it.
+    pub work_tree: PathBuf,
+}
+
+/// Where git finds a copy's folders when the daemon gives them: its git folder (the copy's
+/// entry in the repository's git folder), the repository's common git folder and its work
+/// tree. [`Self::apply`] is the one place a command is given them.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct GitFolders {
+    pub git_dir: PathBuf,
+    pub common_dir: PathBuf,
+    pub work_tree: PathBuf,
+}
+
+impl GitFolders {
+    /// Gives `cmd`, made by [`isolated_command`] (which takes out the `GIT_DIR`,
+    /// `GIT_WORK_TREE` and `GIT_COMMON_DIR` the daemon may inherit), these folders, so git
+    /// reads no `.git` file and no `commondir`: `GIT_DIR` and `GIT_WORK_TREE`, as
+    /// `--git-dir` and `--work-tree` set them (`git(1)`), with a path that is not UTF-8 given
+    /// whole, and `GIT_COMMON_DIR`. Nothing is fetched: no lazy fetch of a missing object
+    /// (`GIT_NO_LAZY_FETCH`, git 2.45 and later) and no transport allowed at all (an empty
+    /// `GIT_ALLOW_PROTOCOL`, which every git this daemon runs honours, and which overrides
+    /// any `protocol.*.allow` of a configuration).
+    pub(crate) fn apply(&self, cmd: &mut Command) {
+        cmd.env("GIT_DIR", &self.git_dir)
+            .env("GIT_WORK_TREE", &self.work_tree)
+            .env("GIT_COMMON_DIR", &self.common_dir)
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "");
+    }
+}
+
+/// What a guarded git call is given.
+struct Guard {
+    /// `--attr-source=<the repository's empty tree>`; `None` only while the guard is made.
+    attr_source: Option<String>,
+    folders: GitFolders,
+}
+
+/// The error of a guarded read that cannot be guarded.
+fn not_guarded() -> GitError {
+    GitError::Failed { status: None }
+}
+
+impl ContentGit {
+    /// The guard of git in `folder`, the copy or a folder in it (`top` as [`ignored_names`]
+    /// takes it): none when `Trusted`. When `Guarded`, from the record alone:
+    /// - its folders ([`CopyRecord::folders`]);
+    /// - the common folder's `info/attributes` must be absent or an empty file;
+    /// - the common folder's configuration must not turn on `extensions.worktreeConfig`;
+    /// - and the empty tree's id is the repository's own (a SHA-256 repository gets its own).
+    ///
+    /// # Errors
+    ///
+    /// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be started; `Failed`
+    /// for every refusal above and for any other failure while it is made.
+    async fn guard(&self, folder: &Path, top: &Path) -> Result<Option<Guard>, GitError> {
+        let ContentGit::Guarded(record) = self else {
+            return Ok(None);
+        };
+        let mut guard = Guard {
+            attr_source: None,
+            folders: record.folders().await?,
+        };
+        let common = guard.folders.common_dir.clone();
+        // Looked at once, before the commands run, and never again: it is in the
+        // repository's own git folder, found from its registered folder, whose `info/` no
+        // sandbox can write.
+        let info = common.join("info").join("attributes");
+        match tokio::fs::symlink_metadata(&info).await {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(meta) if meta.is_file() && meta.len() == 0 => {}
+            _ => return Err(not_guarded()),
+        }
+        // As git reads its extensions: the file itself, with no file it includes; run in the
+        // common folder, never through the copy, and given from there, so a path that is not
+        // UTF-8 is never mangled.
+        let extension = read_in(
+            &common,
+            &common,
+            None,
+            &[
+                "config",
+                "--file",
+                "config",
+                "--no-includes",
+                "--type=bool",
+                "--get",
+                "extensions.worktreeConfig",
+            ],
+        )
+        .await
+        .map_err(kept_or_not_guarded)?;
+        let on = match extension.status.code() {
+            Some(0) => extension.stdout_text() != "false",
+            Some(1) => false,
+            _ => true,
+        };
+        if on {
+            return Err(not_guarded());
+        }
+        // From nothing on stdin and with no path, so no attributes are looked up.
+        let tree = read_in(
+            folder,
+            top,
+            Some(&guard),
+            &["hash-object", "-t", "tree", "--stdin"],
+        )
+        .await?;
+        tree.ok()?;
+        guard.attr_source = Some(format!("--attr-source={}", tree.stdout_text()));
+        Ok(Some(guard))
+    }
+}
+
+impl CopyRecord {
+    /// The copy's folders from the record: the common folder git gives for the repository's
+    /// registered folder (never asked in the copy), the entry under its `worktrees/` (a
+    /// plain name), and the row's folder, whose `.git` file must name that entry.
+    ///
+    /// # Errors
+    ///
+    /// `TimedOut` and `NotInstalled` as git gives them; `Failed` for no repository, no entry
+    /// or one that is not a plain name, a common folder git does not give as an absolute
+    /// path, a `.git` file that names another git folder, and any other failure.
+    async fn folders(&self) -> Result<GitFolders, GitError> {
+        let (Some(repository), Some(entry)) = (&self.repository, &self.entry) else {
+            return Err(not_guarded());
+        };
+        let mut parts = Path::new(entry).components();
+        if !matches!(
+            (parts.next(), parts.next()),
+            (Some(Component::Normal(_)), None)
+        ) {
+            return Err(not_guarded());
+        }
+        let common = read_only(
+            repository,
+            None,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )
+        .await
+        .map_err(kept_or_not_guarded)?;
+        common.ok().map_err(|_| not_guarded())?;
+        let common = common.stdout.strip_suffix(b"\n").unwrap_or(&common.stdout);
+        let common = Path::new(OsStr::from_bytes(common));
+        if !common.is_absolute() {
+            return Err(not_guarded());
+        }
+        let git_dir = common.join("worktrees").join(entry);
+        if !git_file_names(&self.work_tree, &git_dir).await {
+            return Err(not_guarded());
+        }
+        Ok(GitFolders {
+            git_dir,
+            common_dir: common.to_path_buf(),
+            work_tree: self.work_tree.clone(),
+        })
+    }
+}
+
+/// `e`, of git run while a guard is made, as the guarded read answers it: git's time and a
+/// git that is not installed as they are, and anything else (a registered folder that is
+/// gone included) as a read that cannot be guarded, so it is that copy's alone.
+fn kept_or_not_guarded(e: GitError) -> GitError {
+    match e {
+        GitError::TimedOut | GitError::NotInstalled => e,
+        _ => not_guarded(),
+    }
+}
+
+/// Whether `work_tree`'s `.git` is a file (never a link) whose `gitdir:` line names
+/// `git_dir`, compared on canonical paths; a relative line is read from `work_tree`. At most
+/// [`GITDIR_MAX`] of it is read, and a pipe is never waited on.
+async fn git_file_names(work_tree: &Path, git_dir: &Path) -> bool {
+    let mut options = tokio::fs::OpenOptions::new();
+    options.read(true);
+    options.custom_flags(
+        (rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::NOFOLLOW)
+            .bits()
+            .cast_signed(),
+    );
+    let Ok(file) = options.open(work_tree.join(".git")).await else {
+        return false;
+    };
+    if !file.metadata().await.is_ok_and(|meta| meta.is_file()) {
+        return false;
+    }
+    let mut text = Vec::new();
+    if file.take(GITDIR_MAX).read_to_end(&mut text).await.is_err() {
+        return false;
+    }
+    let line = text.split(|b| *b == b'\n').next().unwrap_or_default();
+    let Some(named) = line.strip_prefix(b"gitdir: ") else {
+        return false;
+    };
+    let named = named.trim_ascii_end();
+    // An absolute line replaces `work_tree` whole.
+    let named = work_tree.join(OsStr::from_bytes(named));
+    match (
+        tokio::fs::canonicalize(named).await,
+        tokio::fs::canonicalize(git_dir).await,
+    ) {
+        (Ok(named), Ok(entry)) => named == entry,
+        _ => false,
+    }
+}
+
+/// [`isolated_command`] for `args` in `folder`, with `guard`'s options before the command and
+/// its folders and environment when there is one.
+fn guarded_command(folder: &Path, guard: Option<&Guard>, args: &[&str]) -> Command {
+    let Some(guard) = guard else {
+        return isolated_command(folder, args);
+    };
+    let all: Vec<&str> = guard
+        .attr_source
+        .as_deref()
+        .into_iter()
+        .chain(["-c", "core.attributesFile=/dev/null"])
+        .chain(args.iter().copied())
+        .collect();
+    let mut cmd = isolated_command(folder, &all);
+    guard.folders.apply(&mut cmd);
+    cmd.env("GIT_ATTR_NOSYSTEM", "1")
+        .env("GIT_LFS_SKIP_SMUDGE", "1");
+    cmd
+}
 
 /// The names among `names`, entries of `folder`, that git ignores there: `git check-ignore -z
 /// --stdin`, run in `folder` with the names NUL-separated on its input, so the rules of the
@@ -10,22 +296,26 @@ use super::*;
 /// of the agent, or of the working copy, that `folder` is (or is in), canonical: git never
 /// looks for a repository above it ([`stop_above`]). A tracked entry is never ignored. It
 /// takes no lock and writes no index (`GIT_OPTIONAL_LOCKS=0`), so the agent's own git can run
-/// in the same folder meanwhile. No git runs for no names.
+/// in the same folder meanwhile. No git runs for no names. `content` says how the copy's
+/// content is treated ([`ContentGit`]).
 ///
 /// # Errors
 ///
 /// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be started; `Io` of
 /// kind `NotFound` when it cannot be started because `folder` is gone (git is not recorded
-/// as missing then); `Failed` when git fails (what it printed is not kept), and when `top`
-/// has no repository of its own; `Io` when it cannot be run.
+/// as missing then); `Failed` when git fails (what it printed is not kept), when `top`
+/// has no repository of its own, and when a guarded read cannot be guarded; `Io` when it
+/// cannot be run.
 pub async fn ignored_names(
     folder: &Path,
     top: &Path,
     names: &[String],
+    content: &ContentGit,
 ) -> Result<HashSet<String>, GitError> {
     if names.is_empty() {
         return Ok(HashSet::new());
     }
+    let guard = content.guard(folder, top).await?;
     // Each name after `./`, so one that starts with `:` is never read as pathspec magic.
     // `check-ignore` refuses all magic, so every setting that asks for it is taken out:
     // `GIT_LITERAL_PATHSPECS`, and the glob, noglob and icase ones the daemon may inherit.
@@ -38,7 +328,7 @@ pub async fn ignored_names(
         input.extend_from_slice(name.as_bytes());
         input.push(0);
     }
-    let mut cmd = isolated_command(folder, &["check-ignore", "-z", "--stdin"]);
+    let mut cmd = guarded_command(folder, guard.as_ref(), &["check-ignore", "-z", "--stdin"]);
     stop_above(&mut cmd, top);
     cmd.env("GIT_OPTIONAL_LOCKS", "0")
         .env_remove("GIT_LITERAL_PATHSPECS")
@@ -88,10 +378,22 @@ fn ceiling_of(top: &Path) -> Option<&Path> {
 
 /// `git <args>` run in `folder`, a working copy's own folder, while the agent's own git may
 /// run there: isolated, never looking for a repository above `folder` ([`stop_above`]), and
-/// taking no lock (`GIT_OPTIONAL_LOCKS=0`), for at most [`local_timeout`].
-async fn read_only(folder: &Path, args: &[&str]) -> Result<Ran, GitError> {
-    let mut cmd = isolated_command(folder, args);
-    stop_above(&mut cmd, folder);
+/// taking no lock (`GIT_OPTIONAL_LOCKS=0`), for at most [`local_timeout`]; guarded by `guard`
+/// when there is one ([`ContentGit`]).
+async fn read_only(folder: &Path, guard: Option<&Guard>, args: &[&str]) -> Result<Ran, GitError> {
+    read_in(folder, folder, guard, args).await
+}
+
+/// [`read_only`] in `folder`, which is `top` or a folder in it: git never looks for a
+/// repository above `top`.
+async fn read_in(
+    folder: &Path,
+    top: &Path,
+    guard: Option<&Guard>,
+    args: &[&str],
+) -> Result<Ran, GitError> {
+    let mut cmd = guarded_command(folder, guard, args);
+    stop_above(&mut cmd, top);
     cmd.env("GIT_OPTIONAL_LOCKS", "0");
     match run(cmd, local_timeout(), None, OUTPUT_MAX).await {
         Ok(ran) => Ok(ran),
@@ -123,35 +425,38 @@ async fn not_started_in(folder: &Path, e: GitError) -> GitError {
 /// from: where its `HEAD` left `base` (`git merge-base`); when `base` names no branch or
 /// commit there, or shares no commit with `HEAD`, `HEAD`'s own commit; and when `HEAD` names
 /// a branch with no commit yet (one begun with `--orphan`), the empty tree, so every file is
-/// added. git never looks for a repository above `folder` ([`read_only`]).
+/// added. git never looks for a repository above `folder` ([`read_only`]). `content` says how
+/// the copy's content is treated ([`ContentGit`]).
 ///
 /// # Errors
 ///
 /// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be started; `Io` of
 /// kind `NotFound` when it cannot be started because `folder` is gone (git is not recorded
 /// as missing then); `Failed` when git fails (what it printed is not kept), when `folder`
-/// has no repository of its own, and when `HEAD` names a commit that is not there; `Io` when
-/// it cannot be run.
-pub async fn start_of(folder: &Path, base: &str) -> Result<String, GitError> {
+/// has no repository of its own, when `HEAD` names a commit that is not there, and when a
+/// guarded read cannot be guarded; `Io` when it cannot be run.
+pub async fn start_of(folder: &Path, base: &str, content: &ContentGit) -> Result<String, GitError> {
+    let guard = content.guard(folder, folder).await?;
+    let guard = guard.as_ref();
     // A name that starts with `-` names no branch, and is counted from `HEAD` as one.
     if let Ok(base) = branch_or_commit(base) {
-        let ran = read_only(folder, &["merge-base", &base, "HEAD"]).await?;
+        let ran = read_only(folder, guard, &["merge-base", &base, "HEAD"]).await?;
         if ran.status.success() {
             return Ok(ran.stdout_text());
         }
     }
-    let head = read_only(folder, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+    let head = read_only(folder, guard, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
     if head.status.success() {
         return Ok(head.stdout_text());
     }
-    if !head_is_unborn(folder).await? {
+    if !head_is_unborn(folder, guard).await? {
         return Err(GitError::Failed {
             status: head.status.code(),
         });
     }
     // The empty tree's id, from nothing on stdin and written nowhere: the repository's own
     // hash names it.
-    let ran = read_only(folder, &["hash-object", "-t", "tree", "--stdin"]).await?;
+    let ran = read_only(folder, guard, &["hash-object", "-t", "tree", "--stdin"]).await?;
     ran.ok()?;
     Ok(ran.stdout_text())
 }
@@ -159,12 +464,12 @@ pub async fn start_of(folder: &Path, base: &str) -> Result<String, GitError> {
 /// Whether `folder`'s `HEAD` names a branch with no commit yet: it names a branch
 /// (`symbolic-ref -q`), and that branch names nothing (`rev-parse --verify -q`). A `HEAD`
 /// naming a commit that is not there resolves, and is not one.
-async fn head_is_unborn(folder: &Path) -> Result<bool, GitError> {
-    let branch = read_only(folder, &["symbolic-ref", "-q", "HEAD"]).await?;
+async fn head_is_unborn(folder: &Path, guard: Option<&Guard>) -> Result<bool, GitError> {
+    let branch = read_only(folder, guard, &["symbolic-ref", "-q", "HEAD"]).await?;
     if !branch.status.success() {
         return Ok(false);
     }
-    let resolved = read_only(folder, &["rev-parse", "--verify", "-q", "HEAD"]).await?;
+    let resolved = read_only(folder, guard, &["rev-parse", "--verify", "-q", "HEAD"]).await?;
     Ok(!resolved.status.success())
 }
 
@@ -172,15 +477,28 @@ async fn head_is_unborn(folder: &Path) -> Result<bool, GitError> {
 /// `git diff` with `--name-status` and with `--numstat` (`-z`, renames found, no external
 /// diff or text conversion), joined by [`parse_tracked`]. Neither refreshes the index
 /// (`diff.autoRefreshIndex=false`) nor takes a lock, so the agent's own git may run
-/// meanwhile.
+/// meanwhile. `content` says how the copy's content is treated ([`ContentGit`]): a guarded
+/// diff never looks inside a repository nested behind a gitlink (`--ignore-submodules=dirty`),
+/// and still lists the gitlink.
 ///
 /// # Errors
 ///
 /// `UnsafeArgument` for a `start` that starts with `-`; otherwise as [`start_of`], `Failed`
 /// when git fails.
-pub async fn tracked_changes(folder: &Path, start: &str) -> Result<Vec<ChangedFile>, GitError> {
+pub async fn tracked_changes(
+    folder: &Path,
+    start: &str,
+    content: &ContentGit,
+) -> Result<Vec<ChangedFile>, GitError> {
     refuse_option_like(start)?;
-    let diff = |format| {
+    let guard = content.guard(folder, folder).await?;
+    let guard = guard.as_ref();
+    let nested: &[&str] = if guard.is_some() {
+        &["--ignore-submodules=dirty"]
+    } else {
+        &[]
+    };
+    let diff = |format| -> Vec<&str> {
         [
             "-c",
             "diff.autoRefreshIndex=false",
@@ -188,29 +506,33 @@ pub async fn tracked_changes(folder: &Path, start: &str) -> Result<Vec<ChangedFi
             format,
             "-z",
             "-M",
-            "--no-ext-diff",
-            "--no-textconv",
-            start,
-            "--",
         ]
+        .into_iter()
+        .chain(["--no-ext-diff", "--no-textconv"])
+        .chain(nested.iter().copied())
+        .chain([start, "--"])
+        .collect()
     };
-    let name_status = read_only(folder, &diff("--name-status")).await?;
+    let name_status = read_only(folder, guard, &diff("--name-status")).await?;
     name_status.ok()?;
-    let numstat = read_only(folder, &diff("--numstat")).await?;
+    let numstat = read_only(folder, guard, &diff("--numstat")).await?;
     numstat.ok()?;
     Ok(parse_tracked(&name_status.stdout, &numstat.stdout))
 }
 
 /// The files in `folder` that are neither tracked nor ignored (`git ls-files --others
 /// --exclude-standard -z`), each relative to it; a repository of its own inside it is one
-/// path, ending in `/`. A path that is not UTF-8 is left out.
+/// path, ending in `/`. A path that is not UTF-8 is left out. `content` says how the copy's
+/// content is treated ([`ContentGit`]).
 ///
 /// # Errors
 ///
 /// As [`tracked_changes`].
-pub async fn untracked_paths(folder: &Path) -> Result<Vec<String>, GitError> {
+pub async fn untracked_paths(folder: &Path, content: &ContentGit) -> Result<Vec<String>, GitError> {
+    let guard = content.guard(folder, folder).await?;
     let ran = read_only(
         folder,
+        guard.as_ref(),
         &["ls-files", "--others", "--exclude-standard", "-z"],
     )
     .await?;
@@ -416,9 +738,13 @@ mod tests {
         let (tmp, program) = scratch();
         let gone = tmp.path().join("gone");
         let names = vec!["a.rs".to_owned()];
-        let ignored = with_git_program(program.clone(), ignored_names(&gone, &gone, &names)).await;
+        let ignored = with_git_program(
+            program.clone(),
+            ignored_names(&gone, &gone, &names, &ContentGit::Trusted),
+        )
+        .await;
         assert!(not_found(&ignored), "check-ignore: {:?}", ignored.err());
-        let start = with_git_program(program, start_of(&gone, "main")).await;
+        let start = with_git_program(program, start_of(&gone, "main", &ContentGit::Trusted)).await;
         assert!(not_found(&start), "merge-base: {:?}", start.err());
     }
 
@@ -426,8 +752,11 @@ mod tests {
     async fn git_that_cannot_start_in_a_folder_that_is_there_is_not_installed() {
         let (tmp, program) = scratch();
         let names = vec!["a.rs".to_owned()];
-        let ignored =
-            with_git_program(program, ignored_names(tmp.path(), tmp.path(), &names)).await;
+        let ignored = with_git_program(
+            program,
+            ignored_names(tmp.path(), tmp.path(), &names, &ContentGit::Trusted),
+        )
+        .await;
         assert!(
             matches!(ignored, Err(GitError::NotInstalled)),
             "{:?}",
@@ -449,5 +778,32 @@ mod tests {
         );
         assert_eq!(ceiling("/shop-web"), Some(PathBuf::from("/")));
         assert_eq!(ceiling("/"), None);
+    }
+
+    #[test]
+    fn a_guarded_command_is_given_the_record_s_folders_and_fetches_nothing() {
+        // A work tree whose path is not UTF-8 is given whole.
+        let work_tree = PathBuf::from(OsStr::from_bytes(b"/path/to/worktree/shop-\xffweb"));
+        let folders = GitFolders {
+            git_dir: PathBuf::from("/path/to/shop-web/.git/worktrees/shop-web"),
+            common_dir: PathBuf::from("/path/to/shop-web/.git"),
+            work_tree: work_tree.clone(),
+        };
+        let mut cmd = isolated_command(Path::new("."), &["status"]);
+        folders.apply(&mut cmd);
+        let envs: HashMap<_, _> = cmd.as_std().get_envs().collect();
+        let val = |name: &str| envs.get(OsStr::new(name)).copied().flatten();
+        assert_eq!(
+            val("GIT_DIR"),
+            Some(OsStr::new("/path/to/shop-web/.git/worktrees/shop-web"))
+        );
+        assert_eq!(val("GIT_WORK_TREE"), Some(work_tree.as_os_str()));
+        assert_eq!(
+            val("GIT_COMMON_DIR"),
+            Some(OsStr::new("/path/to/shop-web/.git"))
+        );
+        assert_eq!(val("GIT_NO_LAZY_FETCH"), Some(OsStr::new("1")));
+        // Set, and empty: no transport is allowed.
+        assert_eq!(val("GIT_ALLOW_PROTOCOL"), Some(OsStr::new("")));
     }
 }

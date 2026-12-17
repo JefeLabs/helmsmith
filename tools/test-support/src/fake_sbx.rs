@@ -18,9 +18,13 @@ const PID_WAIT: Duration = Duration::from_secs(60);
 /// `diagnose-exit`, `policy-ls-err`, `hang`, `forbidden`, and, for the
 /// sandboxes it makes, `sandboxes/<name>/`, `running`, `create-exit`,
 /// `create-err`, `rm-exit`, `stop-exit`, `ls-exit`, `exec-exit`, `exec-err`,
-/// `exec-git-exit` and `exec-git-exit-<word>` (one git subcommand alone), as
-/// the script's header lists;
+/// `exec-git-exit` and `exec-git-exit-<word>` (one git subcommand alone),
+/// `clone-fail` (one other repository's clone inside), `bundle-fail` (one
+/// clone's `bundle create`), `hang-in` (git in one clone hangs, or one git
+/// subcommand there, or the `test` of its place), as the script's header lists;
 /// [`FakeSbx::set`] writes one and [`FakeSbx::calls`] reads the record.
+/// Its drop makes the script's read-only views of `/sources` writable again,
+/// so the folder it was made in must be removed after it.
 #[derive(Debug)]
 pub struct FakeSbx {
     file: PathBuf,
@@ -61,6 +65,12 @@ impl FakeSbxCall {
     }
 }
 
+impl Drop for FakeSbx {
+    fn drop(&mut self) {
+        self.views_writable();
+    }
+}
+
 impl FakeSbx {
     /// The tree's script.
     #[must_use]
@@ -84,6 +94,33 @@ impl FakeSbx {
         chmod(&file, 0o755);
         warm(&file);
         FakeSbx { file, dir }
+    }
+
+    /// Makes writable again every folder and file under each sandbox's
+    /// `sources-view/`, the read-only views of `/sources` the script makes,
+    /// so that the temporary folder holding them is removed whole.
+    fn views_writable(&self) {
+        fn writable(path: &Path) {
+            let Ok(meta) = fs::symlink_metadata(path) else {
+                return;
+            };
+            if meta.file_type().is_symlink() {
+                return;
+            }
+            let mut perms = meta.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(path, perms);
+            if meta.is_dir() {
+                for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+                    writable(&entry.path());
+                }
+            }
+        }
+        let sandboxes = self.dir.join("sandboxes");
+        for sandbox in fs::read_dir(&sandboxes).into_iter().flatten().flatten() {
+            writable(&sandbox.path().join("sources-view"));
+        }
     }
 
     /// The stand-in `sbx`.
@@ -165,6 +202,14 @@ impl FakeSbx {
     #[must_use]
     pub fn clone_of(&self, name: &str) -> PathBuf {
         self.dir.join("sandboxes").join(name).join("clone")
+    }
+
+    /// The folder that stands for `/home/agent/repos` in the sandbox `name`:
+    /// each other repository's clone made inside is `<name of the copy>` in
+    /// it. It is there from the first such clone until `rm`.
+    #[must_use]
+    pub fn repos_of(&self, name: &str) -> PathBuf {
+        self.dir.join("sandboxes").join(name).join("repos")
     }
 
     /// The names of the sandboxes that run now, in the order they started.
@@ -1062,5 +1107,468 @@ mod tests {
         ];
         assert_eq!(run(&fake, &path, None).status.code(), Some(64));
         assert!(!fake.forbidden_ran());
+    }
+
+    #[test]
+    fn extra_mounts_are_recorded_and_their_sources_are_never_written() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
+        let fake = FakeSbx::new(tmp.path());
+        let name = "sa-000000-000000000001";
+        let folder = tmp.path().to_string_lossy().into_owned();
+        let made = run(
+            &fake,
+            &[
+                "--no-input",
+                "create",
+                "--name",
+                name,
+                "--cpus",
+                "2",
+                "--memory",
+                "4096m",
+                "--skills=off",
+                "claude",
+                &folder,
+                "/path/to/shop-api:/sources/shop-api:ro",
+                "/path/to/shop-docs:/sources/shop-docs:ro",
+            ],
+            None,
+        );
+        assert_eq!(made.status.code(), Some(0));
+        let held = fake.dir().join("sandboxes").join(name);
+        let read = |path: PathBuf| {
+            fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("could not read {}: {e}", path.display()))
+        };
+        assert_eq!(
+            read(held.join("extras")),
+            "/path/to/shop-api:/sources/shop-api:ro\n/path/to/shop-docs:/sources/shop-docs:ro\n"
+        );
+        assert_eq!(read(held.join("sources/shop-api")), "/path/to/shop-api\n");
+        assert_eq!(read(held.join("sources/shop-docs")), "/path/to/shop-docs\n");
+        assert_eq!(fake.repos_of(name), held.join("repos"));
+        let exec = |work: &str, git: &[&str]| {
+            let mut words = vec!["--no-input", "exec", "-w", work, name, "--", "git"];
+            words.extend_from_slice(git);
+            run(&fake, &words, None)
+        };
+        // A clone of the copy `clone-fail` names is refused, and makes nothing.
+        fake.set("clone-fail", "shop-api");
+        let refused = exec(
+            "/home/agent",
+            &["clone", "/sources/shop-api", "/home/agent/repos/shop-api"],
+        );
+        assert_eq!(refused.status.code(), Some(128));
+        assert_eq!(String::from_utf8_lossy(&refused.stderr), "fatal: refused\n");
+        assert!(!fake.repos_of(name).join("shop-api").exists());
+        assert!(!fake.forbidden_ran());
+    }
+
+    #[test]
+    fn a_source_is_a_fresh_read_only_view_and_never_the_folder_it_copies() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
+        let fake = FakeSbx::new(tmp.path());
+        let name = "sa-000000-000000000001";
+        let docs = tmp.path().join("shop-docs");
+        crate::init_repo(&docs);
+        let folder = tmp.path().to_string_lossy().into_owned();
+        let extra = format!("{}:/sources/shop-docs:ro", docs.display());
+        let words = [
+            "--no-input",
+            "create",
+            "--name",
+            name,
+            "--cpus",
+            "2",
+            "--memory",
+            "4096m",
+            "--skills=off",
+            "claude",
+            &folder,
+            &extra,
+        ];
+        assert_eq!(run(&fake, &words, None).status.code(), Some(0));
+        let exec = |work: &str, git: &[&str]| {
+            let mut words = vec!["--no-input", "exec", "-w", work, name, "--", "git"];
+            words.extend_from_slice(git);
+            run(&fake, &words, None)
+        };
+        let head = || crate::git(&docs, &["rev-parse", "HEAD"]);
+        let before = head();
+        // A write there fails because the view is read-only.
+        let id = ["-c", "user.name=T", "-c", "user.email=t@example.com"];
+        let mut commit = id.to_vec();
+        commit.extend(["commit", "--allow-empty", "-m", "x"]);
+        let in_sources = exec("/sources/shop-docs", &commit);
+        assert!(!in_sources.status.success());
+        assert!(String::from_utf8_lossy(&in_sources.stderr).contains("Read-only file system"));
+        let into_sources = exec(
+            "/home/agent",
+            &["clone", "/sources/shop-docs", "/sources/shop-docs/x"],
+        );
+        assert!(!into_sources.status.success());
+        assert!(String::from_utf8_lossy(&into_sources.stderr).contains("Read-only file system"));
+        assert_eq!(head(), before);
+        assert!(!docs.join("x").exists());
+        // A commit made on this computer is in the next exec's view.
+        crate::git(&docs, &["commit", "--allow-empty", "-m", "later"]);
+        let seen = exec("/sources/shop-docs", &["rev-parse", "HEAD"]);
+        assert_eq!(String::from_utf8_lossy(&seen.stdout).trim(), head());
+        // A clone records the mount as its origin, never the view.
+        let cloned = exec("/home/agent", &["clone", "/sources/shop-docs"]);
+        assert_eq!(cloned.status.code(), Some(0));
+        let held = fake.dir().join("sandboxes").join(name);
+        let clone = held.join("home/shop-docs");
+        assert_eq!(
+            crate::git(&clone, &["config", "remote.origin.url"]),
+            "/sources/shop-docs"
+        );
+        // A view left read-only (git stopped mid-run) is made writable when
+        // the stand-in is dropped, so the temporary folder goes whole.
+        fake.set("exec-git-exit", "1");
+        let stopped = exec("/sources/shop-docs", &["status"]);
+        assert_eq!(stopped.status.code(), Some(1));
+        let views = held.join("sources-view");
+        let left = fs::read_dir(&views)
+            .unwrap_or_else(|e| panic!("no views: {e}"))
+            .filter_map(Result::ok)
+            .any(|view| view.metadata().is_ok_and(|m| m.permissions().readonly()));
+        assert!(left, "no view was left read-only to drop");
+        drop(fake);
+        assert!(!fs::read_dir(&views)
+            .unwrap_or_else(|e| panic!("no views: {e}"))
+            .filter_map(Result::ok)
+            .any(|view| view.metadata().is_ok_and(|m| m.permissions().readonly())));
+        tmp.close()
+            .unwrap_or_else(|e| panic!("the temporary folder was not removed whole: {e}"));
+    }
+
+    #[test]
+    fn a_create_with_a_word_that_is_no_read_only_source_makes_nothing() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
+        let fake = FakeSbx::new(tmp.path());
+        let name = "sa-000000-000000000001";
+        let folder = tmp.path().to_string_lossy().into_owned();
+        for word in [
+            "--clone",
+            "/path/to/shop-api",
+            "/path/to/shop-api:/sources/shop-api",
+            "/path/to/shop-api:/elsewhere/shop-api:ro",
+            "/path/to/shop-api:/sources/:ro",
+        ] {
+            let made = run(
+                &fake,
+                &[
+                    "--no-input",
+                    "create",
+                    "--name",
+                    name,
+                    "--cpus",
+                    "2",
+                    "--memory",
+                    "4096m",
+                    "--skills=off",
+                    "claude",
+                    &folder,
+                    word,
+                ],
+                None,
+            );
+            assert_eq!(made.status.code(), Some(64), "{word}");
+            assert!(!fake.dir().join("sandboxes").join(name).exists(), "{word}");
+        }
+        assert!(fake.running().is_empty());
+    }
+
+    /// The folder sandbox the tests below make.
+    const SANDBOX: &str = "sa-000000-000000000001";
+
+    /// A stand-in in `tmp` that made the folder sandbox [`SANDBOX`], given
+    /// the repository `<tmp>/shop-docs` (one commit on `main`) as
+    /// `/sources/shop-docs`: the stand-in and that repository.
+    fn a_sandbox_with_shop_docs(tmp: &Path) -> (FakeSbx, PathBuf) {
+        let fake = FakeSbx::new(tmp);
+        let docs = tmp.join("shop-docs");
+        crate::init_repo(&docs);
+        let folder = tmp.to_string_lossy().into_owned();
+        let extra = format!("{}:/sources/shop-docs:ro", docs.display());
+        let words = [
+            "--no-input",
+            "create",
+            "--name",
+            SANDBOX,
+            "--cpus",
+            "2",
+            "--memory",
+            "4096m",
+            "--skills=off",
+            "claude",
+            &folder,
+            &extra,
+        ];
+        assert_eq!(run(&fake, &words, None).status.code(), Some(0));
+        (fake, docs)
+    }
+
+    /// git run inside [`SANDBOX`], in `work`.
+    fn exec_git(fake: &FakeSbx, work: &str, git: &[&str]) -> std::process::Output {
+        let mut words = vec!["--no-input", "exec", "-w", work, SANDBOX, "--", "git"];
+        words.extend_from_slice(git);
+        run(fake, &words, None)
+    }
+
+    #[test]
+    fn a_clone_s_folder_is_found_past_its_options_and_their_values() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
+        let (fake, _docs) = a_sandbox_with_shop_docs(tmp.path());
+        let held = fake.dir().join("sandboxes").join(SANDBOX);
+        // A clone given an option before its source or after its destination,
+        // an option's value among them, records the mount as its origin: the
+        // clone is the second word after `clone` that is neither an option
+        // nor an option's value.
+        for (git, folder) in [
+            (&["clone", "-q", "/sources/shop-docs", "q"][..], "home/q"),
+            (
+                &[
+                    "clone",
+                    "/sources/shop-docs",
+                    "/home/agent/repos/d",
+                    "--quiet",
+                ],
+                "repos/d",
+            ),
+            (
+                &[
+                    "clone",
+                    "/sources/shop-docs",
+                    "/home/agent/repos/e",
+                    "--depth",
+                    "1",
+                ],
+                "repos/e",
+            ),
+            (
+                &[
+                    "clone",
+                    "--origin",
+                    "origin",
+                    "/sources/shop-docs",
+                    "/home/agent/repos/f",
+                ],
+                "repos/f",
+            ),
+        ] {
+            let cloned = exec_git(&fake, "/home/agent", git);
+            assert_eq!(cloned.status.code(), Some(0), "{git:?}");
+            assert!(
+                !String::from_utf8_lossy(&cloned.stderr).contains("basename"),
+                "{git:?}: {}",
+                String::from_utf8_lossy(&cloned.stderr)
+            );
+            assert_eq!(
+                crate::git(&held.join(folder), &["config", "remote.origin.url"]),
+                "/sources/shop-docs"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bundle_of_a_clone_inside_comes_out_whole_unless_bundle_fail_names_it() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
+        let (fake, docs) = a_sandbox_with_shop_docs(tmp.path());
+        let exec = |work: &str, git: &[&str]| exec_git(&fake, work, git);
+        let inside = "/home/agent/repos/shop-docs";
+        let cloned = exec("/home/agent", &["clone", "/sources/shop-docs", inside]);
+        assert_eq!(cloned.status.code(), Some(0));
+        let start = crate::git(&docs, &["rev-parse", "main"]);
+        let id = ["-c", "user.name=T", "-c", "user.email=t@example.com"];
+        let mut commit = id.to_vec();
+        commit.extend(["commit", "--allow-empty", "-m", "inside"]);
+        assert_eq!(exec(inside, &commit).status.code(), Some(0));
+        let range = format!("{start}..main");
+        // The bundle comes out on stdout byte for byte: this computer's
+        // repository, which holds its prerequisite, reads it.
+        let bundled = exec(inside, &["bundle", "create", "-", &range]);
+        assert_eq!(bundled.status.code(), Some(0));
+        let file = tmp.path().join("out.bundle");
+        fs::write(&file, &bundled.stdout).unwrap_or_else(|e| panic!("no bundle file: {e}"));
+        let path = file.to_string_lossy().into_owned();
+        crate::git(&docs, &["bundle", "verify", &path]);
+        let heads = crate::git(&docs, &["bundle", "list-heads", &path]);
+        assert!(heads.ends_with(" refs/heads/main"), "{heads}");
+        // The copy `bundle-fail` names is refused, and prints nothing.
+        fake.set("bundle-fail", "shop-docs");
+        let refused = exec(inside, &["bundle", "create", "-", &range]);
+        assert_eq!(refused.status.code(), Some(1));
+        assert_eq!(String::from_utf8_lossy(&refused.stderr), "fatal: refused\n");
+        assert!(refused.stdout.is_empty());
+    }
+
+    #[test]
+    fn rmdir_of_a_clone_s_place_removes_only_an_empty_folder() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
+        let (fake, _docs) = a_sandbox_with_shop_docs(tmp.path());
+        let repos = fake.repos_of(SANDBOX);
+        let rmdir = |words: &[&str]| {
+            let mut call = vec!["--no-input", "exec", "-w", "/home/agent", SANDBOX, "--"];
+            call.extend_from_slice(words);
+            run(&fake, &call, None).status.code()
+        };
+        fs::create_dir_all(repos.join("empty")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(rmdir(&["rmdir", "/home/agent/repos/empty"]), Some(0));
+        assert!(!repos.join("empty").exists());
+        fs::create_dir_all(repos.join("full")).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(repos.join("full/.kept"), "x").unwrap_or_else(|e| panic!("{e}"));
+        assert_ne!(rmdir(&["rmdir", "/home/agent/repos/full"]), Some(0));
+        assert!(repos.join("full/.kept").exists());
+        // A place that climbs, or any other rmdir, is refused.
+        assert_eq!(
+            rmdir(&["rmdir", "/home/agent/repos/../repos/full"]),
+            Some(1)
+        );
+        assert_eq!(rmdir(&["rmdir", "/home/agent"]), Some(64));
+        assert_eq!(
+            rmdir(&["rmdir", "/home/agent/repos/a", "/home/agent/repos/b"]),
+            Some(64)
+        );
+        assert!(!fake.forbidden_ran());
+    }
+
+    #[test]
+    fn test_of_a_clone_s_place_says_only_whether_nothing_is_there() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
+        let (fake, _docs) = a_sandbox_with_shop_docs(tmp.path());
+        let repos = fake.repos_of(SANDBOX);
+        let test = |words: &[&str]| {
+            let mut call = vec!["--no-input", "exec", "-w", "/home/agent", SANDBOX, "--"];
+            call.extend_from_slice(words);
+            run(&fake, &call, None).status.code()
+        };
+        let r = "/home/agent/repos";
+        let absent = |place: &str| test(&["test", "-d", r, "-a", "-x", r, "-a", "!", "-e", place]);
+        assert_eq!(absent("/home/agent/repos/none"), Some(0));
+        fs::create_dir_all(repos.join("there")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(absent("/home/agent/repos/there"), Some(1));
+        // A clones' folder that cannot be searched says nothing is gone.
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |m| fs::Permissions::from_mode(m);
+            fs::set_permissions(&repos, mode(0o000)).unwrap_or_else(|e| panic!("{e}"));
+            let unsearched = absent("/home/agent/repos/none");
+            fs::set_permissions(&repos, mode(0o755)).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(unsearched, Some(1));
+        }
+        // A place that climbs, or any other test, is refused.
+        assert_eq!(absent("/home/agent/repos/../repos/none"), Some(1));
+        assert_eq!(absent("/home/agent"), Some(64));
+        assert_eq!(
+            test(&["test", "!", "-e", "/home/agent/repos/none"]),
+            Some(64)
+        );
+        assert_eq!(test(&["test", "-e", "/home/agent/repos/there"]), Some(64));
+        assert!(!fake.forbidden_ran());
+    }
+
+    #[test]
+    fn an_exec_in_the_clone_hang_in_names_sleeps_until_its_group_is_killed() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
+        let (fake, _docs) = a_sandbox_with_shop_docs(tmp.path());
+        let inside = "/home/agent/repos/shop-docs";
+        let cloned = exec_git(
+            &fake,
+            "/home/agent",
+            &["clone", "/sources/shop-docs", inside],
+        );
+        assert_eq!(cloned.status.code(), Some(0));
+        // The copy's name hangs every git there; the name and a subcommand,
+        // that subcommand alone.
+        for control in ["shop-docs", "shop-docs status"] {
+            fake.set("hang-in", control);
+            if control != "shop-docs" {
+                assert_eq!(exec_git(&fake, inside, &["version"]).status.code(), Some(0));
+            }
+            // An exec anywhere else answers.
+            assert_eq!(
+                exec_git(&fake, "/home/agent", &["version"]).status.code(),
+                Some(0)
+            );
+            for pid in ["hang.pid", "hang.child.pid"] {
+                let _ = fs::remove_file(fake.dir().join(pid));
+            }
+            status_hangs_until_its_group_is_killed(&fake, inside);
+        }
+    }
+
+    #[test]
+    fn hang_in_a_copy_s_test_sleeps_the_test_of_its_place_alone() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
+        let (fake, _docs) = a_sandbox_with_shop_docs(tmp.path());
+        let r = "/home/agent/repos";
+        let place = |copy: &str| format!("{r}/{copy}");
+        let test = |copy: &str| {
+            let place = place(copy);
+            let mut call = vec!["--no-input", "exec", "-w", "/home/agent", SANDBOX, "--"];
+            call.extend_from_slice(&["test", "-d", r, "-a", "-x", r, "-a", "!", "-e"]);
+            call.push(place.as_str());
+            call.into_iter().map(str::to_owned).collect::<Vec<_>>()
+        };
+        fake.set("hang-in", "shop-docs test");
+        // Another copy's place, and git in the copy's own clone, answer.
+        let other = test("shop-web");
+        let other: Vec<&str> = other.iter().map(String::as_str).collect();
+        assert_eq!(run(&fake, &other, None).status.code(), Some(0));
+        assert_eq!(
+            exec_git(&fake, "/home/agent", &["version"]).status.code(),
+            Some(0)
+        );
+        hangs_until_its_group_is_killed(&fake, &test("shop-docs"));
+    }
+
+    /// `git status` in the clone at `inside` sleeps, its pids written, until
+    /// its process group is killed.
+    fn status_hangs_until_its_group_is_killed(fake: &FakeSbx, inside: &str) {
+        let mut call = vec!["--no-input", "exec", "-w", inside, SANDBOX];
+        call.extend_from_slice(&["--", "git", "status"]);
+        let call: Vec<String> = call.into_iter().map(str::to_owned).collect();
+        hangs_until_its_group_is_killed(fake, &call);
+    }
+
+    /// The call `call` of the stand-in sleeps, its pids written, until its process group is
+    /// killed.
+    fn hangs_until_its_group_is_killed(fake: &FakeSbx, call: &[String]) {
+        use std::os::unix::process::CommandExt;
+        let mut client = Command::new(fake.file())
+            .args(call)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap_or_else(|e| panic!("the copy did not run: {e}"));
+        let shell = fake.pid_of("hang.pid");
+        let sleep = fake.pid_of("hang.child.pid");
+        assert_eq!(shell, client.id().to_string());
+        assert!(alive(&sleep), "the exec did not sleep");
+        let still = client
+            .try_wait()
+            .unwrap_or_else(|e| panic!("the client could not be asked: {e}"));
+        assert!(still.is_none(), "the exec ended by itself");
+        let group = format!("-{}", client.id());
+        let sent = Command::new("kill")
+            .args(["-s", "KILL", "--", &group])
+            .status()
+            .unwrap_or_else(|e| panic!("kill did not run: {e}"));
+        assert!(sent.success(), "the group was not killed");
+        client
+            .wait()
+            .unwrap_or_else(|e| panic!("the client did not end: {e}"));
+        let start = Instant::now();
+        while alive(&sleep) {
+            assert!(
+                start.elapsed() < PID_WAIT,
+                "the sleep outlived its group's kill"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }

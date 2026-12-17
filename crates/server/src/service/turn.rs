@@ -1,14 +1,36 @@
+use std::path::PathBuf;
+
 use smithagents_core::agent::{TurnMode, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE};
 use smithagents_core::parts::{NoticeSeverity, PartKind};
 
 use super::containers::is_container;
 use super::key_source::KeyTurn;
 use super::*;
+use crate::copy_settings::{gather_deny, Gathered, OtherCopy};
 use crate::events::DeltaItem;
-use crate::harness::TurnPlace;
+use crate::feedback::{readable_meta_repo, ReadMeta};
+use crate::harness::turn_settings::TurnSettingsFile;
+use crate::harness::{TurnCopies, TurnPlace};
 use crate::programs::{ProgramBinding, ProgramService, Unusable};
+use crate::sandbox::docker_sandboxes::others::inside_clone;
 use crate::sandbox::SandboxTurnEnd;
 use crate::store::{unit_of, NewMessage};
+use crate::working_copies::turn_folders;
+
+/// The line the turn's start carries for each copy in `Gathered::unread`.
+pub const DENY_RULES_UNREAD: &str =
+    "Could not read {name}'s Claude Code settings, so its deny rules do not apply to this turn.";
+/// The line the turn's start carries for each copy in `Gathered::partial`.
+pub const DENY_RULES_PARTIAL: &str =
+    "Some of {name}'s Claude Code deny rules could not be read, so they do not apply to this turn.";
+/// The failure of a turn whose settings file could not be written: the program never starts
+/// without the rules gathered for it.
+pub const TURN_SETTINGS_UNWRITTEN: &str =
+    "Could not prepare this turn's Claude Code settings, so the turn did not start.";
+
+/// A turn's settings file could not be written ([`TURN_SETTINGS_UNWRITTEN`]); the error's
+/// kind is logged where it happened.
+struct SettingsUnwritten;
 
 impl AgentService {
     /// Records the user's message and starts a turn, returning the message.
@@ -677,6 +699,160 @@ impl AgentService {
         }
     }
 
+    /// Where a turn of `agent` at `place` runs, and what it is given of its
+    /// set ([`Self::turn_copies`]). On the host, an agent with a set and a
+    /// start copy starts in that copy; a start copy whose folder is gone is
+    /// still its folder, so the turn fails as any turn whose folder is gone
+    /// does. A Docker Sandboxes agent with a set is given its other clones
+    /// inside its sandbox ([`sandbox_set_copies`]). Any other turn runs in
+    /// `worktree_path` with nothing beside it. The inner error ends the turn
+    /// before its program starts.
+    async fn turn_folders_of(
+        &self,
+        agent: &Agent,
+        place: &TurnPlace,
+        fence: MessageId,
+    ) -> Result<Result<(PathBuf, TurnCopies), SettingsUnwritten>, ServiceError> {
+        if let Some(copies) = sandbox_set_copies(agent, place).await {
+            let (cwd, _) = turn_folders(agent, None);
+            return Ok(Ok((cwd, copies)));
+        }
+        let start = if matches!(place, TurnPlace::Host) && agent.has_set {
+            self.inner.store.agent_start_copy(agent.id).await?
+        } else {
+            None
+        };
+        let (cwd, _) = turn_folders(agent, start.as_deref());
+        let copies = self.turn_copies(agent, &fence, start.as_deref()).await?;
+        Ok(copies.map(|copies| (cwd, copies)))
+    }
+
+    /// The turn's other folders, its gathered rules and their file, for an agent with a start
+    /// copy (`TurnCopies::default()` and no notice for any other); appends the notices of
+    /// `unread` and `partial` before it returns. Reached through `turn_folders_of`, which
+    /// `drive_turn` calls.
+    ///
+    /// Each other copy whose folder is there now is given beside the start copy, and the
+    /// turn's links are made from the set's folder. For a Claude Code agent alone, the other
+    /// copies' deny rules, but META's, are gathered ([`gather_deny`]) into a file of the
+    /// turn's own; a file that cannot be written is the inner error, so the program never runs
+    /// without the rules gathered for it.
+    async fn turn_copies(
+        &self,
+        agent: &Agent,
+        fence: &MessageId,
+        start: Option<&str>,
+    ) -> Result<Result<TurnCopies, SettingsUnwritten>, ServiceError> {
+        let Some(start) = start else {
+            return Ok(Ok(TurnCopies::default()));
+        };
+        let (_, folders) = turn_folders(agent, Some(start));
+        let mut add_dirs = Vec::with_capacity(folders.len());
+        for folder in folders {
+            if tokio::fs::metadata(&folder).await.is_ok_and(|m| m.is_dir()) {
+                add_dirs.push(folder);
+            }
+        }
+        let mut copies = TurnCopies {
+            add_dirs,
+            links_from_set: true,
+            ..TurnCopies::default()
+        };
+        // Only Claude Code reads the gathered rules: another program's turn is told nothing
+        // of them, which would not apply to it.
+        if agent.program != AgentProgram::ClaudeCode {
+            return Ok(Ok(copies));
+        }
+        let others = self.others_to_gather(agent, start).await?;
+        let gathered = gather_deny(&others).await;
+        self.tell_deny_rules(agent.id, *fence, &others, &gathered)
+            .await?;
+        if gathered.deny.is_empty() {
+            return Ok(Ok(copies));
+        }
+        let dir = self.inner.paths.turn_settings_dir();
+        match TurnSettingsFile::write(&dir, &gathered.deny) {
+            Ok(file) => {
+                copies.settings_file = Some(file.path().to_owned());
+                copies.keep = Some(Arc::new(file));
+                copies.deny = gathered.deny;
+                Ok(Ok(copies))
+            }
+            Err(e) => {
+                tracing::warn!(agent_id = %agent.id, kind = ?e.kind(), "the turn's settings file was not written");
+                Ok(Err(SettingsUnwritten))
+            }
+        }
+    }
+
+    /// The other copies whose deny rules a turn of `agent` gathers: its live copies but its
+    /// start copy and the runtime's META's (a META that cannot be told leaves none out), in
+    /// the set's order, each at its canonical folder (one that cannot be made canonical is
+    /// left out) with its repository's folder (`None` when its row cannot be read or is gone).
+    async fn others_to_gather(
+        &self,
+        agent: &Agent,
+        start: &str,
+    ) -> Result<Vec<OtherCopy>, ServiceError> {
+        let store = &self.inner.store;
+        let read = store.readable_repos().await?;
+        let meta = match readable_meta_repo(store, &read).await? {
+            ReadMeta::Known(meta) => meta,
+            ReadMeta::Unreadable => None,
+        };
+        let mut others = Vec::new();
+        for copy in &agent.working_copies {
+            if copy.name == start || meta == Some(copy.repo_id) {
+                continue;
+            }
+            let folder = agent.worktree_path.join(&copy.name);
+            let Ok(folder) = tokio::fs::canonicalize(&folder).await else {
+                continue;
+            };
+            let repository = store.get_repo(copy.repo_id).await.ok().flatten();
+            others.push(OtherCopy {
+                name: copy.name.clone(),
+                copy: folder,
+                repository: repository.map(|repo| repo.path),
+            });
+        }
+        Ok(others)
+    }
+
+    /// Says, on the stream of the turn fenced by `fence`, which of `others`' rules do not
+    /// apply: for each in the set's order, [`DENY_RULES_UNREAD`] when a file of it could not be
+    /// read and none was, [`DENY_RULES_PARTIAL`] when some of its rules could not. The log gets
+    /// codes and counts alone ([`log_deny_rules`]), then the gathering's counts.
+    async fn tell_deny_rules(
+        &self,
+        id: AgentId,
+        fence: MessageId,
+        others: &[OtherCopy],
+        gathered: &Gathered,
+    ) -> Result<(), ServiceError> {
+        for other in others {
+            let line = if gathered.unread.contains(&other.name) {
+                DENY_RULES_UNREAD
+            } else if gathered.partial.contains(&other.name) {
+                DENY_RULES_PARTIAL
+            } else {
+                continue;
+            };
+            let sentence = line.replace("{name}", &other.name);
+            self.append_notice(id, fence, &sentence, NoticeSeverity::Warning, "settings")
+                .await?;
+        }
+        log_deny_rules(id, gathered);
+        tracing::debug!(
+            agent_id = %id,
+            rules = gathered.deny.len(),
+            files_left = gathered.files_left,
+            rules_left = gathered.rules_left,
+            "deny rules gathered"
+        );
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn drive_turn(
         &self,
@@ -727,10 +903,19 @@ impl AgentService {
             // A failure that is the model's own holds no program.
             watch.own_model();
         }
+        let (cwd, copies) = match self.turn_folders_of(&agent, &place, message_id).await? {
+            Ok(folders) => folders,
+            // As a program that could not be started ends its turn.
+            Err(SettingsUnwritten) => {
+                return self
+                    .record_failure(id, message_id, None, TURN_SETTINGS_UNWRITTEN)
+                    .await;
+            }
+        };
         let request = TurnRequest {
             program: agent.program,
             prompt,
-            cwd: agent.worktree_path,
+            cwd,
             resume_session_id: agent.harness_session_id,
             model,
             effort: own.effort.or(settings.effort),
@@ -738,6 +923,7 @@ impl AgentService {
             env,
             place,
             mode,
+            copies,
         };
         // Everything that reads the turn's events reads them masked: the loop
         // below, and `wait_for_exit` after the turn's end.
@@ -1040,6 +1226,45 @@ enum Next {
     WentQuiet,
     /// A part's held change is due ([`AgentService::flush_due`]).
     WriteDue,
+}
+
+/// What a turn of a Docker Sandboxes `agent` with a set at `place` is given beside its own
+/// clone: each clone its sandbox's record lists as made in it
+/// ([`crate::sandbox::SandboxAdapter::clones`]), at its place inside ([`inside_clone`]), in
+/// the set's order, as the program's other folders; never a copy of the unit that is not in
+/// this sandbox. No deny rules (each copy's settings are inside the sandbox, which the
+/// daemon does not read) and no links from the set. `None` for any other agent or place.
+/// A record that lists no clone (a set always has another repository; a record that cannot
+/// be read refuses the turn's start before this) gives the turn none, and the agent's id is
+/// logged with a fixed code.
+async fn sandbox_set_copies(agent: &Agent, place: &TurnPlace) -> Option<TurnCopies> {
+    let TurnPlace::Sandboxed(run) = place else {
+        return None;
+    };
+    if run.agent.kind != SandboxKind::DockerSandboxes || !agent.has_set {
+        return None;
+    }
+    let clones = run.adapter.clones(&run.agent).await;
+    if clones.is_empty() {
+        tracing::warn!(agent_id = %agent.id, code = "sandbox_record_names_no_clone", "a sandbox's record named none of its clones; its turn is given none");
+    }
+    let add_dirs = clones.iter().map(|name| inside_clone(name)).collect();
+    Some(TurnCopies {
+        add_dirs,
+        ..TurnCopies::default()
+    })
+}
+
+/// Logs, for agent `id`, that other copies' settings could not be read
+/// (`deny_rules_unreadable`) or some of their rules were left out
+/// (`deny_rules_left`): codes and counts, never a name, a path or a rule.
+fn log_deny_rules(id: AgentId, gathered: &Gathered) {
+    if !gathered.unread.is_empty() {
+        tracing::warn!(agent_id = %id, code = "deny_rules_unreadable", copies = gathered.unread.len(), "another working copy's Claude Code settings could not be read");
+    }
+    if !gathered.partial.is_empty() {
+        tracing::warn!(agent_id = %id, code = "deny_rules_left", copies = gathered.partial.len(), rules = gathered.rules_left, "some of another working copy's Claude Code deny rules were left out");
+    }
 }
 
 /// Sleeps until `due`; with none, never wakes.

@@ -24,8 +24,8 @@ use smithagents_server::harness::agy::{
 };
 use smithagents_server::harness::agy_usage::{read_usage, run_plan, PLAN_RUN_TIMEOUT};
 use smithagents_server::harness::{
-    HarnessError, HarnessEvent, Refusal, StructuredRequest, StructuredResult, TurnPlace,
-    TurnRequest,
+    HarnessError, HarnessEvent, Refusal, StructuredRequest, StructuredResult, TurnCopies,
+    TurnPlace, TurnRequest,
 };
 use smithagents_server::polish::pass1_schema;
 use smithagents_server::programs::PlanRunAnswer;
@@ -156,6 +156,7 @@ fn req(env: &Env, prompt: &str) -> TurnRequest {
         env: AgentEnv::default(),
         place: TurnPlace::Host,
         mode: TurnMode::Agent,
+        copies: TurnCopies::default(),
     }
 }
 
@@ -294,6 +295,30 @@ async fn a_resumed_turn_adds_its_conversation() {
     // A new turn has none.
     run(&env, req(&env, "first")).await;
     assert!(!env.args().iter().any(|arg| arg == "--conversation"));
+}
+
+#[tokio::test]
+async fn an_agy_turn_takes_no_other_folder() {
+    let (name, value) = fixture("agy_stream_hello.jsonl");
+    let env = setup(&[(name, &value)]);
+    run(&env, req(&env, "first")).await;
+    let plain = env.args();
+    let mut r = req(&env, "first");
+    r.copies = TurnCopies {
+        add_dirs: vec![PathBuf::from("/w/shop-api")],
+        deny: vec!["Bash(rm*)".to_owned()],
+        settings_file: Some(PathBuf::from("/w/run/a.json")),
+        links_from_set: true,
+        ..TurnCopies::default()
+    };
+    run(&env, r).await;
+    let with = env.args();
+    assert_eq!(with.len(), plain.len());
+    assert_eq!(settings_of(&with), settings_of(&plain));
+    assert!(
+        !with.iter().any(|a| a.contains("/w/") || a == "--add-dir"),
+        "{with:?}"
+    );
 }
 
 #[tokio::test]

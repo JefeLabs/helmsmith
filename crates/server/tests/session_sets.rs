@@ -6,13 +6,17 @@
 mod common;
 
 use axum::http::StatusCode;
-use smithagents_core::agent::{Agent, AgentCopy};
+use smithagents_core::agent::{Agent, AgentCopy, AgentProgram};
+use smithagents_server::copy_settings::LOCAL_SETTINGS;
 use smithagents_server::git;
+use smithagents_server::harness::TurnCopies;
 use smithagents_server::store::UnitKey;
 
 use common::logs::logs;
 use common::scratch_git;
-use common::sets::{GitRuns, ReadOnly, SetFx};
+use common::sets::{
+    commit_file, ignore_local_settings, wait_until, write_file, GitRuns, ReadOnly, SetFx,
+};
 
 /// The names of `copies`, in order.
 fn names(copies: &[AgentCopy]) -> Vec<&str> {
@@ -67,9 +71,7 @@ async fn a_chat_agent_gets_a_copy_of_every_repository_with_source_control() {
         .await
         .unwrap()
         .unwrap();
-    assert!(append.starts_with(
-        "You work in a folder that holds a working copy of each repository with source control on this runtime."
-    ));
+    assert!(append.starts_with("You start in `shop-api`, the working copy of your own repository. Its parent folder holds a working copy of each repository with source control on this runtime, so each other one is at `../<name>` from here."), "{append}");
     assert!(append.contains("`shop-meta` is this runtime's META repository"));
     let rows = fx.store.live_copies(UnitKey::Session(ws)).await.unwrap();
     assert_eq!(rows.len(), 3);
@@ -385,6 +387,77 @@ async fn a_chat_agent_from_a_branch_cuts_its_primary_from_that_branch() {
     assert_eq!(api.id, agent.working_copies[1].repo_id);
 }
 
+/// A new agent of `shop-web` (beside `shop-api`) made from its branch `feature`, on which,
+/// as an agent would, a `.gitattributes` choosing the filter `canary` was committed, the
+/// person's `shop-web` having a `post-checkout` hook and that smudge filter
+/// ([`common::sets::plant_canaries`]). With `writer`, a closed agent row in that sandbox on
+/// `feature` says who wrote it. Answers the world, the canaries and the agent.
+async fn agent_from_a_planted_branch(
+    writer: Option<smithagents_core::sandbox::AgentSandbox>,
+) -> (SetFx, common::sets::Canaries, Agent) {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let _api = fx.repo("shop-api").await;
+    let checkout = fx.tmp.path().join("feature-checkout");
+    let at = checkout.to_string_lossy().into_owned();
+    scratch_git(&web.path, &["worktree", "add", "-q", "-b", "feature", &at]);
+    let canaries =
+        common::sets::plant_canaries(&web.path, &checkout, &fx.tmp.path().join("markers"));
+    scratch_git(&web.path, &["worktree", "remove", &at]);
+    if let Some(sandbox) = writer {
+        let row = Agent {
+            branch: Some("feature".into()),
+            sandbox: Some(sandbox),
+            ..common::agent_row(&web, None)
+        };
+        fx.store
+            .insert_agent(&row)
+            .await
+            .unwrap_or_else(|e| panic!("the writer's row was not stored: {e:?}"));
+        fx.store
+            .close_agent(row.id, chrono::Utc::now())
+            .await
+            .unwrap_or_else(|e| panic!("the writer's row was not closed: {e:?}"));
+    }
+
+    let agent = fx
+        .agents
+        .create_agent_from_branch(web.id, "feature")
+        .await
+        .unwrap_or_else(|e| panic!("no agent from the branch: {e:?}"));
+
+    assert_eq!(names(&agent.working_copies), ["shop-web", "shop-api"]);
+    let notes = std::fs::read_to_string(agent.primary_copy_folder().join(common::sets::AGENT_FILE))
+        .unwrap_or_else(|e| panic!("the copy was not filled from the branch: {e}"));
+    assert_eq!(notes, "written in the sandbox\n");
+    (fx, canaries, agent)
+}
+
+#[tokio::test]
+async fn an_agent_from_a_branch_a_docker_sandboxes_agent_wrote_runs_no_hook_or_filter() {
+    let (fx, canaries, _) =
+        agent_from_a_planted_branch(Some(smithagents_core::sandbox::AgentSandbox {
+            provider: smithagents_core::sandbox::SandboxKind::DockerSandboxes,
+            policy: None,
+        }))
+        .await;
+
+    canaries.assert_none_ran();
+    let web = fx.tmp.path().join("shop-web");
+    canaries.assert_a_plain_checkout_runs_both(&web, "feature", &fx.tmp.path().join("control"));
+}
+
+#[tokio::test]
+async fn an_agent_from_a_branch_no_sandboxed_agent_wrote_runs_no_hook_and_the_filter() {
+    let (_fx, canaries, _) = agent_from_a_planted_branch(None).await;
+
+    assert_eq!(
+        (canaries.hook.exists(), canaries.filter.exists()),
+        (false, true),
+        "a branch no sandboxed agent wrote is checked out with hooks off and filters on"
+    );
+}
+
 #[tokio::test]
 async fn a_folder_agent_and_a_sandboxed_agent_get_no_set() {
     let fx = SetFx::new().await;
@@ -403,4 +476,263 @@ async fn a_folder_agent_and_a_sandboxed_agent_get_no_set() {
         .await
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+async fn a_new_chat_agent_s_program_starts_in_its_own_copy_and_is_given_the_others() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    fx.repo("shop-api").await;
+    let meta = fx.repo("shop-meta").await;
+    fx.set_meta(&meta).await;
+    let agent = fx.agents.create_agent(web.id).await.unwrap();
+    let req = fx.first_turn(agent.id).await;
+    assert_eq!(req.cwd, agent.worktree_path.join("shop-web"));
+    assert_eq!(
+        req.copies.add_dirs,
+        [
+            agent.worktree_path.join("shop-api"),
+            agent.worktree_path.join("shop-meta")
+        ]
+    );
+    assert!(req.copies.links_from_set);
+}
+
+#[tokio::test]
+async fn an_agent_made_before_starts_where_it_did() {
+    let fx = SetFx::on_disk().await;
+    let web = fx.repo("shop-web").await;
+    fx.repo("shop-api").await;
+    let before = fx.agents.create_agent(web.id).await.unwrap();
+    fx.as_made_before(before.id).await;
+    fx.store
+        .set_harness_session(before.id, "s-before")
+        .await
+        .unwrap();
+    let append = fx
+        .store
+        .agent_system_prompt_append(before.id)
+        .await
+        .unwrap();
+
+    let req = fx.first_turn(before.id).await;
+
+    assert_eq!(req.cwd, before.worktree_path);
+    assert_eq!(req.resume_session_id.as_deref(), Some("s-before"));
+    assert_eq!(req.copies, TurnCopies::default());
+    assert_eq!(req.system_prompt_append, append);
+}
+
+#[tokio::test]
+async fn another_copy_whose_folder_is_gone_is_not_given() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    fx.repo("shop-api").await;
+    fx.repo("shop-ops").await;
+    let agent = fx.agents.create_agent(web.id).await.unwrap();
+    std::fs::remove_dir_all(agent.worktree_path.join("shop-api")).unwrap();
+
+    let req = fx.first_turn(agent.id).await;
+
+    assert_eq!(req.cwd, agent.worktree_path.join("shop-web"));
+    assert_eq!(req.copies.add_dirs, [agent.worktree_path.join("shop-ops")]);
+    assert!(req.copies.links_from_set);
+}
+
+#[tokio::test]
+async fn a_start_copy_whose_folder_is_gone_is_still_the_turn_s_folder() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    fx.repo("shop-api").await;
+    let agent = fx.agents.create_agent(web.id).await.unwrap();
+    std::fs::remove_dir_all(agent.worktree_path.join("shop-web")).unwrap();
+
+    let req = fx.first_turn(agent.id).await;
+
+    // Never `worktree/`, which would change the folder a saved session is keyed to.
+    assert_eq!(req.cwd, agent.worktree_path.join("shop-web"));
+}
+
+#[tokio::test]
+async fn the_registered_repository_s_local_settings_reach_the_own_copy_only() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let api = fx.repo("shop-api").await;
+    let web_local = br#"{"permissions":{"deny":["Bash(curl*)"]}}"#;
+    for repo in [&web, &api] {
+        ignore_local_settings(&repo.path);
+        write_file(&repo.path.join(LOCAL_SETTINGS), web_local);
+    }
+
+    let agent = fx.agents.create_agent(web.id).await.unwrap();
+
+    let wt = &agent.worktree_path;
+    assert_eq!(
+        std::fs::read(wt.join("shop-web").join(LOCAL_SETTINGS)).unwrap(),
+        web_local
+    );
+    assert!(!wt.join("shop-api").join(LOCAL_SETTINGS).exists());
+}
+
+#[tokio::test]
+async fn a_local_settings_file_git_does_not_ignore_is_not_copied() {
+    let logs = logs();
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    fx.repo("shop-api").await;
+    // The file is there, but nothing tells git to ignore it.
+    write_file(
+        &web.path.join(LOCAL_SETTINGS),
+        br#"{"permissions":{"deny":[]}}"#,
+    );
+
+    let agent = fx.agents.create_agent(web.id).await.unwrap();
+
+    assert!(!agent
+        .worktree_path
+        .join("shop-web")
+        .join(LOCAL_SETTINGS)
+        .exists());
+    assert!(!agent
+        .worktree_path
+        .join("shop-web")
+        .join(".claude")
+        .exists());
+    // The log says the agent and the class, never the repository or a path.
+    let lines = logs.lines_with(&[&agent.id.to_string(), "not_ignored"]);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("WARN"), "{lines:?}");
+    assert!(!lines[0].contains("shop-web"), "{lines:?}");
+    assert!(
+        !lines[0].contains(&*fx.tmp.path().to_string_lossy()),
+        "{lines:?}"
+    );
+}
+
+#[tokio::test]
+async fn every_other_copy_s_deny_rules_reach_the_turn_but_meta_s() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let api = fx.repo("shop-api").await;
+    let meta = fx.repo("shop-meta").await;
+    fx.set_meta(&meta).await;
+    commit_file(
+        &api.path,
+        ".claude/settings.json",
+        r#"{"permissions":{"deny":["Read(./secret.txt)","Bash(rm -rf*)"]}}"#,
+    );
+    ignore_local_settings(&api.path);
+    write_file(
+        &api.path.join(LOCAL_SETTINGS),
+        br#"{"permissions":{"deny":["Edit(/src/**)"]}}"#,
+    );
+    for repo in [&web, &meta] {
+        commit_file(
+            &repo.path,
+            ".claude/settings.json",
+            r#"{"permissions":{"deny":["Bash(curl*)"]}}"#,
+        );
+    }
+    let agent = fx.agents.create_agent(web.id).await.unwrap();
+
+    let req = fx.first_turn(agent.id).await;
+
+    let api_copy = std::fs::canonicalize(agent.worktree_path.join("shop-api")).unwrap();
+    let api_copy = api_copy.display();
+    assert_eq!(
+        req.copies.deny,
+        [
+            format!("Read(/{api_copy}/secret.txt)"),
+            "Bash(rm -rf*)".to_owned(),
+            format!("Edit(/{api_copy}/src/**)"),
+        ]
+    );
+    // The file was named on the turn, and is gone once the turn ended.
+    let file = req.copies.settings_file.clone().unwrap();
+    assert!(file.starts_with(fx.paths.turn_settings_dir()));
+    wait_until(|| !file.exists()).await;
+}
+
+#[tokio::test]
+async fn an_agent_whose_others_deny_nothing_is_given_no_settings_file() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    fx.repo("shop-api").await;
+    let agent = fx.agents.create_agent(web.id).await.unwrap();
+
+    let req = fx.first_turn(agent.id).await;
+
+    assert!(req.copies.deny.is_empty());
+    assert_eq!(req.copies.settings_file, None);
+    let dir = fx.paths.turn_settings_dir();
+    assert!(!dir.exists() || std::fs::read_dir(&dir).unwrap().next().is_none());
+}
+
+/// The program never runs without the rules gathered for it: a settings file that cannot be
+/// written ends the turn before the program starts, as a program that could not be started
+/// ends it.
+#[tokio::test]
+async fn a_settings_file_that_cannot_be_written_ends_the_turn_before_the_program() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let api = fx.repo("shop-api").await;
+    commit_file(
+        &api.path,
+        ".claude/settings.json",
+        r#"{"permissions":{"deny":["Bash(rm*)"]}}"#,
+    );
+    let agent = fx.agents.create_agent(web.id).await.unwrap();
+    // A file where the folder of the turns' settings would be made.
+    write_file(&fx.paths.turn_settings_dir(), b"in the way");
+
+    fx.agents.send_message(agent.id, "go".into()).await.unwrap();
+    let mut replies = Vec::new();
+    for _ in 0..200 {
+        replies = fx.replies_of(agent.id).await;
+        if !replies.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    assert!(
+        fx.harness.requests().is_empty(),
+        "the program was given the turn"
+    );
+    // The sentence alone: no error's text reaches the chat.
+    assert_eq!(
+        replies,
+        ["Agent process failed: Could not prepare this turn's Claude Code settings, so the turn did not start."]
+    );
+}
+
+/// Only Claude Code reads the gathered rules: another program's turn of a set gets no
+/// settings file and no deny notice, which would tell the person something that does not
+/// apply, and is still given the other folders.
+#[tokio::test]
+async fn an_agy_turn_gathers_no_deny_rules_and_says_nothing_of_them() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let api = fx.repo("shop-api").await;
+    commit_file(
+        &api.path,
+        ".claude/settings.json",
+        r#"{"permissions":{"deny":["Bash(rm*)","Bash(("]}}"#,
+    );
+    let agent = fx
+        .agents
+        .create_agent_with_program(web.id, None, Some(AgentProgram::Agy), None)
+        .await
+        .unwrap();
+    assert!(agent.has_set);
+
+    let req = fx.first_turn(agent.id).await;
+
+    assert_eq!(req.program, AgentProgram::Agy);
+    assert_eq!(req.copies.add_dirs.len(), 1);
+    assert!(req.copies.deny.is_empty());
+    assert_eq!(req.copies.settings_file, None);
+    assert!(fx.notices_of(agent.id).await.is_empty());
+    let dir = fx.paths.turn_settings_dir();
+    assert!(!dir.exists() || std::fs::read_dir(&dir).unwrap().next().is_none());
 }

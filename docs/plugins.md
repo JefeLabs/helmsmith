@@ -2794,7 +2794,13 @@ only that branch's name and commit ids, with none of the branch's files
 present.) Git LFS files stay pointers until you or the agent run `git lfs
 pull`. Your other git filters that the branch's `.gitattributes` selects
 still run on its files, each given a file's content, and so do git's own
-conversions. A start that is refused or fails takes back what it made, in
+conversions; but not on a branch an agent in a sandbox or a container
+worked on: there no attribute is read, so none of your filters runs and no
+conversion an attribute asks for is made, and the start needs git 2.40 or
+later and a repository whose `.git/info/attributes` is absent or empty, or
+it is refused with `checkout_not_safe`
+([isolation](isolation.md#a-copy-made-again-on-a-branch-a-sandboxed-agent-worked-on)).
+A start that is refused or fails takes back what it made, in
 every repository: each copy it made, its registration and the branch it made
 for it. When the daemon is stopped in the middle, or git holds a lock, a
 `session-<id>/` folder under the daemon's `worktrees/` folder and the branch
@@ -2803,22 +2809,23 @@ sandbox, its one folder and branch), with no agent; no agent program has run
 in them. No message is sent, so the agent program does not run and
 nothing is spent. Once you send the agent a message, the agent program runs
 with its permissions bypassed, as every agent's does, in the agent's folder,
-which holds that checkout (for an agent in a sandbox, the checkout itself),
+which holds that checkout (for an agent with working copies or in a sandbox,
+the checkout itself; for a Strands Box agent with working copies, the folder
+that holds them),
 and can read the branch's own instruction and settings files, which the branch's
 author wrote; they can instruct the agent and run commands on the runtime
 shown (this computer, or another machine). An agent in a sandbox runs in the
 checkout, and Claude Code there reads the branch's `CLAUDE.md` files, its
 `.claude/settings.json`, whose hooks run commands, and `.mcp.json`, whose
-servers it starts. An agent with working copies runs in the folder that holds
-them: Claude Code reads the branch's `CLAUDE.md` files once the agent reads a
-file of its copy, and does not read its `.claude/settings.json`; nothing has
-shown that it leaves the branch's `.mcp.json` alone, so its servers may start,
-and they run commands too. agy reads the branch's `AGENTS.md` and `GEMINI.md`
-only because the agent's brief tells it to read a repository's instructions
-before changing it; no settings file tried in a branch changed what it may
-do, and nothing has shown that it leaves the branch's `.agents/` folder (its
-rules, skills and workflows) alone
-([isolation](isolation.md#working-copies-of-several-repositories)). The agent
+servers it starts. An agent with working copies runs in the copy of its own
+repository, the branch's own checkout, so Claude Code reads the branch's
+`CLAUDE.md` files, its `.claude/settings.json`, whose hooks run commands, and
+`.mcp.json`, whose servers it starts, as in a sandbox; agy reads the branch's
+`AGENTS.md` and `GEMINI.md`; nothing has shown that agy leaves the branch's
+`.agents/` folder (its rules, skills and workflows) alone
+([isolation](isolation.md#working-copies-of-several-repositories)). A Strands
+Box agent with working copies runs in the folder that holds them instead, so
+Claude Code there does not read the branch's `.claude/settings.json`. The agent
 runs on the program a new agent gets.
 
 **A plugin's actions.** A plugin's [actions](#actions) are offered where

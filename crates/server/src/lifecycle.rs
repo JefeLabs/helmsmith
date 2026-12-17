@@ -125,6 +125,49 @@ pub fn acquire_instance_lock(paths: &Paths) -> Result<InstanceLock, LockError> {
     Err(LockError::AlreadyRunning)
 }
 
+/// Removes what is in `<run dir>/turn-settings/`: files a daemon that was stopped without
+/// ending its turns left there. Called once, after the instance lock is held and before any
+/// turn starts. A failure is logged by its kind, never a path.
+pub fn clear_turn_settings(paths: &Paths) {
+    let Some(entries) = turn_settings_left(paths) else {
+        return;
+    };
+    for entry in entries {
+        if let Err(e) = entry.and_then(|entry| remove_entry(&entry)) {
+            tracing::warn!(kind = ?e.kind(), "a turn's settings left by an earlier daemon was not removed");
+        }
+    }
+}
+
+/// What `<run dir>/turn-settings/` holds; `None` when it is not there, cannot be read, or
+/// is not a folder. A link in its place is never followed: a turn's file is written only in
+/// a real folder, so nothing of the turns' is behind one.
+fn turn_settings_left(paths: &Paths) -> Option<fs::ReadDir> {
+    let dir = paths.turn_settings_dir();
+    if fs::symlink_metadata(&dir).is_ok_and(|meta| !meta.is_dir()) {
+        tracing::warn!("the folder of the turns' settings is not a folder; nothing was cleared");
+        return None;
+    }
+    match fs::read_dir(&dir) {
+        Ok(entries) => Some(entries),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => {
+            tracing::warn!(kind = ?e.kind(), "the turn settings left by an earlier daemon were not read");
+            None
+        }
+    }
+}
+
+/// Removes `entry`: a folder with what it holds, anything else (a link included) itself.
+fn remove_entry(entry: &fs::DirEntry) -> io::Result<()> {
+    let path = entry.path();
+    if entry.file_type()?.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
 /// Creates the home and `run/` in it (mode 0700 both), tightening existing
 /// ones to 0700.
 fn ensure_run_dir(paths: &Paths) -> io::Result<PathBuf> {
@@ -270,6 +313,40 @@ mod tests {
     #[cfg(unix)]
     fn mode(path: &Path) -> u32 {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn a_daemon_start_clears_the_turn_settings_a_stopped_one_left() {
+        let (_dir, paths) = temp_paths();
+        let dir = paths.turn_settings_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("left.json"),
+            r#"{"permissions":{"deny":["Bash(rm*)"]}}"#,
+        )
+        .unwrap();
+        std::fs::write(paths.run_dir().join("daemon.json"), "{}").unwrap();
+        clear_turn_settings(&paths);
+        assert_eq!(std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0), 0);
+        assert!(
+            paths.run_dir().join("daemon.json").exists(),
+            "only the turn settings go"
+        );
+        // Nothing there is nothing to do.
+        clear_turn_settings(&paths);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_turn_settings_folder_is_never_followed() {
+        let (dir, paths) = temp_paths();
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("mine.json"), "{}").unwrap();
+        std::fs::create_dir_all(paths.run_dir()).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, paths.turn_settings_dir()).unwrap();
+        clear_turn_settings(&paths);
+        assert!(elsewhere.join("mine.json").exists());
     }
 
     #[cfg(unix)]

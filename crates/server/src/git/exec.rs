@@ -60,10 +60,34 @@ tokio::task_local! {
     static PROGRAM_OVERRIDE: PathBuf;
 }
 
-/// Runs `f` with every git command of this task run by `program`.
+/// Runs `f` with every git command of this task run by `program`. A task this
+/// task starts through [`carried`] (the task tracker's `run_detached`, and a
+/// sandboxed agent's making) runs `program` too.
 #[cfg(feature = "test-util")]
 pub async fn with_git_program<F: std::future::Future>(program: PathBuf, f: F) -> F::Output {
     PROGRAM_OVERRIDE.scope(program, f).await
+}
+
+/// `f`, to be spawned as a task of its own, given the git program of the task
+/// that makes it: the one [`with_git_program`] set there, when it set one. A
+/// task-local value is not given to a spawned task by itself.
+#[cfg(feature = "test-util")]
+pub(crate) fn carried<F: std::future::Future>(
+    f: F,
+) -> impl std::future::Future<Output = F::Output> {
+    let program = PROGRAM_OVERRIDE.try_with(PathBuf::clone).ok();
+    async move {
+        match program {
+            Some(program) => PROGRAM_OVERRIDE.scope(program, f).await,
+            None => f.await,
+        }
+    }
+}
+
+/// `f` as it is: with no tests' hook, every task runs the daemon's git.
+#[cfg(not(feature = "test-util"))]
+pub(crate) fn carried<F: std::future::Future>(f: F) -> F {
+    f
 }
 
 /// The git programs a test that proves no hook ran is run with, each with

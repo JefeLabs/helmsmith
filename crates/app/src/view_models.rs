@@ -1187,16 +1187,18 @@ pub fn create_wait(
 pub const SET_COPY_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// How long a create of a chat agent is waited for: `CONTAINER_COMMAND_TIMEOUT` when the agent
-/// will be in a container; when it gets a set ([`gets_a_set`]), `copies` × [`SET_COPY_TIMEOUT`]
-/// and a minute more, capped at the client's `LONG_OP_TOTAL_TIMEOUT`, which cuts every create,
-/// unless `command_timeout` is longer; `SANDBOX_CREATE_TIMEOUT` when it will be in Docker
-/// Sandboxes; else `command_timeout`. Never less than `command_timeout`. `copies` is
-/// [`new_set_copies`] of the shown runtime's repositories; below 1 it counts as 1.
+/// will be in a container; when it gets a set ([`gets_a_set`], with or without a sandbox: the
+/// daemon makes every copy before it answers), `copies` × [`SET_COPY_TIMEOUT`] and a minute
+/// more, capped at the client's `LONG_OP_TOTAL_TIMEOUT`, which cuts every create, unless
+/// `command_timeout` is longer, and never less than `SANDBOX_CREATE_TIMEOUT` in Docker
+/// Sandboxes; `SANDBOX_CREATE_TIMEOUT` when it will be in Docker Sandboxes with no set; else
+/// `command_timeout`. Never less than `command_timeout`. `copies` is [`new_set_copies`] of the
+/// shown runtime's repositories; below 1 it counts as 1.
 ///
 /// Before the defaults load, a create of a repository with source control waits as for a set
-/// unless what it chose rules one out (a container, a folder or a sandbox): the daemon may make
-/// one under its own worktree default, and the wait is only a ceiling. [`gets_a_set`] itself
-/// stays false then, so nothing says a set is made before the defaults are known.
+/// unless what it chose rules one out (a container or a folder): the daemon may make one under
+/// its own worktree default, and the wait is only a ceiling. [`gets_a_set`] itself stays false
+/// then, so nothing says a set is made before the defaults are known.
 pub fn create_wait_placed(
     isolation: Option<Isolation>,
     sandbox: Option<SandboxChoice>,
@@ -1217,16 +1219,20 @@ pub fn create_wait_placed(
     };
     let may_get_a_set = defaults.is_none()
         && has_source_control
-        && isolation.is_none_or(|chosen| chosen == Isolation::Worktree)
-        && sandbox.is_none_or(|chosen| chosen == SandboxChoice::None);
+        && isolation.is_none_or(|chosen| chosen == Isolation::Worktree);
     if in_container {
         CONTAINER_COMMAND_TIMEOUT.max(command_timeout)
-    } else if may_get_a_set || gets_a_set(isolation, sandbox, has_source_control, defaults) {
-        SET_COPY_TIMEOUT
+    } else if may_get_a_set || gets_a_set(isolation, has_source_control, defaults) {
+        let set = SET_COPY_TIMEOUT
             .saturating_mul(u32::try_from(copies.max(1)).unwrap_or(u32::MAX))
             .saturating_add(Duration::from_secs(60))
             .min(LONG_OP_TOTAL_TIMEOUT)
-            .max(command_timeout)
+            .max(command_timeout);
+        if in_docker_sandboxes {
+            set.max(SANDBOX_CREATE_TIMEOUT)
+        } else {
+            set
+        }
     } else if in_docker_sandboxes {
         SANDBOX_CREATE_TIMEOUT.max(command_timeout)
     } else {
@@ -1301,10 +1307,16 @@ pub const CLOSE_IN_PLACE_TEXT: &str =
 pub const CLOSE_CONTAINER_TEXT: &str = "Its chat tab closes and it leaves the list. Its container's work is removed after it is closed. Deliver it first if you want to keep it.";
 /// What it says of a Strands Box agent with a worktree.
 pub const CLOSE_BOX_WORKTREE_TEXT: &str = "Its chat tab closes and it leaves the list. Its worktree stays on disk. Its Strands Box profile is removed; SmithAgents keeps the records.";
+/// What it says of a Strands Box agent with a set, of one working copy or more: its copies
+/// stay, and its box can no longer write to them.
+pub const CLOSE_BOX_SET_TEXT: &str = "Its chat tab closes and it leaves the list. Its working copies stay on disk. Its Strands Box profile is removed, so the box can no longer write to them.";
 /// What it says of a Strands Box agent that works in place.
 pub const CLOSE_BOX_IN_PLACE_TEXT: &str = "Its chat tab closes and it leaves the list. The folder is not touched. Its Strands Box profile is removed; SmithAgents keeps the records.";
 /// What it says of a Docker Sandboxes agent on a branch: its sandbox goes, its branch stays.
 pub const CLOSE_SANDBOX_WORKTREE_TEXT: &str = "Its chat tab closes and it leaves the list. Its sandbox is removed, with any change it did not commit. Its branch stays on this computer.";
+/// What it says of a Docker Sandboxes agent with working copies of two or more repositories:
+/// its sandbox goes, each repository's branch stays.
+pub const CLOSE_SANDBOX_SET_TEXT: &str = "Its chat tab closes and it leaves the list. Its sandbox is removed, with any change it did not commit. Its branches stay on this computer.";
 /// What it says of a Docker Sandboxes agent that works in place.
 pub const CLOSE_SANDBOX_IN_PLACE_TEXT: &str =
     "Its chat tab closes and it leaves the list. The folder is not touched. Its sandbox is removed.";
@@ -1313,18 +1325,23 @@ pub const CLOSE_AND_DISCARD_LABEL: &str = "Close and discard";
 
 /// What closing `agent` does, for the close question's text: a container agent's, else by its
 /// sandbox's tool and whether it works in place; an agent with no sandbox and a set gets
-/// [`CLOSE_SET_TEXT`] for two or more working copies, [`CLOSE_WORKTREE_TEXT`] for one or none.
+/// [`CLOSE_SET_TEXT`] for two or more working copies, [`CLOSE_WORKTREE_TEXT`] for one or none,
+/// a Docker Sandboxes agent with a set of two or more [`CLOSE_SANDBOX_SET_TEXT`], and a
+/// Strands Box agent with a set, of any size, [`CLOSE_BOX_SET_TEXT`].
 pub fn close_description(agent: &Agent) -> &'static str {
     if agent.isolation == Isolation::Container {
         return CLOSE_CONTAINER_TEXT;
     }
     let in_place = agent.works_in_place();
+    let several = agent.has_set && agent.working_copies.len() >= 2;
     match agent.sandbox.map(|sandbox| sandbox.provider) {
+        Some(SandboxKind::StrandsBox) if agent.has_set => CLOSE_BOX_SET_TEXT,
         Some(SandboxKind::StrandsBox) if in_place => CLOSE_BOX_IN_PLACE_TEXT,
         Some(SandboxKind::StrandsBox) => CLOSE_BOX_WORKTREE_TEXT,
+        Some(SandboxKind::DockerSandboxes) if several => CLOSE_SANDBOX_SET_TEXT,
         Some(SandboxKind::DockerSandboxes) if in_place => CLOSE_SANDBOX_IN_PLACE_TEXT,
         Some(SandboxKind::DockerSandboxes) => CLOSE_SANDBOX_WORKTREE_TEXT,
-        None if agent.has_set && agent.working_copies.len() >= 2 => CLOSE_SET_TEXT,
+        None if several => CLOSE_SET_TEXT,
         None if agent.has_set => CLOSE_WORKTREE_TEXT,
         None if in_place => CLOSE_IN_PLACE_TEXT,
         None => CLOSE_WORKTREE_TEXT,

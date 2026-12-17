@@ -8,7 +8,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::back::{CLEAN_AGAIN_AFTER, CLEAN_AGAIN_FOR, STOPPING_STOP_FOR};
-use super::close::UNDELIVERED_FOR;
+use super::close::{ASKED_CALL_FOR, UNDELIVERED_FOR};
+use super::others::BUNDLE_MAX;
+use super::runner::SBX_CALL_FOR;
 use crate::limits::MachineProbe;
 use crate::paths::Paths;
 use crate::sandbox::routes::{sbx_sets_itself, SBX_ENV_ALLOWLIST, SBX_LINUX_ENV};
@@ -79,12 +81,24 @@ pub struct SbxConfig {
     /// included: `close::UNDELIVERED_FOR` (20 s) in production. Tests give
     /// less where they time it.
     pub undelivered_for: Duration,
+    /// The most one call inside the sandbox has in the close's question (the
+    /// questions there about a clone's place included), within what is left
+    /// of `undelivered_for`: `close::ASKED_CALL_FOR` (10 s) in production.
+    /// Tests give less.
+    pub asked_call_for: Duration,
+    /// The most one git call inside another repository's clone has outside
+    /// the close's own question (the way back's read of its branch, a turn's
+    /// questions about its place): `SBX_CALL_FOR` (30 s) in production.
+    /// Tests give less.
+    pub others_call_for: Duration,
     /// How long after a turn whose clearing up was refused it is tried again:
     /// `back::CLEAN_AGAIN_AFTER` (15 s) in production.
     pub clean_again_after: Duration,
     /// All the clearing up again has, the waits for a repository's lock
     /// included: `back::CLEAN_AGAIN_FOR` (45 s) in production.
     pub clean_again_for: Duration,
+    /// The most bytes of one repository's bundle: `BUNDLE_MAX` in production.
+    pub bundle_max: u64,
 }
 
 impl SbxConfig {
@@ -92,7 +106,7 @@ impl SbxConfig {
     /// production waits and bounds ([`REPO_WAIT_FOR`], the service's
     /// `AFTER_TURN_WHEN_STOPPING` less `STOPPING_MARGIN` and
     /// `STOPPING_STOP_FOR` for the stopping path, `UNDELIVERED_FOR` for the
-    /// close's question), over the daemon's
+    /// close's question, `BUNDLE_MAX` for one repository's bundle), over the daemon's
     /// home, sbx's environment, the machine's probe and CPU count.
     #[must_use]
     pub fn new(
@@ -111,8 +125,11 @@ impl SbxConfig {
             stopping_for: AFTER_TURN_WHEN_STOPPING.saturating_sub(STOPPING_MARGIN),
             stopping_stop_for: STOPPING_STOP_FOR,
             undelivered_for: UNDELIVERED_FOR,
+            asked_call_for: ASKED_CALL_FOR,
+            others_call_for: SBX_CALL_FOR,
             clean_again_after: CLEAN_AGAIN_AFTER,
             clean_again_for: CLEAN_AGAIN_FOR,
+            bundle_max: BUNDLE_MAX,
         }
     }
 }

@@ -36,6 +36,8 @@ pub struct FakeBoxCall {
     /// The values of `BOX_TELEMETRY`, `DO_NOT_TRACK`, `NO_COLOR`, `HOME`,
     /// `BOX_HOME`, `RUSTUP_HOME` and `CARGO_HOME` that the call was given.
     pub set: BTreeMap<String, String>,
+    /// The folder the call ran in, through every link; `None` for a line that has none.
+    pub cwd: Option<PathBuf>,
 }
 
 impl FakeBox {
@@ -141,6 +143,10 @@ impl FakeBox {
                     args: strings(&value, "args"),
                     env: strings(&value, "env"),
                     set: values(&value, "set"),
+                    cwd: value
+                        .get("cwd")
+                        .and_then(serde_json::Value::as_str)
+                        .map(PathBuf::from),
                 }
             })
             .collect()
@@ -223,6 +229,7 @@ mod tests {
         let fake = FakeBox::new(tmp.path());
         let out = std::process::Command::new(fake.file())
             .arg("--version")
+            .current_dir(tmp.path())
             .env("BOX_TELEMETRY", "0")
             .env("SECRET_ONE", "not-recorded")
             .output()
@@ -240,6 +247,8 @@ mod tests {
             !calls[0].set.values().any(|value| value == "not-recorded"),
             "a value outside box's own names was recorded"
         );
+        let folder = std::fs::canonicalize(tmp.path()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(calls[0].cwd, Some(folder));
     }
 
     #[test]

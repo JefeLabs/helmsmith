@@ -37,8 +37,8 @@ use smithagents_server::harness::programs::Programs;
 use smithagents_server::harness::Harness;
 use smithagents_server::intents::{IntentService, IntentServiceConfig};
 use smithagents_server::lifecycle::{
-    acquire_instance_lock, generate_instance_id, generate_token, remove_lockfile, write_lockfile,
-    write_panic_line, IdleMonitor, LockError,
+    acquire_instance_lock, clear_turn_settings, generate_instance_id, generate_token,
+    remove_lockfile, write_lockfile, write_panic_line, IdleMonitor, LockError,
 };
 use smithagents_server::limits::{LimitsMonitor, SysinfoProbe, SystemClock};
 use smithagents_server::monitors::{MonitorEngine, MonitorService};
@@ -295,6 +295,8 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Only the daemon holding the lock clears them, before any turn starts.
+    clear_turn_settings(&paths);
     // After the lock, so a second daemon for the home still exits 3; before
     // anything starts, so a taken port leaves nothing behind.
     let https = match opts.listen {

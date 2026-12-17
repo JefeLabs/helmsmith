@@ -25,7 +25,7 @@ use smithagents_core::agent_files::{
 use smithagents_core::ids::{AgentId, RepoId};
 use tokio::io::AsyncReadExt;
 
-use crate::git::{self, GitError};
+use crate::git::{self, ContentGit, GitError};
 use crate::service::ServiceError;
 
 /// Why the agent's folder is not read: answered with its code, and logged by it alone.
@@ -74,11 +74,15 @@ const ANSWER_READ_MAX: u64 = 64 * 1024 * 1024;
 
 /// The folder `path` names in the agent's folder, its entries sorted and cut at
 /// [`MAX_FOLDER_ENTRIES`]. Git's own folder is left out at every level, and what git ignores
-/// there when [`reads_ignores`] says git is read (a plain folder runs no git).
+/// there when [`reads_ignores`] says git is read (a plain folder runs no git), its content
+/// treated as `content`, that of the copy the path's first part names, says. A guarded folder
+/// whose git fails (one that cannot be guarded included) is not read:
+/// `agent_files_unavailable`.
 pub(crate) async fn list_folder_of(
     agent: &Agent,
     repo: &Repo,
     path: &str,
+    content: &ContentGit,
 ) -> Result<FolderListing, ServiceError> {
     let segments = segments(path)?;
     let folder = open_folder(&agent.worktree_path, &segments).await?;
@@ -89,9 +93,14 @@ pub(crate) async fn list_folder_of(
     if reads_ignores(agent, repo, &segments) {
         let names: Vec<String> = entries.iter().map(|entry| entry.name.clone()).collect();
         let top = repository_top(agent, &folder.root, &segments);
-        let ignored = git::ignored_names(&folder.path, &top, &names)
+        let ignored = git::ignored_names(&folder.path, &top, &names, content)
             .await
-            .map_err(git_refused)?;
+            .map_err(|e| match (content, e) {
+                (ContentGit::Guarded(_), GitError::Failed { .. }) => {
+                    ServiceError::AgentFiles(FilesRefusal::Unavailable)
+                }
+                (_, e) => git_refused(e),
+            })?;
         entries.retain(|entry| !ignored.contains(&entry.name));
     }
     let mut listing = sorted_and_cut(entries);
@@ -130,7 +139,8 @@ fn repository_top(agent: &Agent, root: &Path, segments: &[&str]) -> PathBuf {
 /// others are still answered.
 pub(crate) const COPY_READ_TIME: Duration = Duration::from_secs(20);
 
-/// One copy to read: its name, repository, folder, base, and whether it has source control.
+/// One copy to read: its name, repository, folder, base, whether it has source control, and
+/// how its git is run.
 pub(crate) struct CopyToRead {
     pub name: String,
     pub repo_id: RepoId,
@@ -141,6 +151,8 @@ pub(crate) struct CopyToRead {
     pub within: Option<PathBuf>,
     pub base: Option<String>,
     pub git: bool,
+    /// How the daemon's git treats the copy ([`ContentGit`]).
+    pub content: ContentGit,
 }
 
 impl CopyToRead {
@@ -157,8 +169,9 @@ impl CopyToRead {
 /// `min(local_timeout(), COPY_READ_TIME)`, in the given order. A copy without source control
 /// answers `git: false` and runs nothing; one whose folder is not a folder answers `gone` and
 /// runs no git; one whose read runs past its time answers `timed_out`, with no files; one
-/// whose read fails otherwise answers as [`state_after`] says. The untracked files of all the
-/// copies are read from [`ANSWER_READ_MAX`], shared evenly.
+/// whose read fails otherwise answers as [`state_after`] says (a guarded copy that cannot be
+/// guarded is `unreadable`). The untracked files of all the copies are read from
+/// [`ANSWER_READ_MAX`], shared evenly. Each copy's git is run as its `content` says.
 pub(crate) async fn changes_of(
     agent: AgentId,
     copies: Vec<CopyToRead>,
@@ -178,7 +191,8 @@ pub(crate) async fn changes_of(
 }
 
 /// One copy's changes, as [`changes_of`] reads it: its untracked files from at most
-/// `read_max` bytes, and within `time`.
+/// `read_max` bytes, and within `time` (its guard's git included), its git run as its
+/// `content` says.
 async fn copy_changes(
     agent: AgentId,
     copy: CopyToRead,
@@ -192,7 +206,8 @@ async fn copy_changes(
     } else {
         let base = copy.base.as_deref().unwrap_or_default();
         let (from, segments) = copy.opened_as();
-        match tokio::time::timeout(time, list_changes_in(from, &segments, base, read_max)).await {
+        let read = list_changes_in(from, &segments, base, read_max, &copy.content);
+        match tokio::time::timeout(time, read).await {
             Ok(Ok(listing)) => (listing, CopyState::Read),
             Ok(Err(ServiceError::Git(GitError::TimedOut))) | Err(_) => {
                 (unread(&copy), CopyState::TimedOut)
@@ -283,26 +298,28 @@ fn unread(copy: &CopyToRead) -> ChangesListing {
 /// folder's `HEAD`, they are counted from `HEAD`, and `base` is still named. Only the
 /// untracked files kept after the cut are read, to count their lines: at most
 /// [`FILE_READ_MAX`] bytes of one and `read_max` of all. Only for a copy under source control.
+/// Its content is treated as `content` says ([`ContentGit`]).
 pub(crate) async fn list_changes_in(
     root: &Path,
     segments: &[&str],
     base: &str,
     read_max: u64,
+    content: &ContentGit,
 ) -> Result<ChangesListing, ServiceError> {
     // The folder is opened before git runs there: one that is gone, a file in its place, or
     // a link where a segment names it, is refused first.
     let folder = open_folder(root, segments).await?;
-    let start = git::start_of(&folder.path, base)
+    let start = git::start_of(&folder.path, base, content)
         .await
         .map_err(git_refused)?;
-    let mut changes: Vec<Change> = git::tracked_changes(&folder.path, &start)
+    let mut changes: Vec<Change> = git::tracked_changes(&folder.path, &start, content)
         .await
         .map_err(git_refused)?
         .into_iter()
         .map(Change::Tracked)
         .collect();
     changes.extend(
-        git::untracked_paths(&folder.path)
+        git::untracked_paths(&folder.path, content)
             .await
             .map_err(git_refused)?
             .into_iter()
@@ -874,6 +891,7 @@ mod tests {
             within: None,
             base: Some("main".into()),
             git: true,
+            content: ContentGit::Trusted,
         };
 
         let read = git::with_git_program(

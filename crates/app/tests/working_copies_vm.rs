@@ -9,7 +9,7 @@ use smithagents_app::working_copies_vm::{
 use smithagents_core::agent::{Isolation, Repo, SourceControl};
 use smithagents_core::ids::RepoId;
 use smithagents_core::intent::{AgentDefaults, IsolationSettings};
-use smithagents_core::sandbox::{SandboxChoice, SandboxKind, SandboxSettings};
+use smithagents_core::sandbox::{SandboxKind, SandboxSettings};
 
 /// A repository at `path` with source control.
 fn git_repo(path: &str) -> Repo {
@@ -49,57 +49,41 @@ fn defaults(isolation: Isolation, sandbox: Option<SandboxKind>) -> AgentDefaults
 }
 
 #[test]
-fn gets_a_set_follows_the_isolation_and_the_sandbox_chosen_else_the_defaults() {
+fn gets_a_set_follows_the_isolation_chosen_else_the_default_with_or_without_a_sandbox() {
     let worktree = defaults(Isolation::Worktree, None);
     let folder = defaults(Isolation::Folder, None);
     let container = defaults(Isolation::Container, None);
     let boxed = defaults(Isolation::Worktree, Some(SandboxKind::StrandsBox));
     let docker = defaults(Isolation::Worktree, Some(SandboxKind::DockerSandboxes));
-    assert!(gets_a_set(None, None, true, Some(&worktree)));
+    assert!(gets_a_set(None, true, Some(&worktree)));
     assert!(
-        gets_a_set(None, None, true, Some(&folder)),
+        gets_a_set(None, true, Some(&folder)),
         "a stored folder reads as a worktree"
     );
-    assert!(!gets_a_set(None, None, true, Some(&container)));
+    assert!(!gets_a_set(None, true, Some(&container)));
     assert!(
-        gets_a_set(Some(Isolation::Worktree), None, true, Some(&container)),
+        gets_a_set(Some(Isolation::Worktree), true, Some(&container)),
         "the worktree entry"
     );
     assert!(
-        !gets_a_set(Some(Isolation::Folder), None, true, Some(&worktree)),
+        !gets_a_set(Some(Isolation::Folder), true, Some(&worktree)),
         "a folder chosen: the daemon refuses it"
     );
-    assert!(!gets_a_set(None, None, true, Some(&boxed)));
-    assert!(!gets_a_set(None, None, true, Some(&docker)));
-    assert!(gets_a_set(
-        None,
-        Some(SandboxChoice::None),
-        true,
-        Some(&docker)
-    ));
-    assert!(!gets_a_set(
-        None,
-        Some(SandboxChoice::StrandsBox),
-        true,
-        Some(&worktree)
-    ));
+    // A worktree agent in either sandbox gets the set, as one with no sandbox does.
+    assert!(gets_a_set(None, true, Some(&boxed)), "Strands Box");
+    assert!(gets_a_set(None, true, Some(&docker)), "Docker Sandboxes");
     assert!(
-        !gets_a_set(None, None, false, Some(&worktree)),
+        !gets_a_set(None, false, Some(&worktree)),
         "a plain repository"
     );
     assert!(
-        !gets_a_set(
-            Some(Isolation::Worktree),
-            Some(SandboxChoice::None),
-            true,
-            None
-        ),
+        !gets_a_set(Some(Isolation::Worktree), true, None),
         "no defaults loaded"
     );
 }
 
 #[test]
-fn new_agents_get_a_set_under_a_worktree_default_with_no_sandbox() {
+fn new_agents_get_a_set_under_a_worktree_default_with_or_without_a_sandbox() {
     assert!(new_agents_get_a_set(Some(&defaults(
         Isolation::Worktree,
         None
@@ -112,10 +96,12 @@ fn new_agents_get_a_set_under_a_worktree_default_with_no_sandbox() {
         Isolation::Container,
         None
     ))));
-    assert!(!new_agents_get_a_set(Some(&defaults(
-        Isolation::Worktree,
-        Some(SandboxKind::DockerSandboxes)
-    ))));
+    for sandbox in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
+        assert!(
+            new_agents_get_a_set(Some(&defaults(Isolation::Worktree, Some(sandbox)))),
+            "{sandbox:?}"
+        );
+    }
     assert!(!new_agents_get_a_set(None));
     assert_eq!(
         NEW_AGENTS_GET_A_SET,

@@ -117,6 +117,15 @@ pub trait SandboxAdapter: Send + Sync {
         Undelivered::Nothing
     }
 
+    /// The copy names of the other repositories whose clones the record of
+    /// `agent`'s sandbox lists as made in it, in the set's order: the only
+    /// source of what the sandbox holds beside its own repository. None when
+    /// there is no record, or it cannot be read or is not the agent's. By
+    /// default none.
+    async fn clones(&self, _agent: &SandboxedAgent) -> Vec<String> {
+        Vec::new()
+    }
+
     /// A sentence for the turn's exit status, said when the sorter gave
     /// none. By default there is none.
     fn exit_sentence(&self) -> fn(i32) -> Option<&'static str> {
@@ -129,6 +138,13 @@ pub trait SandboxAdapter: Send + Sync {
     ///
     /// A [`SandboxRefusal`] when the tool cannot take the agent's sandbox away.
     async fn remove(&self, agent: &SandboxedAgent, discard: bool) -> Result<(), SandboxRefusal>;
+
+    /// After a [`Self::remove`] that was refused: whether the tool is known to hold no
+    /// sandbox of `agent` (it was asked, and its answer lists none). A question it cannot
+    /// answer is no answer. By default it is not known.
+    async fn is_gone(&self, _agent: &SandboxedAgent) -> bool {
+        false
+    }
 
     /// At the daemon's start, before anything is prepared: removes what the
     /// tool holds of any agent not in `keep` (the open agents of its kind: a
@@ -204,6 +220,43 @@ pub struct SandboxedAgent {
     pub fixed_env: Vec<(String, String)>,
     /// What the agent is made with: given to `prepare` only.
     pub made_with: Option<MadeWith>,
+    /// The other repositories of its set, at its making only; empty otherwise.
+    pub others: Vec<OtherRepo>,
+    /// Each copy of a Strands Box agent's set, in the set's order; empty for every other agent.
+    pub copy_grants: Vec<CopyGrant>,
+}
+
+/// One copy of a sandboxed agent's set, from its row: its repository's own folder, its entry
+/// under the repository's git folder (`git_entry`, the entry's name under `worktrees/`), and
+/// its branch. Never read from a copy. `Debug`: none of them.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CopyGrant {
+    pub repository: PathBuf,
+    pub entry: PathBuf,
+    pub branch: String,
+}
+
+impl fmt::Debug for CopyGrant {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CopyGrant").finish_non_exhaustive()
+    }
+}
+
+/// Another repository of a Docker Sandboxes agent's set, as its making is given it:
+/// its copy's name, its registered folder, the unit's branch, and the commit that branch is
+/// at on this computer. `Debug`: none of them.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OtherRepo {
+    pub name: String,
+    pub repository: PathBuf,
+    pub branch: String,
+    pub start: String,
+}
+
+impl fmt::Debug for OtherRepo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OtherRepo").finish_non_exhaustive()
+    }
 }
 
 impl fmt::Debug for SandboxedAgent {
@@ -549,6 +602,17 @@ mod tests {
                     tools: vec!["git".into()],
                     sign_in: vec!["ANTHROPIC_API_KEY".into()],
                 }),
+                others: vec![OtherRepo {
+                    name: "shop-api".into(),
+                    repository: "/path/to/shop-api".into(),
+                    branch: "agent/one".into(),
+                    start: "1".repeat(40),
+                }],
+                copy_grants: vec![CopyGrant {
+                    repository: "/path/to/shop-api".into(),
+                    entry: "shop-api".into(),
+                    branch: "agent/one".into(),
+                }],
             },
             adapter: Arc::new(fake::FakeSandbox::new()),
             routes: RouteTable {
@@ -582,6 +646,11 @@ mod tests {
             for never in ["/path/to", "GH_TOKEN", "5ecret-77", "FIXED_NAME", "f1xed"] {
                 assert!(!text.contains(never), "{never} in {text}");
             }
+        }
+        // Another repository of its set: none of its name, folder, branch or commit.
+        let others = format!("{:?}", run.agent.others);
+        for never in ["shop-api", "/path/to", "agent/one", "1111"] {
+            assert!(!others.contains(never), "{never} in {others}");
         }
         // The process to start: the file's name, the argument count, the environment's names.
         let shown = format!("{spawn:?}");

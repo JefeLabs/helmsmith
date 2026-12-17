@@ -12,14 +12,16 @@ use smithagents_core::agent::{
     next_agent_name, next_color, Agent, AgentProgram, AgentState, Isolation, Repo,
     MAX_BRANCH_BYTES, PLANETS,
 };
-use smithagents_core::ids::{AgentId, MessageId, RepoId, WorkSessionId};
+use smithagents_core::ids::{AgentId, MessageId, RepoId, WorkSessionId, WorkingCopyId};
 use smithagents_core::parts::NoticeSeverity;
 use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind};
 
 use super::agents::{agent_branch, Placed};
 use super::containers::{refuse, Making, DAEMON_STOPPING};
 use super::ContainerCode;
-use super::{discard_unsaved, AgentService, CreateAgentOptions, Reservation, ServiceError, Slot};
+use super::{
+    discard_unsaved, AgentService, CreateAgentOptions, FromCommit, Reservation, ServiceError, Slot,
+};
 use crate::git::{GitError, HostGit};
 use crate::harness::TurnPlace;
 use crate::paths::ensure_private_dir;
@@ -33,11 +35,15 @@ use crate::sandbox::record::{keep, log_kept, TurnNotes};
 use crate::sandbox::routes::{route_table, RouteTable};
 use crate::sandbox::service::{does_not_guard, not_provided, ReadySandbox};
 use crate::sandbox::{
-    MadeWith, SandboxCode, SandboxRefusal, SandboxRun, SandboxTurnEnd, SandboxedAgent, ToolRecord,
-    Undelivered, CANNOT_ASK,
+    CopyGrant, MadeWith, OtherRepo, SandboxCode, SandboxRefusal, SandboxRun, SandboxTurnEnd,
+    SandboxedAgent, ToolRecord, Undelivered, CANNOT_ASK,
 };
 use crate::secrets::{AgentEnv, Masker};
-use crate::store::NewSandboxRecord;
+use crate::store::{unit_of, NewSandboxRecord};
+
+/// The refusal of a Strands Box set agent's turn when its working copies' rows cannot be
+/// read: its sandbox is limited to the copies the rows name, never to a copy's `.git` file.
+pub(super) const BOX_ROWS_UNREADABLE: &str = "This agent's working copies could not be read, so its sandbox could not be limited to them. Close it and start a new agent.";
 
 /// How long a turn's after-steps may run once the daemon has begun to stop.
 pub const AFTER_TURN_WHEN_STOPPING: Duration = Duration::from_secs(2);
@@ -170,7 +176,7 @@ pub(super) fn not_for_container() -> ServiceError {
 
 /// What a sandboxed agent is answered when no sandbox service is connected:
 /// the tool is not available, so nothing is made.
-fn not_available(kind: SandboxKind) -> ServiceError {
+pub(super) fn not_available(kind: SandboxKind) -> ServiceError {
     refused(SandboxCode::Unavailable, not_provided(kind))
 }
 
@@ -299,7 +305,8 @@ impl AgentService {
         })
     }
 
-    /// Makes a sandboxed agent in a task of its own, so a request that is
+    /// Makes a sandboxed agent in a task of its own (which runs the caller's
+    /// git program, [`crate::git::carried`]), so a request that is
     /// dropped (a client that disconnects) cannot leave a profile or a
     /// worktree with no row: the making ends with its row or takes back what
     /// it made.
@@ -307,15 +314,15 @@ impl AgentService {
         &self,
         repo_id: RepoId,
         opts: CreateAgentOptions,
-        commit: Option<String>,
+        commit: Option<FromCommit>,
         new: NewSandbox,
     ) -> Result<Agent, ServiceError> {
         let service = self.clone();
-        tokio::spawn(async move {
+        tokio::spawn(crate::git::carried(async move {
             service
                 .make_sandboxed_agent(repo_id, opts, commit, new)
                 .await
-        })
+        }))
         .await
         .unwrap_or_else(sandboxed_join_failed)
     }
@@ -328,7 +335,7 @@ impl AgentService {
         &self,
         repo_id: RepoId,
         opts: CreateAgentOptions,
-        commit: Option<String>,
+        commit: Option<FromCommit>,
         new: NewSandbox,
     ) -> Result<Agent, ServiceError> {
         // The repository's own lock comes first (a repository's lock, then
@@ -382,14 +389,15 @@ impl AgentService {
                 DAEMON_STOPPING.to_owned(),
             ));
         }
-        let prepared = match prepare_sandbox(&new, &agent, &repository.path).await {
-            Ok(prepared) => prepared,
-            Err(e) => {
-                self.take_back_unsaved(&repository.path, &agent, base, own_copy)
-                    .await;
-                return Err(e);
-            }
-        };
+        let prepared =
+            match prepare_sandbox(&new, &agent, &repository.path, Vec::new(), Vec::new()).await {
+                Ok(prepared) => prepared,
+                Err(e) => {
+                    self.take_back_unsaved(&repository.path, &agent, base, own_copy)
+                        .await;
+                    return Err(e);
+                }
+            };
         let append = opts.system_prompt_append.as_deref();
         if let Err(e) = self.save_sandboxed_agent(&agent, append).await {
             if new.ready.adapter.remove(&prepared, true).await.is_err() {
@@ -414,7 +422,7 @@ impl AgentService {
         &self,
         repo_id: RepoId,
         opts: &CreateAgentOptions,
-        commit: Option<String>,
+        commit: Option<FromCommit>,
         new: &NewSandbox,
     ) -> Result<Made, ServiceError> {
         self.inner
@@ -497,7 +505,7 @@ impl AgentService {
         &self,
         repo: &Repo,
         opts: &CreateAgentOptions,
-        commit: Option<String>,
+        commit: Option<FromCommit>,
         id: AgentId,
         name: &str,
     ) -> Result<Placed, ServiceError> {
@@ -517,7 +525,7 @@ impl AgentService {
             return Err(GitError::BranchExists(branch).into());
         }
         let base = match (&commit, &opts.base) {
-            (Some(commit), _) => host.commit_of(commit).await.map_err(|e| match e {
+            (Some(commit), _) => host.commit_of(&commit.id).await.map_err(|e| match e {
                 GitError::Failed { .. } => ServiceError::BranchNotFound,
                 e => e.into(),
             })?,
@@ -655,6 +663,11 @@ impl AgentService {
             .await?
             .ok_or(ServiceError::RepoNotFound)?
             .path;
+        let copy_grants = if kind == SandboxKind::StrandsBox && agent.has_set {
+            self.box_copy_grants(agent).await?
+        } else {
+            Vec::new()
+        };
         let run = SandboxRun {
             agent: sandboxed_agent(
                 agent,
@@ -663,6 +676,7 @@ impl AgentService {
                 ready.file,
                 ready.provider.fixed_env(),
                 None,
+                copy_grants,
             ),
             adapter: ready.adapter,
             routes,
@@ -675,6 +689,50 @@ impl AgentService {
             .await
             .map_err(ServiceError::Sandbox)?;
         Ok(TurnPlace::Sandboxed(Arc::new(run)))
+    }
+
+    /// Each live copy of a Strands Box set agent's unit as box's grant needs it, from the rows
+    /// alone: a copy's `.git` file is in the folder the agent writes, so it is never read.
+    /// A store error, no row, a row with no entry or a repository not found refuses the
+    /// turn before box is run. The profile's grant tables are written by the agent's making
+    /// alone: a turn only makes the folders they name, so a change that adds a copy to a unit
+    /// while its Strands Box agent is open must also write the profile again.
+    async fn box_copy_grants(&self, agent: &Agent) -> Result<Vec<CopyGrant>, ServiceError> {
+        let unreadable = |class: &'static str| {
+            tracing::warn!(agent_id = %agent.id, class, "a Strands Box agent's working copies could not be read");
+            refused(SandboxCode::SetupFailed, BOX_ROWS_UNREADABLE.to_owned())
+        };
+        let Some(unit) = unit_of(agent) else {
+            return Err(unreadable("no unit"));
+        };
+        let store = &self.inner.store;
+        // A copy with no folder here (one left in a sandbox) is not in the box's project.
+        let rows: Vec<_> = store
+            .live_copies(unit)
+            .await
+            .map_err(|_| unreadable("store"))?
+            .into_iter()
+            .filter(|row| row.path.is_some())
+            .collect();
+        if rows.is_empty() {
+            return Err(unreadable("no rows"));
+        }
+        let mut grants = Vec::with_capacity(rows.len());
+        for row in rows {
+            let entry = row.git_entry.ok_or_else(|| unreadable("no entry"))?;
+            let repository = store
+                .get_repo(row.repo_id)
+                .await
+                .map_err(|_| unreadable("store"))?
+                .ok_or_else(|| unreadable("no repository"))?
+                .path;
+            grants.push(CopyGrant {
+                repository,
+                entry: PathBuf::from(entry),
+                branch: row.branch,
+            });
+        }
+        Ok(grants)
     }
 
     /// What follows a sandboxed turn however it ended: the tool's
@@ -928,7 +986,7 @@ impl AgentService {
 
     /// Answers once the daemon's start sweep of the sandbox tools is over
     /// (at once when none was begun, or no sandbox service is connected).
-    async fn after_sandbox_sweep(&self) {
+    pub(super) async fn after_sandbox_sweep(&self) {
         if let Some(sandboxes) = self
             .programs()
             .and_then(|programs| programs.sandboxes().cloned())
@@ -972,7 +1030,8 @@ impl AgentService {
         let Ok(Some(repo)) = self.inner.store.get_repo(agent.repo_id).await else {
             return Err(cannot_ask());
         };
-        let run = sandboxed_agent(agent, sandbox, repo.path, tool, provider.fixed_env(), None);
+        let fixed = provider.fixed_env();
+        let run = sandboxed_agent(agent, sandbox, repo.path, tool, fixed, None, Vec::new());
         sandboxes.after_sweep().await;
         match adapter.undelivered(&run).await {
             Undelivered::Nothing => Ok(()),
@@ -983,7 +1042,12 @@ impl AgentService {
     /// At close: the tool's `remove` of `agent`'s sandbox (`discard`: its
     /// undelivered work may go). A tool that is not provided, is turned off,
     /// has no file or refuses is logged by the agent and the tool and left
-    /// to the sweep; the close stands.
+    /// to the sweep; the close stands. The rows of the copies it holds are
+    /// read before the tool is asked ([`Self::sandbox_copy_ids`]); once the
+    /// tool has removed it, those rows, and only those, are marked removed.
+    /// After a refusal the tool is asked whether the sandbox is gone
+    /// ([`crate::sandbox::SandboxAdapter::is_gone`]): gone, they are marked removed as well;
+    /// still there, or not known, they stay live.
     pub(super) async fn remove_sandbox(&self, agent: &Agent, discard: bool) {
         let Some(sandbox) = agent.sandbox else {
             return;
@@ -1004,10 +1068,55 @@ impl AgentService {
             Ok(Some(repo)) => repo.path,
             _ => return left_to_the_sweep(agent.id, kind),
         };
-        let run = sandboxed_agent(agent, sandbox, repository, tool, provider.fixed_env(), None);
+        let fixed = provider.fixed_env();
+        let run = sandboxed_agent(agent, sandbox, repository, tool, fixed, None, Vec::new());
         sandboxes.after_sweep().await;
+        let clones = adapter.clones(&run).await;
+        let ids = self.sandbox_copy_ids(agent, &clones).await;
         if adapter.remove(&run, discard).await.is_err() {
             left_to_the_sweep(agent.id, kind);
+            if !adapter.is_gone(&run).await {
+                return;
+            }
+        }
+        self.mark_sandbox_copies_removed(agent, &ids).await;
+    }
+
+    /// The rows of the copies `agent`'s sandbox holds, read before it is removed: for an
+    /// agent with a set, the live rows with no path of its unit, made with it, that are its
+    /// own repository's or of a clone its sandbox's record lists as made (`clones`, the copy
+    /// names). Never a row of another start of the unit: the unit's live rows are not what
+    /// the sandbox holds. None for an agent with no set, whose sandbox holds no copy with a
+    /// row. A store error is logged by the agent's id and a fixed code, and nothing is marked.
+    /// A record that cannot be read lists no clone, so only the own repository's row is
+    /// marked and the other repositories' rows stay live: nothing reads them (the panels pass
+    /// over a row with no folder here, and a turn names only the clones its record lists),
+    /// and the unit's next start marks them removed when it makes its own.
+    async fn sandbox_copy_ids(&self, agent: &Agent, clones: &[String]) -> Vec<WorkingCopyId> {
+        let Some(unit) = unit_of(agent).filter(|_| agent.has_set) else {
+            return Vec::new();
+        };
+        match self.inner.store.live_copies(unit).await {
+            Ok(rows) => rows
+                .into_iter()
+                .filter(|row| row.path.is_none() && row.created_at == agent.created_at)
+                .filter(|row| row.repo_id == agent.repo_id || clones.contains(&row.name))
+                .map(|row| row.id)
+                .collect(),
+            Err(_) => {
+                tracing::warn!(agent_id = %agent.id, code = "sandbox_copies_unread", "the copies of a sandbox could not be read before its removal; none is marked removed");
+                Vec::new()
+            }
+        }
+    }
+
+    /// Marks the rows `ids` removed at now: the copies `agent`'s removed sandbox held, gone
+    /// with it ([`Self::sandbox_copy_ids`]). A store error is logged by the agent's id and a
+    /// fixed code; the close stands.
+    async fn mark_sandbox_copies_removed(&self, agent: &Agent, ids: &[WorkingCopyId]) {
+        let marked = self.inner.store.mark_copies_removed(ids, Utc::now()).await;
+        if marked.is_err() {
+            tracing::warn!(agent_id = %agent.id, code = "sandbox_copies_unmarked", "the copies of a removed sandbox were not marked removed");
         }
     }
 }
@@ -1058,26 +1167,36 @@ struct Made {
 }
 
 /// The tool's `prepare` for `agent`, whose folder or worktree is made and
-/// whose row is not yet saved: the agent as the tool will be given it to
-/// remove again if the row is not saved (what it was made with goes to
-/// `prepare` only). A refusal is the answer as the adapter gave it, and the
-/// tool leaves nothing of the agent behind.
-async fn prepare_sandbox(
+/// whose row is not yet saved, with `others`, the other repositories of its
+/// set (none for every agent but a Docker Sandboxes one with a set), and
+/// `copy_grants`, each copy of its set (none for every agent but a Strands Box
+/// one with a set): the agent as the tool will be given it to remove again if
+/// the row is not saved (what it was made with and its others go to `prepare`
+/// only). A refusal is the answer as the adapter gave it, and the tool leaves
+/// nothing of the agent behind.
+pub(super) async fn prepare_sandbox(
     new: &NewSandbox,
     agent: &Agent,
     repository: &Path,
+    others: Vec<OtherRepo>,
+    copy_grants: Vec<CopyGrant>,
 ) -> Result<SandboxedAgent, ServiceError> {
-    let run = sandboxed_agent(
-        agent,
-        new.sandbox,
-        repository.to_path_buf(),
-        new.ready.file.clone(),
-        new.ready.provider.fixed_env(),
-        Some(new.made_with.clone()),
-    );
+    let run = SandboxedAgent {
+        others,
+        ..sandboxed_agent(
+            agent,
+            new.sandbox,
+            repository.to_path_buf(),
+            new.ready.file.clone(),
+            new.ready.provider.fixed_env(),
+            Some(new.made_with.clone()),
+            copy_grants,
+        )
+    };
     match new.ready.adapter.prepare(&run).await {
         Ok(()) => Ok(SandboxedAgent {
             made_with: None,
+            others: Vec::new(),
             ..run
         }),
         Err(refusal) => Err(ServiceError::Sandbox(refusal)),
@@ -1087,7 +1206,7 @@ async fn prepare_sandbox(
 /// What a making's task that did not return its answer ends as. A panic is
 /// raised again (it is a bug); a cancelled task (only at the runtime's
 /// shutdown) answers that the daemon is stopping.
-fn sandboxed_join_failed(e: tokio::task::JoinError) -> Result<Agent, ServiceError> {
+pub(super) fn sandboxed_join_failed(e: tokio::task::JoinError) -> Result<Agent, ServiceError> {
     match e.try_into_panic() {
         Ok(panic) => std::panic::resume_unwind(panic),
         Err(_cancelled) => Err(refused(
@@ -1097,7 +1216,9 @@ fn sandboxed_join_failed(e: tokio::task::JoinError) -> Result<Agent, ServiceErro
     }
 }
 
-/// `agent` as the tool's adapter is given it.
+/// `agent` as the tool's adapter is given it, with `copy_grants`, each copy of a Strands Box
+/// agent's set as its caller read them from the rows (none for every other agent, and for
+/// the close's question, the removal and the sweep, none of which writes a grant).
 fn sandboxed_agent(
     agent: &Agent,
     sandbox: AgentSandbox,
@@ -1105,6 +1226,7 @@ fn sandboxed_agent(
     tool: PathBuf,
     fixed_env: Vec<(String, String)>,
     made_with: Option<MadeWith>,
+    copy_grants: Vec<CopyGrant>,
 ) -> SandboxedAgent {
     SandboxedAgent {
         id: agent.id,
@@ -1118,12 +1240,14 @@ fn sandboxed_agent(
         tool,
         fixed_env,
         made_with,
+        others: Vec::new(),
+        copy_grants,
     }
 }
 
 /// A sandbox that could not be removed at close: logged by the agent and the
 /// tool, never by a path or the tool's sentence.
-fn left_to_the_sweep(agent: AgentId, kind: SandboxKind) {
+pub(super) fn left_to_the_sweep(agent: AgentId, kind: SandboxKind) {
     tracing::warn!(
         agent_id = %agent,
         provider = %kind.word(),
