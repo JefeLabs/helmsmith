@@ -23,6 +23,7 @@ use super::back::{
 use super::create::{git_args, is_gone, remove_sandbox, start_args, stop_args};
 use super::env::SbxConfig;
 use super::name::{is_sandbox_name, sandbox_name};
+use super::others::{bring_back_others, inside_clone};
 use super::runner::{call_sbx, SbxCall, SbxCallError, SbxOut, SbxOutput, SBX_CALL_FOR};
 use super::state::{self, AgentFile};
 use crate::git::{is_commit_id, HostGit};
@@ -76,25 +77,51 @@ enum Inside {
     Failed,
 }
 
-/// `git <git>` inside the sandbox's copy of `repository`, which must be
-/// running.
+/// One repository of the agent's sandbox, as the question asks it: its
+/// copy's folder inside the sandbox, its folder on this computer, and its
+/// branch there.
+struct Asked {
+    inside: PathBuf,
+    repository: PathBuf,
+    branch: String,
+}
+
+/// The repositories of the agent's sandbox, in the order they are asked:
+/// its own (whose clone sits at the repository's path inside), then each
+/// other repository of its set (cloned at `/home/agent/repos/<name>`).
+fn asked_in_order(state: &AgentFile, repository: &Path, branch: &str) -> Vec<Asked> {
+    let own = Asked {
+        inside: repository.to_path_buf(),
+        repository: repository.to_path_buf(),
+        branch: branch.to_owned(),
+    };
+    let others = state.others.iter().map(|other| Asked {
+        inside: inside_clone(&other.name),
+        repository: other.repository.clone(),
+        branch: other.branch.clone(),
+    });
+    std::iter::once(own).chain(others).collect()
+}
+
+/// `git <git>` inside the sandbox's copy at `folder`, which must be running,
+/// within `timeout`.
 async fn inside(
     file: &Path,
     config: &SbxConfig,
     name: &str,
-    repository: &Path,
+    folder: &Path,
     git: &[&str],
-    max: usize,
+    (max, timeout): (usize, Duration),
 ) -> Inside {
     let answer = call_sbx(
         file,
         SbxCall {
-            args: git_args(name, repository, git),
+            args: git_args(name, folder, git),
             cwd: config.paths.home.clone(),
             env: config.env.call_env(&[]),
             stdin: None,
             stdout: SbxOut::Keep { max },
-            timeout: SBX_CALL_FOR,
+            timeout,
         },
     )
     .await;
@@ -106,7 +133,21 @@ async fn inside(
 }
 
 /// The agent's sandbox, which sbx no longer has: what only the refs fetched
-/// from it hold. They are read before any removal, which deletes them.
+/// from it hold, in each repository in order ([`asked_in_order`]); the first
+/// that holds commits its branch lacks decides. They are read before any
+/// removal, which deletes them.
+async fn asked_of_every_ref(config: &SbxConfig, name: &str, order: &[Asked]) -> Undelivered {
+    for asked in order {
+        let answer = asked_of_the_refs(config, &asked.repository, name, &asked.branch).await;
+        if answer != Undelivered::Nothing {
+            return answer;
+        }
+    }
+    Undelivered::Nothing
+}
+
+/// What only the refs fetched into `repository` from the sandbox `name`
+/// hold of `branch`.
 async fn asked_of_the_refs(
     config: &SbxConfig,
     repository: &Path,
@@ -131,40 +172,41 @@ async fn asked_of_the_refs(
     }
 }
 
-/// With the sandbox running and the branch brought here: whether it holds
-/// changes that are not committed, then whether its head is on this
-/// computer's branch.
+/// What is left before `until` for one call inside, at most an ordinary
+/// call's bound; `None` when nothing is left.
+fn left_for_a_call(until: Instant) -> Option<Duration> {
+    let left = until
+        .saturating_duration_since(Instant::now())
+        .min(SBX_CALL_FOR);
+    (!left.is_zero()).then_some(left)
+}
+
+/// With the sandbox running and its branches brought here: whether the copy
+/// of `asked` inside holds changes that are not committed, then whether its
+/// head is on that repository's branch on this computer. Each call has what
+/// is left before `until`, and one with nothing left is not made.
 async fn asked_inside(
     file: &Path,
     config: &SbxConfig,
-    state: &AgentFile,
-    repository: &Path,
-    branch: &str,
+    name: &str,
+    asked: &Asked,
+    until: Instant,
 ) -> Undelivered {
-    let name = &state.name;
-    match inside(
-        file,
-        config,
-        name,
-        repository,
-        &["status", "--porcelain"],
-        STATUS_MAX,
-    )
-    .await
-    {
+    let (folder, branch) = (asked.inside.as_path(), asked.branch.as_str());
+    let Some(left) = left_for_a_call(until) else {
+        return cannot_ask();
+    };
+    let status = ["status", "--porcelain"];
+    match inside(file, config, name, folder, &status, (STATUS_MAX, left)).await {
         Inside::Said(said) if said.is_empty() => {}
         Inside::Said(_) | Inside::Much => return Undelivered::Held(HELD_UNCOMMITTED.to_owned()),
         Inside::Failed => return cannot_ask(),
     }
-    let Inside::Said(said) = inside(
-        file,
-        config,
-        name,
-        repository,
-        &["rev-parse", "HEAD"],
-        HEAD_MAX,
-    )
-    .await
+    let Some(left) = left_for_a_call(until) else {
+        return cannot_ask();
+    };
+    let head = ["rev-parse", "HEAD"];
+    let Inside::Said(said) = inside(file, config, name, folder, &head, (HEAD_MAX, left)).await
     else {
         return cannot_ask();
     };
@@ -173,7 +215,7 @@ async fn asked_inside(
         return cannot_ask();
     }
     let env = config.env.call_env(&[]);
-    let Ok(host) = HostGit::open(repository, Some(env.as_slice())).await else {
+    let Ok(host) = HostGit::open(&asked.repository, Some(env.as_slice())).await else {
         return cannot_ask();
     };
     match host.is_on_branch(&head, branch).await {
@@ -225,6 +267,7 @@ async fn ask(
     started.store(true, Ordering::SeqCst);
     let answer = call_answer(file, config, start_args(&state.name), start_for).await;
     drop(held);
+    let order = asked_in_order(state, &repository, &branch);
     match answer {
         Ok(out) if out.code == Some(0) => {}
         // Only an exit sbx answered, or a file that never started, says that
@@ -235,7 +278,7 @@ async fn ask(
             // A sandbox someone removed by hand: its commits are under the
             // refs the daemon fetched, which a removal would delete.
             return if is_gone(file, config, &state.name, id).await {
-                asked_of_the_refs(config, &repository, &state.name, &branch).await
+                asked_of_every_ref(config, &state.name, &order).await
             } else {
                 cannot_ask()
             };
@@ -243,20 +286,35 @@ async fn ask(
         _ => return cannot_ask(),
     }
     bring_back(file, config, locks, paths, id, state, false).await;
-    asked_inside(file, config, state, &repository, &branch).await
+    // What the others' way back says is not said: the answer says what is
+    // held.
+    bring_back_others(file, config, locks, paths, id, state).await;
+    for asked in &order {
+        let answer = asked_inside(file, config, &state.name, asked, until).await;
+        if answer != Undelivered::Nothing {
+            return answer;
+        }
+    }
+    Undelivered::Nothing
 }
 
 /// Asks the agent's sandbox whether it holds work this computer lacks, as a
 /// close does before the agent is closed: the sandbox is started, the
-/// branch brought here, `git status --porcelain` and `git rev-parse HEAD`
-/// asked inside, and the sandbox is always stopped again when the question
-/// started it. A file that is missing, does not read or names another
+/// branch brought here and then each other repository's
+/// ([`bring_back_others`], whose sentences are not said), `git status
+/// --porcelain` and `git rev-parse HEAD` asked inside each copy, the agent's
+/// own first, each against that repository's branch on this computer (the
+/// first copy that holds work decides the answer), and the sandbox is always
+/// stopped again when the question started it. A sandbox sbx no longer has
+/// is answered from the refs fetched from it, in every repository in the
+/// same order. A file that is missing, does not read or names another
 /// sandbox, a step that fails, and a time-out, all give [`CANNOT_ASK`]; a
 /// folder agent holds nothing, and no call is made for it.
 ///
 /// One deadline bounds it all: now plus [`SbxConfig::undelivered_for`] (20 s
 /// in production). Each step is given what is left of it (the repository
-/// lock's wait, the start's call), and a step with nothing left is not made:
+/// lock's wait, the start's call, each call inside), the ways back are cut
+/// by it, and a step with nothing left is not made:
 /// the question answers [`CANNOT_ASK`] having started and stopped nothing it
 /// has not made. The one exception is the stop of a sandbox the question
 /// started: it is never skipped for lack of time, and, as nothing is shutting

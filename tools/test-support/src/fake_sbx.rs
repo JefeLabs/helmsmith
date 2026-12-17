@@ -20,7 +20,8 @@ const PID_WAIT: Duration = Duration::from_secs(60);
 /// `create-err`, `rm-exit`, `stop-exit`, `ls-exit`, `exec-exit`, `exec-err`,
 /// `exec-git-exit` and `exec-git-exit-<word>` (one git subcommand alone),
 /// `clone-fail` (one other repository's clone inside), `bundle-fail` (one
-/// clone's `bundle create`), as the script's header lists;
+/// clone's `bundle create`), `hang-in` (every exec in one clone hangs), as
+/// the script's header lists;
 /// [`FakeSbx::set`] writes one and [`FakeSbx::calls`] reads the record.
 /// Its drop makes the script's read-only views of `/sources` writable again,
 /// so the folder it was made in must be removed after it.
@@ -1431,5 +1432,59 @@ mod tests {
             Some(64)
         );
         assert!(!fake.forbidden_ran());
+    }
+
+    #[test]
+    fn an_exec_in_the_clone_hang_in_names_sleeps_until_its_group_is_killed() {
+        use std::os::unix::process::CommandExt;
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
+        let (fake, _docs) = a_sandbox_with_shop_docs(tmp.path());
+        let inside = "/home/agent/repos/shop-docs";
+        let cloned = exec_git(
+            &fake,
+            "/home/agent",
+            &["clone", "/sources/shop-docs", inside],
+        );
+        assert_eq!(cloned.status.code(), Some(0));
+        fake.set("hang-in", "shop-docs");
+        // An exec anywhere else answers.
+        assert_eq!(
+            exec_git(&fake, "/home/agent", &["version"]).status.code(),
+            Some(0)
+        );
+        let mut client = Command::new(fake.file())
+            .args(["--no-input", "exec", "-w", inside, SANDBOX, "--", "git"])
+            .arg("status")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap_or_else(|e| panic!("the copy did not run: {e}"));
+        let shell = fake.pid_of("hang.pid");
+        let sleep = fake.pid_of("hang.child.pid");
+        assert_eq!(shell, client.id().to_string());
+        assert!(alive(&sleep), "the exec did not sleep");
+        let still = client
+            .try_wait()
+            .unwrap_or_else(|e| panic!("the client could not be asked: {e}"));
+        assert!(still.is_none(), "the exec ended by itself");
+        let group = format!("-{}", client.id());
+        let sent = Command::new("kill")
+            .args(["-s", "KILL", "--", &group])
+            .status()
+            .unwrap_or_else(|e| panic!("kill did not run: {e}"));
+        assert!(sent.success(), "the group was not killed");
+        client
+            .wait()
+            .unwrap_or_else(|e| panic!("the client did not end: {e}"));
+        let start = Instant::now();
+        while alive(&sleep) {
+            assert!(
+                start.elapsed() < PID_WAIT,
+                "the sleep outlived its group's kill"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }

@@ -649,10 +649,13 @@ pub async fn make_sandbox(
 
 /// Removes the agent's sandbox: `rm --force`, under the repository's lock
 /// when its file names one; once that answered 0, the refs fetched from it
-/// (`refs/sandboxes/<name>/`), then its file. A sandbox with no file is
-/// already gone and nothing runs. A failed `rm` of a name that a readable
-/// `ls --json` does not list counts as removed. Refs that cannot be deleted
-/// are left, and logged by agent id.
+/// (`refs/sandboxes/<name>/`), in its repository under that lock and then in
+/// each other repository of its set under that repository's own lock (waited
+/// for as long as the configuration says; never two at once), then its file.
+/// A sandbox with no file is already gone and nothing runs. A failed `rm` of
+/// a name that a readable `ls --json` does not list counts as removed. Refs
+/// that cannot be deleted, or whose repository stayed busy, are left, and
+/// logged by agent id.
 ///
 /// # Errors
 /// `SetupFailed` when the repository's lock is not had within the time the
@@ -710,6 +713,15 @@ pub async fn remove_sandbox(
         delete_fetched_refs(config, repository, &kept.name, id).await;
     }
     drop(held);
+    // Each other repository's under its own lock, one at a time.
+    for other in &kept.others {
+        let Some(held) = locks.lock_within(&other.repository, config.repo_wait).await else {
+            tracing::warn!(agent_id = %id, "the refs fetched from a removed sandbox were left: their repository was busy");
+            continue;
+        };
+        delete_fetched_refs(config, &other.repository, &kept.name, id).await;
+        drop(held);
+    }
     state::forget(&config.paths, id).await;
     Ok(())
 }

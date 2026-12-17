@@ -6655,3 +6655,100 @@ async fn a_bundle_past_its_bound_is_not_fetched() {
         .count();
     assert_eq!(bundles, 0);
 }
+
+// The close's question and the removal, over every repository of the set.
+
+#[tokio::test]
+async fn a_close_s_question_finds_work_held_in_another_repository() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    assert_eq!(t.ask().await, Undelivered::Nothing);
+    // The answer for uncommitted work in the primary's clone...
+    std::fs::write(t.clone_dir().join("held.txt"), "x").unwrap();
+    let primary = t.ask().await;
+    assert!(matches!(primary, Undelivered::Held(_)));
+    std::fs::remove_file(t.clone_dir().join("held.txt")).unwrap();
+    // ...is the answer for uncommitted work in another repository's clone.
+    std::fs::write(t.other_clone_dir("shop-api").join("held.txt"), "x").unwrap();
+    assert_eq!(t.ask().await, primary);
+}
+
+#[tokio::test]
+async fn the_question_stays_within_its_one_deadline_with_other_repositories() {
+    let mut t = T::with_made_set(&["shop-api"]).await;
+    t.config.undelivered_for = Duration::from_millis(800);
+    t.sbx.set("hang-in", "shop-api"); // an exec in that clone sleeps 60 s
+    let started = Instant::now();
+    let answer = t.ask().await;
+    assert_eq!(answer, Undelivered::Held(CANNOT_ASK.to_owned()));
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(
+        t.sbx.running().is_empty(),
+        "the sandbox the question started still runs"
+    );
+}
+
+#[tokio::test]
+async fn removing_the_sandbox_clears_the_fetched_refs_in_every_repository() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let name = t.state().await.name;
+    let waiting = format!("refs/sandboxes/{name}/{BRANCH}");
+    t.git(&["update-ref", &waiting, "main"]);
+    t.git_at("shop-api", &["update-ref", &waiting, "main"]);
+    t.sbx.set("rm-exit", "1");
+    assert!(
+        remove_sandbox(t.sbx.file(), &t.config, &t.locks, t.agent.id)
+            .await
+            .is_err()
+    );
+    assert!(
+        !t.git_at("shop-api", &["for-each-ref", "refs/sandboxes/"])
+            .is_empty(),
+        "a refused rm took the refs"
+    );
+    t.sbx.set("rm-exit", "");
+    remove_sandbox(t.sbx.file(), &t.config, &t.locks, t.agent.id)
+        .await
+        .unwrap();
+    assert!(t.git(&["for-each-ref", "refs/sandboxes/"]).is_empty());
+    assert!(t
+        .git_at("shop-api", &["for-each-ref", "refs/sandboxes/"])
+        .is_empty());
+    assert!(state::read(&t.paths, t.agent.id).await.is_none());
+}
+
+#[tokio::test]
+async fn a_sandbox_that_is_gone_is_asked_about_through_every_repository_s_refs() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let name = t.state().await.name;
+    // Commits only another repository's refs hold: its branch lacks them.
+    let here = t.git_at("shop-api", &["rev-parse", BRANCH]);
+    let tree = format!("{here}^{{tree}}");
+    let waiting = t.git_at(
+        "shop-api",
+        &["commit-tree", "-p", &here, "-m", "waiting", &tree],
+    );
+    let ours = format!("refs/sandboxes/{name}/{BRANCH}");
+    t.git_at("shop-api", &["update-ref", &ours, &waiting]);
+    // Someone removed the sandbox by hand, with `sbx rm`.
+    let removed = std::process::Command::new(t.sbx.file())
+        .args(["--no-input", "rm", "--force", &name])
+        .output()
+        .unwrap_or_else(|e| panic!("the stand-in did not start: {e}"));
+    assert!(removed.status.success());
+    assert_eq!(
+        t.ask().await,
+        Undelivered::Held(held_commits(BRANCH, &name)),
+        "the commits only another repository's refs hold were not asked about"
+    );
+    assert_eq!(t.git_at("shop-api", &["rev-parse", &ours]), waiting);
+    // Once that repository's branch has them, nothing is held.
+    t.git_at(
+        "shop-api",
+        &["update-ref", &format!("refs/heads/{BRANCH}"), &waiting],
+    );
+    assert_eq!(t.ask().await, Undelivered::Nothing);
+}
