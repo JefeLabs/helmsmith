@@ -403,6 +403,7 @@ struct Ran {
     output: Vec<u8>,
     /// What the run adds: it could not start, or its output stayed open.
     note: Option<String>,
+    /// From its start to its exit, without the wait for its output.
     seconds: f64,
 }
 
@@ -431,26 +432,18 @@ impl Ran {
 /// hold it open, and is not waited for.
 fn captured_test(test: &Ready) -> Ran {
     let started = Instant::now();
-    let (code, output, note) = match held_back(test) {
-        Ok(ran) => ran,
-        Err(e) => (
-            -1,
-            Vec::new(),
-            Some(format!(
-                "{} could not start: {e}",
-                test.run.executable.path.display()
-            )),
-        ),
-    };
-    Ran {
-        code,
-        output,
-        note,
+    held_back(test, started).unwrap_or_else(|e| Ran {
+        code: -1,
+        output: Vec::new(),
+        note: Some(format!(
+            "{} could not start: {e}",
+            test.run.executable.path.display()
+        )),
         seconds: started.elapsed().as_secs_f64(),
-    }
+    })
 }
 
-fn held_back(test: &Ready) -> std::io::Result<(i32, Vec<u8>, Option<String>)> {
+fn held_back(test: &Ready, started: Instant) -> std::io::Result<Ran> {
     let (mut reader, writer) = std::io::pipe()?;
     let mut child = {
         let mut command = test_command(test);
@@ -476,6 +469,7 @@ fn held_back(test: &Ready) -> std::io::Result<(i32, Vec<u8>, Option<String>)> {
         }
     });
     let code = child.wait()?.code().unwrap_or(-1);
+    let seconds = started.elapsed().as_secs_f64();
     let mut output = Vec::new();
     let deadline = Instant::now() + OUTPUT_GRACE;
     let note = loop {
@@ -491,7 +485,12 @@ fn held_back(test: &Ready) -> std::io::Result<(i32, Vec<u8>, Option<String>)> {
             }
         }
     };
-    Ok((code, output, note))
+    Ok(Ran {
+        code,
+        output,
+        note,
+        seconds,
+    })
 }
 
 /// Writes the timings for the next run. The run does not depend on them:

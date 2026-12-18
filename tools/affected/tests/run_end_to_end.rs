@@ -678,8 +678,12 @@ fn started_third(timings: Option<&str>) -> String {
     shop.rendezvous();
     let (stdout, out) = shop.affected("run", &[OsStr::new("--jobs"), OsStr::new("2")]);
     assert_eq!(out.status.code(), Some(0), "{}", said(&stdout, &out));
-    let starts: Vec<String> = shop
-        .events()
+    let events = shop.events();
+    assert!(
+        !events.iter().any(|event| event.starts_with("alone")),
+        "the first two did not run side by side: {events:?}"
+    );
+    let starts: Vec<String> = events
         .into_iter()
         .filter_map(|event| event.strip_prefix("start ").map(String::from))
         .collect();
@@ -726,6 +730,14 @@ fn a_process_left_holding_the_output_does_not_hold_the_run() {
         lines[3].contains("still open") && lines[4].starts_with("test executable exit 0 ("),
         "{stdout}"
     );
+    // Its time ends at its exit: the wait for its output is not in it.
+    let timings: serde_json::Value = serde_json::from_str(&read(&shop.timings()))
+        .unwrap_or_else(|e| panic!("the timings file: {e}"));
+    let flow = timings
+        .get("shop-app test flow")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or_else(|| panic!("no time for flow: {timings}"));
+    assert!(flow < 4.0, "{flow}");
 }
 
 #[test]
