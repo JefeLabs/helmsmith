@@ -57,10 +57,10 @@ use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::plugin::{InstallAnswer, InstallItem, InstallPlan};
 use helmsmith_protocol::program::{ProgramStatus, ProgramsStatus};
 
-use super::agent_defaults::{
-    menu_button, menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL,
+use super::kit::{
+    failure_text, log_program_end, menu_button, menu_entry, DefaultsControl, DefaultsCoordinator,
+    UNAVAILABLE_LABEL,
 };
-use super::program_command::{failure_text, log_program_end};
 use super::radio_group::{mark_color, Paint};
 use crate::chat_vm::Menu;
 use crate::intent_vm::body_link_opens;

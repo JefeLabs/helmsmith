@@ -18,7 +18,7 @@ use gpui_kit::{
 };
 use helmsmith_protocol::sign_ins::INTERVAL_CHOICES;
 
-use super::agent_defaults::{menu_entry, UNAVAILABLE_LABEL};
+use super::kit::{menu_entry, UNAVAILABLE_LABEL};
 use super::radio_group::Paint;
 use super::sign_in_assign::{AssignForm, AssignFormEvent, FormKind, FormStart};
 use crate::model::Connection;

@@ -17,7 +17,7 @@ use gpui_kit::{
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::limits::Limits;
 
-use super::agent_defaults::{menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL};
+use super::kit::{menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL};
 use super::radio_group::{caption, Paint};
 use crate::intent_vm::intent_error_text;
 use crate::limits_vm::{

@@ -26,8 +26,10 @@ use gpui_kit::{
 use helmsmith_protocol::agent::Isolation;
 use helmsmith_protocol::program::ProgramsStatus;
 
-use super::agent_defaults::{menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL};
-use super::program_command::{failure_text, log_program_end};
+use super::kit::{
+    failure_text, log_program_end, menu_entry, DefaultsControl, DefaultsCoordinator,
+    UNAVAILABLE_LABEL,
+};
 use super::radio_group::{
     mark_color, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,
 };

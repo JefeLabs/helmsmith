@@ -5,10 +5,10 @@ mod agent_defaults;
 mod agent_programs;
 mod appearance;
 mod isolation;
+mod kit;
 mod limits;
 mod operation_caps;
 mod operations;
-mod program_command;
 mod radio_group;
 mod repositories;
 mod sandbox;
@@ -37,9 +37,10 @@ use crate::views::operations_watch::OperationsWatch;
 use crate::views::pane_heading;
 use crate::views::rail::RailEntry;
 
-use agent_defaults::{AgentDefaultsSection, DefaultsCoordinator, DefaultsGroups};
+use agent_defaults::{AgentDefaultsSection, DefaultsGroups};
 use agent_programs::AgentProgramsGroup;
 use appearance::AppearanceSection;
+use kit::DefaultsCoordinator;
 use limits::LimitsSection;
 use operation_caps::OperationCapsGroup;
 use operations::OperationsSection;
@@ -49,7 +50,7 @@ use sign_ins::SignInsSection;
 
 pub use agent_defaults::{
     queue_limit_item_id, QUEUE_LIMIT_ERROR_ID, QUEUE_LIMIT_HELP, QUEUE_LIMIT_HELP_ID,
-    QUEUE_LIMIT_ID, QUEUE_LIMIT_LABEL, QUEUE_LIMIT_LABEL_ID, UNAVAILABLE_LABEL,
+    QUEUE_LIMIT_ID, QUEUE_LIMIT_LABEL, QUEUE_LIMIT_LABEL_ID,
 };
 pub use agent_programs::{
     effort_item_id, model_item_id, program_item_id, program_part_id, ProgramPart,
@@ -69,6 +70,7 @@ pub use isolation::{
     ISOLATION_ERROR_ID, ISOLATION_GROUP_ID, ISOLATION_HELP_ID, MEMORY_ERROR_ID, MEMORY_ID,
     OWN_IMAGE_ERROR_ID, OWN_IMAGE_ID, OWN_IMAGE_SAVE_ID,
 };
+pub use kit::UNAVAILABLE_LABEL;
 pub use limits::{
     limit_error_id, limit_item_id, BUDGETS_HELP_ID, LIMITS_CAPTION_ID, LIMITS_HELP_ID,
     LIMITS_NOW_ID,

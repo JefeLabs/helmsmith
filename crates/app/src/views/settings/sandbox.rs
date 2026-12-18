@@ -20,8 +20,7 @@ use gpui_kit::{
 use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::sandbox::{BoxPolicy, SandboxKind};
 
-use super::agent_defaults::{DefaultsControl, DefaultsCoordinator};
-use super::program_command::{failure_text, log_program_end};
+use super::kit::{failure_text, log_program_end, DefaultsControl, DefaultsCoordinator};
 use super::radio_group::{
     caption, mark_color, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,
 };

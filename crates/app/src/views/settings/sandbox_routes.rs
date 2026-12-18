@@ -18,7 +18,7 @@ use gpui_kit::{
 use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::sandbox::SecretRoute;
 
-use super::agent_defaults::{DefaultsControl, DefaultsCoordinator};
+use super::kit::{DefaultsControl, DefaultsCoordinator};
 use super::radio_group::{
     caption, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,
 };
