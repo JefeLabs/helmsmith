@@ -36,17 +36,50 @@ This writes `helmsmith.config.mjs` (edit the service commands, the scope templat
 | `branch.types` | allowed branch types (`feature`, `chore`, `fix`) |
 | `slots.count`, `slots.reserved` | how many slots; reserved ones (slot 0, the human's) are never leased |
 | `ports.services.<name>.base` | the slot-0 port of each service; slot N uses `base + N`; the project claims `[base, base + count)` |
-| `services.<name>.{start,stop,health,healthyCodes,reset,healthTimeoutMs}` | shell commands run in the worktree with `PORT_*`, `SLOT`, `LOG_DIR` in the environment; key order is start order; `health` is polled every second |
+| `services.<name>.{start,stop,health,healthyCodes,reset,healthTimeoutMs}` | shell commands run in the worktree with `PORT_*`, `SLOT`, `LOG_DIR`, `COMPOSE_PROJECT_NAME` (see [Compose projects](#compose-projects)) and, in a stack, `REPO_<KEY>` in the environment; key order is start order; `health` is polled every second |
+| `services.<name>.repo` | a `stack.repos` key: the service runs in that repository's folder. `work stack up` starts it; an effort never does (see [Stacks over several repositories](#stacks-over-several-repositories)) |
 | `storybook.hostRoot` | the package whose `.storybook` storybrokr boots from |
 | `logs.dir` | per-worktree log directory (`.logs`), one file per service plus `refresh.log` |
-| `env.file`, `env.template` | the env file emitted per worktree from `${VAR}` placeholders (`SLOT`, `PORT_<SERVICE>`, `PORT_STORYBOOK`, `LOG_DIR`, `PROJECT`, `AREA`, `BRANCH`, `WORKTREE`) |
+| `env.file`, `env.template` | the env file emitted per worktree from `${VAR}` placeholders (`SLOT`, `PORT_<SERVICE>`, `PORT_STORYBOOK`, `LOG_DIR`, `PROJECT`, `AREA`, `BRANCH`, `WORKTREE`, `COMPOSE_PROJECT_NAME`, `REPO_<KEY>`) |
 | `refresh[]` | `{ when: glob, run }` commands and `{ when, mark }` marks selected by the paths a sync changed; `{ always: true, run }` runs every time; the mark `db-reset` runs `services.postgres.reset` before a fullstack start, then `services.postgres.seed` once the services are up |
-| `services.postgres.{reset,seed,purge}` | `reset` recreates the slot database (a `db-reset` mark, `work start --reset-db`, `work reset`); `seed` runs after the services are back up whenever `reset` ran; `purge` drops the slot's container and volume at `work retire`, only when the slot the area last used is free |
+| `refresh[].repo` | a `stack.repos` key: the entry runs in that repository's folder when `work stack up` or `restart` prepares it; an effort's start skips it |
+| `services.postgres.{reset,seed,purge}` | `reset` recreates the slot database (a `db-reset` mark, `work start --reset-db`, `work reset`); `seed` runs after the services are back up whenever `reset` ran; `purge` drops the slot's container and volume at `work retire`, only when the slot the area last used is free. In a stack, every service's `purge` clears the slot (see [Stacks over several repositories](#stacks-over-several-repositories)); when `postgres` names a `repo`, an effort runs none of the three and `work reset` refuses |
+| `stack.repos` | key → the name of a folder beside the stack repository (`api: 'shop-api'`). Keys are lowercase letters, digits and `_`, starting with a letter, at most 32; a folder name is one plain name, never a path; two keys may not name one folder |
+| `stack.secrets` | names of the environment variables `work stack up` and `restart` must be given (uppercase letters, digits and `_`, at most 64), never their values. A name workbrokr sets itself or the system needs is refused: `SLOT`, `PROJECT`, `AREA`, `BRANCH`, `WORKTREE`, `LOG_DIR`, `STORYBROKR_HOST`, `MODE`, `COMPOSE_PROJECT_NAME`, `SNAPSHOT_FILE`, `PATH`, `HOME`, and any name starting `PORT_`, `REPO_`, `HELMSMITH_`, `LD_` or `DYLD_` |
+| `stack.browser.{open,allow}` | the service a browser opens (one with a port) and the extra host names it may reach; workbrokr only reports them, in `work stack describe` |
 | `scopes.frontend`, `scopes.backend` | glob templates with `{group}`, `{section}`, `{module}`; a frontend effort holds the first set, a fullstack effort both |
 | `areas.<path>.{module,commons,extraScopes}` | leaves only (`shop/cart`, never `shop` and `shop/cart` together); `module` fills the backend templates; `commons` makes the area cross-cutting |
 | `commons.<name>` | shared paths never held exclusively; a cross-cutting effort write-locks them briefly |
 | `expiry.{slotHours,commonsHours,storybookHours}` | idle expiry per lease kind (12 / 4 / 2) |
 | `archive.{paths,keepDays,keepPerArea}` | what `retire` copies out of the worktree into `.slot-archive/`, and for how long |
+
+A stack over three repositories, in `shop-meta/helmsmith.config.mjs`, with `shop-api` and `shop-web` cloned beside it:
+
+```js
+export default {
+  project: 'shop',
+  baseBranch: 'main',
+  slots: { count: 12, reserved: [0] },
+  ports: { services: { db: { base: 15400 }, api: { base: 8300 }, web: { base: 5300 } } },
+  stack: {
+    repos: { api: 'shop-api', web: 'shop-web' },   // key -> the folder's name beside this repository
+    secrets: ['PAYMENTS_TEST_KEY'],                 // names the caller passes in the environment
+    browser: { open: 'web', allow: [] },            // the service a browser opens; extra hosts it may reach
+  },
+  services: {                                        // key order is start order
+    db:  { repo: 'api', start: 'docker compose up -d db', stop: 'docker compose stop db',
+           health: 'pg_isready -h 127.0.0.1 -p ${PORT_DB}', purge: 'docker compose down -v' },
+    api: { repo: 'api', start: 'pnpm dev', stop: 'true', health: 'curl -fsS http://127.0.0.1:${PORT_API}/health' },
+    web: { repo: 'web', start: 'pnpm dev --port ${PORT_WEB}', stop: 'true',
+           health: 'curl -fsS -o /dev/null http://127.0.0.1:${PORT_WEB}/' },
+  },
+  refresh: [
+    { repo: 'api', when: 'pnpm-lock.yaml', run: 'pnpm install --frozen-lockfile' },
+    { repo: 'web', when: 'pnpm-lock.yaml', run: 'pnpm install --frozen-lockfile' },
+  ],
+  // scopes and areas (both required), commons... as for any project, for the efforts of its own repository
+};
+```
 
 ## Verbs
 
@@ -54,13 +87,76 @@ This writes `helmsmith.config.mjs` (edit the service commands, the scope templat
 - `work status`, `work env`: what is open and the variables it runs with.
 - `work reset --area <area> [--task <slug>]`: a fresh database for an open fullstack or backend effort: stop the app services (never postgres), run `services.postgres.reset`, start them again with their health checks, run `services.postgres.seed`. Refuses without an open effort, without a slot (promote first) or without a reset command.
 - `work finish [--park]`: stop only the pids the lease recorded, bring the Storybook down, release leases, push, leave commons notices; the worktree and branch stay. Its JSON has a `message`, one plain line saying what happened.
-- `work reap [--dry-run]`: the same for expired leases, parking the effort.
+- `work reap [--dry-run]`: the same for expired leases, parking the effort; then, as `work stack reap` does, it stops the project's instances past their idle time and the starts whose command is gone, and frees their slots (their data stays).
 - `work retire --area <area>`: archive, remove the worktree, delete the local branches that are on origin, and run `services.postgres.purge` for the slot the area last held when no effort holds it and its ports are silent (`purgeSkipped` says why otherwise). The only destructive verb; refuses unpushed work. Its JSON has a `message` too.
 - `work retire --worktree <path> [--keep-branch]`: retire one linked worktree of the repository the command stands in, any worktree, with or without a manifest. See [Retiring a worktree by its path](#retiring-a-worktree-by-its-path).
-- `work audit`: dirty or unpushed worktrees, foreign checkouts, aging leases, drift, stale notices, archive size.
-- `work plugin sync <effort|lease> [--cursor <cursor>]`: one page of JSON of every effort or lease in the registry, for a tool that lists what workbrokr holds page by page (a command plugin, such as SmithAgents' workbrokr plugin). See [Listing for another tool](#listing-for-another-tool-work-plugin-sync).
+- `work audit`: dirty or unpushed worktrees, foreign checkouts, aging leases, drift, stale notices, archive size, and instances whose state folder is gone (`instance-orphaned`).
+- `work plugin sync <effort|lease|instance> [--cursor <cursor>]`: one page of JSON of every effort, lease or instance in the registry, for a tool that lists what workbrokr holds page by page (a command plugin, such as SmithAgents' workbrokr plugin). See [Listing for another tool](#listing-for-another-tool-work-plugin-sync).
+- `work stack describe|up|status|touch|restart|down|reap`: one running copy of a project's whole stack, over several repositories, with no effort. See [Stacks over several repositories](#stacks-over-several-repositories).
 
 Exit codes: 0 ok, 2 refused (first stderr line is the reason), 1 error. With `--json`, a failure prints `{ code, message, details }` as stdout's one document and as stderr's line, so a caller reads one stream; a malformed call (an unknown or missing option) is `USAGE`, exit 1. The registry is `$HELMSMITH_HOME/registry.json`, default `~/.cache/helmsmith`, written atomically under a lock.
+
+## Stacks over several repositories
+
+A **stack** is the services a manifest lists, over the repository that holds the manifest (the **stack repository**) and the sibling repositories its `stack.repos` names. An **instance** is one running copy of it, on one leased slot, from one set of folders: a person with clones side by side, or a caller (a daemon, a script) with an agent's copies, runs a whole stack with `work stack`, with no effort, area or branch. A project with one repository needs no `stack.repos`: its services run in the stack repository itself.
+
+- **The manifest is always read from the main checkout** of the folder the command runs in, never from the folders it is handed. `project`, `slots`, `ports` and `services` therefore come from the person's own checkout: an agent's copy whose manifest says something else changes nothing, and a change to the manifest takes effect once it reaches the main checkout. Only the services' own commands run from the instance's folders.
+- **Its folders.** The stack repository's folder is the one the command runs in (an agent's copy of it included). Each sibling is `<the main checkout's parent>/<name>` (`/path/to/shop-api` beside `/path/to/shop-meta`) unless `--repos` maps its key to an absolute folder: `--repos '{"api":"/path/to/copies/shop-api","web":"/path/to/copies/shop-web"}'`, one JSON object, one argument. A key `stack.repos` does not declare, a relative folder or anything but such an object is `USAGE`. So a copy of the stack repository runs with the main checkout's siblings unless `--repos` names the copies.
+- **`REPO_<KEY>`** (`REPO_API`, `REPO_WEB`) holds each repository's folder, in the environment of every command run for the instance and in `env.template`; it is empty in an effort's.
+- **The repositories of one stack share one Compose project per slot** (see [Compose projects](#compose-projects)), so they must not declare the same Compose service or volume name.
+- **An effort skips what is not its own.** `work start` and `promote` start only the services that name no `repo`, with a warning naming each one skipped, and `work start` skips the refresh entries that name one. When `postgres` names one, an effort runs none of its `reset`, `seed` and `purge`, and `work reset` refuses (`MANIFEST_INVALID`): that database is the stack's. A sibling repository's services are `work stack up`'s.
+
+### The verbs
+
+Every verb takes `--json`, runs from inside the stack repository's folder (a copy or the main checkout), and is the project's: an instance's name is unique within its project. A name is letters, digits, `.`, `_` and `-`, starting with a letter or a digit, at most 64; anything else is `USAGE`.
+
+- `work stack describe [--repos <json>] [--json]`: what the stack needs, read from the main checkout. It opens no registry and writes nothing. `{ project, root, mainRoot, repositories: [{ key, name, folder, present }], services: [{ name, repo, portBase }], secrets, browser, snapshots, measures, slots, message }`: `services` in start order, `repo` `null` for the stack repository's own, `secrets` the names only, `browser` `{ open, allow }` or `null`, `snapshots` and `measures` empty in this release. An absent repository is `present: false`, not a refusal.
+- `work stack up --instance <name> [--repos <json>] [--state-dir <dir>] [--idle-hours <h>] [--json]`: start one instance (the steps are below) and print it. A second `up` of a name returns the instance as it is and leases nothing: a running one is touched, a starting one says its step, a stopping one says to start it again once it has stopped. A start or a stop whose command is gone (killed part way) is stopped and cleared first, then started anew. `--idle-hours` is more than 0 and at most 168 (default: the manifest's `expiry.slotHours`).
+- `work stack status [--instance <name>] [--no-probe] [--json]`: the project's instances, or one, as recorded: `{ project, instances, message }`. Each running instance's services are probed once (2 seconds each), unless `--no-probe`; `healthy` is `null` for one not probed. Reading the status is not activity: it does not touch.
+- `work stack touch --instance <name> [--json]`: moves the instance's idle stop to its idle hours from now, and prints it.
+- `work stack restart --instance <name> [--service <name>] [--json]`: stops the instance's services, or the one named, runs the refresh entries of their repositories, starts them again and touches it. An instance that is not running is printed as it is, with a message saying so (exit 0). A failure leaves the other services running and the instance recorded without the service that failed: `RESTART_FAILED`, with `{ instance, service, cause }` in its details (`service` `null` when it failed before any service started, `cause` the failure's own code).
+- `work stack down --instance <name> [--purge] [--json]`: runs each service's stop command in its folder, signals only the processes the instance recorded (each checked by its start time first), and frees the slot. With `--purge`, each service's `purge` then runs for the slot, while it is still held, in the instance's folders (a folder removed since, such as an agent's copy, is the main checkout's own, and the log says so). `{ instance, stopped, slot, purged, purgeSkipped, message }`: `purged` is the slot whose data was removed (else `null`), `purgeSkipped` why a purge asked for did not run (else `null`). An instance that is not running is no error (`stopped: false`); with `--purge`, the slot it last used is still cleared when no one holds it, no one has used it since (checked as the slot is held) and none of its ports answer. While another live command is stopping the instance (another `down`, a reap, or the purge of the slot it last used), a `down` is refused with `INSTANCE_BUSY` and changes nothing; one whose command is gone (killed part way) is taken over and finished. So a `down` killed part way is taken over by the next `down` of its name, which finishes it (its purge included), or cleared by the next `up` of its name, which stops what it recorded and frees the slot without its purge before starting anew, or by a reap once its idle time has passed, which does not purge either. A `down` checks before each purge, and when it frees the slot, that the stop is still its own: once another command has taken it over, it purges no more, frees nothing and fails with `INSTANCE_STOPPING`.
+- `work stack reap [--dry-run] [--json]`: stops the project's instances past their idle time, and the starts whose command is gone, and frees their slots. Their data stays, for the slot's next holder to clear. It never touches an effort, and also drops the records of slot use no slot can have (a slot out of the project's range, a project the registry no longer has). `{ reaped: [{ instance, slot, reason, expiredAt }], dryRun, message }`, `reason` `idle` or `start-died`. `work reap` does the same after its own leases.
+
+`up`, `status`, `touch` and `restart` print an instance as `{ instance, project, state, step, stale, slot, services: [{ name, repo, folder, port, healthy }], root, repos, stateDir, logDir, envFile, idleHours, startedAt, touchedAt, expiresAt, message }`:
+
+```json
+{"instance":"unit-a-branch","project":"shop","state":"running","step":null,"stale":false,"slot":3,"services":[{"name":"db","repo":"api","folder":"/path/to/shop-api","port":15403,"healthy":true},{"name":"api","repo":"api","folder":"/path/to/shop-api","port":8303,"healthy":true},{"name":"web","repo":"web","folder":"/path/to/shop-web","port":5303,"healthy":true}],"root":"/path/to/shop-meta","repos":{"api":"/path/to/shop-api","web":"/path/to/shop-web"},"stateDir":"/path/to/state","logDir":"/path/to/state/logs","envFile":"/path/to/state/.env.slot","idleHours":2,"startedAt":"2026-12-01T08:00:00.000Z","touchedAt":"2026-12-01T08:02:00.000Z","expiresAt":"2026-12-01T10:02:00.000Z","message":"unit-a-branch runs on slot 3: db 15403, api 8303, web 5303."}
+```
+
+`state` is `starting`, `running` or `stopping`; `step` is what a start, restart or stop is doing now, as a sentence (`null` when idle); `stale` says the command doing it is gone, and `work stack up` or `work stack down` recovers it.
+
+### The state folder
+
+`--state-dir` is an absolute folder outside every folder of the stack (`USAGE` otherwise); the default is `$HELMSMITH_HOME/instances/<project>/<instance>` (`~/.cache/helmsmith/instances/...`). It holds the instance's env file (`env.file`), `.slot`, `logs/` (one file per service plus `refresh.log`) and the stamps of its refresh entries. workbrokr writes nothing into any repository's folder for an instance, so a copy stays clean for `git status` and `work retire`. `work audit` reports an instance whose state folder is gone as `instance-orphaned`.
+
+### The steps of `up`
+
+1. **The call is checked,** before anything is leased: the name, `--idle-hours`, every repository's folder (`REPO_MISSING`), `--state-dir`, then the secrets (`SECRET_MISSING`).
+2. **Leasing a slot:** the lowest free slot that is not reserved and whose ports are silent (`NO_FREE_SLOT` when there is none). The instance holds it as a slot lease with no effort.
+3. **Clearing slot `<n>`,** when someone else used the slot last (another instance, or an effort): every service's `purge`, in reverse start order, each in its service's folder, with the slot's environment. Before each purge the `up` checks that the instance is still its own, and the slot is recorded as the instance's only once every purge succeeded, in the same check: a `down` that lands meanwhile stops the purges after the one already running, and the slot's record is left to its next holder. An effort that takes a slot an instance used last clears it the same way first, in the folders the instance ran from (the main checkout's, when they are gone). When that purge fails, the effort's start fails with `SLOT_PURGE_FAILED` (exit 1; details `{ slot, instance, cause }`, `cause` the purge's own code), the slot is freed and its record kept: fix the purge's cause (Docker not running, the stack's secrets not in the environment) and start again, or run `work stack down --instance <name> --purge` from the stack repository.
+4. **Preparing `<folder>`:** each repository's refresh entries, in its own folder, stamped apart in the state folder, so two entries with the same `when` in two repositories each run.
+5. **Starting `<service>`:** each service in manifest order, in its repository's folder, each waiting for its health check.
+
+Then the instance is `running` and its idle stop is its idle hours from now. A failure after the lease stops what it had started (stop commands included) and frees the slot. A `work stack down` that runs meanwhile wins: the `up` stops what it had started and fails with `INSTANCE_STOPPING`. An `up` interrupted by a signal does the same and exits 130; one killed outright leaves a `starting` instance whose command is gone, which the next `up` of its name, a `down` or any reap clears, so no slot is held for ever. A service that detaches (a `docker compose up -d`) can be left running when a `down` lands after it was spawned and before the `up` recorded its pid: the `down` finds no pid to stop, and the `up` backs out by signalling only its own processes. Its busy ports keep the next holder off that slot; stop it by hand (`docker compose -p <project>-s<slot> down`).
+
+### Refusals and failures
+
+Refused, exit 2: `REPO_MISSING` (details `{ key, name, folder }`), `SECRET_MISSING` (`{ missing }`, the names only), `NO_FREE_SLOT`, `INSTANCE_NOT_FOUND` (`status --instance`, `touch` and `restart` of a name the registry does not record), `INSTANCE_STOPPING` (a `down` ran during this `up` or `restart`, `touch` of an instance being stopped, or a `down` whose stop another command took over), `INSTANCE_BUSY` (`restart` while another command is at work on the instance, or `down` while another live command is stopping it; `{ instance, step }`), `MANIFEST_INVALID`. Failed, exit 1: `HEALTH_TIMEOUT` (the last probe output attached, masked), `SERVICE_FAILED`, `RESTART_FAILED`, `MANIFEST_NOT_FOUND`, and `USAGE` for a malformed call (a bad instance name, `--repos` that is not a JSON object of absolute folders or names an unknown key, `--idle-hours` out of range, a relative `--state-dir` or one inside a repository, an unknown `--service`). With `--json`, each prints `{ code, message, details }` on stdout and stderr, as every verb does.
+
+### Compose projects
+
+Every command workbrokr runs for a slot, an effort's or an instance's (services, refresh entries, `purge`, `reset`, `seed`, and `work env`), gets `COMPOSE_PROJECT_NAME=<project>-s<slot>` (`shop-s3`), so Docker Compose keeps each slot's containers, networks and volumes apart. A manifest whose `env.template` sets `COMPOSE_PROJECT_NAME` keeps its own; it must contain `${SLOT}` or `${COMPOSE_PROJECT_NAME}` and render to a Compose project name (lowercase letters, digits, `-` and `_`). A Compose file with a fixed `container_name:` or a fixed host port still collides between slots: workbrokr cannot see it, so give each a slot's variable. An effort's Compose data from before this release sits under the project name Compose gave it then, the folder's name: `docker compose -p <old name> down -v` removes it.
+
+### Secrets for a stack
+
+The manifest names the secrets (`stack.secrets`), never their values. The caller passes them in the environment of `work stack up` and `restart`, which refuse `SECRET_MISSING` when a declared name is absent or empty. Their values reach the stack's commands through the environment only, and are written to no file workbrokr writes (the env file, `.slot`, the registry, `refresh.log`). In everything workbrokr prints or writes itself (its JSON, messages, error details, log lines and `refresh.log`), a value of 8 bytes or more (UTF-8) is masked as `[secret]`, also when it is printed trimmed or word by word (each line and each word of 8 bytes or more). A shorter value is passed in but not masked. `down`, `reap` and an effort's start that clears a slot need no secrets, and mask only the values their own environment holds. A service's own log is the service's: what it prints there is not masked. Give test keys only: every program of the stack gets them, and anything running as you on this machine can read a running program's environment.
+
+## Upgrading from 0.5.0
+
+- **Stop or retire every effort started under 0.5.0 before upgrading.** Two reasons: their stop and purge commands now aim at another Compose project (see [Compose projects](#compose-projects)), and process signatures are now taken in the C locale and UTC, so a process 0.5.0 recorded under another locale or time zone no longer matches and is not signalled.
+- **A slot used under 0.5.0 has no record of who used it last,** so the first `work stack up` on it does not clear it. Compose data from 0.5.0 sits under the folder's own Compose project name, which no instance uses; only data a service keeps outside Compose could be shared that once.
+- **Run one version of `work` per machine.** A 0.5.0 `work` does not know instances: its reap takes an instance's slot lease for an orphan and stops it with no stop commands and no purge, and releases the lease when none of its ports answer (a starting instance's included) or once it is past its expiry, even while it runs.
 
 ## Retiring a worktree by its path
 
@@ -77,19 +173,20 @@ Exit codes: 0 ok, 2 refused (first stderr line is the reason), 1 error. With `--
 
 ## Listing for another tool: `work plugin sync`
 
-`work plugin sync effort` and `work plugin sync lease` print one page of JSON on stdout and nothing else, in the shape of a command plugin's listing:
+`work plugin sync effort`, `work plugin sync lease` and `work plugin sync instance` print one page of JSON on stdout and nothing else, in the shape of a command plugin's listing:
 
 ```json
 {"upserts":[{"id":"eff_7f3a0001","title":"checkout (t-12)","url":"https://example.com/octo/alpha/pull/12","updated_at":"2026-12-01T10:30:00.000Z","version":"<sha256 of the listed record>","fields":{"project":"alpha","area":"checkout","task":"t-12","branch_type":"feature","mode":"fullstack","state":"active","branch":"feature/checkout","worktree":"/path/to/alpha/.claude/worktrees/checkout--t-12","project_root":"/path/to/alpha","pull_request":"https://example.com/octo/alpha/pull/12","started_at":"2026-12-01T08:00:00.000Z"}}],"deletes":[],"next_cursor":null,"done":true,"snapshot_complete":true}
 ```
 
 - **An effort** is one worktree of one area, from `work start` to `work retire`: `project`, `area`, `task`, `branch_type` (the effort's type), `mode`, `state` (`starting`, `active`, `parked`, `finished`), `branch`, `worktree`, `project_root` (the project's root as the registry holds it, listed only when it is the main checkout of the effort's own worktree: the registry keys a root by the project's name, so a second checkout of the same project shares the first's, and an effort there lists none rather than another checkout's), `pull_request` and `started_at`. Its title is `<area>` or `<area> (<task>)`, its url the pull request, its `updated_at` the last activity.
-- **A lease** is a slot, a Storybook instance or a shared area an effort holds: `effort` (its parent), `kind` (`slot`, `storybook`, `commons`), `value` (as text), `ports` (`name=port` tags), `services` (the services it started), `expires_at` and `touched_at`. Its title is `<kind> <value>`, its `updated_at` the last touch.
+- **A lease** is a slot, a Storybook instance or a shared area an effort holds: `effort` (its parent), `kind` (`slot`, `storybook`, `commons`), `value` (as text), `ports` (`name=port` tags), `services` (the services it started), `expires_at` and `touched_at`. Its title is `<kind> <value>`, its `updated_at` the last touch. The slot lease an instance holds is listed too, without `effort`, as it has none.
+- **An instance** is one running copy of a stack (see [Stacks over several repositories](#stacks-over-several-repositories)), listed from the slot lease it holds: its id is `<project>/<instance>`, its title `<instance> (slot <slot>)`, its url `null`, its `updated_at` the last touch, and its fields `project`, `instance`, `state` (`starting`, `running`, `stopping`), `step` (what a start, restart or stop is doing now), `slot`, `ports` (`name=port` tags), `services` (the ones it holds a process for), `root`, `state_dir`, `idle_hours`, `started_at`, `expires_at` and `touched_at`.
 - A field with no value is left out (an effort with no task has no `task`). `version` is a digest of everything listed for the record, so it changes whenever the record does.
 - **Pages.** Records come in id order, at most 500 (and about 4 MiB) a page. A page that is not the last has `done: false` and a `next_cursor`; give it back with `--cursor` for the next page. The last page is `done` and `snapshot_complete` with `next_cursor: null`: the listing was the whole registry. A cursor it does not know (another resource's, or one not of the form `<resource>:<id>`) prints the first page; an older cursor of the same resource lists the records after its id.
 - **What it touches.** Nothing: it needs no project and runs from any folder, reads the registry once without its lock (every write renames a whole file into place), makes no folder (a missing `$HELMSMITH_HOME` is an empty listing), and starts or stops nothing. Besides the registry it reads only each effort's worktree `.git` file and its registration's `commondir` (to check `project_root`); it runs no git.
 - A lone UTF-16 surrogate in a value (only a hand-edited registry holds one) is listed as U+FFFD, since a strict JSON reader refuses the escape JSON would write for it.
-- **Exit codes.** 0 with a page; 2 with `{ code, message, details }` (on stdout, as the one document there instead of a page, and on stderr) for `RESOURCE_UNKNOWN` (neither `effort` nor `lease`) or `CURSOR_INVALID` (a cursor no page could have printed: empty, beginning with `-`, holding a NUL or a line break, over 4 KiB); 1 when the registry does not read.
+- **Exit codes.** 0 with a page; 2 with `{ code, message, details }` (on stdout, as the one document there instead of a page, and on stderr) for `RESOURCE_UNKNOWN` (none of `effort`, `lease` and `instance`) or `CURSOR_INVALID` (a cursor no page could have printed: empty, beginning with `-`, holding a NUL or a line break, over 4 KiB); 1 when the registry does not read.
 - A value that a listing's limits would refuse is cut or left out: a title over 512 characters is cut, at most 50 tags of at most 128 characters are kept, a pull request that is not a plain `http(s)` address and a time that is not RFC 3339 are left out, and a record whose id could not be a cursor, or whose fields are over 64 KiB, is not listed.
 
 ## What this phase does not do yet
@@ -97,7 +194,12 @@ Exit codes: 0 ok, 2 refused (first stderr line is the reason), 1 error. With `--
 - Frontend mode does not lease a Storybook port: storybrokr allocates its own and the lease records the instance id and port.
 - Impact notices are commons-based ("commons auth changed on fix/platform/auth"); an import-graph version is planned.
 - The full-stack runner spawns the manifest's commands itself; `stackbrokr` (a daemon with the same manifest) replaces it in a later phase without changing the manifest.
+- A stack has no seed data snapshots and no measures yet (`work stack describe` lists both empty): they come in a later release. `work stack` has no MCP tools yet: it is a CLI.
 
 ## Security note
 
 The hooks under `.helmsmith/hooks` are tracked files that run on every committer's machine, exactly like husky's. The protected-branch rule is enforced by the scripts themselves (the list is baked in at install time), so it holds in a GUI client or a shell without `workbrokr`; only the commons and scope checks need the binary and are skipped with a warning without it. Review changes to that directory as you would any executable.
+
+An instance's state folder must be absolute and outside every folder of its stack, so nothing workbrokr writes for it lands in a repository; it holds the env file and the logs, written with your usual file permissions. A stack's secrets are names in the manifest and values in the caller's environment only: refused when missing, written to no file workbrokr writes, masked as `[secret]` in what it prints and in `refresh.log` (values of 8 bytes or more), and never masked in a service's own log. Every program of the stack, and anything running as you, can read them, so give test keys only.
+
+Run one version of `work` per machine: an older `work`'s reap does not know instances and can release a starting one's slot.

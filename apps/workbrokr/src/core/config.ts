@@ -6,7 +6,7 @@ import {
   realpathSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { WorkkitError } from './errors.js';
 import { Git } from './git.js';
 import type { Manifest } from './types.js';
@@ -59,6 +59,8 @@ export function slotVars(
     branch?: string;
     worktree?: string;
     logDir?: string;
+    /** stack.repos key → folder, as `REPO_<KEY>` */
+    repos?: Record<string, string>;
   },
 ): Record<string, string> {
   const vars: Record<string, string> = {
@@ -74,11 +76,47 @@ export function slotVars(
     const p = o.ports[service];
     vars[`PORT_${service.toUpperCase()}`] = p === undefined ? '' : String(p);
   }
+  for (const key of Object.keys(m.stack?.repos ?? {}))
+    vars[`REPO_${key.toUpperCase()}`] = o.repos?.[key] ?? '';
   // The storybrokr instance port wins; a manifest that also declares a `storybook`
   // port service supplies the slot-derived fallback through the loop above.
   if (o.storybookPort !== undefined) vars.PORT_STORYBOOK = String(o.storybookPort);
   else if (vars.PORT_STORYBOOK === undefined) vars.PORT_STORYBOOK = '';
+  // each slot is its own Compose project, and with no slot the name is left unset; a template
+  // that names one keeps its own, rendered last so it may build on every variable above, the
+  // default name included
+  if (o.slot === undefined) return vars;
+  vars.COMPOSE_PROJECT_NAME = `${m.project}-s${o.slot}`;
+  const own = m.env.template.COMPOSE_PROJECT_NAME;
+  if (own !== undefined) {
+    const name = renderTemplate(own, vars);
+    // the value is not repeated: it may hold a folder or a branch
+    if (!COMPOSE_PROJECT.test(name))
+      throw new WorkkitError(
+        'MANIFEST_INVALID',
+        `env.template.COMPOSE_PROJECT_NAME does not render to a Compose project name for slot ${o.slot}: lowercase letters, digits, "-" and "_", starting with a letter or digit`,
+        { slot: o.slot },
+      );
+    vars.COMPOSE_PROJECT_NAME = name;
+  }
   return vars;
+}
+
+/** What Compose accepts as a project name. */
+const COMPOSE_PROJECT = /^[a-z0-9][a-z0-9_-]*$/;
+
+/**
+ * The env file's lines: the template rendered, except the Compose project name, which is the one
+ * already derived for a slot and no line at all without one.
+ */
+function envLines(m: Manifest, vars: Record<string, string>, slot: number | undefined): string[] {
+  const lines: string[] = [];
+  for (const [k, v] of Object.entries(m.env.template)) {
+    if (k === 'COMPOSE_PROJECT_NAME') {
+      if (slot !== undefined) lines.push(`${k}=${vars.COMPOSE_PROJECT_NAME}`);
+    } else lines.push(`${k}=${renderTemplate(v, { COMPOSE_PROJECT_NAME: '', ...vars })}`);
+  }
+  return lines;
 }
 
 /**
@@ -118,12 +156,41 @@ export function emitWorktreeConfig(a: EmitConfigArgs): EmittedConfig {
   mkdirSync(logDir, { recursive: true });
   const vars = slotVars(a.m, { ...a, logDir });
   const envFile = join(a.worktree, a.m.env.file);
-  const lines = Object.entries(a.m.env.template).map(([k, v]) => `${k}=${renderTemplate(v, vars)}`);
-  writeFileSync(envFile, `${lines.join('\n')}\n`);
+  writeFileSync(envFile, `${envLines(a.m, vars, a.slot).join('\n')}\n`);
   let slotFile: string | undefined;
   if (a.slot !== undefined) {
     slotFile = join(a.worktree, '.slot');
     writeFileSync(slotFile, `${a.slot}\n`);
   }
   return slotFile ? { envFile, slotFile, logDir, vars } : { envFile, logDir, vars };
+}
+
+export interface EmitInstanceArgs {
+  m: Manifest;
+  stateDir: string;
+  slot: number;
+  ports: Record<string, number>;
+  /** the stack repository's folder: WORKTREE */
+  root: string;
+  /** stack.repos key → folder: REPO_<KEY> */
+  repos: Record<string, string>;
+}
+
+/** The env file and .slot in stateDir, logs in <stateDir>/logs; nothing in any repository; no info/exclude. */
+export function emitInstanceConfig(a: EmitInstanceArgs): EmittedConfig {
+  const logDir = join(a.stateDir, 'logs');
+  mkdirSync(logDir, { recursive: true });
+  const vars = slotVars(a.m, {
+    slot: a.slot,
+    ports: a.ports,
+    worktree: a.root,
+    logDir,
+    repos: a.repos,
+  });
+  const envFile = join(a.stateDir, a.m.env.file);
+  mkdirSync(dirname(envFile), { recursive: true });
+  writeFileSync(envFile, `${envLines(a.m, vars, a.slot).join('\n')}\n`);
+  const slotFile = join(a.stateDir, '.slot');
+  writeFileSync(slotFile, `${a.slot}\n`);
+  return { envFile, slotFile, logDir, vars };
 }

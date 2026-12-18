@@ -13,6 +13,7 @@ import { registerPromote } from './commands/promote.js';
 import { registerReap } from './commands/reap.js';
 import { registerReset } from './commands/reset.js';
 import { registerRetire } from './commands/retire.js';
+import { registerStack } from './commands/stack.js';
 import { registerStart } from './commands/start.js';
 import { registerStatus } from './commands/status.js';
 import { WorkkitError } from './core/index.js';
@@ -21,7 +22,8 @@ import { VERSION } from './version.js';
 const { program } = createCli({
   name: 'work',
   version: VERSION,
-  description: 'Area-based work: start, promote, status, pr, reset, finish, reap, retire, audit.',
+  description:
+    'Area-based work: start, promote, status, pr, reset, finish, reap, retire, audit, stack.',
 });
 
 // Decided from argv before commander parses, so a usage error under --json prints its document
@@ -47,6 +49,7 @@ registerAudit(program);
 registerHook(program);
 registerMcp(program);
 registerPlugin(program);
+registerStack(program);
 
 program.parseAsync(process.argv).catch((err: unknown) => {
   if (err instanceof CommanderError) {

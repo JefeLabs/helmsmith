@@ -13,6 +13,7 @@ import { lockDir, registryFile } from './paths.js';
 import { portsForSlot } from './ports.js';
 import type {
   Effort,
+  InstanceInfo,
   Lease,
   LeaseKind,
   Manifest,
@@ -20,9 +21,64 @@ import type {
   Owner,
   ProjectEntry,
   RegistryFile,
+  SlotUse,
+  StepBy,
 } from './types.js';
 
 export const newId = (prefix: string) => `${prefix}_${randomBytes(4).toString('hex')}`;
+
+/** The `effort` an instance's lease holds in place of an effort id. */
+const INSTANCE_EFFORT_PREFIX = 'instance:';
+export const instanceEffort = (name: string) => `${INSTANCE_EFFORT_PREFIX}${name}`;
+/** The instance an `effort` field names, when it names one. */
+export const instanceNameOf = (effort: string): string | undefined =>
+  effort.startsWith(INSTANCE_EFFORT_PREFIX)
+    ? effort.slice(INSTANCE_EFFORT_PREFIX.length)
+    : undefined;
+export const INSTANCE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/** An instance's idle time is in (0, MAX_IDLE_HOURS] hours. */
+export const MAX_IDLE_HOURS = 168;
+
+/** What `Registry.patchInstanceIf` writes in its one update. */
+export interface InstancePatch {
+  instance?: Partial<Omit<InstanceInfo, 'name'>>;
+  pids?: Record<string, number>;
+  signatures?: Record<string, string>;
+  /** touch the lease: it expires this many hours from now */
+  touchHours?: number;
+  /** the slot's record of use, replacing the (project, slot) entry */
+  slotUse?: SlotUse;
+}
+
+/** The lowest slot of `project` that no lease holds, is not reserved and is not in `exclude`. */
+function freeSlot(
+  r: RegistryFile,
+  project: string,
+  m: Manifest,
+  exclude: Set<number>,
+): number | undefined {
+  const taken = new Set(
+    r.leases.filter((l) => l.project === project && l.kind === 'slot').map((l) => l.value),
+  );
+  const reserved = new Set(m.slots.reserved);
+  for (let n = 0; n < m.slots.count; n++) {
+    if (!taken.has(n) && !reserved.has(n) && !exclude.has(n)) return n;
+  }
+  return undefined;
+}
+
+/** Replaces `use`'s (project, slot) entry in `r`; returns the one it replaced. */
+function putSlotUse(r: RegistryFile, use: SlotUse): SlotUse | undefined {
+  const uses = r.slotsUsed ?? [];
+  const i = uses.findIndex((u) => u.project === use.project && u.slot === use.slot);
+  const replaced = i >= 0 ? uses[i] : undefined;
+  if (i >= 0) uses[i] = use;
+  else uses.push(use);
+  r.slotsUsed = uses;
+  return replaced;
+}
+
+const reservedList = (m: Manifest) => [...new Set(m.slots.reserved)].join(',');
 
 const EMPTY: RegistryFile = { version: 1, projects: {}, leases: [], efforts: [] };
 // The lock is held for microseconds, so anything older than the stale threshold belongs to a
@@ -61,12 +117,15 @@ export function readRegistry(home: string): RegistryFile {
       { file },
     );
   }
+  // a key this build does not know, written by a later one, survives the next write
   return {
+    ...r,
     version: 1,
     projects: r.projects ?? {},
     leases: r.leases ?? [],
     efforts: r.efforts ?? [],
     notices: r.notices ?? [],
+    slotsUsed: r.slotsUsed ?? [],
   };
 }
 
@@ -222,23 +281,11 @@ export class Registry {
     exclude: Set<number> = new Set(),
   ): Lease {
     return this.update((r) => {
-      const taken = new Set(
-        r.leases
-          .filter((l) => l.project === project && l.kind === 'slot')
-          .map((l) => l.value as number),
-      );
-      const reserved = new Set(m.slots.reserved);
-      let slot = -1;
-      for (let n = 0; n < m.slots.count; n++) {
-        if (!taken.has(n) && !reserved.has(n) && !exclude.has(n)) {
-          slot = n;
-          break;
-        }
-      }
-      if (slot < 0) {
+      const slot = freeSlot(r, project, m, exclude);
+      if (slot === undefined) {
         throw new WorkkitError(
           'NO_FREE_SLOT',
-          `no free slot in ${project} (0..${m.slots.count - 1}, reserved ${[...reserved].join(',')}): \`work status\` lists the efforts holding them; \`work finish\` or \`work reap\` frees one`,
+          `no free slot in ${project} (0..${m.slots.count - 1}, reserved ${reservedList(m)}): \`work status\` lists the efforts holding them; \`work finish\` or \`work reap\` frees one`,
         );
       }
       const lease = this.lease(
@@ -252,6 +299,241 @@ export class Registry {
       );
       r.leases.push(lease);
       return lease;
+    });
+  }
+
+  /**
+   * The slot lease of the instance `info.name` in `project`: the one it holds already, or a new
+   * one on the lowest free slot (the same search as an effort's), expiring `info.idleHours` from
+   * now. One read and write, so two calls for one name never lease two slots.
+   */
+  allocateInstance(
+    project: string,
+    m: Manifest,
+    owner: Owner,
+    info: InstanceInfo,
+    exclude: Set<number> = new Set(),
+  ): { lease: Lease; created: boolean } {
+    const hours = info.idleHours;
+    if (!Number.isFinite(hours) || hours <= 0 || hours > MAX_IDLE_HOURS) {
+      throw new WorkkitError(
+        'USAGE',
+        `an instance's idle hours must be more than 0 and at most ${MAX_IDLE_HOURS}; ${String(hours)} is not`,
+        { idleHours: String(hours) },
+      );
+    }
+    return this.update((r) => {
+      const existing = r.leases.find(
+        (l) => l.project === project && l.instance?.name === info.name,
+      );
+      if (existing) return { lease: existing, created: false };
+      const slot = freeSlot(r, project, m, exclude);
+      if (slot === undefined) {
+        throw new WorkkitError(
+          'NO_FREE_SLOT',
+          `no free slot in ${project} (0..${m.slots.count - 1}, reserved ${reservedList(m)}): \`work status\` lists the efforts and instances holding them; \`work stack down\`, \`work finish\` or \`work reap\` frees one`,
+        );
+      }
+      const lease: Lease = {
+        ...this.lease(
+          project,
+          'slot',
+          slot,
+          owner,
+          instanceEffort(info.name),
+          info.idleHours,
+          portsForSlot(m, slot),
+        ),
+        instance: info,
+      };
+      r.leases.push(lease);
+      return { lease, created: true };
+    });
+  }
+
+  instanceLease(project: string, name: string): Lease | undefined {
+    return this.read().leases.find((l) => l.project === project && l.instance?.name === name);
+  }
+
+  instanceLeases(project: string): Lease[] {
+    return this.read().leases.filter((l) => l.project === project && l.instance !== undefined);
+  }
+
+  /** An instance keeps its name: `allocateInstance` relies on one lease per name. */
+  patchInstance(leaseId: string, patch: Partial<Omit<InstanceInfo, 'name'>>): Lease {
+    return this.update((r) => {
+      const l = r.leases.find((x) => x.id === leaseId);
+      if (!l?.instance) throw new WorkkitError('LEASE_NOT_FOUND', `no instance lease ${leaseId}`);
+      l.instance = { ...l.instance, ...patch };
+      return l;
+    });
+  }
+
+  /**
+   * In one read and write, and only while `holds(instance, lease)` is true: sets the instance
+   * fields, pids and signatures given, touches it for `touchHours` and records the slot's use.
+   * Returns the lease, or undefined (nothing written) when the lease is gone or `holds` says no.
+   */
+  patchInstanceIf(
+    leaseId: string,
+    holds: (info: InstanceInfo, lease: Lease) => boolean,
+    patch: InstancePatch,
+  ): Lease | undefined {
+    return this.update((r) => {
+      const l = r.leases.find((x) => x.id === leaseId);
+      if (!l?.instance || !holds(l.instance, l)) return undefined;
+      if (patch.instance) l.instance = { ...l.instance, ...patch.instance };
+      if (patch.pids) l.pids = patch.pids;
+      if (patch.signatures) l.signatures = patch.signatures;
+      if (patch.touchHours !== undefined) this.touchLease(l, patch.touchHours);
+      if (patch.slotUse) putSlotUse(r, patch.slotUse);
+      return l;
+    });
+  }
+
+  /**
+   * Releases an instance's lease in one read and write, only while `holds(instance)` is true, and
+   * with `clearSlotUse` removes its slot's record of use when that record is `clearSlotUse`'s.
+   * Returns whether it did; false (nothing written) when the lease is gone or `holds` says no.
+   */
+  releaseInstanceIf(
+    leaseId: string,
+    holds: (info: InstanceInfo) => boolean,
+    o: { clearSlotUse?: string } = {},
+  ): boolean {
+    return this.update((r) => {
+      const i = r.leases.findIndex((x) => x.id === leaseId);
+      const l = r.leases[i];
+      if (!l?.instance || !holds(l.instance)) return false;
+      r.leases.splice(i, 1);
+      if (o.clearSlotUse !== undefined)
+        r.slotsUsed = (r.slotsUsed ?? []).filter(
+          (u) => !(u.project === l.project && u.slot === l.value && u.by === o.clearSlotUse),
+        );
+      return true;
+    });
+  }
+
+  /**
+   * A lease of `slot` itself for the instance `info.name`, in one read and write, only while the
+   * slot's record of use is still `usedBy`'s. Refused, with nothing written, as `held` when any
+   * lease holds that slot or the instance holds one already, and as `used-since` when the record
+   * names someone else now, or is gone.
+   */
+  holdSlotForInstance(
+    project: string,
+    m: Manifest,
+    owner: Owner,
+    slot: number,
+    info: InstanceInfo,
+    usedBy: string,
+  ): { held: Lease; refused?: undefined } | { held?: undefined; refused: 'held' | 'used-since' } {
+    return this.update((r) => {
+      const taken = r.leases.some(
+        (l) =>
+          l.project === project &&
+          ((l.kind === 'slot' && l.value === slot) || l.instance?.name === info.name),
+      );
+      if (taken) return { refused: 'held' as const };
+      const use = (r.slotsUsed ?? []).find((u) => u.project === project && u.slot === slot);
+      if (use?.by !== usedBy) return { refused: 'used-since' as const };
+      const lease: Lease = {
+        ...this.lease(
+          project,
+          'slot',
+          slot,
+          owner,
+          instanceEffort(info.name),
+          info.idleHours,
+          portsForSlot(m, slot),
+        ),
+        instance: info,
+      };
+      r.leases.push(lease);
+      return { held: lease };
+    });
+  }
+
+  /** Replaces the (project, slot) entry; returns the one it replaced. */
+  recordSlotUse(use: SlotUse): SlotUse | undefined {
+    return this.update((r) => putSlotUse(r, use));
+  }
+
+  slotUse(project: string, slot: number): SlotUse | undefined {
+    return (this.read().slotsUsed ?? []).find((u) => u.project === project && u.slot === slot);
+  }
+
+  /**
+   * Removes, in one read and write, the entries no slot can use: `m.project`'s outside its slots
+   * (0..count-1), and those of a project the registry has no entry for. An entry whose slot a
+   * lease still holds is kept. Returns how many were removed.
+   */
+  pruneSlotUses(m: Manifest): number {
+    return this.update((r) => {
+      const uses = r.slotsUsed ?? [];
+      const leased = (u: SlotUse) =>
+        r.leases.some((l) => l.project === u.project && l.kind === 'slot' && l.value === u.slot);
+      const kept = uses.filter(
+        (u) =>
+          leased(u) ||
+          (Object.hasOwn(r.projects, u.project) &&
+            !(u.project === m.project && (u.slot < 0 || u.slot >= m.slots.count))),
+      );
+      r.slotsUsed = kept;
+      return uses.length - kept.length;
+    });
+  }
+
+  /**
+   * A lease of `slot` itself for `effort`, held by the process `heldBy` only to purge it, in one
+   * read and write, so nothing else takes the slot meanwhile. When a lease holds that slot already,
+   * nothing is written and that lease is returned as `holder`, unless `takeOver(holder)` says it
+   * is a hold whose process is gone: then it is replaced, in the same update.
+   */
+  holdSlot(
+    project: string,
+    m: Manifest,
+    owner: Owner,
+    slot: number,
+    effort: string,
+    heldBy: StepBy,
+    takeOver: (holder: Lease) => boolean = () => false,
+  ): { held: Lease; holder?: undefined } | { held?: undefined; holder: Lease } {
+    return this.update((r) => {
+      const i = r.leases.findIndex(
+        (l) => l.project === project && l.kind === 'slot' && l.value === slot,
+      );
+      if (i >= 0) {
+        const holder = r.leases[i];
+        if (!takeOver(holder)) return { holder };
+        r.leases.splice(i, 1);
+      }
+      const held: Lease = {
+        ...this.lease(
+          project,
+          'slot',
+          slot,
+          owner,
+          effort,
+          m.expiry.slotHours,
+          portsForSlot(m, slot),
+        ),
+        heldBy,
+      };
+      r.leases.push(held);
+      return { held };
+    });
+  }
+
+  /** Removes the (project, slot) entry only when it is `by`'s; true when it did. */
+  clearSlotUse(project: string, slot: number, by: string): boolean {
+    return this.update((r) => {
+      const uses = r.slotsUsed ?? [];
+      const i = uses.findIndex((u) => u.project === project && u.slot === slot && u.by === by);
+      if (i < 0) return false;
+      uses.splice(i, 1);
+      r.slotsUsed = uses;
+      return true;
     });
   }
 
@@ -299,10 +581,14 @@ export class Registry {
     this.update((r) => {
       const l = r.leases.find((x) => x.id === leaseId);
       if (!l) throw new WorkkitError('LEASE_NOT_FOUND', leaseId);
-      const now = this.now();
-      l.touched = now.toISOString();
-      l.expires = new Date(now.getTime() + hours * 3_600_000).toISOString();
+      this.touchLease(l, hours);
     });
+  }
+
+  private touchLease(l: Lease, hours: number): void {
+    const now = this.now();
+    l.touched = now.toISOString();
+    l.expires = new Date(now.getTime() + hours * 3_600_000).toISOString();
   }
 
   patchLease(leaseId: string, patch: Partial<Lease>): void {

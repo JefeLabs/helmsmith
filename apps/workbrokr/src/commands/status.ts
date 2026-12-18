@@ -53,8 +53,10 @@ export function printStatus(r: StatusReport): void {
     console.log('');
     console.log(chalk.bold('KIND       VALUE        OWNER                 AGE   EXPIRES-IN'));
     for (const l of r.leases as Lease[]) {
+      // an instance's slot lease names its instance (KIND already says `slot`)
+      const value = l.instance ? `${l.value} ${l.instance.name}` : String(l.value);
       console.log(
-        `${l.kind.padEnd(10)} ${String(l.value).padEnd(12)} ${l.owner.session.padEnd(21)} ${age(l.created).padEnd(5)} ${expiresIn(l.expires)}`,
+        `${l.kind.padEnd(10)} ${value.padEnd(12)} ${l.owner.session.padEnd(21)} ${age(l.created).padEnd(5)} ${expiresIn(l.expires)}`,
       );
     }
   }

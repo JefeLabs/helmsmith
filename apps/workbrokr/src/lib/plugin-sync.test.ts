@@ -222,6 +222,65 @@ describe('work plugin sync lease: one record per lease', () => {
   });
 });
 
+describe('work plugin sync instance: one record per instance lease', () => {
+  const instanceLease = (step: string | null = null): Lease =>
+    lease({
+      id: 'lease_9a8b0001',
+      project: 'shop',
+      value: 3,
+      ports: { db: 47403, api: 47503, web: 47603 },
+      pids: { db: 4101, api: 4102 },
+      signatures: { db: 'sig-a', api: 'sig-b' },
+      effort: 'instance:unit-a-branch',
+      created: '2026-12-01T08:00:00.000Z',
+      touched: '2026-12-01T08:30:00.000Z',
+      expires: '2026-12-01T10:30:00.000Z',
+      instance: {
+        name: 'unit-a-branch',
+        root: '/path/to/meta',
+        repos: { api: '/path/to/api' },
+        stateDir: '/path/to/state',
+        state: 'running',
+        step,
+        idleHours: 2,
+      },
+    });
+
+  it('instance: one item per instance lease, fields in the contract shape', () => {
+    const reg = registry({ efforts: [], leases: [instanceLease()] });
+    const item = only(syncPage(reg, 'instance', undefined, PAGE_LIMITS, anyRoot));
+    expect(item.id).toBe('shop/unit-a-branch');
+    expect(item.title).toBe('unit-a-branch (slot 3)');
+    expect(item.url).toBeNull();
+    expect(item.updated_at).toBe('2026-12-01T08:30:00.000Z');
+    expect(item.fields).toEqual({
+      project: 'shop',
+      instance: 'unit-a-branch',
+      state: 'running',
+      slot: '3',
+      ports: ['db=47403', 'api=47503', 'web=47603'],
+      services: ['db', 'api'],
+      root: '/path/to/meta',
+      state_dir: '/path/to/state',
+      idle_hours: '2',
+      started_at: '2026-12-01T08:00:00.000Z',
+      expires_at: '2026-12-01T10:30:00.000Z',
+      touched_at: '2026-12-01T08:30:00.000Z',
+    });
+    expect(
+      only(syncPage(reg, 'lease', undefined, PAGE_LIMITS, anyRoot)).fields.effort,
+    ).toBeUndefined();
+    expect(syncPage(reg, 'effort', undefined, PAGE_LIMITS, anyRoot).upserts).toEqual([]);
+  });
+
+  it('lists the step a start is on, after its state, and no lease that is no instance', () => {
+    const reg = registry({ leases: [lease(), instanceLease('starting api')] });
+    const item = only(syncPage(reg, 'instance'));
+    expect(Object.keys(item.fields).slice(0, 4)).toEqual(['project', 'instance', 'state', 'step']);
+    expect(item.fields.step).toBe('starting api');
+  });
+});
+
 describe('version: changes when the listed record does, and only then', () => {
   const versionOf = (r: RegistryFile, kind: 'effort' | 'lease') =>
     only(syncPage(r, kind, undefined, PAGE_LIMITS, anyRoot)).version;
@@ -366,7 +425,10 @@ describe('refusals: exit 2 with a code', () => {
   it('refuses a resource it does not list', () => {
     const err = refusal(() => syncPage(registry(), 'slot'));
     expect(err.code).toBe('RESOURCE_UNKNOWN');
-    expect(err.details).toEqual({ resource: 'slot', resources: ['effort', 'lease'] });
+    expect(err.message).toBe(
+      'work plugin sync lists effort, lease and instance; "slot" is none of them',
+    );
+    expect(err.details).toEqual({ resource: 'slot', resources: ['effort', 'lease', 'instance'] });
     expect(exitCodeFor(err.code)).toBe(2);
   });
 

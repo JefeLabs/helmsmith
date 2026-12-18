@@ -23,6 +23,11 @@ export type ErrorCode =
   | 'UNPUSHED'
   | 'HEALTH_TIMEOUT'
   | 'SERVICE_FAILED'
+  /**
+   * `work stack restart` could not bring a service back: `service` names it (null when it failed
+   * before any service started), `cause` the code of the failure. Exit 1.
+   */
+  | 'RESTART_FAILED'
   | 'STORYBROKR_FAILED'
   | 'GIT_FAILED'
   | 'PUSH_REJECTED'
@@ -66,6 +71,26 @@ export type ErrorCode =
    * still marked, and a rerun finishes once that is fixed. No rule said no: exit 1.
    */
   | 'REMOVAL_FAILED'
+  /** A repository the stack declares is not where it was looked for (beside the main checkout, or --repos). */
+  | 'REPO_MISSING'
+  /** A secret the stack declares is absent or empty in the caller's environment. */
+  | 'SECRET_MISSING'
+  /** No stack instance of that name is recorded. */
+  | 'INSTANCE_NOT_FOUND'
+  /**
+   * A `work stack down` stopped the instance while an up or a restart of it ran (that one stopped
+   * what it had started), a `touch` came while it was being stopped, or another command took over
+   * a down's stop (that down purged no more and freed nothing).
+   */
+  | 'INSTANCE_STOPPING'
+  /** Another command is at work on the instance now: a restart, or a down or a reap stopping it. */
+  | 'INSTANCE_BUSY'
+  /**
+   * An effort's start could not clear what an instance left on the slot it took: `slot`,
+   * `instance` and `cause` (the purge's own code) in its details; the slot is freed, its record
+   * kept. Exit 1.
+   */
+  | 'SLOT_PURGE_FAILED'
   /** A malformed call (an unknown or missing option): the caller's mistake, exit 1 as commander's own. */
   | 'USAGE'
   | 'INTERNAL';
@@ -106,6 +131,11 @@ const REFUSALS = new Set<ErrorCode>([
   'FOLDER_UNWRITABLE',
   'MOUNT_POINT',
   'NAME_NOT_UTF8',
+  'REPO_MISSING',
+  'SECRET_MISSING',
+  'INSTANCE_NOT_FOUND',
+  'INSTANCE_STOPPING',
+  'INSTANCE_BUSY',
 ]);
 
 /** 2 = refused (a rule said no), 1 = something broke. */

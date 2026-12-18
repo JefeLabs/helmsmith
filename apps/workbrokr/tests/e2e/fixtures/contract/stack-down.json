@@ -1,0 +1,8 @@
+{
+  "instance": "unit-b-branch",
+  "stopped": true,
+  "slot": 2,
+  "purged": null,
+  "purgeSkipped": null,
+  "message": "unit-b-branch stopped; slot 2 is free."
+}

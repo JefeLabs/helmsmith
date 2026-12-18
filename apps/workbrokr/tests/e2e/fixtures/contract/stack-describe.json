@@ -1,0 +1,20 @@
+{
+  "project": "shop",
+  "root": "/path/to/copies/shop-meta",
+  "mainRoot": "/path/to/shop-meta",
+  "repositories": [
+    { "key": "api", "name": "shop-api", "folder": "/path/to/shop-api", "present": true },
+    { "key": "web", "name": "shop-web", "folder": "/path/to/shop-web", "present": false }
+  ],
+  "services": [
+    { "name": "db", "repo": "api", "portBase": 47400 },
+    { "name": "api", "repo": "api", "portBase": 47500 },
+    { "name": "web", "repo": "web", "portBase": 47600 }
+  ],
+  "secrets": ["PAYMENTS_TEST_KEY"],
+  "browser": { "open": "web", "allow": [] },
+  "snapshots": [],
+  "measures": [],
+  "slots": { "count": 4, "reserved": [0] },
+  "message": "shop: 3 services over 3 repositories, read from /path/to/shop-meta."
+}

@@ -1,11 +1,11 @@
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { validateManifest } from './manifest.js';
 import { registryFile } from './paths.js';
 import { Registry } from './registry.js';
-import { minimal } from './testing/manifests.js';
+import { minimal, stackManifest } from './testing/manifests.js';
 
 const owner = { session: 's1', pid: 1 };
 
@@ -260,5 +260,151 @@ describe('W13: registry lock liveness', () => {
     r.upsertProject('p', { root: '/p2', ranges: {} });
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(r.project('p')?.root).toBe('/p2');
+  });
+});
+
+describe('instances: slot leases with no effort, and the slots they used', () => {
+  let home: string;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'wk-inst-'));
+  });
+  afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+  it('an instance holds a slot with no effort; a second allocation of its name returns it', () => {
+    const r = Registry.open(home);
+    const m = validateManifest(stackManifest);
+    const info = {
+      name: 'unit-a-branch',
+      root: '/path/to/meta',
+      repos: {},
+      stateDir: '/path/to/state',
+      state: 'starting' as const,
+      step: null,
+      idleHours: 2,
+    };
+    const a = r.allocateInstance('shop', m, owner, info);
+    expect(a).toMatchObject({
+      created: true,
+      lease: {
+        kind: 'slot',
+        value: 1,
+        effort: 'instance:unit-a-branch',
+        ports: { db: 47401, api: 47501, web: 47601 },
+      },
+    });
+    expect(Date.parse(a.lease.expires) - Date.parse(a.lease.created)).toBe(2 * 3_600_000);
+    expect(r.allocateInstance('shop', m, owner, info)).toMatchObject({
+      created: false,
+      lease: { id: a.lease.id },
+    });
+    expect(
+      r.allocateInstance('shop', m, owner, { ...info, name: 'unit-b-branch' }).lease.value,
+    ).toBe(2);
+    expect(r.allocateSlot('shop', m, owner, 'eff_1').value).toBe(3); // one allocator for both
+  });
+
+  it('no free slot for an instance names the instances and `work stack down`', () => {
+    const r = Registry.open(home);
+    const m = validateManifest(stackManifest);
+    const info = {
+      name: 'a',
+      root: '/path/to/meta',
+      repos: {},
+      stateDir: '/path/to/state',
+      state: 'starting' as const,
+      step: null,
+      idleHours: 2,
+    };
+    for (const name of ['a', 'b', 'c']) r.allocateInstance('shop', m, owner, { ...info, name });
+    expect(() => r.allocateInstance('shop', m, owner, { ...info, name: 'd' })).toThrow(
+      'no free slot in shop (0..3, reserved 0): `work status` lists the efforts and instances holding them; `work stack down`, `work finish` or `work reap` frees one',
+    );
+    expect(r.instanceLeases('shop')).toHaveLength(3);
+  });
+
+  it('refuses idle hours that are not a number of hours in (0, 168], and leases nothing', () => {
+    const r = Registry.open(home);
+    const m = validateManifest(stackManifest);
+    const info = {
+      name: 'x',
+      root: '/path/to/meta',
+      repos: {},
+      stateDir: '/path/to/state',
+      state: 'starting' as const,
+      step: null,
+      idleHours: 2,
+    };
+    for (const idleHours of [Number.NaN, Number.POSITIVE_INFINITY, 0, -1, 168.5]) {
+      expect(() => r.allocateInstance('shop', m, owner, { ...info, idleHours })).toThrow(
+        expect.objectContaining({
+          code: 'USAGE',
+          message: `an instance's idle hours must be more than 0 and at most 168; ${String(idleHours)} is not`,
+        }),
+      );
+    }
+    expect(r.read().leases).toEqual([]);
+    expect(r.allocateInstance('shop', m, owner, { ...info, idleHours: 168 }).created).toBe(true);
+    expect(
+      r.allocateInstance('shop', m, owner, { ...info, name: 'y', idleHours: 0.5 }).created,
+    ).toBe(true);
+  });
+
+  it('patchInstance changes only the fields it is given, and refuses a lease that is no instance', () => {
+    const r = Registry.open(home);
+    const m = validateManifest(stackManifest);
+    const info = {
+      name: 'x',
+      root: '/path/to/meta',
+      repos: {},
+      stateDir: '/path/to/state',
+      state: 'starting' as const,
+      step: 'starting db',
+      idleHours: 2,
+    };
+    const { lease } = r.allocateInstance('shop', m, owner, info);
+    const patched = r.patchInstance(lease.id, { state: 'running', step: null });
+    expect(patched.instance).toEqual({ ...info, state: 'running', step: null });
+    expect(r.instanceLease('shop', 'x')?.instance).toEqual(patched.instance);
+    const plain = r.allocateSlot('shop', m, owner, 'eff_1');
+    expect(() => r.patchInstance(plain.id, { state: 'stopping' })).toThrow(/no instance/);
+    expect(() => r.patchInstance('lease_none', { state: 'stopping' })).toThrow(/no instance/);
+    expect(r.instanceLeases('shop').map((l) => l.id)).toEqual([lease.id]);
+  });
+
+  it('slotsUsed: record returns what it replaced; clear removes only its own', () => {
+    const r = Registry.open(home);
+    expect(r.recordSlotUse({ project: 'shop', slot: 1, by: 'eff_1', at: 'T1' })).toBeUndefined();
+    expect(r.recordSlotUse({ project: 'shop', slot: 1, by: 'instance:x', at: 'T2' })).toMatchObject(
+      { by: 'eff_1' },
+    );
+    expect(r.clearSlotUse('shop', 1, 'eff_1')).toBe(false);
+    expect(r.clearSlotUse('shop', 1, 'instance:x')).toBe(true);
+    expect(r.slotUse('shop', 1)).toBeUndefined();
+  });
+
+  it('a registry written by an older build keeps instance leases; unknown top-level keys survive a write', () => {
+    // What this models: a file with a top-level key this build does not know, as a later build
+    // would write it, read and rewritten here; and an instance lease kept whole across a write.
+    // An older build's own handling of such a file is not run here.
+    writeFileSync(
+      registryFile(home),
+      JSON.stringify({ version: 1, projects: {}, leases: [], efforts: [], later: { x: 1 } }),
+    );
+    const r = Registry.open(home);
+    r.upsertProject('shop', { root: '/path/to/meta', ranges: {} });
+    expect(JSON.parse(readFileSync(registryFile(home), 'utf8')).later).toEqual({ x: 1 });
+    expect(r.read().slotsUsed).toEqual([]);
+    const { lease } = r.allocateInstance('shop', validateManifest(stackManifest), owner, {
+      name: 'x',
+      root: '/path/to/meta',
+      repos: { api: '/path/to/api' },
+      stateDir: '/path/to/state',
+      state: 'running',
+      step: null,
+      idleHours: 1,
+    });
+    r.upsertProject('shop', { root: '/path/to/meta2', ranges: {} });
+    expect(r.instanceLease('shop', 'x')).toEqual(lease);
+    expect(r.instanceLeases('shop').map((l) => l.id)).toEqual([lease.id]);
   });
 });

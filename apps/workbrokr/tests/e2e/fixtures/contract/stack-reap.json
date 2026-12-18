@@ -1,0 +1,12 @@
+{
+  "reaped": [
+    {
+      "instance": "unit-a-branch",
+      "slot": 3,
+      "reason": "start-died",
+      "expiredAt": "2026-12-01T08:30:00.000Z"
+    }
+  ],
+  "dryRun": true,
+  "message": "Would stop 1 idle instance(s): unit-a-branch."
+}

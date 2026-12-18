@@ -1,0 +1,29 @@
+{
+  "upserts": [
+    {
+      "id": "shop/unit-a-branch",
+      "title": "unit-a-branch (slot 3)",
+      "url": null,
+      "updated_at": "2026-12-01T08:30:00Z",
+      "version": "2026-12-01T10:30:00Z",
+      "fields": {
+        "project": "shop",
+        "instance": "unit-a-branch",
+        "state": "running",
+        "slot": "3",
+        "ports": ["db=47403", "api=47503", "web=47603"],
+        "services": ["db", "api"],
+        "root": "/path/to/meta",
+        "state_dir": "/path/to/state",
+        "idle_hours": "2",
+        "started_at": "2026-12-01T08:00:00Z",
+        "expires_at": "2026-12-01T10:30:00Z",
+        "touched_at": "2026-12-01T08:30:00Z"
+      }
+    }
+  ],
+  "deletes": [],
+  "next_cursor": null,
+  "done": true,
+  "snapshot_complete": true
+}
