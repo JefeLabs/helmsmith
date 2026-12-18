@@ -17,12 +17,12 @@ use helmsmith_protocol::program::{ContainerEngineStatus, EngineState, ImageState
 
 use tokio_util::sync::CancellationToken;
 
-use super::call::{call, call_with_input, CallFailed, Called, Input, CALL_TIMEOUT, REMOVE_TIMEOUT};
+use super::call::{call, call_with_input, CallFailed, Called, Input, CALL_TIMEOUT};
 use super::check::{check_engine, EngineAnswer, BUILT_IMAGE, CHECK_TIMEOUT, OUTPUT_MAX};
 use super::container::{
     home_label, id12_of, ps_args, rm_args, volume_ls_args, volume_rm_args, ContainerNames, InFlight,
 };
-use super::guard::ContainerGuard;
+use super::guard::{ContainerGuard, REMOVE_TIMEOUT};
 use super::image::{
     build_args, build_failed, BUILD_LINE_MAX, BUILD_NOT_IN_TIME, BUILD_SAID_NOTHING, BUILD_TIMEOUT,
     DOCKERFILE,

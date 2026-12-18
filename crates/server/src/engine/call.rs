@@ -20,8 +20,6 @@ use crate::child_env::{set_engine_env_with, GroupKiller};
 
 /// The time a short call (a volume, `ps`, `rm -f`) has.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(10);
-/// The time the guard's and the stop path's `rm -f` have.
-pub const REMOVE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The time the close's and Deliver's status call has.
 pub const STATUS_TIMEOUT: Duration = Duration::from_secs(20);
 /// The time a push has.

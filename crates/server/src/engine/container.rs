@@ -22,7 +22,7 @@ use helmsmith_protocol::intent::{
 use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 
-use super::call::REMOVE_TIMEOUT;
+use super::guard::REMOVE_TIMEOUT;
 use crate::git::CREDENTIAL_HELPER;
 
 /// Where a container's work is: its volume `sa-<id12>-work` is mounted here.
