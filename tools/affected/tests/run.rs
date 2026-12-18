@@ -270,8 +270,9 @@ fn the_helpers_builds_are_test_support_s_own_word_for_word() {
     // The run builds what `daemon_bin()` and `fake_ssh_bin()` build, with
     // the same package, binary, features and profile, so their calls in the
     // tests find each binary built and compile nothing.
-    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../test-support/src/lib.rs");
-    let source = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("reading {file}: {e}"));
+    let path = helmsmith_test_support::repo_root().join("tools/test-support/src/lib.rs");
+    let file = path.display();
+    let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("reading {file}: {e}"));
     let builds = cargo_builds_in(&source);
     assert_eq!(
         builds.len(),
