@@ -1,0 +1,167 @@
+//! Words more than one part of the app says: the connection's sentences, a
+//! repository's short name, and what a failed command or add says.
+
+use std::path::Path;
+
+use helmsmith_client::ClientError;
+
+use super::link_types::LinkError;
+
+/// The banner's hint when the link stopped because no daemon is installed
+/// on the other machine, or the one there cannot be used (W4).
+pub const NOT_INSTALLED_HINT: &str =
+    "Upgrade… on this runtime's row, on the Workspaces page, puts \
+                                      this app's daemon there, after asking.";
+/// The banner's hint when the link stopped because the daemon on the other
+/// machine is older than this app's (W4).
+pub const OLDER_HINT: &str =
+    "Upgrade… on this runtime's row, on the Workspaces page, replaces it, after asking.";
+
+/// What the banner and the status bar say when a daemon of another version
+/// runs: the link keeps retrying, but only quitting that daemon helps.
+pub fn version_mismatch_text(running: &str, expected: &str) -> String {
+    format!(
+        "A different SmithAgents daemon version is running ({running}; this app needs \
+         {expected}). Quit it to continue."
+    )
+}
+
+/// A repository's short name: the last component of its path, or the whole
+/// path when it has none (such as `/`).
+pub fn repo_title(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// What a failed command says when the daemon cannot be reached.
+pub const NOT_CONNECTED_TEXT: &str = "Not connected to the daemon";
+/// What the New agent button says when there is no repository.
+pub const NEED_REPO_TEXT: &str = "Add a source repository first";
+
+/// What a failed command says when the request never got an answer (the
+/// connection failed or broke). The error itself is not shown: it is
+/// transport detail.
+pub const DAEMON_UNREACHABLE_TEXT: &str = "Could not reach the daemon";
+
+/// What a failed upload says when a local file to send could not be opened
+/// (nothing was sent).
+pub const FILE_UNREADABLE_TEXT: &str = "A file to upload could not be opened";
+
+/// A failed add, or a failed switch of a repository's source control, as
+/// one line under the path field or in the repository's row.
+///
+/// A daemon answer with a known code reads as our own sentence (the daemon's
+/// messages carry its internal `git: ` / `store: ` prefixes, see
+/// [`repo_code_text`]). Any other answer shows the daemon's message without
+/// that prefix, first letter capitalized, on one line. A connection or
+/// transport failure reads as a generic line. Nothing here prints a request
+/// (so never a token).
+pub fn repo_error_text(error: &LinkError) -> String {
+    match error {
+        LinkError::NotConnected => NOT_CONNECTED_TEXT.to_owned(),
+        LinkError::Stopped => "The daemon link has stopped".to_owned(),
+        LinkError::Client(ClientError::Api { code, message, .. }) => match repo_code_text(code) {
+            Some(text) => text.to_owned(),
+            None => daemon_message_text(message),
+        },
+        LinkError::Client(
+            ClientError::Timeout
+            | ClientError::Connect(_)
+            | ClientError::Transport(_)
+            | ClientError::Decode { .. }
+            | ClientError::ResponseTooLarge { .. }
+            | ClientError::WebSocket(_)
+            | ClientError::EventsHandshakeTooLarge
+            | ClientError::InvalidPathSegment,
+        ) => DAEMON_UNREACHABLE_TEXT.to_owned(),
+        LinkError::Client(ClientError::File { .. }) => FILE_UNREADABLE_TEXT.to_owned(),
+    }
+}
+
+/// Our sentence for a daemon error code an add, a switch of source control
+/// or a choice of the meta repository can answer with. The codes and the
+/// messages they replace are the daemon's (`crates/server/src/api.rs`,
+/// `service.rs`, `git.rs`, `store.rs`); the daemon's own sentence is never
+/// shown for these:
+///
+/// | code | daemon message, or what it answers |
+/// |---|---|
+/// | `path_not_found` | `git: no directory at <path>` |
+/// | `not_a_git_repo` | `git: not a git repository` |
+/// | `bare_repo` | `git: bare repositories are not supported` |
+/// | `no_default_branch` | `git: could not determine the default branch` |
+/// | `repo_exists` | `store: a repo with this path already exists` |
+/// | `folder_busy` | another agent of the plain folder is in a turn |
+/// | `repo_in_use` | the repository is in use by an agent that is not closed or an intent that is not resolved |
+/// | `repo_overlaps` | a plain folder would contain or lie in another repository's, or the daemon's home |
+/// | `repo_has_feedback_intents` | a Feedback intent of it is not Resolved |
+/// | `needs_source_control` | the repository is a plain folder |
+/// | `git_not_installed` | git cannot run |
+/// | `git_identity_missing` | a new repository's first commit has no author |
+/// | `folder_not_empty` | a new repository's folder holds something |
+/// | `not_repo_root` | the folder is a subfolder of a git repository |
+/// | `sandbox_folder_refused` | an agent in a sandbox works in a folder that holds the repository's git folder (the daemon's own sentence, which says what to close, is shown as it is) |
+fn repo_code_text(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "path_not_found" => "No directory at that path.",
+        "not_a_git_repo" => "That directory is not a git repository.",
+        "bare_repo" => "Bare repositories are not supported.",
+        "no_default_branch" => "Could not determine the repository's default branch.",
+        "repo_exists" => "That repository is already added.",
+        "folder_busy" => FOLDER_BUSY_TEXT,
+        "repo_in_use" => "Close the agents and resolve the intents that use this repository first.",
+        "repo_overlaps" => {
+            "That folder overlaps another repository of this runtime, or SmithAgents' own folder."
+        }
+        "repo_has_feedback_intents" => "Resolve this repository's feedback intents first.",
+        "needs_source_control" => "That needs a repository with source control.",
+        "git_not_installed" => "git is not installed.",
+        "git_identity_missing" => {
+            "git has no name and email to commit with. Set them, then try again."
+        }
+        "folder_not_empty" => {
+            "A new repository needs a folder that is empty or does not exist yet."
+        }
+        "not_repo_root" => {
+            "That folder is inside a git repository. Add the repository's own folder."
+        }
+        _ => return None,
+    })
+}
+
+/// What a message refused with `folder_busy` says: one agent works in a plain
+/// folder at a time.
+pub const FOLDER_BUSY_TEXT: &str = "Another agent is working in this folder.";
+
+/// What an add without its own sentence says when the daemon's message is
+/// blank (or only a prefix).
+pub const REPO_ADD_FAILED_TEXT: &str = "The daemon could not add the repository.";
+
+/// The daemon's message for display: one line, without the daemon's
+/// internal `git: ` or `store: ` prefix, first letter capitalized.
+fn daemon_message_text(message: &str) -> String {
+    let message = one_line(message);
+    let message = ["git:", "store:"]
+        .iter()
+        .find_map(|prefix| message.strip_prefix(prefix))
+        .map_or(message.as_str(), str::trim_start);
+    if message.is_empty() {
+        REPO_ADD_FAILED_TEXT.to_owned()
+    } else {
+        capitalized(message)
+    }
+}
+
+pub(crate) fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub(crate) fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
