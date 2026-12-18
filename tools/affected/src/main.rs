@@ -3,10 +3,15 @@
 //! its verdict plans and judges clippy's counted warnings against the
 //! baselines. It builds once, `cargo test --workspace --no-run`, with the
 //! workspace's own features, and runs the selected test executables from
-//! that build itself, as `cargo test` would run them.
+//! that build itself, as `cargo test` would run them: `--jobs` of them side
+//! by side (4 unless it says), the longest a run before recorded first,
+//! each one's output held back and printed whole when it ends. `--jobs 1`
+//! runs them one after another in the build's order, their output not held
+//! back. `run --all` checks every crate, whatever changed.
 //!
 //! `affected print --base <rev> [--layout-changes full|affected]`
-//! `affected run --base <rev> --baselines <file> [--layout-changes …] [--write-baselines]`
+//! `affected run --base <rev> --baselines <file> [--layout-changes …] [--write-baselines] [--jobs <n>]`
+//! `affected run --all --baselines <file> [--jobs <n>]`
 //! `affected judge --clippy-log <file> --baselines <file> --base <rev> [--write-baselines]`
 //!
 //! `run` exits 0 when clean, 1 when a command failed or a lint count rose,
@@ -18,18 +23,20 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::time::Instant;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 use affected::{
     baselines_text, carried_baselines, changed_files, chosen_tests, config_env, counts_by_crate,
-    dylib_search_path, gone_crates, judge, moved_crates, package_name, packages_from_metadata,
-    parse_args, plan_commands, read_baselines, read_build, read_config, renamed_files,
-    renamed_in_place, test_environment, updated_baselines, verdict, workspace_from_metadata,
-    workspace_members, Action, Args, Baselines, Built, Change, CommandLine, RunEnv, Step,
-    TestSelection, Verdict, Workspace, DYLIB_VAR, EXIT_CLEAN, EXIT_FAILED, EXIT_FULL, EXIT_TOOL,
-    NO_CRATE, USAGE,
+    dylib_search_path, every_crate, gone_crates, judge, longest_first, moved_crates, package_name,
+    packages_from_metadata, parse_args, plan_commands, read_baselines, read_build, read_config,
+    renamed_files, renamed_in_place, side_by_side, test_environment, updated_baselines, verdict,
+    workspace_from_metadata, workspace_members, Action, Args, Baselines, Built, Change,
+    CommandLine, PackageEnv, RunEnv, Step, TestRun, TestSelection, Timings, Verdict, Workspace,
+    DYLIB_VAR, EXIT_CLEAN, EXIT_FAILED, EXIT_FULL, EXIT_TOOL, NO_CRATE, TIMINGS_FILE, USAGE,
 };
 
 /// The check's config, from the repository's root.
@@ -41,6 +48,11 @@ const LAYOUT_FILES: [&str; 2] = ["Cargo.toml", "Cargo.lock"];
 /// The cargo config whose `[env]` cargo gives every program it runs, from
 /// Cargo's root.
 const CARGO_CONFIG: &str = ".cargo/config.toml";
+
+/// How long a run waits, after a test executable ended, for the end of its
+/// held-back output: a process it started and left running may hold it
+/// open.
+const OUTPUT_GRACE: Duration = Duration::from_secs(5);
 
 /// The Cargo workspace as `cargo metadata` gave it.
 struct Cargo {
@@ -90,13 +102,18 @@ fn check(args: &Args) -> Result<u8, String> {
         Action::Print => None,
     };
     let config = read_config(&read(&root.join(CONFIG))?).map_err(|e| e.to_string())?;
-    let changes = changes(&args.base)?;
-    println!(
-        "affected: {} changed files from {} to HEAD",
-        changes.len(),
-        args.base
-    );
-    let verdict = verdict(ws, &config, &changes, args.layout);
+    let verdict = if args.all {
+        println!("affected: every crate, whatever changed (--all)");
+        every_crate(ws)
+    } else {
+        let changes = changes(&args.base)?;
+        println!(
+            "affected: {} changed files from {} to HEAD",
+            changes.len(),
+            args.base
+        );
+        verdict(ws, &config, &changes, args.layout)
+    };
     let selected = match &verdict {
         Verdict::Full(reason) => {
             println!("FULL CHECK NEEDED: {reason}");
@@ -188,7 +205,7 @@ fn run(
                 }
                 code
             }
-            Step::Tests(selection) => run_tests(selection, built.as_ref(), cargo)?,
+            Step::Tests(selection) => run_tests(selection, built.as_ref(), cargo, args.jobs)?,
             Step::Lint(command) => {
                 let (code, log) = captured(command, root)?;
                 eprint!("{log}");
@@ -228,14 +245,18 @@ fn run(
     Ok(EXIT_CLEAN)
 }
 
-/// Runs the selected test executables of the build one after another, each
-/// in its package's folder with what `cargo test` would give it, all of them
-/// whatever fails; then names each failure again. Its exit code: 1 when one
+/// Runs the selected test executables of the build, each in its package's
+/// folder with what `cargo test` would give it, all of them whatever fails:
+/// `jobs` side by side, the longest a run before recorded first, each one's
+/// output printed whole when it ends; or, at one job, one after another in
+/// the build's order, their output not held back. Then it records each
+/// one's time and names each failure again. Its exit code: 1 when one
 /// failed or was not built, else 0.
 fn run_tests(
     selection: &TestSelection,
     built: Option<&Built>,
     cargo: &Cargo,
+    jobs: usize,
 ) -> Result<i32, String> {
     let Some(built) = built else {
         println!("test FAILED, not run: the build failed, so no test executable ran");
@@ -244,47 +265,53 @@ fn run_tests(
     let chosen = chosen_tests(selection, built);
     let packages = packages_from_metadata(&cargo.metadata).map_err(|e| e.to_string())?;
     let shared = run_env(built, cargo)?;
-    let mut failures = Vec::new();
-    for run in &chosen.runs {
-        let test = &run.executable;
-        let package = packages
-            .get(&test.package)
-            .ok_or_else(|| format!("cargo metadata has no package {}", test.package))?;
-        let dir = package.manifest_path.parent().unwrap_or(&cargo.root);
-        let bins = built.bins.get(&test.package).map_or(&[][..], Vec::as_slice);
-        let shown = test.path.strip_prefix(&cargo.root).unwrap_or(&test.path);
-        println!(
-            "$ {} {} {}: {} {}",
-            test.package,
-            test.kind,
-            test.name,
-            shown.display(),
-            run.filters.join(" ")
+    let ready = chosen
+        .runs
+        .iter()
+        .map(|run| ready(run, &packages, built, &shared, cargo))
+        .collect::<Result<Vec<Ready>, String>>()?;
+    let timings_file = cargo.target.join(TIMINGS_FILE);
+    let mut timings = std::fs::read_to_string(&timings_file)
+        .map(|text| Timings::read(&text))
+        .unwrap_or_default();
+    let mut codes = vec![-1; ready.len()];
+    if jobs == 1 {
+        for (index, test) in ready.iter().enumerate() {
+            println!("{}", test.header);
+            let started = Instant::now();
+            codes[index] = inherited_test(test);
+            let seconds = started.elapsed().as_secs_f64();
+            println!("test executable exit {} ({seconds:.1} s)", codes[index]);
+            timings.record(test.run, seconds);
+        }
+    } else {
+        let order = longest_first(&chosen.runs, &timings);
+        let ordered: Vec<&Ready> = order.iter().map(|&index| &ready[index]).collect();
+        side_by_side(
+            jobs,
+            &ordered,
+            |test| captured_test(test),
+            |position, ran| {
+                let index = order[position];
+                print!("{}", ran.block(&ready[index].header));
+                timings.record(ready[index].run, ran.seconds);
+                codes[index] = ran.code;
+            },
         );
-        let started = Instant::now();
-        let code = match Command::new(&test.path)
-            .args(&run.filters)
-            .current_dir(dir)
-            .envs(test_environment(package, test, bins, &shared))
-            .status()
-        {
-            Ok(status) => status.code().unwrap_or(-1),
-            Err(e) => {
-                println!("{} could not start: {e}", test.path.display());
-                -1
-            }
-        };
-        println!(
-            "test executable exit {code} ({:.1} s)",
-            started.elapsed().as_secs_f64()
-        );
-        if code != 0 {
-            failures.push(format!(
+    }
+    write_timings(&timings_file, &timings);
+    let mut failures: Vec<String> = ready
+        .iter()
+        .zip(&codes)
+        .filter(|(_, code)| **code != 0)
+        .map(|(test, code)| {
+            let test = &test.run.executable;
+            format!(
                 "test executable {} {} {} FAILED (exit {code})",
                 test.package, test.kind, test.name
-            ));
-        }
-    }
+            )
+        })
+        .collect();
     failures.extend(
         chosen
             .missing
@@ -300,6 +327,183 @@ fn run_tests(
         println!("{failure}");
     }
     Ok(i32::from(!failures.is_empty()))
+}
+
+/// One test executable ready to run: the run, its package's folder, what
+/// it is given, and the line that names it.
+struct Ready<'a> {
+    run: &'a TestRun,
+    dir: PathBuf,
+    envs: Vec<(String, OsString)>,
+    header: String,
+}
+
+fn ready<'a>(
+    run: &'a TestRun,
+    packages: &BTreeMap<String, PackageEnv>,
+    built: &Built,
+    shared: &RunEnv,
+    cargo: &Cargo,
+) -> Result<Ready<'a>, String> {
+    let test = &run.executable;
+    let package = packages
+        .get(&test.package)
+        .ok_or_else(|| format!("cargo metadata has no package {}", test.package))?;
+    let dir = package
+        .manifest_path
+        .parent()
+        .unwrap_or(&cargo.root)
+        .to_path_buf();
+    let bins = built.bins.get(&test.package).map_or(&[][..], Vec::as_slice);
+    let shown = test.path.strip_prefix(&cargo.root).unwrap_or(&test.path);
+    Ok(Ready {
+        run,
+        dir,
+        envs: test_environment(package, test, bins, shared),
+        header: format!(
+            "$ {} {} {}: {} {}",
+            test.package,
+            test.kind,
+            test.name,
+            shown.display(),
+            run.filters.join(" ")
+        ),
+    })
+}
+
+fn test_command(test: &Ready) -> Command {
+    let mut command = Command::new(&test.run.executable.path);
+    command
+        .args(&test.run.filters)
+        .current_dir(&test.dir)
+        .envs(test.envs.iter().map(|(name, value)| (name, value)));
+    command
+}
+
+/// Runs a test executable with this process's output; its exit code, -1
+/// when a signal ended it or it could not start.
+fn inherited_test(test: &Ready) -> i32 {
+    match test_command(test).status() {
+        Ok(status) => status.code().unwrap_or(-1),
+        Err(e) => {
+            println!(
+                "{} could not start: {e}",
+                test.run.executable.path.display()
+            );
+            -1
+        }
+    }
+}
+
+/// A test executable's run with its output held back.
+struct Ran {
+    /// Its exit code; -1 when a signal ended it or it could not start.
+    code: i32,
+    /// Both its streams, as it wrote them, through one pipe.
+    output: Vec<u8>,
+    /// What the run adds: it could not start, or its output stayed open.
+    note: Option<String>,
+    seconds: f64,
+}
+
+impl Ran {
+    /// The whole block printed for it: the line that names it, its output,
+    /// the run's note, and its exit with its seconds.
+    fn block(&self, header: &str) -> String {
+        let mut output = String::from_utf8_lossy(&self.output).into_owned();
+        if !output.is_empty() && !output.ends_with('\n') {
+            output.push('\n');
+        }
+        let note = self
+            .note
+            .as_ref()
+            .map_or_else(String::new, |note| format!("{note}\n"));
+        format!(
+            "{header}\n{output}{note}test executable exit {} ({:.1} s)\n",
+            self.code, self.seconds
+        )
+    }
+}
+
+/// Runs a test executable with both its streams held back in one pipe, so
+/// they keep the order it wrote them in. After it ends, the run waits at
+/// most [`OUTPUT_GRACE`] for the pipe's end: a process it left running may
+/// hold it open, and is not waited for.
+fn captured_test(test: &Ready) -> Ran {
+    let started = Instant::now();
+    let (code, output, note) = match held_back(test) {
+        Ok(ran) => ran,
+        Err(e) => (
+            -1,
+            Vec::new(),
+            Some(format!(
+                "{} could not start: {e}",
+                test.run.executable.path.display()
+            )),
+        ),
+    };
+    Ran {
+        code,
+        output,
+        note,
+        seconds: started.elapsed().as_secs_f64(),
+    }
+}
+
+fn held_back(test: &Ready) -> std::io::Result<(i32, Vec<u8>, Option<String>)> {
+    let (mut reader, writer) = std::io::pipe()?;
+    let mut child = {
+        let mut command = test_command(test);
+        command.stdout(writer.try_clone()?).stderr(writer);
+        command.spawn()?
+        // The command, and with it this process's ends of the pipe, is
+        // dropped here: the pipe ends when the test's own ends close.
+    };
+    let (chunks, received) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buffer = [0; 8192];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => {
+                    if chunks.send(buffer[..read].to_vec()).is_err() {
+                        break;
+                    }
+                }
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+    });
+    let code = child.wait()?.code().unwrap_or(-1);
+    let mut output = Vec::new();
+    let deadline = Instant::now() + OUTPUT_GRACE;
+    let note = loop {
+        match received.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(chunk) => output.extend(chunk),
+            Err(RecvTimeoutError::Disconnected) => break None,
+            Err(RecvTimeoutError::Timeout) => {
+                break Some(format!(
+                    "its output was still open {} s after it ended: a process it started \
+                     holds it, and what that prints is not shown",
+                    OUTPUT_GRACE.as_secs()
+                ))
+            }
+        }
+    };
+    Ok((code, output, note))
+}
+
+/// Writes the timings for the next run. The run does not depend on them:
+/// a failure is said, never a failure of the run.
+fn write_timings(file: &Path, timings: &Timings) {
+    let written = file
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(file, timings.text()));
+    if let Err(e) = written {
+        println!("test timings not written to {}: {e}", file.display());
+    }
 }
 
 /// What every test gets alike: the cargo that runs the check, the library

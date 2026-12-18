@@ -9,8 +9,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use affected::{
-    crates_missing_an_edge, plan_commands, read_config, verdict, workspace_from_metadata, Change,
-    Config, CrateInfo, FullReason, LayoutRule, Step, TestTarget, Verdict, Workspace,
+    crates_missing_an_edge, every_crate, plan_commands, read_config, verdict,
+    workspace_from_metadata, Change, Config, CrateInfo, FullReason, LayoutRule, Step, TestTarget,
+    Verdict, Workspace,
 };
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
@@ -956,4 +957,50 @@ fn a_manifest_selects_the_crates_it_turns_a_feature_on_for() {
     assert!(!repo_selects("crates/plugin-protocol/src/lib.rs").contains("helmsmith-plugin-sdk"));
     // `features = ["schema"]` on a dependency does too.
     assert!(repo_selects("tools/contractgen/Cargo.toml").contains("helmsmith-protocol"));
+}
+
+#[test]
+fn the_design_tokens_select_the_theme_generator() {
+    // The full check runs `themegen check`; an affected run does not, so a
+    // token change must select themegen, whose own test checks that the
+    // generated files are current. It is selected through helmsmith-theme
+    // today; the reader names it too, so it stays selected if that
+    // dependency goes.
+    let config = repo_config();
+    let readers = config
+        .readers
+        .iter()
+        .find(|(pattern, _)| pattern == "design/tokens/**")
+        .map(|(_, readers)| readers.clone())
+        .unwrap_or_default();
+    assert!(
+        readers.iter().any(|reader| reader == "themegen"),
+        "{readers:?}"
+    );
+    let selected = repo_selects("design/tokens/themes/smith-dark.json");
+    for reader in ["themegen", "helmsmith-protocol", "helmsmith-theme"] {
+        assert!(selected.contains(reader), "{reader}: {selected:?}");
+    }
+}
+
+#[test]
+fn a_run_of_every_crate_selects_every_package_in_the_metadata() {
+    let ws = repo();
+    let all: BTreeSet<String> = ws.crates.iter().map(|krate| krate.name.clone()).collect();
+    assert!(all.len() > 20, "{all:?}");
+    assert_eq!(every_crate(&ws), Verdict::Crates(all));
+    assert_eq!(
+        every_crate(&shop()),
+        Verdict::Crates(set([
+            "shop-app",
+            "shop-cli",
+            "shop-fake",
+            "shop-model",
+            "shop-service"
+        ]))
+    );
+    assert_eq!(
+        every_crate(&Workspace { crates: Vec::new() }),
+        Verdict::Nothing
+    );
 }

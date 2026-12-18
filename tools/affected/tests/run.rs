@@ -12,7 +12,7 @@ use affected::{
     moved_crates, package_name, parse_args, plan_commands, read_baselines, read_config,
     renamed_files, renamed_in_place, updated_baselines, workspace_from_metadata, workspace_members,
     Action, AffectedError, Args, Baselines, CommandLine, Config, FullReason, LayoutRule, Step,
-    TestSelection, TestTarget, Verdict, Workspace, NO_CRATE,
+    TestSelection, TestTarget, Verdict, Workspace, DEFAULT_JOBS, NO_CRATE,
 };
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
@@ -538,6 +538,8 @@ fn the_arguments_are_read() {
             baselines: None,
             clippy_log: None,
             write_baselines: false,
+            all: false,
+            jobs: DEFAULT_JOBS,
         })
     );
     assert_eq!(
@@ -549,6 +551,8 @@ fn the_arguments_are_read() {
             baselines: Some(PathBuf::from("/path/to/b.toml")),
             clippy_log: None,
             write_baselines: true,
+            all: false,
+            jobs: DEFAULT_JOBS,
         })
     );
     assert_eq!(
@@ -560,6 +564,8 @@ fn the_arguments_are_read() {
             baselines: Some(PathBuf::from("/path/to/b.toml")),
             clippy_log: Some(PathBuf::from("/path/to/c.log")),
             write_baselines: false,
+            all: false,
+            jobs: DEFAULT_JOBS,
         })
     );
     assert!(args("judge --base main --baselines /path/to/b.toml").is_err());
@@ -571,4 +577,54 @@ fn the_arguments_are_read() {
     assert!(args("print --base main --layout-changes some").is_err());
     assert!(args("print --base main --write-baselines").is_err());
     assert!(args("check --base main").is_err());
+}
+
+#[test]
+fn a_run_reads_how_many_test_executables_run_side_by_side() {
+    let args = |line: &str| parse_args(line.split_whitespace().map(String::from));
+    assert_eq!(DEFAULT_JOBS, 4);
+    let jobs = |line: &str| args(line).map(|args| args.jobs);
+    assert_eq!(jobs("run --base main --baselines b --jobs 1"), Ok(1));
+    assert_eq!(jobs("run --jobs 8 --base main --baselines b"), Ok(8));
+    assert_eq!(jobs("run --base main --baselines b"), Ok(DEFAULT_JOBS));
+    for wrong in [
+        "run --base main --baselines b --jobs 0",
+        "run --base main --baselines b --jobs many",
+        "run --base main --baselines b --jobs -2",
+        "run --base main --baselines b --jobs",
+        "print --base main --jobs 2",
+        "judge --base main --baselines b --clippy-log c --jobs 2",
+    ] {
+        assert!(args(wrong).is_err(), "{wrong}");
+    }
+}
+
+#[test]
+fn a_run_of_every_crate_needs_no_base_and_never_writes_baselines() {
+    let args = |line: &str| parse_args(line.split_whitespace().map(String::from));
+    // No change is measured: the base is HEAD itself.
+    assert_eq!(
+        args("run --all --baselines /path/to/b.toml --jobs 8"),
+        Ok(Args {
+            action: Action::Run,
+            base: "HEAD".into(),
+            layout: LayoutRule::Full,
+            baselines: Some(PathBuf::from("/path/to/b.toml")),
+            clippy_log: None,
+            write_baselines: false,
+            all: true,
+            jobs: 8,
+        })
+    );
+    for wrong in [
+        "run --all --baselines b --write-baselines",
+        "run --all --baselines b --base main",
+        "run --base main --all --baselines b",
+        "run --all --baselines b --layout-changes affected",
+        "run --all",
+        "print --all",
+        "judge --all --baselines b --clippy-log c",
+    ] {
+        assert!(args(wrong).is_err(), "{wrong}");
+    }
 }

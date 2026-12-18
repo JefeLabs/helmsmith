@@ -27,6 +27,9 @@ const COUNTED_LINTS: [&str; 6] = [
     "--force-warn=clippy::cast_possible_wrap",
 ];
 
+/// How many test executables a run runs side by side unless `--jobs` says.
+pub const DEFAULT_JOBS: usize = 4;
+
 /// The protocol's check of the web side's generated types, which no test
 /// runs: every check runs it last.
 const PROTOCOL_CHECK: [&str; 6] = ["run", "-q", "-p", "contractgen", "--", "check"];
@@ -100,7 +103,7 @@ pub enum Step {
     /// The one build of every test target, with the Cargo workspace's
     /// features: its JSON lines name each test executable.
     Build(CommandLine),
-    /// The test executables the build made, run one after another.
+    /// The test executables the build made, run side by side (`--jobs`).
     Tests(TestSelection),
     /// clippy over the whole Cargo workspace: its output is kept, and every
     /// crate's count judged.
@@ -319,7 +322,8 @@ pub enum Action {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {
     pub action: Action,
-    /// The revision the change is measured from.
+    /// The revision the change is measured from; with `all`, `HEAD`: no
+    /// change is measured.
     pub base: String,
     pub layout: LayoutRule,
     /// The lint baselines file; `run` and `judge` need one.
@@ -329,11 +333,19 @@ pub struct Args {
     /// After a passing verdict, and only then, write the measured counts
     /// into the baselines.
     pub write_baselines: bool,
+    /// `run --all`: check every crate, whatever changed, with no verdict;
+    /// never writes the baselines.
+    pub all: bool,
+    /// How many test executables `run` runs side by side, at least one.
+    /// One runs them as before: one after another, in the build's order,
+    /// their output not held back.
+    pub jobs: usize,
 }
 
 /// How the check is called.
 pub const USAGE: &str = "usage: affected print --base <rev> [--layout-changes full|affected]\n       \
-     affected run --base <rev> --baselines <file> [--layout-changes full|affected] [--write-baselines]\n       \
+     affected run --base <rev> --baselines <file> [--layout-changes full|affected] [--write-baselines] [--jobs <n>]\n       \
+     affected run --all --baselines <file> [--jobs <n>]\n       \
      affected judge --clippy-log <file> --baselines <file> --base <rev> [--write-baselines]";
 
 /// Reads the arguments after the program's name.
@@ -341,8 +353,9 @@ pub const USAGE: &str = "usage: affected print --base <rev> [--layout-changes fu
 /// # Errors
 ///
 /// What is wrong with them, in a sentence: an unknown action or flag, a flag
-/// without its value or not its action's, no base, or `run` or `judge`
-/// without its files.
+/// without its value or not its action's, no base, `run` or `judge` without
+/// its files, a `--jobs` that is not a whole number above 0, or `--all`
+/// with a base, a layout rule or `--write-baselines`.
 pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut args = args.into_iter();
     let action = match args.next().as_deref() {
@@ -358,6 +371,9 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String
     let mut baselines = None;
     let mut clippy_log = None;
     let mut write_baselines = false;
+    let mut all = false;
+    let mut layout_given = false;
+    let mut jobs = DEFAULT_JOBS;
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{flag} needs a value"));
         match flag.as_str() {
@@ -365,7 +381,15 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String
             "--baselines" if judges => baselines = Some(PathBuf::from(value()?)),
             "--write-baselines" if judges => write_baselines = true,
             "--clippy-log" if action == Action::Judge => clippy_log = Some(PathBuf::from(value()?)),
+            "--all" if action == Action::Run => all = true,
+            "--jobs" if action == Action::Run => {
+                jobs = match value()?.parse::<usize>() {
+                    Ok(jobs) if jobs > 0 => jobs,
+                    _ => return Err("--jobs is a whole number above 0".to_owned()),
+                }
+            }
             "--layout-changes" if action != Action::Judge => {
+                layout_given = true;
                 layout = match value()?.as_str() {
                     "full" => LayoutRule::Full,
                     "affected" => LayoutRule::Affected,
@@ -377,7 +401,18 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    let base = base.ok_or("no --base given")?;
+    let base = if all {
+        if base.is_some() || layout_given || write_baselines {
+            return Err(
+                "run --all measures no change: it takes no --base or --layout-changes, \
+                 and never writes the baselines"
+                    .to_owned(),
+            );
+        }
+        "HEAD".to_owned()
+    } else {
+        base.ok_or("no --base given")?
+    };
     if judges && baselines.is_none() {
         return Err("run and judge need --baselines".to_owned());
     }
@@ -391,6 +426,8 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String
         baselines,
         clippy_log,
         write_baselines,
+        all,
+        jobs,
     })
 }
 

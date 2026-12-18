@@ -53,7 +53,7 @@ extra-edges = [
 [readers]
 # shared
 "design/generated/**" = ["themegen"]
-"design/tokens/**" = ["helmsmith-protocol", "helmsmith-theme"]
+"design/tokens/**" = ["helmsmith-protocol", "helmsmith-theme", "themegen"]
 "docs/*.md" = ["helmsmith-app"]
 "docs/plugins.md" = ["helmsmith-plugin-protocol"]
 "plugins/**/*.svg" = ["helmsmith-plugin-host"]

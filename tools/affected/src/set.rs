@@ -257,6 +257,18 @@ enum Touch {
     Crates(BTreeSet<String>),
 }
 
+/// Every crate of the Cargo workspace, whatever changed: what `run --all`
+/// checks. No crate at all is [`Verdict::Nothing`].
+#[must_use]
+pub fn every_crate(ws: &Workspace) -> Verdict {
+    let crates: BTreeSet<String> = ws.crates.iter().map(|krate| krate.name.clone()).collect();
+    if crates.is_empty() {
+        Verdict::Nothing
+    } else {
+        Verdict::Crates(crates)
+    }
+}
+
 /// What a check after `changes` runs. When several changes ask for the full
 /// check, the reason given is the most basic one: the tool, the toolchain,
 /// Cargo's config, a build script, an unknown file, then the manifest

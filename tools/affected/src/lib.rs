@@ -1,14 +1,16 @@
 //! The affected check: which crates of the Cargo workspace a change touches,
 //! through Cargo's own dependencies and a hand-kept table of the ones Cargo
 //! cannot see, and which changes ask for the full check instead; the steps
-//! a check after it takes, the test executables its one build made and the
-//! environment cargo gives them, and clippy's counted warnings per crate.
+//! a check after it takes, the test executables its one build made, the
+//! environment cargo gives them and the order they start in, side by side,
+//! and clippy's counted warnings per crate.
 
 mod exec;
 mod glob;
 mod lints;
 mod manifest_diff;
 mod run;
+mod schedule;
 mod set;
 
 pub use exec::{
@@ -22,11 +24,12 @@ pub use lints::{
 pub use run::{
     changed_files, gone_crates, moved_crates, package_name, parse_args, plan_commands,
     renamed_files, renamed_in_place, workspace_members, Action, Args, CommandLine, Step,
-    TestSelection, EXIT_CLEAN, EXIT_FAILED, EXIT_FULL, EXIT_TOOL, USAGE,
+    TestSelection, DEFAULT_JOBS, EXIT_CLEAN, EXIT_FAILED, EXIT_FULL, EXIT_TOOL, USAGE,
 };
+pub use schedule::{longest_first, side_by_side, timing_key, Timings, TIMINGS_FILE};
 pub use set::{
-    crates_missing_an_edge, read_config, verdict, workspace_from_metadata, Change, Config,
-    CrateInfo, FullReason, LayoutRule, TestTarget, Verdict, Workspace,
+    crates_missing_an_edge, every_crate, read_config, verdict, workspace_from_metadata, Change,
+    Config, CrateInfo, FullReason, LayoutRule, TestTarget, Verdict, Workspace,
 };
 
 /// Why the check's inputs could not be read.

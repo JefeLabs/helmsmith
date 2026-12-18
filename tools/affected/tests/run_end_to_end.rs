@@ -3,7 +3,8 @@
 //! `cargo` first on the scratch `PATH` that records its arguments, answers
 //! `cargo metadata`, and answers the one build with the JSON lines of
 //! stand-in test executables (scripts this file writes, which record that
-//! they ran, where, and with what). Never the real Cargo workspace, never
+//! they ran, where, and with what, and when each started and ended, and
+//! print on both streams). Never the real Cargo workspace, never
 //! the real cargo. Every process starts from a cleared environment with
 //! only the variables it needs; git is the real one, reading no system or
 //! user config.
@@ -11,6 +12,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::{Duration, Instant};
 
 use helmsmith_test_support::shell_script;
 
@@ -115,6 +117,9 @@ struct Shop {
     calls: PathBuf,
     /// The stand-in test executables' record of their runs, one line each.
     runs: PathBuf,
+    /// Their record of each start and end, in order: `start <name>`,
+    /// `end <name>`, and `alone <name>` when one waited for another in vain.
+    events: PathBuf,
     baselines: PathBuf,
 }
 
@@ -179,7 +184,7 @@ impl Shop {
         );
         scratch.git(&repo, &["commit", "-q", "-am", "one change in shop-app"]);
 
-        let (runs, build_answer) = stand_in_tests(tmp.path(), &repo, test_exit);
+        let (runs, events, build_answer) = stand_in_tests(tmp.path(), &repo, test_exit);
 
         // The stand-in cargo: it records each call, answers `metadata`, and
         // answers the one build with the executables' lines.
@@ -206,8 +211,45 @@ impl Shop {
             base,
             calls,
             runs,
+            events,
             baselines: baselines_file,
         }
+    }
+
+    /// From now on, each stand-in test executable waits, after its first
+    /// lines, until two have started (for at most 20 s; then it records
+    /// `alone <name>`): two run side by side, or the run says so.
+    fn rendezvous(&self) {
+        write(&self.tmp.path().join("rendezvous"), "");
+    }
+
+    /// From now on, `shop-app`'s `flow` leaves a process behind that holds
+    /// its output open for 30 s.
+    fn leak(&self) {
+        write(&self.tmp.path().join("leak"), "");
+    }
+
+    /// Runs `affected run --all --baselines <file> <rest>`: no base.
+    fn affected_all(&self, rest: &[&OsStr]) -> (String, Output) {
+        let out = self
+            .scratch
+            .command(env!("CARGO_BIN_EXE_affected"), &self.repo)
+            .args(["run", "--all", "--baselines"])
+            .arg(&self.baselines)
+            .args(rest)
+            .output()
+            .unwrap_or_else(|e| panic!("running affected: {e}"));
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        (stdout, out)
+    }
+
+    fn events(&self) -> Vec<String> {
+        read(&self.events).lines().map(String::from).collect()
+    }
+
+    /// The timings file the run writes in the build folder.
+    fn timings(&self) -> PathBuf {
+        self.repo.join("target/affected-timings.json")
     }
 
     /// Commits `text` as the repository's file `path`.
@@ -244,15 +286,31 @@ impl Shop {
         }
         read(&self.runs).lines().map(String::from).collect()
     }
+
+    /// The runs in name order: side by side, they record in any order.
+    fn sorted_runs(&self) -> Vec<String> {
+        let mut runs = self.runs();
+        runs.sort();
+        runs
+    }
 }
 
 /// The stand-in test executables in `scratch`, which record each run in
-/// the file returned first, and the build's JSON lines naming them, in the
-/// file returned second. `shop-app`'s `flow` exits `test_exit`.
-fn stand_in_tests(scratch: &Path, repo: &Path, test_exit: u8) -> (PathBuf, PathBuf) {
+/// the file returned first and each start and end in the second, and the
+/// build's JSON lines naming them, in the file returned third. Each prints
+/// `out <name> 1` on its standard output, `err <name>` on its error stream
+/// and `out <name> 2` on its standard output, in that order, with the
+/// rendezvous ([`Shop::rendezvous`]) between. `shop-app`'s `flow` exits
+/// `test_exit`.
+fn stand_in_tests(scratch: &Path, repo: &Path, test_exit: u8) -> (PathBuf, PathBuf, PathBuf) {
     let runs = scratch.join("test-runs.txt");
+    let events = scratch.join("test-events.txt");
+    let started = scratch.join("started");
     let built = scratch.join("built");
-    std::fs::create_dir_all(&built).unwrap_or_else(|e| panic!("making built: {e}"));
+    for dir in [&built, &started] {
+        std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("making {}: {e}", dir.display()));
+    }
+    let flag = |name: &str| scratch.join(name).display().to_string();
     let mut artifacts = String::new();
     for (package, kind, name, exit) in [
         ("shop-app", "lib", "shop_app", 0),
@@ -264,9 +322,23 @@ fn stand_in_tests(scratch: &Path, repo: &Path, test_exit: u8) -> (PathBuf, PathB
         shell_script(
             &path,
             &format!(
-                "printf '%s|%s|%s|%s|%s\\n' '{name}' \"$(pwd -P)\" \"$CARGO_MANIFEST_DIR\" \
-                 \"$SMITHAGENTS_NO_PROGRAM_LOOKUP\" \"$*\" >> '{}'\nexit {exit}",
-                runs.display()
+                "printf 'start %s\\n' '{name}' >> '{events}'\n\
+                 printf '%s|%s|%s|%s|%s\\n' '{name}' \"$(pwd -P)\" \"$CARGO_MANIFEST_DIR\" \
+                 \"$SMITHAGENTS_NO_PROGRAM_LOOKUP\" \"$*\" >> '{runs}'\n\
+                 printf 'out %s 1\\n' '{name}'\nprintf 'err %s\\n' '{name}' >&2\n\
+                 if [ -e '{rendezvous}' ]; then\n\
+                 : > '{started}/{name}'\ni=0\n\
+                 while set -- '{started}'/*; [ $# -lt 2 ]; do\n\
+                 i=$((i + 1)); [ $i -ge 200 ] && {{ printf 'alone %s\\n' '{name}' >> '{events}'; break; }}\n\
+                 sleep 0.1\ndone\nfi\n\
+                 if [ -e '{leak}' ] && [ '{name}' = flow ]; then sleep 30 & fi\n\
+                 printf 'out %s 2\\n' '{name}'\nprintf 'end %s\\n' '{name}' >> '{events}'\n\
+                 exit {exit}",
+                events = events.display(),
+                runs = runs.display(),
+                started = started.display(),
+                rendezvous = flag("rendezvous"),
+                leak = flag("leak"),
             ),
         );
         artifacts.push_str(&artifact(repo, package, kind, name, true, &path));
@@ -282,7 +354,7 @@ fn stand_in_tests(scratch: &Path, repo: &Path, test_exit: u8) -> (PathBuf, PathB
     ));
     let build_answer = scratch.join("build.jsonl");
     write(&build_answer, &artifacts);
-    (runs, build_answer)
+    (runs, events, build_answer)
 }
 
 /// One `compiler-artifact` line of `cargo test --no-run
@@ -350,11 +422,12 @@ fn a_run_after_a_one_crate_change_runs_the_planned_commands_with_cargo() {
             .unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
         format!("{}|{}", real.display(), dir.display())
     };
+    // Side by side (four at once by default), they record in any order.
     assert_eq!(
-        shop.runs(),
+        shop.sorted_runs(),
         [
-            format!("shop_app|{}|1|", folder("shop-app")),
             format!("flow|{}|1|", folder("shop-app")),
+            format!("shop_app|{}|1|", folder("shop-app")),
             format!("vocabulary|{}|1|no_old_words", folder("shop-model")),
         ]
     );
@@ -486,4 +559,201 @@ fn a_failed_build_runs_no_test_executable_and_fails_the_run() {
         shop.calls().last().map(String::as_str),
         Some("run -q -p contractgen -- check")
     );
+}
+
+/// The block a run printed for the test executable whose line starts with
+/// `header`: the lines after it, up to and with its exit line.
+fn block<'a>(stdout: &'a str, header: &str) -> Vec<&'a str> {
+    let lines: Vec<&str> = stdout.lines().collect();
+    let Some(at) = lines.iter().position(|line| line.starts_with(header)) else {
+        panic!("no block for {header}:\n{stdout}");
+    };
+    let rest = &lines[at + 1..];
+    let end = rest
+        .iter()
+        .position(|line| line.starts_with("test executable exit "))
+        .unwrap_or_else(|| panic!("the block for {header} has no exit line:\n{stdout}"));
+    rest[..=end].to_vec()
+}
+
+const COUNTS: &str = "total = 2\n\n[crates]\n\"shop-app\" = 0\n\"shop-model\" = 2\n";
+
+#[test]
+fn side_by_side_every_executable_runs_and_each_prints_its_block_whole() {
+    let shop = Shop::new("shop-model", 1, COUNTS);
+    // shop_app and flow wait for each other: unless they run side by side,
+    // one records `alone`, and their lines would mix if not held back.
+    shop.rendezvous();
+    let (stdout, out) = shop.affected("run", &[OsStr::new("--jobs"), OsStr::new("2")]);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&stdout, &out));
+    assert_eq!(shop.sorted_runs().len(), 3, "{:?}", shop.runs());
+    let events = shop.events();
+    assert!(
+        !events.iter().any(|event| event.starts_with("alone")),
+        "{events:?}"
+    );
+    for (header, name, exit) in [
+        ("$ shop-app lib shop_app: ", "shop_app", 0),
+        ("$ shop-app test flow: ", "flow", 1),
+        ("$ shop-model test vocabulary: ", "vocabulary", 0),
+    ] {
+        let lines = block(&stdout, header);
+        assert_eq!(
+            lines[..3],
+            [
+                format!("out {name} 1"),
+                format!("err {name}"),
+                format!("out {name} 2")
+            ],
+            "{stdout}"
+        );
+        assert!(
+            lines[3].starts_with(&format!("test executable exit {exit} (")),
+            "{stdout}"
+        );
+        assert_eq!(lines.len(), 4, "{stdout}");
+    }
+    assert!(
+        stdout.contains(
+            "test executables: 3 run, 1 failed or not built\n\
+             test executable shop-app test flow FAILED (exit 1)\n"
+        ),
+        "{stdout}"
+    );
+    // Each one's time is recorded for the next run.
+    let timings: serde_json::Value = serde_json::from_str(&read(&shop.timings()))
+        .unwrap_or_else(|e| panic!("the timings file: {e}"));
+    let mut keys: Vec<&str> = timings
+        .as_object()
+        .unwrap_or_else(|| panic!("the timings are not an object: {timings}"))
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "shop-app lib shop_app",
+            "shop-app test flow",
+            "shop-model test vocabulary -- no_old_words"
+        ]
+    );
+}
+
+#[test]
+fn with_one_job_the_executables_run_one_at_a_time_as_before() {
+    let shop = Shop::new("shop-model", 0, COUNTS);
+    let (stdout, out) = shop.affected("run", &[OsStr::new("--jobs"), OsStr::new("1")]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&stdout, &out));
+    assert_eq!(
+        shop.events(),
+        [
+            "start shop_app",
+            "end shop_app",
+            "start flow",
+            "end flow",
+            "start vocabulary",
+            "end vocabulary"
+        ]
+    );
+    // Its output is not held back: the error stream is the run's own.
+    assert!(stdout.contains("out flow 1\nout flow 2\n"), "{stdout}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("err flow\n"),
+        "{}",
+        said(&stdout, &out)
+    );
+    assert!(shop.timings().is_file());
+}
+
+/// The test executable a run with two jobs started third, after `timings`
+/// was written as the timings file (none when `None`).
+fn started_third(timings: Option<&str>) -> String {
+    let shop = Shop::new("shop-model", 0, COUNTS);
+    if let Some(text) = timings {
+        write(&shop.timings(), text);
+    }
+    // The first two wait for each other, so both start before either ends;
+    // the third starts only once one has ended.
+    shop.rendezvous();
+    let (stdout, out) = shop.affected("run", &[OsStr::new("--jobs"), OsStr::new("2")]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&stdout, &out));
+    let starts: Vec<String> = shop
+        .events()
+        .into_iter()
+        .filter_map(|event| event.strip_prefix("start ").map(String::from))
+        .collect();
+    assert_eq!(starts.len(), 3, "{starts:?}");
+    // The file is whole again, whatever it held.
+    let written = read(&shop.timings());
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&written).is_ok(),
+        "{written}"
+    );
+    starts[2].clone()
+}
+
+#[test]
+fn the_next_run_starts_the_longest_first_and_a_broken_file_means_name_order() {
+    // By name: shop-app's lib, shop-app's flow, then shop-model's
+    // vocabulary.
+    assert_eq!(started_third(None), "vocabulary");
+    let recorded =
+        r#"{"shop-model test vocabulary -- no_old_words": 9.0, "shop-app test flow": 5.0}"#;
+    assert_eq!(started_third(Some(recorded)), "shop_app");
+    assert_eq!(started_third(Some("{ broken")), "vocabulary");
+}
+
+#[test]
+fn a_process_left_holding_the_output_does_not_hold_the_run() {
+    let shop = Shop::new("shop-model", 0, COUNTS);
+    shop.leak();
+    let started = Instant::now();
+    let (stdout, out) = shop.affected("run", &[OsStr::new("--jobs"), OsStr::new("2")]);
+    assert!(
+        started.elapsed() < Duration::from_secs(25),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", said(&stdout, &out));
+    let lines = block(&stdout, "$ shop-app test flow: ");
+    assert_eq!(
+        lines[..3],
+        ["out flow 1", "err flow", "out flow 2"],
+        "{stdout}"
+    );
+    assert!(
+        lines[3].contains("still open") && lines[4].starts_with("test executable exit 0 ("),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn a_run_of_every_crate_runs_every_package_s_tests_with_no_base() {
+    let shop = Shop::new("shop-model", 0, COUNTS);
+    let (stdout, out) = shop.affected_all(&[]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&stdout, &out));
+    assert!(
+        stdout.contains("selected: shop-app shop-model\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("lint counts: none rose"), "{stdout}");
+    let names: Vec<String> = shop
+        .sorted_runs()
+        .iter()
+        .map(|run| {
+            let fields: Vec<&str> = run.split('|').collect();
+            format!("{} {}", fields[0], fields[fields.len() - 1])
+        })
+        .collect();
+    // shop-model is selected, so its vocabulary runs whole.
+    assert_eq!(names, ["flow ", "shop_app ", "shop_model ", "vocabulary "]);
+    assert_eq!(
+        shop.calls().first().map(String::as_str),
+        Some(METADATA),
+        "{:?}",
+        shop.calls()
+    );
+    assert_eq!(shop.calls().len(), 6, "{:?}", shop.calls());
+    assert_eq!(read(&shop.baselines), COUNTS);
 }
