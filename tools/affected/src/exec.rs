@@ -9,7 +9,10 @@
 //! the cargo config's `[env]`; the working folder is the package's. What it
 //! sets only while compiling (`CARGO_CRATE_NAME`, `CARGO_PRIMARY_PACKAGE`,
 //! `CARGO_TARGET_TMPDIR`, `CARGO_BIN_NAME`) is in the executable already,
-//! through `env!`, and never in its environment.
+//! through `env!`, and never in its environment. cargo would also give a
+//! package's tests what its build script sets with `rustc-env`; no build
+//! script of this repository sets any (the `env` of each
+//! `build-script-executed` line is empty), so none is given here.
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};

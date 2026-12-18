@@ -189,9 +189,11 @@ impl Shop {
         shell_script(
             &bin.join("cargo"),
             &format!(
-                "printf '%s\\n' \"$*\" >> '{}'\n[ \"$1\" = metadata ] && cat '{}'\ncase \"$*\" in *--no-run*) cat '{}' ;; esac\nexit 0",
+                "printf '%s\\n' \"$*\" >> '{}'\n[ \"$1\" = metadata ] && cat '{}'\n\
+                 case \"$*\" in *--no-run*) [ -e '{}' ] && exit 101; cat '{}' ;; esac\nexit 0",
                 calls.display(),
                 answer.display(),
+                tmp.path().join("build-fails").display(),
                 build_answer.display()
             ),
         );
@@ -464,4 +466,24 @@ fn a_change_to_the_lock_asks_for_the_full_check_and_runs_nothing() {
         "{stdout}"
     );
     assert_eq!(shop.calls(), [METADATA]);
+}
+
+#[test]
+fn a_failed_build_runs_no_test_executable_and_fails_the_run() {
+    let counts = "total = 2\n\n[crates]\n\"shop-app\" = 0\n\"shop-model\" = 2\n";
+    let shop = Shop::new("shop-model", 0, counts);
+    // The stand-in cargo's one build exits 101 from now on.
+    write(&shop.tmp.path().join("build-fails"), "");
+    let (stdout, out) = shop.affected("run", &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&stdout, &out));
+    assert!(
+        stdout.contains("test FAILED, not run: the build failed"),
+        "{stdout}"
+    );
+    assert!(shop.runs().is_empty(), "{:?}", shop.runs());
+    // Every later step still ran.
+    assert_eq!(
+        shop.calls().last().map(String::as_str),
+        Some("run -q -p contractgen -- check")
+    );
 }
