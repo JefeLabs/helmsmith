@@ -246,24 +246,52 @@ fn a_plan_is_printed_one_step_a_line() {
     );
 }
 
-/// The string literals of each `.args([...])` in `source` whose first
-/// one is `"build"`, with where each starts.
-fn cargo_builds_in(source: &str) -> Vec<(usize, Vec<String>)> {
+/// One cargo build in test-support's text.
+#[derive(Debug)]
+struct BuildCall {
+    /// Where its `.args([` starts.
+    at: usize,
+    /// The string literals of its `.args([...])`.
+    args: Vec<String>,
+    /// The whole call without its arguments and with no whitespace, from
+    /// its `Command::new(` to its `.output()`: anything else it is given (a
+    /// `.arg`, an `.env`) shows here.
+    call: String,
+}
+
+/// Each `.args([...])` in `source` whose first literal is `"build"`.
+fn cargo_builds_in(source: &str) -> Vec<BuildCall> {
+    let bare = |text: &str| text.split_whitespace().collect::<String>();
     source
         .match_indices(".args([")
         .filter_map(|(at, opening)| {
-            let inside = &source[at + opening.len()..];
-            let inside = &inside[..inside.find("])")?];
-            let literals: Vec<String> = inside
+            let rest = &source[at + opening.len()..];
+            let close = rest.find("])")?;
+            let args: Vec<String> = rest[..close]
                 .split('"')
                 .skip(1)
                 .step_by(2)
                 .map(String::from)
                 .collect();
-            (literals.first().map(String::as_str) == Some("build")).then_some((at, literals))
+            if args.first().map(String::as_str) != Some("build") {
+                return None;
+            }
+            let start = source[..at].rfind("Command::new(")?;
+            let after = &rest[close + 2..];
+            let output = after.find(".output()")? + ".output()".len();
+            let call = format!(
+                "{}.args([..]){}",
+                bare(&source[start..at]),
+                bare(&after[..output])
+            );
+            Some(BuildCall { at, args, call })
         })
         .collect()
 }
+
+/// How test-support runs each build: the workspace's cargo, at the root,
+/// given nothing else.
+const PLAIN_CALL: &str = "Command::new(cargo).args([..]).current_dir(root).output()";
 
 #[test]
 fn the_helpers_builds_are_test_support_s_own_word_for_word() {
@@ -285,34 +313,53 @@ fn the_helpers_builds_are_test_support_s_own_word_for_word() {
     let fake_ssh = source
         .find("pub fn fake_ssh_bin()")
         .unwrap_or_else(|| panic!("no fake_ssh_bin in {file}"));
-    assert!(daemon < builds[0].0 && builds[0].0 < fake_ssh, "{builds:?}");
-    assert!(fake_ssh < builds[1].0, "{builds:?}");
+    assert!(
+        daemon < builds[0].at && builds[0].at < fake_ssh,
+        "{builds:?}"
+    );
+    assert!(fake_ssh < builds[1].at, "{builds:?}");
+    for build in &builds {
+        assert_eq!(build.call, PLAIN_CALL, "{build:?}");
+    }
     let ours: Vec<Vec<String>> = HELPER_BUILDS.iter().map(|args| strings(args)).collect();
-    let theirs: Vec<Vec<String>> = builds.into_iter().map(|(_, args)| args).collect();
+    let theirs: Vec<Vec<String>> = builds.into_iter().map(|build| build.args).collect();
     assert_eq!(ours, theirs);
 }
 
 #[test]
 fn a_build_in_test_support_s_text_is_read_whatever_its_layout() {
     let source = r#"
-        pub fn daemon_bin() { Command::new(cargo).args([
+        pub fn daemon_bin() { let out = Command::new(cargo)
+            .args([
                 "build",
                 "--quiet",
                 "-p",
                 "x",
-            ]) }
-        fn git() { Command::new("git").args(["-c", "core.hooksPath=/dev/null"]) }
-        pub fn fake_ssh_bin() { Command::new(cargo).args(["build", "-p", "y"]) }
+            ])
+            .current_dir(root)
+            .output(); }
+        fn git() { Command::new("git").args(["-c", "core.hooksPath=/dev/null"]).output() }
+        pub fn fake_ssh_bin() { Command::new(cargo).args(["build", "-p", "y"]).current_dir(root).output() }
+        pub fn other() { Command::new(cargo).args(["build", "-p", "z"]).arg("--release").current_dir(root).output() }
     "#;
-    let builds: Vec<Vec<String>> = cargo_builds_in(source)
-        .into_iter()
-        .map(|(_, args)| args)
-        .collect();
+    let builds = cargo_builds_in(source);
+    let args: Vec<&[String]> = builds.iter().map(|build| build.args.as_slice()).collect();
     assert_eq!(
-        builds,
+        args,
         [
             strings(&["build", "--quiet", "-p", "x"]),
-            strings(&["build", "-p", "y"])
+            strings(&["build", "-p", "y"]),
+            strings(&["build", "-p", "z"])
+        ]
+    );
+    let calls: Vec<&str> = builds.iter().map(|build| build.call.as_str()).collect();
+    // A build given more than its arguments is not a plain one.
+    assert_eq!(
+        calls,
+        [
+            PLAIN_CALL,
+            PLAIN_CALL,
+            "Command::new(cargo).args([..]).arg(\"--release\").current_dir(root).output()"
         ]
     );
 }
