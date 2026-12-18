@@ -1,9 +1,13 @@
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use helmsmith_plugin_host::Secret;
+use tokio::process::Command;
 
-use super::*;
+use super::git_clone::*;
+use crate::git::*;
 use crate::secrets::GitCredential;
 
 /// A command's arguments, as text.

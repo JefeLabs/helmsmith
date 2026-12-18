@@ -12,7 +12,8 @@ use chrono::Utc;
 use helmsmith_protocol::agent::{AddSourceControl, Repo, SourceControl};
 use helmsmith_protocol::ids::RepoId;
 
-use crate::git::{self, CloneError, CloneFolder, GitError, CLONE_TIMEOUT};
+use crate::git::{self, GitError, CLONE_TIMEOUT};
+use crate::hosts::git_clone::{self, CloneError, CloneFolder};
 use crate::hosts::{CloneCode, CloneRefusal, CLONE_IN_PROGRESS, INVALID_CLONE_SOURCE};
 use crate::paths::Paths;
 use crate::repo_lock::{RepoGuard, RepoLocks};
@@ -251,7 +252,7 @@ impl RepoCoordinator {
 
     /// Clones `address` into the folder at `path` and registers it as an existing git
     /// repository: under `repos_lock`, the clones in flight, the folder table and the folder
-    /// made; then, with the lock let go and the folder in flight, `git::clone_into` for at
+    /// made; then, with the lock let go and the folder in flight, `git_clone::clone_into` for at
     /// most `CLONE_TIMEOUT`; then, under the lock again, the overlap checked again, then,
     /// under the creation lock too, the open sandboxed folder agents, and the repository
     /// registered. Every failure after the folder was made takes back what the
@@ -279,7 +280,8 @@ impl RepoCoordinator {
             .await
             .map_err(CloneFailure::Service)?;
         let templates = self.inner.paths.clone_templates_dir();
-        let cloned = git::clone_into(&folder, &templates, address, credential, CLONE_TIMEOUT).await;
+        let cloned =
+            git_clone::clone_into(&folder, &templates, address, credential, CLONE_TIMEOUT).await;
         if let Err(e) = cloned {
             self.take_back_clone(folder, "a failed clone").await;
             return Err(CloneFailure::Git(e));

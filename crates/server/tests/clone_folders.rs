@@ -12,7 +12,8 @@ use helmsmith_protocol::agent::{
 use helmsmith_protocol::ids::{AgentId, RepoId};
 use helmsmith_protocol::palette::AgentColor;
 use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
-use helmsmith_server::git::{with_git_program, CloneError};
+use helmsmith_server::git::with_git_program;
+use helmsmith_server::hosts::git_clone::CloneError;
 use helmsmith_server::paths::Paths;
 use helmsmith_server::repo_coord::{CloneFailure, RepoCoordinator};
 use helmsmith_server::service::ServiceError;

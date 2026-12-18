@@ -133,7 +133,7 @@ pub(super) const PUSH_NOT_FAST_FORWARD: [&str; 2] = ["(non-fast-forward)", "(fet
 /// The start of a line `origin` printed (a hook's, say), never git's own.
 pub(super) const REMOTE_LINE: &str = "remote:";
 /// No credential, or a wrong one, over HTTPS or SSH.
-pub(super) const PUSH_AUTH: [&str; 8] = [
+pub(crate) const PUSH_AUTH: [&str; 8] = [
     "Authentication failed",
     "could not read Username",
     "could not read Password",

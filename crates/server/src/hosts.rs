@@ -36,6 +36,9 @@ use crate::store::{Store, StoreError};
 
 mod clone;
 mod compare;
+pub mod git_clone;
+#[cfg(test)]
+mod git_clone_tests;
 pub use clone::*;
 pub use compare::*;
 

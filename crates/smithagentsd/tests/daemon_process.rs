@@ -5201,7 +5201,7 @@ fn every_test_has_sandbox_lookup_taken_away() {
 // one is not missed.
 const KEPT: [(&str, &str); 9] = [
     (
-        "crates/server/src/git/clone_tests.rs",
+        "crates/server/src/hosts/git_clone_tests.rs",
         "a test's own git under a scratch HOME, no daemon of the build",
     ),
     (

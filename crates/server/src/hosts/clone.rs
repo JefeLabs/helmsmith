@@ -11,8 +11,9 @@ use helmsmith_protocol::agent::Repo;
 use helmsmith_protocol::hosts::{clone_address, CloneAddressRefused, RepoHostState};
 use helmsmith_protocol::sign_ins::{SignIn, SignInKind};
 
+use super::git_clone::CloneError;
 use super::{served, sign_in_words, Served};
-use crate::git::{CloneError, GitError, CLONE_TIMEOUT};
+use crate::git::{GitError, CLONE_TIMEOUT};
 use crate::plugins::PluginManager;
 use crate::repo_coord::{CloneFailure, RepoCoordinator};
 use crate::secrets::{GitCredential, HeldGit};
