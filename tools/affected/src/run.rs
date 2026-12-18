@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::set::{owner, Config, FullReason, LayoutRule, Verdict, Workspace};
+use crate::set::{owner, Config, FullReason, LayoutRule, TestTarget, Verdict, Workspace};
 
 /// Every command ran and passed, and no lint count rose.
 pub const EXIT_CLEAN: u8 = 0;
@@ -45,12 +45,6 @@ impl CommandLine {
             args: args.into_iter().map(String::from).collect(),
         }
     }
-
-    /// Whether this is the clippy run, whose output the lint counts read.
-    #[must_use]
-    pub fn is_clippy(&self) -> bool {
-        self.args.first().is_some_and(|arg| arg == "clippy")
-    }
 }
 
 impl fmt::Display for CommandLine {
@@ -63,62 +57,115 @@ impl fmt::Display for CommandLine {
     }
 }
 
-/// The commands a check after `verdict` runs, in order: `cargo fmt`; the
-/// selected crates' tests and clippy, each in one cargo run so it builds
-/// once; each always-run test whose package is not selected (a selected
-/// package's run holds it); the protocol's check. A full verdict plans
-/// nothing: the caller says the full check is needed.
+/// The test executables a check runs from its one build: every one of the
+/// selected packages, then each always-run target whose package is not
+/// selected (a selected package's whole run holds it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestSelection {
+    pub packages: BTreeSet<String>,
+    pub always: Vec<TestTarget>,
+}
+
+impl fmt::Display for TestSelection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let packages: Vec<&str> = self.packages.iter().map(String::as_str).collect();
+        if packages.is_empty() {
+            write!(f, "the test executables of no selected package")?;
+        } else {
+            write!(f, "the test executables of {}", packages.join(" "))?;
+        }
+        for (index, target) in self.always.iter().enumerate() {
+            write!(
+                f,
+                "{}{}",
+                if index == 0 { "; then " } else { "; " },
+                target.package
+            )?;
+            if let Some(test) = &target.test {
+                write!(f, " --test {test}")?;
+            }
+            if !target.filters.is_empty() {
+                write!(f, " -- {}", target.filters.join(" "))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One step of a check, in the order it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// A command run at the root with the check's own output.
+    Command(CommandLine),
+    /// The one build of every test target, with the Cargo workspace's
+    /// features: its JSON lines name each test executable.
+    Build(CommandLine),
+    /// The test executables the build made, run one after another.
+    Tests(TestSelection),
+    /// clippy over the whole Cargo workspace: its output is kept, and every
+    /// crate's count judged.
+    Lint(CommandLine),
+}
+
+impl fmt::Display for Step {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Command(command) | Self::Build(command) | Self::Lint(command) => {
+                write!(f, "{command}")
+            }
+            Self::Tests(selection) => write!(f, "{selection}"),
+        }
+    }
+}
+
+/// The steps of a check after `verdict`, in order: `cargo fmt`; ONE build
+/// of every test target of the Cargo workspace (`cargo test --workspace
+/// --no-run`); the selected packages' test executables and the always-run
+/// targets', from that build; the doc tests; clippy over the workspace; the
+/// protocol's check. No cargo `test` or `clippy` names a package: a `-p`
+/// list resolves other Cargo features than the workspace, so each new list
+/// would build again. A full verdict plans nothing: the caller says the
+/// full check is needed.
 #[must_use]
-pub fn plan_commands(verdict: &Verdict, config: &Config) -> Vec<CommandLine> {
-    let selected = match verdict {
+pub fn plan_commands(verdict: &Verdict, config: &Config) -> Vec<Step> {
+    let packages = match verdict {
         Verdict::Full(_) => return Vec::new(),
         Verdict::Crates(crates) => crates.clone(),
         Verdict::Nothing => BTreeSet::new(),
     };
-    let mut commands = vec![CommandLine::cargo(["fmt", "--all", "--check"])];
-    // With no `-p`, cargo would run every crate.
-    if !selected.is_empty() {
-        let packages: Vec<&str> = selected
-            .iter()
-            .flat_map(|name| ["-p", name.as_str()])
-            .collect();
-        commands.push(CommandLine::cargo(
-            ["test"]
-                .into_iter()
-                .chain(packages.iter().copied())
-                .chain(["--no-fail-fast"]),
-        ));
-        commands.push(CommandLine::cargo(
-            ["clippy"]
-                .into_iter()
-                .chain(packages.iter().copied())
-                .chain([
-                    "--all-targets",
-                    "--message-format=short",
-                    "--",
-                    "-D",
-                    "warnings",
-                ])
-                .chain(COUNTED_LINTS),
-        ));
-    }
-    for target in config
+    let always = config
         .always
         .iter()
-        .filter(|target| !selected.contains(&target.package))
-    {
-        let mut args = vec!["test", "-p", target.package.as_str()];
-        if let Some(test) = &target.test {
-            args.extend(["--test", test.as_str()]);
-        }
-        if !target.filters.is_empty() {
-            args.push("--");
-            args.extend(target.filters.iter().map(String::as_str));
-        }
-        commands.push(CommandLine::cargo(args));
-    }
-    commands.push(CommandLine::cargo(PROTOCOL_CHECK));
-    commands
+        .filter(|target| !packages.contains(&target.package))
+        .cloned()
+        .collect();
+    vec![
+        Step::Command(CommandLine::cargo(["fmt", "--all", "--check"])),
+        Step::Build(CommandLine::cargo([
+            "test",
+            "--workspace",
+            "--no-run",
+            "--message-format=json-render-diagnostics",
+        ])),
+        Step::Tests(TestSelection { packages, always }),
+        // Warm, the whole workspace's doc tests compiled nothing and took
+        // about 6 s: no `-p` list is worth its other features.
+        Step::Command(CommandLine::cargo(["test", "--workspace", "--doc"])),
+        Step::Lint(CommandLine::cargo(
+            [
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--message-format=short",
+                "--",
+                "-D",
+                "warnings",
+            ]
+            .into_iter()
+            .chain(COUNTED_LINTS),
+        )),
+        Step::Command(CommandLine::cargo(PROTOCOL_CHECK)),
+    ]
 }
 
 impl fmt::Display for FullReason {

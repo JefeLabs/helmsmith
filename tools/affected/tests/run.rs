@@ -11,8 +11,8 @@ use affected::{
     baselines_text, carried_baselines, changed_files, counts_by_crate, gone_crates, judge,
     moved_crates, package_name, parse_args, plan_commands, read_baselines, read_config,
     renamed_files, renamed_in_place, updated_baselines, workspace_from_metadata, workspace_members,
-    Action, AffectedError, Args, Baselines, CommandLine, Config, FullReason, LayoutRule, Verdict,
-    Workspace, NO_CRATE,
+    Action, AffectedError, Args, Baselines, CommandLine, Config, FullReason, LayoutRule, Step,
+    TestSelection, TestTarget, Verdict, Workspace, NO_CRATE,
 };
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
@@ -93,58 +93,96 @@ fn strings(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| (*arg).to_owned()).collect()
 }
 
-#[test]
-fn the_commands_build_once_for_every_selected_crate() {
-    let config = shop_config();
-    let cmds = plan_commands(&Verdict::Crates(set(["shop-model", "shop-app"])), &config);
-    assert_eq!(cmds[0].args, ["fmt", "--all", "--check"]);
-    assert_eq!(
-        cmds[1].args,
-        [
-            "test",
-            "-p",
-            "shop-app",
-            "-p",
-            "shop-model",
-            "--no-fail-fast"
-        ]
-    );
-    assert!(cmds[2]
-        .args
-        .starts_with(&["clippy".into(), "-p".into(), "shop-app".into()]));
+fn target(package: &str, test: Option<&str>, filters: &[&str]) -> TestTarget {
+    TestTarget {
+        package: package.to_owned(),
+        test: test.map(String::from),
+        filters: strings(filters),
+    }
+}
+
+/// The steps every check that is not a full one takes, around its tests.
+fn steps_with(tests: TestSelection) -> Vec<Step> {
     let mut clippy = strings(&[
         "clippy",
-        "-p",
-        "shop-app",
-        "-p",
-        "shop-model",
+        "--workspace",
         "--all-targets",
         "--message-format=short",
     ]);
     clippy.extend(strings(&CLIPPY_TAIL));
-    assert_eq!(cmds[2].args, clippy);
-    // Then each always-run target, as `test -p <package> --test <name>`,
-    // its filters given to the test binary; `shop-app`'s is skipped, as its
-    // package's whole run above holds it. Then the protocol's check.
-    assert_eq!(
-        cmds[3..],
-        [
-            cargo(&["test", "-p", "shop-cli", "--test", "vocabulary"]),
-            cargo(&[
-                "test",
-                "-p",
-                "shop-service",
-                "--test",
-                "notifier",
-                "--",
-                "one_notifier",
-                "built_in_one_place",
-            ]),
-            cargo(&["test", "-p", "shop-fake"]),
-            cargo(&["run", "-q", "-p", "contractgen", "--", "check"]),
-        ]
+    vec![
+        Step::Command(cargo(&["fmt", "--all", "--check"])),
+        Step::Build(cargo(&[
+            "test",
+            "--workspace",
+            "--no-run",
+            "--message-format=json-render-diagnostics",
+        ])),
+        Step::Tests(tests),
+        Step::Command(cargo(&["test", "--workspace", "--doc"])),
+        Step::Lint(CommandLine {
+            program: "cargo".to_owned(),
+            args: clippy,
+        }),
+        Step::Command(cargo(&["run", "-q", "-p", "contractgen", "--", "check"])),
+    ]
+}
+
+/// Every cargo `test` or `clippy` command of a plan.
+fn test_and_clippy_args(steps: &[Step]) -> Vec<&[String]> {
+    steps
+        .iter()
+        .filter_map(|step| match step {
+            Step::Command(command) | Step::Build(command) | Step::Lint(command) => {
+                Some(command.args.as_slice())
+            }
+            Step::Tests(_) => None,
+        })
+        .filter(|args| {
+            args.first()
+                .is_some_and(|arg| arg == "test" || arg == "clippy")
+        })
+        .collect()
+}
+
+#[test]
+fn the_check_builds_once_with_the_workspace_s_features_and_runs_the_selected_tests() {
+    let steps = plan_commands(
+        &Verdict::Crates(set(["shop-model", "shop-app"])),
+        &shop_config(),
     );
-    assert!(cmds.iter().all(|cmd| cmd.program == "cargo"));
+    // The selected packages' test executables, then each always-run
+    // target whose package is not selected; `shop-app`'s is skipped, as
+    // its package's whole run holds it.
+    assert_eq!(
+        steps,
+        steps_with(TestSelection {
+            packages: set(["shop-app", "shop-model"]),
+            always: vec![
+                target("shop-cli", Some("vocabulary"), &[]),
+                target(
+                    "shop-service",
+                    Some("notifier"),
+                    &["one_notifier", "built_in_one_place"]
+                ),
+                target("shop-fake", None, &[]),
+            ],
+        })
+    );
+    // No cargo `test` or `clippy` names a package: each would resolve
+    // other Cargo features than the workspace's, and build again.
+    let cargo_runs = test_and_clippy_args(&steps);
+    assert_eq!(cargo_runs.len(), 3);
+    for args in cargo_runs {
+        assert!(args.contains(&"--workspace".to_owned()), "{args:?}");
+        assert!(!args.contains(&"-p".to_owned()), "{args:?}");
+    }
+    assert!(steps.iter().all(|step| match step {
+        Step::Command(command) | Step::Build(command) | Step::Lint(command) => {
+            command.program == "cargo"
+        }
+        Step::Tests(_) => true,
+    }));
 }
 
 #[test]
@@ -153,28 +191,41 @@ fn a_full_verdict_plans_no_command() {
 }
 
 #[test]
-fn an_empty_set_runs_no_cargo_workspace_wide_command() {
-    // `cargo test` or `cargo clippy` with no `-p` would run every crate.
-    let cmds = plan_commands(&Verdict::Nothing, &shop_config());
+fn an_empty_set_still_builds_once_and_runs_every_always_test_and_the_whole_lint() {
+    // Nothing selected: the one build still makes the always-run targets'
+    // executables, and every crate's lint count is still judged.
+    let steps = plan_commands(&Verdict::Nothing, &shop_config());
     assert_eq!(
-        cmds,
-        [
-            cargo(&["fmt", "--all", "--check"]),
-            cargo(&["test", "-p", "shop-cli", "--test", "vocabulary"]),
-            cargo(&[
-                "test",
-                "-p",
-                "shop-service",
-                "--test",
-                "notifier",
-                "--",
-                "one_notifier",
-                "built_in_one_place",
-            ]),
-            cargo(&["test", "-p", "shop-app", "--test", "wire_schema"]),
-            cargo(&["test", "-p", "shop-fake"]),
-            cargo(&["run", "-q", "-p", "contractgen", "--", "check"]),
-        ]
+        steps,
+        steps_with(TestSelection {
+            packages: BTreeSet::new(),
+            always: vec![
+                target("shop-cli", Some("vocabulary"), &[]),
+                target(
+                    "shop-service",
+                    Some("notifier"),
+                    &["one_notifier", "built_in_one_place"]
+                ),
+                target("shop-app", Some("wire_schema"), &[]),
+                target("shop-fake", None, &[]),
+            ],
+        })
+    );
+}
+
+#[test]
+fn a_plan_is_printed_one_step_a_line() {
+    let steps = plan_commands(&Verdict::Crates(set(["shop-model"])), &shop_config());
+    let printed: Vec<String> = steps.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        printed[1],
+        "cargo test --workspace --no-run --message-format=json-render-diagnostics"
+    );
+    assert_eq!(
+        printed[2],
+        "the test executables of shop-model; then shop-cli --test vocabulary; \
+         shop-service --test notifier -- one_notifier built_in_one_place; \
+         shop-app --test wire_schema; shop-fake"
     );
 }
 

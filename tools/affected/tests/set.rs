@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use affected::{
     crates_missing_an_edge, plan_commands, read_config, verdict, workspace_from_metadata, Change,
-    CommandLine, Config, CrateInfo, FullReason, LayoutRule, TestTarget, Verdict, Workspace,
+    Config, CrateInfo, FullReason, LayoutRule, Step, TestTarget, Verdict, Workspace,
 };
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
@@ -396,15 +396,23 @@ fn a_change_in_another_crate_runs_the_read_guard() {
         panic!("crates/theme/src/lib.rs selects no crates: {verdict:?}");
     };
     assert!(!selected.contains("affected"), "{selected:?}");
-    let guard = CommandLine {
-        program: "cargo".to_owned(),
-        args: ["test", "-p", "affected", "--test", "set", "--"]
-            .into_iter()
-            .chain(REPOSITORY_SCANS)
-            .map(String::from)
-            .collect(),
+    let guard = TestTarget {
+        package: "affected".to_owned(),
+        test: Some("set".to_owned()),
+        filters: REPOSITORY_SCANS.map(String::from).to_vec(),
     };
-    assert!(plan_commands(&verdict, &repo_config()).contains(&guard));
+    assert!(planned_always(&verdict).contains(&guard));
+}
+
+/// The always-run targets the plan after `verdict` runs from its build.
+fn planned_always(verdict: &Verdict) -> Vec<TestTarget> {
+    plan_commands(verdict, &repo_config())
+        .into_iter()
+        .find_map(|step| match step {
+            Step::Tests(selection) => Some(selection.always),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the plan after {verdict:?} runs no tests"))
 }
 
 #[test]
@@ -513,15 +521,12 @@ fn a_change_to_an_ignored_file_still_runs_the_colour_scan() {
     // whatever changed, even when nothing is selected.
     let verdict = repo_verdict("web/src/main.ts");
     assert_eq!(verdict, Verdict::Nothing);
-    let scan = CommandLine {
-        program: "cargo".to_owned(),
-        args: ["test", "-p", "themegen", "--test", "repo", "--"]
-            .into_iter()
-            .chain(["repo_has_no_literal_colors"])
-            .map(String::from)
-            .collect(),
+    let scan = TestTarget {
+        package: "themegen".to_owned(),
+        test: Some("repo".to_owned()),
+        filters: vec!["repo_has_no_literal_colors".to_owned()],
     };
-    assert!(plan_commands(&verdict, &repo_config()).contains(&scan));
+    assert!(planned_always(&verdict).contains(&scan));
 }
 
 #[test]

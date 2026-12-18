@@ -1,10 +1,12 @@
 //! The `affected` binary, run end to end on a scratch git repository with
 //! two tiny crates, `shop-model` and `shop-app` on it, and a stand-in
-//! `cargo` first on the scratch `PATH` that records its arguments and
-//! answers `cargo metadata`. Never the real Cargo workspace, never the real
-//! cargo. Every process starts from a cleared environment with only the
-//! variables it needs; git is the real one, reading no system or user
-//! config.
+//! `cargo` first on the scratch `PATH` that records its arguments, answers
+//! `cargo metadata`, and answers the one build with the JSON lines of
+//! stand-in test executables (scripts this file writes, which record that
+//! they ran, where, and with what). Never the real Cargo workspace, never
+//! the real cargo. Every process starts from a cleared environment with
+//! only the variables it needs; git is the real one, reading no system or
+//! user config.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -111,14 +113,16 @@ struct Shop {
     base: String,
     /// The stand-in's record of its calls, one line each.
     calls: PathBuf,
+    /// The stand-in test executables' record of their runs, one line each.
+    runs: PathBuf,
     baselines: PathBuf,
 }
 
 impl Shop {
     /// At the base, `crates/shop-model` holds a crate named `model_at_base`;
     /// at HEAD it is named `shop-model` and `shop-app` changed. The stand-in
-    /// cargo exits `test_exit` for `test` and 0 for everything else, and
-    /// prints no warning.
+    /// cargo exits 0 and prints no warning; `shop-app`'s integration test
+    /// `flow` exits `test_exit`, every other test executable 0.
     fn new(model_at_base: &str, test_exit: u8, baselines: &str) -> Self {
         let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch folder: {e}"));
         let bin = tmp.path().join("bin");
@@ -153,6 +157,11 @@ impl Shop {
                 "//! A crate.\n",
             );
         }
+        // cargo gives every program it runs this file's `[env]`.
+        write(
+            &repo.join(".cargo/config.toml"),
+            "[env]\nSMITHAGENTS_NO_PROGRAM_LOOKUP = \"1\"\n",
+        );
         write(
             &repo.join("tools/affected/affected.toml"),
             "[[always]]\npackage = \"shop-model\"\ntest = \"vocabulary\"\nfilters = [\"no_old_words\"]\n",
@@ -170,16 +179,20 @@ impl Shop {
         );
         scratch.git(&repo, &["commit", "-q", "-am", "one change in shop-app"]);
 
-        // The stand-in cargo: it records each call and answers `metadata`.
+        let (runs, build_answer) = stand_in_tests(tmp.path(), &repo, test_exit);
+
+        // The stand-in cargo: it records each call, answers `metadata`, and
+        // answers the one build with the executables' lines.
         let calls = tmp.path().join("cargo-calls.txt");
         let answer = tmp.path().join("metadata.json");
         write(&answer, &metadata(&repo));
         shell_script(
             &bin.join("cargo"),
             &format!(
-                "printf '%s\\n' \"$*\" >> '{}'\n[ \"$1\" = metadata ] && cat '{}'\n[ \"$1\" = test ] && exit {test_exit}\nexit 0",
+                "printf '%s\\n' \"$*\" >> '{}'\n[ \"$1\" = metadata ] && cat '{}'\ncase \"$*\" in *--no-run*) cat '{}' ;; esac\nexit 0",
                 calls.display(),
-                answer.display()
+                answer.display(),
+                build_answer.display()
             ),
         );
         let baselines_file = tmp.path().join("baselines.toml");
@@ -190,6 +203,7 @@ impl Shop {
             repo,
             base,
             calls,
+            runs,
             baselines: baselines_file,
         }
     }
@@ -220,6 +234,74 @@ impl Shop {
     fn calls(&self) -> Vec<String> {
         read(&self.calls).lines().map(String::from).collect()
     }
+
+    /// The test executables' runs, as `name|cwd|CARGO_MANIFEST_DIR|switch|args`.
+    fn runs(&self) -> Vec<String> {
+        if !self.runs.exists() {
+            return Vec::new();
+        }
+        read(&self.runs).lines().map(String::from).collect()
+    }
+}
+
+/// The stand-in test executables in `scratch`, which record each run in
+/// the file returned first, and the build's JSON lines naming them, in the
+/// file returned second. `shop-app`'s `flow` exits `test_exit`.
+fn stand_in_tests(scratch: &Path, repo: &Path, test_exit: u8) -> (PathBuf, PathBuf) {
+    let runs = scratch.join("test-runs.txt");
+    let built = scratch.join("built");
+    std::fs::create_dir_all(&built).unwrap_or_else(|e| panic!("making built: {e}"));
+    let mut artifacts = String::new();
+    for (package, kind, name, exit) in [
+        ("shop-app", "lib", "shop_app", 0),
+        ("shop-app", "test", "flow", test_exit),
+        ("shop-model", "lib", "shop_model", 0),
+        ("shop-model", "test", "vocabulary", 0),
+    ] {
+        let path = built.join(format!("{name}-0123"));
+        shell_script(
+            &path,
+            &format!(
+                "printf '%s|%s|%s|%s|%s\\n' '{name}' \"$(pwd -P)\" \"$CARGO_MANIFEST_DIR\" \
+                 \"$SMITHAGENTS_NO_PROGRAM_LOOKUP\" \"$*\" >> '{}'\nexit {exit}",
+                runs.display()
+            ),
+        );
+        artifacts.push_str(&artifact(repo, package, kind, name, true, &path));
+    }
+    // A library built for use, not a test: never run.
+    artifacts.push_str(&artifact(
+        repo,
+        "shop-model",
+        "lib",
+        "shop_model",
+        false,
+        Path::new("/nowhere"),
+    ));
+    let build_answer = scratch.join("build.jsonl");
+    write(&build_answer, &artifacts);
+    (runs, build_answer)
+}
+
+/// One `compiler-artifact` line of `cargo test --no-run
+/// --message-format=json-render-diagnostics`, as cargo prints it.
+fn artifact(
+    repo: &Path,
+    package: &str,
+    kind: &str,
+    name: &str,
+    test: bool,
+    executable: &Path,
+) -> String {
+    let executable = if test {
+        format!("\"{}\"", executable.display())
+    } else {
+        "null".to_owned()
+    };
+    format!(
+        r#"{{"reason":"compiler-artifact","package_id":"path+file://{root}/crates/{package}#0.1.0","manifest_path":"{root}/crates/{package}/Cargo.toml","target":{{"kind":["{kind}"],"crate_types":["{kind}"],"name":"{name}","src_path":"{root}/crates/{package}/src/lib.rs","edition":"2021","doc":true,"doctest":true,"test":true}},"profile":{{"opt_level":"0","debuginfo":2,"debug_assertions":true,"overflow_checks":true,"test":{test}}},"features":[],"filenames":[],"executable":{executable},"fresh":false}}"#,
+        root = repo.display()
+    ) + "\n"
 }
 
 /// What a run printed, both streams, for an assertion's message.
@@ -238,21 +320,40 @@ fn a_run_after_a_one_crate_change_runs_the_planned_commands_with_cargo() {
     assert!(stdout.contains("selected: shop-app\n"), "{stdout}");
     assert!(stdout.contains("lint counts: none rose"), "{stdout}");
 
-    // Only the changed crate, then the always test and the protocol's check.
+    // One build of the whole workspace; no cargo test or clippy names a
+    // package.
     let lints = "--force-warn=clippy::unwrap_used --force-warn=clippy::expect_used \
                  --force-warn=clippy::missing_errors_doc --force-warn=clippy::too_many_lines \
                  --force-warn=clippy::cognitive_complexity --force-warn=clippy::cast_possible_wrap";
     let clippy =
-        format!("clippy -p shop-app --all-targets --message-format=short -- -D warnings {lints}");
+        format!("clippy --workspace --all-targets --message-format=short -- -D warnings {lints}");
     assert_eq!(
         shop.calls(),
         [
             METADATA,
             "fmt --all --check",
-            "test -p shop-app --no-fail-fast",
+            "test --workspace --no-run --message-format=json-render-diagnostics",
+            "test --workspace --doc",
             clippy.as_str(),
-            "test -p shop-model --test vocabulary -- no_old_words",
             "run -q -p contractgen -- check",
+        ]
+    );
+    // Only the changed crate's test executables, then the always test with
+    // its filter, each in its package's folder with that folder as
+    // `CARGO_MANIFEST_DIR` and the cargo config's `[env]`.
+    let folder = |package: &str| {
+        let dir = shop.repo.join("crates").join(package);
+        let real = dir
+            .canonicalize()
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+        format!("{}|{}", real.display(), dir.display())
+    };
+    assert_eq!(
+        shop.runs(),
+        [
+            format!("shop_app|{}|1|", folder("shop-app")),
+            format!("flow|{}|1|", folder("shop-app")),
+            format!("vocabulary|{}|1|no_old_words", folder("shop-model")),
         ]
     );
     // Without `--write-baselines`, the baselines are judged, never written.
@@ -271,10 +372,17 @@ fn a_failing_run_writes_nothing_not_even_a_carried_row() {
         stdout.contains("renamed in place: old-model -> shop-model\n"),
         "{stdout}"
     );
-    // Every command ran, though the tests failed.
+    // Every command and every test executable ran, though one failed.
     assert_eq!(
         shop.calls().last().map(String::as_str),
         Some("run -q -p contractgen -- check")
+    );
+    // The rename changed shop-model's manifest, so both crates are
+    // selected: all four executables ran, the always one unfiltered.
+    assert_eq!(shop.runs().len(), 4, "{:?}", shop.runs());
+    assert!(
+        stdout.contains("test executable shop-app test flow FAILED (exit 1)\n"),
+        "{stdout}"
     );
     assert_eq!(read(&shop.baselines), counts);
 

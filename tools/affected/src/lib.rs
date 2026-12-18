@@ -1,22 +1,28 @@
 //! The affected check: which crates of the Cargo workspace a change touches,
 //! through Cargo's own dependencies and a hand-kept table of the ones Cargo
-//! cannot see, and which changes ask for the full check instead; the
-//! commands a check after it runs, and clippy's counted warnings per crate.
+//! cannot see, and which changes ask for the full check instead; the steps
+//! a check after it takes, the test executables its one build made and the
+//! environment cargo gives them, and clippy's counted warnings per crate.
 
+mod exec;
 mod glob;
 mod lints;
 mod manifest_diff;
 mod run;
 mod set;
 
+pub use exec::{
+    chosen_tests, config_env, dylib_search_path, packages_from_metadata, read_build,
+    test_environment, Built, Chosen, PackageEnv, RunEnv, TestExecutable, TestRun, DYLIB_VAR,
+};
 pub use lints::{
     baselines_text, carried_baselines, counts_by_crate, judge, read_baselines, updated_baselines,
     Baselines, NO_CRATE,
 };
 pub use run::{
     changed_files, gone_crates, moved_crates, package_name, parse_args, plan_commands,
-    renamed_files, renamed_in_place, workspace_members, Action, Args, CommandLine, EXIT_CLEAN,
-    EXIT_FAILED, EXIT_FULL, EXIT_TOOL, USAGE,
+    renamed_files, renamed_in_place, workspace_members, Action, Args, CommandLine, Step,
+    TestSelection, EXIT_CLEAN, EXIT_FAILED, EXIT_FULL, EXIT_TOOL, USAGE,
 };
 pub use set::{
     crates_missing_an_edge, read_config, verdict, workspace_from_metadata, Change, Config,
@@ -29,6 +35,13 @@ pub enum AffectedError {
     /// `cargo metadata`'s output is not the JSON the check reads.
     #[error("cargo metadata's output could not be read: {0}")]
     Metadata(#[from] serde_json::Error),
+    /// The build's output is not cargo's JSON messages.
+    #[error("the build's JSON output could not be read: {0}")]
+    BuildOutput(serde_json::Error),
+    /// The cargo config's `[env]` is not what the check can read, so it
+    /// cannot give the tests what cargo would.
+    #[error("the cargo config's [env] could not be read: {0}")]
+    CargoConfig(String),
     /// The check's config (`affected.toml`) is not the TOML it reads.
     #[error("the check's config could not be read: {0}")]
     Config(#[from] toml::de::Error),
