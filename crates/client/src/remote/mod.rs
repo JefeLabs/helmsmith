@@ -54,6 +54,7 @@ mod bundle;
 mod check;
 mod config;
 mod connect;
+mod contract;
 mod error;
 mod install;
 mod machine;
@@ -63,25 +64,20 @@ mod relay;
 mod scripts;
 mod ssh;
 
-pub use bundle::{
-    megabytes, tar_len, write_tar, Bundle, BundleError, BundleFile, BundleRoots, OwnDaemon,
+pub use bundle::{megabytes, tar_len, write_tar, BundleError};
+pub use check::{parse_check, version_order, VersionOrder};
+pub use config::{parse_address, InvalidRemote};
+pub use connect::{ConnectLimits, Connected, Connector, PathInUse};
+pub use contract::{
+    Asked, BinFolder, BinOthers, Bundle, BundleFile, BundleRoots, CheckReport, DaemonFound,
+    DaemonLog, Destination, Forward, ForwardReason, HttpsListen, InstallKind, Machine,
+    MachineCheck, OwnDaemon, Remote, RemoteConfig, RemoteError, RemoteHome, Route, Step, Tool,
+    ToolFound, Tools, Unanswered,
 };
-pub use check::{parse_check, version_order, CheckReport, DaemonFound, VersionOrder};
-pub use config::{
-    parse_address, Destination, HttpsListen, InvalidRemote, RemoteConfig, RemoteHome,
-};
-pub use connect::{ConnectLimits, Connected, Connector, ForwardReason, PathInUse};
-pub use error::RemoteError;
-pub use install::{
-    install_stops, run_install, Asked, InstallEvent, InstallKind, Step, StepNote, Unanswered,
-};
-pub use machine::{
-    parse_machine, parse_own_connection, parse_tools, BinFolder, BinOthers, Machine, MachineCheck,
-    Tool, ToolFound, Tools,
-};
+pub use install::{install_stops, run_install, InstallEvent, StepNote};
+pub use machine::{parse_machine, parse_own_connection, parse_tools};
 pub use ops::{
-    parse_activate, parse_copy, parse_log, parse_start, parse_stop, DaemonLog, Remote, SshRemote,
-    FINDER_FIXED_DIRS,
+    parse_activate, parse_copy, parse_log, parse_start, parse_stop, SshRemote, FINDER_FIXED_DIRS,
 };
 pub use pin::{connect_pinned, PinError};
 pub use relay::{Relay, RelayLimits, Upstream};
@@ -89,4 +85,4 @@ pub use scripts::{
     copy_unpack_command, extract_framed, new_nonce, ACTIVATE_SCRIPT, CHECK_SCRIPT, COPY_SCRIPT,
     LOG_SCRIPT, MACHINE_SCRIPT, OWN_CONNECTION_SCRIPT, START_SCRIPT, STOP_SCRIPT, TOOLS_SCRIPT,
 };
-pub use ssh::{quote, Forward, Route, Script, ShellWord, Ssh, SshOutput};
+pub use ssh::{quote, Script, ShellWord, Ssh, SshOutput};

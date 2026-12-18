@@ -27,6 +27,8 @@ use std::path::{Component, Path, PathBuf};
 
 use helmsmith_protocol::text;
 
+use super::contract::{Bundle, BundleFile, BundleRoots, OwnDaemon};
+
 /// The daemon's file in a bundle.
 const DAEMON: &str = daemon_name!();
 /// The folder of its built-in plugins in a bundle.
@@ -52,22 +54,6 @@ const END: [u8; 1024] = [0; 1024];
 const OWNER_ALL: u32 = 0o700;
 /// The mode of a file under `plugins/` with no execute bit, as sent.
 const OWNER_READ_WRITE: u32 = 0o600;
-
-/// The app's own daemon: this machine's kind and the folder its smithagentsd is in.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OwnDaemon {
-    pub os: String,
-    pub arch: String,
-    pub folder: PathBuf,
-}
-
-/// Where bundles are looked for, in order: the app's own daemon, for a
-/// machine of this one's kind, then `<daemons_dir>/<os>-<arch>/`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BundleRoots {
-    pub own: Option<OwnDaemon>,
-    pub daemons_dir: PathBuf,
-}
 
 impl BundleRoots {
     /// own: std::env::consts::{OS, ARCH} and `daemon_bin`'s folder; daemons_dir: the
@@ -133,30 +119,6 @@ fn holds_daemon(folder: &Path) -> bool {
             io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
         ),
     }
-}
-
-/// A file or a folder of a bundle.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BundleFile {
-    /// Relative to the bundle's folder: `smithagentsd`, `plugins`, `plugins/...`.
-    pub path: PathBuf,
-    pub dir: bool,
-    /// The file's length; 0 for a folder.
-    pub size: u64,
-    /// As sent: 0700 for smithagentsd and every folder; a file under
-    /// `plugins/` 0700 when it has an execute bit in the bundle, else 0600.
-    pub mode: u32,
-}
-
-/// What [`Bundle::read`] found in a bundle's folder.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Bundle {
-    pub folder: PathBuf,
-    /// smithagentsd, then `plugins/` walked in name order, each folder before
-    /// what it holds.
-    pub files: Vec<BundleFile>,
-    /// The files' total length.
-    pub size: u64,
 }
 
 impl Bundle {

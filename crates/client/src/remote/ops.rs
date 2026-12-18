@@ -10,19 +10,18 @@ use futures::future::BoxFuture;
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion, LISTEN_IN_USE};
 use helmsmith_protocol::text;
 
-use super::bundle::{write_tar, Bundle};
-use super::check::{parse_check_framed, read_lock, CheckReport};
-use super::config::RemoteConfig;
+use super::bundle::write_tar;
+use super::check::{parse_check_framed, read_lock};
 use super::connect::Connector;
-use super::error::RemoteError;
-use super::machine::{
-    parse_machine_framed, parse_own_connection_framed, parse_tools_framed, MachineCheck,
+use super::contract::{
+    Bundle, CheckReport, DaemonLog, Forward, MachineCheck, Remote, RemoteConfig, RemoteError, Route,
 };
+use super::machine::{parse_machine_framed, parse_own_connection_framed, parse_tools_framed};
 use super::scripts::{
     copy_unpack_command, extract_framed, new_nonce, ACTIVATE_SCRIPT, CHECK_SCRIPT, LOG_SCRIPT,
     MACHINE_SCRIPT, OWN_CONNECTION_SCRIPT, START_SCRIPT, STOP_SCRIPT, TOOLS_SCRIPT,
 };
-use super::ssh::{clean, Forward, Route, ShellWord, Ssh};
+use super::ssh::{clean, ShellWord, Ssh};
 
 /// The two fixed folders the daemon's own finder searches after the login `PATH` and mise's
 /// shims (`CommandFinder::default`), which the tools script is given as its two arguments.
@@ -142,73 +141,6 @@ const HIDDEN_HEX_RUN: usize = 64;
 const HIDDEN: &str = "[hidden]";
 /// How the daemon's line for a `--listen` address it cannot bind begins.
 const CANNOT_LISTEN: &str = "smithagentsd: could not listen on ";
-
-/// What the app does on the daemon's machine. The link and (in plan 3) the start page take
-/// it; tests use a scripted one.
-pub trait Remote: Send + Sync + 'static {
-    fn config(&self) -> &RemoteConfig;
-    fn check(&self) -> BoxFuture<'_, Result<CheckReport, RemoteError>>;
-    /// Starts the daemon (always safe); the lockfile of the daemon running now.
-    fn start(&self) -> BoxFuture<'_, Result<DaemonInfo, RemoteError>>;
-    fn route(&self) -> BoxFuture<'_, Result<Route, RemoteError>>;
-    fn forward(&self, remote_port: u16) -> BoxFuture<'_, Result<Forward, RemoteError>>;
-    /// Into <home>/bin.new, checked against `expected`'s line (stall 60 s, finish 60 s).
-    fn copy<'a>(
-        &'a self,
-        bundle: &'a Bundle,
-        expected: &'a DaemonVersion,
-        progress: &'a (dyn Fn(u64) + Send + Sync),
-    ) -> BoxFuture<'a, Result<(), RemoteError>>;
-    /// Stops the daemon there, puts bin.new in bin's place, starts the daemon as start does
-    /// (ACTIVATE_LIMIT, 60 s; its doc names what it can spend: the connection, stop's 17 s, the
-    /// moves, the two questions' 7 s, the 10 s wait, the owner's login script).
-    ///
-    /// No start of the same home may run from before the copy until the activation has ended:
-    /// the caller holds its link to that daemon off (see [`super::run_install`]). A daemon still
-    /// starting has no lockfile yet, so the stop does not see it, and a start between the stop's
-    /// last look and the moves launches the old `bin`; the activation then answers Ok with the
-    /// old program running.
-    fn activate(&self) -> BoxFuture<'_, Result<DaemonInfo, RemoteError>>;
-    /// STOP_LIMIT, 35 s (the connection, 15 s for SIGTERM, 2 s after SIGKILL, the looks between
-    /// its ticks).
-    fn stop(&self) -> BoxFuture<'_, Result<(), RemoteError>>;
-    /// LOG_LIMIT, 20 s.
-    fn log(&self) -> BoxFuture<'_, Result<DaemonLog, RemoteError>>;
-    /// MACHINE_SCRIPT (home, the HTTPS port or empty, the mount table; MACHINE_LIMIT 30 s), then
-    /// TOOLS_SCRIPT (the two FINDER_FIXED_DIRS; TOOLS_LIMIT 45 s), then OWN_CONNECTION_SCRIPT on
-    /// a connection of its own (OWN_CONNECTION_LIMIT 20 s). Err: the first call's failure (SSH,
-    /// NoCheck, BadAnswer), and nothing more is run.
-    ///
-    /// `connected` is called once, when the first call (MACHINE_SCRIPT) answered and was read,
-    /// before the tools' call and the connection of its own. Never called when that call fails.
-    fn check_machine<'a>(
-        &'a self,
-        connected: &'a (dyn Fn() + Send + Sync),
-    ) -> BoxFuture<'a, Result<MachineCheck, RemoteError>>;
-    /// What the daemon the lockfile `info` names says it is: one health request (5 s) over a path
-    /// of its own (the whole question can take about 50 seconds: a route 10 s, then a pinned
-    /// connection 5 s with its handshake 10 s, or a port-forward ready within 15 s, and one health
-    /// request of 5 s), HTTPS pinned to `info`'s fingerprint where this runtime has HTTPS and the
-    /// daemon listens, else an SSH port-forward to its loopback port. Its version and protocol,
-    /// whatever they are. Err: it could not be reached, another pid answered, or no version
-    /// (`NotAnswering { in_a_row: 1 }`), or SSH's own failure, or `NoLocalRelay` (the relay for
-    /// it could not open on this computer). Changes nothing there; nothing of it is kept or
-    /// logged.
-    fn ask_running<'a>(
-        &'a self,
-        info: &'a DaemonInfo,
-    ) -> BoxFuture<'a, Result<DaemonVersion, RemoteError>>;
-}
-
-/// The end of run/daemon.log there.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DaemonLog {
-    /// At most the last 200 lines of its last 256 KiB, each with every run of 64 or more ASCII
-    /// hex digits replaced by "[hidden]", then text::line(line, 1000); blank ones dropped.
-    pub lines: Vec<String>,
-    /// The whole file's size; None when it was not read.
-    pub bytes: Option<u64>,
-}
 
 /// A [`Remote`] reached with `ssh`, as its configuration says.
 #[derive(Debug)]

@@ -12,38 +12,11 @@ use std::cmp::Ordering;
 
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
 
-use super::error::RemoteError;
+use super::contract::{CheckReport, DaemonFound, RemoteError};
 
 /// The line the check prints before its keys; every line before it (a
 /// login script's) is ignored.
 const MARKER: &str = "smithagents_check=1";
-
-/// What is in the daemon home's `bin/smithagentsd`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DaemonFound {
-    /// Nothing there.
-    Missing,
-    /// It is there, but it cannot run, or does not say its version as a
-    /// daemon of this app does.
-    Unusable,
-    Found(DaemonVersion),
-}
-
-/// What the check found. Its `Debug` shows no token and no fingerprint
-/// ([`DaemonInfo`]'s hides both).
-#[derive(Debug, Clone, PartialEq)]
-pub struct CheckReport {
-    /// Rust's names: "linux", "macos" (from `uname -s`), "x86_64", "aarch64" (from `uname -m`).
-    pub os: String,
-    pub arch: String,
-    /// `$HOME` there; None when it is empty.
-    pub user_home: Option<String>,
-    /// The daemon home, `~/` expanded there.
-    pub home: String,
-    pub daemon: DaemonFound,
-    /// The running daemon's lockfile; only when its pid is alive and named smithagentsd.
-    pub running: Option<DaemonInfo>,
-}
 
 /// Lines before `smithagents_check=1` are ignored; without it, NoCheck. Unknown keys are
 /// ignored. A `lock=` that is not a lockfile is BadAnswer.

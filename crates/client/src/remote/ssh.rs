@@ -39,7 +39,7 @@ use std::fmt;
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
@@ -50,10 +50,11 @@ use helmsmith_ssh_options::{
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 
-use super::config::{
-    parse_address, unquotable, Destination, InvalidRemote, RemoteConfig, RemoteHome,
+use super::config::{parse_address, unquotable, InvalidRemote};
+use super::contract::{
+    Destination, Forward, ForwardCleanup, RemoteConfig, RemoteError, RemoteHome, Route,
 };
-use super::error::{classify_ssh_line, RemoteError, SshFailureKind};
+use super::error::{classify_ssh_line, SshFailureKind};
 
 /// The chunks a standard input is handed to `ssh` in.
 const INPUT_CHUNK: usize = 64 * 1024;
@@ -209,90 +210,6 @@ impl fmt::Debug for SshOutput {
             .field("stdout", &format_args!("<{} bytes>", self.stdout.len()))
             .field("stderr_last_line", &self.stderr_last_line)
             .finish()
-    }
-}
-
-/// How the remote is reached, as `ssh -G` resolves the destination.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Route {
-    Direct {
-        host: String,
-    },
-    /// Through another machine (`proxyjump` or `proxycommand`): `host` may
-    /// not be reachable from this computer, and is only named (it is not
-    /// checked as an address).
-    Proxied {
-        host: String,
-    },
-}
-
-trait ForwardCleanup: Send + Sync {
-    fn cleanup(self: Box<Self>);
-    fn cleanup_in_background(self: Box<Self>);
-}
-
-struct AnyForwardGuard(Option<Box<dyn Send + Sync>>);
-
-impl ForwardCleanup for AnyForwardGuard {
-    fn cleanup(mut self: Box<Self>) {
-        drop(self.0.take());
-    }
-
-    fn cleanup_in_background(mut self: Box<Self>) {
-        drop(self.0.take());
-    }
-}
-
-/// A port-forward held open; calling [`Forward::close`] awaits cleanup of the
-/// `ssh` process and socket directory, and dropping it cleans up in the background.
-pub struct Forward {
-    socket: PathBuf,
-    guard: Option<Box<dyn ForwardCleanup>>,
-}
-
-impl Forward {
-    /// A forward whose local end is the Unix-domain socket `socket`, held
-    /// open for as long as `guard` lives.
-    pub fn new(socket: PathBuf, guard: impl Send + Sync + 'static) -> Self {
-        Self {
-            socket,
-            guard: Some(Box::new(AnyForwardGuard(Some(Box::new(guard))))),
-        }
-    }
-
-    fn from_cleanup(socket: PathBuf, cleanup: impl ForwardCleanup + 'static) -> Self {
-        Self {
-            socket,
-            guard: Some(Box::new(cleanup)),
-        }
-    }
-
-    /// The local end, for [`super::Upstream::Plain`].
-    pub fn socket(&self) -> &Path {
-        &self.socket
-    }
-
-    /// Close the port-forward cleanly, killing `ssh`, reaping it, and removing
-    /// the socket directory before returning.
-    pub async fn close(mut self) {
-        if let Some(guard) = self.guard.take() {
-            let _ = tokio::task::spawn_blocking(move || guard.cleanup()).await;
-        }
-    }
-}
-
-impl Drop for Forward {
-    fn drop(&mut self) {
-        if let Some(guard) = self.guard.take() {
-            guard.cleanup_in_background();
-        }
-    }
-}
-
-/// It names no path: only that it is a forward.
-impl fmt::Debug for Forward {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Forward").finish_non_exhaustive()
     }
 }
 
@@ -1557,6 +1474,8 @@ mod socket {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     #[test]
