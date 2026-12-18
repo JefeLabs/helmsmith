@@ -78,7 +78,7 @@ pub trait Remote: Send + Sync + 'static {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DaemonLog {
     /// At most the last 200 lines of its last 256 KiB, each with every run of 64 or more ASCII
-    /// hex digits replaced by "[hidden]", then text::line(line, 1000); blank ones dropped.
+    /// hex digits replaced by "\[hidden\]", then text::line(line, 1000); blank ones dropped.
     pub lines: Vec<String>,
     /// The whole file's size; None when it was not read.
     pub bytes: Option<u64>,

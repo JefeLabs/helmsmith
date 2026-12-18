@@ -1,4 +1,4 @@
-//! What "Check the machine" found there ([`MachineCheck`]): what
+//! What "Check the machine" found there ([`MachineCheck`](super::MachineCheck)): what
 //! [`super::MACHINE_SCRIPT`] and [`super::TOOLS_SCRIPT`] print, read.
 //!
 //! What the other machine prints is its own text, never trusted: a login
