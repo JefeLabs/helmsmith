@@ -23,8 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use futures::future::LocalBoxFuture;
-use futures::{FutureExt as _, Stream, StreamExt};
+use futures::{Stream, StreamExt};
 use helmsmith_client::remote::{Connector, PathInUse, Remote, RemoteError};
 use helmsmith_client::{
     ensure_daemon_with, Client, ClientError, EnsureError, EventStreamError, FeedbackFile,
@@ -52,8 +51,11 @@ use crate::model::{Action, Connection};
 use crate::workspace_vm::remote_failure_text;
 
 mod agent_tools;
+mod agents;
 mod chat;
+mod feedback;
 mod hosts;
+mod intents;
 mod monitors;
 mod operations;
 mod programs;
@@ -63,9 +65,14 @@ mod sign_ins;
 mod tools;
 mod vocabulary;
 
+pub(crate) use crate::desktop_model::link_types::logged_client_error;
+pub use crate::desktop_model::link_types::{LinkError, LinkErrorKind, LinkFailure};
 pub use agent_tools::AgentToolCommands;
+pub use agents::AgentCommands;
 pub use chat::{ChatCommands, ReplyChunks};
+pub use feedback::FeedbackCommands;
 pub use hosts::HostCommands;
+pub use intents::{IntentAnswer, IntentCommands};
 pub use monitors::MonitorCommands;
 pub use operations::OperationCommands;
 pub use programs::{InstallAnswerFuture, InstallPlanAnswer, ProgramAnswer, ProgramCommands};
@@ -87,9 +94,6 @@ const CHANNEL_CAPACITY: usize = 256;
 /// limits status, the plugins, the tools, the secrets overview) run at once,
 /// each with this limit too.
 const LIMITS_READ_TIMEOUT: Duration = Duration::from_secs(3);
-
-/// The most characters of a daemon's error code a log line holds.
-const MAX_LOGGED_CODE_CHARS: usize = 64;
 
 /// How long after a connect the limits status is first read again: a daemon
 /// that has just started has no CPU figure in its first sample, and has one
@@ -279,55 +283,6 @@ impl LinkConfig {
     }
 }
 
-/// Why a command did not run or failed.
-#[derive(Debug, thiserror::Error)]
-pub enum LinkError {
-    #[error("not connected to the daemon")]
-    NotConnected,
-    #[error("the daemon link has stopped")]
-    Stopped,
-    #[error(transparent)]
-    Client(#[from] ClientError),
-}
-
-impl LinkError {
-    /// The failure as the app's log gives it: "not connected", "the link has
-    /// stopped", or [`logged_client_error`]'s line. Never a daemon's message
-    /// or a request's address: its `Display` holds both.
-    pub fn logged(&self) -> String {
-        match self {
-            LinkError::NotConnected => "not connected".to_owned(),
-            LinkError::Stopped => "the link has stopped".to_owned(),
-            LinkError::Client(error) => logged_client_error(error),
-        }
-    }
-}
-
-/// A client's failure as the app's log gives it: "daemon answered STATUS
-/// CODE" (the code cleaned, at most 64 characters) for an answer; "the
-/// request timed out", "the connection could not be made" or "the request
-/// failed" for a transport failure; "the event stream failed"; "a file could
-/// not be opened". Never the daemon's message, which can name a variable or
-/// a reference, nor the request's address, which can hold a variable's name.
-pub(crate) fn logged_client_error(error: &ClientError) -> String {
-    match error {
-        ClientError::Api { status, code, .. } => format!(
-            "daemon answered {status} {}",
-            helmsmith_protocol::text::line(code, MAX_LOGGED_CODE_CHARS)
-        ),
-        ClientError::Timeout => "the request timed out".to_owned(),
-        ClientError::Connect(_) => "the connection could not be made".to_owned(),
-        ClientError::Transport(_)
-        | ClientError::Decode { .. }
-        | ClientError::ResponseTooLarge { .. }
-        | ClientError::InvalidPathSegment => "the request failed".to_owned(),
-        ClientError::WebSocket(_) | ClientError::EventsHandshakeTooLarge => {
-            "the event stream failed".to_owned()
-        }
-        ClientError::File { .. } => "a file could not be opened".to_owned(),
-    }
-}
-
 /// A failure on the way to another machine as the app's log gives it: one
 /// fixed text per variant, never a field (ssh's last line can name a user and
 /// a host, an entry's name or a version a machine's own words): its `Display`
@@ -380,80 +335,6 @@ pub fn logged_remote_error(error: &RemoteError) -> &'static str {
         RemoteError::RunsThere => "a daemon runs there",
         RemoteError::OperationInProgress => {
             "another remote daemon operation is already in progress"
-        }
-    }
-}
-
-/// What kind of failure `last_error` describes, so the UI can react (for
-/// example offer a restart on a version mismatch).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LinkErrorKind {
-    /// A daemon of another version is running; it was left alone.
-    VersionMismatch,
-    /// The daemon could not be started.
-    StartFailed,
-    /// The daemon did not answer, or answered with an error.
-    Unreachable,
-    Other,
-    /// No daemon on the other machine, or one this app cannot use there.
-    NotInstalled,
-    /// The daemon on the other machine is older than this app's.
-    Older,
-    /// The daemon on the other machine is newer than this app's.
-    Newer,
-}
-
-/// The link's last connect error, as the UI shows it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LinkFailure {
-    /// A daemon of another version runs; it was left alone (the app has no
-    /// way to stop it yet). `running` is its version, `expected` the one this
-    /// app needs. For a daemon of the same version that speaks another wire
-    /// protocol, both also name the protocol (see
-    /// [`LinkFailure::protocol_mismatch`]).
-    VersionMismatch { running: String, expected: String },
-    /// Any other failure: its text and kind.
-    Other {
-        message: String,
-        kind: LinkErrorKind,
-    },
-    /// A failure the link does not retry: it waits until the Workspace is
-    /// opened again. Its text is the whole sentence, its first line the
-    /// headline.
-    Stopped {
-        message: String,
-        kind: LinkErrorKind,
-    },
-}
-
-impl LinkFailure {
-    /// A daemon of this app's `version` runs, but speaks wire protocol
-    /// `running` where this app needs `expected`. To the user it is a daemon
-    /// of another version: both are named with their protocol.
-    pub fn protocol_mismatch(version: &str, running: u32, expected: u32) -> Self {
-        LinkFailure::VersionMismatch {
-            running: format!("{version}, protocol {running}"),
-            expected: format!("{version}, protocol {expected}"),
-        }
-    }
-
-    /// The failure as one line of text (also what [`DaemonLink::last_error`]
-    /// returns).
-    pub fn message(&self) -> String {
-        match self {
-            LinkFailure::VersionMismatch { running, expected } => {
-                format!("smithagentsd {running} is running, but {expected} is expected")
-            }
-            LinkFailure::Other { message, .. } | LinkFailure::Stopped { message, .. } => {
-                message.clone()
-            }
-        }
-    }
-
-    pub fn kind(&self) -> LinkErrorKind {
-        match self {
-            LinkFailure::VersionMismatch { .. } => LinkErrorKind::VersionMismatch,
-            LinkFailure::Other { kind, .. } | LinkFailure::Stopped { kind, .. } => *kind,
         }
     }
 }
@@ -971,256 +852,6 @@ impl DaemonLink {
             let _ = tx.send(Action::IntentUpserted(intent.clone())).await;
             Ok(intent)
         })
-    }
-}
-
-/// The commands the shell's views send to the daemon: the agents pane's
-/// create and close, and the Settings pane's add repository and source
-/// control switch. [`DaemonLink`] is the production implementation; headless
-/// tests inject a fake through `ShellOptions::commands` so they need no
-/// daemon.
-///
-/// The futures are `'static` (a UI executor holds them without borrowing the
-/// implementation) and need not be `Send`: the shell awaits them on GPUI's
-/// foreground executor.
-pub trait AgentCommands {
-    /// Creates an agent in `repo_id` with `isolation`, in `sandbox` and under
-    /// `program`; `None` leaves each to the daemon's default.
-    fn create_agent(
-        &self,
-        repo_id: RepoId,
-        isolation: Option<Isolation>,
-        sandbox: Option<SandboxChoice>,
-        program: Option<AgentProgram>,
-    ) -> LocalBoxFuture<'static, Result<Agent, LinkError>>;
-    fn close_agent(&self, id: AgentId) -> LocalBoxFuture<'static, Result<(), LinkError>>;
-    /// Closes `id`, discarding a container agent's work that was not delivered.
-    fn close_agent_discarding(&self, id: AgentId)
-        -> LocalBoxFuture<'static, Result<(), LinkError>>;
-    /// Pushes a container agent's branch (`POST /v1/agents/{id}/deliver`).
-    fn deliver_agent(
-        &self,
-        id: AgentId,
-    ) -> LocalBoxFuture<'static, Result<DeliverAnswer, LinkError>>;
-    /// Adds the local folder at `path`, with the source control `choice`
-    /// says. The model learns of it through `Action::RepoAdded`, which the
-    /// link sends itself (a fake leaves that to the test).
-    fn add_repo(
-        &self,
-        path: &Path,
-        choice: AddSourceControl,
-    ) -> LocalBoxFuture<'static, Result<Repo, LinkError>>;
-    /// Turns repository `id`'s source control on (git) or off. The model
-    /// learns of the answer through `Action::RepoUpdated`, and of the
-    /// feedback settings through `Action::FeedbackSettingsLoaded`, which the
-    /// link sends itself (a fake leaves that to the test).
-    fn set_source_control(
-        &self,
-        id: RepoId,
-        on: bool,
-    ) -> LocalBoxFuture<'static, Result<Repo, LinkError>>;
-}
-
-impl AgentCommands for DaemonLink {
-    fn create_agent(
-        &self,
-        repo_id: RepoId,
-        isolation: Option<Isolation>,
-        sandbox: Option<SandboxChoice>,
-        program: Option<AgentProgram>,
-    ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
-        DaemonLink::create_agent_placed(self, repo_id, isolation, sandbox, program).boxed_local()
-    }
-
-    fn close_agent(&self, id: AgentId) -> LocalBoxFuture<'static, Result<(), LinkError>> {
-        DaemonLink::close_agent(self, id).boxed_local()
-    }
-
-    fn close_agent_discarding(
-        &self,
-        id: AgentId,
-    ) -> LocalBoxFuture<'static, Result<(), LinkError>> {
-        DaemonLink::close_agent_discarding(self, id).boxed_local()
-    }
-
-    fn deliver_agent(
-        &self,
-        id: AgentId,
-    ) -> LocalBoxFuture<'static, Result<DeliverAnswer, LinkError>> {
-        DaemonLink::deliver_agent(self, id).boxed_local()
-    }
-
-    fn add_repo(
-        &self,
-        path: &Path,
-        choice: AddSourceControl,
-    ) -> LocalBoxFuture<'static, Result<Repo, LinkError>> {
-        DaemonLink::add_repo(self, path, choice).boxed_local()
-    }
-
-    fn set_source_control(
-        &self,
-        id: RepoId,
-        on: bool,
-    ) -> LocalBoxFuture<'static, Result<Repo, LinkError>> {
-        DaemonLink::set_source_control(self, id, on).boxed_local()
-    }
-}
-
-/// The daemon's answer to an intent command: the intent as it now is.
-pub type IntentAnswer = LocalBoxFuture<'static, Result<Intent, LinkError>>;
-
-/// The commands the Intents pane and Settings → Agent defaults send to the
-/// daemon. [`DaemonLink`] is the production implementation; headless tests
-/// inject a fake through `ShellOptions::intent_commands`.
-///
-/// The model learns of each answer through `Action::IntentUpserted` (or
-/// `Action::AgentDefaultsLoaded`), which the link sends itself; a fake leaves
-/// that to the test. The futures are `'static` and need not be `Send`, as for
-/// [`AgentCommands`].
-pub trait IntentCommands {
-    fn create_intent(&self, req: CreateIntentRequest) -> IntentAnswer;
-    fn update_intent(&self, id: IntentId, patch: Patch) -> IntentAnswer;
-    fn answer_question(
-        &self,
-        id: IntentId,
-        question: QuestionId,
-        answer: AnswerInput,
-    ) -> IntentAnswer;
-    fn retry_polish(&self, id: IntentId) -> IntentAnswer;
-    /// Accepts, edits (which also accepts) or drops one item.
-    fn review_item(&self, id: IntentId, item: ItemId, action: ReviewAction) -> IntentAnswer;
-    fn send_intent(&self, id: IntentId) -> IntentAnswer;
-    fn resolve_intent(&self, id: IntentId) -> IntentAnswer;
-    fn set_agent_defaults(
-        &self,
-        defaults: AgentDefaults,
-    ) -> LocalBoxFuture<'static, Result<AgentDefaults, LinkError>>;
-    /// `PUT /v1/intents/{id}/program` (`None`: the runtime's default). The
-    /// answer is sent as `Action::IntentUpserted`, as `update_intent`'s is.
-    fn set_intent_program(&self, id: IntentId, program: Option<AgentProgram>) -> IntentAnswer;
-}
-
-impl IntentCommands for DaemonLink {
-    fn create_intent(&self, req: CreateIntentRequest) -> IntentAnswer {
-        DaemonLink::create_intent(self, req).boxed_local()
-    }
-
-    fn update_intent(&self, id: IntentId, patch: Patch) -> IntentAnswer {
-        DaemonLink::update_intent(self, id, patch).boxed_local()
-    }
-
-    fn answer_question(
-        &self,
-        id: IntentId,
-        question: QuestionId,
-        answer: AnswerInput,
-    ) -> IntentAnswer {
-        DaemonLink::answer_question(self, id, question, answer).boxed_local()
-    }
-
-    fn retry_polish(&self, id: IntentId) -> IntentAnswer {
-        DaemonLink::retry_polish(self, id).boxed_local()
-    }
-
-    fn review_item(&self, id: IntentId, item: ItemId, action: ReviewAction) -> IntentAnswer {
-        DaemonLink::review_item(self, id, item, action).boxed_local()
-    }
-
-    fn send_intent(&self, id: IntentId) -> IntentAnswer {
-        DaemonLink::send_intent(self, id).boxed_local()
-    }
-
-    fn resolve_intent(&self, id: IntentId) -> IntentAnswer {
-        DaemonLink::resolve_intent(self, id).boxed_local()
-    }
-
-    fn set_agent_defaults(
-        &self,
-        defaults: AgentDefaults,
-    ) -> LocalBoxFuture<'static, Result<AgentDefaults, LinkError>> {
-        DaemonLink::set_agent_defaults(self, defaults).boxed_local()
-    }
-
-    fn set_intent_program(&self, id: IntentId, program: Option<AgentProgram>) -> IntentAnswer {
-        self.intent_command(move |c| async move { c.set_intent_program(id, program).await })
-            .boxed_local()
-    }
-}
-
-/// The commands the Feedback tool, Settings → Source repositories and an idea
-/// intent's detail send to the daemon. [`DaemonLink`] is the production
-/// implementation; headless tests inject a fake through
-/// `ShellOptions::feedback_commands`. As for [`IntentCommands`], the link
-/// tells the model of each answer itself: the settings, the intent an
-/// outcome carries (`Action::IntentUpserted`, before the outcome is
-/// answered), and the intent an idea action answers with.
-pub trait FeedbackCommands {
-    fn set_feedback_settings(
-        &self,
-        settings: FeedbackSettings,
-    ) -> LocalBoxFuture<'static, Result<FeedbackSettings, LinkError>>;
-    fn feedback_targets(&self) -> LocalBoxFuture<'static, Result<FeedbackTargets, LinkError>>;
-    /// Sends `request` and uploads `files` (each local file as its part).
-    fn submit_feedback(
-        &self,
-        request: FeedbackRequest,
-        files: Vec<FeedbackFile>,
-    ) -> LocalBoxFuture<'static, Result<FeedbackOutcome, LinkError>>;
-    fn retry_feedback(
-        &self,
-        id: SubmissionId,
-    ) -> LocalBoxFuture<'static, Result<FeedbackOutcome, LinkError>>;
-    /// Pushes the idea intent's work as its idea branch and opens a draft
-    /// pull request; `public_acknowledged` once the user confirmed that a
-    /// public repository shows the screenshots to anyone. The link upserts
-    /// the answer.
-    fn open_pull_request(&self, id: IntentId, public_acknowledged: bool) -> IntentAnswer;
-    /// Creates the idea intent's implementation intent (once);
-    /// `public_acknowledged` once the user confirmed that its agent's pull
-    /// request may show the idea's files to anyone. The link upserts the
-    /// answer.
-    fn create_implementation_intent(&self, id: IntentId, public_acknowledged: bool)
-        -> IntentAnswer;
-}
-
-impl FeedbackCommands for DaemonLink {
-    fn set_feedback_settings(
-        &self,
-        settings: FeedbackSettings,
-    ) -> LocalBoxFuture<'static, Result<FeedbackSettings, LinkError>> {
-        DaemonLink::set_feedback_settings(self, settings).boxed_local()
-    }
-
-    fn feedback_targets(&self) -> LocalBoxFuture<'static, Result<FeedbackTargets, LinkError>> {
-        DaemonLink::feedback_targets(self).boxed_local()
-    }
-
-    fn submit_feedback(
-        &self,
-        request: FeedbackRequest,
-        files: Vec<FeedbackFile>,
-    ) -> LocalBoxFuture<'static, Result<FeedbackOutcome, LinkError>> {
-        DaemonLink::submit_feedback(self, request, files).boxed_local()
-    }
-
-    fn retry_feedback(
-        &self,
-        id: SubmissionId,
-    ) -> LocalBoxFuture<'static, Result<FeedbackOutcome, LinkError>> {
-        DaemonLink::retry_feedback(self, id).boxed_local()
-    }
-
-    fn open_pull_request(&self, id: IntentId, public_acknowledged: bool) -> IntentAnswer {
-        DaemonLink::open_pull_request(self, id, public_acknowledged).boxed_local()
-    }
-
-    fn create_implementation_intent(
-        &self,
-        id: IntentId,
-        public_acknowledged: bool,
-    ) -> IntentAnswer {
-        DaemonLink::create_implementation_intent(self, id, public_acknowledged).boxed_local()
     }
 }
 
@@ -2237,6 +1868,7 @@ async fn send(tx: &mpsc::Sender<Action>, action: Action) -> Result<(), Exit> {
 
 #[cfg(test)]
 mod tests {
+    use futures::FutureExt as _;
     use helmsmith_protocol::program::ProgramsStatus;
 
     use super::*;
