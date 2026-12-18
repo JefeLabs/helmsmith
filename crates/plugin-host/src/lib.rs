@@ -13,6 +13,7 @@ mod icon;
 mod linked;
 mod mise;
 mod runtime;
+pub mod secret_contract;
 mod secrets;
 mod services;
 mod wasm;
@@ -31,11 +32,11 @@ pub use mise::{
     MISE_DOWNLOAD_BASE, MISE_PLACE, MISE_RELEASES, MISE_VERSION,
 };
 pub use runtime::{CallError, LoadError, PluginRuntime};
-pub use secrets::NO_AUTO_INSTALL;
-pub use secrets::{
-    secret_from_argv, Secret, SecretError, SecretSource, StaticSecrets, Unresolved,
-    NOTHING_CONFIGURED, NOT_RESOLVED,
+pub use secret_contract::{
+    Secret, SecretError, SecretSource, Unresolved, NOTHING_CONFIGURED, NOT_RESOLVED,
 };
+pub use secrets::NO_AUTO_INSTALL;
+pub use secrets::{secret_from_argv, StaticSecrets};
 pub use secrets::{BASE_ENV_ALLOWLIST, PLATFORM_ENV_ALLOWLIST};
 pub use services::{
     CallCancel, CallHandle, CallPurpose, HostServices, PlannedTarget, SendHandle, ServicesError,

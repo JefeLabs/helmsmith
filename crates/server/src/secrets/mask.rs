@@ -115,7 +115,7 @@ use std::sync::Arc;
 
 use aho_corasick::{AhoCorasick, AhoCorasickKind, MatchKind};
 use futures::stream::{self, BoxStream, StreamExt};
-use helmsmith_plugin_host::Secret;
+use helmsmith_plugin_host::secret_contract::Secret;
 use serde_json::{Map, Value};
 
 use super::AgentEnv;

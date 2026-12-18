@@ -11,7 +11,7 @@
 use std::fmt;
 
 use async_trait::async_trait;
-use helmsmith_plugin_host::Secret;
+use helmsmith_plugin_host::secret_contract::Secret;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::secrets::SecretOrigin;
 

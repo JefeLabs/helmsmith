@@ -21,9 +21,10 @@ use helmsmith_plugin_protocol::{CommandDecl, MAX_PAGE_BYTES};
 use helmsmith_protocol::plugin::InstallItem;
 
 use crate::mise::{MiseInstallError, MiseInstaller, WriteReason, MISE_PLACE, MISE_VERSION};
+use crate::secret_contract::Secret;
 use crate::secrets::{
     run_command, run_mise_use, set_command_env, Discard, FirstLine, MiseInstalls, OneLine,
-    RunError, Secret, Stdout, COMMAND_TIMEOUT, GH_ENV_ALLOWLIST, PROVIDER_ENV_ALLOWLIST,
+    RunError, Stdout, COMMAND_TIMEOUT, GH_ENV_ALLOWLIST, PROVIDER_ENV_ALLOWLIST,
 };
 
 /// Where mise's own installation is explained: the page `mise_missing`
