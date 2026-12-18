@@ -1,0 +1,430 @@
+//! What a harness is given and gives back: the turn, the structured run,
+//! where a turn runs, and the events and errors of a run.
+
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use futures::stream::BoxStream;
+use helmsmith_protocol::agent::{AgentProgram, Effort, TurnMode};
+use helmsmith_protocol::limits::{RateLimitReading, TurnUsage};
+use helmsmith_protocol::parts::{EntryStatus, PlanEntry, PlanPart, ResourceLink, ToolCall};
+
+use super::turn_settings;
+use crate::engine::container::{InFlight, Labels, Limits};
+use crate::sandbox::SandboxRun;
+use crate::secrets::AgentEnv;
+
+/// Everything needed to run a single turn. Its `Debug` shows the names of
+/// `env`, never a value.
+#[derive(Debug, Clone)]
+pub struct TurnRequest {
+    /// The agent program that runs the turn.
+    pub program: AgentProgram,
+    pub prompt: String,
+    pub cwd: PathBuf,
+    pub resume_session_id: Option<String>,
+    pub model: Option<String>,
+    /// The program's effort level; none leaves it at the program's own.
+    pub effort: Option<Effort>,
+    pub system_prompt_append: Option<String>,
+    /// The variables the agent's process is given, over what it inherits
+    /// from the daemon (`child_env::agent_process_env` says what that is).
+    pub env: AgentEnv,
+    /// Where the program runs.
+    pub place: TurnPlace,
+    /// What the turn may do: answer, write a plan, or work. Only a program
+    /// with a line for the mode runs it; any other is refused before it
+    /// starts.
+    pub mode: TurnMode,
+    /// The other folders and deny rules of an agent with a start copy; the default otherwise.
+    pub copies: TurnCopies,
+}
+
+/// What a turn is given beside its working folder. Empty for every agent with no start copy.
+/// `Debug` prints counts and whether each is set, never a path or a rule.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct TurnCopies {
+    /// The other folders of its set, in the set's order (Claude Code's `--add-dir`).
+    pub add_dirs: Vec<PathBuf>,
+    /// The deny rules gathered from them, in order, as `settings_file` holds them.
+    pub deny: Vec<String>,
+    /// The private file holding `{"permissions":{"deny":deny}}` (Claude Code's `--settings`);
+    /// `None` when `deny` is empty.
+    pub settings_file: Option<PathBuf>,
+    /// Whether the turn's chat links are made relative to the folder above the working
+    /// folder (the set's `worktree/`), so a file in any copy gets its link.
+    pub links_from_set: bool,
+    /// The settings file itself, handed to the program's run so it is removed after the program.
+    pub keep: Option<Arc<turn_settings::TurnSettingsFile>>,
+}
+
+impl fmt::Debug for TurnCopies {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TurnCopies")
+            .field("add_dirs", &self.add_dirs.len())
+            .field("deny", &self.deny.len())
+            .field("settings_file", &self.settings_file.is_some())
+            .field("links_from_set", &self.links_from_set)
+            .field("keep", &self.keep.is_some())
+            .finish()
+    }
+}
+
+/// Where a turn's program runs.
+#[derive(Debug, Clone, Default)]
+pub enum TurnPlace {
+    /// On this computer, in `TurnRequest::cwd`.
+    #[default]
+    Host,
+    /// In a container of the container engine.
+    Container(ContainerRun),
+    /// Around a sandbox tool's process, which its adapter builds. Never a
+    /// container, and never the host's own process. The run's `env` and the
+    /// adapter's spawn `cwd` are the only sources of the turn's environment
+    /// and folder: the request's `env` and `cwd` are not read for it.
+    Sandboxed(Arc<SandboxRun>),
+}
+
+impl TurnPlace {
+    /// Whether the turn signs in with what a container or a sandbox carries,
+    /// not as this computer's program does: its sign-in readings are
+    /// another's, so they never hold this computer's program and never
+    /// count for the key-source notice.
+    #[must_use]
+    pub fn signs_in_inside(&self) -> bool {
+        matches!(self, TurnPlace::Container(_) | TurnPlace::Sandboxed(_))
+    }
+}
+
+/// A turn in a container. `Debug` prints the agent and the limits only: no
+/// path, no image.
+#[derive(Clone)]
+pub struct ContainerRun {
+    /// The engine's file: the engine check's `ReadyEngine.file`.
+    pub file: PathBuf,
+    pub image: String,
+    pub labels: Labels,
+    pub limits: Limits,
+    /// This daemon's containers in flight; the guard puts the turn's there.
+    pub in_flight: InFlight,
+}
+
+impl fmt::Debug for ContainerRun {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ContainerRun")
+            .field("agent", &self.labels.agent)
+            .field("limits", &self.limits)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Normalized event emitted while a turn runs.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HarnessEvent {
+    SessionStarted {
+        session_id: String,
+    },
+    /// A new block of assistant text begins. Text of separate blocks belongs
+    /// in separate paragraphs; the deltas themselves carry no separator.
+    TextBlockStarted,
+    AssistantText {
+        text: String,
+    },
+    ToolUse {
+        name: String,
+        summary: String,
+    },
+    TurnCompleted {
+        session_id: String,
+        is_error: bool,
+        result_text: Option<String>,
+    },
+    Failed {
+        message: String,
+    },
+    /// The tokens and cost the run reported, from its `result` line; it
+    /// comes just before that line's `TurnCompleted`, or alone when the line
+    /// has no session id and so completes no turn.
+    Usage(TurnUsage),
+    /// What the CLI said about one of the plan's windows.
+    RateLimit(RateLimitReading),
+    /// The program refused the run's sign-in: the category only, never the
+    /// program's own sentence, so the event has no text to log or mask.
+    Refusal(Refusal),
+    /// What the run's own lines say of the sign-in it ran under: no text,
+    /// so nothing to log or mask.
+    SignIn(SignInReading),
+    /// The program said the run was stopped from outside (agy's
+    /// `interrupted`): a stop, which the program hold does not count. Just
+    /// before the run's `TurnCompleted`. Internal: it is never stored or
+    /// published.
+    Stopped,
+    /// The program refused one of the turn's own options as unknown: the
+    /// program hold does not count it, unless the run began before it (text
+    /// or a tool use first), which then reads as any run's. Just before the
+    /// run's `Failed`, whose message is then the daemon's sentence. Internal:
+    /// it is never stored or published.
+    OptionRefused,
+    /// The program called a tool whose input gives no part (a call that
+    /// makes no card, such as a tool search or a Plan turn's call of its
+    /// plans folder, or one kept for its result, such as a task's): the
+    /// program at work, for the program hold, as a card is. It holds
+    /// nothing. Internal: it is never stored or published.
+    CallNotShown,
+    /// A part of the reply beside its text: a thought, a tool call, the
+    /// to-do list, a plan or an artifact. What the program wrote in it is
+    /// masked on its way, as text is.
+    Part(PartEvent),
+}
+
+/// A part of the reply as the run gives it. Its `Debug` names the variant,
+/// ids, counts and lengths: never what the program wrote.
+#[derive(Clone, PartialEq)]
+pub enum PartEvent {
+    /// A thought begins.
+    ThoughtStarted,
+    /// More of the running thought's text.
+    ThoughtText { text: String },
+    /// The program's estimate of the running thought's tokens so far.
+    ThinkingTokens { estimated: u64 },
+    /// The running thought ends; its length, when the program measures it.
+    ThoughtEnded { duration_ms: Option<u64> },
+    /// A tool call, whole, each time it changes.
+    ToolCall(Box<ToolCall>),
+    /// A change of the to-do list.
+    Todo(TodoChange),
+    /// A plan written in the turn, whole.
+    Plan(Box<PlanPart>),
+    /// An artifact the turn wrote, each time it writes it.
+    Artifact(Box<ResourceLink>),
+}
+
+/// A change of the turn's to-do list. Its `Debug` names the variant, task
+/// ids and counts: never an entry's words.
+#[derive(Clone, PartialEq)]
+pub enum TodoChange {
+    /// An entry, `pending`, put in place of the one with its task id or
+    /// after the others.
+    Added {
+        task_id: String,
+        content: String,
+        active_form: Option<String>,
+    },
+    /// The status of the entry with its task id.
+    Status {
+        task_id: String,
+        status: EntryStatus,
+    },
+    /// The whole list, in place of the one kept.
+    Replaced(Vec<PlanEntry>),
+    /// The program's whole list, keyed by each entry's `_meta.taskId`.
+    Resync(Vec<PlanEntry>),
+}
+
+impl fmt::Debug for PartEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PartEvent::ThoughtStarted => f.write_str("ThoughtStarted"),
+            PartEvent::ThoughtText { text } => f
+                .debug_struct("ThoughtText")
+                .field("text", &text.len())
+                .finish(),
+            PartEvent::ThinkingTokens { estimated } => f
+                .debug_struct("ThinkingTokens")
+                .field("estimated", estimated)
+                .finish(),
+            PartEvent::ThoughtEnded { duration_ms } => f
+                .debug_struct("ThoughtEnded")
+                .field("duration_ms", duration_ms)
+                .finish(),
+            PartEvent::ToolCall(call) => f.debug_tuple("ToolCall").field(call).finish(),
+            PartEvent::Todo(change) => f.debug_tuple("Todo").field(change).finish(),
+            PartEvent::Plan(plan) => f.debug_tuple("Plan").field(plan).finish(),
+            PartEvent::Artifact(link) => f.debug_tuple("Artifact").field(link).finish(),
+        }
+    }
+}
+
+impl fmt::Debug for TodoChange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TodoChange::Added { task_id, .. } => f
+                .debug_struct("Added")
+                .field("task_id", task_id)
+                .finish_non_exhaustive(),
+            TodoChange::Status { task_id, status } => f
+                .debug_struct("Status")
+                .field("task_id", task_id)
+                .field("status", status)
+                .finish(),
+            TodoChange::Replaced(entries) => f.debug_tuple("Replaced").field(entries).finish(),
+            TodoChange::Resync(entries) => f.debug_tuple("Resync").field(entries).finish(),
+        }
+    }
+}
+
+/// One thing a run's lines say of the sign-in it ran under. Fixed words, a
+/// presence and a time: never text the program wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInReading {
+    /// Where the program says its key came from (the init line's
+    /// `apiKeySource`).
+    KeySource(KeySource),
+    /// The run's `result` line has an `api_error_status` member, null or not.
+    ResultCarriesStatus,
+    /// When the program says its login ends (a `result` line's
+    /// `credential_expires_at`).
+    CredentialExpiresAt(chrono::DateTime<chrono::Utc>),
+}
+
+/// Where Claude Code says the key of a run came from: its four spellings of
+/// `apiKeySource`; any other spelling is no reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeySource {
+    /// `ANTHROPIC_API_KEY`.
+    AnthropicApiKey,
+    /// `apiKeyHelper`.
+    ApiKeyHelper,
+    /// `/login managed key`.
+    LoginManagedKey,
+    /// `none`.
+    None,
+}
+
+/// What kind of sign-in refusal a program's output showed. A run's output can
+/// show one in two lines (the turn's message and its result); each reads as
+/// the same category or as another, and a later reading tells them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The program's own `authentication_failed`: a key or token it refused.
+    AuthenticationFailed,
+    /// The account is on hold (`account_on_hold`).
+    AccountOnHold,
+    /// The account's organization does not allow it (`oauth_org_not_allowed`).
+    OrganizationNotAllowed,
+    /// A result with HTTP status 401 and no category of its own.
+    Unauthorized,
+    /// The program has no sign-in at all (`api_error` of `no_credential`).
+    NotSignedIn,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum HarnessError {
+    /// The harness program could not be started, in a folder that is there:
+    /// it is not installed, or cannot be run.
+    #[error("failed to spawn harness process: {0}")]
+    Spawn(#[source] std::io::Error),
+    /// Nothing is at the path the run was to work in, or it is not a folder:
+    /// a repository that was moved or deleted, a worktree that was removed.
+    #[error("no working folder at {}", .0.display())]
+    MissingCwd(PathBuf),
+    #[error("harness run timed out")]
+    Timeout,
+    #[error("harness run failed: {0}")]
+    Failed(String),
+    /// The program refused its sign-in: a result that is an error with HTTP
+    /// status 401, or with no sign-in at all. The text is the program's own,
+    /// kept as [`HarnessError::Failed`] keeps it.
+    #[error("harness run failed: {0}")]
+    Refused(String),
+    #[error("invalid harness output: {0}")]
+    InvalidOutput(String),
+    /// The program refused `option`, an option of its command line, as
+    /// unknown, and its version is older than `needs`: it must be updated,
+    /// and retrying cannot help. `option` is the daemon's own name for it;
+    /// nothing the program printed is kept.
+    #[error("{program} is older than this daemon needs ({needs} or later): it refused {option}")]
+    ProgramTooOld {
+        program: &'static str,
+        needs: &'static str,
+        option: &'static str,
+    },
+    /// The program refused `option` as unknown, and its version is not
+    /// older than the daemon needs, or could not be read: this version of
+    /// it lacks the option (a newer program can drop one), and retrying
+    /// cannot help. As for [`HarnessError::ProgramTooOld`], `option` is the
+    /// daemon's own name for it.
+    #[error("this version of {program} lacks an option this daemon needs: {option}")]
+    ProgramLacksOption {
+        program: &'static str,
+        option: &'static str,
+    },
+    /// The program cannot run here now: which one, and the sentence that says
+    /// why ([`crate::programs::Unusable`]'s). Its `Display` is the sentence,
+    /// for a turn's message and a pass's; a log takes the program's name and
+    /// the class only, since the sentence of a flag's file that is gone names
+    /// that file.
+    #[error("{sentence}")]
+    ProgramUnavailable {
+        program: AgentProgram,
+        sentence: String,
+    },
+    /// The program started no step within its limit (agy's first step); the run was stopped.
+    #[error("the program started no step in time")]
+    NoFirstStep,
+    /// The turn's mode is not one its program can run here, so nothing was
+    /// started: the sentence that says why (`MODE_UNSUPPORTED` or
+    /// `MODE_UNAVAILABLE`), a fixed text.
+    #[error("{sentence}")]
+    ModeRefused { sentence: &'static str },
+}
+
+/// A single non-streaming run whose answer must match a JSON schema. Its
+/// `Debug` shows the names of `env`, never a value.
+///
+/// A structured run reads only inside `cwd`: the program's tools refuse a
+/// path outside that folder at once, without asking, whatever the prompt or
+/// a file it read says; it has no tool but the adapter's read-only ones and
+/// no folder but `cwd`. A harness that cannot be held to this, whatever its
+/// program, is given no structured run by `Programs`.
+///
+/// What real runs showed, and what nobody has tried. Real runs of Claude
+/// Code 2.1.332 under [`claude`](super::claude)'s structured command line showed: a read
+/// outside the working folder is refused at once (a file outside it, a
+/// search of a folder outside it, and a plain file of the program's own
+/// configuration folder); the run ends by itself with its structured
+/// answer; the program's stored login works; and only the program's
+/// built-in plugins, skills and agents load, and no MCP server. Not tried:
+/// a symbolic link inside the working folder that points outside it; the
+/// files the program's documentation lists as its own (its skills,
+/// plugins, rules, agents and commands, and the configuration folder's
+/// `CLAUDE.md`); and a sign-in the daemon assigns (`env` holding one).
+#[derive(Debug, Clone)]
+pub struct StructuredRequest {
+    /// The agent program that runs it.
+    pub program: AgentProgram,
+    pub prompt: String,
+    pub cwd: PathBuf,
+    pub schema: serde_json::Value,
+    pub model: Option<String>,
+    /// As [`TurnRequest::effort`].
+    pub effort: Option<Effort>,
+    pub system_prompt_append: Option<String>,
+    pub timeout: Duration,
+    /// As [`TurnRequest::env`].
+    pub env: AgentEnv,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructuredResult {
+    pub value: serde_json::Value,
+    /// The tokens and cost the run reported, when it reported any.
+    pub usage: Option<TurnUsage>,
+}
+
+#[async_trait]
+pub trait Harness: Send + Sync {
+    async fn run_turn(
+        &self,
+        req: TurnRequest,
+    ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError>;
+
+    /// One structured run, within [`StructuredRequest`]'s limit.
+    async fn run_structured(
+        &self,
+        req: StructuredRequest,
+    ) -> Result<StructuredResult, HarnessError>;
+}
