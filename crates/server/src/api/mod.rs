@@ -580,17 +580,20 @@ impl<S: Send + Sync> FromRequestParts<S> for ApiWs {
 
 mod actions;
 mod agent_files;
+mod agents;
 mod auth;
+mod connection;
 mod container_image;
 mod error;
 mod events;
 mod feedback;
 mod hosts;
+mod http;
 mod intents;
 mod monitors;
 mod operations;
 mod plugins;
-mod repos_agents;
+mod repos;
 mod sandbox_records;
 mod secrets;
 mod sign_ins;
@@ -603,7 +606,11 @@ use actions::*;
 #[allow(unused_imports)]
 use agent_files::*;
 #[allow(unused_imports)]
+use agents::*;
+#[allow(unused_imports)]
 use auth::*;
+#[allow(unused_imports)]
+use connection::*;
 #[allow(unused_imports)]
 use container_image::*;
 #[allow(unused_imports)]
@@ -613,6 +620,8 @@ use feedback::*;
 #[allow(unused_imports)]
 use hosts::*;
 #[allow(unused_imports)]
+use http::*;
+#[allow(unused_imports)]
 use intents::*;
 #[allow(unused_imports)]
 use monitors::*;
@@ -621,7 +630,7 @@ use operations::*;
 #[allow(unused_imports)]
 use plugins::*;
 #[allow(unused_imports)]
-use repos_agents::*;
+use repos::*;
 #[allow(unused_imports)]
 use sandbox_records::*;
 #[allow(unused_imports)]

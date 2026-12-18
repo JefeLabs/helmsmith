@@ -42,3 +42,26 @@ pub(super) async fn retry_feedback(
     let id: SubmissionId = path_id(&id, "submission")?;
     Ok(Json(s.feedback.retry(id).await?))
 }
+
+pub(super) async fn set_source_control(
+    State(s): State<AppState>,
+    ApiPath(id): ApiPath<String>,
+    ApiBytes(body): ApiBytes,
+) -> Result<Json<Repo>, ApiError> {
+    let id: RepoId = path_id(&id, "repo")?;
+    let SetSourceControlRequest { source_control } = json_body(&body)?;
+    let on = matches!(source_control, SwitchSourceControl::Git);
+    let (svc, feedback) = (s.service, s.feedback);
+    detached(&s.tasks, async move {
+        let repo = svc.set_source_control(id, on).await?;
+        // A plain folder is never the META repository: the choice is
+        // cleared before the answer. Also when it was off already, so a
+        // request repeated after a failure here clears it.
+        if !on {
+            feedback.clear_plain_meta_repo().await?;
+        }
+        Ok::<_, ApiError>(repo)
+    })
+    .await
+    .map(Json)
+}
