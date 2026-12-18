@@ -12,7 +12,7 @@ use affected::{
     moved_crates, package_name, parse_args, plan_commands, read_baselines, read_config,
     renamed_files, renamed_in_place, updated_baselines, workspace_from_metadata, workspace_members,
     Action, AffectedError, Args, Baselines, CommandLine, Config, FullReason, LayoutRule, Step,
-    TestSelection, TestTarget, Verdict, Workspace, DEFAULT_JOBS, NO_CRATE,
+    TestSelection, TestTarget, Verdict, Workspace, DEFAULT_JOBS, HELPER_BUILDS, NO_CRATE,
 };
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
@@ -117,6 +117,18 @@ fn steps_with(tests: TestSelection) -> Vec<Step> {
             "--workspace",
             "--no-run",
             "--message-format=json-render-diagnostics",
+        ])),
+        // The binaries test-support's helpers build, built here first.
+        Step::Command(cargo(&[
+            "build",
+            "--quiet",
+            "-p",
+            "helmsmith-runtime",
+            "--bin",
+            "smithagentsd",
+        ])),
+        Step::Command(cargo(&[
+            "build", "--quiet", "-p", "fake-ssh", "--bin", "fake-ssh",
         ])),
         Step::Tests(tests),
         Step::Command(cargo(&["test", "--workspace", "--doc"])),
@@ -223,9 +235,84 @@ fn a_plan_is_printed_one_step_a_line() {
     );
     assert_eq!(
         printed[2],
+        "cargo build --quiet -p helmsmith-runtime --bin smithagentsd"
+    );
+    assert_eq!(printed[3], "cargo build --quiet -p fake-ssh --bin fake-ssh");
+    assert_eq!(
+        printed[4],
         "the test executables of shop-model; then shop-cli --test vocabulary; \
          shop-service --test notifier -- one_notifier built_in_one_place; \
          shop-app --test wire_schema; shop-fake"
+    );
+}
+
+/// The string literals of each `.args([...])` in `source` whose first
+/// one is `"build"`, with where each starts.
+fn cargo_builds_in(source: &str) -> Vec<(usize, Vec<String>)> {
+    source
+        .match_indices(".args([")
+        .filter_map(|(at, opening)| {
+            let inside = &source[at + opening.len()..];
+            let inside = &inside[..inside.find("])")?];
+            let literals: Vec<String> = inside
+                .split('"')
+                .skip(1)
+                .step_by(2)
+                .map(String::from)
+                .collect();
+            (literals.first().map(String::as_str) == Some("build")).then_some((at, literals))
+        })
+        .collect()
+}
+
+#[test]
+fn the_helpers_builds_are_test_support_s_own_word_for_word() {
+    // The run builds what `daemon_bin()` and `fake_ssh_bin()` build, with
+    // the same package, binary, features and profile, so their calls in the
+    // tests find each binary built and compile nothing.
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../test-support/src/lib.rs");
+    let source = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("reading {file}: {e}"));
+    let builds = cargo_builds_in(&source);
+    assert_eq!(
+        builds.len(),
+        2,
+        "test-support should run exactly two cargo builds: {builds:?}"
+    );
+    let daemon = source
+        .find("pub fn daemon_bin()")
+        .unwrap_or_else(|| panic!("no daemon_bin in {file}"));
+    let fake_ssh = source
+        .find("pub fn fake_ssh_bin()")
+        .unwrap_or_else(|| panic!("no fake_ssh_bin in {file}"));
+    assert!(daemon < builds[0].0 && builds[0].0 < fake_ssh, "{builds:?}");
+    assert!(fake_ssh < builds[1].0, "{builds:?}");
+    let ours: Vec<Vec<String>> = HELPER_BUILDS.iter().map(|args| strings(args)).collect();
+    let theirs: Vec<Vec<String>> = builds.into_iter().map(|(_, args)| args).collect();
+    assert_eq!(ours, theirs);
+}
+
+#[test]
+fn a_build_in_test_support_s_text_is_read_whatever_its_layout() {
+    let source = r#"
+        pub fn daemon_bin() { Command::new(cargo).args([
+                "build",
+                "--quiet",
+                "-p",
+                "x",
+            ]) }
+        fn git() { Command::new("git").args(["-c", "core.hooksPath=/dev/null"]) }
+        pub fn fake_ssh_bin() { Command::new(cargo).args(["build", "-p", "y"]) }
+    "#;
+    let builds: Vec<Vec<String>> = cargo_builds_in(source)
+        .into_iter()
+        .map(|(_, args)| args)
+        .collect();
+    assert_eq!(
+        builds,
+        [
+            strings(&["build", "--quiet", "-p", "x"]),
+            strings(&["build", "-p", "y"])
+        ]
     );
 }
 

@@ -229,6 +229,18 @@ impl Shop {
         write(&self.tmp.path().join("leak"), "");
     }
 
+    /// From now on, `shop-app`'s library test kills itself with a signal
+    /// after its first two lines.
+    fn killed(&self) {
+        write(&self.tmp.path().join("killed"), "");
+    }
+
+    /// `shop-model`'s `vocabulary` cannot start from now on: its file is
+    /// not executable.
+    fn unstartable(&self) {
+        helmsmith_test_support::chmod(&self.tmp.path().join("built/vocabulary-0123"), 0o644);
+    }
+
     /// Runs `affected run --all --baselines <file> <rest>`: no base.
     fn affected_all(&self, rest: &[&OsStr]) -> (String, Output) {
         let out = self
@@ -332,6 +344,7 @@ fn stand_in_tests(scratch: &Path, repo: &Path, test_exit: u8) -> (PathBuf, PathB
                  i=$((i + 1)); [ $i -ge 200 ] && {{ printf 'alone %s\\n' '{name}' >> '{events}'; break; }}\n\
                  sleep 0.1\ndone\nfi\n\
                  if [ -e '{leak}' ] && [ '{name}' = flow ]; then sleep 30 & fi\n\
+                 if [ -e '{killed}' ] && [ '{name}' = shop_app ]; then kill -9 $$; fi\n\
                  printf 'out %s 2\\n' '{name}'\nprintf 'end %s\\n' '{name}' >> '{events}'\n\
                  exit {exit}",
                 events = events.display(),
@@ -339,6 +352,7 @@ fn stand_in_tests(scratch: &Path, repo: &Path, test_exit: u8) -> (PathBuf, PathB
                 started = started.display(),
                 rendezvous = flag("rendezvous"),
                 leak = flag("leak"),
+                killed = flag("killed"),
             ),
         );
         artifacts.push_str(&artifact(repo, package, kind, name, true, &path));
@@ -407,6 +421,8 @@ fn a_run_after_a_one_crate_change_runs_the_planned_commands_with_cargo() {
             METADATA,
             "fmt --all --check",
             "test --workspace --no-run --message-format=json-render-diagnostics",
+            "build --quiet -p helmsmith-runtime --bin smithagentsd",
+            "build --quiet -p fake-ssh --bin fake-ssh",
             "test --workspace --doc",
             clippy.as_str(),
             "run -q -p contractgen -- check",
@@ -638,6 +654,57 @@ fn side_by_side_every_executable_runs_and_each_prints_its_block_whole() {
             "shop-model test vocabulary -- no_old_words"
         ]
     );
+    // Written whole through a file beside it, which is gone.
+    let left: Vec<String> = std::fs::read_dir(shop.repo.join("target"))
+        .unwrap_or_else(|e| panic!("the build folder: {e}"))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|e| panic!("the build folder: {e}"))
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(left, ["affected-timings.json"]);
+}
+
+#[test]
+fn side_by_side_a_test_a_signal_ended_and_one_that_cannot_start_fail_the_run() {
+    let shop = Shop::new("shop-model", 0, COUNTS);
+    shop.killed();
+    shop.unstartable();
+    let (stdout, out) = shop.affected("run", &[OsStr::new("--jobs"), OsStr::new("2")]);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&stdout, &out));
+    // The killed one's lines before its end are kept.
+    let killed = block(&stdout, "$ shop-app lib shop_app: ");
+    assert_eq!(killed.len(), 3, "{stdout}");
+    assert_eq!(killed[..2], ["out shop_app 1", "err shop_app"], "{stdout}");
+    assert!(
+        killed[2].starts_with("test executable exit -1 ("),
+        "{stdout}"
+    );
+    let unstarted = block(&stdout, "$ shop-model test vocabulary: ");
+    assert_eq!(unstarted.len(), 2, "{stdout}");
+    assert!(
+        unstarted[0].ends_with("vocabulary-0123 could not start: Permission denied (os error 13)"),
+        "{stdout}"
+    );
+    assert!(
+        unstarted[1].starts_with("test executable exit -1 ("),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(
+            "test executables: 3 run, 2 failed or not built\n\
+             test executable shop-app lib shop_app FAILED (exit -1)\n\
+             test executable shop-model test vocabulary FAILED (exit -1)\n"
+        ),
+        "{stdout}"
+    );
+    // flow ran and passed.
+    assert!(block(&stdout, "$ shop-app test flow: ")
+        .last()
+        .is_some_and(|line| line.starts_with("test executable exit 0 (")));
 }
 
 #[test]
@@ -766,6 +833,6 @@ fn a_run_of_every_crate_runs_every_package_s_tests_with_no_base() {
         "{:?}",
         shop.calls()
     );
-    assert_eq!(shop.calls().len(), 6, "{:?}", shop.calls());
+    assert_eq!(shop.calls().len(), 8, "{:?}", shop.calls());
     assert_eq!(read(&shop.baselines), COUNTS);
 }

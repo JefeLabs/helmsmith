@@ -7,7 +7,9 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::atomic::{self, AtomicUsize};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use crate::exec::TestRun;
 
@@ -101,33 +103,69 @@ pub fn longest_first(runs: &[TestRun], timings: &Timings) -> Vec<usize> {
 
 /// Runs `run` on each of `items`, at most `jobs` at once (at least one),
 /// starting them in order; `done` gets each item's index and result on
-/// this thread as each ends.
+/// this thread as each ends. Every `every` while any runs, `running` gets
+/// on this thread each index that has started and not ended, in order,
+/// with how long it has run; a hung item can then be named.
 pub fn side_by_side<T: Sync, R: Send>(
     jobs: usize,
     items: &[T],
     run: impl Fn(&T) -> R + Sync,
     mut done: impl FnMut(usize, R),
+    every: Duration,
+    mut running: impl FnMut(&[(usize, Duration)]),
 ) {
     let next = AtomicUsize::new(0);
+    // Each started item's start, until it ends.
+    let started: Mutex<BTreeMap<usize, Instant>> = Mutex::default();
     let (sender, results) = mpsc::channel();
     std::thread::scope(|scope| {
         for _ in 0..jobs.clamp(1, items.len().max(1)) {
             let sender = sender.clone();
-            let (next, run) = (&next, &run);
+            let (next, run, started) = (&next, &run, &started);
             scope.spawn(move || loop {
                 let index = next.fetch_add(1, atomic::Ordering::SeqCst);
                 let Some(item) = items.get(index) else {
                     break;
                 };
-                if sender.send((index, run(item))).is_err() {
+                lock(started).insert(index, Instant::now());
+                let result = run(item);
+                // Gone before its result is sent, so no report after its
+                // end names it.
+                lock(started).remove(&index);
+                if sender.send((index, result)).is_err() {
                     break;
                 }
             });
         }
         // Only the workers hold a sender now: the results end with them.
         drop(sender);
-        for (index, result) in results {
-            done(index, result);
+        // `None` when `every` is too long to come.
+        let mut report_at = Instant::now().checked_add(every);
+        loop {
+            let received = match report_at {
+                Some(at) => results.recv_timeout(at.saturating_duration_since(Instant::now())),
+                None => results.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            match received {
+                Ok((index, result)) => done(index, result),
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {
+                    let now = Instant::now();
+                    let still: Vec<(usize, Duration)> = lock(&started)
+                        .iter()
+                        .map(|(index, start)| (*index, now.saturating_duration_since(*start)))
+                        .collect();
+                    if !still.is_empty() {
+                        running(&still);
+                    }
+                    report_at = report_at.and_then(|at| at.checked_add(every));
+                }
+            }
         }
     });
+}
+
+/// The map's lock; a worker's panic ends the whole run anyway.
+fn lock<V>(map: &Mutex<V>) -> std::sync::MutexGuard<'_, V> {
+    map.lock().unwrap_or_else(PoisonError::into_inner)
 }

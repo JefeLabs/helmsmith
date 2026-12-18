@@ -30,6 +30,26 @@ const COUNTED_LINTS: [&str; 6] = [
 /// How many test executables a run runs side by side unless `--jobs` says.
 pub const DEFAULT_JOBS: usize = 4;
 
+/// The cargo builds test-support's helpers run in a test's first call
+/// (`daemon_bin()` and `fake_ssh_bin()` in `tools/test-support/src/lib.rs`),
+/// word for word: the same package, binary, features and profile. Run
+/// after the one build and before the tests, they leave each binary built,
+/// so a helper's call while tests run side by side compiles nothing, and
+/// the daemon is not swapped for another feature set under a running test.
+/// Cargo still copies each binary into the build folder again at every
+/// call. A test in `tests/run.rs` holds these to test-support's own.
+pub const HELPER_BUILDS: [&[&str]; 2] = [
+    &[
+        "build",
+        "--quiet",
+        "-p",
+        "helmsmith-runtime",
+        "--bin",
+        "smithagentsd",
+    ],
+    &["build", "--quiet", "-p", "fake-ssh", "--bin", "fake-ssh"],
+];
+
 /// The protocol's check of the web side's generated types, which no test
 /// runs: every check runs it last.
 const PROTOCOL_CHECK: [&str; 6] = ["run", "-q", "-p", "contractgen", "--", "check"];
@@ -123,8 +143,9 @@ impl fmt::Display for Step {
 
 /// The steps of a check after `verdict`, in order: `cargo fmt`; ONE build
 /// of every test target of the Cargo workspace (`cargo test --workspace
-/// --no-run`); the selected packages' test executables and the always-run
-/// targets', from that build; the doc tests; clippy over the workspace; the
+/// --no-run`); the builds of test-support's helpers ([`HELPER_BUILDS`]);
+/// the selected packages' test executables and the always-run targets',
+/// from that build; the doc tests; clippy over the workspace; the
 /// protocol's check. No cargo `test` or `clippy` names a package: a `-p`
 /// list resolves other Cargo features than the workspace, so each new list
 /// would build again. A full verdict plans nothing: the caller says the
@@ -142,7 +163,7 @@ pub fn plan_commands(verdict: &Verdict, config: &Config) -> Vec<Step> {
         .filter(|target| !packages.contains(&target.package))
         .cloned()
         .collect();
-    vec![
+    let mut steps = vec![
         Step::Command(CommandLine::cargo(["fmt", "--all", "--check"])),
         Step::Build(CommandLine::cargo([
             "test",
@@ -150,6 +171,15 @@ pub fn plan_commands(verdict: &Verdict, config: &Config) -> Vec<Step> {
             "--no-run",
             "--message-format=json-render-diagnostics",
         ])),
+    ];
+    // After the one build, which puts its own feature set's daemon in the
+    // build folder: the helpers' then stays there through the tests.
+    steps.extend(
+        HELPER_BUILDS
+            .iter()
+            .map(|args| Step::Command(CommandLine::cargo(args.iter().copied()))),
+    );
+    steps.extend([
         Step::Tests(TestSelection { packages, always }),
         // Warm, the whole workspace's doc tests compiled nothing and took
         // about 6 s: no `-p` list is worth its other features.
@@ -168,7 +198,8 @@ pub fn plan_commands(verdict: &Verdict, config: &Config) -> Vec<Step> {
             .chain(COUNTED_LINTS),
         )),
         Step::Command(CommandLine::cargo(PROTOCOL_CHECK)),
-    ]
+    ]);
+    steps
 }
 
 impl fmt::Display for FullReason {

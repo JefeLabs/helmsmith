@@ -2,10 +2,13 @@
 //! the Cargo workspace from `cargo metadata`, then prints or runs the steps
 //! its verdict plans and judges clippy's counted warnings against the
 //! baselines. It builds once, `cargo test --workspace --no-run`, with the
-//! workspace's own features, and runs the selected test executables from
-//! that build itself, as `cargo test` would run them: `--jobs` of them side
-//! by side (4 unless it says), the longest a run before recorded first,
-//! each one's output held back and printed whole when it ends. `--jobs 1`
+//! workspace's own features, then the binaries test-support's helpers build
+//! (`HELPER_BUILDS`), so the helpers' own builds during the tests compile
+//! nothing. It runs the selected test executables from that build itself,
+//! as `cargo test` would run them: `--jobs` of them side by side (4 unless
+//! it says), the longest a run before recorded first, each one's output
+//! held back and printed whole when it ends, and every minute the ones
+//! still running named with their time so far. `--jobs 1`
 //! runs them one after another in the build's order, their output not held
 //! back. `run --all` checks every crate, whatever changed.
 //!
@@ -33,8 +36,8 @@ use affected::{
     baselines_text, carried_baselines, changed_files, chosen_tests, config_env, counts_by_crate,
     dylib_search_path, every_crate, gone_crates, judge, longest_first, moved_crates, package_name,
     packages_from_metadata, parse_args, plan_commands, read_baselines, read_build, read_config,
-    renamed_files, renamed_in_place, side_by_side, test_environment, updated_baselines, verdict,
-    workspace_from_metadata, workspace_members, Action, Args, Baselines, Built, Change,
+    renamed_files, renamed_in_place, side_by_side, test_environment, timing_key, updated_baselines,
+    verdict, workspace_from_metadata, workspace_members, Action, Args, Baselines, Built, Change,
     CommandLine, PackageEnv, RunEnv, Step, TestRun, TestSelection, Timings, Verdict, Workspace,
     DYLIB_VAR, EXIT_CLEAN, EXIT_FAILED, EXIT_FULL, EXIT_TOOL, NO_CRATE, TIMINGS_FILE, USAGE,
 };
@@ -53,6 +56,10 @@ const CARGO_CONFIG: &str = ".cargo/config.toml";
 /// held-back output: a process it started and left running may hold it
 /// open.
 const OUTPUT_GRACE: Duration = Duration::from_secs(5);
+
+/// How often a run with more than one job says which test executables
+/// still run, and for how long: a hung one prints nothing else.
+const STILL_RUNNING_EVERY: Duration = Duration::from_secs(60);
 
 /// The Cargo workspace as `cargo metadata` gave it.
 struct Cargo {
@@ -297,6 +304,16 @@ fn run_tests(
                 timings.record(ready[index].run, ran.seconds);
                 codes[index] = ran.code;
             },
+            STILL_RUNNING_EVERY,
+            |running| {
+                for (position, so_far) in running {
+                    println!(
+                        "still running: {} ({} s)",
+                        timing_key(ready[order[*position]].run),
+                        so_far.as_secs()
+                    );
+                }
+            },
         );
     }
     write_timings(&timings_file, &timings);
@@ -381,27 +398,46 @@ fn test_command(test: &Ready) -> Command {
 }
 
 /// Runs a test executable with this process's output; its exit code, -1
-/// when a signal ended it or it could not start.
+/// when a signal ended it, it could not start or the run lost track of it.
 fn inherited_test(test: &Ready) -> i32 {
-    match test_command(test).status() {
+    let waited = match test_command(test).spawn() {
+        Ok(mut child) => child.wait().map_err(|e| lost_track(test, &e)),
+        Err(e) => Err(could_not_start(test, &e)),
+    };
+    match waited {
         Ok(status) => status.code().unwrap_or(-1),
-        Err(e) => {
-            println!(
-                "{} could not start: {e}",
-                test.run.executable.path.display()
-            );
+        Err(said) => {
+            println!("{said}");
             -1
         }
     }
 }
 
+fn could_not_start(test: &Ready, e: &std::io::Error) -> String {
+    format!(
+        "{} could not start: {e}",
+        test.run.executable.path.display()
+    )
+}
+
+/// Said when waiting for a test executable that started failed: whether
+/// it ended, and how, is not known.
+fn lost_track(test: &Ready, e: &std::io::Error) -> String {
+    format!(
+        "lost track of {} after it started: {e}",
+        test.run.executable.path.display()
+    )
+}
+
 /// A test executable's run with its output held back.
 struct Ran {
-    /// Its exit code; -1 when a signal ended it or it could not start.
+    /// Its exit code; -1 when a signal ended it, it could not start or
+    /// the run lost track of it.
     code: i32,
     /// Both its streams, as it wrote them, through one pipe.
     output: Vec<u8>,
-    /// What the run adds: it could not start, or its output stayed open.
+    /// What the run adds: it could not start, the run lost track of it,
+    /// or its output stayed open.
     note: Option<String>,
     /// From its start to its exit, without the wait for its output.
     seconds: f64,
@@ -435,14 +471,13 @@ fn captured_test(test: &Ready) -> Ran {
     held_back(test, started).unwrap_or_else(|e| Ran {
         code: -1,
         output: Vec::new(),
-        note: Some(format!(
-            "{} could not start: {e}",
-            test.run.executable.path.display()
-        )),
+        note: Some(could_not_start(test, &e)),
         seconds: started.elapsed().as_secs_f64(),
     })
 }
 
+/// The run of a test executable that started; an error only when it could
+/// not start.
 fn held_back(test: &Ready, started: Instant) -> std::io::Result<Ran> {
     let (mut reader, writer) = std::io::pipe()?;
     let mut child = {
@@ -468,11 +503,14 @@ fn held_back(test: &Ready, started: Instant) -> std::io::Result<Ran> {
             }
         }
     });
-    let code = child.wait()?.code().unwrap_or(-1);
+    let (code, lost) = match child.wait() {
+        Ok(status) => (status.code().unwrap_or(-1), None),
+        Err(e) => (-1, Some(lost_track(test, &e))),
+    };
     let seconds = started.elapsed().as_secs_f64();
     let mut output = Vec::new();
     let deadline = Instant::now() + OUTPUT_GRACE;
-    let note = loop {
+    let held_open = loop {
         match received.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(chunk) => output.extend(chunk),
             Err(RecvTimeoutError::Disconnected) => break None,
@@ -485,6 +523,10 @@ fn held_back(test: &Ready, started: Instant) -> std::io::Result<Ran> {
             }
         }
     };
+    let note = match (lost, held_open) {
+        (Some(lost), Some(open)) => Some(format!("{lost}\n{open}")),
+        (lost, open) => lost.or(open),
+    };
     Ok(Ran {
         code,
         output,
@@ -493,14 +535,22 @@ fn held_back(test: &Ready, started: Instant) -> std::io::Result<Ran> {
     })
 }
 
-/// Writes the timings for the next run. The run does not depend on them:
-/// a failure is said, never a failure of the run.
+/// Writes the timings for the next run, whole: into a file of this
+/// process's own beside it, then renamed over it, so a run killed while
+/// writing, or another run's write, never leaves it half written. The run
+/// does not depend on them: a failure is said, never a failure of the run.
 fn write_timings(file: &Path, timings: &Timings) {
+    let mut name = file.file_name().unwrap_or_default().to_owned();
+    name.push(format!(".{}.tmp", std::process::id()));
+    let temporary = file.with_file_name(name);
     let written = file
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(file, timings.text()));
+        .and_then(|()| std::fs::write(&temporary, timings.text()))
+        .and_then(|()| std::fs::rename(&temporary, file));
     if let Err(e) = written {
+        // What it wrote, if anything, is of no use now.
+        std::fs::remove_file(&temporary).ok();
         println!("test timings not written to {}: {e}", file.display());
     }
 }

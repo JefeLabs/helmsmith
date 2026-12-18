@@ -160,6 +160,67 @@ impl Seen {
     }
 }
 
+/// No report of what still runs while a test lasts.
+const NEVER: Duration = Duration::MAX;
+
+#[test]
+fn the_pool_says_what_still_runs_every_interval_and_for_how_long() {
+    // Item 1 ends at once; item 0 runs until two reports were made, one
+    // of them after item 1 ended (for 5 s at most).
+    let reports: Mutex<Vec<Vec<(usize, Duration)>>> = Mutex::default();
+    let reported = || reports.lock().unwrap_or_else(PoisonError::into_inner).len();
+    // How many reports there were when item 1 ended.
+    let at_one_s_end = AtomicUsize::new(usize::MAX);
+    let items = [0, 1];
+    let mut ended = Vec::new();
+    side_by_side(
+        2,
+        &items,
+        |index| {
+            if *index == 0 {
+                for _ in 0..1000 {
+                    let at_end = at_one_s_end.load(Ordering::SeqCst);
+                    if at_end != usize::MAX && reported() > at_end && reported() >= 2 {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        },
+        |index, ()| {
+            ended.push(index);
+            if index == 1 {
+                at_one_s_end.store(reported(), Ordering::SeqCst);
+            }
+        },
+        Duration::from_millis(20),
+        |running| {
+            reports
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(running.to_vec());
+        },
+    );
+    assert_eq!(ended, [1, 0]);
+    let reports = reports.into_inner().unwrap_or_else(PoisonError::into_inner);
+    assert!(reports.len() >= 2, "{reports:?}");
+    // Only what has not ended is named, and its time grows.
+    let last = reports.last().unwrap_or_else(|| panic!("no report"));
+    assert_eq!(last.len(), 1, "{reports:?}");
+    assert_eq!(last[0].0, 0, "{reports:?}");
+    assert!(last[0].1 >= Duration::from_millis(20), "{reports:?}");
+    let zeros: Vec<Duration> = reports
+        .iter()
+        .filter_map(|report| report.iter().find(|(index, _)| *index == 0))
+        .map(|(_, running)| *running)
+        .collect();
+    assert_eq!(zeros.len(), reports.len(), "{reports:?}");
+    assert!(
+        zeros.windows(2).all(|pair| pair[0] <= pair[1]),
+        "{reports:?}"
+    );
+}
+
 #[test]
 fn the_pool_never_runs_more_than_n_at_once_and_takes_them_in_order() {
     let items: Vec<usize> = (0..9).collect();
@@ -175,6 +236,8 @@ fn the_pool_never_runs_more_than_n_at_once_and_takes_them_in_order() {
             index * 10
         },
         |index, result| done.push((index, result)),
+        NEVER,
+        |_| {},
     );
     assert!(seen.most.load(Ordering::SeqCst) <= 3);
     // They are taken in order: when item i starts, every earlier one was
@@ -210,6 +273,8 @@ fn the_pool_runs_n_at_once() {
             barrier.wait();
         },
         |_, ()| ended += 1,
+        NEVER,
+        |_| {},
     );
     assert_eq!(ended, 3);
 }
@@ -227,6 +292,8 @@ fn a_pool_of_one_runs_them_one_at_a_time() {
             seen.end(*index);
         },
         |_, ()| {},
+        NEVER,
+        |_| {},
     );
     assert_eq!(
         seen.events(),
