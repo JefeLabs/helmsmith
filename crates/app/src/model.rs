@@ -26,19 +26,12 @@ use helmsmith_protocol::prompt_operation::{MonitorFollowUp, OperationCaps, Promp
 use helmsmith_protocol::secrets::SecretsOverview;
 use helmsmith_protocol::sign_ins::SignInsOverview;
 
+pub use crate::desktop_model::connection::Connection;
+
 use crate::action_runs::ActionRunsModel;
 use crate::monitors::MonitorsModel;
 use crate::operations::{moves_operations, OperationsModel, OperationsRead};
 use crate::plugins_model::PluginsModel;
-
-/// State of the link to the daemon.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Connection {
-    #[default]
-    Connecting,
-    Connected,
-    Reconnecting,
-}
 
 /// Something that happened: from the daemon, the link, or the user.
 // Actions are short-lived values moved straight into `apply`; boxing the
