@@ -14,19 +14,29 @@ use helmsmith_protocol::plugin::ResourceItem;
 use crate::link::LinkFailure;
 use crate::views::rail::RailEntry;
 
+pub mod agents;
 pub mod chats;
 pub mod domains;
 pub mod facade;
+pub mod hosts;
+pub mod intents;
+pub mod plugins;
+pub mod secrets;
+pub mod sign_ins;
 
+pub(crate) use agents::report_agents_center_bounds;
+pub use agents::{WorkspaceAgentsEvent, WorkspaceAgentsState};
 pub use chats::{ChatNotice, ChatsEvent, ChatsState};
-pub(crate) use domains::report_agents_center_bounds;
 pub use domains::{
     AppearanceEvent, AppearanceState, ChromeEvent, ChromeState, ConnectionEvent, ConnectionState,
-    HostsEvent, HostsState, IntentsState, IsolationChosen, PluginsEvent, PluginsState,
-    SecretsState, ShellDispatcher, ShellServices, SignInsState, WorkspaceAgentsEvent,
-    WorkspaceAgentsState, WorkspaceMeta,
+    IsolationChosen, ShellDispatcher, ShellServices, WorkspaceMeta,
 };
 pub use facade::{ShellEvent, ShellState};
+pub use hosts::{HostsEvent, HostsState};
+pub use intents::IntentsState;
+pub use plugins::{PluginsEvent, PluginsState};
+pub use secrets::SecretsState;
+pub use sign_ins::SignInsState;
 
 /// How long the views wait for the daemon to answer a command (create or
 /// close an agent) before they give up on it and say so.

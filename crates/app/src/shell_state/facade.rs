@@ -46,12 +46,17 @@ use crate::views::rail::RailEntry;
 use crate::workspace_vm::THIS_COMPUTER_IN_SENTENCE;
 use crate::workspaces::BUILT_IN_NAME;
 
+use super::agents::WorkspaceAgentsState;
 use super::chats::ChatsState;
 use super::domains::{
-    AppStateHolder, AppearanceState, ChromeState, ConnectionState, FacadeGuard, HostsState,
-    IntentsState, PluginsState, SecretsState, SharedHooks, ShellDispatcher, ShellServices,
-    SignInsState, WorkspaceAgentsState, WorkspaceMeta,
+    AppStateHolder, AppearanceState, ChromeState, ConnectionState, FacadeGuard, SharedHooks,
+    ShellDispatcher, ShellServices, WorkspaceMeta,
 };
+use super::hosts::HostsState;
+use super::intents::IntentsState;
+use super::plugins::PluginsState;
+use super::secrets::SecretsState;
+use super::sign_ins::SignInsState;
 use super::{Clock, LinkFailureSource, RightView, SelectedRecord};
 
 /// What `ShellState` tells the shell (legacy event surface preserved for tests).
