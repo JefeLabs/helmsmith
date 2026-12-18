@@ -256,8 +256,9 @@ fn a_plan_is_printed_one_step_a_line() {
 fn the_helpers_builds_are_test_support_s_own_word_for_word() {
     // The run builds what `daemon_bin()` and `fake_ssh_bin()` build when
     // not given a folder, with the same package, binary, features and
-    // profile; test-support's own tests hold that each helper runs its
-    // build, and only it, at the root.
+    // profile; test-support's own tests hold that each helper, called as
+    // the tests call it, takes the folder the variable names, and without
+    // it runs its build, and only it, at the root.
     use helmsmith_test_support::{DAEMON_BUILD, FAKE_SSH_BUILD};
     let ours: Vec<(&str, &[&str])> = HELPER_BUILDS
         .iter()

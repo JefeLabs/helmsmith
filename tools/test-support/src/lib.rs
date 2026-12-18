@@ -110,9 +110,11 @@ pub const FAKE_SSH_BUILD: [&str; 6] = ["build", "--quiet", "-p", "fake-ssh", "--
 ///
 /// # Panics
 ///
-/// With `prebuilt`, if the folder holds no such file: the run that set it
-/// said it built it, so a build here would hide that. Without, if cargo
-/// could not run or failed, or left no such file.
+/// With `prebuilt`, if it is not an absolute path (empty or relative, it
+/// would be looked for from each test's own folder), or if the folder holds
+/// no such file: the run that set it said it built it, so a build here
+/// would hide that. Without, if cargo could not run or failed, or left no
+/// such file.
 fn helper_bin(
     name: &str,
     prebuilt: Option<&std::ffi::OsStr>,
@@ -123,6 +125,12 @@ fn helper_bin(
 ) -> PathBuf {
     let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     if let Some(dir) = prebuilt {
+        assert!(
+            Path::new(dir).is_absolute(),
+            "{PREBUILT_BINS_VAR} is {dir:?}, not an absolute folder: the run that sets it gives \
+             an absolute one, so no test of this process may look for {file} elsewhere or \
+             build it instead"
+        );
         let bin = Path::new(dir).join(&file);
         assert!(
             bin.is_file(),
@@ -705,6 +713,176 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(said, "building fake-ssh failed:\nbroken\n");
         assert_eq!(calls(failing.path()).len(), 1);
+    }
+
+    #[test]
+    fn an_empty_or_relative_prebuilt_folder_panics_and_runs_no_cargo() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        // This cargo would build it: the helper must not fall back to it.
+        let cargo = stand_in_cargo(dir.path(), false);
+        for value in ["", "bins", "./bins"] {
+            let panicked = std::panic::catch_unwind(|| {
+                helper_bin(
+                    "fake-ssh",
+                    Some(OsStr::new(value)),
+                    cargo.as_os_str(),
+                    &FAKE_SSH_BUILD,
+                    dir.path(),
+                    &dir.path().join("target"),
+                )
+            })
+            .err()
+            .unwrap_or_else(|| panic!("{value:?} was taken as a folder"));
+            let said = panicked
+                .downcast_ref::<String>()
+                .cloned()
+                .unwrap_or_default();
+            assert_eq!(
+                said,
+                format!(
+                    "HELMSMITH_TEST_PREBUILT_BINS is {value:?}, not an absolute folder: the \
+                     run that sets it gives an absolute one, so no test of this process may \
+                     look for fake-ssh elsewhere or build it instead"
+                )
+            );
+        }
+        assert!(calls(dir.path()).is_empty(), "{:?}", calls(dir.path()));
+    }
+
+    /// Names, in a run of this executable, the helper
+    /// [`helper_called_by_a_run_of_this_executable`] calls.
+    const HELPER_CHILD_VAR: &str = "HELMSMITH_TEST_SUPPORT_HELPER_CHILD";
+
+    /// What the child prints before the path its helper gave.
+    const HELPER_GAVE: &str = "helper gave: ";
+
+    /// Not a test of its own: the body of the runs of this executable that
+    /// [`each_helper_reads_the_variable_and_builds_only_its_own_build`]
+    /// starts, which name the helper to call in [`HELPER_CHILD_VAR`]. The
+    /// helpers keep what they give for the process and read the process's
+    /// environment, so only a process of its own can call them with and
+    /// without the variable. Without [`HELPER_CHILD_VAR`] it does nothing.
+    #[test]
+    fn helper_called_by_a_run_of_this_executable() {
+        let Some(helper) = std::env::var_os(HELPER_CHILD_VAR) else {
+            return;
+        };
+        let bin = match helper.to_str() {
+            Some("smithagentsd") => daemon_bin(),
+            Some("fake-ssh") => fake_ssh_bin(),
+            other => panic!("no helper named {other:?}"),
+        };
+        println!("{HELPER_GAVE}{}", bin.display());
+    }
+
+    /// A stand-in cargo in `dir` that records its arguments, its folder and
+    /// the names (never the values) of its environment in `cargo-calls`,
+    /// then makes an executable that exits 0 at
+    /// `$CARGO_TARGET_DIR/debug/<last argument>`. The shell's own names and
+    /// the one macOS may add are left out.
+    fn recording_cargo(dir: &Path) -> PathBuf {
+        let body = format!(
+            "names=$(awk 'BEGIN {{ for (k in ENVIRON) if (k != \"PWD\" && k != \"SHLVL\" \
+             && k != \"_\" && k != \"OLDPWD\" && k != \"__CF_USER_TEXT_ENCODING\") print k }}' \
+             | sort | paste -sd, -)\n\
+             printf '%s|%s|%s\\n' \"$*\" \"$(pwd -P)\" \"$names\" >> '{calls}'\n\
+             for last; do :; done\nmkdir -p \"$CARGO_TARGET_DIR/debug\"\n\
+             printf '#!/bin/sh\\nexit 0\\n' > \"$CARGO_TARGET_DIR/debug/$last\"\n\
+             chmod 755 \"$CARGO_TARGET_DIR/debug/$last\"",
+            calls = dir.join("cargo-calls").display()
+        );
+        shell_script(&dir.join("cargo"), &body)
+    }
+
+    /// Runs [`helper_called_by_a_run_of_this_executable`] in a run of this
+    /// executable with only the variables named here, `cargo` as its cargo
+    /// and `dir/target` as its target folder, and `prebuilt` in
+    /// [`PREBUILT_BINS_VAR`] when given. Returns the path the helper gave.
+    fn helper_in_a_child(
+        helper: &str,
+        dir: &Path,
+        cargo: &Path,
+        prebuilt: Option<&Path>,
+    ) -> PathBuf {
+        let exe = std::env::current_exe().unwrap_or_else(|e| panic!("{e}"));
+        let mut child = Command::new(exe);
+        child
+            .args([
+                "--exact",
+                "tests::helper_called_by_a_run_of_this_executable",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("CARGO", cargo)
+            .env("CARGO_TARGET_DIR", dir.join("target"))
+            .env("SMITHAGENTS_NO_MISE_INSTALL", "1")
+            .env(HELPER_CHILD_VAR, helper)
+            .stdin(Stdio::null());
+        if let Some(folder) = prebuilt {
+            child.env(PREBUILT_BINS_VAR, folder);
+        }
+        let out = child.output().unwrap_or_else(|e| panic!("{e}"));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "the child calling {helper} failed: {:?}\n{stdout}\n{}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let gave = stdout
+            .split_once(HELPER_GAVE)
+            .and_then(|(_, rest)| rest.lines().next())
+            .unwrap_or_else(|| panic!("the child said no path:\n{stdout}"));
+        PathBuf::from(gave)
+    }
+
+    // Each helper as the tests call it, in a process of its own: dropping
+    // its read of the variable, or building another call than its constant
+    // (other words, another folder, a variable added to or taken from
+    // cargo's environment), fails here.
+    #[test]
+    fn each_helper_reads_the_variable_and_builds_only_its_own_build() {
+        let root = fs::canonicalize(repo_root()).unwrap_or_else(|e| panic!("{e}"));
+        for (helper, build) in [
+            ("smithagentsd", &DAEMON_BUILD[..]),
+            ("fake-ssh", &FAKE_SSH_BUILD[..]),
+        ] {
+            // With the variable: the folder's file, and no cargo.
+            let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+            let cargo = recording_cargo(dir.path());
+            let bins = dir.path().join("bins");
+            fs::create_dir_all(&bins).unwrap_or_else(|e| panic!("{e}"));
+            shell_script(&bins.join(helper), "exit 0");
+            let gave = helper_in_a_child(helper, dir.path(), &cargo, Some(&bins));
+            assert_eq!(gave, bins.join(helper), "{helper}");
+            assert!(
+                calls(dir.path()).is_empty(),
+                "{helper}: {:?}",
+                calls(dir.path())
+            );
+            // Without: its own build at the root, in the environment the
+            // test process has, and nothing more.
+            let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+            let cargo = recording_cargo(dir.path());
+            let gave = helper_in_a_child(helper, dir.path(), &cargo, None);
+            assert_eq!(
+                gave,
+                dir.path().join("target/debug").join(helper),
+                "{helper}"
+            );
+            assert_eq!(
+                calls(dir.path()),
+                [format!(
+                    "{}|{}|CARGO,CARGO_TARGET_DIR,{HELPER_CHILD_VAR},PATH,\
+                     SMITHAGENTS_NO_MISE_INSTALL",
+                    build.join(" "),
+                    root.display()
+                )],
+                "{helper}"
+            );
+        }
     }
 
     // A function of the variable's value: no variable is set here.

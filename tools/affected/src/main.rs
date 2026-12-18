@@ -5,13 +5,14 @@
 //! workspace's own features, then the binaries test-support's helpers give
 //! the tests (`HELPER_BUILDS`), each copied into the run's own folder
 //! (`target/affected-bins/<run>`), which every test gets in
-//! `HELMSMITH_TEST_PREBUILT_BINS`: the helpers then run no cargo. It runs the selected test executables from that build itself,
-//! as `cargo test` would run them: `--jobs` of them side by side (4 unless
-//! it says), the longest a run before recorded first, each one's output
-//! held back and printed whole when it ends, and every minute the ones
-//! still running named with their time so far. `--jobs 1`
-//! runs them one after another in the build's order, their output not held
-//! back. `run --all` checks every crate, whatever changed.
+//! `HELMSMITH_TEST_PREBUILT_BINS`: the helpers then run no cargo. It runs
+//! the selected test executables from that build itself, as `cargo test`
+//! would run them: `--jobs` of them side by side (4 unless it says), the
+//! longest a run before recorded first, each one's output held back and
+//! printed whole when it ends, and every minute the ones still running
+//! named with their time so far. `--jobs 1` runs them one after another in
+//! the build's order, their output not held back. `run --all` checks every
+//! crate, whatever changed.
 //!
 //! `affected print --base <rev> [--layout-changes full|affected]`
 //! `affected run --base <rev> --baselines <file> [--layout-changes …] [--write-baselines] [--jobs <n>]`
