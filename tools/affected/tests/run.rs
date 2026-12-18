@@ -14,6 +14,7 @@ use affected::{
     Action, AffectedError, Args, Baselines, CommandLine, Config, FullReason, LayoutRule, Step,
     TestSelection, TestTarget, Verdict, Workspace, DEFAULT_JOBS, HELPER_BUILDS, NO_CRATE,
 };
+use affected::{run_id, stale_bin_folders, HelperBuild};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 
@@ -118,18 +119,23 @@ fn steps_with(tests: TestSelection) -> Vec<Step> {
             "--no-run",
             "--message-format=json-render-diagnostics",
         ])),
-        // The binaries test-support's helpers build, built here first.
-        Step::Command(cargo(&[
-            "build",
-            "--quiet",
-            "-p",
-            "helmsmith-runtime",
-            "--bin",
-            "smithagentsd",
-        ])),
-        Step::Command(cargo(&[
-            "build", "--quiet", "-p", "fake-ssh", "--bin", "fake-ssh",
-        ])),
+        // The binaries test-support's helpers give the tests, built and
+        // copied here first.
+        Step::Helper(HelperBuild {
+            bin: "smithagentsd",
+            args: &[
+                "build",
+                "--quiet",
+                "-p",
+                "helmsmith-runtime",
+                "--bin",
+                "smithagentsd",
+            ],
+        }),
+        Step::Helper(HelperBuild {
+            bin: "fake-ssh",
+            args: &["build", "--quiet", "-p", "fake-ssh", "--bin", "fake-ssh"],
+        }),
         Step::Tests(tests),
         Step::Command(cargo(&["test", "--workspace", "--doc"])),
         Step::Lint(CommandLine {
@@ -148,7 +154,7 @@ fn test_and_clippy_args(steps: &[Step]) -> Vec<&[String]> {
             Step::Command(command) | Step::Build(command) | Step::Lint(command) => {
                 Some(command.args.as_slice())
             }
-            Step::Tests(_) => None,
+            Step::Helper(_) | Step::Tests(_) => None,
         })
         .filter(|args| {
             args.first()
@@ -193,7 +199,7 @@ fn the_check_builds_once_with_the_workspace_s_features_and_runs_the_selected_tes
         Step::Command(command) | Step::Build(command) | Step::Lint(command) => {
             command.program == "cargo"
         }
-        Step::Tests(_) => true,
+        Step::Helper(_) | Step::Tests(_) => true,
     }));
 }
 
@@ -246,121 +252,43 @@ fn a_plan_is_printed_one_step_a_line() {
     );
 }
 
-/// One cargo build in test-support's text.
-#[derive(Debug)]
-struct BuildCall {
-    /// Where its `.args([` starts.
-    at: usize,
-    /// The string literals of its `.args([...])`.
-    args: Vec<String>,
-    /// The whole call without its arguments and with no whitespace, from
-    /// its `Command::new(` to its `.output()`: anything else it is given (a
-    /// `.arg`, an `.env`) shows here.
-    call: String,
-}
-
-/// Each `.args([...])` in `source` whose first literal is `"build"`.
-fn cargo_builds_in(source: &str) -> Vec<BuildCall> {
-    let bare = |text: &str| text.split_whitespace().collect::<String>();
-    source
-        .match_indices(".args([")
-        .filter_map(|(at, opening)| {
-            let rest = &source[at + opening.len()..];
-            let close = rest.find("])")?;
-            let args: Vec<String> = rest[..close]
-                .split('"')
-                .skip(1)
-                .step_by(2)
-                .map(String::from)
-                .collect();
-            if args.first().map(String::as_str) != Some("build") {
-                return None;
-            }
-            let start = source[..at].rfind("Command::new(")?;
-            let after = &rest[close + 2..];
-            let output = after.find(".output()")? + ".output()".len();
-            let call = format!(
-                "{}.args([..]){}",
-                bare(&source[start..at]),
-                bare(&after[..output])
-            );
-            Some(BuildCall { at, args, call })
-        })
-        .collect()
-}
-
-/// How test-support runs each build: the workspace's cargo, at the root,
-/// given nothing else.
-const PLAIN_CALL: &str = "Command::new(cargo).args([..]).current_dir(root).output()";
-
 #[test]
 fn the_helpers_builds_are_test_support_s_own_word_for_word() {
-    // The run builds what `daemon_bin()` and `fake_ssh_bin()` build, with
-    // the same package, binary, features and profile, so their calls in the
-    // tests find each binary built and compile nothing.
-    let path = helmsmith_test_support::repo_root().join("tools/test-support/src/lib.rs");
-    let file = path.display();
-    let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("reading {file}: {e}"));
-    let builds = cargo_builds_in(&source);
+    // The run builds what `daemon_bin()` and `fake_ssh_bin()` build when
+    // not given a folder, with the same package, binary, features and
+    // profile; test-support's own tests hold that each helper runs its
+    // build, and only it, at the root.
+    use helmsmith_test_support::{DAEMON_BUILD, FAKE_SSH_BUILD};
+    let ours: Vec<(&str, &[&str])> = HELPER_BUILDS
+        .iter()
+        .map(|helper| (helper.bin, helper.args))
+        .collect();
     assert_eq!(
-        builds.len(),
-        2,
-        "test-support should run exactly two cargo builds: {builds:?}"
+        ours,
+        [
+            ("smithagentsd", &DAEMON_BUILD[..]),
+            ("fake-ssh", &FAKE_SSH_BUILD[..])
+        ]
     );
-    let daemon = source
-        .find("pub fn daemon_bin()")
-        .unwrap_or_else(|| panic!("no daemon_bin in {file}"));
-    let fake_ssh = source
-        .find("pub fn fake_ssh_bin()")
-        .unwrap_or_else(|| panic!("no fake_ssh_bin in {file}"));
-    assert!(
-        daemon < builds[0].at && builds[0].at < fake_ssh,
-        "{builds:?}"
-    );
-    assert!(fake_ssh < builds[1].at, "{builds:?}");
-    for build in &builds {
-        assert_eq!(build.call, PLAIN_CALL, "{build:?}");
-    }
-    let ours: Vec<Vec<String>> = HELPER_BUILDS.iter().map(|args| strings(args)).collect();
-    let theirs: Vec<Vec<String>> = builds.into_iter().map(|build| build.args).collect();
-    assert_eq!(ours, theirs);
 }
 
 #[test]
-fn a_build_in_test_support_s_text_is_read_whatever_its_layout() {
-    let source = r#"
-        pub fn daemon_bin() { let out = Command::new(cargo)
-            .args([
-                "build",
-                "--quiet",
-                "-p",
-                "x",
-            ])
-            .current_dir(root)
-            .output(); }
-        fn git() { Command::new("git").args(["-c", "core.hooksPath=/dev/null"]).output() }
-        pub fn fake_ssh_bin() { Command::new(cargo).args(["build", "-p", "y"]).current_dir(root).output() }
-        pub fn other() { Command::new(cargo).args(["build", "-p", "z"]).arg("--release").current_dir(root).output() }
-    "#;
-    let builds = cargo_builds_in(source);
-    let args: Vec<&[String]> = builds.iter().map(|build| build.args.as_slice()).collect();
+fn a_run_removes_only_the_folders_earlier_runs_left() {
+    assert_eq!(run_id(1_797_562_245, 4321), "1797562245-4321");
+    let names = [
+        "1797562245-4321",
+        "1797560000-77",
+        "1-2",
+        "keep",
+        "12-",
+        "-12",
+        "1-2-3",
+        "1a-2",
+        "..",
+    ];
     assert_eq!(
-        args,
-        [
-            strings(&["build", "--quiet", "-p", "x"]),
-            strings(&["build", "-p", "y"]),
-            strings(&["build", "-p", "z"])
-        ]
-    );
-    let calls: Vec<&str> = builds.iter().map(|build| build.call.as_str()).collect();
-    // A build given more than its arguments is not a plain one.
-    assert_eq!(
-        calls,
-        [
-            PLAIN_CALL,
-            PLAIN_CALL,
-            "Command::new(cargo).args([..]).arg(\"--release\").current_dir(root).output()"
-        ]
+        stale_bin_folders(&names, "1797562245-4321"),
+        ["1797560000-77", "1-2"]
     );
 }
 

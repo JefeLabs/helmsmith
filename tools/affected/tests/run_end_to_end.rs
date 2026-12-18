@@ -186,8 +186,9 @@ impl Shop {
 
         let (runs, events, build_answer) = stand_in_tests(tmp.path(), &repo, test_exit);
 
-        // The stand-in cargo: it records each call, answers `metadata`, and
-        // answers the one build with the executables' lines.
+        // The stand-in cargo: it records each call, answers `metadata`,
+        // answers the one build with the executables' lines, and makes a
+        // `build`'s binary (its last argument) in `target/debug`.
         let calls = tmp.path().join("cargo-calls.txt");
         let answer = tmp.path().join("metadata.json");
         write(&answer, &metadata(&repo));
@@ -195,11 +196,14 @@ impl Shop {
             &bin.join("cargo"),
             &format!(
                 "printf '%s\\n' \"$*\" >> '{}'\n[ \"$1\" = metadata ] && cat '{}'\n\
-                 case \"$*\" in *--no-run*) [ -e '{}' ] && exit 101; cat '{}' ;; esac\nexit 0",
+                 case \"$*\" in *--no-run*) [ -e '{}' ] && exit 101; cat '{}' ;; esac\n\
+                 if [ \"$1\" = build ] && [ ! -e '{}' ]; then for last; do :; done; mkdir -p target/debug; \
+                 printf 'built %s\\n' \"$last\" > \"target/debug/$last\"; fi\nexit 0",
                 calls.display(),
                 answer.display(),
                 tmp.path().join("build-fails").display(),
-                build_answer.display()
+                build_answer.display(),
+                tmp.path().join("builds-make-nothing").display()
             ),
         );
         let baselines_file = tmp.path().join("baselines.toml");
@@ -337,6 +341,7 @@ fn stand_in_tests(scratch: &Path, repo: &Path, test_exit: u8) -> (PathBuf, PathB
                 "printf 'start %s\\n' '{name}' >> '{events}'\n\
                  printf '%s|%s|%s|%s|%s\\n' '{name}' \"$(pwd -P)\" \"$CARGO_MANIFEST_DIR\" \
                  \"$SMITHAGENTS_NO_PROGRAM_LOOKUP\" \"$*\" >> '{runs}'\n\
+                 printf '%s|%s\\n' '{name}' \"$HELMSMITH_TEST_PREBUILT_BINS\" >> '{prebuilt}'\n\
                  printf 'out %s 1\\n' '{name}'\nprintf 'err %s\\n' '{name}' >&2\n\
                  if [ -e '{rendezvous}' ]; then\n\
                  : > '{started}/{name}'\ni=0\n\
@@ -353,6 +358,7 @@ fn stand_in_tests(scratch: &Path, repo: &Path, test_exit: u8) -> (PathBuf, PathB
                 rendezvous = flag("rendezvous"),
                 leak = flag("leak"),
                 killed = flag("killed"),
+                prebuilt = flag("test-prebuilt.txt"),
             ),
         );
         artifacts.push_str(&artifact(repo, package, kind, name, true, &path));
@@ -655,17 +661,89 @@ fn side_by_side_every_executable_runs_and_each_prints_its_block_whole() {
         ]
     );
     // Written whole through a file beside it, which is gone.
-    let left: Vec<String> = std::fs::read_dir(shop.repo.join("target"))
-        .unwrap_or_else(|e| panic!("the build folder: {e}"))
+    let mut left = names_in(&shop.repo.join("target"));
+    left.sort();
+    assert_eq!(left, ["affected-bins", "affected-timings.json", "debug"]);
+}
+
+/// The names in the folder `dir`.
+fn names_in(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
         .map(|entry| {
             entry
-                .unwrap_or_else(|e| panic!("the build folder: {e}"))
+                .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
                 .file_name()
                 .to_string_lossy()
                 .into_owned()
         })
+        .collect()
+}
+
+#[test]
+fn the_helpers_binaries_are_copied_for_the_tests_and_each_test_is_given_their_folder() {
+    let shop = Shop::new("shop-model", 0, COUNTS);
+    let bins = shop.repo.join("target/affected-bins");
+    // An earlier run's folder, and a folder no run makes.
+    write(&bins.join("1-2/smithagentsd"), "old\n");
+    write(&bins.join("keep/note"), "kept\n");
+    let (stdout, out) = shop.affected("run", &[OsStr::new("--jobs"), OsStr::new("2")]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&stdout, &out));
+    let mut folders = names_in(&bins);
+    folders.sort();
+    assert_eq!(folders.len(), 2, "{folders:?}");
+    assert_eq!(folders[1], "keep");
+    assert_ne!(folders[0], "1-2");
+    let run = bins.join(&folders[0]);
+    // A copy of each binary the build made, which the build folder keeps.
+    for name in ["smithagentsd", "fake-ssh"] {
+        assert_eq!(read(&run.join(name)), format!("built {name}\n"));
+        assert!(shop.repo.join("target/debug").join(name).is_file());
+        assert!(
+            stdout.contains(&format!(
+                "copied for the tests: {}\n",
+                run.join(name).display()
+            )),
+            "{stdout}"
+        );
+    }
+    // Every test executable was given the run's folder.
+    let mut given: Vec<String> = read(&shop.tmp.path().join("test-prebuilt.txt"))
+        .lines()
+        .map(String::from)
         .collect();
-    assert_eq!(left, ["affected-timings.json"]);
+    given.sort();
+    assert_eq!(
+        given,
+        ["flow", "shop_app", "vocabulary"].map(|name| format!("{name}|{}", run.display()))
+    );
+
+    // The next run's folder replaces it.
+    let (stdout, out) = shop.affected("run", &[OsStr::new("--jobs"), OsStr::new("1")]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&stdout, &out));
+    let mut after = names_in(&bins);
+    after.sort();
+    assert_eq!(after.len(), 2, "{after:?}");
+    assert_eq!(after[1], "keep");
+    assert_ne!(after[0], folders[0], "{after:?}");
+}
+
+#[test]
+fn a_helper_binary_the_build_did_not_make_fails_the_run_and_no_test_builds_it() {
+    let shop = Shop::new("shop-model", 0, COUNTS);
+    // From now on the stand-in's builds make nothing.
+    write(&shop.tmp.path().join("builds-make-nothing"), "");
+    let (stdout, out) = shop.affected("run", &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&stdout, &out));
+    assert!(
+        stdout.contains("smithagentsd not copied for the tests to "),
+        "{stdout}"
+    );
+    // The tests were still given the folder, so a helper there fails
+    // instead of building.
+    assert!(read(&shop.tmp.path().join("test-prebuilt.txt"))
+        .lines()
+        .all(|line| line.contains("/target/affected-bins/")));
 }
 
 #[test]

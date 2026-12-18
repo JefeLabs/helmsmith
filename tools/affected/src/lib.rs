@@ -23,9 +23,9 @@ pub use lints::{
 };
 pub use run::{
     changed_files, gone_crates, moved_crates, package_name, parse_args, plan_commands,
-    renamed_files, renamed_in_place, workspace_members, Action, Args, CommandLine, Step,
-    TestSelection, DEFAULT_JOBS, EXIT_CLEAN, EXIT_FAILED, EXIT_FULL, EXIT_TOOL, HELPER_BUILDS,
-    USAGE,
+    renamed_files, renamed_in_place, run_id, stale_bin_folders, workspace_members, Action, Args,
+    CommandLine, HelperBuild, Step, TestSelection, DEFAULT_JOBS, EXIT_CLEAN, EXIT_FAILED,
+    EXIT_FULL, EXIT_TOOL, HELPER_BUILDS, PREBUILT_BINS_VAR, PREBUILT_FOLDER, USAGE,
 };
 pub use schedule::{longest_first, side_by_side, timing_key, Timings, TIMINGS_FILE};
 pub use set::{

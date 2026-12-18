@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use affected::{
     chosen_tests, config_env, dylib_search_path, packages_from_metadata, read_build,
     test_environment, workspace_from_metadata, Built, PackageEnv, RunEnv, TestExecutable, TestRun,
-    TestSelection, TestTarget, Workspace, DYLIB_VAR,
+    TestSelection, TestTarget, Workspace, DYLIB_VAR, PREBUILT_BINS_VAR,
 };
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
@@ -239,6 +239,7 @@ fn a_test_executable_gets_what_cargo_test_sets_at_run_time() {
             "SMITHAGENTS_NO_PROGRAM_LOOKUP".to_owned(),
             OsString::from("1"),
         )],
+        prebuilt_bins: None,
     };
     let bins = [(
         "shop".to_owned(),
@@ -291,6 +292,33 @@ fn a_test_executable_gets_what_cargo_test_sets_at_run_time() {
         assert!(!env.contains_key(compile_time), "{compile_time}");
     }
     assert_eq!(env.len(), expected.len() - 1);
+}
+
+#[test]
+fn every_test_gets_the_run_s_folder_of_prebuilt_binaries_when_there_is_one() {
+    let mut shared = RunEnv {
+        cargo: OsString::from("cargo"),
+        dylib_path: OsString::new(),
+        config: Vec::new(),
+        prebuilt_bins: Some(PathBuf::from("/path/to/shop/target/affected-bins/9-8")),
+    };
+    for executable in [
+        exe("shop-app", "test", "flow", "/t/flow-2"),
+        exe("shop-app", "lib", "shop_app", "/t/shop_app-1"),
+    ] {
+        let env = as_map(test_environment(&shop_app_env(), &executable, &[], &shared));
+        assert_eq!(
+            env.get(PREBUILT_BINS_VAR),
+            Some(&OsString::from("/path/to/shop/target/affected-bins/9-8")),
+            "{executable:?}"
+        );
+    }
+    // test-support reads it under that name.
+    assert_eq!(PREBUILT_BINS_VAR, helmsmith_test_support::PREBUILT_BINS_VAR);
+    shared.prebuilt_bins = None;
+    let flow = exe("shop-app", "test", "flow", "/t/flow-2");
+    let env = as_map(test_environment(&shop_app_env(), &flow, &[], &shared));
+    assert!(!env.contains_key(PREBUILT_BINS_VAR));
 }
 
 #[test]

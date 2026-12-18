@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::run::TestSelection;
+use crate::run::{TestSelection, PREBUILT_BINS_VAR};
 use crate::set::Workspace;
 use crate::AffectedError;
 
@@ -300,12 +300,17 @@ pub struct RunEnv {
     pub dylib_path: OsString,
     /// The cargo config's `[env]` ([`config_env`]).
     pub config: Vec<(String, OsString)>,
+    /// The run's folder of prebuilt binaries, when it built them: every
+    /// test gets it as [`PREBUILT_BINS_VAR`], so test-support's helpers
+    /// run no cargo.
+    pub prebuilt_bins: Option<PathBuf>,
 }
 
 /// The variables `cargo test` sets for `executable` of `package` at run
 /// time, over the environment it was run in. `bins` are the package's
 /// binaries built for use: an integration test (`test` or `bench`) gets
-/// each as `CARGO_BIN_EXE_<name>`.
+/// each as `CARGO_BIN_EXE_<name>`. Not cargo's: every test also gets the
+/// run's folder of prebuilt binaries, when there is one.
 #[must_use]
 pub fn test_environment(
     package: &PackageEnv,
@@ -349,6 +354,9 @@ pub fn test_environment(
         );
     }
     env.extend(shared.config.iter().cloned());
+    if let Some(folder) = &shared.prebuilt_bins {
+        env.push((PREBUILT_BINS_VAR.to_owned(), folder.as_os_str().to_owned()));
+    }
     env
 }
 

@@ -30,25 +30,74 @@ const COUNTED_LINTS: [&str; 6] = [
 /// How many test executables a run runs side by side unless `--jobs` says.
 pub const DEFAULT_JOBS: usize = 4;
 
-/// The cargo builds test-support's helpers run in a test's first call
-/// (`daemon_bin()` and `fake_ssh_bin()` in `tools/test-support/src/lib.rs`),
-/// word for word: the same package, binary, features and profile. Run
-/// after the one build and before the tests, they leave each binary built,
-/// so a helper's call while tests run side by side compiles nothing, and
-/// the daemon is not swapped for another feature set under a running test.
-/// Cargo still copies each binary into the build folder again at every
-/// call. A test in `tests/run.rs` holds these to test-support's own.
-pub const HELPER_BUILDS: [&[&str]; 2] = [
-    &[
-        "build",
-        "--quiet",
-        "-p",
-        "helmsmith-runtime",
-        "--bin",
-        "smithagentsd",
-    ],
-    &["build", "--quiet", "-p", "fake-ssh", "--bin", "fake-ssh"],
+/// A binary test-support's helpers give the tests, and the cargo build
+/// that makes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HelperBuild {
+    /// The binary's name, in `target/debug`.
+    pub bin: &'static str,
+    /// The build's arguments after `cargo`.
+    pub args: &'static [&'static str],
+}
+
+/// The binaries test-support's helpers give the tests (`daemon_bin()` and
+/// `fake_ssh_bin()` in `tools/test-support/src/lib.rs`), each with the
+/// cargo build they run when not given one, word for word: the same
+/// package, binary, features and profile. Run after the one build and
+/// before the tests, each binary is then copied into the run's own folder
+/// ([`PREBUILT_FOLDER`]), which the tests are given in
+/// [`PREBUILT_BINS_VAR`]: the helpers take them from there and run no
+/// cargo, so no build replaces a binary a test is starting. A test in
+/// `tests/run.rs` holds these to test-support's own.
+pub const HELPER_BUILDS: [HelperBuild; 2] = [
+    HelperBuild {
+        bin: "smithagentsd",
+        args: &[
+            "build",
+            "--quiet",
+            "-p",
+            "helmsmith-runtime",
+            "--bin",
+            "smithagentsd",
+        ],
+    },
+    HelperBuild {
+        bin: "fake-ssh",
+        args: &["build", "--quiet", "-p", "fake-ssh", "--bin", "fake-ssh"],
+    },
 ];
+
+/// The variable that gives each test executable the run's folder of
+/// prebuilt binaries: test-support's own name for it.
+pub const PREBUILT_BINS_VAR: &str = "HELMSMITH_TEST_PREBUILT_BINS";
+
+/// The folder, in the build folder, that holds each run's folder of
+/// prebuilt binaries, named by [`run_id`]. Cargo never writes there.
+pub const PREBUILT_FOLDER: &str = "affected-bins";
+
+/// A run's name among [`PREBUILT_FOLDER`]'s folders: its start in seconds
+/// since 1970 and its process id.
+#[must_use]
+pub fn run_id(seconds: u64, pid: u32) -> String {
+    format!("{seconds}-{pid}")
+}
+
+/// The folders among `names` (in [`PREBUILT_FOLDER`]) that an earlier run
+/// left, which a run removes: every name shaped as a [`run_id`] but
+/// `current`. Any other name is never one of the run's, and is kept.
+#[must_use]
+pub fn stale_bin_folders<'a>(names: &[&'a str], current: &str) -> Vec<&'a str> {
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    names
+        .iter()
+        .copied()
+        .filter(|name| *name != current)
+        .filter(|name| {
+            name.split_once('-')
+                .is_some_and(|(seconds, pid)| digits(seconds) && digits(pid))
+        })
+        .collect()
+}
 
 /// The protocol's check of the web side's generated types, which no test
 /// runs: every check runs it last.
@@ -123,6 +172,9 @@ pub enum Step {
     /// The one build of every test target, with the Cargo workspace's
     /// features: its JSON lines name each test executable.
     Build(CommandLine),
+    /// A binary test-support's helpers give the tests, built at the root
+    /// and copied into the run's folder of prebuilt binaries.
+    Helper(HelperBuild),
     /// The test executables the build made, run side by side (`--jobs`).
     Tests(TestSelection),
     /// clippy over the whole Cargo workspace: its output is kept, and every
@@ -136,6 +188,9 @@ impl fmt::Display for Step {
             Self::Command(command) | Self::Build(command) | Self::Lint(command) => {
                 write!(f, "{command}")
             }
+            Self::Helper(helper) => {
+                write!(f, "{}", CommandLine::cargo(helper.args.iter().copied()))
+            }
             Self::Tests(selection) => write!(f, "{selection}"),
         }
     }
@@ -143,7 +198,8 @@ impl fmt::Display for Step {
 
 /// The steps of a check after `verdict`, in order: `cargo fmt`; ONE build
 /// of every test target of the Cargo workspace (`cargo test --workspace
-/// --no-run`); the builds of test-support's helpers ([`HELPER_BUILDS`]);
+/// --no-run`); the builds of test-support's helpers' binaries, each copied
+/// for the tests ([`HELPER_BUILDS`]);
 /// the selected packages' test executables and the always-run targets',
 /// from that build; the doc tests; clippy over the workspace; the
 /// protocol's check. No cargo `test` or `clippy` names a package: a `-p`
@@ -174,11 +230,7 @@ pub fn plan_commands(verdict: &Verdict, config: &Config) -> Vec<Step> {
     ];
     // After the one build, which puts its own feature set's daemon in the
     // build folder: the helpers' then stays there through the tests.
-    steps.extend(
-        HELPER_BUILDS
-            .iter()
-            .map(|args| Step::Command(CommandLine::cargo(args.iter().copied()))),
-    );
+    steps.extend(HELPER_BUILDS.map(Step::Helper));
     steps.extend([
         Step::Tests(TestSelection { packages, always }),
         // Warm, the whole workspace's doc tests compiled nothing and took

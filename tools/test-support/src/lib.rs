@@ -79,8 +79,82 @@ pub(crate) fn target_dir() -> PathBuf {
         .unwrap_or_else(|| root.join("target"))
 }
 
-/// Builds `smithagentsd` once per test process, runs it once
-/// ([`warm_daemon`]), and returns its path.
+/// The variable that names a folder holding the daemon and `fake-ssh`
+/// already built, as the affected run sets it for each test executable it
+/// starts: [`daemon_bin`] and [`fake_ssh_bin`] then take them from there
+/// and run no cargo, so no build replaces a binary another test executable
+/// is starting. Unset, as under `cargo test`, they build them as before.
+pub const PREBUILT_BINS_VAR: &str = "HELMSMITH_TEST_PREBUILT_BINS";
+
+/// The cargo build [`daemon_bin`] runs at the root when
+/// [`PREBUILT_BINS_VAR`] is unset; the affected run runs the same before
+/// its tests.
+pub const DAEMON_BUILD: [&str; 6] = [
+    "build",
+    "--quiet",
+    "-p",
+    "helmsmith-runtime",
+    "--bin",
+    "smithagentsd",
+];
+
+/// The cargo build [`fake_ssh_bin`] runs at the root when
+/// [`PREBUILT_BINS_VAR`] is unset; the affected run runs the same before
+/// its tests.
+pub const FAKE_SSH_BUILD: [&str; 6] = ["build", "--quiet", "-p", "fake-ssh", "--bin", "fake-ssh"];
+
+/// The binary `name` a helper returns. With `prebuilt` (the value of
+/// [`PREBUILT_BINS_VAR`]), the file of that name in that folder, and no
+/// cargo runs. Without, `cargo` runs `build` at `root`, and the binary is
+/// in `target`'s `debug` folder.
+///
+/// # Panics
+///
+/// With `prebuilt`, if the folder holds no such file: the run that set it
+/// said it built it, so a build here would hide that. Without, if cargo
+/// could not run or failed, or left no such file.
+fn helper_bin(
+    name: &str,
+    prebuilt: Option<&std::ffi::OsStr>,
+    cargo: &std::ffi::OsStr,
+    build: &[&str],
+    root: &Path,
+    target: &Path,
+) -> PathBuf {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    if let Some(dir) = prebuilt {
+        let bin = Path::new(dir).join(&file);
+        assert!(
+            bin.is_file(),
+            "{PREBUILT_BINS_VAR} names {}, which holds no {file}: the run that set it did \
+             not build it there, so no test of this process may build it instead",
+            Path::new(dir).display()
+        );
+        return bin;
+    }
+    let out = Command::new(cargo)
+        .args(build)
+        .current_dir(root)
+        .output()
+        .expect("could not run cargo");
+    assert!(
+        out.status.success(),
+        "building {name} failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bin = target.join("debug").join(&file);
+    assert!(bin.is_file(), "no {name} binary at {}", bin.display());
+    bin
+}
+
+/// The cargo that runs these tests.
+fn cargo() -> OsString {
+    std::env::var_os("CARGO").unwrap_or_else(|| env!("CARGO").into())
+}
+
+/// Builds `smithagentsd` once per test process ([`DAEMON_BUILD`]), or takes
+/// it from [`PREBUILT_BINS_VAR`]'s folder, runs it once ([`warm_daemon`]),
+/// and returns its path.
 ///
 /// `CARGO_BIN_EXE_*` only exists for binaries of the package under test, and
 /// the daemon lives in `helmsmith-runtime`, so the tests build it themselves.
@@ -100,29 +174,15 @@ pub fn daemon_bin() -> &'static Path {
     }
     static BIN: OnceLock<PathBuf> = OnceLock::new();
     BIN.get_or_init(|| {
-        let root = repo_root();
-        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| env!("CARGO").into());
-        let out = Command::new(cargo)
-            .args([
-                "build",
-                "--quiet",
-                "-p",
-                "helmsmith-runtime",
-                "--bin",
-                "smithagentsd",
-            ])
-            .current_dir(root)
-            .output()
-            .expect("could not run cargo");
-        assert!(
-            out.status.success(),
-            "building smithagentsd failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
+        let prebuilt = std::env::var_os(PREBUILT_BINS_VAR);
+        let bin = helper_bin(
+            "smithagentsd",
+            prebuilt.as_deref(),
+            &cargo(),
+            &DAEMON_BUILD,
+            repo_root(),
+            &target_dir(),
         );
-        let bin = target_dir()
-            .join("debug")
-            .join(format!("smithagentsd{}", std::env::consts::EXE_SUFFIX));
-        assert!(bin.is_file(), "no daemon binary at {}", bin.display());
         warm_daemon(&bin);
         bin
     })
@@ -178,28 +238,21 @@ fn mise_install_left_on(value: Option<&std::ffi::OsStr>) -> Option<String> {
     ))
 }
 
-/// Builds `fake-ssh` (`tools/fake-ssh`) once per test process and returns
-/// its path, as [`daemon_bin`] does for the daemon.
+/// Builds `fake-ssh` (`tools/fake-ssh`) once per test process
+/// ([`FAKE_SSH_BUILD`]), or takes it from [`PREBUILT_BINS_VAR`]'s folder, and
+/// returns its path, as [`daemon_bin`] does for the daemon.
 pub fn fake_ssh_bin() -> &'static Path {
     static BIN: OnceLock<PathBuf> = OnceLock::new();
     BIN.get_or_init(|| {
-        let root = repo_root();
-        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| env!("CARGO").into());
-        let out = Command::new(cargo)
-            .args(["build", "--quiet", "-p", "fake-ssh", "--bin", "fake-ssh"])
-            .current_dir(root)
-            .output()
-            .expect("could not run cargo");
-        assert!(
-            out.status.success(),
-            "building fake-ssh failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let bin = target_dir()
-            .join("debug")
-            .join(format!("fake-ssh{}", std::env::consts::EXE_SUFFIX));
-        assert!(bin.is_file(), "no fake-ssh binary at {}", bin.display());
-        bin
+        let prebuilt = std::env::var_os(PREBUILT_BINS_VAR);
+        helper_bin(
+            "fake-ssh",
+            prebuilt.as_deref(),
+            &cargo(),
+            &FAKE_SSH_BUILD,
+            repo_root(),
+            &target_dir(),
+        )
     })
 }
 
@@ -526,6 +579,132 @@ mod tests {
         assert!(!mark.exists());
         let roots = [inside.path().to_owned(), elsewhere.path().to_owned()];
         assert_eq!(warm_refusal(&script, &roots), Ok(()));
+    }
+
+    /// A stand-in cargo in `dir` that records its arguments and folder in
+    /// `cargo-calls`, then makes `target/debug/<last argument>` under `dir`
+    /// and exits 0, or exits 1 when `fails`.
+    fn stand_in_cargo(dir: &Path, fails: bool) -> PathBuf {
+        let calls = dir.join("cargo-calls");
+        let body = if fails {
+            format!(
+                "printf '%s|%s\\n' \"$*\" \"$(pwd -P)\" >> '{}'\necho broken >&2\nexit 1",
+                calls.display()
+            )
+        } else {
+            format!(
+                "printf '%s|%s\\n' \"$*\" \"$(pwd -P)\" >> '{calls}'\n\
+                 for last; do :; done\nmkdir -p '{dir}/target/debug'\n\
+                 : > '{dir}/target/debug/'\"$last\"",
+                calls = calls.display(),
+                dir = dir.display()
+            )
+        };
+        shell_script(&dir.join("cargo"), &body)
+    }
+
+    fn calls(dir: &Path) -> Vec<String> {
+        fs::read_to_string(dir.join("cargo-calls"))
+            .map(|text| text.lines().map(String::from).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_prebuilt_folder_gives_the_binary_and_runs_no_cargo() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let bins = dir.path().join("bins");
+        fs::create_dir_all(&bins).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(bins.join("smithagentsd"), "").unwrap_or_else(|e| panic!("{e}"));
+        // A cargo that fails: had it run, the helper would have panicked.
+        let cargo = stand_in_cargo(dir.path(), true);
+        let bin = helper_bin(
+            "smithagentsd",
+            Some(bins.as_os_str()),
+            cargo.as_os_str(),
+            &DAEMON_BUILD,
+            dir.path(),
+            &dir.path().join("target"),
+        );
+        assert_eq!(bin, bins.join("smithagentsd"));
+        assert!(calls(dir.path()).is_empty(), "{:?}", calls(dir.path()));
+    }
+
+    #[test]
+    fn a_prebuilt_folder_without_the_binary_panics_and_runs_no_cargo() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let bins = dir.path().join("bins");
+        fs::create_dir_all(&bins).unwrap_or_else(|e| panic!("{e}"));
+        // This cargo would build it: the helper must not fall back to it.
+        let cargo = stand_in_cargo(dir.path(), false);
+        let panicked = std::panic::catch_unwind(|| {
+            helper_bin(
+                "fake-ssh",
+                Some(bins.as_os_str()),
+                cargo.as_os_str(),
+                &FAKE_SSH_BUILD,
+                dir.path(),
+                &dir.path().join("target"),
+            )
+        })
+        .err()
+        .unwrap_or_else(|| panic!("the helper did not panic"));
+        let said = panicked
+            .downcast_ref::<String>()
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            said.starts_with(&format!(
+                "HELMSMITH_TEST_PREBUILT_BINS names {}, which holds no fake-ssh",
+                bins.display()
+            )),
+            "{said}"
+        );
+        assert!(calls(dir.path()).is_empty(), "{:?}", calls(dir.path()));
+    }
+
+    #[test]
+    fn without_a_prebuilt_folder_cargo_builds_at_the_root_as_before() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let cargo = stand_in_cargo(dir.path(), false);
+        let target = dir.path().join("target");
+        let bin = helper_bin(
+            "smithagentsd",
+            None,
+            cargo.as_os_str(),
+            &DAEMON_BUILD,
+            dir.path(),
+            &target,
+        );
+        assert_eq!(bin, target.join("debug/smithagentsd"));
+        let root = fs::canonicalize(dir.path()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            calls(dir.path()),
+            [format!(
+                "build --quiet -p helmsmith-runtime --bin smithagentsd|{}",
+                root.display()
+            )]
+        );
+        // A cargo that fails is said.
+        let failing = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let cargo = stand_in_cargo(failing.path(), true);
+        let panicked = std::panic::catch_unwind(|| {
+            helper_bin(
+                "fake-ssh",
+                None,
+                cargo.as_os_str(),
+                &FAKE_SSH_BUILD,
+                failing.path(),
+                &failing.path().join("target"),
+            )
+        })
+        .err()
+        .unwrap_or_else(|| panic!("the helper did not panic"));
+        let said = panicked
+            .downcast_ref::<String>()
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(said, "building fake-ssh failed:\nbroken\n");
+        assert_eq!(calls(failing.path()).len(), 1);
     }
 
     // A function of the variable's value: no variable is set here.

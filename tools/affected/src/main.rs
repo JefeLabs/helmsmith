@@ -2,9 +2,10 @@
 //! the Cargo workspace from `cargo metadata`, then prints or runs the steps
 //! its verdict plans and judges clippy's counted warnings against the
 //! baselines. It builds once, `cargo test --workspace --no-run`, with the
-//! workspace's own features, then the binaries test-support's helpers build
-//! (`HELPER_BUILDS`), so the helpers' own builds during the tests compile
-//! nothing. It runs the selected test executables from that build itself,
+//! workspace's own features, then the binaries test-support's helpers give
+//! the tests (`HELPER_BUILDS`), each copied into the run's own folder
+//! (`target/affected-bins/<run>`), which every test gets in
+//! `HELMSMITH_TEST_PREBUILT_BINS`: the helpers then run no cargo. It runs the selected test executables from that build itself,
 //! as `cargo test` would run them: `--jobs` of them side by side (4 unless
 //! it says), the longest a run before recorded first, each one's output
 //! held back and printed whole when it ends, and every minute the ones
@@ -36,10 +37,11 @@ use affected::{
     baselines_text, carried_baselines, changed_files, chosen_tests, config_env, counts_by_crate,
     dylib_search_path, every_crate, gone_crates, judge, longest_first, moved_crates, package_name,
     packages_from_metadata, parse_args, plan_commands, read_baselines, read_build, read_config,
-    renamed_files, renamed_in_place, side_by_side, test_environment, timing_key, updated_baselines,
-    verdict, workspace_from_metadata, workspace_members, Action, Args, Baselines, Built, Change,
-    CommandLine, PackageEnv, RunEnv, Step, TestRun, TestSelection, Timings, Verdict, Workspace,
-    DYLIB_VAR, EXIT_CLEAN, EXIT_FAILED, EXIT_FULL, EXIT_TOOL, NO_CRATE, TIMINGS_FILE, USAGE,
+    renamed_files, renamed_in_place, run_id, side_by_side, stale_bin_folders, test_environment,
+    timing_key, updated_baselines, verdict, workspace_from_metadata, workspace_members, Action,
+    Args, Baselines, Built, Change, CommandLine, HelperBuild, PackageEnv, RunEnv, Step, TestRun,
+    TestSelection, Timings, Verdict, Workspace, DYLIB_VAR, EXIT_CLEAN, EXIT_FAILED, EXIT_FULL,
+    EXIT_TOOL, NO_CRATE, PREBUILT_FOLDER, TIMINGS_FILE, USAGE,
 };
 
 /// The check's config, from the repository's root.
@@ -199,6 +201,9 @@ fn run(
     // `None` until the build passed: a failed build runs no test.
     let mut built: Option<Built> = None;
     let mut clippy_log = None;
+    // The run's own folder of prebuilt binaries, once a helper's build
+    // made it.
+    let mut prebuilt: Option<PathBuf> = None;
     for step in steps {
         println!("$ {step}");
         let started = Instant::now();
@@ -212,7 +217,17 @@ fn run(
                 }
                 code
             }
-            Step::Tests(selection) => run_tests(selection, built.as_ref(), cargo, args.jobs)?,
+            Step::Helper(helper) => {
+                let folder = prebuilt.get_or_insert_with(|| run_folder(cargo));
+                helper_build(*helper, root, cargo, folder)?
+            }
+            Step::Tests(selection) => run_tests(
+                selection,
+                built.as_ref(),
+                cargo,
+                args.jobs,
+                prebuilt.as_deref(),
+            )?,
             Step::Lint(command) => {
                 let (code, log) = captured(command, root)?;
                 eprint!("{log}");
@@ -264,6 +279,7 @@ fn run_tests(
     built: Option<&Built>,
     cargo: &Cargo,
     jobs: usize,
+    prebuilt: Option<&Path>,
 ) -> Result<i32, String> {
     let Some(built) = built else {
         println!("test FAILED, not run: the build failed, so no test executable ran");
@@ -271,7 +287,7 @@ fn run_tests(
     };
     let chosen = chosen_tests(selection, built);
     let packages = packages_from_metadata(&cargo.metadata).map_err(|e| e.to_string())?;
-    let shared = run_env(built, cargo)?;
+    let shared = run_env(built, cargo, prebuilt)?;
     let ready = chosen
         .runs
         .iter()
@@ -555,9 +571,85 @@ fn write_timings(file: &Path, timings: &Timings) {
     }
 }
 
+/// This run's folder of prebuilt binaries, made empty, after the folders
+/// earlier runs left beside it are removed: each by its exact path in the
+/// build folder, and only a name shaped as a run's ([`stale_bin_folders`]).
+/// A failure is said: the helpers then find no binary there and fail their
+/// tests, never building one instead.
+fn run_folder(cargo: &Cargo) -> PathBuf {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let id = run_id(seconds, std::process::id());
+    let parent = cargo.target.join(PREBUILT_FOLDER);
+    let names: Vec<String> = std::fs::read_dir(&parent)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    for stale in stale_bin_folders(&names, &id) {
+        let old = parent.join(stale);
+        if let Err(e) = std::fs::remove_dir_all(&old) {
+            println!(
+                "an earlier run's binaries not removed from {}: {e}",
+                old.display()
+            );
+        }
+    }
+    let folder = parent.join(id);
+    if let Err(e) = std::fs::create_dir_all(&folder) {
+        println!(
+            "the folder for the tests' binaries not made at {}: {e}",
+            folder.display()
+        );
+    }
+    folder
+}
+
+/// Builds a helper's binary at the root, then copies it into the run's
+/// folder of prebuilt binaries, where cargo never replaces it; its exit
+/// code: the build's, or 1 when the copy failed.
+fn helper_build(
+    helper: HelperBuild,
+    root: &Path,
+    cargo: &Cargo,
+    folder: &Path,
+) -> Result<i32, String> {
+    let command = CommandLine {
+        program: "cargo".to_owned(),
+        args: helper.args.iter().map(|arg| (*arg).to_owned()).collect(),
+    };
+    let code = inherited(&command, root)?;
+    if code != 0 {
+        return Ok(code);
+    }
+    let file = format!("{}{}", helper.bin, std::env::consts::EXE_SUFFIX);
+    let from = cargo.target.join("debug").join(&file);
+    let to = folder.join(&file);
+    match std::fs::copy(&from, &to) {
+        Ok(_) => {
+            println!("copied for the tests: {}", to.display());
+            Ok(0)
+        }
+        Err(e) => {
+            println!(
+                "{} not copied for the tests to {}: {e}",
+                from.display(),
+                to.display()
+            );
+            Ok(1)
+        }
+    }
+}
+
 /// What every test gets alike: the cargo that runs the check, the library
-/// search path, and the cargo config's `[env]`, as cargo gives them.
-fn run_env(built: &Built, cargo: &Cargo) -> Result<RunEnv, String> {
+/// search path, the cargo config's `[env]`, as cargo gives them, and the
+/// run's folder of prebuilt binaries.
+fn run_env(built: &Built, cargo: &Cargo, prebuilt: Option<&Path>) -> Result<RunEnv, String> {
     let config_file = cargo.root.join(CARGO_CONFIG);
     let config = if config_file.is_file() {
         config_env(&read(&config_file)?, &cargo.root, |name| {
@@ -588,6 +680,7 @@ fn run_env(built: &Built, cargo: &Cargo) -> Result<RunEnv, String> {
             &fallback,
         ),
         config,
+        prebuilt_bins: prebuilt.map(Path::to_path_buf),
     })
 }
 
