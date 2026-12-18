@@ -1453,3 +1453,270 @@ mod compression_tests {
         assert!(body.frame().await.is_none());
     }
 }
+
+mod every_route {
+    use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    use super::super::*;
+    use crate::harness::fake::FakeHarness;
+    use crate::intents::IntentServiceConfig;
+    use crate::paths::Paths;
+    use crate::plugins::ManagerConfig;
+    use crate::repo_coord::RepoCoordinator;
+    use crate::service::AgentServiceConfig;
+
+    const TOKEN: &str = "every-route-token";
+    /// The most one request is given: an upper bound for a busy machine.
+    const WAIT: Duration = Duration::from_secs(10);
+
+    /// Every `(method, path)` the router serves, written out by hand from
+    /// `routes()`: one entry for each method of each path, each path
+    /// parameter given the value `x`.
+    const ROUTES: &[(&str, &str)] = &[
+        ("GET", "/v1/identify"),
+        ("GET", "/v1/health"),
+        ("POST", "/v1/repos"),
+        ("GET", "/v1/repos"),
+        ("GET", "/v1/repos/match"),
+        ("GET", "/v1/repos/hosts"),
+        ("PATCH", "/v1/repos/x"),
+        ("POST", "/v1/agents"),
+        ("GET", "/v1/agents"),
+        ("GET", "/v1/agents/x"),
+        ("PATCH", "/v1/agents/x"),
+        ("POST", "/v1/agents/x/close"),
+        ("POST", "/v1/agents/x/deliver"),
+        ("POST", "/v1/agents/x/messages"),
+        ("GET", "/v1/agents/x/messages"),
+        ("GET", "/v1/agents/x/messages/x"),
+        ("GET", "/v1/agents/x/sandbox-records"),
+        ("GET", "/v1/agents/x/sandbox-records/x"),
+        ("GET", "/v1/agents/x/files"),
+        ("GET", "/v1/agents/x/changes"),
+        ("GET", "/v1/agents/x/pull-request"),
+        ("POST", "/v1/agents/x/pull-request"),
+        ("POST", "/v1/agents/x/chat"),
+        ("POST", "/v1/intents"),
+        ("GET", "/v1/intents"),
+        ("POST", "/v1/intents/from-record"),
+        ("GET", "/v1/intents/x"),
+        ("PATCH", "/v1/intents/x"),
+        ("GET", "/v1/intents/x/versions"),
+        ("POST", "/v1/intents/x/questions/x/answer"),
+        ("POST", "/v1/intents/x/polish/retry"),
+        ("POST", "/v1/intents/x/items/x/accept"),
+        ("POST", "/v1/intents/x/items/x/drop"),
+        ("POST", "/v1/intents/x/items/x/edit"),
+        ("POST", "/v1/intents/x/send"),
+        ("POST", "/v1/intents/x/resolve"),
+        ("PUT", "/v1/intents/x/program"),
+        ("POST", "/v1/intents/x/pull-request"),
+        ("POST", "/v1/intents/x/implementation"),
+        ("GET", "/v1/settings/agent-defaults"),
+        ("PUT", "/v1/settings/agent-defaults"),
+        ("GET", "/v1/limits"),
+        ("GET", "/v1/programs"),
+        ("POST", "/v1/programs/check"),
+        ("POST", "/v1/programs/x/try-again"),
+        ("POST", "/v1/container-image/build"),
+        ("GET", "/v1/settings/feedback"),
+        ("PUT", "/v1/settings/feedback"),
+        ("GET", "/v1/feedback/targets"),
+        ("POST", "/v1/feedback"),
+        ("POST", "/v1/feedback/x/retry"),
+        ("GET", "/v1/plugins"),
+        ("GET", "/v1/tools"),
+        ("GET", "/v1/catalog"),
+        ("GET", "/v1/plugins/x"),
+        ("GET", "/v1/plugins/x/icon"),
+        ("GET", "/v1/plugins/x/tools/x/icon"),
+        ("POST", "/v1/plugins/x/enable"),
+        ("POST", "/v1/plugins/x/disable"),
+        ("GET", "/v1/plugins/x/settings"),
+        ("PUT", "/v1/plugins/x/settings"),
+        ("GET", "/v1/plugins/x/vocabulary"),
+        ("PUT", "/v1/plugins/x/vocabulary"),
+        ("POST", "/v1/plugins/x/resources/x/sync"),
+        ("GET", "/v1/plugins/x/resources/x/items"),
+        ("GET", "/v1/plugins/x/resources/x/values"),
+        ("GET", "/v1/plugins/x/resources/x/links"),
+        ("GET", "/v1/plugins/x/commands/x/install"),
+        ("POST", "/v1/plugins/x/commands/x/install"),
+        ("POST", "/v1/plugins/x/actions/x/runs"),
+        ("GET", "/v1/action-runs"),
+        ("GET", "/v1/action-runs/x"),
+        ("POST", "/v1/action-runs/x/approve"),
+        ("POST", "/v1/action-runs/x/cancel"),
+        ("POST", "/v1/action-batches/x/approve"),
+        ("POST", "/v1/action-batches/x/cancel"),
+        ("GET", "/v1/secrets"),
+        ("POST", "/v1/secrets/check"),
+        ("PUT", "/v1/secrets/plugins/x/x"),
+        ("DELETE", "/v1/secrets/plugins/x/x"),
+        ("PUT", "/v1/secrets/agent-env/x"),
+        ("DELETE", "/v1/secrets/agent-env/x"),
+        ("GET", "/v1/sign-ins"),
+        ("POST", "/v1/sign-ins/check"),
+        ("PUT", "/v1/sign-ins/settings"),
+        ("PUT", "/v1/sign-ins/agents/x"),
+        ("POST", "/v1/sign-ins/agents/x/sign-out"),
+        ("POST", "/v1/monitors"),
+        ("GET", "/v1/monitors"),
+        ("GET", "/v1/monitors/x"),
+        ("PUT", "/v1/monitors/x"),
+        ("DELETE", "/v1/monitors/x"),
+        ("POST", "/v1/monitors/x/enable"),
+        ("POST", "/v1/monitors/x/disable"),
+        ("POST", "/v1/monitors/x/mute"),
+        ("POST", "/v1/monitors/x/unmute"),
+        ("GET", "/v1/monitors/x/on-alert"),
+        ("PUT", "/v1/monitors/x/on-alert"),
+        ("DELETE", "/v1/monitors/x/on-alert"),
+        ("GET", "/v1/monitor-follow-ups"),
+        ("GET", "/v1/alerts"),
+        ("POST", "/v1/alerts/x/mute"),
+        ("POST", "/v1/alerts/x/unmute"),
+        ("GET", "/v1/records"),
+        ("GET", "/v1/prompt-operations"),
+        ("POST", "/v1/prompt-operations"),
+        ("GET", "/v1/prompt-operations/x"),
+        ("PUT", "/v1/prompt-operations/x"),
+        ("DELETE", "/v1/prompt-operations/x"),
+        ("POST", "/v1/prompt-operations/x/calls"),
+        ("GET", "/v1/operation-calls"),
+        ("GET", "/v1/settings/operation-caps"),
+        ("PUT", "/v1/settings/operation-caps"),
+        ("GET", "/v1/events"),
+    ];
+
+    /// A daemon's state with nothing in it, its home under `tmp`: no
+    /// plugin, no program status, no sign-ins and no monitors, so no
+    /// request below can reach a program.
+    async fn state(tmp: &std::path::Path) -> AppState {
+        let store = Store::open_in_memory().await.unwrap();
+        let bus = EventBus::new(64);
+        let deltas = DeltaHub::new();
+        let tasks = TaskScope::new();
+        let paths = Paths {
+            home: tmp.join("home"),
+        };
+        paths.ensure_dirs().unwrap();
+        let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+        let harness = FakeHarness::scripted(vec![]);
+        let service = AgentService::new(AgentServiceConfig {
+            store: store.clone(),
+            bus: bus.clone(),
+            deltas: deltas.clone(),
+            harness: Arc::new(harness.clone()),
+            paths: paths.clone(),
+            quiet_after: Duration::from_secs(3600),
+            tasks: tasks.clone(),
+            repo_coord: repo_coord.clone(),
+            limits: None,
+            programs: None,
+            agent_env: None,
+        });
+        let intents = IntentService::new(IntentServiceConfig {
+            store: store.clone(),
+            bus: bus.clone(),
+            harness: Arc::new(harness),
+            agents: service.clone(),
+            paths: paths.clone(),
+            kicker: None,
+            tasks: tasks.clone(),
+        });
+        let plugins = PluginManager::start(
+            store.clone(),
+            bus.clone(),
+            Arc::new(StaticSecrets(Default::default())),
+            vec![],
+            ManagerConfig::default(),
+        )
+        .await
+        .unwrap();
+        let secrets = SecretsService::new(
+            &paths,
+            &[],
+            CommandFinder::new(Vec::new()),
+            bus.clone(),
+            None,
+        );
+        let feedback = FeedbackService::new(
+            store.clone(),
+            intents.clone(),
+            service.clone(),
+            repo_coord,
+            plugins.clone(),
+            paths,
+            tasks.clone(),
+        );
+        AppState {
+            service,
+            intents,
+            feedback,
+            bus,
+            deltas,
+            store,
+            plugins,
+            secrets,
+            limits: None,
+            programs: None,
+            sign_ins: None,
+            monitors: None,
+            tasks,
+            token: Arc::from(TOKEN),
+            instance_id: Arc::from("0123456789abcdef"),
+            ws_clients: Arc::new(AtomicUsize::new(0)),
+            started_at: Instant::now(),
+        }
+    }
+
+    /// The `error` code of an answer's JSON body, or `-` when it has none.
+    /// Only the code is ever shown: a body can hold the user's home.
+    async fn error_code(response: Response) -> String {
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|value| value.get("error")?.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "-".to_owned())
+    }
+
+    /// Each route, asked with a valid token and an empty body, is served:
+    /// the router answers neither its own 404 (`not_found`, its fallback's)
+    /// nor 405 for it. A handler's 404 has a code of its own (an unknown
+    /// plugin's `plugin_not_found`, say), and what a handler answers is not
+    /// looked at past that.
+    #[tokio::test]
+    async fn every_route_answers_as_before() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = router(state(tmp.path()).await);
+        let mut unserved = Vec::new();
+        for &(method, path) in ROUTES {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::HOST, "127.0.0.1")
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .body(Body::empty())
+                .unwrap();
+            let response = tokio::time::timeout(WAIT, app.clone().oneshot(request))
+                .await
+                .unwrap_or_else(|_| panic!("{method} {path} was not answered"))
+                .unwrap();
+            let status = response.status();
+            if status == StatusCode::NOT_FOUND || status == StatusCode::METHOD_NOT_ALLOWED {
+                let code = error_code(response).await;
+                if status == StatusCode::METHOD_NOT_ALLOWED || code == "not_found" {
+                    unserved.push(format!("{method} {path}: {status} {code}"));
+                }
+            }
+        }
+        assert!(
+            unserved.is_empty(),
+            "routes the router does not serve:\n{}",
+            unserved.join("\n")
+        );
+    }
+}
