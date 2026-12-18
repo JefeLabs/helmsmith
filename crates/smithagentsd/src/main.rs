@@ -59,7 +59,7 @@ use helmsmith_server::sandbox::docker_sandboxes::env::{SbxConfig, SbxEnv};
 use helmsmith_server::sandbox::docker_sandboxes::DockerSandboxes;
 use helmsmith_server::sandbox::lookup::sandbox_dirs;
 use helmsmith_server::sandbox::machine::Machine;
-use helmsmith_server::sandbox::record::spawn_pruning;
+use helmsmith_server::sandbox::record_store::spawn_pruning;
 use helmsmith_server::sandbox::service::{sweep_sandboxes_at_start, SandboxConfig};
 use helmsmith_server::sandbox::strands_box::env::BoxConfig;
 use helmsmith_server::sandbox::strands_box::StrandsBox;
