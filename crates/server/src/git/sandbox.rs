@@ -7,7 +7,9 @@
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use helmsmith_protocol::sandbox::is_sandbox_name;
 use tokio::process::Command;
 
 use super::exec::{
@@ -16,8 +18,12 @@ use super::exec::{
 use super::worktree::{HOOK_KEYS, HOOK_KEYS_PATTERN};
 use super::{branch_name_refused, is_commit_id, GitError};
 use crate::child_env::set_sandbox_env;
-use crate::sandbox::docker_sandboxes::name::is_sandbox_name;
-use crate::sandbox::docker_sandboxes::runner::{SBX_CALL_FOR, SBX_CREATE_FOR};
+
+/// The time an sbx call other than `create`, a turn or the record has.
+pub const SBX_CALL_FOR: Duration = Duration::from_secs(30);
+
+/// The time `create` has: the first one pulls the kit's image.
+pub const SBX_CREATE_FOR: Duration = Duration::from_secs(300);
 
 /// The first git whose guards can all be made: `GIT_NO_LAZY_FETCH` is read
 /// from git 2.45, and an older git ignores it without a word.

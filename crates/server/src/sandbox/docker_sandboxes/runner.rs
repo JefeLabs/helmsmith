@@ -15,16 +15,11 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::ChildStdin;
 
 use crate::child_env::{set_sandbox_env, GroupKiller};
+pub use crate::git::{SBX_CALL_FOR, SBX_CREATE_FOR};
 use crate::process::command;
 
 /// How much of sbx's stderr is kept; the rest is read and dropped.
 const STDERR_KEPT: u64 = 64 * 1024;
-
-/// The time an sbx call other than `create`, a turn or the record has.
-pub const SBX_CALL_FOR: Duration = Duration::from_secs(30);
-
-/// The time `create` has: the first one pulls the kit's image.
-pub const SBX_CREATE_FOR: Duration = Duration::from_secs(300);
 
 /// What a call does with sbx's standard output.
 pub enum SbxOut {
