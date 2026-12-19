@@ -393,29 +393,78 @@ mod tests {
         }
     }
 
+    /// How many variants `GitError` has; [`git_ordinal`] numbers them.
+    const GIT_ERRORS: usize = 18;
+
+    /// A number of its own for each `GitError` variant. The match has no
+    /// wildcard, so a new variant does not build until it is numbered here,
+    /// [`GIT_ERRORS`] is raised, and [`every_git_error`] makes one.
+    fn git_ordinal(error: &GitError) -> usize {
+        match error {
+            GitError::PathNotFound(_) => 0,
+            GitError::NotAGitRepo => 1,
+            GitError::BareRepo => 2,
+            GitError::NoDefaultBranch => 3,
+            GitError::BranchExists(_) => 4,
+            GitError::BranchMissing => 5,
+            GitError::WorktreeExists(_) => 6,
+            GitError::Command { .. } => 7,
+            GitError::Failed { .. } => 8,
+            GitError::UnsafeArgument => 9,
+            GitError::TimedOut => 10,
+            GitError::NotInstalled => 11,
+            GitError::IdentityMissing => 12,
+            GitError::FolderNotEmpty(_) => 13,
+            GitError::NotRepoRoot => 14,
+            GitError::Io(_) => 15,
+            GitError::NotFetched => 16,
+            GitError::NotSafe => 17,
+        }
+    }
+
+    /// One `GitError` of every variant.
+    fn every_git_error() -> Vec<GitError> {
+        use std::path::PathBuf;
+        vec![
+            GitError::PathNotFound(PathBuf::from("/path/to/a")),
+            GitError::NotAGitRepo,
+            GitError::BareRepo,
+            GitError::NoDefaultBranch,
+            GitError::BranchExists("intent/a".to_owned()),
+            GitError::BranchMissing,
+            GitError::WorktreeExists(PathBuf::from("/path/to/a")),
+            GitError::Command {
+                stderr: "made up".to_owned(),
+            },
+            GitError::Failed { status: Some(1) },
+            GitError::UnsafeArgument,
+            GitError::TimedOut,
+            GitError::NotInstalled,
+            GitError::IdentityMissing,
+            GitError::FolderNotEmpty(PathBuf::from("/path/to/a")),
+            GitError::NotRepoRoot,
+            GitError::Io(std::io::Error::other("made up")),
+            GitError::NotFetched,
+            GitError::NotSafe,
+        ]
+    }
+
+    #[test]
+    fn every_git_error_is_made_once() {
+        let mut ordinals: Vec<usize> = every_git_error().iter().map(git_ordinal).collect();
+        ordinals.sort_unstable();
+        assert_eq!(ordinals, (0..GIT_ERRORS).collect::<Vec<_>>());
+    }
+
     #[test]
     fn a_repository_errors_code_is_the_one_it_is_answered_with() {
-        use std::path::PathBuf;
-        let gits: [fn() -> GitError; 11] = [
-            || GitError::NotInstalled,
-            || GitError::IdentityMissing,
-            || GitError::FolderNotEmpty(PathBuf::from("/path/to/a")),
-            || GitError::NotRepoRoot,
-            || GitError::PathNotFound(PathBuf::from("/path/to/a")),
-            || GitError::NotAGitRepo,
-            || GitError::BareRepo,
-            || GitError::NoDefaultBranch,
-            || GitError::BranchExists("intent/a".to_owned()),
-            || GitError::WorktreeExists(PathBuf::from("/path/to/a")),
-            || GitError::Io(std::io::Error::other("made up")),
-        ];
         let stores: [fn() -> StoreError; 2] = [
             || StoreError::DuplicateRepoPath,
             || StoreError::Corrupt("made up".to_owned()),
         ];
-        let errors = gits
-            .iter()
-            .map(|git| RepositoryError::Git(git()))
+        let errors = every_git_error()
+            .into_iter()
+            .map(RepositoryError::Git)
             .chain(stores.iter().map(|store| RepositoryError::Store(store())));
         for error in errors {
             let code = error.code();
