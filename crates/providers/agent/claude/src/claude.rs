@@ -267,7 +267,7 @@ pub struct TurnOptions {
 impl ClaudeCodeHarness {
     /// What a turn in `mode` at `place` gets: on the host, each option whose
     /// floor `self.version` is at or above, the to-do tools for an Agent or a
-    /// Plan turn only (an Ask turn's tools are [`ASK_LINE`]'s three); nothing
+    /// Plan turn only (an Ask turn's tools are `ASK_LINE`'s three); nothing
     /// in a container or any sandbox (a Strands Box turn does not know the
     /// version its program runs at), or when the version is unknown. An older
     /// program could refuse an option it does not know, and fail every turn.

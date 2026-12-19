@@ -327,11 +327,12 @@ pub struct FirstStep {
     pub failure: String,
 }
 
-/// A turn's events, from a `child` started by [`spawn`] of a [`command`]:
-/// `prompt` is written on its stdin by a task of its own, each line it
-/// prints goes through `parser`, then come `parser.end()`'s events. The tail
+/// A turn's events, from a `child` started by [`spawn`] of a
+/// [`command`](helmsmith_kernel::process::command): `prompt` is written on
+/// its stdin by a task of its own, each line it prints goes through
+/// `parser`, then come `parser.end()`'s events. The tail
 /// of its stderr is kept. Once it has exited, more output is waited for
-/// [`DRAIN_AFTER_EXIT`] at a time and for [`READ_AFTER_EXIT_MAX`] at most. A
+/// `DRAIN_AFTER_EXIT` at a time and for `READ_AFTER_EXIT_MAX` at most. A
 /// stream that is dropped asks the program's group to stop, then kills it. A
 /// non-zero exit or an output that can no longer be read ends the stream
 /// with `Failed`, whose message holds the tail. `keep` is dropped only once
@@ -683,7 +684,7 @@ fn exit_message(
 pub struct Ended {
     pub status: ExitStatus,
     /// Everything it printed on its standard output before it exited, and
-    /// for [`DRAIN_AFTER_EXIT`] after.
+    /// for `DRAIN_AFTER_EXIT` after.
     pub stdout: String,
     /// The reader of its stderr, and the tail it has kept so far.
     stderr_task: AbortOnDrop<()>,
@@ -693,7 +694,7 @@ pub struct Ended {
 }
 
 impl Ended {
-    /// The tail of its stderr, drained for at most [`DRAIN_AFTER_EXIT`]
+    /// The tail of its stderr, drained for at most `DRAIN_AFTER_EXIT`
     /// more: a process the program left behind may hold the pipe open.
     pub async fn tail(mut self) -> String {
         let _ = tokio::time::timeout_at(Instant::now() + DRAIN_AFTER_EXIT, &mut self.stderr_task.0)
@@ -704,8 +705,9 @@ impl Ended {
 }
 
 /// A structured run to its end within `timeout`, from a `child` started by
-/// [`spawn`] of a [`command`]: `prompt` is written on its stdin by a task of
-/// its own, and the answer is its whole standard output and its exit status.
+/// [`spawn`] of a [`command`](helmsmith_kernel::process::command): `prompt` is
+/// written on its stdin by a task of its own, and the answer is its whole
+/// standard output and its exit status.
 /// `Timeout` when it has not exited in time, and dropping this call, kill
 /// its group: whatever it started goes with it.
 ///
@@ -817,6 +819,7 @@ mod mask_tests;
 mod tests {
     use std::path::PathBuf;
 
+    use helmsmith_contracts::isolation::container::exit_sentence;
     use helmsmith_kernel::process::command;
 
     use super::*;
@@ -1095,7 +1098,7 @@ mod tests {
     async fn a_failure_s_sentence_follows_its_exit_status() {
         let cwd = tempfile::tempdir().unwrap();
         assert_eq!(
-            failed_message(cwd.path(), Some(helmsmith_contracts::isolation::container::exit_sentence)).await,
+            failed_message(cwd.path(), Some(exit_sentence)).await,
             "sh exited with exit status: 137. The agent's container was stopped: it ran out of memory or was removed. Its work and its conversation are kept.; stderr: gone"
         );
         assert_eq!(

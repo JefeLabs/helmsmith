@@ -11,7 +11,7 @@ workspace = true
 # agy's harness: its folders, its command line, the parser of its lines and
 # its plan run. This crate depends on the protocol, the contracts, the
 # kernel, the plugin host and the agent programs' shared runner only, never
-# on a feature or another provider.
+# on a feature or another program's provider.
 [dependencies]
 helmsmith-agent-run.workspace = true
 helmsmith-contracts.workspace = true

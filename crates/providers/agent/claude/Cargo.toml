@@ -10,7 +10,8 @@ workspace = true
 
 # Claude Code's harness: its command lines, the parser of its lines and its
 # cards. This crate depends on the protocol, the contracts, the kernel and the
-# agent programs' shared runner only, never on a feature or another provider.
+# agent programs' shared runner only, never on a feature or another program's
+# provider.
 [dependencies]
 helmsmith-agent-run.workspace = true
 helmsmith-contracts.workspace = true
