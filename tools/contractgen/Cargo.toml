@@ -9,7 +9,6 @@ workspace = true
 [dependencies]
 chrono.workspace = true
 helmsmith-protocol = { workspace = true, features = ["schema"] }
-proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

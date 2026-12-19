@@ -329,13 +329,16 @@ fn collect_schemas() -> Result<BTreeMap<String, Value>, String> {
 }
 
 /// The `.route(` calls outside the route folders with two arguments that
-/// are another type's method, by exact file and line. Any other is
-/// refused as a route, and an entry whose line holds no such call is
-/// refused too, so a moved line is seen.
-const ALLOWED_ROUTE_CALLS: [(&str, usize); 1] = [
+/// are another type's method, by exact file and enclosing item. Any other
+/// is refused as a route, and an entry whose item holds no such call is
+/// refused too, so a moved or renamed call is seen.
+const ALLOWED_ROUTE_CALLS: [(&str, &str); 1] = [
     // `services.feature_routes.route(action, cx)`: the app's own feature
     // routing, no daemon route.
-    ("crates/app/src/shell_state/domains.rs", 1966),
+    (
+        "crates/app/src/shell_state/domains.rs",
+        "impl ShellDispatcher::fn dispatch_all",
+    ),
 ];
 
 /// Every `.rs` file of every path package `cargo metadata` lists for the
@@ -1326,8 +1329,8 @@ mod tests {
             .err()
             .unwrap_or_default();
         for refused in [
-            "apps/new/src/lib.rs:1: declares",
-            "other/dep/src/lib.rs:1: declares",
+            "apps/new/src/lib.rs: fn new: declares",
+            "other/dep/src/lib.rs: fn dep: declares",
         ] {
             assert!(error.contains(refused), "{error}");
         }

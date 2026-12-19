@@ -12,10 +12,10 @@
 //! `.route(...)` call is a route when its first argument is a string
 //! literal, when it calls a route method, or when it has two arguments,
 //! whatever it is called on; one that is another type's method is allowed
-//! only by its exact file and line. In a route folder, a route whose path
+//! only by its exact file and enclosing item. In a route folder, a route whose path
 //! is not a literal or whose methods cannot be read is refused. A `.route(`
 //! inside a macro's body is read as one when its arguments are expressions,
-//! and refused, by file and line, when they are not.
+//! and refused, by file and enclosing item, when they are not.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -44,13 +44,14 @@ const METHODS: [(&str, &str); 5] = [
 /// Every route of the daemon, sorted, from the `.rs` files directly in
 /// `route_dirs` (paths from the repository's root): `files` is every `.rs`
 /// file searched, each with its path from the root and its text. A test
-/// module's file is not read. `allowed` lists the files and lines of the
-/// two-argument `.route(` calls outside the route folders that are another
-/// type's method: each must still hold one.
+/// module's file is not read. `allowed` lists the files and enclosing
+/// items (`impl ShellDispatcher::fn dispatch_all`) of the two-argument
+/// `.route(` calls outside the route folders that are another type's
+/// method: each must still hold one.
 pub(crate) fn routes_of(
     files: &[(PathBuf, String)],
     route_dirs: &[&str],
-    allowed: &[(&str, usize)],
+    allowed: &[(&str, &str)],
 ) -> Result<Vec<RouteSpec>, String> {
     let codes: Vec<(&Path, Code)> = files
         .iter()
@@ -90,28 +91,28 @@ pub(crate) fn routes_of(
             }
             None => {
                 for call in code.calls.iter().filter(|call| call.is_a_route()) {
-                    let entry = allowed.iter().find(|(file, line)| {
-                        Path::new(file) == *path && *line == call.line && call.is_another_method()
+                    let entry = allowed.iter().find(|(file, item)| {
+                        Path::new(file) == *path && *item == call.place && call.is_another_method()
                     });
                     if let Some(entry) = entry {
                         allowed_and_found.insert(*entry);
                         continue;
                     }
                     refused.insert(format!(
-                        "{}:{}: declares a route outside the route folders ({}), where it is \
-                         not read: list its folder among them",
+                        "{}: {}: declares a route outside the route folders ({}), where it \
+                         is not read: list its folder among them",
                         path.display(),
-                        call.line,
+                        call.place,
                         route_dirs.join(", ")
                     ));
                 }
             }
         }
     }
-    for (file, line) in allowed {
-        if !allowed_and_found.contains(&(*file, *line)) {
+    for (file, item) in allowed {
+        if !allowed_and_found.contains(&(*file, *item)) {
             refused.insert(format!(
-                "{file}:{line} is allowed a two-argument .route(...) call that is another \
+                "{file}: {item} is allowed a two-argument .route(...) call that is another \
                  type's method, but holds none: update the allowed list"
             ));
         }
@@ -176,7 +177,7 @@ fn in_a_test_module(path: &Path, for_tests: &BTreeMap<&Path, &BTreeSet<Vec<Strin
 fn routes_in(path: &Path, code: &Code) -> Result<Vec<RouteSpec>, String> {
     let mut routes = Vec::new();
     for call in &code.calls {
-        let at = format!("{}:{}", path.display(), call.line);
+        let at = format!("{}: {}", path.display(), call.place);
         let route = match call.args.first() {
             Some(Expr::Lit(literal)) => match &literal.lit {
                 Lit::Str(route) => route.value(),
@@ -289,10 +290,11 @@ fn skip_token(input: ParseStream) -> syn::Result<()> {
     })
 }
 
-/// A `.route(…)` call: its arguments, and its line.
+/// A `.route(…)` call: its arguments, and the path of the items it is in
+/// (`impl ShellDispatcher::fn dispatch_all`).
 struct RouteCall {
     args: Vec<Expr>,
-    line: usize,
+    place: String,
 }
 
 impl RouteCall {
@@ -346,20 +348,15 @@ struct Code {
 
 impl Code {
     fn of(path: &Path, text: &str) -> Result<Self, String> {
-        let file = syn::parse_file(text).map_err(|e| {
-            format!(
-                "{}:{}: does not parse as Rust: {e}",
-                path.display(),
-                e.span().start().line
-            )
-        })?;
+        let file = syn::parse_file(text)
+            .map_err(|e| format!("{} does not parse as Rust: {e}", path.display()))?;
         let whole_file_is_a_test = is_cfg_test(&file.attrs);
         let mut reader = Reader::default();
         if !whole_file_is_a_test {
             reader.visit_file(&file);
         }
         if let Some(error) = reader.error {
-            return Err(format!("{}:{error}", path.display()));
+            return Err(format!("{}: {error}", path.display()));
         }
         let test_modules = reader
             .test_modules
@@ -396,6 +393,9 @@ struct Reader {
     blocks: usize,
     test_modules: BTreeSet<Vec<String>>,
     other_modules: BTreeSet<Vec<String>>,
+    /// The items the visit is in, each named (`impl ShellDispatcher`,
+    /// `fn dispatch_all`).
+    items: Vec<String>,
     error: Option<String>,
 }
 
@@ -413,31 +413,50 @@ impl Reader {
 
     /// Takes the `.route(` calls read from a macro's or an unparsed node's
     /// tokens (by `route_calls_in`).
-    fn take_calls(&mut self, scanned: syn::Result<Vec<(Vec<Expr>, usize)>>) {
+    fn take_calls(&mut self, scanned: syn::Result<Vec<Vec<Expr>>>) {
         let found = match scanned {
             Ok(found) => found,
             Err(error) => {
+                let place = self.place();
                 self.error.get_or_insert_with(|| {
-                    format!(
-                        "{}: a .route(...) call inside a macro cannot be read: {error}",
-                        error.span().start().line
-                    )
+                    format!("{place}: a .route(...) call inside a macro cannot be read: {error}")
                 });
                 return;
             }
         };
-        for (args, line) in found {
+        for args in found {
             for arg in &args {
                 self.visit_expr(arg);
             }
-            self.calls.push(RouteCall { args, line });
+            let place = self.place();
+            self.calls.push(RouteCall { args, place });
+        }
+    }
+
+    /// The path of the items the visit is in, or `top level`.
+    fn place(&self) -> String {
+        if self.items.is_empty() {
+            "top level".to_owned()
+        } else {
+            self.items.join("::")
+        }
+    }
+
+    /// Visits what `visit` visits inside the item named `name`, if it has
+    /// one.
+    fn inside(&mut self, name: Option<String>, visit: impl FnOnce(&mut Self)) {
+        let named = name.is_some();
+        self.items.extend(name);
+        visit(self);
+        if named {
+            self.items.pop();
         }
     }
 }
 
 /// The arguments of each `.route(…)` call in `input`'s tokens, at any
 /// depth. The arguments must be expressions.
-fn route_calls_in(input: ParseStream) -> syn::Result<Vec<(Vec<Expr>, usize)>> {
+fn route_calls_in(input: ParseStream) -> syn::Result<Vec<Vec<Expr>>> {
     let mut found = Vec::new();
     while !input.is_empty() {
         if input.peek(Token![.]) && input.peek2(syn::Ident) && input.peek3(syn::token::Paren) {
@@ -447,7 +466,7 @@ fn route_calls_in(input: ParseStream) -> syn::Result<Vec<(Vec<Expr>, usize)>> {
                 let inner;
                 syn::parenthesized!(inner in input);
                 let args = Punctuated::<Expr, Token![,]>::parse_terminated(&inner)?;
-                found.push((args.into_iter().collect(), name.span().start().line));
+                found.push(args.into_iter().collect());
             }
         } else if let Some(inner) = group(input)? {
             found.extend(route_calls_in(&inner)?);
@@ -476,11 +495,11 @@ impl<'ast> Visit<'ast> for Reader {
                 let has_path = module.attrs.iter().any(|attr| attr.path().is_ident("path"));
                 self.modules
                     .push((!has_path).then(|| module.ident.to_string()));
-                visit::visit_item(self, item);
+                self.inside(item_name(item), |reader| visit::visit_item(reader, item));
                 self.modules.pop();
             }
             Item::Verbatim(tokens) => self.take_calls(route_calls_in.parse2(tokens.clone())),
-            _ => visit::visit_item(self, item),
+            _ => self.inside(item_name(item), |reader| visit::visit_item(reader, item)),
         }
     }
 
@@ -488,7 +507,9 @@ impl<'ast> Visit<'ast> for Reader {
         match item {
             ImplItem::Verbatim(tokens) => self.take_calls(route_calls_in.parse2(tokens.clone())),
             _ if is_cfg_test(impl_item_attrs(item)) => {}
-            _ => visit::visit_impl_item(self, item),
+            _ => self.inside(impl_item_name(item), |reader| {
+                visit::visit_impl_item(reader, item);
+            }),
         }
     }
 
@@ -496,7 +517,9 @@ impl<'ast> Visit<'ast> for Reader {
         match item {
             TraitItem::Verbatim(tokens) => self.take_calls(route_calls_in.parse2(tokens.clone())),
             _ if is_cfg_test(trait_item_attrs(item)) => {}
-            _ => visit::visit_trait_item(self, item),
+            _ => self.inside(trait_item_name(item), |reader| {
+                visit::visit_trait_item(reader, item);
+            }),
         }
     }
 
@@ -530,7 +553,7 @@ impl<'ast> Visit<'ast> for Reader {
         if call.method == "route" {
             self.calls.push(RouteCall {
                 args: call.args.iter().cloned().collect(),
-                line: call.method.span().start().line,
+                place: self.place(),
             });
         }
         visit::visit_expr_method_call(self, call);
@@ -568,6 +591,68 @@ impl<'ast> Visit<'ast> for Reader {
         if !is_cfg_test(&variant.attrs) {
             visit::visit_variant(self, variant);
         }
+    }
+}
+
+/// How a place names `item`: `fn dispatch_all`, `impl ShellDispatcher`,
+/// `impl Trait for Type`, `mod inner`, `macro_rules! routes`,
+/// `thread_local!`; `None` for an item with no name of its own.
+fn item_name(item: &Item) -> Option<String> {
+    Some(match item {
+        Item::Const(item) => format!("const {}", item.ident),
+        Item::Enum(item) => format!("enum {}", item.ident),
+        Item::Fn(item) => format!("fn {}", item.sig.ident),
+        Item::Impl(item) => match &item.trait_ {
+            Some((_, name, _)) => format!(
+                "impl {} for {}",
+                last_segment(name),
+                type_name(&item.self_ty)
+            ),
+            None => format!("impl {}", type_name(&item.self_ty)),
+        },
+        Item::Macro(item) => match &item.ident {
+            Some(name) => format!("macro_rules! {name}"),
+            None => format!("{}!", last_segment(&item.mac.path)),
+        },
+        Item::Mod(item) => format!("mod {}", item.ident),
+        Item::Static(item) => format!("static {}", item.ident),
+        Item::Struct(item) => format!("struct {}", item.ident),
+        Item::Trait(item) => format!("trait {}", item.ident),
+        Item::Union(item) => format!("union {}", item.ident),
+        _ => return None,
+    })
+}
+
+fn impl_item_name(item: &ImplItem) -> Option<String> {
+    Some(match item {
+        ImplItem::Const(item) => format!("const {}", item.ident),
+        ImplItem::Fn(item) => format!("fn {}", item.sig.ident),
+        ImplItem::Macro(item) => format!("{}!", last_segment(&item.mac.path)),
+        _ => return None,
+    })
+}
+
+fn trait_item_name(item: &TraitItem) -> Option<String> {
+    Some(match item {
+        TraitItem::Const(item) => format!("const {}", item.ident),
+        TraitItem::Fn(item) => format!("fn {}", item.sig.ident),
+        TraitItem::Macro(item) => format!("{}!", last_segment(&item.mac.path)),
+        _ => return None,
+    })
+}
+
+fn last_segment(path: &syn::Path) -> String {
+    path.segments
+        .last()
+        .map_or_else(String::new, |segment| segment.ident.to_string())
+}
+
+/// A type's name in a place: its path's last segment, through references.
+fn type_name(ty: &syn::Type) -> String {
+    match ty {
+        syn::Type::Path(ty) => last_segment(&ty.path),
+        syn::Type::Reference(ty) => type_name(&ty.elem),
+        _ => "_".to_owned(),
     }
 }
 
@@ -676,7 +761,7 @@ mod tests {
     fn read_allowing(
         list: &[(&str, &str)],
         route_dirs: &[&str],
-        allowed: &[(&str, usize)],
+        allowed: &[(&str, &str)],
     ) -> Result<Vec<(String, String)>, String> {
         routes_of(&files(list), route_dirs, allowed)
             .map(|routes| routes.into_iter().map(|r| (r.path, r.method)).collect())
@@ -703,7 +788,7 @@ mod tests {
             &[API],
         );
         let refused = outside.as_ref().err().is_some_and(|error| {
-            error.contains("crates/feature/src/x.rs:") && error.contains(": declares a route")
+            error.contains("crates/feature/src/x.rs: ") && error.contains(": declares a route")
         });
         (inside, refused)
     }
@@ -992,7 +1077,7 @@ mod tests {
     }
 
     /// A route call inside a macro's body is read; one that cannot be read
-    /// is refused, naming its file and line.
+    /// is refused, naming its file and enclosing item.
     #[test]
     fn a_route_inside_a_macro_is_read() {
         let source = r#"
@@ -1006,7 +1091,10 @@ mod tests {
         let error = read(&[("crates/server/src/api/x.rs", unreadable)], &[API])
             .err()
             .unwrap_or_default();
-        assert!(error.contains("crates/server/src/api/x.rs:2:"), "{error}");
+        assert!(
+            error.contains("crates/server/src/api/x.rs: macro_rules! routes:"),
+            "{error}"
+        );
     }
 
     /// A route-folder `.route(` whose method router calls no route method
@@ -1023,7 +1111,10 @@ mod tests {
         )
         .err()
         .unwrap_or_default();
-        assert!(error.contains("crates/server/src/api/x.rs:3:"), "{error}");
+        assert!(
+            error.contains("crates/server/src/api/x.rs: fn r:"),
+            "{error}"
+        );
         assert!(error.contains("no route method"), "{error}");
     }
 
@@ -1100,7 +1191,7 @@ mod tests {
         .unwrap_or_default();
         assert!(
             error.contains(
-                "crates/feature/src/api.rs:1: declares a route outside the route folders"
+                "crates/feature/src/api.rs: fn routes: declares a route outside the route folders"
             ),
             "{error}"
         );
@@ -1142,35 +1233,54 @@ mod tests {
     }
 
     /// Outside the route folders any two-argument `.route(` is a route,
-    /// whatever it is called on, but for one on an allowed file and line;
-    /// an allowed line that holds no such call is refused too.
+    /// whatever it is called on, but for one in an allowed file and item;
+    /// an allowed item that holds no such call is refused too.
     #[test]
-    fn a_two_argument_route_outside_is_refused_unless_its_line_is_allowed() {
+    fn a_two_argument_route_outside_is_refused_unless_its_item_is_allowed() {
         let on_a_field = "pub fn r(state: S) -> Router {\n    state.router.route(path, mr)\n}\n";
         assert!(in_and_out(on_a_field).1);
-        let feature = "fn pick(&self) {\n    services.feature_routes.route(action, cx);\n}\n";
+        let feature = r#"
+            impl Dispatcher {
+                fn other(&self) {}
+                fn pick(&self) {
+                    if services.feature_routes.route(action, cx) {}
+                }
+            }
+        "#;
         let list = [
             ("crates/server/src/api/one.rs", ONE),
             ("crates/feature/src/pick.rs", feature),
         ];
         let error = read(&list, &[API]).err().unwrap_or_default();
         assert!(
-            error.contains("crates/feature/src/pick.rs:2: declares a route"),
+            error
+                .contains("crates/feature/src/pick.rs: impl Dispatcher::fn pick: declares a route"),
             "{error}"
         );
         assert_eq!(
-            read_allowing(&list, &[API], &[("crates/feature/src/pick.rs", 2)]),
+            read_allowing(
+                &list,
+                &[API],
+                &[("crates/feature/src/pick.rs", "impl Dispatcher::fn pick")]
+            ),
             Ok(pairs(&[("/v1/one", "GET")]))
         );
-        let error = read_allowing(&list, &[API], &[("crates/feature/src/pick.rs", 1)])
-            .err()
-            .unwrap_or_default();
+        let error = read_allowing(
+            &list,
+            &[API],
+            &[("crates/feature/src/pick.rs", "impl Dispatcher::fn other")],
+        )
+        .err()
+        .unwrap_or_default();
         assert!(
-            error.contains("crates/feature/src/pick.rs:2: declares a route"),
+            error
+                .contains("crates/feature/src/pick.rs: impl Dispatcher::fn pick: declares a route"),
             "{error}"
         );
         assert!(
-            error.contains("crates/feature/src/pick.rs:1 is allowed a two-argument"),
+            error.contains(
+                "crates/feature/src/pick.rs: impl Dispatcher::fn other is allowed a two-argument"
+            ),
             "{error}"
         );
     }
