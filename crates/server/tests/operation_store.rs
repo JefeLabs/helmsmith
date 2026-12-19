@@ -17,7 +17,11 @@ use helmsmith_protocol::prompt_operation::{
     OperationTarget,
 };
 use helmsmith_server::store::{
-    AgentTurnSettings, AutomaticInFlight, SettledCalls, Store, StoreError,
+    agents::{AgentRows, AgentTurnSettings},
+    messages::MessageRows,
+    operations::{AutomaticInFlight, OperationRows, SettledCalls},
+    repos::RepoRows,
+    Store, StoreError,
 };
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;

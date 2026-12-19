@@ -1,5 +1,6 @@
 //! A program's hold: one row per held program, none when it is not held.
 
+use async_trait::async_trait;
 use helmsmith_protocol::agent::AgentProgram;
 use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
@@ -25,13 +26,41 @@ fn hold_from_row(r: &SqliteRow) -> Result<(AgentProgram, HoldRecord), StoreError
 }
 
 /// What the program hold keeps.
-impl Store {
+#[async_trait]
+pub trait ProgramHoldRows {
     /// Keeps `record` as `program`'s hold, replacing any.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn save_program_hold(
+    async fn save_program_hold(
+        &self,
+        program: AgentProgram,
+        record: &HoldRecord,
+    ) -> Result<(), StoreError>;
+
+    /// Every stored hold of a program this build knows, with its program. A row
+    /// of a program this build does not know (a newer daemon's) is skipped and
+    /// logged by its key only.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`], or [`StoreError::Corrupt`] for a row whose
+    /// time or back-off cannot be read (an unknown reason word is not one: it
+    /// reads `Unrecognised`).
+    async fn program_holds(&self) -> Result<Vec<(AgentProgram, HoldRecord)>, StoreError>;
+
+    /// Removes `program`'s hold; no row is no error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    async fn delete_program_hold(&self, program: AgentProgram) -> Result<(), StoreError>;
+}
+
+#[async_trait]
+impl ProgramHoldRows for Store {
+    async fn save_program_hold(
         &self,
         program: AgentProgram,
         record: &HoldRecord,
@@ -53,16 +82,7 @@ impl Store {
         Ok(())
     }
 
-    /// Every stored hold of a program this build knows, with its program. A row
-    /// of a program this build does not know (a newer daemon's) is skipped and
-    /// logged by its key only.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`], or [`StoreError::Corrupt`] for a row whose
-    /// time or back-off cannot be read (an unknown reason word is not one: it
-    /// reads `Unrecognised`).
-    pub async fn program_holds(&self) -> Result<Vec<(AgentProgram, HoldRecord)>, StoreError> {
+    async fn program_holds(&self) -> Result<Vec<(AgentProgram, HoldRecord)>, StoreError> {
         let rows = sqlx::query("SELECT * FROM program_holds ORDER BY program")
             .fetch_all(self.state.reader())
             .await?;
@@ -81,12 +101,7 @@ impl Store {
         Ok(holds)
     }
 
-    /// Removes `program`'s hold; no row is no error.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn delete_program_hold(&self, program: AgentProgram) -> Result<(), StoreError> {
+    async fn delete_program_hold(&self, program: AgentProgram) -> Result<(), StoreError> {
         sqlx::query("DELETE FROM program_holds WHERE program = ?")
             .bind(enum_to_str(&program)?)
             .execute(self.state.writer())
@@ -102,6 +117,7 @@ mod tests {
 
     use super::super::tests::t;
     use super::super::{Store, StoreError};
+    use super::ProgramHoldRows;
     use crate::program_hold::HoldRecord;
 
     fn record(reason: HoldReason, until: Option<&str>, probing: bool) -> HoldRecord {

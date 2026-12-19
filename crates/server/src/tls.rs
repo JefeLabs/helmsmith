@@ -33,6 +33,8 @@ use hyper_util::service::TowerToHyperService;
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::server::NoServerSessionStorage;
 use rustls::ServerConfig;
+use serde::Deserialize;
+use subtle::ConstantTimeEq;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
@@ -41,7 +43,42 @@ use tokio::time::Instant;
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
 
-use crate::api::carries_token;
+use crate::api::http::query;
+
+/// Query string `token` is honored only for this path: browsers cannot set
+/// headers on WebSocket upgrades.
+const EVENTS_PATH: &str = "/v1/events";
+
+#[derive(Deserialize)]
+struct TokenQuery {
+    token: Option<String>,
+}
+
+/// Compares in constant time over the bytes; a length mismatch is simply
+/// unauthorized (token length is not secret).
+fn token_matches(provided: &str, expected: &str) -> bool {
+    provided.as_bytes().ct_eq(expected.as_bytes()).into()
+}
+
+/// Whether `req` carries the daemon's `token`: in its `Authorization:
+/// Bearer` header or, for `/v1/events` without that header, in its `token`
+/// query parameter. Compared in constant time. The one check every route
+/// sits behind, and the HTTPS listener's test of a request.
+pub fn carries_token<B>(req: &axum::http::Request<B>, token: &str) -> bool {
+    let from_header = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "));
+    let provided = match from_header {
+        Some(t) => Some(t.to_owned()),
+        None if req.uri().path() == EVENTS_PATH => {
+            query::<TokenQuery>(req.uri()).ok().and_then(|q| q.token)
+        }
+        None => None,
+    };
+    provided.is_some_and(|t| token_matches(&t, token))
+}
 
 /// How long a connection has to finish its TLS handshake.
 pub const HANDSHAKE_LIMIT: Duration = Duration::from_secs(10);

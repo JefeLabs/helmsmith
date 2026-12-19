@@ -8,11 +8,11 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use helmsmith_plugin_protocol::{Manifest, SortDir};
-use helmsmith_protocol::monitor::MonitorTarget;
+use helmsmith_protocol::monitor::{MonitorTarget, Watched};
 use helmsmith_server::monitors::{
     check_target, depends_on_time, records_by_shape, resolve, ShapeError, ShapeSort, Sources,
-    Watched,
 };
+use helmsmith_server::store::plugins::PluginRows;
 use helmsmith_server::store::{Store, StoreError};
 use monitors_support::{item, manifest, time, watched, FakeSources, AT};
 use serde_json::json;

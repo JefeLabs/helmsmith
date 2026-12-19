@@ -7,6 +7,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use helmsmith_protocol::agent::AFTER_TURN_WHEN_STOPPING;
+
 use super::back::{CLEAN_AGAIN_AFTER, CLEAN_AGAIN_FOR, STOPPING_STOP_FOR};
 use super::close::{ASKED_CALL_FOR, UNDELIVERED_FOR};
 use super::others::BUNDLE_MAX;
@@ -14,7 +16,6 @@ use super::runner::SBX_CALL_FOR;
 use crate::limits::MachineProbe;
 use crate::paths::Paths;
 use crate::sandbox::routes::{sbx_sets_itself, SBX_ENV_ALLOWLIST, SBX_LINUX_ENV};
-use crate::service::AFTER_TURN_WHEN_STOPPING;
 
 /// Set on every sbx call, after the daemon's own variables (the binding's
 /// `fixed_env` says the same).

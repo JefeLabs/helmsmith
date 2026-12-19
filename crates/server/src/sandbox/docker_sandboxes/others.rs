@@ -21,24 +21,10 @@ use crate::engine::container::Identity;
 use crate::git::{is_commit_id, HostGit};
 use crate::paths::Paths;
 use crate::repo_lock::RepoLocks;
-use crate::sandbox::SandboxRefusal;
+use crate::sandbox::{inside_clone, SandboxRefusal, SANDBOX_HOME, SANDBOX_REPOS, SANDBOX_SOURCES};
 
 /// The most bytes of one repository's bundle.
 pub const BUNDLE_MAX: u64 = 2 * 1024 * 1024 * 1024;
-
-/// The home folder inside the sandbox, where the clones are made from.
-pub(super) const SANDBOX_HOME: &str = "/home/agent";
-/// The sandbox's folder of the other repositories' clones.
-pub const SANDBOX_REPOS: &str = "/home/agent/repos";
-/// The sandbox's folder of the other repositories' read-only mounts.
-pub const SANDBOX_SOURCES: &str = "/sources";
-
-/// Where the clone of the other repository `name` is inside the sandbox:
-/// `/home/agent/repos/<name>`.
-#[must_use]
-pub fn inside_clone(name: &str) -> PathBuf {
-    Path::new(SANDBOX_REPOS).join(name)
-}
 
 /// Where the other repository `name` is mounted, read-only, inside the
 /// sandbox: `/sources/<name>`.

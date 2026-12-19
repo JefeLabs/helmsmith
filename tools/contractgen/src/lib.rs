@@ -71,7 +71,9 @@ use uuid::Uuid;
 const WIRE_SCHEMA_REL: &str = "crates/core/wire-schema.json";
 const WIRE_TS_REL: &str = "web/src/generated/wire.ts";
 const WIRE_GOLDEN_REL: &str = "crates/server/tests/fixtures/wire_golden.json";
-const API_MOD_REL: &str = "crates/server/src/api/mod.rs";
+/// The daemon's route files: every route of the API is declared in one of
+/// the `.rs` files of this folder (its `tests.rs` excepted).
+const API_DIR_REL: &str = "crates/server/src/api";
 
 /// The repository's folder: the nearest folder above `start` that holds
 /// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
@@ -203,7 +205,7 @@ fn extract_routes(api_mod_source: &str) -> Result<Vec<RouteSpec>, String> {
             i += 1;
         }
         if depth != 0 {
-            return Err("unterminated .route(...) call in api/mod.rs".to_owned());
+            return Err("unterminated .route(...) call in crates/server/src/api".to_owned());
         }
 
         let call_body = &api_mod_source[call_start..i - 1];
@@ -235,7 +237,7 @@ fn extract_routes(api_mod_source: &str) -> Result<Vec<RouteSpec>, String> {
     }
 
     if routes.is_empty() {
-        return Err("no routes parsed from crates/server/src/api/mod.rs".to_owned());
+        return Err("no routes parsed from crates/server/src/api".to_owned());
     }
     routes.sort();
     routes.dedup();
@@ -415,11 +417,37 @@ fn collect_schemas() -> Result<BTreeMap<String, Value>, String> {
     Ok(schemas)
 }
 
+/// The source of every route file of the daemon, one after another in the
+/// order of their names: what [`extract_routes`] reads.
+fn route_files_source(root: &Path) -> Result<String, String> {
+    let dir = root.join(API_DIR_REL);
+    let entries =
+        fs::read_dir(&dir).map_err(|e| format!("failed to read {}: {e}", dir.display()))?;
+    let mut files = Vec::new();
+    for entry in entries {
+        let path = entry
+            .map_err(|e| format!("failed to read {}: {e}", dir.display()))?
+            .path();
+        let is_routes = path.extension().is_some_and(|e| e == "rs")
+            && path.file_name().is_some_and(|n| n != "tests.rs");
+        if is_routes {
+            files.push(path);
+        }
+    }
+    files.sort();
+    let mut source = String::new();
+    for path in files {
+        let text = fs::read_to_string(&path)
+            .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+        source.push_str(&text);
+        source.push('\n');
+    }
+    Ok(source)
+}
+
 fn build_wire_schema(root: &Path) -> Result<String, String> {
-    let api_mod_path = root.join(API_MOD_REL);
-    let api_mod_source = fs::read_to_string(&api_mod_path)
-        .map_err(|e| format!("failed to read {}: {e}", api_mod_path.display()))?;
-    let routes = extract_routes(&api_mod_source)?;
+    let api_source = route_files_source(root)?;
+    let routes = extract_routes(&api_source)?;
     let schemas = collect_schemas()?;
 
     let doc = canonicalize(serde_json::json!({

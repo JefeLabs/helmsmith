@@ -1,4 +1,46 @@
-use super::*;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::routing::post;
+use axum::{Json, Router};
+use helmsmith_protocol::program::ProgramsStatus;
+
+use super::http::{detached, ApiError};
+use crate::paths::Paths;
+use crate::programs::ProgramService;
+use crate::service::ServiceError;
+use crate::store::Store;
+use crate::tasks::TaskScope;
+
+/// What the isolation's routes use: the agent image's build and an agent's
+/// sandbox records.
+#[derive(Clone)]
+pub struct IsolationRoutes {
+    pub paths: Paths,
+    pub programs: Option<ProgramService>,
+    pub store: Store,
+    pub tasks: TaskScope,
+}
+
+/// The agent image's route.
+pub fn routes(state: IsolationRoutes) -> Router {
+    Router::new()
+        .route("/v1/container-image/build", post(build_container_image))
+        .with_state(state)
+}
+
+/// The program status the daemon connects before it serves; a router built
+/// without one (tests only) answers 503.
+pub(super) fn program_status(
+    programs: &Option<ProgramService>,
+) -> Result<ProgramService, ApiError> {
+    programs.clone().ok_or_else(|| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "programs_unavailable",
+            "the program status is not connected",
+        )
+    })
+}
 
 // -------------------------------------------------- the agent image's build
 
@@ -12,11 +54,11 @@ use super::*;
 /// Reads no body. Detached, as the program checks are: a client that gives
 /// up must not leave the build half started.
 pub(super) async fn build_container_image(
-    State(s): State<AppState>,
+    State(s): State<IsolationRoutes>,
 ) -> Result<(StatusCode, Json<ProgramsStatus>), ApiError> {
-    let programs = program_status(&s)?;
+    let programs = program_status(&s.programs)?;
     let tasks = s.tasks.clone();
-    let home = s.intents.paths().home.clone();
+    let home = s.paths.home.clone();
     let status = detached(&s.tasks, async move {
         programs
             .build_image(&tasks, home)

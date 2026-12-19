@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 
+use async_trait::async_trait;
 use chrono::Utc;
 use helmsmith_protocol::agent::{ChatMessage, Role, TurnMode};
 use helmsmith_protocol::ids::{AgentId, MessageId};
@@ -194,7 +195,9 @@ fn kind_of(word: &str) -> Option<PartKind> {
     PartKind::ALL.into_iter().find(|kind| kind.as_str() == word)
 }
 
-impl Store {
+/// The store's chat messages.
+#[async_trait]
+pub trait MessageRows {
     /// Appends a message, assigning the next per-agent `seq` (starting at 1)
     /// inside a `BEGIN IMMEDIATE` transaction so concurrent writers serialize.
     /// A user's or an assistant's is a `text` row; a tool's line has no kind.
@@ -202,7 +205,144 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn append_message(
+    async fn append_message(
+        &self,
+        agent_id: AgentId,
+        role: Role,
+        text: &str,
+    ) -> Result<ChatMessage, StoreError>;
+
+    /// As `append_message`, with the person's mode; `append_message` is this
+    /// with `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    async fn append_message_as(
+        &self,
+        agent_id: AgentId,
+        role: Role,
+        text: &str,
+        mode: Option<TurnMode>,
+    ) -> Result<ChatMessage, StoreError>;
+
+    /// Stores `new` under its id at the agent's next `seq`, inside
+    /// `BEGIN IMMEDIATE`, as [`Store::append_message`] does. The row returned
+    /// carries the folded part.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] (a taken id included) or
+    /// [`StoreError::Corrupt`] on failure.
+    async fn insert_message(
+        &self,
+        agent_id: AgentId,
+        new: NewMessage,
+    ) -> Result<ChatMessage, StoreError>;
+
+    /// Changes a row's part in one statement: `text`, `part`, `open`,
+    /// `rev = rev + 1`, `updated_at = now`. `seq` never changes. The row
+    /// returned carries the folded part; `None` when the agent has no such
+    /// row.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn update_part(
+        &self,
+        agent_id: AgentId,
+        id: MessageId,
+        text: &str,
+        part: &str,
+        open: bool,
+    ) -> Result<Option<ChatMessage>, StoreError>;
+
+    /// Closes an open row by SQL alone: `open = 0`, `rev = rev + 1`,
+    /// `updated_at = now`; `text` and `part` as stored. For a row whose part
+    /// does not decode. `None` when the agent has no such row open: a row
+    /// closed already is left as it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn close_row(
+        &self,
+        agent_id: AgentId,
+        id: MessageId,
+    ) -> Result<Option<ChatMessage>, StoreError>;
+
+    /// One row with its whole part; `None` when the agent has no row of
+    /// that `seq`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn get_message(
+        &self,
+        agent_id: AgentId,
+        seq: u64,
+    ) -> Result<Option<ChatMessage>, StoreError>;
+
+    /// The agent's rows with `open = 1`, in `seq` order, each part decoded
+    /// on its own, so one that does not decode never fails the rest.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn open_part_rows(&self, agent_id: AgentId) -> Result<Vec<OpenPart>, StoreError>;
+
+    /// Every agent with a row where `open = 1`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn agents_with_open_parts(&self) -> Result<Vec<AgentId>, StoreError>;
+
+    /// The agent's newest `todo` row whose part's `_meta.sessionId` is
+    /// `session_id`, whole. A row whose part is not JSON is passed over.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn newest_todo(
+        &self,
+        agent_id: AgentId,
+        session_id: &str,
+    ) -> Result<Option<ChatMessage>, StoreError>;
+
+    /// The agent's messages after `after_seq`, at most `limit`, each part
+    /// folded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn list_messages(
+        &self,
+        agent_id: AgentId,
+        after_seq: u64,
+        limit: u32,
+    ) -> Result<Vec<ChatMessage>, StoreError>;
+
+    /// Reads messages for `agent_id` in `[from_seq..=to_seq]` (inclusive),
+    /// optionally filtered to `roles` and capped by `limit`, ordered by `seq`,
+    /// each part folded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn list_messages_range(
+        &self,
+        agent_id: AgentId,
+        from_seq: Option<u64>,
+        to_seq: Option<u64>,
+        roles: Option<&[Role]>,
+        limit: Option<u32>,
+    ) -> Result<Vec<ChatMessage>, StoreError>;
+}
+
+#[async_trait]
+impl MessageRows for Store {
+    async fn append_message(
         &self,
         agent_id: AgentId,
         role: Role,
@@ -211,13 +351,7 @@ impl Store {
         self.append_message_as(agent_id, role, text, None).await
     }
 
-    /// As `append_message`, with the person's mode; `append_message` is this
-    /// with `None`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn append_message_as(
+    async fn append_message_as(
         &self,
         agent_id: AgentId,
         role: Role,
@@ -240,15 +374,7 @@ impl Store {
         self.insert_row(agent_id, row).await
     }
 
-    /// Stores `new` under its id at the agent's next `seq`, inside
-    /// `BEGIN IMMEDIATE`, as [`Store::append_message`] does. The row returned
-    /// carries the folded part.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] (a taken id included) or
-    /// [`StoreError::Corrupt`] on failure.
-    pub async fn insert_message(
+    async fn insert_message(
         &self,
         agent_id: AgentId,
         new: NewMessage,
@@ -265,48 +391,7 @@ impl Store {
         self.insert_row(agent_id, row).await
     }
 
-    async fn insert_row(
-        &self,
-        agent_id: AgentId,
-        row: RowToStore<'_>,
-    ) -> Result<ChatMessage, StoreError> {
-        let mut tx = self.state.begin_write().await?;
-        let seq: i64 =
-            sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE agent_id = ?")
-                .bind(agent_id.to_string())
-                .fetch_one(&mut *tx)
-                .await?;
-        let stored = sqlx::query(concat!(
-            "INSERT INTO messages \
-             (id, agent_id, seq, role, text, created_at, mode, kind, part, open) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ",
-            columns!()
-        ))
-        .bind(row.id.to_string())
-        .bind(agent_id.to_string())
-        .bind(seq)
-        .bind(enum_to_str(&row.role)?)
-        .bind(row.text)
-        .bind(ts(Utc::now()))
-        .bind(row.mode.map(TurnMode::word))
-        .bind(row.kind.map(PartKind::as_str))
-        .bind(row.part)
-        .bind(row.open)
-        .fetch_one(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        message_from(&stored, Form::Folded)
-    }
-
-    /// Changes a row's part in one statement: `text`, `part`, `open`,
-    /// `rev = rev + 1`, `updated_at = now`. `seq` never changes. The row
-    /// returned carries the folded part; `None` when the agent has no such
-    /// row.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
-    pub async fn update_part(
+    async fn update_part(
         &self,
         agent_id: AgentId,
         id: MessageId,
@@ -332,15 +417,7 @@ impl Store {
             .transpose()
     }
 
-    /// Closes an open row by SQL alone: `open = 0`, `rev = rev + 1`,
-    /// `updated_at = now`; `text` and `part` as stored. For a row whose part
-    /// does not decode. `None` when the agent has no such row open: a row
-    /// closed already is left as it is.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
-    pub async fn close_row(
+    async fn close_row(
         &self,
         agent_id: AgentId,
         id: MessageId,
@@ -360,13 +437,7 @@ impl Store {
             .transpose()
     }
 
-    /// One row with its whole part; `None` when the agent has no row of
-    /// that `seq`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
-    pub async fn get_message(
+    async fn get_message(
         &self,
         agent_id: AgentId,
         seq: u64,
@@ -389,13 +460,7 @@ impl Store {
             .transpose()
     }
 
-    /// The agent's rows with `open = 1`, in `seq` order, each part decoded
-    /// on its own, so one that does not decode never fails the rest.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
-    pub async fn open_part_rows(&self, agent_id: AgentId) -> Result<Vec<OpenPart>, StoreError> {
+    async fn open_part_rows(&self, agent_id: AgentId) -> Result<Vec<OpenPart>, StoreError> {
         let rows = sqlx::query(
             "SELECT id, kind, part FROM messages WHERE agent_id = ? AND open = 1 ORDER BY seq",
         )
@@ -415,12 +480,7 @@ impl Store {
             .collect()
     }
 
-    /// Every agent with a row where `open = 1`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
-    pub async fn agents_with_open_parts(&self) -> Result<Vec<AgentId>, StoreError> {
+    async fn agents_with_open_parts(&self) -> Result<Vec<AgentId>, StoreError> {
         let agents: Vec<String> =
             sqlx::query_scalar("SELECT DISTINCT agent_id FROM messages WHERE open = 1")
                 .fetch_all(self.state.reader())
@@ -428,13 +488,7 @@ impl Store {
         agents.iter().map(|agent| parse_id(agent)).collect()
     }
 
-    /// The agent's newest `todo` row whose part's `_meta.sessionId` is
-    /// `session_id`, whole. A row whose part is not JSON is passed over.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
-    pub async fn newest_todo(
+    async fn newest_todo(
         &self,
         agent_id: AgentId,
         session_id: &str,
@@ -455,13 +509,7 @@ impl Store {
             .transpose()
     }
 
-    /// The agent's messages after `after_seq`, at most `limit`, each part
-    /// folded.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn list_messages(
+    async fn list_messages(
         &self,
         agent_id: AgentId,
         after_seq: u64,
@@ -483,14 +531,7 @@ impl Store {
         messages_from_rows(&rows, Form::Folded)
     }
 
-    /// Reads messages for `agent_id` in `[from_seq..=to_seq]` (inclusive),
-    /// optionally filtered to `roles` and capped by `limit`, ordered by `seq`,
-    /// each part folded.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn list_messages_range(
+    async fn list_messages_range(
         &self,
         agent_id: AgentId,
         from_seq: Option<u64>,
@@ -545,6 +586,41 @@ impl Store {
             .fetch_all(self.state.reader())
             .await?;
         messages_from_rows(&rows, Form::Folded)
+    }
+}
+
+impl Store {
+    async fn insert_row(
+        &self,
+        agent_id: AgentId,
+        row: RowToStore<'_>,
+    ) -> Result<ChatMessage, StoreError> {
+        let mut tx = self.state.begin_write().await?;
+        let seq: i64 =
+            sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE agent_id = ?")
+                .bind(agent_id.to_string())
+                .fetch_one(&mut *tx)
+                .await?;
+        let stored = sqlx::query(concat!(
+            "INSERT INTO messages \
+             (id, agent_id, seq, role, text, created_at, mode, kind, part, open) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ",
+            columns!()
+        ))
+        .bind(row.id.to_string())
+        .bind(agent_id.to_string())
+        .bind(seq)
+        .bind(enum_to_str(&row.role)?)
+        .bind(row.text)
+        .bind(ts(Utc::now()))
+        .bind(row.mode.map(TurnMode::word))
+        .bind(row.kind.map(PartKind::as_str))
+        .bind(row.part)
+        .bind(row.open)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        message_from(&stored, Form::Folded)
     }
 }
 

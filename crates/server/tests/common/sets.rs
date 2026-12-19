@@ -23,10 +23,14 @@ use helmsmith_server::git;
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::harness::TurnRequest;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
-use helmsmith_server::paths::Paths;
+use helmsmith_server::paths::{Paths, UnitKey};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::store::{CopyRow, Store, UnitKey};
+use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::intents::IntentRows;
+use helmsmith_server::store::messages::MessageRows;
+use helmsmith_server::store::working_copies::{CopyRow, WorkingCopyRows};
+use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use tempfile::TempDir;
 

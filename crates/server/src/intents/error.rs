@@ -1,4 +1,6 @@
 use super::*;
+use crate::api::http::ApiError;
+use crate::store::repos::RepoRows;
 use helmsmith_protocol::intent::MAX_MORE_REPOS;
 
 #[derive(Debug, thiserror::Error)]
@@ -193,6 +195,16 @@ impl IntentError {
             IntentError::Store(_) | IntentError::Panicked => S::INTERNAL_SERVER_ERROR,
         };
         (status, self.code())
+    }
+}
+
+impl From<IntentError> for ApiError {
+    fn from(e: IntentError) -> Self {
+        let (status, code) = e.status_and_code();
+        if status.is_server_error() {
+            tracing::error!("request failed: {}", e.logged());
+        }
+        Self::new(status, code, e.to_string())
     }
 }
 

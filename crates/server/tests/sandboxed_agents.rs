@@ -22,7 +22,7 @@ use helmsmith_plugin_host::{CommandFinder, CommandOverride, OverrideTo, Secret, 
 use helmsmith_plugin_protocol::Manifest;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role, TurnMode,
-    KEY_SOURCE_NOTICE,
+    KEY_SOURCE_NOTICE, USABLE_FOR,
 };
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::{AgentId, IntentId, ItemId, RepoId};
@@ -38,44 +38,47 @@ use helmsmith_protocol::sandbox::{
     SandboxKind, SandboxSettings, SandboxState, SecretRoute, Unplaced, UnplacedRoute,
 };
 use helmsmith_server::api::{router, AppState};
-use helmsmith_server::brief::SANDBOX_SET_COMMIT;
 use helmsmith_server::engine::check::NOT_INSTALLED;
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::harness::programs::Programs;
 use helmsmith_server::harness::{
-    Harness, HarnessError, HarnessEvent, KeySource, Refusal, SignInReading, StructuredRequest,
-    StructuredResult, TurnCopies, TurnPlace, TurnRequest,
+    sandbox_program_unsupported, Harness, HarnessError, HarnessEvent, KeySource, Refusal,
+    SignInReading, StructuredRequest, StructuredResult, TurnCopies, TurnPlace, TurnRequest,
+    TurnSignal,
 };
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::limits::SystemClock;
-use helmsmith_server::paths::Paths;
+use helmsmith_server::paths::{Paths, UnitKey};
 use helmsmith_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
     WorktreeWork, DOCKER_SANDBOXES_PLUGIN_ID, STRANDS_BOX_PLUGIN_ID,
 };
-use helmsmith_server::programs::{ProgramService, USABLE_FOR};
+use helmsmith_server::programs::ProgramService;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::sandbox::fake::{FakeCall, FakeSandbox};
 use helmsmith_server::sandbox::machine::Machine;
 use helmsmith_server::sandbox::routes::RouteTable;
 use helmsmith_server::sandbox::service::{
     could_not_be_checked, does_not_guard, not_provided, sweep_sandboxes_at_start, turned_off,
-    SandboxConfig, SandboxService, SANDBOX_CHECK_FOR,
+    SandboxConfig, SandboxService,
 };
 use helmsmith_server::sandbox::{
     RecordEntry, SandboxAdapters, SandboxCode, SandboxRefusal, SandboxRun, SandboxedAgent,
-    ToolAnswer, ToolRecord,
+    ToolAnswer, ToolRecord, SANDBOX_CHECK_FOR,
 };
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, SecretsService};
 use helmsmith_server::service::{
-    sandbox_program_unsupported, sign_in_not_carried, AgentService, AgentServiceConfig,
-    CreateAgentOptions, ServiceError, NOT_FOR_CONTAINER, SIGN_IN_NEEDS_VARIABLE,
+    sign_in_not_carried, AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
+    NOT_FOR_CONTAINER, SANDBOX_SET_COMMIT, SIGN_IN_NEEDS_VARIABLE,
 };
-use helmsmith_server::sign_ins::turn::TurnSignal;
+use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::intents::IntentRows;
+use helmsmith_server::store::messages::MessageRows;
+use helmsmith_server::store::repos::RepoRows;
+use helmsmith_server::store::sandbox_records::SandboxRecordRows;
 use helmsmith_server::store::Store;
-use helmsmith_server::store::UnitKey;
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;
 use serde_json::json;
@@ -1920,7 +1923,7 @@ async fn a_refused_before_turn_stores_nothing_and_starts_nothing() {
     });
     let refusal = assert_refused_and_nothing_ran(&sx, &harness, agent.id).await;
     assert_eq!(refusal.code.code(), "sandbox_setup_failed");
-    assert_eq!(refusal.code.status().as_u16(), 502);
+    assert_eq!(refusal.code.status(), 502);
     assert_eq!(refusal.sentence, "the profile is gone");
     assert!(
         !sx.fake

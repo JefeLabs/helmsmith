@@ -17,16 +17,18 @@ use helmsmith_protocol::limits::MemoryReading;
 use super::back::{upload_pack_command, why_no_words, NOT_TEXT};
 use super::env::SbxConfig;
 use super::name::{is_sandbox_name, sandbox_name};
-use super::others::{extra_mount, inside_clone, source_of, SANDBOX_HOME};
+use super::others::{extra_mount, source_of};
 use super::runner::{
     args, call_sbx, SbxCall, SbxCallError, SbxOut, SbxOutput, SBX_CALL_FOR, SBX_CREATE_FOR,
 };
 use super::state::{self, AgentFile, OtherFile};
 use crate::engine::container::Identity;
 use crate::git::{HostGit, Unguarded};
+use crate::paths::home_as_tilde;
 use crate::repo_lock::RepoLocks;
-use crate::sandbox::record::home_as_tilde;
-use crate::sandbox::{OtherRepo, SandboxCode, SandboxRefusal, SandboxedAgent};
+use crate::sandbox::{
+    inside_clone, OtherRepo, SandboxCode, SandboxRefusal, SandboxedAgent, SANDBOX_HOME,
+};
 
 /// The most CPUs a sandbox is given.
 pub const SBX_MAX_CPUS: usize = 4;

@@ -4,8 +4,44 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use helmsmith_protocol::agent::Repo;
+use helmsmith_protocol::ids::{IntentId, WorkSessionId};
 
-use crate::store::UnitKey;
+use crate::harness::TurnSettingsFile;
+
+/// A unit of work: an intent, or a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UnitKey {
+    Intent(IntentId),
+    Session(WorkSessionId),
+}
+
+impl UnitKey {
+    /// `intent-<id>` or `session-<id>`, the id with hyphens: the unit's folder name.
+    #[must_use]
+    pub fn folder_name(&self) -> String {
+        match self {
+            UnitKey::Intent(id) => format!("intent-{id}"),
+            UnitKey::Session(id) => format!("session-{id}"),
+        }
+    }
+
+    /// The unit's `intent_id` and `work_session_id` columns in a row of
+    /// `working_copies`: its id in its own column, null in the other.
+    pub(crate) fn columns(self) -> (Option<String>, Option<String>) {
+        match self {
+            UnitKey::Intent(id) => (Some(id.to_string()), None),
+            UnitKey::Session(id) => (None, Some(id.to_string())),
+        }
+    }
+
+    /// The unit's id, as its own column of `working_copies` holds it.
+    pub(crate) fn id(self) -> String {
+        match self {
+            UnitKey::Intent(id) => id.to_string(),
+            UnitKey::Session(id) => id.to_string(),
+        }
+    }
+}
 
 /// A repository folder's last name, "repo" when its path has none.
 pub fn repo_folder_name(path: &Path) -> String {
@@ -344,6 +380,59 @@ pub fn ensure_private_real_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Makes `dir` and writes a turn's settings file there, `<dir>/<uuid>.json`
+/// (0600, its folder 0700), holding `{"permissions":{"deny":deny}}`. The file
+/// is removed when what this answers is dropped.
+///
+/// # Errors
+/// The folder or the file cannot be written.
+pub fn write_turn_settings(dir: &Path, deny: &[String]) -> io::Result<TurnSettingsFile> {
+    ensure_private_real_dir(dir)?;
+    let path = dir.join(format!("{}.json", uuid::Uuid::new_v4()));
+    let text = serde_json::json!({ "permissions": { "deny": deny } }).to_string();
+    write_private_file(&path, text.as_bytes())?;
+    Ok(TurnSettingsFile::adopt(path))
+}
+
+/// Whether `c` can go on a path's name, so that a home folder next to it is
+/// part of a longer name and not the home folder.
+fn continues_a_name(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '~')
+}
+
+/// `text` with each `home` that stands alone written `~`: it does not follow
+/// a character that can go on a path's name, and it is followed by `/`, ends
+/// the text, or is followed by a character that cannot go on a path's name
+/// (a quote, a space, `:`, `;`, `,`, `)`, a newline), or by a `.` that no
+/// such character follows (a sentence's end). A longer name that
+/// holds it, such as `/mnt/HOME/x` or `HOMEother`, is left as it is.
+pub(crate) fn home_as_tilde(text: &str, home: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (at, _) in text.match_indices(home) {
+        if at < copied {
+            continue;
+        }
+        let before = text[..at].chars().next_back();
+        let mut after = text[at + home.len()..].chars();
+        let alone_before = before.is_none_or(|c| !continues_a_name(c));
+        let alone_after = match after.next() {
+            None | Some('/') => true,
+            // A dot goes on the name only when a name character follows it:
+            // "in /home." ends a sentence, "/home.bak" is another name.
+            Some('.') => after.next().is_none_or(|c| !continues_a_name(c)),
+            Some(c) => !continues_a_name(c),
+        };
+        if alone_before && alone_after {
+            out.push_str(&text[copied..at]);
+            out.push('~');
+            copied = at + home.len();
+        }
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -532,5 +621,38 @@ mod tests {
             std::fs::metadata(&fresh).unwrap().permissions().mode() & 0o777,
             0o700
         );
+    }
+
+    /// The permission bits of `path`.
+    #[cfg(unix)]
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_file_holds_the_rules_privately_and_goes_when_dropped() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("turn-settings");
+        let file =
+            write_turn_settings(&dir, &["Bash(rm*)".to_owned(), "Read(//w/x)".to_owned()]).unwrap();
+        let text = std::fs::read_to_string(file.path()).unwrap();
+        assert_eq!(
+            text,
+            r#"{"permissions":{"deny":["Bash(rm*)","Read(//w/x)"]}}"#
+        );
+        assert_eq!(mode(file.path()), 0o600);
+        assert_eq!(mode(&dir), 0o700);
+        let path = file.path().to_owned();
+        drop(file);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn the_file_prints_its_type_alone() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let file = write_turn_settings(&tmp.path().join("turn-settings"), &[]).unwrap();
+        assert_eq!(format!("{file:?}"), "TurnSettingsFile");
     }
 }

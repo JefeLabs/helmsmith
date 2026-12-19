@@ -38,7 +38,7 @@ use helmsmith_server::harness::claude_parser::parse_events;
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::harness::{
     Harness, HarnessError, HarnessEvent, KeySource, Refusal, StructuredRequest, StructuredResult,
-    TurnRequest,
+    TurnEnded, TurnRefusal, TurnRequest, TurnSignal,
 };
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
@@ -51,7 +51,11 @@ use helmsmith_server::secrets::{AgentEnv, AgentEnvSource};
 use helmsmith_server::service::{
     AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
 };
-use helmsmith_server::sign_ins::turn::{TurnEnded, TurnRefusal, TurnSignal};
+use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::intents::IntentRows;
+use helmsmith_server::store::limits::LimitRows;
+use helmsmith_server::store::messages::MessageRows;
+use helmsmith_server::store::program_holds::ProgramHoldRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use tempfile::TempDir;

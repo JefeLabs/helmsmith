@@ -49,6 +49,10 @@ use helmsmith_server::polish::{IDEA_PASS1_NOTE, IDEA_PASS2_ASK, IDEA_PASS2_NOTE}
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::feedback::FeedbackRows;
+use helmsmith_server::store::intents::IntentRows;
+use helmsmith_server::store::working_copies::WorkingCopyRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;
@@ -2946,7 +2950,7 @@ async fn left_by_a_stopped_start(
         home: fx.tmp.path().join("home"),
     };
     let place = paths
-        .unit_worktree_dir(&helmsmith_server::store::UnitKey::Intent(id))
+        .unit_worktree_dir(&helmsmith_server::paths::UnitKey::Intent(id))
         .join(name);
     let work = "intent/implement-left";
     let stored = fx

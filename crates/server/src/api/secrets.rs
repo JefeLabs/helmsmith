@@ -1,17 +1,48 @@
-use super::*;
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use helmsmith_protocol::secrets::{
+    AgentVariable, CheckRequest, PointerInput, SecretStatus, SecretsOverview,
+};
+
+use super::http::{detached, json_object, ApiBytes, ApiError, ApiPath, CHECK_BODY};
+use crate::secrets::{CheckScope, SecretsError, SecretsService, COMMAND_BY_HAND};
+use crate::tasks::TaskScope;
 
 // --------------------------------------------------------------- secrets
+
+/// What the secrets' routes use.
+#[derive(Clone)]
+pub struct SecretRoutes {
+    pub secrets: SecretsService,
+    pub tasks: TaskScope,
+}
+
+/// The secrets' routes.
+pub fn routes(state: SecretRoutes) -> Router {
+    Router::new()
+        .route("/v1/secrets", get(get_secrets))
+        .route("/v1/secrets/check", post(check_secrets))
+        .route(
+            "/v1/secrets/plugins/{plugin_id}/{key}",
+            put(put_plugin_secret).delete(delete_plugin_secret),
+        )
+        .route(
+            "/v1/secrets/agent-env/{name}",
+            put(put_agent_variable).delete(delete_agent_variable),
+        )
+        .with_state(state)
+}
 
 /// The refusal of a `PUT` body that is not a pointer the app may set. Fixed,
 /// as [`CHECK_BODY`] is: a parser's message quotes what it did not expect,
 /// and a person may paste a token into the wrong field.
 pub(super) const POINTER_BODY: &str = r#"the body must be {"kind": "env", "name": ...} or {"kind": "provider", "provider": ..., "reference": ...}"#;
-/// The refusal of a check's body that is not a [`CheckRequest`].
-pub(super) const CHECK_BODY: &str =
-    r#"the body must be {}, {"plugin_id": "<id>"} or {"agent_env": true}"#;
 
 /// Runs nothing: the service reads `secrets.toml` when it changed.
-pub(super) async fn get_secrets(State(s): State<AppState>) -> Json<SecretsOverview> {
+pub(super) async fn get_secrets(State(s): State<SecretRoutes>) -> Json<SecretsOverview> {
     Json(s.secrets.overview().await)
 }
 
@@ -25,7 +56,7 @@ pub(super) async fn get_secrets(State(s): State<AppState>) -> Json<SecretsOvervi
 /// `null` for either member and a body that names two scopes among them,
 /// is refused with [`CHECK_BODY`].
 pub(super) async fn check_secrets(
-    State(s): State<AppState>,
+    State(s): State<SecretRoutes>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<SecretsOverview>, ApiError> {
     let refused = || ApiError::bad_request(CHECK_BODY);
@@ -56,7 +87,7 @@ pub(super) async fn check_secrets(
 }
 
 pub(super) async fn put_plugin_secret(
-    State(s): State<AppState>,
+    State(s): State<SecretRoutes>,
     ApiPath((plugin_id, key)): ApiPath<(String, String)>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<SecretStatus>, ApiError> {
@@ -70,7 +101,7 @@ pub(super) async fn put_plugin_secret(
 }
 
 pub(super) async fn delete_plugin_secret(
-    State(s): State<AppState>,
+    State(s): State<SecretRoutes>,
     ApiPath((plugin_id, key)): ApiPath<(String, String)>,
 ) -> Result<Json<SecretStatus>, ApiError> {
     let secrets = s.secrets;
@@ -95,7 +126,7 @@ pub(super) async fn delete_plugin_secret(
 /// `secrets.toml`, or the caller's own text, either of which could be a
 /// pasted token.
 pub(super) async fn put_agent_variable(
-    State(s): State<AppState>,
+    State(s): State<SecretRoutes>,
     ApiPath(name): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<AgentVariable>, ApiError> {
@@ -112,7 +143,7 @@ pub(super) async fn put_agent_variable(
 /// nothing; `variable_not_found` when there is none of that name, which
 /// is also the answer for a name no variable can have.
 pub(super) async fn delete_agent_variable(
-    State(s): State<AppState>,
+    State(s): State<SecretRoutes>,
     ApiPath(name): ApiPath<String>,
 ) -> Result<StatusCode, ApiError> {
     let secrets = s.secrets;
@@ -134,16 +165,4 @@ pub(super) fn pointer_body(body: &Bytes) -> Result<PointerInput, ApiError> {
         return Err(SecretsError::InvalidPointer(COMMAND_BY_HAND).into());
     }
     serde_json::from_value(value).map_err(|_| refused())
-}
-
-/// `body` as a `T`, when it is a JSON object that is one. Only an object:
-/// serde also reads a struct, or an enum tagged inside, from a list of its
-/// values (`["env", "NAME"]`), a form no route documents. The parser's
-/// message is dropped, since it can quote what it read.
-pub(super) fn json_object<T: DeserializeOwned>(body: &Bytes) -> Option<T> {
-    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
-    if !value.is_object() {
-        return None;
-    }
-    serde_json::from_value(value).ok()
 }

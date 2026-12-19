@@ -21,13 +21,18 @@ use super::*;
 use crate::events::DeltaItem;
 use crate::harness::claude::ClaudeCodeHarness;
 use crate::harness::fake::FakeHarness;
-use crate::harness::run::STDERR_TAIL;
 use crate::harness::{
-    HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
+    HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest, STDERR_TAIL,
 };
 use crate::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
+use crate::paths::UnitKey;
 use crate::secrets::AgentEnvSource;
-use crate::store::{RunKind, RunUsageRow, UnitKey};
+use crate::store::agents::AgentRows;
+use crate::store::intents::IntentRows;
+use crate::store::limits::{LimitRows, RunKind, RunUsageRow};
+use crate::store::messages::MessageRows;
+use crate::store::repos::RepoRows;
+use crate::store::working_copies::WorkingCopyRows;
 use crate::test_log::Log;
 
 mod parts;
@@ -815,7 +820,7 @@ async fn an_own_model_that_is_not_a_model_name_gives_the_runtime_s() {
         .await
         .unwrap();
     // Only a hand-edited row holds such a model: a PATCH refuses it.
-    let own = crate::store::AgentTurnSettings {
+    let own = crate::store::agents::AgentTurnSettings {
         model: Some("--zebra stripes".into()),
         effort: None,
     };
@@ -2028,7 +2033,7 @@ async fn a_live_copy_left_in_a_sandbox_is_answered_and_never_named_in_the_brief(
         has_set: true,
         ..agent_with_no_set(&fx.repo, fx.tmp.path().join("sandboxed"))
     };
-    let left = crate::store::NewCopy {
+    let left = crate::store::working_copies::NewCopy {
         id: helmsmith_protocol::ids::WorkingCopyId::new(),
         repo_id: other.id,
         name: "other-repo".into(),
@@ -2096,7 +2101,7 @@ async fn a_docker_sandboxes_start_whose_meta_choice_cannot_be_read_logs_a_code()
     let fx = fixture(vec![]).await;
     fx.store
         .set_setting(
-            crate::feedback::FEEDBACK_KEY,
+            helmsmith_protocol::feedback::FEEDBACK_KEY,
             &serde_json::json!({ "meta_repo_id": "SECRET-CANARY" }),
         )
         .await
@@ -2104,7 +2109,7 @@ async fn a_docker_sandboxes_start_whose_meta_choice_cannot_be_read_logs_a_code()
     let unread = fx
         .store
         .get_setting::<helmsmith_protocol::feedback::FeedbackSettings>(
-            crate::feedback::FEEDBACK_KEY,
+            helmsmith_protocol::feedback::FEEDBACK_KEY,
         )
         .await
         .err()
@@ -2123,7 +2128,7 @@ async fn a_docker_sandboxes_start_whose_meta_cannot_be_checked_logs_a_code() {
     let meta = other_repo(&fx).await;
     fx.store
         .set_setting(
-            crate::feedback::FEEDBACK_KEY,
+            helmsmith_protocol::feedback::FEEDBACK_KEY,
             &helmsmith_protocol::feedback::FeedbackSettings {
                 meta_repo_id: Some(meta.id),
             },
@@ -4548,7 +4553,7 @@ fn a_model_s_or_a_thinking_level_s_refusal_is_logged_by_its_code() {
 #[test]
 fn a_set_s_refusal_is_answered_and_logged_by_its_code() {
     use crate::working_copies::{
-        branch_taken, copy_failed, in_the_way, stopping, unusable, UnitKey, UnitKind, Unusable,
+        branch_taken, copy_failed, in_the_way, stopping, unusable, UnitKind, Unusable,
     };
     let unit = UnitKey::Intent(IntentId::new());
     for (refusal, status, code) in [

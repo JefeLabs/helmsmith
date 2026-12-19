@@ -1,6 +1,25 @@
-use super::*;
-
+use axum::extract::State;
+use axum::http::Uri;
+use axum::routing::get;
+use axum::{Json, Router};
 use helmsmith_protocol::sandbox::{SandboxRecord, SandboxRecordRow};
+
+use super::container_image::IsolationRoutes;
+use super::http::{agent_id, not_found, once, query_pairs, whole_number, ApiError, ApiPath};
+use crate::service::ServiceError;
+use crate::store::agents::AgentRows;
+use crate::store::sandbox_records::SandboxRecordRows;
+
+/// An agent's sandbox records' routes.
+pub fn routes(state: IsolationRoutes) -> Router {
+    Router::new()
+        .route("/v1/agents/{id}/sandbox-records", get(list_sandbox_records))
+        .route(
+            "/v1/agents/{id}/sandbox-records/{record}",
+            get(get_sandbox_record),
+        )
+        .with_state(state)
+}
 
 // ------------------------------------------------------- sandbox records
 //
@@ -49,7 +68,7 @@ fn page_params(uri: &Uri) -> Result<(Option<i64>, u32), ApiError> {
 /// sandbox tool kept of the agent's turns, newest first, without their
 /// entries.
 pub(super) async fn list_sandbox_records(
-    State(s): State<AppState>,
+    State(s): State<IsolationRoutes>,
     ApiPath(id): ApiPath<String>,
     uri: Uri,
 ) -> Result<Json<Vec<SandboxRecordRow>>, ApiError> {
@@ -65,7 +84,7 @@ pub(super) async fn list_sandbox_records(
 /// `GET /v1/agents/{id}/sandbox-records/{record}`: one record whole. A record
 /// of another agent, or none, is a 404.
 pub(super) async fn get_sandbox_record(
-    State(s): State<AppState>,
+    State(s): State<IsolationRoutes>,
     ApiPath((id, record)): ApiPath<(String, String)>,
 ) -> Result<Json<SandboxRecord>, ApiError> {
     let id = agent_id(&id)?;

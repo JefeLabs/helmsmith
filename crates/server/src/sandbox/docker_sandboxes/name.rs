@@ -5,9 +5,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::sandbox::id12;
 use sha2::{Digest, Sha256};
-
-use crate::sandbox::strands_box::profile::id12;
 
 /// How many hex digits of the home's hash the name holds.
 const HOME_DIGITS: usize = 6;

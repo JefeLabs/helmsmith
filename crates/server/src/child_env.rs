@@ -6,19 +6,28 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::time::Duration;
 
+use helmsmith_plugin_host::env_lists::{NO_AUTO_INSTALL, PLATFORM_ENV_ALLOWLIST};
 use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::sandbox::BOX_ENV_ALLOWLIST;
 use helmsmith_protocol::secrets::SignInRules;
 use tokio::process::Command;
 
 use crate::secrets::AgentEnv;
-
-use crate::engine::container::NO_PROMPT_VAR;
-use crate::git::{TOKEN_VAR, USER_VAR};
 use crate::secrets::GitCredential;
 
 /// Set last on every agent program's process: a program that is a mise shim
 /// never installs. The plugin host's own pair, so the two cannot differ.
-pub(crate) const NO_MISE_INSTALL_ON_RUN: (&str, &str) = helmsmith_plugin_host::NO_AUTO_INSTALL;
+pub(crate) const NO_MISE_INSTALL_ON_RUN: (&str, &str) = NO_AUTO_INSTALL;
+
+/// The variable that keeps git from asking for a password; its value, `0`,
+/// is set on the command's environment.
+pub const NO_PROMPT_VAR: &str = "GIT_TERMINAL_PROMPT";
+
+/// The variable that carries a git token to git, by name: into a one-shot container, or to
+/// the daemon's own clone.
+pub const TOKEN_VAR: &str = "SMITHAGENTS_GIT_TOKEN";
+/// The variable that carries the user name given with it.
+pub const USER_VAR: &str = "SMITHAGENTS_GIT_USER";
 
 /// The longest a process group that was asked to stop ([`GroupKiller::stop`])
 /// gets before it is killed: enough for git to remove its lock files and for
@@ -162,12 +171,11 @@ pub(crate) fn set_sandbox_env(cmd: &mut Command, env: &[(OsString, OsString)]) {
     cmd.envs(env.iter().cloned());
 }
 
-/// `snapshot`'s pairs whose name is in
-/// [`BOX_ENV_ALLOWLIST`](crate::sandbox::routes::BOX_ENV_ALLOWLIST) (never a
+/// `snapshot`'s pairs whose name is in [`BOX_ENV_ALLOWLIST`] (never a
 /// secret, a socket or a cloud key), in the list's order. Names are compared
 /// byte for byte; a name that comes twice keeps its last value.
 pub(crate) fn box_process_env(snapshot: &[(OsString, OsString)]) -> Vec<(OsString, OsString)> {
-    crate::sandbox::routes::BOX_ENV_ALLOWLIST
+    BOX_ENV_ALLOWLIST
         .iter()
         .filter_map(|known| {
             snapshot
@@ -209,7 +217,7 @@ pub(crate) fn engine_process_env(
     let allowed = |name: &OsString| {
         ENGINE_ENV_ALLOWLIST
             .iter()
-            .chain(helmsmith_plugin_host::PLATFORM_ENV_ALLOWLIST)
+            .chain(PLATFORM_ENV_ALLOWLIST)
             .any(|known| known.as_bytes() == name.as_encoded_bytes())
     };
     snapshot
@@ -334,7 +342,7 @@ pub(crate) fn git_env(credential: Option<&GitCredential>) -> ContainerEnv {
 pub(crate) fn is_engine_name(name: &str) -> bool {
     ENGINE_ENV_ALLOWLIST
         .iter()
-        .chain(helmsmith_plugin_host::PLATFORM_ENV_ALLOWLIST)
+        .chain(PLATFORM_ENV_ALLOWLIST)
         .any(|known| *known == name)
 }
 
@@ -997,17 +1005,14 @@ mod tests {
             OsStr::new("unix:///path/to/docker.sock")
         );
         let platform = engine_process_env(
-            helmsmith_plugin_host::PLATFORM_ENV_ALLOWLIST
+            PLATFORM_ENV_ALLOWLIST
                 .iter()
                 .map(|n| (OsString::from(n), OsString::from("v"))),
         );
-        assert_eq!(
-            platform.len(),
-            helmsmith_plugin_host::PLATFORM_ENV_ALLOWLIST.len()
-        );
+        assert_eq!(platform.len(), PLATFORM_ENV_ALLOWLIST.len());
         assert!(ENGINE_ENV_ALLOWLIST
             .iter()
-            .chain(helmsmith_plugin_host::PLATFORM_ENV_ALLOWLIST)
+            .chain(PLATFORM_ENV_ALLOWLIST)
             .all(|n| !n.starts_with("SMITHAGENTS_")));
         assert!(engine_process_env(Vec::new()).is_empty());
     }

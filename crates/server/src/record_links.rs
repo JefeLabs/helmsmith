@@ -25,6 +25,10 @@ use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
 use helmsmith_protocol::plugin::{RecordLinks, RecordRef};
 
 use crate::repo_identity::{repos_named_within, ALL_REMOTES_TIMEOUT, REMOTE_READ_TIMEOUT};
+use crate::store::agents::AgentRows;
+use crate::store::intents::IntentRows;
+use crate::store::operations::OperationRows;
+use crate::store::repos::RepoRows;
 use crate::store::{Store, StoreError};
 
 /// The most agents, and the most intents, a record links to.

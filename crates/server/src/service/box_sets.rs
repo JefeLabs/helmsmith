@@ -15,15 +15,15 @@ use super::sandbox_sets::unguarded_in;
 use super::sandboxes::{
     left_to_the_sweep, not_available, prepare_sandbox, sandboxed_join_failed, NewSandbox,
 };
+use super::set_brief::box_session_append;
 use super::sets::{copies_once_saved, members_of, new_row, CopyPlace, Held, Made, SetPlan};
 use super::{AgentService, CreateAgentOptions, ServiceError};
-use crate::brief::box_session_append;
 use crate::git::{self, BoxLimits, HostGit};
+use crate::paths::UnitKey;
 use crate::sandbox::service::does_not_guard;
-use crate::sandbox::strands_box::grant::grant_folder;
-use crate::sandbox::strands_box::profile::could_not_set_up;
-use crate::sandbox::{CopyGrant, SandboxCode, SandboxRefusal};
-use crate::store::{NewCopy, UnitKey};
+use crate::sandbox::{could_not_set_up, grant_folder, CopyGrant, SandboxCode, SandboxRefusal};
+use crate::store::repos::RepoRows;
+use crate::store::working_copies::{NewCopy, WorkingCopyRows};
 use crate::working_copies::{
     boxed_branch_refused, copy_failed, ref_storage_refused, worktree_config_refused, SetCode,
     UnitKind,

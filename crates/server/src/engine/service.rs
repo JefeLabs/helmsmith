@@ -11,25 +11,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use helmsmith_protocol::agent::Isolation;
+use helmsmith_protocol::agent::{Isolation, REFUSES_FOR, USABLE_FOR};
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::program::{ContainerEngineStatus, EngineState, ImageState, ImageStatus};
 
 use tokio_util::sync::CancellationToken;
 
-use super::call::{call, call_with_input, CallFailed, Called, Input, CALL_TIMEOUT, REMOVE_TIMEOUT};
+use super::call::{call, call_with_input, CallFailed, Called, Input, CALL_TIMEOUT};
 use super::check::{check_engine, EngineAnswer, BUILT_IMAGE, CHECK_TIMEOUT, OUTPUT_MAX};
 use super::container::{
     home_label, id12_of, ps_args, rm_args, volume_ls_args, volume_rm_args, ContainerNames, InFlight,
 };
-use super::guard::ContainerGuard;
+use super::guard::{ContainerGuard, REMOVE_TIMEOUT};
 use super::image::{
     build_args, build_failed, BUILD_LINE_MAX, BUILD_NOT_IN_TIME, BUILD_SAID_NOTHING, BUILD_TIMEOUT,
     DOCKERFILE,
 };
 use super::lookup::{EngineFile, EngineLookup};
-use crate::programs::{REFUSES_FOR, USABLE_FOR};
-use crate::store::{ContainerAgentIds, Store, StoreError};
+use crate::store::agents::{AgentRows, ContainerAgentIds};
+use crate::store::{Store, StoreError};
 
 /// The container engine of this daemon: the answer of its last check, kept,
 /// and whether anything wants it (an open container agent, or `container`

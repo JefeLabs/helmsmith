@@ -8,96 +8,44 @@
 //! three plugin reads run the same way, so that a caller that gives up does not
 //! end a command's version check before its answer is kept.
 
-use std::borrow::Cow;
-use std::collections::VecDeque;
-use std::convert::Infallible;
-use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes};
-use axum::extract::multipart::MultipartRejection;
-use axum::extract::rejection::BytesRejection;
-use axum::extract::ws::rejection::WebSocketUpgradeRejection;
-use axum::extract::ws::{close_code, CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{
-    DefaultBodyLimit, FromRequest, FromRequestParts, Multipart, Path, Request, State,
-};
+use axum::extract::ws::{close_code, CloseFrame, Message, WebSocket};
+use axum::extract::{DefaultBodyLimit, FromRef, Request, State};
 use axum::http::request::Parts;
 use axum::http::{header, Extensions, HeaderMap, HeaderValue, Method, StatusCode, Uri, Version};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post, put};
+use axum::routing::get;
 use axum::{Json, Router};
-use helmsmith_plugin_host::InstallError;
-use helmsmith_plugin_protocol::MAX_FILTER_BYTES;
-use helmsmith_protocol::action::{
-    ActionBatch, ActionRun, ApproveBatch, RunFilter, RunState, StartRunsRequest,
-};
-use helmsmith_protocol::agent::{
-    AddRepoRequest, Agent, AgentPatch, AgentProgram, AgentState, ChatMessage, CloseAgentRequest,
-    CreateAgentRequest, DeliverAnswer, ListAgentsQuery, ListMessagesQuery, Repo, RepoMatchQuery,
-    SendMessageRequest, SetSourceControlRequest, SwitchSourceControl, TurnMode,
-};
-use helmsmith_protocol::daemon::{
-    ErrorBody, EventsQuery, Health, HostInfo, IdentifyQuery, IdentifyResponse,
-};
-use helmsmith_protocol::event::{Event, EventKind};
-use helmsmith_protocol::feedback::{
-    FeedbackOutcome, FeedbackSettings, FeedbackTargets, SubmissionId,
-};
-use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
-use helmsmith_protocol::ids::{AgentId, IntentId, ItemId, MessageId, QuestionId, RepoId};
-use helmsmith_protocol::intent::{
-    AgentDefaults, AnswerInput, CreateIntentRequest, EditItemRequest, IdeaActionRequest, Intent,
-    IntentFilter, IntentState, IntentVersion, ListIntentsQuery, Patch, ReviewAction,
-    SetIntentProgramRequest,
-};
-use helmsmith_protocol::limits::LimitsStatus;
-use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
-use helmsmith_protocol::plugin::{
-    Catalog, ItemsPage, ItemsQuery, PluginState, PluginStatus, RecordLinks, RecordLinksQuery,
-    RecordRef, ToolInfo, ValuesPage, ValuesQuery,
-};
-use helmsmith_protocol::program::ProgramsStatus;
-use helmsmith_protocol::secrets::{
-    AgentVariable, CheckRequest, PointerInput, SecretStatus, SecretsOverview,
-};
-use helmsmith_protocol::sign_ins::{SignInCheckRequest, SignInSettingsRequest, SignInsOverview};
+use helmsmith_protocol::daemon::{EventsQuery, Health, HostInfo, IdentifyQuery, IdentifyResponse};
+use helmsmith_protocol::plugin::Catalog;
 use hmac::{Hmac, Mac};
-use serde::de::DeserializeOwned;
-use serde::Deserialize;
 use sha2::Sha256;
-use subtle::ConstantTimeEq;
-use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::sync::broadcast::error::RecvError;
 use tower_http::compression::predicate::{NotForContentType, Predicate, SizeAbove};
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
-use crate::events::{BusError, DeltaHub, DeltaItem, DeltaRx, EventBus, Subscription, TurnDelta};
-use crate::feedback::{upload, FeedbackError, FeedbackService};
+use crate::events::{BusError, DeltaHub, EventBus, Subscription};
+use crate::feedback::FeedbackService;
 use crate::git;
-use crate::intents::{AgentDefaultsRequest, IntentError, IntentService};
+use crate::intents::IntentService;
 use crate::limits::LimitsMonitor;
 use crate::monitors::MonitorService;
-use crate::plugins::{clean_message, ItemsRequest, LoadedIcon, ManagerError, PluginManager};
+use crate::plugins::PluginManager;
 use crate::programs::ProgramService;
-use crate::secrets::{CheckScope, SecretsError, SecretsService, COMMAND_BY_HAND};
-use crate::service::{AgentService, ServiceError};
-use crate::sign_ins::{SignInError, SignInService};
+use crate::secrets::SecretsService;
+use crate::service::{AgentService, AgentServiceSessions, ServiceError};
+use crate::sign_ins::SignInService;
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
-use crate::ui_stream::{Chunk, PartData, ThinkingData, DONE_SSE, STREAM_HEADER};
+use crate::ui_stream::STREAM_HEADER;
 
-pub(super) const MAX_BODY_BYTES: usize = 1024 * 1024;
-/// The most a person's prompt-based operation's body is: a label, a target
-/// and a prompt of at most 20,000 characters, each up to four bytes.
-pub(super) const MAX_OPERATION_BODY_BYTES: usize = 128 * 1024;
 pub(super) const COMPRESSION_MIN_BYTES: u64 = 1024;
-pub(super) const MAX_MESSAGE_LIMIT: u32 = 1000;
-pub(super) const DEFAULT_LIST_LIMIT: u32 = 200;
-pub(super) const MAX_LIST_LIMIT: u32 = 1000;
 pub(super) const WS_MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
 #[derive(Clone)]
@@ -130,7 +78,6 @@ pub fn router(state: AppState) -> Router {
     routes(&state, true)
         .layer(cors_layer())
         .layer(middleware::from_fn(require_loopback_host))
-        .with_state(state)
 }
 
 /// The API as the HTTPS listener serves it: every route behind the token
@@ -141,202 +88,34 @@ pub fn https_router(state: AppState) -> Router {
     // CORS is added after (so outside) auth: preflights carry no token and
     // must be answered before `authenticate` runs, and 401s still get the
     // CORS headers so an allowed origin can read them.
-    routes(&state, false).layer(cors_layer()).with_state(state)
+    routes(&state, false).layer(cors_layer())
 }
 
 /// Every route, behind the token check (an unknown path and a method a
-/// route does not take included: the layer wraps the fallbacks too).
-pub(super) fn routes(state: &AppState, allow_identify: bool) -> Router<AppState> {
+/// route does not take included: the layer wraps the fallbacks too). The
+/// routes that read the whole state are here; each feature's come from its
+/// route file, over the part of the state it uses.
+pub(super) fn routes(state: &AppState, allow_identify: bool) -> Router {
     Router::new()
         .route("/v1/identify", get(identify))
         .route("/v1/health", get(health))
-        .route("/v1/repos", post(add_repo).get(list_repos))
-        .route("/v1/repos/match", get(repo_match))
-        .route("/v1/repos/hosts", get(repo_hosts))
-        .route("/v1/repos/{id}", patch(set_source_control))
-        .route("/v1/agents", post(create_agent).get(list_agents))
-        .route("/v1/agents/{id}", get(get_agent).patch(patch_agent))
-        .route("/v1/agents/{id}/close", post(close_agent))
-        .route("/v1/agents/{id}/deliver", post(deliver_agent))
-        .route(
-            "/v1/agents/{id}/messages",
-            post(send_message).get(list_messages),
-        )
-        .route("/v1/agents/{id}/messages/{seq}", get(get_message))
-        .route("/v1/agents/{id}/sandbox-records", get(list_sandbox_records))
-        .route(
-            "/v1/agents/{id}/sandbox-records/{record}",
-            get(get_sandbox_record),
-        )
-        .route("/v1/agents/{id}/files", get(agent_files))
-        .route("/v1/agents/{id}/changes", get(agent_changes))
-        .route(
-            "/v1/agents/{id}/pull-request",
-            get(agent_pull_request_draft).post(open_agent_pull_request),
-        )
-        .route("/v1/agents/{id}/chat", post(chat))
-        .route("/v1/intents", post(create_intent).get(list_intents))
-        .route("/v1/intents/from-record", post(create_intent_from_record))
-        .route("/v1/intents/{id}", get(get_intent).patch(patch_intent))
-        .route("/v1/intents/{id}/versions", get(intent_versions))
-        .route(
-            "/v1/intents/{id}/questions/{qid}/answer",
-            post(answer_question),
-        )
-        .route("/v1/intents/{id}/polish/retry", post(retry_polish))
-        .route("/v1/intents/{id}/items/{iid}/accept", post(accept_item))
-        .route("/v1/intents/{id}/items/{iid}/drop", post(drop_item))
-        .route("/v1/intents/{id}/items/{iid}/edit", post(edit_item))
-        .route("/v1/intents/{id}/send", post(send_intent))
-        .route("/v1/intents/{id}/resolve", post(resolve_intent))
-        .route("/v1/intents/{id}/program", put(set_intent_program))
-        .route("/v1/intents/{id}/pull-request", post(open_pull_request))
-        .route(
-            "/v1/intents/{id}/implementation",
-            post(create_implementation_intent),
-        )
-        .route(
-            "/v1/settings/agent-defaults",
-            get(get_agent_defaults).put(put_agent_defaults),
-        )
-        .route("/v1/limits", get(get_limits))
-        .route("/v1/programs", get(get_programs))
-        .route("/v1/programs/check", post(check_programs))
-        .route("/v1/programs/{program}/try-again", post(try_again_program))
-        .route("/v1/container-image/build", post(build_container_image))
-        .route(
-            "/v1/settings/feedback",
-            get(get_feedback_settings).put(put_feedback_settings),
-        )
-        .route("/v1/feedback/targets", get(feedback_targets))
-        // Inside the router's 1 MiB limit, so it replaces it for this route.
-        .route(
-            "/v1/feedback",
-            post(submit_feedback)
-                .layer(DefaultBodyLimit::max(state.feedback.limits().body_limit())),
-        )
-        .route("/v1/feedback/{submission_id}/retry", post(retry_feedback))
-        .route("/v1/plugins", get(list_plugins))
-        .route("/v1/tools", get(list_tools))
         .route("/v1/catalog", get(catalog))
-        .route("/v1/plugins/{id}", get(get_plugin))
-        .route("/v1/plugins/{id}/icon", get(plugin_icon))
-        .route("/v1/plugins/{id}/tools/{tool}/icon", get(tool_icon))
-        .route("/v1/plugins/{id}/enable", post(enable_plugin))
-        .route("/v1/plugins/{id}/disable", post(disable_plugin))
-        .route(
-            "/v1/plugins/{id}/settings",
-            get(get_plugin_settings).put(put_plugin_settings),
-        )
-        .route(
-            "/v1/plugins/{id}/vocabulary",
-            get(get_plugin_vocabulary).put(put_plugin_vocabulary),
-        )
-        .route(
-            "/v1/plugins/{id}/resources/{kind}/sync",
-            post(sync_plugin_resource),
-        )
-        .route("/v1/plugins/{id}/resources/{kind}/items", get(plugin_items))
-        .route(
-            "/v1/plugins/{id}/resources/{kind}/values",
-            get(plugin_values),
-        )
-        .route(
-            "/v1/plugins/{id}/resources/{kind}/links",
-            get(record_links_route),
-        )
-        .route(
-            "/v1/plugins/{id}/commands/{name}/install",
-            get(plugin_install_plan).post(install_plugin_command),
-        )
-        .route(
-            "/v1/plugins/{id}/actions/{action}/runs",
-            post(start_action_runs),
-        )
-        .route("/v1/action-runs", get(list_action_runs))
-        .route("/v1/action-runs/{id}", get(get_action_run))
-        .route("/v1/action-runs/{id}/approve", post(approve_action_run))
-        .route("/v1/action-runs/{id}/cancel", post(cancel_action_run))
-        .route(
-            "/v1/action-batches/{id}/approve",
-            post(approve_action_batch),
-        )
-        .route("/v1/action-batches/{id}/cancel", post(cancel_action_batch))
-        .route("/v1/secrets", get(get_secrets))
-        .route("/v1/secrets/check", post(check_secrets))
-        .route(
-            "/v1/secrets/plugins/{plugin_id}/{key}",
-            put(put_plugin_secret).delete(delete_plugin_secret),
-        )
-        .route(
-            "/v1/secrets/agent-env/{name}",
-            put(put_agent_variable).delete(delete_agent_variable),
-        )
-        .route("/v1/sign-ins", get(get_sign_ins))
-        .route("/v1/sign-ins/check", post(check_sign_ins))
-        .route("/v1/sign-ins/settings", put(put_sign_in_settings))
-        .route("/v1/sign-ins/agents/{program}", put(put_sign_in_agents))
-        .route(
-            "/v1/sign-ins/agents/{program}/sign-out",
-            post(post_sign_in_agents_sign_out),
-        )
-        // A monitor's body is at most 16 KiB: inside the router's 1 MiB
-        // limit, so it replaces it for these two routes.
-        .route(
-            "/v1/monitors",
-            post(create_monitor)
-                .get(list_monitors)
-                .layer(DefaultBodyLimit::max(MAX_MONITOR_BODY_BYTES)),
-        )
-        .route(
-            "/v1/monitors/{id}",
-            get(get_monitor)
-                .put(update_monitor)
-                .delete(delete_monitor)
-                .layer(DefaultBodyLimit::max(MAX_MONITOR_BODY_BYTES)),
-        )
-        .route("/v1/monitors/{id}/enable", post(enable_monitor))
-        .route("/v1/monitors/{id}/disable", post(disable_monitor))
-        .route("/v1/monitors/{id}/mute", post(mute_monitor))
-        .route("/v1/monitors/{id}/unmute", post(unmute_monitor))
-        .route(
-            "/v1/monitors/{id}/on-alert",
-            get(get_monitor_on_alert)
-                .put(put_monitor_on_alert)
-                .delete(delete_monitor_on_alert)
-                .layer(DefaultBodyLimit::max(MAX_OPERATION_BODY_BYTES)),
-        )
-        .route("/v1/monitor-follow-ups", get(list_monitor_follow_ups))
-        .route("/v1/alerts", get(list_alerts))
-        .route("/v1/alerts/{id}/mute", post(mute_alert))
-        .route("/v1/alerts/{id}/unmute", post(unmute_alert))
-        .route("/v1/records", get(records_by_shape_route))
-        // An operation's body is at most 128 KiB: inside the router's 1 MiB
-        // limit, so it replaces it for these two routes. A call's body keeps
-        // the router's.
-        .route(
-            "/v1/prompt-operations",
-            get(list_prompt_operations)
-                .post(create_prompt_operation)
-                .layer(DefaultBodyLimit::max(MAX_OPERATION_BODY_BYTES)),
-        )
-        .route(
-            "/v1/prompt-operations/{id}",
-            get(get_prompt_operation)
-                .put(update_prompt_operation)
-                .delete(delete_prompt_operation)
-                .layer(DefaultBodyLimit::max(MAX_OPERATION_BODY_BYTES)),
-        )
-        .route(
-            "/v1/prompt-operations/{id}/calls",
-            post(call_prompt_operation),
-        )
-        .route("/v1/operation-calls", get(list_operation_calls))
-        .route(
-            "/v1/settings/operation-caps",
-            get(get_operation_caps).put(put_operation_caps),
-        )
         .route("/v1/events", get(events))
+        .with_state(state.clone())
+        .merge(repos::routes(RepositoryRoutes::from_ref(state)))
+        .merge(hosts::routes(RepositoryRoutes::from_ref(state)))
+        .merge(agents::routes(AgentRoutes::from_ref(state)))
+        .merge(agent_files::routes(AgentRoutes::from_ref(state)))
+        .merge(sandbox_records::routes(IsolationRoutes::from_ref(state)))
+        .merge(container_image::routes(IsolationRoutes::from_ref(state)))
+        .merge(intents::routes(IntentRoutes::from_ref(state)))
+        .merge(feedback::routes(FeedbackRoutes::from_ref(state)))
+        .merge(plugins::routes(PluginRoutes::from_ref(state)))
+        .merge(actions::routes(PluginRoutes::from_ref(state)))
+        .merge(secrets::routes(SecretRoutes::from_ref(state)))
+        .merge(sign_ins::routes(SignInRoutes::from_ref(state)))
+        .merge(monitors::routes(MonitorRoutes::from_ref(state)))
+        .merge(operations::routes(OperationRoutes::from_ref(state)))
         .fallback(not_found)
         .layer(middleware::from_fn(map_method_not_allowed))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
@@ -348,6 +127,123 @@ pub(super) fn routes(state: &AppState, allow_identify: bool) -> Router<AppState>
             },
             authenticate,
         ))
+}
+
+impl FromRef<AppState> for PluginRoutes {
+    fn from_ref(s: &AppState) -> Self {
+        Self {
+            plugins: s.plugins.clone(),
+            store: s.store.clone(),
+            tasks: s.tasks.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for SecretRoutes {
+    fn from_ref(s: &AppState) -> Self {
+        Self {
+            secrets: s.secrets.clone(),
+            tasks: s.tasks.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for IsolationRoutes {
+    fn from_ref(s: &AppState) -> Self {
+        Self {
+            paths: s.intents.paths().clone(),
+            programs: s.programs.clone(),
+            store: s.store.clone(),
+            tasks: s.tasks.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for RepositoryRoutes {
+    fn from_ref(s: &AppState) -> Self {
+        let gathered = s.clone();
+        Self {
+            store: s.store.clone(),
+            plugins: s.plugins.clone(),
+            secrets: s.secrets.clone(),
+            repo_coord: s.service.repo_coord().clone(),
+            tasks: s.tasks.clone(),
+            sign_in_rows: Arc::new(move || {
+                let s = gathered.clone();
+                Box::pin(async move { sign_in_rows(&s).await })
+            }),
+        }
+    }
+}
+
+impl FromRef<AppState> for SignInRoutes {
+    fn from_ref(s: &AppState) -> Self {
+        Self {
+            sign_ins: s.sign_ins.clone(),
+            sessions: Arc::new(AgentServiceSessions(s.service.clone())),
+            tasks: s.tasks.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for MonitorRoutes {
+    fn from_ref(s: &AppState) -> Self {
+        Self {
+            monitors: s.monitors.clone(),
+            plugins: s.plugins.clone(),
+            store: s.store.clone(),
+            tasks: s.tasks.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for AgentRoutes {
+    fn from_ref(s: &AppState) -> Self {
+        Self {
+            service: s.service.clone(),
+            store: s.store.clone(),
+            bus: s.bus.clone(),
+            deltas: s.deltas.clone(),
+            tasks: s.tasks.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for IntentRoutes {
+    fn from_ref(s: &AppState) -> Self {
+        Self {
+            intents: s.intents.clone(),
+            limits: s.limits.clone(),
+            plugins: s.plugins.clone(),
+            programs: s.programs.clone(),
+            store: s.store.clone(),
+            tasks: s.tasks.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for OperationRoutes {
+    fn from_ref(s: &AppState) -> Self {
+        Self {
+            bus: s.bus.clone(),
+            intents: s.intents.clone(),
+            monitors: s.monitors.clone(),
+            plugins: s.plugins.clone(),
+            service: s.service.clone(),
+            store: s.store.clone(),
+            tasks: s.tasks.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for FeedbackRoutes {
+    fn from_ref(s: &AppState) -> Self {
+        Self {
+            feedback: s.feedback.clone(),
+            service: s.service.clone(),
+            tasks: s.tasks.clone(),
+        }
+    }
 }
 
 /// Compresses eligible API responses (`gzip` or `zstd`) at or above
@@ -475,10 +371,6 @@ pub(super) async fn require_loopback_host(req: Request<Body>, next: Next) -> Res
     next.run(req).await
 }
 
-pub(super) async fn not_found() -> ApiError {
-    ApiError::new(StatusCode::NOT_FOUND, "not_found", "not found")
-}
-
 pub(super) async fn map_method_not_allowed(req: Request<Body>, next: Next) -> Response {
     let res = next.run(req).await;
     if res.status() != StatusCode::METHOD_NOT_ALLOWED {
@@ -497,100 +389,23 @@ pub(super) async fn map_method_not_allowed(req: Request<Body>, next: Next) -> Re
     out
 }
 
-pub(super) struct ApiBytes(pub(super) Bytes);
-
-impl<S: Send + Sync> FromRequest<S> for ApiBytes {
-    type Rejection = ApiError;
-
-    async fn from_request(req: Request<Body>, state: &S) -> Result<Self, Self::Rejection> {
-        match Bytes::from_request(req, state).await {
-            Ok(bytes) => Ok(Self(bytes)),
-            Err(BytesRejection::FailedToBufferBody(err)) => {
-                let status = err.status();
-                if status == StatusCode::PAYLOAD_TOO_LARGE {
-                    Err(ApiError::new(
-                        StatusCode::PAYLOAD_TOO_LARGE,
-                        "payload_too_large",
-                        "request body is too large",
-                    ))
-                } else {
-                    Err(ApiError::new(
-                        status,
-                        "bad_request",
-                        "could not read request body",
-                    ))
-                }
-            }
-            Err(_) => Err(ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "bad_request",
-                "could not read request body",
-            )),
-        }
-    }
-}
-
-pub(super) struct ApiPath<T>(pub(super) T);
-
-impl<S, T> FromRequestParts<S> for ApiPath<T>
-where
-    S: Send + Sync,
-    T: DeserializeOwned + Send,
-{
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        match Path::<T>::from_request_parts(parts, state).await {
-            Ok(Path(val)) => Ok(Self(val)),
-            Err(rejection) => {
-                let _ = rejection.into_response();
-                Err(ApiError::new(
-                    StatusCode::BAD_REQUEST,
-                    "bad_request",
-                    "invalid path parameter",
-                ))
-            }
-        }
-    }
-}
-
-pub(super) struct ApiWs(pub(super) WebSocketUpgrade);
-
-impl<S: Send + Sync> FromRequestParts<S> for ApiWs {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        match WebSocketUpgrade::from_request_parts(parts, state).await {
-            Ok(ws) => Ok(Self(ws)),
-            Err(err) => {
-                let status = match err {
-                    WebSocketUpgradeRejection::MethodNotGet(_) => StatusCode::METHOD_NOT_ALLOWED,
-                    _ => StatusCode::BAD_REQUEST,
-                };
-                let code = if status == StatusCode::METHOD_NOT_ALLOWED {
-                    "method_not_allowed"
-                } else {
-                    "bad_request"
-                };
-                Err(ApiError::new(status, code, err.body_text()))
-            }
-        }
-    }
-}
-
 mod actions;
 mod agent_files;
+mod agents;
 mod auth;
+mod connection;
 mod container_image;
 mod error;
 mod events;
 mod feedback;
+mod gathered;
 mod hosts;
+pub(crate) mod http;
 mod intents;
 mod monitors;
 mod operations;
 mod plugins;
-mod repos_agents;
+mod repos;
 mod sandbox_records;
 mod secrets;
 mod sign_ins;
@@ -603,7 +418,11 @@ use actions::*;
 #[allow(unused_imports)]
 use agent_files::*;
 #[allow(unused_imports)]
+use agents::*;
+#[allow(unused_imports)]
 use auth::*;
+#[allow(unused_imports)]
+use connection::*;
 #[allow(unused_imports)]
 use container_image::*;
 #[allow(unused_imports)]
@@ -611,7 +430,11 @@ use events::*;
 #[allow(unused_imports)]
 use feedback::*;
 #[allow(unused_imports)]
+use gathered::*;
+#[allow(unused_imports)]
 use hosts::*;
+#[allow(unused_imports)]
+use http::*;
 #[allow(unused_imports)]
 use intents::*;
 #[allow(unused_imports)]
@@ -621,7 +444,7 @@ use operations::*;
 #[allow(unused_imports)]
 use plugins::*;
 #[allow(unused_imports)]
-use repos_agents::*;
+use repos::*;
 #[allow(unused_imports)]
 use sandbox_records::*;
 #[allow(unused_imports)]
@@ -629,10 +452,9 @@ use secrets::*;
 #[allow(unused_imports)]
 use sign_ins::*;
 
-pub use auth::carries_token;
-pub use error::ApiError;
 #[allow(unused_imports)]
 pub(super) use error::*;
 #[cfg(test)]
 pub(crate) use events::{serve_socket, Liveness};
 pub use events::{WS_PING_EVERY, WS_SILENCE_LIMIT};
+pub use http::ApiError;

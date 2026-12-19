@@ -4,7 +4,10 @@
 
 use chrono::{DateTime, Utc};
 use helmsmith_plugin_protocol::{Filter, Item, Manifest, ResourceDecl, SortDir, SyncPage};
-use helmsmith_server::store::{ItemsQuery, Store, StoreError};
+use helmsmith_server::store::{
+    plugins::{ItemsQuery, PluginRows},
+    Store, StoreError,
+};
 use serde_json::{json, Value};
 
 const AT: &str = "2026-11-26T10:00:00Z";

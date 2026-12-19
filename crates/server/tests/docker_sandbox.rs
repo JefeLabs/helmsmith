@@ -21,6 +21,7 @@ use helmsmith_plugin_host::{
 use helmsmith_plugin_protocol::Manifest;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role, TurnMode,
+    AFTER_TURN_WHEN_STOPPING,
 };
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::feedback::FeedbackSettings;
@@ -40,11 +41,11 @@ use helmsmith_server::git::GIT_OWN_ENV;
 use helmsmith_server::harness::claude::ClaudeCodeHarness;
 use helmsmith_server::harness::programs::Programs;
 use helmsmith_server::harness::{
-    Harness, HarnessError, HarnessEvent, TurnCopies, TurnPlace, TurnRequest,
+    Harness, HarnessError, HarnessEvent, TurnCopies, TurnPlace, TurnRequest, TurnSignal,
 };
 use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig};
 use helmsmith_server::limits::{MachineProbe, ScriptedProbe};
-use helmsmith_server::paths::{repo_folder_name, Paths};
+use helmsmith_server::paths::{repo_folder_name, Paths, UnitKey};
 use helmsmith_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
     DOCKER_SANDBOXES_PLUGIN_ID,
@@ -66,7 +67,7 @@ use helmsmith_server::sandbox::docker_sandboxes::create::{
 };
 use helmsmith_server::sandbox::docker_sandboxes::env::{SbxConfig, SbxEnv, System};
 use helmsmith_server::sandbox::docker_sandboxes::name::sandbox_name;
-use helmsmith_server::sandbox::docker_sandboxes::others::{extra_mount, inside_clone, source_of};
+use helmsmith_server::sandbox::docker_sandboxes::others::{extra_mount, source_of};
 use helmsmith_server::sandbox::docker_sandboxes::record::{policy_log_args, read_totals};
 use helmsmith_server::sandbox::docker_sandboxes::runner::{
     args, call_sbx, SbxCall, SbxCallError, SbxOut, Wiped, SBX_CALL_FOR, SBX_CREATE_FOR,
@@ -82,15 +83,18 @@ use helmsmith_server::sandbox::routes::{
 };
 use helmsmith_server::sandbox::service::{SandboxConfig, SandboxService};
 use helmsmith_server::sandbox::{
-    AdapterWords, OtherRepo, SandboxAdapter, SandboxAdapters, SandboxCode, SandboxRefusal,
-    SandboxRun, SandboxTurnEnd, SandboxedAgent, ToolRecord, Undelivered, CANNOT_ASK,
+    inside_clone, AdapterWords, OtherRepo, SandboxAdapter, SandboxAdapters, SandboxCode,
+    SandboxRefusal, SandboxRun, SandboxTurnEnd, SandboxedAgent, ToolRecord, Undelivered,
+    CANNOT_ASK,
 };
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
-use helmsmith_server::service::{
-    AgentService, AgentServiceConfig, ServiceError, AFTER_TURN_WHEN_STOPPING,
-};
-use helmsmith_server::sign_ins::turn::TurnSignal;
-use helmsmith_server::store::{NewCopy, Store, UnitKey};
+use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
+use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::intents::IntentRows;
+use helmsmith_server::store::messages::MessageRows;
+use helmsmith_server::store::sandbox_records::SandboxRecordRows;
+use helmsmith_server::store::working_copies::{NewCopy, WorkingCopyRows};
+use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::{claude_fixture, fake_claude, shell_script, FakeSbx, FakeSbxCall};
 use tokio::sync::broadcast;

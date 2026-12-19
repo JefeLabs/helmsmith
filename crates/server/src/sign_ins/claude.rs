@@ -33,7 +33,7 @@ use tokio::process::Command;
 use super::rows::not_assigned;
 use super::{Checked, Readings};
 use crate::child_env::{set_agent_env, set_agent_env_from, GroupKiller};
-use crate::harness::run;
+use crate::process;
 use crate::program_hold::hold_sentence;
 use crate::programs::{MissingWhy, Unusable};
 use crate::secrets::{AgentEnv, EnvFailure};
@@ -365,7 +365,7 @@ pub const LOGOUT_TIMEOUT: Duration = Duration::from_secs(10);
 /// give.
 fn auth_command(file: &Path, args: &[&str], home: &Path) -> Command {
     let args = args.iter().map(|arg| (*arg).to_owned()).collect();
-    run::command(file, args, home)
+    process::command(file, args, home)
 }
 
 /// `file` with `args` (`auth status --json`, `auth logout`) as the agents of

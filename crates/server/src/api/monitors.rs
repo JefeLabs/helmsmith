@@ -1,13 +1,23 @@
-use super::*;
-
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{StatusCode, Uri};
+use axum::routing::{get, post};
+use axum::{Json, Router};
 use chrono::Utc;
-use helmsmith_plugin_protocol::SortDir;
+use helmsmith_plugin_protocol::{SortDir, MAX_FILTER_BYTES};
 use helmsmith_protocol::ids::AlertId;
 use helmsmith_protocol::monitor::{Alert, AlertState, Monitor, Mute, NewMonitor, ShapeRecords};
-use helmsmith_protocol::prompt_operation::{MonitorFollowUp, OnAlert};
 
-use crate::monitors::{records_by_shape, MonitorError, ShapeError, ShapeSort, MAX_RECORDS_LIMIT};
-use crate::store::AlertsQuery;
+use super::http::{
+    detached, once, path_id, query_pairs, read_body, whole_number, ApiBytes, ApiError, ApiPath,
+};
+use crate::monitors::{
+    records_by_shape, MonitorError, MonitorService, ShapeError, ShapeSort, MAX_RECORDS_LIMIT,
+};
+use crate::plugins::{clean_message, PluginManager};
+use crate::store::monitors::AlertsQuery;
+use crate::store::{Store, StoreError};
+use crate::tasks::TaskScope;
 
 // ------------------------------------------------- monitors, alerts, records
 //
@@ -29,18 +39,53 @@ const DEFAULT_ALERTS_LIMIT: u32 = 100;
 /// How many records `GET /v1/records` answers when it names no `limit`.
 const DEFAULT_RECORDS_LIMIT: u32 = 50;
 
-const NOT_JSON: &str = "the body is not JSON";
 const NOT_A_MONITOR: &str = "the body is not a monitor: it has a key a monitor does not take, \
                              or lacks or mistypes one it needs";
 const NOT_A_MUTE: &str = r#"the body must be {} or {"until": "<a time in RFC 3339>"}"#;
-const NOT_AN_ON_ALERT: &str = "the body is not a monitor's operation: it has a key one does not \
-                               take, or lacks or mistypes one it needs";
 const SHAPE_REQUIRED: &str = "shape is required";
 const FILTER_NOT_JSON: &str = "the filter is not valid JSON";
 const FILTER_TOO_LONG: &str = "the filter is longer than 4096 bytes";
 const BAD_SORT: &str = "sort is title, title:desc, updated_at or updated_at:desc";
 /// What a stored row that cannot be read is answered with.
 const UNREADABLE_ROW: &str = "a stored monitor or alert cannot be read";
+
+/// What the monitors' routes use.
+#[derive(Clone)]
+pub struct MonitorRoutes {
+    pub monitors: Option<MonitorService>,
+    pub plugins: PluginManager,
+    pub store: Store,
+    pub tasks: TaskScope,
+}
+
+/// The monitors', their alerts' and the records' routes.
+pub fn routes(state: MonitorRoutes) -> Router {
+    Router::new()
+        // A monitor's body is at most 16 KiB: inside the router's 1 MiB
+        // limit, so it replaces it for these two routes.
+        .route(
+            "/v1/monitors",
+            post(create_monitor)
+                .get(list_monitors)
+                .layer(DefaultBodyLimit::max(MAX_MONITOR_BODY_BYTES)),
+        )
+        .route(
+            "/v1/monitors/{id}",
+            get(get_monitor)
+                .put(update_monitor)
+                .delete(delete_monitor)
+                .layer(DefaultBodyLimit::max(MAX_MONITOR_BODY_BYTES)),
+        )
+        .route("/v1/monitors/{id}/enable", post(enable_monitor))
+        .route("/v1/monitors/{id}/disable", post(disable_monitor))
+        .route("/v1/monitors/{id}/mute", post(mute_monitor))
+        .route("/v1/monitors/{id}/unmute", post(unmute_monitor))
+        .route("/v1/alerts", get(list_alerts))
+        .route("/v1/alerts/{id}/mute", post(mute_alert))
+        .route("/v1/alerts/{id}/unmute", post(unmute_alert))
+        .route("/v1/records", get(records_by_shape_route))
+        .with_state(state)
+}
 
 impl From<MonitorError> for ApiError {
     /// The service's own sentences, which quote nothing a client sent. A
@@ -91,25 +136,16 @@ impl From<ShapeError> for ApiError {
 
 /// The service, or `503 monitors_unavailable` for a daemon that does not
 /// run monitors.
-pub(super) fn monitor_service(s: &AppState) -> Result<MonitorService, ApiError> {
-    s.monitors.clone().ok_or_else(|| {
+pub(super) fn monitor_service(
+    monitors: &Option<MonitorService>,
+) -> Result<MonitorService, ApiError> {
+    monitors.clone().ok_or_else(|| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "monitors_unavailable",
             "this daemon does not run monitors",
         )
     })
-}
-
-/// A body read as JSON, then as `T`; each failure is a fixed sentence, which
-/// quotes nothing of the body.
-pub(super) fn read_body<T: DeserializeOwned>(
-    body: &Bytes,
-    wrong: impl FnOnce() -> ApiError,
-) -> Result<T, ApiError> {
-    let value: serde_json::Value = serde_json::from_slice(body)
-        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad_request", NOT_JSON))?;
-    serde_json::from_value(value).map_err(|_| wrong())
 }
 
 fn monitor_body(body: &Bytes) -> Result<NewMonitor, ApiError> {
@@ -130,32 +166,6 @@ fn mute_body(body: &Bytes) -> Result<Option<chrono::DateTime<Utc>>, ApiError> {
     Ok(until)
 }
 
-/// The query's pairs, each decoded. A value is at most 4 KiB, except the
-/// one of the key `long_ok` (the caller bounds it).
-pub(super) fn query_pairs(uri: &Uri, long_ok: &str) -> Result<Vec<(String, String)>, ApiError> {
-    let pairs: Vec<(String, String)> = axum::extract::Query::try_from_uri(uri)
-        .map(|q| q.0)
-        .map_err(|_| ApiError::bad_request(QUERY_UNREAD))?;
-    if pairs
-        .iter()
-        .any(|(key, value)| key != long_ok && value.len() > MAX_RUNS_QUERY_VALUE_BYTES)
-    {
-        return Err(ApiError::bad_request(
-            "a value of the query is longer than 4 KiB",
-        ));
-    }
-    Ok(pairs)
-}
-
-/// `value` into `slot`, which must not have been filled before.
-pub(super) fn once<T>(slot: &mut Option<T>, value: T) -> Result<(), ApiError> {
-    if slot.is_some() {
-        return Err(ApiError::bad_request(QUERY_KEY_TWICE));
-    }
-    *slot = Some(value);
-    Ok(())
-}
-
 fn alert_id(raw: &str) -> Result<AlertId, ApiError> {
     path_id(raw, "alert")
 }
@@ -165,10 +175,10 @@ fn alert_id(raw: &str) -> Result<AlertId, ApiError> {
 /// `GET /v1/monitors?plugin=`: a plugin's declared monitors, then a
 /// person's.
 pub(super) async fn list_monitors(
-    State(s): State<AppState>,
+    State(s): State<MonitorRoutes>,
     uri: Uri,
 ) -> Result<Json<Vec<Monitor>>, ApiError> {
-    let monitors = monitor_service(&s)?;
+    let monitors = monitor_service(&s.monitors)?;
     let mut plugin = None;
     for (key, value) in query_pairs(&uri, "")? {
         if key == "plugin" {
@@ -180,10 +190,10 @@ pub(super) async fn list_monitors(
 
 /// `POST /v1/monitors`: makes a person's monitor, on and evaluated.
 pub(super) async fn create_monitor(
-    State(s): State<AppState>,
+    State(s): State<MonitorRoutes>,
     ApiBytes(body): ApiBytes,
 ) -> Result<(StatusCode, Json<Monitor>), ApiError> {
-    let monitors = monitor_service(&s)?;
+    let monitors = monitor_service(&s.monitors)?;
     let new = monitor_body(&body)?;
     let made = detached(&s.tasks, async move { monitors.create(new).await }).await?;
     Ok((StatusCode::CREATED, Json(made)))
@@ -192,19 +202,19 @@ pub(super) async fn create_monitor(
 /// `GET /v1/monitors/{id}`: a plugin's (`github:review-waiting`) or a
 /// person's (a UUID).
 pub(super) async fn get_monitor(
-    State(s): State<AppState>,
+    State(s): State<MonitorRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<Monitor>, ApiError> {
-    Ok(Json(monitor_service(&s)?.get(&id).await?))
+    Ok(Json(monitor_service(&s.monitors)?.get(&id).await?))
 }
 
 /// `PUT /v1/monitors/{id}`: replaces a person's monitor.
 pub(super) async fn update_monitor(
-    State(s): State<AppState>,
+    State(s): State<MonitorRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<Monitor>, ApiError> {
-    let monitors = monitor_service(&s)?;
+    let monitors = monitor_service(&s.monitors)?;
     let new = monitor_body(&body)?;
     let made = detached(&s.tasks, async move { monitors.update(&id, new).await }).await?;
     Ok(Json(made))
@@ -212,17 +222,17 @@ pub(super) async fn update_monitor(
 
 /// `DELETE /v1/monitors/{id}`: removes a person's monitor with its alerts.
 pub(super) async fn delete_monitor(
-    State(s): State<AppState>,
+    State(s): State<MonitorRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<StatusCode, ApiError> {
-    let monitors = monitor_service(&s)?;
+    let monitors = monitor_service(&s.monitors)?;
     detached(&s.tasks, async move { monitors.delete(&id).await }).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// `POST /v1/monitors/{id}/enable`.
 pub(super) async fn enable_monitor(
-    State(s): State<AppState>,
+    State(s): State<MonitorRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<Monitor>, ApiError> {
     set_enabled(&s, id, true).await
@@ -230,14 +240,18 @@ pub(super) async fn enable_monitor(
 
 /// `POST /v1/monitors/{id}/disable`.
 pub(super) async fn disable_monitor(
-    State(s): State<AppState>,
+    State(s): State<MonitorRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<Monitor>, ApiError> {
     set_enabled(&s, id, false).await
 }
 
-async fn set_enabled(s: &AppState, id: String, enabled: bool) -> Result<Json<Monitor>, ApiError> {
-    let monitors = monitor_service(s)?;
+async fn set_enabled(
+    s: &MonitorRoutes,
+    id: String,
+    enabled: bool,
+) -> Result<Json<Monitor>, ApiError> {
+    let monitors = monitor_service(&s.monitors)?;
     let monitor = detached(
         &s.tasks,
         async move { monitors.set_enabled(&id, enabled).await },
@@ -249,11 +263,11 @@ async fn set_enabled(s: &AppState, id: String, enabled: bool) -> Result<Json<Mon
 /// `POST /v1/monitors/{id}/mute` with `{"until": "<time>"}`, or `{}` for
 /// ever.
 pub(super) async fn mute_monitor(
-    State(s): State<AppState>,
+    State(s): State<MonitorRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<Monitor>, ApiError> {
-    let monitors = monitor_service(&s)?;
+    let monitors = monitor_service(&s.monitors)?;
     let until = mute_body(&body)?;
     let monitor = detached(&s.tasks, async move { monitors.mute(&id, until).await }).await?;
     Ok(Json(monitor))
@@ -261,62 +275,12 @@ pub(super) async fn mute_monitor(
 
 /// `POST /v1/monitors/{id}/unmute`: it takes no body.
 pub(super) async fn unmute_monitor(
-    State(s): State<AppState>,
+    State(s): State<MonitorRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<Monitor>, ApiError> {
-    let monitors = monitor_service(&s)?;
+    let monitors = monitor_service(&s.monitors)?;
     let monitor = detached(&s.tasks, async move { monitors.unmute(&id).await }).await?;
     Ok(Json(monitor))
-}
-
-// ------------------------------------------------------- a monitor's operation
-//
-// The operation a monitor runs when it alerts is the operations' (their
-// service and their lock); a monitor that cannot be read answers as it does
-// on the monitor routes, and nothing is written for it.
-
-/// `GET /v1/monitors/{id}/on-alert`: its operation, or `null`.
-pub(super) async fn get_monitor_on_alert(
-    State(s): State<AppState>,
-    ApiPath(id): ApiPath<String>,
-) -> Result<Json<Option<MonitorFollowUp>>, ApiError> {
-    monitor_service(&s)?;
-    Ok(Json(operations_of(&s).follow_up(&id).await?))
-}
-
-/// `PUT /v1/monitors/{id}/on-alert`: sets its operation and run cap.
-pub(super) async fn put_monitor_on_alert(
-    State(s): State<AppState>,
-    ApiPath(id): ApiPath<String>,
-    ApiBytes(body): ApiBytes,
-) -> Result<Json<MonitorFollowUp>, ApiError> {
-    monitor_service(&s)?;
-    let on_alert: OnAlert = read_body(&body, || {
-        ApiError::new(StatusCode::BAD_REQUEST, "invalid_on_alert", NOT_AN_ON_ALERT)
-    })?;
-    let ops = operations_of(&s);
-    let set = async move { ops.set_follow_up(&id, on_alert).await };
-    Ok(Json(detached(&s.tasks, set).await?))
-}
-
-/// `DELETE /v1/monitors/{id}/on-alert`: takes its operation off; one with
-/// none is not refused.
-pub(super) async fn delete_monitor_on_alert(
-    State(s): State<AppState>,
-    ApiPath(id): ApiPath<String>,
-) -> Result<StatusCode, ApiError> {
-    monitor_service(&s)?;
-    let ops = operations_of(&s);
-    detached(&s.tasks, async move { ops.remove_follow_up(&id).await }).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// `GET /v1/monitor-follow-ups`: every monitor's operation.
-pub(super) async fn list_monitor_follow_ups(
-    State(s): State<AppState>,
-) -> Result<Json<Vec<MonitorFollowUp>>, ApiError> {
-    monitor_service(&s)?;
-    Ok(Json(operations_of(&s).follow_ups().await?))
 }
 
 // ------------------------------------------------------------------ alerts
@@ -364,10 +328,10 @@ fn alert_params(uri: &Uri) -> Result<AlertParams, ApiError> {
 /// `GET /v1/alerts?state=open|recovered|all&monitor=&before=&limit=`:
 /// newest first.
 pub(super) async fn list_alerts(
-    State(s): State<AppState>,
+    State(s): State<MonitorRoutes>,
     uri: Uri,
 ) -> Result<Json<Vec<Alert>>, ApiError> {
-    let monitors = monitor_service(&s)?;
+    let monitors = monitor_service(&s.monitors)?;
     let params = alert_params(&uri)?;
     let query = AlertsQuery {
         state: params.state,
@@ -382,11 +346,11 @@ pub(super) async fn list_alerts(
 
 /// `POST /v1/alerts/{id}/mute` with `{"until": "<time>"}`, or `{}` for ever.
 pub(super) async fn mute_alert(
-    State(s): State<AppState>,
+    State(s): State<MonitorRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<Alert>, ApiError> {
-    let monitors = monitor_service(&s)?;
+    let monitors = monitor_service(&s.monitors)?;
     let id = alert_id(&id)?;
     let until = mute_body(&body)?;
     let alert = detached(
@@ -399,10 +363,10 @@ pub(super) async fn mute_alert(
 
 /// `POST /v1/alerts/{id}/unmute`: it takes no body.
 pub(super) async fn unmute_alert(
-    State(s): State<AppState>,
+    State(s): State<MonitorRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<Alert>, ApiError> {
-    let monitors = monitor_service(&s)?;
+    let monitors = monitor_service(&s.monitors)?;
     let id = alert_id(&id)?;
     let alert = detached(&s.tasks, async move { monitors.unmute_alert(id).await }).await?;
     Ok(Json(alert))
@@ -461,7 +425,7 @@ fn records_params(uri: &Uri) -> Result<RecordsParams, ApiError> {
 /// shape over every resource of it, and what it left out. It needs no
 /// monitor service: it reads the store and the manager.
 pub(super) async fn records_by_shape_route(
-    State(s): State<AppState>,
+    State(s): State<MonitorRoutes>,
     uri: Uri,
 ) -> Result<Json<ShapeRecords>, ApiError> {
     let params = records_params(&uri)?;

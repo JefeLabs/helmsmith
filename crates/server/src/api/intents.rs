@@ -1,9 +1,73 @@
-use super::*;
+use axum::extract::State;
+use axum::http::{StatusCode, Uri};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::ids::{IntentId, ItemId, QuestionId, RepoId};
+use helmsmith_protocol::intent::{
+    AgentDefaults, AnswerInput, CreateIntentRequest, EditItemRequest, Intent, IntentFilter,
+    IntentState, IntentVersion, ListIntentsQuery, Patch, ReviewAction, SetIntentProgramRequest,
+};
+use helmsmith_protocol::limits::LimitsStatus;
+use helmsmith_protocol::program::ProgramsStatus;
+
+use super::container_image::program_status;
+use super::http::{
+    detached, json_body, json_object, parse_cursor, path_id, query, ApiBytes, ApiError, ApiPath,
+    CursorKey, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
+};
+use crate::intents::{AgentDefaultsRequest, IntentService};
+use crate::limits::LimitsMonitor;
+use crate::plugins::PluginManager;
+use crate::programs::ProgramService;
+use crate::store::Store;
+use crate::tasks::TaskScope;
 
 // --------------------------------------------------------------- intents
 
+/// What the intents' routes use, with the agent defaults, the limits and
+/// the programs' status.
+#[derive(Clone)]
+pub struct IntentRoutes {
+    pub intents: IntentService,
+    pub limits: Option<LimitsMonitor>,
+    pub plugins: PluginManager,
+    pub programs: Option<ProgramService>,
+    pub store: Store,
+    pub tasks: TaskScope,
+}
+
+/// The intents' routes, the agent defaults', the limits' and the programs'.
+pub fn routes(state: IntentRoutes) -> Router {
+    Router::new()
+        .route("/v1/intents", post(create_intent).get(list_intents))
+        .route("/v1/intents/from-record", post(create_intent_from_record))
+        .route("/v1/intents/{id}", get(get_intent).patch(patch_intent))
+        .route("/v1/intents/{id}/versions", get(intent_versions))
+        .route(
+            "/v1/intents/{id}/questions/{qid}/answer",
+            post(answer_question),
+        )
+        .route("/v1/intents/{id}/polish/retry", post(retry_polish))
+        .route("/v1/intents/{id}/items/{iid}/accept", post(accept_item))
+        .route("/v1/intents/{id}/items/{iid}/drop", post(drop_item))
+        .route("/v1/intents/{id}/items/{iid}/edit", post(edit_item))
+        .route("/v1/intents/{id}/send", post(send_intent))
+        .route("/v1/intents/{id}/resolve", post(resolve_intent))
+        .route("/v1/intents/{id}/program", put(set_intent_program))
+        .route(
+            "/v1/settings/agent-defaults",
+            get(get_agent_defaults).put(put_agent_defaults),
+        )
+        .route("/v1/limits", get(get_limits))
+        .route("/v1/programs", get(get_programs))
+        .route("/v1/programs/check", post(check_programs))
+        .route("/v1/programs/{program}/try-again", post(try_again_program))
+        .with_state(state)
+}
+
 pub(super) async fn create_intent(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
     ApiBytes(body): ApiBytes,
 ) -> Result<(StatusCode, Json<Intent>), ApiError> {
     let req: CreateIntentRequest = json_body(&body)?;
@@ -41,7 +105,7 @@ impl From<crate::record_intent::FromRecordError> for ApiError {
 /// plugin command is run here.
 /// Detached, as every route that changes something.
 pub(super) async fn create_intent_from_record(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
     ApiBytes(body): ApiBytes,
 ) -> Result<(StatusCode, Json<Intent>), ApiError> {
     let req: helmsmith_protocol::intent::RecordIntentRequest =
@@ -57,7 +121,7 @@ pub(super) fn invalid(message: impl Into<String>) -> ApiError {
 }
 
 pub(super) async fn list_intents(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
     uri: Uri,
 ) -> Result<Json<Vec<Intent>>, ApiError> {
     let q: ListIntentsQuery = query(&uri)?;
@@ -97,7 +161,7 @@ pub(super) async fn list_intents(
 }
 
 pub(super) async fn get_intent(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<Intent>, ApiError> {
     let id: IntentId = path_id(&id, "intent")?;
@@ -105,7 +169,7 @@ pub(super) async fn get_intent(
 }
 
 pub(super) async fn intent_versions(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<Vec<IntentVersion>>, ApiError> {
     let id: IntentId = path_id(&id, "intent")?;
@@ -113,7 +177,7 @@ pub(super) async fn intent_versions(
 }
 
 pub(super) async fn patch_intent(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<Intent>, ApiError> {
@@ -123,7 +187,7 @@ pub(super) async fn patch_intent(
 }
 
 pub(super) async fn answer_question(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
     ApiPath((id, qid)): ApiPath<(String, String)>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<Intent>, ApiError> {
@@ -134,7 +198,7 @@ pub(super) async fn answer_question(
 }
 
 pub(super) async fn retry_polish(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<Intent>, ApiError> {
     let id: IntentId = path_id(&id, "intent")?;
@@ -142,7 +206,7 @@ pub(super) async fn retry_polish(
 }
 
 pub(super) async fn review_item(
-    s: AppState,
+    s: IntentRoutes,
     id: &str,
     iid: &str,
     action: ReviewAction,
@@ -153,21 +217,21 @@ pub(super) async fn review_item(
 }
 
 pub(super) async fn accept_item(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
     ApiPath((id, iid)): ApiPath<(String, String)>,
 ) -> Result<Json<Intent>, ApiError> {
     review_item(s, &id, &iid, ReviewAction::Accept).await
 }
 
 pub(super) async fn drop_item(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
     ApiPath((id, iid)): ApiPath<(String, String)>,
 ) -> Result<Json<Intent>, ApiError> {
     review_item(s, &id, &iid, ReviewAction::Drop).await
 }
 
 pub(super) async fn edit_item(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
     ApiPath((id, iid)): ApiPath<(String, String)>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<Intent>, ApiError> {
@@ -176,7 +240,7 @@ pub(super) async fn edit_item(
 }
 
 pub(super) async fn send_intent(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<Intent>, ApiError> {
     let id: IntentId = path_id(&id, "intent")?;
@@ -184,7 +248,7 @@ pub(super) async fn send_intent(
 }
 
 pub(super) async fn resolve_intent(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<Intent>, ApiError> {
     let id: IntentId = path_id(&id, "intent")?;
@@ -192,7 +256,7 @@ pub(super) async fn resolve_intent(
 }
 
 pub(super) async fn set_intent_program(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<Intent>, ApiError> {
@@ -201,62 +265,14 @@ pub(super) async fn set_intent_program(
     Ok(Json(s.intents.set_program(id, program).await?))
 }
 
-/// An idea action's body: none, or `{}`, is not acknowledged; a body that is
-/// not that JSON is the usual 400.
-pub(super) fn idea_action_body(body: &Bytes) -> Result<IdeaActionRequest, ApiError> {
-    if body.is_empty() {
-        Ok(IdeaActionRequest::default())
-    } else {
-        json_body(body)
-    }
-}
-
-/// An idea intent's "Open pull request", with an optional body (no body, or
-/// `{}`: not acknowledged). Detached inside `FeedbackService`, so a client that
-/// goes away does not stop a push or `gh` half-way.
-pub(super) async fn open_pull_request(
-    State(s): State<AppState>,
-    ApiPath(id): ApiPath<String>,
-    ApiBytes(body): ApiBytes,
-) -> Result<Json<Intent>, ApiError> {
-    let id: IntentId = path_id(&id, "intent")?;
-    let IdeaActionRequest {
-        public_acknowledged,
-    } = idea_action_body(&body)?;
-    Ok(Json(
-        s.feedback
-            .open_pull_request(id, public_acknowledged)
-            .await?,
-    ))
-}
-
-/// An idea intent's "Create implementation intent", with the same optional
-/// body as "Open pull request": 201 with the intent (also when it was made
-/// before). Detached inside `FeedbackService` like the other mutating routes.
-pub(super) async fn create_implementation_intent(
-    State(s): State<AppState>,
-    ApiPath(id): ApiPath<String>,
-    ApiBytes(body): ApiBytes,
-) -> Result<(StatusCode, Json<Intent>), ApiError> {
-    let id: IntentId = path_id(&id, "intent")?;
-    let IdeaActionRequest {
-        public_acknowledged,
-    } = idea_action_body(&body)?;
-    let intent = s
-        .feedback
-        .create_implementation_intent(id, public_acknowledged)
-        .await?;
-    Ok((StatusCode::CREATED, Json(intent)))
-}
-
 pub(super) async fn get_agent_defaults(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
 ) -> Result<Json<AgentDefaults>, ApiError> {
     Ok(Json(s.intents.agent_defaults().await?))
 }
 
 pub(super) async fn put_agent_defaults(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<AgentDefaults>, ApiError> {
     let request: AgentDefaultsRequest = json_body(&body)?;
@@ -267,7 +283,9 @@ pub(super) async fn put_agent_defaults(
 /// sample: `limits_updated` is not published for the machine's numbers
 /// moving, so this is where a client reads them. The daemon always connects
 /// a monitor; a router built without one (tests only) answers 503.
-pub(super) async fn get_limits(State(s): State<AppState>) -> Result<Json<LimitsStatus>, ApiError> {
+pub(super) async fn get_limits(
+    State(s): State<IntentRoutes>,
+) -> Result<Json<LimitsStatus>, ApiError> {
     let monitor = s.limits.as_ref().ok_or_else(|| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -278,31 +296,19 @@ pub(super) async fn get_limits(State(s): State<AppState>) -> Result<Json<LimitsS
     Ok(Json(monitor.status().await?))
 }
 
-/// The program status the daemon connects before it serves; a router built
-/// without one (tests only) answers 503.
-pub(super) fn program_status(s: &AppState) -> Result<ProgramService, ApiError> {
-    s.programs.clone().ok_or_else(|| {
-        ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "programs_unavailable",
-            "the program status is not connected",
-        )
-    })
-}
-
 /// Every program's status and git's, from the held answers: runs nothing.
 pub(super) async fn get_programs(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
 ) -> Result<Json<ProgramsStatus>, ApiError> {
-    Ok(Json(program_status(&s)?.status().await))
+    Ok(Json(program_status(&s.programs)?.status().await))
 }
 
 /// Checks every program and git, then answers the status. Detached: a client
 /// that gives up must not end the checks before their answers are kept.
 pub(super) async fn check_programs(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
 ) -> Result<Json<ProgramsStatus>, ApiError> {
-    let programs = program_status(&s)?;
+    let programs = program_status(&s.programs)?;
     detached(&s.tasks, async move {
         Ok::<_, ApiError>(programs.check().await)
     })
@@ -316,7 +322,7 @@ pub(super) async fn check_programs(
 /// sentence that never repeats the word. Detached, as the check is: a client
 /// that gives up must not leave the hold half changed.
 pub(super) async fn try_again_program(
-    State(s): State<AppState>,
+    State(s): State<IntentRoutes>,
     ApiPath(word): ApiPath<String>,
 ) -> Result<Json<ProgramsStatus>, ApiError> {
     let program = AgentProgram::from_adapter(&word).ok_or_else(|| {
@@ -326,7 +332,7 @@ pub(super) async fn try_again_program(
             "The program is claude_code, agy or codex.",
         )
     })?;
-    let programs = program_status(&s)?;
+    let programs = program_status(&s.programs)?;
     detached(&s.tasks, async move { programs.try_again(program).await })
         .await
         .map(Json)

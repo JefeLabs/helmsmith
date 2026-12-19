@@ -19,7 +19,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT_ENCODING, AUTHO
 use sha2::{Digest, Sha256};
 
 use crate::http::{self, denied, HttpPolicy};
-use crate::secrets::{Secret, SecretSource};
+use crate::secret_contract::{Secret, SecretSource};
 
 const MAX_LOG_BYTES: usize = 2 * 1024;
 /// Lines one call may log; the rest are dropped, so a plugin cannot flood the

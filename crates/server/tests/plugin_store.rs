@@ -8,7 +8,12 @@ use helmsmith_plugin_protocol::{
     Filter, Item, Manifest, ResourceDecl, SortDecl, SortDir, SyncPage,
 };
 use helmsmith_protocol::plugin::ItemsPage;
-use helmsmith_server::store::{Applied, ItemsQuery, PluginConfig, Store, StoreError, SyncState};
+use helmsmith_server::store::{
+    intents::IntentRows,
+    plugins::{Applied, ItemsQuery, PluginConfig, PluginRows, SyncState},
+    repos::RepoRows,
+    Store, StoreError,
+};
 use serde_json::{json, Value};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 use sqlx::{ConnectOptions, Connection};

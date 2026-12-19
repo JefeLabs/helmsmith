@@ -13,33 +13,15 @@ use std::path::{Component, Path, PathBuf};
 use helmsmith_protocol::agent::Isolation;
 use toml_edit::{Array, DocumentMut, Item, Table, TableLike};
 
-use super::profile::could_not_set_up;
 use super::rewrite::RewriteError;
 use crate::git;
-use crate::sandbox::{CopyGrant, SandboxRefusal, SandboxedAgent};
+use crate::sandbox::{could_not_set_up, grant_folder, CopyGrant, SandboxRefusal, SandboxedAgent};
 
 /// The folders box is given for a worktree agent's git folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitGrant {
     pub read: Vec<PathBuf>,
     pub write: Vec<PathBuf>,
-}
-
-/// The branch's own folder: its first two segments when the second is 8 hex
-/// digits and a name follows (`agent/1a2b3c4d/mercury` has
-/// `agent/1a2b3c4d`).
-#[must_use]
-pub fn grant_folder(branch: &str) -> Option<&str> {
-    let mut segments = branch.splitn(3, '/');
-    let first = segments.next()?;
-    let second = segments.next()?;
-    let name = segments.next()?;
-    let is_hex8 = second.len() == 8
-        && second
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    let usable = !matches!(first, "" | "." | "..") && !name.is_empty();
-    (is_hex8 && usable).then(|| &branch[..first.len() + 1 + second.len()])
 }
 
 /// The git folder and the branch's own ref folder and log folder: the part

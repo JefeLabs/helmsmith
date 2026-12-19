@@ -13,19 +13,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use helmsmith_plugin_host::CommandOverride;
-use helmsmith_protocol::agent::Isolation;
+use helmsmith_protocol::agent::{Isolation, REFUSES_FOR, USABLE_FOR};
 use helmsmith_protocol::sandbox::{self, SandboxKind, SandboxState, SandboxStatus};
 use tokio::time::Instant;
 
 use super::lookup::{SandboxFile, SandboxLookup};
 use super::machine::Machine;
-use super::{SandboxAdapter, SandboxAdapters, SandboxCode, SandboxRefusal, ToolAnswer};
+use super::{
+    SandboxAdapter, SandboxAdapters, SandboxCode, SandboxRefusal, ToolAnswer, SANDBOX_CHECK_FOR,
+};
 use crate::plugins::{IsolationProvider, PluginManager};
-use crate::programs::{REFUSES_FOR, USABLE_FOR};
+use crate::store::agents::AgentRows;
 use crate::store::Store;
-
-/// How long a tool's check may take before it is held as `unknown`.
-pub const SANDBOX_CHECK_FOR: Duration = Duration::from_secs(10);
 
 /// How long a tool's start sweep may take before it is dropped.
 pub const SANDBOX_SWEEP_FOR: Duration = Duration::from_secs(120);

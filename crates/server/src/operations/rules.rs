@@ -7,7 +7,7 @@ use helmsmith_plugin_protocol::{
 };
 use helmsmith_protocol::agent::{is_model_name, Isolation, INVALID_MODEL};
 use helmsmith_protocol::intent::AgentDefaults;
-use helmsmith_protocol::monitor::{Monitor, MonitorKind, MonitorTarget};
+use helmsmith_protocol::monitor::{Monitor, MonitorKind, MonitorTarget, Watched};
 use helmsmith_protocol::prompt_operation::{
     CapSetting, NewPromptOperation, OperationAppliesTo, OperationOutcome, OperationScope,
     OperationTarget, PromptOperation, PromptOperationOrigin, MAX_RECORD_CAP,
@@ -17,8 +17,8 @@ use helmsmith_protocol::text::hidden;
 
 use super::records::Source;
 use super::OperationError;
-use crate::monitors::Watched;
 use crate::plugins::DeclaredOperation;
+use crate::store::repos::RepoRows;
 use crate::store::Store;
 
 /// The most characters of an operation's label.

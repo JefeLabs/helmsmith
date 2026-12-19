@@ -8,13 +8,15 @@ use super::key_source::KeyTurn;
 use super::*;
 use crate::copy_settings::{gather_deny, Gathered, OtherCopy};
 use crate::events::DeltaItem;
-use crate::feedback::{readable_meta_repo, ReadMeta};
-use crate::harness::turn_settings::TurnSettingsFile;
-use crate::harness::{TurnCopies, TurnPlace};
-use crate::programs::{ProgramBinding, ProgramService, Unusable};
-use crate::sandbox::docker_sandboxes::others::inside_clone;
-use crate::sandbox::SandboxTurnEnd;
-use crate::store::{unit_of, NewMessage};
+use crate::harness::{ProgramBinding, TurnCopies, TurnPlace};
+use crate::hosts::meta::{readable_meta_repo, ReadMeta};
+use crate::paths::write_turn_settings;
+use crate::programs::{ProgramService, Unusable};
+use crate::sandbox::{inside_clone, SandboxTurnEnd};
+use crate::store::agents::AgentRows;
+use crate::store::messages::{MessageRows, NewMessage};
+use crate::store::repos::RepoRows;
+use crate::store::working_copies::{unit_of, WorkingCopyRows};
 use crate::working_copies::turn_folders;
 
 /// The line the turn's start carries for each copy in `Gathered::unread`.
@@ -599,11 +601,8 @@ impl AgentService {
         defaults: Option<String>,
     ) -> (Option<String>, bool) {
         let notes = &self.inner.model_notes;
-        let Some(own) = crate::harness::programs::read_model(own, "a turn", notes) else {
-            return (
-                crate::harness::programs::read_model(defaults, "a turn", notes),
-                false,
-            );
+        let Some(own) = crate::harness::read_model(own, "a turn", notes) else {
+            return (crate::harness::read_model(defaults, "a turn", notes), false);
         };
         let default = defaults
             .filter(|model| helmsmith_protocol::agent::is_model_name(model))
@@ -771,7 +770,7 @@ impl AgentService {
             return Ok(Ok(copies));
         }
         let dir = self.inner.paths.turn_settings_dir();
-        match TurnSettingsFile::write(&dir, &gathered.deny) {
+        match write_turn_settings(&dir, &gathered.deny) {
             Ok(file) => {
                 copies.settings_file = Some(file.path().to_owned());
                 copies.keep = Some(Arc::new(file));

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use async_trait::async_trait;
 use chrono::{DateTime, TimeDelta, Utc};
 use helmsmith_plugin_protocol::{
     unix_secs, Condition, FieldType, Filter, IndexValue, Item, Manifest, ResourceDecl, SortDir,
@@ -934,11 +935,290 @@ fn fts5_literal_phrase(q: &str) -> String {
     out
 }
 
-impl Store {
+/// The store's plugin configuration, sync state and resource item queries.
+#[async_trait]
+pub trait PluginRows {
     /// # Errors
     ///
     /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn plugin_config(&self, id: &str) -> Result<Option<PluginConfig>, StoreError> {
+    async fn plugin_config(&self, id: &str) -> Result<Option<PluginConfig>, StoreError>;
+
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    async fn set_plugin_config(&self, id: &str, cfg: &PluginConfig) -> Result<(), StoreError>;
+
+    /// Replaces the plugin's configuration with `cfg`, bumps `config_epoch` in
+    /// the state database, and drops all of its sync state (cursors, listings,
+    /// due times) in the cache database. Its items stay.
+    ///
+    /// If the process crashes after updating `plugin_config` and before
+    /// deleting `resource_sync`, the bumped `config_epoch` causes
+    /// [`Store::sync_state`] to treat any leftover stale sync rows as absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    async fn reset_plugin_state(&self, id: &str, cfg: &PluginConfig) -> Result<(), StoreError>;
+
+    /// The saved state, or the default when the resource never ran (or when its
+    /// `config_epoch` predates the plugin's current configuration epoch).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn sync_state(&self, id: &str, resource: &str) -> Result<SyncState, StoreError>;
+
+    /// Writes `s`, except `schema`: the stored one stays as it is (unless the
+    /// stored row belongs to a previous `config_epoch`, in which case it is
+    /// cleared).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn save_sync_state(
+        &self,
+        id: &str,
+        resource: &str,
+        s: &SyncState,
+    ) -> Result<(), StoreError>;
+
+    /// One transaction: upserts, deletes, the new cursor and the listing
+    /// state that goes with it (`listing_id`, `listing_from_start`, stored as
+    /// given). The counts it returns are of rows that changed. An unchanged
+    /// row still takes the new `run_id` (so `delete_unseen` keeps it) but
+    /// keeps its `synced_at` and its value rows. A changed one gets the value
+    /// rows `manifest` indexes for it in place of its old ones, and `at` as
+    /// its `synced_at`. A deleted one takes its value rows with it, and its
+    /// children in `manifest`'s other resources, and theirs; the counts are
+    /// of this resource's rows only. Each other resource that loses a row
+    /// that way has its listing restarted in the same transaction: its cursor
+    /// and its listing are dropped and it is due at `at`, so that a plugin
+    /// which lists only what changed since a mark in its cursor lists a
+    /// returning parent's children in full. The page is assumed validated by
+    /// the runtime.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    #[allow(clippy::too_many_arguments)]
+    async fn apply_page(
+        &self,
+        id: &str,
+        resource: &str,
+        run_id: &str,
+        page: &SyncPage,
+        at: DateTime<Utc>,
+        listing_id: Option<&str>,
+        listing_from_start: bool,
+        manifest: &Manifest,
+    ) -> Result<Applied, StoreError>;
+
+    /// One transaction: removes the resource's rows that the listing
+    /// `listing_id` did not touch, each as a delete of [`Store::apply_page`]
+    /// removes it, with its value rows and its children, and restarts the
+    /// listing of each other resource that lost a row, due at `at`, as
+    /// `apply_page` does. Nothing is upserted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    async fn delete_unseen(
+        &self,
+        id: &str,
+        resource: &str,
+        listing_id: &str,
+        at: DateTime<Utc>,
+        manifest: &Manifest,
+    ) -> Result<Applied, StoreError>;
+
+    /// Rewrites every value row of the resource from its stored items, in
+    /// batches of 500, each batch one transaction of one delete and as few
+    /// inserts as SQLite's limit on bound values allows. Returns the items
+    /// read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    async fn rebuild_values(&self, id: &str, decl: &ResourceDecl) -> Result<u64, StoreError>;
+
+    /// Forgets the cursor and the listing, makes the resource due at `now`, and
+    /// records `fingerprint` in `resource_sync.schema`. One statement.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn restart_listing(
+        &self,
+        id: &str,
+        resource: &str,
+        fingerprint: &str,
+        now: DateTime<Utc>,
+    ) -> Result<(), StoreError>;
+
+    /// Writes `schema` as the resource's stored fingerprint and nothing else:
+    /// its cursor, its listing, its due time and its failures stay. A resource
+    /// with no row gets one, of the plugin's current configuration epoch, that
+    /// holds only the schema; a row of an older epoch keeps its epoch, so it
+    /// still reads as absent, as every row of that epoch does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn record_schema(&self, id: &str, resource: &str, schema: &str)
+        -> Result<(), StoreError>;
+
+    /// The stored overrides of plugin `id`, as written; `None` when it has
+    /// none. The text is not parsed here.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on a read failure.
+    async fn plugin_vocabulary(&self, id: &str) -> Result<Option<String>, StoreError>;
+
+    /// Replaces them with `overrides_json` (written at `at`), or removes the
+    /// row for `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on a write failure.
+    async fn set_plugin_vocabulary(
+        &self,
+        id: &str,
+        overrides_json: Option<&str>,
+        at: DateTime<Utc>,
+    ) -> Result<(), StoreError>;
+
+    /// Removes the resource's items, their value rows and its sync state;
+    /// returns the item count removed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    async fn delete_resource(&self, id: &str, resource: &str) -> Result<u32, StoreError>;
+
+    /// One page of the items of `decl`'s resource, ordered by the sort
+    /// value, then by id; items without a value come last in both
+    /// directions. A title compares ignoring case; a text, enum, link or
+    /// ref field by its lower-cased copy; a number, bool or datetime field
+    /// by its number; `updated_at` by `source_updated_at`.
+    ///
+    /// Every condition of the filter, the parent and `q` must hold, and an
+    /// item without a value for a field matches no condition on it. A time
+    /// condition's `after` keeps what is at or after its instant and
+    /// `before` what is strictly before it; `older_than = S` is before
+    /// `now - S`, and `newer_than = S` at or after it.
+    ///
+    /// The statement takes every value from the request as a bind; the
+    /// field keys it binds are the manifest's. It finds the page's ids
+    /// from the columns before `fields_json`, so that no JSON is read but
+    /// the page's own.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::BadCursor`] for an `after` that this store did not
+    /// make for this query: the same plugin, resource, sort, direction,
+    /// filter, parent and `q`. [`StoreError::BadQuery`] for a sort,
+    /// condition or parent that `decl` does not allow.
+    async fn list_items(
+        &self,
+        id: &str,
+        decl: &ResourceDecl,
+        query: &ItemsQuery<'_>,
+        now: DateTime<Utc>,
+    ) -> Result<ItemsPage, StoreError>;
+
+    /// How many records of `resource` match `filter` (`None` or an empty
+    /// filter: all), at `now`. It reads the conditions as the listing does.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::BadQuery`] for a condition `decl` does not allow;
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn count_matching(
+        &self,
+        id: &str,
+        decl: &ResourceDecl,
+        filter: Option<&Filter>,
+        now: DateTime<Utc>,
+    ) -> Result<u64, StoreError>;
+
+    /// How many items `list_items` would page through for `query` (its
+    /// `limit` and `after` are not read).
+    ///
+    /// # Errors
+    ///
+    /// As `list_items`.
+    async fn count_listing(
+        &self,
+        id: &str,
+        decl: &ResourceDecl,
+        query: &ItemsQuery<'_>,
+        now: DateTime<Utc>,
+    ) -> Result<u64, StoreError>;
+
+    /// Of `ids`, those that still match `filter` (and exist), in `ids`'
+    /// order. It is how an alert's record is asked about.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::BadQuery`] for more than 500 ids or a condition `decl`
+    /// does not allow; [`StoreError::Sqlx`] on a database failure.
+    async fn matching_among(
+        &self,
+        id: &str,
+        decl: &ResourceDecl,
+        filter: Option<&Filter>,
+        ids: &[String],
+        now: DateTime<Utc>,
+    ) -> Result<Vec<String>, StoreError>;
+
+    /// The stored item of `resource` whose id is exactly `item_id`, or
+    /// `None`. The three are compared whole, byte for byte, and passed to
+    /// SQL only as binds: an id names no other plugin's or resource's item,
+    /// whatever it holds (`..`, `%`, `/`, a NUL).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn get_item(
+        &self,
+        id: &str,
+        resource: &str,
+        item_id: &str,
+    ) -> Result<Option<ResourceItem>, StoreError>;
+
+    /// The distinct `text` values of the field `field` of `resource`, a
+    /// tag at a time, in `text_fold` order (ties by `text`), at most
+    /// `limit`; the bool says there are more.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on read failure.
+    async fn distinct_values(
+        &self,
+        id: &str,
+        resource: &str,
+        field: &str,
+        limit: u32,
+    ) -> Result<(Vec<String>, bool), StoreError>;
+
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn count_items(&self, id: &str, resource: &str) -> Result<u64, StoreError>;
+
+    /// Resource kinds the store holds items or sync state for, sorted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on read failure.
+    async fn known_resources(&self, id: &str) -> Result<Vec<String>, StoreError>;
+}
+
+#[async_trait]
+impl PluginRows for Store {
+    async fn plugin_config(&self, id: &str) -> Result<Option<PluginConfig>, StoreError> {
         let row =
             sqlx::query("SELECT enabled, settings_json FROM plugin_config WHERE plugin_id = ?")
                 .bind(id)
@@ -953,10 +1233,7 @@ impl Store {
         .transpose()
     }
 
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn set_plugin_config(&self, id: &str, cfg: &PluginConfig) -> Result<(), StoreError> {
+    async fn set_plugin_config(&self, id: &str, cfg: &PluginConfig) -> Result<(), StoreError> {
         sqlx::query(
             "INSERT INTO plugin_config (plugin_id, enabled, settings_json) VALUES (?, ?, ?) \
              ON CONFLICT (plugin_id) DO UPDATE SET enabled = excluded.enabled, \
@@ -970,27 +1247,7 @@ impl Store {
         Ok(())
     }
 
-    async fn plugin_config_epoch(&self, id: &str) -> Result<i64, StoreError> {
-        let epoch: Option<i64> =
-            sqlx::query_scalar("SELECT config_epoch FROM plugin_config WHERE plugin_id = ?")
-                .bind(id)
-                .fetch_optional(self.state.reader())
-                .await?;
-        Ok(epoch.unwrap_or(0))
-    }
-
-    /// Replaces the plugin's configuration with `cfg`, bumps `config_epoch` in
-    /// the state database, and drops all of its sync state (cursors, listings,
-    /// due times) in the cache database. Its items stay.
-    ///
-    /// If the process crashes after updating `plugin_config` and before
-    /// deleting `resource_sync`, the bumped `config_epoch` causes
-    /// [`Store::sync_state`] to treat any leftover stale sync rows as absent.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn reset_plugin_state(&self, id: &str, cfg: &PluginConfig) -> Result<(), StoreError> {
+    async fn reset_plugin_state(&self, id: &str, cfg: &PluginConfig) -> Result<(), StoreError> {
         let settings = serde_json::to_string(&cfg.settings).map_err(corrupt)?;
         let mut state_tx = self.state.begin_write().await?;
         sqlx::query(
@@ -1016,13 +1273,7 @@ impl Store {
         Ok(())
     }
 
-    /// The saved state, or the default when the resource never ran (or when its
-    /// `config_epoch` predates the plugin's current configuration epoch).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn sync_state(&self, id: &str, resource: &str) -> Result<SyncState, StoreError> {
+    async fn sync_state(&self, id: &str, resource: &str) -> Result<SyncState, StoreError> {
         let epoch = self.plugin_config_epoch(id).await?;
         let row = sqlx::query("SELECT * FROM resource_sync WHERE plugin_id = ? AND resource = ?")
             .bind(id)
@@ -1055,14 +1306,7 @@ impl Store {
         .map(Option::unwrap_or_default)
     }
 
-    /// Writes `s`, except `schema`: the stored one stays as it is (unless the
-    /// stored row belongs to a previous `config_epoch`, in which case it is
-    /// cleared).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn save_sync_state(
+    async fn save_sync_state(
         &self,
         id: &str,
         resource: &str,
@@ -1098,26 +1342,7 @@ impl Store {
         Ok(())
     }
 
-    /// One transaction: upserts, deletes, the new cursor and the listing
-    /// state that goes with it (`listing_id`, `listing_from_start`, stored as
-    /// given). The counts it returns are of rows that changed. An unchanged
-    /// row still takes the new `run_id` (so `delete_unseen` keeps it) but
-    /// keeps its `synced_at` and its value rows. A changed one gets the value
-    /// rows `manifest` indexes for it in place of its old ones, and `at` as
-    /// its `synced_at`. A deleted one takes its value rows with it, and its
-    /// children in `manifest`'s other resources, and theirs; the counts are
-    /// of this resource's rows only. Each other resource that loses a row
-    /// that way has its listing restarted in the same transaction: its cursor
-    /// and its listing are dropped and it is due at `at`, so that a plugin
-    /// which lists only what changed since a mark in its cursor lists a
-    /// returning parent's children in full. The page is assumed validated by
-    /// the runtime.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn apply_page(
+    async fn apply_page(
         &self,
         id: &str,
         resource: &str,
@@ -1173,16 +1398,7 @@ impl Store {
         })
     }
 
-    /// One transaction: removes the resource's rows that the listing
-    /// `listing_id` did not touch, each as a delete of [`Store::apply_page`]
-    /// removes it, with its value rows and its children, and restarts the
-    /// listing of each other resource that lost a row, due at `at`, as
-    /// `apply_page` does. Nothing is upserted.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn delete_unseen(
+    async fn delete_unseen(
         &self,
         id: &str,
         resource: &str,
@@ -1210,15 +1426,7 @@ impl Store {
         })
     }
 
-    /// Rewrites every value row of the resource from its stored items, in
-    /// batches of 500, each batch one transaction of one delete and as few
-    /// inserts as SQLite's limit on bound values allows. Returns the items
-    /// read.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn rebuild_values(&self, id: &str, decl: &ResourceDecl) -> Result<u64, StoreError> {
+    async fn rebuild_values(&self, id: &str, decl: &ResourceDecl) -> Result<u64, StoreError> {
         let mut read = 0u64;
         // Item ids are never empty (the contract refuses one), so every id
         // sorts after the first batch's "".
@@ -1254,13 +1462,7 @@ impl Store {
         }
     }
 
-    /// Forgets the cursor and the listing, makes the resource due at `now`, and
-    /// records `fingerprint` in `resource_sync.schema`. One statement.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn restart_listing(
+    async fn restart_listing(
         &self,
         id: &str,
         resource: &str,
@@ -1296,16 +1498,7 @@ impl Store {
         Ok(())
     }
 
-    /// Writes `schema` as the resource's stored fingerprint and nothing else:
-    /// its cursor, its listing, its due time and its failures stay. A resource
-    /// with no row gets one, of the plugin's current configuration epoch, that
-    /// holds only the schema; a row of an older epoch keeps its epoch, so it
-    /// still reads as absent, as every row of that epoch does.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn record_schema(
+    async fn record_schema(
         &self,
         id: &str,
         resource: &str,
@@ -1326,13 +1519,7 @@ impl Store {
         Ok(())
     }
 
-    /// The stored overrides of plugin `id`, as written; `None` when it has
-    /// none. The text is not parsed here.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on a read failure.
-    pub async fn plugin_vocabulary(&self, id: &str) -> Result<Option<String>, StoreError> {
+    async fn plugin_vocabulary(&self, id: &str) -> Result<Option<String>, StoreError> {
         let row: Option<String> =
             sqlx::query_scalar("SELECT overrides_json FROM plugin_vocabulary WHERE plugin_id = ?")
                 .bind(id)
@@ -1341,13 +1528,7 @@ impl Store {
         Ok(row)
     }
 
-    /// Replaces them with `overrides_json` (written at `at`), or removes the
-    /// row for `None`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on a write failure.
-    pub async fn set_plugin_vocabulary(
+    async fn set_plugin_vocabulary(
         &self,
         id: &str,
         overrides_json: Option<&str>,
@@ -1377,13 +1558,7 @@ impl Store {
         Ok(())
     }
 
-    /// Removes the resource's items, their value rows and its sync state;
-    /// returns the item count removed.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn delete_resource(&self, id: &str, resource: &str) -> Result<u32, StoreError> {
+    async fn delete_resource(&self, id: &str, resource: &str) -> Result<u32, StoreError> {
         let mut tx = self.cache.begin_write().await?;
         let n = sqlx::query("DELETE FROM resource_items WHERE plugin_id = ? AND resource = ?")
             .bind(id)
@@ -1405,30 +1580,7 @@ impl Store {
         u32::try_from(n).map_err(corrupt)
     }
 
-    /// One page of the items of `decl`'s resource, ordered by the sort
-    /// value, then by id; items without a value come last in both
-    /// directions. A title compares ignoring case; a text, enum, link or
-    /// ref field by its lower-cased copy; a number, bool or datetime field
-    /// by its number; `updated_at` by `source_updated_at`.
-    ///
-    /// Every condition of the filter, the parent and `q` must hold, and an
-    /// item without a value for a field matches no condition on it. A time
-    /// condition's `after` keeps what is at or after its instant and
-    /// `before` what is strictly before it; `older_than = S` is before
-    /// `now - S`, and `newer_than = S` at or after it.
-    ///
-    /// The statement takes every value from the request as a bind; the
-    /// field keys it binds are the manifest's. It finds the page's ids
-    /// from the columns before `fields_json`, so that no JSON is read but
-    /// the page's own.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::BadCursor`] for an `after` that this store did not
-    /// make for this query: the same plugin, resource, sort, direction,
-    /// filter, parent and `q`. [`StoreError::BadQuery`] for a sort,
-    /// condition or parent that `decl` does not allow.
-    pub async fn list_items(
+    async fn list_items(
         &self,
         id: &str,
         decl: &ResourceDecl,
@@ -1541,14 +1693,7 @@ impl Store {
         Ok(ItemsPage { items, next })
     }
 
-    /// How many records of `resource` match `filter` (`None` or an empty
-    /// filter: all), at `now`. It reads the conditions as the listing does.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::BadQuery`] for a condition `decl` does not allow;
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn count_matching(
+    async fn count_matching(
         &self,
         id: &str,
         decl: &ResourceDecl,
@@ -1566,13 +1711,7 @@ impl Store {
         u64::try_from(n).map_err(corrupt)
     }
 
-    /// How many items `list_items` would page through for `query` (its
-    /// `limit` and `after` are not read).
-    ///
-    /// # Errors
-    ///
-    /// As `list_items`.
-    pub async fn count_listing(
+    async fn count_listing(
         &self,
         id: &str,
         decl: &ResourceDecl,
@@ -1602,14 +1741,7 @@ impl Store {
         u64::try_from(n).map_err(corrupt)
     }
 
-    /// Of `ids`, those that still match `filter` (and exist), in `ids`'
-    /// order. It is how an alert's record is asked about.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::BadQuery`] for more than 500 ids or a condition `decl`
-    /// does not allow; [`StoreError::Sqlx`] on a database failure.
-    pub async fn matching_among(
+    async fn matching_among(
         &self,
         id: &str,
         decl: &ResourceDecl,
@@ -1648,15 +1780,7 @@ impl Store {
             .collect())
     }
 
-    /// The stored item of `resource` whose id is exactly `item_id`, or
-    /// `None`. The three are compared whole, byte for byte, and passed to
-    /// SQL only as binds: an id names no other plugin's or resource's item,
-    /// whatever it holds (`..`, `%`, `/`, a NUL).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn get_item(
+    async fn get_item(
         &self,
         id: &str,
         resource: &str,
@@ -1674,14 +1798,7 @@ impl Store {
         row.as_ref().map(resource_item_from_row).transpose()
     }
 
-    /// The distinct `text` values of the field `field` of `resource`, a
-    /// tag at a time, in `text_fold` order (ties by `text`), at most
-    /// `limit`; the bool says there are more.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on read failure.
-    pub async fn distinct_values(
+    async fn distinct_values(
         &self,
         id: &str,
         resource: &str,
@@ -1708,10 +1825,7 @@ impl Store {
         Ok((values, more))
     }
 
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn count_items(&self, id: &str, resource: &str) -> Result<u64, StoreError> {
+    async fn count_items(&self, id: &str, resource: &str) -> Result<u64, StoreError> {
         let n: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM resource_items WHERE plugin_id = ? AND resource = ?",
         )
@@ -1722,12 +1836,7 @@ impl Store {
         u64::try_from(n).map_err(corrupt)
     }
 
-    /// Resource kinds the store holds items or sync state for, sorted.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on read failure.
-    pub async fn known_resources(&self, id: &str) -> Result<Vec<String>, StoreError> {
+    async fn known_resources(&self, id: &str) -> Result<Vec<String>, StoreError> {
         let epoch = self.plugin_config_epoch(id).await?;
         Ok(sqlx::query_scalar(
             "SELECT resource FROM resource_items WHERE plugin_id = ?1 \
@@ -1738,5 +1847,16 @@ impl Store {
         .bind(epoch)
         .fetch_all(self.cache.reader())
         .await?)
+    }
+}
+
+impl Store {
+    async fn plugin_config_epoch(&self, id: &str) -> Result<i64, StoreError> {
+        let epoch: Option<i64> =
+            sqlx::query_scalar("SELECT config_epoch FROM plugin_config WHERE plugin_id = ?")
+                .bind(id)
+                .fetch_optional(self.state.reader())
+                .await?;
+        Ok(epoch.unwrap_or(0))
     }
 }

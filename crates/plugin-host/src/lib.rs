@@ -8,11 +8,13 @@
 //! The plugin host also installs mise when an install finds none.
 
 mod commands;
+pub mod env_lists;
 mod http;
 mod icon;
 mod linked;
 mod mise;
 mod runtime;
+pub mod secret_contract;
 mod secrets;
 mod services;
 mod wasm;
@@ -24,6 +26,8 @@ pub use commands::{
     CommandRunError, CommandState, InstallError, Installed, MissingReason, OverrideTo,
     ProviderAnswer, MISE_INSTALL_URL,
 };
+pub use env_lists::NO_AUTO_INSTALL;
+pub use env_lists::PLATFORM_ENV_ALLOWLIST;
 pub use http::HttpPolicy;
 pub use linked::{LinkedRuntime, MAX_ABANDONED};
 pub use mise::{
@@ -31,12 +35,11 @@ pub use mise::{
     MISE_DOWNLOAD_BASE, MISE_PLACE, MISE_RELEASES, MISE_VERSION,
 };
 pub use runtime::{CallError, LoadError, PluginRuntime};
-pub use secrets::NO_AUTO_INSTALL;
-pub use secrets::{
-    secret_from_argv, Secret, SecretError, SecretSource, StaticSecrets, Unresolved,
-    NOTHING_CONFIGURED, NOT_RESOLVED,
+pub use secret_contract::{
+    Secret, SecretError, SecretSource, Unresolved, NOTHING_CONFIGURED, NOT_RESOLVED,
 };
-pub use secrets::{BASE_ENV_ALLOWLIST, PLATFORM_ENV_ALLOWLIST};
+pub use secrets::BASE_ENV_ALLOWLIST;
+pub use secrets::{secret_from_argv, StaticSecrets};
 pub use services::{
     CallCancel, CallHandle, CallPurpose, HostServices, PlannedTarget, SendHandle, ServicesError,
 };

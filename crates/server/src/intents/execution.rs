@@ -1,8 +1,11 @@
 use super::polish::folder_names;
 use super::*;
-use crate::feedback::ReadMeta;
+use crate::hosts::meta::{readable_meta_repo, ReadMeta};
 use crate::service::{SetPlan, StartGate};
-use crate::store::ReadableRepos;
+use crate::store::agents::AgentRows;
+use crate::store::intents::IntentRows;
+use crate::store::repos::{ReadableRepos, RepoRows};
+use crate::store::working_copies::WorkingCopyRows;
 use crate::working_copies::{gets_set, unit_branch, SetCode, SetRefusal};
 
 impl IntentService {
@@ -181,7 +184,7 @@ impl IntentService {
         }
         let store = &self.inner.store;
         let read = store.readable_repos().await?;
-        let meta = crate::feedback::readable_meta_repo(store, &read).await?;
+        let meta = readable_meta_repo(store, &read).await?;
         let repos = FloorRepos::of(&read, meta);
         open.retain(|intent| !waits_for_a_low_disk(intent, &repos, low, isolation));
         Ok(())
@@ -1049,7 +1052,9 @@ pub(crate) async fn close_after_turn(
 /// refusal is an error, logged by its class.
 fn log_close_refused(id: AgentId, refused: &ServiceError) {
     match refused {
-        ServiceError::Container(r) if r.code == crate::service::ContainerCode::UndeliveredWork => {
+        ServiceError::Container(r)
+            if r.code == helmsmith_protocol::agent::ContainerCode::UndeliveredWork =>
+        {
             // The refusal also answers an engine that could not say; the log
             // says only what is known: the close was refused, and its code.
             tracing::warn!(agent_id = %id, code = r.code.code(), "the close of the agent of a failed start was refused; it stays open");
@@ -1165,6 +1170,8 @@ pub(super) fn state_text(actual: &IntentState, phase: &Option<Phase>) -> String 
 
 #[cfg(test)]
 mod tests {
+    use helmsmith_protocol::agent::BRANCH_SUFFIX_HEX;
+
     use super::*;
 
     #[test]

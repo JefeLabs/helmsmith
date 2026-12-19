@@ -1,12 +1,12 @@
 use helmsmith_protocol::agent::{
-    EFFORT_UNSUPPORTED, INVALID_MODEL, MODE_UNAVAILABLE, MODE_UNSUPPORTED,
+    ContainerRefusal, EFFORT_UNSUPPORTED, INVALID_MODEL, MODE_UNAVAILABLE, MODE_UNSUPPORTED,
 };
 use helmsmith_protocol::program::HoldReason;
 
-use super::containers::ContainerRefusal;
 use super::*;
 use crate::agent_files::FilesRefusal;
-use crate::hosts::{CloneRefusal, HostRefusal};
+use crate::api::http::ApiError;
+use crate::hosts::{CloneRefusal, HostRefusal, RepositoryError};
 use crate::program_hold::hold_sentence;
 use crate::programs::NotAdmitted;
 use crate::secrets::PUSH_CREDENTIAL_COULD_NOT;
@@ -174,6 +174,12 @@ pub(crate) fn refusal_sentence(program: AgentProgram, refused: NotAdmitted) -> S
     }
 }
 
+/// A refusal code's status number as the answer's status. No code gives a
+/// number that is not a status; one would be answered as 500.
+fn status_of(status: u16) -> StatusCode {
+    StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
 impl ServiceError {
     /// The error as the daemon's log gives it: its message, but for
     /// `AgentEnvUnresolved` only its class, `the agent's environment could
@@ -244,8 +250,8 @@ impl ServiceError {
             }
             Self::ProgramUnavailable(_) => (S::CONFLICT, "program_unavailable"),
             Self::ProgramHeld(_) => (S::CONFLICT, "program_held"),
-            Self::Container(r) => (r.code.status(), r.code.code()),
-            Self::Sandbox(r) => (r.code.status(), r.code.code()),
+            Self::Container(r) => (status_of(r.code.status()), r.code.code()),
+            Self::Sandbox(r) => (status_of(r.code.status()), r.code.code()),
             Self::Host(r) => (r.code.status(), r.code.code()),
             Self::Clone(r) => (r.code.status(), r.code.code()),
             Self::Set(r) => (r.code.status(), r.code.code()),
@@ -279,6 +285,204 @@ impl ServiceError {
             Self::ModeUnavailable => (S::CONFLICT, "mode_unavailable"),
             Self::InvalidModel => (S::BAD_REQUEST, "invalid_model"),
             Self::EffortUnsupported => (S::BAD_REQUEST, "effort_unsupported"),
+        }
+    }
+}
+
+/// A repository's error as the variant of the same name: the same text, status
+/// and code.
+impl From<RepositoryError> for ServiceError {
+    fn from(e: RepositoryError) -> Self {
+        match e {
+            RepositoryError::RepoNotFound => Self::RepoNotFound,
+            RepositoryError::AgentNotFound => Self::AgentNotFound,
+            RepositoryError::RepoInUse => Self::RepoInUse,
+            RepositoryError::RepoOverlaps => Self::RepoOverlaps,
+            RepositoryError::FeedbackIntentsOpen => Self::FeedbackIntentsOpen,
+            RepositoryError::Git(e) => Self::Git(e),
+            RepositoryError::Store(e) => Self::Store(e),
+            RepositoryError::Host(r) => Self::Host(r),
+            RepositoryError::Clone(r) => Self::Clone(r),
+            RepositoryError::Sandbox(r) => Self::Sandbox(r),
+        }
+    }
+}
+
+impl From<ServiceError> for ApiError {
+    fn from(e: ServiceError) -> Self {
+        let (status, code) = e.status_and_code();
+        if status.is_server_error() {
+            tracing::error!("request failed: {}", e.logged());
+        }
+        Self::new(status, code, e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hosts::{CloneCode, HostCode};
+
+    #[test]
+    fn a_repository_error_reads_as_before() {
+        let refused = |sentence: &str| SandboxRefusal {
+            code: SandboxCode::FolderRefused,
+            sentence: sentence.to_owned(),
+        };
+        use StatusCode as S;
+        let cases = [
+            (
+                RepositoryError::RepoNotFound,
+                "repo not found",
+                (S::NOT_FOUND, "repo_not_found"),
+            ),
+            (
+                RepositoryError::AgentNotFound,
+                "agent not found",
+                (S::NOT_FOUND, "agent_not_found"),
+            ),
+            (
+                RepositoryError::RepoInUse,
+                "this repository is in use by an agent that is not closed or an intent that is not resolved",
+                (S::CONFLICT, "repo_in_use"),
+            ),
+            (
+                RepositoryError::RepoOverlaps,
+                "the folder overlaps another repository of this daemon, or the daemon's home",
+                (S::CONFLICT, "repo_overlaps"),
+            ),
+            (
+                RepositoryError::FeedbackIntentsOpen,
+                "this repository has feedback intents that are not resolved",
+                (S::CONFLICT, "repo_has_feedback_intents"),
+            ),
+            (
+                RepositoryError::Git(GitError::NotAGitRepo),
+                "git: not a git repository",
+                (S::BAD_REQUEST, "not_a_git_repo"),
+            ),
+            (
+                RepositoryError::Store(StoreError::DuplicateRepoPath),
+                "store: a repo with this path already exists",
+                (S::CONFLICT, "repo_exists"),
+            ),
+            (
+                RepositoryError::Host(HostRefusal::new(HostCode::NoBranch, "No branch.")),
+                "No branch.",
+                (S::CONFLICT, "no_branch"),
+            ),
+            (
+                RepositoryError::Clone(CloneRefusal::new(
+                    CloneCode::CloneInProgress,
+                    "A clone is running.",
+                )),
+                "A clone is running.",
+                (S::CONFLICT, "clone_in_progress"),
+            ),
+            (
+                RepositoryError::Sandbox(refused("Choose another folder.")),
+                "Choose another folder.",
+                (S::CONFLICT, "sandbox_folder_refused"),
+            ),
+        ];
+        for (repository, text, answer) in cases {
+            assert_eq!(repository.code(), answer.1, "{text}");
+            let error = ServiceError::from(repository);
+            assert_eq!(error.to_string(), text);
+            assert_eq!(error.status_and_code(), answer, "{text}");
+        }
+    }
+
+    /// How many variants `GitError` has; [`git_ordinal`] numbers them.
+    const GIT_ERRORS: usize = 18;
+
+    /// A number of its own for each `GitError` variant. The match has no
+    /// wildcard, so a new variant does not build until it is numbered here,
+    /// [`GIT_ERRORS`] is raised, and [`every_git_error`] makes one.
+    fn git_ordinal(error: &GitError) -> usize {
+        match error {
+            GitError::PathNotFound(_) => 0,
+            GitError::NotAGitRepo => 1,
+            GitError::BareRepo => 2,
+            GitError::NoDefaultBranch => 3,
+            GitError::BranchExists(_) => 4,
+            GitError::BranchMissing => 5,
+            GitError::WorktreeExists(_) => 6,
+            GitError::Command { .. } => 7,
+            GitError::Failed { .. } => 8,
+            GitError::UnsafeArgument => 9,
+            GitError::TimedOut => 10,
+            GitError::NotInstalled => 11,
+            GitError::IdentityMissing => 12,
+            GitError::FolderNotEmpty(_) => 13,
+            GitError::NotRepoRoot => 14,
+            GitError::Io(_) => 15,
+            GitError::NotFetched => 16,
+            GitError::NotSafe => 17,
+        }
+    }
+
+    /// One `GitError` of every variant.
+    fn every_git_error() -> Vec<GitError> {
+        use std::path::PathBuf;
+        vec![
+            GitError::PathNotFound(PathBuf::from("/path/to/a")),
+            GitError::NotAGitRepo,
+            GitError::BareRepo,
+            GitError::NoDefaultBranch,
+            GitError::BranchExists("intent/a".to_owned()),
+            GitError::BranchMissing,
+            GitError::WorktreeExists(PathBuf::from("/path/to/a")),
+            GitError::Command {
+                stderr: "made up".to_owned(),
+            },
+            GitError::Failed { status: Some(1) },
+            GitError::UnsafeArgument,
+            GitError::TimedOut,
+            GitError::NotInstalled,
+            GitError::IdentityMissing,
+            GitError::FolderNotEmpty(PathBuf::from("/path/to/a")),
+            GitError::NotRepoRoot,
+            GitError::Io(std::io::Error::other("made up")),
+            GitError::NotFetched,
+            GitError::NotSafe,
+        ]
+    }
+
+    #[test]
+    fn every_git_error_is_made_once() {
+        let mut ordinals: Vec<usize> = every_git_error().iter().map(git_ordinal).collect();
+        ordinals.sort_unstable();
+        assert_eq!(ordinals, (0..GIT_ERRORS).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_repository_errors_code_is_the_one_it_is_answered_with() {
+        let stores: [fn() -> StoreError; 2] = [
+            || StoreError::DuplicateRepoPath,
+            || StoreError::Corrupt("made up".to_owned()),
+        ];
+        let errors = every_git_error()
+            .into_iter()
+            .map(RepositoryError::Git)
+            .chain(stores.iter().map(|store| RepositoryError::Store(store())));
+        for error in errors {
+            let code = error.code();
+            assert_eq!(ServiceError::from(error).status_and_code().1, code);
+        }
+    }
+
+    #[test]
+    fn a_status_number_is_its_status_and_one_that_is_not_a_status_is_500() {
+        assert_eq!(status_of(409), StatusCode::CONFLICT);
+        assert_eq!(status_of(502), StatusCode::BAD_GATEWAY);
+        assert_eq!(status_of(400), StatusCode::BAD_REQUEST);
+        for not_a_status in [0, 99, 1000, u16::MAX] {
+            assert_eq!(
+                status_of(not_a_status),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "{not_a_status}"
+            );
         }
     }
 }

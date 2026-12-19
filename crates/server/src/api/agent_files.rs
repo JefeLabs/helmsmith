@@ -1,15 +1,35 @@
+use std::future::Future;
+
+use axum::extract::State;
+use axum::http::Uri;
+use axum::routing::get;
+use axum::{Json, Router};
+use helmsmith_protocol::agent::{Agent, Repo};
 use helmsmith_protocol::agent_files::{AgentChanges, FolderListing};
 
-use super::*;
+use super::agents::AgentRoutes;
+use super::http::{agent_id, once, query_pairs, ApiError, ApiPath};
 use crate::agent_files::{changes_of, list_folder_of, CopyToRead, FilesRefusal};
+use crate::git;
+use crate::service::ServiceError;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use helmsmith_protocol::ids::RepoId;
 
 use crate::git::{ContentGit, CopyRecord, GitError};
-use crate::paths::repo_folder_name;
-use crate::store::{unit_of, CopyRow, UnitKey};
+use crate::paths::{repo_folder_name, UnitKey};
+use crate::store::intents::IntentRows;
+use crate::store::repos::RepoRows;
+use crate::store::working_copies::{unit_of, CopyRow, WorkingCopyRows};
+
+/// An agent's folder's routes.
+pub fn routes(state: AgentRoutes) -> Router {
+    Router::new()
+        .route("/v1/agents/{id}/files", get(agent_files))
+        .route("/v1/agents/{id}/changes", get(agent_changes))
+        .with_state(state)
+}
 
 // ------------------------------------------------------- the agent's folder
 //
@@ -24,7 +44,7 @@ use crate::store::{unit_of, CopyRow, UnitKey};
 /// of a local git command; past it 504 `agent_files_timeout`, and a git still running is
 /// killed with the read.
 pub(super) async fn agent_files(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
     uri: Uri,
 ) -> Result<Json<FolderListing>, ApiError> {
@@ -47,7 +67,7 @@ pub(super) async fn agent_files(
 /// Only git that is not installed, or a fault of the daemon or the machine, refuses the whole
 /// answer.
 pub(super) async fn agent_changes(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<AgentChanges>, ApiError> {
     let (agent, repo) = readable_agent(&s, &id).await?;
@@ -69,7 +89,7 @@ pub(super) async fn agent_changes(
 ///
 /// A sandboxed agent is never read `Trusted`: one with a set whose row names no unit (no
 /// record could guard its copies) answers 409 `agent_files_unavailable`, and no git runs.
-async fn guarded_unit(s: &AppState, agent: &Agent) -> Result<Option<UnitKey>, ApiError> {
+async fn guarded_unit(s: &AgentRoutes, agent: &Agent) -> Result<Option<UnitKey>, ApiError> {
     let Some(unit) = unit_of(agent).filter(|_| agent.has_set) else {
         if agent.sandbox.is_some() {
             return Err(ServiceError::AgentFiles(FilesRefusal::Unavailable).into());
@@ -86,7 +106,11 @@ async fn guarded_unit(s: &AppState, agent: &Agent) -> Result<Option<UnitKey>, Ap
 /// unit ([`guarded_unit`]), `Guarded` with the record of the live copy the path's first part
 /// names. When no such copy has a folder here, the record names no repository and no entry,
 /// so git never runs guarded there. The record's folders are found only when git runs.
-async fn folder_content(s: &AppState, agent: &Agent, path: &str) -> Result<ContentGit, ApiError> {
+async fn folder_content(
+    s: &AgentRoutes,
+    agent: &Agent,
+    path: &str,
+) -> Result<ContentGit, ApiError> {
     let Some(unit) = guarded_unit(s, agent).await? else {
         return Ok(ContentGit::Trusted);
     };
@@ -117,7 +141,7 @@ async fn folder_content(s: &AppState, agent: &Agent, path: &str) -> Result<Conte
 /// against its own base, and guarded when its unit is ([`guarded_unit`]). A copy with no
 /// folder of its own here (inside a sandbox) is left out, and an agent with no unit has none
 /// (a sandboxed one is refused).
-async fn set_copies(s: &AppState, agent: &Agent) -> Result<Vec<CopyToRead>, ApiError> {
+async fn set_copies(s: &AgentRoutes, agent: &Agent) -> Result<Vec<CopyToRead>, ApiError> {
     // Asked first, so a sandboxed agent with no unit is refused ([`guarded_unit`]).
     let guarded = guarded_unit(s, agent).await?.is_some();
     let Some(unit) = unit_of(agent) else {
@@ -139,7 +163,7 @@ async fn set_copies(s: &AppState, agent: &Agent) -> Result<Vec<CopyToRead>, ApiE
 /// The folder each repository of `rows` is registered at, by its id; one the store no longer
 /// has is left out.
 async fn repositories_of(
-    s: &AppState,
+    s: &AgentRoutes,
     rows: &[CopyRow],
 ) -> Result<HashMap<RepoId, PathBuf>, ApiError> {
     let mut folders = HashMap::new();
@@ -191,7 +215,7 @@ fn copies_to_read(
 /// `working_copies` names it, counted against its intent's base branch, else the
 /// repository's default branch; with no base and no git for a repository added without
 /// source control.
-async fn own_copy(s: &AppState, agent: &Agent, repo: &Repo) -> Result<CopyToRead, ApiError> {
+async fn own_copy(s: &AgentRoutes, agent: &Agent, repo: &Repo) -> Result<CopyToRead, ApiError> {
     let base = if repo.is_plain() {
         None
     } else {
@@ -222,7 +246,7 @@ async fn own_copy(s: &AppState, agent: &Agent, repo: &Repo) -> Result<CopyToRead
 /// not read ([`Agent::folder_is_readable`]: one in a container, or in a sandbox unless it is
 /// a Strands Box worktree agent with a set) 409 `agent_files_unavailable`. A Strands Box
 /// agent's own row guards its unit ([`guarded_unit`]), so its copies are read `Guarded`.
-async fn readable_agent(s: &AppState, id: &str) -> Result<(Agent, Repo), ApiError> {
+async fn readable_agent(s: &AgentRoutes, id: &str) -> Result<(Agent, Repo), ApiError> {
     let id = agent_id(id)?;
     let agent = s.service.open_agent(id).await?;
     if !agent.folder_is_readable() {

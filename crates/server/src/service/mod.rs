@@ -39,8 +39,7 @@ use helmsmith_protocol::sandbox::SandboxKind;
 
 use crate::events::{DeltaHub, EventBus};
 use crate::git::{self, GitError};
-use crate::harness::programs::ModelNotes;
-use crate::harness::{Harness, HarnessEvent, TurnRequest};
+use crate::harness::{Harness, HarnessEvent, ModelNotes, TurnRequest, TurnSignal};
 use crate::limits::LimitsMonitor;
 use crate::paths::Paths;
 use crate::program_hold::{RunEnd, RunWatch};
@@ -49,7 +48,6 @@ use crate::repo_coord::RepoCoordinator;
 use crate::secrets::{
     masked_events, AgentEnv, AgentEnvSource, EnvRefusal, Masker, AGENT_ENV_CLASS,
 };
-use crate::sign_ins::turn::TurnSignal;
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
 use key_source::KeySources;
@@ -601,7 +599,9 @@ mod parts;
 mod repos;
 mod sandbox_sets;
 mod sandboxes;
+mod set_brief;
 mod sets;
+mod sign_in_sessions;
 mod turn;
 
 #[cfg(all(test, feature = "test-util"))]
@@ -610,17 +610,19 @@ mod tests;
 pub use crate::sandbox::{SandboxCode, SandboxRefusal};
 pub(crate) use agents::default_place;
 pub use containers::{
-    clone_failed, delivery_failed, delivery_needs_token, env_collision, program_unsupported,
-    ContainerCode, ContainerRefusal, BUILD_NEEDS_CONTAINERS, DELIVERY_HOST_NOT_PLAIN, FROM_BRANCH,
-    IMAGE_BUILDING, NEEDS_CONTAINER, NEEDS_REMOTE, NOTHING_TO_DELIVER, NOT_IN_TIME,
-    REMOTE_NOT_HTTPS, SIGN_IN_NEEDS_TOKEN, UNDELIVERED_WORK, WORK_MISSING,
+    clone_failed, delivery_failed, delivery_needs_token, env_collision, DELIVERY_HOST_NOT_PLAIN,
+    FROM_BRANCH, NEEDS_CONTAINER, NEEDS_REMOTE, NOTHING_TO_DELIVER, NOT_IN_TIME, REMOTE_NOT_HTTPS,
+    SIGN_IN_NEEDS_TOKEN, UNDELIVERED_WORK, WORK_MISSING,
 };
 pub use error::ServiceError;
 pub(crate) use error::{refusal_sentence, PROGRAM_HELD_CLASS, PROGRAM_UNAVAILABLE_CLASS};
 use parts::TurnParts;
 use repos::discard_unsaved;
-pub use sandboxes::{
-    program_unsupported as sandbox_program_unsupported, sign_in_not_carried,
-    AFTER_TURN_WHEN_STOPPING, NOT_FOR_CONTAINER, SIGN_IN_NEEDS_VARIABLE,
+pub use sandboxes::{sign_in_not_carried, NOT_FOR_CONTAINER, SIGN_IN_NEEDS_VARIABLE};
+pub use set_brief::{
+    box_session_append, sandbox_session_append, session_append, SetBrief, SANDBOX_REFUSALS,
+    SANDBOX_SET_COMMIT,
 };
+pub(crate) use set_brief::{meta_sentence, sandbox_others, unshared_sentences};
 pub(crate) use sets::SetPlan;
+pub use sign_in_sessions::AgentServiceSessions;

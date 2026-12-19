@@ -11,12 +11,12 @@ use helmsmith_protocol::agent::Repo;
 use helmsmith_protocol::hosts::{clone_address, CloneAddressRefused, RepoHostState};
 use helmsmith_protocol::sign_ins::{SignIn, SignInKind};
 
-use super::{served, sign_in_words, Served};
-use crate::git::{CloneError, GitError, CLONE_TIMEOUT};
+use super::git_clone::CloneError;
+use super::{served, sign_in_words, RepositoryError, Served};
+use crate::git::{GitError, CLONE_TIMEOUT};
 use crate::plugins::PluginManager;
 use crate::repo_coord::{CloneFailure, RepoCoordinator};
 use crate::secrets::{GitCredential, HeldGit};
-use crate::service::ServiceError;
 
 /// `invalid_clone_source`'s and `clone_not_https`'s sentences, which core holds with the rule.
 pub use helmsmith_protocol::hosts::{CLONE_NOT_HTTPS, INVALID_CLONE_SOURCE};
@@ -270,7 +270,7 @@ fn sign_in_row_words(sign_ins: &[SignIn], plugin_id: &str) -> Option<String> {
 ///
 /// # Errors
 ///
-/// `ServiceError::Clone`, each with its code and sentence; the folder's and the
+/// `RepositoryError::Clone`, each with its code and sentence; the folder's and the
 /// store's (`repo_exists`, `repo_overlaps`, `folder_not_empty`); `no_default_branch`;
 /// `git_not_installed`; git's.
 pub async fn clone_repo(
@@ -280,11 +280,11 @@ pub async fn clone_repo(
     sign_ins: &[SignIn],
     path: &Path,
     clone_from: Option<&str>,
-) -> Result<Repo, ServiceError> {
+) -> Result<Repo, RepositoryError> {
     let result = attempt(coord, plugins, secrets, sign_ins, path, clone_from).await;
     match &result {
         Ok(repo) => tracing::info!(repo = %repo.id, "a clone was registered"),
-        Err(e) => tracing::info!(code = e.status_and_code().1, "a clone was refused"),
+        Err(e) => tracing::info!(code = e.code(), "a clone was refused"),
     }
     result
 }
@@ -297,8 +297,8 @@ async fn attempt(
     sign_ins: &[SignIn],
     path: &Path,
     clone_from: Option<&str>,
-) -> Result<Repo, ServiceError> {
-    let source = clone_source(clone_from.unwrap_or_default()).map_err(ServiceError::Clone)?;
+) -> Result<Repo, RepositoryError> {
+    let source = clone_source(clone_from.unwrap_or_default()).map_err(RepositoryError::Clone)?;
     let holder = plugins.host_holder(source.host());
     let given = clone_credential(plugins, secrets, &source).await;
     tracing::info!(
@@ -313,15 +313,15 @@ async fn attempt(
         .map_err(|failure| refusal(failure, &source, given.as_ref(), sign_ins))
 }
 
-/// What a clone's failure is as the service's error: the folder's and the store's as they
-/// are, git's own errors as `ServiceError::Git`, and the host's and the clone's as a
-/// `ServiceError::Clone` with its sentence.
+/// What a clone's failure is as the repositories' error: the folder's and the store's as they
+/// are, git's own errors as `RepositoryError::Git`, and the host's and the clone's as a
+/// `RepositoryError::Clone` with its sentence.
 fn refusal(
     failure: CloneFailure,
     source: &CloneSource,
     given: Option<&HostSignIn>,
     sign_ins: &[SignIn],
-) -> ServiceError {
+) -> RepositoryError {
     let error = match failure {
         CloneFailure::Service(e) => return e,
         CloneFailure::Git(e) => e,
@@ -334,8 +334,8 @@ fn refusal(
         )
     };
     let (code, sentence) = match error {
-        CloneError::NoDefaultBranch => return ServiceError::Git(GitError::NoDefaultBranch),
-        CloneError::Git(e) => return ServiceError::Git(e),
+        CloneError::NoDefaultBranch => return RepositoryError::Git(GitError::NoDefaultBranch),
+        CloneError::Git(e) => return RepositoryError::Git(e),
         CloneError::HooksWouldRun => (
             CloneCode::CloneHooksWouldRun,
             CLONE_HOOKS_WOULD_RUN.to_owned(),
@@ -361,7 +361,7 @@ fn refusal(
         CloneError::AddressNotUsable => failed(ADDRESS_CHANGED),
         CloneError::AddressNotRead => failed(ADDRESS_NOT_READ),
     };
-    ServiceError::Clone(CloneRefusal::new(code, sentence))
+    RepositoryError::Clone(CloneRefusal::new(code, sentence))
 }
 
 /// The line of a clone refused for the address git would use instead of it.
@@ -445,7 +445,7 @@ mod tests {
     #[test]
     fn a_time_out_and_a_full_stop_read_as_one_sentence() {
         let source = clone_source("https://git.example.com/octo/alpha.git").unwrap();
-        let ServiceError::Clone(r) =
+        let RepositoryError::Clone(r) =
             refusal(CloneFailure::Git(CloneError::TimedOut), &source, None, &[])
         else {
             panic!("not a clone's refusal");
@@ -479,7 +479,7 @@ mod tests {
             },
         };
         let given = signed_in.then_some(&given);
-        let ServiceError::Clone(r) = refusal(CloneFailure::Git(failure), &source, given, &[])
+        let RepositoryError::Clone(r) = refusal(CloneFailure::Git(failure), &source, given, &[])
         else {
             panic!("not a clone's refusal");
         };

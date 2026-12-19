@@ -7,19 +7,23 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use helmsmith_protocol::agent::AgentCopy;
-use helmsmith_protocol::feedback::FeedbackSettings;
+use helmsmith_protocol::feedback::{FeedbackSettings, FEEDBACK_KEY};
 use helmsmith_protocol::ids::{WorkSessionId, WorkingCopyId};
-use helmsmith_protocol::intent::Intent;
+use helmsmith_protocol::intent::{CopyLine, Intent};
 
 use super::agents::{agent_branch, boxed_branch};
 use super::containers::Making;
+use super::set_brief::{session_append, SetBrief};
 use super::*;
-use crate::brief::{session_append, CopyLine, SetBrief};
 use crate::copy_settings::{copy_local_settings, LocalCopy};
-use crate::feedback::{readable_meta_repo, ReadMeta, FEEDBACK_KEY};
 use crate::git::HostGit;
-use crate::sandbox::strands_box::grant::grant_folder;
-use crate::store::{CopyRow, NewCopy, UnitKey};
+use crate::hosts::meta::{readable_meta_repo, ReadMeta};
+use crate::hosts::RepositoryError;
+use crate::paths::UnitKey;
+use crate::sandbox::grant_folder;
+use crate::store::agents::AgentRows;
+use crate::store::repos::RepoRows;
+use crate::store::working_copies::{CopyRow, NewCopy, WorkingCopyRows};
 use crate::working_copies::{
     boxed_branch_refused, boxed_unit_branch, boxed_unit_refused, branch_checked_out, branch_taken,
     copy_failed, copy_names, in_the_way, intent_members, session_members, stopping, unit_branch,
@@ -552,10 +556,12 @@ impl AgentService {
             )
             .await
             .map_err(|e| match e {
-                ServiceError::Sandbox(refusal) if at > 0 => ServiceError::Sandbox(SandboxRefusal {
-                    sentence: format!("{name}: {}", refusal.sentence),
-                    ..refusal
-                }),
+                RepositoryError::Sandbox(refusal) if at > 0 => {
+                    RepositoryError::Sandbox(SandboxRefusal {
+                        sentence: format!("{name}: {}", refusal.sentence),
+                        ..refusal
+                    })
+                }
                 other => other,
             })?;
         }
@@ -1461,8 +1467,8 @@ async fn under_folder_agents(store: &Store, repo: &Repo) -> Result<bool, Service
     .await;
     match tested {
         Ok(()) => Ok(false),
-        Err(ServiceError::Sandbox(_)) => Ok(true),
-        Err(e) => Err(e),
+        Err(RepositoryError::Sandbox(_)) => Ok(true),
+        Err(e) => Err(e.into()),
     }
 }
 

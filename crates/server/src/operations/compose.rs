@@ -13,7 +13,7 @@ use helmsmith_plugin_protocol::{
     MESSAGE_BUILT_INS,
 };
 use helmsmith_protocol::monitor::AlertLevel;
-use helmsmith_protocol::plugin::{RecordRef, ResourceItem};
+use helmsmith_protocol::plugin::{RecordRef, ResourceItem, MAX_RECORD_ID_BYTES};
 use helmsmith_protocol::prompt_operation::{
     OperationScope, OperationTarget, PromptOperation, MAX_RECORDS_FILE_BYTES,
 };
@@ -24,7 +24,6 @@ use super::records::{record_line, AlertContext, Gathered, Source};
 use super::OperationError;
 use crate::monitors::item_value;
 use crate::polish::{fence_for, MAX_SEED_BYTES};
-use crate::record_intent::MAX_RECORD_ID_BYTES;
 
 /// The name of the file of records in a call's folder.
 pub(crate) const RECORDS_FILE: &str = "records.jsonl";

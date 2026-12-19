@@ -12,9 +12,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use helmsmith_server::git::{
-    clone_into, helper_config, programs_to_test, verify_host, with_git_program, CloneError,
-    CloneFolder, CREDENTIAL_HELPER, NO_PLAIN_HTTP,
+    helper_config, programs_to_test, verify_host, with_git_program, NO_PLAIN_HTTP,
 };
+use helmsmith_server::hosts::git_clone::{clone_into, CloneError, CloneFolder};
+use helmsmith_server::sandbox::CREDENTIAL_HELPER;
 use helmsmith_server::secrets::GitCredential;
 use tempfile::TempDir;
 

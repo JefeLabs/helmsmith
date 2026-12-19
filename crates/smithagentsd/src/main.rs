@@ -59,7 +59,7 @@ use helmsmith_server::sandbox::docker_sandboxes::env::{SbxConfig, SbxEnv};
 use helmsmith_server::sandbox::docker_sandboxes::DockerSandboxes;
 use helmsmith_server::sandbox::lookup::sandbox_dirs;
 use helmsmith_server::sandbox::machine::Machine;
-use helmsmith_server::sandbox::record::spawn_pruning;
+use helmsmith_server::sandbox::record_store::spawn_pruning;
 use helmsmith_server::sandbox::service::{sweep_sandboxes_at_start, SandboxConfig};
 use helmsmith_server::sandbox::strands_box::env::BoxConfig;
 use helmsmith_server::sandbox::strands_box::StrandsBox;
@@ -68,6 +68,7 @@ use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::sign_ins::sources::DaemonSources;
 use helmsmith_server::sign_ins::{SignInService, SignInServiceHandle};
+use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_server::tls::{
@@ -461,7 +462,7 @@ async fn run(
         paths.home.clone(),
         Arc::new(SysinfoProbe::new()),
         Arc::new(SystemClock),
-        Some(kicker.clone()),
+        Some(kicker.as_kick()),
     )
     .with_agy_default_model(program_service.default_model(AgentProgram::Agy))
     .with_agy_key_use(program_service.agy_key_use());

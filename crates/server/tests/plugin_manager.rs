@@ -42,7 +42,10 @@ use helmsmith_server::plugins::{
     PluginBackend, PluginManager, WallClock,
 };
 use helmsmith_server::secrets::{CheckScope, SecretsService};
-use helmsmith_server::store::{PluginConfig, Store, StoreError, SyncState};
+use helmsmith_server::store::{
+    plugins::{PluginConfig, PluginRows, SyncState},
+    Store, StoreError,
+};
 use serde_json::json;
 use tokio::sync::{broadcast, Barrier, Semaphore};
 use tokio::time::Instant;

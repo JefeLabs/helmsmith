@@ -11,7 +11,8 @@
 //!   its three members is bounded and checked by the plugin protocol's own
 //!   rule before anything is looked up ([`check_record`]), and the record is
 //!   then found by exact match in what the plugin stored
-//!   ([`Store::get_item`], binds only): an address names a stored record of
+//!   ([`PluginRows::get_item`](crate::store::plugins::PluginRows::get_item), binds only): an
+//!   address names a stored record of
 //!   a resource whose shape is `ticket`, or nothing.
 //! - The seed is plain text in a fixed layout ([`ticket_seed`]) made of the
 //!   record's title, `reference`, `body` and `url`, and nothing else of it
@@ -59,7 +60,7 @@ use helmsmith_plugin_protocol::{PluginId, ResourceDecl};
 use helmsmith_protocol::intent::{
     CreateIntentRequest, Intent, IntentOrigin, RecordIntentRequest, SeedInput,
 };
-use helmsmith_protocol::plugin::RecordRef;
+use helmsmith_protocol::plugin::{RecordRef, MAX_RECORD_ID_BYTES};
 use helmsmith_protocol::text::{keep_lines, line, ELLIPSIS};
 
 use crate::intents::{CreateExtras, IntentError, IntentService};
@@ -68,10 +69,6 @@ use crate::polish::MAX_SEED_BYTES;
 use crate::repo_identity;
 use crate::store::Store;
 
-/// The most bytes of a record's id: the plugin contract's bound on an
-/// item's id (an `Item::id`, and so a `ref` value), so no stored record
-/// has a longer one.
-pub const MAX_RECORD_ID_BYTES: usize = 4096;
 /// The most characters of the seed's title: the contract's bound on an
 /// item's title.
 pub const MAX_TITLE_CHARS: usize = 512;

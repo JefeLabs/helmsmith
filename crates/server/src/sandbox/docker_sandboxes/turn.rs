@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use helmsmith_protocol::agent::Isolation;
 use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::sandbox::id12;
 
 use super::create::{exited_zero, failure_line, line_of, start_args};
 use super::env::SbxConfig;
@@ -15,7 +16,6 @@ use super::runner::{call_sbx, SbxCall, SbxCallError, SbxOut, SbxOutput, Wiped, S
 use super::state::AgentFile;
 use crate::repo_lock::RepoLocks;
 use crate::sandbox::routes::InjectRoute;
-use crate::sandbox::strands_box::profile::id12;
 use crate::sandbox::{SandboxCode, SandboxRefusal, SandboxedAgent, StderrLine, StderrSorter};
 
 /// The longest sentence a failure takes from sbx's error line.

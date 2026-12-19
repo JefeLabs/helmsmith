@@ -20,8 +20,8 @@ use helmsmith_protocol::agent::{
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{AgentId, IntentId, ItemId};
 use helmsmith_protocol::intent::{
-    AgentDefaults, Content, Intent, IntentKind, IntentOrigin, IntentState, IntentVersion, Item,
-    ItemStatus, Phase, ProgramDefaults, ProgramSettings, Seed, SeedSource, VersionAuthor,
+    AgentDefaults, Content, CopyLine, Intent, IntentKind, IntentOrigin, IntentState, IntentVersion,
+    Item, ItemStatus, Phase, ProgramDefaults, ProgramSettings, Seed, SeedSource, VersionAuthor,
 };
 use helmsmith_protocol::limits::{
     DiskReading, Hold, Limits, MemoryReading, PlanStatus, PlanWindow, RateLimitReading, TurnUsage,
@@ -29,13 +29,11 @@ use helmsmith_protocol::limits::{
 };
 use helmsmith_protocol::program::{HoldReason, ProgramHold};
 use helmsmith_protocol::sign_ins::SignInChoice;
-use helmsmith_server::brief::{
-    compose, CopyLine, DepSummary, Place, SetBrief, OUTSIDE_TICKET_MARK,
-};
+use helmsmith_server::brief::{compose, DepSummary, Place, OUTSIDE_TICKET_MARK};
 use helmsmith_server::events::{DeltaHub, EventBus};
-use helmsmith_server::harness::agy::AgyKeyUse;
 use helmsmith_server::harness::{
-    Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
+    AgyKeyUse, Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult,
+    TurnRequest,
 };
 use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig, PolishRunner};
 use helmsmith_server::limits::rules::Cadence;
@@ -48,10 +46,14 @@ use helmsmith_server::queue::{Scheduler, SchedulerHandle};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, EnvRefusal, SkipFn};
 use helmsmith_server::service::{
-    AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
+    AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError, SetBrief,
 };
 use helmsmith_server::sign_ins::assignment::{digest, under, Origin};
-use helmsmith_server::store::{RunKind, RunUsageRow, Store};
+use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::intents::IntentRows;
+use helmsmith_server::store::limits::{LimitRows, RunKind, RunUsageRow};
+use helmsmith_server::store::messages::MessageRows;
+use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
@@ -252,7 +254,7 @@ async fn fx_build(quiet_after: Duration, programs: Option<ProgramService>) -> Fx
         paths.home.clone(),
         Arc::new(probe.clone()),
         clock.clone(),
-        Some(kicker.clone()),
+        Some(kicker.as_kick()),
     )
     .with_agy_key_use(agy_key.clone());
     let agents = AgentService::new(AgentServiceConfig {
@@ -369,7 +371,7 @@ async fn programs_fx_with(
         base.paths.home.clone(),
         Arc::new(base.probe.clone()),
         base.clock.clone(),
-        Some(kicker.clone()),
+        Some(kicker.as_kick()),
     )
     .with_agy_key_use(base.agy_key.clone());
     let repo_coord = RepoCoordinator::new(base.store.clone(), base.paths.clone());
@@ -3003,7 +3005,7 @@ async fn restart_starts_an_intent_whose_dependency_resolved_while_down() {
         f.paths.home.clone(),
         Arc::new(f.probe.clone()),
         f.clock.clone(),
-        Some(kicker.clone()),
+        Some(kicker.as_kick()),
     );
     let agents = AgentService::new(AgentServiceConfig {
         store: f.store.clone(),

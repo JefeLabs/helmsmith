@@ -8,6 +8,9 @@ use super::sandboxes::{new_agent_sandbox, NewSandbox};
 use super::sets::PlanGit;
 use super::*;
 use crate::paths::repo_folder_name;
+use crate::store::agents::AgentRows;
+use crate::store::repos::RepoRows;
+use crate::store::working_copies::WorkingCopyRows;
 
 impl AgentService {
     /// Creates an idle agent with the first free planet name and palette color,
@@ -485,7 +488,7 @@ impl AgentService {
         }
         if opts.isolation == Isolation::Container {
             return Err(super::containers::refuse(
-                super::ContainerCode::FromBranch,
+                helmsmith_protocol::agent::ContainerCode::FromBranch,
                 super::FROM_BRANCH,
             ));
         }

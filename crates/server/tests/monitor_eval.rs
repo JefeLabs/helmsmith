@@ -10,10 +10,12 @@ use helmsmith_plugin_protocol::{Item, Manifest, SyncPage};
 use helmsmith_protocol::ids::AlertId;
 use helmsmith_protocol::monitor::{
     Alert, AlertLevel, AlertRecord, AlertState, Compare, Monitor, MonitorKind, MonitorOrigin,
-    MonitorState, MonitorTarget,
+    MonitorState, MonitorTarget, Watched,
 };
-use helmsmith_server::monitors::{evaluate, is_stale, resolve, Change, Evaluation, Watched};
-use helmsmith_server::store::{Phase, Store, StoreError, StoredAlert};
+use helmsmith_server::monitors::{evaluate, is_stale, resolve, Change, Evaluation};
+use helmsmith_server::store::monitors::{MonitorRows, Phase, StoredAlert};
+use helmsmith_server::store::plugins::PluginRows;
+use helmsmith_server::store::{Store, StoreError};
 use monitors_support::{item, manifest, time, watched, AT};
 use serde_json::{json, Value};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
@@ -183,7 +185,7 @@ fn alert_of(change: &Change) -> &Alert {
     }
 }
 
-async fn live(store: &Store, monitor: &str) -> Vec<helmsmith_server::store::StoredAlert> {
+async fn live(store: &Store, monitor: &str) -> Vec<helmsmith_server::store::monitors::StoredAlert> {
     store
         .live_alerts(monitor)
         .await

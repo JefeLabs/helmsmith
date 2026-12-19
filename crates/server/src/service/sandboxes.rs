@@ -9,8 +9,8 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use futures::FutureExt;
 use helmsmith_protocol::agent::{
-    next_agent_name, next_color, Agent, AgentProgram, AgentState, Isolation, Repo,
-    MAX_BRANCH_BYTES, PLANETS,
+    next_agent_name, next_color, Agent, AgentProgram, AgentState, ContainerCode, Isolation, Repo,
+    AFTER_TURN_WHEN_STOPPING, MAX_BRANCH_BYTES, PLANETS,
 };
 use helmsmith_protocol::ids::{AgentId, MessageId, RepoId, WorkSessionId, WorkingCopyId};
 use helmsmith_protocol::parts::NoticeSeverity;
@@ -18,12 +18,11 @@ use helmsmith_protocol::sandbox::{AgentSandbox, SandboxChoice, SandboxKind};
 
 use super::agents::{agent_branch, Placed};
 use super::containers::{refuse, Making, DAEMON_STOPPING};
-use super::ContainerCode;
 use super::{
     discard_unsaved, AgentService, CreateAgentOptions, FromCommit, Reservation, ServiceError, Slot,
 };
 use crate::git::{GitError, HostGit};
-use crate::harness::TurnPlace;
+use crate::harness::{sandbox_program_unsupported, TurnPlace};
 use crate::paths::ensure_private_dir;
 use crate::plugins::WorktreeWork;
 use crate::programs::Unusable;
@@ -31,7 +30,8 @@ use crate::repo_coord::{
     refuse_folder_over_registered, refuse_repo_under_folder_agents, COULD_NOT_CHECK,
     GIT_FOLDER_OPEN,
 };
-use crate::sandbox::record::{keep, log_kept, TurnNotes};
+use crate::sandbox::record::TurnNotes;
+use crate::sandbox::record_store::{keep, log_kept};
 use crate::sandbox::routes::{route_table, RouteTable};
 use crate::sandbox::service::{does_not_guard, not_provided, ReadySandbox};
 use crate::sandbox::{
@@ -39,14 +39,14 @@ use crate::sandbox::{
     SandboxedAgent, ToolRecord, Undelivered, CANNOT_ASK,
 };
 use crate::secrets::{AgentEnv, Masker};
-use crate::store::{unit_of, NewSandboxRecord};
+use crate::store::agents::AgentRows;
+use crate::store::repos::RepoRows;
+use crate::store::sandbox_records::{NewSandboxRecord, SandboxRecordRows};
+use crate::store::working_copies::{unit_of, WorkingCopyRows};
 
 /// The refusal of a Strands Box set agent's turn when its working copies' rows cannot be
 /// read: its sandbox is limited to the copies the rows name, never to a copy's `.git` file.
 pub(super) const BOX_ROWS_UNREADABLE: &str = "This agent's working copies could not be read, so its sandbox could not be limited to them. Close it and start a new agent.";
-
-/// How long a turn's after-steps may run once the daemon has begun to stop.
-pub const AFTER_TURN_WHEN_STOPPING: Duration = Duration::from_secs(2);
 
 /// The least a clearing up again waits between its tries, whatever the tool
 /// asked for: a wait of zero beside a tool that holds an agent for long would
@@ -131,16 +131,6 @@ fn sign_in_check(kind: SandboxKind, table: &RouteTable) -> Result<(), ServiceErr
         sign_in_not_carried(kind)
     };
     Err(refused(SandboxCode::SignInNeedsVariable, sentence))
-}
-
-/// `PROVIDER does not run PROGRAM here yet. Choose Claude Code, or no
-/// sandbox.`
-pub fn program_unsupported(kind: SandboxKind, program: AgentProgram) -> String {
-    format!(
-        "{} does not run {} here yet. Choose Claude Code, or no sandbox.",
-        kind.label(),
-        program.name()
-    )
 }
 
 /// The sandbox of a new agent: a named one for a container agent is
@@ -255,7 +245,7 @@ impl AgentService {
             return Err(refused(SandboxCode::Unavailable, sentence));
         }
         if !ready.provider.wraps.contains(&program) {
-            let sentence = program_unsupported(kind, program);
+            let sentence = sandbox_program_unsupported(kind, program);
             return Err(refused(SandboxCode::ProgramUnsupported, sentence));
         }
         let settings = self.inner.store.agent_defaults().await?.isolation.sandbox;
@@ -649,7 +639,7 @@ impl AgentService {
             return Err(refused(SandboxCode::Unavailable, sentence));
         }
         if !ready.provider.wraps.contains(&agent.program) {
-            let sentence = program_unsupported(kind, agent.program);
+            let sentence = sandbox_program_unsupported(kind, agent.program);
             return Err(refused(SandboxCode::ProgramUnsupported, sentence));
         }
         let settings = self.inner.store.agent_defaults().await?.isolation.sandbox;
@@ -1311,7 +1301,7 @@ mod tests {
     #[test]
     fn the_program_unsupported_sentence() {
         assert_eq!(
-            program_unsupported(SandboxKind::StrandsBox, AgentProgram::Agy),
+            sandbox_program_unsupported(SandboxKind::StrandsBox, AgentProgram::Agy),
             "Strands Box does not run agy here yet. Choose Claude Code, or no sandbox."
         );
     }

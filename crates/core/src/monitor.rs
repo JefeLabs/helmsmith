@@ -397,6 +397,40 @@ impl fmt::Debug for ShapeRecords {
     }
 }
 
+/// One resource of one plugin, as the monitors need it. Cloned out of the
+/// manager: no lock is held.
+#[derive(Debug, Clone)]
+pub struct Watched {
+    pub plugin_id: String,
+    pub decl: protocol::ResourceDecl,
+    pub interval_secs: u32,
+    /// Enabled, loaded and able to run.
+    pub usable: bool,
+    pub enabled: bool,
+    pub last_ok_at: Option<DateTime<Utc>>,
+    /// A listing of this resource is under way across runs
+    /// (`sync.listing_id.is_some()`, kept in the cache's `resource_sync`
+    /// row, so a restart mid-listing still sees it): records it has not
+    /// reached yet may be missing from the cache.
+    pub listing: bool,
+}
+
+/// A monitor a plugin's manifest declares. `Debug` is derived: a manifest's
+/// declaration is file text, never record text, and is never logged.
+#[derive(Debug, Clone)]
+pub struct Declared {
+    pub plugin_id: String,
+    pub decl: protocol::MonitorDecl,
+}
+
+impl Declared {
+    /// The monitor's id: `<plugin id>:<monitor id>`.
+    #[must_use]
+    pub fn monitor_id(&self) -> String {
+        format!("{}:{}", self.plugin_id, self.decl.id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

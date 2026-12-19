@@ -1,20 +1,20 @@
 //! SQLite persistence for repos, agents, chat messages, intents, settings, plugin data, the
 //! usage runs reported, the plan's windows and plugin action runs.
 
-mod action_runs;
-mod agents;
-mod feedback;
-mod intents;
-mod limits;
-mod messages;
-mod monitors;
-mod operations;
-mod plugins;
-mod program_holds;
-mod repos;
-mod sandbox_records;
+pub mod action_runs;
+pub mod agents;
+pub mod feedback;
+pub mod intents;
+pub mod limits;
+pub mod messages;
+pub mod monitors;
+pub mod operations;
+pub mod plugins;
+pub mod program_holds;
+pub mod repos;
+pub mod sandbox_records;
 mod settings;
-mod working_copies;
+pub mod working_copies;
 
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -28,21 +28,7 @@ use sqlx::sqlite::{
 };
 use sqlx::{Row, SqlitePool};
 
-pub use action_runs::{PlanToSend, RunRecord};
-pub use agents::{AgentTurnSettings, ContainerAgentIds};
-pub use feedback::Submission;
-pub use limits::{RunKind, RunUsageRow};
-pub(crate) use messages::logged_word;
-pub use messages::{NewMessage, OpenPart};
-pub use monitors::{AlertsQuery, MonitorRow, Phase, Purged, StoredAlert, StoredMonitor};
-pub use operations::{AutomaticInFlight, SettledCalls, StoredOperation};
-pub(crate) use operations::{UNREADABLE_CALL, UNREADABLE_OPERATION};
-pub use plugins::{Applied, ItemsQuery, PluginConfig, SyncState};
-pub use repos::ReadableRepos;
-pub use sandbox_records::NewSandboxRecord;
 pub(crate) use settings::AGENT_DEFAULTS_KEY;
-pub(crate) use working_copies::unit_of;
-pub use working_copies::{CopyRow, NewCopy, UnitKey};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -400,8 +386,14 @@ impl Store {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::intents::{origin_json, version_from_row};
-    use super::repos::source_control_json;
+    use super::agents::{AgentRows, AgentTurnSettings};
+    use super::intents::{origin_json, version_from_row, IntentRows};
+    use super::limits::{LimitRows, RunKind};
+    use super::messages::MessageRows;
+    use super::plugins::{ItemsQuery, PluginRows, SyncState};
+    use super::program_holds::ProgramHoldRows;
+    use super::repos::{source_control_json, RepoRows};
+    use super::working_copies::WorkingCopyRows;
     use super::*;
     use helmsmith_protocol::agent::{
         Agent, AgentCopy, AgentProgram, AgentState, ChatMessage, Delivery, Isolation, Repo, Role,
@@ -416,6 +408,8 @@ pub(super) mod tests {
     use helmsmith_protocol::limits::{Limits, TurnUsage};
     use helmsmith_protocol::palette::palette;
     use helmsmith_protocol::sandbox::{SandboxKind, SandboxSettings};
+
+    use crate::paths::UnitKey;
 
     pub(super) fn git(default_branch: &str) -> SourceControl {
         SourceControl::Git {

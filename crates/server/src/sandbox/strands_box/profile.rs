@@ -11,15 +11,15 @@ use std::path::{Path, PathBuf};
 
 use helmsmith_protocol::agent::Isolation;
 use helmsmith_protocol::ids::AgentId;
-use helmsmith_protocol::sandbox::BoxPolicy;
+use helmsmith_protocol::sandbox::{id12, BoxPolicy};
 use semver::Version;
 use tokio::io::AsyncReadExt;
 
 use super::check::private_folders;
 use super::env::{BoxConfig, BoxEnv};
 use super::runner::{call_box, BoxCall, BoxCallError, BoxOutput, BOX_CALL_FOR};
-use crate::sandbox::record::home_as_tilde;
-use crate::sandbox::{SandboxCode, SandboxRefusal, SandboxedAgent};
+use crate::paths::home_as_tilde;
+use crate::sandbox::{could_not_set_up, SandboxCode, SandboxRefusal, SandboxedAgent};
 
 /// Said when the agent's folder is one box would refuse.
 pub const FOLDER_REFUSED: &str = "Strands Box cannot guard a folder under /tmp or the home folder itself. Move the repository, or choose no sandbox.";
@@ -41,12 +41,6 @@ const PROFILE_OUT_MAX: usize = 64 * 1024;
 
 /// The most characters of box's own line in a setup sentence.
 const SETUP_LINE_MAX: usize = 200;
-
-/// The id's first 12 hex digits.
-#[must_use]
-pub fn id12(id: AgentId) -> String {
-    id.0.simple().to_string().chars().take(12).collect()
-}
 
 /// The agent's profile: `sa-` and [`id12`].
 #[must_use]
@@ -205,14 +199,6 @@ fn is_error_line(line: &str) -> bool {
         .iter()
         .find_map(|prefix| line.strip_prefix(prefix))
         .is_some_and(|rest| rest.starts_with("error"))
-}
-
-/// `Strands Box could not set up this agent: <what>.`
-pub(crate) fn could_not_set_up(what: &str) -> SandboxRefusal {
-    SandboxRefusal {
-        code: SandboxCode::SetupFailed,
-        sentence: format!("Strands Box could not set up this agent: {what}."),
-    }
 }
 
 /// `Strands Box could not set up this agent: LINE.` from box's stderr: its

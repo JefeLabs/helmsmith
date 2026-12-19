@@ -2,17 +2,20 @@ use chrono::Utc;
 use helmsmith_protocol::feedback::{FeedbackOrigin, IdeaPackage};
 use helmsmith_protocol::ids::{IntentId, ItemId, OperationCallId, QuestionId, RepoId};
 use helmsmith_protocol::intent::{
-    Answer, Content, Intent, IntentKind, IntentOrigin, IntentState, Item, ItemStatus,
+    Answer, Content, CopyLine, Intent, IntentKind, IntentOrigin, IntentState, Item, ItemStatus,
     OperationCallOrigin, Phase, Question, QuestionOption, Seed, SeedSource,
 };
 use helmsmith_protocol::plugin::RecordRef;
 use helmsmith_server::brief::{
-    box_session_append, compose, idea_instructions, sandbox_copy_opening, sandbox_session_append,
-    session_append, set_append, CopyLine, DepSummary, Place, SetBrief, CONTAINER_SYSTEM_APPEND,
-    DEPENDENCIES_IN_CONTAINER, DEPENDENCIES_IN_PLACE, DEPENDENCIES_IN_SANDBOX, EVIDENCE_TITLE,
-    IDEA_SYSTEM_APPEND, OPERATION_SOURCE_NOTE, OUTSIDE_TICKET_MARK, OUTSIDE_TICKET_NOTE,
-    PLAIN_SYSTEM_APPEND, REBASE_IN_EACH, SANDBOX_REFUSALS, SANDBOX_SENTENCE, SANDBOX_SET_COMMIT,
-    SOURCE_TITLE, SYSTEM_APPEND, USER_REPORT_NOTE,
+    compose, idea_instructions, sandbox_copy_opening, set_append, DepSummary, Place,
+    CONTAINER_SYSTEM_APPEND, DEPENDENCIES_IN_CONTAINER, DEPENDENCIES_IN_PLACE,
+    DEPENDENCIES_IN_SANDBOX, EVIDENCE_TITLE, IDEA_SYSTEM_APPEND, OPERATION_SOURCE_NOTE,
+    OUTSIDE_TICKET_MARK, OUTSIDE_TICKET_NOTE, PLAIN_SYSTEM_APPEND, REBASE_IN_EACH,
+    SANDBOX_SENTENCE, SOURCE_TITLE, SYSTEM_APPEND, USER_REPORT_NOTE,
+};
+use helmsmith_server::service::{
+    box_session_append, sandbox_session_append, session_append, SetBrief, SANDBOX_REFUSALS,
+    SANDBOX_SET_COMMIT,
 };
 
 fn item(text: &str, status: ItemStatus) -> Item {

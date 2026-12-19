@@ -128,7 +128,6 @@ pub enum PushError {
 
 mod agent_folder;
 mod branch;
-mod clone;
 mod commit;
 mod credential;
 mod exec;
@@ -138,16 +137,12 @@ mod sandbox;
 mod worktree;
 
 #[cfg(test)]
-mod clone_tests;
-#[cfg(test)]
 mod tests;
 
 #[allow(unused_imports)]
 pub use agent_folder::*;
 #[allow(unused_imports)]
 pub use branch::*;
-#[allow(unused_imports)]
-pub use clone::*;
 #[allow(unused_imports)]
 pub use commit::*;
 #[allow(unused_imports)]

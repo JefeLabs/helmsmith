@@ -1,5 +1,6 @@
 //! Feedback submission persistence.
 
+use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use helmsmith_protocol::feedback::{FeedbackRequest, SubmissionId};
 use helmsmith_protocol::ids::{IntentId, RepoId};
@@ -46,7 +47,9 @@ fn submission_from_row(r: &SqliteRow) -> Result<Submission, StoreError> {
     })
 }
 
-impl Store {
+/// The store's feedback submissions.
+#[async_trait]
+pub trait FeedbackRows {
     /// Stores a new submission. A second insert of an id is a
     /// `StoreError::Conflict`.
     ///
@@ -54,7 +57,25 @@ impl Store {
     ///
     /// Returns [`StoreError::Conflict`] if `s.id` already exists, or
     /// [`StoreError::Corrupt`] / [`StoreError::Sqlx`] on failure.
-    pub async fn insert_submission(&self, s: &Submission) -> Result<(), StoreError> {
+    async fn insert_submission(&self, s: &Submission) -> Result<(), StoreError>;
+
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn get_submission(&self, id: SubmissionId) -> Result<Option<Submission>, StoreError>;
+
+    /// Updates `pushed`, `intent_id`, `issue_url` and `updated_at`; the rest
+    /// of a submission is fixed when it is inserted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn save_submission(&self, s: &Submission) -> Result<(), StoreError>;
+}
+
+#[async_trait]
+impl FeedbackRows for Store {
+    async fn insert_submission(&self, s: &Submission) -> Result<(), StoreError> {
         sqlx::query(
             "INSERT INTO feedback_submissions (id, repo_id, request_json, title, branch, \
              commit_sha, folder, pushed, intent_id, issue_url, created_at, updated_at) \
@@ -83,10 +104,7 @@ impl Store {
         Ok(())
     }
 
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn get_submission(&self, id: SubmissionId) -> Result<Option<Submission>, StoreError> {
+    async fn get_submission(&self, id: SubmissionId) -> Result<Option<Submission>, StoreError> {
         let row = sqlx::query("SELECT * FROM feedback_submissions WHERE id = ?")
             .bind(id.to_string())
             .fetch_optional(self.state.reader())
@@ -94,13 +112,7 @@ impl Store {
         row.as_ref().map(submission_from_row).transpose()
     }
 
-    /// Updates `pushed`, `intent_id`, `issue_url` and `updated_at`; the rest
-    /// of a submission is fixed when it is inserted.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn save_submission(&self, s: &Submission) -> Result<(), StoreError> {
+    async fn save_submission(&self, s: &Submission) -> Result<(), StoreError> {
         sqlx::query(
             "UPDATE feedback_submissions SET pushed = ?, intent_id = ?, issue_url = ?, \
              updated_at = ? WHERE id = ?",

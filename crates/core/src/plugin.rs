@@ -582,6 +582,11 @@ pub struct ValuesQuery {
     pub field: String,
 }
 
+/// The most bytes of a record's id: the plugin contract's bound on an
+/// item's id (an `Item::id`, and so a `ref` value), so no stored record
+/// has a longer one.
+pub const MAX_RECORD_ID_BYTES: usize = 4096;
+
 #[cfg(test)]
 mod tests {
     use super::*;

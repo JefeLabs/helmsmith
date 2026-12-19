@@ -168,6 +168,9 @@ pub struct FeedbackSettings {
     pub meta_repo_id: Option<RepoId>,
 }
 
+/// Settings key of [`FeedbackSettings`].
+pub const FEEDBACK_KEY: &str = "feedback";
+
 /// The repository feedback goes to: `stored` while a repository with that id
 /// exists and has source control, else the only repository with source
 /// control, else `None`. A plain folder is never the META repository.

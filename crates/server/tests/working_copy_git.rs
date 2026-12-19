@@ -13,8 +13,7 @@ use helmsmith_server::git::{
     add_worktree_on_branch, add_worktree_on_branch_with, create_worktree_at, list_worktrees,
     with_git_program, with_git_timeout, worktree_entry_of, Checkout, GitError,
 };
-use helmsmith_server::paths::Paths;
-use helmsmith_server::store::UnitKey;
+use helmsmith_server::paths::{Paths, UnitKey};
 use rustix::fs::{Mode, OFlags};
 
 use common::agent_files::World;

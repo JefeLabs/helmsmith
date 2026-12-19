@@ -3,13 +3,16 @@
 //! hooks its configuration defines before any call that holds a credential.
 
 use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use helmsmith_protocol::agent::MAX_BRANCH_BYTES;
 use helmsmith_protocol::text;
+use tokio::process::Command;
 use uuid::Uuid;
 
-use super::*;
-use crate::child_env::git_env;
+use crate::child_env::{git_env, TOKEN_VAR};
+use crate::git::*;
 use crate::paths::ensure_private_real_dir;
 use crate::secrets::{AgentEnv, GitCredential, Masker};
 

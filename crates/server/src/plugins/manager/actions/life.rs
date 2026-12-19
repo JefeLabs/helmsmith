@@ -38,7 +38,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 
 use super::{cut_short, end, CutShort, NothingDone};
 use crate::plugins::manager::{Inner, ManagerError};
-use crate::store::{PlanToSend, RunRecord};
+use crate::store::action_runs::{ActionRunRows, PlanToSend, RunRecord};
 
 /// How often the sweep runs after the daemon's start, on tokio's clock.
 const SWEEP_EVERY: Duration = Duration::from_secs(60);

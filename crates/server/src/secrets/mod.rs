@@ -47,6 +47,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
+use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use futures::future::Either;
 use futures::stream::{self, StreamExt};
@@ -80,6 +81,7 @@ pub(crate) use self::pointer::COMMAND_BY_HAND;
 use self::pointer::{is_variable_name, Pointer, BAD_VARIABLE_NAME, PROVIDER_OWN_SECRET};
 use self::provider::Provider;
 use self::resolve::{Memory, Outcome, Source};
+use crate::api::http::ApiError;
 use crate::engine::container::{DEFAULT_GIT_HOST, DEFAULT_GIT_USER};
 use crate::events::EventBus;
 use crate::paths::Paths;
@@ -135,6 +137,28 @@ pub enum SecretsError {
     /// `[agent_env]` has no variable of that name.
     #[error("no variable of that name")]
     VariableNotFound,
+}
+
+impl From<SecretsError> for ApiError {
+    /// Each message is a fixed sentence or the file's own sentence (a table,
+    /// a key or a line, never what a line holds), so it is answered as it
+    /// is, to the holder of the daemon's token, and never logged: the log
+    /// never holds text from `secrets.toml`, and a table or a key can be a
+    /// pasted token. The service logged an `Io`'s kind already.
+    fn from(e: SecretsError) -> Self {
+        use StatusCode as S;
+        let (status, code) = match &e {
+            SecretsError::UnknownPlugin => (S::NOT_FOUND, "plugin_not_found"),
+            SecretsError::NotDeclared => (S::NOT_FOUND, "secret_not_declared"),
+            SecretsError::InvalidPointer(_) => (S::BAD_REQUEST, "invalid_pointer"),
+            SecretsError::UnknownProvider => (S::BAD_REQUEST, "unknown_provider"),
+            SecretsError::FileUnusable(_) => (S::CONFLICT, "secrets_file_unusable"),
+            SecretsError::Io => (S::INTERNAL_SERVER_ERROR, "io_error"),
+            SecretsError::InvalidVariable(_) => (S::BAD_REQUEST, "invalid_variable"),
+            SecretsError::VariableNotFound => (S::NOT_FOUND, "variable_not_found"),
+        };
+        Self::new(status, code, e.to_string())
+    }
 }
 
 /// The daemon's secrets: what each plugin declares, where each points, its

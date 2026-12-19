@@ -18,6 +18,7 @@ pub mod parts;
 pub mod paths;
 pub mod plugins;
 pub mod polish;
+mod process;
 pub mod program_hold;
 pub mod programs;
 pub mod queue;

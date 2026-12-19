@@ -20,12 +20,14 @@ use helmsmith_protocol::limits::{
 };
 use tempfile::TempDir;
 
-use super::{FixedClock, LimitsMonitor, MachineProbe, ScriptedProbe, StartGate, WallClock};
+use super::{FixedClock, Kick, LimitsMonitor, MachineProbe, ScriptedProbe, StartGate, WallClock};
 use crate::events::EventBus;
-use crate::harness::agy::AgyKeyUse;
+use crate::harness::AgyKeyUse;
 use crate::programs::plan_unread;
+use crate::store::limits::{LimitRows, RunKind, RunUsageRow};
+use crate::store::repos::RepoRows;
+use crate::store::Store;
 use crate::store::AGENT_DEFAULTS_KEY;
-use crate::store::{RunKind, RunUsageRow, Store};
 use crate::test_log::Log;
 
 fn t(rfc3339: &str) -> DateTime<Utc> {
@@ -1260,20 +1262,27 @@ async fn an_empty_read_removes_every_agy_window() {
 #[tokio::test]
 async fn recheck_holds_publishes_and_wakes_the_queue() {
     let f = fx().await;
-    let (kicker, mut scheduler) = crate::queue::channel();
+    // The kick the runtime gives at start, here counting its calls.
+    let kicks = Arc::new(AtomicUsize::new(0));
+    let kick: Kick = {
+        let kicks = kicks.clone();
+        Arc::new(move || {
+            kicks.fetch_add(1, Ordering::SeqCst);
+        })
+    };
     let m = LimitsMonitor::new(
         f.store.clone(),
         f.bus.clone(),
         f.home.clone(),
         Arc::new(f.probe.clone()),
         f.clock.clone(),
-        Some(kicker),
+        Some(kick),
     )
     .with_disk_timeout(PATIENT);
     let before = f.published().len();
     m.recheck_holds().await;
     assert_eq!(f.published().len(), before + 1, "one limits_updated");
-    assert!(scheduler.took_a_kick(), "the queue was not woken");
+    assert_eq!(kicks.load(Ordering::SeqCst), 1, "the queue was not woken");
 }
 
 #[tokio::test]

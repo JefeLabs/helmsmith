@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use async_trait::async_trait;
 use helmsmith_protocol::agent::{Repo, SourceControl};
 use helmsmith_protocol::ids::RepoId;
 use sqlx::sqlite::SqliteRow;
@@ -51,12 +52,72 @@ pub(super) fn source_control_json(
         .transpose()
 }
 
-impl Store {
+/// The store's repositories.
+#[async_trait]
+pub trait RepoRows {
     /// # Errors
     ///
     /// Returns [`StoreError::DuplicateRepoPath`] if a repository with `repo.path`
     /// already exists, or [`StoreError::Sqlx`] on a database error.
-    pub async fn insert_repo(&self, repo: &Repo) -> Result<(), StoreError> {
+    async fn insert_repo(&self, repo: &Repo) -> Result<(), StoreError>;
+
+    /// Records the source control of repository `id`; `None` makes it a plain
+    /// folder.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] if serializing
+    /// or updating fails.
+    async fn set_repo_source_control(
+        &self,
+        id: RepoId,
+        to: Option<&SourceControl>,
+    ) -> Result<(), StoreError>;
+
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn get_repo(&self, id: RepoId) -> Result<Option<Repo>, StoreError>;
+
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn list_repos(&self) -> Result<Vec<Repo>, StoreError>;
+
+    /// Every repository, as [`Self::list_repos`] reads them, except that a
+    /// row that cannot be read fails nothing: it is named in `unreadable`
+    /// and warned about ([`Store::warn_unreadable_repo`]), and the others are
+    /// read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on read failure.
+    async fn readable_repos(&self) -> Result<ReadableRepos, StoreError>;
+
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn repo_by_path(&self, path: &Path) -> Result<Option<Repo>, StoreError>;
+
+    /// Ids of all plain-folder repositories (`source_control IS NULL`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn plain_repo_ids(&self) -> Result<HashSet<RepoId>, StoreError>;
+
+    /// Ids of plain-folder repositories that currently have a `sent` intent
+    /// attached to an open (`closed_at IS NULL`) agent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn held_plain_repo_ids(&self) -> Result<HashSet<RepoId>, StoreError>;
+}
+
+#[async_trait]
+impl RepoRows for Store {
+    async fn insert_repo(&self, repo: &Repo) -> Result<(), StoreError> {
         let res = sqlx::query(
             "INSERT INTO repos (id, path, source_control, created_at) VALUES (?, ?, ?, ?)",
         )
@@ -77,14 +138,7 @@ impl Store {
         }
     }
 
-    /// Records the source control of repository `id`; `None` makes it a plain
-    /// folder.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] if serializing
-    /// or updating fails.
-    pub async fn set_repo_source_control(
+    async fn set_repo_source_control(
         &self,
         id: RepoId,
         to: Option<&SourceControl>,
@@ -97,10 +151,7 @@ impl Store {
         Ok(())
     }
 
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn get_repo(&self, id: RepoId) -> Result<Option<Repo>, StoreError> {
+    async fn get_repo(&self, id: RepoId) -> Result<Option<Repo>, StoreError> {
         let row = sqlx::query("SELECT * FROM repos WHERE id = ?")
             .bind(id.to_string())
             .fetch_optional(self.state.reader())
@@ -108,25 +159,14 @@ impl Store {
         row.as_ref().map(repo_from_row).transpose()
     }
 
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn list_repos(&self) -> Result<Vec<Repo>, StoreError> {
+    async fn list_repos(&self) -> Result<Vec<Repo>, StoreError> {
         let rows = sqlx::query("SELECT * FROM repos ORDER BY created_at, id")
             .fetch_all(self.state.reader())
             .await?;
         rows.iter().map(repo_from_row).collect()
     }
 
-    /// Every repository, as [`Self::list_repos`] reads them, except that a
-    /// row that cannot be read fails nothing: it is named in `unreadable`
-    /// and warned about ([`Self::warn_unreadable_repo`]), and the others are
-    /// read.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on read failure.
-    pub async fn readable_repos(&self) -> Result<ReadableRepos, StoreError> {
+    async fn readable_repos(&self) -> Result<ReadableRepos, StoreError> {
         let rows = sqlx::query("SELECT * FROM repos ORDER BY created_at, id")
             .fetch_all(self.state.reader())
             .await?;
@@ -140,6 +180,39 @@ impl Store {
         Ok(read)
     }
 
+    async fn repo_by_path(&self, path: &Path) -> Result<Option<Repo>, StoreError> {
+        let row = sqlx::query("SELECT * FROM repos WHERE path = ?")
+            .bind(path.to_string_lossy().into_owned())
+            .fetch_optional(self.state.reader())
+            .await?;
+        row.as_ref().map(repo_from_row).transpose()
+    }
+
+    async fn plain_repo_ids(&self) -> Result<HashSet<RepoId>, StoreError> {
+        let ids: Vec<String> =
+            sqlx::query_scalar("SELECT id FROM repos WHERE source_control IS NULL")
+                .fetch_all(self.state.reader())
+                .await?;
+        ids.iter().map(|id| parse_id(id)).collect()
+    }
+
+    async fn held_plain_repo_ids(&self) -> Result<HashSet<RepoId>, StoreError> {
+        let ids: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT i.repo_id \
+             FROM intents i \
+             JOIN repos r ON r.id = i.repo_id \
+             JOIN agents a ON a.id = i.agent_id \
+             WHERE r.source_control IS NULL \
+               AND i.state = 'sent' \
+               AND a.closed_at IS NULL",
+        )
+        .fetch_all(self.state.reader())
+        .await?;
+        ids.iter().map(|id| parse_id(id)).collect()
+    }
+}
+
+impl Store {
     /// Warns that the repository of `row` cannot be read, by its id when
     /// that reads as one and by `e`'s class, never its folder or what the row
     /// holds, once while the store is open; answers that id.
@@ -158,51 +231,6 @@ impl Store {
             );
         }
         id
-    }
-
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn repo_by_path(&self, path: &Path) -> Result<Option<Repo>, StoreError> {
-        let row = sqlx::query("SELECT * FROM repos WHERE path = ?")
-            .bind(path.to_string_lossy().into_owned())
-            .fetch_optional(self.state.reader())
-            .await?;
-        row.as_ref().map(repo_from_row).transpose()
-    }
-
-    /// Ids of all plain-folder repositories (`source_control IS NULL`).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn plain_repo_ids(&self) -> Result<HashSet<RepoId>, StoreError> {
-        let ids: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM repos WHERE source_control IS NULL")
-                .fetch_all(self.state.reader())
-                .await?;
-        ids.iter().map(|id| parse_id(id)).collect()
-    }
-
-    /// Ids of plain-folder repositories that currently have a `sent` intent
-    /// attached to an open (`closed_at IS NULL`) agent.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn held_plain_repo_ids(&self) -> Result<HashSet<RepoId>, StoreError> {
-        let ids: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT i.repo_id \
-             FROM intents i \
-             JOIN repos r ON r.id = i.repo_id \
-             JOIN agents a ON a.id = i.agent_id \
-             WHERE r.source_control IS NULL \
-               AND i.state = 'sent' \
-               AND a.closed_at IS NULL",
-        )
-        .fetch_all(self.state.reader())
-        .await?;
-        ids.iter().map(|id| parse_id(id)).collect()
     }
 }
 
@@ -240,6 +268,8 @@ mod tests {
     use helmsmith_protocol::agent::Repo;
     use helmsmith_protocol::intent::IntentState;
 
+    use super::super::agents::AgentRows;
+    use super::super::intents::IntentRows;
     use super::super::tests::{agent, git, intent, repo, version};
     use super::*;
 

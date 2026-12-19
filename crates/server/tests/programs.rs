@@ -23,7 +23,9 @@ use helmsmith_plugin_host::{
 use helmsmith_plugin_protocol::{
     HostMode, Manifest, SyncPage, SyncRequest, EFFORT_WORDS, MODE_WORDS,
 };
-use helmsmith_protocol::agent::{AgentProgram, Effort, TurnMode, MODE_UNSUPPORTED};
+use helmsmith_protocol::agent::{
+    AgentProgram, Effort, TurnMode, MODE_UNSUPPORTED, REFUSES_FOR, USABLE_FOR,
+};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::limits::{PlanNote, PlanWindow};
@@ -40,8 +42,8 @@ use helmsmith_server::events::EventBus;
 use helmsmith_server::harness::agy::{AgyCredential, AgyFolders};
 use helmsmith_server::harness::programs::Programs;
 use helmsmith_server::harness::{
-    ContainerRun, Harness, HarnessError, HarnessEvent, Refusal, StructuredRequest, TurnCopies,
-    TurnPlace, TurnRequest,
+    ContainerRun, Harness, HarnessError, HarnessEvent, PlanRunAnswer, Refusal, StructuredRequest,
+    TurnCopies, TurnPlace, TurnRequest,
 };
 use helmsmith_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use helmsmith_server::paths::Paths;
@@ -51,8 +53,7 @@ use helmsmith_server::plugins::{
 };
 use helmsmith_server::program_hold::{HoldRecord, RunEnd};
 use helmsmith_server::programs::{
-    not_shown_to_polish, unknown_version_sentence, MissingWhy, PlanRunAnswer, ProgramService,
-    Unusable, REFUSES_FOR, USABLE_FOR,
+    not_shown_to_polish, unknown_version_sentence, MissingWhy, ProgramService, Unusable,
 };
 use helmsmith_server::secrets::{AgentEnv, SecretsService};
 use helmsmith_server::sign_ins::agy::{
@@ -63,6 +64,7 @@ use helmsmith_server::sign_ins::record::SignInsRecord;
 use helmsmith_server::sign_ins::schedule::RECENT;
 use helmsmith_server::sign_ins::sources::DaemonSources;
 use helmsmith_server::sign_ins::{Checked, SignInOptions, SignInService, SignInSources};
+use helmsmith_server::store::limits::LimitRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::{agy_fixture, fake_agy, shell_script, FakeDocker};

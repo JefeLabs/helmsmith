@@ -1,11 +1,9 @@
-//! A secret's value, the source the host asks for one, a `secrets.toml`
-//! command's run, and the one way the host runs a program. A plugin names a
-//! secret; only the host sees its value. The daemon's secrets service decides
-//! where each value comes from: this crate reads no `secrets.toml`.
+//! A `secrets.toml` command's run, and the one way the host runs a program.
+//! The daemon's secrets service decides where each value comes from: this
+//! crate reads no `secrets.toml`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
-use std::fmt;
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
@@ -14,103 +12,11 @@ use helmsmith_plugin_protocol::{CommandDecl, PluginId};
 use tokio::io::AsyncReadExt;
 
 use crate::commands::{run_error, CommandRunError, ProviderAnswer};
+use crate::env_lists::{NO_AUTO_INSTALL, PLATFORM_ENV_ALLOWLIST};
+use crate::secret_contract::{Secret, SecretError, SecretSource};
 
 /// How long a command that prints a secret, or its own version, may run.
 pub(crate) const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// A secret value. Its `Debug` output is `Secret(..)`; it has no `Display` and no `Serialize`.
-#[derive(Clone)]
-pub struct Secret(String);
-
-impl Secret {
-    pub fn new(value: impl Into<String>) -> Secret {
-        Secret(value.into())
-    }
-
-    /// The value itself, for building a request header. Never log it.
-    pub fn expose(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Debug for Secret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Secret(..)")
-    }
-}
-
-/// Why a source could not resolve a secret. No variant carries a secret
-/// value, a command's output or path, or a system error's text; nothing in
-/// this crate or the daemon makes one (the daemon's service never fails a
-/// `get`), so only a source of a test's own does.
-#[derive(Debug, thiserror::Error)]
-pub enum SecretError {
-    /// `name` is the variable's name, never its value.
-    #[error("environment variable {name} is not valid UTF-8")]
-    NotUnicode { name: String },
-}
-
-/// Why a secret has no value: one sentence for a person, naming no value and
-/// quoting nothing a command printed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unresolved(pub String);
-
-/// [`SecretSource::resolve`]'s sentence when nothing provides the secret.
-pub const NOTHING_CONFIGURED: &str = "nothing is configured for it";
-/// [`SecretSource::resolve`]'s sentence when its source failed: the error
-/// itself is logged.
-pub const NOT_RESOLVED: &str = "it could not be resolved";
-
-/// Resolves a plugin's secret by key.
-#[async_trait]
-pub trait SecretSource: Send + Sync {
-    /// `Ok(None)` when nothing provides the secret.
-    async fn get(&self, plugin: &PluginId, key: &str) -> Result<Option<Secret>, SecretError>;
-
-    /// The value, or why there is none. By default from [`Self::get`]: no
-    /// value is [`NOTHING_CONFIGURED`]; an error is logged (plugin, key and
-    /// the error) and is [`NOT_RESOLVED`]. The daemon's secrets service
-    /// gives its own sentences and never reaches this default.
-    async fn resolve(&self, plugin: &PluginId, key: &str) -> Result<Secret, Unresolved> {
-        match self.get(plugin, key).await {
-            Ok(Some(secret)) => Ok(secret),
-            Ok(None) => Err(Unresolved(NOTHING_CONFIGURED.to_string())),
-            Err(e) => {
-                tracing::warn!(plugin = %plugin, key = %key, error = %e, "cannot resolve a plugin secret");
-                Err(Unresolved(NOT_RESOLVED.to_string()))
-            }
-        }
-    }
-
-    /// The variables `decl` (a command of `plugin`) names in its `env`, each
-    /// with its secret, in the map's order (by variable name); or, for the
-    /// first that does not resolve, its key (the manifest's own `[[secrets]]`
-    /// key, as `env` names it) and [`Self::resolve`]'s sentence, apart: a
-    /// caller can then say which secret failed without repeating the
-    /// sentence, which may name what the secret points at. Each is resolved
-    /// through [`Self::resolve`], one after the other, and none after the
-    /// first that does not resolve: a provider behind a later one is not run
-    /// for nothing. A command without `env` asks for nothing.
-    async fn command_env(
-        &self,
-        plugin: &PluginId,
-        decl: &CommandDecl,
-    ) -> Result<Vec<(String, Secret)>, (String, Unresolved)> {
-        let mut vars = Vec::with_capacity(decl.env.len());
-        for (name, key) in &decl.env {
-            match self.resolve(plugin, key).await {
-                Ok(secret) => vars.push((name.clone(), secret)),
-                Err(unresolved) => return Err((key.clone(), unresolved)),
-            }
-        }
-        Ok(vars)
-    }
-
-    /// Drops the values this source remembers for `plugin`, so the next
-    /// `get` resolves them again (after a fresh sign-in, say). Sources that
-    /// remember nothing do nothing.
-    fn forget(&self, _plugin: &PluginId) {}
-}
 
 /// Fixed secrets keyed by `(plugin id, key)`. For tests.
 pub struct StaticSecrets(pub HashMap<(String, String), String>);
@@ -119,7 +25,7 @@ pub struct StaticSecrets(pub HashMap<(String, String), String>);
 impl SecretSource for StaticSecrets {
     async fn get(&self, plugin: &PluginId, key: &str) -> Result<Option<Secret>, SecretError> {
         let found = self.0.get(&(plugin.to_string(), key.to_string()));
-        Ok(found.map(|v| Secret(v.clone())))
+        Ok(found.map(|v| Secret::new(v.clone())))
     }
 }
 
@@ -151,7 +57,7 @@ pub async fn secret_from_argv(argv: &[String]) -> Result<Option<Secret>, Command
     )
     .await
     {
-        Ok(line) => Ok(line.map(Secret)),
+        Ok(line) => Ok(line.map(Secret::new)),
         Err(e) => Err(run_error(e, None)),
     }
 }
@@ -488,28 +394,6 @@ pub const BASE_ENV_ALLOWLIST: &[&str] = &[
     "no_proxy",
 ];
 
-/// Platform desktop, keyring, and SSH agent IPC variables forwarded when present.
-#[cfg(target_os = "macos")]
-pub const PLATFORM_ENV_ALLOWLIST: &[&str] = &[
-    "SSH_AUTH_SOCK",
-    "__CF_USER_TEXT_ENCODING",
-    "SECURITYSESSIONID",
-];
-
-/// Platform desktop, keyring, and SSH agent IPC variables forwarded when present.
-#[cfg(all(unix, not(target_os = "macos")))]
-pub const PLATFORM_ENV_ALLOWLIST: &[&str] = &[
-    "DBUS_SESSION_BUS_ADDRESS",
-    "GNOME_KEYRING_CONTROL",
-    "SSH_AUTH_SOCK",
-    "DISPLAY",
-    "WAYLAND_DISPLAY",
-];
-
-/// Platform desktop, keyring, and SSH agent IPC variables forwarded when present.
-#[cfg(not(unix))]
-pub const PLATFORM_ENV_ALLOWLIST: &[&str] = &[];
-
 /// Extra ambient variables allowed only for the `gh` CLI.
 pub(crate) const GH_ENV_ALLOWLIST: &[&str] = &["GH_CONFIG_DIR"];
 
@@ -580,14 +464,6 @@ pub(crate) fn set_command_env(
     env.retain(|name, _| !name.as_encoded_bytes().starts_with(b"SMITHAGENTS_"));
     cmd.env_clear().envs(env);
 }
-
-/// What every program the host runs is given last, over every layer
-/// ([`set_command_env`]), but an install's own `mise use`. A command found
-/// through mise's shims is mise itself, and a shim whose pinned version is
-/// not installed begins to install it whenever it is run, unless this
-/// variable is `false`: so mise installs nothing but what a person asked
-/// for.
-pub const NO_AUTO_INSTALL: (&str, &str) = ("MISE_NOT_FOUND_AUTO_INSTALL", "false");
 
 /// Whether a program the host runs may let mise install what it finds
 /// missing ([`set_command_env`]).

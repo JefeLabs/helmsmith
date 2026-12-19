@@ -1,6 +1,8 @@
 use super::*;
-use crate::feedback::ReadMeta;
+use crate::hosts::meta::{readable_meta_repo, ReadMeta};
 use crate::paths::repo_folder_name;
+use crate::store::intents::IntentRows;
+use crate::store::repos::RepoRows;
 
 /// The folder names of the repositories `ids` among `repos`, in `ids`'
 /// order, each once; an id not among them (not stored, or its row cannot be
@@ -96,8 +98,7 @@ impl IntentService {
             AgentProgram::ClaudeCode => self.polish_model().or_else(|| settings.model.clone()),
             _ => settings.model.clone(),
         };
-        let model =
-            crate::harness::programs::read_model(model, "a polish pass", &self.inner.model_notes);
+        let model = crate::harness::read_model(model, "a polish pass", &self.inner.model_notes);
         Ok((program, model, settings.effort))
     }
 
@@ -381,7 +382,7 @@ impl IntentService {
         if !primary_has_source_control {
             return Ok(Vec::new());
         }
-        let meta = match crate::feedback::readable_meta_repo(store, &read).await? {
+        let meta = match readable_meta_repo(store, &read).await? {
             ReadMeta::Known(meta) => meta.filter(|&meta| meta != intent.repo_id),
             ReadMeta::Unreadable => None,
         };

@@ -22,6 +22,7 @@ use super::{
 };
 use crate::lifecycle::panic_detail;
 use crate::plugins::settings;
+use crate::store::plugins::PluginRows;
 use crate::store::StoreError;
 
 const NO_PROGRESS: &str = "the plugin did not advance its cursor";
@@ -128,7 +129,7 @@ struct Call<'a> {
     loaded: &'a Loaded,
     settings: Value,
     cursor: Option<String>,
-    /// The stored listing state: see [`SyncState`](crate::store::SyncState).
+    /// The stored listing state: see [`SyncState`](crate::store::plugins::SyncState).
     listing_id: Option<String>,
     listing_from_start: bool,
     generation: u64,

@@ -7,13 +7,6 @@ use std::path::{Path, PathBuf};
 
 use helmsmith_plugin_host::{CommandFinder, CommandOverride, OverrideTo};
 
-/// The environment variable that, when exactly `1`, keeps the daemon from
-/// finding a sandbox tool anywhere but where a flag gives it. Exactly `1`
-/// guards: unset, empty, `0` and anything else do not. The repository's
-/// `.cargo/config.toml` sets it to `1` for every program cargo runs, as it
-/// does [`crate::plugins::NO_PROGRAM_LOOKUP`]. Under it only a flag counts.
-pub const NO_SANDBOX_LOOKUP: &str = "SMITHAGENTS_NO_SANDBOX_LOOKUP";
-
 /// The folders a sandbox tool is looked for in: `path`'s,
 /// `/opt/homebrew/bin`, `/usr/local/bin`, then `<home>/.local/bin` when
 /// `home` is given. No mise shims folder.

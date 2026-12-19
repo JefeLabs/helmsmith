@@ -34,7 +34,15 @@ use helmsmith_server::queue::Scheduler;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::store::{RunKind, RunUsageRow, Store};
+use helmsmith_server::store::{
+    action_runs::ActionRunRows,
+    agents::AgentRows,
+    intents::IntentRows,
+    limits::{LimitRows, RunKind, RunUsageRow},
+    plugins::PluginRows,
+    repos::RepoRows,
+    Store,
+};
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};

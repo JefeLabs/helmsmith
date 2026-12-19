@@ -10,7 +10,8 @@ use axum::http::{header, Method, Request, StatusCode};
 use futures::StreamExt;
 use helmsmith_plugin_host::{CommandFinder, Secret, StaticSecrets};
 use helmsmith_protocol::agent::{
-    Agent, AgentProgram, ChatMessage, Repo, Role, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE,
+    Agent, AgentProgram, ChatMessage, Repo, Role, BUILD_NEEDS_CONTAINERS, IMAGE_BUILDING,
+    KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE,
 };
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::{AgentId, MessageId};
@@ -39,10 +40,12 @@ use helmsmith_server::programs::ProgramService;
 use helmsmith_server::queue::{Scheduler, SchedulerHandle};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, SecretsService};
-use helmsmith_server::service::{
-    AgentService, AgentServiceConfig, BUILD_NEEDS_CONTAINERS, IMAGE_BUILDING,
-};
-use helmsmith_server::store::{NewSandboxRecord, Store};
+use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::messages::MessageRows;
+use helmsmith_server::store::program_holds::ProgramHoldRows;
+use helmsmith_server::store::sandbox_records::{NewSandboxRecord, SandboxRecordRows};
+use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::FakeDocker;
 use http_body_util::BodyExt;
@@ -178,7 +181,7 @@ async fn fixture_with(harness: FakeHarness, bus_capacity: usize, setup: Setup) -
         paths.home.clone(),
         Arc::new(probe.clone()),
         clock.clone(),
-        Some(kicker.clone()),
+        Some(kicker.as_kick()),
     );
     let program_bin = tmp.path().join("program-bin");
     std::fs::create_dir_all(&program_bin).unwrap();

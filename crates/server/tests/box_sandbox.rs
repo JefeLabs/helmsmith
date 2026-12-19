@@ -31,9 +31,9 @@ use helmsmith_server::copy_settings::LOCAL_SETTINGS;
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::harness::claude::ClaudeCodeHarness;
 use helmsmith_server::harness::programs::Programs;
-use helmsmith_server::harness::{Harness, TurnCopies, TurnPlace, TurnRequest};
+use helmsmith_server::harness::{Harness, TurnCopies, TurnPlace, TurnRequest, TurnSignal};
 use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig};
-use helmsmith_server::paths::{repo_folder_name, Paths};
+use helmsmith_server::paths::{repo_folder_name, Paths, UnitKey};
 use helmsmith_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
     STRANDS_BOX_PLUGIN_ID,
@@ -47,8 +47,11 @@ use helmsmith_server::sandbox::strands_box::StrandsBox;
 use helmsmith_server::sandbox::{SandboxAdapters, SANDBOX_STOP_GRACE};
 use helmsmith_server::secrets::{AgentEnvSource, GitCredential};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
-use helmsmith_server::sign_ins::turn::TurnSignal;
-use helmsmith_server::store::{Store, UnitKey};
+use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::intents::IntentRows;
+use helmsmith_server::store::messages::MessageRows;
+use helmsmith_server::store::working_copies::WorkingCopyRows;
+use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use semver::Version;
 use tokio::sync::broadcast;

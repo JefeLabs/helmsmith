@@ -1,184 +1,61 @@
-use super::*;
+use std::collections::VecDeque;
+use std::convert::Infallible;
+use std::time::Duration;
 
-// ------------------------------------------------------------- extractors
+use axum::body::{Body, Bytes};
+use axum::extract::State;
+use axum::http::{header, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use helmsmith_protocol::agent::{
+    Agent, AgentPatch, AgentState, ChatMessage, CloseAgentRequest, CreateAgentRequest,
+    DeliverAnswer, ListAgentsQuery, ListMessagesQuery, SendMessageRequest, TurnMode,
+};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, MessageId};
+use tokio::sync::broadcast::{self, error::RecvError};
 
-pub(super) fn query<T: DeserializeOwned>(uri: &Uri) -> Result<T, ApiError> {
-    axum::extract::Query::<T>::try_from_uri(uri)
-        .map(|q| q.0)
-        .map_err(|e| ApiError::bad_request(e.to_string()))
+use super::http::{
+    agent_id, detached, json_body, not_found, parse_cursor, query, ApiBytes, ApiError, ApiPath,
+    CursorKey, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_MESSAGE_LIMIT,
+};
+use crate::events::{DeltaHub, DeltaItem, DeltaRx, EventBus, TurnDelta};
+use crate::service::{AgentService, ServiceError};
+use crate::store::agents::AgentRows;
+use crate::store::messages::MessageRows;
+use crate::store::Store;
+use crate::tasks::TaskScope;
+use crate::ui_stream::{Chunk, PartData, ThinkingData, DONE_SSE, STREAM_HEADER};
+
+/// What the agents' routes use.
+#[derive(Clone)]
+pub struct AgentRoutes {
+    pub service: AgentService,
+    pub store: Store,
+    pub bus: EventBus,
+    pub deltas: DeltaHub,
+    pub tasks: TaskScope,
 }
 
-pub(super) fn json_body<T: DeserializeOwned>(body: &Bytes) -> Result<T, ApiError> {
-    serde_json::from_slice(body).map_err(|e| ApiError::bad_request(format!("invalid JSON: {e}")))
-}
-
-pub(super) fn path_id<T: std::str::FromStr>(raw: &str, what: &str) -> Result<T, ApiError> {
-    raw.parse()
-        .map_err(|_| ApiError::bad_request(format!("invalid {what} id")))
-}
-
-pub(super) fn agent_id(raw: &str) -> Result<AgentId, ApiError> {
-    raw.parse()
-        .map_err(|_| ApiError::bad_request("invalid agent id"))
-}
-
-// -------------------------------------------------------------- handlers
-
-/// Proves daemon identity without sending the bearer token: returns
-/// `{ pid, hmac: HMAC-SHA256(token, nonce) }` for a 32-hex nonce.
-pub(super) async fn identify(
-    State(s): State<AppState>,
-    uri: Uri,
-) -> Result<Json<IdentifyResponse>, ApiError> {
-    use std::fmt::Write as _;
-
-    let IdentifyQuery { nonce } = query(&uri)?;
-    if nonce.len() != IDENTIFY_NONCE_HEX_LEN || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(ApiError::bad_request("nonce must be 32 hex characters"));
-    }
-    let mut mac = Hmac::<Sha256>::new_from_slice(s.token.as_bytes()).map_err(|_| {
-        ApiError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal",
-            "internal error",
+/// The agents' routes and their chat.
+pub fn routes(state: AgentRoutes) -> Router {
+    Router::new()
+        .route("/v1/agents", post(create_agent).get(list_agents))
+        .route("/v1/agents/{id}", get(get_agent).patch(patch_agent))
+        .route("/v1/agents/{id}/close", post(close_agent))
+        .route("/v1/agents/{id}/deliver", post(deliver_agent))
+        .route(
+            "/v1/agents/{id}/messages",
+            post(send_message).get(list_messages),
         )
-    })?;
-    mac.update(nonce.as_bytes());
-    let tag = mac.finalize().into_bytes();
-    let mut hmac = String::with_capacity(tag.len() * 2);
-    for byte in tag {
-        let _ = write!(hmac, "{byte:02x}");
-    }
-    Ok(Json(IdentifyResponse {
-        pid: std::process::id(),
-        hmac,
-    }))
-}
-
-/// `latest_seq` and `instance_id` let a client tell whether its last seen
-/// event seq still means anything: seqs restart with every daemon. `git`
-/// says whether git could be run the last time something asked for it, or
-/// is `null` before that: nothing here runs git. `host` is the machine the
-/// daemon runs on, read at each request; its `user_home` goes to a client
-/// that holds the token, as every answer does, and is never logged.
-pub(super) async fn health(State(s): State<AppState>) -> Json<Health> {
-    Json(Health {
-        version: helmsmith_protocol::VERSION.to_owned(),
-        protocol: helmsmith_protocol::PROTOCOL,
-        schema_hash: Some(helmsmith_protocol::WIRE_SCHEMA_HASH.to_owned()),
-        pid: std::process::id(),
-        instance_id: (*s.instance_id).to_owned(),
-        latest_seq: s.bus.latest_seq(),
-        running_agents: s.service.running_agent_count(),
-        ws_clients: s.ws_clients.load(Ordering::SeqCst),
-        git: git::installed_as_last_found(),
-        host: Some(HostInfo::this_machine()),
-    })
-}
-
-pub(super) async fn add_repo(
-    State(s): State<AppState>,
-    ApiBytes(body): ApiBytes,
-) -> Result<Json<Repo>, ApiError> {
-    let AddRepoRequest {
-        path,
-        source_control,
-        clone_from,
-    } = json_body(&body)?;
-    let choice = source_control.unwrap_or_default();
-    if choice == helmsmith_protocol::agent::AddSourceControl::Clone {
-        return add_clone(s, path, clone_from).await;
-    }
-    if clone_from.is_some() {
-        return Err(ApiError::bad_request(CLONE_FROM_WITHOUT_CLONE));
-    }
-    let svc = s.service;
-    detached(&s.tasks, async move { svc.add_repo(&path, choice).await })
-        .await
-        .map(Json)
-}
-
-/// The refusal of a `clone_from` that comes with any choice but `clone`.
-pub(super) const CLONE_FROM_WITHOUT_CLONE: &str = "clone_from is taken only with the choice clone.";
-
-pub(super) async fn set_source_control(
-    State(s): State<AppState>,
-    ApiPath(id): ApiPath<String>,
-    ApiBytes(body): ApiBytes,
-) -> Result<Json<Repo>, ApiError> {
-    let id: RepoId = path_id(&id, "repo")?;
-    let SetSourceControlRequest { source_control } = json_body(&body)?;
-    let on = matches!(source_control, SwitchSourceControl::Git);
-    let (svc, feedback) = (s.service, s.feedback);
-    detached(&s.tasks, async move {
-        let repo = svc.set_source_control(id, on).await?;
-        // A plain folder is never the META repository: the choice is
-        // cleared before the answer. Also when it was off already, so a
-        // request repeated after a failure here clears it.
-        if !on {
-            feedback.clear_plain_meta_repo().await?;
-        }
-        Ok::<_, ApiError>(repo)
-    })
-    .await
-    .map(Json)
-}
-
-pub(super) async fn list_repos(State(s): State<AppState>) -> Result<Json<Vec<Repo>>, ApiError> {
-    Ok(Json(s.store.list_repos().await?))
-}
-
-/// The refusal of a match query that cannot be read (a parameter given
-/// twice): fixed, since a parser's message can quote what it read.
-pub(super) const MATCH_QUERY: &str = "the query must be repository=<identity>&branch=<name>";
-
-/// Whether a source repository of this daemon is the record's
-/// `repository` (its identity, compared in lower case as an intent from a
-/// record compares it) and has the record's `branch` as a local branch
-/// ([`crate::repo_identity::repo_match`]). Both values come from a record a
-/// stranger may have written: each is required and bounded, a refusal names
-/// the parameter and never its value, and neither is logged. It reads, and
-/// fetches nothing.
-pub(super) async fn repo_match(
-    State(s): State<AppState>,
-    uri: Uri,
-) -> Result<Json<helmsmith_protocol::agent::RepoMatch>, ApiError> {
-    let RepoMatchQuery { repository, branch } = axum::extract::Query::try_from_uri(&uri)
-        .map(|q| q.0)
-        .map_err(|_| ApiError::bad_request(MATCH_QUERY))?;
-    let repository = match_param(
-        repository,
-        "repository",
-        helmsmith_protocol::agent::MAX_REPOSITORY_BYTES,
-    )?;
-    let branch = match_param(
-        branch,
-        "branch",
-        helmsmith_protocol::agent::MAX_BRANCH_BYTES,
-    )?;
-    let found =
-        crate::repo_identity::repo_match(&s.store, &repository.to_lowercase(), &branch).await?;
-    Ok(Json(found))
-}
-
-/// The value of the match route's parameter `name`: present, not empty and
-/// at most `max` bytes.
-pub(super) fn match_param(
-    value: Option<String>,
-    name: &str,
-    max: usize,
-) -> Result<String, ApiError> {
-    match value {
-        Some(value) if value.len() > max => Err(ApiError::bad_request(format!(
-            "{name} is at most {max} bytes"
-        ))),
-        Some(value) if !value.is_empty() => Ok(value),
-        _ => Err(ApiError::bad_request(format!("{name} is required"))),
-    }
+        .route("/v1/agents/{id}/messages/{seq}", get(get_message))
+        .route("/v1/agents/{id}/chat", post(chat))
+        .with_state(state)
 }
 
 pub(super) async fn create_agent(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<Agent>, ApiError> {
     let CreateAgentRequest {
@@ -197,32 +74,8 @@ pub(super) async fn create_agent(
     .map(Json)
 }
 
-pub(super) enum CursorKey<T> {
-    TimestampAndId(chrono::DateTime<chrono::Utc>, T),
-    IdOnly(T),
-}
-
-pub(super) fn parse_cursor<T: std::str::FromStr>(
-    raw: &str,
-    what: &str,
-) -> Result<CursorKey<T>, ApiError> {
-    if let Some((ts_part, id_part)) = raw.split_once(',').or_else(|| raw.split_once('|')) {
-        let at = chrono::DateTime::parse_from_rfc3339(ts_part)
-            .map_err(|_| ApiError::bad_request(format!("invalid {what} cursor timestamp")))?
-            .with_timezone(&chrono::Utc);
-        let id: T = id_part
-            .parse()
-            .map_err(|_| ApiError::bad_request(format!("invalid {what} cursor id")))?;
-        return Ok(CursorKey::TimestampAndId(at, id));
-    }
-    let id: T = raw
-        .parse()
-        .map_err(|_| ApiError::bad_request(format!("invalid {what} cursor")))?;
-    Ok(CursorKey::IdOnly(id))
-}
-
 pub(super) async fn list_agents(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     uri: Uri,
 ) -> Result<Json<Vec<Agent>>, ApiError> {
     let q: ListAgentsQuery = query(&uri)?;
@@ -255,7 +108,7 @@ pub(super) async fn list_agents(
 }
 
 pub(super) async fn get_agent(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<Agent>, ApiError> {
     let id = agent_id(&id)?;
@@ -272,7 +125,7 @@ pub(super) async fn get_agent(
 /// the agent as it is then. Runs detached, so a client that goes away leaves
 /// no write half made and no event unsaid.
 pub(super) async fn patch_agent(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<Agent>, ApiError> {
@@ -287,7 +140,7 @@ pub(super) async fn patch_agent(
 /// Closes an agent. The body is optional: an old client sends none, which
 /// closes as ever (`discard_undelivered` false).
 pub(super) async fn close_agent(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<StatusCode, ApiError> {
@@ -310,7 +163,7 @@ pub(super) async fn close_agent(
 /// client that goes away leaves neither a half-made push nor a delivery
 /// that was not saved.
 pub(super) async fn deliver_agent(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<DeliverAnswer>, ApiError> {
     let id = agent_id(&id)?;
@@ -320,7 +173,7 @@ pub(super) async fn deliver_agent(
 }
 
 pub(super) async fn send_message(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<(StatusCode, Json<ChatMessage>), ApiError> {
@@ -353,7 +206,7 @@ pub(super) fn message_body(body: &Bytes) -> Result<(String, TurnMode), ApiError>
 /// task, so dropping the response never cancels it. Subscribing happens before
 /// `send_message` so no delta is missed.
 pub(super) async fn chat(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Response, ApiError> {
@@ -680,7 +533,7 @@ pub(super) fn chat_stream(
 }
 
 pub(super) async fn list_messages(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
     uri: Uri,
 ) -> Result<Json<Vec<ChatMessage>>, ApiError> {
@@ -701,7 +554,7 @@ const MESSAGE_NOT_A_NUMBER: &str = "a message's number is a whole number";
 /// part whole, where a listing folds it. A number that names no message of
 /// the agent (0, or one too large for any) is a 404.
 pub(super) async fn get_message(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiPath((id, seq)): ApiPath<(String, String)>,
 ) -> Result<Json<ChatMessage>, ApiError> {
     let id = agent_id(&id)?;

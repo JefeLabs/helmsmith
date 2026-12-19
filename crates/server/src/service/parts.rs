@@ -36,7 +36,7 @@ use crate::parts::bound::{
     written_len,
 };
 use crate::parts::{close_open, open_while_running, plain_line, UPDATE_EVERY};
-use crate::store::NewMessage;
+use crate::store::messages::{MessageRows, NewMessage};
 
 /// What a turn has written of its parts, so a later change of a part
 /// changes its row.

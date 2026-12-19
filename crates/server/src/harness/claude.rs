@@ -19,19 +19,19 @@ use tokio::process::{Child, Command};
 
 use super::claude_cards::{Cards, TurnFacts};
 use super::claude_parser::{parse_value, ParseError};
-use super::run::{self, RunParser, RunShape, STDERR_TAIL};
+use super::run::{self, RunParser, RunShape};
 use super::structured::parse_cli_result;
 use super::ContainerRun;
 use super::{
-    Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnPlace,
-    TurnRequest,
+    names_of, Harness, HarnessError, HarnessEvent, ProgramBinding, ProgramRun, StructuredRequest,
+    StructuredResult, TurnPlace, TurnRequest, STDERR_TAIL,
 };
 use crate::child_env::{
     colliding_name, container_env, set_agent_env_from, set_engine_env_with, set_sandbox_env,
 };
 use crate::engine::container::{self, turn_args, ContainerNames};
 use crate::engine::guard::{guarded, ContainerGuard};
-use crate::programs::{names_of, ProgramBinding, ProgramRun};
+use crate::process;
 use crate::sandbox::SandboxRun;
 use crate::secrets::AgentEnv;
 
@@ -532,7 +532,7 @@ fn said_by_the_daemon(
 
 impl ClaudeCodeHarness {
     /// claude with `args` in `cwd`, as the runner starts every program
-    /// ([`run::command`]: its stdio piped, killed when dropped, leading a
+    /// ([`process::command`]: its stdio piped, killed when dropped, leading a
     /// process group of its own), and given the agent's
     /// environment `env` under the sign-in rules, with the binding's fixed
     /// variables set over it: no plugin secret, and only the sign-in `env`
@@ -551,7 +551,7 @@ impl ClaudeCodeHarness {
         env: &AgentEnv,
         snapshot: impl IntoIterator<Item = (OsString, OsString)>,
     ) -> Command {
-        let mut cmd = run::command(&self.bin, args, cwd);
+        let mut cmd = process::command(&self.bin, args, cwd);
         set_agent_env_from(
             &mut cmd,
             snapshot,
@@ -601,7 +601,7 @@ impl ClaudeCodeHarness {
             &build_args(req),
         );
         let snapshot: Vec<_> = snapshot.into_iter().collect();
-        let mut cmd = run::command(&place.file, args, &req.cwd);
+        let mut cmd = process::command(&place.file, args, &req.cwd);
         set_engine_env_with(&mut cmd, &snapshot, env.values());
         Ok(cmd)
     }
@@ -614,7 +614,7 @@ impl ClaudeCodeHarness {
         let spawn = place
             .adapter
             .turn_command(place, &self.bin, build_args(req));
-        let mut cmd = run::command(&spawn.file, spawn.args, &spawn.cwd);
+        let mut cmd = process::command(&spawn.file, spawn.args, &spawn.cwd);
         set_sandbox_env(&mut cmd, &spawn.env);
         (cmd, spawn.cwd)
     }

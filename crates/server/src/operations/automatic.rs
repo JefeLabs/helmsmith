@@ -35,7 +35,9 @@ use super::service::{ChatPlace, OperationService};
 use super::OperationError;
 use crate::monitors::AlertFollowUps;
 use crate::program_hold::hold_sentence;
-use crate::store::{AutomaticInFlight, StoreError};
+use crate::store::intents::IntentRows;
+use crate::store::operations::{AutomaticInFlight, OperationRows};
+use crate::store::StoreError;
 use crate::tasks::TaskScope;
 
 const NO_INTENTS: &str = "an automatic run of this operation makes no intent on this daemon; \
@@ -778,6 +780,7 @@ mod tests {
     use crate::plugins::{ManagerConfig, PluginManager};
     use crate::repo_coord::RepoCoordinator;
     use crate::service::{AgentService, AgentServiceConfig};
+    use crate::store::agents::AgentRows;
     use crate::store::Store;
 
     const UNRECORDED: &str = "the operation's run ended without recording its outcome";

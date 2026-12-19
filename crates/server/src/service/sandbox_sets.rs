@@ -14,17 +14,18 @@ use super::containers::DAEMON_STOPPING;
 use super::sandboxes::{
     left_to_the_sweep, not_available, prepare_sandbox, sandboxed_join_failed, NewSandbox,
 };
+use super::set_brief::sandbox_session_append;
 use super::sets::{
     copies_once_saved, copy_refused, is_folder, members_of, plan_failed, stored_names, CopyPlace,
     Cut, Held, IntentCopy, PlanGit, Planned, SetPlan,
 };
 use super::{AgentService, CreateAgentOptions, FromCommit, ServiceError};
-use crate::brief::sandbox_session_append;
 use crate::git::{self, GitError, HostGit, Unguarded};
-use crate::paths::ensure_private_dir;
+use crate::paths::{ensure_private_dir, UnitKey};
 use crate::sandbox::service::does_not_guard;
 use crate::sandbox::{OtherRepo, SandboxCode, SandboxRefusal};
-use crate::store::{NewCopy, UnitKey};
+use crate::store::repos::RepoRows;
+use crate::store::working_copies::{NewCopy, WorkingCopyRows};
 use crate::working_copies::{
     boxed_unit_refused, copy_names, sandbox_copy_name_refused, sandbox_over_host_copies, UnitKind,
 };

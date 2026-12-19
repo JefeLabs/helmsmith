@@ -12,13 +12,17 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use futures::stream::BoxStream;
 use futures::Stream;
 
-use super::call::{call, REMOVE_TIMEOUT};
+use super::call::call;
 use super::container::{rm_args, InFlight};
 use crate::harness::HarnessEvent;
+
+/// The time the guard's and the stop path's `rm -f` have.
+pub const REMOVE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Removes one container by name unless disarmed; the name is in the
 /// in-flight set from `arm` to `remove` or `disarm`. Dropped while armed, it

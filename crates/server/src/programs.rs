@@ -17,7 +17,10 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use helmsmith_plugin_host::{CommandState, OverrideTo};
 use helmsmith_plugin_protocol::{CommandDecl, PlanWindows};
-use helmsmith_protocol::agent::{AgentProgram, Effort, TurnMode};
+use helmsmith_protocol::agent::{
+    AgentProgram, ContainerCode, ContainerRefusal, Effort, TurnMode, BUILD_NEEDS_CONTAINERS,
+    IMAGE_BUILDING, REFUSES_FOR, USABLE_FOR,
+};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::limits::RateLimitReading;
@@ -33,27 +36,17 @@ use tokio_util::sync::CancellationToken;
 use crate::engine::check::{BUILT_IMAGE, NOT_RUNNING};
 use crate::engine::ContainerEngine;
 use crate::events::{EventBus, WeakEventBus};
-use crate::harness::agy::{credential_by_names, AgyCredential, AgyFolders, AgyKeyUse};
+use crate::harness::agy::{credential_by_names, AgyCredential, AgyFolders};
 use crate::harness::agy_usage::{run_plan, PLAN_RUN_TIMEOUT};
-use crate::harness::Refusal;
+use crate::harness::{AgyKeyUse, PlanRunAnswer, ProgramBinding, ProgramRun};
 use crate::limits::{LimitsMonitor, SystemClock, WallClock};
 use crate::plugins::{AgentProvider, CommandsChecked, PluginManager, NO_PROGRAM_LOOKUP};
 use crate::program_hold::{hold_sentence, Change, HoldRecord, HoldState, RunEnd};
 use crate::sandbox::SandboxService;
 use crate::secrets::SecretsService;
-use crate::service::{ContainerCode, ContainerRefusal, BUILD_NEEDS_CONTAINERS, IMAGE_BUILDING};
+use crate::store::program_holds::ProgramHoldRows;
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
-
-/// An answer of a check is used for a program that is usable only while it is
-/// younger than this: one exactly this old is not used, and the program is
-/// checked again.
-pub const USABLE_FOR: Duration = Duration::from_secs(60);
-
-/// A program is refused only on an answer younger than this: one exactly this
-/// old is not enough to refuse on, and the program is checked again first, so
-/// a program installed by hand runs at the next message.
-pub const REFUSES_FOR: Duration = Duration::from_secs(10);
 
 /// A plan run's answer is used, for the same file and version, while it is
 /// younger than this by the service's clock: one exactly this old is not, and
@@ -118,55 +111,6 @@ pub fn unknown_version_sentence(program: AgentProgram) -> String {
     )
 }
 
-/// The names of fixed variables, for a `Debug` that never prints a value.
-pub(crate) fn names_of(fixed: &[(String, String)]) -> Vec<&str> {
-    fixed.iter().map(|(name, _)| name.as_str()).collect()
-}
-
-/// What a run of a program runs. `Debug` prints no path and no value.
-#[derive(Clone)]
-pub struct ProgramRun {
-    pub program: AgentProgram,
-    /// The file the check found: a flag's, or the lookup's.
-    pub file: PathBuf,
-    /// The version its check read; `None` for `unknown_version`.
-    pub version: Option<semver::Version>,
-    pub fixed_env: Vec<(String, String)>,
-    pub default_model: Option<String>,
-    pub rules: Arc<SignInRules>,
-}
-
-impl std::fmt::Debug for ProgramRun {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ProgramRun")
-            .field("program", &self.program)
-            .field("version", &self.version)
-            .field("fixed_env", &names_of(&self.fixed_env))
-            .field("default_model", &self.default_model)
-            .finish_non_exhaustive()
-    }
-}
-
-/// What a container needs of a program: no file of this computer. `Debug`
-/// prints the names of the fixed variables, never a value.
-#[derive(Clone)]
-pub struct ProgramBinding {
-    pub program: AgentProgram,
-    pub fixed_env: Vec<(String, String)>,
-    pub default_model: Option<String>,
-    pub rules: Arc<SignInRules>,
-}
-
-impl std::fmt::Debug for ProgramBinding {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ProgramBinding")
-            .field("program", &self.program)
-            .field("fixed_env", &names_of(&self.fixed_env))
-            .field("default_model", &self.default_model)
-            .finish_non_exhaustive()
-    }
-}
-
 /// Why a program does not run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unusable {
@@ -205,30 +149,6 @@ pub enum MissingWhy {
     FlagFile { flag: String, path: PathBuf },
     /// Never looked up: the program guard, and no flag.
     Guarded { flag: &'static str },
-}
-
-/// What one plan run of a program said: window names, shares and times, no
-/// text of agy's.
-#[derive(Debug, Clone, PartialEq)]
-pub enum PlanRunAnswer {
-    /// Exit 0 with at least one line of `/usage`'s shape
-    /// ([`usage_lines`](crate::harness::agy_usage::usage_lines)): the
-    /// readings, in the order printed; empty when every such line gave none
-    /// (`disabled`).
-    Read(Vec<RateLimitReading>),
-    /// A non-zero exit with `gemini_dir` in its standard error: agy refuses
-    /// its own folder.
-    RefusesOwnFolder,
-    /// A non-zero exit whose standard error, else its output, holds agy's
-    /// own refusal of its sign-in (`refusal_of`). Not pinned: a refusal is
-    /// no model turn. Its text is never kept.
-    Refused(Refusal),
-    /// Anything else: nothing could be read. `pinned` when the run exited 0
-    /// with output and no line of `/usage`'s shape, or was killed at its
-    /// limit (either may have been a model turn): kept for that file and
-    /// version until the version changes, Check again, or the daemon starts
-    /// again. "Could not read", never "signed out".
-    Unknown { pinned: bool },
 }
 
 /// One plan run's answer and when it ended (the service's clock).

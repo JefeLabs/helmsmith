@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::ids::MessageId;
+use crate::ids::{AgentId, MessageId};
 
 /// The most tools Strands Box's settings name.
 pub const MAX_BOX_TOOLS: usize = 16;
@@ -654,6 +654,12 @@ pub fn record_unreadable(kind: SandboxKind) -> String {
         "The record {} kept of this turn could not be read.",
         kind.label()
     )
+}
+
+/// The id's first 12 hex digits.
+#[must_use]
+pub fn id12(id: AgentId) -> String {
+    id.0.simple().to_string().chars().take(12).collect()
 }
 
 #[cfg(test)]

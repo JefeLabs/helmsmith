@@ -53,7 +53,7 @@ impl AgentService {
         path: &Path,
         choice: AddSourceControl,
     ) -> Result<Repo, ServiceError> {
-        self.inner.repo_coord.add_repo(path, choice).await
+        Ok(self.inner.repo_coord.add_repo(path, choice).await?)
     }
 
     /// Turns source control on (`on`) or off for repository `id`, and
@@ -63,7 +63,7 @@ impl AgentService {
     /// Refused while the repository is in use (`RepoInUse`): an agent of it
     /// is not closed, an agent that is not closed works in a copy of it, or
     /// an intent that is not Resolved names it among its other repositories
-    /// ([`crate::store::Store::repo_in_use`]).
+    /// ([`crate::store::working_copies::WorkingCopyRows::repo_in_use`]).
     /// Turning on needs the folder to be the root of a git repository
     /// (`NotRepoRoot` for one inside it). Turning off is refused when the
     /// folder would then overlap another repository or the daemon's home, as
@@ -74,6 +74,6 @@ impl AgentService {
     /// ([`crate::feedback::FeedbackService::clear_plain_meta_repo`]). The
     /// worktrees and branches of closed agents stay.
     pub async fn set_source_control(&self, id: RepoId, on: bool) -> Result<Repo, ServiceError> {
-        self.inner.repo_coord.set_source_control(id, on).await
+        Ok(self.inner.repo_coord.set_source_control(id, on).await?)
     }
 }

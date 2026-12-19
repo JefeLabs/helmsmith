@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 use std::io;
 use std::path::Path;
-use std::process::{ExitStatus, Stdio};
+use std::process::ExitStatus;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_stream::wrappers::ReceiverStream;
 
-use super::{HarnessError, HarnessEvent};
+use super::{HarnessError, HarnessEvent, STDERR_TAIL};
 use crate::child_env::{GroupKiller, STOP_GRACE};
 use crate::sandbox::{StderrLine, StderrSorter};
 
@@ -32,11 +32,6 @@ pub(crate) const MAX_STRUCTURED_STDOUT_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_EVENT_LINE_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum bytes kept for a single line of a child's stderr (64 KiB).
 pub(crate) const MAX_STDERR_LINE_BYTES: usize = 64 * 1024;
-/// What a failure's message puts before the tail of the program's stderr;
-/// the masker looks for it with the mark of a cut after it ([`tail_of`]). A
-/// harness that puts a cut tail in a failure of its own uses these words and
-/// the mark too, or its cut is not known to the masker.
-pub(crate) const STDERR_TAIL: &str = "; stderr: ";
 /// How long to keep waiting for more output once the program has exited. A
 /// process it started may keep stdout or stderr open long after, so their end
 /// is not waited for. Output already in the pipe is still read after this.
@@ -259,22 +254,6 @@ fn spawn_stderr_tail(
 /// killed when the guard is dropped.
 async fn give_up(group: &GroupKiller, grace: Duration) {
     group.stop_after(grace).await;
-}
-
-/// `file` with `args` in `cwd`: its stdio piped, killed when dropped, and
-/// leading a process group of its own (so it can be stopped together with
-/// what it started, see [`GroupKiller`]). The caller gives it its
-/// environment.
-pub(crate) fn command(file: &Path, args: Vec<String>, cwd: &Path) -> Command {
-    let mut cmd = Command::new(file);
-    cmd.args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true);
-    cmd
 }
 
 /// Starts `cmd`, which runs in `cwd`. A spawn fails with the same "not
@@ -822,6 +801,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::process::command;
 
     /// Each line, then what the end gives: a parser of the test's own.
     struct Lines;

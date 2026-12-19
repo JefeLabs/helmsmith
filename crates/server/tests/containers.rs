@@ -37,21 +37,26 @@ use helmsmith_server::engine::container::{
 use helmsmith_server::engine::lookup::EngineLookup;
 use helmsmith_server::engine::{sweep_at_start, ContainerEngine, Swept};
 use helmsmith_server::events::{DeltaHub, EventBus};
-use helmsmith_server::git::{helper_config, CREDENTIAL_HELPER};
+use helmsmith_server::git::helper_config;
 use helmsmith_server::harness::programs::Programs;
-use helmsmith_server::harness::Harness;
+use helmsmith_server::harness::{Harness, TurnSignal};
 use helmsmith_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
-use helmsmith_server::paths::Paths;
+use helmsmith_server::paths::{Paths, UnitKey};
 use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
 use helmsmith_server::programs::{ProgramService, Use};
 use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::sandbox::CREDENTIAL_HELPER;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, HeldGit};
 use helmsmith_server::service::{
     env_collision, AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
     DELIVERY_HOST_NOT_PLAIN, UNDELIVERED_WORK, WORK_MISSING,
 };
-use helmsmith_server::sign_ins::turn::TurnSignal;
-use helmsmith_server::store::{NewCopy, Store, UnitKey};
+use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::intents::IntentRows;
+use helmsmith_server::store::messages::MessageRows;
+use helmsmith_server::store::repos::RepoRows;
+use helmsmith_server::store::working_copies::{NewCopy, WorkingCopyRows};
+use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::{FakeDocker, FakeDockerCall};
 use tempfile::TempDir;
@@ -3355,10 +3360,7 @@ async fn an_intent_under_a_container_default_starts_a_container_agent() {
     // unit folder is made.
     assert!(!agent.has_set);
     assert_eq!(agent.worktree_path, cx.paths.agent_container_dir(agent.id));
-    assert!(!cx
-        .paths
-        .unit_dir(&helmsmith_server::store::UnitKey::Intent(x.id))
-        .exists());
+    assert!(!cx.paths.unit_dir(&UnitKey::Intent(x.id)).exists());
     let append = cx.store.agent_system_prompt_append(agent.id).await.unwrap();
     assert_eq!(append.as_deref(), Some(CONTAINER_SYSTEM_APPEND));
     // Its first turn ran in the container.

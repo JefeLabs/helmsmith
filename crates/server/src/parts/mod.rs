@@ -15,7 +15,8 @@ use helmsmith_protocol::agent::ChatMessage;
 use helmsmith_protocol::ids::{AgentId, MessageId};
 use helmsmith_protocol::parts::{Part, ToolCall, ToolStatus};
 
-use crate::store::{logged_word, Store, StoreError};
+use crate::store::messages::{logged_word, MessageRows};
+use crate::store::{Store, StoreError};
 
 /// The characters of a tool call's title its plain line shows.
 const SUMMARY_CHARS: usize = 80;
@@ -182,8 +183,8 @@ mod tests {
     use super::bound::{bound, text_item};
     use super::fixtures::{call, file_patch, link, notice};
     use super::*;
+    use crate::store::messages::NewMessage;
     use crate::store::tests::seeded;
-    use crate::store::NewMessage;
 
     fn bash_with_status(status: ToolStatus) -> ToolCall {
         let mut call = call("Bash", ToolKind::Execute);

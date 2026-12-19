@@ -17,19 +17,20 @@ use helmsmith_plugin_protocol::{check_rules, Rules, Span};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::AlertId;
 use helmsmith_protocol::monitor::{
-    Alert, Compare, Monitor, MonitorOrigin, MonitorState, MonitorTarget, NewMonitor, MAX_MONITORS,
+    Alert, Compare, Declared, Monitor, MonitorOrigin, MonitorState, MonitorTarget, NewMonitor,
+    Watched, MAX_MONITORS,
 };
 use helmsmith_protocol::text::hidden;
 use serde_json::json;
 use tokio::sync::Mutex;
 
 use super::{
-    check_target, depends_on_time, evaluate, is_stale, resolve, AlertFollowUps, Change, Declared,
-    Sources, Watched,
+    check_target, depends_on_time, evaluate, is_stale, resolve, AlertFollowUps, Change, Sources,
 };
 use crate::events::EventBus;
 use crate::plugins::WallClock;
-use crate::store::{AlertsQuery, MonitorRow, Phase, Store, StoreError, StoredMonitor};
+use crate::store::monitors::{AlertsQuery, MonitorRow, MonitorRows, Phase, StoredMonitor};
+use crate::store::{Store, StoreError};
 
 /// The most characters of a monitor's label.
 const MAX_LABEL_CHARS: usize = 128;

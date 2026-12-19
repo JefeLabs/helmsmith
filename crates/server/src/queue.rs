@@ -62,6 +62,7 @@ use crate::events::EventBus;
 use crate::intents::{IntentError, IntentService};
 use crate::programs::HeldPrograms;
 use crate::service::AgentService;
+use crate::store::intents::IntentRows;
 use crate::store::{Store, StoreError};
 
 /// The ids of the `Queued` intents to start now, oldest `queued_at` first: those
@@ -186,20 +187,13 @@ pub struct SchedulerRx {
     rx: mpsc::UnboundedReceiver<Msg>,
 }
 
-/// Pre-creates the scheduler channel so [`LimitsMonitor::new`] and
-/// [`IntentService::new`] can receive [`Kicker`] at construction time.
+/// Pre-creates the scheduler channel so [`IntentService::new`] can receive
+/// [`Kicker`] at construction time, and [`LimitsMonitor::new`] a kick that
+/// calls it.
 pub fn channel() -> (Kicker, SchedulerRx) {
     let (tx, rx) = mpsc::unbounded_channel();
     let kicker = Kicker { tx };
     (kicker.clone(), SchedulerRx { kicker, rx })
-}
-
-#[cfg(test)]
-impl SchedulerRx {
-    /// Whether a wake waits here, before any scheduler reads it; it is taken.
-    pub(crate) fn took_a_kick(&mut self) -> bool {
-        matches!(self.rx.try_recv(), Ok(Msg::Kick))
-    }
 }
 
 /// Wakes the scheduler for a pass; cheap to clone, never blocks. Kicks that
@@ -213,6 +207,14 @@ impl Kicker {
     pub fn kick(&self) {
         // An error only means the scheduler has stopped.
         let _ = self.tx.send(Msg::Kick);
+    }
+
+    /// A kick that calls this kicker: what the limits monitor is given to wake
+    /// the queue. A plain closure, so the queue names nothing of the limits.
+    #[must_use]
+    pub fn as_kick(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let kicker = self.clone();
+        Arc::new(move || kicker.kick())
     }
 }
 
@@ -298,8 +300,9 @@ impl Drop for PassGuard<'_> {
 }
 
 impl Scheduler {
-    /// Pre-creates the scheduler channel so [`LimitsMonitor::new`] and
-    /// [`IntentService::new`] can receive [`Kicker`] at construction time.
+    /// Pre-creates the scheduler channel so [`IntentService::new`] can
+    /// receive [`Kicker`] at construction time, and [`LimitsMonitor::new`] a
+    /// kick that calls it.
     pub fn channel() -> (Kicker, SchedulerRx) {
         channel()
     }
@@ -786,5 +789,18 @@ mod tests {
         let others = [of(CLAUDE, 1), of(CODEX, 2)];
         apply_program_holds(&others, CLAUDE, &held(&[], &[CODEX], &[]), counting);
         assert_eq!(asked.get(), 1);
+    }
+
+    #[test]
+    fn the_kick_a_kicker_gives_sends_one_kick_to_the_queue() {
+        let (kicker, mut rx) = channel();
+        let kick = kicker.as_kick();
+        drop(kicker);
+        kick();
+        assert!(matches!(rx.rx.try_recv(), Ok(Msg::Kick)), "no kick sent");
+        assert!(
+            matches!(rx.rx.try_recv(), Err(mpsc::error::TryRecvError::Empty)),
+            "more than one message sent"
+        );
     }
 }

@@ -23,11 +23,10 @@ use helmsmith_server::harness::agy::{
 };
 use helmsmith_server::harness::agy_usage::{read_usage, run_plan, PLAN_RUN_TIMEOUT};
 use helmsmith_server::harness::{
-    HarnessError, HarnessEvent, Refusal, StructuredRequest, StructuredResult, TurnCopies,
-    TurnPlace, TurnRequest,
+    HarnessError, HarnessEvent, PlanRunAnswer, Refusal, StructuredRequest, StructuredResult,
+    TurnCopies, TurnPlace, TurnRequest,
 };
 use helmsmith_server::polish::pass1_schema;
-use helmsmith_server::programs::PlanRunAnswer;
 use helmsmith_server::secrets::AgentEnv;
 use helmsmith_test_support::{agy_fixture, fake_agy, shell_script};
 use serde_json::json;
