@@ -21,6 +21,7 @@ use helmsmith_app::link::{
     SecretCommands,
 };
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::view_models::{banner_text, repo_error_text};
 use helmsmith_client::remote::{
     DaemonFound, ForwardReason, PathInUse, Remote, RemoteError, SshRemote,
@@ -139,9 +140,10 @@ async fn loads_then_connected(rx: &mut Receiver<Action>) -> Loads {
         Action::LimitsLoaded(status) => status,
         other => panic!("expected the limits status, got {other:?}"),
     };
-    let (plugins, tools) = match next(rx, "plugins").await {
-        Action::PluginsLoaded { plugins, tools } => (plugins, tools),
-        other => panic!("expected the plugins and their tools, got {other:?}"),
+    let loaded = next(rx, "plugins").await;
+    let (plugins, tools) = match plugins_action(&loaded) {
+        Some(PluginsAction::Loaded { plugins, tools }) => (plugins.clone(), tools.clone()),
+        _ => panic!("expected the plugins and their tools, got {loaded:?}"),
     };
     let secrets = match next(rx, "secrets overview").await {
         Action::SecretsLoaded(overview) => overview,
@@ -434,18 +436,14 @@ async fn a_plugin_event_is_followed_by_the_tools_the_daemon_lists() {
     .await;
     // The plugins are known, so the link reads the tools again, at once. A
     // limits status may come between.
-    let tools = until(&mut rx, "the tools", |a| match a {
-        Action::ToolsLoaded(tools) => Some(tools.clone()),
+    let tools = until(&mut rx, "the tools", |a| match plugins_action(a) {
+        Some(PluginsAction::ToolsLoaded(tools)) => Some(tools.clone()),
         _ => None,
     })
     .await;
     assert_eq!(tools, other.tools().await.unwrap());
     // And the plugin's own status, which brings its resources' fields.
-    let read = until(&mut rx, "the fields read again", |a| match a {
-        Action::PluginFieldsRead(statuses) => Some(statuses.clone()),
-        _ => None,
-    })
-    .await;
+    let read = until(&mut rx, "the fields read again", fields_read).await;
     let feedback = other.plugin("feedback").await.unwrap();
     assert_eq!(read.len(), 1);
     assert_eq!(read[0].id, "feedback");
@@ -463,11 +461,7 @@ async fn another_client_s_vocabulary_change_brings_the_plugin_s_fields_again() {
         .set_plugin_vocabulary("feedback", &VocabularyOverrides::default())
         .await
         .unwrap();
-    let read = until(&mut rx, "the fields read again", |a| match a {
-        Action::PluginFieldsRead(statuses) => Some(statuses.clone()),
-        _ => None,
-    })
-    .await;
+    let read = until(&mut rx, "the fields read again", fields_read).await;
     assert_eq!(read.len(), 1);
     assert_eq!(read[0].id, "feedback");
 }
@@ -491,11 +485,7 @@ async fn a_save_of_this_app_brings_its_fields_through_the_plugin_event() {
         .await,
         Ok(VocabularySaved::Saved(_))
     ));
-    let read = until(&mut rx, "the fields read after the event", |a| match a {
-        Action::PluginFieldsRead(statuses) => Some(statuses.clone()),
-        _ => None,
-    })
-    .await;
+    let read = until(&mut rx, "the fields read after the event", fields_read).await;
     assert_eq!(
         read.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
         ["feedback"]
@@ -2189,8 +2179,29 @@ async fn start_patiently(remote: &SshRemote) -> DaemonInfo {
     }
 }
 
+/// The plugins' action `action` carries, if it carries one.
+fn plugins_action(action: &Action) -> Option<&PluginsAction> {
+    match action {
+        Action::Feature(feature) => feature.message::<PluginsAction>(),
+        _ => None,
+    }
+}
+
+/// The statuses a read of the plugins' fields brought, if `action` is one.
+fn fields_read(action: &Action) -> Option<Vec<PluginStatus>> {
+    match plugins_action(action) {
+        Some(PluginsAction::FieldsRead(statuses)) => Some(statuses.clone()),
+        _ => None,
+    }
+}
+
 /// The name of an action's variant (or `Connected`).
 fn kind_of(action: &Action) -> &'static str {
+    match plugins_action(action) {
+        Some(PluginsAction::Loaded { .. }) => return "PluginsLoaded",
+        Some(PluginsAction::Unknown) => return "PluginsUnknown",
+        _ => {}
+    }
     match action {
         Action::Snapshot { .. } => "Snapshot",
         Action::IntentsLoaded(_) => "IntentsLoaded",
@@ -2198,8 +2209,6 @@ fn kind_of(action: &Action) -> &'static str {
         Action::FeedbackSettingsLoaded(_) => "FeedbackSettingsLoaded",
         Action::LimitsLoaded(_) => "LimitsLoaded",
         Action::LimitsUnknown => "LimitsUnknown",
-        Action::PluginsLoaded { .. } => "PluginsLoaded",
-        Action::PluginsUnknown => "PluginsUnknown",
         Action::SecretsLoaded(_) => "SecretsLoaded",
         Action::SecretsUnknown => "SecretsUnknown",
         Action::SignInsLoaded(_) => "SignInsLoaded",

@@ -128,6 +128,7 @@ impl ShellState {
     ) -> Self {
         Self::new_with_persistence(
             model,
+            Vec::new(),
             appearance,
             link,
             left_pane,
@@ -138,9 +139,13 @@ impl ShellState {
         )
     }
 
+    /// The state of a shell that starts from `model`, then from `actions`:
+    /// the features' among them are held until the shell installs its routes
+    /// ([`ShellDispatcher::install_routes`]).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_with_persistence(
-        model: ShellModel,
+        mut model: ShellModel,
+        actions: Vec<Action>,
         appearance: AppearanceRuntime,
         link: Option<(DaemonLink, mpsc::Receiver<Action>)>,
         left_pane: LeftPaneLayout,
@@ -224,9 +229,16 @@ impl ShellState {
             chrome,
             command_host,
             hooks: hooks.clone(),
+            feature_routes: Rc::default(),
         };
 
         let _guard = FacadeGuard::enter(&hooks);
+        if !actions.is_empty() {
+            ShellDispatcher::dispatch_all(&services, actions.clone(), None, cx);
+            for action in actions {
+                model.apply(action);
+            }
+        }
         connection.update(cx, |conn, cx| {
             conn.start_background(actions_rx, services.clone(), cx);
         });

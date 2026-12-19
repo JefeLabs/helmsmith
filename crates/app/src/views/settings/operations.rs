@@ -32,6 +32,7 @@ use helmsmith_protocol::prompt_operation::{PromptOperation, PromptOperationOrigi
 use super::radio_group::Paint;
 use crate::model::{Action, Connection};
 use crate::operation_form_vm::draft_from_operation;
+use crate::operations::OperationsAction;
 use crate::operations_vm::{
     applies_to_text, operation_name, outcome_text, scope_text, NEW_OPERATION_LABEL,
     OPERATIONS_UNREAD_TEXT,
@@ -286,7 +287,11 @@ impl OperationsSection {
             CommandOutcome::Answered(()) => {
                 tracing::debug!(id = %id, "an operation was deleted");
                 self.failures.remove(&id);
-                ShellDispatcher::dispatch(&self.services, Action::OperationRemoved(id), cx);
+                ShellDispatcher::dispatch(
+                    &self.services,
+                    Action::feature(OperationsAction::Removed(id)),
+                    cx,
+                );
             }
             CommandOutcome::Error(error) => {
                 tracing::warn!(id = %id, error = %error.logged(), "an operation's delete was refused");
@@ -297,7 +302,11 @@ impl OperationsSection {
                 tracing::warn!(id = %id, "an operation's delete got no answer");
                 self.failures.insert(id, DELETE_SILENT_TEXT.to_owned());
                 // Whether it went shows once the list is read again.
-                ShellDispatcher::dispatch(&self.services, Action::OperationsStale, cx);
+                ShellDispatcher::dispatch(
+                    &self.services,
+                    Action::feature(OperationsAction::Stale),
+                    cx,
+                );
             }
         }
         cx.notify();

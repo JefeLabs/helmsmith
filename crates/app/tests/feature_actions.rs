@@ -12,13 +12,17 @@ mod common;
 use std::cell::Cell;
 use std::rc::Rc;
 
+use common::action_runs::proposed;
 use common::monitors::{alert, event, monitor};
 use common::operations::loaded;
 use common::tools::github_status;
 use common::ui::open_shell_options;
 use gpui_kit::{Entity, Subscription, TestAppContext};
+use helmsmith_app::action_runs::ActionRunsAction;
 use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::operations::OperationsRead;
+use helmsmith_app::monitors::MonitorsAction;
+use helmsmith_app::operations::{OperationsAction, OperationsRead};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{PluginsState, ShellDispatcher, ShellState};
 use helmsmith_protocol::event::EventKind;
@@ -228,6 +232,42 @@ fn a_monitor_s_update_moves_the_follow_ups_too(cx: &mut TestAppContext) {
         )
     });
     assert_eq!(read, (true, true, true));
+}
+
+#[gpui_kit::test]
+fn every_feature_action_a_shell_starts_with_is_applied(cx: &mut TestAppContext) {
+    // Handed over while the shell's state is made, before the shell has
+    // installed the features' routes: held, then applied in order.
+    let options = ShellOptions {
+        actions: vec![
+            Action::feature(PluginsAction::Loaded {
+                plugins: vec![github_status()],
+                tools: Vec::new(),
+            }),
+            Action::feature(ActionRunsAction::Upserted(vec![proposed(1, "i-1")])),
+            Action::feature(MonitorsAction::Loaded {
+                monitors: vec![monitor("m1")],
+                alerts: vec![alert(1, "m1")],
+                capped: false,
+            }),
+            Action::feature(OperationsAction::ReadStarted(1)),
+            Action::feature(OperationsAction::Read(loaded())),
+        ],
+        ..Default::default()
+    };
+    let (_window, shell) = open_shell_options(cx, options, (1200., 800.));
+    let plugins = shell.read_with(cx, |shell, cx| {
+        shell.state().read(cx).services().plugins.clone()
+    });
+    let held = plugins.read_with(cx, |p, _| {
+        (
+            p.plugins().plugin("github").is_some(),
+            p.action_runs().runs().len(),
+            p.monitors().alerts().len(),
+            p.operations().operations().len(),
+        )
+    });
+    assert_eq!(held, (true, 1, 1, 2));
 }
 
 fn monitors_read_started() -> Action {

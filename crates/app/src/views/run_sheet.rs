@@ -54,7 +54,7 @@ use helmsmith_client::ClientError;
 use helmsmith_protocol::action::{ActionRun, RunFilter};
 use helmsmith_protocol::ids::ActionRunId;
 
-use crate::action_runs::ActionRunsModel;
+use crate::action_runs::{ActionRunsAction, ActionRunsModel};
 use crate::action_runs_vm::{record_text, said, RunStatus};
 use crate::link::LinkError;
 use crate::model::{Action, Connection};
@@ -690,13 +690,13 @@ fn dispatch_upserted(
 ) {
     let copy = compat.is_some().then(|| runs.clone());
     let _ = plugins.update(cx, |p, cx| {
-        if p.apply_action(Action::ActionRunsUpserted(runs)) {
+        if p.apply_feature(ActionRunsAction::Upserted(runs).into()) {
             cx.notify();
         }
     });
     if let (Some(compat), Some(copy)) = (compat, copy) {
         let _ = compat.update(cx, |s, cx| {
-            s.dispatch(Action::ActionRunsUpserted(copy), cx);
+            s.dispatch(Action::feature(ActionRunsAction::Upserted(copy)), cx);
         });
     }
 }

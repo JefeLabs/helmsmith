@@ -5,8 +5,8 @@
 //! One command at a time for a row and a kind of change ([`RowKey`], a
 //! [`CommandMap`]): the button is disabled while its command is out, so no
 //! press sends twice. The answer is given to the model as the action it is
-//! ([`Action::MonitorUpserted`], [`Action::AlertUpserted`],
-//! [`Action::MonitorRemoved`]); the daemon's event for the same change and
+//! ([`MonitorsAction::MonitorUpserted`], [`MonitorsAction::AlertUpserted`],
+//! [`MonitorsAction::MonitorRemoved`]); the daemon's event for the same change and
 //! the model's re-read settle the rest. A refusal is kept for the row as the
 //! daemon gave it; no answer in time, or a connection that dropped (the
 //! change may or may not have been made), says [`CHANGE_SILENT_TEXT`].
@@ -33,6 +33,7 @@ use crate::alerts_vm::{
 };
 use crate::link::{LinkError, MonitorCommands};
 use crate::model::{Action, Connection};
+use crate::monitors::MonitorsAction;
 use crate::shell_state::ShellDispatcher;
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{command_error_text, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
@@ -204,12 +205,14 @@ impl AlertsView {
             return;
         };
         match sent {
-            Sent::Monitor(future) => self.run(key, future, Action::MonitorUpserted, window, cx),
-            Sent::Alert(future) => self.run(key, future, Action::AlertUpserted, window, cx),
+            Sent::Monitor(future) => {
+                self.run(key, future, MonitorsAction::MonitorUpserted, window, cx);
+            }
+            Sent::Alert(future) => self.run(key, future, MonitorsAction::AlertUpserted, window, cx),
             Sent::Removed(id, future) => self.run(
                 key,
                 future,
-                move |()| Action::MonitorRemoved(id),
+                move |()| MonitorsAction::MonitorRemoved(id),
                 window,
                 cx,
             ),
@@ -222,7 +225,7 @@ impl AlertsView {
         &mut self,
         key: RowKey,
         future: LocalBoxFuture<'static, Result<T, LinkError>>,
-        to_action: impl FnOnce(T) -> Action + 'static,
+        to_action: impl FnOnce(T) -> MonitorsAction + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -243,13 +246,13 @@ impl AlertsView {
         &mut self,
         key: RowKey,
         outcome: CommandOutcome<T>,
-        to_action: impl FnOnce(T) -> Action,
+        to_action: impl FnOnce(T) -> MonitorsAction,
         cx: &mut Context<Self>,
     ) {
         match outcome {
             CommandOutcome::Answered(value) => {
                 self.failures.remove(&key.row);
-                ShellDispatcher::dispatch(&self.services, to_action(value), cx);
+                ShellDispatcher::dispatch(&self.services, Action::feature(to_action(value)), cx);
             }
             CommandOutcome::Error(error) => {
                 tracing::warn!(

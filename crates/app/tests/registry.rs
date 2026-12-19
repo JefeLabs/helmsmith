@@ -1,16 +1,21 @@
 //! The registry the shell is given its features through: what each feature
 //! puts on the rail, in Settings and in the named slots of other features'
 //! views. It keeps everything in the order it was registered, and a slot no
-//! feature fills draws nothing.
+//! feature fills draws nothing. A feature's action reaches that feature
+//! alone, and an action that comes before the routes are installed is held
+//! for them, never dropped.
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import
 //! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::{div, IntoElement as _, TestAppContext};
 use helmsmith_app::registry::{
-    FeatureId, PaneId, RailEntry, Registry, SettingsEntry, SlotContext, SlotId, ALERT_ACTIONS,
-    RECORD_PANE_ACTIONS,
+    ActionRoute, FeatureAction, FeatureId, FeatureRoutes, PaneId, RailEntry, Registry,
+    SettingsEntry, SlotContext, SlotId, ALERT_ACTIONS, RECORD_PANE_ACTIONS,
 };
 
 fn rail_entry(feature: &'static str, label: &'static str) -> RailEntry {
@@ -108,4 +113,77 @@ fn a_slot_with_no_filler_renders_nothing(cx: &mut TestAppContext) {
     });
 
     assert_eq!((alert, nothing, record), (0, 0, 1));
+}
+
+/// What a feature's route was given, in order.
+type Seen = Rc<RefCell<Vec<u32>>>;
+
+/// A route that keeps each number it is given and says it changed something.
+fn keeping(seen: &Seen) -> ActionRoute {
+    let seen = seen.clone();
+    Box::new(move |action, _| match action.into_message::<u32>() {
+        Some(number) => {
+            seen.borrow_mut().push(number);
+            true
+        }
+        None => false,
+    })
+}
+
+#[gpui_kit::test]
+fn a_feature_action_reaches_only_its_own_feature(cx: &mut TestAppContext) {
+    let (a, b) = (Seen::default(), Seen::default());
+    let mut registry = Registry::default();
+    registry.on_action(FeatureId("a"), keeping(&a));
+    registry.on_action(FeatureId("b"), keeping(&b));
+
+    let routed = cx.update(|cx| {
+        [
+            registry.route_action(FeatureAction::new(FeatureId("a"), 7_u32), cx),
+            registry.route_action(FeatureAction::new(FeatureId("a"), 8_u32), cx),
+            registry.route_action(FeatureAction::new(FeatureId("c"), 9_u32), cx),
+        ]
+    });
+
+    assert_eq!(routed, [Some(true), Some(true), None]);
+    assert_eq!(*a.borrow(), [7, 8]);
+    assert!(b.borrow().is_empty());
+}
+
+#[gpui_kit::test]
+fn actions_before_the_routes_are_held_and_applied_in_order(cx: &mut TestAppContext) {
+    let (a, b) = (Seen::default(), Seen::default());
+    let mut registry = Registry::default();
+    registry.on_action(FeatureId("a"), keeping(&a));
+    registry.on_action(FeatureId("b"), keeping(&b));
+    let routes = FeatureRoutes::default();
+
+    let before = cx.update(|cx| {
+        [
+            routes.route(FeatureAction::new(FeatureId("a"), 1_u32), cx),
+            routes.route(FeatureAction::new(FeatureId("b"), 2_u32), cx),
+            routes.route(FeatureAction::new(FeatureId("a"), 3_u32), cx),
+        ]
+    });
+    assert_eq!(before, [false; 3], "held: nothing applied yet");
+    assert!(a.borrow().is_empty() && b.borrow().is_empty());
+
+    let installed = cx.update(|cx| routes.install(registry.action_routes(), cx));
+    assert!(installed, "the held actions changed something");
+    assert_eq!(*a.borrow(), [1, 3]);
+    assert_eq!(*b.borrow(), [2]);
+
+    let after = cx.update(|cx| routes.route(FeatureAction::new(FeatureId("b"), 4_u32), cx));
+    assert!(after);
+    assert_eq!(*b.borrow(), [2, 4]);
+}
+
+#[test]
+fn a_feature_action_is_cloned_and_compared_with_its_message() {
+    let action = FeatureAction::new(FeatureId("a"), 7_u32);
+    assert_eq!(action.clone(), action);
+    assert_ne!(action, FeatureAction::new(FeatureId("a"), 8_u32));
+    assert_ne!(action, FeatureAction::new(FeatureId("b"), 7_u32));
+    assert_ne!(action, FeatureAction::new(FeatureId("a"), 7_u64));
+    assert_eq!(action.into_message::<u64>(), None);
 }

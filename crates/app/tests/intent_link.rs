@@ -24,6 +24,7 @@ use helmsmith_app::intent_vm::{
 };
 use helmsmith_app::link::{DaemonLink, LinkConfig};
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_client::SpawnOptions;
 use helmsmith_protocol::agent::AddSourceControl;
 use helmsmith_protocol::ids::IntentId;
@@ -213,7 +214,10 @@ async fn create_review_send_through_the_link() {
     ));
     assert!(matches!(
         shell.next("plugins").await,
-        Action::PluginsLoaded { .. }
+        Action::Feature(plugins) if matches!(
+            plugins.message::<PluginsAction>(),
+            Some(PluginsAction::Loaded { .. })
+        )
     ));
     assert!(matches!(
         shell.next("secrets overview").await,

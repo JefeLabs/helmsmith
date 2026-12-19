@@ -3,15 +3,16 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{Context, EventEmitter, WeakEntity};
+use gpui_kit::{Context, Entity, EventEmitter, WeakEntity};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::plugin::{PluginState, ResourceItem};
 
-use crate::action_runs::ActionRunsModel;
+use crate::action_runs::{self, ActionRunsAction, ActionRunsModel};
 use crate::model::{Action, ShellModel};
-use crate::monitors::MonitorsModel;
-use crate::operations::{moves_operations, OperationsModel};
-use crate::plugins_model::PluginsModel;
+use crate::monitors::{self, MonitorsAction, MonitorsModel};
+use crate::operations::{self, moves_operations, OperationsAction, OperationsModel};
+use crate::plugins_model::{self, PluginsAction, PluginsModel};
+use crate::registry::{ActionRoute, FeatureAction, FeatureId};
 use crate::tool_icons::IconCache;
 
 use super::domains::{ChromeState, SharedHooks};
@@ -216,6 +217,34 @@ impl PluginsState {
         }
     }
 
+    /// Applies one of the actions of the plugins, the runs, the monitors or
+    /// the operations, which this state holds; whether anything changed.
+    pub(crate) fn apply_feature(&mut self, action: FeatureAction) -> bool {
+        let feature = action.feature;
+        let applied = match feature {
+            plugins_model::FEATURE => action
+                .into_message::<PluginsAction>()
+                .map(|action| self.plugins.apply(action)),
+            action_runs::FEATURE => action
+                .into_message::<ActionRunsAction>()
+                .map(|action| self.action_runs.apply(action)),
+            monitors::FEATURE => action
+                .into_message::<MonitorsAction>()
+                .map(|action| self.monitors.apply(action)),
+            operations::FEATURE => action
+                .into_message::<OperationsAction>()
+                .map(|action| self.operations.apply(action)),
+            _ => None,
+        };
+        applied.unwrap_or_else(|| {
+            tracing::error!(
+                feature = feature.0,
+                "an action the plugins domain does not hold"
+            );
+            false
+        })
+    }
+
     pub(crate) fn clear_unlisted_record(&mut self, cx: &mut Context<Self>) -> bool {
         if self
             .selected_record
@@ -233,4 +262,27 @@ impl PluginsState {
             false
         }
     }
+}
+
+/// The routes of the features whose models `plugins` holds: the plugins, the
+/// runs of their actions, the monitors and the operations. Each applies its
+/// feature's actions to `plugins` while it exists.
+pub(crate) fn action_routes(plugins: &Entity<PluginsState>) -> Vec<(FeatureId, ActionRoute)> {
+    [
+        plugins_model::FEATURE,
+        action_runs::FEATURE,
+        monitors::FEATURE,
+        operations::FEATURE,
+    ]
+    .into_iter()
+    .map(|feature| {
+        let plugins = plugins.downgrade();
+        let route: ActionRoute = Box::new(move |action, cx| {
+            plugins
+                .update(cx, |plugins, _| plugins.apply_feature(action))
+                .unwrap_or(false)
+        });
+        (feature, route)
+    })
+    .collect()
 }

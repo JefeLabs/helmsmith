@@ -48,6 +48,7 @@ use tokio::sync::{mpsc, Notify};
 use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::model::{Action, Connection};
+use crate::plugins_model::lists_plugins;
 use crate::workspace_vm::remote_failure_text;
 
 mod agent_tools;
@@ -1419,7 +1420,7 @@ async fn connect_and_forward(
     send(tx, Action::AgentDefaultsLoaded(defaults)).await?;
     send(tx, Action::FeedbackSettingsLoaded(feedback)).await?;
     send_limits_at_connect(tx, limits).await?;
-    let plugins_known = matches!(plugins, Action::PluginsLoaded { .. });
+    let plugins_known = matches!(&plugins, Action::Feature(action) if lists_plugins(action));
     send(tx, plugins).await?;
     let secrets_known = matches!(secrets, Action::SecretsLoaded(_));
     send(tx, secrets).await?;
@@ -1802,7 +1803,7 @@ where
                     () = wait_cancel(&mut cancel) => return,
                 };
                 for action in done.actions {
-                    if matches!(action, Action::PluginsLoaded { .. }) {
+                    if matches!(&action, Action::Feature(action) if lists_plugins(action)) {
                         known_flag.store(true, Ordering::Release);
                     }
                     if tx.send(action).await.is_err() {
@@ -1898,6 +1899,7 @@ mod tests {
     use helmsmith_protocol::program::ProgramsStatus;
 
     use super::*;
+    use crate::plugins_model::PluginsAction;
 
     #[test]
     fn delay_doubles_up_to_the_cap_and_never_overflows() {
@@ -1993,14 +1995,17 @@ mod tests {
             }
             Action::LimitsUnknown => "no status".to_owned(),
             Action::Event(event) => format!("event {}", event.seq),
-            Action::ToolsLoaded(tools) => format!("tools {}", tools.len()),
-            Action::PluginFieldsRead(statuses) => {
-                let ids: Vec<&str> = statuses.iter().map(|s| s.id.as_str()).collect();
-                format!("fields {}", ids.join(","))
-            }
-            Action::PluginsLoaded { plugins, tools } => {
-                format!("plugins {}, tools {}", plugins.len(), tools.len())
-            }
+            Action::Feature(feature) => match feature.message::<PluginsAction>() {
+                Some(PluginsAction::ToolsLoaded(tools)) => format!("tools {}", tools.len()),
+                Some(PluginsAction::FieldsRead(statuses)) => {
+                    let ids: Vec<&str> = statuses.iter().map(|s| s.id.as_str()).collect();
+                    format!("fields {}", ids.join(","))
+                }
+                Some(PluginsAction::Loaded { plugins, tools }) => {
+                    format!("plugins {}, tools {}", plugins.len(), tools.len())
+                }
+                _ => panic!("forward sent {feature:?}"),
+            },
             Action::SecretsLoaded(_) => "secrets".to_owned(),
             Action::SignInsLoaded(_) => "sign-ins".to_owned(),
             Action::ProgramsLoaded(_) => "programs".to_owned(),
@@ -2220,7 +2225,7 @@ mod tests {
     /// The fields read of the plugins `named`: each status is `github`'s, its
     /// `id` set to the name.
     fn fields_of(named: &[String]) -> Action {
-        Action::PluginFieldsRead(
+        Action::feature(PluginsAction::FieldsRead(
             named
                 .iter()
                 .map(|id| {
@@ -2229,7 +2234,18 @@ mod tests {
                     status
                 })
                 .collect(),
-        )
+        ))
+    }
+
+    fn tools_read(tools: Vec<helmsmith_protocol::plugin::ToolInfo>) -> Action {
+        Action::feature(PluginsAction::ToolsLoaded(tools))
+    }
+
+    fn plugins_read(tools: Vec<helmsmith_protocol::plugin::ToolInfo>) -> Action {
+        Action::feature(PluginsAction::Loaded {
+            plugins: Vec::new(),
+            tools,
+        })
     }
 
     fn issues_tool() -> helmsmith_protocol::plugin::ToolInfo {
@@ -2423,7 +2439,7 @@ mod tests {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let reread = recording_reread(&calls, |n, _| {
             reread_of(if n == 1 {
-                vec![Action::ToolsLoaded(vec![issues_tool()])]
+                vec![tools_read(vec![issues_tool()])]
             } else {
                 Vec::new()
             })
@@ -2447,7 +2463,7 @@ mod tests {
     async fn each_plugin_an_event_names_is_read_again_with_the_tools() {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let reread = recording_reread(&calls, |_, named: &[String]| Reread {
-            actions: vec![Action::ToolsLoaded(vec![issues_tool()]), fields_of(named)],
+            actions: vec![tools_read(vec![issues_tool()]), fields_of(named)],
             unread: Vec::new(),
         });
         let events = vec![
@@ -2521,7 +2537,7 @@ mod tests {
             actions: if n == 1 {
                 Vec::new()
             } else {
-                vec![Action::ToolsLoaded(vec![issues_tool()])]
+                vec![tools_read(vec![issues_tool()])]
             },
             unread: if n == 1 {
                 vec!["notes".to_owned()]
@@ -2599,10 +2615,7 @@ mod tests {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let reread = recording_reread(&calls, |n, _| {
             reread_of(if n == 1 {
-                vec![Action::PluginsLoaded {
-                    plugins: Vec::new(),
-                    tools: vec![issues_tool()],
-                }]
+                vec![plugins_read(vec![issues_tool()])]
             } else {
                 Vec::new()
             })
@@ -2652,10 +2665,7 @@ mod tests {
     async fn plugins_left_unknown_at_connect_are_read_again_with_the_status() {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let reread = recording_reread(&calls, |_, _| {
-            reread_of(vec![Action::PluginsLoaded {
-                plugins: Vec::new(),
-                tools: vec![issues_tool()],
-            }])
+            reread_of(vec![plugins_read(vec![issues_tool()])])
         });
         let (tx, mut rx) = mpsc::channel(16);
         let (events_tx, events) =

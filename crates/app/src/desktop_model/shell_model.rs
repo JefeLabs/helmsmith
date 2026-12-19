@@ -4,7 +4,9 @@
 //! daemon's machine and the path to it, and the daemon's overviews.
 //! [`ShellModel`](crate::model::ShellModel) holds it and changes it.
 
+use std::any::Any;
 use std::cmp::Reverse;
+use std::fmt;
 
 use helmsmith_client::remote::PathInUse;
 use helmsmith_protocol::agent::{Agent, AgentProgram, Repo};
@@ -173,16 +175,89 @@ impl ShellCore {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FeatureId(pub &'static str);
 
+/// A feature's own action, as the shell carries it without knowing its type:
+/// any value that can be sent to another thread, copied, compared and
+/// printed.
+pub trait FeatureMessage: Any + Send + fmt::Debug {
+    /// A copy, boxed.
+    fn clone_box(&self) -> Box<dyn FeatureMessage>;
+    /// Whether `other` is a message of the same type and equal to this one.
+    fn eq_box(&self, other: &dyn FeatureMessage) -> bool;
+    /// The message, to be read as its own type.
+    fn as_any(&self) -> &dyn Any;
+    /// The message, to be taken as its own type.
+    fn into_any(self: Box<Self>) -> Box<dyn Any + Send>;
+}
+
+impl<T: Any + Send + Clone + PartialEq + fmt::Debug> FeatureMessage for T {
+    fn clone_box(&self) -> Box<dyn FeatureMessage> {
+        Box::new(self.clone())
+    }
+
+    fn eq_box(&self, other: &dyn FeatureMessage) -> bool {
+        other.as_any().downcast_ref::<T>() == Some(self)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn into_any(self: Box<Self>) -> Box<dyn Any + Send> {
+        self
+    }
+}
+
 /// One of a feature's own actions, carried by the shell to the feature
 /// `feature` without the shell knowing its type.
 pub struct FeatureAction {
     pub feature: FeatureId,
-    pub action: Box<dyn std::any::Any + Send>,
+    pub action: Box<dyn FeatureMessage>,
+}
+
+impl FeatureAction {
+    /// `action`, for the feature `feature`.
+    pub fn new(feature: FeatureId, action: impl FeatureMessage) -> Self {
+        Self {
+            feature,
+            action: Box::new(action),
+        }
+    }
+
+    /// The action as its own type `T`; `None` when it is of another type.
+    pub fn message<T: FeatureMessage>(&self) -> Option<&T> {
+        (*self.action).as_any().downcast_ref::<T>()
+    }
+
+    /// Takes the action as its own type `T`; `None`, and the action gone,
+    /// when it is of another type.
+    pub fn into_message<T: FeatureMessage>(self) -> Option<T> {
+        self.action
+            .into_any()
+            .downcast::<T>()
+            .ok()
+            .map(|action| *action)
+    }
+}
+
+impl Clone for FeatureAction {
+    fn clone(&self) -> Self {
+        Self {
+            feature: self.feature,
+            action: (*self.action).clone_box(),
+        }
+    }
+}
+
+/// The same feature, and actions of the same type that are equal.
+impl PartialEq for FeatureAction {
+    fn eq(&self, other: &Self) -> bool {
+        self.feature == other.feature && (*self.action).eq_box(&*other.action)
+    }
 }
 
 /// Only the feature is printed: the action's type is the feature's own.
-impl std::fmt::Debug for FeatureAction {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for FeatureAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FeatureAction")
             .field("feature", &self.feature)
             .finish_non_exhaustive()

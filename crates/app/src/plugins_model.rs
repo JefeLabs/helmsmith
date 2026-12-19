@@ -8,6 +8,50 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use helmsmith_protocol::plugin::{PluginStatus, ResourceStatus, ToolInfo};
 
+use crate::desktop_model::shell_model::{FeatureAction, FeatureId};
+
+/// The plugins' feature, as its actions name it.
+pub const FEATURE: FeatureId = FeatureId("plugins");
+
+/// What happened to the plugins and their tools: from the link.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PluginsAction {
+    /// Every plugin's status and the tools, as the link reads them at
+    /// connect, or after a plugin event while they are not known: replaces
+    /// both.
+    Loaded {
+        plugins: Vec<PluginStatus>,
+        tools: Vec<ToolInfo>,
+    },
+    /// The plugins or the tools could not be read at connect, and this is
+    /// sent in the place of `Loaded`: drops both, which may be from a
+    /// daemon that has restarted since, so nothing of the plugins is drawn.
+    Unknown,
+    /// The tools, as the link reads them again after a plugin event:
+    /// replaces the tools; ignored while the plugins are not known.
+    ToolsLoaded(Vec<ToolInfo>),
+    /// Plugins' statuses as the link reads them again after `plugin_updated`
+    /// events (each plugin the events named; this app's own saves come so too).
+    /// Only each resource's `fields` are taken (`PluginsModel::take_fields`).
+    FieldsRead(Vec<PluginStatus>),
+}
+
+impl From<PluginsAction> for FeatureAction {
+    fn from(action: PluginsAction) -> Self {
+        FeatureAction::new(FEATURE, action)
+    }
+}
+
+/// Whether `action` is the plugins and their tools as read
+/// ([`PluginsAction::Loaded`]).
+pub fn lists_plugins(action: &FeatureAction) -> bool {
+    action.feature == FEATURE
+        && matches!(
+            action.message::<PluginsAction>(),
+            Some(PluginsAction::Loaded { .. })
+        )
+}
+
 /// The plugins and the tools of one daemon, as the model has them.
 #[derive(Debug, Clone, Default)]
 pub struct PluginsModel {
@@ -96,6 +140,16 @@ impl PluginsModel {
             .get(&(plugin.to_owned(), kind.to_owned()))
             .copied()
             .unwrap_or(0)
+    }
+
+    /// Applies `action`; returns whether anything held changed.
+    pub fn apply(&mut self, action: PluginsAction) -> bool {
+        match action {
+            PluginsAction::Loaded { plugins, tools } => self.load(plugins, tools),
+            PluginsAction::Unknown => self.forget(),
+            PluginsAction::ToolsLoaded(tools) => self.load_tools(tools),
+            PluginsAction::FieldsRead(statuses) => self.take_fields(statuses),
+        }
     }
 
     /// Takes in `plugins` and `tools` in place of what is held (a

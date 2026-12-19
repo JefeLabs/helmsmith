@@ -5,6 +5,7 @@
 //! The shell draws what is registered, in the order it was registered, and
 //! names no feature itself.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
@@ -17,7 +18,7 @@ use helmsmith_protocol::event::Event;
 use helmsmith_protocol::ids::{AgentId, AlertId, IntentId};
 use helmsmith_protocol::plugin::RecordRef;
 
-pub use crate::desktop_model::shell_model::{FeatureAction, FeatureId};
+pub use crate::desktop_model::shell_model::{FeatureAction, FeatureId, FeatureMessage};
 
 /// A pane a feature opens, by the name it registers it under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -111,6 +112,79 @@ pub type SlotFiller = Box<dyn Fn(&SlotContext, &mut Window, &mut App) -> Option<
 
 /// Called with each event the daemon sends.
 pub type EventSubscriber = Box<dyn Fn(&Event, &mut App)>;
+
+/// Applies one of its feature's actions to the feature's state; whether
+/// anything the feature draws changed.
+pub type ActionRoute = Box<dyn Fn(FeatureAction, &mut App) -> bool>;
+
+/// An [`ActionRoute`], shared by the registry and the shell's routes.
+type SharedRoute = Rc<dyn Fn(FeatureAction, &mut App) -> bool>;
+
+/// Each feature's route, by the feature's id.
+pub type ActionRoutes = HashMap<FeatureId, SharedRoute>;
+
+/// The routes the shell hands the features' actions to. An action that comes
+/// before the routes are installed is held, and applied, in the order it
+/// came, when they are: none is dropped.
+#[derive(Default)]
+pub struct FeatureRoutes {
+    state: RefCell<RoutesState>,
+}
+
+#[derive(Default)]
+struct RoutesState {
+    routes: Option<ActionRoutes>,
+    held: Vec<FeatureAction>,
+}
+
+impl FeatureRoutes {
+    /// Hands `action` to its feature's route; whether the feature's state
+    /// changed. Before [`FeatureRoutes::install`] the action is held, and
+    /// nothing has changed yet. An action of a feature with no route is
+    /// logged as an error: no feature of the app sends one.
+    pub fn route(&self, action: FeatureAction, cx: &mut App) -> bool {
+        let route = {
+            let mut state = self.state.borrow_mut();
+            let Some(routes) = &state.routes else {
+                state.held.push(action);
+                return false;
+            };
+            routes.get(&action.feature).cloned()
+        };
+        match route {
+            Some(route) => route(action, cx),
+            None => {
+                tracing::error!(
+                    feature = action.feature.0,
+                    "no route for a feature's action"
+                );
+                false
+            }
+        }
+    }
+
+    /// Installs `routes` and hands them the actions held so far, in order;
+    /// whether any of those changed its feature's state. Routes installed
+    /// again replace the earlier ones.
+    pub fn install(&self, routes: ActionRoutes, cx: &mut App) -> bool {
+        let held = {
+            let mut state = self.state.borrow_mut();
+            state.routes = Some(routes);
+            std::mem::take(&mut state.held)
+        };
+        // Every held action is applied: no short-circuit.
+        let mut changed = false;
+        for action in held {
+            changed |= self.route(action, cx);
+        }
+        changed
+    }
+
+    /// Whether the routes are installed.
+    pub fn installed(&self) -> bool {
+        self.state.borrow().routes.is_some()
+    }
+}
 
 /// A feature's line in the runtime's info area, while it has one.
 pub type RuntimeInfoLine = Box<dyn Fn(&App) -> Option<RuntimeInfoLineVm>>;
@@ -230,6 +304,7 @@ pub struct Registry {
     panes: Vec<(PaneId, PaneFactory)>,
     slots: HashMap<SlotId, Vec<SlotFiller>>,
     events: Vec<EventSubscriber>,
+    actions: ActionRoutes,
     runtime_info: Vec<RuntimeInfoLine>,
     start_page: Option<PaneFactory>,
 }
@@ -258,6 +333,24 @@ impl Registry {
     /// Adds `subscriber` to those the daemon's events are handed to.
     pub fn on_event(&mut self, subscriber: EventSubscriber) {
         self.events.push(subscriber);
+    }
+
+    /// Makes `route` the one the actions of `feature` are handed to, in place
+    /// of one registered before.
+    pub fn on_action(&mut self, feature: FeatureId, route: ActionRoute) {
+        self.actions.insert(feature, Rc::from(route));
+    }
+
+    /// Hands `action` to its feature's route: whether the feature's state
+    /// changed, or `None` when no route is registered for it.
+    pub fn route_action(&self, action: FeatureAction, cx: &mut App) -> Option<bool> {
+        let route = self.actions.get(&action.feature)?;
+        Some(route(action, cx))
+    }
+
+    /// The routes registered so far, for [`FeatureRoutes::install`].
+    pub fn action_routes(&self) -> ActionRoutes {
+        self.actions.clone()
     }
 
     /// Adds `line` below the runtime info area's lines so far.

@@ -94,7 +94,7 @@ use crate::link::{
 use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
-use crate::register::{agents_pane_reads, register_all, SettingsParts};
+use crate::register::{agents_pane_reads, register_actions, register_all, SettingsParts};
 use crate::registry::{PaneId, Registry};
 use crate::settings::AppSettingsStore;
 use crate::shell_state::{
@@ -349,6 +349,9 @@ pub type TabHostFactory = Box<dyn FnOnce(&mut App) -> Box<dyn CenterTabHost>>;
 pub struct ShellOptions {
     /// The starting model (empty in the app; tests pre-fill it).
     pub model: ShellModel,
+    /// Actions applied after the starting model, before any view is made
+    /// (none in the app; tests pre-fill the features' state with them).
+    pub actions: Vec<Action>,
     /// Starts a [`DaemonLink`] with this configuration; `None` runs offline.
     pub link: Option<LinkConfig>,
     /// Where the dock layout and window bounds persist; `None` keeps them
@@ -576,6 +579,7 @@ impl Shell {
     pub fn new(options: ShellOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ShellOptions {
             model,
+            actions,
             link,
             layout,
             settings,
@@ -654,6 +658,7 @@ impl Shell {
         let state = cx.new(|cx| {
             ShellState::new_with_persistence(
                 model,
+                actions,
                 appearance,
                 link,
                 left,
@@ -664,6 +669,11 @@ impl Shell {
             )
         });
         let services = state.read(cx).services().clone();
+        // The features' actions go to their routes from here on; those that
+        // came before are applied now, before any view is made.
+        let mut registry = Registry::default();
+        register_actions(&mut registry, &services);
+        ShellDispatcher::install_routes(&services, registry.action_routes(), cx);
         services.meta.update(cx, |meta, cx| {
             if let Some(name) = workspace_name {
                 meta.set_workspace_name(name, cx);
@@ -821,7 +831,6 @@ impl Shell {
             operations_watch: operations_watch.clone(),
             focus: cx.focus_handle(),
         };
-        let mut registry = Registry::default();
         register_all(&mut registry, &services, &settings_parts, cx);
         let settings = cx.new(|cx| {
             SettingsPane::new(

@@ -47,7 +47,7 @@ use gpui_kit::{
 };
 use helmsmith_protocol::action::{ActionBatch, RunState};
 
-use crate::action_runs::NewsKind;
+use crate::action_runs::{ActionRunsAction, NewsKind};
 use crate::action_runs_vm::{handed_over_text, run_notice};
 use crate::actions_vm::{
     action_name, form_subtitle, in_progress_text, is_remote, local_question, local_question_title,
@@ -427,7 +427,11 @@ impl ActionStarter {
     ) {
         tracing::debug!(batch = %batch.id, runs = batch.runs.len(), "a start was answered");
         let runs = batch.runs.clone();
-        ShellDispatcher::dispatch(&self.services, Action::ActionRunsUpserted(runs), cx);
+        ShellDispatcher::dispatch(
+            &self.services,
+            Action::feature(ActionRunsAction::Upserted(runs)),
+            cx,
+        );
         cx.emit(StarterEvent::Started);
         if is_remote(&offer.action) {
             // The sheet is the decision, also when every run failed its

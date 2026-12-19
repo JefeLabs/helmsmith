@@ -18,6 +18,7 @@ use crate::registry::{
     FeatureId, RailBadge, RailEntry, Read, Registry, SectionView, SettingsEntry,
 };
 use crate::shell::{ALERTS_PANE, CHANGES_PANE};
+use crate::shell_state::plugins::action_routes as plugins_action_routes;
 use crate::shell_state::ShellServices;
 use crate::view_models::SettingsSection;
 use crate::views::agents::AgentsPaneReads;
@@ -38,8 +39,18 @@ pub struct SettingsParts {
     pub focus: FocusHandle,
 }
 
-/// Registers everything the app's features add to the shell built on
-/// `services`, in today's order.
+/// Registers the route of each feature's actions. The shell installs them as
+/// soon as its services exist, before [`register_all`] and before any view is
+/// made, so it is kept apart from the rest.
+pub fn register_actions(registry: &mut Registry, services: &ShellServices) {
+    for (feature, route) in plugins_action_routes(&services.plugins) {
+        registry.on_action(feature, route);
+    }
+}
+
+/// Registers everything else the app's features add to the shell built on
+/// `services`, in today's order; the actions' routes are
+/// [`register_actions`]'.
 pub fn register_all(
     registry: &mut Registry,
     services: &ShellServices,

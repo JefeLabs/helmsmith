@@ -88,6 +88,7 @@ use crate::operation_form_vm::{
     RECORD_CAP_LABEL, REPOSITORY_GONE_LABEL, REPOSITORY_LABEL, SAVE_EDIT_LABEL, SAVE_NEW_LABEL,
     SAVE_SILENT_TEXT, SCOPE_LABEL, THINKING_LABEL,
 };
+use crate::operations::OperationsAction;
 use crate::operations_vm::{applies_to_text, outcome_text, scope_text};
 use crate::sheet_vm::CLOSE_LABEL;
 use crate::shell_state::{ConnectionEvent, IntentsState, ShellDispatcher, ShellServices};
@@ -379,7 +380,11 @@ impl OperationSheet {
                     self.input.update(cx, |input, cx| input.set_off(true, cx));
                 }
                 // A person sees whether it exists: the watch reads the lists.
-                ShellDispatcher::dispatch(&self.services, Action::OperationsStale, cx);
+                ShellDispatcher::dispatch(
+                    &self.services,
+                    Action::feature(OperationsAction::Stale),
+                    cx,
+                );
             }
         }
         cx.notify();
@@ -397,7 +402,11 @@ impl OperationSheet {
     ) {
         tracing::debug!(id = %operation.id, "an operation was saved");
         let said = saved_text(&operation.label);
-        ShellDispatcher::dispatch(&self.services, Action::OperationUpserted(operation), cx);
+        ShellDispatcher::dispatch(
+            &self.services,
+            Action::feature(OperationsAction::Upserted(operation)),
+            cx,
+        );
         self.saved = true;
         // Saved, the sheet takes no more edits: they would go nowhere.
         self.input.update(cx, |input, cx| input.set_off(true, cx));

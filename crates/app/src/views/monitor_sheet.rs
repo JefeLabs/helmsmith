@@ -50,6 +50,7 @@ use crate::monitor_form_vm::{
     CANCEL_LABEL, CREATE_SILENT_TEXT, EDIT_TITLE, KEY_HOLD, KEY_MESSAGE, KEY_RENOTIFY,
     MESSAGE_HELP, SAVE_AS_MONITOR_TITLE, SAVE_BUTTON_LABEL, SAVE_CHANGES_LABEL, WAIT_HELP,
 };
+use crate::monitors::MonitorsAction;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::theme_adapter::token_paint;
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
@@ -289,7 +290,11 @@ impl MonitorSheet {
             CommandOutcome::Answered(monitor) => {
                 tracing::debug!(id = %monitor.id, kind = ?monitor.kind, "a monitor was saved");
                 let said = saved_text(&monitor.label);
-                ShellDispatcher::dispatch(&self.services, Action::MonitorUpserted(monitor), cx);
+                ShellDispatcher::dispatch(
+                    &self.services,
+                    Action::feature(MonitorsAction::MonitorUpserted(monitor)),
+                    cx,
+                );
                 self.services.chrome.update(cx, |chrome, cx| {
                     chrome.set_status(StatusMessage::info(said), false, cx);
                 });
@@ -307,7 +312,11 @@ impl MonitorSheet {
                 self.note = Some(CREATE_SILENT_TEXT.into());
                 self.silent = self.draft.edit_of.is_none();
                 // A person sees whether it exists: the watch reads the lists.
-                ShellDispatcher::dispatch(&self.services, Action::MonitorsStale, cx);
+                ShellDispatcher::dispatch(
+                    &self.services,
+                    Action::feature(MonitorsAction::Stale),
+                    cx,
+                );
             }
         }
         cx.notify();

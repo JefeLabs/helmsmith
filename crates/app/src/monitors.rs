@@ -21,6 +21,45 @@ use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::AlertId;
 use helmsmith_protocol::monitor::{Alert, AlertState, Monitor};
 
+use crate::desktop_model::shell_model::{FeatureAction, FeatureId};
+
+/// The monitors' feature, as its actions name it.
+pub const FEATURE: FeatureId = FeatureId("monitors");
+
+/// What happened to the monitors and the open alerts: from the watch, a
+/// sheet or a command's answer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MonitorsAction {
+    /// A read of the monitors and the open alerts is starting: clears the
+    /// mark that asks for one and what events changed since the last read.
+    ReadStarted,
+    /// A person's command may have left the lists wrong (a create that got
+    /// no answer): asks for a read. Changes nothing drawn.
+    Stale,
+    /// The monitors and the open alerts, as a read gives them; see
+    /// [`MonitorsModel::load`].
+    Loaded {
+        monitors: Vec<Monitor>,
+        alerts: Vec<Alert>,
+        capped: bool,
+    },
+    /// The lists could not be read: drops them, which may be of a daemon
+    /// that has restarted since.
+    Unknown,
+    /// A monitor as a command's answer has it.
+    MonitorUpserted(Monitor),
+    /// The id of a monitor a delete's answer says is gone.
+    MonitorRemoved(String),
+    /// An alert as a command's answer has it (a mute).
+    AlertUpserted(Alert),
+}
+
+impl From<MonitorsAction> for FeatureAction {
+    fn from(action: MonitorsAction) -> Self {
+        FeatureAction::new(FEATURE, action)
+    }
+}
+
 /// The most open alerts one read holds; a longer list is cut and `capped()` says so.
 pub const MAX_OPEN_ALERTS: usize = 1_000;
 /// The most news kept; past it the oldest is dropped.
@@ -115,6 +154,27 @@ impl MonitorsModel {
     /// Returns true when it set `reread_wanted` (false when it was already set).
     pub fn mark_stale(&mut self) -> bool {
         !std::mem::replace(&mut self.reread, true)
+    }
+
+    /// Applies `action`; returns whether anything held changed (for
+    /// [`MonitorsAction::Stale`], whether it set the mark).
+    pub fn apply(&mut self, action: MonitorsAction) -> bool {
+        match action {
+            MonitorsAction::ReadStarted => {
+                self.read_started();
+                false
+            }
+            MonitorsAction::Stale => self.mark_stale(),
+            MonitorsAction::Loaded {
+                monitors,
+                alerts,
+                capped,
+            } => self.load(monitors, alerts, capped),
+            MonitorsAction::Unknown => self.forget(),
+            MonitorsAction::MonitorUpserted(monitor) => self.upsert_monitor(monitor),
+            MonitorsAction::MonitorRemoved(id) => self.remove_monitor(&id),
+            MonitorsAction::AlertUpserted(alert) => self.upsert_alert(alert),
+        }
     }
 
     /// The lists as a read answered them. A monitor or an alert an event

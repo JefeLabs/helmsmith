@@ -36,6 +36,8 @@ use crate::link::{
 };
 use crate::model::{Action, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;
+use crate::plugins_model::lists_plugins;
+use crate::registry::{ActionRoutes, FeatureRoutes};
 use crate::theme_adapter::{apply_framework_theme, native_theme_for};
 use crate::tools_vm::{placement, Placement};
 use crate::update::{NoUpdater, UpdateState, Updater};
@@ -1752,6 +1754,9 @@ pub struct ShellServices {
     pub chrome: Entity<ChromeState>,
     pub command_host: Entity<ShellCommandHost>,
     pub(crate) hooks: Rc<SharedHooks>,
+    /// Where the features' actions go; they are held until the shell
+    /// installs the registered routes.
+    pub(crate) feature_routes: Rc<FeatureRoutes>,
 }
 
 /// Routes `Action` batches strictly to owning domain entities and calls
@@ -1759,6 +1764,15 @@ pub struct ShellServices {
 pub struct ShellDispatcher;
 
 impl ShellDispatcher {
+    /// Installs the features' `routes` and applies the features' actions
+    /// held until now, in the order they came; the plugins domain, which
+    /// holds those features' models, is told once if any changed it.
+    pub fn install_routes(services: &ShellServices, routes: ActionRoutes, cx: &mut App) {
+        if services.feature_routes.install(routes, cx) {
+            services.plugins.update(cx, |_, cx| cx.notify());
+        }
+    }
+
     pub fn dispatch(services: &ShellServices, action: Action, cx: &mut App) {
         let compat = services.connection.read(cx).compat_weak();
         Self::dispatch_all(services, vec![action], compat.as_ref(), cx);
@@ -1787,7 +1801,8 @@ impl ShellDispatcher {
             if matches!(
                 &action,
                 Action::RepoAdded(_) | Action::RepoUpdated(_) | Action::PluginsLoaded { .. }
-            ) {
+            ) || matches!(&action, Action::Feature(action) if lists_plugins(action))
+            {
                 hosts_read_wanted = true;
             }
             if let Action::RepoAdded(repo) = &action {
@@ -1957,6 +1972,13 @@ impl ShellDispatcher {
                 Action::RepoHostsLoaded(_) | Action::RepoHostsUnknown => {
                     if services.hosts.update(cx, |h, _| h.apply_action(action)) {
                         hosts_changed = true;
+                    }
+                }
+                // Every feature routed today keeps its model in the plugins
+                // domain, which is told once for the lot.
+                Action::Feature(action) => {
+                    if services.feature_routes.route(action, cx) {
+                        plugins_changed = true;
                     }
                 }
                 Action::Event(_) => {}

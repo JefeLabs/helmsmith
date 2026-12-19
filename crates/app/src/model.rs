@@ -29,10 +29,13 @@ use helmsmith_protocol::sign_ins::SignInsOverview;
 pub use crate::desktop_model::connection::Connection;
 pub use crate::desktop_model::shell_model::ShellCore;
 
-use crate::action_runs::ActionRunsModel;
-use crate::monitors::MonitorsModel;
-use crate::operations::{moves_operations, OperationsModel, OperationsRead};
-use crate::plugins_model::PluginsModel;
+use crate::action_runs::{self, ActionRunsAction, ActionRunsModel};
+use crate::desktop_model::shell_model::FeatureAction;
+use crate::monitors::{self, MonitorsAction, MonitorsModel};
+use crate::operations::{
+    self, moves_operations, OperationsAction, OperationsModel, OperationsRead,
+};
+use crate::plugins_model::{self, PluginsAction, PluginsModel};
 
 /// Something that happened: from the daemon, the link, or the user.
 // Actions are short-lived values moved straight into `apply`; boxing the
@@ -214,6 +217,16 @@ pub enum Action {
     FollowUpRemoved(String),
     /// The caps' defaults as a change's answer has them.
     OperationCapsSet(OperationCaps),
+    /// One of a feature's own actions, which the shell hands to that feature
+    /// by its id.
+    Feature(FeatureAction),
+}
+
+impl Action {
+    /// A feature's own action, as the shell carries it.
+    pub fn feature(action: impl Into<FeatureAction>) -> Self {
+        Self::Feature(action.into())
+    }
 }
 
 /// Work for the view layer after an action.
@@ -458,11 +471,43 @@ impl ShellModel {
             Action::FollowUpSet(follow_up) => self.operations.set_follow_up(follow_up),
             Action::FollowUpRemoved(monitor_id) => self.operations.remove_follow_up(&monitor_id),
             Action::OperationCapsSet(caps) => self.operations.set_caps(caps),
+            Action::Feature(action) => self.apply_feature(action),
         };
         if changed {
             self.revision += 1;
         }
         effects
+    }
+
+    /// Hands `action` to the feature's model its id names; whether anything
+    /// the shell draws changed. A mark that asks for a read changes nothing
+    /// drawn here.
+    fn apply_feature(&mut self, action: FeatureAction) -> bool {
+        match action.feature {
+            plugins_model::FEATURE => action
+                .into_message::<PluginsAction>()
+                .is_some_and(|action| self.plugins.apply(action)),
+            action_runs::FEATURE => action
+                .into_message::<ActionRunsAction>()
+                .is_some_and(|action| self.action_runs.apply(action)),
+            monitors::FEATURE => match action.into_message::<MonitorsAction>() {
+                Some(MonitorsAction::Stale) => {
+                    self.monitors.mark_stale();
+                    false
+                }
+                Some(action) => self.monitors.apply(action),
+                None => false,
+            },
+            operations::FEATURE => match action.into_message::<OperationsAction>() {
+                Some(OperationsAction::FollowUpsStale) => {
+                    self.operations.mark_follow_ups_stale();
+                    false
+                }
+                Some(action) => self.operations.apply(action),
+                None => false,
+            },
+            _ => false,
+        }
     }
 
     /// Takes the model and thinking of an agent the daemon answered a choice

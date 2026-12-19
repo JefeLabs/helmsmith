@@ -15,6 +15,41 @@ use helmsmith_protocol::action::{ActionRun, RunState};
 use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
 use uuid::Uuid;
 
+use crate::desktop_model::shell_model::{FeatureAction, FeatureId};
+
+/// The action runs' feature, as its actions name it.
+pub const FEATURE: FeatureId = FeatureId("action_runs");
+
+/// What happened to the runs of plugins' actions: from the link or a
+/// command's answer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ActionRunsAction {
+    /// The runs of plugins' actions, as two listings read at connect give
+    /// them: the newest, and those that await a decision. Each is kept
+    /// unless the model has a later copy; see [`ActionRunsModel`].
+    Loaded {
+        newest: Vec<ActionRun>,
+        awaiting: Vec<ActionRun>,
+    },
+    /// The page of runs older than the ones listed so far; an empty one is
+    /// the end. `epoch` is the runs' [`epoch`](ActionRunsModel::epoch) when
+    /// the page was asked for: a page asked for before the listings were
+    /// read again, or before the runs were dropped, is not applied.
+    OlderLoaded { epoch: u64, page: Vec<ActionRun> },
+    /// Runs as a command's answer has them (an event carries each too).
+    Upserted(Vec<ActionRun>),
+    /// The runs could not be read at connect, and this is sent in the place
+    /// of `Loaded`: drops the runs, which may be from a daemon that has
+    /// restarted since.
+    Unknown,
+}
+
+impl From<ActionRunsAction> for FeatureAction {
+    fn from(action: ActionRunsAction) -> Self {
+        FeatureAction::new(FEATURE, action)
+    }
+}
+
 /// The most news kept; past it the oldest is dropped.
 pub const MAX_NEWS: usize = 64;
 
@@ -135,6 +170,16 @@ impl ActionRunsModel {
     /// when the count has risen since.
     pub fn epoch(&self) -> u64 {
         self.epoch
+    }
+
+    /// Applies `action`; returns whether anything held changed.
+    pub fn apply(&mut self, action: ActionRunsAction) -> bool {
+        match action {
+            ActionRunsAction::Loaded { newest, awaiting } => self.load(newest, awaiting),
+            ActionRunsAction::OlderLoaded { epoch, page } => self.load_older(epoch, page),
+            ActionRunsAction::Upserted(runs) => self.upsert(runs),
+            ActionRunsAction::Unknown => self.forget(),
+        }
     }
 
     /// The two listings read at connect: the newest runs, and the runs

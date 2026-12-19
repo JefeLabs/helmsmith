@@ -4,8 +4,8 @@
 //! made while it already is), the watch sends two listings at once through
 //! the shell's tool commands, each given up after the command timeout: the
 //! runs that await a decision, then the newest 200. Both answered, the model
-//! is given them (`Action::ActionRunsLoaded`); either refused or silent, the
-//! model drops what it holds (`Action::ActionRunsUnknown`) and the watch says
+//! is given them (`ActionRunsAction::Loaded`); either refused or silent, the
+//! model drops what it holds (`ActionRunsAction::Unknown`) and the watch says
 //! why, so the reads never fail a connect. When the connection drops, the
 //! reads in flight are given up and the watch is idle again; what the model
 //! holds stays until the next connect reads it again.
@@ -31,7 +31,7 @@ use gpui_kit::{
 use helmsmith_protocol::action::{ActionRun, RunFilter, RunState};
 use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
 
-use crate::action_runs::NewsKind;
+use crate::action_runs::{ActionRunsAction, NewsKind};
 use crate::action_runs_vm::{
     action_label, handed_over_text, more_done_text, more_done_title, notice, RunNotice,
     MAX_DONE_NOTICES,
@@ -333,7 +333,7 @@ impl ActionRunsWatch {
                 self.first = RunsRead::Idle;
                 ShellDispatcher::dispatch(
                     &self.services,
-                    Action::ActionRunsLoaded { newest, awaiting },
+                    Action::feature(ActionRunsAction::Loaded { newest, awaiting }),
                     cx,
                 );
             }
@@ -349,7 +349,11 @@ impl ActionRunsWatch {
                         DAEMON_SILENT_TEXT.to_owned()
                     });
                 self.first = RunsRead::Failed(reason);
-                ShellDispatcher::dispatch(&self.services, Action::ActionRunsUnknown, cx);
+                ShellDispatcher::dispatch(
+                    &self.services,
+                    Action::feature(ActionRunsAction::Unknown),
+                    cx,
+                );
             }
         }
         cx.notify();
@@ -365,7 +369,7 @@ impl ActionRunsWatch {
                 self.older = RunsRead::Idle;
                 ShellDispatcher::dispatch(
                     &self.services,
-                    Action::ActionRunsOlderLoaded { epoch, page },
+                    Action::feature(ActionRunsAction::OlderLoaded { epoch, page }),
                     cx,
                 );
             }
