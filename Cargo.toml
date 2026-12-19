@@ -34,7 +34,7 @@ members = [
     "crates/clients/desktop/center-host",
     "crates/clients/desktop/theme",
     "crates/host-desktop",
-    "crates/ssh-options",
+    "crates/providers/runtime/ssh-options",
 ]
 resolver = "2"
 
@@ -170,7 +170,7 @@ helmsmith-app = { path = "crates/app" }
 helmsmith-capture = { path = "crates/clients/desktop/capture" }
 helmsmith-center-host = { path = "crates/clients/desktop/center-host" }
 helmsmith-client = { path = "crates/client" }
-helmsmith-ssh-options = { path = "crates/ssh-options" }
+helmsmith-ssh-options = { path = "crates/providers/runtime/ssh-options" }
 helmsmith-theme = { path = "crates/clients/desktop/theme" }
 
 # Image work (decoding, drawing the annotated PNG, thumbnails, encoding) is
