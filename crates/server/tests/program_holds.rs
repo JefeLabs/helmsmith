@@ -51,6 +51,7 @@ use helmsmith_server::secrets::{AgentEnv, AgentEnvSource};
 use helmsmith_server::service::{
     AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
 };
+use helmsmith_server::store::limits::LimitRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use tempfile::TempDir;

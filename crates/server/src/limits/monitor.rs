@@ -51,7 +51,8 @@ use super::{day_of, week_of, MachineProbe, Period, StartGate, WallClock};
 use crate::events::EventBus;
 use crate::harness::AgyKeyUse;
 use crate::lifecycle::panic_detail;
-use crate::store::{RunKind, RunUsageRow, Store, StoreError};
+use crate::store::limits::{LimitRows, RunKind, RunUsageRow};
+use crate::store::{Store, StoreError};
 
 /// How long a disk read may take before it is given up on.
 pub const DISK_TIMEOUT: Duration = Duration::from_secs(2);

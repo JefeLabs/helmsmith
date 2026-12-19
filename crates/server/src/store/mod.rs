@@ -5,7 +5,7 @@ pub mod action_runs;
 mod agents;
 mod feedback;
 mod intents;
-mod limits;
+pub mod limits;
 mod messages;
 mod monitors;
 mod operations;
@@ -30,7 +30,6 @@ use sqlx::{Row, SqlitePool};
 
 pub use agents::{AgentTurnSettings, ContainerAgentIds};
 pub use feedback::Submission;
-pub use limits::{RunKind, RunUsageRow};
 pub(crate) use messages::logged_word;
 pub use messages::{NewMessage, OpenPart};
 pub use monitors::{AlertsQuery, MonitorRow, Phase, Purged, StoredAlert, StoredMonitor};
@@ -398,6 +397,7 @@ impl Store {
 #[cfg(test)]
 pub(super) mod tests {
     use super::intents::{origin_json, version_from_row};
+    use super::limits::{LimitRows, RunKind};
     use super::plugins::{ItemsQuery, PluginRows, SyncState};
     use super::repos::source_control_json;
     use super::*;

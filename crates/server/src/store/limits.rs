@@ -2,6 +2,7 @@
 
 use std::sync::atomic::Ordering;
 
+use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::ids::{AgentId, IntentId};
@@ -125,11 +126,74 @@ where
 }
 
 /// The usage runs reported and the plan's windows, for the limits.
-impl Store {
+#[async_trait]
+pub trait LimitRows {
     /// # Errors
     ///
     /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn insert_run_usage(&self, row: &RunUsageRow) -> Result<(), StoreError> {
+    async fn insert_run_usage(&self, row: &RunUsageRow) -> Result<(), StoreError>;
+
+    /// Every row, oldest `ended_at` first (ties: insertion order).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn run_usage_rows(&self) -> Result<Vec<RunUsageRow>, StoreError>;
+
+    /// The sums of the rows with `from <= ended_at < to`, `counted_tokens` by
+    /// `TurnUsage::counted_tokens` of the sums; `cost_usd` `None` when no row had one.
+    ///
+    /// The rows are added up here rather than by SQLite's `SUM`, which fails
+    /// on an overflow: a sum past the largest count stops there.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn usage_between(
+        &self,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+    ) -> Result<PeriodUsage, StoreError>;
+
+    /// Deletes `run_usage` rows strictly older than `cutoff` (`ended_at < cutoff`),
+    /// bumping [`Store::usage_generation`] when at least one row was deleted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn prune_run_usage_before(&self, cutoff: DateTime<Utc>) -> Result<u64, StoreError>;
+
+    /// Keeps `reading` as its program's window's newest, replacing the one before.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    async fn save_plan_window(&self, reading: &PlanWindow) -> Result<(), StoreError>;
+
+    /// `program`'s windows become `readings` alone, in one transaction: its rows are
+    /// deleted, then each reading written; other programs' rows are untouched. A
+    /// reading of another program is skipped (a debug build stops on it).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure (nothing changed).
+    async fn replace_plan_windows(
+        &self,
+        program: AgentProgram,
+        readings: &[PlanWindow],
+    ) -> Result<(), StoreError>;
+
+    /// Each window's newest reading, oldest `seen_at` first (ties: the one written first).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn plan_windows(&self) -> Result<Vec<PlanWindow>, StoreError>;
+}
+
+#[async_trait]
+impl LimitRows for Store {
+    async fn insert_run_usage(&self, row: &RunUsageRow) -> Result<(), StoreError> {
         let u = &row.usage;
         sqlx::query(
             "INSERT INTO run_usage (program, kind, agent_id, intent_id, ended_at, input_tokens, \
@@ -152,28 +216,14 @@ impl Store {
         Ok(())
     }
 
-    /// Every row, oldest `ended_at` first (ties: insertion order).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn run_usage_rows(&self) -> Result<Vec<RunUsageRow>, StoreError> {
+    async fn run_usage_rows(&self) -> Result<Vec<RunUsageRow>, StoreError> {
         let rows = sqlx::query("SELECT * FROM run_usage ORDER BY ended_at, id")
             .fetch_all(self.state.reader())
             .await?;
         rows.iter().map(run_usage_from_row).collect()
     }
 
-    /// The sums of the rows with `from <= ended_at < to`, `counted_tokens` by
-    /// `TurnUsage::counted_tokens` of the sums; `cost_usd` `None` when no row had one.
-    ///
-    /// The rows are added up here rather than by SQLite's `SUM`, which fails
-    /// on an overflow: a sum past the largest count stops there.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn usage_between(
+    async fn usage_between(
         &self,
         from: DateTime<Utc>,
         to: DateTime<Utc>,
@@ -215,13 +265,7 @@ impl Store {
         })
     }
 
-    /// Deletes `run_usage` rows strictly older than `cutoff` (`ended_at < cutoff`),
-    /// bumping [`Store::usage_generation`] when at least one row was deleted.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn prune_run_usage_before(&self, cutoff: DateTime<Utc>) -> Result<u64, StoreError> {
+    async fn prune_run_usage_before(&self, cutoff: DateTime<Utc>) -> Result<u64, StoreError> {
         let deleted = sqlx::query("DELETE FROM run_usage WHERE ended_at < ?")
             .bind(ts(cutoff))
             .execute(self.state.writer())
@@ -233,23 +277,11 @@ impl Store {
         Ok(deleted)
     }
 
-    /// Keeps `reading` as its program's window's newest, replacing the one before.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn save_plan_window(&self, reading: &PlanWindow) -> Result<(), StoreError> {
+    async fn save_plan_window(&self, reading: &PlanWindow) -> Result<(), StoreError> {
         insert_plan_window(self.state.writer(), reading).await
     }
 
-    /// `program`'s windows become `readings` alone, in one transaction: its rows are
-    /// deleted, then each reading written; other programs' rows are untouched. A
-    /// reading of another program is skipped (a debug build stops on it).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure (nothing changed).
-    pub async fn replace_plan_windows(
+    async fn replace_plan_windows(
         &self,
         program: AgentProgram,
         readings: &[PlanWindow],
@@ -272,12 +304,7 @@ impl Store {
         Ok(())
     }
 
-    /// Each window's newest reading, oldest `seen_at` first (ties: the one written first).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn plan_windows(&self) -> Result<Vec<PlanWindow>, StoreError> {
+    async fn plan_windows(&self) -> Result<Vec<PlanWindow>, StoreError> {
         let rows = sqlx::query("SELECT * FROM plan_windows ORDER BY seen_at, rowid")
             .fetch_all(self.state.reader())
             .await?;

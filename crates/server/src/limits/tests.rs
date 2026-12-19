@@ -24,8 +24,9 @@ use super::{FixedClock, Kick, LimitsMonitor, MachineProbe, ScriptedProbe, StartG
 use crate::events::EventBus;
 use crate::harness::AgyKeyUse;
 use crate::programs::plan_unread;
+use crate::store::limits::{LimitRows, RunKind, RunUsageRow};
+use crate::store::Store;
 use crate::store::AGENT_DEFAULTS_KEY;
-use crate::store::{RunKind, RunUsageRow, Store};
 use crate::test_log::Log;
 
 fn t(rfc3339: &str) -> DateTime<Utc> {
