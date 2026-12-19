@@ -16,6 +16,8 @@ mod sandbox_routes;
 mod secrets;
 mod sign_in_assign;
 mod sign_ins;
+#[cfg(test)]
+mod test_support;
 mod theme_gallery;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};

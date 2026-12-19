@@ -430,6 +430,8 @@ impl AgentProgramsGroup {
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.observe(&services.meta, |_, _, cx| cx.notify()),
             reads.sign_ins.observe(cx, |_, cx| cx.notify()),
+            // The blocks draw the limits' holds.
+            reads.limits.observe(cx, |_, cx| cx.notify()),
             cx.observe(&coordinator, |_, _, cx| cx.notify()),
             // A drop ends the wait of what is out: its answer is not coming.
             cx.subscribe(
@@ -1263,5 +1265,42 @@ mod tests {
             shown,
             "ProgramsLine { control: Check, failed: true, has_status: false, reread_due: false, .. }"
         );
+    }
+}
+
+#[cfg(test)]
+mod watch_tests {
+    use gpui_kit::{AppContext as _, TestAppContext};
+    use helmsmith_protocol::limits::LimitsStatus;
+
+    use super::{AgentProgramsGroup, ProgramsReads};
+    use crate::registry::Read;
+    use crate::views::settings::test_support::{notifications, services};
+    use crate::views::settings::DefaultsCoordinator;
+
+    /// A limits status in a state of its own, so that a change of it is the
+    /// only change.
+    struct OwnLimits(Option<LimitsStatus>);
+
+    #[gpui_kit::test]
+    fn the_group_is_told_when_only_the_limits_it_draws_change(cx: &mut TestAppContext) {
+        let (_state, services) = services(cx);
+        let limits = cx.update(|cx| cx.new(|_| OwnLimits(None)));
+        let cx = cx.add_empty_window();
+        let group = cx.update(|window, cx| {
+            let reads = ProgramsReads {
+                programs: Read::new(&services.intents, |intents| intents.programs(), cx),
+                defaults: Read::new(&services.agents, |agents| agents.agent_defaults(), cx),
+                limits: Read::new(&limits, |own| own.0.as_ref(), cx),
+                sign_ins: Read::new(&services.sign_ins, |sign_ins| sign_ins.sign_ins(), cx),
+            };
+            let defaults = reads.defaults.clone();
+            let connection = services.connection.clone();
+            let coordinator = cx.new(|cx| DefaultsCoordinator::new(defaults, connection, cx));
+            cx.new(|cx| AgentProgramsGroup::new(&services, reads, coordinator, window, cx))
+        });
+        let (told, _told) = notifications(cx, &group);
+        limits.update(cx, |_, cx| cx.notify());
+        assert!(told.get() > 0, "a change of the limits drawn was not told");
     }
 }
