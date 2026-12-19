@@ -4023,6 +4023,7 @@ dependencies = [
  "helmsmith-contracts",
  "helmsmith-kernel",
  "helmsmith-protocol",
+ "helmsmith-test-support",
  "semver",
  "serde_json",
  "thiserror 2.0.21",

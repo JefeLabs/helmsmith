@@ -28,3 +28,5 @@ tracing.workspace = true
 [dev-dependencies]
 # The test sandbox adapter, for a sandboxed turn's command line.
 helmsmith-contracts = { workspace = true, features = ["test-util"] }
+# The repository's root, where the cards' tests find their shared fixtures.
+helmsmith-test-support.workspace = true

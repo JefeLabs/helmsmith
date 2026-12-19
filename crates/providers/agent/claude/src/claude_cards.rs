@@ -690,10 +690,9 @@ mod tests {
 
     /// The text of the fixture `name`.
     fn fixture(name: &str) -> String {
-        let path = format!(
-            "{}/../../../server/tests/fixtures/{name}",
-            env!("CARGO_MANIFEST_DIR")
-        );
+        let path = helmsmith_test_support::repo_root()
+            .join("crates/server/tests/fixtures")
+            .join(name);
         std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{name}: {e}"))
     }
 
