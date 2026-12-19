@@ -37,12 +37,12 @@ use helmsmith_server::harness::{
 };
 use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig, PolishRunner};
 use helmsmith_server::limits::rules::Cadence;
-use helmsmith_server::limits::{FixedClock, Kick, LimitsMonitor, ScriptedProbe, WallClock};
+use helmsmith_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
 use helmsmith_server::program_hold::RunEnd;
 use helmsmith_server::programs::{ProgramService, ProgramServiceHandle};
-use helmsmith_server::queue::{Kicker, Scheduler, SchedulerHandle};
+use helmsmith_server::queue::{Scheduler, SchedulerHandle};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, EnvRefusal, SkipFn};
 use helmsmith_server::service::{
@@ -217,13 +217,6 @@ struct Fx {
     agy_key: AgyKeyUse,
 }
 
-/// The kick the limits monitor is given, as the runtime gives it: a call of
-/// the scheduler's `kicker`.
-fn kick_of(kicker: &Kicker) -> Kick {
-    let kicker = kicker.clone();
-    Arc::new(move || kicker.kick())
-}
-
 async fn fx() -> Fx {
     fx_with(NEVER_QUIET).await
 }
@@ -261,7 +254,7 @@ async fn fx_build(quiet_after: Duration, programs: Option<ProgramService>) -> Fx
         paths.home.clone(),
         Arc::new(probe.clone()),
         clock.clone(),
-        Some(kick_of(&kicker)),
+        Some(kicker.as_kick()),
     )
     .with_agy_key_use(agy_key.clone());
     let agents = AgentService::new(AgentServiceConfig {
@@ -378,7 +371,7 @@ async fn programs_fx_with(
         base.paths.home.clone(),
         Arc::new(base.probe.clone()),
         base.clock.clone(),
-        Some(kick_of(&kicker)),
+        Some(kicker.as_kick()),
     )
     .with_agy_key_use(base.agy_key.clone());
     let repo_coord = RepoCoordinator::new(base.store.clone(), base.paths.clone());
@@ -3012,7 +3005,7 @@ async fn restart_starts_an_intent_whose_dependency_resolved_while_down() {
         f.paths.home.clone(),
         Arc::new(f.probe.clone()),
         f.clock.clone(),
-        Some(kick_of(&kicker)),
+        Some(kicker.as_kick()),
     );
     let agents = AgentService::new(AgentServiceConfig {
         store: f.store.clone(),

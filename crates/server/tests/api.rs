@@ -181,10 +181,7 @@ async fn fixture_with(harness: FakeHarness, bus_capacity: usize, setup: Setup) -
         paths.home.clone(),
         Arc::new(probe.clone()),
         clock.clone(),
-        Some({
-            let kicker = kicker.clone();
-            Arc::new(move || kicker.kick())
-        }),
+        Some(kicker.as_kick()),
     );
     let program_bin = tmp.path().join("program-bin");
     std::fs::create_dir_all(&program_bin).unwrap();

@@ -208,6 +208,14 @@ impl Kicker {
         // An error only means the scheduler has stopped.
         let _ = self.tx.send(Msg::Kick);
     }
+
+    /// A kick that calls this kicker: what the limits monitor is given to wake
+    /// the queue. A plain closure, so the queue names nothing of the limits.
+    #[must_use]
+    pub fn as_kick(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let kicker = self.clone();
+        Arc::new(move || kicker.kick())
+    }
 }
 
 /// Owns the scheduler task: dropping it stops the task, as does
@@ -781,5 +789,18 @@ mod tests {
         let others = [of(CLAUDE, 1), of(CODEX, 2)];
         apply_program_holds(&others, CLAUDE, &held(&[], &[CODEX], &[]), counting);
         assert_eq!(asked.get(), 1);
+    }
+
+    #[test]
+    fn the_kick_a_kicker_gives_sends_one_kick_to_the_queue() {
+        let (kicker, mut rx) = channel();
+        let kick = kicker.as_kick();
+        drop(kicker);
+        kick();
+        assert!(matches!(rx.rx.try_recv(), Ok(Msg::Kick)), "no kick sent");
+        assert!(
+            matches!(rx.rx.try_recv(), Err(mpsc::error::TryRecvError::Empty)),
+            "more than one message sent"
+        );
     }
 }
