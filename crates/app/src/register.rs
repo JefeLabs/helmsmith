@@ -22,7 +22,7 @@ use crate::registry::{
     given_lines, FeatureId, RailBadge, RailEntry, Read, Registry, RuntimeInfoPart, SectionView,
     SettingsEntry,
 };
-use crate::shell::{ALERTS_PANE, CHANGES_PANE};
+use crate::shell::{AGENTS_PANE, ALERTS_PANE, CHANGES_PANE};
 use crate::shell_state::agents::event_subscriber as agents_events;
 use crate::shell_state::intents::event_subscriber as intents_events;
 use crate::shell_state::plugins::{
@@ -30,7 +30,7 @@ use crate::shell_state::plugins::{
 };
 use crate::shell_state::ShellServices;
 use crate::view_models::SettingsSection;
-use crate::views::agents::AgentsPaneReads;
+use crate::views::agents::{AgentsPane, AgentsPaneReads};
 use crate::views::operations_watch::OperationsWatch;
 use crate::views::rail::RailEntry as RightDockEntry;
 use crate::views::settings::{
@@ -80,6 +80,20 @@ pub fn register_all(
     for part in runtime_info_parts() {
         registry.runtime_info(part);
     }
+    register_panes(registry, services);
+}
+
+/// The panes the features' views fill: the left pane's agents.
+fn register_panes(registry: &mut Registry, services: &ShellServices) {
+    let s = services.clone();
+    registry.pane(
+        AGENTS_PANE,
+        Box::new(move |window, cx| {
+            let reads = agents_pane_reads(&s, cx);
+            cx.new(|cx| AgentsPane::new(s.clone(), reads, window, cx))
+                .into()
+        }),
+    );
 }
 
 /// The features' parts of a runtime's info area besides the limits', in
@@ -206,7 +220,7 @@ impl Reads {
 
 /// What the agents pane reads of the intents' state: the runtime's
 /// programs status and limits status, and the intents.
-pub fn agents_pane_reads(services: &ShellServices, cx: &mut App) -> AgentsPaneReads {
+fn agents_pane_reads(services: &ShellServices, cx: &mut App) -> AgentsPaneReads {
     AgentsPaneReads {
         programs: Read::new(&services.intents, |intents| intents.programs(), cx),
         limits: Read::new(&services.intents, |intents| intents.limits(), cx),

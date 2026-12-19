@@ -94,7 +94,7 @@ use crate::link::{
 use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
-use crate::register::{agents_pane_reads, register_actions, register_all, SettingsParts};
+use crate::register::{register_actions, register_all, SettingsParts};
 use crate::registry::{PaneId, Registry};
 use crate::settings::AppSettingsStore;
 use crate::shell_state::{
@@ -113,7 +113,6 @@ use crate::views::agent_tools::{
     active_agent_of, active_tool_light, agent_colour, ChangedFilesPanel, FilesPanel,
     IntentToolPanel,
 };
-use crate::views::agents::AgentsPane;
 use crate::views::alerts::AlertsView;
 use crate::views::alerts_watch::AlertsWatch;
 use crate::views::bottom_pane::{bottom_pane, BottomPane, BottomPaneResize};
@@ -514,8 +513,9 @@ pub struct Shell {
     /// Each right-dock rail entry's pane, as a panel of the dock's one tab
     /// group.
     right_panels: Vec<(RailEntry, PanelId)>,
-    /// The left pane's content: the agents pane, in either mode.
-    left_pane: Entity<AgentsPane>,
+    /// The left pane's content, in either mode: the view registered as
+    /// [`AGENTS_PANE`].
+    left_pane: Option<AnyView>,
     /// The center panel: the tab strip and the shown tab's chat.
     center: Entity<CenterPanel>,
     /// The Settings pane in the right dock.
@@ -851,8 +851,7 @@ impl Shell {
             )
         });
         let intents = cx.new(|cx| IntentsPane::new(services.clone(), window, cx));
-        let agents_reads = agents_pane_reads(&services, cx);
-        let left_pane = cx.new(|cx| AgentsPane::new(services.clone(), agents_reads, window, cx));
+        let left_pane = registry.pane_view(AGENTS_PANE).map(|make| make(window, cx));
         let feedback = cx.new(|cx| Feedback::new(feedback.unwrap_or_default(), cx));
         let feedback_pane =
             cx.new(|cx| FeedbackPane::new(services.clone(), feedback.clone(), window, cx));
@@ -1216,17 +1215,13 @@ impl Shell {
     /// [`RailEntry::pane`]).
     pub fn pane(&self, id: PaneId) -> Option<AnyView> {
         if id == AGENTS_PANE {
-            return Some(self.left_pane.clone().into());
+            return self.left_pane.clone();
         }
         match RailEntry::ALL.iter().find(|entry| entry.pane() == id)? {
             RailEntry::Intents => Some(self.intents.clone().into()),
             RailEntry::Settings => Some(self.settings.clone().into()),
             _ => None,
         }
-    }
-
-    pub fn agents_pane(&self) -> &Entity<AgentsPane> {
-        &self.left_pane
     }
 
     pub fn center_panel(&self) -> &Entity<CenterPanel> {
@@ -2243,7 +2238,7 @@ impl Render for Shell {
                             .flex_1()
                             .min_h_0()
                             .w_full()
-                            .child(self.left_pane.clone()),
+                            .children(self.left_pane.clone()),
                     ),
             )
             // Only an expanded pane resizes; a compact one is a fixed strip.
