@@ -1,6 +1,6 @@
 //! The active agent's tools on the rail, as a model: which tools there are, in the rail's
 //! order, and whether each is bright or muted for the agent, with the sentence that says why.
-//! Each tool keeps its own rule in [`AgentTool::light`], so the rail, the shell and the panels
+//! Each tool keeps its own rule in [`tool_light`], so the rail, the shell and the panels
 //! never ask which tool it is to decide whether it applies.
 //!
 //! Also when a shown panel reads the agent's folder again ([`ReadWatch`]), the Files
@@ -46,31 +46,27 @@ pub struct ToolSubject<'a> {
     pub intent_known: bool,
 }
 
-impl AgentTool {
-    /// Whether the tool is bright for `subject`, the active agent; with none, every tool is
-    /// muted with [`NO_AGENT`]. When several reasons apply, the first in this order says
-    /// why: a container or a sandbox, then no source control.
-    pub fn light(self, subject: Option<&ToolSubject<'_>>) -> ToolLight {
-        let Some(subject) = subject else {
-            return ToolLight::Muted(NO_AGENT);
-        };
-        let readable = subject.agent.folder_is_readable();
-        match self {
-            // Whatever the intent's state: a finished intent still lights it.
-            AgentTool::Intent if subject.agent.intent_id.is_some() && subject.intent_known => {
-                ToolLight::Bright
-            }
-            AgentTool::Intent => ToolLight::Muted(NO_INTENT),
-            AgentTool::Files | AgentTool::ChangedFiles if !readable => {
-                ToolLight::Muted(UNAVAILABLE)
-            }
-            AgentTool::Files => ToolLight::Bright,
-            // A repository the app does not know is taken as one without source control.
-            AgentTool::ChangedFiles if subject.repo.is_none_or(Repo::is_plain) => {
-                ToolLight::Muted(NO_SOURCE_CONTROL)
-            }
-            AgentTool::ChangedFiles => ToolLight::Bright,
+/// Whether `tool` is bright for `subject`, the active agent; with none, every tool is
+/// muted with [`NO_AGENT`]. When several reasons apply, the first in this order says
+/// why: a container or a sandbox, then no source control.
+pub fn tool_light(tool: AgentTool, subject: Option<&ToolSubject<'_>>) -> ToolLight {
+    let Some(subject) = subject else {
+        return ToolLight::Muted(NO_AGENT);
+    };
+    let readable = subject.agent.folder_is_readable();
+    match tool {
+        // Whatever the intent's state: a finished intent still lights it.
+        AgentTool::Intent if subject.agent.intent_id.is_some() && subject.intent_known => {
+            ToolLight::Bright
         }
+        AgentTool::Intent => ToolLight::Muted(NO_INTENT),
+        AgentTool::Files | AgentTool::ChangedFiles if !readable => ToolLight::Muted(UNAVAILABLE),
+        AgentTool::Files => ToolLight::Bright,
+        // A repository the app does not know is taken as one without source control.
+        AgentTool::ChangedFiles if subject.repo.is_none_or(Repo::is_plain) => {
+            ToolLight::Muted(NO_SOURCE_CONTROL)
+        }
+        AgentTool::ChangedFiles => ToolLight::Bright,
     }
 }
 

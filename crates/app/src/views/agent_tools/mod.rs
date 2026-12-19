@@ -6,7 +6,7 @@
 //! is muted, the sentence that says why. With no active agent there is no header, only the
 //! sentence. A shown panel follows the active agent and never switches the dock by itself.
 //! Which agent is active is [`WorkspaceAgentsState::active_agent`]'s to say (read through
-//! [`active_agent_of`]), and whether a tool applies is [`AgentTool::light`]'s.
+//! [`active_agent_of`]), and whether a tool applies is [`tool_light`]'s.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -21,7 +21,7 @@ use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_theme::native::NativeTheme;
 
-use crate::agent_tools_vm::{AgentTool, Seen, ToolLight, ToolSubject, REFRESH};
+use crate::agent_tools_vm::{tool_light, AgentTool, Seen, ToolLight, ToolSubject, REFRESH};
 use crate::shell_state::{RightView, ShellServices, WorkspaceAgentsState};
 use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
 use crate::views::pane_heading;
@@ -137,17 +137,20 @@ pub const CHANGED_FILES_COPY_NOTE_ID: &str = "changed-files-copy-note";
 pub fn active_tool_light(tool: AgentTool, services: &ShellServices, cx: &App) -> ToolLight {
     let agents = services.agents.read(cx);
     let Some(agent) = active_agent_of(agents) else {
-        return tool.light(None);
+        return tool_light(tool, None);
     };
     let repo = agents.repos().iter().find(|repo| repo.id == agent.repo_id);
     let intent_known = agent
         .intent_id
         .is_some_and(|id| services.intents.read(cx).intent(id).is_some());
-    tool.light(Some(&ToolSubject {
-        agent,
-        repo,
-        intent_known,
-    }))
+    tool_light(
+        tool,
+        Some(&ToolSubject {
+            agent,
+            repo,
+            intent_known,
+        }),
+    )
 }
 
 /// The active agent ([`WorkspaceAgentsState::active_agent`]) as the app holds it: `None`
