@@ -8,16 +8,16 @@ use std::path::Path;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use helmsmith_agent_run::run::{self, Ended};
+use helmsmith_contracts::agent::{HarnessError, PlanRunAnswer, Refusal};
+use helmsmith_kernel::paths::ensure_private_real_dir;
+use helmsmith_kernel::process;
 use helmsmith_plugin_host::set_check_env;
 use helmsmith_protocol::limits::{PlanStatus, RateLimitReading};
 use tokio::process::Command;
 
 use super::agy::{new_plan_log, AgyFolders};
 use super::agy_parser::refusal_of;
-use super::run::{self, Ended};
-use super::{HarnessError, PlanRunAnswer, Refusal};
-use crate::paths::ensure_private_real_dir;
-use crate::process;
 
 /// How long a plan run may take before it is killed.
 pub const PLAN_RUN_TIMEOUT: Duration = Duration::from_secs(15);
@@ -295,8 +295,9 @@ fn log_refused(refusal: Refusal) {
 mod tests {
     use super::*;
 
-    const USAGE: &str = include_str!("../../tests/fixtures/agy_usage.txt");
-    const USAGE_DISABLED: &str = include_str!("../../tests/fixtures/agy_usage_disabled.txt");
+    const USAGE: &str = include_str!("../../../../server/tests/fixtures/agy_usage.txt");
+    const USAGE_DISABLED: &str =
+        include_str!("../../../../server/tests/fixtures/agy_usage_disabled.txt");
     /// A line that reads, to put the others between.
     const GOOD: &str = "Gemini Models\tWeekly Limit Remaining\t50%\t2026-12-04T18:00:00Z";
 

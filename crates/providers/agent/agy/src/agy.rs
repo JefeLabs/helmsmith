@@ -4,7 +4,7 @@
 //! line, the one line of its input, a structured run's schema file and how
 //! that run ends, and where a run that never begins ends.
 //! The process itself (starting it, reading it, ending it) is
-//! [`super::run`]'s, and the lines it prints are [`super::agy_parser`]'s.
+//! [`helmsmith_agent_run::run`]'s, and the lines it prints are [`super::agy_parser`]'s.
 
 use std::ffi::OsString;
 use std::io;
@@ -15,6 +15,15 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use futures::StreamExt;
+use helmsmith_agent_run::run::{self, FirstStep};
+use helmsmith_contracts::agent::{
+    names_of, program_unsupported, sandbox_program_unsupported, AgyKeyUse, Harness, HarnessError,
+    HarnessEvent, ProgramRun, StructuredRequest, StructuredResult, TurnPlace, TurnRequest,
+};
+use helmsmith_contracts::secret::agent_env::AgentEnv;
+use helmsmith_kernel::child_env::{agent_process_env, set_sandbox_env};
+use helmsmith_kernel::paths::{ensure_private_real_dir, write_private_file, Paths};
+use helmsmith_kernel::process;
 use helmsmith_plugin_host::Secret;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::sandbox::SandboxKind;
@@ -22,15 +31,6 @@ use helmsmith_protocol::secrets::SignInRules;
 use serde_json::json;
 
 use super::agy_parser::{AgyLines, StructuredSlot};
-use super::run::{self, FirstStep};
-use super::{
-    names_of, program_unsupported, sandbox_program_unsupported, AgyKeyUse, Harness, HarnessError,
-    HarnessEvent, ProgramRun, StructuredRequest, StructuredResult, TurnPlace, TurnRequest,
-};
-use crate::child_env::{agent_process_env, set_sandbox_env};
-use crate::paths::{ensure_private_real_dir, write_private_file, Paths};
-use crate::process;
-use crate::secrets::AgentEnv;
 
 /// What the runner's messages and log lines call agy.
 const WORD: &str = "agy";
@@ -594,7 +594,7 @@ pub(crate) fn away_sentence(program: AgentProgram, away: Away) -> String {
 
 /// `None` on the host; else the refusal of a place `program` does not run in,
 /// with `away_sentence`.
-pub(crate) fn place_refusal(program: AgentProgram, place: &TurnPlace) -> Option<HarnessError> {
+pub fn place_refusal(program: AgentProgram, place: &TurnPlace) -> Option<HarnessError> {
     let away = match place {
         TurnPlace::Host => return None,
         TurnPlace::Container(_) => Away::Container,

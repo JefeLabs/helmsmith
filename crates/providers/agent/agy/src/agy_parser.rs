@@ -3,11 +3,10 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use helmsmith_agent_run::run::{FirstStep, RunParser};
+use helmsmith_contracts::agent::{HarnessEvent, Refusal};
 use helmsmith_protocol::limits::TurnUsage;
 use serde_json::Value;
-
-use super::run::{FirstStep, RunParser};
-use super::{HarnessEvent, Refusal};
 
 /// What an `interrupted` run says in place of agy's own words.
 pub(crate) const INTERRUPTED: &str = "the turn was interrupted";
@@ -35,7 +34,7 @@ const CUT: char = '…';
 
 /// One run's lines. It keeps what a later line needs of an earlier one: the
 /// session id, the steps it named, and the tokens its answers used.
-pub(crate) struct AgyLines {
+pub struct AgyLines {
     /// The run's id, from its `init` line.
     session_id: Option<String>,
     /// The index of every step that gave a block or a tool use.
@@ -54,7 +53,7 @@ pub(crate) struct AgyLines {
 
 impl AgyLines {
     /// The parser of a conversational turn.
-    pub(crate) fn turn() -> AgyLines {
+    pub fn turn() -> AgyLines {
         AgyLines {
             session_id: None,
             seen: BTreeSet::new(),
@@ -288,21 +287,27 @@ fn cut(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use helmsmith_contracts::agent::Refusal;
     use helmsmith_protocol::limits::TurnUsage;
     use serde_json::json;
 
     use super::*;
-    use crate::harness::Refusal;
 
-    const HELLO: &str = include_str!("../../tests/fixtures/agy_stream_hello.jsonl");
-    const RESUMED: &str = include_str!("../../tests/fixtures/agy_stream_resumed.jsonl");
-    const TOOL_USE: &str = include_str!("../../tests/fixtures/agy_stream_tool_use.jsonl");
-    const INTERRUPTED_RUN: &str = include_str!("../../tests/fixtures/agy_stream_interrupted.jsonl");
+    const HELLO: &str = include_str!("../../../../server/tests/fixtures/agy_stream_hello.jsonl");
+    const RESUMED: &str =
+        include_str!("../../../../server/tests/fixtures/agy_stream_resumed.jsonl");
+    const TOOL_USE: &str =
+        include_str!("../../../../server/tests/fixtures/agy_stream_tool_use.jsonl");
+    const INTERRUPTED_RUN: &str =
+        include_str!("../../../../server/tests/fixtures/agy_stream_interrupted.jsonl");
     const AFTER_STOP: &str =
-        include_str!("../../tests/fixtures/agy_stream_resumed_after_stop.jsonl");
-    const KEY_REFUSED: &str = include_str!("../../tests/fixtures/agy_stream_key_refused.jsonl");
-    const STRUCTURED: &str = include_str!("../../tests/fixtures/agy_stream_structured.jsonl");
-    const DENIED: &str = include_str!("../../tests/fixtures/agy_stream_structured_denied.jsonl");
+        include_str!("../../../../server/tests/fixtures/agy_stream_resumed_after_stop.jsonl");
+    const KEY_REFUSED: &str =
+        include_str!("../../../../server/tests/fixtures/agy_stream_key_refused.jsonl");
+    const STRUCTURED: &str =
+        include_str!("../../../../server/tests/fixtures/agy_stream_structured.jsonl");
+    const DENIED: &str =
+        include_str!("../../../../server/tests/fixtures/agy_stream_structured_denied.jsonl");
 
     const HELLO_ID: &str = "11111111-2222-4333-8444-555555555555";
 

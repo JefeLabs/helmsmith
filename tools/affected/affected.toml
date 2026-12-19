@@ -77,7 +77,7 @@ extra-edges = [
 "crates/server/src/api/**" = ["contractgen"]
 "crates/server/src/plugins/embedded/*.toml" = ["helmsmith-app", "helmsmith-plugin-protocol", "helmsmith-server"]
 "crates/server/tests/bin/**" = ["helmsmith-app", "helmsmith-client", "helmsmith-test-support"]
-"crates/server/tests/fixtures/**" = ["helmsmith-agent-claude", "helmsmith-client", "helmsmith-protocol", "helmsmith-test-support"]
+"crates/server/tests/fixtures/**" = ["helmsmith-agent-agy", "helmsmith-agent-claude","helmsmith-client", "helmsmith-protocol", "helmsmith-test-support"]
 
 # desktop track
 "crates/client/src/api/**" = ["contractgen"]
