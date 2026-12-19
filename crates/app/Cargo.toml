@@ -17,6 +17,7 @@ helmsmith-protocol.workspace = true
 # The views' clock (`ShellState::now`) and intent times.
 chrono.workspace = true
 futures.workspace = true
+helmsmith-agents-model.workspace = true
 helmsmith-client.workspace = true
 helmsmith-desktop-model.workspace = true
 helmsmith-isolation-model.workspace = true

@@ -3,10 +3,10 @@
 use helmsmith_protocol::agent::Repo;
 use helmsmith_protocol::ids::RepoId;
 
-use crate::desktop_model::words::repo_title;
+use helmsmith_desktop_model::words::repo_title;
 
-pub use crate::desktop_model::choices::gets_a_set;
-pub use crate::hosts_vm::{new_agents_get_a_set, META_HOLDS_A_COPY};
+pub use helmsmith_desktop_model::choices::gets_a_set;
+pub use helmsmith_repositories_model::hosts_vm::{new_agents_get_a_set, META_HOLDS_A_COPY};
 
 /// The last line of New agent's chooser.
 pub const NEW_AGENTS_GET_A_SET: &str =

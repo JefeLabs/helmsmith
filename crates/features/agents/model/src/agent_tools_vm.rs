@@ -14,7 +14,7 @@ use helmsmith_protocol::agent_files::{
 };
 use helmsmith_protocol::ids::AgentId;
 
-pub use crate::desktop_model::rail::{AgentTool, ToolLight};
+pub use helmsmith_desktop_model::rail::{AgentTool, ToolLight};
 
 /// A muted tool's hover, and a shown panel's line, with no active agent.
 pub const NO_AGENT: &str = "Open an agent's chat to use its tools.";

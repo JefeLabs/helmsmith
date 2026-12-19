@@ -7,13 +7,14 @@ use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::intent::{AgentDefaults, Intent};
 use helmsmith_protocol::prompt_operation::OperationCall;
 
+use helmsmith_desktop_model::calls::{records_text, started_automatically};
+use helmsmith_desktop_model::markdown::{body_text, plain_text};
+use helmsmith_desktop_model::words::{capitalized, shown_text, MAX_SHOWN_LABEL_CHARS};
+use helmsmith_desktop_model::workspace_vm::clean_line;
+use helmsmith_plugins_model::plugins_model::PluginsModel;
+
 use crate::agent_rows_vm::{state_kind, state_label};
 use crate::chat_vm::run_settings;
-use crate::desktop_model::calls::{records_text, started_automatically};
-use crate::desktop_model::markdown::{body_text, plain_text};
-use crate::desktop_model::words::{capitalized, shown_text, MAX_SHOWN_LABEL_CHARS};
-use crate::plugins_model::PluginsModel;
-use crate::workspace_vm::clean_line;
 
 /// The detail that names the runtime the agent runs on.
 pub const RUNTIME_LABEL: &str = "Runtime";
@@ -69,11 +70,11 @@ pub struct AgentCardVm {
     /// prompt-based operation made adds Operation ([`operation_detail`]).
     pub details: Vec<(&'static str, String)>,
     /// The agent's program's sentence when it did not say its version
-    /// ([`crate::programs_vm::program_notes`]), drawn plain after the
+    /// ([`helmsmith_programs_model::programs_vm::program_notes`]), drawn plain after the
     /// details.
     pub note: Option<String>,
     /// The line of the agent's program while it is held or cannot run
-    /// ([`crate::programs_vm::program_warnings`]), drawn last, in
+    /// ([`helmsmith_programs_model::programs_vm::program_warnings`]), drawn last, in
     /// `status-warn`.
     pub warning: Option<String>,
 }

@@ -5,12 +5,12 @@ use helmsmith_protocol::agent::{AgentState, Isolation};
 use helmsmith_protocol::ids::{AgentId, RepoId};
 use helmsmith_protocol::sandbox::SandboxChoice;
 
-use crate::desktop_model::banners::{DotFill, DotStyle, StateKind};
-use crate::desktop_model::words::{NEED_REPO_TEXT, NOT_CONNECTED_TEXT};
-use crate::programs_vm::{ProgramWarning, RowProgramVm};
-use crate::workspaces::RuntimeShape;
+use helmsmith_desktop_model::banners::{DotFill, DotStyle, StateKind};
+use helmsmith_desktop_model::words::{NEED_REPO_TEXT, NOT_CONNECTED_TEXT};
+use helmsmith_desktop_model::workspaces::RuntimeShape;
+use helmsmith_programs_model::programs_vm::{ProgramWarning, RowProgramVm};
 
-pub use crate::programs_vm::{program_text, warning_kind_in};
+pub use helmsmith_programs_model::programs_vm::{program_text, warning_kind_in};
 
 /// The pane's kind for a daemon state. The chat-only daemon never sets
 /// `Blocked`, `Waiting` or `Stopped` (they arrive with Plan 2's queue); until
@@ -85,7 +85,7 @@ pub struct AgentRowVm {
     pub id: AgentId,
     pub name: String,
     /// What a compact marker shows:
-    /// [`agent_initial`](crate::desktop_model::words::agent_initial) of the name.
+    /// [`agent_initial`](helmsmith_desktop_model::words::agent_initial) of the name.
     pub initial: String,
     pub state_label: &'static str,
     pub state_kind: StateKind,
@@ -226,7 +226,7 @@ impl NewAgentClick {
 pub struct RepoChoiceVm {
     pub id: RepoId,
     /// The folder's name
-    /// ([`repo_title`](crate::desktop_model::words::repo_title)).
+    /// ([`repo_title`](helmsmith_desktop_model::words::repo_title)).
     pub title: String,
     /// The full path, shown as secondary text.
     pub path: String,

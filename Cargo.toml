@@ -34,6 +34,7 @@ members = [
     "crates/clients/desktop/center-host",
     "crates/clients/desktop/model",
     "crates/clients/desktop/theme",
+    "crates/features/agents/model",
     "crates/features/isolation/model",
     "crates/features/limits/model",
     "crates/features/monitors/model",
@@ -177,6 +178,7 @@ helmsmith-server = { path = "crates/server" }
 
 # desktop track
 helmsmith-app = { path = "crates/app" }
+helmsmith-agents-model = { path = "crates/features/agents/model" }
 helmsmith-capture = { path = "crates/clients/desktop/capture" }
 helmsmith-center-host = { path = "crates/clients/desktop/center-host" }
 helmsmith-client = { path = "crates/client" }
