@@ -37,7 +37,7 @@ pub use crate::programs_vm::{ProgramWarning, RowProgramVm, RowPrograms};
 use crate::desktop_model::choices::gets_a_set;
 use crate::desktop_model::words::repo_host_line;
 use crate::link::{LinkError, LinkFailure};
-use crate::model::{Connection, ShellModel};
+use crate::model::{Connection, ShellCore};
 use crate::tabs::TabError;
 use crate::update::UpdateState;
 use crate::workspaces::RuntimeShape;
@@ -262,9 +262,10 @@ pub fn agent_marks(agent: &Agent) -> Vec<AgentMark> {
     }
 }
 
-/// Every open agent in the model's order (oldest first), each with its
-/// intent's title from the model's intents.
-pub fn agent_rows(model: &ShellModel) -> Vec<AgentRowVm> {
+/// Every open agent in the shell's order (oldest first), each with its
+/// intent's title from the shell's intents: of the shell's state, the
+/// agents, the selection, the tabs and the intents.
+pub fn agent_rows(model: &ShellCore) -> Vec<AgentRowVm> {
     agent_rows_from(model.agents(), model.selected(), model.tabs(), |id| {
         model.intent(id).map(|intent| intent.content.title.clone())
     })
