@@ -34,12 +34,12 @@ pub use crate::desktop_model::words::{
 
 pub use crate::programs_vm::{ProgramWarning, RowProgramVm, RowPrograms};
 
-use crate::hosts_vm::repo_host_line;
+use crate::desktop_model::choices::gets_a_set;
+use crate::desktop_model::words::repo_host_line;
 use crate::link::{LinkError, LinkFailure};
 use crate::model::{Connection, ShellModel};
 use crate::tabs::TabError;
 use crate::update::UpdateState;
-use crate::working_copies_vm::gets_a_set;
 use crate::workspaces::RuntimeShape;
 
 /// The text of [`connection_banner`].

@@ -907,7 +907,7 @@ pub fn not_done_text(not_done: &str) -> String {
 /// exactly `https://github.com/<owner>/<name>/pull/<number>`, as the daemon
 /// checks it, and a link that opens ([`body_link_opens`]).
 pub fn shows_pull_request_url(url: &str) -> bool {
-    crate::feedback::submit_vm::is_github_address(url, "pull") && body_link_opens(url)
+    crate::desktop_model::links::is_github_address(url, "pull") && body_link_opens(url)
 }
 
 // ---- Create and settings -----------------------------------------------------

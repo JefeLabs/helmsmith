@@ -28,6 +28,7 @@ use super::text::{
     NO_REMOTE_REASON, PLUGIN_OFF_REASON, PUBLIC_WARNING, REPO_GONE_TEXT, TOO_MANY_BOXES_REASON,
     UPLOAD_TOO_LARGE_TEXT, VIDEO_TOO_LARGE_REASON,
 };
+use crate::desktop_model::links::is_github_address;
 use crate::desktop_model::words::{
     capitalized, one_line, DAEMON_UNREACHABLE_TEXT, FILE_UNREADABLE_TEXT, NEED_REPO_TEXT,
     NOT_CONNECTED_TEXT,
@@ -449,32 +450,6 @@ fn sha7(commit: &str) -> String {
 /// characters GitHub allows.
 pub fn shows_issue_url(url: &str) -> bool {
     is_github_address(url, "issues")
-}
-
-/// Whether `url` is exactly `https://github.com/<owner>/<name>/<kind>/<number>`
-/// (`kind` is `issues` or `pull`), names of the characters GitHub allows, a
-/// number of 1 to 20 digits, nothing after it.
-pub(crate) fn is_github_address(url: &str, kind: &str) -> bool {
-    let Some(path) = url.strip_prefix("https://github.com/") else {
-        return false;
-    };
-    let name = |part: &str| {
-        (1..=100).contains(&part.len())
-            && part != "."
-            && part != ".."
-            && part
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
-    };
-    match path.split('/').collect::<Vec<_>>().as_slice() {
-        [owner, repo, segment, number] if *segment == kind => {
-            name(owner)
-                && name(repo)
-                && (1..=20).contains(&number.len())
-                && number.bytes().all(|b| b.is_ascii_digit())
-        }
-        _ => false,
-    }
 }
 
 /// The success sentence of a complete outcome; `None` while a step failed.

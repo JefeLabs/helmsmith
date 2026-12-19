@@ -57,3 +57,29 @@ pub fn web_address(text: &str) -> Option<String> {
         && written.eq_ignore_ascii_case(&read);
     opens.then(|| text.to_owned())
 }
+
+/// Whether `url` is exactly `https://github.com/<owner>/<name>/<kind>/<number>`
+/// (`kind` is `issues` or `pull`), names of the characters GitHub allows, a
+/// number of 1 to 20 digits, nothing after it.
+pub(crate) fn is_github_address(url: &str, kind: &str) -> bool {
+    let Some(path) = url.strip_prefix("https://github.com/") else {
+        return false;
+    };
+    let name = |part: &str| {
+        (1..=100).contains(&part.len())
+            && part != "."
+            && part != ".."
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+    };
+    match path.split('/').collect::<Vec<_>>().as_slice() {
+        [owner, repo, segment, number] if *segment == kind => {
+            name(owner)
+                && name(repo)
+                && (1..=20).contains(&number.len())
+                && number.bytes().all(|b| b.is_ascii_digit())
+        }
+        _ => false,
+    }
+}

@@ -32,8 +32,8 @@ use super::radio_group::{
     caption, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,
 };
 use crate::hosts_vm::{
-    clone_error_text, clone_wait, cloning_text, ADDRESS_HELP, ADDRESS_LABEL, ADDRESS_PLACEHOLDER,
-    CLONE_LABEL,
+    clone_error_text, clone_wait, cloning_text, new_agents_get_a_set, ADDRESS_HELP, ADDRESS_LABEL,
+    ADDRESS_PLACEHOLDER, CLONE_LABEL, META_HOLDS_A_COPY,
 };
 use crate::link::LinkError;
 use crate::shell_state::{
@@ -45,7 +45,6 @@ use crate::view_models::{
     ADD_CHOICES, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT, NO_REPOS_TEXT,
 };
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
-use crate::working_copies_vm::{new_agents_get_a_set, META_HOLDS_A_COPY};
 use crate::workspace_vm::repo_path_label;
 
 /// Element id of the list of repositories.
