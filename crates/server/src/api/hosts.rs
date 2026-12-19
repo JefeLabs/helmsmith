@@ -16,7 +16,6 @@ use crate::hosts::RepositoryError;
 use crate::plugins::{ManagerError, PluginManager};
 use crate::repo_coord::RepoCoordinator;
 use crate::secrets::SecretsService;
-use crate::service::ServiceError;
 use crate::store::Store;
 use crate::tasks::TaskScope;
 
@@ -64,9 +63,7 @@ pub(super) async fn agent_pull_request_draft(
 ) -> Result<Json<helmsmith_protocol::hosts::PullRequestDraft>, ApiError> {
     let id = agent_id(&raw)?;
     let rows = (s.sign_in_rows)().await;
-    let checked = crate::hosts::check_pull_request(&s.store, &s.plugins, &rows, id)
-        .await
-        .map_err(ServiceError::from)?;
+    let checked = crate::hosts::check_pull_request(&s.store, &s.plugins, &rows, id).await?;
     Ok(Json(checked.draft))
 }
 
@@ -84,12 +81,12 @@ pub(super) async fn open_agent_pull_request(
     let rows = (s.sign_in_rows)().await;
     let checked = match crate::hosts::check_pull_request(&s.store, &s.plugins, &rows, id).await {
         Err(RepositoryError::Host(refusal)) => return Err(refused(id, None, refusal)),
-        checked => checked.map_err(ServiceError::from)?,
+        checked => checked?,
     };
     let plugin = checked.draft.plugin_id.as_str();
     let request = match crate::hosts::start_request(&checked, &req).await {
         Err(RepositoryError::Host(refusal)) => return Err(refused(id, Some(plugin), refusal)),
-        request => request.map_err(ServiceError::from)?,
+        request => request?,
     };
     let batch = match s
         .plugins
@@ -114,7 +111,7 @@ fn refused(agent: AgentId, plugin: Option<&str>, refusal: crate::hosts::HostRefu
     let code = refusal.code.code();
     let plugin = refusal.plugin_id.as_deref().or(plugin).unwrap_or("-");
     tracing::info!(agent = %agent, plugin, code, "an agent's pull request was refused");
-    ServiceError::Host(refusal).into()
+    RepositoryError::Host(refusal).into()
 }
 
 /// `POST /v1/repos` with the choice `clone`: run apart from the request (a client that
@@ -137,7 +134,6 @@ pub(super) async fn add_clone(
             clone_from.as_deref(),
         )
         .await
-        .map_err(ServiceError::from)
     })
     .await
     .map(Json)

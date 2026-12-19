@@ -813,7 +813,6 @@ mod tests {
     use super::*;
     use crate::events::EventBus;
     use crate::plugins::ManagerConfig;
-    use crate::service::ServiceError;
 
     /// Awaits `read` for at most 30 s: a read that does not end in its own limit fails the
     /// test, by name, and does not hang the test binary.
@@ -1113,7 +1112,6 @@ mod tests {
         assert_eq!(HostCode::ALL, table.map(|(code, _, _)| code));
         let refusal = HostRefusal::new(HostCode::NoBranch, "names git.example.com/octo/alpha");
         assert_eq!(format!("{refusal:?}"), "HostRefusal(\"no_branch\")");
-        assert_eq!(ServiceError::Host(refusal).logged(), "refused: no_branch");
     }
 
     #[test]

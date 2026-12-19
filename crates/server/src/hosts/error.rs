@@ -2,6 +2,12 @@
 //! fails or is refused with. The agents service takes each into its own
 //! error, which reads and answers as before.
 
+use std::borrow::Cow;
+
+use axum::http::StatusCode;
+
+use crate::api::container_image::status_of;
+use crate::api::http::ApiError;
 use crate::git::GitError;
 use crate::hosts::{CloneRefusal, HostRefusal};
 use crate::sandbox::SandboxRefusal;
@@ -52,28 +58,66 @@ impl RepositoryError {
     /// give: the agents service's code for its variant of the same name.
     #[must_use]
     pub fn code(&self) -> &'static str {
+        self.status_and_code().1
+    }
+
+    /// The HTTP status and the code the daemon answers this error with: the
+    /// agents service's for its variant of the same name.
+    fn status_and_code(&self) -> (StatusCode, &'static str) {
+        use StatusCode as S;
         match self {
-            Self::RepoNotFound => "repo_not_found",
-            Self::AgentNotFound => "agent_not_found",
-            Self::RepoInUse => "repo_in_use",
-            Self::RepoOverlaps => "repo_overlaps",
-            Self::FeedbackIntentsOpen => "repo_has_feedback_intents",
-            Self::Git(GitError::NotInstalled) => "git_not_installed",
-            Self::Git(GitError::IdentityMissing) => "git_identity_missing",
-            Self::Git(GitError::FolderNotEmpty(_)) => "folder_not_empty",
-            Self::Git(GitError::NotRepoRoot) => "not_repo_root",
-            Self::Git(GitError::PathNotFound(_)) => "path_not_found",
-            Self::Git(GitError::NotAGitRepo) => "not_a_git_repo",
-            Self::Git(GitError::BareRepo) => "bare_repo",
-            Self::Git(GitError::NoDefaultBranch) => "no_default_branch",
-            Self::Git(GitError::BranchExists(_)) => "branch_exists",
-            Self::Git(GitError::WorktreeExists(_)) => "worktree_exists",
-            Self::Git(_) => "git_error",
-            Self::Store(StoreError::DuplicateRepoPath) => "repo_exists",
-            Self::Store(_) => "store_error",
-            Self::Host(r) => r.code.code(),
-            Self::Clone(r) => r.code.code(),
-            Self::Sandbox(r) => r.code.code(),
+            Self::RepoNotFound => (S::NOT_FOUND, "repo_not_found"),
+            Self::AgentNotFound => (S::NOT_FOUND, "agent_not_found"),
+            Self::RepoInUse => (S::CONFLICT, "repo_in_use"),
+            Self::RepoOverlaps => (S::CONFLICT, "repo_overlaps"),
+            Self::FeedbackIntentsOpen => (S::CONFLICT, "repo_has_feedback_intents"),
+            Self::Git(GitError::NotInstalled) => (S::BAD_REQUEST, "git_not_installed"),
+            Self::Git(GitError::IdentityMissing) => (S::BAD_REQUEST, "git_identity_missing"),
+            Self::Git(GitError::FolderNotEmpty(_)) => (S::CONFLICT, "folder_not_empty"),
+            Self::Git(GitError::NotRepoRoot) => (S::BAD_REQUEST, "not_repo_root"),
+            Self::Git(GitError::PathNotFound(_)) => (S::BAD_REQUEST, "path_not_found"),
+            Self::Git(GitError::NotAGitRepo) => (S::BAD_REQUEST, "not_a_git_repo"),
+            Self::Git(GitError::BareRepo) => (S::BAD_REQUEST, "bare_repo"),
+            Self::Git(GitError::NoDefaultBranch) => (S::BAD_REQUEST, "no_default_branch"),
+            Self::Git(GitError::BranchExists(_)) => (S::CONFLICT, "branch_exists"),
+            Self::Git(GitError::WorktreeExists(_)) => (S::CONFLICT, "worktree_exists"),
+            Self::Git(_) => (S::INTERNAL_SERVER_ERROR, "git_error"),
+            Self::Store(StoreError::DuplicateRepoPath) => (S::CONFLICT, "repo_exists"),
+            Self::Store(_) => (S::INTERNAL_SERVER_ERROR, "store_error"),
+            Self::Host(r) => (r.code.status(), r.code.code()),
+            Self::Clone(r) => (r.code.status(), r.code.code()),
+            Self::Sandbox(r) => (status_of(r.code.status()), r.code.code()),
         }
+    }
+
+    /// The error as the daemon's log gives it: a refusal by its code only,
+    /// a git error as `git failed: ` and its code (git's words can quote a
+    /// branch or a folder), and every other its message.
+    fn logged(&self) -> Cow<'_, str> {
+        match self {
+            Self::Host(r) => Cow::Owned(format!("refused: {}", r.code.code())),
+            Self::Clone(r) => Cow::Owned(format!("refused: {}", r.code.code())),
+            Self::Sandbox(r) => Cow::Owned(format!("refused: {}", r.code.code())),
+            Self::Git(_) => Cow::Owned(format!("git failed: {}", self.code())),
+            Self::RepoNotFound
+            | Self::AgentNotFound
+            | Self::RepoInUse
+            | Self::RepoOverlaps
+            | Self::FeedbackIntentsOpen
+            | Self::Store(_) => Cow::Owned(self.to_string()),
+        }
+    }
+}
+
+/// A repository's error answered as the agents service's variant of the
+/// same name is: its status, its code and its message, and a 5xx logged as
+/// `request failed: ` and what [`RepositoryError::logged`] gives.
+impl From<RepositoryError> for ApiError {
+    fn from(e: RepositoryError) -> Self {
+        let (status, code) = e.status_and_code();
+        if status.is_server_error() {
+            tracing::error!("request failed: {}", e.logged());
+        }
+        Self::new(status, code, e.to_string())
     }
 }

@@ -6,7 +6,6 @@ use helmsmith_protocol::agent::{AddRepoRequest, Repo, RepoMatchQuery};
 
 use super::hosts::{add_clone, RepositoryRoutes};
 use super::http::{detached, json_body, match_param, ApiBytes, ApiError};
-use crate::service::ServiceError;
 use crate::store::repos::RepoRows;
 
 /// The repositories' own routes.
@@ -34,14 +33,9 @@ pub(super) async fn add_repo(
         return Err(ApiError::bad_request(CLONE_FROM_WITHOUT_CLONE));
     }
     let coord = s.repo_coord;
-    detached(&s.tasks, async move {
-        coord
-            .add_repo(&path, choice)
-            .await
-            .map_err(ServiceError::from)
-    })
-    .await
-    .map(Json)
+    detached(&s.tasks, async move { coord.add_repo(&path, choice).await })
+        .await
+        .map(Json)
 }
 
 /// The refusal of a `clone_from` that comes with any choice but `clone`.

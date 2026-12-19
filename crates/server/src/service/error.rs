@@ -388,6 +388,12 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_pull_request_refusal_is_logged_by_its_code() {
+        let refusal = HostRefusal::new(HostCode::NoBranch, "names git.example.com/octo/alpha");
+        assert_eq!(ServiceError::Host(refusal).logged(), "refused: no_branch");
+    }
+
     /// The answer `error` is given as (status, code, message) and the
     /// `request failed: ` lines it logs, each from that text on, so that the
     /// module that logs it does not count.
@@ -534,11 +540,17 @@ mod tests {
 
     #[test]
     fn a_repository_error_is_answered_as_before() {
+        // As the routes answer it, and as the agents service still does.
         let routes: Vec<String> = every_repository_error()
+            .into_iter()
+            .map(|error| answer_line(answered(error)))
+            .collect();
+        let service: Vec<String> = every_repository_error()
             .into_iter()
             .map(|error| answer_line(answered(ServiceError::from(error))))
             .collect();
         assert_eq!(routes, REPOSITORY_ANSWERS);
+        assert_eq!(service, REPOSITORY_ANSWERS);
     }
 
     /// How many variants `GitError` has; [`git_ordinal`] numbers them.
