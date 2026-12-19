@@ -167,3 +167,24 @@ impl ShellCore {
         self.programs.as_ref()
     }
 }
+
+/// A feature of the app, by the name it registers under (`"intents"`,
+/// `"monitors"`): what the shell knows of a feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FeatureId(pub &'static str);
+
+/// One of a feature's own actions, carried by the shell to the feature
+/// `feature` without the shell knowing its type.
+pub struct FeatureAction {
+    pub feature: FeatureId,
+    pub action: Box<dyn std::any::Any + Send>,
+}
+
+/// Only the feature is printed: the action's type is the feature's own.
+impl std::fmt::Debug for FeatureAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FeatureAction")
+            .field("feature", &self.feature)
+            .finish_non_exhaustive()
+    }
+}

@@ -1,0 +1,215 @@
+//! What the shell is given its features through. Each feature registers what
+//! it adds: its rail entries, its Settings sections, the panes it opens, what
+//! it puts in another feature's named slots, the daemon events it follows,
+//! its lines in the runtime's info area and, for one feature, the start page.
+//! The shell draws what is registered, in the order it was registered, and
+//! names no feature itself.
+
+use std::collections::HashMap;
+use std::fmt;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::{AnyElement, AnyView, App, Window};
+use helmsmith_protocol::event::Event;
+use helmsmith_protocol::ids::{AgentId, AlertId, IntentId};
+use helmsmith_protocol::plugin::RecordRef;
+
+pub use crate::desktop_model::shell_model::{FeatureAction, FeatureId};
+
+/// A pane a feature opens, by the name it registers it under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PaneId(pub &'static str);
+
+/// A named place in a feature's view that a higher feature fills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SlotId(pub &'static str);
+
+/// The alerts view's buttons, sheets and follow-up lines for an alert.
+pub const ALERT_ACTIONS: SlotId = SlotId("alert_actions");
+/// A record pane's buttons and sheets.
+pub const RECORD_PANE_ACTIONS: SlotId = SlotId("record_pane_actions");
+/// A record pane's "Clone to …".
+pub const RECORD_PANE_CLONE: SlotId = SlotId("record_pane_clone");
+/// A tool view's actions on its filter.
+pub const TOOL_FILTER_ACTIONS: SlotId = SlotId("tool_filter_actions");
+/// The intents pane's actions on an intent.
+pub const INTENT_PANE_ACTIONS: SlotId = SlotId("intent_pane_actions");
+/// The intent card in the agent's tools panel.
+pub const AGENT_TOOLS_INTENT: SlotId = SlotId("agent_tools_intent");
+
+/// What a rail entry carries over its icon while its feature has something
+/// to say: a dot in the theme token `token` (for example `status-warn`), and
+/// the label that replaces the entry's own while given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RailBadge {
+    pub token: &'static str,
+    pub label: Option<String>,
+}
+
+/// One button of the rail: its feature, its icon, its tooltip and accessible
+/// name, its badge as the feature's state has it each time the rail is
+/// drawn, and the pane it opens.
+pub struct RailEntry {
+    pub feature: FeatureId,
+    pub icon: IconName,
+    pub label: &'static str,
+    pub badge: Option<BadgeSource>,
+    pub opens: PaneId,
+}
+
+/// Reads a rail entry's badge from its feature's state, when the rail is
+/// drawn.
+pub type BadgeSource = Box<dyn Fn(&App) -> Option<RailBadge>>;
+
+/// One section of Settings: its id (the name `app-state.json` keeps for it),
+/// its title and its view.
+pub struct SettingsEntry {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub view: PaneFactory,
+}
+
+/// Makes a feature's view.
+pub type PaneFactory = Box<dyn Fn(&mut Window, &mut App) -> AnyView>;
+
+/// What a feature puts in a slot for the place [`SlotContext`] describes, or
+/// `None` when it has nothing to add there.
+pub type SlotFiller = Box<dyn Fn(&SlotContext, &mut Window, &mut App) -> Option<AnyElement>>;
+
+/// Called with each event the daemon sends.
+pub type EventSubscriber = Box<dyn Fn(&Event, &mut App)>;
+
+/// A feature's line in the runtime's info area, while it has one.
+pub type RuntimeInfoLine = Box<dyn Fn(&App) -> Option<RuntimeInfoLineVm>>;
+
+/// One line of the runtime's info area: its text, drawn in `status-warn`
+/// when `warning`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RuntimeInfoLineVm {
+    pub text: String,
+    pub warning: bool,
+}
+
+/// The line may hold a path or the daemon's sentence: only its length is
+/// printed.
+impl fmt::Debug for RuntimeInfoLineVm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RuntimeInfoLineVm")
+            .field("text_chars", &self.text.chars().count())
+            .field("warning", &self.warning)
+            .finish()
+    }
+}
+
+/// Where a slot is drawn: the record, alert, intent or agent the view that
+/// offers it shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlotContext {
+    pub record: Option<RecordRef>,
+    pub alert: Option<AlertId>,
+    pub intent: Option<IntentId>,
+    pub agent: Option<AgentId>,
+}
+
+/// Everything the features registered, each kind in registration order.
+#[derive(Default)]
+pub struct Registry {
+    rail: Vec<RailEntry>,
+    settings: Vec<SettingsEntry>,
+    panes: Vec<(PaneId, PaneFactory)>,
+    slots: HashMap<SlotId, Vec<SlotFiller>>,
+    events: Vec<EventSubscriber>,
+    runtime_info: Vec<RuntimeInfoLine>,
+    start_page: Option<PaneFactory>,
+}
+
+impl Registry {
+    /// Adds `entry` below the rail's entries so far.
+    pub fn rail(&mut self, entry: RailEntry) {
+        self.rail.push(entry);
+    }
+
+    /// Adds `entry` below Settings' sections so far.
+    pub fn settings_section(&mut self, entry: SettingsEntry) {
+        self.settings.push(entry);
+    }
+
+    /// Registers the pane `id`, made by `view`.
+    pub fn pane(&mut self, id: PaneId, view: PaneFactory) {
+        self.panes.push((id, view));
+    }
+
+    /// Adds `filler` after the fillers of `slot` so far.
+    pub fn fill_slot(&mut self, slot: SlotId, filler: SlotFiller) {
+        self.slots.entry(slot).or_default().push(filler);
+    }
+
+    /// Adds `subscriber` to those the daemon's events are handed to.
+    pub fn on_event(&mut self, subscriber: EventSubscriber) {
+        self.events.push(subscriber);
+    }
+
+    /// Adds `line` below the runtime info area's lines so far.
+    pub fn runtime_info(&mut self, line: RuntimeInfoLine) {
+        self.runtime_info.push(line);
+    }
+
+    /// Makes `view` the start page.
+    pub fn start_page(&mut self, view: PaneFactory) {
+        self.start_page = Some(view);
+    }
+
+    /// The rail's entries, top to bottom.
+    pub fn rail_entries(&self) -> &[RailEntry] {
+        &self.rail
+    }
+
+    /// Settings' sections, top to bottom.
+    pub fn settings_entries(&self) -> &[SettingsEntry] {
+        &self.settings
+    }
+
+    /// The fillers of `slot`, in registration order: none when no feature
+    /// fills it.
+    pub fn slot(&self, slot: SlotId) -> &[SlotFiller] {
+        self.slots.get(&slot).map_or(&[], Vec::as_slice)
+    }
+
+    /// What the fillers of `slot` put there for `context`, in registration
+    /// order: nothing when no feature fills it or none has anything to add.
+    pub fn render_slot(
+        &self,
+        slot: SlotId,
+        context: &SlotContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        self.slot(slot)
+            .iter()
+            .filter_map(|filler| filler(context, window, cx))
+            .collect()
+    }
+
+    /// The view the pane `id` is made by, if one is registered.
+    pub fn pane_view(&self, id: PaneId) -> Option<&PaneFactory> {
+        self.panes
+            .iter()
+            .find(|(pane, _)| *pane == id)
+            .map(|(_, view)| view)
+    }
+
+    /// The subscribers to the daemon's events, in registration order.
+    pub fn event_subscribers(&self) -> &[EventSubscriber] {
+        &self.events
+    }
+
+    /// The runtime info area's lines, top to bottom.
+    pub fn runtime_info_lines(&self) -> &[RuntimeInfoLine] {
+        &self.runtime_info
+    }
+
+    /// The start page's view, once registered.
+    pub fn start_page_view(&self) -> Option<&PaneFactory> {
+        self.start_page.as_ref()
+    }
+}
