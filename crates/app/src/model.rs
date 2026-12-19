@@ -11,7 +11,7 @@ use std::ops::Deref;
 
 use helmsmith_protocol::agent::{Agent, Repo};
 use helmsmith_protocol::daemon::HostInfo;
-use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::event::Event;
 use helmsmith_protocol::feedback::FeedbackSettings;
 use helmsmith_protocol::hosts::RepoHost;
 use helmsmith_protocol::ids::AgentId;
@@ -23,7 +23,7 @@ use helmsmith_protocol::sign_ins::SignInsOverview;
 use helmsmith_runtime_ssh::PathInUse;
 
 pub use crate::desktop_model::connection::Connection;
-pub use crate::desktop_model::shell_model::ShellCore;
+pub use crate::desktop_model::shell_model::{Effect, ShellCore};
 
 use crate::desktop_model::shell_model::FeatureAction;
 
@@ -134,15 +134,6 @@ impl Action {
     }
 }
 
-/// Work for the view layer after an action.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Effect {
-    OpenCenterTab(AgentId),
-    CloseCenterTab(AgentId),
-    FocusCenterTab(AgentId),
-    UpdateTabAccent(AgentId),
-}
-
 /// The shell's state: the part view models read ([`ShellCore`], which it
 /// derefs to), and the count of its changes. Holds open agents only.
 #[derive(Debug, Default)]
@@ -183,115 +174,41 @@ impl ShellModel {
                 agents,
                 repos,
                 latest_seq,
-            } => {
-                self.core.agents = agents
-                    .into_iter()
-                    .filter(|a| a.closed_at.is_none())
-                    .collect();
-                self.core.repos = repos;
-                self.core.last_seq = Some(latest_seq);
-                self.drop_missing_tabs(&mut effects);
-                self.fix_selection();
-                true
-            }
-            Action::Event(event) => self.apply_event(event, &mut effects),
-            Action::AgentAnswered(answered) => self.take_answer(answered),
-            Action::ConnectionChanged(connection) => {
-                std::mem::replace(&mut self.core.connection, connection) != connection
-            }
-            Action::SelectAgent(id) => {
-                let changed = self.has_agent(id) && self.core.selected != Some(id);
-                if changed {
-                    self.core.selected = Some(id);
-                }
-                changed
-            }
-            Action::OpenTab(id) => {
-                if self.has_agent(id) {
-                    self.core.selected = Some(id);
-                    if self.core.tabs.contains(&id) {
-                        effects.push(Effect::FocusCenterTab(id));
-                    } else {
-                        self.core.tabs.push(id);
-                        effects.push(Effect::OpenCenterTab(id));
-                    }
-                    self.core.active_tab = Some(id);
-                }
-                self.has_agent(id)
-            }
-            Action::CloseTab(id) => self.close_tab(id, &mut effects),
+            } => self
+                .core
+                .apply_snapshot(agents, repos, latest_seq, &mut effects),
+            Action::Event(event) => self.core.apply_event(event, &mut effects),
+            Action::AgentAnswered(answered) => self.core.take_answer(answered),
+            Action::ConnectionChanged(connection) => self.core.change_connection(connection),
+            Action::SelectAgent(id) => self.core.select(id),
+            Action::OpenTab(id) => self.core.open_tab(id, &mut effects),
+            Action::CloseTab(id) => self.core.close_tab(id, &mut effects),
             Action::RevertOpen {
                 id,
                 active,
                 selected,
             } => {
-                self.revert_open(id, active, selected, &mut effects);
+                self.core.revert_open(id, active, selected, &mut effects);
                 true
             }
-            Action::RepoAdded(repo) => {
-                match self.core.repos.iter_mut().find(|r| r.id == repo.id) {
-                    Some(existing) => *existing = repo,
-                    None => self.core.repos.push(repo),
-                }
-                true
-            }
-            Action::RepoUpdated(repo) => match self.core.repos.iter_mut().find(|r| r.id == repo.id)
-            {
-                Some(existing) if *existing != repo => {
-                    *existing = repo;
-                    true
-                }
-                _ => false,
-            },
-            Action::IntentsLoaded(intents) => {
-                let changed = !self.core.intents_loaded || self.core.intents != intents;
-                self.core.intents = intents;
-                self.core.intents_loaded = true;
-                changed
-            }
-            Action::IntentUpserted(intent) => self.upsert_intent(intent),
-            Action::AgentDefaultsLoaded(defaults) => {
-                let changed = self.core.agent_defaults.as_ref() != Some(&defaults);
-                self.core.agent_defaults = Some(defaults);
-                changed
-            }
-            Action::FeedbackSettingsLoaded(settings) => {
-                let changed = self.core.feedback_settings.as_ref() != Some(&settings);
-                self.core.feedback_settings = Some(settings);
-                changed
-            }
-            Action::LimitsLoaded(status) => self.replace_limits(status),
-            Action::LimitsUnknown => self.core.limits.take().is_some(),
-            Action::DaemonHostLoaded(host) => {
-                std::mem::replace(&mut self.core.daemon_host, host) != self.core.daemon_host
-            }
-            Action::DataPathChanged(path) => {
-                std::mem::replace(&mut self.core.data_path, path) != self.core.data_path
-            }
-            Action::SecretsLoaded(overview) => {
-                let changed = self.core.secrets.as_ref() != Some(&overview);
-                self.core.secrets = Some(overview);
-                changed
-            }
-            Action::SecretsUnknown => self.core.secrets.take().is_some(),
-            Action::SignInsLoaded(overview) => {
-                let changed = self.core.sign_ins.as_ref() != Some(&overview);
-                self.core.sign_ins = Some(overview);
-                changed
-            }
-            Action::SignInsUnknown => self.core.sign_ins.take().is_some(),
-            Action::RepoHostsLoaded(hosts) => {
-                let changed = self.core.repo_hosts.as_deref() != Some(hosts.as_slice());
-                self.core.repo_hosts = Some(hosts);
-                changed
-            }
-            Action::RepoHostsUnknown => self.core.repo_hosts.take().is_some(),
-            Action::ProgramsLoaded(status) => {
-                let changed = self.core.programs.as_ref() != Some(&status);
-                self.core.programs = Some(status);
-                changed
-            }
-            Action::ProgramsUnknown => self.core.programs.take().is_some(),
+            Action::RepoAdded(repo) => self.core.upsert_repo(repo),
+            Action::RepoUpdated(repo) => self.core.update_repo(repo),
+            Action::IntentsLoaded(intents) => self.core.load_intents(intents),
+            Action::IntentUpserted(intent) => self.core.upsert_intent(intent),
+            Action::AgentDefaultsLoaded(defaults) => self.core.load_agent_defaults(defaults),
+            Action::FeedbackSettingsLoaded(settings) => self.core.load_feedback_settings(settings),
+            Action::LimitsLoaded(status) => self.core.replace_limits(status),
+            Action::LimitsUnknown => self.core.forget_limits(),
+            Action::DaemonHostLoaded(host) => self.core.load_daemon_host(host),
+            Action::DataPathChanged(path) => self.core.change_data_path(path),
+            Action::SecretsLoaded(overview) => self.core.load_secrets(overview),
+            Action::SecretsUnknown => self.core.forget_secrets(),
+            Action::SignInsLoaded(overview) => self.core.load_sign_ins(overview),
+            Action::SignInsUnknown => self.core.forget_sign_ins(),
+            Action::RepoHostsLoaded(hosts) => self.core.load_repo_hosts(hosts),
+            Action::RepoHostsUnknown => self.core.forget_repo_hosts(),
+            Action::ProgramsLoaded(status) => self.core.load_programs(status),
+            Action::ProgramsUnknown => self.core.forget_programs(),
             // A feature's own actions go to its own state, by the shell's
             // routes: nothing of it is held here.
             Action::Feature(_) => false,
@@ -300,212 +217,5 @@ impl ShellModel {
             self.revision += 1;
         }
         effects
-    }
-
-    /// Takes the model and thinking of an agent the daemon answered a choice
-    /// with into the agent of that id held; whether they changed.
-    fn take_answer(&mut self, answered: Agent) -> bool {
-        match self.core.agents.iter_mut().find(|a| a.id == answered.id) {
-            Some(held) if held.model != answered.model || held.effort != answered.effort => {
-                held.model = answered.model;
-                held.effort = answered.effort;
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// Applies one daemon event; returns whether anything the shell draws
-    /// changed.
-    fn apply_event(&mut self, event: Event, effects: &mut Vec<Effect>) -> bool {
-        if self.core.last_seq.is_some_and(|last| event.seq <= last) {
-            return false;
-        }
-        self.core.last_seq = Some(event.seq);
-        match event.kind {
-            EventKind::AgentCreated(agent) | EventKind::AgentUpdated(agent) => {
-                if agent.closed_at.is_some() {
-                    return self.remove_agent(agent.id, effects);
-                }
-                let id = agent.id;
-                match self.core.agents.iter_mut().find(|a| a.id == id) {
-                    Some(existing) if *existing == agent => false,
-                    Some(existing) => {
-                        let recolored = existing.color != agent.color;
-                        *existing = agent;
-                        if recolored && self.core.tabs.contains(&id) {
-                            effects.push(Effect::UpdateTabAccent(id));
-                        }
-                        true
-                    }
-                    None => {
-                        self.core.agents.push(agent);
-                        true
-                    }
-                }
-            }
-            EventKind::AgentClosed { agent_id } => self.remove_agent(agent_id, effects),
-            EventKind::IntentCreated(intent) | EventKind::IntentUpdated(intent) => {
-                self.upsert_intent(intent)
-            }
-            EventKind::LimitsUpdated(status) => self.replace_limits(status),
-            // Chat content belongs to the chats domain, which takes it from the agents domain.
-            EventKind::MessageAppended(_)
-            | EventKind::MessageUpdated(_)
-            | EventKind::TurnDelta { .. }
-            | EventKind::SecretsUpdated {} => false,
-            // The link reads the sign-in overview again on `sign_ins_updated`
-            // and the programs status on `programs_updated`.
-            EventKind::ProgramsUpdated {} | EventKind::SignInsUpdated {} => false,
-            // The plugins', the runs', the monitors' and the operations'
-            // events are their features' own.
-            EventKind::PluginUpdated(_)
-            | EventKind::ResourceSynced { .. }
-            | EventKind::ActionRunUpdated(_)
-            | EventKind::PromptOperationsUpdated {}
-            | EventKind::OperationCallUpdated(_)
-            | EventKind::AlertRaised(_)
-            | EventKind::AlertRecovered(_)
-            | EventKind::MonitorUpdated(_) => false,
-        }
-    }
-
-    /// Stores `status` in place of the one the model has; returns whether
-    /// it says something else. Its time (`at`) does not count: the daemon
-    /// stamps every read with it, so a status read again every 15 seconds
-    /// would otherwise always be a change.
-    fn replace_limits(&mut self, status: LimitsStatus) -> bool {
-        let changed = self.core.limits.as_ref().is_none_or(|old| {
-            // Every member is named: one added later must be decided here.
-            let LimitsStatus {
-                at: _,
-                machine,
-                usage,
-                plan,
-                holds,
-                plan_notes,
-            } = old;
-            *machine != status.machine
-                || *usage != status.usage
-                || *plan != status.plan
-                || *holds != status.holds
-                || *plan_notes != status.plan_notes
-        });
-        self.core.limits = Some(status);
-        changed
-    }
-
-    /// Stores `intent`, or replaces the stored copy unless that one changed
-    /// later (a command's answer can land after the event of a later change,
-    /// and events replay after a reconnect). Returns whether the stored copy
-    /// changed: an identical copy changes nothing.
-    fn upsert_intent(&mut self, intent: Intent) -> bool {
-        match self.core.intents.iter_mut().find(|i| i.id == intent.id) {
-            Some(stored) if stored.updated_at > intent.updated_at || *stored == intent => false,
-            Some(stored) => {
-                *stored = intent;
-                true
-            }
-            None => {
-                self.core.intents.push(intent);
-                true
-            }
-        }
-    }
-
-    /// Closes every tab whose agent is gone (one `CloseCenterTab` each, in tab
-    /// order), then, if the active tab was among them, focuses at most one
-    /// surviving tab: the nearest before it, else the nearest after.
-    fn drop_missing_tabs(&mut self, effects: &mut Vec<Effect>) {
-        let old = std::mem::take(&mut self.core.tabs);
-        let old_active = self
-            .core
-            .active_tab
-            .and_then(|a| old.iter().position(|t| *t == a));
-        let (kept, gone): (Vec<AgentId>, Vec<AgentId>) =
-            old.iter().copied().partition(|id| self.has_agent(*id));
-        effects.extend(gone.iter().map(|id| Effect::CloseCenterTab(*id)));
-        if let Some(at) = old_active {
-            if !kept.contains(&old[at]) {
-                let survives = |id: &&AgentId| kept.contains(id);
-                let next = old[..at]
-                    .iter()
-                    .rev()
-                    .find(survives)
-                    .or_else(|| old[at..].iter().find(survives))
-                    .copied();
-                self.core.active_tab = next;
-                effects.extend(next.map(Effect::FocusCenterTab));
-            }
-        }
-        self.core.tabs = kept;
-    }
-
-    fn has_agent(&self, id: AgentId) -> bool {
-        self.core.agents.iter().any(|a| a.id == id)
-    }
-
-    /// Removes agent `id` and its tab; returns whether the model had it.
-    fn remove_agent(&mut self, id: AgentId, effects: &mut Vec<Effect>) -> bool {
-        let had = self.has_agent(id);
-        self.core.agents.retain(|a| a.id != id);
-        self.close_tab(id, effects);
-        self.fix_selection();
-        had
-    }
-
-    fn fix_selection(&mut self) {
-        if self.core.selected.is_some_and(|id| !self.has_agent(id)) {
-            self.core.selected = None;
-        }
-    }
-
-    /// Closes `id`'s tab if open; returns whether it was. When it was
-    /// active, the tab before it (else the one after) becomes active.
-    fn close_tab(&mut self, id: AgentId, effects: &mut Vec<Effect>) -> bool {
-        let Some(index) = self.core.tabs.iter().position(|t| *t == id) else {
-            return false;
-        };
-        self.core.tabs.remove(index);
-        effects.push(Effect::CloseCenterTab(id));
-        if self.core.active_tab == Some(id) {
-            let next = self.neighbour(index);
-            self.core.active_tab = next;
-            if let Some(next) = next {
-                effects.push(Effect::FocusCenterTab(next));
-            }
-        }
-        true
-    }
-
-    /// The tab that takes over from a removed one that sat at `index`: the
-    /// one before it, else the one after.
-    fn neighbour(&self, index: usize) -> Option<AgentId> {
-        index
-            .checked_sub(1)
-            .and_then(|i| self.core.tabs.get(i))
-            .or_else(|| self.core.tabs.get(index))
-            .copied()
-    }
-
-    /// See [`Action::RevertOpen`]. The tab that was active is focused again
-    /// (one `FocusCenterTab`), else the neighbour as for a close.
-    fn revert_open(
-        &mut self,
-        id: AgentId,
-        active: Option<AgentId>,
-        selected: Option<AgentId>,
-        effects: &mut Vec<Effect>,
-    ) {
-        if let Some(index) = self.core.tabs.iter().position(|t| *t == id) {
-            self.core.tabs.remove(index);
-            effects.push(Effect::CloseCenterTab(id));
-            if self.core.active_tab == Some(id) {
-                let back = active.filter(|tab| self.core.tabs.contains(tab));
-                self.core.active_tab = back.or_else(|| self.neighbour(index));
-                effects.extend(self.core.active_tab.map(Effect::FocusCenterTab));
-            }
-        }
-        self.core.selected = selected.filter(|agent| self.has_agent(*agent));
     }
 }
