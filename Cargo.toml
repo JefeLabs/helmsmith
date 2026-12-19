@@ -30,8 +30,8 @@ members = [
     # desktop track
     "crates/app",
     "crates/capture",
-    "crates/center-host",
     "crates/client",
+    "crates/clients/desktop/center-host",
     "crates/clients/desktop/theme",
     "crates/host-desktop",
     "crates/ssh-options",
@@ -168,7 +168,7 @@ helmsmith-server = { path = "crates/server" }
 # desktop track
 helmsmith-app = { path = "crates/app" }
 helmsmith-capture = { path = "crates/capture" }
-helmsmith-center-host = { path = "crates/center-host" }
+helmsmith-center-host = { path = "crates/clients/desktop/center-host" }
 helmsmith-client = { path = "crates/client" }
 helmsmith-ssh-options = { path = "crates/ssh-options" }
 helmsmith-theme = { path = "crates/clients/desktop/theme" }
