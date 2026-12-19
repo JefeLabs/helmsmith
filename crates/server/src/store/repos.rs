@@ -174,7 +174,7 @@ impl RepoRows for Store {
         for row in &rows {
             match repo_from_row(row) {
                 Ok(repo) => read.repos.push(repo),
-                Err(e) => read.unreadable.push(self.warn_unreadable_repo(row, &e)),
+                Err(e) => read.unreadable.push(warn_unreadable_repo(self, row, &e)),
             }
         }
         Ok(read)
@@ -212,54 +212,58 @@ impl RepoRows for Store {
     }
 }
 
-impl Store {
-    /// Warns that the repository of `row` cannot be read, by its id when
-    /// that reads as one and by `e`'s class, never its folder or what the row
-    /// holds, once while the store is open; answers that id.
-    pub(super) fn warn_unreadable_repo(&self, row: &SqliteRow, e: &StoreError) -> Option<RepoId> {
-        let id: Option<RepoId> = row
-            .try_get::<&str, _>("id")
-            .ok()
-            .and_then(|id| id.parse().ok());
-        let key = id.map(|id| id.to_string()).unwrap_or_default();
-        if self.unreadable_repos.first_sight(&key) {
-            tracing::warn!(
-                repo_id = id.map(tracing::field::display),
-                class = e.class(),
-                "a stored repository cannot be read: it is left out where the repositories \
-                 are read, and its agents answer no working copy"
-            );
-        }
-        id
+/// Warns that the repository of `row` cannot be read, by its id when
+/// that reads as one and by `e`'s class, never its folder or what the row
+/// holds, once while the store is open; answers that id.
+pub(super) fn warn_unreadable_repo(
+    store: &Store,
+    row: &SqliteRow,
+    e: &StoreError,
+) -> Option<RepoId> {
+    let id: Option<RepoId> = row
+        .try_get::<&str, _>("id")
+        .ok()
+        .and_then(|id| id.parse().ok());
+    let key = id.map(|id| id.to_string()).unwrap_or_default();
+    if store.unreadable_repos.first_sight(&key) {
+        tracing::warn!(
+            repo_id = id.map(tracing::field::display),
+            class = e.class(),
+            "a stored repository cannot be read: it is left out where the repositories \
+             are read, and its agents answer no working copy"
+        );
     }
+    id
 }
 
+/// For a test of what a failed listing does: while `spoiled`, the
+/// repositories' table is not there under its name, so listing the
+/// repositories fails, as with a damaged database. (A row that cannot be
+/// read fails no listing: [`RepoRows::readable_repos`] reads past it.)
 #[cfg(test)]
-impl Store {
-    /// For a test of what a failed listing does: while `spoiled`, the
-    /// repositories' table is not there under its name, so listing the
-    /// repositories fails, as with a damaged database. (A row that cannot be
-    /// read fails no listing: [`Self::readable_repos`] reads past it.)
-    pub(crate) async fn spoil_repos(&self, spoiled: bool) {
-        let sql = if spoiled {
-            "ALTER TABLE repos RENAME TO repos_spoiled"
-        } else {
-            "ALTER TABLE repos_spoiled RENAME TO repos"
-        };
-        sqlx::query(sql).execute(self.state.writer()).await.unwrap();
-    }
+pub(crate) async fn spoil_repos(store: &Store, spoiled: bool) {
+    let sql = if spoiled {
+        "ALTER TABLE repos RENAME TO repos_spoiled"
+    } else {
+        "ALTER TABLE repos_spoiled RENAME TO repos"
+    };
+    sqlx::query(sql)
+        .execute(store.state.writer())
+        .await
+        .unwrap();
+}
 
-    /// For a test of a row that cannot be read: the row of `id` written as
-    /// a later build could, with a kind of source control this build does
-    /// not read.
-    pub(crate) async fn write_repo_unreadable(&self, id: RepoId) {
-        sqlx::query("UPDATE repos SET source_control = ? WHERE id = ?")
-            .bind(r#"{"jj":{"default_branch":"main"}}"#)
-            .bind(id.to_string())
-            .execute(self.state.writer())
-            .await
-            .unwrap();
-    }
+/// For a test of a row that cannot be read: the row of `id` written as
+/// a later build could, with a kind of source control this build does
+/// not read.
+#[cfg(test)]
+pub(crate) async fn write_repo_unreadable(store: &Store, id: RepoId) {
+    sqlx::query("UPDATE repos SET source_control = ? WHERE id = ?")
+        .bind(r#"{"jj":{"default_branch":"main"}}"#)
+        .bind(id.to_string())
+        .execute(store.state.writer())
+        .await
+        .unwrap();
 }
 
 #[cfg(test)]

@@ -27,12 +27,14 @@ use crate::harness::{
 use crate::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use crate::paths::UnitKey;
 use crate::secrets::AgentEnvSource;
-use crate::store::agents::AgentRows;
+use crate::store::agents::{
+    refuse_new_agents, set_setting_forgetting_sessions, write_agent_unreadable, AgentRows,
+};
 use crate::store::intents::IntentRows;
 use crate::store::limits::{LimitRows, RunKind, RunUsageRow};
 use crate::store::messages::MessageRows;
-use crate::store::repos::RepoRows;
-use crate::store::working_copies::WorkingCopyRows;
+use crate::store::repos::{write_repo_unreadable, RepoRows};
+use crate::store::working_copies::{fail_read_backs, WorkingCopyRows};
 use crate::test_log::Log;
 
 mod parts;
@@ -1504,9 +1506,9 @@ async fn made_while_read_backs_fail(
 ) -> Agent {
     let (log, _capturing) = Log::capture();
     let mut rx = fx.live();
-    fx.store.fail_read_backs(true);
+    fail_read_backs(&fx.store, true);
     let made = create.await;
-    fx.store.fail_read_backs(false);
+    fail_read_backs(&fx.store, false);
 
     let agent = made.unwrap_or_else(|e| panic!("the agent was not made: {e}"));
     let created = loop {
@@ -1954,7 +1956,7 @@ async fn a_set_member_whose_row_cannot_be_read_is_refused_without_the_row_s_text
     let unit = UnitKey::Session(helmsmith_protocol::ids::WorkSessionId::new());
     let plan = two_copy_plan(&fx, unit, &other);
     // Read when the set was planned; then written as a later build could.
-    fx.store.write_repo_unreadable(other.id).await;
+    write_repo_unreadable(&fx.store, other.id).await;
     let (log, _capturing) = Log::capture();
 
     let made = fx
@@ -2140,7 +2142,7 @@ async fn a_docker_sandboxes_start_whose_meta_cannot_be_checked_logs_a_code() {
         .insert_agent_with_copies(&open, None, &[], &[])
         .await
         .unwrap();
-    fx.store.write_agent_unreadable(open.id).await;
+    write_agent_unreadable(&fx.store, open.id).await;
     let unread = fx
         .store
         .list_agents(false)
@@ -2164,13 +2166,13 @@ async fn a_copy_cut_from_a_tag_is_taken_back_with_the_branch_it_made() {
     for member in &mut plan.members {
         member.start = "v1".into();
     }
-    fx.store.refuse_new_agents(true).await;
+    refuse_new_agents(&fx.store, true).await;
 
     let made = fx
         .svc
         .make_set_agent(plan, CreateAgentOptions::default())
         .await;
-    fx.store.refuse_new_agents(false).await;
+    refuse_new_agents(&fx.store, false).await;
 
     assert!(matches!(made, Err(ServiceError::Store(_))), "{made:?}");
     assert_eq!(branches(&fx), ["main"], "the copy's branch is deleted");
@@ -2192,7 +2194,7 @@ async fn an_agent_that_cannot_be_saved_leaves_no_worktree_and_no_branch() {
         env: None,
         sandbox: None,
     };
-    fx.store.refuse_new_agents(true).await;
+    refuse_new_agents(&fx.store, true).await;
 
     // A branch that was asked for, and one the daemon names itself.
     let err = fx
@@ -2224,7 +2226,7 @@ async fn an_agent_that_cannot_be_saved_leaves_no_worktree_and_no_branch() {
     assert!(fx.store.list_agents(true).await.unwrap().is_empty());
 
     // So the same branch is free for the next try.
-    fx.store.refuse_new_agents(false).await;
+    refuse_new_agents(&fx.store, false).await;
     let agent = fx.svc.create_agent_with(fx.repo.id, opts()).await.unwrap();
     assert_eq!(agent.branch.as_deref(), Some("intent/unsaved"));
     assert_eq!(branches(&fx), ["intent/unsaved", "main"]);
@@ -3308,10 +3310,10 @@ async fn an_agent_on_a_plain_repository_works_in_the_folder_itself() {
     }
     // An agent that cannot be saved takes nothing away: the folder is
     // the user's own.
-    fx.store.refuse_new_agents(true).await;
+    refuse_new_agents(&fx.store, true).await;
     let err = fx.svc.create_agent(plain.id).await.unwrap_err();
     assert!(matches!(err, ServiceError::Store(_)), "{err:?}");
-    fx.store.refuse_new_agents(false).await;
+    refuse_new_agents(&fx.store, false).await;
     assert!(dir.join(".git").is_dir());
     assert_eq!(
         fx.store.list_agents(true).await.unwrap(),
@@ -5030,8 +5032,7 @@ mod quiet_window {
         // transaction); the window is then given back by its drop.
         let quiet = fx.svc.quiet_program(CLAUDE).await.unwrap();
         assert_eq!(quiet.agents().len(), 2, "the open agents of the program");
-        fx.store
-            .set_setting_forgetting_sessions("a_setting", &1, quiet.agents())
+        set_setting_forgetting_sessions(&fx.store, "a_setting", &1, quiet.agents())
             .await
             .unwrap();
         drop(quiet);
@@ -5096,8 +5097,7 @@ mod quiet_window {
             None,
             "the container agent is not reserved"
         );
-        fx.store
-            .set_setting_forgetting_sessions("a_setting", &1, quiet.agents())
+        set_setting_forgetting_sessions(&fx.store, "a_setting", &1, quiet.agents())
             .await
             .unwrap();
         drop(quiet);
@@ -5109,8 +5109,7 @@ mod quiet_window {
         );
         // The store forgets no container agent's session even when given
         // its id.
-        fx.store
-            .set_setting_forgetting_sessions("a_setting", &2, &[container])
+        set_setting_forgetting_sessions(&fx.store, "a_setting", &2, &[container])
             .await
             .unwrap();
         assert_eq!(

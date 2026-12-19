@@ -41,6 +41,7 @@ use crate::programs::{ProgramService, Unusable};
 use crate::secrets::{
     AgentEnv, AgentEnvSource, EnvRefusal, GitCredential, HeldGit, SecretsService, SkipFn,
 };
+use crate::store::agents::set_setting_forgetting_sessions;
 use crate::store::agents::AgentRows;
 use crate::store::{Store, StoreError};
 
@@ -742,9 +743,7 @@ impl SignInSources for DaemonSources {
                 "the sign-in record waits for its older hold to be kept".into(),
             ));
         }
-        self.store
-            .set_setting_forgetting_sessions(record::SIGN_INS_KEY, record, sessions)
-            .await
+        set_setting_forgetting_sessions(&self.store, record::SIGN_INS_KEY, record, sessions).await
     }
 
     fn offers_own_folder(&self, program: AgentProgram) -> bool {

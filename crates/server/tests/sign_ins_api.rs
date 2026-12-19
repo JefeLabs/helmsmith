@@ -37,7 +37,7 @@ use helmsmith_server::sign_ins::rows::{agents_row, AgentsFacts};
 use helmsmith_server::sign_ins::{
     Checked, RowPlan, SignInError, SignInOptions, SignInService, SignInSources,
 };
-use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::agents::{set_setting_forgetting_sessions, AgentRows};
 use helmsmith_server::store::intents::IntentRows;
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::{Store, StoreError};
@@ -293,9 +293,7 @@ impl SignInSources for FakeSources {
         // call the daemon's save makes, after the record is kept, so a
         // failed save forgets nothing, and no more is claimed here.
         self.save(record).await?;
-        self.store
-            .set_setting_forgetting_sessions("a_setting", &1, sessions)
-            .await?;
+        set_setting_forgetting_sessions(&self.store, "a_setting", &1, sessions).await?;
         Ok(())
     }
 

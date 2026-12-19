@@ -1274,7 +1274,7 @@ impl PluginRows for Store {
     }
 
     async fn sync_state(&self, id: &str, resource: &str) -> Result<SyncState, StoreError> {
-        let epoch = self.plugin_config_epoch(id).await?;
+        let epoch = plugin_config_epoch(self, id).await?;
         let row = sqlx::query("SELECT * FROM resource_sync WHERE plugin_id = ? AND resource = ?")
             .bind(id)
             .bind(resource)
@@ -1312,7 +1312,7 @@ impl PluginRows for Store {
         resource: &str,
         s: &SyncState,
     ) -> Result<(), StoreError> {
-        let epoch = self.plugin_config_epoch(id).await?;
+        let epoch = plugin_config_epoch(self, id).await?;
         sqlx::query(
             "INSERT INTO resource_sync (plugin_id, resource, cursor, last_run_at, last_ok_at, \
              last_error, next_due_at, failures, listing_id, listing_from_start, config_epoch) \
@@ -1356,7 +1356,7 @@ impl PluginRows for Store {
         let decl = manifest.resource(resource);
         let prepared = prepare_upserts(&page.upserts, decl)?;
         let synced_at = ts(at);
-        let epoch = self.plugin_config_epoch(id).await?;
+        let epoch = plugin_config_epoch(self, id).await?;
 
         let mut tx = self.cache.begin_write().await?;
         let upserted = apply_upserts(&mut tx, id, resource, run_id, &synced_at, prepared).await?;
@@ -1406,7 +1406,7 @@ impl PluginRows for Store {
         at: DateTime<Utc>,
         manifest: &Manifest,
     ) -> Result<Applied, StoreError> {
-        let epoch = self.plugin_config_epoch(id).await?;
+        let epoch = plugin_config_epoch(self, id).await?;
         let mut tx = self.cache.begin_write().await?;
         let unseen: Vec<String> = sqlx::query_scalar(
             "SELECT item_id FROM resource_items WHERE plugin_id = ? AND resource = ? AND run_id <> ?",
@@ -1469,7 +1469,7 @@ impl PluginRows for Store {
         fingerprint: &str,
         now: DateTime<Utc>,
     ) -> Result<(), StoreError> {
-        let epoch = self.plugin_config_epoch(id).await?;
+        let epoch = plugin_config_epoch(self, id).await?;
         // With no cursor and no listing, the next listing starts at the
         // beginning, as after one that ended.
         sqlx::query(
@@ -1504,7 +1504,7 @@ impl PluginRows for Store {
         resource: &str,
         schema: &str,
     ) -> Result<(), StoreError> {
-        let epoch = self.plugin_config_epoch(id).await?;
+        let epoch = plugin_config_epoch(self, id).await?;
         sqlx::query(
             "INSERT INTO resource_sync (plugin_id, resource, schema, config_epoch) \
              VALUES (?, ?, ?, ?) \
@@ -1837,7 +1837,7 @@ impl PluginRows for Store {
     }
 
     async fn known_resources(&self, id: &str) -> Result<Vec<String>, StoreError> {
-        let epoch = self.plugin_config_epoch(id).await?;
+        let epoch = plugin_config_epoch(self, id).await?;
         Ok(sqlx::query_scalar(
             "SELECT resource FROM resource_items WHERE plugin_id = ?1 \
              UNION SELECT resource FROM resource_sync WHERE plugin_id = ?1 AND config_epoch = ?2 \
@@ -1850,13 +1850,11 @@ impl PluginRows for Store {
     }
 }
 
-impl Store {
-    async fn plugin_config_epoch(&self, id: &str) -> Result<i64, StoreError> {
-        let epoch: Option<i64> =
-            sqlx::query_scalar("SELECT config_epoch FROM plugin_config WHERE plugin_id = ?")
-                .bind(id)
-                .fetch_optional(self.state.reader())
-                .await?;
-        Ok(epoch.unwrap_or(0))
-    }
+async fn plugin_config_epoch(store: &Store, id: &str) -> Result<i64, StoreError> {
+    let epoch: Option<i64> =
+        sqlx::query_scalar("SELECT config_epoch FROM plugin_config WHERE plugin_id = ?")
+            .bind(id)
+            .fetch_optional(store.state.reader())
+            .await?;
+    Ok(epoch.unwrap_or(0))
 }

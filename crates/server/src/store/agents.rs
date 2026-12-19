@@ -651,34 +651,32 @@ impl AgentRows for Store {
     }
 }
 
-impl Store {
-    /// [`Self::set_setting`] and the forgetting of the CLI session of each
-    /// open agent of `ids` in one transaction (in statements of at most 500
-    /// ids): the setting is stored and the sessions are forgotten, or
-    /// neither is. A change of a program's sign-in folder keeps its record
-    /// and forgets the sessions that were made under the old one together,
-    /// so no session of the old folder outlives the record that names the
-    /// new. No message is touched: the chat stays and an agent's next
-    /// message starts a new session. A closed agent and a container agent
-    /// keep their sessions.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure;
-    /// nothing is stored or forgotten then.
-    pub async fn set_setting_forgetting_sessions<T: serde::Serialize>(
-        &self,
-        key: &str,
-        value: &T,
-        ids: &[AgentId],
-    ) -> Result<(), StoreError> {
-        let json = serde_json::to_string(value).map_err(corrupt)?;
-        let mut tx = self.state.begin_write().await?;
-        upsert_setting_in(&mut tx, key, json).await?;
-        forget_in(&mut tx, ids).await?;
-        tx.commit().await?;
-        Ok(())
-    }
+/// [`Store::set_setting`] and the forgetting of the CLI session of each
+/// open agent of `ids` in one transaction (in statements of at most 500
+/// ids): the setting is stored and the sessions are forgotten, or
+/// neither is. A change of a program's sign-in folder keeps its record
+/// and forgets the sessions that were made under the old one together,
+/// so no session of the old folder outlives the record that names the
+/// new. No message is touched: the chat stays and an agent's next
+/// message starts a new session. A closed agent and a container agent
+/// keep their sessions.
+///
+/// # Errors
+///
+/// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure;
+/// nothing is stored or forgotten then.
+pub async fn set_setting_forgetting_sessions<T: serde::Serialize>(
+    store: &Store,
+    key: &str,
+    value: &T,
+    ids: &[AgentId],
+) -> Result<(), StoreError> {
+    let json = serde_json::to_string(value).map_err(corrupt)?;
+    let mut tx = store.state.begin_write().await?;
+    upsert_setting_in(&mut tx, key, json).await?;
+    forget_in(&mut tx, ids).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Ids a statement binds at most: far under SQLite's limit on parameters.
@@ -713,44 +711,50 @@ pub(super) async fn forget_in(
     Ok(forgotten)
 }
 
+/// For a test of what a failed insert leaves behind: while `refused`,
+/// the database turns every new agent row down, as it would with a full
+/// disk.
 #[cfg(test)]
-impl Store {
-    /// For a test of what a failed insert leaves behind: while `refused`,
-    /// the database turns every new agent row down, as it would with a full
-    /// disk.
-    pub(crate) async fn refuse_new_agents(&self, refused: bool) {
-        let sql = if refused {
-            "CREATE TRIGGER refuse_new_agents BEFORE INSERT ON agents \
-             BEGIN SELECT RAISE(ABORT, 'refused for a test'); END"
-        } else {
-            "DROP TRIGGER refuse_new_agents"
-        };
-        sqlx::query(sql).execute(self.state.writer()).await.unwrap();
-    }
+pub(crate) async fn refuse_new_agents(store: &Store, refused: bool) {
+    let sql = if refused {
+        "CREATE TRIGGER refuse_new_agents BEFORE INSERT ON agents \
+         BEGIN SELECT RAISE(ABORT, 'refused for a test'); END"
+    } else {
+        "DROP TRIGGER refuse_new_agents"
+    };
+    sqlx::query(sql)
+        .execute(store.state.writer())
+        .await
+        .unwrap();
+}
 
-    /// For a test of a read that fails: the row of agent `id` is written
-    /// with a state this build does not know, so any list of agents that
-    /// holds it cannot be read.
-    pub(crate) async fn write_agent_unreadable(&self, id: AgentId) {
-        let written = sqlx::query("UPDATE agents SET state = 'SECRET-CANARY-STATE' WHERE id = ?")
-            .bind(id.to_string())
-            .execute(self.state.writer())
-            .await
-            .unwrap();
-        assert_eq!(written.rows_affected(), 1, "no row of {id}");
-    }
+/// For a test of a read that fails: the row of agent `id` is written
+/// with a state this build does not know, so any list of agents that
+/// holds it cannot be read.
+#[cfg(test)]
+pub(crate) async fn write_agent_unreadable(store: &Store, id: AgentId) {
+    let written = sqlx::query("UPDATE agents SET state = 'SECRET-CANARY-STATE' WHERE id = ?")
+        .bind(id.to_string())
+        .execute(store.state.writer())
+        .await
+        .unwrap();
+    assert_eq!(written.rows_affected(), 1, "no row of {id}");
+}
 
-    /// For a test of what a failed update leaves behind: while `refused`,
-    /// the database turns every update of an agent row down.
-    pub(crate) async fn refuse_agent_updates(&self, refused: bool) {
-        let sql = if refused {
-            "CREATE TRIGGER refuse_agent_updates BEFORE UPDATE ON agents \
-             BEGIN SELECT RAISE(ABORT, 'refused for a test'); END"
-        } else {
-            "DROP TRIGGER refuse_agent_updates"
-        };
-        sqlx::query(sql).execute(self.state.writer()).await.unwrap();
-    }
+/// For a test of what a failed update leaves behind: while `refused`,
+/// the database turns every update of an agent row down.
+#[cfg(test)]
+pub(crate) async fn refuse_agent_updates(store: &Store, refused: bool) {
+    let sql = if refused {
+        "CREATE TRIGGER refuse_agent_updates BEFORE UPDATE ON agents \
+         BEGIN SELECT RAISE(ABORT, 'refused for a test'); END"
+    } else {
+        "DROP TRIGGER refuse_agent_updates"
+    };
+    sqlx::query(sql)
+        .execute(store.state.writer())
+        .await
+        .unwrap();
 }
 
 #[cfg(test)]
@@ -797,8 +801,7 @@ mod tests {
         let mut ids: Vec<AgentId> = (0..40_000).map(|_| AgentId::new()).collect();
         ids.push(agents[0].id);
         ids.push(agents[1].id);
-        store
-            .set_setting_forgetting_sessions("k", &1, &ids)
+        set_setting_forgetting_sessions(&store, "k", &1, &ids)
             .await
             .unwrap();
         let first = store.get_agent(agents[0].id).await.unwrap().unwrap();
@@ -814,18 +817,15 @@ mod tests {
         store.set_harness_session(a.id, "s1").await.unwrap();
         store.set_setting("k", &1).await.unwrap();
 
-        store.refuse_agent_updates(true).await;
-        let refused = store
-            .set_setting_forgetting_sessions("k", &2, &[a.id])
-            .await;
+        refuse_agent_updates(&store, true).await;
+        let refused = set_setting_forgetting_sessions(&store, "k", &2, &[a.id]).await;
         assert!(refused.is_err());
-        store.refuse_agent_updates(false).await;
+        refuse_agent_updates(&store, false).await;
         assert_eq!(store.get_setting::<i32>("k").await.unwrap(), Some(1));
         let kept = store.get_agent(a.id).await.unwrap().unwrap();
         assert_eq!(kept.harness_session_id.as_deref(), Some("s1"));
 
-        store
-            .set_setting_forgetting_sessions("k", &2, &[a.id])
+        set_setting_forgetting_sessions(&store, "k", &2, &[a.id])
             .await
             .unwrap();
         assert_eq!(store.get_setting::<i32>("k").await.unwrap(), Some(2));
@@ -1139,8 +1139,7 @@ mod tests {
         let (store, r) = store_with_repo().await;
         let made = four_agents(&store, r.id).await;
         let ids: Vec<AgentId> = made.iter().map(|a| a.id).collect();
-        store
-            .set_setting_forgetting_sessions("sign_in_folder", &"/path/to/folder", &ids)
+        set_setting_forgetting_sessions(&store, "sign_in_folder", &"/path/to/folder", &ids)
             .await
             .unwrap();
         let mut sessions = Vec::new();

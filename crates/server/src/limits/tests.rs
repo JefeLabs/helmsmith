@@ -25,6 +25,7 @@ use crate::events::EventBus;
 use crate::harness::AgyKeyUse;
 use crate::programs::plan_unread;
 use crate::store::limits::{LimitRows, RunKind, RunUsageRow};
+use crate::store::repos::spoil_repos;
 use crate::store::repos::RepoRows;
 use crate::store::Store;
 use crate::store::AGENT_DEFAULTS_KEY;
@@ -909,13 +910,13 @@ async fn repositories_that_cannot_be_listed_are_logged_once_and_once_when_they_c
     let (log, _logging) = Log::capture();
     let not_read = || log.lines("the repositories' disks are not read").len();
     let read_again = || log.lines("the repositories' disks are read again").len();
-    f.store.spoil_repos(true).await;
+    spoil_repos(&f.store, true).await;
     for _ in 0..3 {
         f.m.sample_now().await;
     }
     assert_eq!((not_read(), read_again()), (1, 0), "logged once");
 
-    f.store.spoil_repos(false).await;
+    spoil_repos(&f.store, false).await;
     f.m.sample_now().await;
     f.m.sample_now().await;
     assert_eq!((not_read(), read_again()), (1, 1));

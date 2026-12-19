@@ -441,7 +441,7 @@ impl MonitorRows for Store {
         )
         .fetch_all(self.state.reader())
         .await?;
-        Ok(self.readable(&rows, "monitor", monitor_of))
+        Ok(readable(self, &rows, "monitor", monitor_of))
     }
 
     async fn delete_user_monitor(&self, id: &str) -> Result<bool, StoreError> {
@@ -476,7 +476,7 @@ impl MonitorRows for Store {
         let rows = sqlx::query(select_row!("ORDER BY monitor_id"))
             .fetch_all(self.state.reader())
             .await?;
-        Ok(self.readable(&rows, "monitor", row_of))
+        Ok(readable(self, &rows, "monitor", row_of))
     }
 
     async fn save_monitor_row(&self, row: &MonitorRow) -> Result<(), StoreError> {
@@ -565,21 +565,21 @@ impl MonitorRows for Store {
         .bind(monitor_id)
         .fetch_all(self.state.reader())
         .await?;
-        Ok(self.readable(&rows, "alert", stored_alert_of))
+        Ok(readable(self, &rows, "alert", stored_alert_of))
     }
 
     async fn open_alerts(&self) -> Result<Vec<StoredAlert>, StoreError> {
         let rows = sqlx::query(select_alert!("WHERE phase = 'open' ORDER BY opened_at, id"))
             .fetch_all(self.state.reader())
             .await?;
-        Ok(self.readable(&rows, "alert", stored_alert_of))
+        Ok(readable(self, &rows, "alert", stored_alert_of))
     }
 
     async fn list_alerts(&self, q: &AlertsQuery<'_>) -> Result<Vec<Alert>, StoreError> {
         let limit = q.limit.clamp(1, MAX_LIMIT) as usize;
         let mut after = match q.before {
             None => None,
-            Some(id) => match self.alert_place(id).await? {
+            Some(id) => match alert_place(self, id).await? {
                 Some(place) => Some(place),
                 None => return Ok(Vec::new()),
             },
@@ -597,11 +597,11 @@ impl MonitorRows for Store {
                     row.try_get::<String, _>("opened_at"),
                     row.try_get::<String, _>("id"),
                 ) else {
-                    self.warn_unreadable("alert", &id_of(row));
+                    warn_unreadable(self, "alert", &id_of(row));
                     return Ok(kept);
                 };
                 after = Some((opened_at, id));
-                kept.extend(self.readable(std::slice::from_ref(row), "alert", alert_of));
+                kept.extend(readable(self, std::slice::from_ref(row), "alert", alert_of));
             }
             if rows.len() < wanted || kept.len() >= limit {
                 return Ok(kept);
@@ -656,7 +656,7 @@ impl MonitorRows for Store {
                     recovered.push(alert);
                 }
                 None => {
-                    self.warn_unreadable("alert", &id);
+                    warn_unreadable(self, "alert", &id);
                     sqlx::query(
                         "UPDATE alerts SET phase = 'recovered', recovered_at = ? WHERE id = ?",
                     )
@@ -693,7 +693,7 @@ impl MonitorRows for Store {
         let mut tx = self.state.begin_write().await?;
         let mut settled = 0;
         for id in &unreadable {
-            self.warn_unreadable("alert", id);
+            warn_unreadable(self, "alert", id);
             settled += sqlx::query(
                 "UPDATE alerts SET phase = 'recovered', recovered_at = ? \
                  WHERE id = ? AND phase IN ('pending', 'open')",
@@ -781,51 +781,49 @@ impl MonitorRows for Store {
     }
 }
 
-impl Store {
-    /// Where the opened alert `id` stands in a listing: its `opened_at` and
-    /// id; `None` when there is no such alert or it was never opened.
-    async fn alert_place(&self, id: AlertId) -> Result<Option<(String, String)>, StoreError> {
-        let row =
-            sqlx::query("SELECT opened_at, id FROM alerts WHERE id = ? AND opened_at IS NOT NULL")
-                .bind(id.to_string())
-                .fetch_optional(self.state.reader())
-                .await?;
-        Ok(row.and_then(|r| Some((r.try_get("opened_at").ok()?, r.try_get("id").ok()?))))
-    }
+/// Where the opened alert `id` stands in a listing: its `opened_at` and
+/// id; `None` when there is no such alert or it was never opened.
+async fn alert_place(store: &Store, id: AlertId) -> Result<Option<(String, String)>, StoreError> {
+    let row =
+        sqlx::query("SELECT opened_at, id FROM alerts WHERE id = ? AND opened_at IS NOT NULL")
+            .bind(id.to_string())
+            .fetch_optional(store.state.reader())
+            .await?;
+    Ok(row.and_then(|r| Some((r.try_get("opened_at").ok()?, r.try_get("id").ok()?))))
+}
 
-    /// What `read` makes of each row; a row it cannot read is left out and
-    /// warned about by its id (`kind` names what the row is, for the warning).
-    fn readable<T>(
-        &self,
-        rows: &[SqliteRow],
-        kind: &str,
-        read: impl Fn(&SqliteRow) -> Option<T>,
-    ) -> Vec<T> {
-        rows.iter()
-            .filter_map(|row| {
-                let item = read(row);
-                if item.is_none() {
-                    self.warn_unreadable(kind, &id_of(row));
-                }
-                item
-            })
-            .collect()
-    }
+/// What `read` makes of each row; a row it cannot read is left out and
+/// warned about by its id (`kind` names what the row is, for the warning).
+fn readable<T>(
+    store: &Store,
+    rows: &[SqliteRow],
+    kind: &str,
+    read: impl Fn(&SqliteRow) -> Option<T>,
+) -> Vec<T> {
+    rows.iter()
+        .filter_map(|row| {
+            let item = read(row);
+            if item.is_none() {
+                warn_unreadable(store, kind, &id_of(row));
+            }
+            item
+        })
+        .collect()
+}
 
-    /// Warns that the row `id` cannot be read and is left out, naming it by
-    /// its id only, once while the store is open.
-    fn warn_unreadable(&self, kind: &str, id: &str) {
-        if !self
-            .unreadable_monitors
-            .first_sight(&format!("{kind}:{id}"))
-        {
-            return;
-        }
-        if kind == "alert" {
-            tracing::warn!(alert = %id, "a stored row cannot be read");
-        } else {
-            tracing::warn!(monitor = %id, "a stored row cannot be read");
-        }
+/// Warns that the row `id` cannot be read and is left out, naming it by
+/// its id only, once while the store is open.
+fn warn_unreadable(store: &Store, kind: &str, id: &str) {
+    if !store
+        .unreadable_monitors
+        .first_sight(&format!("{kind}:{id}"))
+    {
+        return;
+    }
+    if kind == "alert" {
+        tracing::warn!(alert = %id, "a stored row cannot be read");
+    } else {
+        tracing::warn!(monitor = %id, "a stored row cannot be read");
     }
 }
 

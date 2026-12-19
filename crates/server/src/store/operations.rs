@@ -636,7 +636,8 @@ impl OperationRows for Store {
             .filter_map(|row| {
                 let operation = operation_of(row);
                 if operation.is_none() {
-                    self.warn_unreadable_operation(
+                    warn_unreadable_operation(
+                        self,
                         &row.try_get::<String, _>("id").unwrap_or_default(),
                     );
                 }
@@ -859,7 +860,7 @@ impl OperationRows for Store {
             return Ok(None);
         };
         let mut call = call_of(&row).ok_or_else(unreadable_call)?;
-        call.records = self.shown_records(id).await?;
+        call.records = shown_records(self, id).await?;
         Ok(Some(call))
     }
 
@@ -882,11 +883,11 @@ impl OperationRows for Store {
         for row in &rows {
             match call_of(row) {
                 Some(mut call) => {
-                    call.records = self.shown_records(call.id).await?;
+                    call.records = shown_records(self, call.id).await?;
                     calls.push(call);
                 }
                 None => {
-                    self.warn_unreadable_call(&row.try_get::<String, _>("id").unwrap_or_default());
+                    warn_unreadable_call(self, &row.try_get::<String, _>("id").unwrap_or_default());
                 }
             }
         }
@@ -966,8 +967,8 @@ impl OperationRows for Store {
                 .find(|(o, _)| *o == word)
                 .map_or(0, |(_, n)| count_of(*n))
         };
-        let (chat_agents, unread_chat) = self.readable_ids(&agents);
-        let (intents, unread_intent) = self.readable_ids(&intents);
+        let (chat_agents, unread_chat) = readable_ids(self, &agents);
+        let (intents, unread_intent) = readable_ids(self, &intents);
         Ok(AutomaticInFlight {
             starting_chat: starting_of(OperationOutcome::Chat).saturating_add(unread_chat),
             starting_intent: starting_of(OperationOutcome::Intent).saturating_add(unread_intent),
@@ -1109,70 +1110,68 @@ impl OperationRows for Store {
     }
 }
 
-impl Store {
-    /// Warns that the stored operation `id` cannot be read and is left out,
-    /// naming it by its id only, once while the store is open.
-    fn warn_unreadable_operation(&self, id: &str) {
-        if self
-            .unreadable_operations
-            .first_sight(&format!("operation:{id}"))
-        {
-            tracing::warn!(operation = %id, "a stored prompt-based operation cannot be read, so it is left out");
-        }
+/// Warns that the stored operation `id` cannot be read and is left out,
+/// naming it by its id only, once while the store is open.
+fn warn_unreadable_operation(store: &Store, id: &str) {
+    if store
+        .unreadable_operations
+        .first_sight(&format!("operation:{id}"))
+    {
+        tracing::warn!(operation = %id, "a stored prompt-based operation cannot be read, so it is left out");
     }
+}
 
-    /// Warns that the call `id` cannot be read and is left out, by its id
-    /// only, once while the store is open.
-    fn warn_unreadable_call(&self, id: &str) {
-        if self
-            .unreadable_operations
-            .first_sight(&format!("call:{id}"))
-        {
-            tracing::warn!(call = %id, "a stored operation call cannot be read, so it is left out");
-        }
+/// Warns that the call `id` cannot be read and is left out, by its id
+/// only, once while the store is open.
+fn warn_unreadable_call(store: &Store, id: &str) {
+    if store
+        .unreadable_operations
+        .first_sight(&format!("call:{id}"))
+    {
+        tracing::warn!(call = %id, "a stored operation call cannot be read, so it is left out");
     }
+}
 
-    /// The first [`MAX_CALL_RECORDS_SHOWN`] records of call `id`.
-    async fn shown_records(&self, id: OperationCallId) -> Result<Vec<RecordRef>, StoreError> {
-        let rows = sqlx::query(
-            "SELECT plugin_id, resource, item_id FROM operation_call_records \
-             WHERE call_id = ? ORDER BY ord LIMIT ?",
-        )
-        .bind(id.to_string())
-        .bind(i64::try_from(MAX_CALL_RECORDS_SHOWN).unwrap_or(20))
-        .fetch_all(self.state.reader())
-        .await?;
-        rows.iter()
-            .map(|row| {
-                Ok(RecordRef {
-                    plugin_id: row.try_get("plugin_id")?,
-                    resource: row.try_get("resource")?,
-                    id: row.try_get("item_id")?,
-                })
+/// The first [`MAX_CALL_RECORDS_SHOWN`] records of call `id`.
+async fn shown_records(store: &Store, id: OperationCallId) -> Result<Vec<RecordRef>, StoreError> {
+    let rows = sqlx::query(
+        "SELECT plugin_id, resource, item_id FROM operation_call_records \
+         WHERE call_id = ? ORDER BY ord LIMIT ?",
+    )
+    .bind(id.to_string())
+    .bind(i64::try_from(MAX_CALL_RECORDS_SHOWN).unwrap_or(20))
+    .fetch_all(store.state.reader())
+    .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(RecordRef {
+                plugin_id: row.try_get("plugin_id")?,
+                resource: row.try_get("resource")?,
+                id: row.try_get("item_id")?,
             })
-            .collect()
-    }
+        })
+        .collect()
+}
 
-    /// The ids of `(call id, id)` pairs that read, and how many did not. A call
-    /// whose id cannot be read still holds a place, so a caller counts it as
-    /// one that has not started; it is warned about by the call's id, once.
-    fn readable_ids<T: FromStr>(&self, pairs: &[(String, String)]) -> (Vec<T>, u32) {
-        let mut ids = Vec::with_capacity(pairs.len());
-        let mut unread: u32 = 0;
-        for (call_id, id) in pairs {
-            match id.parse() {
-                Ok(id) => ids.push(id),
-                Err(_) => {
-                    unread = unread.saturating_add(1);
-                    if self
-                        .unreadable_operations
-                        .first_sight(&format!("in-flight:{call_id}"))
-                    {
-                        tracing::warn!(call = %call_id, "the agent or intent of an automatic call cannot be read, so it counts as still starting");
-                    }
+/// The ids of `(call id, id)` pairs that read, and how many did not. A call
+/// whose id cannot be read still holds a place, so a caller counts it as
+/// one that has not started; it is warned about by the call's id, once.
+fn readable_ids<T: FromStr>(store: &Store, pairs: &[(String, String)]) -> (Vec<T>, u32) {
+    let mut ids = Vec::with_capacity(pairs.len());
+    let mut unread: u32 = 0;
+    for (call_id, id) in pairs {
+        match id.parse() {
+            Ok(id) => ids.push(id),
+            Err(_) => {
+                unread = unread.saturating_add(1);
+                if store
+                    .unreadable_operations
+                    .first_sight(&format!("in-flight:{call_id}"))
+                {
+                    tracing::warn!(call = %call_id, "the agent or intent of an automatic call cannot be read, so it counts as still starting");
                 }
             }
         }
-        (ids, unread)
     }
+    (ids, unread)
 }

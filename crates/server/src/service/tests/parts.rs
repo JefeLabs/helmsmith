@@ -12,7 +12,7 @@ use crate::events::DeltaItem;
 use crate::harness::{PartEvent, TodoChange};
 use crate::parts::bound::bound;
 use crate::parts::{close, fixtures};
-use crate::store::messages::{MessageRows, NewMessage};
+use crate::store::messages::{refuse_updates_of, MessageRows, NewMessage};
 
 fn part(event: PartEvent) -> HarnessEvent {
     HarnessEvent::Part(event)
@@ -986,7 +986,7 @@ async fn a_row_whose_close_fails_stays_open_and_the_rest_are_closed() {
     for id in ["toolu_1", "toolu_2", "toolu_3"] {
         planted.push(plant_open_call(&fx, agent.id, id).await);
     }
-    fx.store.refuse_updates_of(planted[1]).await;
+    refuse_updates_of(&fx.store, planted[1]).await;
     let (log, _capturing) = Log::capture();
     let closed = fx.svc.close_open_rows(agent.id, MessageId::new()).await;
     assert!(matches!(closed, Ok(2)), "{closed:?}");

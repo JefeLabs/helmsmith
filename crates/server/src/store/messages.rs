@@ -371,7 +371,7 @@ impl MessageRows for Store {
             open: false,
             mode,
         };
-        self.insert_row(agent_id, row).await
+        insert_row(self, agent_id, row).await
     }
 
     async fn insert_message(
@@ -388,7 +388,7 @@ impl MessageRows for Store {
             open: new.open,
             mode: None,
         };
-        self.insert_row(agent_id, row).await
+        insert_row(self, agent_id, row).await
     }
 
     async fn update_part(
@@ -589,62 +589,62 @@ impl MessageRows for Store {
     }
 }
 
-impl Store {
-    async fn insert_row(
-        &self,
-        agent_id: AgentId,
-        row: RowToStore<'_>,
-    ) -> Result<ChatMessage, StoreError> {
-        let mut tx = self.state.begin_write().await?;
-        let seq: i64 =
-            sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE agent_id = ?")
-                .bind(agent_id.to_string())
-                .fetch_one(&mut *tx)
-                .await?;
-        let stored = sqlx::query(concat!(
-            "INSERT INTO messages \
-             (id, agent_id, seq, role, text, created_at, mode, kind, part, open) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ",
-            columns!()
-        ))
-        .bind(row.id.to_string())
-        .bind(agent_id.to_string())
-        .bind(seq)
-        .bind(enum_to_str(&row.role)?)
-        .bind(row.text)
-        .bind(ts(Utc::now()))
-        .bind(row.mode.map(TurnMode::word))
-        .bind(row.kind.map(PartKind::as_str))
-        .bind(row.part)
-        .bind(row.open)
-        .fetch_one(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        message_from(&stored, Form::Folded)
-    }
+async fn insert_row(
+    store: &Store,
+    agent_id: AgentId,
+    row: RowToStore<'_>,
+) -> Result<ChatMessage, StoreError> {
+    let mut tx = store.state.begin_write().await?;
+    let seq: i64 =
+        sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE agent_id = ?")
+            .bind(agent_id.to_string())
+            .fetch_one(&mut *tx)
+            .await?;
+    let stored = sqlx::query(concat!(
+        "INSERT INTO messages \
+         (id, agent_id, seq, role, text, created_at, mode, kind, part, open) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ",
+        columns!()
+    ))
+    .bind(row.id.to_string())
+    .bind(agent_id.to_string())
+    .bind(seq)
+    .bind(enum_to_str(&row.role)?)
+    .bind(row.text)
+    .bind(ts(Utc::now()))
+    .bind(row.mode.map(TurnMode::word))
+    .bind(row.kind.map(PartKind::as_str))
+    .bind(row.part)
+    .bind(row.open)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    message_from(&stored, Form::Folded)
 }
 
+/// For a test of a close that fails: the database turns every change of
+/// the message `id` down, as it would with a full disk.
 #[cfg(test)]
-impl Store {
-    /// For a test of a close that fails: the database turns every change of
-    /// the message `id` down, as it would with a full disk.
-    pub(crate) async fn refuse_updates_of(&self, id: MessageId) {
-        // `id` is a message id the test made, never outside input.
-        let sql = sqlx::AssertSqlSafe(format!(
-            "CREATE TRIGGER refuse_message_updates BEFORE UPDATE ON messages WHEN OLD.id = '{id}' \
-             BEGIN SELECT RAISE(ABORT, 'refused for a test'); END"
-        ));
-        sqlx::query(sql).execute(self.state.writer()).await.unwrap();
-    }
+pub(crate) async fn refuse_updates_of(store: &Store, id: MessageId) {
+    // `id` is a message id the test made, never outside input.
+    let sql = sqlx::AssertSqlSafe(format!(
+        "CREATE TRIGGER refuse_message_updates BEFORE UPDATE ON messages WHEN OLD.id = '{id}' \
+         BEGIN SELECT RAISE(ABORT, 'refused for a test'); END"
+    ));
+    sqlx::query(sql)
+        .execute(store.state.writer())
+        .await
+        .unwrap();
+}
 
-    /// The part the message `id` holds, as stored.
-    pub(crate) async fn stored_part_of(&self, id: MessageId) -> Option<String> {
-        sqlx::query_scalar("SELECT part FROM messages WHERE id = ?")
-            .bind(id.to_string())
-            .fetch_one(self.state.reader())
-            .await
-            .unwrap()
-    }
+/// The part the message `id` holds, as stored.
+#[cfg(test)]
+pub(crate) async fn stored_part_of(store: &Store, id: MessageId) -> Option<String> {
+    sqlx::query_scalar("SELECT part FROM messages WHERE id = ?")
+        .bind(id.to_string())
+        .fetch_one(store.state.reader())
+        .await
+        .unwrap()
 }
 
 #[cfg(test)]

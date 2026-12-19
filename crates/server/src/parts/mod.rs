@@ -185,7 +185,7 @@ mod tests {
     use super::bound::{bound, text_item};
     use super::fixtures::{call, file_patch, link, notice};
     use super::*;
-    use crate::store::messages::NewMessage;
+    use crate::store::messages::{stored_part_of, NewMessage};
     use crate::store::tests::seeded;
 
     fn bash_with_status(status: ToolStatus) -> ToolCall {
@@ -399,7 +399,7 @@ mod tests {
         let row = whole_row(&store, agents[1], nonsense).await;
         assert_eq!((row.open, row.rev, row.part), (false, 1, None));
         assert_eq!(
-            store.stored_part_of(nonsense).await.as_deref(),
+            stored_part_of(&store, nonsense).await.as_deref(),
             Some(r#"{"nonsense":1}"#),
             "its part as stored"
         );

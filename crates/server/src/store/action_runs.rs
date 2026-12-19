@@ -268,7 +268,7 @@ impl ActionRunRows for Store {
     }
 
     async fn save_action_run_flushed(&self, run: &RunRecord) -> Result<(), StoreError> {
-        self.save_flushed_after(run, std::future::ready(())).await
+        save_flushed_after(self, run, std::future::ready(())).await
     }
 
     async fn save_action_runs(&self, runs: &[RunRecord]) -> Result<(), StoreError> {
@@ -386,31 +386,29 @@ impl ActionRunRows for Store {
     }
 }
 
-impl Store {
-    /// [`Self::save_action_run_flushed`], awaiting `after_switch` once the
-    /// writer is switched and before the save (a test stops there).
-    async fn save_flushed_after(
-        &self,
-        run: &RunRecord,
-        after_switch: impl std::future::Future<Output = ()>,
-    ) -> Result<(), StoreError> {
-        let row = Columns::of(run)?;
-        let mut writer = Switched::new(self.state.writer().acquire().await?);
-        let saved = match set_all(&mut writer, FLUSHED).await {
-            Ok(()) => {
-                after_switch.await;
-                update(&mut **writer, row).await
-            }
-            Err(e) => Err(e.into()),
-        };
-        match set_all(&mut writer, NOT_FLUSHED).await {
-            Ok(()) => writer.set_back(),
-            Err(e) => {
-                tracing::warn!("the state database's writer could not be set back after a flushed save, so it is closed: {e}");
-            }
+/// [`ActionRunRows::save_action_run_flushed`], awaiting `after_switch` once
+/// the writer is switched and before the save (a test stops there).
+async fn save_flushed_after(
+    store: &Store,
+    run: &RunRecord,
+    after_switch: impl std::future::Future<Output = ()>,
+) -> Result<(), StoreError> {
+    let row = Columns::of(run)?;
+    let mut writer = Switched::new(store.state.writer().acquire().await?);
+    let saved = match set_all(&mut writer, FLUSHED).await {
+        Ok(()) => {
+            after_switch.await;
+            update(&mut **writer, row).await
         }
-        saved
+        Err(e) => Err(e.into()),
+    };
+    match set_all(&mut writer, NOT_FLUSHED).await {
+        Ok(()) => writer.set_back(),
+        Err(e) => {
+            tracing::warn!("the state database's writer could not be set back after a flushed save, so it is closed: {e}");
+        }
     }
+    saved
 }
 
 /// The id a row holds, or `None` when it is not a run's id (edited by
@@ -2424,7 +2422,7 @@ mod tests {
         // dropped only after the signal.
         let deadline = std::time::Duration::from_secs(30);
         let (switched, signal) = tokio::sync::oneshot::channel();
-        let mut save = Box::pin(store.save_flushed_after(&run, async move {
+        let mut save = Box::pin(save_flushed_after(&store, &run, async move {
             let _ = switched.send(());
             std::future::pending::<()>().await;
         }));
