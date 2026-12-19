@@ -13,6 +13,7 @@ use crate::hosts::meta::{readable_meta_repo, ReadMeta};
 use crate::paths::write_turn_settings;
 use crate::programs::{ProgramService, Unusable};
 use crate::sandbox::{inside_clone, SandboxTurnEnd};
+use crate::store::agents::AgentRows;
 use crate::store::repos::RepoRows;
 use crate::store::{unit_of, NewMessage};
 use crate::working_copies::turn_folders;

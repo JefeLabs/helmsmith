@@ -39,6 +39,7 @@ use helmsmith_server::polish::MAX_SEED_BYTES;
 use helmsmith_server::programs::ProgramServiceHandle;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::limits::{LimitRows, RunKind};
 use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::Store;

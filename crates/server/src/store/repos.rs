@@ -268,6 +268,7 @@ mod tests {
     use helmsmith_protocol::agent::Repo;
     use helmsmith_protocol::intent::IntentState;
 
+    use super::super::agents::AgentRows;
     use super::super::tests::{agent, git, intent, repo, version};
     use super::*;
 

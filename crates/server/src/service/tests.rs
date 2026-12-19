@@ -27,6 +27,7 @@ use crate::harness::{
 use crate::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use crate::paths::UnitKey;
 use crate::secrets::AgentEnvSource;
+use crate::store::agents::AgentRows;
 use crate::store::limits::{LimitRows, RunKind, RunUsageRow};
 use crate::store::repos::RepoRows;
 use crate::test_log::Log;
@@ -816,7 +817,7 @@ async fn an_own_model_that_is_not_a_model_name_gives_the_runtime_s() {
         .await
         .unwrap();
     // Only a hand-edited row holds such a model: a PATCH refuses it.
-    let own = crate::store::AgentTurnSettings {
+    let own = crate::store::agents::AgentTurnSettings {
         model: Some("--zebra stripes".into()),
         effort: None,
     };

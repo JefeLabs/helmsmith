@@ -8,6 +8,7 @@ use super::sandboxes::{new_agent_sandbox, NewSandbox};
 use super::sets::PlanGit;
 use super::*;
 use crate::paths::repo_folder_name;
+use crate::store::agents::AgentRows;
 use crate::store::repos::RepoRows;
 
 impl AgentService {

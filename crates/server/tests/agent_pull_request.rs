@@ -25,6 +25,7 @@ use helmsmith_server::hosts::{
 };
 use helmsmith_server::plugins::{Origin, PluginManager};
 use helmsmith_server::service::ServiceError;
+use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::Store;
 use serde_json::json;
 use tempfile::TempDir;

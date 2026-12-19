@@ -18,6 +18,7 @@ use helmsmith_server::hosts::RepositoryError;
 use helmsmith_server::paths::Paths;
 use helmsmith_server::repo_coord::{CloneFailure, RepoCoordinator};
 use helmsmith_server::service::ServiceError;
+use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::Store;
 

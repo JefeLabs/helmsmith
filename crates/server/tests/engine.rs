@@ -21,8 +21,9 @@ use helmsmith_server::engine::lookup::{EngineFile, EngineLookup};
 use helmsmith_server::engine::{
     sweep_after_read, sweep_at_start, BuildEnd, ContainerEngine, SweepFailed, Swept,
 };
+use helmsmith_server::store::agents::{AgentRows, ContainerAgentIds};
 use helmsmith_server::store::repos::RepoRows;
-use helmsmith_server::store::{ContainerAgentIds, Store, StoreError};
+use helmsmith_server::store::{Store, StoreError};
 use helmsmith_test_support::FakeDocker;
 use std::collections::BTreeSet;
 use std::ffi::OsString;

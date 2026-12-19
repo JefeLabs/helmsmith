@@ -17,6 +17,7 @@ use helmsmith_protocol::ids::{AgentId, WorkSessionId, WorkingCopyId};
 use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 use helmsmith_server::copy_settings::{copy_local_settings, LocalCopy};
 use helmsmith_server::git::with_git_timeout;
+use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::NewCopy;
 use serde_json::json;
 

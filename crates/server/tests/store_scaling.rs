@@ -36,6 +36,7 @@ use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::{
     action_runs::ActionRunRows,
+    agents::AgentRows,
     limits::{LimitRows, RunKind, RunUsageRow},
     plugins::PluginRows,
     repos::RepoRows,

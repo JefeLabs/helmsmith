@@ -37,6 +37,7 @@ use helmsmith_server::sign_ins::rows::{agents_row, AgentsFacts};
 use helmsmith_server::sign_ins::{
     Checked, RowPlan, SignInError, SignInOptions, SignInService, SignInSources,
 };
+use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::{Store, StoreError};
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;

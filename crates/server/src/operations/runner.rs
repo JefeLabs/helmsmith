@@ -36,8 +36,9 @@ use crate::programs::{not_shown_to_polish, polishes, ProgramService, Use};
 use crate::repo_identity::source_repo_for;
 use crate::secrets::AgentEnv;
 use crate::service::{refusal_sentence, ServiceError, StartGate};
+use crate::store::agents::{AgentRows, AgentTurnSettings};
 use crate::store::repos::RepoRows;
-use crate::store::{AgentTurnSettings, StoreError};
+use crate::store::StoreError;
 
 /// The start of a failed call's reason; the agent service's sentence
 /// follows.

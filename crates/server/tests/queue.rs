@@ -49,6 +49,7 @@ use helmsmith_server::service::{
     AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError, SetBrief,
 };
 use helmsmith_server::sign_ins::assignment::{digest, under, Origin};
+use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::limits::{LimitRows, RunKind, RunUsageRow};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;

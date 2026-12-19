@@ -58,6 +58,7 @@ use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::{
     action_runs::{ActionRunRows, PlanToSend},
+    agents::AgentRows,
     plugins::{PluginConfig, PluginRows},
     Store,
 };

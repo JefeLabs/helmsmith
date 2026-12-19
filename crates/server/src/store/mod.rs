@@ -2,7 +2,7 @@
 //! usage runs reported, the plan's windows and plugin action runs.
 
 pub mod action_runs;
-mod agents;
+pub mod agents;
 mod feedback;
 mod intents;
 pub mod limits;
@@ -28,7 +28,6 @@ use sqlx::sqlite::{
 };
 use sqlx::{Row, SqlitePool};
 
-pub use agents::{AgentTurnSettings, ContainerAgentIds};
 pub use feedback::Submission;
 pub(crate) use messages::logged_word;
 pub use messages::{NewMessage, OpenPart};
@@ -394,6 +393,7 @@ impl Store {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use super::agents::{AgentRows, AgentTurnSettings};
     use super::intents::{origin_json, version_from_row};
     use super::limits::{LimitRows, RunKind};
     use super::plugins::{ItemsQuery, PluginRows, SyncState};

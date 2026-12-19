@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use helmsmith_protocol::agent::{Agent, AgentPatch, AgentProgram, AgentState, Delivery, Effort};
 use helmsmith_protocol::ids::AgentId;
@@ -147,7 +148,9 @@ pub struct AgentTurnSettings {
     pub effort: Option<Effort>,
 }
 
-impl Store {
+/// The store's agents.
+#[async_trait]
+pub trait AgentRows {
     /// Writes the agent's own model and thinking level (`None`: its
     /// program's default). Nothing happens for an agent that is not stored.
     ///
@@ -155,7 +158,200 @@ impl Store {
     ///
     /// Returns [`StoreError::Sqlx`] on a database failure and
     /// [`StoreError::Corrupt`] if the thinking level cannot be written.
-    pub async fn set_agent_turn_settings(
+    async fn set_agent_turn_settings(
+        &self,
+        id: AgentId,
+        settings: &AgentTurnSettings,
+    ) -> Result<(), StoreError>;
+
+    /// Writes the members `patch` names to the agent's own model and thinking
+    /// level (`null`: none, so the runtime's), keeps the others, and does so
+    /// in one statement and only to an agent that is not closed. So two
+    /// patches at once never undo each other's member, and a closed agent is
+    /// never written. Whether a row was written: `false` for an agent that is
+    /// closed or not stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on a database failure and
+    /// [`StoreError::Corrupt`] if the thinking level cannot be written.
+    async fn patch_agent_turn_settings(
+        &self,
+        id: AgentId,
+        patch: &AgentPatch,
+    ) -> Result<bool, StoreError>;
+
+    /// The agent's own model and thinking level; both `None` for an agent
+    /// that has none or is not stored. A thinking level this build does not
+    /// know reads as none.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on a database failure.
+    async fn agent_turn_settings(&self, id: AgentId) -> Result<AgentTurnSettings, StoreError>;
+
+    /// The programs in use: the default program, those of the open agents and
+    /// those of the intents not yet resolved (an intent with no program is the
+    /// default's). A spelling this build does not know is skipped.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    async fn programs_in_use(&self) -> Result<BTreeSet<AgentProgram>, StoreError>;
+
+    /// Inserts the agent row. The agent's own `model` and `effort` are not
+    /// written: only [`Store::patch_agent_turn_settings`] and
+    /// [`Store::set_agent_turn_settings`] write them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    async fn insert_agent(&self, agent: &Agent) -> Result<(), StoreError>;
+
+    /// Inserts the agent row together with its system prompt append, and its
+    /// session's row when it has a session, in one transaction. As in
+    /// [`Store::insert_agent`], the agent's own `model` and `effort` are not
+    /// written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure;
+    /// nothing is written then.
+    async fn insert_agent_with_append(
+        &self,
+        agent: &Agent,
+        system_prompt_append: Option<&str>,
+    ) -> Result<(), StoreError>;
+
+    /// The agent `id`, with its working copies.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn get_agent(&self, id: AgentId) -> Result<Option<Agent>, StoreError>;
+
+    /// The open agents, or every agent, with their working copies.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn list_agents(&self, include_closed: bool) -> Result<Vec<Agent>, StoreError>;
+
+    /// Keyset-paginated listing of agents ordered by `(created_at, id)`, with
+    /// their working copies.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn list_agents_page(
+        &self,
+        include_closed: bool,
+        after: Option<(DateTime<Utc>, AgentId)>,
+        limit: u32,
+    ) -> Result<Vec<Agent>, StoreError>;
+
+    /// The open host agents of `program`, oldest first. A container agent
+    /// is left out: its session lives in its own home volume, so a change of
+    /// this machine's sign-in folder never concerns it. A sandboxed agent is
+    /// left out too: its sign-in is a variable the tool carries and its
+    /// session is the tool's. Each with its working copies.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn open_agents_of(&self, program: AgentProgram) -> Result<Vec<Agent>, StoreError>;
+
+    /// Whether an open agent (`closed_at IS NULL`) is a container agent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on read failure.
+    async fn has_open_container_agent(&self) -> Result<bool, StoreError>;
+
+    /// Whether an open agent (`closed_at IS NULL`) is sandboxed by `kind`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on read failure.
+    async fn has_open_sandboxed_agent(&self, kind: SandboxKind) -> Result<bool, StoreError>;
+
+    /// The ids of the open agents whose sandbox is `kind`, as
+    /// [`Self::has_open_sandboxed_agent`] reads it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    async fn open_sandboxed_agent_ids(&self, kind: SandboxKind)
+        -> Result<Vec<AgentId>, StoreError>;
+
+    /// The container agents' ids: the open ones (any state, `Dead`
+    /// included) and the closed ones. One query on the reader.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    async fn container_agent_ids(&self) -> Result<ContainerAgentIds, StoreError>;
+
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    async fn update_agent_state(&self, id: AgentId, state: AgentState) -> Result<(), StoreError>;
+
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn set_harness_session(&self, id: AgentId, session: &str) -> Result<(), StoreError>;
+
+    /// Marks every agent stored as `Working` or `Quiet` as `Dead` and returns
+    /// how many changed. Run at daemon startup: such a turn belonged to a
+    /// previous process and died with it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    async fn mark_stale_running_agents_dead(&self) -> Result<u64, StoreError>;
+
+    /// Marks the agent closed at `at`. Closing an already-closed agent is a
+    /// no-op (the original `closed_at` is kept); an unknown id is also a no-op.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn close_agent(&self, id: AgentId, at: DateTime<Utc>) -> Result<(), StoreError>;
+
+    /// Sets the agent's `delivery_json`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    async fn set_agent_delivery(&self, id: AgentId, delivery: &Delivery) -> Result<(), StoreError>;
+
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn set_agent_system_prompt_append(
+        &self,
+        id: AgentId,
+        text: &str,
+    ) -> Result<(), StoreError>;
+
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn agent_system_prompt_append(&self, id: AgentId) -> Result<Option<String>, StoreError>;
+
+    /// The start copy of agent `id` (`agents.start_copy`); `None` for one
+    /// with none or not stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn agent_start_copy(&self, id: AgentId) -> Result<Option<String>, StoreError>;
+}
+
+#[async_trait]
+impl AgentRows for Store {
+    async fn set_agent_turn_settings(
         &self,
         id: AgentId,
         settings: &AgentTurnSettings,
@@ -170,18 +366,7 @@ impl Store {
         Ok(())
     }
 
-    /// Writes the members `patch` names to the agent's own model and thinking
-    /// level (`null`: none, so the runtime's), keeps the others, and does so
-    /// in one statement and only to an agent that is not closed. So two
-    /// patches at once never undo each other's member, and a closed agent is
-    /// never written. Whether a row was written: `false` for an agent that is
-    /// closed or not stored.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on a database failure and
-    /// [`StoreError::Corrupt`] if the thinking level cannot be written.
-    pub async fn patch_agent_turn_settings(
+    async fn patch_agent_turn_settings(
         &self,
         id: AgentId,
         patch: &AgentPatch,
@@ -208,14 +393,7 @@ impl Store {
         Ok(written > 0)
     }
 
-    /// The agent's own model and thinking level; both `None` for an agent
-    /// that has none or is not stored. A thinking level this build does not
-    /// know reads as none.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on a database failure.
-    pub async fn agent_turn_settings(&self, id: AgentId) -> Result<AgentTurnSettings, StoreError> {
+    async fn agent_turn_settings(&self, id: AgentId) -> Result<AgentTurnSettings, StoreError> {
         let row = sqlx::query("SELECT model, effort FROM agents WHERE id = ?")
             .bind(id.to_string())
             .fetch_optional(self.state.reader())
@@ -229,49 +407,8 @@ impl Store {
             effort: effort.and_then(|word| enum_from_str::<Effort>(&word).ok()),
         })
     }
-}
 
-/// Ids a statement binds at most: far under SQLite's limit on parameters.
-const FORGET_CHUNK: usize = 500;
-
-/// The statements behind [`Store::set_setting_forgetting_sessions`], on a
-/// connection that is in a transaction: one `UPDATE` for each chunk of at
-/// most [`FORGET_CHUNK`] ids, so the number of agents never reaches
-/// SQLite's limit on parameters. A container agent's session (in its own
-/// home volume) is never forgotten, whatever ids are given, and neither is a
-/// sandboxed agent's: its sign-in is a variable the tool carries and its
-/// session is the tool's, so a change of this machine's sign-in folder never
-/// concerns it. Returns how many sessions were forgotten.
-pub(super) async fn forget_in(
-    conn: &mut sqlx::SqliteConnection,
-    ids: &[AgentId],
-) -> Result<u64, StoreError> {
-    let mut forgotten = 0;
-    for chunk in ids.chunks(FORGET_CHUNK) {
-        let mut update = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-            "UPDATE agents SET harness_session_id = NULL \
-             WHERE harness_session_id IS NOT NULL AND closed_at IS NULL \
-             AND isolation <> 'container' AND sandbox_json IS NULL AND id IN (",
-        );
-        let mut each = update.separated(", ");
-        for id in chunk {
-            each.push_bind(id.to_string());
-        }
-        update.push(")");
-        forgotten += update.build().execute(&mut *conn).await?.rows_affected();
-    }
-    Ok(forgotten)
-}
-
-impl Store {
-    /// The programs in use: the default program, those of the open agents and
-    /// those of the intents not yet resolved (an intent with no program is the
-    /// default's). A spelling this build does not know is skipped.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn programs_in_use(&self) -> Result<BTreeSet<AgentProgram>, StoreError> {
+    async fn programs_in_use(&self) -> Result<BTreeSet<AgentProgram>, StoreError> {
         let mut programs = BTreeSet::from([self.agent_defaults().await?.program]);
         let open: Vec<String> =
             sqlx::query_scalar("SELECT DISTINCT program FROM agents WHERE closed_at IS NULL")
@@ -291,27 +428,11 @@ impl Store {
         Ok(programs)
     }
 
-    /// Inserts the agent row. The agent's own `model` and `effort` are not
-    /// written: only [`Store::patch_agent_turn_settings`] and
-    /// [`Store::set_agent_turn_settings`] write them.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn insert_agent(&self, agent: &Agent) -> Result<(), StoreError> {
+    async fn insert_agent(&self, agent: &Agent) -> Result<(), StoreError> {
         self.insert_agent_with_append(agent, None).await
     }
 
-    /// Inserts the agent row together with its system prompt append, and its
-    /// session's row when it has a session, in one transaction. As in
-    /// [`Store::insert_agent`], the agent's own `model` and `effort` are not
-    /// written.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure;
-    /// nothing is written then.
-    pub async fn insert_agent_with_append(
+    async fn insert_agent_with_append(
         &self,
         agent: &Agent,
         system_prompt_append: Option<&str>,
@@ -322,12 +443,7 @@ impl Store {
         Ok(())
     }
 
-    /// The agent `id`, with its working copies.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn get_agent(&self, id: AgentId) -> Result<Option<Agent>, StoreError> {
+    async fn get_agent(&self, id: AgentId) -> Result<Option<Agent>, StoreError> {
         let row = sqlx::query("SELECT * FROM agents WHERE id = ?")
             .bind(id.to_string())
             .fetch_optional(self.state.reader())
@@ -338,12 +454,7 @@ impl Store {
         }
     }
 
-    /// The open agents, or every agent, with their working copies.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn list_agents(&self, include_closed: bool) -> Result<Vec<Agent>, StoreError> {
+    async fn list_agents(&self, include_closed: bool) -> Result<Vec<Agent>, StoreError> {
         let sql = if include_closed {
             "SELECT * FROM agents ORDER BY created_at, id"
         } else {
@@ -354,13 +465,7 @@ impl Store {
         self.agents_with_copies(agents).await
     }
 
-    /// Keyset-paginated listing of agents ordered by `(created_at, id)`, with
-    /// their working copies.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn list_agents_page(
+    async fn list_agents_page(
         &self,
         include_closed: bool,
         after: Option<(DateTime<Utc>, AgentId)>,
@@ -405,16 +510,7 @@ impl Store {
         self.agents_with_copies(agents).await
     }
 
-    /// The open host agents of `program`, oldest first. A container agent
-    /// is left out: its session lives in its own home volume, so a change of
-    /// this machine's sign-in folder never concerns it. A sandboxed agent is
-    /// left out too: its sign-in is a variable the tool carries and its
-    /// session is the tool's. Each with its working copies.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn open_agents_of(&self, program: AgentProgram) -> Result<Vec<Agent>, StoreError> {
+    async fn open_agents_of(&self, program: AgentProgram) -> Result<Vec<Agent>, StoreError> {
         let rows = sqlx::query(
             "SELECT * FROM agents WHERE program = ? AND closed_at IS NULL \
              AND isolation <> 'container' AND sandbox_json IS NULL ORDER BY created_at, id",
@@ -426,6 +522,135 @@ impl Store {
         self.agents_with_copies(agents).await
     }
 
+    async fn has_open_container_agent(&self) -> Result<bool, StoreError> {
+        let exists: i64 = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM agents WHERE isolation = 'container' AND closed_at IS NULL)",
+        )
+        .fetch_one(self.state.reader())
+        .await?;
+        Ok(exists != 0)
+    }
+
+    async fn has_open_sandboxed_agent(&self, kind: SandboxKind) -> Result<bool, StoreError> {
+        let exists: i64 = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM agents WHERE closed_at IS NULL \
+             AND json_extract(sandbox_json, '$.provider') = ?)",
+        )
+        .bind(kind.word())
+        .fetch_one(self.state.reader())
+        .await?;
+        Ok(exists != 0)
+    }
+
+    async fn open_sandboxed_agent_ids(
+        &self,
+        kind: SandboxKind,
+    ) -> Result<Vec<AgentId>, StoreError> {
+        let ids: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM agents WHERE closed_at IS NULL \
+             AND json_extract(sandbox_json, '$.provider') = ? ORDER BY created_at, id",
+        )
+        .bind(kind.word())
+        .fetch_all(self.state.reader())
+        .await?;
+        ids.iter().map(|id| parse_id(id)).collect()
+    }
+
+    async fn container_agent_ids(&self) -> Result<ContainerAgentIds, StoreError> {
+        let rows: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT id, closed_at IS NOT NULL FROM agents WHERE isolation = 'container'",
+        )
+        .fetch_all(self.state.reader())
+        .await?;
+        let mut ids = ContainerAgentIds::default();
+        for (id, closed) in rows {
+            let id = parse_id(&id)?;
+            if closed {
+                ids.closed.push(id);
+            } else {
+                ids.open.push(id);
+            }
+        }
+        Ok(ids)
+    }
+
+    async fn update_agent_state(&self, id: AgentId, state: AgentState) -> Result<(), StoreError> {
+        sqlx::query("UPDATE agents SET state = ? WHERE id = ?")
+            .bind(enum_to_str(&state)?)
+            .bind(id.to_string())
+            .execute(self.state.writer())
+            .await?;
+        Ok(())
+    }
+
+    async fn set_harness_session(&self, id: AgentId, session: &str) -> Result<(), StoreError> {
+        sqlx::query("UPDATE agents SET harness_session_id = ? WHERE id = ?")
+            .bind(session)
+            .bind(id.to_string())
+            .execute(self.state.writer())
+            .await?;
+        Ok(())
+    }
+
+    async fn mark_stale_running_agents_dead(&self) -> Result<u64, StoreError> {
+        let res = sqlx::query("UPDATE agents SET state = ? WHERE state IN ('working', 'quiet')")
+            .bind(enum_to_str(&AgentState::Dead)?)
+            .execute(self.state.writer())
+            .await?;
+        Ok(res.rows_affected())
+    }
+
+    async fn close_agent(&self, id: AgentId, at: DateTime<Utc>) -> Result<(), StoreError> {
+        sqlx::query("UPDATE agents SET closed_at = ? WHERE id = ? AND closed_at IS NULL")
+            .bind(ts(at))
+            .bind(id.to_string())
+            .execute(self.state.writer())
+            .await?;
+        Ok(())
+    }
+
+    async fn set_agent_delivery(&self, id: AgentId, delivery: &Delivery) -> Result<(), StoreError> {
+        sqlx::query("UPDATE agents SET delivery_json = ? WHERE id = ?")
+            .bind(serde_json::to_string(delivery).map_err(corrupt)?)
+            .bind(id.to_string())
+            .execute(self.state.writer())
+            .await?;
+        Ok(())
+    }
+
+    async fn set_agent_system_prompt_append(
+        &self,
+        id: AgentId,
+        text: &str,
+    ) -> Result<(), StoreError> {
+        sqlx::query("UPDATE agents SET system_prompt_append = ? WHERE id = ?")
+            .bind(text)
+            .bind(id.to_string())
+            .execute(self.state.writer())
+            .await?;
+        Ok(())
+    }
+
+    async fn agent_system_prompt_append(&self, id: AgentId) -> Result<Option<String>, StoreError> {
+        let v: Option<Option<String>> =
+            sqlx::query_scalar("SELECT system_prompt_append FROM agents WHERE id = ?")
+                .bind(id.to_string())
+                .fetch_optional(self.state.reader())
+                .await?;
+        Ok(v.flatten())
+    }
+
+    async fn agent_start_copy(&self, id: AgentId) -> Result<Option<String>, StoreError> {
+        let v: Option<Option<String>> =
+            sqlx::query_scalar("SELECT start_copy FROM agents WHERE id = ?")
+                .bind(id.to_string())
+                .fetch_optional(self.state.reader())
+                .await?;
+        Ok(v.flatten())
+    }
+}
+
+impl Store {
     /// [`Self::set_setting`] and the forgetting of the CLI session of each
     /// open agent of `ids` in one transaction (in statements of at most 500
     /// ids): the setting is stored and the sessions are forgotten, or
@@ -453,202 +678,38 @@ impl Store {
         tx.commit().await?;
         Ok(())
     }
+}
 
-    /// Whether an open agent (`closed_at IS NULL`) is a container agent.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on read failure.
-    pub async fn has_open_container_agent(&self) -> Result<bool, StoreError> {
-        let exists: i64 = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM agents WHERE isolation = 'container' AND closed_at IS NULL)",
-        )
-        .fetch_one(self.state.reader())
-        .await?;
-        Ok(exists != 0)
-    }
+/// Ids a statement binds at most: far under SQLite's limit on parameters.
+const FORGET_CHUNK: usize = 500;
 
-    /// Whether an open agent (`closed_at IS NULL`) is sandboxed by `kind`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on read failure.
-    pub async fn has_open_sandboxed_agent(&self, kind: SandboxKind) -> Result<bool, StoreError> {
-        let exists: i64 = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM agents WHERE closed_at IS NULL \
-             AND json_extract(sandbox_json, '$.provider') = ?)",
-        )
-        .bind(kind.word())
-        .fetch_one(self.state.reader())
-        .await?;
-        Ok(exists != 0)
-    }
-
-    /// The ids of the open agents whose sandbox is `kind`, as
-    /// [`Self::has_open_sandboxed_agent`] reads it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn open_sandboxed_agent_ids(
-        &self,
-        kind: SandboxKind,
-    ) -> Result<Vec<AgentId>, StoreError> {
-        let ids: Vec<String> = sqlx::query_scalar(
-            "SELECT id FROM agents WHERE closed_at IS NULL \
-             AND json_extract(sandbox_json, '$.provider') = ? ORDER BY created_at, id",
-        )
-        .bind(kind.word())
-        .fetch_all(self.state.reader())
-        .await?;
-        ids.iter().map(|id| parse_id(id)).collect()
-    }
-
-    /// The container agents' ids: the open ones (any state, `Dead`
-    /// included) and the closed ones. One query on the reader.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn container_agent_ids(&self) -> Result<ContainerAgentIds, StoreError> {
-        let rows: Vec<(String, bool)> = sqlx::query_as(
-            "SELECT id, closed_at IS NOT NULL FROM agents WHERE isolation = 'container'",
-        )
-        .fetch_all(self.state.reader())
-        .await?;
-        let mut ids = ContainerAgentIds::default();
-        for (id, closed) in rows {
-            let id = parse_id(&id)?;
-            if closed {
-                ids.closed.push(id);
-            } else {
-                ids.open.push(id);
-            }
+/// The statements behind [`Store::set_setting_forgetting_sessions`], on a
+/// connection that is in a transaction: one `UPDATE` for each chunk of at
+/// most [`FORGET_CHUNK`] ids, so the number of agents never reaches
+/// SQLite's limit on parameters. A container agent's session (in its own
+/// home volume) is never forgotten, whatever ids are given, and neither is a
+/// sandboxed agent's: its sign-in is a variable the tool carries and its
+/// session is the tool's, so a change of this machine's sign-in folder never
+/// concerns it. Returns how many sessions were forgotten.
+pub(super) async fn forget_in(
+    conn: &mut sqlx::SqliteConnection,
+    ids: &[AgentId],
+) -> Result<u64, StoreError> {
+    let mut forgotten = 0;
+    for chunk in ids.chunks(FORGET_CHUNK) {
+        let mut update = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "UPDATE agents SET harness_session_id = NULL \
+             WHERE harness_session_id IS NOT NULL AND closed_at IS NULL \
+             AND isolation <> 'container' AND sandbox_json IS NULL AND id IN (",
+        );
+        let mut each = update.separated(", ");
+        for id in chunk {
+            each.push_bind(id.to_string());
         }
-        Ok(ids)
+        update.push(")");
+        forgotten += update.build().execute(&mut *conn).await?.rows_affected();
     }
-
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn update_agent_state(
-        &self,
-        id: AgentId,
-        state: AgentState,
-    ) -> Result<(), StoreError> {
-        sqlx::query("UPDATE agents SET state = ? WHERE id = ?")
-            .bind(enum_to_str(&state)?)
-            .bind(id.to_string())
-            .execute(self.state.writer())
-            .await?;
-        Ok(())
-    }
-
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn set_harness_session(&self, id: AgentId, session: &str) -> Result<(), StoreError> {
-        sqlx::query("UPDATE agents SET harness_session_id = ? WHERE id = ?")
-            .bind(session)
-            .bind(id.to_string())
-            .execute(self.state.writer())
-            .await?;
-        Ok(())
-    }
-
-    /// Marks every agent stored as `Working` or `Quiet` as `Dead` and returns
-    /// how many changed. Run at daemon startup: such a turn belonged to a
-    /// previous process and died with it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn mark_stale_running_agents_dead(&self) -> Result<u64, StoreError> {
-        let res = sqlx::query("UPDATE agents SET state = ? WHERE state IN ('working', 'quiet')")
-            .bind(enum_to_str(&AgentState::Dead)?)
-            .execute(self.state.writer())
-            .await?;
-        Ok(res.rows_affected())
-    }
-
-    /// Marks the agent closed at `at`. Closing an already-closed agent is a
-    /// no-op (the original `closed_at` is kept); an unknown id is also a no-op.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn close_agent(&self, id: AgentId, at: DateTime<Utc>) -> Result<(), StoreError> {
-        sqlx::query("UPDATE agents SET closed_at = ? WHERE id = ? AND closed_at IS NULL")
-            .bind(ts(at))
-            .bind(id.to_string())
-            .execute(self.state.writer())
-            .await?;
-        Ok(())
-    }
-
-    /// Sets the agent's `delivery_json`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn set_agent_delivery(
-        &self,
-        id: AgentId,
-        delivery: &Delivery,
-    ) -> Result<(), StoreError> {
-        sqlx::query("UPDATE agents SET delivery_json = ? WHERE id = ?")
-            .bind(serde_json::to_string(delivery).map_err(corrupt)?)
-            .bind(id.to_string())
-            .execute(self.state.writer())
-            .await?;
-        Ok(())
-    }
-
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn set_agent_system_prompt_append(
-        &self,
-        id: AgentId,
-        text: &str,
-    ) -> Result<(), StoreError> {
-        sqlx::query("UPDATE agents SET system_prompt_append = ? WHERE id = ?")
-            .bind(text)
-            .bind(id.to_string())
-            .execute(self.state.writer())
-            .await?;
-        Ok(())
-    }
-
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn agent_system_prompt_append(
-        &self,
-        id: AgentId,
-    ) -> Result<Option<String>, StoreError> {
-        let v: Option<Option<String>> =
-            sqlx::query_scalar("SELECT system_prompt_append FROM agents WHERE id = ?")
-                .bind(id.to_string())
-                .fetch_optional(self.state.reader())
-                .await?;
-        Ok(v.flatten())
-    }
-
-    /// The start copy of agent `id` (`agents.start_copy`); `None` for one
-    /// with none or not stored.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn agent_start_copy(&self, id: AgentId) -> Result<Option<String>, StoreError> {
-        let v: Option<Option<String>> =
-            sqlx::query_scalar("SELECT start_copy FROM agents WHERE id = ?")
-                .bind(id.to_string())
-                .fetch_optional(self.state.reader())
-                .await?;
-        Ok(v.flatten())
-    }
+    Ok(forgotten)
 }
 
 #[cfg(test)]

@@ -233,6 +233,7 @@ mod tests {
 
     use super::*;
     use crate::secrets::AgentEnv;
+    use crate::store::agents::AgentRows;
     use crate::store::sandbox_records::NewSandboxRecord;
     use crate::store::tests::seeded;
     use crate::store::Store;

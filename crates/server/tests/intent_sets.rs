@@ -15,6 +15,7 @@ use helmsmith_protocol::ids::{IntentId, RepoId};
 use helmsmith_protocol::intent::{CreateIntentRequest, IntentState, Phase, SeedInput};
 use helmsmith_server::copy_settings::LOCAL_SETTINGS;
 use helmsmith_server::paths::UnitKey;
+use helmsmith_server::store::agents::AgentRows;
 
 use common::logs::logs;
 use common::sets::{ignore_local_settings, write_file, ReadOnly, SetFx};

@@ -41,6 +41,7 @@ use crate::programs::{ProgramService, Unusable};
 use crate::secrets::{
     AgentEnv, AgentEnvSource, EnvRefusal, GitCredential, HeldGit, SecretsService, SkipFn,
 };
+use crate::store::agents::AgentRows;
 use crate::store::{Store, StoreError};
 
 /// The words the log says of a check's end.

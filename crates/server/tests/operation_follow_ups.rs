@@ -28,6 +28,7 @@ use helmsmith_protocol::prompt_operation::{
 use helmsmith_protocol::sandbox::SandboxKind;
 use helmsmith_server::operations::CallAnswer;
 use helmsmith_server::programs::Use;
+use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::limits::LimitRows;
 use helmsmith_server::store::Store;
 use operations_support::{

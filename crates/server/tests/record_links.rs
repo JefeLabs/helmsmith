@@ -22,6 +22,7 @@ use helmsmith_protocol::prompt_operation::{
     CallStarter, CallState, OperationCall, OperationOutcome,
 };
 use helmsmith_server::record_links::{links, LinkKeys, MAX_LINKS};
+use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::{NewCopy, Store};
 use sqlx::sqlite::SqliteConnectOptions;

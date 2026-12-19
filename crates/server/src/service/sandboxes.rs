@@ -39,6 +39,7 @@ use crate::sandbox::{
     SandboxedAgent, ToolRecord, Undelivered, CANNOT_ASK,
 };
 use crate::secrets::{AgentEnv, Masker};
+use crate::store::agents::AgentRows;
 use crate::store::repos::RepoRows;
 use crate::store::sandbox_records::{NewSandboxRecord, SandboxRecordRows};
 use crate::store::unit_of;

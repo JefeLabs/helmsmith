@@ -47,6 +47,7 @@ use helmsmith_server::sandbox::strands_box::StrandsBox;
 use helmsmith_server::sandbox::{SandboxAdapters, SANDBOX_STOP_GRACE};
 use helmsmith_server::secrets::{AgentEnvSource, GitCredential};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
+use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use semver::Version;

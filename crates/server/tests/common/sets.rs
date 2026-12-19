@@ -26,6 +26,7 @@ use helmsmith_server::intents::{IntentService, IntentServiceConfig, PolishRunner
 use helmsmith_server::paths::{Paths, UnitKey};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::{CopyRow, Store};
 use helmsmith_server::tasks::TaskScope;
 use tempfile::TempDir;

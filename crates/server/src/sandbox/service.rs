@@ -23,6 +23,7 @@ use super::{
     SandboxAdapter, SandboxAdapters, SandboxCode, SandboxRefusal, ToolAnswer, SANDBOX_CHECK_FOR,
 };
 use crate::plugins::{IsolationProvider, PluginManager};
+use crate::store::agents::AgentRows;
 use crate::store::Store;
 
 /// How long a tool's start sweep may take before it is dropped.

@@ -21,6 +21,7 @@ use helmsmith_protocol::agent::Isolation;
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::sandbox::{AgentSandbox, SandboxKind};
 use helmsmith_server::git::{installed_as_last_found, with_git_timeout};
+use helmsmith_server::store::agents::AgentRows;
 use rustix::fs::{Mode, OFlags};
 use serde_json::{json, Value};
 

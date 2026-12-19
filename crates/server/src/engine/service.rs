@@ -28,7 +28,8 @@ use super::image::{
     DOCKERFILE,
 };
 use super::lookup::{EngineFile, EngineLookup};
-use crate::store::{ContainerAgentIds, Store, StoreError};
+use crate::store::agents::{AgentRows, ContainerAgentIds};
+use crate::store::{Store, StoreError};
 
 /// The container engine of this daemon: the answer of its last check, kept,
 /// and whether anything wants it (an open container agent, or `container`

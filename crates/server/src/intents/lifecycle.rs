@@ -1,5 +1,6 @@
 use super::*;
 use crate::sandbox::settings::unplaced_refusal;
+use crate::store::agents::AgentRows;
 
 impl IntentService {
     pub async fn get(&self, id: IntentId) -> Result<Intent, IntentError> {

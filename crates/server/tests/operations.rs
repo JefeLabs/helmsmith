@@ -33,6 +33,7 @@ use helmsmith_server::operations::{
     OperationError, RecordsFile, STOPPED_BEFORE_INTENT, STOPPED_BEFORE_START,
 };
 use helmsmith_server::paths::Paths;
+use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::monitors::AlertsQuery;
 use helmsmith_server::store::plugins::PluginRows;
 use helmsmith_server::store::{Store, StoreError};

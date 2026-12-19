@@ -57,6 +57,7 @@ use helmsmith_server::sign_ins::{
     AgentSessions, AgentsBusy, QuietAgents, SignInError, SignInOptions, SignInService,
     SignInSources,
 };
+use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::program_holds::ProgramHoldRows;
 use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::Store;
