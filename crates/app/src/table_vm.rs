@@ -29,6 +29,7 @@ use helmsmith_protocol::plugin::{
 use helmsmith_protocol::text::hidden;
 use serde_json::{Map, Value};
 
+use crate::desktop_model::rail::{STATUS_ERROR_TOKEN, STATUS_WARN_TOKEN};
 use crate::desktop_model::times::age_text;
 use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 
@@ -509,8 +510,8 @@ pub fn child_cell(
 pub fn tone_token(tone: Option<&str>) -> &'static str {
     match tone {
         Some("ok") => "status-ok",
-        Some("warn") => "status-warn",
-        Some("error") => "status-error",
+        Some("warn") => STATUS_WARN_TOKEN,
+        Some("error") => STATUS_ERROR_TOKEN,
         Some("info") => "status-info",
         _ => MUTED,
     }

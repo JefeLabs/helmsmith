@@ -42,10 +42,16 @@ pub struct AlertMark {
     pub open: u32,
 }
 
-/// The theme token a level is drawn in: `status-warn` or `status-error`.
+/// The theme token of a warning, which a table's `warn` tone is drawn in too.
+pub const STATUS_WARN_TOKEN: &str = "status-warn";
+/// The theme token of an error, which a table's `error` tone is drawn in too.
+pub const STATUS_ERROR_TOKEN: &str = "status-error";
+
+/// The theme token a level is drawn in: [`STATUS_WARN_TOKEN`] or
+/// [`STATUS_ERROR_TOKEN`].
 pub fn level_token(level: AlertLevel) -> &'static str {
     match level {
-        AlertLevel::Warn => "status-warn",
-        AlertLevel::Alert => "status-error",
+        AlertLevel::Warn => STATUS_WARN_TOKEN,
+        AlertLevel::Alert => STATUS_ERROR_TOKEN,
     }
 }

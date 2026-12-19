@@ -379,14 +379,28 @@ impl Slots {
             tracing::debug!(slot = slot.0, "a slot was drawn after its shell was gone");
             return Vec::new();
         };
-        fillers
-            .get(&slot)
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-            .iter()
-            .flat_map(|filler| filler(context, window, cx))
-            .collect()
+        fill(
+            fillers.get(&slot).map(Vec::as_slice).unwrap_or_default(),
+            context,
+            window,
+            cx,
+        )
     }
+}
+
+/// What `fillers` put in their slot for `context`, concatenated in their
+/// order: the one way a slot is drawn, by [`Slots::render`] and
+/// [`Registry::render_slot`].
+fn fill(
+    fillers: &[Rc<SlotFiller>],
+    context: &SlotContext,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
+    fillers
+        .iter()
+        .flat_map(|filler| filler(context, window, cx))
+        .collect()
 }
 
 /// A feature that follows the daemon's events: `apply` is handed each event
@@ -898,10 +912,7 @@ impl Registry {
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<AnyElement> {
-        self.slot(slot)
-            .iter()
-            .flat_map(|filler| filler(context, window, cx))
-            .collect()
+        fill(self.slot(slot), context, window, cx)
     }
 
     /// The view the pane `id` is made by, if one is registered.

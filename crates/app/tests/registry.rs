@@ -11,16 +11,19 @@
 //! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{div, AppContext as _, IntoElement as _, TestAppContext};
+use helmsmith_app::desktop_model::rail::AlertMark;
 use helmsmith_app::registry::{
     ActionRoute, EventBatch, EventSubscriber, FeatureAction, FeatureId, FeatureRoutes, PaneId,
     RailEntry, Registry, SettingsEntry, SlotContext, SlotFiller, SlotId, Slots, ALERT_ACTIONS,
     ALERT_LINES, MONITOR_ACTIONS, MONITOR_LINES, RECORD_PANE_ACTIONS,
 };
 use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::monitor::AlertLevel;
 
 fn rail_entry(feature: &'static str, label: &'static str) -> RailEntry {
     RailEntry {
@@ -373,4 +376,19 @@ fn the_features_set_the_app_up_in_today_s_order() {
         .map(|(name, _)| *name)
         .collect();
     assert_eq!(names, ["agents", "settings", "intents", "feedback"]);
+}
+
+#[gpui_kit::test]
+fn the_rail_s_marks_are_what_the_registered_hook_gives(cx: &mut TestAppContext) {
+    let mut registry = Registry::default();
+    assert!(registry.rail_marks().is_none(), "marks before any hook");
+    let mark = AlertMark {
+        level: AlertLevel::Alert,
+        open: 2,
+    };
+    let given = HashMap::from([("github:issues".to_owned(), mark)]);
+    let hooked = given.clone();
+    registry.on_rail_marks(Box::new(move |_| hooked.clone()));
+    let marks = cx.update(|cx| registry.rail_marks().map(|marks| marks(cx)));
+    assert_eq!(marks, Some(given));
 }
