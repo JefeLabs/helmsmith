@@ -5,8 +5,8 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use crate::child_env::box_process_env;
-use crate::sandbox::routes::{box_sets_itself, BOX_ENV_ALLOWLIST};
+use helmsmith_contracts::isolation::routes::{box_sets_itself, BOX_ENV_ALLOWLIST};
+use helmsmith_kernel::child_env::box_process_env;
 
 /// Set on every box call, whatever the binding says.
 pub const BOX_TELEMETRY_OFF: [(&str, &str); 2] = [("BOX_TELEMETRY", "0"), ("DO_NOT_TRACK", "1")];

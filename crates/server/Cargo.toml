@@ -69,6 +69,7 @@ log = "0.4"
 # The isolation providers' adapters, for the tests that run them against the
 # daemon's services (the runtime builds them in).
 helmsmith-isolation-docker-sandboxes.workspace = true
+helmsmith-isolation-strands-box.workspace = true
 helmsmith-plugin-fixture.workspace = true
 helmsmith-plugin-github.workspace = true
 helmsmith-plugin-protocol = { workspace = true, features = ["test-util"] }

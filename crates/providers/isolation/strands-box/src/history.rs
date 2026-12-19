@@ -15,8 +15,10 @@ use super::env::{BoxConfig, BoxEnv};
 use super::profile::{is_profile_name, profile_name};
 use super::runner::{call_box, BoxCall, BoxCallError, BOX_CALL_FOR};
 use super::turn::is_box_id;
-use crate::sandbox::record::{RECORD_MAX_BYTES, RECORD_READ_FOR};
-use crate::sandbox::{AfterTurn, RecordEntry, SandboxRun, ToolRecord, SANDBOX_STOP_GRACE};
+use helmsmith_contracts::isolation::record::{RECORD_MAX_BYTES, RECORD_READ_FOR};
+use helmsmith_contracts::isolation::{
+    AfterTurn, RecordEntry, SandboxRun, ToolRecord, SANDBOX_STOP_GRACE,
+};
 
 /// The most of box's stdout a clean keeps: it says one line.
 const CLEAN_OUT_MAX: usize = 64 * 1024;

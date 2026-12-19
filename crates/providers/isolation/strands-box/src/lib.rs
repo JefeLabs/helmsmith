@@ -6,7 +6,7 @@
 //! adapter that puts them together.
 //!
 //! A value never reaches `box`'s arguments or its log: a call is given its
-//! environment by [`crate::child_env::set_sandbox_env`] and nothing of the
+//! environment by [`helmsmith_kernel::child_env::set_sandbox_env`] and nothing of the
 //! daemon's own beyond a short allowlist.
 
 pub mod check;
@@ -36,7 +36,7 @@ use self::rewrite::{edit_profile, prepare_turn, profile_file};
 use self::runner::BOX_CALL_FOR;
 use self::sweep::sweep_box;
 use self::turn::{run_args, BoxSorter};
-use super::{
+use helmsmith_contracts::isolation::{
     could_not_set_up, AfterTurn, SandboxAdapter, SandboxRefusal, SandboxRun, SandboxStop,
     SandboxTurnEnd, SandboxedAgent, Spawn, StderrSorter, ToolAnswer, SANDBOX_STOP_GRACE,
 };

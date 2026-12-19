@@ -9,7 +9,7 @@ use helmsmith_protocol::sandbox::SandboxState;
 
 use super::env::{BoxConfig, BoxEnv};
 use super::runner::{call_box, BoxCall};
-use crate::sandbox::{ToolAnswer, SANDBOX_CHECK_FOR};
+use helmsmith_contracts::isolation::{ToolAnswer, SANDBOX_CHECK_FOR};
 
 /// The most bytes of the version line that are read.
 const VERSION_MAX: usize = 4096;

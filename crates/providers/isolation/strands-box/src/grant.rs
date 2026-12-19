@@ -14,8 +14,10 @@ use helmsmith_protocol::agent::Isolation;
 use toml_edit::{Array, DocumentMut, Item, Table, TableLike};
 
 use super::rewrite::RewriteError;
-use crate::git;
-use crate::sandbox::{could_not_set_up, grant_folder, CopyGrant, SandboxRefusal, SandboxedAgent};
+use helmsmith_contracts::isolation::{
+    could_not_set_up, grant_folder, CopyGrant, SandboxRefusal, SandboxedAgent,
+};
+use helmsmith_kernel::git;
 
 /// The folders box is given for a worktree agent's git folder.
 #[derive(Debug, Clone, PartialEq, Eq)]

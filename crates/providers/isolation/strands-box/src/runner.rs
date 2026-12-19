@@ -2,7 +2,7 @@
 //! process group is killed, and a limit on what it may say.
 //!
 //! A value reaches `box` only through its environment, set by
-//! [`crate::child_env::set_sandbox_env`]; the arguments name it. Nothing
+//! [`helmsmith_kernel::child_env::set_sandbox_env`]; the arguments name it. Nothing
 //! here prints what box said: its stderr names host paths and grants.
 
 use std::ffi::OsString;
@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-use crate::child_env::{set_sandbox_env, GroupKiller};
-use crate::process::command;
+use helmsmith_kernel::child_env::{set_sandbox_env, GroupKiller};
+use helmsmith_kernel::process::command;
 
 /// The time a box call other than a turn has.
 pub const BOX_CALL_FOR: Duration = Duration::from_secs(30);

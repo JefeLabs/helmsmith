@@ -4211,6 +4211,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-isolation-strands-box"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "helmsmith-contracts",
+ "helmsmith-kernel",
+ "helmsmith-protocol",
+ "semver",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml_edit 0.25.21+spec-1.1.0",
+ "tracing",
+]
+
+[[package]]
 name = "helmsmith-kernel"
 version = "0.1.0"
 dependencies = [
@@ -4397,6 +4413,7 @@ dependencies = [
  "futures",
  "helmsmith-client",
  "helmsmith-isolation-docker-sandboxes",
+ "helmsmith-isolation-strands-box",
  "helmsmith-plugin-host",
  "helmsmith-protocol",
  "helmsmith-server",
@@ -4431,6 +4448,7 @@ dependencies = [
  "helmsmith-client",
  "helmsmith-contracts",
  "helmsmith-isolation-docker-sandboxes",
+ "helmsmith-isolation-strands-box",
  "helmsmith-kernel",
  "helmsmith-plugin-fixture",
  "helmsmith-plugin-github",

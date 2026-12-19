@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use helmsmith_isolation_strands_box::StrandsBox;
 use helmsmith_plugin_host::{
     CommandFinder, CommandOverride, CommandState, OverrideTo, Secret, StaticSecrets,
 };
@@ -43,7 +44,6 @@ use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::sandbox::fake::FakeSandbox;
 use helmsmith_server::sandbox::machine::Machine;
 use helmsmith_server::sandbox::service::{SandboxConfig, SandboxService};
-use helmsmith_server::sandbox::strands_box::StrandsBox;
 use helmsmith_server::sandbox::{SandboxAdapters, SANDBOX_STOP_GRACE};
 use helmsmith_server::secrets::{AgentEnvSource, GitCredential};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
@@ -58,24 +58,20 @@ use tokio::sync::broadcast;
 
 use common::sandbox::STRANDS_BOX_MANIFEST;
 use common::sets::{ignore_local_settings, write_file};
-use helmsmith_server::sandbox::routes::{InjectRoute, RouteTable};
-use helmsmith_server::sandbox::strands_box::check::check_box;
-use helmsmith_server::sandbox::strands_box::env::{BoxConfig, BoxEnv};
-use helmsmith_server::sandbox::strands_box::grant::grant_of;
-use helmsmith_server::sandbox::strands_box::history::{
+use helmsmith_isolation_strands_box::check::check_box;
+use helmsmith_isolation_strands_box::env::{BoxConfig, BoxEnv};
+use helmsmith_isolation_strands_box::grant::grant_of;
+use helmsmith_isolation_strands_box::history::{
     after_box_turn, clean_box, clean_box_again, CleanEnd, CLEAN_AGAIN_AFTER,
 };
-use helmsmith_server::sandbox::strands_box::profile::{
+use helmsmith_isolation_strands_box::profile::{
     create_args, create_profile, delete_args, delete_profile, profile_name,
 };
-use helmsmith_server::sandbox::strands_box::rewrite::prepare_turn;
-use helmsmith_server::sandbox::strands_box::runner::{
-    call_box, BoxCall, BoxCallError, BOX_CALL_FOR,
-};
-use helmsmith_server::sandbox::strands_box::sweep::{
-    clean_all_args, clean_profile_args, sweep_box,
-};
-use helmsmith_server::sandbox::strands_box::turn::BoxSorter;
+use helmsmith_isolation_strands_box::rewrite::prepare_turn;
+use helmsmith_isolation_strands_box::runner::{call_box, BoxCall, BoxCallError, BOX_CALL_FOR};
+use helmsmith_isolation_strands_box::sweep::{clean_all_args, clean_profile_args, sweep_box};
+use helmsmith_isolation_strands_box::turn::BoxSorter;
+use helmsmith_server::sandbox::routes::{InjectRoute, RouteTable};
 use helmsmith_server::sandbox::{
     AdapterWords, MadeWith, SandboxAdapter, SandboxCode, SandboxRun, SandboxedAgent, StderrLine,
     StderrSorter, ToolRecord,

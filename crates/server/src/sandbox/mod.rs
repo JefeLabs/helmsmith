@@ -6,7 +6,6 @@ pub mod machine;
 pub mod record_store;
 pub mod service;
 pub mod settings;
-pub mod strands_box;
 
 // The seam itself, with `record`, `routes` and (for tests) `fake`.
 pub use helmsmith_contracts::isolation::*;

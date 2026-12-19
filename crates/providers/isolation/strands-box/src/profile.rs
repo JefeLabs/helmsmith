@@ -18,8 +18,10 @@ use tokio::io::AsyncReadExt;
 use super::check::private_folders;
 use super::env::{BoxConfig, BoxEnv};
 use super::runner::{call_box, BoxCall, BoxCallError, BoxOutput, BOX_CALL_FOR};
-use crate::paths::home_as_tilde;
-use crate::sandbox::{could_not_set_up, SandboxCode, SandboxRefusal, SandboxedAgent};
+use helmsmith_contracts::isolation::{
+    could_not_set_up, SandboxCode, SandboxRefusal, SandboxedAgent,
+};
+use helmsmith_kernel::paths::home_as_tilde;
 
 /// Said when the agent's folder is one box would refuse.
 pub const FOLDER_REFUSED: &str = "Strands Box cannot guard a folder under /tmp or the home folder itself. Move the repository, or choose no sandbox.";
@@ -568,7 +570,7 @@ mod tests {
         );
         assert_eq!(
             setup_failed("", None, home).code,
-            crate::sandbox::SandboxCode::SetupFailed
+            helmsmith_contracts::isolation::SandboxCode::SetupFailed
         );
     }
 

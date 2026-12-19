@@ -12,7 +12,7 @@ use std::sync::Arc;
 use helmsmith_protocol::ids::AgentId;
 
 use super::profile::{box_line_text, profile_name};
-use crate::sandbox::{SandboxRun, StderrLine, StderrSorter};
+use helmsmith_contracts::isolation::{SandboxRun, StderrLine, StderrSorter};
 
 /// The longest sentence a failure takes from box's error line.
 const SENTENCE_MAX: usize = 300;

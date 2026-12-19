@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 
 use helmsmith_isolation_docker_sandboxes::env::{SbxConfig, SbxEnv};
 use helmsmith_isolation_docker_sandboxes::DockerSandboxes;
+use helmsmith_isolation_strands_box::env::BoxConfig;
+use helmsmith_isolation_strands_box::StrandsBox;
 use helmsmith_plugin_host::{CommandFinder, CommandOverride, MiseInstaller, WasmEngine};
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion, TlsEndpoint, LISTEN_IN_USE};
@@ -61,8 +63,6 @@ use helmsmith_server::sandbox::lookup::sandbox_dirs;
 use helmsmith_server::sandbox::machine::Machine;
 use helmsmith_server::sandbox::record_store::spawn_pruning;
 use helmsmith_server::sandbox::service::{sweep_sandboxes_at_start, SandboxConfig};
-use helmsmith_server::sandbox::strands_box::env::BoxConfig;
-use helmsmith_server::sandbox::strands_box::StrandsBox;
 use helmsmith_server::sandbox::{SandboxAdapters, SandboxService, NO_SANDBOX_LOOKUP};
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};

@@ -14,8 +14,8 @@ use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table, TableLike, 
 
 use super::grant::{make_ref_folders, table_in, turn_ref_folders};
 use super::profile::{model_pack, profile_name};
-use crate::sandbox::routes::InjectRoute;
-use crate::sandbox::{could_not_set_up, SandboxRefusal, SandboxRun};
+use helmsmith_contracts::isolation::routes::InjectRoute;
+use helmsmith_contracts::isolation::{could_not_set_up, SandboxRefusal, SandboxRun};
 
 /// The key of the profile's packs, a top-level array.
 pub const PACKS_KEY: &str = "packs";

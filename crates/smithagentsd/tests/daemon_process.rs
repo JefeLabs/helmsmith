@@ -1760,7 +1760,7 @@ fn idle_agent(
 /// shows of these answers.
 #[tokio::test]
 async fn a_mode_the_agent_cannot_run_is_refused_with_the_daemon_s_sentence() {
-    use helmsmith_server::sandbox::strands_box::profile::profile_name;
+    use helmsmith_isolation_strands_box::profile::profile_name;
 
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
