@@ -628,7 +628,7 @@ fn the_time_passed_is_drawn_each_second_from_the_start(cx: &mut TestAppContext) 
 
     // Each second of GPUI's clock notifies the page, with no frame drawn
     // by the test.
-    let page = root.read_with(cx, |root, _| root.page().clone());
+    let page = common::page::start_page(cx, &root);
     let notified = Rc::new(Cell::new(0));
     let count = notified.clone();
     let _watch = cx.update(|cx| cx.observe(&page, move |_, _| count.set(count.get() + 1)));
@@ -719,7 +719,7 @@ fn a_check_refused_is_said_above_the_cards_until_the_one_under_way_ends(cx: &mut
     });
 
     // A second check from the page, as a menu left open over it would ask.
-    let page = root.read_with(cx, |root, _| root.page().clone());
+    let page = common::page::start_page(cx, &root);
     page.update(cx, |_, cx| {
         cx.emit(PageEvent::Check(CheckTarget::Listed {
             workspace: studio(),
@@ -1132,7 +1132,7 @@ fn run_steps(
 /// Says [`PageEvent::Ask`] for the runtime of Workspace `id`, as a menu
 /// left open over the page would.
 fn emit_ask(cx: &mut TestAppContext, root: &Entity<AppRoot>, id: &WorkspaceId, kind: InstallKind) {
-    let page = root.read_with(cx, |root, _| root.page().clone());
+    let page = common::page::start_page(cx, root);
     page.update(cx, |_, cx| {
         cx.emit(PageEvent::Ask {
             workspace: id.clone(),
@@ -2839,7 +2839,7 @@ fn not_followed() -> String {
 /// Says [`PageEvent::CancelCopy`], as a click of Cancel that was on its way
 /// when the button went would.
 fn emit_cancel(cx: &mut TestAppContext, root: &Entity<AppRoot>) {
-    let page = root.read_with(cx, |root, _| root.page().clone());
+    let page = common::page::start_page(cx, root);
     page.update(cx, |_, cx| cx.emit(PageEvent::CancelCopy));
     cx.run_until_parked();
 }
@@ -3006,7 +3006,7 @@ fn a_copy_with_nothing_to_copy_never_offers_cancel(cx: &mut TestAppContext) {
         bundles: daemons_with_bundle(&home),
         expected: this(),
     };
-    let page = root.read_with(cx, |root, _| root.page().clone());
+    let page = common::page::start_page(cx, &root);
     let now = cx.executor().now();
     let mut vm = steps_vm(InstallKind::Upgrade, "build box", false);
     let mut show = |cx: &mut TestAppContext, event: InstallEvent| {
@@ -3747,7 +3747,7 @@ fn create_with_another_machine_chosen_waits_for_an_operation_under_way(cx: &mut 
     // A create for another machine that reaches the root all the same (the
     // form never sends one now) is saved and opened as built, and asks
     // nothing: the page says why.
-    let page = root.read_with(cx, |root, _| root.page().clone());
+    let page = common::page::start_page(cx, &root);
     let mut far = studio_place(cx, &root);
     far.destination = Destination::parse("dev@far.example").unwrap();
     page.update(cx, |_, cx| {
@@ -4372,7 +4372,7 @@ fn reading_the_log_is_one_operation_and_needs_no_lock(cx: &mut TestAppContext) {
         show_log(cx, window, &root, &studio()),
         Err(ONE_OPERATION_TEXT.into())
     );
-    let page = root.read_with(cx, |root, _| root.page().clone());
+    let page = common::page::start_page(cx, &root);
     page.update(cx, |_, cx| {
         cx.emit(PageEvent::ShowLog {
             workspace: studio(),

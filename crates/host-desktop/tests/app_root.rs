@@ -4157,7 +4157,7 @@ fn removing_the_workspace_being_edited_closes_its_form(cx: &mut TestAppContext) 
     let TwoOpened { window, root, .. } = open_listed(cx, &home);
     activate(cx, window);
     press(cx, window, "cmd-shift-o");
-    let page = root.read_with(cx, |root, _| root.page().clone());
+    let page = common::page::start_page(cx, &root);
     let lab_runtime = first_runtime(cx, &root, &lab);
 
     // Studio's Rename form, then the Edit form of Lab's runtime, each with
@@ -8746,7 +8746,7 @@ fn a_form_whose_workspace_or_runtime_leaves_the_list_closes(cx: &mut TestAppCont
     activate(cx, window);
     let before = root.read_with(cx, |root, _| root.list().clone());
     press(cx, window, "cmd-shift-o");
-    let page = root.read_with(cx, |root, _| root.page().clone());
+    let page = common::page::start_page(cx, &root);
     // Gives the page the cards of the list of `workspaces`, local first.
     let give = |cx: &mut TestAppContext, workspaces: Value| {
         let other = tempfile::tempdir().unwrap();

@@ -21,7 +21,7 @@ use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::views::banner::BANNER_ID;
 use helmsmith_app::views::status_bar::STATUS_MESSAGE_ID;
-use helmsmith_app::views::workspaces::runtime_menu_id;
+use helmsmith_app::views::workspaces::{runtime_menu_id, WorkspacesPage};
 use helmsmith_app::workspaces::{WorkspaceId, WORKSPACES_FILE};
 use helmsmith_center_host::RecordingHost;
 use serde_json::Value;
@@ -312,6 +312,16 @@ pub fn open_id(cx: &mut TestAppContext, root: &Entity<AppRoot>) -> WorkspaceId {
 /// The open shell's state.
 pub fn shell_state(cx: &mut TestAppContext, root: &Entity<AppRoot>) -> Entity<ShellState> {
     root.read_with(cx, |root, cx| root.shell().read(cx).state().clone())
+}
+
+/// The root's start page, as the Workspaces feature's own view: any other
+/// view there fails the test.
+pub fn start_page(cx: &mut TestAppContext, root: &Entity<AppRoot>) -> Entity<WorkspacesPage> {
+    root.read_with(cx, |root, _| {
+        root.start_page()
+            .downcast::<WorkspacesPage>()
+            .unwrap_or_else(|_| panic!("the start page is not the Workspaces page"))
+    })
 }
 
 /// The open shell.

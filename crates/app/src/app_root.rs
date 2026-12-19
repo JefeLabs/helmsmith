@@ -99,7 +99,7 @@ use futures::FutureExt as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, rems, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
+    div, rems, AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, Styled as _,
     Subscription, WeakFocusHandle, Window,
 };
@@ -538,6 +538,11 @@ impl AppRoot {
     /// The start page.
     pub fn page(&self) -> &Entity<WorkspacesPage> {
         &self.page
+    }
+
+    /// The start page's view, as the root draws it.
+    pub fn start_page(&self) -> AnyView {
+        self.page.clone().into()
     }
 
     /// How the root reaches another machine.

@@ -506,7 +506,7 @@ const OTHER: &str = "3b1f6e0a-2c4d-4e8a-9f10-6a7b8c9d0e21";
 
 /// Says `event` on the page, as the page does.
 fn emit(cx: &mut TestAppContext, root: &Entity<AppRoot>, event: PageEvent) {
-    let page = root.read_with(cx, |root, _| root.page().clone());
+    let page = common::page::start_page(cx, root);
     page.update(cx, |_, cx| cx.emit(event));
 }
 
@@ -814,7 +814,7 @@ fn a_second_submit_while_the_form_is_saving_queues_nothing(cx: &mut TestAppConte
     let home = dir.path().to_owned();
     let (window, root, worker) = open_studio(cx, &home, studio_list(laptop(), Value::Null));
 
-    let page = root.read_with(cx, |root, _| root.page().clone());
+    let page = common::page::start_page(cx, &root);
     cx.update_window(window.into(), |_, window, cx| {
         page.update(cx, |page, cx| {
             page.open_rename(&studio(), "Studio", "Studio", window, cx)
@@ -880,7 +880,7 @@ fn send_rename_from_the_form(
     root: &Entity<AppRoot>,
     name: &str,
 ) {
-    let page = root.read_with(cx, |root, _| root.page().clone());
+    let page = common::page::start_page(cx, root);
     cx.update_window(window.into(), |_, window, cx| {
         page.update(cx, |page, cx| {
             page.open_rename(&studio(), "Studio", "Studio", window, cx)
@@ -933,7 +933,7 @@ fn a_saving_form_survives_the_page_being_hidden_and_is_answered(cx: &mut TestApp
     assert_eq!(label(cx, window, SAVE_ID), "Saving…", "still saving");
 
     // Another form is refused while it saves.
-    let page = root.read_with(cx, |root, _| root.page().clone());
+    let page = common::page::start_page(cx, &root);
     cx.update_window(window.into(), |_, window, cx| {
         page.update(cx, |page, cx| page.open_form(window, cx))
     })

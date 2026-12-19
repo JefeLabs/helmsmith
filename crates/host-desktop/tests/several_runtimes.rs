@@ -2779,7 +2779,7 @@ fn a_name_the_form_would_have_refused_is_refused_under_the_name_by_the_root(
     // never sends one) adds nothing, and the name's own refusal shows under
     // the name.
     add_form(cx, window, &lab());
-    let page = root.read_with(cx, |root, _| root.page().clone());
+    let page = common::page::start_page(cx, &root);
     page.update(cx, |_, cx| {
         cx.emit(PageEvent::AddRuntime {
             workspace: lab(),
