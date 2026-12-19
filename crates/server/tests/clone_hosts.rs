@@ -351,6 +351,7 @@ impl Cloning {
             ),
         )
         .await
+        .map_err(ServiceError::from)
     }
 }
 

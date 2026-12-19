@@ -53,7 +53,7 @@ impl AgentService {
         path: &Path,
         choice: AddSourceControl,
     ) -> Result<Repo, ServiceError> {
-        self.inner.repo_coord.add_repo(path, choice).await
+        Ok(self.inner.repo_coord.add_repo(path, choice).await?)
     }
 
     /// Turns source control on (`on`) or off for repository `id`, and
@@ -74,6 +74,6 @@ impl AgentService {
     /// ([`crate::feedback::FeedbackService::clear_plain_meta_repo`]). The
     /// worktrees and branches of closed agents stay.
     pub async fn set_source_control(&self, id: RepoId, on: bool) -> Result<Repo, ServiceError> {
-        self.inner.repo_coord.set_source_control(id, on).await
+        Ok(self.inner.repo_coord.set_source_control(id, on).await?)
     }
 }

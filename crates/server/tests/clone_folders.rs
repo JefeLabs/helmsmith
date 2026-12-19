@@ -14,6 +14,7 @@ use helmsmith_protocol::palette::AgentColor;
 use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 use helmsmith_server::git::with_git_program;
 use helmsmith_server::hosts::git_clone::CloneError;
+use helmsmith_server::hosts::RepositoryError;
 use helmsmith_server::paths::Paths;
 use helmsmith_server::repo_coord::{CloneFailure, RepoCoordinator};
 use helmsmith_server::service::ServiceError;
@@ -58,7 +59,9 @@ impl Fx {
     /// The folder `<root>/<name>` added as `choice`, through the world's stand-in.
     async fn add(&self, name: &str, choice: AddSourceControl) -> Result<Repo, ServiceError> {
         let path = self.w.path(name);
-        with_git_program(self.w.git.clone(), self.coord.add_repo(&path, choice)).await
+        with_git_program(self.w.git.clone(), self.coord.add_repo(&path, choice))
+            .await
+            .map_err(ServiceError::from)
     }
 }
 
@@ -75,7 +78,7 @@ impl Drop for Release<'_> {
 /// The code of a clone refused with a service error; a panic on anything else.
 fn clone_code(result: Result<Repo, CloneFailure>) -> &'static str {
     match result {
-        Err(CloneFailure::Service(e)) => e.status_and_code().1,
+        Err(CloneFailure::Service(e)) => ServiceError::from(e).status_and_code().1,
         other => panic!("not a service refusal: {other:?}"),
     }
 }
@@ -203,7 +206,7 @@ async fn while_a_clone_runs_every_add_and_switch_around_it_is_clone_in_progress(
             panic!("the switch was not refused");
         };
         assert_eq!(
-            refused.status_and_code(),
+            ServiceError::from(refused).status_and_code(),
             (StatusCode::CONFLICT, "clone_in_progress")
         );
         fx.add("unrelated", AddSourceControl::None)
@@ -548,7 +551,7 @@ async fn a_clone_that_ends_in_the_daemons_home_is_not_registered_and_is_taken_ba
     assert!(
         matches!(
             cloned,
-            Err(CloneFailure::Service(ServiceError::RepoOverlaps))
+            Err(CloneFailure::Service(RepositoryError::RepoOverlaps))
         ),
         "{version}: {cloned:?}"
     );
@@ -610,7 +613,7 @@ async fn a_clone_whose_hooks_folder_is_in_a_sandboxed_folder_agents_folder_is_re
         agents_folder.join("hooks").display()
     ));
     match fx.clone("alpha").await {
-        Err(CloneFailure::Service(ServiceError::Sandbox(refusal))) => {
+        Err(CloneFailure::Service(RepositoryError::Sandbox(refusal))) => {
             assert_eq!(
                 ServiceError::Sandbox(refusal.clone()).status_and_code().1,
                 "sandbox_folder_refused",

@@ -14,11 +14,12 @@ use helmsmith_protocol::ids::RepoId;
 
 use crate::git::{self, GitError, CLONE_TIMEOUT};
 use crate::hosts::git_clone::{self, CloneError, CloneFolder};
-use crate::hosts::{CloneCode, CloneRefusal, CLONE_IN_PROGRESS, INVALID_CLONE_SOURCE};
+use crate::hosts::{
+    CloneCode, CloneRefusal, RepositoryError, CLONE_IN_PROGRESS, INVALID_CLONE_SOURCE,
+};
 use crate::paths::Paths;
 use crate::repo_lock::{RepoGuard, RepoLocks};
 use crate::secrets::GitCredential;
-use crate::service::ServiceError;
 use crate::store::{Store, StoreError};
 
 /// Lock order: a repository's git lock (`git_locks`), then `repos_lock`, then
@@ -75,7 +76,7 @@ impl Drop for InFlight {
 #[derive(Debug)]
 pub enum CloneFailure {
     /// Refused before git ran, or at the registration: the folder's codes, the store's.
-    Service(ServiceError),
+    Service(RepositoryError),
     /// git's steps failed.
     Git(CloneError),
 }
@@ -141,7 +142,7 @@ impl RepoCoordinator {
         &self,
         path: &Path,
         choice: AddSourceControl,
-    ) -> Result<Repo, ServiceError> {
+    ) -> Result<Repo, RepositoryError> {
         let _serialized = self.inner.repos_lock.lock().await;
         let path = canonical(path).await;
         let (path, source_control) = match choice {
@@ -172,7 +173,7 @@ impl RepoCoordinator {
             }
             // A clone needs its address, which only `add_clone` takes.
             AddSourceControl::Clone => {
-                return Err(ServiceError::Clone(CloneRefusal::new(
+                return Err(RepositoryError::Clone(CloneRefusal::new(
                     CloneCode::InvalidCloneSource,
                     INVALID_CLONE_SOURCE,
                 )));
@@ -203,21 +204,21 @@ impl RepoCoordinator {
     }
 
     /// Turns source control on (`on`) or off for repository `id`.
-    pub async fn set_source_control(&self, id: RepoId, on: bool) -> Result<Repo, ServiceError> {
+    pub async fn set_source_control(&self, id: RepoId, on: bool) -> Result<Repo, RepositoryError> {
         let _serialized = self.inner.repos_lock.lock().await;
         let _no_new_agent = self.inner.create_lock.lock().await;
         let store = &self.inner.store;
         let repo = store
             .get_repo(id)
             .await?
-            .ok_or(ServiceError::RepoNotFound)?;
+            .ok_or(RepositoryError::RepoNotFound)?;
         let has_source_control = !repo.is_plain();
         if has_source_control == on {
             return Ok(repo);
         }
         self.refuse_in_flight(&canonical(&repo.path).await)?;
         if store.repo_in_use(id).await? {
-            return Err(ServiceError::RepoInUse);
+            return Err(RepositoryError::RepoInUse);
         }
         let source_control = if on {
             require_git().await?;
@@ -237,7 +238,7 @@ impl RepoCoordinator {
         } else {
             self.refuse_overlap(&repo.path, true, Some(id)).await?;
             if store.has_open_feedback_intent_in_repo(id).await? {
-                return Err(ServiceError::FeedbackIntentsOpen);
+                return Err(RepositoryError::FeedbackIntentsOpen);
             }
             None
         };
@@ -313,7 +314,7 @@ impl RepoCoordinator {
     /// The folder for a clone at `path`, made and in flight: under `repos_lock`, the clones in
     /// flight, the folder table (the stored repositories, then the daemon's home) and the
     /// folder's own state, in that order.
-    async fn begin_clone(&self, path: &Path) -> Result<(CloneFolder, InFlight), ServiceError> {
+    async fn begin_clone(&self, path: &Path) -> Result<(CloneFolder, InFlight), RepositoryError> {
         let _serialized = self.inner.repos_lock.lock().await;
         let path = canonical(path).await;
         self.refuse_in_flight(&path)?;
@@ -333,7 +334,7 @@ impl RepoCoordinator {
     }
 
     /// The finished clone at `path` stored as `Git`'s arm of `add_repo` stores a repository.
-    async fn register_clone(&self, path: &Path) -> Result<Repo, ServiceError> {
+    async fn register_clone(&self, path: &Path) -> Result<Repo, RepositoryError> {
         let _serialized = self.inner.repos_lock.lock().await;
         self.refuse_overlap(path, false, None).await?;
         self.refuse_home_overlap(path).await?;
@@ -394,14 +395,14 @@ impl RepoCoordinator {
 
     /// `clone_in_progress` when a clone is being made in `path`'s folder, or in one inside or
     /// around it. `path` is canonical.
-    fn refuse_in_flight(&self, path: &Path) -> Result<(), ServiceError> {
+    fn refuse_in_flight(&self, path: &Path) -> Result<(), RepositoryError> {
         let cloning = self
             .inner
             .cloning
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if cloning.iter().any(|held| overlaps(path, held)) {
-            return Err(ServiceError::Clone(CloneRefusal::new(
+            return Err(RepositoryError::Clone(CloneRefusal::new(
                 CloneCode::CloneInProgress,
                 CLONE_IN_PROGRESS,
             )));
@@ -410,9 +411,9 @@ impl RepoCoordinator {
     }
 
     /// `repo_overlaps` when `path` is, holds or lies inside the daemon's home.
-    async fn refuse_home_overlap(&self, path: &Path) -> Result<(), ServiceError> {
+    async fn refuse_home_overlap(&self, path: &Path) -> Result<(), RepositoryError> {
         if overlaps(path, &canonical(&self.inner.paths.home).await) {
-            return Err(ServiceError::RepoOverlaps);
+            return Err(RepositoryError::RepoOverlaps);
         }
         Ok(())
     }
@@ -422,7 +423,7 @@ impl RepoCoordinator {
         path: &Path,
         plain: bool,
         except: Option<RepoId>,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<(), RepositoryError> {
         let path = canonical(path).await;
         for other in self.inner.store.list_repos().await? {
             if Some(other.id) == except {
@@ -433,7 +434,7 @@ impl RepoCoordinator {
                 return Err(StoreError::DuplicateRepoPath.into());
             }
             if (plain || other.is_plain()) && overlaps(&path, &at) {
-                return Err(ServiceError::RepoOverlaps);
+                return Err(RepositoryError::RepoOverlaps);
             }
         }
         if plain {
@@ -463,7 +464,7 @@ fn git_of(default_branch: String) -> SourceControl {
     SourceControl::Git { default_branch }
 }
 
-async fn require_git() -> Result<(), ServiceError> {
+async fn require_git() -> Result<(), RepositoryError> {
     if git::is_installed().await {
         Ok(())
     } else {
@@ -471,7 +472,7 @@ async fn require_git() -> Result<(), ServiceError> {
     }
 }
 
-pub(crate) async fn require_folder(path: &Path) -> Result<(), ServiceError> {
+pub(crate) async fn require_folder(path: &Path) -> Result<(), RepositoryError> {
     match tokio::fs::metadata(path).await {
         Ok(meta) if meta.is_dir() => Ok(()),
         Ok(_) => Err(GitError::PathNotFound(path.to_owned()).into()),
@@ -534,8 +535,8 @@ pub(crate) const GIT_FOLDER_OPEN_ADDING: &str = "An agent in a sandbox works in 
 /// The same, when source control is turned on for a repository already added.
 pub(crate) const GIT_FOLDER_OPEN_SWITCHING: &str = "An agent in a sandbox works in a folder that holds, or lies inside, a folder this repository's git runs from (its git folder, its hooks folder or its own folder). Close that agent before turning source control on.";
 
-fn folder_refused(sentence: &str) -> ServiceError {
-    ServiceError::Sandbox(crate::sandbox::SandboxRefusal {
+fn folder_refused(sentence: &str) -> RepositoryError {
+    RepositoryError::Sandbox(crate::sandbox::SandboxRefusal {
         code: crate::sandbox::SandboxCode::FolderRefused,
         sentence: sentence.to_owned(),
     })
@@ -754,7 +755,7 @@ async fn touches(folders: &[PathBuf], git: &GitFolders) -> Result<bool, WalkFail
 pub(crate) async fn refuse_folder_over_registered(
     store: &Store,
     folder: &Path,
-) -> Result<(), ServiceError> {
+) -> Result<(), RepositoryError> {
     let folder = canonical(folder).await;
     for other in store.list_repos().await? {
         if other.is_plain() || matches!(tokio::fs::try_exists(&other.path).await, Ok(false)) {
@@ -787,7 +788,7 @@ pub(crate) async fn refuse_repo_under_folder_agents(
     repo_path: &Path,
     sentence: &str,
     unreadable: &str,
-) -> Result<(), ServiceError> {
+) -> Result<(), RepositoryError> {
     let open = open_sandboxed_folder_agents(store).await?;
     if open.is_empty() {
         return Ok(());
@@ -823,7 +824,7 @@ pub(crate) async fn refuse_repo_under_folder_agents(
 /// The open agents in a sandbox that work in a folder, with their folders.
 async fn open_sandboxed_folder_agents(
     store: &Store,
-) -> Result<Vec<(helmsmith_protocol::ids::AgentId, PathBuf)>, ServiceError> {
+) -> Result<Vec<(helmsmith_protocol::ids::AgentId, PathBuf)>, RepositoryError> {
     let mut open = Vec::new();
     for agent in store.list_agents(false).await? {
         if agent.sandbox.is_some()

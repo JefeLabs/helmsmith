@@ -12,6 +12,7 @@ use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::sign_ins::SignIn;
 
 use super::http::{agent_id, detached, ApiError};
+use crate::hosts::RepositoryError;
 use crate::plugins::{ManagerError, PluginManager};
 use crate::repo_coord::RepoCoordinator;
 use crate::secrets::SecretsService;
@@ -63,7 +64,9 @@ pub(super) async fn agent_pull_request_draft(
 ) -> Result<Json<helmsmith_protocol::hosts::PullRequestDraft>, ApiError> {
     let id = agent_id(&raw)?;
     let rows = (s.sign_in_rows)().await;
-    let checked = crate::hosts::check_pull_request(&s.store, &s.plugins, &rows, id).await?;
+    let checked = crate::hosts::check_pull_request(&s.store, &s.plugins, &rows, id)
+        .await
+        .map_err(ServiceError::from)?;
     Ok(Json(checked.draft))
 }
 
@@ -80,13 +83,13 @@ pub(super) async fn open_agent_pull_request(
     let req = crate::hosts::read_open_request(&body).map_err(|r| refused(id, None, r))?;
     let rows = (s.sign_in_rows)().await;
     let checked = match crate::hosts::check_pull_request(&s.store, &s.plugins, &rows, id).await {
-        Err(ServiceError::Host(refusal)) => return Err(refused(id, None, refusal)),
-        checked => checked?,
+        Err(RepositoryError::Host(refusal)) => return Err(refused(id, None, refusal)),
+        checked => checked.map_err(ServiceError::from)?,
     };
     let plugin = checked.draft.plugin_id.as_str();
     let request = match crate::hosts::start_request(&checked, &req).await {
-        Err(ServiceError::Host(refusal)) => return Err(refused(id, Some(plugin), refusal)),
-        request => request?,
+        Err(RepositoryError::Host(refusal)) => return Err(refused(id, Some(plugin), refusal)),
+        request => request.map_err(ServiceError::from)?,
     };
     let batch = match s
         .plugins
@@ -134,6 +137,7 @@ pub(super) async fn add_clone(
             clone_from.as_deref(),
         )
         .await
+        .map_err(ServiceError::from)
     })
     .await
     .map(Json)

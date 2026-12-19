@@ -236,7 +236,9 @@ impl Fx {
 
 /// `check_pull_request` of `agent` with no sign-in row.
 async fn check(fx: &Fx, agent: AgentId) -> Result<PullRequestChecked, ServiceError> {
-    check_pull_request(&fx.store, &fx.manager, &[], agent).await
+    check_pull_request(&fx.store, &fx.manager, &[], agent)
+        .await
+        .map_err(ServiceError::from)
 }
 
 #[tokio::test]
@@ -650,7 +652,10 @@ async fn a_holder_that_binds_no_pull_request_is_refused() {
 
 /// The refusal of `agent`'s pull request with the sign-in rows `rows`; `None` when drafted.
 async fn with_rows(fx: &Fx, agent: AgentId, rows: Vec<SignIn>) -> Option<(&'static str, String)> {
-    match check_pull_request(&fx.store, &fx.manager, &rows, agent).await {
+    match check_pull_request(&fx.store, &fx.manager, &rows, agent)
+        .await
+        .map_err(ServiceError::from)
+    {
         Err(ServiceError::Host(r)) => {
             // Every refusal the check makes once the holder is known names it.
             if matches!(

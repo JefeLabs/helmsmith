@@ -31,17 +31,18 @@ use crate::plugins::{HostHolder, ManagerError, PluginManager};
 use crate::repo_identity::{
     read_identity, IdentityRead, ALL_REMOTES_TIMEOUT, READS_AT_ONCE, REMOTE_READ_TIMEOUT,
 };
-use crate::service::ServiceError;
 use crate::store::{Store, StoreError};
 
 mod clone;
 mod compare;
+mod error;
 pub mod git_clone;
 #[cfg(test)]
 mod git_clone_tests;
 pub mod meta;
 pub use clone::*;
 pub use compare::*;
+pub use error::RepositoryError;
 
 /// `no_remote`'s sentence.
 pub const NO_REMOTE: &str = "This repository has no remote named origin on a host.";
@@ -439,8 +440,8 @@ struct Target {
     binding: PullRequestBinding,
 }
 
-fn refused(code: HostCode, sentence: impl Into<String>) -> ServiceError {
-    ServiceError::Host(HostRefusal::new(code, sentence))
+fn refused(code: HostCode, sentence: impl Into<String>) -> RepositoryError {
+    RepositoryError::Host(HostRefusal::new(code, sentence))
 }
 
 /// The branch an agent's work goes into, and its changes are counted against: its intent's
@@ -470,18 +471,18 @@ pub(crate) fn base_branch_of(intent_base: Option<&str>, repo: &Repo) -> String {
 ///
 /// # Errors
 ///
-/// `ServiceError::AgentNotFound`, `ServiceError::RepoNotFound`, `ServiceError::Host` with
+/// `RepositoryError::AgentNotFound`, `RepositoryError::RepoNotFound`, `RepositoryError::Host` with
 /// the first refusal, or the store's.
 pub async fn check_pull_request(
     store: &Store,
     plugins: &PluginManager,
     sign_ins: &[SignIn],
     agent: AgentId,
-) -> Result<PullRequestChecked, ServiceError> {
+) -> Result<PullRequestChecked, RepositoryError> {
     let agent = store
         .get_agent(agent)
         .await?
-        .ok_or(ServiceError::AgentNotFound)?;
+        .ok_or(RepositoryError::AgentNotFound)?;
     let Some(head) = agent.branch.clone() else {
         return Err(refused(HostCode::NoBranch, NO_BRANCH));
     };
@@ -503,9 +504,9 @@ pub async fn check_pull_request(
     let repo = store
         .get_repo(agent.repo_id)
         .await?
-        .ok_or(ServiceError::RepoNotFound)?;
+        .ok_or(RepositoryError::RepoNotFound)?;
     let read = host_read_until(plugins, &repo, Instant::now() + REMOTE_READ_TIMEOUT).await;
-    let target = ready_target(sign_ins, read).map_err(ServiceError::Host)?;
+    let target = ready_target(sign_ins, read).map_err(RepositoryError::Host)?;
     let base = base_branch(intent.as_ref(), &repo);
     let criteria: Vec<&str> = intent
         .iter()
@@ -587,12 +588,12 @@ fn shows_as_sent(body: &str) -> bool {
 ///
 /// # Errors
 ///
-/// `ServiceError::Host` (`invalid_pull_request`, [`INVALID_PULL_REQUEST`]) for a base git does
-/// not take or a `closes` there is nothing to close; `ServiceError::Git` when git cannot run.
+/// `RepositoryError::Host` (`invalid_pull_request`, [`INVALID_PULL_REQUEST`]) for a base git does
+/// not take or a `closes` there is nothing to close; `RepositoryError::Git` when git cannot run.
 pub async fn start_request(
     checked: &PullRequestChecked,
     req: &OpenPullRequest,
-) -> Result<StartRunsRequest, ServiceError> {
+) -> Result<StartRunsRequest, RepositoryError> {
     let invalid = || refused(HostCode::InvalidPullRequest, INVALID_PULL_REQUEST);
     if !git::is_valid_branch_name(&checked.repo_root, &req.base).await? {
         return Err(invalid());
@@ -809,6 +810,7 @@ mod tests {
     use super::*;
     use crate::events::EventBus;
     use crate::plugins::ManagerConfig;
+    use crate::service::ServiceError;
 
     /// Awaits `read` for at most 30 s: a read that does not end in its own limit fails the
     /// test, by name, and does not hang the test binary.

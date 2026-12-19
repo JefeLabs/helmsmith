@@ -18,6 +18,7 @@ use super::*;
 use crate::copy_settings::{copy_local_settings, LocalCopy};
 use crate::git::HostGit;
 use crate::hosts::meta::{readable_meta_repo, ReadMeta};
+use crate::hosts::RepositoryError;
 use crate::sandbox::grant_folder;
 use crate::store::{CopyRow, NewCopy, UnitKey};
 use crate::working_copies::{
@@ -552,10 +553,12 @@ impl AgentService {
             )
             .await
             .map_err(|e| match e {
-                ServiceError::Sandbox(refusal) if at > 0 => ServiceError::Sandbox(SandboxRefusal {
-                    sentence: format!("{name}: {}", refusal.sentence),
-                    ..refusal
-                }),
+                RepositoryError::Sandbox(refusal) if at > 0 => {
+                    RepositoryError::Sandbox(SandboxRefusal {
+                        sentence: format!("{name}: {}", refusal.sentence),
+                        ..refusal
+                    })
+                }
                 other => other,
             })?;
         }
@@ -1461,8 +1464,8 @@ async fn under_folder_agents(store: &Store, repo: &Repo) -> Result<bool, Service
     .await;
     match tested {
         Ok(()) => Ok(false),
-        Err(ServiceError::Sandbox(_)) => Ok(true),
-        Err(e) => Err(e),
+        Err(RepositoryError::Sandbox(_)) => Ok(true),
+        Err(e) => Err(e.into()),
     }
 }
 
