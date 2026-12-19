@@ -49,6 +49,7 @@ use helmsmith_server::secrets::{AgentEnvSource, GitCredential};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
 use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::messages::MessageRows;
+use helmsmith_server::store::working_copies::WorkingCopyRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use semver::Version;

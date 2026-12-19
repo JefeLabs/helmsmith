@@ -14,7 +14,7 @@ pub mod program_holds;
 pub mod repos;
 pub mod sandbox_records;
 mod settings;
-mod working_copies;
+pub mod working_copies;
 
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -32,8 +32,6 @@ pub use feedback::Submission;
 pub use operations::{AutomaticInFlight, SettledCalls, StoredOperation};
 pub(crate) use operations::{UNREADABLE_CALL, UNREADABLE_OPERATION};
 pub(crate) use settings::AGENT_DEFAULTS_KEY;
-pub(crate) use working_copies::unit_of;
-pub use working_copies::{CopyRow, NewCopy};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -398,6 +396,7 @@ pub(super) mod tests {
     use super::plugins::{ItemsQuery, PluginRows, SyncState};
     use super::program_holds::ProgramHoldRows;
     use super::repos::{source_control_json, RepoRows};
+    use super::working_copies::WorkingCopyRows;
     use super::*;
     use helmsmith_protocol::agent::{
         Agent, AgentCopy, AgentProgram, AgentState, ChatMessage, Delivery, Isolation, Repo, Role,

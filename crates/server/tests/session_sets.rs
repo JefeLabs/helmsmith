@@ -12,6 +12,7 @@ use helmsmith_server::git;
 use helmsmith_server::harness::TurnCopies;
 use helmsmith_server::paths::UnitKey;
 use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::working_copies::WorkingCopyRows;
 
 use common::logs::logs;
 use common::scratch_git;

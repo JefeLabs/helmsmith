@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
+use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use helmsmith_protocol::agent::{Agent, AgentCopy, Repo};
 use helmsmith_protocol::ids::{IntentId, RepoId, WorkSessionId, WorkingCopyId};
@@ -290,7 +291,9 @@ pub(crate) async fn insert_copies_in(
     Ok(())
 }
 
-impl Store {
+/// The store's working copies, sessions and intents' unit branches.
+#[async_trait]
+pub trait WorkingCopyRows {
     /// Stores `copies` in `unit`, each made and last used at `at`, in one
     /// transaction: all of them or none. A session's row is made with its
     /// first copies.
@@ -300,7 +303,234 @@ impl Store {
     /// Returns [`StoreError::Sqlx`] on failure: a repository or intent that
     /// does not exist, or a second live copy of a repository in the unit or
     /// at a path, included.
-    pub async fn insert_copies(
+    async fn insert_copies(
+        &self,
+        unit: UnitKey,
+        copies: &[NewCopy],
+        at: DateTime<Utc>,
+    ) -> Result<(), StoreError>;
+
+    /// The live copies of `unit` (not removed), in the set's order: by
+    /// place, then by when each was made.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn live_copies(&self, unit: UnitKey) -> Result<Vec<CopyRow>, StoreError>;
+
+    /// Every copy `unit` has had, the removed ones included, in the order of
+    /// [`Self::live_copies`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn copies_of_unit(&self, unit: UnitKey) -> Result<Vec<CopyRow>, StoreError>;
+
+    /// Marks the copies `ids` removed at `at`. A copy marked already keeps
+    /// its first time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn mark_copies_removed(
+        &self,
+        ids: &[WorkingCopyId],
+        at: DateTime<Utc>,
+    ) -> Result<(), StoreError>;
+
+    /// Sets the time every live copy of `unit` was last used to `at`, and
+    /// answers how many it set.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn touch_copies(&self, unit: UnitKey, at: DateTime<Utc>) -> Result<u64, StoreError>;
+
+    /// The branches of the live copies of `repo_id`, in any unit, each once.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn live_copy_branches(&self, repo_id: RepoId) -> Result<Vec<String>, StoreError>;
+
+    /// Whether repository `repo_id` is in use, so that its source control
+    /// may not be switched: an open agent of it; a live copy of it in the
+    /// unit of an open agent that works in its unit's copies (an intent's, or
+    /// a session's agent with no intent); or an intent not resolved that names
+    /// it among its other repositories. One read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn repo_in_use(&self, repo_id: RepoId) -> Result<bool, StoreError>;
+
+    /// The branches a container intent agent of `repo_id` passes over: every
+    /// agent row's branch of the repository, open or closed, and every live
+    /// copy's of it in any unit, each once, in order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn held_branches(&self, repo_id: RepoId) -> Result<Vec<String>, StoreError>;
+
+    /// The branch of intent `id`'s unit; `None` before it is fixed, or when
+    /// there is no such intent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn intent_work_branch(&self, id: IntentId) -> Result<Option<String>, StoreError>;
+
+    /// Fixes the branch of intent `id`'s unit to `branch` unless one is fixed
+    /// already (the first writer's stays), and answers the unit's branch as
+    /// stored after the first writer; `None` when there is no such intent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn fix_intent_work_branch(
+        &self,
+        id: IntentId,
+        branch: &str,
+    ) -> Result<Option<String>, StoreError>;
+
+    /// `agents`, each with its working copies filled, in a fixed number of
+    /// reads whatever their number: an agent with a set gets the live copies
+    /// of its unit in the set's order (none when it has no unit); any other
+    /// gets one entry built from its row (its repository's folder name, its
+    /// branch, and its base, none for a plain repository), or none when its
+    /// repository is not stored or cannot be read: a repository this build
+    /// cannot read fails no agent's read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn agents_with_copies(&self, agents: Vec<Agent>) -> Result<Vec<Agent>, StoreError>;
+
+    /// `agent` with its working copies filled, as [`Self::agents_with_copies`]
+    /// fills them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn agent_with_copies(&self, agent: Agent) -> Result<Agent, StoreError>;
+
+    /// Inserts the agent row with its append, as
+    /// [`Self::insert_agent_with_append`] does, and in the same transaction
+    /// marks the copies `removed` removed and stores `copies` in the agent's
+    /// unit (its intent's, else its session's), each made and last used when
+    /// the agent was made: all of it, or nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] for copies of an agent with neither an
+    /// intent nor a session, and [`StoreError::Sqlx`] on failure: a second
+    /// live copy of a repository in the unit or at a path included.
+    async fn insert_agent_with_copies(
+        &self,
+        agent: &Agent,
+        system_prompt_append: Option<&str>,
+        copies: &[NewCopy],
+        removed: &[WorkingCopyId],
+    ) -> Result<(), StoreError>;
+
+    /// As [`Self::insert_agent_with_copies`], with `agents.start_copy` set to
+    /// `start_copy` in the same transaction.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::insert_agent_with_copies`].
+    async fn insert_agent_starting_in(
+        &self,
+        agent: &Agent,
+        system_prompt_append: Option<&str>,
+        copies: &[NewCopy],
+        removed: &[WorkingCopyId],
+        start_copy: &str,
+    ) -> Result<(), StoreError>;
+
+    /// The one transaction of [`Self::insert_agent_with_copies`] and
+    /// [`Self::insert_agent_starting_in`]: the agent row with its append and
+    /// its start copy when there is one, the copies `removed` marked removed,
+    /// and `copies` stored in the agent's unit.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::insert_agent_with_copies`].
+    async fn insert_agent_with_copies_starting_in(
+        &self,
+        agent: &Agent,
+        system_prompt_append: Option<&str>,
+        copies: &[NewCopy],
+        removed: &[WorkingCopyId],
+        start_copy: Option<&str>,
+    ) -> Result<(), StoreError>;
+
+    /// The live copies of the unit of each agent of `agents` with a set, in
+    /// one read, each unit's in the set's order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn live_copies_of_sets(
+        &self,
+        agents: &[Agent],
+    ) -> Result<HashMap<UnitKey, Vec<AgentCopy>>, StoreError>;
+
+    /// Whether any agent row of `unit`, open or closed, is a Strands Box agent with a set: one
+    /// that worked in the unit's copies in its box. A start with no sandbox reads this; a
+    /// container agent (which clones in its container) and a Strands Box agent with no set (a
+    /// worktree of its own) never count. The panels read
+    /// [`Self::unit_worked_in_sandbox_or_container`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn unit_set_worked_in_box(&self, unit: UnitKey) -> Result<bool, StoreError>;
+
+    /// Whether any agent row of `unit`, open or closed, ran in a sandbox (of any kind) or in a
+    /// container, or any copy row of it, removed ones too, is marked `from_sandbox` (cut from,
+    /// or checked out on, a branch such an agent may have written): commits such an agent
+    /// wrote may be on the unit's branch on this computer, so a copy checked out on that branch
+    /// here trusts nothing of it, and the panels' git guards the unit's copies.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn unit_worked_in_sandbox_or_container(&self, unit: UnitKey) -> Result<bool, StoreError>;
+
+    /// Whether the local branch `branch` of the repository `repo_id` may hold commits a
+    /// sandboxed or container agent wrote: an agent row, open or closed, that ran in a sandbox
+    /// (of any kind) or in a container, and either is that repository's agent on `branch`, or
+    /// belongs to a unit with a copy of that repository on `branch` (any of its copy rows,
+    /// removed ones too: a set agent's row names its primary repository alone). So is a branch
+    /// with a copy of that repository on it marked `from_sandbox`: one cut from, or checked out
+    /// on, such a branch, whose history holds what that agent wrote. A checkout of that branch
+    /// on this computer then trusts nothing of it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn branch_worked_in_sandbox_or_container(
+        &self,
+        repo_id: RepoId,
+        branch: &str,
+    ) -> Result<bool, StoreError>;
+
+    /// The session's `created_at`; `None` when there is no such session.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn get_work_session(
+        &self,
+        id: WorkSessionId,
+    ) -> Result<Option<DateTime<Utc>>, StoreError>;
+}
+
+#[async_trait]
+impl WorkingCopyRows for Store {
+    async fn insert_copies(
         &self,
         unit: UnitKey,
         copies: &[NewCopy],
@@ -312,13 +542,7 @@ impl Store {
         Ok(())
     }
 
-    /// The live copies of `unit` (not removed), in the set's order: by
-    /// place, then by when each was made.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
-    pub async fn live_copies(&self, unit: UnitKey) -> Result<Vec<CopyRow>, StoreError> {
+    async fn live_copies(&self, unit: UnitKey) -> Result<Vec<CopyRow>, StoreError> {
         let sql = match unit {
             UnitKey::Intent(_) => live_rows!("intent_id"),
             UnitKey::Session(_) => live_rows!("work_session_id"),
@@ -330,13 +554,7 @@ impl Store {
         rows.iter().map(copy_from_row).collect()
     }
 
-    /// Every copy `unit` has had, the removed ones included, in the order of
-    /// [`Self::live_copies`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
-    pub async fn copies_of_unit(&self, unit: UnitKey) -> Result<Vec<CopyRow>, StoreError> {
+    async fn copies_of_unit(&self, unit: UnitKey) -> Result<Vec<CopyRow>, StoreError> {
         let (intent_id, session_id) = unit.columns();
         let rows = sqlx::query(unit_rows!())
             .bind(intent_id)
@@ -346,13 +564,7 @@ impl Store {
         rows.iter().map(copy_from_row).collect()
     }
 
-    /// Marks the copies `ids` removed at `at`. A copy marked already keeps
-    /// its first time.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn mark_copies_removed(
+    async fn mark_copies_removed(
         &self,
         ids: &[WorkingCopyId],
         at: DateTime<Utc>,
@@ -366,13 +578,7 @@ impl Store {
         Ok(())
     }
 
-    /// Sets the time every live copy of `unit` was last used to `at`, and
-    /// answers how many it set.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn touch_copies(&self, unit: UnitKey, at: DateTime<Utc>) -> Result<u64, StoreError> {
+    async fn touch_copies(&self, unit: UnitKey, at: DateTime<Utc>) -> Result<u64, StoreError> {
         // Each kind's own column with `=`, so its index of live copies is
         // used, as in `live_rows!`.
         let sql = match unit {
@@ -394,12 +600,7 @@ impl Store {
         Ok(touched)
     }
 
-    /// The branches of the live copies of `repo_id`, in any unit, each once.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn live_copy_branches(&self, repo_id: RepoId) -> Result<Vec<String>, StoreError> {
+    async fn live_copy_branches(&self, repo_id: RepoId) -> Result<Vec<String>, StoreError> {
         Ok(sqlx::query_scalar(
             "SELECT DISTINCT branch FROM working_copies \
              WHERE repo_id = ? AND removed_at IS NULL ORDER BY branch",
@@ -409,16 +610,7 @@ impl Store {
         .await?)
     }
 
-    /// Whether repository `repo_id` is in use, so that its source control
-    /// may not be switched: an open agent of it; a live copy of it in the
-    /// unit of an open agent that works in its unit's copies (an intent's, or
-    /// a session's agent with no intent); or an intent not resolved that names
-    /// it among its other repositories. One read.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn repo_in_use(&self, repo_id: RepoId) -> Result<bool, StoreError> {
+    async fn repo_in_use(&self, repo_id: RepoId) -> Result<bool, StoreError> {
         let in_use: i64 = sqlx::query_scalar(REPO_IN_USE)
             .bind(repo_id.to_string())
             .fetch_one(self.state.reader())
@@ -426,27 +618,14 @@ impl Store {
         Ok(in_use != 0)
     }
 
-    /// The branches a container intent agent of `repo_id` passes over: every
-    /// agent row's branch of the repository, open or closed, and every live
-    /// copy's of it in any unit, each once, in order.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn held_branches(&self, repo_id: RepoId) -> Result<Vec<String>, StoreError> {
+    async fn held_branches(&self, repo_id: RepoId) -> Result<Vec<String>, StoreError> {
         Ok(sqlx::query_scalar(HELD_BRANCHES)
             .bind(repo_id.to_string())
             .fetch_all(self.state.reader())
             .await?)
     }
 
-    /// The branch of intent `id`'s unit; `None` before it is fixed, or when
-    /// there is no such intent.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn intent_work_branch(&self, id: IntentId) -> Result<Option<String>, StoreError> {
+    async fn intent_work_branch(&self, id: IntentId) -> Result<Option<String>, StoreError> {
         let stored: Option<Option<String>> =
             sqlx::query_scalar("SELECT work_branch FROM intents WHERE id = ?")
                 .bind(id.to_string())
@@ -455,14 +634,7 @@ impl Store {
         Ok(stored.flatten())
     }
 
-    /// Fixes the branch of intent `id`'s unit to `branch` unless one is fixed
-    /// already (the first writer's stays), and answers the unit's branch as
-    /// stored after the first writer; `None` when there is no such intent.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn fix_intent_work_branch(
+    async fn fix_intent_work_branch(
         &self,
         id: IntentId,
         branch: &str,
@@ -482,21 +654,7 @@ impl Store {
         Ok(stored.flatten())
     }
 
-    /// `agents`, each with its working copies filled, in a fixed number of
-    /// reads whatever their number: an agent with a set gets the live copies
-    /// of its unit in the set's order (none when it has no unit); any other
-    /// gets one entry built from its row (its repository's folder name, its
-    /// branch, and its base, none for a plain repository), or none when its
-    /// repository is not stored or cannot be read: a repository this build
-    /// cannot read fails no agent's read.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
-    pub async fn agents_with_copies(
-        &self,
-        mut agents: Vec<Agent>,
-    ) -> Result<Vec<Agent>, StoreError> {
+    async fn agents_with_copies(&self, mut agents: Vec<Agent>) -> Result<Vec<Agent>, StoreError> {
         let sets = self.live_copies_of_sets(&agents).await?;
         let sources = self.row_sources(&agents).await?;
         for agent in &mut agents {
@@ -512,13 +670,7 @@ impl Store {
         Ok(agents)
     }
 
-    /// `agent` with its working copies filled, as [`Self::agents_with_copies`]
-    /// fills them.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
-    pub async fn agent_with_copies(&self, agent: Agent) -> Result<Agent, StoreError> {
+    async fn agent_with_copies(&self, agent: Agent) -> Result<Agent, StoreError> {
         #[cfg(test)]
         if self
             .read_backs_fail
@@ -532,18 +684,7 @@ impl Store {
             .ok_or_else(|| corrupt("an agent was lost while its copies were read"))
     }
 
-    /// Inserts the agent row with its append, as
-    /// [`Self::insert_agent_with_append`] does, and in the same transaction
-    /// marks the copies `removed` removed and stores `copies` in the agent's
-    /// unit (its intent's, else its session's), each made and last used when
-    /// the agent was made: all of it, or nothing.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] for copies of an agent with neither an
-    /// intent nor a session, and [`StoreError::Sqlx`] on failure: a second
-    /// live copy of a repository in the unit or at a path included.
-    pub async fn insert_agent_with_copies(
+    async fn insert_agent_with_copies(
         &self,
         agent: &Agent,
         system_prompt_append: Option<&str>,
@@ -560,13 +701,7 @@ impl Store {
         .await
     }
 
-    /// As [`Self::insert_agent_with_copies`], with `agents.start_copy` set to
-    /// `start_copy` in the same transaction.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::insert_agent_with_copies`].
-    pub async fn insert_agent_starting_in(
+    async fn insert_agent_starting_in(
         &self,
         agent: &Agent,
         system_prompt_append: Option<&str>,
@@ -584,10 +719,6 @@ impl Store {
         .await
     }
 
-    /// The one transaction of [`Self::insert_agent_with_copies`] and
-    /// [`Self::insert_agent_starting_in`]: the agent row with its append and
-    /// its start copy when there is one, the copies `removed` marked removed,
-    /// and `copies` stored in the agent's unit.
     async fn insert_agent_with_copies_starting_in(
         &self,
         agent: &Agent,
@@ -617,8 +748,6 @@ impl Store {
         Ok(())
     }
 
-    /// The live copies of the unit of each agent of `agents` with a set, in
-    /// one read, each unit's in the set's order.
     async fn live_copies_of_sets(
         &self,
         agents: &[Agent],
@@ -652,6 +781,90 @@ impl Store {
         Ok(sets)
     }
 
+    async fn unit_set_worked_in_box(&self, unit: UnitKey) -> Result<bool, StoreError> {
+        // An agent's unit is its intent's, else its session's (`unit_of`).
+        let sql = match unit {
+            UnitKey::Intent(_) => {
+                "SELECT EXISTS(SELECT 1 FROM agents WHERE intent_id = ? AND has_set = 1 \
+                 AND json_extract(sandbox_json, '$.provider') = ?)"
+            }
+            UnitKey::Session(_) => {
+                "SELECT EXISTS(SELECT 1 FROM agents WHERE work_session_id = ? AND intent_id IS NULL \
+                 AND has_set = 1 AND json_extract(sandbox_json, '$.provider') = ?)"
+            }
+        };
+        let exists: i64 = sqlx::query_scalar(sql)
+            .bind(unit.id())
+            .bind(SandboxKind::StrandsBox.word())
+            .fetch_one(self.state.reader())
+            .await?;
+        Ok(exists != 0)
+    }
+
+    async fn unit_worked_in_sandbox_or_container(&self, unit: UnitKey) -> Result<bool, StoreError> {
+        // An agent's unit is its intent's, else its session's (`unit_of`).
+        let sql = match unit {
+            UnitKey::Intent(_) => {
+                "SELECT EXISTS(SELECT 1 FROM agents WHERE intent_id = ? \
+                 AND (isolation = 'container' OR sandbox_json IS NOT NULL)) \
+                 OR EXISTS(SELECT 1 FROM working_copies WHERE intent_id = ? AND from_sandbox = 1)"
+            }
+            UnitKey::Session(_) => {
+                "SELECT EXISTS(SELECT 1 FROM agents WHERE work_session_id = ? AND intent_id IS NULL \
+                 AND (isolation = 'container' OR sandbox_json IS NOT NULL)) \
+                 OR EXISTS(SELECT 1 FROM working_copies WHERE work_session_id = ? \
+                 AND from_sandbox = 1)"
+            }
+        };
+        let exists: i64 = sqlx::query_scalar(sql)
+            .bind(unit.id())
+            .bind(unit.id())
+            .fetch_one(self.state.reader())
+            .await?;
+        Ok(exists != 0)
+    }
+
+    async fn branch_worked_in_sandbox_or_container(
+        &self,
+        repo_id: RepoId,
+        branch: &str,
+    ) -> Result<bool, StoreError> {
+        // An agent's unit is its intent's, else its session's (`unit_of`).
+        let sql = "SELECT EXISTS(SELECT 1 FROM agents AS a \
+             WHERE (a.isolation = 'container' OR a.sandbox_json IS NOT NULL) \
+             AND ((a.repo_id = ? AND a.branch = ?) \
+             OR EXISTS(SELECT 1 FROM working_copies AS w WHERE w.repo_id = ? AND w.branch = ? \
+             AND ((a.intent_id IS NOT NULL AND w.intent_id = a.intent_id) \
+             OR (a.intent_id IS NULL AND w.work_session_id = a.work_session_id))))) \
+             OR EXISTS(SELECT 1 FROM working_copies WHERE repo_id = ? AND branch = ? \
+             AND from_sandbox = 1)";
+        let repo = repo_id.to_string();
+        let exists: i64 = sqlx::query_scalar(sql)
+            .bind(&repo)
+            .bind(branch)
+            .bind(&repo)
+            .bind(branch)
+            .bind(&repo)
+            .bind(branch)
+            .fetch_one(self.state.reader())
+            .await?;
+        Ok(exists != 0)
+    }
+
+    async fn get_work_session(
+        &self,
+        id: WorkSessionId,
+    ) -> Result<Option<DateTime<Utc>>, StoreError> {
+        let created: Option<String> =
+            sqlx::query_scalar("SELECT created_at FROM work_sessions WHERE id = ?")
+                .bind(id.to_string())
+                .fetch_optional(self.state.reader())
+                .await?;
+        created.as_deref().map(parse_ts).transpose()
+    }
+}
+
+impl Store {
     /// What the one copy of each agent of `agents` with no set is built
     /// from: their repositories in one read, and their intents' base
     /// branches in another. Only the base branch of an intent is read, so an
@@ -695,126 +908,6 @@ impl Store {
             }
         }
         Ok(sources)
-    }
-
-    /// Whether any agent row of `unit`, open or closed, is a Strands Box agent with a set: one
-    /// that worked in the unit's copies in its box. A start with no sandbox reads this; a
-    /// container agent (which clones in its container) and a Strands Box agent with no set (a
-    /// worktree of its own) never count. The panels read
-    /// [`Self::unit_worked_in_sandbox_or_container`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn unit_set_worked_in_box(&self, unit: UnitKey) -> Result<bool, StoreError> {
-        // An agent's unit is its intent's, else its session's (`unit_of`).
-        let sql = match unit {
-            UnitKey::Intent(_) => {
-                "SELECT EXISTS(SELECT 1 FROM agents WHERE intent_id = ? AND has_set = 1 \
-                 AND json_extract(sandbox_json, '$.provider') = ?)"
-            }
-            UnitKey::Session(_) => {
-                "SELECT EXISTS(SELECT 1 FROM agents WHERE work_session_id = ? AND intent_id IS NULL \
-                 AND has_set = 1 AND json_extract(sandbox_json, '$.provider') = ?)"
-            }
-        };
-        let exists: i64 = sqlx::query_scalar(sql)
-            .bind(unit.id())
-            .bind(SandboxKind::StrandsBox.word())
-            .fetch_one(self.state.reader())
-            .await?;
-        Ok(exists != 0)
-    }
-
-    /// Whether any agent row of `unit`, open or closed, ran in a sandbox (of any kind) or in a
-    /// container, or any copy row of it, removed ones too, is marked `from_sandbox` (cut from,
-    /// or checked out on, a branch such an agent may have written): commits such an agent
-    /// wrote may be on the unit's branch on this computer, so a copy checked out on that branch
-    /// here trusts nothing of it, and the panels' git guards the unit's copies.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn unit_worked_in_sandbox_or_container(
-        &self,
-        unit: UnitKey,
-    ) -> Result<bool, StoreError> {
-        // An agent's unit is its intent's, else its session's (`unit_of`).
-        let sql = match unit {
-            UnitKey::Intent(_) => {
-                "SELECT EXISTS(SELECT 1 FROM agents WHERE intent_id = ? \
-                 AND (isolation = 'container' OR sandbox_json IS NOT NULL)) \
-                 OR EXISTS(SELECT 1 FROM working_copies WHERE intent_id = ? AND from_sandbox = 1)"
-            }
-            UnitKey::Session(_) => {
-                "SELECT EXISTS(SELECT 1 FROM agents WHERE work_session_id = ? AND intent_id IS NULL \
-                 AND (isolation = 'container' OR sandbox_json IS NOT NULL)) \
-                 OR EXISTS(SELECT 1 FROM working_copies WHERE work_session_id = ? \
-                 AND from_sandbox = 1)"
-            }
-        };
-        let exists: i64 = sqlx::query_scalar(sql)
-            .bind(unit.id())
-            .bind(unit.id())
-            .fetch_one(self.state.reader())
-            .await?;
-        Ok(exists != 0)
-    }
-
-    /// Whether the local branch `branch` of the repository `repo_id` may hold commits a
-    /// sandboxed or container agent wrote: an agent row, open or closed, that ran in a sandbox
-    /// (of any kind) or in a container, and either is that repository's agent on `branch`, or
-    /// belongs to a unit with a copy of that repository on `branch` (any of its copy rows,
-    /// removed ones too: a set agent's row names its primary repository alone). So is a branch
-    /// with a copy of that repository on it marked `from_sandbox`: one cut from, or checked out
-    /// on, such a branch, whose history holds what that agent wrote. A checkout of that branch
-    /// on this computer then trusts nothing of it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn branch_worked_in_sandbox_or_container(
-        &self,
-        repo_id: RepoId,
-        branch: &str,
-    ) -> Result<bool, StoreError> {
-        // An agent's unit is its intent's, else its session's (`unit_of`).
-        let sql = "SELECT EXISTS(SELECT 1 FROM agents AS a \
-             WHERE (a.isolation = 'container' OR a.sandbox_json IS NOT NULL) \
-             AND ((a.repo_id = ? AND a.branch = ?) \
-             OR EXISTS(SELECT 1 FROM working_copies AS w WHERE w.repo_id = ? AND w.branch = ? \
-             AND ((a.intent_id IS NOT NULL AND w.intent_id = a.intent_id) \
-             OR (a.intent_id IS NULL AND w.work_session_id = a.work_session_id))))) \
-             OR EXISTS(SELECT 1 FROM working_copies WHERE repo_id = ? AND branch = ? \
-             AND from_sandbox = 1)";
-        let repo = repo_id.to_string();
-        let exists: i64 = sqlx::query_scalar(sql)
-            .bind(&repo)
-            .bind(branch)
-            .bind(&repo)
-            .bind(branch)
-            .bind(&repo)
-            .bind(branch)
-            .fetch_one(self.state.reader())
-            .await?;
-        Ok(exists != 0)
-    }
-
-    /// The session's `created_at`; `None` when there is no such session.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
-    pub async fn get_work_session(
-        &self,
-        id: WorkSessionId,
-    ) -> Result<Option<DateTime<Utc>>, StoreError> {
-        let created: Option<String> =
-            sqlx::query_scalar("SELECT created_at FROM work_sessions WHERE id = ?")
-                .bind(id.to_string())
-                .fetch_optional(self.state.reader())
-                .await?;
-        created.as_deref().map(parse_ts).transpose()
     }
 }
 

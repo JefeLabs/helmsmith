@@ -12,6 +12,7 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 
 use super::settings::upsert_setting_in;
+use super::working_copies::WorkingCopyRows;
 use super::{corrupt, enum_from_str, enum_to_str, parse_id, parse_ts, ts, Store, StoreError};
 
 /// `agents.branch` is `NOT NULL`: an agent that works in place is stored

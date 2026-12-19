@@ -23,7 +23,7 @@ use crate::paths::UnitKey;
 use crate::sandbox::service::does_not_guard;
 use crate::sandbox::{could_not_set_up, grant_folder, CopyGrant, SandboxCode, SandboxRefusal};
 use crate::store::repos::RepoRows;
-use crate::store::NewCopy;
+use crate::store::working_copies::{NewCopy, WorkingCopyRows};
 use crate::working_copies::{
     boxed_branch_refused, copy_failed, ref_storage_refused, worktree_config_refused, SetCode,
     UnitKind,

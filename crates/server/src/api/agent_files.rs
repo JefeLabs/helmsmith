@@ -20,7 +20,7 @@ use helmsmith_protocol::ids::RepoId;
 use crate::git::{ContentGit, CopyRecord, GitError};
 use crate::paths::{repo_folder_name, UnitKey};
 use crate::store::repos::RepoRows;
-use crate::store::{unit_of, CopyRow};
+use crate::store::working_copies::{unit_of, CopyRow, WorkingCopyRows};
 
 /// An agent's folder's routes.
 pub fn routes(state: AgentRoutes) -> Router {

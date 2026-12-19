@@ -10,6 +10,7 @@ use super::*;
 use crate::paths::repo_folder_name;
 use crate::store::agents::AgentRows;
 use crate::store::repos::RepoRows;
+use crate::store::working_copies::WorkingCopyRows;
 
 impl AgentService {
     /// Creates an idle agent with the first free planet name and palette color,

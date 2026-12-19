@@ -31,6 +31,7 @@ use crate::store::agents::AgentRows;
 use crate::store::limits::{LimitRows, RunKind, RunUsageRow};
 use crate::store::messages::MessageRows;
 use crate::store::repos::RepoRows;
+use crate::store::working_copies::WorkingCopyRows;
 use crate::test_log::Log;
 
 mod parts;
@@ -2031,7 +2032,7 @@ async fn a_live_copy_left_in_a_sandbox_is_answered_and_never_named_in_the_brief(
         has_set: true,
         ..agent_with_no_set(&fx.repo, fx.tmp.path().join("sandboxed"))
     };
-    let left = crate::store::NewCopy {
+    let left = crate::store::working_copies::NewCopy {
         id: helmsmith_protocol::ids::WorkingCopyId::new(),
         repo_id: other.id,
         name: "other-repo".into(),

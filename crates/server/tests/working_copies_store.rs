@@ -17,7 +17,10 @@ use helmsmith_protocol::intent::{
 use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 use helmsmith_server::paths::UnitKey;
 use helmsmith_server::store::{
-    agents::AgentRows, repos::RepoRows, CopyRow, NewCopy, Store, StoreError,
+    agents::AgentRows,
+    repos::RepoRows,
+    working_copies::{CopyRow, NewCopy, WorkingCopyRows},
+    Store, StoreError,
 };
 
 /// The branch every copy of these tests is on, unless a test says otherwise.

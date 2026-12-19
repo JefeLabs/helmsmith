@@ -24,7 +24,8 @@ use helmsmith_protocol::prompt_operation::{
 use helmsmith_server::record_links::{links, LinkKeys, MAX_LINKS};
 use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::repos::RepoRows;
-use helmsmith_server::store::{NewCopy, Store};
+use helmsmith_server::store::working_copies::{NewCopy, WorkingCopyRows};
+use helmsmith_server::store::Store;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 use tempfile::TempDir;

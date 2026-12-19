@@ -23,7 +23,7 @@ use crate::paths::UnitKey;
 use crate::sandbox::grant_folder;
 use crate::store::agents::AgentRows;
 use crate::store::repos::RepoRows;
-use crate::store::{CopyRow, NewCopy};
+use crate::store::working_copies::{CopyRow, NewCopy, WorkingCopyRows};
 use crate::working_copies::{
     boxed_branch_refused, boxed_unit_branch, boxed_unit_refused, branch_checked_out, branch_taken,
     copy_failed, copy_names, in_the_way, intent_members, session_members, stopping, unit_branch,

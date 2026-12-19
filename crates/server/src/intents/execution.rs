@@ -4,6 +4,7 @@ use crate::hosts::meta::{readable_meta_repo, ReadMeta};
 use crate::service::{SetPlan, StartGate};
 use crate::store::agents::AgentRows;
 use crate::store::repos::{ReadableRepos, RepoRows};
+use crate::store::working_copies::WorkingCopyRows;
 use crate::working_copies::{gets_set, unit_branch, SetCode, SetRefusal};
 
 impl IntentService {
