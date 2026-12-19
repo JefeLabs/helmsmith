@@ -11,6 +11,8 @@ use crate::git::GitError;
 use crate::intents::IntentError;
 use crate::plugins::ManagerError;
 use crate::program_hold::hold_sentence;
+use crate::service::ServiceError;
+use crate::store::StoreError;
 use crate::ui_stream::Chunk;
 use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, ChatMessage};
 use helmsmith_protocol::event::{Event, EventKind};

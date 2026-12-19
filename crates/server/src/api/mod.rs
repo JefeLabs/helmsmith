@@ -39,9 +39,9 @@ use crate::monitors::MonitorService;
 use crate::plugins::PluginManager;
 use crate::programs::ProgramService;
 use crate::secrets::SecretsService;
-use crate::service::{AgentService, AgentServiceSessions, ServiceError};
+use crate::service::{AgentService, AgentServiceSessions};
 use crate::sign_ins::SignInService;
-use crate::store::{Store, StoreError};
+use crate::store::Store;
 use crate::tasks::TaskScope;
 use crate::ui_stream::STREAM_HEADER;
 
@@ -395,6 +395,7 @@ mod agents;
 mod auth;
 mod connection;
 mod container_image;
+#[cfg(test)]
 mod error;
 mod events;
 mod feedback;
@@ -452,8 +453,6 @@ use secrets::*;
 #[allow(unused_imports)]
 use sign_ins::*;
 
-#[allow(unused_imports)]
-pub(super) use error::*;
 #[cfg(test)]
 pub(crate) use events::{serve_socket, Liveness};
 pub use events::{WS_PING_EVERY, WS_SILENCE_LIMIT};

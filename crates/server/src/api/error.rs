@@ -1,18 +1,13 @@
+//! What a store error answers, the way a client gets it.
+
 use super::*;
 
-// ---------------------------------------------------------------- errors
-
-impl From<StoreError> for ApiError {
-    fn from(e: StoreError) -> Self {
-        ServiceError::Store(e).into()
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use http_body_util::BodyExt;
 
     use super::*;
+    use crate::service::ServiceError;
+    use crate::store::StoreError;
     use crate::test_log::Log;
 
     /// How many variants `StoreError` has; [`store_ordinal`] numbers them.
@@ -122,15 +117,30 @@ mod tests {
         ]
     }
 
+    /// The answer to a store error, directly or as the agents' service's
+    /// `Store` error: the two say the same.
+    fn answers(error: StoreError, through_service: bool) -> ApiError {
+        if through_service {
+            ApiError::from(ServiceError::Store(error))
+        } else {
+            ApiError::from(error)
+        }
+    }
+
     #[tokio::test]
     async fn each_store_error_answers_its_status_and_body_and_a_server_error_is_logged() {
         let cases = every_store_error();
         let mut seen: Vec<usize> = cases.iter().map(|(e, ..)| store_ordinal(e)).collect();
         seen.sort_unstable();
         assert_eq!(seen, (0..STORE_ERRORS).collect::<Vec<_>>(), "one of each");
-        for (error, status, code, message, logged) in cases {
+        let cases = cases.into_iter().chain(every_store_error()).zip(
+            [false; STORE_ERRORS]
+                .into_iter()
+                .chain([true; STORE_ERRORS]),
+        );
+        for ((error, status, code, message, logged), through_service) in cases {
             let (log, _capturing) = Log::capture();
-            let answer = ApiError::from(error).into_response();
+            let answer = answers(error, through_service).into_response();
             assert_eq!(answer.status(), status, "{message}");
             let body = answer.into_body().collect().await.unwrap().to_bytes();
             let body: serde_json::Value = serde_json::from_slice(&body).unwrap();

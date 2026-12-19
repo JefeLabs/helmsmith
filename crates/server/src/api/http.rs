@@ -14,6 +14,7 @@ use helmsmith_protocol::daemon::ErrorBody;
 use helmsmith_protocol::ids::AgentId;
 use serde::de::DeserializeOwned;
 
+use crate::store::StoreError;
 use crate::tasks::TaskScope;
 
 pub(super) const MAX_BODY_BYTES: usize = 1024 * 1024;
@@ -68,6 +69,20 @@ impl IntoResponse for ApiError {
             message: self.message,
         };
         (self.status, Json(body)).into_response()
+    }
+}
+
+/// A store error as the agents' service's `Store` error answers it: a
+/// repository folder already stored is a conflict, anything else the
+/// daemon's own failure, logged.
+impl From<StoreError> for ApiError {
+    fn from(e: StoreError) -> Self {
+        let message = format!("store: {e}");
+        if matches!(e, StoreError::DuplicateRepoPath) {
+            return Self::new(StatusCode::CONFLICT, "repo_exists", message);
+        }
+        tracing::error!("request failed: {message}");
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "store_error", message)
     }
 }
 
