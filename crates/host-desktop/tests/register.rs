@@ -10,9 +10,10 @@ mod common;
 use std::rc::Rc;
 
 use common::ui::open_shell;
-use gpui_kit::TestAppContext;
+use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
 use helmsmith_app::model::ShellModel;
 use helmsmith_app::registry::{Registry, ShellHandle, ShellParts};
+use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_desktop_app::register::register_all;
 
 /// The rail's entries, top to bottom, by the feature that registers each.
@@ -62,4 +63,19 @@ fn every_feature_registers_in_today_s_order(cx: &mut TestAppContext) {
         .unwrap_or_else(|e| panic!("the window is gone: {e}"));
     assert_eq!(rail, TODAY_RAIL_ORDER);
     assert_eq!(settings, TODAY_SETTINGS_ORDER);
+}
+
+/// The shell registers only what it is given: a shell made with no
+/// features is a mistake, reported as soon as it is made (before it reads
+/// anything of the system's).
+#[gpui_kit::test]
+#[should_panic(expected = "a shell was made with no features to register")]
+fn a_shell_made_with_no_features_is_a_mistake(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        helmsmith_desktop_app::init(cx);
+        let _ = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| Shell::new(ShellOptions::default(), window, cx))
+        });
+    });
 }
