@@ -415,7 +415,8 @@ pub trait WorkingCopyRows {
     async fn agent_with_copies(&self, agent: Agent) -> Result<Agent, StoreError>;
 
     /// Inserts the agent row with its append, as
-    /// [`Self::insert_agent_with_append`] does, and in the same transaction
+    /// [`AgentRows::insert_agent_with_append`](super::agents::AgentRows::insert_agent_with_append)
+    /// does, and in the same transaction
     /// marks the copies `removed` removed and stores `copies` in the agent's
     /// unit (its intent's, else its session's), each made and last used when
     /// the agent was made: all of it, or nothing.

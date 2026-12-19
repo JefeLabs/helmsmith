@@ -86,7 +86,7 @@ pub trait RepoRows {
 
     /// Every repository, as [`Self::list_repos`] reads them, except that a
     /// row that cannot be read fails nothing: it is named in `unreadable`
-    /// and warned about ([`Self::warn_unreadable_repo`]), and the others are
+    /// and warned about ([`Store::warn_unreadable_repo`]), and the others are
     /// read.
     ///
     /// # Errors
