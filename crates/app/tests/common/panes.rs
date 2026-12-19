@@ -4,6 +4,7 @@
 //! no such pane.
 
 use gpui_kit::{App, Entity};
+use helmsmith_app::feedback::state::Feedback;
 use helmsmith_app::registry::WatchId;
 use helmsmith_app::shell::{Shell, AGENTS_PANE, ALERTS_WATCH, OPERATIONS_WATCH};
 use helmsmith_app::views::agents::AgentsPane;
@@ -11,6 +12,7 @@ use helmsmith_app::views::alerts_watch::AlertsWatch;
 use helmsmith_app::views::center::CenterPanel;
 use helmsmith_app::views::chat::ChatView;
 use helmsmith_app::views::chat_panel::ChatPanel;
+use helmsmith_app::views::feedback::{Annotator, FeedbackPane, HoldButton};
 use helmsmith_app::views::intents::IntentsPane;
 use helmsmith_app::views::operations_watch::OperationsWatch;
 use helmsmith_app::views::rail::RailEntry;
@@ -58,6 +60,35 @@ pub fn chat_panel(center: &CenterPanel, agent: AgentId) -> Option<Entity<ChatPan
 /// The chat of `agent`'s open tab in `center`, while it has one.
 pub fn chat(center: &CenterPanel, agent: AgentId, cx: &App) -> Option<Entity<ChatView>> {
     chat_panel(center, agent).map(|panel| panel.read(cx).chat().clone())
+}
+
+/// The Feedback pane of the right dock.
+pub fn feedback_pane(shell: &Shell) -> Entity<FeedbackPane> {
+    pane(shell, RailEntry::Feedback.pane(), "feedback")
+}
+
+/// The feedback draft and its capture sequence, as the Feedback pane shows
+/// them.
+pub fn feedback(shell: &Shell, cx: &App) -> Entity<Feedback> {
+    feedback_pane(shell).read(cx).feedback().clone()
+}
+
+/// The rail's Feedback button: a click toggles the pane, a hold captures.
+pub fn hold_button(shell: &Shell) -> Entity<HoldButton> {
+    shell
+        .own_button(RailEntry::Feedback.pane())
+        .unwrap_or_else(|| panic!("the shell has no Feedback button of its own"))
+        .downcast::<HoldButton>()
+        .unwrap_or_else(|_| panic!("the Feedback button is not the hold button"))
+}
+
+/// The annotator covering the window, while a screenshot is annotated; an
+/// overlay that is not the annotator fails the test.
+pub fn annotator(shell: &Shell) -> Option<Entity<Annotator>> {
+    shell.overlay().map(|view| {
+        view.downcast::<Annotator>()
+            .unwrap_or_else(|_| panic!("the overlay is not the annotator"))
+    })
 }
 
 /// The entity of `shell`'s watch `id`, as a `W`.

@@ -541,6 +541,8 @@ pub struct Shell {
     /// The rail's Feedback button: a click toggles the pane, a hold
     /// captures.
     hold_button: Entity<HoldButton>,
+    /// The Feedback pane in the right dock.
+    feedback_pane: AnyView,
     /// The overlay on the screenshot being annotated.
     annotator: Option<Entity<Annotator>>,
     engine: Option<Engine>,
@@ -852,6 +854,7 @@ impl Shell {
         let feedback = cx.new(|cx| Feedback::new(feedback.unwrap_or_default(), cx));
         let feedback_pane =
             cx.new(|cx| FeedbackPane::new(services.clone(), feedback.clone(), window, cx));
+        let feedback_view: AnyView = feedback_pane.clone().into();
         let hold_button = cx.new(|cx| {
             HoldButton::new(
                 services.chrome.clone(),
@@ -1162,6 +1165,7 @@ impl Shell {
             this: cx.weak_entity(),
             feedback,
             hold_button,
+            feedback_pane: feedback_view,
             annotator: None,
             engine,
             annotator_occlusion: None,
@@ -1204,6 +1208,9 @@ impl Shell {
         }
         if id == RailEntry::Settings.pane() {
             return Some(self.settings.clone().into());
+        }
+        if id == RailEntry::Feedback.pane() {
+            return Some(self.feedback_pane.clone());
         }
         dock_pane_of(&self.dock_panes, id).map(|pane| pane.panel.view())
     }
@@ -1272,6 +1279,17 @@ impl Shell {
     }
 
     /// The rail's Feedback button.
+    /// The view a feature draws in place of the plain rail button of the
+    /// entry that opens the pane `id`, once made.
+    pub fn own_button(&self, id: PaneId) -> Option<AnyView> {
+        (id == RailEntry::Feedback.pane()).then(|| self.hold_button.clone().into())
+    }
+
+    /// The overlay covering the window, while one is open.
+    pub fn overlay(&self) -> Option<AnyView> {
+        self.annotator.clone().map(Into::into)
+    }
+
     pub fn hold_button(&self) -> &Entity<HoldButton> {
         &self.hold_button
     }
