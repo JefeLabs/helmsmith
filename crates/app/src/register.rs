@@ -8,7 +8,9 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
 use gpui_kit::assets::IconName;
-use gpui_kit::{App, AppContext as _, Entity, FocusHandle, WeakEntity, Window};
+use gpui_kit::{
+    App, AppContext as _, Entity, EventEmitter, FocusHandle, Focusable, Render, WeakEntity, Window,
+};
 use helmsmith_protocol::agent::{Agent, Repo};
 use helmsmith_protocol::feedback::FeedbackSettings;
 use helmsmith_protocol::intent::AgentDefaults;
@@ -22,11 +24,15 @@ use crate::desktop_model::rail::AgentTool;
 use crate::desktop_model::shell_model::ShellCore;
 use crate::desktop_model::times::LocalZone;
 use crate::limits_vm::{runtime_info, RuntimeInfoVm};
+use crate::notifier::Notifier;
 use crate::registry::{
-    given_lines, DockPane, FeatureId, RailBadge, RailEntry, Read, Registry, RuntimeInfoPart,
-    SectionView, SettingsEntry,
+    given_lines, BottomView, DockPane, FeatureId, RailBadge, RailEntry, Read, Registry,
+    RuntimeInfoPart, SectionView, SettingsEntry,
 };
-use crate::shell::{AGENTS_PANE, ALERTS_PANE, CHANGES_PANE, RECORD_PANE};
+use crate::shell::{
+    AGENTS_PANE, ALERTS_PANE, ALERTS_WATCH, CHANGES_PANE, HOSTS_WATCH, OPERATIONS_WATCH,
+    RECORD_PANE, RUNS_WATCH,
+};
 use crate::shell_state::agents::event_subscriber as agents_events;
 use crate::shell_state::intents::event_subscriber as intents_events;
 use crate::shell_state::plugins::{
@@ -34,11 +40,16 @@ use crate::shell_state::plugins::{
 };
 use crate::shell_state::ShellServices;
 use crate::view_models::SettingsSection;
+use crate::views::action_runs_watch::ActionRunsWatch;
 use crate::views::agent_tools::{
     active_agent_of, active_tool_light, agent_colour, ChangedFilesPanel, FilesPanel,
     IntentToolPanel,
 };
 use crate::views::agents::{AgentsPane, AgentsPaneReads};
+use crate::views::alerts::AlertsView;
+use crate::views::alerts_watch::AlertsWatch;
+use crate::views::changes::ChangesView;
+use crate::views::hosts_watch::HostsWatch;
 use crate::views::intents::{IntentsPane, Screen as IntentScreen};
 use crate::views::operations_watch::OperationsWatch;
 use crate::views::rail::AgentToolButton;
@@ -50,14 +61,23 @@ use crate::views::settings::{
     OperationsSection, ProgramsReads, RepositoriesReads, RepositoriesSection, SandboxGroup,
     SecretsSection, SignInsSection,
 };
+use crate::views::tool_view::ToolViewEvent;
 use crate::{programs_vm, sign_ins_vm};
+
+/// What the shell gives the features besides its services: the Settings
+/// pane's own focus, which the Secrets section gives back the focus to, and
+/// what the alerts' watch posts a notification through.
+pub struct ShellParts {
+    pub focus: FocusHandle,
+    pub notifier: Option<Rc<dyn Notifier>>,
+}
 
 /// What Settings' sections are made with besides the shell's services: the
 /// watch of the daemon's prompt-based operations, and the Settings pane's
-/// own focus, which the Secrets section gives back the focus to.
-pub struct SettingsParts {
-    pub operations_watch: Entity<OperationsWatch>,
-    pub focus: FocusHandle,
+/// own focus.
+struct SettingsParts {
+    operations_watch: Entity<OperationsWatch>,
+    focus: FocusHandle,
 }
 
 /// Sets the app up for one feature: its key bindings and its actions.
@@ -100,18 +120,124 @@ pub fn register_actions(registry: &mut Registry, services: &ShellServices) {
 /// Registers everything else the app's features add to the shell built on
 /// `services`, in today's order; the actions' routes are
 /// [`register_actions`]'.
+///
+/// The operations' watch is made first, at the point of the shell's making
+/// it was before; the other watches and the bottom views are made when the
+/// shell makes them ([`Registry::make_watches`]).
 pub fn register_all(
     registry: &mut Registry,
     services: &ShellServices,
-    settings: &SettingsParts,
+    parts: &ShellParts,
     cx: &mut App,
 ) {
+    let operations_watch = cx.new(|cx| OperationsWatch::new(services.clone(), cx));
+    let settings = SettingsParts {
+        operations_watch: operations_watch.clone(),
+        focus: parts.focus.clone(),
+    };
     register_rail(registry, services);
-    register_settings(registry, services, settings, cx);
+    register_settings(registry, services, &settings, cx);
     for part in runtime_info_parts() {
         registry.runtime_info(part);
     }
     register_panes(registry, services);
+    register_watches(registry, services, operations_watch, parts.notifier.clone());
+}
+
+/// The watches, in the order they are made (the operations' one, made
+/// already, then the runs', the alerts' and the hosts'), the order they are
+/// told the plugins' news in (the runs', then the operations'), and the
+/// bottom views two of them feed: Changes and Alerts.
+fn register_watches(
+    registry: &mut Registry,
+    services: &ShellServices,
+    operations: Entity<OperationsWatch>,
+    notifier: Option<Rc<dyn Notifier>>,
+) {
+    let runs: Rc<RefCell<Option<Entity<ActionRunsWatch>>>> = Rc::default();
+    let alerts: Rc<RefCell<Option<Entity<AlertsWatch>>>> = Rc::default();
+    let made = operations.clone();
+    registry.watch(OPERATIONS_WATCH, Box::new(move |_| made.clone().into()));
+    let (s, made) = (services.clone(), runs.clone());
+    registry.watch(
+        RUNS_WATCH,
+        Box::new(move |cx| {
+            let watch = cx.new(|cx| ActionRunsWatch::new(s.clone(), cx));
+            *made.borrow_mut() = Some(watch.clone());
+            watch.into()
+        }),
+    );
+    let (s, made) = (services.clone(), alerts.clone());
+    registry.watch(
+        ALERTS_WATCH,
+        Box::new(move |cx| {
+            let watch = cx.new(|cx| AlertsWatch::new(s.clone(), notifier.clone(), cx));
+            *made.borrow_mut() = Some(watch.clone());
+            watch.into()
+        }),
+    );
+    let s = services.clone();
+    registry.watch(
+        HOSTS_WATCH,
+        Box::new(move |cx| cx.new(|cx| HostsWatch::new(s.clone(), cx)).into()),
+    );
+    let told = runs.clone();
+    registry.on_news(
+        RUNS_WATCH,
+        Box::new(move |window, cx| {
+            let watch = told.borrow().clone();
+            match watch {
+                Some(watch) => watch.update(cx, |watch, cx| watch.tell_news(window, cx)),
+                None => tracing::error!("no runs' watch to tell the news"),
+            }
+        }),
+    );
+    registry.on_news(
+        OPERATIONS_WATCH,
+        Box::new(move |window, cx| {
+            operations.update(cx, |watch, cx| watch.tell_news(window, cx));
+        }),
+    );
+    let s = services.clone();
+    registry.bottom_view(
+        CHANGES_PANE,
+        Box::new(move |_, cx| {
+            let watch = runs.borrow().clone()?;
+            let view = cx.new(|cx| ChangesView::new(s.clone(), watch, cx));
+            Some(bottom_view(view, cx))
+        }),
+    );
+    let s = services.clone();
+    registry.bottom_view(
+        ALERTS_PANE,
+        Box::new(move |_, cx| {
+            let watch = alerts.borrow().clone()?;
+            let view = cx.new(|cx| AlertsView::new(s.clone(), watch, cx));
+            Some(bottom_view(view, cx))
+        }),
+    );
+}
+
+/// The bottom view `view`: its focus, and its Close.
+fn bottom_view<V>(view: Entity<V>, cx: &mut App) -> BottomView
+where
+    V: Render + Focusable + EventEmitter<ToolViewEvent>,
+{
+    let focus = view.read(cx).focus_handle(cx);
+    let closed = view.clone();
+    BottomView {
+        view: view.into(),
+        focus,
+        on_close: Box::new(move |close, window, cx| {
+            window.subscribe(
+                &closed,
+                cx,
+                move |_, event: &ToolViewEvent, window, cx| match event {
+                    ToolViewEvent::Close => close(window, cx),
+                },
+            )
+        }),
+    }
 }
 
 /// The panes the features' views fill: the left pane's agents; in the right

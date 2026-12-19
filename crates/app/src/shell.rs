@@ -94,8 +94,8 @@ use crate::link::{
 use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
-use crate::register::{register_actions, register_all, SettingsParts};
-use crate::registry::{DockPane, PaneId, Registry, WatchId};
+use crate::register::{register_actions, register_all, ShellParts};
+use crate::registry::{BottomView, CloseBottom, DockPane, PaneId, Registry, WatchId};
 use crate::settings::AppSettingsStore;
 use crate::shell_state::{
     ChromeEvent, Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource, PluginsEvent,
@@ -108,16 +108,10 @@ use crate::tools_vm::{
 };
 use crate::update::{NoUpdater, Updater};
 use crate::view_models::{update_button, LeftPaneMode};
-use crate::views::action_runs_watch::ActionRunsWatch;
-use crate::views::alerts::AlertsView;
-use crate::views::alerts_watch::AlertsWatch;
 use crate::views::bottom_pane::{bottom_pane, BottomPane, BottomPaneResize};
 use crate::views::center::{notify_tab_failure, CenterPanel};
-use crate::views::changes::ChangesView;
 use crate::views::dock_skin::{unpainted_handle, ShellDockSkin, SurfaceOf};
 use crate::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEvent};
-use crate::views::hosts_watch::HostsWatch;
-use crate::views::operations_watch::OperationsWatch;
 use crate::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RailTool, RAIL_WIDTH};
 use crate::views::settings::SettingsPane;
 use crate::views::status_bar::status_bar;
@@ -534,20 +528,13 @@ pub struct Shell {
     record_panel_id: Option<PanelId>,
     /// The bottom pane's tool views.
     bottom_pane: Entity<BottomPane>,
-    /// Reads the runs of plugins' actions when the model connects; the
-    /// Changes view reads what it has read, and the shell tells its news.
-    runs_watch: Entity<ActionRunsWatch>,
-    /// Reads the daemon's monitors and open alerts for the model.
-    alerts_watch: Entity<AlertsWatch>,
-    /// Reads each repository's host for the model.
-    hosts_watch: Entity<HostsWatch>,
-    /// Reads the daemon's prompt-based operations, follow-ups, caps and
-    /// calls for the model.
-    operations_watch: Entity<OperationsWatch>,
-    /// The Changes view, which the bottom pane draws in a tool's place.
-    changes: Entity<ChangesView>,
-    /// The Alerts view, which the bottom pane draws in a tool's place too.
-    alerts: Entity<AlertsView>,
+    /// The features' watches, which read the daemon in the background, by
+    /// their ids; the shell keeps them and tells two of them the plugins'
+    /// news ([`Registry::tell_news`]).
+    watches: Vec<(WatchId, AnyEntity)>,
+    /// The views the bottom pane draws in a tool's place: Changes
+    /// ([`CHANGES_PANE`]) and Alerts ([`ALERTS_PANE`]).
+    bottom_views: Vec<(PaneId, BottomView)>,
     /// This shell, for the saves a click asks for.
     this: WeakEntity<Shell>,
     feedback: Entity<Feedback>,
@@ -835,10 +822,9 @@ impl Shell {
             skin.set_toggle_button_visible(false, cx);
         }
         let center = cx.new(|cx| CenterPanel::new(services.clone(), window, cx));
-        let operations_watch = cx.new(|cx| OperationsWatch::new(services.clone(), cx));
-        let settings_parts = SettingsParts {
-            operations_watch: operations_watch.clone(),
+        let settings_parts = ShellParts {
             focus: cx.focus_handle(),
+            notifier,
         };
         register_all(&mut registry, &services, &settings_parts, cx);
         services.install_runtime_info(registry.runtime_info_parts());
@@ -876,11 +862,20 @@ impl Shell {
         let tool_panel_id = PanelId::from(tool_panel.entity_id());
         made_dock_pane(&registry, RECORD_PANE, &mut dock_panes, window, cx);
         let bottom_pane = cx.new(|cx| BottomPane::new(services.clone(), cx));
-        let runs_watch = cx.new(|cx| ActionRunsWatch::new(services.clone(), cx));
-        let alerts_watch = cx.new(|cx| AlertsWatch::new(services.clone(), notifier, cx));
-        let hosts_watch = cx.new(|cx| HostsWatch::new(services.clone(), cx));
-        let changes = cx.new(|cx| ChangesView::new(services.clone(), runs_watch.clone(), cx));
-        let alerts = cx.new(|cx| AlertsView::new(services.clone(), alerts_watch.clone(), cx));
+        let watches = registry.make_watches(cx);
+        let mut bottom_views = Vec::new();
+        for id in [CHANGES_PANE, ALERTS_PANE] {
+            match registry
+                .bottom_view_of(id)
+                .and_then(|make| make(window, cx))
+            {
+                Some(view) => bottom_views.push((id, view)),
+                None => {
+                    tracing::error!(pane = id.0, "no bottom view registered");
+                    debug_assert!(false, "no bottom view registered: {}", id.0);
+                }
+            }
+        }
         for tool in AgentTool::ALL {
             made_dock_pane(
                 &registry,
@@ -949,7 +944,7 @@ impl Shell {
                 });
             }),
         );
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             follow_os,
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.agents, |_, _, cx| cx.notify()),
@@ -957,10 +952,7 @@ impl Shell {
             cx.observe(&services.intents, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.observe_in(&services.plugins, window, |this, _, window, cx| {
-                this.runs_watch
-                    .update(cx, |watch, cx| watch.tell_news(window, cx));
-                this.operations_watch
-                    .update(cx, |watch, cx| watch.tell_news(window, cx));
+                this.registry.tell_news(window, cx);
                 this.materialize_bottom_tool(window, cx);
                 this.materialize_right_tool(window, cx);
                 cx.notify();
@@ -1075,22 +1067,6 @@ impl Shell {
                     ToolViewEvent::Close => this.close_bottom_pane(window, cx),
                 },
             ),
-            // Changes' Close.
-            cx.subscribe_in(
-                &changes,
-                window,
-                |this, _, event: &ToolViewEvent, window, cx| match event {
-                    ToolViewEvent::Close => this.close_bottom_pane(window, cx),
-                },
-            ),
-            // Alerts' Close.
-            cx.subscribe_in(
-                &alerts,
-                window,
-                |this, _, event: &ToolViewEvent, window, cx| match event {
-                    ToolViewEvent::Close => this.close_bottom_pane(window, cx),
-                },
-            ),
             // Toggles made by the dock skin itself; the shell's own entry
             // points log theirs.
             cx.subscribe(&dock, |this, _, event: &DockToggleEvent, cx| {
@@ -1148,6 +1124,14 @@ impl Shell {
                 this.tell_right_dock_open(cx)
             }),
         ];
+        // Changes' and Alerts' Close.
+        for (_, view) in &bottom_views {
+            let this = cx.weak_entity();
+            let close: CloseBottom = Rc::new(move |window, cx| {
+                let _ = this.update(cx, |this, cx| this.close_bottom_pane(window, cx));
+            });
+            subscriptions.push((view.on_close)(close, window, cx));
+        }
 
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -1167,12 +1151,8 @@ impl Shell {
             tool_panel_id,
             record_panel_id,
             bottom_pane,
-            runs_watch,
-            alerts_watch,
-            hosts_watch,
-            operations_watch,
-            changes,
-            alerts,
+            watches,
+            bottom_views,
             this: cx.weak_entity(),
             feedback,
             hold_button,
@@ -1209,21 +1189,6 @@ impl Shell {
         &self.registry
     }
 
-    /// The watch that reads the daemon's monitors and open alerts.
-    pub fn alerts_watch(&self) -> &Entity<AlertsWatch> {
-        &self.alerts_watch
-    }
-
-    /// The watch that reads each repository's host.
-    pub fn hosts_watch(&self) -> &Entity<HostsWatch> {
-        &self.hosts_watch
-    }
-
-    /// The watch that reads the daemon's prompt-based operations.
-    pub fn operations_watch(&self) -> &Entity<OperationsWatch> {
-        &self.operations_watch
-    }
-
     /// The view of the pane `id` this shell shows, once made: the left
     /// pane's ([`AGENTS_PANE`]) or a right-dock entry's (its
     /// [`RailEntry::pane`]).
@@ -1239,13 +1204,18 @@ impl Shell {
 
     /// The watch `id` this shell keeps, once made.
     pub fn watch(&self, id: WatchId) -> Option<AnyEntity> {
-        match id {
-            RUNS_WATCH => Some(self.runs_watch.clone().into()),
-            ALERTS_WATCH => Some(self.alerts_watch.clone().into()),
-            HOSTS_WATCH => Some(self.hosts_watch.clone().into()),
-            OPERATIONS_WATCH => Some(self.operations_watch.clone().into()),
-            _ => None,
-        }
+        self.watches
+            .iter()
+            .find(|(watch, _)| *watch == id)
+            .map(|(_, watch)| watch.clone())
+    }
+
+    /// The bottom view `id` (Changes or Alerts), once made.
+    fn bottom_view(&self, id: PaneId) -> Option<&BottomView> {
+        self.bottom_views
+            .iter()
+            .find(|(view, _)| *view == id)
+            .map(|(_, view)| view)
     }
 
     pub fn center_panel(&self) -> &Entity<CenterPanel> {
@@ -1574,15 +1544,9 @@ impl Shell {
     fn bottom_has_focus(&self, window: &Window, cx: &App) -> bool {
         self.bottom_pane.read(cx).contains_focus(window, cx)
             || self
-                .changes
-                .read(cx)
-                .focus_handle(cx)
-                .contains_focused(window, cx)
-            || self
-                .alerts
-                .read(cx)
-                .focus_handle(cx)
-                .contains_focused(window, cx)
+                .bottom_views
+                .iter()
+                .any(|(_, view)| view.focus.contains_focused(window, cx))
     }
 
     pub fn select_changes(&mut self, window: &mut Window, cx: &mut App) {
@@ -1602,7 +1566,9 @@ impl Shell {
             }
         });
         self.request_layout_save(cx);
-        self.changes.read(cx).focus_handle(cx).focus(window, cx);
+        if let Some(view) = self.bottom_view(CHANGES_PANE) {
+            view.focus.focus(window, cx);
+        }
         self.notify(cx);
     }
 
@@ -1626,7 +1592,9 @@ impl Shell {
             }
         });
         self.request_layout_save(cx);
-        self.alerts.read(cx).focus_handle(cx).focus(window, cx);
+        if let Some(view) = self.bottom_view(ALERTS_PANE) {
+            view.focus.focus(window, cx);
+        }
         self.notify(cx);
     }
 
@@ -2151,6 +2119,15 @@ fn check_callbacks(registry: &Registry) {
         tracing::error!(callback, "no callback registered");
         debug_assert!(false, "no callback registered: {callback}");
     }
+    let (made, told) = (registry.watch_ids(), registry.news_ids());
+    let watches = [OPERATIONS_WATCH, RUNS_WATCH, ALERTS_WATCH, HOSTS_WATCH];
+    let missing = watches.iter().filter(|id| !made.contains(id));
+    let news = [RUNS_WATCH, OPERATIONS_WATCH];
+    let untold = news.iter().filter(|id| !told.contains(id));
+    for id in missing.chain(untold) {
+        tracing::error!(watch = id.0, "a watch or its news not registered");
+        debug_assert!(false, "a watch or its news not registered: {}", id.0);
+    }
 }
 
 /// The panel of `entry`'s pane in `panels`.
@@ -2264,9 +2241,9 @@ impl Render for Shell {
         };
         // Pure read: BottomPane views are materialized eagerly on show / plugin sync.
         let bottom_view: Option<AnyView> = if bottom.open && changes_shown {
-            Some(self.changes.clone().into())
+            self.bottom_view(CHANGES_PANE).map(|view| view.view.clone())
         } else if bottom.open && alerts_shown {
-            Some(self.alerts.clone().into())
+            self.bottom_view(ALERTS_PANE).map(|view| view.view.clone())
         } else {
             bottom
                 .open

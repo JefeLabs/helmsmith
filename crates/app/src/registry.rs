@@ -13,8 +13,8 @@ use std::sync::Arc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::{panel_handle, BasePanelView, Panel};
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, EntityId, Render, Subscription,
-    Window,
+    AnyElement, AnyEntity, AnyView, App, AppContext as _, Context, Entity, EntityId, FocusHandle,
+    Render, Subscription, Window,
 };
 use helmsmith_protocol::event::Event;
 use helmsmith_protocol::ids::{AgentId, AlertId, IntentId};
@@ -146,6 +146,32 @@ impl DockPane {
 
 /// Makes a pane a dock shows.
 pub type DockPaneFactory = Box<dyn Fn(&mut Window, &mut App) -> DockPane>;
+
+/// Makes a feature's watch, or gives the one already made.
+pub type WatchFactory = Box<dyn Fn(&mut App) -> AnyEntity>;
+
+/// Tells what a watch has to tell of the plugins' news, each time the
+/// plugins change.
+pub type NewsHook = Box<dyn Fn(&mut Window, &mut App)>;
+
+/// What the shell calls when a bottom view asks to be closed.
+pub type CloseBottom = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Subscribes the shell's [`CloseBottom`] to a bottom view's asking to be
+/// closed, for as long as the returned subscription is kept.
+pub type OnClose = Box<dyn Fn(CloseBottom, &mut Window, &mut App) -> Subscription>;
+
+/// A view the bottom pane shows in a tool's place: the view, the focus it
+/// takes, and its asking to be closed.
+pub struct BottomView {
+    pub view: AnyView,
+    pub focus: FocusHandle,
+    pub on_close: OnClose,
+}
+
+/// Makes a view the bottom pane shows; `None` when what it shows is
+/// missing (a mistake the shell reports).
+pub type BottomViewFactory = Box<dyn Fn(&mut Window, &mut App) -> Option<BottomView>>;
 
 /// Opens the intent of the id it is given in the pane that shows intents,
 /// once that pane is on screen.
@@ -394,6 +420,9 @@ pub struct Registry {
     settings: Vec<SettingsEntry>,
     panes: Vec<(PaneId, PaneFactory)>,
     dock_panes: Vec<(PaneId, DockPaneFactory)>,
+    bottom_views: Vec<(PaneId, BottomViewFactory)>,
+    watches: Vec<(WatchId, WatchFactory)>,
+    news: Vec<(WatchId, NewsHook)>,
     open_intent: Option<OpenIntent>,
     agent_tool_buttons: Option<AgentToolButtons>,
     slots: HashMap<SlotId, Vec<SlotFiller>>,
@@ -430,6 +459,57 @@ impl Registry {
             .iter()
             .find(|(pane, _)| *pane == id)
             .map(|(_, pane)| pane)
+    }
+
+    /// Registers the bottom view `id`, made by `view`.
+    pub fn bottom_view(&mut self, id: PaneId, view: BottomViewFactory) {
+        self.bottom_views.push((id, view));
+    }
+
+    /// The factory of the bottom view `id`, if one is registered.
+    pub fn bottom_view_of(&self, id: PaneId) -> Option<&BottomViewFactory> {
+        self.bottom_views
+            .iter()
+            .find(|(view, _)| *view == id)
+            .map(|(_, view)| view)
+    }
+
+    /// Registers the watch `id`, made (or given) by `make` when the shell
+    /// makes its watches, after those registered before it.
+    pub fn watch(&mut self, id: WatchId, make: WatchFactory) {
+        self.watches.push((id, make));
+    }
+
+    /// The watches' ids, in the order they are made.
+    pub fn watch_ids(&self) -> Vec<WatchId> {
+        self.watches.iter().map(|(id, _)| *id).collect()
+    }
+
+    /// Makes the watches, in registration order.
+    pub fn make_watches(&self, cx: &mut App) -> Vec<(WatchId, AnyEntity)> {
+        self.watches
+            .iter()
+            .map(|(id, make)| (*id, make(cx)))
+            .collect()
+    }
+
+    /// Adds `news` after the news hooks so far: the watch `id`'s telling of
+    /// the plugins' news.
+    pub fn on_news(&mut self, id: WatchId, news: NewsHook) {
+        self.news.push((id, news));
+    }
+
+    /// The ids of the watches told the plugins' news, in the order they are
+    /// told.
+    pub fn news_ids(&self) -> Vec<WatchId> {
+        self.news.iter().map(|(id, _)| *id).collect()
+    }
+
+    /// Tells each watch the plugins' news, in registration order.
+    pub fn tell_news(&self, window: &mut Window, cx: &mut App) {
+        for (_, news) in &self.news {
+            news(window, cx);
+        }
     }
 
     /// Makes `open` what opens an intent in the pane that shows intents.
