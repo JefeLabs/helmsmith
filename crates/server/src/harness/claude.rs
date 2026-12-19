@@ -1238,8 +1238,13 @@ mod tests {
                 cpus: 2.0,
             },
             in_flight: crate::engine::container::InFlight::default(),
-            remove: crate::engine::call::remove_one,
+            remove: remove_nothing,
         }
+    }
+
+    /// These tests build commands and start no container: nothing to remove.
+    fn remove_nothing(_file: PathBuf, _name: String) -> futures::future::BoxFuture<'static, ()> {
+        Box::pin(async {})
     }
 
     fn given(vars: &[(&str, &str)]) -> AgentEnv {
