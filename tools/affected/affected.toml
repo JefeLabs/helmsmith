@@ -56,12 +56,20 @@ extra-edges = [
 
 [readers]
 # shared
+# contractgen's tests read every path package's manifest and sources for
+# routes, wherever the package sits.
+"crates/**/*.rs" = ["contractgen"]
+"crates/**/Cargo.toml" = ["contractgen"]
 "design/generated/**" = ["themegen"]
 "design/tokens/**" = ["helmsmith-protocol", "helmsmith-theme", "themegen"]
 "docs/*.md" = ["helmsmith-app"]
 "docs/plugins.md" = ["helmsmith-plugin-protocol"]
+"plugins/**/*.rs" = ["contractgen"]
 "plugins/**/*.svg" = ["helmsmith-plugin-host"]
+"plugins/**/Cargo.toml" = ["contractgen"]
 "plugins/*/plugin.toml" = ["helmsmith-plugins-tool"]
+"tools/**/*.rs" = ["contractgen"]
+"tools/**/Cargo.toml" = ["contractgen"]
 "web/src/generated/wire.ts" = ["contractgen"]
 
 # daemon track

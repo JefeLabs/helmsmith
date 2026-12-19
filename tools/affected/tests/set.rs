@@ -737,7 +737,7 @@ fn literal_reads(
 /// String literals that name a path outside their crate but are not reads,
 /// as `(file, literal, why)`: only that file's literal is let off, so the
 /// same text in another file is checked. Each is reviewed.
-const NOT_READS: [(&str, &str, &str); 11] = [
+const NOT_READS: [(&str, &str, &str); 12] = [
     (
         "crates/host-desktop/tests/agent_tools.rs",
         "README.md",
@@ -782,6 +782,11 @@ const NOT_READS: [(&str, &str, &str); 11] = [
         "crates/smithagentsd/tests/daemon_process.rs",
         "tools/affected/tests/run_end_to_end.rs",
         "named by the cleared-environment scan, which every check runs (always)",
+    ),
+    (
+        "tools/contractgen/src/lib.rs",
+        "crates/server",
+        "a package folder in the searched-folders tests' sample metadata",
     ),
     (
         "tools/themegen/src/lint.rs",
@@ -906,6 +911,12 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
         ("web/src/generated/wire.ts", "web/src/generated/wire.ts"),
         ("crates/server/src/api/**", "crates/server/src/api/mod.rs"),
         ("crates/client/src/api/**", "crates/client/src/api/mod.rs"),
+        ("crates/**/*.rs", "crates/server/src/lib.rs"),
+        ("crates/**/Cargo.toml", "crates/server/Cargo.toml"),
+        ("plugins/**/*.rs", "plugins/github/src/lib.rs"),
+        ("plugins/**/Cargo.toml", "plugins/github/Cargo.toml"),
+        ("tools/**/*.rs", "tools/plugins/src/lib.rs"),
+        ("tools/**/Cargo.toml", "tools/plugins/Cargo.toml"),
     ];
     // No plugin ships an icon yet; the pattern waits for the first.
     let not_yet = ["plugins/github/icons/issues.svg"];
