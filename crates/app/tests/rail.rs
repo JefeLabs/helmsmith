@@ -19,7 +19,7 @@ use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::view_models::SettingsSection;
 use helmsmith_app::views::agents::agent_row_id;
 use helmsmith_app::views::intents::INTENTS_TITLE_ID;
-use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::views::rail::{RailEntry, RAIL_ALERTS_ID, RAIL_CHANGES_ID};
 use helmsmith_app::views::settings::{REPO_PATH_INPUT_ID, SETTINGS_TITLE_ID};
 use helmsmith_protocol::ids::AgentId;
 
@@ -122,6 +122,46 @@ fn the_rail_lists_settings_then_intents(cx: &mut TestAppContext) {
             "Intents {:?} sits below Settings {:?}",
             intents.bounds(),
             settings.bounds()
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn the_rail_draws_the_registered_entries_in_today_s_order(cx: &mut TestAppContext) {
+    let (window, shell) = open(cx);
+    let registered: Vec<(&str, &str, &str)> = shell.read_with(cx, |shell, _| {
+        shell
+            .registry()
+            .rail_entries()
+            .iter()
+            .map(|entry| (entry.feature.0, entry.opens.0, entry.label))
+            .collect()
+    });
+    assert_eq!(
+        registered,
+        [
+            ("shell", "settings", "Settings"),
+            ("feedback", "feedback", "Feedback"),
+            ("intents", "intents", "Intents"),
+            ("plugins", "changes", "Changes"),
+            ("monitors", "alerts", "Alerts"),
+        ]
+    );
+    with_window(cx, window, |window, _| {
+        let ids = [
+            RailEntry::Settings.element_id(),
+            RailEntry::Feedback.element_id(),
+            RailEntry::Intents.element_id(),
+            RAIL_CHANGES_ID.into(),
+            RAIL_ALERTS_ID.into(),
+        ];
+        let tops: Vec<_> = ids
+            .into_iter()
+            .map(|id| window.find(id).bounds().top())
+            .collect();
+        assert!(
+            tops.windows(2).all(|pair| pair[0] < pair[1]),
+            "the buttons run top to bottom in registration order: {tops:?}"
         );
     });
 }

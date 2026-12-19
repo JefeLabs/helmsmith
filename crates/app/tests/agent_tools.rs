@@ -26,8 +26,8 @@ use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     px, size, transparent_black, App, AppContext as _, Background, Bounds, Context, ElementId,
-    Empty, Entity, Hsla, IntoElement, Pixels, Point, Render, Role, ScaledPixels, TestAppContext,
-    Window, WindowBounds, WindowHandle, WindowOptions,
+    Entity, Hsla, IntoElement, Pixels, Point, Render, Role, ScaledPixels, TestAppContext, Window,
+    WindowBounds, WindowHandle, WindowOptions,
 };
 use helmsmith_app::agent_tools_vm::{
     AgentTool, ToolLight, CHANGES_CUT, COPY_FOLDER, COPY_GONE, COPY_TIMED_OUT, COPY_UNREADABLE,
@@ -56,9 +56,7 @@ use helmsmith_app::views::chat_panel::chat_content_id;
 use helmsmith_app::views::intents::{
     Screen, DETAIL_KIND_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID,
 };
-use helmsmith_app::views::rail::{
-    rail, AgentToolButton, AlertsButton, ChangesButton, RailEntry, RAIL_TOOLS_ID,
-};
+use helmsmith_app::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RAIL_TOOLS_ID};
 use helmsmith_protocol::agent::{Agent, AgentCopy, AgentState, Isolation, Repo, SourceControl};
 use helmsmith_protocol::agent_files::{
     AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, EntryKind, FolderEntry,
@@ -2736,24 +2734,17 @@ impl Render for RailProbe {
         let (selected, closed) = (self.selected.clone(), self.closed.clone());
         let files = RailEntry::Agent(AgentTool::Files);
         rail(
+            RailEntries {
+                entries: &[],
+                shown: |_| false,
+                on_open: |_, _: &mut Window, _: &mut App| {},
+                own_buttons: Vec::new(),
+            },
             Some(files),
             (
                 move |entry, _: &mut Window, _: &mut App| selected.borrow_mut().push(entry),
                 move |entry, _: &mut Window, _: &mut App| closed.borrow_mut().push(entry),
             ),
-            Empty.into_any_element(),
-            ChangesButton {
-                selected: false,
-                label: "Changes".to_owned(),
-                awaiting: false,
-            },
-            |_, _| {},
-            AlertsButton {
-                selected: false,
-                label: "Alerts".to_owned(),
-                dot: None,
-            },
-            |_, _| {},
             vec![AgentToolButton {
                 entry: files,
                 light: ToolLight::Muted(NO_AGENT),

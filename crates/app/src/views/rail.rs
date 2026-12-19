@@ -1,5 +1,8 @@
-//! The icon rail at the far right edge. Each entry shows its view in a dock;
-//! Settings, Feedback and Intents share the right dock, one at a time: the
+//! The icon rail at the far right edge. Its first buttons are the entries
+//! registered with the shell ([`registry::RailEntry`]), in their order, each
+//! with the badge its feature gives. Each entry shows its view in a dock or
+//! the bottom pane; Settings, Feedback and Intents share the right dock, one
+//! at a time: the
 //! state keeps which one (`ShellState::right_entry`), and
 //! `Shell::show_rail_entry` switches it. The Feedback button is a view of its
 //! own ([`HoldButton`](crate::views::feedback::HoldButton)): holding it
@@ -29,6 +32,7 @@ use helmsmith_theme::native::NativeTheme;
 use helmsmith_theme::regions::Part;
 
 use crate::desktop_model::rail::{AgentTool, ToolLight};
+use crate::registry::{self, PaneId};
 use crate::theme_adapter::{part_paint, region_paint, region_token_paint, Region};
 use crate::tool_icons::{icon_element, ToolIcon};
 
@@ -117,6 +121,11 @@ impl RailEntry {
             RailEntry::Agent(AgentTool::Files) => "files",
             RailEntry::Agent(AgentTool::ChangedFiles) => "changed_files",
         }
+    }
+
+    /// The pane the entry opens, by the name [`RailEntry::as_str`] gives it.
+    pub fn pane(self) -> PaneId {
+        PaneId(self.as_str())
     }
 
     /// The entry [`RailEntry::as_str`] names, or `None` for any other text.
@@ -216,77 +225,54 @@ fn with_dot(button: Button, color: Option<Hsla>, dot_id: Option<ElementId>) -> A
         .into_any_element()
 }
 
-/// Element id of the Changes button.
+/// Element id of the Changes button ([`entry_button_id`] of its pane).
 pub const RAIL_CHANGES_ID: &str = "rail-changes";
-
-/// What the Changes button draws.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChangesButton {
-    /// The bottom pane shows Changes.
-    pub selected: bool,
-    /// Its tooltip and accessible name, which says how many runs await a
-    /// decision.
-    pub label: String,
-    /// Runs await a decision, as far as they are known: a dot.
-    pub awaiting: bool,
-}
-
-/// The Changes button: its icon in `foreground` on `tile` while selected,
-/// named by its label, with the dot the tools' buttons carry, in `dot`, over
-/// its top right corner while runs await a decision.
-fn changes_button(
-    changes: ChangesButton,
-    foreground: Hsla,
-    tile: Hsla,
-    dot: Hsla,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let button = rail_ghost(RAIL_CHANGES_ID, changes.selected, tile)
-        .icon(Icon::new(IconName::ListChecks).text_color(foreground))
-        .tooltip(changes.label.clone())
-        .accessibility_label(changes.label)
-        .on_click(move |_, window, cx| on_click(window, cx));
-    with_dot(button, changes.awaiting.then_some(dot), None)
-}
-
-/// Element id of the Alerts button.
+/// Element id of the Alerts button ([`entry_button_id`] of its pane).
 pub const RAIL_ALERTS_ID: &str = "rail-alerts";
-/// Element id of the dot on the Alerts button.
+/// Element id of the dot on the Alerts button ([`entry_dot_id`] of its
+/// pane).
 pub const RAIL_ALERTS_DOT_ID: &str = "rail-alerts-dot";
 
-/// What the Alerts button draws.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AlertsButton {
-    /// The bottom pane shows Alerts.
-    pub selected: bool,
-    /// Its tooltip and accessible name, which says how many open alerts that
-    /// are not muted the model holds.
-    pub label: String,
-    /// The token of the worst level among them, which the dot is drawn in,
-    /// while there is one.
-    pub dot: Option<&'static str>,
+/// `rail-<pane>`: the button of the registered entry that opens `pane`.
+pub fn entry_button_id(pane: PaneId) -> ElementId {
+    ElementId::Name(format!("rail-{}", pane.0).into())
 }
 
-/// The Alerts button: a bell in `foreground` on `tile` while selected, named
-/// by its label, with a dot over its top right corner in the token of the
-/// worst open alert that is not muted, while there is one.
-fn alerts_button(
-    alerts: AlertsButton,
-    foreground: Hsla,
-    tile: Hsla,
+/// `rail-<pane>-dot`: the dot over the button of the registered entry that
+/// opens `pane`, while its badge is given.
+pub fn entry_dot_id(pane: PaneId) -> ElementId {
+    ElementId::Name(format!("rail-{}-dot", pane.0).into())
+}
+
+/// A registered entry's button: its icon in `foreground` on `tile` while
+/// `selected`, named and described by its label, a click calling `on_open`
+/// with its pane. An entry with a badge carries the badge's dot, in its
+/// token, over its top right corner while the badge is given, and is named
+/// by the badge's label while it has one.
+fn entry_button(
+    entry: &registry::RailEntry,
+    selected: bool,
+    (foreground, tile): (Hsla, Hsla),
     native: Option<&NativeTheme>,
     cx: &App,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
+    on_open: impl Fn(PaneId, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let button = rail_ghost(RAIL_ALERTS_ID, alerts.selected, tile)
-        .icon(Icon::new(IconName::Bell).text_color(foreground))
-        .tooltip(alerts.label.clone())
-        .accessibility_label(alerts.label)
-        .on_click(move |_, window, cx| on_click(window, cx));
-    let dot = alerts
-        .dot
-        .map(|token| region_token_paint(native, Region::Rail, token, cx));
-    with_dot(button, dot, Some(RAIL_ALERTS_DOT_ID.into()))
+    let pane = entry.opens;
+    let badge = entry.badge.as_ref().and_then(|badge| badge(cx));
+    let label = badge
+        .as_ref()
+        .and_then(|badge| badge.label.clone())
+        .unwrap_or_else(|| entry.label.to_owned());
+    let button = rail_ghost(entry_button_id(pane), selected, tile)
+        .icon(Icon::new(entry.icon).text_color(foreground))
+        .tooltip(label.clone())
+        .accessibility_label(label)
+        .on_click(move |_, window, cx| on_open(pane, window, cx));
+    if entry.badge.is_none() {
+        return button.into_any_element();
+    }
+    let dot = badge.map(|badge| region_token_paint(native, Region::Rail, badge.token, cx));
+    with_dot(button, dot, Some(entry_dot_id(pane)))
 }
 
 /// What one of the agent's tools draws on the rail.
@@ -352,29 +338,36 @@ fn divider(color: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-/// Draws the rail. `active` is the entry whose view is on screen (it draws
-/// selected, on the Selected tile part); clicking an entry calls
-/// `on_select` with it. `feedback` is drawn in place of the plain button
-/// for [`RailEntry::Feedback`]. The Changes button follows the entries, and
-/// `on_changes` is called by its click; the Alerts button follows it, and
-/// `on_alerts` is called by its click. The agent's tools follow, between two
-/// dividers, in `agent_tools`' order: a bright one calls `on_select` with its
-/// entry, a muted one is dimmed and answers no click unless it is `active`,
-/// when its click calls `on_close` with its entry (closing its dock, never
-/// showing anything). `tools` follow, each drawn selected while its pane is
-/// on screen; clicking one calls `on_tool` with its full id.
+/// The registered entries the rail draws, and how: `shown` says whether an
+/// entry's pane is on screen (it draws selected, on the Selected tile part),
+/// and clicking an entry calls `on_open` with its pane. `own_buttons` are
+/// drawn in place of the plain buttons of the entries whose panes they name.
+pub struct RailEntries<'a, Shown, Open> {
+    pub entries: &'a [registry::RailEntry],
+    pub shown: Shown,
+    pub on_open: Open,
+    pub own_buttons: Vec<(PaneId, AnyElement)>,
+}
+
+/// Draws the rail: the registered entries in their order ([`RailEntries`]),
+/// then the agent's tools, between two dividers, in `agent_tools`' order. A
+/// bright tool calls `on_select` with its entry; a muted one is dimmed and
+/// answers no click unless it is `active` (its panel on screen), when its
+/// click calls `on_close` with its entry (closing its dock, never showing
+/// anything). `tools` follow, each drawn selected while its pane is on
+/// screen; clicking one calls `on_tool` with its full id.
 #[allow(clippy::too_many_arguments)]
 pub fn rail(
+    registered: RailEntries<
+        '_,
+        impl Fn(PaneId) -> bool,
+        impl Fn(PaneId, &mut Window, &mut App) + Clone + 'static,
+    >,
     active: Option<RailEntry>,
     (on_select, on_close): (
         impl Fn(RailEntry, &mut Window, &mut App) + Clone + 'static,
         impl Fn(RailEntry, &mut Window, &mut App) + Clone + 'static,
     ),
-    feedback: AnyElement,
-    changes: ChangesButton,
-    on_changes: impl Fn(&mut Window, &mut App) + 'static,
-    alerts: AlertsButton,
-    on_alerts: impl Fn(&mut Window, &mut App) + 'static,
     agent_tools: Vec<AgentToolButton>,
     tools: Vec<RailTool>,
     on_tool: impl Fn(&str, &mut Window, &mut App) + Clone + 'static,
@@ -398,7 +391,31 @@ pub fn rail(
             )
         })
         .collect();
-    let mut feedback = Some(feedback);
+    let RailEntries {
+        entries,
+        shown,
+        on_open,
+        mut own_buttons,
+    } = registered;
+    let entry_buttons: Vec<AnyElement> = entries
+        .iter()
+        .map(|entry| {
+            match own_buttons
+                .iter()
+                .position(|(pane, _)| *pane == entry.opens)
+            {
+                Some(ix) => own_buttons.swap_remove(ix).1,
+                None => entry_button(
+                    entry,
+                    shown(entry.opens),
+                    (foreground, tile),
+                    native,
+                    cx,
+                    on_open.clone(),
+                ),
+            }
+        })
+        .collect();
     let has_tools = !tools.is_empty();
     let tool_buttons: Vec<AnyElement> = tools
         .into_iter()
@@ -424,25 +441,7 @@ pub fn rail(
         .py_2()
         .bg(surface)
         .text_color(foreground)
-        .children(RailEntry::ALL.iter().filter_map(|&entry| {
-            if entry == RailEntry::Feedback {
-                return feedback.take();
-            }
-            let on_select = on_select.clone();
-            let button = rail_button(entry, active == Some(entry), foreground, tile)
-                .on_click(move |_, window, cx| on_select(entry, window, cx));
-            Some(button.into_any_element())
-        }))
-        .child(changes_button(
-            changes,
-            foreground,
-            tile,
-            region_token_paint(native, Region::Rail, "status-warn", cx),
-            on_changes,
-        ))
-        .child(alerts_button(
-            alerts, foreground, tile, native, cx, on_alerts,
-        ))
+        .children(entry_buttons)
         .child(divider(theme.border))
         .children(agent_buttons)
         .when(has_tools, |this| {

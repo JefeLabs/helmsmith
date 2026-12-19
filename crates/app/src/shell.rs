@@ -73,8 +73,6 @@ use helmsmith_center_host::CenterTabHost;
 use helmsmith_theme::native::NativeTheme;
 use helmsmith_theme::tokens::ThemeSet;
 
-use crate::action_runs_vm::changes_button_label;
-use crate::alerts_vm::{alerts_button_label, level_token, open_not_muted};
 use crate::app_state::AppStateStore;
 use crate::appearance::AppearanceRuntime;
 use crate::desktop_model::rail::AgentTool;
@@ -96,6 +94,8 @@ use crate::link::{
 use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
+use crate::register::register_all;
+use crate::registry::{PaneId, Registry};
 use crate::settings::AppSettingsStore;
 use crate::shell_state::{
     ChromeEvent, Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource, PluginsEvent,
@@ -124,9 +124,7 @@ use crate::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEvent};
 use crate::views::hosts_watch::HostsWatch;
 use crate::views::intents::{IntentsPane, Screen as IntentScreen};
 use crate::views::operations_watch::OperationsWatch;
-use crate::views::rail::{
-    rail, AgentToolButton, AlertsButton, ChangesButton, RailEntry, RailTool, RAIL_WIDTH,
-};
+use crate::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RailTool, RAIL_WIDTH};
 use crate::views::record_pane::RecordPanel;
 use crate::views::settings::SettingsPane;
 use crate::views::status_bar::status_bar;
@@ -494,10 +492,17 @@ impl Render for LeftPaneResize {
     }
 }
 
+/// The bottom pane's Changes view, which the rail's Changes entry opens.
+pub const CHANGES_PANE: PaneId = PaneId("changes");
+/// The bottom pane's Alerts view, which the rail's Alerts entry opens.
+pub const ALERTS_PANE: PaneId = PaneId("alerts");
+
 /// The main window's shell, under its root view.
 pub struct Shell {
     state: Entity<ShellState>,
     services: ShellServices,
+    /// What the features registered: the rail's entries.
+    registry: Registry,
     persistence: Option<Arc<PersistenceWorker>>,
     dock: Entity<DockArea>,
     /// Each right-dock rail entry's pane, as a panel of the dock's one tab
@@ -658,6 +663,8 @@ impl Shell {
             )
         });
         let services = state.read(cx).services().clone();
+        let mut registry = Registry::default();
+        register_all(&mut registry, &services);
         services.meta.update(cx, |meta, cx| {
             if let Some(name) = workspace_name {
                 meta.set_workspace_name(name, cx);
@@ -1102,6 +1109,7 @@ impl Shell {
         let mut shell = Self {
             state,
             services,
+            registry,
             persistence,
             dock,
             right_panels,
@@ -1150,6 +1158,11 @@ impl Shell {
 
     pub fn services(&self) -> &ShellServices {
         &self.services
+    }
+
+    /// What the features registered with this shell.
+    pub fn registry(&self) -> &Registry {
+        &self.registry
     }
 
     /// The watch that reads the daemon's monitors and open alerts.
@@ -2096,18 +2109,19 @@ impl Render for Shell {
             }
         };
         let shell = cx.entity().downgrade();
-        let on_changes = {
+        let on_open = {
             let shell = cx.entity().downgrade();
-            move |window: &mut Window, cx: &mut App| {
-                tracing::debug!(source = "rail", "changes select");
-                let _ = shell.update(cx, |this, cx| this.select_changes(window, cx));
-            }
-        };
-        let on_alerts = {
-            let shell = cx.entity().downgrade();
-            move |window: &mut Window, cx: &mut App| {
-                tracing::debug!(source = "rail", "alerts select");
-                let _ = shell.update(cx, |this, cx| this.select_alerts(window, cx));
+            move |pane: PaneId, window: &mut Window, cx: &mut App| {
+                if pane == CHANGES_PANE {
+                    tracing::debug!(source = "rail", "changes select");
+                    let _ = shell.update(cx, |this, cx| this.select_changes(window, cx));
+                } else if pane == ALERTS_PANE {
+                    tracing::debug!(source = "rail", "alerts select");
+                    let _ = shell.update(cx, |this, cx| this.select_alerts(window, cx));
+                } else if let Some(entry) = RailEntry::parse(pane.0) {
+                    tracing::debug!(source = "rail", ?entry, "rail select");
+                    let _ = shell.update(cx, |this, cx| this.select_rail_entry(entry, window, cx));
+                }
             }
         };
         let on_tool = move |id: &str, window: &mut Window, cx: &mut App| {
@@ -2136,9 +2150,9 @@ impl Render for Shell {
         let native = self.services.appearance.read(cx).shared_native_theme();
         let rail_active = self.rail_active(cx);
         let shown = self.shown_tools(cx);
-        let (tools, awaiting, (open_alerts, alerts_tone)) = {
+        let tools = {
             let plugins = self.services.plugins.read(cx);
-            let tools = rail_tools_from_plugins(
+            rail_tools_from_plugins(
                 plugins.plugins(),
                 plugins.monitors(),
                 plugins.tool_icons(),
@@ -2146,10 +2160,7 @@ impl Render for Shell {
             )
             .into_iter()
             .map(rail_tool)
-            .collect::<Vec<_>>();
-            let runs = plugins.action_runs();
-            let awaiting = if runs.known() { runs.awaiting() } else { 0 };
-            (tools, awaiting, open_not_muted(plugins.monitors()))
+            .collect::<Vec<_>>()
         };
         // Pure read: BottomPane views are materialized eagerly on show / plugin sync.
         let bottom_view: Option<AnyView> = if bottom.open && changes_shown {
@@ -2220,21 +2231,25 @@ impl Render for Shell {
                     }),
             )
             .child(rail(
+                RailEntries {
+                    entries: self.registry.rail_entries(),
+                    shown: |pane| {
+                        if pane == CHANGES_PANE {
+                            changes_shown && bottom.open
+                        } else if pane == ALERTS_PANE {
+                            alerts_shown && bottom.open
+                        } else {
+                            rail_active.is_some_and(|entry| entry.pane() == pane)
+                        }
+                    },
+                    on_open,
+                    own_buttons: vec![(
+                        RailEntry::Feedback.pane(),
+                        self.hold_button.clone().into_any_element(),
+                    )],
+                },
                 rail_active,
                 (on_select, on_close),
-                self.hold_button.clone().into_any_element(),
-                ChangesButton {
-                    selected: changes_shown && bottom.open,
-                    label: changes_button_label(awaiting),
-                    awaiting: awaiting > 0,
-                },
-                on_changes,
-                AlertsButton {
-                    selected: alerts_shown && bottom.open,
-                    label: alerts_button_label(open_alerts),
-                    dot: alerts_tone.filter(|_| open_alerts > 0).map(level_token),
-                },
-                on_alerts,
                 self.agent_tool_buttons(native.as_deref(), cx),
                 tools,
                 on_tool,
