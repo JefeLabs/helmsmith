@@ -522,7 +522,7 @@ pub struct RuntimeInfoVm {
     /// program is Queued.
     pub held: Option<String>,
     /// Each held program's line
-    /// ([`held_text`](crate::programs_vm::held_text), a hold being tried
+    /// (the programs view model's `held_text`, a hold being tried
     /// again included), in [`AgentProgram::ALL`]'s order, drawn in
     /// `status-warn`, whether or not an intent of it waits.
     pub programs: Vec<String>,
@@ -530,10 +530,10 @@ pub struct RuntimeInfoVm {
     /// line shows here without it.
     pub try_again: Option<&'static str>,
     /// Each program that did not say its version, by the daemon's sentence
-    /// ([`program_notes`](crate::programs_vm::program_notes)): it runs, so it
+    /// (the programs view model's `program_notes`): it runs, so it
     /// is no warning.
     pub notes: Vec<String>,
-    /// git's line ([`git_info_line`](crate::programs_vm::git_info_line)).
+    /// git's line (the programs view model's `git_info_line`).
     pub git: Option<RuntimeInfoLineVm>,
     /// The machine's numbers that are known, in this order: "CPU 91%",
     /// "Memory 6.1 GB free", "Disk 80 GB free". A number that is not
@@ -741,7 +741,7 @@ pub fn program_status(status: &ProgramsStatus, program: AgentProgram) -> Option<
 }
 
 /// The listed entries of `status`, in [`AgentProgram::ALL`]'s order.
-pub(crate) fn listed(status: Option<&ProgramsStatus>) -> impl Iterator<Item = &ProgramStatus> {
+pub fn listed(status: Option<&ProgramsStatus>) -> impl Iterator<Item = &ProgramStatus> {
     AgentProgram::ALL
         .into_iter()
         .filter_map(move |program| status.and_then(|status| program_status(status, program)))
@@ -751,7 +751,7 @@ pub(crate) fn listed(status: Option<&ProgramsStatus>) -> impl Iterator<Item = &P
 /// queued and the program is held for its usage limit or for failing runs;
 /// `None` while it is being tried again, for any other hold, a hold without
 /// an end, or no hold. `_limits` is taken as
-/// [`held_text`](crate::programs_vm::held_text) takes it: this line does not
+/// the programs view model's `held_text` takes it: this line does not
 /// say whether the time is a reset.
 pub fn queue_held_program_text(
     entry: &ProgramStatus,
