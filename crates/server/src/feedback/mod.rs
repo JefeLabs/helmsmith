@@ -18,6 +18,7 @@ use helmsmith_protocol::agent::Repo;
 use helmsmith_protocol::feedback::{
     effective_meta_repo, FeedbackFailure, FeedbackOrigin, FeedbackOutcome, FeedbackRequest,
     FeedbackSettings, FeedbackStep, FeedbackTarget, FeedbackTargets, SendAs, SubmissionId,
+    FEEDBACK_KEY,
 };
 use helmsmith_protocol::ids::{IntentId, RepoId};
 use helmsmith_protocol::intent::{CreateIntentRequest, Intent, SeedInput};
@@ -44,9 +45,6 @@ use crate::repo_coord::RepoCoordinator;
 use crate::service::AgentService;
 use crate::store::{ReadableRepos, Store, StoreError, Submission};
 use crate::tasks::{DetachedError, TaskScope};
-
-/// Settings key of [`FeedbackSettings`].
-pub(crate) const FEEDBACK_KEY: &str = "feedback";
 
 /// The runtime's META repository as Feedback reads it: the stored setting
 /// through [`effective_meta_repo`] over `repos`, the runtime's repositories.

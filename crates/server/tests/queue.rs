@@ -20,8 +20,8 @@ use helmsmith_protocol::agent::{
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{AgentId, IntentId, ItemId};
 use helmsmith_protocol::intent::{
-    AgentDefaults, Content, Intent, IntentKind, IntentOrigin, IntentState, IntentVersion, Item,
-    ItemStatus, Phase, ProgramDefaults, ProgramSettings, Seed, SeedSource, VersionAuthor,
+    AgentDefaults, Content, CopyLine, Intent, IntentKind, IntentOrigin, IntentState, IntentVersion,
+    Item, ItemStatus, Phase, ProgramDefaults, ProgramSettings, Seed, SeedSource, VersionAuthor,
 };
 use helmsmith_protocol::limits::{
     DiskReading, Hold, Limits, MemoryReading, PlanStatus, PlanWindow, RateLimitReading, TurnUsage,
@@ -29,9 +29,7 @@ use helmsmith_protocol::limits::{
 };
 use helmsmith_protocol::program::{HoldReason, ProgramHold};
 use helmsmith_protocol::sign_ins::SignInChoice;
-use helmsmith_server::brief::{
-    compose, CopyLine, DepSummary, Place, SetBrief, OUTSIDE_TICKET_MARK,
-};
+use helmsmith_server::brief::{compose, DepSummary, Place, SetBrief, OUTSIDE_TICKET_MARK};
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::harness::agy::AgyKeyUse;
 use helmsmith_server::harness::{

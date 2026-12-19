@@ -586,6 +586,9 @@ pub const MAX_REPOSITORY_BYTES: usize = 4096;
 /// route's `branch`, and the local branch an agent is started from.
 pub const MAX_BRANCH_BYTES: usize = 1024;
 
+/// Hex digits of the intent id appended to an intent branch name that is taken.
+pub const BRANCH_SUFFIX_HEX: usize = 6;
+
 /// The most bytes of `clone_from` the daemon reads.
 pub const MAX_CLONE_SOURCE_BYTES: usize = 2048;
 

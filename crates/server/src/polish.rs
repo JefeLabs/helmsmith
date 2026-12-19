@@ -9,12 +9,12 @@ use std::time::Duration;
 use helmsmith_protocol::agent::{AgentProgram, ChatMessage, Effort, Role};
 use helmsmith_protocol::ids::{IntentId, ItemId, QuestionId};
 use helmsmith_protocol::intent::{
-    Answer, Content, Intent, IntentKind, IntentState, Item, ItemStatus, Question, QuestionOption,
+    name_text, Answer, Content, Intent, IntentKind, IntentState, Item, ItemStatus, Question,
+    QuestionOption,
 };
 use helmsmith_protocol::text::line;
 use serde_json::{json, Value};
 
-use crate::brief::name_text;
 use crate::harness::StructuredRequest;
 use crate::secrets::AgentEnv;
 

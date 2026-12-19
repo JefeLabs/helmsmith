@@ -9,8 +9,9 @@ pub mod refusal;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use helmsmith_protocol::agent::{Agent, Isolation, Repo, MAX_SET_COPIES};
+use helmsmith_protocol::agent::{Agent, Isolation, Repo, BRANCH_SUFFIX_HEX, MAX_SET_COPIES};
 use helmsmith_protocol::ids::{IntentId, RepoId};
+use helmsmith_protocol::intent::name_text;
 use helmsmith_protocol::sandbox::SandboxKind;
 
 pub use crate::store::UnitKey;
@@ -21,7 +22,6 @@ pub use refusal::{
 };
 
 use crate::git;
-use crate::intents::BRANCH_SUFFIX_HEX;
 use crate::paths::repo_folder_name;
 
 /// How many hex digits of its repository's id a copy's name takes when
@@ -147,13 +147,13 @@ pub fn copy_names(members: &[Member], stored: &HashMap<RepoId, String>) -> Vec<S
 
 /// `repo`'s folder name as a copy is named: its last name, or `repo-<first 8
 /// hex of its id>` when a prompt would write that name otherwise
-/// ([`name_text`](crate::brief::name_text): a hidden character, white space
+/// ([`name_text`]: a hidden character, white space
 /// other than one plain space between words, a backtick, a name past the
 /// length a prompt writes), so the folder an agent is told of is the folder
 /// on disk.
 fn written_folder(repo: &Repo) -> String {
     let folder = repo_folder_name(&repo.path);
-    if crate::brief::name_text(&folder) == folder {
+    if name_text(&folder) == folder {
         folder
     } else {
         format!("repo-{}", id_hex(repo.id))

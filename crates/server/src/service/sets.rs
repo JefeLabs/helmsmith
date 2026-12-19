@@ -7,16 +7,16 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use helmsmith_protocol::agent::AgentCopy;
-use helmsmith_protocol::feedback::FeedbackSettings;
+use helmsmith_protocol::feedback::{FeedbackSettings, FEEDBACK_KEY};
 use helmsmith_protocol::ids::{WorkSessionId, WorkingCopyId};
-use helmsmith_protocol::intent::Intent;
+use helmsmith_protocol::intent::{CopyLine, Intent};
 
 use super::agents::{agent_branch, boxed_branch};
 use super::containers::Making;
 use super::*;
-use crate::brief::{session_append, CopyLine, SetBrief};
+use crate::brief::{session_append, SetBrief};
 use crate::copy_settings::{copy_local_settings, LocalCopy};
-use crate::feedback::{readable_meta_repo, ReadMeta, FEEDBACK_KEY};
+use crate::feedback::{readable_meta_repo, ReadMeta};
 use crate::git::HostGit;
 use crate::sandbox::strands_box::grant::grant_folder;
 use crate::store::{CopyRow, NewCopy, UnitKey};

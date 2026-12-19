@@ -17,7 +17,9 @@
 
 use helmsmith_protocol::agent::MAX_SET_COPIES;
 use helmsmith_protocol::feedback::IdeaPackage;
-use helmsmith_protocol::intent::{Answer, Intent, IntentKind, Item, ItemStatus};
+use helmsmith_protocol::intent::{
+    name_text, Answer, CopyLine, Intent, IntentKind, Item, ItemStatus,
+};
 use helmsmith_protocol::text::line;
 
 use crate::sandbox::docker_sandboxes::others::SANDBOX_REPOS;
@@ -73,16 +75,6 @@ const DEP_BEHAVIOR_CHARS: usize = 300;
 
 /// The most characters of a title the brief writes: an intent's bound.
 const TITLE_CHARS: usize = 120;
-
-/// The most characters of a repository's folder name a prompt writes.
-const NAME_CHARS: usize = 120;
-
-/// `name` as a prompt writes it: one line with no hidden character
-/// ([`line`]) and no backtick, so it can neither start a line of its own
-/// nor end a code span. Every ordinary name is written as it is.
-pub(crate) fn name_text(name: &str) -> String {
-    line(name, NAME_CHARS).replace('`', "'")
-}
 
 pub const SYSTEM_APPEND: &str =
     "Work only in this worktree. Satisfy every acceptance criterion in \
@@ -202,15 +194,6 @@ pub fn sandbox_session_append(repository: &str, set: &SetBrief) -> String {
     let meta = meta_sentence(set, "the person");
     let left_out = left_out_of_session(set);
     format!("You work in {repository} (in its sandbox), a copy of your own repository made for you. The sandbox also holds a copy of each other repository with source control on this runtime: {others}. Each is on a branch of its own, copied back to the owner's computer after each turn.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder.{left_out} {SANDBOX_REFUSALS} {SANDBOX_SET_COMMIT}")
-}
-
-/// One working copy as a brief names it: its folder's name in the agent's
-/// folder, its branch, and the branch it was made from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CopyLine {
-    pub name: String,
-    pub branch: String,
-    pub base: String,
 }
 
 /// The working copies of an agent's folder, as its brief names them.

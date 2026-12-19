@@ -120,8 +120,6 @@ use crate::tasks::{DetachedError, TaskScope};
 
 /// Highest queue limit accepted (0 or none means no limit).
 pub(super) const QUEUE_LIMIT_MAX: u32 = 64;
-/// Hex digits of the intent id appended to an intent branch name that is taken.
-pub(super) const BRANCH_SUFFIX_HEX: usize = 6;
 /// Why a start fails when the stored base branch is not a usable branch name
 /// (the name is not repeated).
 pub(super) const BASE_BRANCH_INVALID: &str = "the branch this intent starts from no longer exists";

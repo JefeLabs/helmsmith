@@ -1167,6 +1167,8 @@ pub(super) fn state_text(actual: &IntentState, phase: &Option<Phase>) -> String 
 
 #[cfg(test)]
 mod tests {
+    use helmsmith_protocol::agent::BRANCH_SUFFIX_HEX;
+
     use super::*;
 
     #[test]

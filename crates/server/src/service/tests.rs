@@ -2096,7 +2096,7 @@ async fn a_docker_sandboxes_start_whose_meta_choice_cannot_be_read_logs_a_code()
     let fx = fixture(vec![]).await;
     fx.store
         .set_setting(
-            crate::feedback::FEEDBACK_KEY,
+            helmsmith_protocol::feedback::FEEDBACK_KEY,
             &serde_json::json!({ "meta_repo_id": "SECRET-CANARY" }),
         )
         .await
@@ -2104,7 +2104,7 @@ async fn a_docker_sandboxes_start_whose_meta_choice_cannot_be_read_logs_a_code()
     let unread = fx
         .store
         .get_setting::<helmsmith_protocol::feedback::FeedbackSettings>(
-            crate::feedback::FEEDBACK_KEY,
+            helmsmith_protocol::feedback::FEEDBACK_KEY,
         )
         .await
         .err()
@@ -2123,7 +2123,7 @@ async fn a_docker_sandboxes_start_whose_meta_cannot_be_checked_logs_a_code() {
     let meta = other_repo(&fx).await;
     fx.store
         .set_setting(
-            crate::feedback::FEEDBACK_KEY,
+            helmsmith_protocol::feedback::FEEDBACK_KEY,
             &helmsmith_protocol::feedback::FeedbackSettings {
                 meta_repo_id: Some(meta.id),
             },

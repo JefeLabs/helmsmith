@@ -9,6 +9,7 @@ use crate::feedback::FeedbackOrigin;
 use crate::ids::{AgentId, IntentId, ItemId, OperationCallId, QuestionId, RepoId};
 use crate::limits::Limits;
 use crate::plugin::RecordRef;
+use crate::text::line;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -713,6 +714,25 @@ pub struct ProgramDefaults {
     /// None: the program's own.
     #[serde(default)]
     pub effort: Option<Effort>,
+}
+
+/// The most characters of a repository's folder name a prompt writes.
+const NAME_CHARS: usize = 120;
+
+/// `name` as a prompt writes it: one line with no hidden character
+/// ([`line`]) and no backtick, so it can neither start a line of its own
+/// nor end a code span. Every ordinary name is written as it is.
+pub fn name_text(name: &str) -> String {
+    line(name, NAME_CHARS).replace('`', "'")
+}
+
+/// One working copy as a brief names it: its folder's name in the agent's
+/// folder, its branch, and the branch it was made from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyLine {
+    pub name: String,
+    pub branch: String,
+    pub base: String,
 }
 
 #[cfg(test)]

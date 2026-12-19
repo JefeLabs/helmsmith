@@ -6,6 +6,7 @@
 use std::fmt;
 
 use axum::http::StatusCode;
+use helmsmith_protocol::intent::name_text;
 
 use crate::store::UnitKey;
 
@@ -187,7 +188,7 @@ pub fn sandbox_over_host_copies() -> SetRefusal {
 /// the sentence naming it (made safe as every name in a sentence is).
 #[must_use]
 pub fn sandbox_copy_name_refused(name: &str) -> SetRefusal {
-    let name = crate::brief::name_text(name);
+    let name = name_text(name);
     SetRefusal {
         code: SetCode::RepositoryUnusable,
         sentence: format!("{name} cannot be worked on in Docker Sandboxes: its working copy's name has a colon, which Docker Sandboxes cannot be given."),
@@ -223,7 +224,7 @@ pub fn boxed_unit_refused() -> SetRefusal {
 /// every name in a sentence is).
 #[must_use]
 pub fn worktree_config_refused(name: &str) -> SetRefusal {
-    let name = crate::brief::name_text(name);
+    let name = name_text(name);
     SetRefusal {
         code: SetCode::RepositoryUnusable,
         sentence: format!("{name} cannot be worked on by a sandboxed agent: its configuration turns on extensions.worktreeConfig, which would let the agent change the repository's settings."),
@@ -234,7 +235,7 @@ pub fn worktree_config_refused(name: &str) -> SetRefusal {
 /// `repository_unusable`, the sentence naming it (made safe as every name in a sentence is).
 #[must_use]
 pub fn ref_storage_refused(name: &str) -> SetRefusal {
-    let name = crate::brief::name_text(name);
+    let name = name_text(name);
     SetRefusal {
         code: SetCode::RepositoryUnusable,
         sentence: format!("{name} cannot be worked on by a sandboxed agent: its branches are not kept as files, so the agent cannot be limited to its own."),
