@@ -169,7 +169,7 @@ fn the_menu_bar_has_quit_view_and_window_entries(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn every_menu_action_has_its_key(cx: &mut TestAppContext) {
     let _opened = open(cx, &[], None);
-    cx.update(helmsmith_app::app_root::init);
+    cx.update(helmsmith_desktop_app::init_root);
     cx.update(|cx| {
         let keymap = cx.key_bindings();
         let keymap = keymap.borrow();

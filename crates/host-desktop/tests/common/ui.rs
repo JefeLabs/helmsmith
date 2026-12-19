@@ -160,7 +160,7 @@ impl SystemAppearanceSource for FakeAppearance {
 
 /// Opens the shell from `options`. Unless `options` brings its own, the OS
 /// appearance is a fake set to dark, so the default "System" theme is the
-/// dark Smith theme.
+/// dark Smith theme, and the features registered are the app's.
 pub fn open_shell_options(
     cx: &mut TestAppContext,
     mut options: ShellOptions,
@@ -169,9 +169,12 @@ pub fn open_shell_options(
     if options.system_appearance.is_none() {
         options.system_appearance = Some(FakeAppearance::new(Appearance::Dark));
     }
+    if options.features.is_none() {
+        options.features = Some(helmsmith_desktop_app::FEATURES);
+    }
     cx.update(|cx| {
         gpui_kit::init(cx);
-        helmsmith_app::shell::init(cx);
+        helmsmith_desktop_app::init(cx);
         let bounds = Bounds {
             origin: Point::default(),
             size: size(px(width), px(height)),

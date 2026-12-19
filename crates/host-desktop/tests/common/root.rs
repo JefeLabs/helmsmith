@@ -52,8 +52,9 @@ use super::tools::FakeTools;
 use super::ui::{fake_connection, FakeAppearance};
 
 /// Opens the root from `options` in a 1200x800 test window, after
-/// `gpui_kit::init`, `helmsmith_app::shell::init` and
-/// `helmsmith_app::app_root::init`, as the app does.
+/// `gpui_kit::init`, `helmsmith_desktop_app::init` and
+/// `helmsmith_desktop_app::init_root`, as the app does, with the app's
+/// features.
 pub fn open_root(
     cx: &mut TestAppContext,
     options: AppRootOptions,
@@ -88,8 +89,8 @@ pub fn open_root_told(
 ) -> (WindowHandle<Root>, Entity<AppRoot>) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        helmsmith_app::shell::init(cx);
-        helmsmith_app::app_root::init(cx);
+        helmsmith_desktop_app::init(cx);
+        helmsmith_desktop_app::init_root(cx);
         let bounds = Bounds {
             origin: Point::default(),
             size: size(px(width), px(height)),
@@ -100,7 +101,7 @@ pub fn open_root_told(
         };
         let (window, root) = gpui_kit::open_window(window_options, cx, |window, cx| {
             cx.new(|cx| {
-                let mut root = AppRoot::new(options, helmsmith_app::register::FEATURES, window, cx);
+                let mut root = AppRoot::new(options, helmsmith_desktop_app::FEATURES, window, cx);
                 if let Some(lock) = lock {
                     root.lock_is(lock, cx);
                 }

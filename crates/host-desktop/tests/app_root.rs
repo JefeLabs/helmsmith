@@ -60,7 +60,6 @@ use helmsmith_app::link::{
 };
 use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::register::runtime_info_of;
 use helmsmith_app::secrets_vm::{RowTarget, NOT_SAID_YET_TEXT};
 use helmsmith_app::shell::{Quit, Shell, ShellOptions, ToggleAgentsPane, LEFT_PANE_ID};
 use helmsmith_app::shell_state::{RightView, ShellState};
@@ -134,6 +133,7 @@ use helmsmith_app::workspaces::{RuntimeId, WorkspacesStore};
 use helmsmith_app::{shell_options, AppConfig};
 use helmsmith_center_host::{CenterTabHost, HostCall, PixelRect, RecordingHost, TabId};
 use helmsmith_client::remote::{Destination, ForwardReason, PathInUse, Remote, RemoteHome};
+use helmsmith_desktop_app::register::runtime_info_of;
 use helmsmith_protocol::agent::{Agent, Isolation, Repo, SourceControl};
 use helmsmith_protocol::daemon::HostInfo;
 use helmsmith_protocol::feedback::FeedbackSettings;
