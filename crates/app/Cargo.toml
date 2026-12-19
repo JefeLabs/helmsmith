@@ -23,6 +23,7 @@ helmsmith-isolation-model.workspace = true
 helmsmith-limits-model.workspace = true
 helmsmith-plugins-model.workspace = true
 helmsmith-programs-model.workspace = true
+helmsmith-repositories-model.workspace = true
 helmsmith-runtime-ssh.workspace = true
 helmsmith-secrets-model.workspace = true
 # Feedback: the annotated screenshot is drawn and encoded with `image`; `Screenshot` comes from the capture crate.

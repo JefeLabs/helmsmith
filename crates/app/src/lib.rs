@@ -21,11 +21,9 @@ pub mod appearance;
 pub mod assets;
 pub mod call_vm;
 pub mod chat_vm;
-pub mod deliver_vm;
 pub mod dot_shapes;
 pub mod engine;
 pub mod feedback;
-pub mod hosts_vm;
 pub mod intent_vm;
 pub mod layout_store;
 pub mod link;
@@ -38,7 +36,6 @@ pub mod operation_form_vm;
 pub mod operations;
 pub mod operations_vm;
 pub mod plugins_elements;
-pub mod pull_request_vm;
 pub mod registry;
 pub mod remote_runner;
 pub mod settings;
@@ -62,6 +59,7 @@ pub use helmsmith_plugins_model::{
     plugins_model, record_actions_vm, sheet_vm, table_vm, tools_vm,
 };
 pub use helmsmith_programs_model::programs_vm;
+pub use helmsmith_repositories_model::{deliver_vm, hosts_vm, pull_request_vm};
 pub use helmsmith_secrets_model::secrets_vm;
 
 use std::cell::RefCell;

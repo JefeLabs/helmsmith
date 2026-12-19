@@ -7,11 +7,11 @@ use std::time::Duration;
 use helmsmith_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
 use helmsmith_protocol::intent::AgentDefaults;
 
-use crate::desktop_model::choices::gets_a_set;
-use crate::desktop_model::words::{repo_error_text, shown_text, MAX_SHOWN_MESSAGE_CHARS};
-use crate::link::LinkError;
+use helmsmith_desktop_model::choices::gets_a_set;
+use helmsmith_desktop_model::link_types::LinkError;
+use helmsmith_desktop_model::words::{repo_error_text, shown_text, MAX_SHOWN_MESSAGE_CHARS};
 
-pub use crate::desktop_model::words::{git_hosts_line, repo_host_line};
+pub use helmsmith_desktop_model::words::{git_hosts_line, repo_host_line};
 
 /// The add form's choice of a clone of a hosted repository.
 pub const CLONE_CHOICE_LABEL: &str = "A clone of a hosted repository";

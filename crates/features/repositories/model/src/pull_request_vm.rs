@@ -12,9 +12,10 @@ use helmsmith_protocol::hosts::{
 use helmsmith_protocol::intent::Intent;
 use serde_json::Value;
 
+use helmsmith_desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
+use helmsmith_plugins_model::form_vm::{Entry, FieldKind, FormField};
+
 use crate::deliver_vm::SHORT_COMMIT;
-use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
-use crate::form_vm::{Entry, FieldKind, FormField};
 
 /// The button that opens the form.
 pub const OPEN_PULL_REQUEST_LABEL: &str = "Open pull request…";

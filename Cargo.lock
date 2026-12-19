@@ -4009,6 +4009,7 @@ dependencies = [
  "helmsmith-plugins-model",
  "helmsmith-programs-model",
  "helmsmith-protocol",
+ "helmsmith-repositories-model",
  "helmsmith-runtime-ssh",
  "helmsmith-secrets-model",
  "helmsmith-test-support",
@@ -4376,6 +4377,18 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "helmsmith-repositories-model"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-client",
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "serde_json",
+ "url",
 ]
 
 [[package]]
