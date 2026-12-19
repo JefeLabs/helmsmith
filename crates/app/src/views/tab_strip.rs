@@ -17,7 +17,7 @@ use gpui_kit::base::ResizeHandleContext;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{
     DockArea, DockAreaRenderer, DockPlacement, DockSkin, DragPanel, DropIndicator, NodeId, PaneRef,
-    TabGroupContext, TabGroupRenderer,
+    PanelId, TabGroupContext, TabGroupRenderer,
 };
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{
@@ -179,10 +179,15 @@ impl Paint {
 }
 
 /// Our [`TabGroupRenderer`]. One strip draws every group of its area.
+/// The agent of the tab whose panel is the one given, while the area holds it.
+pub type AgentOf = Rc<dyn Fn(PanelId) -> Option<AgentId>>;
+
 pub struct TabStrip {
     area: WeakEntity<DockArea>,
     services: ShellServices,
     actions: TabStripActions,
+    /// Each tab's agent, by its panel.
+    agent_of: Option<AgentOf>,
     /// Each group's scroll, by its node. A group whose node changes starts unscrolled.
     scrolls: RefCell<HashMap<u64, GroupScroll>>,
 }
@@ -198,7 +203,21 @@ impl TabStrip {
             area,
             services,
             actions,
+            agent_of: None,
             scrolls: RefCell::default(),
+        }
+    }
+
+    /// [`TabStrip::new`], each tab's agent read from `agent_of` by the tab's panel.
+    pub fn reading(
+        area: WeakEntity<DockArea>,
+        services: ShellServices,
+        actions: TabStripActions,
+        agent_of: AgentOf,
+    ) -> Self {
+        Self {
+            agent_of: Some(agent_of),
+            ..Self::new(area, services, actions)
         }
     }
 
@@ -252,7 +271,10 @@ impl TabStrip {
             .iter()
             .enumerate()
             .filter_map(|(ix, panel)| {
-                let agent = panel.view().downcast::<ChatPanel>().ok()?.read(cx).agent();
+                let agent = match &self.agent_of {
+                    Some(agent_of) => agent_of(panel.panel_id(cx))?,
+                    None => panel.view().downcast::<ChatPanel>().ok()?.read(cx).agent(),
+                };
                 let known = agents.agent(agent);
                 Some(TabItem {
                     ix,

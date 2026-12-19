@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use common::chat::{message, message_as, notice, FakeChat};
-use common::panes::{agents_pane, intents_pane};
+use common::panes::{agents_pane, chat, intents_pane};
 use common::programs::{held, program_entry, programs_with_models, status_of};
 use common::steps::{as_drawn, drawn, frame, label_of, with_window};
 use common::ui::{
@@ -190,7 +190,7 @@ impl Chat {
     fn view(&self, cx: &mut TestAppContext, agent: AgentId) -> Entity<ChatView> {
         self.shell
             .read_with(cx, |shell, cx| {
-                shell.center_panel().read(cx).chat(agent, cx)
+                chat(shell.center_panel().read(cx), agent, cx)
             })
             .unwrap_or_else(|| panic!("the open tab has no chat view"))
     }

@@ -8,10 +8,14 @@ use helmsmith_app::registry::WatchId;
 use helmsmith_app::shell::{Shell, AGENTS_PANE, ALERTS_WATCH, OPERATIONS_WATCH};
 use helmsmith_app::views::agents::AgentsPane;
 use helmsmith_app::views::alerts_watch::AlertsWatch;
+use helmsmith_app::views::center::CenterPanel;
+use helmsmith_app::views::chat::ChatView;
+use helmsmith_app::views::chat_panel::ChatPanel;
 use helmsmith_app::views::intents::IntentsPane;
 use helmsmith_app::views::operations_watch::OperationsWatch;
 use helmsmith_app::views::rail::RailEntry;
 use helmsmith_app::views::tool_view::ToolView;
+use helmsmith_protocol::ids::AgentId;
 
 /// The view of `shell`'s pane `id`, as a `V`.
 fn pane<V: 'static>(shell: &Shell, id: helmsmith_app::registry::PaneId, what: &str) -> Entity<V> {
@@ -40,6 +44,20 @@ pub fn tool_view(shell: &Shell, id: &str, cx: &App) -> Option<Entity<ToolView>> 
         view.downcast::<ToolView>()
             .unwrap_or_else(|_| panic!("the tool's view is not the tool view"))
     })
+}
+
+/// The panel of `agent`'s open tab in `center`, while it has one; a tab
+/// that is not a chat panel fails the test.
+pub fn chat_panel(center: &CenterPanel, agent: AgentId) -> Option<Entity<ChatPanel>> {
+    center.tab_view(agent).map(|view| {
+        view.downcast::<ChatPanel>()
+            .unwrap_or_else(|_| panic!("the open tab is not a chat panel"))
+    })
+}
+
+/// The chat of `agent`'s open tab in `center`, while it has one.
+pub fn chat(center: &CenterPanel, agent: AgentId, cx: &App) -> Option<Entity<ChatView>> {
+    chat_panel(center, agent).map(|panel| panel.read(cx).chat().clone())
 }
 
 /// The entity of `shell`'s watch `id`, as a `W`.

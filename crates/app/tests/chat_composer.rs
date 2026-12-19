@@ -23,6 +23,7 @@ use std::rc::Rc;
 use chrono::Utc;
 use common::chat::{message, turn_in_progress, FakeChat, TURN_IN_PROGRESS};
 use common::page::choose_in_menu;
+use common::panes::chat;
 use common::programs::{programs_with_models, programs_with_modes};
 use common::steps::{click, disabled, drawn, frame, label_of, name_of, type_into, with_window};
 use common::ui::{agent, fake_connection, open_shell_options};
@@ -182,9 +183,7 @@ impl Chat {
             .shell
             .read_with(cx, |shell, cx| {
                 let center = shell.center_panel().read(cx);
-                center
-                    .chat(agent, cx)
-                    .map(|chat| chat.read(cx).composer().clone())
+                chat(center, agent, cx).map(|chat| chat.read(cx).composer().clone())
             })
             .unwrap_or_else(|| panic!("the open tab has no chat view"));
         with_window(cx, self.window, |window, cx| {

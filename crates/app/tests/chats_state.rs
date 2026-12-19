@@ -20,6 +20,7 @@ use chrono::Utc;
 use common::chat::{
     message, message_as, turn_in_progress, turn_refused, FakeChat, TURN_IN_PROGRESS,
 };
+use common::panes::chat;
 use common::steps::{frame, type_into};
 use common::ui::{agent, fake_connection, open_shell_options};
 use futures::channel::mpsc::{self, UnboundedSender};
@@ -360,7 +361,7 @@ impl Chats {
     fn box_text(&self, cx: &mut TestAppContext, agent: AgentId) -> String {
         self.shell.read_with(cx, |shell, cx| {
             let center = shell.center_panel().read(cx);
-            let Some(chat) = center.chat(agent, cx) else {
+            let Some(chat) = chat(center, agent, cx) else {
                 panic!("the open tab has no chat view");
             };
             chat.read(cx).composer().read(cx).value().to_string()
@@ -371,7 +372,7 @@ impl Chats {
     fn has_pending(&self, cx: &mut TestAppContext, agent: AgentId) -> bool {
         self.shell.read_with(cx, |shell, cx| {
             let center = shell.center_panel().read(cx);
-            let Some(chat) = center.chat(agent, cx) else {
+            let Some(chat) = chat(center, agent, cx) else {
                 panic!("the open tab has no chat view");
             };
             chat.read(cx).pending_state().is_some()

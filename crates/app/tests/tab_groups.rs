@@ -12,6 +12,7 @@
 
 mod common;
 
+use common::panes::chat;
 use common::steps::{click, frame, with_window};
 use common::tab_groups::{at, drag, open_tabs_shell, open_tabs_shell_with, panel_id, TabsShell};
 use common::ui::agent;
@@ -489,7 +490,7 @@ fn focus_composer(
     agent: &Agent,
 ) -> Entity<TextareaState> {
     let composer = shell.shell.read_with(cx, |shell, cx| {
-        let chat = shell.center_panel().read(cx).chat(agent.id, cx);
+        let chat = chat(shell.center_panel().read(cx), agent.id, cx);
         chat.map(|chat| chat.read(cx).composer().clone())
     });
     let Some(composer) = composer else {

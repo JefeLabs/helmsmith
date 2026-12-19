@@ -22,11 +22,12 @@ use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::views::agent_bar::AgentBar;
 use helmsmith_app::views::chat_panel::ChatPanel;
-use helmsmith_app::views::tab_strip::{TabStrip, TabStripActions, TabsAreaSkin};
+use helmsmith_app::views::tab_strip::{AgentOf, TabStrip, TabStripActions, TabsAreaSkin};
 use helmsmith_center_host::PixelRect;
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::ids::AgentId;
 
+use super::panes::chat_panel;
 use super::steps::{frame, with_window};
 use super::ui::{fake_connection, open_shell, open_shell_options};
 
@@ -278,7 +279,13 @@ fn open_scene(
                 let Some(actions) = actions else {
                     return area;
                 };
-                let strip = TabStrip::new(cx.weak_entity(), services.clone(), actions);
+                let agents: HashMap<PanelId, AgentId> = panels
+                    .iter()
+                    .map(|(agent, panel)| (panel_id(panel), *agent))
+                    .collect();
+                let agent_of: AgentOf = Rc::new(move |panel| agents.get(&panel).copied());
+                let strip =
+                    TabStrip::reading(cx.weak_entity(), services.clone(), actions, agent_of);
                 area.with_renderer(Rc::new(TabsAreaSkin::new(strip, cx)))
             });
             area.update(cx, |area, cx| area.set_center(layout, window, cx));
@@ -395,7 +402,7 @@ impl TabsShell {
     pub fn panel(&self, cx: &TestAppContext, agent: &Agent) -> Entity<ChatPanel> {
         let found = cx.read(|cx| {
             let center = self.shell.read(cx).center_panel().read(cx);
-            center.chat_panel(agent.id)
+            chat_panel(center, agent.id)
         });
         let Some(panel) = found else {
             panic!("{} has no open tab", agent.name);

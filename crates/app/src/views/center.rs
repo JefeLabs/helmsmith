@@ -8,7 +8,7 @@ use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::{v_flex, ActiveTheme as _, ElementExt as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    div, AnyView, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
     Window,
@@ -151,6 +151,11 @@ impl CenterPanel {
     /// The tabs' area and its edits, for its strip's buttons and its own events.
     pub(crate) fn tabs_mut(&mut self) -> &mut TabsArea {
         &mut self.tabs
+    }
+
+    /// The view of `agent`'s open tab.
+    pub fn tab_view(&self, agent: AgentId) -> Option<AnyView> {
+        self.tabs.panel(agent).map(|panel| panel.clone().into())
     }
 
     /// The panel of `agent`'s open tab.

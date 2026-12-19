@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use chrono::Utc;
+use common::panes::chat_panel;
 use common::tab_groups::{describe, groups, panel_id};
 use common::ui::{agent, open_shell_options, FakeAppearance};
 use gpui_kit::base::{Placement, Root};
@@ -1078,7 +1079,7 @@ fn a_close_after_a_move_shows_the_tab_before_in_its_group(cx: &mut TestAppContex
     });
     let moved = h.shell.read_with(cx, |shell, cx| {
         let center = shell.center_panel().read(cx);
-        center.chat_panel(ceres.id).map(|panel| panel_id(&panel))
+        chat_panel(center, ceres.id).map(|panel| panel_id(&panel))
     });
     let Some(moved) = moved else {
         panic!("Ceres's tab is open");
