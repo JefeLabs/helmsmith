@@ -1,5 +1,6 @@
 use super::*;
 use crate::api::http::ApiError;
+use crate::store::repos::RepoRows;
 use helmsmith_protocol::intent::MAX_MORE_REPOS;
 
 #[derive(Debug, thiserror::Error)]

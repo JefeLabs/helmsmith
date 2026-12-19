@@ -28,6 +28,7 @@ use helmsmith_protocol::text;
 use tokio::time::Instant;
 
 use crate::git;
+use crate::store::repos::RepoRows;
 use crate::store::{Store, StoreError};
 
 /// The most remotes read at once.

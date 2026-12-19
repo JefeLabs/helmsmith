@@ -28,6 +28,7 @@ use crate::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use crate::paths::UnitKey;
 use crate::secrets::AgentEnvSource;
 use crate::store::limits::{LimitRows, RunKind, RunUsageRow};
+use crate::store::repos::RepoRows;
 use crate::test_log::Log;
 
 mod parts;

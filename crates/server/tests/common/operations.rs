@@ -71,6 +71,7 @@ use helmsmith_server::sandbox::SandboxAdapters;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, SecretsService};
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::plugins::PluginRows;
+use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::{AlertsQuery, Store, StoredMonitor};
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::FakeDocker;

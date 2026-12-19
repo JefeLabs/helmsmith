@@ -24,6 +24,7 @@ use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::service::{
     AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
 };
+use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::{NewCopy, Store, StoreError};
 use helmsmith_server::tasks::TaskScope;
 use tempfile::TempDir;

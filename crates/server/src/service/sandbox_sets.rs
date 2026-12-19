@@ -24,6 +24,7 @@ use crate::git::{self, GitError, HostGit, Unguarded};
 use crate::paths::{ensure_private_dir, UnitKey};
 use crate::sandbox::service::does_not_guard;
 use crate::sandbox::{OtherRepo, SandboxCode, SandboxRefusal};
+use crate::store::repos::RepoRows;
 use crate::store::NewCopy;
 use crate::working_copies::{
     boxed_unit_refused, copy_names, sandbox_copy_name_refused, sandbox_over_host_copies, UnitKind,

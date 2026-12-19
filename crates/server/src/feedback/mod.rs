@@ -43,6 +43,7 @@ use crate::plugins::{clean_message, PluginManager};
 use crate::polish::MAX_SEED_BYTES;
 use crate::repo_coord::RepoCoordinator;
 use crate::service::AgentService;
+use crate::store::repos::RepoRows;
 use crate::store::{Store, StoreError, Submission};
 use crate::tasks::{DetachedError, TaskScope};
 

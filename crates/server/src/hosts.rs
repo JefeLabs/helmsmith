@@ -31,6 +31,7 @@ use crate::plugins::{HostHolder, ManagerError, PluginManager};
 use crate::repo_identity::{
     read_identity, IdentityRead, ALL_REMOTES_TIMEOUT, READS_AT_ONCE, REMOTE_READ_TIMEOUT,
 };
+use crate::store::repos::RepoRows;
 use crate::store::{Store, StoreError};
 
 mod clone;

@@ -20,6 +20,7 @@ use crate::hosts::{
 use crate::paths::Paths;
 use crate::repo_lock::{RepoGuard, RepoLocks};
 use crate::secrets::GitCredential;
+use crate::store::repos::RepoRows;
 use crate::store::{Store, StoreError};
 
 /// Lock order: a repository's git lock (`git_locks`), then `repos_lock`, then

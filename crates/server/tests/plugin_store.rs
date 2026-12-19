@@ -10,6 +10,7 @@ use helmsmith_plugin_protocol::{
 use helmsmith_protocol::plugin::ItemsPage;
 use helmsmith_server::store::{
     plugins::{Applied, ItemsQuery, PluginConfig, PluginRows, SyncState},
+    repos::RepoRows,
     Store, StoreError,
 };
 use serde_json::{json, Value};

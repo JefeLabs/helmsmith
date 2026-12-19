@@ -7,6 +7,7 @@ use helmsmith_protocol::agent::{AddRepoRequest, Repo, RepoMatchQuery};
 use super::hosts::{add_clone, RepositoryRoutes};
 use super::http::{detached, json_body, match_param, ApiBytes, ApiError};
 use crate::service::ServiceError;
+use crate::store::repos::RepoRows;
 
 /// The repositories' own routes.
 pub fn routes(state: RepositoryRoutes) -> Router {

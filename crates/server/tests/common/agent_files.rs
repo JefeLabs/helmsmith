@@ -11,6 +11,7 @@ use helmsmith_protocol::agent::{Agent, Repo, SourceControl};
 use helmsmith_protocol::ids::{AgentId, RepoId};
 use helmsmith_server::events::EventBus;
 use helmsmith_server::git::{programs_to_test, with_git_program};
+use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::Store;
 use serde_json::Value;
 use tempfile::TempDir;

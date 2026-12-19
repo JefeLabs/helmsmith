@@ -25,6 +25,7 @@ use crate::events::EventBus;
 use crate::harness::AgyKeyUse;
 use crate::programs::plan_unread;
 use crate::store::limits::{LimitRows, RunKind, RunUsageRow};
+use crate::store::repos::RepoRows;
 use crate::store::Store;
 use crate::store::AGENT_DEFAULTS_KEY;
 use crate::test_log::Log;

@@ -40,6 +40,7 @@ use helmsmith_server::programs::ProgramServiceHandle;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::limits::{LimitRows, RunKind};
+use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use serde_json::{json, Value};

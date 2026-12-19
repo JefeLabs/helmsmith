@@ -52,6 +52,7 @@ use crate::events::EventBus;
 use crate::harness::AgyKeyUse;
 use crate::lifecycle::panic_detail;
 use crate::store::limits::{LimitRows, RunKind, RunUsageRow};
+use crate::store::repos::RepoRows;
 use crate::store::{Store, StoreError};
 
 /// How long a disk read may take before it is given up on.

@@ -73,6 +73,7 @@ use helmsmith_server::service::{
     sign_in_not_carried, AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
     NOT_FOR_CONTAINER, SANDBOX_SET_COMMIT, SIGN_IN_NEEDS_VARIABLE,
 };
+use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::sandbox_records::SandboxRecordRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;

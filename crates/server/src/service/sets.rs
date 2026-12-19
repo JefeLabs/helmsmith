@@ -21,6 +21,7 @@ use crate::hosts::meta::{readable_meta_repo, ReadMeta};
 use crate::hosts::RepositoryError;
 use crate::paths::UnitKey;
 use crate::sandbox::grant_folder;
+use crate::store::repos::RepoRows;
 use crate::store::{CopyRow, NewCopy};
 use crate::working_copies::{
     boxed_branch_refused, boxed_unit_branch, boxed_unit_refused, branch_checked_out, branch_taken,

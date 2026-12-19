@@ -35,6 +35,7 @@ use helmsmith_server::operations::STOPPED_BEFORE_START;
 use helmsmith_server::paths::Paths;
 use helmsmith_server::store::limits::{LimitRows, RunKind};
 use helmsmith_server::store::program_holds::ProgramHoldRows;
+use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::{NewMessage, Store};
 use helmsmith_test_support::drop_shell_keys;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};

@@ -38,6 +38,7 @@ use helmsmith_server::store::{
     action_runs::ActionRunRows,
     limits::{LimitRows, RunKind, RunUsageRow},
     plugins::PluginRows,
+    repos::RepoRows,
     Store,
 };
 use helmsmith_server::tasks::TaskScope;

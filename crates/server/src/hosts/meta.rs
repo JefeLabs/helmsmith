@@ -4,7 +4,8 @@
 use helmsmith_protocol::feedback::{effective_meta_repo, FeedbackSettings, FEEDBACK_KEY};
 use helmsmith_protocol::ids::RepoId;
 
-use crate::store::{ReadableRepos, Store, StoreError};
+use crate::store::repos::ReadableRepos;
+use crate::store::{Store, StoreError};
 
 /// The runtime's META repository as [`readable_meta_repo`] reads it, while
 /// some repository rows may not be readable.

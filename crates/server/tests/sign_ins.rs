@@ -58,6 +58,7 @@ use helmsmith_server::sign_ins::{
     SignInSources,
 };
 use helmsmith_server::store::program_holds::ProgramHoldRows;
+use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;

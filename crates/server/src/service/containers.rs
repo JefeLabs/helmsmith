@@ -35,6 +35,7 @@ use crate::hosts::fill_compare;
 use crate::paths::ensure_private_dir;
 use crate::sandbox::CREDENTIAL_HELPER;
 use crate::secrets::{AgentEnvSource, GitCredential, HeldGit};
+use crate::store::repos::RepoRows;
 
 pub const FROM_BRANCH: &str =
     "A container starts from the remote's default branch, not from a branch of this computer.";
