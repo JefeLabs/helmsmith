@@ -82,6 +82,7 @@ pub(super) async fn repo_match(
         helmsmith_protocol::agent::MAX_BRANCH_BYTES,
     )?;
     let found =
-        crate::repo_identity::repo_match(&s.store, &repository.to_lowercase(), &branch).await?;
+        crate::repo_identity::repo_match(s.store.list_repos(), &repository.to_lowercase(), &branch)
+            .await?;
     Ok(Json(found))
 }

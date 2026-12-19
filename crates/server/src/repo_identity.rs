@@ -19,6 +19,7 @@
 //! request's `repo_id`.
 
 use std::collections::BTreeSet;
+use std::future::Future;
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -28,8 +29,6 @@ use helmsmith_protocol::text;
 use tokio::time::Instant;
 
 use crate::git;
-use crate::store::repos::RepoRows;
-use crate::store::{Store, StoreError};
 
 /// The most remotes read at once.
 pub const READS_AT_ONCE: usize = 8;
@@ -51,24 +50,30 @@ pub use helmsmith_protocol::hosts::remote_identity;
 /// remote cannot be read, or not in [`REMOTE_READ_TIMEOUT`], or not before
 /// the request's reads reach [`ALL_REMOTES_TIMEOUT`], is skipped, with a
 /// debug line naming its id only: never its path, its URL or what git said.
-pub async fn source_repo_for(store: &Store, identity: &str) -> Result<Option<Repo>, StoreError> {
-    source_repo_within(store, identity, REMOTE_READ_TIMEOUT, ALL_REMOTES_TIMEOUT).await
+///
+/// `repos` is the listing of every repository, oldest first (the store's
+/// `list_repos()`): it is awaited first, and its error is the answer.
+///
+/// # Errors
+///
+/// Returns the listing's error.
+pub async fn source_repo_for<E>(
+    repos: impl Future<Output = Result<Vec<Repo>, E>>,
+    identity: &str,
+) -> Result<Option<Repo>, E> {
+    source_repo_within(repos, identity, REMOTE_READ_TIMEOUT, ALL_REMOTES_TIMEOUT).await
 }
 
 /// [`source_repo_for`], each remote read for at most `limit`, and all of
 /// them ending `overall` after the first starts.
-async fn source_repo_within(
-    store: &Store,
+async fn source_repo_within<E>(
+    repos: impl Future<Output = Result<Vec<Repo>, E>>,
     identity: &str,
     limit: Duration,
     overall: Duration,
-) -> Result<Option<Repo>, StoreError> {
+) -> Result<Option<Repo>, E> {
     // Oldest first, as the store lists them.
-    let repos = store
-        .list_repos()
-        .await?
-        .into_iter()
-        .filter(|r| !r.is_plain());
+    let repos = repos.await?.into_iter().filter(|r| !r.is_plain());
     let end = Instant::now() + overall;
     let mut reads = futures::stream::iter(repos)
         .map(|repo| async move {
@@ -131,13 +136,13 @@ pub(crate) async fn repos_named_within(
 /// within that however many repositories there are. A branch git cannot
 /// read in that time, or at all, is not there, with a debug line naming the
 /// repository's id only.
-pub async fn repo_match(
-    store: &Store,
+pub async fn repo_match<E>(
+    repos: impl Future<Output = Result<Vec<Repo>, E>>,
     identity: &str,
     branch: &str,
-) -> Result<RepoMatch, StoreError> {
+) -> Result<RepoMatch, E> {
     let end = Instant::now() + ALL_REMOTES_TIMEOUT;
-    let Some(repo) = source_repo_for(store, identity).await? else {
+    let Some(repo) = source_repo_for(repos, identity).await? else {
         return Ok(RepoMatch {
             repo_id: None,
             branch_exists: false,
@@ -234,6 +239,7 @@ async fn names(repo: &Repo, identity: &str, until: Instant) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::convert::Infallible;
     use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -402,9 +408,27 @@ mod tests {
         dir
     }
 
+    /// The repositories a test has added, listed as the store lists them:
+    /// oldest first.
+    #[derive(Default)]
+    struct Listed(Mutex<Vec<Repo>>);
+
+    impl Listed {
+        fn insert_repo(&self, repo: &Repo) -> std::future::Ready<Result<(), Infallible>> {
+            self.0.lock().unwrap().push(repo.clone());
+            std::future::ready(Ok(()))
+        }
+
+        fn list_repos(&self) -> std::future::Ready<Result<Vec<Repo>, Infallible>> {
+            let mut repos = self.0.lock().unwrap().clone();
+            repos.sort_by_key(|repo| repo.created_at);
+            std::future::ready(Ok(repos))
+        }
+    }
+
     /// Adds the repository at `dir` to `store`, `age` seconds after a fixed
     /// time, with source control, or as a plain folder.
-    async fn add(store: &Store, dir: PathBuf, age: i64, source_control: bool) -> Repo {
+    async fn add(store: &Listed, dir: PathBuf, age: i64, source_control: bool) -> Repo {
         let start: DateTime<Utc> = "2026-11-01T00:00:00Z".parse().unwrap();
         let repo = Repo {
             id: RepoId::new(),
@@ -464,7 +488,7 @@ mod tests {
     #[tokio::test]
     async fn the_oldest_source_repository_whose_remote_names_the_record_is_used() {
         let tmp = TempDir::new().unwrap();
-        let store = Store::open_in_memory().await.unwrap();
+        let store = Listed::default();
         // A plain folder runs no git, whatever its folder holds.
         let plain = repo_dir(&tmp, "plain", Some("https://github.com/octo/alpha"));
         add(&store, plain, 0, false).await;
@@ -477,16 +501,16 @@ mod tests {
         let second = repo_dir(&tmp, "second", Some("https://github.com/octo/alpha"));
         let second = add(&store, second, 4, true).await;
 
-        let found = source_repo_for(&store, "github.com/octo/alpha")
+        let found = source_repo_for(store.list_repos(), "github.com/octo/alpha")
             .await
             .unwrap();
         assert_eq!(found.map(|r| r.id), Some(first.id));
-        let found = source_repo_for(&store, "github.com/octo/beta")
+        let found = source_repo_for(store.list_repos(), "github.com/octo/beta")
             .await
             .unwrap();
         assert!(found.is_some_and(|r| r.id != second.id));
         assert_eq!(
-            source_repo_for(&store, "github.com/octo/gamma")
+            source_repo_for(store.list_repos(), "github.com/octo/gamma")
                 .await
                 .unwrap(),
             None
@@ -499,7 +523,7 @@ mod tests {
             "github.com/octo/alph",
         ] {
             assert_eq!(
-                source_repo_for(&store, identity).await.unwrap(),
+                source_repo_for(store.list_repos(), identity).await.unwrap(),
                 None,
                 "{identity}"
             );
@@ -509,7 +533,7 @@ mod tests {
     #[tokio::test]
     async fn a_password_in_a_remote_leaves_no_trace_and_an_unreadable_remote_is_skipped() {
         let tmp = TempDir::new().unwrap();
-        let store = Store::open_in_memory().await.unwrap();
+        let store = Listed::default();
         // Its configuration names the remote, then cannot be read past it.
         let broken = repo_dir(&tmp, "broken-place", None);
         append_config(
@@ -536,7 +560,7 @@ mod tests {
         let log = Captured::default();
         let found = {
             let _capturing = log.on_this_thread();
-            source_repo_for(&store, "github.com/octo/alpha").await
+            source_repo_for(store.list_repos(), "github.com/octo/alpha").await
         };
 
         let found = found.unwrap();
@@ -564,7 +588,7 @@ mod tests {
     #[tokio::test]
     async fn an_origin_holding_a_hidden_character_is_read_as_hidden() {
         let tmp = TempDir::new().unwrap();
-        let store = Store::open_in_memory().await.unwrap();
+        let store = Listed::default();
         // A zero-width space inside the path.
         let joined = repo_dir(
             &tmp,
@@ -601,7 +625,7 @@ mod tests {
     #[tokio::test]
     async fn a_read_whose_time_has_passed_is_unreadable_and_is_not_started() {
         let tmp = TempDir::new().unwrap();
-        let store = Store::open_in_memory().await.unwrap();
+        let store = Listed::default();
         let plain = repo_dir(
             &tmp,
             "plain",
@@ -627,7 +651,7 @@ mod tests {
     #[tokio::test]
     async fn a_repository_whose_remote_does_not_answer_is_skipped_in_its_time() {
         let tmp = TempDir::new().unwrap();
-        let store = Store::open_in_memory().await.unwrap();
+        let store = Listed::default();
         // git opens the included file to read it, and a pipe nobody writes
         // to holds it there.
         let fifo = tmp.path().join("never-written");
@@ -646,7 +670,7 @@ mod tests {
             ending(
                 "the read of a remote that does not answer",
                 source_repo_within(
-                    &store,
+                    store.list_repos(),
                     "github.com/octo/alpha",
                     Duration::from_secs(3),
                     ALL_REMOTES_TIMEOUT,
@@ -673,7 +697,7 @@ mod tests {
     #[tokio::test]
     async fn repos_named_keeps_the_repositories_whose_remote_names_the_identity() {
         let tmp = TempDir::new().unwrap();
-        let store = Store::open_in_memory().await.unwrap();
+        let store = Listed::default();
         let fifo = tmp.path().join("never-written");
         let made = Command::new("mkfifo").arg(&fifo).status().unwrap();
         assert!(made.success());
@@ -721,7 +745,7 @@ mod tests {
     #[tokio::test]
     async fn the_reads_of_one_request_end_together_at_their_overall_limit() {
         let tmp = TempDir::new().unwrap();
-        let store = Store::open_in_memory().await.unwrap();
+        let store = Listed::default();
         let fifo = tmp.path().join("never-written");
         let made = Command::new("mkfifo").arg(&fifo).status().unwrap();
         assert!(made.success());
@@ -744,7 +768,7 @@ mod tests {
             ending(
                 "the reads of repositories that do not answer",
                 source_repo_within(
-                    &store,
+                    store.list_repos(),
                     "github.com/octo/alpha",
                     Duration::from_secs(60),
                     Duration::from_secs(2),
@@ -777,7 +801,7 @@ mod tests {
         let found = ending(
             "the reads of repositories that do not answer, each in its own limit",
             source_repo_within(
-                &store,
+                store.list_repos(),
                 "github.com/octo/alpha",
                 Duration::from_secs(2),
                 Duration::from_secs(60),

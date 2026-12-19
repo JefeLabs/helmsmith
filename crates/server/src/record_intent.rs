@@ -67,6 +67,7 @@ use crate::intents::{CreateExtras, IntentError, IntentService};
 use crate::plugins::{ManagerError, PluginManager, Ticket};
 use crate::polish::MAX_SEED_BYTES;
 use crate::repo_identity;
+use crate::store::repos::RepoRows;
 use crate::store::Store;
 
 /// The most characters of the seed's title: the contract's bound on an
@@ -119,9 +120,11 @@ pub async fn create(
     let own = match &ticket.repository {
         // An identity is in lower case; a plugin that wrote one otherwise
         // still names the same repository.
-        Some(identity) => repo_identity::source_repo_for(store, &identity.to_lowercase())
-            .await
-            .map_err(IntentError::Store)?,
+        Some(identity) => {
+            repo_identity::source_repo_for(store.list_repos(), &identity.to_lowercase())
+                .await
+                .map_err(IntentError::Store)?
+        }
         None => None,
     };
     let repo_id = own

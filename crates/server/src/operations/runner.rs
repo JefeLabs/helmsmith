@@ -786,7 +786,7 @@ pub(super) async fn repository_of(
             .ok_or(OperationError::RepositoryGone);
     }
     if let Some(identity) = records_identity(gathered) {
-        if let Some(repo) = source_repo_for(&svc.store, &identity).await? {
+        if let Some(repo) = source_repo_for(svc.store.list_repos(), &identity).await? {
             return Ok(repo);
         }
     }
