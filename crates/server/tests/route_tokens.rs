@@ -335,8 +335,19 @@ const NOT_IN_A_ROUTE_FILE: [&str; 8] = [
 /// from `Router::new()`, declares routes (each with its own layer at most)
 /// and ends by giving them their state; anything else in it is misplaced.
 fn merged(argument: &str, line: usize, declared: &mut Declared) {
+    let argument = argument.trim();
+    // Nothing may follow the call: a router a merge adds to it would not be
+    // read here.
+    if let Some(at) = argument.find("::routes(") {
+        let open = at + "::routes".len();
+        if closing(argument, open) + 1 != argument.len() {
+            declared.misplaced.push(format!(
+                "src/api/mod.rs:{line}: a merge's argument is `<route file>::routes(..)` and \
+                 nothing more"
+            ));
+        }
+    }
     let module = argument
-        .trim()
         .split_once("::routes(")
         .map(|(module, _)| module.trim())
         .filter(|m| !m.is_empty() && m.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))

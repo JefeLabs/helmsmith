@@ -1699,9 +1699,11 @@ mod every_route {
 
     /// Each route, asked with a valid token and an empty body, is served:
     /// the router answers neither its own 404 (`not_found`, its fallback's)
-    /// nor 405 for it. A handler's 404 has a code of its own (an unknown
-    /// plugin's `plugin_not_found`, say), and what a handler answers is not
-    /// looked at past that.
+    /// nor 405 for it. A handler's 404 mostly has a code of its own (an
+    /// unknown plugin's `plugin_not_found`, say); the two that answer
+    /// `not_found` for a message or a record that is not there refuse the
+    /// id `x` with a 400 first. What a handler answers is not looked at past
+    /// that.
     #[tokio::test]
     async fn every_route_answers_as_before() {
         let tmp = tempfile::tempdir().unwrap();
