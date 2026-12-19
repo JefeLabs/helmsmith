@@ -2,25 +2,6 @@
   "workspace_root": "/path/to/repo",
   "packages": [
     {
-      "name": "helmsmith-protocol",
-      "manifest_path": "/path/to/repo/crates/core/Cargo.toml",
-      "features": {
-        "schema": [
-          "dep:schemars"
-        ]
-      },
-      "dependencies": [
-        {
-          "name": "helmsmith-plugin-protocol",
-          "rename": null,
-          "kind": null,
-          "features": [],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/plugin-protocol"
-        }
-      ]
-    },
-    {
       "name": "helmsmith-plugin-protocol",
       "manifest_path": "/path/to/repo/crates/plugin-protocol/Cargo.toml",
       "features": {
@@ -49,6 +30,25 @@
         ]
       },
       "dependencies": []
+    },
+    {
+      "name": "helmsmith-protocol",
+      "manifest_path": "/path/to/repo/crates/protocol/Cargo.toml",
+      "features": {
+        "schema": [
+          "dep:schemars"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-plugin-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/plugin-protocol"
+        }
+      ]
     },
     {
       "name": "helmsmith-plugin-fixture",
@@ -204,7 +204,7 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/core"
+          "path": "/path/to/repo/crates/protocol"
         }
       ]
     },
@@ -219,7 +219,7 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/core"
+          "path": "/path/to/repo/crates/protocol"
         },
         {
           "name": "helmsmith-ssh-options",
@@ -280,7 +280,7 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/core"
+          "path": "/path/to/repo/crates/protocol"
         },
         {
           "name": "helmsmith-plugin-fixture",
@@ -338,7 +338,7 @@
             "schema"
           ],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/core"
+          "path": "/path/to/repo/crates/protocol"
         }
       ]
     },
@@ -383,7 +383,7 @@
           "kind": "dev",
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/core"
+          "path": "/path/to/repo/crates/protocol"
         }
       ]
     },
@@ -416,7 +416,7 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/core"
+          "path": "/path/to/repo/crates/protocol"
         },
         {
           "name": "helmsmith-client",
@@ -507,7 +507,7 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/core"
+          "path": "/path/to/repo/crates/protocol"
         },
         {
           "name": "helmsmith-server",
@@ -572,7 +572,7 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/core"
+          "path": "/path/to/repo/crates/protocol"
         },
         {
           "name": "helmsmith-theme",
@@ -619,7 +619,7 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/core"
+          "path": "/path/to/repo/crates/protocol"
         },
         {
           "name": "helmsmith-theme",
@@ -650,7 +650,7 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/core"
+          "path": "/path/to/repo/crates/protocol"
         },
         {
           "name": "helmsmith-app",
