@@ -44,11 +44,11 @@ use self::turn::{
     exec_args, exit_sentence, give_key, refused, set_custom, start_saying_if_run, work_folder,
     SbxSorter, KEY_VARIABLE, START_FAILED,
 };
-use super::{
+use helmsmith_contracts::isolation::{
     AfterTurn, SandboxAdapter, SandboxRefusal, SandboxRun, SandboxStop, SandboxTurnEnd,
-    SandboxedAgent, Spawn, StderrSorter, ToolAnswer, SANDBOX_STOP_GRACE,
+    SandboxedAgent, Spawn, StderrSorter, ToolAnswer, Undelivered, SANDBOX_STOP_GRACE,
 };
-use crate::repo_lock::RepoLocks;
+use helmsmith_kernel::repo_lock::RepoLocks;
 
 /// Said when a turn's start cannot read the agent's file.
 const FILE_UNREAD: &str = "its file could not be read";
@@ -463,7 +463,7 @@ impl SandboxAdapter for DockerSandboxes {
     /// shutting down, so it is an ordinary sbx call and has what is left or
     /// `SBX_CALL_FOR` (30 s), whichever is more, so a close waits 50 s at the
     /// most in production (`UNDELIVERED_FOR` plus `SBX_CALL_FOR`).
-    async fn undelivered(&self, agent: &SandboxedAgent) -> super::Undelivered {
+    async fn undelivered(&self, agent: &SandboxedAgent) -> Undelivered {
         close::undelivered(
             &agent.tool,
             &self.config,

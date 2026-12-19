@@ -27,6 +27,7 @@ members = [
     "crates/providers/agent/agy",
     "crates/providers/agent/claude",
     "crates/providers/agent/run",
+    "crates/providers/isolation/docker-sandboxes",
     "crates/server",
     "crates/smithagentsd",
 
@@ -168,6 +169,7 @@ helmsmith-test-support = { path = "tools/test-support" }
 helmsmith-agent-agy = { path = "crates/providers/agent/agy" }
 helmsmith-agent-claude = { path = "crates/providers/agent/claude" }
 helmsmith-agent-run = { path = "crates/providers/agent/run" }
+helmsmith-isolation-docker-sandboxes = { path = "crates/providers/isolation/docker-sandboxes" }
 helmsmith-plugin-host = { path = "crates/plugin-host" }
 helmsmith-server = { path = "crates/server" }
 

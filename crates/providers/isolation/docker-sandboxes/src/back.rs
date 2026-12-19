@@ -20,10 +20,10 @@ use super::others::bring_back_others;
 use super::record::{read_totals, turn_record, with_sandbox_name, HostTotal};
 use super::runner::{args, call_sbx, SbxCall, SbxCallError, SbxOut, SbxOutput, SBX_CALL_FOR};
 use super::state::{self, AgentFile};
-use crate::git::HostGit;
-use crate::paths::Paths;
-use crate::repo_lock::RepoLocks;
-use crate::sandbox::{SandboxTurnEnd, ToolRecord, SANDBOX_STOP_GRACE};
+use helmsmith_contracts::isolation::{SandboxTurnEnd, ToolRecord, SANDBOX_STOP_GRACE};
+use helmsmith_kernel::git::HostGit;
+use helmsmith_kernel::paths::Paths;
+use helmsmith_kernel::repo_lock::RepoLocks;
 
 /// What the stop of a daemon that is stopping gives sbx's `stop`, and what
 /// it leaves of the adapter's bound (the service's `AFTER_TURN_WHEN_STOPPING`

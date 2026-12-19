@@ -6771,8 +6771,8 @@ async fn with_sbx_bin_a_daemon_checks_fake_sbx_with_sbx_s_environment() {
 // sandbox, and the file goes with it.
 #[tokio::test]
 async fn a_daemon_removes_a_sandbox_no_agent_owns_at_its_start() {
-    use helmsmith_server::sandbox::docker_sandboxes::name::sandbox_name;
-    use helmsmith_server::sandbox::docker_sandboxes::state::{self, AgentFile};
+    use helmsmith_isolation_docker_sandboxes::name::sandbox_name;
+    use helmsmith_isolation_docker_sandboxes::state::{self, AgentFile};
 
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");

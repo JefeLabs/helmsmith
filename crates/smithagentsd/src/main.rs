@@ -22,6 +22,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use helmsmith_isolation_docker_sandboxes::env::{SbxConfig, SbxEnv};
+use helmsmith_isolation_docker_sandboxes::DockerSandboxes;
 use helmsmith_plugin_host::{CommandFinder, CommandOverride, MiseInstaller, WasmEngine};
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion, TlsEndpoint, LISTEN_IN_USE};
@@ -55,8 +57,6 @@ use helmsmith_server::programs::ProgramService;
 use helmsmith_server::queue::Scheduler;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::repo_lock::RepoLocks;
-use helmsmith_server::sandbox::docker_sandboxes::env::{SbxConfig, SbxEnv};
-use helmsmith_server::sandbox::docker_sandboxes::DockerSandboxes;
 use helmsmith_server::sandbox::lookup::sandbox_dirs;
 use helmsmith_server::sandbox::machine::Machine;
 use helmsmith_server::sandbox::record_store::spawn_pruning;

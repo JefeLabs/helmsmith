@@ -2,7 +2,7 @@
 //! group is killed, and a limit on what it may say.
 //!
 //! A value reaches `sbx` only on its standard input; its environment is set by
-//! [`crate::child_env::set_sandbox_env`] and the arguments name no value.
+//! [`helmsmith_kernel::child_env::set_sandbox_env`] and the arguments name no value.
 //! Nothing here prints what sbx said: its stderr names host paths and
 //! accounts.
 
@@ -14,9 +14,9 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::ChildStdin;
 
-use crate::child_env::{set_sandbox_env, GroupKiller};
-pub use crate::git::{SBX_CALL_FOR, SBX_CREATE_FOR};
-use crate::process::command;
+use helmsmith_kernel::child_env::{set_sandbox_env, GroupKiller};
+pub use helmsmith_kernel::git::{SBX_CALL_FOR, SBX_CREATE_FOR};
+use helmsmith_kernel::process::command;
 
 /// How much of sbx's stderr is kept; the rest is read and dropped.
 const STDERR_KEPT: u64 = 64 * 1024;

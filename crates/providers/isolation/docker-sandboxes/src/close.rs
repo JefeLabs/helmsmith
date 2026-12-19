@@ -26,10 +26,10 @@ use super::name::{is_sandbox_name, sandbox_name};
 use super::others::{bring_back_others_at_close, clone_is_gone};
 use super::runner::{call_sbx, SbxCall, SbxCallError, SbxOut, SbxOutput, SBX_CALL_FOR};
 use super::state::{self, AgentFile};
-use crate::git::{is_commit_id, HostGit};
-use crate::paths::Paths;
-use crate::repo_lock::RepoLocks;
-use crate::sandbox::{inside_clone, Undelivered, CANNOT_ASK};
+use helmsmith_contracts::isolation::{inside_clone, Undelivered, CANNOT_ASK};
+use helmsmith_kernel::git::{is_commit_id, HostGit};
+use helmsmith_kernel::paths::Paths;
+use helmsmith_kernel::repo_lock::RepoLocks;
 
 /// All the close's question has, the waits for a repository's lock included.
 pub const UNDELIVERED_FOR: Duration = Duration::from_secs(20);

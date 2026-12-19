@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use helmsmith_protocol::ids::AgentId;
 use serde::{Deserialize, Serialize};
 
-use crate::paths::{ensure_private_dir, replace_private_file, Paths};
+use helmsmith_kernel::paths::{ensure_private_dir, replace_private_file, Paths};
 
 /// What the adapter keeps of one agent's sandbox. A private file (0600) in a
 /// private folder, written before `sbx create` runs, so every sandbox the

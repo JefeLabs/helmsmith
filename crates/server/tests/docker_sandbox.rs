@@ -15,6 +15,30 @@ use async_trait::async_trait;
 use axum::http::StatusCode;
 use chrono::Utc;
 use futures::StreamExt;
+use helmsmith_isolation_docker_sandboxes::back::{
+    after_steps, locked_call_until, said_brought, said_left, AfterSteps, LockedUntil,
+};
+use helmsmith_isolation_docker_sandboxes::check::check_sbx;
+use helmsmith_isolation_docker_sandboxes::close::{
+    held_commits, held_commits_at, held_commits_in, held_not_copied, held_not_copied_in,
+    held_uncommitted_in, sweep, undelivered, HELD_UNCOMMITTED, UNDELIVERED_FOR,
+};
+use helmsmith_isolation_docker_sandboxes::create::{
+    create_args, git_args, ls_args, make_sandbox, remove_sandbox, rm_args, sandbox_size,
+    start_args, stop_args, SandboxSize,
+};
+use helmsmith_isolation_docker_sandboxes::env::{SbxConfig, SbxEnv, System};
+use helmsmith_isolation_docker_sandboxes::name::sandbox_name;
+use helmsmith_isolation_docker_sandboxes::others::{extra_mount, source_of};
+use helmsmith_isolation_docker_sandboxes::record::{policy_log_args, read_totals};
+use helmsmith_isolation_docker_sandboxes::runner::{
+    args, call_sbx, SbxCall, SbxCallError, SbxOut, Wiped, SBX_CALL_FOR, SBX_CREATE_FOR,
+};
+use helmsmith_isolation_docker_sandboxes::state::{self, AgentFile, OtherFile};
+use helmsmith_isolation_docker_sandboxes::turn::{
+    exec_args, give_key, set_custom, start_sandbox, NO_CLAUDE,
+};
+use helmsmith_isolation_docker_sandboxes::DockerSandboxes;
 use helmsmith_plugin_host::{
     CommandFinder, CommandOverride, CommandState, OverrideTo, Secret, StaticSecrets,
 };
@@ -53,30 +77,6 @@ use helmsmith_server::plugins::{
 use helmsmith_server::programs::ProgramService;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::repo_lock::RepoLocks;
-use helmsmith_server::sandbox::docker_sandboxes::back::{
-    after_steps, locked_call_until, said_brought, said_left, AfterSteps, LockedUntil,
-};
-use helmsmith_server::sandbox::docker_sandboxes::check::check_sbx;
-use helmsmith_server::sandbox::docker_sandboxes::close::{
-    held_commits, held_commits_at, held_commits_in, held_not_copied, held_not_copied_in,
-    held_uncommitted_in, sweep, undelivered, HELD_UNCOMMITTED, UNDELIVERED_FOR,
-};
-use helmsmith_server::sandbox::docker_sandboxes::create::{
-    create_args, git_args, ls_args, make_sandbox, remove_sandbox, rm_args, sandbox_size,
-    start_args, stop_args, SandboxSize,
-};
-use helmsmith_server::sandbox::docker_sandboxes::env::{SbxConfig, SbxEnv, System};
-use helmsmith_server::sandbox::docker_sandboxes::name::sandbox_name;
-use helmsmith_server::sandbox::docker_sandboxes::others::{extra_mount, source_of};
-use helmsmith_server::sandbox::docker_sandboxes::record::{policy_log_args, read_totals};
-use helmsmith_server::sandbox::docker_sandboxes::runner::{
-    args, call_sbx, SbxCall, SbxCallError, SbxOut, Wiped, SBX_CALL_FOR, SBX_CREATE_FOR,
-};
-use helmsmith_server::sandbox::docker_sandboxes::state::{self, AgentFile, OtherFile};
-use helmsmith_server::sandbox::docker_sandboxes::turn::{
-    exec_args, give_key, set_custom, start_sandbox, NO_CLAUDE,
-};
-use helmsmith_server::sandbox::docker_sandboxes::DockerSandboxes;
 use helmsmith_server::sandbox::machine::Machine;
 use helmsmith_server::sandbox::routes::{
     InjectRoute, RouteTable, SBX_ENV_ALLOWLIST, SBX_LINUX_ENV,
@@ -2912,7 +2912,7 @@ async fn a_turn_cut_by_the_daemon_s_stop_stops_its_sandbox_and_removes_its_key_i
 
 #[test]
 fn the_production_bounds_of_the_stopping_path_are_two_seconds_and_one() {
-    use helmsmith_server::sandbox::docker_sandboxes::back::STOPPING_STOP_FOR;
+    use helmsmith_isolation_docker_sandboxes::back::STOPPING_STOP_FOR;
     assert_eq!(AFTER_TURN_WHEN_STOPPING, Duration::from_secs(2));
     assert_eq!(STOPPING_STOP_FOR, Duration::from_secs(1));
 }

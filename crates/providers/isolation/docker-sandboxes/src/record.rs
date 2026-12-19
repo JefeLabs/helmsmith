@@ -9,8 +9,8 @@ use serde_json::Value;
 
 use super::env::SbxConfig;
 use super::runner::{call_sbx, SbxCall, SbxOut};
-use crate::sandbox::record::{RECORD_MAX_BYTES, RECORD_READ_FOR};
-use crate::sandbox::{RecordEntry, ToolRecord};
+use helmsmith_contracts::isolation::record::{RECORD_MAX_BYTES, RECORD_READ_FOR};
+use helmsmith_contracts::isolation::{RecordEntry, ToolRecord};
 
 /// One host's running total in sbx's log, allowed or blocked.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -299,7 +299,7 @@ mod tests {
     }
 
     /// The rows of a read record: each entry's host and count.
-    fn rows(entries: &[crate::sandbox::RecordEntry]) -> Vec<(String, u64)> {
+    fn rows(entries: &[helmsmith_contracts::isolation::RecordEntry]) -> Vec<(String, u64)> {
         entries
             .iter()
             .map(|e| {

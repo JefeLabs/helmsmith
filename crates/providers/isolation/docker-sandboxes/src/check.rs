@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use super::env::SbxConfig;
 use super::runner::{args, call_sbx, SbxCall, SbxOut, SBX_CALL_FOR};
-use crate::sandbox::ToolAnswer;
+use helmsmith_contracts::isolation::ToolAnswer;
 
 /// The version sbx's `--version` line says: the first word that, with a
 /// leading `v` dropped, reads as one.

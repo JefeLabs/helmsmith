@@ -4193,6 +4193,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-isolation-docker-sandboxes"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "helmsmith-contracts",
+ "helmsmith-kernel",
+ "helmsmith-protocol",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "helmsmith-kernel"
 version = "0.1.0"
 dependencies = [
@@ -4378,6 +4396,7 @@ dependencies = [
  "fs2",
  "futures",
  "helmsmith-client",
+ "helmsmith-isolation-docker-sandboxes",
  "helmsmith-plugin-host",
  "helmsmith-protocol",
  "helmsmith-server",
@@ -4411,6 +4430,7 @@ dependencies = [
  "helmsmith-agent-run",
  "helmsmith-client",
  "helmsmith-contracts",
+ "helmsmith-isolation-docker-sandboxes",
  "helmsmith-kernel",
  "helmsmith-plugin-fixture",
  "helmsmith-plugin-github",

@@ -17,11 +17,13 @@ use super::env::SbxConfig;
 use super::runner::{args, call_sbx, SbxCall, SbxCallError, SbxOut, SBX_CALL_FOR, SBX_CREATE_FOR};
 use super::state::{self, AgentFile, OtherFile};
 use super::turn::{refused, START_FAILED};
-use crate::engine::container::Identity;
-use crate::git::{is_commit_id, HostGit};
-use crate::paths::Paths;
-use crate::repo_lock::RepoLocks;
-use crate::sandbox::{inside_clone, SandboxRefusal, SANDBOX_HOME, SANDBOX_REPOS, SANDBOX_SOURCES};
+use helmsmith_contracts::isolation::container::Identity;
+use helmsmith_contracts::isolation::{
+    inside_clone, SandboxRefusal, SANDBOX_HOME, SANDBOX_REPOS, SANDBOX_SOURCES,
+};
+use helmsmith_kernel::git::{is_commit_id, HostGit};
+use helmsmith_kernel::paths::Paths;
+use helmsmith_kernel::repo_lock::RepoLocks;
 
 /// The most bytes of one repository's bundle.
 pub const BUNDLE_MAX: u64 = 2 * 1024 * 1024 * 1024;

@@ -13,9 +13,9 @@ use super::back::{CLEAN_AGAIN_AFTER, CLEAN_AGAIN_FOR, STOPPING_STOP_FOR};
 use super::close::{ASKED_CALL_FOR, UNDELIVERED_FOR};
 use super::others::BUNDLE_MAX;
 use super::runner::SBX_CALL_FOR;
-use crate::limits::MachineProbe;
-use crate::paths::Paths;
-use crate::sandbox::routes::{sbx_sets_itself, SBX_ENV_ALLOWLIST, SBX_LINUX_ENV};
+use helmsmith_contracts::isolation::routes::{sbx_sets_itself, SBX_ENV_ALLOWLIST, SBX_LINUX_ENV};
+use helmsmith_kernel::paths::Paths;
+use helmsmith_kernel::probe::MachineProbe;
 
 /// Set on every sbx call, after the daemon's own variables (the binding's
 /// `fixed_env` says the same).

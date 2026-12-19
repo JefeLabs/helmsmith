@@ -14,9 +14,11 @@ use super::create::{exited_zero, failure_line, line_of, start_args};
 use super::env::SbxConfig;
 use super::runner::{call_sbx, SbxCall, SbxCallError, SbxOut, SbxOutput, Wiped, SBX_CALL_FOR};
 use super::state::AgentFile;
-use crate::repo_lock::RepoLocks;
-use crate::sandbox::routes::InjectRoute;
-use crate::sandbox::{SandboxCode, SandboxRefusal, SandboxedAgent, StderrLine, StderrSorter};
+use helmsmith_contracts::isolation::routes::InjectRoute;
+use helmsmith_contracts::isolation::{
+    SandboxCode, SandboxRefusal, SandboxedAgent, StderrLine, StderrSorter,
+};
+use helmsmith_kernel::repo_lock::RepoLocks;
 
 /// The longest sentence a failure takes from sbx's error line.
 const SENTENCE_MAX: usize = 300;
@@ -344,7 +346,7 @@ pub fn exit_sentence(code: i32) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sandbox::docker_sandboxes::runner::args;
+    use crate::runner::args;
     use helmsmith_protocol::sandbox::RouteHeader;
 
     fn an_id() -> AgentId {
@@ -501,7 +503,7 @@ mod tests {
     #[test]
     fn the_program_works_in_the_repository_for_a_worktree_agent_and_in_the_folder_for_a_folder_one()
     {
-        use crate::sandbox::SandboxedAgent;
+        use helmsmith_contracts::isolation::SandboxedAgent;
         use helmsmith_protocol::agent::AgentProgram;
         use helmsmith_protocol::sandbox::{AgentSandbox, SandboxKind};
         let agent = |isolation| SandboxedAgent {
