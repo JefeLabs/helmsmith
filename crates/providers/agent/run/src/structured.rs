@@ -1,9 +1,8 @@
 //! Parsing of the Claude CLI's `--output-format json` result object.
 
+use helmsmith_contracts::agent::{HarnessError, StructuredResult};
 use helmsmith_protocol::limits::TurnUsage;
 use serde_json::Value;
-
-use super::{HarnessError, StructuredResult};
 
 /// Parse the CLI's stdout: the last JSON object wins, noise lines before it
 /// are ignored. `is_error: true` is `Failed`, or `Refused` when the result

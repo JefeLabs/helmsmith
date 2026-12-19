@@ -6,10 +6,10 @@ pub mod agy_usage;
 pub mod claude;
 pub mod claude_cards;
 pub mod claude_parser;
-#[cfg(feature = "test-util")]
-pub mod fake;
 pub mod programs;
-pub(crate) mod run;
-pub mod structured;
 
+#[cfg(feature = "test-util")]
+pub use helmsmith_agent_run::fake;
+pub(crate) use helmsmith_agent_run::run;
+pub use helmsmith_agent_run::structured;
 pub use helmsmith_contracts::agent::*;

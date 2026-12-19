@@ -6,11 +6,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream, StreamExt};
-use helmsmith_protocol::limits::TurnUsage;
-
-use super::{
+use helmsmith_contracts::agent::{
     Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
 };
+use helmsmith_protocol::limits::TurnUsage;
 
 /// Replays pre-scripted turns and records every request it receives.
 #[derive(Debug, Clone)]
@@ -114,10 +113,10 @@ mod tests {
     use std::path::PathBuf;
     use std::time::Instant;
 
+    use helmsmith_contracts::secret::agent_env::AgentEnv;
     use helmsmith_protocol::agent::AgentProgram;
 
     use super::*;
-    use crate::secrets::AgentEnv;
 
     fn req(prompt: &str) -> TurnRequest {
         TurnRequest {
@@ -129,9 +128,9 @@ mod tests {
             effort: None,
             system_prompt_append: None,
             env: AgentEnv::default(),
-            place: crate::harness::TurnPlace::Host,
+            place: helmsmith_contracts::agent::TurnPlace::Host,
             mode: helmsmith_protocol::agent::TurnMode::Agent,
-            copies: crate::harness::TurnCopies::default(),
+            copies: helmsmith_contracts::agent::TurnCopies::default(),
         }
     }
 

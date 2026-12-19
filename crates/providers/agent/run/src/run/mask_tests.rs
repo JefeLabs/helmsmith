@@ -5,12 +5,12 @@ use std::collections::VecDeque;
 
 use futures::executor::block_on;
 use futures::stream::{self, StreamExt};
+use helmsmith_contracts::agent::{HarnessEvent, STDERR_TAIL};
+use helmsmith_contracts::secret::agent_env::AgentEnv;
 use helmsmith_contracts::secret::Secret;
+use helmsmith_kernel::mask::{masked_events, Masker};
 
 use super::{keep_line, tail_of};
-use crate::harness::{HarnessEvent, STDERR_TAIL};
-use crate::secrets::mask::{masked_events, Masker};
-use crate::secrets::AgentEnv;
 
 fn masker() -> Masker {
     Masker::new(&AgentEnv::new(vec![

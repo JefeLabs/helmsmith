@@ -20,9 +20,9 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_stream::wrappers::ReceiverStream;
 
-use super::{HarnessError, HarnessEvent, STDERR_TAIL};
-use crate::child_env::{GroupKiller, STOP_GRACE};
-use crate::sandbox::{StderrLine, StderrSorter};
+use helmsmith_contracts::agent::{HarnessError, HarnessEvent, STDERR_TAIL};
+use helmsmith_contracts::isolation::{StderrLine, StderrSorter};
+use helmsmith_kernel::child_env::{GroupKiller, STOP_GRACE};
 
 const STDERR_MAX_LINES: usize = 20;
 const STDERR_MAX_BYTES: usize = 4096;
@@ -177,18 +177,18 @@ async fn discard_until_newline<R: AsyncBufRead + Unpin>(reader: &mut R) -> io::R
 }
 
 /// How a turn's process is run beyond what every turn does.
-pub(crate) struct RunShape {
+pub struct RunShape {
     /// A sentence for an exit status, as [`turn_events_with`]'s.
-    pub(crate) explain: fn(i32) -> Option<&'static str>,
+    pub explain: fn(i32) -> Option<&'static str>,
     /// How long a stop waits between TERM and KILL.
-    pub(crate) stop_grace: Duration,
+    pub stop_grace: Duration,
     /// Sorts each stderr line of this turn: only a `Program` line is kept in
     /// the tail, and its sentence, if any, follows the exit status. `None`:
     /// every line is kept.
-    pub(crate) stderr: Option<Box<dyn StderrSorter>>,
+    pub stderr: Option<Box<dyn StderrSorter>>,
     /// What must outlive the program: dropped only once the program has been reaped (waited
     /// for), however the turn ended. `None`: nothing.
-    pub(crate) keep: Option<Box<dyn Send + Sync>>,
+    pub keep: Option<Box<dyn Send + Sync>>,
 }
 
 /// A turn's sorter, shared by the task that reads its stderr and the task that
@@ -262,7 +262,12 @@ async fn give_up(group: &GroupKiller, grace: Duration) {
 /// folder that is not there, else `Spawn`. `word` names the program in the
 /// log. The command, which holds the values of its environment, is dropped
 /// before this returns.
-pub(crate) async fn spawn(
+///
+/// # Errors
+///
+/// Returns `MissingCwd` when the program was not started and `cwd` is not
+/// there, else `Spawn` with the error of the start.
+pub async fn spawn(
     mut cmd: Command,
     cwd: &Path,
     word: &'static str,
@@ -292,9 +297,13 @@ pub(crate) fn folder_is_missing(looked: &std::io::Result<std::fs::Metadata>) -> 
 
 /// A parser for one run's standard output, fed each line that is not blank,
 /// in order.
-pub(crate) trait RunParser: Send + 'static {
+pub trait RunParser: Send + 'static {
     /// The events of `line`; an error skips it (`skipping unparsable <word>
     /// line: <error>`, at warn).
+    ///
+    /// # Errors
+    ///
+    /// Returns why `line` could not be read.
     fn line(&mut self, line: &str) -> Result<Vec<HarnessEvent>, String>;
 
     /// What the run's end gives after its last line (Claude Code: nothing).
@@ -313,9 +322,9 @@ pub(crate) trait RunParser: Send + 'static {
 /// the runner stops the run as a stop is made and fails it with `failure`
 /// alone.
 #[derive(Clone)]
-pub(crate) struct FirstStep {
-    pub(crate) within: Duration,
-    pub(crate) failure: String,
+pub struct FirstStep {
+    pub within: Duration,
+    pub failure: String,
 }
 
 /// A turn's events, from a `child` started by [`spawn`] of a [`command`]:
@@ -327,7 +336,7 @@ pub(crate) struct FirstStep {
 /// non-zero exit or an output that can no longer be read ends the stream
 /// with `Failed`, whose message holds the tail. `keep` is dropped only once
 /// the program has been reaped ([`RunShape::keep`]).
-pub(crate) fn turn_events(
+pub fn turn_events(
     child: Child,
     prompt: String,
     parser: impl RunParser,
@@ -346,7 +355,7 @@ pub(crate) fn turn_events(
 /// [`turn_events`], whose failure message for exit status N is followed by
 /// `. ` and `explain(N)` when that is `Some`, before the stderr tail (a
 /// container's exit statuses have sentences of their own).
-pub(crate) fn turn_events_with(
+pub fn turn_events_with(
     child: Child,
     prompt: String,
     parser: impl RunParser,
@@ -364,7 +373,7 @@ pub(crate) fn turn_events_with(
 
 /// [`turn_events_with`] with the rest of what a run's shape says: how long a
 /// stop waits, and which stderr lines are kept.
-pub(crate) fn turn_events_shaped(
+pub fn turn_events_shaped(
     mut child: Child,
     prompt: String,
     mut parser: impl RunParser,
@@ -671,11 +680,11 @@ fn exit_message(
 }
 
 /// A run that ended by itself within its time ([`run_to_end`]).
-pub(crate) struct Ended {
-    pub(crate) status: ExitStatus,
+pub struct Ended {
+    pub status: ExitStatus,
     /// Everything it printed on its standard output before it exited, and
     /// for [`DRAIN_AFTER_EXIT`] after.
-    pub(crate) stdout: String,
+    pub stdout: String,
     /// The reader of its stderr, and the tail it has kept so far.
     stderr_task: AbortOnDrop<()>,
     stderr: StderrTail,
@@ -686,7 +695,7 @@ pub(crate) struct Ended {
 impl Ended {
     /// The tail of its stderr, drained for at most [`DRAIN_AFTER_EXIT`]
     /// more: a process the program left behind may hold the pipe open.
-    pub(crate) async fn tail(mut self) -> String {
+    pub async fn tail(mut self) -> String {
         let _ = tokio::time::timeout_at(Instant::now() + DRAIN_AFTER_EXIT, &mut self.stderr_task.0)
             .await;
         let kept = lock_tail(&self.stderr);
@@ -699,7 +708,13 @@ impl Ended {
 /// its own, and the answer is its whole standard output and its exit status.
 /// `Timeout` when it has not exited in time, and dropping this call, kill
 /// its group: whatever it started goes with it.
-pub(crate) async fn run_to_end(
+///
+/// # Errors
+///
+/// Returns `Timeout` when it has not exited within `timeout`,
+/// `InvalidOutput` when its standard output passes 8 MiB, and `Failed` when
+/// it could not be waited for.
+pub async fn run_to_end(
     mut child: Child,
     prompt: String,
     timeout: Duration,
@@ -802,8 +817,9 @@ mod mask_tests;
 mod tests {
     use std::path::PathBuf;
 
+    use helmsmith_kernel::process::command;
+
     use super::*;
-    use crate::process::command;
 
     /// Each line, then what the end gives: a parser of the test's own.
     struct Lines;
@@ -1079,7 +1095,7 @@ mod tests {
     async fn a_failure_s_sentence_follows_its_exit_status() {
         let cwd = tempfile::tempdir().unwrap();
         assert_eq!(
-            failed_message(cwd.path(), Some(crate::engine::container::exit_sentence)).await,
+            failed_message(cwd.path(), Some(helmsmith_contracts::isolation::container::exit_sentence)).await,
             "sh exited with exit status: 137. The agent's container was stopped: it ran out of memory or was removed. Its work and its conversation are kept.; stderr: gone"
         );
         assert_eq!(
