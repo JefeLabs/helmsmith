@@ -99,17 +99,17 @@ impl AgentsPane {
     /// The isolation New agent offers beside the runtime's default, from the
     /// defaults and the container engine's state as the app holds them now.
     pub(super) fn isolation_offered(&self, cx: &App) -> Option<Isolation> {
-        let intents = self.services.intents.read(cx);
-        let container_agent_open = self
-            .services
-            .agents
-            .read(cx)
+        let agents = self.services.agents.read(cx);
+        let container_agent_open = agents
             .agents()
             .into_iter()
             .any(|agent| agent.isolation == Isolation::Container);
         isolation_offer(
-            intents.agent_defaults(),
-            intents.programs().map(|status| &status.container_engine),
+            agents.agent_defaults(),
+            self.reads
+                .programs
+                .get(cx)
+                .map(|status| &status.container_engine),
             container_agent_open,
         )
     }
@@ -117,11 +117,11 @@ impl AgentsPane {
     /// The sandboxes New agent offers beside the runtime's default, from the defaults and
     /// the tools' statuses as the app holds them now.
     pub(super) fn sandboxes_offered(&self, cx: &App) -> Vec<SandboxChoice> {
-        let intents = self.services.intents.read(cx);
         sandbox_offer(
-            intents.agent_defaults(),
-            intents
-                .programs()
+            self.services.agents.read(cx).agent_defaults(),
+            self.reads
+                .programs
+                .get(cx)
                 .map_or(&[], |status| status.sandboxes.as_slice()),
         )
     }
@@ -180,7 +180,7 @@ impl AgentsPane {
                 new_set_copies(repos),
             )
         };
-        let defaults = self.services.intents.read(cx).agent_defaults();
+        let defaults = self.services.agents.read(cx).agent_defaults();
         let making_copies = gets_a_set(isolation, has_source_control, defaults) && copies >= 2;
         let (create, timeout) = {
             let conn = self.services.connection.read(cx);
@@ -336,19 +336,13 @@ impl AgentsPane {
         cx: &Context<Self>,
     ) -> AnyElement {
         let (choices, default, set_note) = {
-            let intents = self.services.intents.read(cx);
+            let agents = self.services.agents.read(cx);
             let place = where_of(self.services.meta.read(cx).shown_runtime());
             (
-                program_choices(intents.programs(), &place),
-                intents.default_program(),
-                new_agents_get_a_set(intents.agent_defaults())
-                    && self
-                        .services
-                        .agents
-                        .read(cx)
-                        .repos()
-                        .iter()
-                        .any(|r| !r.is_plain()),
+                program_choices(self.reads.programs.get(cx), &place),
+                agents.default_program(),
+                new_agents_get_a_set(agents.agent_defaults())
+                    && agents.repos().iter().any(|r| !r.is_plain()),
             )
         };
         // The choices are empty only while the status is unknown.

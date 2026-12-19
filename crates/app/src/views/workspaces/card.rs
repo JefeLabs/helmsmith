@@ -153,7 +153,7 @@ use crate::limits_vm::{RuntimeInfoVm, NO_READINGS_TEXT};
 use crate::model::Connection;
 use crate::shell_state::{
     AppearanceState, ChromeState, ConnectionState, IntentsState, ShellServices, SignInsState,
-    WorkspaceMeta,
+    WorkspaceAgentsState, WorkspaceMeta,
 };
 use crate::sign_ins_vm::{card_button, default_label, signed_out_count, CardButtonVm};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
@@ -272,6 +272,7 @@ struct Slices {
     conn: Entity<ConnectionState>,
     appearance: Entity<AppearanceState>,
     intents: Entity<IntentsState>,
+    agents: Entity<WorkspaceAgentsState>,
     chrome: Entity<ChromeState>,
     sign_ins: Entity<SignInsState>,
 }
@@ -285,6 +286,7 @@ pub struct WorkspaceCard {
     connection: WeakEntity<ConnectionState>,
     appearance: WeakEntity<AppearanceState>,
     intents: WeakEntity<IntentsState>,
+    agents: WeakEntity<WorkspaceAgentsState>,
     chrome: WeakEntity<ChromeState>,
     sign_ins: WeakEntity<SignInsState>,
     fallback_workspace: Workspace,
@@ -391,6 +393,8 @@ impl WorkspaceCard {
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.intents, |_, _, cx| cx.notify()),
+            // The runtime's default program, which the card names.
+            cx.observe(&services.agents, |_, _, cx| cx.notify()),
             cx.observe(&services.chrome, |_, _, cx| cx.notify()),
             cx.observe(&services.sign_ins, |_, _, cx| cx.notify()),
             escape,
@@ -408,6 +412,7 @@ impl WorkspaceCard {
             connection: services.connection.downgrade(),
             appearance: services.appearance.downgrade(),
             intents: services.intents.downgrade(),
+            agents: services.agents.downgrade(),
             chrome: services.chrome.downgrade(),
             sign_ins: services.sign_ins.downgrade(),
             info_focus: cx.focus_handle().tab_stop(true),
@@ -585,6 +590,7 @@ impl WorkspaceCard {
             conn: self.connection.upgrade()?,
             appearance: self.appearance.upgrade()?,
             intents: self.intents.upgrade()?,
+            agents: self.agents.upgrade()?,
             chrome: self.chrome.upgrade()?,
             sign_ins: self.sign_ins.upgrade()?,
         })
@@ -665,6 +671,7 @@ impl Render for WorkspaceCard {
             conn,
             appearance,
             intents,
+            agents,
             chrome,
             sign_ins,
         }) = self.slices()
@@ -683,10 +690,13 @@ impl Render for WorkspaceCard {
             let banner = conn.banner(cx);
             let connected = conn.connection() == Connection::Connected;
             let overview = sign_ins.read(cx).sign_ins().filter(|_| connected);
-            let info = intents.read(cx).runtime_info(conn, overview);
+            let agents = agents.read(cx);
+            let info = intents
+                .read(cx)
+                .runtime_info(conn, agents.agent_defaults(), overview);
             let held = info.as_ref().is_some_and(|info| info.held.is_some());
             let program_held = info.as_ref().is_some_and(|info| !info.programs.is_empty());
-            let program = intents.read(cx).default_program();
+            let program = agents.default_program();
             let vm = card_with_sign_ins(
                 with_held_program(
                     card_vm(

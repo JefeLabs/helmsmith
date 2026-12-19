@@ -1896,7 +1896,8 @@ impl ShellDispatcher {
                 | Action::CloseTab(_)
                 | Action::RevertOpen { .. }
                 | Action::RepoAdded(_)
-                | Action::RepoUpdated(_) => {
+                | Action::RepoUpdated(_)
+                | Action::AgentDefaultsLoaded(_) => {
                     if services
                         .agents
                         .update(cx, |a, cx| a.apply_action(action, cx))
@@ -1906,7 +1907,6 @@ impl ShellDispatcher {
                 }
                 Action::IntentsLoaded(_)
                 | Action::IntentUpserted(_)
-                | Action::AgentDefaultsLoaded(_)
                 | Action::FeedbackSettingsLoaded(_)
                 | Action::LimitsLoaded(_)
                 | Action::LimitsUnknown

@@ -5,19 +5,29 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{App, AppContext as _, Entity, FocusHandle, Window};
+use helmsmith_protocol::agent::{Agent, Repo};
+use helmsmith_protocol::feedback::FeedbackSettings;
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::limits::LimitsStatus;
+use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::sign_ins::SignInsOverview;
 
 use crate::action_runs_vm::{changes_button_label, CHANGES_LABEL};
 use crate::alerts_vm::{alerts_button_label, level_token, open_not_muted, ALERTS_LABEL};
-use crate::registry::{FeatureId, RailBadge, RailEntry, Registry, SectionView, SettingsEntry};
+use crate::registry::{
+    FeatureId, RailBadge, RailEntry, Read, Registry, SectionView, SettingsEntry,
+};
 use crate::shell::{ALERTS_PANE, CHANGES_PANE};
 use crate::shell_state::ShellServices;
 use crate::view_models::SettingsSection;
+use crate::views::agents::AgentsPaneReads;
 use crate::views::operations_watch::OperationsWatch;
 use crate::views::rail::RailEntry as RightDockEntry;
 use crate::views::settings::{
     AgentDefaultsSection, AgentProgramsGroup, AppearanceSection, DefaultsCoordinator,
-    DefaultsGroups, IsolationGroup, LimitsSection, OperationCapsGroup, OperationsSection,
-    RepositoriesSection, SandboxGroup, SecretsSection, SignInsSection,
+    DefaultsGroups, DefaultsReads, IsolationGroup, LimitsSection, OperationCapsGroup,
+    OperationsSection, ProgramsReads, RepositoriesReads, RepositoriesSection, SandboxGroup,
+    SecretsSection, SignInsSection,
 };
 
 /// What Settings' sections are made with besides the shell's services: the
@@ -40,6 +50,67 @@ pub fn register_all(
     register_settings(registry, services, settings, cx);
 }
 
+/// Agent defaults: the Program menu and the programs, the queue limit, the
+/// operations' caps, Isolation and Sandbox, each group given the reads it
+/// shows.
+fn agent_defaults_entry(
+    services: &ShellServices,
+    reads: &Reads,
+    coordinator: &Entity<DefaultsCoordinator>,
+    settings: &SettingsParts,
+) -> SettingsEntry {
+    let (s, coordinator, watch) = (
+        services.clone(),
+        coordinator.clone(),
+        settings.operations_watch.clone(),
+    );
+    let programs_reads = ProgramsReads {
+        programs: reads.programs.clone(),
+        defaults: reads.defaults.clone(),
+        limits: reads.limits.clone(),
+        sign_ins: reads.sign_ins.clone(),
+    };
+    let defaults_reads = DefaultsReads {
+        programs: reads.programs.clone(),
+        defaults: reads.defaults.clone(),
+        agents: reads.agents.clone(),
+    };
+    let sign_ins = reads.sign_ins.clone();
+    settings_entry(SettingsSection::AgentDefaults, move |window, cx| {
+        let programs = cx.new(|cx| {
+            AgentProgramsGroup::new(&s, programs_reads.clone(), coordinator.clone(), window, cx)
+        });
+        let isolation = cx.new(|cx| {
+            IsolationGroup::new(&s, defaults_reads.clone(), coordinator.clone(), window, cx)
+        });
+        let sandbox = cx.new(|cx| {
+            SandboxGroup::new(
+                &s,
+                (defaults_reads.clone(), sign_ins.clone()),
+                coordinator.clone(),
+                window,
+                cx,
+            )
+        });
+        let caps = cx.new(|cx| OperationCapsGroup::new(&s, watch.clone(), window, cx));
+        let groups = DefaultsGroups {
+            isolation,
+            sandbox,
+            caps,
+            programs,
+        };
+        SectionView::new(cx.new(|cx| {
+            AgentDefaultsSection::new(
+                s.appearance.clone(),
+                s.agents.clone(),
+                coordinator.clone(),
+                groups,
+                cx,
+            )
+        }))
+    })
+}
+
 /// The entry of `section`, whose view `view` makes.
 fn settings_entry(
     section: SettingsSection,
@@ -52,6 +123,44 @@ fn settings_entry(
     }
 }
 
+/// What the features read of each other's state, each read made once: the
+/// runtime's programs status, agent defaults, limits status, sign-ins, open
+/// agents, repositories and feedback settings. A section is given only the
+/// reads it shows.
+struct Reads {
+    programs: Read<ProgramsStatus>,
+    defaults: Read<AgentDefaults>,
+    limits: Read<LimitsStatus>,
+    sign_ins: Read<SignInsOverview>,
+    agents: Read<[Agent]>,
+    repos: Read<[Repo]>,
+    feedback: Read<FeedbackSettings>,
+}
+
+impl Reads {
+    fn new(services: &ShellServices, cx: &mut App) -> Self {
+        Self {
+            programs: Read::new(&services.intents, |intents| intents.programs(), cx),
+            defaults: Read::new(&services.agents, |agents| agents.agent_defaults(), cx),
+            limits: Read::new(&services.intents, |intents| intents.limits(), cx),
+            sign_ins: Read::new(&services.sign_ins, |sign_ins| sign_ins.sign_ins(), cx),
+            agents: Read::new(&services.agents, |agents| Some(agents.open_agents()), cx),
+            repos: Read::new(&services.agents, |agents| Some(agents.repos()), cx),
+            feedback: Read::new(&services.intents, |intents| intents.feedback_settings(), cx),
+        }
+    }
+}
+
+/// What the agents pane reads of the intents' state: the runtime's
+/// programs status and limits status, and the intents.
+pub fn agents_pane_reads(services: &ShellServices, cx: &mut App) -> AgentsPaneReads {
+    AgentsPaneReads {
+        programs: Read::new(&services.intents, |intents| intents.programs(), cx),
+        limits: Read::new(&services.intents, |intents| intents.limits(), cx),
+        intents: Read::new(&services.intents, |intents| Some(intents.intent_list()), cx),
+    }
+}
+
 /// Settings' sections, top to bottom, in [`SettingsSection::ALL`]'s order.
 /// Agent defaults, its groups and Limits share one coordinator of the
 /// runtime's agent defaults.
@@ -61,67 +170,59 @@ fn register_settings(
     settings: &SettingsParts,
     cx: &mut App,
 ) {
+    let reads = Reads::new(services, cx);
     let coordinator = cx.new(|cx| {
-        DefaultsCoordinator::new(services.intents.clone(), services.connection.clone(), cx)
+        DefaultsCoordinator::new(reads.defaults.clone(), services.connection.clone(), cx)
     });
     let s = services.clone();
     registry.settings_section(settings_entry(SettingsSection::Appearance, move |_, cx| {
         SectionView::new(cx.new(|cx| AppearanceSection::new(s.appearance.clone(), cx)))
     }));
-    let (s, coordinator_, watch) = (
-        services.clone(),
-        coordinator.clone(),
-        settings.operations_watch.clone(),
-    );
-    registry.settings_section(settings_entry(
-        SettingsSection::AgentDefaults,
-        move |window, cx| {
-            let coordinator = coordinator_.clone();
-            let programs =
-                cx.new(|cx| AgentProgramsGroup::new(&s, coordinator.clone(), window, cx));
-            let isolation = cx.new(|cx| IsolationGroup::new(&s, coordinator.clone(), window, cx));
-            let sandbox = cx.new(|cx| SandboxGroup::new(&s, coordinator.clone(), window, cx));
-            let caps = cx.new(|cx| OperationCapsGroup::new(&s, watch.clone(), window, cx));
-            let groups = DefaultsGroups {
-                isolation,
-                sandbox,
-                caps,
-                programs,
-            };
-            SectionView::new(cx.new(|cx| {
-                AgentDefaultsSection::new(
-                    s.appearance.clone(),
-                    s.intents.clone(),
-                    coordinator,
-                    groups,
-                    cx,
-                )
-            }))
-        },
+    registry.settings_section(agent_defaults_entry(
+        services,
+        &reads,
+        &coordinator,
+        settings,
     ));
     let s = services.clone();
     registry.settings_section(settings_entry(
         SettingsSection::SignIns,
         move |window, cx| SectionView::new(cx.new(|cx| SignInsSection::new(&s, window, cx))),
     ));
-    let (s, focus) = (services.clone(), settings.focus.clone());
+    let (s, sign_ins, focus) = (
+        services.clone(),
+        reads.sign_ins.clone(),
+        settings.focus.clone(),
+    );
     registry.settings_section(settings_entry(
         SettingsSection::Secrets,
         move |window, cx| {
-            SectionView::new(cx.new(|cx| SecretsSection::new(&s, focus.clone(), window, cx)))
+            SectionView::new(
+                cx.new(|cx| SecretsSection::new(&s, sign_ins.clone(), focus.clone(), window, cx)),
+            )
         },
     ));
     let s = services.clone();
+    let repositories = RepositoriesReads {
+        repos: reads.repos.clone(),
+        feedback: reads.feedback.clone(),
+        defaults: reads.defaults.clone(),
+    };
     registry.settings_section(settings_entry(
         SettingsSection::Repositories,
-        move |window, cx| SectionView::new(cx.new(|cx| RepositoriesSection::new(&s, window, cx))),
+        move |window, cx| {
+            SectionView::new(
+                cx.new(|cx| RepositoriesSection::new(&s, repositories.clone(), window, cx)),
+            )
+        },
     ));
     let s = services.clone();
+    let limits = (reads.limits.clone(), reads.defaults.clone());
     registry.settings_section(settings_entry(SettingsSection::Limits, move |_, cx| {
         SectionView::new(cx.new(|cx| {
             LimitsSection::new(
                 s.appearance.clone(),
-                s.intents.clone(),
+                limits.clone(),
                 s.connection.clone(),
                 coordinator.clone(),
                 cx,

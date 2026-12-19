@@ -157,7 +157,7 @@ impl OperationsWatch {
     pub(crate) fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
         let connected = services.connection.read(cx).connection() == Connection::Connected;
         let told = services.plugins.read(cx).operations().last_serial();
-        let defaults = services.intents.read(cx).agent_defaults().cloned();
+        let defaults = services.agents.read(cx).agent_defaults().cloned();
         let subscriptions = vec![
             cx.subscribe(
                 &services.connection,
@@ -167,7 +167,7 @@ impl OperationsWatch {
                 },
             ),
             cx.observe(&services.plugins, |this, _, cx| this.wake(cx)),
-            cx.observe(&services.intents, |this, _, cx| this.defaults_changed(cx)),
+            cx.observe(&services.agents, |this, _, cx| this.defaults_changed(cx)),
         ];
         let mut watch = Self {
             defaults,
@@ -195,7 +195,7 @@ impl OperationsWatch {
     /// again (the operations stay current). Their first read marks nothing,
     /// and while they are not read the last ones read are kept.
     fn defaults_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(now) = self.services.intents.read(cx).agent_defaults().cloned() else {
+        let Some(now) = self.services.agents.read(cx).agent_defaults().cloned() else {
             return;
         };
         let Some(before) = self.defaults.replace(now.clone()) else {

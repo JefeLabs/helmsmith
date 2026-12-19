@@ -10,7 +10,9 @@ use std::fmt;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::{AnyElement, AnyView, App, Entity, Render, Subscription, Window};
+use gpui_kit::{
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, Render, Subscription, Window,
+};
 use helmsmith_protocol::event::Event;
 use helmsmith_protocol::ids::{AgentId, AlertId, IntentId};
 use helmsmith_protocol::plugin::RecordRef;
@@ -140,6 +142,84 @@ pub struct SlotContext {
     pub alert: Option<AlertId>,
     pub intent: Option<IntentId>,
     pub agent: Option<AgentId>,
+}
+
+/// Another feature's state, as a view that shows it is given it: what the
+/// view reads ([`Read::get`]), and a way to be told when it may have changed
+/// ([`Read::observe`], [`Read::observe_in`]), without the view naming the
+/// state that holds it.
+pub struct Read<T: ?Sized + 'static> {
+    read: Rc<Reader<T>>,
+    changes: Entity<Changes>,
+}
+
+/// Reads one thing of a state, borrowed from the app.
+type Reader<T> = dyn for<'a> Fn(&'a App) -> Option<&'a T>;
+
+/// Notified each time the state a [`Read`] reads is.
+struct Changes {
+    _source: Subscription,
+}
+
+impl<T: ?Sized + 'static> Clone for Read<T> {
+    fn clone(&self) -> Self {
+        Self {
+            read: Rc::clone(&self.read),
+            changes: self.changes.clone(),
+        }
+    }
+}
+
+/// `read` as a reader of the state `source` holds.
+fn reader<S: 'static, T: ?Sized + 'static>(
+    source: Entity<S>,
+    read: impl for<'a> Fn(&'a S) -> Option<&'a T> + 'static,
+) -> impl for<'a> Fn(&'a App) -> Option<&'a T> + 'static {
+    move |cx| read(source.read(cx))
+}
+
+impl<T: ?Sized + 'static> Read<T> {
+    /// Reads what `read` gives of the state `source` holds.
+    pub fn new<S: 'static>(
+        source: &Entity<S>,
+        read: impl for<'a> Fn(&'a S) -> Option<&'a T> + 'static,
+        cx: &mut App,
+    ) -> Self {
+        let changes = cx.new(|cx| Changes {
+            _source: cx.observe(source, |_, _, cx| cx.notify()),
+        });
+        Self {
+            read: Rc::new(reader(source.clone(), read)),
+            changes,
+        }
+    }
+
+    /// What it reads now; `None` while the state holds none.
+    pub fn get<'a>(&self, cx: &'a App) -> Option<&'a T> {
+        (self.read)(cx)
+    }
+
+    /// Calls `on_change` each time the state it reads is notified, for as
+    /// long as the returned subscription is kept.
+    pub fn observe<V: 'static>(
+        &self,
+        cx: &mut Context<V>,
+        mut on_change: impl FnMut(&mut V, &mut Context<V>) + 'static,
+    ) -> Subscription {
+        cx.observe(&self.changes, move |view, _, cx| on_change(view, cx))
+    }
+
+    /// [`Read::observe`], with the view's window.
+    pub fn observe_in<V: 'static>(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<V>,
+        mut on_change: impl FnMut(&mut V, &mut Window, &mut Context<V>) + 'static,
+    ) -> Subscription {
+        cx.observe_in(&self.changes, window, move |view, _, window, cx| {
+            on_change(view, window, cx)
+        })
+    }
 }
 
 /// Everything the features registered, each kind in registration order.

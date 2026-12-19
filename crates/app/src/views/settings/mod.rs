@@ -40,13 +40,14 @@ use crate::views::rail::RailEntry;
 use radio_group::Paint;
 
 pub(crate) use agent_defaults::{AgentDefaultsSection, DefaultsGroups};
-pub(crate) use agent_programs::AgentProgramsGroup;
+pub(crate) use agent_programs::{AgentProgramsGroup, ProgramsReads};
 pub(crate) use appearance::AppearanceSection;
+pub(crate) use isolation::DefaultsReads;
 pub(crate) use kit::DefaultsCoordinator;
 pub(crate) use limits::LimitsSection;
 pub(crate) use operation_caps::OperationCapsGroup;
 pub(crate) use operations::OperationsSection;
-pub(crate) use repositories::RepositoriesSection;
+pub(crate) use repositories::{RepositoriesReads, RepositoriesSection};
 pub(crate) use sign_ins::SignInsSection;
 
 pub use agent_defaults::{

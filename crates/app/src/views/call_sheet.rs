@@ -610,8 +610,9 @@ impl CallSheet {
             let future = conn.operation_commands().map(|commands| {
                 commands.start_call(id.clone(), self.request.target.clone(), Some(repository))
             });
-            let defaults = self.services.intents.read(cx).agent_defaults();
-            let copies = new_set_copies(self.services.agents.read(cx).repos());
+            let agents = self.services.agents.read(cx);
+            let defaults = agents.agent_defaults();
+            let copies = new_set_copies(agents.repos());
             (
                 future,
                 start_wait(outcome, copies, defaults, conn.command_timeout()),

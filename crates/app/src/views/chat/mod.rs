@@ -71,7 +71,7 @@ use crate::theme_adapter::{
     agent_accent, part_paint, region_paint, region_token_paint, srgb_to_hsla, Region,
 };
 use crate::view_models::{agent_dot, state_dot, state_kind, DotStyle, ProgramWarning, StateKind};
-use crate::views::row_programs::row_programs;
+use crate::views::row_programs::{row_programs, ProgramsNow};
 
 /// Element id of the chat's root.
 pub const CHAT_ID: &str = "chat";
@@ -250,10 +250,9 @@ fn agent_of(event: &ChatsEvent) -> AgentId {
 /// ([`header_detail`], from [`row_programs`]); empty for an agent the agents
 /// domain does not hold.
 fn detail_of(services: &ShellServices, agent: AgentId, cx: &App) -> String {
-    let defaults = services.intents.read(cx).agent_defaults();
-    services
-        .agents
-        .read(cx)
+    let agents = services.agents.read(cx);
+    let defaults = agents.agent_defaults();
+    agents
         .agent(agent)
         .map(|agent| header_detail(agent, defaults, warning_of(services, agent, cx)))
         .unwrap_or_default()
@@ -273,12 +272,14 @@ fn dot_of(services: &ShellServices, agent: AgentId, cx: &App) -> DotStyle {
 /// Why `agent`'s program is warned of, as the agents pane's row reads it
 /// ([`row_programs`]); `None` while it is fine.
 fn warning_of(services: &ShellServices, agent: &Agent, cx: &App) -> Option<ProgramWarning> {
-    row_programs(
-        services.meta.read(cx),
-        services.intents.read(cx),
-        services.connection.read(cx),
-    )
-    .warning_kind_of(agent.program)
+    let intents = services.intents.read(cx);
+    let now = ProgramsNow {
+        status: intents.programs(),
+        defaults: services.agents.read(cx).agent_defaults(),
+        limits: intents.limits(),
+    };
+    row_programs(services.meta.read(cx), now, services.connection.read(cx))
+        .warning_kind_of(agent.program)
 }
 
 /// The composer's model and thinking dropdowns; `None` is one left out.
@@ -304,7 +305,7 @@ fn menus_of(services: &ShellServices, agent: AgentId, cx: &App) -> Menus {
             .iter()
             .find(|status| status.program == held.program)
     });
-    let defaults = intents.agent_defaults();
+    let defaults = services.agents.read(cx).agent_defaults();
     Menus {
         model: model_menu(&shown, status, defaults),
         effort: effort_menu(&shown, status, defaults),
@@ -380,11 +381,11 @@ impl ChatView {
                 this.menus = menus_of(&this.services, this.agent, cx);
                 cx.notify();
             }),
-            // The agent defaults change the header and the dropdowns' first
-            // items; the programs status, the header's dot (a hold blocks an
-            // idle or done agent), its detail's words (a held program reads
-            // so in any state) and the modes, models and thinking levels
-            // offered.
+            // The agent defaults (the agents domain's, above) change the
+            // header and the dropdowns' first items; the programs status,
+            // read here, the header's dot (a hold blocks an idle or done
+            // agent), its detail's words (a held program reads so in any
+            // state) and the modes, models and thinking levels offered.
             cx.observe(&services.intents, |this, _, cx| {
                 let detail = detail_of(&this.services, this.agent, cx);
                 let dot = dot_of(&this.services, this.agent, cx);

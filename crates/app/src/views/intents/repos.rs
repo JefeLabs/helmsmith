@@ -37,13 +37,14 @@ impl IntentsPane {
         chosen: &[RepoId],
         cx: &App,
     ) -> Vec<AlsoWorksInRow> {
-        let repos = self.services.agents.read(cx).repos();
+        let agents = self.services.agents.read(cx);
+        let repos = agents.repos();
         let intents = self.services.intents.read(cx);
         let meta = effective_meta_repo(
             intents.feedback_settings().and_then(|s| s.meta_repo_id),
             repos,
         );
-        let fixed = meta.filter(|_| new_agents_get_a_set(intents.agent_defaults()));
+        let fixed = meta.filter(|_| new_agents_get_a_set(agents.agent_defaults()));
         also_works_in_rows(primary, chosen, repos, fixed)
     }
 

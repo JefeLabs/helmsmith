@@ -636,8 +636,9 @@ impl RecordPanel {
         }
         let (command, timeout) = {
             let conn = self.services.connection.read(cx);
-            let defaults = self.services.intents.read(cx).agent_defaults();
-            let copies = new_set_copies(self.services.agents.read(cx).repos());
+            let agents = self.services.agents.read(cx);
+            let defaults = agents.agent_defaults();
+            let copies = new_set_copies(agents.repos());
             (
                 conn.tool_commands().map(|commands| {
                     commands.create_agent_from_branch(start.repo_id, &start.offered.branch)

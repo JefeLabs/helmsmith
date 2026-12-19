@@ -1572,6 +1572,23 @@ fn the_own_image_field_saves_a_name_and_empty_clears_it(cx: &mut TestAppContext)
     );
 }
 
+/// The image field follows the stored record when the agent defaults change
+/// under it: the group watches them, not only the programs status.
+#[gpui_kit::test]
+fn new_defaults_put_their_image_in_the_own_image_field(cx: &mut TestAppContext) {
+    let (opened, _programs) = open_isolation(cx, isolated(Isolation::Container), None);
+    let window = opened.window;
+    assert_eq!(label_of(cx, window, OWN_IMAGE_ID).as_deref(), Some(""));
+    let mut named = isolated(Isolation::Container);
+    named.isolation.container.image = Some("octo/agent:3".into());
+    dispatch(cx, &opened, Action::AgentDefaultsLoaded(named));
+    assert_eq!(
+        label_of(cx, window, OWN_IMAGE_ID).as_deref(),
+        Some("octo/agent:3"),
+        "the field shows the stored image"
+    );
+}
+
 #[gpui_kit::test]
 fn a_refused_image_name_says_why_under_the_field(cx: &mut TestAppContext) {
     let (opened, _programs) = open_isolation(cx, isolated(Isolation::Container), None);

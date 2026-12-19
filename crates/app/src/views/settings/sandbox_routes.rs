@@ -15,13 +15,16 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
+use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::sandbox::SecretRoute;
+use helmsmith_protocol::sign_ins::SignInsOverview;
 
 use super::kit::{DefaultsControl, DefaultsCoordinator};
 use super::radio_group::{
     caption, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,
 };
+use crate::registry::Read;
 use crate::sandbox_vm::{
     header_label, route_form, route_of, rules_overlap, secret_ways, unplaced_lines, way_label,
     with_sandbox_change, HeaderChoice, RouteForm, SandboxChange, SecretWayVm, SignInNames,
@@ -29,9 +32,7 @@ use crate::sandbox_vm::{
     HOSTS_CAPTION, HOSTS_HELP, PLAIN_NOTE, SECRETS_CAPTION, WAY_IN_CAPTION,
 };
 use crate::secrets_vm::{CANCEL_LABEL, SAVE_LABEL};
-use crate::shell_state::{
-    AppearanceState, IntentsState, SecretsState, ShellServices, SignInsState,
-};
+use crate::shell_state::{AppearanceState, SecretsState, ShellServices};
 
 /// Element id of the secrets list.
 pub const SECRETS_LIST_ID: &str = "sandbox-secrets";
@@ -126,9 +127,10 @@ struct RouteEditor {
 /// The secrets list.
 pub struct SandboxRoutes {
     appearance: Entity<AppearanceState>,
-    intents: Entity<IntentsState>,
+    programs: Read<ProgramsStatus>,
+    defaults: Read<AgentDefaults>,
     secrets: Entity<SecretsState>,
-    sign_ins: Entity<SignInsState>,
+    sign_ins: Read<SignInsOverview>,
     coordinator: Entity<DefaultsCoordinator>,
     hosts_input: Entity<InputState>,
     header_name_input: Entity<InputState>,
@@ -144,30 +146,40 @@ pub struct SandboxRoutes {
 }
 
 impl SandboxRoutes {
+    /// The list of the secrets of sandboxed agents, which reads the runtime's
+    /// programs status and agent defaults through `reads`, and its sign-ins
+    /// through `sign_ins`.
     pub(super) fn new(
         services: &ShellServices,
+        reads: (Read<ProgramsStatus>, Read<AgentDefaults>),
+        sign_ins: Read<SignInsOverview>,
         coordinator: Entity<DefaultsCoordinator>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let (programs, defaults) = reads;
         let hosts_input = cx.new(|cx| InputState::new(window, cx));
         let header_name_input = cx.new(|cx| InputState::new(window, cx));
         let mut way_handles = Vec::new();
         sync_focus_handles(&mut way_handles, WAYS.len(), cx);
         let mut header_handles = Vec::new();
         sync_focus_handles(&mut header_handles, HEADER_CHOICES.len(), cx);
+        // A new programs status is looked at; new defaults may have removed
+        // the route the editor is open on.
+        let on_status = |this: &mut Self, cx: &mut Context<Self>| {
+            this.look_at_the_programs_status(cx);
+            this.forget_a_gone_editor(cx);
+            cx.notify();
+        };
         let subscriptions = vec![
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
-            cx.observe(&services.intents, |this, _, cx| {
-                this.look_at_the_programs_status(cx);
-                this.forget_a_gone_editor(cx);
-                cx.notify();
-            }),
+            programs.observe(cx, on_status),
+            defaults.observe(cx, on_status),
             cx.observe(&services.secrets, |this, _, cx| {
                 this.forget_a_gone_editor(cx);
                 cx.notify();
             }),
-            cx.observe(&services.sign_ins, |this, _, cx| {
+            sign_ins.observe(cx, |this, cx| {
                 this.forget_a_gone_editor(cx);
                 cx.notify();
             }),
@@ -179,9 +191,10 @@ impl SandboxRoutes {
         ];
         let mut routes = Self {
             appearance: services.appearance.clone(),
-            intents: services.intents.clone(),
+            programs,
+            defaults,
             secrets: services.secrets.clone(),
-            sign_ins: services.sign_ins.clone(),
+            sign_ins,
             coordinator,
             hosts_input,
             header_name_input,
@@ -198,7 +211,7 @@ impl SandboxRoutes {
     /// Logs that the programs status's sign-in rules overlap, once per
     /// status: such a status gives no rules ([`SignInNames::new`]).
     fn look_at_the_programs_status(&mut self, cx: &App) {
-        let programs = self.intents.read(cx).programs();
+        let programs = self.programs.get(cx);
         if programs == self.programs_seen.as_ref() {
             return;
         }
@@ -212,9 +225,8 @@ impl SandboxRoutes {
 
     /// The stored route of `variable`, if it has one.
     fn stored_route(&self, variable: &str, cx: &App) -> Option<SecretRoute> {
-        self.intents
-            .read(cx)
-            .agent_defaults()?
+        self.defaults
+            .get(cx)?
             .isolation
             .sandbox
             .routes
@@ -329,10 +341,10 @@ impl SandboxRoutes {
     /// Each variable's way in, and each tool's unplaced lines, as the list
     /// draws them from what the app holds now.
     fn ways_and_lines(&self, cx: &App) -> (Vec<SecretWayVm>, Vec<String>) {
-        let intents = self.intents.read(cx);
-        let sign_ins = SignInNames::new(intents.programs(), self.sign_ins.read(cx).sign_ins());
-        let routes = intents
-            .agent_defaults()
+        let sign_ins = SignInNames::new(self.programs.get(cx), self.sign_ins.get(cx));
+        let routes = self
+            .defaults
+            .get(cx)
             .map_or(&[][..], |d| d.isolation.sandbox.routes.as_slice());
         let names = self
             .secrets
@@ -407,7 +419,7 @@ impl SandboxRoutes {
 impl Render for SandboxRoutes {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let paint = Paint::new(self.appearance.read(cx).native_theme(), cx);
-        let available = self.intents.read(cx).agent_defaults().is_some();
+        let available = self.defaults.get(cx).is_some();
         let (ways, lines) = self.ways_and_lines(cx);
         let rows: Vec<Div> = ways
             .iter()

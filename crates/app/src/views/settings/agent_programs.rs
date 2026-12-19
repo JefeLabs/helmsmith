@@ -54,8 +54,10 @@ use gpui_kit::{
 use helmsmith_client::LONG_OP_TOTAL_TIMEOUT;
 use helmsmith_protocol::agent::{AgentProgram, Effort};
 use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::plugin::{InstallAnswer, InstallItem, InstallPlan};
 use helmsmith_protocol::program::{ProgramStatus, ProgramsStatus};
+use helmsmith_protocol::sign_ins::SignInsOverview;
 
 use super::kit::{
     failure_text, log_program_end, menu_button, menu_entry, DefaultsControl, DefaultsCoordinator,
@@ -68,14 +70,14 @@ use crate::isolation_vm::EngineMark;
 use crate::link::LinkError;
 use crate::programs_vm::{
     agy_on_own_sign_in, git_settings_line, install_question, installed_text, program_block,
-    program_choices, program_status, with_effort, with_model, with_program, BlockFacts, GitLineVm,
-    InstallOfferVm, ProgramBlockVm, ProgramChoiceVm, StatusLineVm, AGENT_PROGRAMS_CAPTION,
-    AGY_DEFAULT_NOTE, CHECKING_LABEL, CHECK_AGAIN_LABEL, EFFORT_CAPTION, INSTALLING_LABEL,
-    INSTALL_CONFIRM_LABEL, INSTALL_LABEL, MODEL_CAPTION, PROGRAM_CAPTION, PROGRAM_HELP,
-    TRY_AGAIN_LABEL,
+    program_choices, program_status, where_of, with_effort, with_model, with_program, BlockFacts,
+    GitLineVm, InstallOfferVm, ProgramBlockVm, ProgramChoiceVm, StatusLineVm, Where,
+    AGENT_PROGRAMS_CAPTION, AGY_DEFAULT_NOTE, CHECKING_LABEL, CHECK_AGAIN_LABEL, EFFORT_CAPTION,
+    INSTALLING_LABEL, INSTALL_CONFIRM_LABEL, INSTALL_LABEL, MODEL_CAPTION, PROGRAM_CAPTION,
+    PROGRAM_HELP, TRY_AGAIN_LABEL,
 };
+use crate::registry::Read;
 use crate::shell_state::{ConnectionEvent, ConnectionState, ShellServices};
-use crate::sign_ins_vm::{where_of, Where};
 use crate::view_models::NOT_CONNECTED_TEXT;
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 use crate::views::input_form::menu_entry_with_line;
@@ -381,9 +383,20 @@ impl std::fmt::Debug for ProgramsLine {
     }
 }
 
+/// What the Agent programs group reads of the runtime's state: its programs
+/// status, its agent defaults, its limits status and its sign-ins.
+#[derive(Clone)]
+pub(crate) struct ProgramsReads {
+    pub programs: Read<ProgramsStatus>,
+    pub defaults: Read<AgentDefaults>,
+    pub limits: Read<LimitsStatus>,
+    pub sign_ins: Read<SignInsOverview>,
+}
+
 /// The Program menu and the Agent programs group.
 pub struct AgentProgramsGroup {
     services: ShellServices,
+    reads: ProgramsReads,
     coordinator: Entity<DefaultsCoordinator>,
     slot: CommandSlot<ProgramsControl>,
     /// Why the last Check again or Try again failed, under its button.
@@ -395,23 +408,28 @@ pub struct AgentProgramsGroup {
 }
 
 impl AgentProgramsGroup {
-    /// Made in `SettingsPane::new`, beside the Isolation group, on the
+    /// Made with Agent defaults, beside the Isolation group, on the
     /// coordinator every Agent defaults group writes the record through.
     pub(crate) fn new(
         services: &ShellServices,
+        reads: ProgramsReads,
         coordinator: Entity<DefaultsCoordinator>,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // A new programs status may outdate the lines kept under the blocks.
+        let on_status = |this: &mut Self, cx: &mut Context<Self>| {
+            let programs = this.reads.programs.clone();
+            this.forget_outdated_lines(programs.get(cx));
+            cx.notify();
+        };
         let subscriptions = vec![
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
-            cx.observe(&services.intents, |this, intents, cx| {
-                this.forget_outdated_lines(intents.read(cx).programs());
-                cx.notify();
-            }),
+            reads.programs.observe(cx, on_status),
+            reads.defaults.observe(cx, on_status),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.observe(&services.meta, |_, _, cx| cx.notify()),
-            cx.observe(&services.sign_ins, |_, _, cx| cx.notify()),
+            reads.sign_ins.observe(cx, |_, cx| cx.notify()),
             cx.observe(&coordinator, |_, _, cx| cx.notify()),
             // A drop ends the wait of what is out: its answer is not coming.
             cx.subscribe(
@@ -425,6 +443,7 @@ impl AgentProgramsGroup {
         ];
         Self {
             services: services.clone(),
+            reads,
             coordinator,
             slot: CommandSlot::new(),
             error: None,
@@ -544,7 +563,7 @@ impl AgentProgramsGroup {
         let program = target.program;
         // The program's entry before the install: the answer tells by it
         // whether the status read again after the install has been shown.
-        let before = entry_of(self.services.intents.read(cx).programs(), program).cloned();
+        let before = entry_of(self.reads.programs.get(cx), program).cloned();
         self.start(
             ProgramsControl::Install(program),
             move |conn| {
@@ -562,7 +581,7 @@ impl AgentProgramsGroup {
 
     /// `program`'s plugin and command, as the status shown now gives them.
     fn install_target(&self, program: AgentProgram, cx: &App) -> Option<InstallTarget> {
-        let entry = entry_of(self.services.intents.read(cx).programs(), program)?;
+        let entry = entry_of(self.reads.programs.get(cx), program)?;
         Some(InstallTarget {
             program,
             plugin_id: entry.plugin_id.clone()?,
@@ -634,7 +653,7 @@ impl AgentProgramsGroup {
     /// Keeps `text` as why `control` failed, against the programs status
     /// shown now.
     fn keep_failure(&mut self, control: ProgramsControl, text: String, cx: &App) {
-        let status = self.services.intents.read(cx).programs().cloned();
+        let status = self.reads.programs.get(cx).cloned();
         *self.line_of(control) = Some(ProgramsLine::failure(control, text, status));
     }
 
@@ -654,7 +673,7 @@ impl AgentProgramsGroup {
         let Some(text) = installed_text(installed) else {
             return;
         };
-        let status = self.services.intents.read(cx).programs().cloned();
+        let status = self.reads.programs.get(cx).cloned();
         let reread_due = same_but_for_times(entry_of(status.as_ref(), program), before);
         self.install = Some(ProgramsLine {
             control: ProgramsControl::Install(program),
@@ -989,9 +1008,8 @@ impl Render for AgentProgramsGroup {
         let paint = Paint::new(native, cx);
         let warn = mark_color(EngineMark::Warning, native, &paint, cx);
         let marks = Marks { paint, warn };
-        let intents = self.services.intents.read(cx);
-        let status = intents.programs();
-        let defaults = intents.agent_defaults();
+        let status = self.reads.programs.get(cx);
+        let defaults = self.reads.defaults.get(cx);
         let meta = self.services.meta.read(cx);
         let place = where_of(meta.shown_runtime());
         let conn = self.services.connection.read(cx);
@@ -999,9 +1017,9 @@ impl Render for AgentProgramsGroup {
         let facts = BlockFacts {
             place: &place,
             others_here: meta.others_here(),
-            agy_on_own_sign_in: agy_on_own_sign_in(self.services.sign_ins.read(cx).sign_ins()),
+            agy_on_own_sign_in: agy_on_own_sign_in(self.reads.sign_ins.get(cx)),
             defaults,
-            limits: intents.limits(),
+            limits: self.reads.limits.get(cx),
             now: conn.now().with_timezone(&Utc),
             zone: &*zone,
         };

@@ -1,8 +1,7 @@
-//! The intents, the agent defaults, the feedback settings, the limits status
-//! and the programs status: [`IntentsState`].
+//! The intents, the feedback settings, the limits status and the programs
+//! status: [`IntentsState`].
 
 use chrono::Utc;
-use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::feedback::FeedbackSettings;
 use helmsmith_protocol::ids::IntentId;
@@ -20,7 +19,6 @@ use super::domains::ConnectionState;
 pub struct IntentsState {
     intents: Vec<Intent>,
     intents_loaded: bool,
-    agent_defaults: Option<AgentDefaults>,
     feedback_settings: Option<FeedbackSettings>,
     limits: Option<LimitsStatus>,
     /// The daemon's programs status, beside the agent defaults it explains
@@ -48,16 +46,10 @@ impl IntentsState {
         self.intents_loaded
     }
 
-    pub fn agent_defaults(&self) -> Option<&AgentDefaults> {
-        self.agent_defaults.as_ref()
-    }
-
-    /// [`ShellCore::default_program`](crate::desktop_model::shell_model::ShellCore::default_program)
-    /// for this slice.
-    pub fn default_program(&self) -> AgentProgram {
-        self.agent_defaults()
-            .map(|defaults| defaults.program)
-            .unwrap_or_default()
+    /// The intents in the order they were read: for a reader to whom the
+    /// order means nothing.
+    pub fn intent_list(&self) -> &[Intent] {
+        &self.intents
     }
 
     pub fn feedback_settings(&self) -> Option<&FeedbackSettings> {
@@ -75,11 +67,12 @@ impl IntentsState {
     }
 
     /// Computes [`RuntimeInfoVm`] from current limits, the programs status,
-    /// the sign-ins' overview (the other domain's, as the caller reads it) +
-    /// connection's daemon host/path.
+    /// the agent defaults and the sign-ins' overview (the other domains', as
+    /// the caller reads them) + connection's daemon host/path.
     pub fn runtime_info(
         &self,
         conn: &ConnectionState,
+        agent_defaults: Option<&AgentDefaults>,
         sign_ins: Option<&SignInsOverview>,
     ) -> Option<RuntimeInfoVm> {
         let mut model = ShellModel::new();
@@ -90,7 +83,7 @@ impl IntentsState {
         if !self.intents.is_empty() {
             model.apply(Action::IntentsLoaded(self.intents.clone()));
         }
-        if let Some(defaults) = &self.agent_defaults {
+        if let Some(defaults) = agent_defaults {
             model.apply(Action::AgentDefaultsLoaded(defaults.clone()));
         }
         if let Some(limits) = &self.limits {
@@ -107,7 +100,6 @@ impl IntentsState {
     pub(crate) fn seed_from_model(&mut self, model: &ShellModel) {
         self.intents = model.intents().into_iter().cloned().collect();
         self.intents_loaded = model.intents_loaded();
-        self.agent_defaults = model.agent_defaults().cloned();
         self.feedback_settings = model.feedback_settings().cloned();
         self.limits = model.limits().cloned();
         self.programs = model.programs().cloned();
@@ -122,11 +114,6 @@ impl IntentsState {
                 changed
             }
             Action::IntentUpserted(intent) => self.upsert_intent(intent),
-            Action::AgentDefaultsLoaded(defaults) => {
-                let changed = self.agent_defaults.as_ref() != Some(&defaults);
-                self.agent_defaults = Some(defaults);
-                changed
-            }
             Action::FeedbackSettingsLoaded(settings) => {
                 let changed = self.feedback_settings.as_ref() != Some(&settings);
                 self.feedback_settings = Some(settings);

@@ -23,6 +23,7 @@ use helmsmith_protocol::secrets::PointerInput;
 use helmsmith_protocol::sign_ins::{SignInChoice, SignInsOverview};
 use tokio::sync::mpsc;
 
+pub(super) use super::send_read;
 use super::{logged_client_error, programs, DaemonLink, LinkError, LIMITS_READ_TIMEOUT};
 use crate::model::Action;
 
@@ -296,32 +297,6 @@ async fn read_after_assignment(
             &known.1,
         )
         .await;
-    }
-}
-
-/// Reads an overview after a change and sends it as `loaded` makes it, and
-/// marks the overview known (`known`) so the limits ticks stop rereading it.
-/// A read that fails or does not answer in time is logged once at debug, by
-/// its kind, and sends nothing: the change's own answer stands, and the next
-/// event, or the view coming into view, brings the overview.
-pub(super) async fn send_read<T>(
-    tx: &mpsc::Sender<Action>,
-    limit: Duration,
-    what: &str,
-    read: impl Future<Output = Result<T, ClientError>>,
-    loaded: fn(T) -> Action,
-    known: &AtomicBool,
-) {
-    match tokio::time::timeout(limit, read).await {
-        Ok(Ok(overview)) => {
-            known.store(true, Ordering::Release);
-            let _ = tx.send(loaded(overview)).await;
-        }
-        Ok(Err(e)) => tracing::debug!(
-            "cannot read the {what} after a change: {}",
-            logged_client_error(&e)
-        ),
-        Err(_) => tracing::debug!("the {what} did not come in {limit:?} after a change"),
     }
 }
 

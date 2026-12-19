@@ -31,7 +31,7 @@ use super::{
 };
 use crate::intent_vm::{intent_cards_for, list_empty_text_for, IntentCardVm, IntentFilterChoice};
 use crate::views::pane_heading;
-use crate::views::row_programs::row_programs;
+use crate::views::row_programs::{row_programs, ProgramsNow};
 use crate::views::status_dot::status_dot;
 
 /// The filter button's tooltip and accessible name.
@@ -53,16 +53,22 @@ impl IntentsPane {
         let (cards, empty) = {
             let intents_state = self.services.intents.read(cx);
             let intents = intents_state.intents();
-            let agents = self.services.agents.read(cx).agents();
+            let agents_state = self.services.agents.read(cx);
+            let agents = agents_state.agents();
             let conn = self.services.connection.read(cx);
             let meta = self.services.meta.read(cx);
+            let now = ProgramsNow {
+                status: intents_state.programs(),
+                defaults: agents_state.agent_defaults(),
+                limits: intents_state.limits(),
+            };
             (
                 intent_cards_for(
                     &intents,
                     &agents,
                     self.filter,
                     conn.now(),
-                    &row_programs(meta, intents_state, conn),
+                    &row_programs(meta, now, conn),
                     meta.shown_shape(),
                     meta.shown_in_sentence().as_deref(),
                 ),

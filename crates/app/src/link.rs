@@ -95,6 +95,32 @@ const CHANNEL_CAPACITY: usize = 256;
 /// each with this limit too.
 const LIMITS_READ_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// Reads an overview after a change and sends it as `loaded` makes it, and
+/// marks the overview known (`known`) so the limits ticks stop rereading it.
+/// A read that fails or does not answer in time is logged once at debug, by
+/// its kind, and sends nothing: the change's own answer stands, and the next
+/// event, or the view coming into view, brings the overview.
+async fn send_read<T>(
+    tx: &mpsc::Sender<Action>,
+    limit: Duration,
+    what: &str,
+    read: impl Future<Output = Result<T, ClientError>>,
+    loaded: fn(T) -> Action,
+    known: &AtomicBool,
+) {
+    match tokio::time::timeout(limit, read).await {
+        Ok(Ok(overview)) => {
+            known.store(true, Ordering::Release);
+            let _ = tx.send(loaded(overview)).await;
+        }
+        Ok(Err(e)) => tracing::debug!(
+            "cannot read the {what} after a change: {}",
+            logged_client_error(&e)
+        ),
+        Err(_) => tracing::debug!("the {what} did not come in {limit:?} after a change"),
+    }
+}
+
 /// How long after a connect the limits status is first read again: a daemon
 /// that has just started has no CPU figure in its first sample, and has one
 /// in the next, 5 seconds later.

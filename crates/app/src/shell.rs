@@ -94,7 +94,7 @@ use crate::link::{
 use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
-use crate::register::{register_all, SettingsParts};
+use crate::register::{agents_pane_reads, register_all, SettingsParts};
 use crate::registry::{PaneId, Registry};
 use crate::settings::AppSettingsStore;
 use crate::shell_state::{
@@ -833,7 +833,8 @@ impl Shell {
             )
         });
         let intents = cx.new(|cx| IntentsPane::new(services.clone(), window, cx));
-        let left_pane = cx.new(|cx| AgentsPane::new(services.clone(), window, cx));
+        let agents_reads = agents_pane_reads(&services, cx);
+        let left_pane = cx.new(|cx| AgentsPane::new(services.clone(), agents_reads, window, cx));
         let feedback = cx.new(|cx| Feedback::new(feedback.unwrap_or_default(), cx));
         let feedback_pane =
             cx.new(|cx| FeedbackPane::new(services.clone(), feedback.clone(), window, cx));

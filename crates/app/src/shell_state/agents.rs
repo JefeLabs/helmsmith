@@ -1,5 +1,5 @@
-//! The open agents, their repositories, their tabs in the center and the
-//! selection: [`WorkspaceAgentsState`].
+//! The open agents, their repositories, the runtime's agent defaults, their
+//! tabs in the center and the selection: [`WorkspaceAgentsState`].
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -7,10 +7,11 @@ use std::rc::Rc;
 
 use gpui_kit::{App, Context, EventEmitter, WeakEntity};
 use helmsmith_center_host::{validated_origin, CenterTabHost, PixelRect, TabEvent, TabId};
-use helmsmith_protocol::agent::{Agent, AgentState, ChatMessage, Repo};
+use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, ChatMessage, Repo};
 use helmsmith_protocol::daemon::DaemonToken;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_theme::state::ThemeState;
 use raw_window_handle::HasWindowHandle;
 
@@ -44,6 +45,8 @@ pub enum WorkspaceAgentsEvent {
 
 pub struct WorkspaceAgentsState {
     agents: Vec<Agent>,
+    /// The runtime's agent defaults, once read.
+    agent_defaults: Option<AgentDefaults>,
     /// How many of each agent's turns ended while the app watched ([`turn_ended`]).
     turns_ended: HashMap<AgentId, u64>,
     repos: Vec<Repo>,
@@ -78,6 +81,7 @@ impl WorkspaceAgentsState {
         );
         Self {
             agents: Vec::new(),
+            agent_defaults: None,
             turns_ended: HashMap::new(),
             repos: Vec::new(),
             selected: None,
@@ -166,6 +170,24 @@ impl WorkspaceAgentsState {
 
     pub fn repos(&self) -> &[Repo] {
         &self.repos
+    }
+
+    /// The open agents, in the order the daemon gave them: for a reader to
+    /// whom the list's order means nothing.
+    pub fn open_agents(&self) -> &[Agent] {
+        &self.agents
+    }
+
+    pub fn agent_defaults(&self) -> Option<&AgentDefaults> {
+        self.agent_defaults.as_ref()
+    }
+
+    /// [`ShellCore::default_program`](crate::desktop_model::shell_model::ShellCore::default_program)
+    /// for this slice.
+    pub fn default_program(&self) -> AgentProgram {
+        self.agent_defaults()
+            .map(|defaults| defaults.program)
+            .unwrap_or_default()
     }
 
     pub fn selected(&self) -> Option<AgentId> {
@@ -354,6 +376,10 @@ impl WorkspaceAgentsState {
         let mut effects = Vec::new();
         let mut changed = false;
         match action {
+            Action::AgentDefaultsLoaded(defaults) => {
+                changed = self.agent_defaults.as_ref() != Some(&defaults);
+                self.agent_defaults = Some(defaults);
+            }
             Action::Snapshot { agents, repos, .. } => {
                 let agents: Vec<Agent> = agents
                     .into_iter()
@@ -645,6 +671,7 @@ impl WorkspaceAgentsState {
 
     pub(crate) fn seed_from_model(&mut self, model: &ShellModel) {
         self.agents = model.agents().into_iter().cloned().collect();
+        self.agent_defaults = model.agent_defaults().cloned();
         self.repos = model.repos().to_vec();
         self.selected = model.selected();
         self.tabs_list = model.tabs().to_vec();

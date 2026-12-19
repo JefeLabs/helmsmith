@@ -34,7 +34,8 @@ use super::sandbox::{BOX_POLICY_ERROR_ID, BOX_TOOLS_ERROR_ID, SANDBOX_ERROR_ID};
 use super::sandbox_routes::ROUTE_ERROR_ID;
 use crate::intent_vm::intent_error_text;
 use crate::limits_vm::LimitField;
-use crate::shell_state::{ConnectionEvent, ConnectionState, IntentsState};
+use crate::registry::Read;
+use crate::shell_state::{ConnectionEvent, ConnectionState};
 use crate::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 
@@ -95,7 +96,7 @@ impl DefaultsControl {
 /// flight across [`AgentDefaultsSection`](super::agent_defaults::AgentDefaultsSection)
 /// and [`super::limits::LimitsSection`].
 pub(crate) struct DefaultsCoordinator {
-    intents: Entity<IntentsState>,
+    defaults: Read<AgentDefaults>,
     connection: Entity<ConnectionState>,
     slot: CommandSlot<DefaultsControl>,
     error: Option<(DefaultsControl, String)>,
@@ -103,8 +104,9 @@ pub(crate) struct DefaultsCoordinator {
 }
 
 impl DefaultsCoordinator {
+    /// Changes the runtime's agent defaults, which `defaults` reads.
     pub(crate) fn new(
-        intents: Entity<IntentsState>,
+        defaults: Read<AgentDefaults>,
         connection: Entity<ConnectionState>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -114,7 +116,7 @@ impl DefaultsCoordinator {
             }
         });
         Self {
-            intents,
+            defaults,
             connection,
             slot: CommandSlot::new(),
             error: None,
@@ -127,7 +129,7 @@ impl DefaultsCoordinator {
     }
 
     pub(super) fn stored_defaults(&self, cx: &App) -> Option<AgentDefaults> {
-        let defaults = self.intents.read(cx).agent_defaults().cloned();
+        let defaults = self.defaults.get(cx).cloned();
         if defaults.is_none() {
             tracing::debug!("no agent defaults to change");
         }

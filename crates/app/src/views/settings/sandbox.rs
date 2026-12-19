@@ -19,23 +19,23 @@ use gpui_kit::{
 };
 use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::sandbox::{BoxPolicy, SandboxKind};
+use helmsmith_protocol::sign_ins::SignInsOverview;
 
+use super::isolation::DefaultsReads;
 use super::kit::{failure_text, log_program_end, DefaultsControl, DefaultsCoordinator};
 use super::radio_group::{
     caption, mark_color, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,
 };
 use super::sandbox_routes::SandboxRoutes;
 use crate::isolation_vm::CHECK_LABEL;
+use crate::registry::Read;
 use crate::sandbox_vm::{
     install_url, policy_help, policy_label, records_text, sandbox_group, toggled_tools,
     with_sandbox_change, SandboxChange, SandboxGroupVm, ToolLineVm, CONTAINER_NOTE, DOCKER_NOTE,
     INSTALL_PAGE_LABEL, NO_SANDBOX_LABEL, POLICY_CAPTION, SANDBOX_CAPTION, SANDBOX_HELP,
     TOOLS_CAPTION,
 };
-use crate::shell_state::{
-    AppearanceState, ConnectionEvent, ConnectionState, IntentsState, ShellServices,
-    WorkspaceAgentsState,
-};
+use crate::shell_state::{AppearanceState, ConnectionEvent, ConnectionState, ShellServices};
 use crate::view_models::NOT_CONNECTED_TEXT;
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 
@@ -171,8 +171,7 @@ impl std::fmt::Debug for CheckFailure {
 /// The Sandbox part.
 pub struct SandboxGroup {
     appearance: Entity<AppearanceState>,
-    intents: Entity<IntentsState>,
-    agents: Entity<WorkspaceAgentsState>,
+    reads: DefaultsReads,
     connection: Entity<ConnectionState>,
     coordinator: Entity<DefaultsCoordinator>,
     /// The Tab stops of the sandbox radio, one per choice.
@@ -190,8 +189,11 @@ pub struct SandboxGroup {
 }
 
 impl SandboxGroup {
+    /// The part, which reads the runtime's state through `reads`, and its
+    /// sign-ins, for its secrets list, through `sign_ins`.
     pub(crate) fn new(
         services: &ShellServices,
+        (reads, sign_ins): (DefaultsReads, Read<SignInsOverview>),
         coordinator: Entity<DefaultsCoordinator>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -200,14 +202,27 @@ impl SandboxGroup {
         sync_focus_handles(&mut sandbox_handles, choices().count(), cx);
         let mut policy_handles = Vec::new();
         sync_focus_handles(&mut policy_handles, POLICIES.len(), cx);
-        let routes = cx.new(|cx| SandboxRoutes::new(services, coordinator.clone(), window, cx));
+        let routes = cx.new(|cx| {
+            SandboxRoutes::new(
+                services,
+                (reads.programs.clone(), reads.defaults.clone()),
+                sign_ins,
+                coordinator.clone(),
+                window,
+                cx,
+            )
+        });
+        // A new programs status may outdate a failure.
+        let on_status = |this: &mut Self, cx: &mut Context<Self>| {
+            let programs = this.reads.programs.clone();
+            this.forget_an_outdated_failure(programs.get(cx));
+            cx.notify();
+        };
         let subscriptions = vec![
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
-            cx.observe(&services.intents, |this, intents, cx| {
-                this.forget_an_outdated_failure(intents.read(cx).programs());
-                cx.notify();
-            }),
-            cx.observe(&services.agents, |_, _, cx| cx.notify()),
+            reads.programs.observe(cx, on_status),
+            reads.defaults.observe(cx, on_status),
+            reads.agents.observe(cx, |_, cx| cx.notify()),
             cx.observe(&coordinator, |_, _, cx| cx.notify()),
             cx.observe(&routes, |_, _, cx| cx.notify()),
             cx.subscribe(
@@ -221,8 +236,7 @@ impl SandboxGroup {
         ];
         Self {
             appearance: services.appearance.clone(),
-            intents: services.intents.clone(),
-            agents: services.agents.clone(),
+            reads,
             connection: services.connection.clone(),
             coordinator,
             sandbox_handles,
@@ -254,8 +268,7 @@ impl SandboxGroup {
     /// Whether the part's controls wait: while a change of the record runs,
     /// and before the defaults load.
     fn locked(&self, cx: &App) -> bool {
-        self.coordinator.read(cx).busy().is_some()
-            || self.intents.read(cx).agent_defaults().is_none()
+        self.coordinator.read(cx).busy().is_some() || self.reads.defaults.get(cx).is_none()
     }
 
     fn choose_sandbox(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -263,9 +276,9 @@ impl SandboxGroup {
             return;
         };
         let Some(stored) = self
-            .intents
-            .read(cx)
-            .agent_defaults()
+            .reads
+            .defaults
+            .get(cx)
             .map(|d| d.isolation.sandbox.default)
         else {
             return;
@@ -297,9 +310,9 @@ impl SandboxGroup {
             return;
         };
         let Some(stored) = self
-            .intents
-            .read(cx)
-            .agent_defaults()
+            .reads
+            .defaults
+            .get(cx)
             .map(|d| d.isolation.sandbox.strands_box.policy)
         else {
             return;
@@ -329,9 +342,9 @@ impl SandboxGroup {
     /// Saves the stored tools with the box `name` pressed.
     fn toggle_tool(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tools) = self
-            .intents
-            .read(cx)
-            .agent_defaults()
+            .reads
+            .defaults
+            .get(cx)
             .map(|d| toggled_tools(&d.isolation.sandbox.strands_box.tools, name))
         else {
             return;
@@ -392,7 +405,7 @@ impl SandboxGroup {
     /// Keeps `text` as why `kind`'s Check failed, against the programs status
     /// shown now.
     fn keep_failure(&mut self, kind: SandboxKind, text: String, cx: &App) {
-        let status = self.intents.read(cx).programs().cloned();
+        let status = self.reads.programs.get(cx).cloned();
         self.check_error = Some(CheckFailure { kind, text, status });
     }
 
@@ -432,13 +445,12 @@ impl Render for SandboxGroup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let native = self.appearance.read(cx).native_theme();
         let paint = Paint::new(native, cx);
-        let intents = self.intents.read(cx);
-        let defaults = intents.agent_defaults().cloned();
+        let defaults = self.reads.defaults.get(cx).cloned();
         let available = defaults.is_some();
         let vm = sandbox_group(
             &defaults.unwrap_or_default(),
-            intents.programs(),
-            self.agents.read(cx).agents(),
+            self.reads.programs.get(cx),
+            self.reads.agents.get(cx).unwrap_or_default(),
         );
         let locked = self.locked(cx);
         let sandbox_error = self

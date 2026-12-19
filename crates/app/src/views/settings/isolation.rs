@@ -23,7 +23,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
     Window,
 };
-use helmsmith_protocol::agent::Isolation;
+use helmsmith_protocol::agent::{Agent, Isolation};
+use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::program::ProgramsStatus;
 
 use super::kit::{
@@ -39,10 +40,8 @@ use crate::isolation_vm::{
     CONTAINER_LABEL, CONTAINER_LIMITS_HELP, CPUS_LABEL, DELIVERY_NOTE, ISOLATION_CAPTION,
     ISOLATION_HELP, MEMORY_LABEL, OWN_IMAGE_HELP, OWN_IMAGE_LABEL, SAVE_LABEL, WORKTREE_LABEL,
 };
-use crate::shell_state::{
-    AppearanceState, ConnectionEvent, ConnectionState, IntentsState, ShellServices,
-    WorkspaceAgentsState,
-};
+use crate::registry::Read;
+use crate::shell_state::{AppearanceState, ConnectionEvent, ConnectionState, ShellServices};
 use crate::view_models::NOT_CONNECTED_TEXT;
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 
@@ -144,11 +143,19 @@ impl std::fmt::Debug for ProgramFailure {
     }
 }
 
+/// What the Isolation and Sandbox groups read of the runtime's state: its
+/// programs status, its agent defaults and its open agents.
+#[derive(Clone)]
+pub(crate) struct DefaultsReads {
+    pub programs: Read<ProgramsStatus>,
+    pub defaults: Read<AgentDefaults>,
+    pub agents: Read<[Agent]>,
+}
+
 /// The Isolation group.
 pub struct IsolationGroup {
     appearance: Entity<AppearanceState>,
-    intents: Entity<IntentsState>,
-    agents: Entity<WorkspaceAgentsState>,
+    reads: DefaultsReads,
     connection: Entity<ConnectionState>,
     coordinator: Entity<DefaultsCoordinator>,
     image_input: Entity<InputState>,
@@ -167,11 +174,12 @@ pub struct IsolationGroup {
 impl IsolationGroup {
     pub(crate) fn new(
         services: &ShellServices,
+        reads: DefaultsReads,
         coordinator: Entity<DefaultsCoordinator>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let stored_image = stored_image(&services.intents, cx);
+        let stored_image = stored_image(&reads.defaults, cx);
         let image_input = cx.new(|cx| {
             let mut input = InputState::new(window, cx);
             input.set_value(stored_image.clone(), window, cx);
@@ -179,14 +187,19 @@ impl IsolationGroup {
         });
         let mut handles = Vec::new();
         sync_focus_handles(&mut handles, CHOICES.len(), cx);
+        // A new programs status may outdate a failure; new defaults may hold
+        // another image.
+        let on_status = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            let programs = this.reads.programs.clone();
+            this.forget_an_outdated_failure(programs.get(cx));
+            this.sync_image(window, cx);
+            cx.notify();
+        };
         let subscriptions = vec![
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
-            cx.observe_in(&services.intents, window, |this, intents, window, cx| {
-                this.forget_an_outdated_failure(intents.read(cx).programs());
-                this.sync_image(window, cx);
-                cx.notify();
-            }),
-            cx.observe(&services.agents, |_, _, cx| cx.notify()),
+            reads.programs.observe_in(window, cx, on_status),
+            reads.defaults.observe_in(window, cx, on_status),
+            reads.agents.observe(cx, |_, cx| cx.notify()),
             cx.observe(&coordinator, |_, _, cx| cx.notify()),
             cx.subscribe(
                 &services.connection,
@@ -208,8 +221,7 @@ impl IsolationGroup {
         ];
         Self {
             appearance: services.appearance.clone(),
-            intents: services.intents.clone(),
-            agents: services.agents.clone(),
+            reads,
             connection: services.connection.clone(),
             coordinator,
             image_input,
@@ -224,7 +236,7 @@ impl IsolationGroup {
     /// Puts the stored image into the field when the record's image changed
     /// since the field was last set from it.
     fn sync_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let stored = stored_image(&self.intents, cx);
+        let stored = stored_image(&self.reads.defaults, cx);
         if stored == self.synced_image {
             return;
         }
@@ -253,20 +265,14 @@ impl IsolationGroup {
     /// Whether the group's choices wait: while a change of the record runs,
     /// and before the defaults load.
     fn locked(&self, cx: &App) -> bool {
-        self.coordinator.read(cx).busy().is_some()
-            || self.intents.read(cx).agent_defaults().is_none()
+        self.coordinator.read(cx).busy().is_some() || self.reads.defaults.get(cx).is_none()
     }
 
     fn choose_isolation(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(choice) = CHOICES.get(ix) else {
             return;
         };
-        let Some(stored) = self
-            .intents
-            .read(cx)
-            .agent_defaults()
-            .map(|d| d.isolation.default)
-        else {
+        let Some(stored) = self.reads.defaults.get(cx).map(|d| d.isolation.default) else {
             return;
         };
         if stored == *choice {
@@ -359,7 +365,7 @@ impl IsolationGroup {
     /// Keeps `text` as why `control` failed, against the programs status
     /// shown now.
     fn keep_failure(&mut self, control: ProgramControl, text: String, cx: &App) {
-        let status = self.intents.read(cx).programs().cloned();
+        let status = self.reads.programs.get(cx).cloned();
         self.error = Some(ProgramFailure {
             control,
             text,
@@ -407,10 +413,9 @@ impl IsolationGroup {
 }
 
 /// The stored record's image name, or the empty text.
-fn stored_image(intents: &Entity<IntentsState>, cx: &App) -> String {
-    intents
-        .read(cx)
-        .agent_defaults()
+fn stored_image(defaults: &Read<AgentDefaults>, cx: &App) -> String {
+    defaults
+        .get(cx)
         .and_then(|defaults| defaults.isolation.container.image.clone())
         .unwrap_or_default()
 }
@@ -419,13 +424,12 @@ impl Render for IsolationGroup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let native = self.appearance.read(cx).native_theme();
         let paint = Paint::new(native, cx);
-        let intents = self.intents.read(cx);
-        let defaults = intents.agent_defaults().cloned();
+        let defaults = self.reads.defaults.get(cx).cloned();
         let available = defaults.is_some();
         let vm = isolation_group(
             &defaults.unwrap_or_default(),
-            intents.programs(),
-            self.agents.read(cx).agents(),
+            self.reads.programs.get(cx),
+            self.reads.agents.get(cx).unwrap_or_default(),
         );
         let locked = self.locked(cx);
         let coordinator = self.coordinator.read(cx);

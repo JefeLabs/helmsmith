@@ -20,7 +20,7 @@ use super::operation_caps::OperationCapsGroup;
 use super::radio_group::Paint;
 use super::sandbox::SandboxGroup;
 use crate::intent_vm::{queue_limit_label, QUEUE_LIMIT_CHOICES};
-use crate::shell_state::{AppearanceState, IntentsState};
+use crate::shell_state::{AppearanceState, WorkspaceAgentsState};
 use crate::view_models::NOT_CONNECTED_TEXT;
 
 /// The caption over the control, and its accessible group name.
@@ -57,7 +57,7 @@ pub(crate) struct DefaultsGroups {
 
 pub(crate) struct AgentDefaultsSection {
     appearance: Entity<AppearanceState>,
-    intents: Entity<IntentsState>,
+    agents: Entity<WorkspaceAgentsState>,
     coordinator: Entity<DefaultsCoordinator>,
     groups: DefaultsGroups,
     _subscriptions: Vec<Subscription>,
@@ -66,14 +66,14 @@ pub(crate) struct AgentDefaultsSection {
 impl AgentDefaultsSection {
     pub(crate) fn new(
         appearance: Entity<AppearanceState>,
-        intents: Entity<IntentsState>,
+        agents: Entity<WorkspaceAgentsState>,
         coordinator: Entity<DefaultsCoordinator>,
         groups: DefaultsGroups,
         cx: &mut Context<Self>,
     ) -> Self {
         let subscriptions = vec![
             cx.observe(&appearance, |_, _, cx| cx.notify()),
-            cx.observe(&intents, |_, _, cx| cx.notify()),
+            cx.observe(&agents, |_, _, cx| cx.notify()),
             cx.observe(&coordinator, |_, _, cx| cx.notify()),
             cx.observe(&groups.caps, |_, _, cx| cx.notify()),
             cx.observe(&groups.isolation, |_, _, cx| cx.notify()),
@@ -82,7 +82,7 @@ impl AgentDefaultsSection {
         ];
         Self {
             appearance,
-            intents,
+            agents,
             coordinator,
             groups,
             _subscriptions: subscriptions,
@@ -94,7 +94,7 @@ impl Render for AgentDefaultsSection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let paint = Paint::new(self.appearance.read(cx).native_theme(), cx);
         let current = self
-            .intents
+            .agents
             .read(cx)
             .agent_defaults()
             .map(|defaults| defaults.queue_limit);

@@ -115,7 +115,7 @@ use crate::link::LinkError;
 use crate::persistence::PersistenceWorker;
 use crate::remote_runner::RemoteRunner;
 use crate::shell::{ActualTextSize, LargerText, Shell, ShellOptions, SmallerText, TabHostFactory};
-use crate::shell_state::{ConnectionEvent, ConnectionState, IntentsState};
+use crate::shell_state::{ConnectionEvent, ConnectionState, WorkspaceAgentsState};
 use crate::tabs::PlaceholderHost;
 use crate::view_models::StatusMessage;
 use crate::views::workspaces::{CloseForm, PageEvent, WorkspaceCard, WorkspacesPage};
@@ -1683,7 +1683,7 @@ impl AppRoot {
     fn push_isolation(
         &mut self,
         runtime: (&WorkspaceId, &RuntimeId),
-        shell: (&Entity<ConnectionState>, &Entity<IntentsState>),
+        shell: (&Entity<ConnectionState>, &Entity<WorkspaceAgentsState>),
         cx: &mut Context<Self>,
     ) {
         let (workspace, runtime) = runtime;
@@ -1713,8 +1713,8 @@ impl AppRoot {
             .get(workspace)
             .and_then(|listed| listed.find(runtime))
             .and_then(|runtime| runtime.isolation);
-        let (connection, intents) = shell;
-        let Some(defaults) = isolation_push(kept, intents.read(cx).agent_defaults()) else {
+        let (connection, agents) = shell;
+        let Some(defaults) = isolation_push(kept, agents.read(cx).agent_defaults()) else {
             return;
         };
         let Some(command) = connection
@@ -2463,12 +2463,12 @@ fn watch_connect(
 ) -> Subscription {
     let services = shell.read(cx).services().clone();
     let (workspace, runtime) = (workspace.clone(), runtime.clone());
-    let intents = services.intents.clone();
+    let agents = services.agents.clone();
     cx.subscribe(
         &services.connection,
         move |root, connection, event: &ConnectionEvent, cx| {
             if matches!(event, ConnectionEvent::Connected) {
-                root.push_isolation((&workspace, &runtime), (&connection, &intents), cx);
+                root.push_isolation((&workspace, &runtime), (&connection, &agents), cx);
             }
         },
     )

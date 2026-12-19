@@ -987,6 +987,32 @@ fn open_editing_npm(cx: &mut TestAppContext) -> Opened {
     opened
 }
 
+/// A programs status that makes the open editor's variable a program's
+/// sign-in closes the editor: its row offers no route any more, and the
+/// editor does not come back with the route.
+#[gpui_kit::test]
+fn an_open_editor_goes_when_a_new_status_makes_its_variable_a_sign_in(cx: &mut TestAppContext) {
+    let opened = open_editing_npm(cx);
+    let window = opened.window;
+    assert!(is_shown(cx, window, ROUTE_EDITOR_ID));
+    dispatch(
+        cx,
+        &opened,
+        Action::ProgramsLoaded(with_agy_rule(&["NPM_TOKEN"], None)),
+    );
+    assert!(!is_shown(cx, window, edit_route_id(0)), "no route to edit");
+    dispatch(
+        cx,
+        &opened,
+        Action::ProgramsLoaded(with_agy_rule(&[], None)),
+    );
+    assert!(is_shown(cx, window, edit_route_id(0)), "the route is back");
+    assert!(
+        !is_shown(cx, window, ROUTE_EDITOR_ID),
+        "the editor went with its route"
+    );
+}
+
 /// The daemon refuses the route save in flight.
 fn refuse_route(cx: &mut TestAppContext, opened: &Opened) {
     opened.intents.answer(Err(FakeIntents::api_error(
