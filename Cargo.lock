@@ -4007,6 +4007,7 @@ dependencies = [
  "helmsmith-isolation-model",
  "helmsmith-limits-model",
  "helmsmith-plugins-model",
+ "helmsmith-programs-model",
  "helmsmith-protocol",
  "helmsmith-runtime-ssh",
  "helmsmith-secrets-model",
@@ -4350,6 +4351,16 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml_edit 0.25.21+spec-1.1.0",
+]
+
+[[package]]
+name = "helmsmith-programs-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-desktop-model",
+ "helmsmith-limits-model",
+ "helmsmith-protocol",
 ]
 
 [[package]]

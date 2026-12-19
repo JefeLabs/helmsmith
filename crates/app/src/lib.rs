@@ -38,7 +38,6 @@ pub mod operation_form_vm;
 pub mod operations;
 pub mod operations_vm;
 pub mod plugins_elements;
-pub mod programs_vm;
 pub mod pull_request_vm;
 pub mod registry;
 pub mod remote_runner;
@@ -62,6 +61,7 @@ pub use helmsmith_plugins_model::{
     action_runs, action_runs_vm, actions_vm, detail_vm, fields_vm, filters_vm, form_vm,
     plugins_model, record_actions_vm, sheet_vm, table_vm, tools_vm,
 };
+pub use helmsmith_programs_model::programs_vm;
 pub use helmsmith_secrets_model::secrets_vm;
 
 use std::cell::RefCell;

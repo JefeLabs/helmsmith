@@ -20,13 +20,13 @@ use helmsmith_protocol::program::{
 };
 use helmsmith_protocol::sign_ins::{SignInKind, SignInsOverview};
 
-use crate::desktop_model::runtime_info::GivenLines;
-use crate::desktop_model::shell_model::ShellCore;
-use crate::desktop_model::times::{at_text, moment_text, LocalZone};
-use crate::limits_vm::listed;
-use crate::workspaces::{Place, Runtime};
+use helmsmith_desktop_model::runtime_info::GivenLines;
+use helmsmith_desktop_model::shell_model::ShellCore;
+use helmsmith_desktop_model::times::{at_text, moment_text, LocalZone};
+use helmsmith_desktop_model::workspaces::{Place, Runtime};
+use helmsmith_limits_model::limits_vm::listed;
 
-pub use crate::limits_vm::{
+pub use helmsmith_limits_model::limits_vm::{
     program_status, queue_held_program_text, try_again_shown, try_again_where_text,
     TRY_AGAIN_IN_SETTINGS_TEXT,
 };
@@ -380,7 +380,7 @@ pub fn intent_choice_text(choice: Option<AgentProgram>, default: AgentProgram) -
 
 /// git's line, and whether it carries the warning mark: a line of the
 /// runtime's info area, which the Settings' block shows too.
-pub use crate::desktop_model::runtime_info::RuntimeInfoLineVm as GitLineVm;
+pub use helmsmith_desktop_model::runtime_info::RuntimeInfoLineVm as GitLineVm;
 
 /// The programs' part of a runtime's info area: each held program's line
 /// ([`held_text`]) in [`AgentProgram::ALL`]'s order, each note
