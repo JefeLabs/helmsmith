@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+helmsmith-contracts.workspace = true
 helmsmith-protocol.workspace = true
 helmsmith-plugin-protocol.workspace = true
 arc-swap.workspace = true

@@ -14,7 +14,6 @@ mod icon;
 mod linked;
 mod mise;
 mod runtime;
-pub mod secret_contract;
 mod secrets;
 mod services;
 mod wasm;
@@ -35,9 +34,6 @@ pub use mise::{
     MISE_DOWNLOAD_BASE, MISE_PLACE, MISE_RELEASES, MISE_VERSION,
 };
 pub use runtime::{CallError, LoadError, PluginRuntime};
-pub use secret_contract::{
-    Secret, SecretError, SecretSource, Unresolved, NOTHING_CONFIGURED, NOT_RESOLVED,
-};
 pub use secrets::BASE_ENV_ALLOWLIST;
 pub use secrets::{secret_from_argv, StaticSecrets};
 pub use services::{
@@ -46,6 +42,10 @@ pub use services::{
 // An action's command: its output, and the masking of what it printed.
 pub use commands::ActionOutput;
 pub use services::mask_secrets;
+// A secret and the source the host asks for one, from the contracts.
+pub use helmsmith_contracts::secret::{
+    Secret, SecretError, SecretSource, Unresolved, NOTHING_CONFIGURED, NOT_RESOLVED,
+};
 // The icon check runs as the daemon loads a plugin icon file.
 pub use helmsmith_protocol::icon::{icon_version, MAX_ICON_BYTES};
 pub use icon::{check_svg, IconError};

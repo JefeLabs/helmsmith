@@ -9,6 +9,7 @@ use std::sync::Arc;
 use arc_swap::ArcSwap;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures::stream::{self, StreamExt};
+use helmsmith_contracts::secret::{Secret, SecretSource};
 use helmsmith_plugin_protocol::text::hidden;
 use helmsmith_plugin_protocol::{
     host_matches, normalise_host, Auth, HttpError, HttpMethod, HttpRequest, HttpResponse, LogLevel,
@@ -19,7 +20,6 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT_ENCODING, AUTHO
 use sha2::{Digest, Sha256};
 
 use crate::http::{self, denied, HttpPolicy};
-use crate::secret_contract::{Secret, SecretSource};
 
 const MAX_LOG_BYTES: usize = 2 * 1024;
 /// Lines one call may log; the rest are dropped, so a plugin cannot flood the

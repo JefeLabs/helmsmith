@@ -1,0 +1,18 @@
+[package]
+name = "helmsmith-contracts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The contracts between the daemon's features and its providers. This crate
+# depends on the protocol and the plugin protocol only, never on the kernel,
+# a host or a feature.
+[dependencies]
+helmsmith-plugin-protocol.workspace = true
+async-trait.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

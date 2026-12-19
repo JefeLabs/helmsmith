@@ -17,11 +17,11 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use helmsmith_contracts::secret::Secret;
 use helmsmith_plugin_protocol::{CommandDecl, MAX_PAGE_BYTES};
 use helmsmith_protocol::plugin::InstallItem;
 
 use crate::mise::{MiseInstallError, MiseInstaller, WriteReason, MISE_PLACE, MISE_VERSION};
-use crate::secret_contract::Secret;
 use crate::secrets::{
     run_command, run_mise_use, set_command_env, Discard, FirstLine, MiseInstalls, OneLine,
     RunError, Stdout, COMMAND_TIMEOUT, GH_ENV_ALLOWLIST, PROVIDER_ENV_ALLOWLIST,

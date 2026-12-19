@@ -4087,6 +4087,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-contracts"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "helmsmith-plugin-protocol",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "helmsmith-desktop-app"
 version = "0.1.0"
 dependencies = [
@@ -4168,6 +4178,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "futures",
+ "helmsmith-contracts",
  "helmsmith-plugin-fixture",
  "helmsmith-plugin-protocol",
  "helmsmith-plugins-tool",
@@ -4294,6 +4305,7 @@ dependencies = [
  "fs2",
  "futures",
  "helmsmith-client",
+ "helmsmith-contracts",
  "helmsmith-plugin-fixture",
  "helmsmith-plugin-github",
  "helmsmith-plugin-host",

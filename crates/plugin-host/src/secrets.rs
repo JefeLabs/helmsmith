@@ -8,12 +8,12 @@ use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use helmsmith_contracts::secret::{Secret, SecretError, SecretSource};
 use helmsmith_plugin_protocol::{CommandDecl, PluginId};
 use tokio::io::AsyncReadExt;
 
 use crate::commands::{run_error, CommandRunError, ProviderAnswer};
 use crate::env_lists::{NO_AUTO_INSTALL, PLATFORM_ENV_ALLOWLIST};
-use crate::secret_contract::{Secret, SecretError, SecretSource};
 
 /// How long a command that prints a secret, or its own version, may run.
 pub(crate) const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
