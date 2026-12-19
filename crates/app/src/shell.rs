@@ -38,9 +38,10 @@
 //! State lives in a separate [`ShellState`] entity, which the panes observe,
 //! so no view holds a handle back to its owner.
 //!
-//! While a screenshot is annotated, the [`Annotator`] covers the whole
-//! window (title bar, panes, dock and rail) as the root's last child. When
-//! it closes, the Feedback pane is shown.
+//! While a screenshot is annotated, the annotator Feedback opens
+//! ([`ShellRequest::OpenOverlay`]) covers the whole window (title bar,
+//! panes, dock and rail) as the root's last child. When it closes, the
+//! Feedback pane is shown.
 //!
 //! The center tabs go to a [`CenterTabHost`] ([`ShellOptions::tab_host`],
 //! [`PlaceholderHost`] by default). In the app the root view owns the web
@@ -64,22 +65,20 @@ use gpui_kit::component::dock::{
 use gpui_kit::component::{h_flex, resize_handle, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, AnyView, App, AppContext as _, Axis, Context, DragMoveEvent, Empty, Entity,
-    FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem,
-    MouseButton, ParentElement as _, Pixels, Render, Styled as _, Subscription, Task,
-    TestSupportExt as _, WeakEntity, WeakFocusHandle, Window,
+    div, px, AnyEntity, AnyView, App, AppContext as _, Axis, Context, DragMoveEvent, Empty, Entity,
+    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem, MouseButton,
+    ParentElement as _, Pixels, Render, Styled as _, Subscription, Task, TestSupportExt as _,
+    WeakEntity, WeakFocusHandle, Window,
 };
 use helmsmith_center_host::CenterTabHost;
 use helmsmith_theme::native::NativeTheme;
 use helmsmith_theme::tokens::ThemeSet;
 
-use crate::agent_tools_vm::AgentTool;
-use crate::alerts_vm::open_not_muted;
 use crate::app_state::AppStateStore;
 use crate::appearance::AppearanceRuntime;
+use crate::desktop_model::rail::AgentTool;
 use crate::engine::{Engine, OcclusionGuard, OverlayLayer};
-use crate::feedback::draft::AttachmentId;
-use crate::feedback::state::{Feedback, FeedbackEvent, FeedbackOptions};
+use crate::feedback::state::FeedbackOptions;
 use crate::layout_store::{
     bottom_pane_extent, fitted_right_width, left_pane_extent, saved_bottom_pane, saved_dock,
     saved_left_pane, saved_window, status_bar_height, title_bar_height, with_bottom_pane,
@@ -95,6 +94,10 @@ use crate::link::{
 use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
+use crate::registry::{
+    BottomView, CloseBottom, DockPane, Features, MakeOverlay, Overlay, OwnButton, PaneId, Registry,
+    ShellHandle, ShellParts, ShellRequest, SlotFillers, WatchId,
+};
 use crate::settings::AppSettingsStore;
 use crate::shell_state::{
     ChromeEvent, Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource, PluginsEvent,
@@ -102,33 +105,16 @@ use crate::shell_state::{
 };
 use crate::tabs::{PlaceholderHost, DEFAULT_PAGE_ORIGIN};
 use crate::theme_adapter::{region_paint, OsAppearance, Region, SystemAppearanceSource};
-use crate::tools_vm::{placement, rail_tools_from_plugins, Placement};
+use crate::tools_vm::{placement, rail_tools, tool_button_id, tool_dot_id, Placement, RailToolVm};
 use crate::update::{NoUpdater, Updater};
 use crate::view_models::{update_button, LeftPaneMode};
-use crate::views::action_runs_watch::ActionRunsWatch;
-use crate::views::agent_tools::{
-    active_agent_of, active_tool_light, agent_colour, ChangedFilesPanel, FilesPanel,
-    IntentToolPanel,
-};
-use crate::views::agents::AgentsPane;
-use crate::views::alerts::AlertsView;
-use crate::views::alerts_watch::AlertsWatch;
-use crate::views::bottom_pane::{bottom_pane, BottomPane, BottomPaneResize};
+use crate::views::bottom_pane::{bottom_pane, BottomPane, BottomPaneEvent, BottomPaneResize};
 use crate::views::center::{notify_tab_failure, CenterPanel};
-use crate::views::changes::ChangesView;
 use crate::views::dock_skin::{unpainted_handle, ShellDockSkin, SurfaceOf};
-use crate::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEvent};
-use crate::views::hosts_watch::HostsWatch;
-use crate::views::intents::{IntentsPane, Screen as IntentScreen};
-use crate::views::operations_watch::OperationsWatch;
-use crate::views::rail::{
-    rail, AgentToolButton, AlertsButton, ChangesButton, RailEntry, RAIL_WIDTH,
-};
-use crate::views::record_pane::RecordPanel;
+use crate::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RailTool, RAIL_WIDTH};
 use crate::views::settings::SettingsPane;
 use crate::views::status_bar::status_bar;
 use crate::views::title_bar::title_bar;
-use crate::views::tool_view::{ToolPanel, ToolView, ToolViewEvent};
 
 gpui_kit::actions!(
     smithagents_shell,
@@ -218,10 +204,8 @@ pub(crate) const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
 ///   except over a sheet or a dialog (`cmd-+` first: the menu shows an
 ///   action's first binding);
 ///
-/// plus the agents pane's, the settings view's, the intents pane's and the
-/// feedback pane's own ([`crate::views::agents::init`],
-/// [`crate::views::settings::init`], [`crate::views::intents::init`],
-/// [`crate::views::feedback::init`]). (v1 is
+/// and the features' own come after, through [`Features::init`], which the
+/// app calls right after this. (v1 is
 /// macOS only. `KeyBinding::new` does not resolve the portable `secondary-`
 /// modifier and panics on it.) The menu bar ([`app_menus`]) shows these
 /// keys as its items' key equivalents.
@@ -287,10 +271,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(actual_size_key, ActualTextSize, None),
     ]);
     cx.on_action(quit);
-    crate::views::agents::init(cx);
-    crate::views::settings::init(cx);
-    crate::views::intents::init(cx);
-    crate::views::feedback::init(cx);
 }
 
 /// The macOS menu bar: the app menu ("Workspaces…", the start page, which
@@ -348,6 +328,9 @@ pub type TabHostFactory = Box<dyn FnOnce(&mut App) -> Box<dyn CenterTabHost>>;
 pub struct ShellOptions {
     /// The starting model (empty in the app; tests pre-fill it).
     pub model: ShellModel,
+    /// Actions applied after the starting model, before any view is made
+    /// (none in the app; tests pre-fill the features' state with them).
+    pub actions: Vec<Action>,
     /// Starts a [`DaemonLink`] with this configuration; `None` runs offline.
     pub link: Option<LinkConfig>,
     /// Where the dock layout and window bounds persist; `None` keeps them
@@ -479,6 +462,8 @@ pub struct ShellOptions {
     /// root hands it in so that the isolation kept with this shell's runtime
     /// is forgotten ([`IsolationChosen`]). `None`: nothing is told.
     pub isolation_chosen: Option<IsolationChosen>,
+    /// What the app registers its features with ([`Features`]).
+    pub features: Option<Features>,
 }
 
 /// The drag payload of the left pane's resize handle; draws nothing.
@@ -491,17 +476,43 @@ impl Render for LeftPaneResize {
     }
 }
 
+/// The bottom pane's Changes view, which the rail's Changes entry opens.
+pub const CHANGES_PANE: PaneId = PaneId("changes");
+/// The bottom pane's Alerts view, which the rail's Alerts entry opens.
+pub const ALERTS_PANE: PaneId = PaneId("alerts");
+/// The left pane's view: the Workspace's agents.
+pub const AGENTS_PANE: PaneId = PaneId("agents");
+/// The right dock's pane of the record a tool's table selected.
+pub const RECORD_PANE: PaneId = PaneId("record");
+/// The right dock's pane of a right-placed plugin tool.
+pub const TOOL_PANE: PaneId = PaneId("tool");
+/// The watch of the runs of plugins' actions.
+pub const RUNS_WATCH: WatchId = WatchId("runs");
+/// The watch of the daemon's monitors and open alerts.
+pub const ALERTS_WATCH: WatchId = WatchId("alerts");
+/// The watch of each repository's host.
+pub const HOSTS_WATCH: WatchId = WatchId("hosts");
+/// The watch of the daemon's prompt-based operations.
+pub const OPERATIONS_WATCH: WatchId = WatchId("operations");
+
 /// The main window's shell, under its root view.
 pub struct Shell {
     state: Entity<ShellState>,
     services: ShellServices,
+    /// What the features registered: the rail's entries and Settings'
+    /// sections.
+    registry: Registry,
+    /// The slots' fillers its services draw from, which the shell owns: the
+    /// services hold them only weakly.
+    _slot_fillers: Rc<SlotFillers>,
     persistence: Option<Arc<PersistenceWorker>>,
     dock: Entity<DockArea>,
     /// Each right-dock rail entry's pane, as a panel of the dock's one tab
     /// group.
     right_panels: Vec<(RailEntry, PanelId)>,
-    /// The left pane's content: the agents pane, in either mode.
-    left_pane: Entity<AgentsPane>,
+    /// The left pane's content, in either mode: the view registered as
+    /// [`AGENTS_PANE`].
+    left_pane: Option<AnyView>,
     /// The center panel: the tab strip and the shown tab's chat.
     center: Entity<CenterPanel>,
     /// The Settings pane in the right dock.
@@ -509,40 +520,31 @@ pub struct Shell {
     /// Drawn above the agents pane: the Workspace card the root gives the
     /// shell ([`Shell::set_workspace_card`]).
     workspace_card: Option<AnyView>,
-    /// The Intents pane, which [`ChromeEvent::OpenIntent`] opens on a detail.
-    intents: Entity<IntentsPane>,
+    /// The right dock's panes the features registered, by their ids: the
+    /// intents, the agent's tools and the record.
+    dock_panes: Vec<(PaneId, DockPane)>,
     /// The right dock's Tool panel, and its panel in the dock's group.
-    tool_panel: Entity<ToolPanel>,
-    tool_panel_id: PanelId,
-    /// The right dock's Record panel, and its panel in the dock's group.
-    record_panel: Entity<RecordPanel>,
-    record_panel_id: PanelId,
+    tool_panel_id: Option<PanelId>,
+    /// The record pane's panel in the dock's group.
+    record_panel_id: Option<PanelId>,
     /// The bottom pane's tool views.
     bottom_pane: Entity<BottomPane>,
-    /// Reads the runs of plugins' actions when the model connects; the
-    /// Changes view reads what it has read, and the shell tells its news.
-    runs_watch: Entity<ActionRunsWatch>,
-    /// Reads the daemon's monitors and open alerts for the model.
-    alerts_watch: Entity<AlertsWatch>,
-    /// Reads each repository's host for the model.
-    hosts_watch: Entity<HostsWatch>,
-    /// Reads the daemon's prompt-based operations, follow-ups, caps and
-    /// calls for the model.
-    operations_watch: Entity<OperationsWatch>,
-    /// The Changes view, which the bottom pane draws in a tool's place.
-    changes: Entity<ChangesView>,
-    /// The Alerts view, which the bottom pane draws in a tool's place too.
-    alerts: Entity<AlertsView>,
+    /// The features' watches, which read the daemon in the background, by
+    /// their ids; the shell keeps them and tells two of them the plugins'
+    /// news ([`Registry::tell_news`]).
+    watches: Vec<(WatchId, AnyEntity)>,
+    /// The views the bottom pane draws in a tool's place: Changes
+    /// ([`CHANGES_PANE`]) and Alerts ([`ALERTS_PANE`]).
+    bottom_views: Vec<(PaneId, BottomView)>,
     /// This shell, for the saves a click asks for.
     this: WeakEntity<Shell>,
-    feedback: Entity<Feedback>,
-    /// The rail's Feedback button: a click toggles the pane, a hold
-    /// captures.
-    hold_button: Entity<HoldButton>,
-    /// The overlay on the screenshot being annotated.
-    annotator: Option<Entity<Annotator>>,
+    /// What features draw in place of rail entries' plain buttons, by the
+    /// pane the entry opens: the Feedback entry's hold button.
+    own_buttons: Vec<(PaneId, OwnButton)>,
+    /// The view covering the window (a screenshot being annotated).
+    overlay: Option<Overlay>,
     engine: Option<Engine>,
-    annotator_occlusion: Option<OcclusionGuard>,
+    overlay_occlusion: Option<OcclusionGuard>,
     layout: Option<LayoutStore>,
     /// The right dock's width the user chose (a drag of its handle, or the
     /// saved layout).
@@ -567,6 +569,7 @@ impl Shell {
     pub fn new(options: ShellOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ShellOptions {
             model,
+            actions,
             link,
             layout,
             settings,
@@ -603,7 +606,13 @@ impl Shell {
             persistence,
             engine,
             isolation_chosen,
+            features,
         } = options;
+        let features = features.unwrap_or_else(|| {
+            tracing::error!("a shell was made with no features to register");
+            debug_assert!(false, "a shell was made with no features to register");
+            Features::NONE
+        });
         let link = link.and_then(|cfg| {
             DaemonLink::start(cfg)
                 .inspect_err(|err| tracing::warn!(kind = ?err.kind(), "cannot start daemon link"))
@@ -645,6 +654,7 @@ impl Shell {
         let state = cx.new(|cx| {
             ShellState::new_with_persistence(
                 model,
+                actions,
                 appearance,
                 link,
                 left,
@@ -655,6 +665,17 @@ impl Shell {
             )
         });
         let services = state.read(cx).services().clone();
+        // The features' actions go to their routes, and the daemon's events
+        // to the features' subscribers, from here on; what came before is
+        // applied now, before any view is made.
+        let mut registry = Registry::default();
+        (features.actions)(&mut registry, &services);
+        ShellDispatcher::install_routes(
+            &services,
+            registry.action_routes(),
+            registry.event_subscribers().to_vec(),
+            cx,
+        );
         services.meta.update(cx, |meta, cx| {
             if let Some(name) = workspace_name {
                 meta.set_workspace_name(name, cx);
@@ -806,68 +827,99 @@ impl Shell {
         if let Some(skin) = skin {
             skin.set_toggle_button_visible(false, cx);
         }
-        let center = cx.new(|cx| CenterPanel::new(services.clone(), window, cx));
-        let operations_watch = cx.new(|cx| OperationsWatch::new(services.clone(), cx));
-        let settings =
-            cx.new(|cx| SettingsPane::new(services.clone(), operations_watch.clone(), window, cx));
-        let intents = cx.new(|cx| IntentsPane::new(services.clone(), window, cx));
-        let left_pane = cx.new(|cx| AgentsPane::new(services.clone(), window, cx));
-        let feedback = cx.new(|cx| Feedback::new(feedback.unwrap_or_default(), cx));
-        let feedback_pane =
-            cx.new(|cx| FeedbackPane::new(services.clone(), feedback.clone(), window, cx));
-        let hold_button = cx.new(|cx| {
-            HoldButton::new(
-                services.chrome.clone(),
-                services.appearance.clone(),
+        (features.center)(&mut registry, &services);
+        let center_tabs = registry.center_tabs_of();
+        let center = cx.new(|cx| CenterPanel::new(services.clone(), center_tabs, window, cx));
+        let settings_focus = cx.focus_handle();
+        let this = cx.weak_entity();
+        let shell_handle: ShellHandle = Rc::new(move |request, window, cx| {
+            let _ = this.update(cx, |shell, cx| shell.request(request, window, cx));
+        });
+        let parts = ShellParts {
+            focus: settings_focus.clone(),
+            notifier,
+            shell: shell_handle,
+            feedback,
+        };
+        (features.all)(&mut registry, &services, parts, cx);
+        services.install_runtime_info(registry.runtime_info_parts());
+        let slot_fillers = Rc::new(registry.slot_fillers());
+        services.slots.install(&slot_fillers);
+        let settings = cx.new(|cx| {
+            SettingsPane::new(
+                services.clone(),
+                registry.settings_entries(),
+                settings_focus,
                 window,
                 cx,
             )
         });
-        let tool_panel = cx.new(|cx| ToolPanel::new(services.clone(), cx));
-        let tool_panel_id = PanelId::from(tool_panel.entity_id());
-        let record_panel = cx.new(|cx| RecordPanel::new(services.clone(), window, cx));
-        let record_panel_id = PanelId::from(record_panel.entity_id());
-        let bottom_pane = cx.new(|cx| BottomPane::new(services.clone(), cx));
-        let runs_watch = cx.new(|cx| ActionRunsWatch::new(services.clone(), cx));
-        let alerts_watch = cx.new(|cx| AlertsWatch::new(services.clone(), notifier, cx));
-        let hosts_watch = cx.new(|cx| HostsWatch::new(services.clone(), cx));
-        let changes = cx.new(|cx| ChangesView::new(services.clone(), runs_watch.clone(), cx));
-        let alerts = cx.new(|cx| AlertsView::new(services.clone(), alerts_watch.clone(), cx));
-        let intent_tool = cx.new(|cx| IntentToolPanel::new(services.clone(), cx));
-        let files = cx.new(|cx| FilesPanel::new(services.clone(), cx));
-        let changed_files = cx.new(|cx| ChangedFilesPanel::new(services.clone(), cx));
-        let right_panels = vec![
-            (RailEntry::Settings, PanelId::from(settings.entity_id())),
-            (
-                RailEntry::Feedback,
-                PanelId::from(feedback_pane.entity_id()),
-            ),
-            (RailEntry::Intents, PanelId::from(intents.entity_id())),
-            (
-                RailEntry::Agent(AgentTool::Intent),
-                PanelId::from(intent_tool.entity_id()),
-            ),
-            (
-                RailEntry::Agent(AgentTool::Files),
-                PanelId::from(files.entity_id()),
-            ),
-            (
-                RailEntry::Agent(AgentTool::ChangedFiles),
-                PanelId::from(changed_files.entity_id()),
-            ),
-        ];
+        check_callbacks(&registry);
+        let mut dock_panes = Vec::new();
+        made_dock_pane(
+            &registry,
+            RailEntry::Intents.pane(),
+            &mut dock_panes,
+            window,
+            cx,
+        );
+        let left_pane = registry.make_pane(AGENTS_PANE, window, cx);
+        made_dock_pane(
+            &registry,
+            RailEntry::Feedback.pane(),
+            &mut dock_panes,
+            window,
+            cx,
+        );
+        let own_buttons = made_own_buttons(&registry, window, cx);
+        made_dock_pane(&registry, TOOL_PANE, &mut dock_panes, window, cx);
+        let tool_panel_id =
+            dock_pane_of(&dock_panes, TOOL_PANE).map(|pane| pane.panel.panel_id(cx));
+        made_dock_pane(&registry, RECORD_PANE, &mut dock_panes, window, cx);
+        let bottom_tool = registry.bottom_tool();
+        let bottom_pane = cx.new(|cx| BottomPane::new(services.clone(), bottom_tool, cx));
+        let watches = registry.make_watches(cx);
+        let bottom_views = made_bottom_views(&registry, window, cx);
+        for tool in AgentTool::ALL {
+            made_dock_pane(
+                &registry,
+                RailEntry::Agent(tool).pane(),
+                &mut dock_panes,
+                window,
+                cx,
+            );
+        }
+        let mut right_panels = vec![(RailEntry::Settings, PanelId::from(settings.entity_id()))];
+        let registered = [RailEntry::Feedback, RailEntry::Intents]
+            .into_iter()
+            .chain(AgentTool::ALL.map(RailEntry::Agent))
+            .filter_map(|entry| {
+                let pane = dock_pane_of(&dock_panes, entry.pane())?;
+                Some((entry, pane.panel.panel_id(cx)))
+            });
+        right_panels.extend(registered.collect::<Vec<_>>());
+        let record_panel_id =
+            dock_pane_of(&dock_panes, RECORD_PANE).map(|pane| pane.panel.panel_id(cx));
         let shown = panel_of(&right_panels, services.chrome.read(cx).right_entry());
+        let in_right_dock = [RailEntry::Feedback.pane(), RailEntry::Intents.pane()]
+            .into_iter()
+            .chain(AgentTool::ALL.map(|tool| RailEntry::Agent(tool).pane()))
+            .filter_map(|id| dock_pane_of(&dock_panes, id).map(|pane| pane.panel.clone()))
+            .collect::<Vec<_>>();
+        let tool_in_dock = dock_pane_of(&dock_panes, TOOL_PANE).map(|pane| pane.panel.clone());
+        let record_in_dock = dock_pane_of(&dock_panes, RECORD_PANE).map(|pane| pane.panel.clone());
         dock.update(cx, |area, cx| {
             let center = DockLayout::tabs().panel_view(panel_handle(center.clone()), cx);
-            let right = DockLayout::tabs()
-                .panel_view(panel_handle(settings.clone()), cx)
-                .panel_view(panel_handle(feedback_pane), cx)
-                .panel_view(panel_handle(intents.clone()), cx)
-                .panel_view(panel_handle(intent_tool), cx)
-                .panel_view(panel_handle(files), cx)
-                .panel_view(panel_handle(changed_files), cx)
-                .panel_view(panel_handle(tool_panel.clone()), cx)
-                .panel_view(panel_handle(record_panel.clone()), cx);
+            let mut right = DockLayout::tabs().panel_view(panel_handle(settings.clone()), cx);
+            for panel in in_right_dock {
+                right = right.panel_view(panel, cx);
+            }
+            if let Some(panel) = tool_in_dock {
+                right = right.panel_view(panel, cx);
+            }
+            if let Some(panel) = record_in_dock {
+                right = right.panel_view(panel, cx);
+            }
             area.set_center(center, window, cx);
             area.set_dock(DockPlacement::Right, right, window, cx);
             area.set_dock_size(DockPlacement::Right, right_size, window, cx);
@@ -893,7 +945,7 @@ impl Shell {
                 });
             }),
         );
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             follow_os,
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.agents, |_, _, cx| cx.notify()),
@@ -901,10 +953,7 @@ impl Shell {
             cx.observe(&services.intents, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.observe_in(&services.plugins, window, |this, _, window, cx| {
-                this.runs_watch
-                    .update(cx, |watch, cx| watch.tell_news(window, cx));
-                this.operations_watch
-                    .update(cx, |watch, cx| watch.tell_news(window, cx));
+                this.registry.tell_news(window, cx);
                 this.materialize_bottom_tool(window, cx);
                 this.materialize_right_tool(window, cx);
                 cx.notify();
@@ -941,10 +990,9 @@ impl Shell {
                     ChromeEvent::OpenIntent(id) => {
                         tracing::debug!(source = "open intent", intent = %id, "rail show");
                         this.show_rail_entry(RailEntry::Intents, window, cx);
-                        let id = *id;
-                        this.intents.update(cx, |pane, cx| {
-                            pane.open_screen(IntentScreen::Detail(id), window, cx)
-                        });
+                        if let Some(open) = this.registry.open_intent() {
+                            open(*id, window, cx);
+                        }
                         cx.notify();
                     }
                     ChromeEvent::FocusSettings(_) => {}
@@ -975,65 +1023,12 @@ impl Shell {
                     }
                 },
             ),
-            cx.subscribe_in(&hold_button, window, |this, _, event: &HoldEvent, window, cx| {
-                match event {
-                    HoldEvent::Clicked => {
-                        tracing::debug!(source = "rail", entry = ?RailEntry::Feedback, "rail select");
-                        this.select_rail_entry(RailEntry::Feedback, window, cx);
-                    }
-                    HoldEvent::Completed => {
-                        tracing::debug!(source = "rail", "feedback capture");
-                        this.feedback
-                            .update(cx, |feedback, cx| feedback.capture(window, cx));
-                    }
-                }
-            }),
-            cx.subscribe_in(&feedback, window, |this, _, event: &FeedbackEvent, window, cx| {
-                match event {
-                    FeedbackEvent::RevealPane => {
-                        tracing::debug!(source = "feedback", "rail show");
-                        this.show_rail_entry(RailEntry::Feedback, window, cx);
-                        cx.notify();
-                    }
-                    FeedbackEvent::OpenAnnotator(id) => {
-                        this.open_annotator(id.clone(), window, cx)
-                    }
-                    FeedbackEvent::CloseAnnotator => {
-                        // What the pane gives the focus back to is where it
-                        // was before the annotator, not the shell, which only
-                        // holds it on the way.
-                        let before = this.focus_before_right.take();
-                        this.close_annotator(window, cx);
-                        // Back to the pane, where the screenshot's card is.
-                        tracing::debug!(source = "feedback", "rail show");
-                        this.show_rail_entry(RailEntry::Feedback, window, cx);
-                        this.focus_before_right = before;
-                        cx.notify();
-                    }
-                }
-            }),
             // A bottom tool's Close.
             cx.subscribe_in(
                 &bottom_pane,
                 window,
-                |this, _, event: &ToolViewEvent, window, cx| match event {
-                    ToolViewEvent::Close => this.close_bottom_pane(window, cx),
-                },
-            ),
-            // Changes' Close.
-            cx.subscribe_in(
-                &changes,
-                window,
-                |this, _, event: &ToolViewEvent, window, cx| match event {
-                    ToolViewEvent::Close => this.close_bottom_pane(window, cx),
-                },
-            ),
-            // Alerts' Close.
-            cx.subscribe_in(
-                &alerts,
-                window,
-                |this, _, event: &ToolViewEvent, window, cx| match event {
-                    ToolViewEvent::Close => this.close_bottom_pane(window, cx),
+                |this, _, event: &BottomPaneEvent, window, cx| match event {
+                    BottomPaneEvent::Close => this.close_bottom_pane(window, cx),
                 },
             ),
             // Toggles made by the dock skin itself; the shell's own entry
@@ -1064,9 +1059,9 @@ impl Shell {
             // While the annotator covers the window, the focus goes back
             // to it: the shell under it handles none of its keys then.
             cx.on_focus_lost(window, |this, window, cx| {
-                if let Some(annotator) = &this.annotator {
+                if let Some(overlay) = &this.overlay {
                     tracing::debug!("focus lost; returning it to the annotator");
-                    annotator.read(cx).focus_handle(cx).focus(window, cx);
+                    overlay.focus.focus(window, cx);
                     return;
                 }
                 tracing::debug!("focus lost; returning it to the shell");
@@ -1093,12 +1088,22 @@ impl Shell {
                 this.tell_right_dock_open(cx)
             }),
         ];
+        // Changes' and Alerts' Close.
+        for (_, view) in &bottom_views {
+            let this = cx.weak_entity();
+            let close: CloseBottom = Rc::new(move |window, cx| {
+                let _ = this.update(cx, |this, cx| this.close_bottom_pane(window, cx));
+            });
+            subscriptions.push((view.on_close)(close, window, cx));
+        }
 
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut shell = Self {
             state,
             services,
+            registry,
+            _slot_fillers: slot_fillers,
             persistence,
             dock,
             right_panels,
@@ -1106,24 +1111,17 @@ impl Shell {
             center,
             settings,
             workspace_card: None,
-            intents,
-            tool_panel,
+            dock_panes,
             tool_panel_id,
-            record_panel,
             record_panel_id,
             bottom_pane,
-            runs_watch,
-            alerts_watch,
-            hosts_watch,
-            operations_watch,
-            changes,
-            alerts,
+            watches,
+            bottom_views,
             this: cx.weak_entity(),
-            feedback,
-            hold_button,
-            annotator: None,
+            own_buttons,
+            overlay: None,
             engine,
-            annotator_occlusion: None,
+            overlay_occlusion: None,
             layout,
             preferred_right,
             applying_layout: false,
@@ -1149,40 +1147,52 @@ impl Shell {
         &self.services
     }
 
-    /// The watch that reads the daemon's monitors and open alerts.
-    pub fn alerts_watch(&self) -> &Entity<AlertsWatch> {
-        &self.alerts_watch
+    /// What the features registered with this shell.
+    pub fn registry(&self) -> &Registry {
+        &self.registry
     }
 
-    /// The watch that reads each repository's host.
-    pub fn hosts_watch(&self) -> &Entity<HostsWatch> {
-        &self.hosts_watch
+    /// The view of the pane `id` this shell shows, once made: the left
+    /// pane's ([`AGENTS_PANE`]) or a right-dock entry's (its
+    /// [`RailEntry::pane`]).
+    pub fn pane(&self, id: PaneId) -> Option<AnyView> {
+        if id == AGENTS_PANE {
+            return self.left_pane.clone();
+        }
+        if id == RailEntry::Settings.pane() {
+            return Some(self.settings.clone().into());
+        }
+        dock_pane_of(&self.dock_panes, id).map(|pane| pane.panel.view())
     }
 
-    /// The watch that reads the daemon's prompt-based operations.
-    pub fn operations_watch(&self) -> &Entity<OperationsWatch> {
-        &self.operations_watch
+    /// The watch `id` this shell keeps, once made.
+    pub fn watch(&self, id: WatchId) -> Option<AnyEntity> {
+        self.watches
+            .iter()
+            .find(|(watch, _)| *watch == id)
+            .map(|(_, watch)| watch.clone())
     }
 
-    pub fn agents_pane(&self) -> &Entity<AgentsPane> {
-        &self.left_pane
+    /// The bottom view `id` (Changes or Alerts), once made.
+    fn bottom_view(&self, id: PaneId) -> Option<&BottomView> {
+        self.bottom_views
+            .iter()
+            .find(|(view, _)| *view == id)
+            .map(|(_, view)| view)
     }
 
     pub fn center_panel(&self) -> &Entity<CenterPanel> {
         &self.center
     }
 
-    pub fn intents_pane(&self) -> &Entity<IntentsPane> {
-        &self.intents
-    }
-
     pub fn settings_pane(&self) -> &Entity<SettingsPane> {
         &self.settings
     }
 
-    /// Attaches observers to child entities (`HoldButton`, `RecordPanel`,
-    /// `BottomPane`, and all `SettingsPane` child sections) to verify pure
-    /// `render()` emits zero child `cx.notify()` calls.
+    /// Attaches observers to child entities (each rail button a feature
+    /// draws itself, the record pane, `BottomPane`, and all `SettingsPane`
+    /// child sections) to verify pure `render()` emits zero child
+    /// `cx.notify()` calls.
     pub fn observe_render_children(
         &self,
         on_notify: impl Fn() + Clone + 'static,
@@ -1191,10 +1201,14 @@ impl Shell {
         let mut subs = self
             .settings
             .update(cx, |s, cx| s.observe_child_sections(on_notify.clone(), cx));
-        let f1 = on_notify.clone();
-        subs.push(cx.observe(&self.hold_button, move |_, _, _| f1()));
-        let f2 = on_notify.clone();
-        subs.push(cx.observe(&self.record_panel, move |_, _, _| f2()));
+        for (_, button) in &self.own_buttons {
+            let f1 = on_notify.clone();
+            subs.push(button.observe(f1, cx));
+        }
+        if let Some(record) = dock_pane_of(&self.dock_panes, RECORD_PANE) {
+            let f2 = on_notify.clone();
+            subs.push(record.observe(f2, cx));
+        }
         let f3 = on_notify;
         subs.push(cx.observe(&self.bottom_pane, move |_, _, _| f3()));
         subs
@@ -1212,50 +1226,83 @@ impl Shell {
         self.focus.focus(window, cx);
     }
 
-    /// The feedback draft and its capture sequence.
-    pub fn feedback(&self) -> &Entity<Feedback> {
-        &self.feedback
+    /// The view a feature draws in place of the plain rail button of the
+    /// entry that opens the pane `id`, once made.
+    pub fn own_button(&self, id: PaneId) -> Option<AnyView> {
+        self.own_buttons
+            .iter()
+            .find(|(pane, _)| *pane == id)
+            .map(|(_, button)| button.view.clone())
     }
 
-    /// The rail's Feedback button.
-    pub fn hold_button(&self) -> &Entity<HoldButton> {
-        &self.hold_button
+    /// The overlay covering the window, while one is open.
+    pub fn overlay(&self) -> Option<AnyView> {
+        self.overlay.as_ref().map(|overlay| overlay.view.clone())
     }
 
-    /// The annotator, while a screenshot is annotated.
-    pub fn annotator(&self) -> Option<&Entity<Annotator>> {
-        self.annotator.as_ref()
+    /// Does what a feature asks of the shell.
+    fn request(&mut self, request: ShellRequest, window: &mut Window, cx: &mut Context<Self>) {
+        match request {
+            ShellRequest::Select(pane) => {
+                let Some(entry) = rail_entry_of(pane) else {
+                    return;
+                };
+                tracing::debug!(source = "rail", ?entry, "rail select");
+                self.select_rail_entry(entry, window, cx);
+            }
+            ShellRequest::Show(pane) => {
+                let Some(entry) = rail_entry_of(pane) else {
+                    return;
+                };
+                tracing::debug!(source = "feedback", "rail show");
+                self.show_rail_entry(entry, window, cx);
+                cx.notify();
+            }
+            ShellRequest::OpenOverlay(make) => self.open_overlay(make, window, cx),
+            ShellRequest::CloseOverlayTo(pane) => {
+                // What the pane gives the focus back to is where it was
+                // before the overlay, not the shell, which only holds it on
+                // the way.
+                let before = self.focus_before_right.take();
+                self.close_overlay(window, cx);
+                // Back to the pane, where the screenshot's card is.
+                tracing::debug!(source = "feedback", "rail show");
+                if let Some(entry) = rail_entry_of(pane) {
+                    self.show_rail_entry(entry, window, cx);
+                }
+                self.focus_before_right = before;
+                cx.notify();
+            }
+        }
     }
 
-    /// Covers the window with the annotator on screenshot `id`, focused. It
-    /// ends on the Feedback pane, so where the focus was, when that is
-    /// outside the right panes, is remembered as [`Shell::show_rail_entry`]
-    /// does: closing the pane afterwards gives it back.
-    fn open_annotator(&mut self, id: AttachmentId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.annotator.is_none() && !self.right_pane_has_focus(window, cx) {
+    /// Covers the window with the overlay `make` makes, focused. Where the
+    /// focus was, when that is outside the right panes, is remembered as
+    /// [`Shell::show_rail_entry`] does: the overlay ends on a right pane, and
+    /// closing that pane afterwards gives it back.
+    fn open_overlay(&mut self, make: MakeOverlay, window: &mut Window, cx: &mut Context<Self>) {
+        if self.overlay.is_none() && !self.right_pane_has_focus(window, cx) {
             self.focus_before_right = window.focused(cx).map(|focus| focus.downgrade());
         }
-        self.close_annotator(window, cx);
-        let feedback = self.feedback.clone();
-        let appearance = self.services.appearance.clone();
-        let annotator = cx.new(|cx| Annotator::new(feedback, appearance, id, window, cx));
-        annotator.read(cx).focus_handle(cx).focus(window, cx);
-        self.annotator = Some(annotator);
-        self.annotator_occlusion = self
+        self.close_overlay(window, cx);
+        let overlay = make(window, cx);
+        overlay.focus.focus(window, cx);
+        self.overlay = Some(overlay);
+        self.overlay_occlusion = self
             .engine
             .as_ref()
             .map(|engine| engine.occlude(OverlayLayer::Annotator));
         cx.notify();
     }
 
-    /// Takes the annotator away, its picture out of the window's atlas, and
-    /// gives the focus back to the shell.
-    fn close_annotator(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.annotator_occlusion = None;
-        let Some(annotator) = self.annotator.take() else {
+    /// Takes the overlay away, letting go of what it holds in the window,
+    /// and gives the focus back to the shell.
+    fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay_occlusion = None;
+        let Some(overlay) = self.overlay.take() else {
             return;
         };
-        annotator.update(cx, |annotator, cx| annotator.release(window, cx));
+        (overlay.release)(window, cx);
         self.focus.focus(window, cx);
         cx.notify();
     }
@@ -1271,7 +1318,7 @@ impl Shell {
     /// and the feedback draft's thumbnails. A window that closes takes them
     /// with it, so quitting and closing pass `None`.
     pub fn shut_down(&mut self, window: Option<&mut Window>, cx: &mut App) {
-        self.annotator_occlusion = None;
+        self.overlay_occlusion = None;
         self.center
             .update(cx, |center, cx| center.save_pending_layout(cx));
         self.pending_save = None;
@@ -1280,16 +1327,10 @@ impl Shell {
             .command_host
             .update(cx, |host, _| host.clear());
         if let Some(window) = window {
-            if let Some(annotator) = self.annotator.take() {
-                annotator.update(cx, |annotator, cx| annotator.release(window, cx));
+            if let Some(overlay) = self.overlay.take() {
+                (overlay.release)(window, cx);
             }
-            let images = self
-                .feedback
-                .update(cx, |feedback, _| feedback.take_images());
-            for image in images {
-                // `Some(window)`: the window being updated is skipped otherwise.
-                cx.drop_image(image, Some(window));
-            }
+            self.registry.shut_down(window, cx);
         }
         self.shut_down_tabs(cx);
         self.services
@@ -1326,16 +1367,10 @@ impl Shell {
     /// bright or muted by its own rule, a bright one bordered in the agent's
     /// colour.
     fn agent_tool_buttons(&self, native: Option<&NativeTheme>, cx: &App) -> Vec<AgentToolButton> {
-        let accent = active_agent_of(self.services.agents.read(cx))
-            .and_then(|agent| agent_colour(agent, native));
-        AgentTool::ALL
-            .into_iter()
-            .map(|tool| AgentToolButton {
-                entry: RailEntry::Agent(tool),
-                light: active_tool_light(tool, &self.services, cx),
-                accent,
-            })
-            .collect()
+        self.registry
+            .agent_tool_buttons()
+            .map(|buttons| buttons(native, cx))
+            .unwrap_or_default()
     }
 
     /// The rail's click: selecting the entry on screen closes its dock;
@@ -1372,7 +1407,7 @@ impl Shell {
     fn right_pane_has_focus(&self, window: &Window, cx: &App) -> bool {
         let dock = self.dock.read(cx);
         let panels = self.right_panels.iter().map(|(_, panel)| *panel);
-        let others = [self.tool_panel_id, self.record_panel_id];
+        let others = self.tool_panel_id.into_iter().chain(self.record_panel_id);
         panels.chain(others).any(|panel| {
             dock.panel(panel)
                 .is_some_and(|pane| pane.focus_handle(cx).contains_focused(window, cx))
@@ -1502,15 +1537,9 @@ impl Shell {
     fn bottom_has_focus(&self, window: &Window, cx: &App) -> bool {
         self.bottom_pane.read(cx).contains_focus(window, cx)
             || self
-                .changes
-                .read(cx)
-                .focus_handle(cx)
-                .contains_focused(window, cx)
-            || self
-                .alerts
-                .read(cx)
-                .focus_handle(cx)
-                .contains_focused(window, cx)
+                .bottom_views
+                .iter()
+                .any(|(_, view)| view.focus.contains_focused(window, cx))
     }
 
     pub fn select_changes(&mut self, window: &mut Window, cx: &mut App) {
@@ -1530,7 +1559,9 @@ impl Shell {
             }
         });
         self.request_layout_save(cx);
-        self.changes.read(cx).focus_handle(cx).focus(window, cx);
+        if let Some(view) = self.bottom_view(CHANGES_PANE) {
+            view.focus.focus(window, cx);
+        }
         self.notify(cx);
     }
 
@@ -1554,7 +1585,9 @@ impl Shell {
             }
         });
         self.request_layout_save(cx);
-        self.alerts.read(cx).focus_handle(cx).focus(window, cx);
+        if let Some(view) = self.bottom_view(ALERTS_PANE) {
+            view.focus.focus(window, cx);
+        }
         self.notify(cx);
     }
 
@@ -1584,10 +1617,8 @@ impl Shell {
         let RightView::Tool(id) = self.services.chrome.read(cx).right_view(cx) else {
             return;
         };
-        if self.tool_panel.read(cx).existing(&id).is_none() {
-            let _ = self
-                .tool_panel
-                .update(cx, |panel, cx| panel.view(&id, window, cx));
+        if let Some(show) = self.registry.right_tool() {
+            show(&id, window, cx);
         }
     }
 
@@ -1609,13 +1640,15 @@ impl Shell {
         shown
     }
 
-    pub fn tool_view(&self, id: &str, cx: &App) -> Option<Entity<ToolView>> {
-        self.bottom_pane
-            .read(cx)
-            .existing(id)
-            .or_else(|| self.tool_panel.read(cx).existing(id))
+    /// The view of the tool `id` this shell keeps, in the bottom pane or in
+    /// the right dock's tool pane.
+    pub fn tool_pane(&self, id: &str, cx: &App) -> Option<AnyView> {
+        self.bottom_pane.read(cx).existing(id).or_else(|| {
+            self.registry
+                .right_tool_view()
+                .and_then(|existing| existing(id, cx))
+        })
     }
-
     fn show_bottom_tool(&mut self, id: &str, window: &mut Window, cx: &mut App) {
         if !self.bottom_has_focus(window, cx) {
             self.focus_before_bottom = window.focused(cx).map(|focus| focus.downgrade());
@@ -1634,7 +1667,9 @@ impl Shell {
         let view = self
             .bottom_pane
             .update(cx, |pane, cx| pane.view(id, window, cx));
-        view.read(cx).focus_handle(cx).focus(window, cx);
+        if let Some((_, focus)) = view {
+            focus.focus(window, cx);
+        }
         self.notify(cx);
     }
 
@@ -1675,9 +1710,12 @@ impl Shell {
         self.services.chrome.update(cx, |chrome, cx| {
             chrome.set_right_view(RightView::Tool(id.to_owned()), cx)
         });
-        self.tool_panel
-            .update(cx, |panel, cx| panel.view(id, window, cx));
-        let panel = self.tool_panel_id;
+        if let Some(show) = self.registry.right_tool() {
+            show(id, window, cx);
+        }
+        let Some(panel) = self.tool_panel_id else {
+            return;
+        };
         self.dock.update(cx, |area, cx| {
             area.select_panel(panel, window, cx);
             if !area.is_dock_open(DockPlacement::Right) {
@@ -1685,7 +1723,9 @@ impl Shell {
             }
         });
         self.refit_right_dock(window, cx);
-        self.tool_panel.read(cx).focus_handle(cx).focus(window, cx);
+        if let Some(tool) = dock_pane_of(&self.dock_panes, TOOL_PANE) {
+            tool.panel.focus_handle(cx).focus(window, cx);
+        }
     }
 
     fn show_record(&mut self, window: &mut Window, cx: &mut App) {
@@ -1693,7 +1733,9 @@ impl Shell {
         self.services.chrome.update(cx, |chrome, cx| {
             chrome.set_right_view(RightView::Record, cx)
         });
-        let panel = self.record_panel_id;
+        let Some(panel) = self.record_panel_id else {
+            return;
+        };
         self.dock.update(cx, |area, cx| {
             area.select_panel(panel, window, cx);
             if !area.is_dock_open(DockPlacement::Right) {
@@ -1702,10 +1744,9 @@ impl Shell {
         });
         self.refit_right_dock(window, cx);
         if had_focus {
-            self.record_panel
-                .read(cx)
-                .focus_handle(cx)
-                .focus(window, cx);
+            if let Some(record) = dock_pane_of(&self.dock_panes, RECORD_PANE) {
+                record.panel.focus_handle(cx).focus(window, cx);
+            }
         }
     }
 
@@ -2037,12 +2078,140 @@ impl Shell {
     }
 }
 
+/// Makes the dock pane `id` the features registered and adds it to `made`.
+/// A pane the shell needs that no feature registered is a mistake: logged
+/// as an error, and a failure in a debug build.
+fn made_dock_pane(
+    registry: &Registry,
+    id: PaneId,
+    made: &mut Vec<(PaneId, DockPane)>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    match registry.dock_pane_view(id) {
+        Some(make) => made.push((id, make(window, cx))),
+        None => {
+            tracing::error!(pane = id.0, "no dock pane registered");
+            debug_assert!(false, "no dock pane registered: {}", id.0);
+        }
+    }
+}
+
+/// Makes the rail buttons the features draw themselves. The Feedback entry
+/// needs one: none registered is a mistake, logged as an error, and a
+/// failure in a debug build.
+fn made_own_buttons(
+    registry: &Registry,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<(PaneId, OwnButton)> {
+    let own_buttons = registry.make_own_buttons(window, cx);
+    if !own_buttons
+        .iter()
+        .any(|(pane, _)| *pane == RailEntry::Feedback.pane())
+    {
+        tracing::error!("no button of its own for the Feedback entry");
+        debug_assert!(false, "no button of its own for the Feedback entry");
+    }
+    own_buttons
+}
+
+/// Makes the bottom pane's views, Changes and Alerts, in that order. One no
+/// feature registered is a mistake, logged as an error, and a failure in a
+/// debug build.
+fn made_bottom_views(
+    registry: &Registry,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<(PaneId, BottomView)> {
+    let mut bottom_views = Vec::new();
+    for id in [CHANGES_PANE, ALERTS_PANE] {
+        match registry
+            .bottom_view_of(id)
+            .and_then(|make| make(window, cx))
+        {
+            Some(view) => bottom_views.push((id, view)),
+            None => {
+                tracing::error!(pane = id.0, "no bottom view registered");
+                debug_assert!(false, "no bottom view registered: {}", id.0);
+            }
+        }
+    }
+    bottom_views
+}
+
+/// The dock pane `id` among `panes`.
+fn dock_pane_of(panes: &[(PaneId, DockPane)], id: PaneId) -> Option<&DockPane> {
+    panes
+        .iter()
+        .find(|(pane, _)| *pane == id)
+        .map(|(_, pane)| pane)
+}
+
+/// Logs as an error, and fails a debug build, each callback the shell calls
+/// that no feature registered.
+fn check_callbacks(registry: &Registry) {
+    let missing = [
+        ("open intent", registry.open_intent().is_none()),
+        (
+            "agent tool buttons",
+            registry.agent_tool_buttons().is_none(),
+        ),
+        ("bottom tool", registry.bottom_tool().is_none()),
+        ("center tabs", registry.center_tabs_of().is_none()),
+        ("right tool", registry.right_tool().is_none()),
+        ("rail marks", registry.rail_marks().is_none()),
+    ];
+    for (callback, _) in missing.iter().filter(|(_, missing)| *missing) {
+        tracing::error!(callback, "no callback registered");
+        debug_assert!(false, "no callback registered: {callback}");
+    }
+    let (made, told) = (registry.watch_ids(), registry.news_ids());
+    let watches = [OPERATIONS_WATCH, RUNS_WATCH, ALERTS_WATCH, HOSTS_WATCH];
+    let missing = watches.iter().filter(|id| !made.contains(id));
+    let news = [RUNS_WATCH, OPERATIONS_WATCH];
+    let untold = news.iter().filter(|id| !told.contains(id));
+    for id in missing.chain(untold) {
+        tracing::error!(watch = id.0, "a watch or its news not registered");
+        debug_assert!(false, "a watch or its news not registered: {}", id.0);
+    }
+}
+
+/// The right-dock rail entry that opens the pane `pane`; a pane no entry
+/// opens is a mistake, logged as an error (and a failure in a debug build).
+fn rail_entry_of(pane: PaneId) -> Option<RailEntry> {
+    let entry = RailEntry::ALL
+        .iter()
+        .copied()
+        .chain(AgentTool::ALL.map(RailEntry::Agent))
+        .find(|entry| entry.pane() == pane);
+    if entry.is_none() {
+        tracing::error!(pane = pane.0, "no rail entry opens this pane");
+        debug_assert!(false, "no rail entry opens this pane: {}", pane.0);
+    }
+    entry
+}
+
 /// The panel of `entry`'s pane in `panels`.
 fn panel_of(panels: &[(RailEntry, PanelId)], entry: RailEntry) -> Option<PanelId> {
     panels
         .iter()
         .find(|(held, _)| *held == entry)
         .map(|(_, panel)| *panel)
+}
+
+/// What the rail draws of a plugin's tool: its ids, its accessible label,
+/// its icon, its dot and whether its pane is on screen.
+fn rail_tool(tool: RailToolVm) -> RailTool {
+    RailTool {
+        button_id: tool_button_id(&tool.id),
+        dot_id: tool_dot_id(&tool.id),
+        label: tool.accessible_label(),
+        mark: tool.mark,
+        selected: tool.selected,
+        icon: tool.icon,
+        id: tool.id,
+    }
 }
 
 /// The right dock's width for `preferred` beside the left pane `left` in
@@ -2079,18 +2248,19 @@ impl Render for Shell {
             }
         };
         let shell = cx.entity().downgrade();
-        let on_changes = {
+        let on_open = {
             let shell = cx.entity().downgrade();
-            move |window: &mut Window, cx: &mut App| {
-                tracing::debug!(source = "rail", "changes select");
-                let _ = shell.update(cx, |this, cx| this.select_changes(window, cx));
-            }
-        };
-        let on_alerts = {
-            let shell = cx.entity().downgrade();
-            move |window: &mut Window, cx: &mut App| {
-                tracing::debug!(source = "rail", "alerts select");
-                let _ = shell.update(cx, |this, cx| this.select_alerts(window, cx));
+            move |pane: PaneId, window: &mut Window, cx: &mut App| {
+                if pane == CHANGES_PANE {
+                    tracing::debug!(source = "rail", "changes select");
+                    let _ = shell.update(cx, |this, cx| this.select_changes(window, cx));
+                } else if pane == ALERTS_PANE {
+                    tracing::debug!(source = "rail", "alerts select");
+                    let _ = shell.update(cx, |this, cx| this.select_alerts(window, cx));
+                } else if let Some(entry) = RailEntry::parse(pane.0) {
+                    tracing::debug!(source = "rail", ?entry, "rail select");
+                    let _ = shell.update(cx, |this, cx| this.select_rail_entry(entry, window, cx));
+                }
             }
         };
         let on_tool = move |id: &str, window: &mut Window, cx: &mut App| {
@@ -2114,34 +2284,34 @@ impl Render for Shell {
             )
         };
         let has_active_tab = self.services.agents.read(cx).active_agent().is_some();
-        let annotating = self.annotator.is_some();
+        let annotating = self.overlay.is_some();
         let left_width = self.fitted_left_width(left_layout, window, cx);
         let native = self.services.appearance.read(cx).shared_native_theme();
         let rail_active = self.rail_active(cx);
         let shown = self.shown_tools(cx);
-        let (tools, awaiting, (open_alerts, alerts_tone)) = {
+        let marks = self
+            .registry
+            .rail_marks()
+            .map(|marks| marks(cx))
+            .unwrap_or_default();
+        let tools = {
             let plugins = self.services.plugins.read(cx);
-            let tools = rail_tools_from_plugins(
-                plugins.plugins(),
-                plugins.monitors(),
-                plugins.tool_icons(),
-                &shown,
-            );
-            let runs = plugins.action_runs();
-            let awaiting = if runs.known() { runs.awaiting() } else { 0 };
-            (tools, awaiting, open_not_muted(plugins.monitors()))
+            rail_tools(plugins.plugins(), &marks, plugins.tool_icons(), &shown)
+                .into_iter()
+                .map(rail_tool)
+                .collect::<Vec<_>>()
         };
         // Pure read: BottomPane views are materialized eagerly on show / plugin sync.
         let bottom_view: Option<AnyView> = if bottom.open && changes_shown {
-            Some(self.changes.clone().into())
+            self.bottom_view(CHANGES_PANE).map(|view| view.view.clone())
         } else if bottom.open && alerts_shown {
-            Some(self.alerts.clone().into())
+            self.bottom_view(ALERTS_PANE).map(|view| view.view.clone())
         } else {
             bottom
                 .open
                 .then(|| self.shown_bottom_tool(cx))
                 .flatten()
-                .and_then(|id| self.bottom_pane.read(cx).existing(&id).map(Into::into))
+                .and_then(|id| self.bottom_pane.read(cx).existing(&id))
         };
         let rem = window.rem_size();
         let main_row =
@@ -2167,7 +2337,7 @@ impl Render for Shell {
                             .flex_1()
                             .min_h_0()
                             .w_full()
-                            .child(self.left_pane.clone()),
+                            .children(self.left_pane.clone()),
                     ),
             )
             // Only an expanded pane resizes; a compact one is a fixed strip.
@@ -2200,20 +2370,26 @@ impl Render for Shell {
                     }),
             )
             .child(rail(
+                RailEntries {
+                    entries: self.registry.rail_entries(),
+                    shown: |pane| {
+                        if pane == CHANGES_PANE {
+                            changes_shown && bottom.open
+                        } else if pane == ALERTS_PANE {
+                            alerts_shown && bottom.open
+                        } else {
+                            rail_active.is_some_and(|entry| entry.pane() == pane)
+                        }
+                    },
+                    on_open,
+                    own_buttons: self
+                        .own_buttons
+                        .iter()
+                        .map(|(pane, button)| (*pane, button.view.clone().into_any_element()))
+                        .collect(),
+                },
                 rail_active,
                 (on_select, on_close),
-                self.hold_button.clone().into_any_element(),
-                ChangesButton {
-                    selected: changes_shown && bottom.open,
-                    awaiting,
-                },
-                on_changes,
-                AlertsButton {
-                    selected: alerts_shown && bottom.open,
-                    open: open_alerts,
-                    tone: alerts_tone,
-                },
-                on_alerts,
                 self.agent_tool_buttons(native.as_deref(), cx),
                 tools,
                 on_tool,
@@ -2262,8 +2438,8 @@ impl Render for Shell {
             .child(body)
             .child(status_bar(status_msg, native.as_deref(), cx))
             // Last, so it covers everything above.
-            .when_some(self.annotator.clone(), |this, annotator| {
-                this.child(div().absolute().inset_0().occlude().child(annotator))
+            .when_some(self.overlay(), |this, overlay| {
+                this.child(div().absolute().inset_0().occlude().child(overlay))
             })
     }
 }

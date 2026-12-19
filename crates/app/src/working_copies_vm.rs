@@ -1,42 +1,16 @@
 //! What the app says and sends of an agent's working copies of several repositories.
 
-use helmsmith_protocol::agent::{Isolation, Repo};
+use helmsmith_protocol::agent::Repo;
 use helmsmith_protocol::ids::RepoId;
-use helmsmith_protocol::intent::AgentDefaults;
 
-use crate::view_models::repo_title;
+use crate::desktop_model::words::repo_title;
+
+pub use crate::desktop_model::choices::gets_a_set;
+pub use crate::hosts_vm::{new_agents_get_a_set, META_HOLDS_A_COPY};
 
 /// The last line of New agent's chooser.
 pub const NEW_AGENTS_GET_A_SET: &str =
     "New agents get a working copy of every repository with source control on this runtime.";
-
-/// Under META's tag in Settings, Source repositories, while new agents get working copies.
-pub const META_HOLDS_A_COPY: &str = "Every agent's folder holds a working copy of it.";
-
-/// Whether a new agent gets a working copy of each repository, as the daemon decides it: its
-/// repository has source control, the isolation (`isolation`, else the default; a stored default
-/// of `folder` read as `worktree`, a chosen `folder` not) is a worktree, and the defaults are
-/// loaded. A sandbox does not change it: a worktree agent in Strands Box or Docker Sandboxes
-/// gets the set too.
-pub fn gets_a_set(
-    isolation: Option<Isolation>,
-    has_source_control: bool,
-    defaults: Option<&AgentDefaults>,
-) -> bool {
-    let Some(defaults) = defaults else {
-        return false;
-    };
-    let worktree = match isolation {
-        Some(chosen) => chosen == Isolation::Worktree,
-        None => defaults.isolation.default != Isolation::Container,
-    };
-    has_source_control && worktree
-}
-
-/// [`gets_a_set`] of a new agent made with the runtime's defaults in a repository with source control.
-pub fn new_agents_get_a_set(defaults: Option<&AgentDefaults>) -> bool {
-    gets_a_set(None, true, defaults)
-}
 
 /// The intent editor's list's label.
 pub const ALSO_WORKS_IN: &str = "Also works in";

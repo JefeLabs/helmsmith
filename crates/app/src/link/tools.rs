@@ -24,6 +24,7 @@ use helmsmith_protocol::plugin::{ItemsPage, PluginStatus, RecordLinks, ToolInfo,
 
 use super::{DaemonLink, IntentAnswer, LinkError, LIMITS_READ_TIMEOUT};
 use crate::model::Action;
+use crate::plugins_model::PluginsAction;
 
 /// Why a read at connect gave nothing: the limits status, the plugins or
 /// the tools.
@@ -55,7 +56,7 @@ impl ReadFailed {
 ///
 /// The seven calls about the runs of a plugin's actions tell the model
 /// nothing either: the caller dispatches
-/// [`Action::ActionRunsUpserted`](crate::model::Action::ActionRunsUpserted)
+/// [`ActionRunsAction::Upserted`](crate::action_runs::ActionRunsAction::Upserted)
 /// with the answer, and the daemon's `action_run_updated` event carries
 /// every change after it. A start is not idempotent: sent twice, it makes
 /// its runs twice, so a caller whose start got no answer looks at the runs
@@ -346,10 +347,10 @@ async fn within<T>(
     }
 }
 
-/// What the plugins and tools read at connect send: `Action::PluginsLoaded`
+/// What the plugins and tools read at connect send: [`PluginsAction::Loaded`]
 /// when both were read. The connect does not depend on them: when either
 /// read failed or did not answer in time, this is logged once and is
-/// `Action::PluginsUnknown`, so the UI drops what it kept from an earlier
+/// [`PluginsAction::Unknown`], so the UI drops what it kept from an earlier
 /// connection (a daemon that restarted since may have other plugins), and
 /// the link connects without them.
 pub(super) fn plugins_at_connect(
@@ -357,13 +358,13 @@ pub(super) fn plugins_at_connect(
     tools: Result<Vec<ToolInfo>, ReadFailed>,
 ) -> Action {
     match (plugins, tools) {
-        (Ok(plugins), Ok(tools)) => Action::PluginsLoaded { plugins, tools },
+        (Ok(plugins), Ok(tools)) => Action::feature(PluginsAction::Loaded { plugins, tools }),
         (Err(e), _) | (_, Err(e)) => {
             tracing::warn!(
                 "cannot read the plugins or their tools at connect, connecting without them: {}",
                 e.logged()
             );
-            Action::PluginsUnknown
+            Action::feature(PluginsAction::Unknown)
         }
     }
 }
@@ -402,9 +403,9 @@ pub(super) async fn reread(client: Client, known: bool, named: Vec<String>) -> R
 /// [`reread`]'s work over any reads, each given up on after `limit` on its own
 /// ([`within`]), so a slow one loses nothing of the others. While `known`: the
 /// `tools` and `status(id)` for each of `named`, all at once; the actions are
-/// `Action::ToolsLoaded` when the tools came, then one
-/// `Action::PluginFieldsRead` of the statuses that came. Otherwise
-/// `everything` (the plugins and the tools): `Action::PluginsLoaded`, `named`
+/// [`PluginsAction::ToolsLoaded`] when the tools came, then one
+/// [`PluginsAction::FieldsRead`] of the statuses that came. Otherwise
+/// `everything` (the plugins and the tools): [`PluginsAction::Loaded`], `named`
 /// left unread, since the load read them. A read that fails is logged at
 /// `debug` (the failure's code, or "no answer in") and sends nothing of its
 /// own: what the model holds stays.
@@ -430,17 +431,17 @@ where
     let (tools, answers) = tokio::join!(within(limit, tools), statuses);
     let mut actions = Vec::new();
     match tools {
-        Ok(tools) => actions.push(Action::ToolsLoaded(tools)),
+        Ok(tools) => actions.push(Action::feature(PluginsAction::ToolsLoaded(tools))),
         Err(e) => tracing::debug!("cannot read the tools after a plugin event: {}", e.logged()),
     }
     let (read, unread) = settle_statuses(named, answers);
     if !read.is_empty() {
-        actions.push(Action::PluginFieldsRead(read));
+        actions.push(Action::feature(PluginsAction::FieldsRead(read)));
     }
     Reread { actions, unread }
 }
 
-/// The plugins and the tools read together, as `Action::PluginsLoaded`;
+/// The plugins and the tools read together, as [`PluginsAction::Loaded`];
 /// nothing when either did not come.
 async fn reread_everything(
     limit: Duration,
@@ -448,7 +449,7 @@ async fn reread_everything(
 ) -> Reread {
     match within(limit, everything).await {
         Ok((plugins, tools)) => Reread {
-            actions: vec![Action::PluginsLoaded { plugins, tools }],
+            actions: vec![Action::feature(PluginsAction::Loaded { plugins, tools })],
             unread: Vec::new(),
         },
         Err(e) => {
@@ -560,17 +561,21 @@ mod tests {
     }
 
     fn short(action: &Action) -> String {
-        match action {
-            Action::PluginsLoaded { plugins, tools } => {
+        let message = match action {
+            Action::Feature(feature) => feature.message::<PluginsAction>(),
+            _ => None,
+        };
+        match message {
+            Some(PluginsAction::Loaded { plugins, tools }) => {
                 format!("plugins {}, tools {}", plugins.len(), tools.len())
             }
-            Action::PluginsUnknown => "unknown".to_owned(),
-            Action::ToolsLoaded(tools) => format!("tools {}", tools.len()),
-            Action::PluginFieldsRead(statuses) => {
+            Some(PluginsAction::Unknown) => "unknown".to_owned(),
+            Some(PluginsAction::ToolsLoaded(tools)) => format!("tools {}", tools.len()),
+            Some(PluginsAction::FieldsRead(statuses)) => {
                 let ids: Vec<&str> = statuses.iter().map(|s| s.id.as_str()).collect();
                 format!("fields {}", ids.join(","))
             }
-            other => panic!("unexpected {other:?}"),
+            None => panic!("unexpected {action:?}"),
         }
     }
 

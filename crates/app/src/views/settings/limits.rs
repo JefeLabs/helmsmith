@@ -15,9 +15,9 @@ use gpui_kit::{
     WeakEntity, Window,
 };
 use helmsmith_protocol::intent::AgentDefaults;
-use helmsmith_protocol::limits::Limits;
+use helmsmith_protocol::limits::{Limits, LimitsStatus};
 
-use super::agent_defaults::{menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL};
+use super::kit::{menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL};
 use super::radio_group::{caption, Paint};
 use crate::intent_vm::intent_error_text;
 use crate::limits_vm::{
@@ -25,7 +25,8 @@ use crate::limits_vm::{
     PLAN_NOTE_CHECK_LABEL,
 };
 use crate::model::Connection;
-use crate::shell_state::{AppearanceState, ConnectionEvent, ConnectionState, IntentsState};
+use crate::registry::Read;
+use crate::shell_state::{AppearanceState, ConnectionEvent, ConnectionState};
 use crate::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 
@@ -60,9 +61,12 @@ fn limit_group_id(field: LimitField) -> ElementId {
     ElementId::Name(format!("{}-group", field.id()).into())
 }
 
-pub(super) struct LimitsSection {
+pub struct LimitsSection {
     appearance: Entity<AppearanceState>,
-    intents: Entity<IntentsState>,
+    /// The runtime's limits status.
+    status: Read<LimitsStatus>,
+    /// The runtime's agent defaults, which hold the limits.
+    defaults: Read<AgentDefaults>,
     connection: Entity<ConnectionState>,
     coordinator: Entity<DefaultsCoordinator>,
     /// A plan note's Check again, while its call is in flight.
@@ -74,24 +78,25 @@ pub(super) struct LimitsSection {
 }
 
 impl LimitsSection {
-    pub(super) fn new(
+    pub fn new(
         appearance: Entity<AppearanceState>,
-        intents: Entity<IntentsState>,
+        (status, defaults): (Read<LimitsStatus>, Read<AgentDefaults>),
         connection: Entity<ConnectionState>,
         coordinator: Entity<DefaultsCoordinator>,
         cx: &mut Context<Self>,
     ) -> Self {
         let subscriptions = vec![
             cx.observe(&appearance, |_, _, cx| cx.notify()),
-            cx.observe(&intents, |this, intents, cx| {
+            status.observe(cx, |this, cx| {
                 // A Check again's failure is said under the notes it was
                 // pressed beside: once none is in the status, it goes, so a
                 // note that comes back has no stale failure under it.
-                if !has_plan_note(intents.read(cx)) {
+                if !has_plan_note(this.status.get(cx)) {
                     this.check_error = None;
                 }
                 cx.notify();
             }),
+            defaults.observe(cx, |_, cx| cx.notify()),
             cx.observe(&connection, |_, _, cx| cx.notify()),
             cx.observe(&coordinator, |_, _, cx| cx.notify()),
             cx.subscribe(&connection, |this, _, event: &ConnectionEvent, cx| {
@@ -102,7 +107,8 @@ impl LimitsSection {
         ];
         Self {
             appearance,
-            intents,
+            status,
+            defaults,
             connection,
             coordinator,
             slot: CommandSlot::new(),
@@ -143,7 +149,7 @@ impl LimitsSection {
             cx,
             |this, (), outcome, _, cx| {
                 // A failure that ends after its note left is not kept.
-                let noted = has_plan_note(this.intents.read(cx));
+                let noted = has_plan_note(this.status.get(cx));
                 this.check_error = check_failure(&outcome).filter(|_| noted);
                 cx.notify();
             },
@@ -219,11 +225,9 @@ impl LimitsSection {
     }
 }
 
-/// Whether the limits status `intents` has holds a plan note.
-fn has_plan_note(intents: &IntentsState) -> bool {
-    intents
-        .limits()
-        .is_some_and(|status| !status.plan_notes.is_empty())
+/// Whether the limits status `status` holds a plan note.
+fn has_plan_note(status: Option<&LimitsStatus>) -> bool {
+    status.is_some_and(|status| !status.plan_notes.is_empty())
 }
 
 /// What a plan note's Check again keeps of its end: nothing once it
@@ -248,12 +252,12 @@ fn check_failure<T>(outcome: &CommandOutcome<T>) -> Option<String> {
 impl Render for LimitsSection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let paint = Paint::new(self.appearance.read(cx).native_theme(), cx);
-        let intents = self.intents.read(cx);
         let conn = self.connection.read(cx);
-        let limits = intents
-            .agent_defaults()
+        let limits = self
+            .defaults
+            .get(cx)
             .map(|defaults| defaults.limits.clone().without_zeros());
-        let now = match (conn.connection(), intents.limits()) {
+        let now = match (conn.connection(), self.status.get(cx)) {
             (Connection::Connected, Some(status)) => Some(now_lines(
                 status,
                 &limits.clone().unwrap_or_default(),

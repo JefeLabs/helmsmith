@@ -8,8 +8,8 @@
 //! newest first) are read by every read from a connect until they answer;
 //! after that, until the connection drops, a read leaves them out. The watch
 //! numbers its reads from 1: a read begins with
-//! `Action::OperationsReadStarted`, and when every list has answered or been
-//! given up, one `Action::OperationsRead` with the same number carries each
+//! `OperationsAction::ReadStarted`, and when every list has answered or been
+//! given up, one `OperationsAction::Read` with the same number carries each
 //! list that answered and `None` for the rest, so a list a read could not
 //! get is unknown, never empty (the calls a read did not get stay as held).
 //!
@@ -30,11 +30,11 @@
 //! read follows it. A follow-up's note follows the runtime's agent defaults,
 //! which the daemon publishes no event for: when the defaults read change
 //! from one record to a different one, the watch marks the follow-ups to be
-//! read again (`Action::FollowUpsStale`, which leaves the operations
+//! read again (`OperationsAction::FollowUpsStale`, which leaves the operations
 //! current). The defaults' first read marks nothing.
 //!
 //! When the connection drops, the reads in flight are given up, the watch is
-//! idle and it marks the model stale (`Action::OperationsStale`): what the
+//! idle and it marks the model stale (`OperationsAction::Stale`): what the
 //! model holds stays, but not current, and only the next connect's read,
 //! begun after the mark, makes it current again. A reconnect replays no
 //! event published while the app was away, and while disconnected the watch
@@ -79,7 +79,7 @@ use crate::call_vm::{
 };
 use crate::link::LinkError;
 use crate::model::{Action, Connection};
-use crate::operations::OperationsRead;
+use crate::operations::{OperationsAction, OperationsRead};
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{command_error_text, DAEMON_SILENT_TEXT};
@@ -154,10 +154,10 @@ pub struct OperationsWatch {
 impl OperationsWatch {
     /// Watches `services.connection`, `services.plugins` and the agent
     /// defaults, and reads at once when it is connected.
-    pub(crate) fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
+    pub fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
         let connected = services.connection.read(cx).connection() == Connection::Connected;
         let told = services.plugins.read(cx).operations().last_serial();
-        let defaults = services.intents.read(cx).agent_defaults().cloned();
+        let defaults = services.agents.read(cx).agent_defaults().cloned();
         let subscriptions = vec![
             cx.subscribe(
                 &services.connection,
@@ -167,7 +167,7 @@ impl OperationsWatch {
                 },
             ),
             cx.observe(&services.plugins, |this, _, cx| this.wake(cx)),
-            cx.observe(&services.intents, |this, _, cx| this.defaults_changed(cx)),
+            cx.observe(&services.agents, |this, _, cx| this.defaults_changed(cx)),
         ];
         let mut watch = Self {
             defaults,
@@ -195,7 +195,7 @@ impl OperationsWatch {
     /// again (the operations stay current). Their first read marks nothing,
     /// and while they are not read the last ones read are kept.
     fn defaults_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(now) = self.services.intents.read(cx).agent_defaults().cloned() else {
+        let Some(now) = self.services.agents.read(cx).agent_defaults().cloned() else {
             return;
         };
         let Some(before) = self.defaults.replace(now.clone()) else {
@@ -203,7 +203,11 @@ impl OperationsWatch {
         };
         if before != now {
             tracing::debug!("the agent defaults changed; the follow-ups are read again");
-            ShellDispatcher::dispatch(&self.services, Action::FollowUpsStale, cx);
+            ShellDispatcher::dispatch(
+                &self.services,
+                Action::feature(OperationsAction::FollowUpsStale),
+                cx,
+            );
         }
     }
 
@@ -220,7 +224,7 @@ impl OperationsWatch {
     /// Follows the model's news: while the operations are not known, what is
     /// untold is dropped; untold news starts the one timer that tells it in
     /// `window` when [`TELL_WINDOW`] ends.
-    pub(crate) fn tell_news(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn tell_news(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (known, last) = {
             let operations = self.services.plugins.read(cx).operations();
             (operations.known(), operations.last_serial())
@@ -347,7 +351,11 @@ impl OperationsWatch {
         self.number += 1;
         let number = self.number;
         self.read = OperationsReadState::Reading;
-        ShellDispatcher::dispatch(&self.services, Action::OperationsReadStarted(number), cx);
+        ShellDispatcher::dispatch(
+            &self.services,
+            Action::feature(OperationsAction::ReadStarted(number)),
+            cx,
+        );
         tracing::debug!(calls = with_calls, "reading the prompt-based operations");
         self.task = Some(cx.spawn(async move |this, cx| {
             let (operations, follow_ups, caps, calls) = reads.await;
@@ -405,7 +413,7 @@ impl OperationsWatch {
         self.calls_due = true;
         self.read = OperationsReadState::Idle;
         self.caps_failure = None;
-        ShellDispatcher::dispatch(&self.services, Action::OperationsStale, cx);
+        ShellDispatcher::dispatch(&self.services, Action::feature(OperationsAction::Stale), cx);
         cx.notify();
     }
 
@@ -445,7 +453,11 @@ impl OperationsWatch {
             calls,
             failure,
         };
-        ShellDispatcher::dispatch(&self.services, Action::OperationsRead(read), cx);
+        ShellDispatcher::dispatch(
+            &self.services,
+            Action::feature(OperationsAction::Read(read)),
+            cx,
+        );
         cx.notify();
         self.wake(cx);
     }

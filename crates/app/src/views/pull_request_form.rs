@@ -33,6 +33,7 @@ use helmsmith_protocol::action::ActionBatch;
 use helmsmith_protocol::hosts::PullRequestDraft;
 use helmsmith_protocol::ids::AgentId;
 
+use crate::action_runs::ActionRunsAction;
 use crate::actions_vm::{FORM_CANCEL_LABEL, REVIEW_PLAN_LABEL, START_SILENT_TEXT};
 use crate::model::{Action, Connection};
 use crate::pull_request_vm::{first_line_for, form_entries, form_fields, open_request, FORM_TITLE};
@@ -227,7 +228,7 @@ impl PullRequestForm {
                 let first = batch.runs.first().map(|run| run.id);
                 ShellDispatcher::dispatch(
                     &self.services,
-                    Action::ActionRunsUpserted(batch.runs),
+                    Action::feature(ActionRunsAction::Upserted(batch.runs)),
                     cx,
                 );
                 // The sheet is the decision, also when the run already failed its plan: it

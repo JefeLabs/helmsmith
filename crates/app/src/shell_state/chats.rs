@@ -37,9 +37,8 @@ use helmsmith_protocol::agent::{
 };
 use helmsmith_protocol::ids::AgentId;
 
-use super::domains::{
-    ConnectionEvent, ConnectionState, WorkspaceAgentsEvent, WorkspaceAgentsState,
-};
+use super::agents::{WorkspaceAgentsEvent, WorkspaceAgentsState};
+use super::domains::{ConnectionEvent, ConnectionState};
 use crate::chat_vm::{
     given_back, opening_mode, send_allowed, Settled, Transcript, GO_AHEAD_TEXT, LOST, NO_ANSWER,
     STILL_WORKING,

@@ -12,8 +12,6 @@ use gpui_kit::component::dock::{
 use gpui_kit::{px, App, Axis, Pixels, Size};
 use helmsmith_protocol::ids::AgentId;
 
-use crate::views::chat_panel::{chat_agent_in, ChatPanel};
-
 /// How far past its room a split's saved sizes may add up and still be kept: what measuring a
 /// split in floating point leaves over.
 const SIZES_SLACK: Pixels = px(1.);
@@ -24,9 +22,17 @@ pub(crate) enum TabKind {
     Chat,
 }
 
-/// The kind of tab a panel saved under `panel_name` is, when the app has a builder for it.
-pub(crate) fn tab_kind(panel_name: &str) -> Option<TabKind> {
-    (panel_name == ChatPanel::NAME).then_some(TabKind::Chat)
+/// What the tabs' area knows of the tab a feature registers: the name its panel saves itself
+/// under, and how its agent is read back from what it saved.
+#[derive(Clone, Copy)]
+pub struct TabKindInfo {
+    pub name: &'static str,
+    pub agent_in: fn(&PanelInfo) -> Option<AgentId>,
+}
+
+/// The kind of tab a panel saved under `panel_name` is, when `info` names it.
+fn tab_kind(info: &TabKindInfo, panel_name: &str) -> Option<TabKind> {
+    (panel_name == info.name).then_some(TabKind::Chat)
 }
 
 /// A saved arrangement, pruned to what can come back.
@@ -45,19 +51,21 @@ pub(crate) enum SavedNode {
     },
 }
 
-/// The saved tree `state` pruned to what can come back: a tab whose kind has a builder and
+/// The saved tree `state` pruned to what can come back: a tab of the `kind` the tabs are and
 /// whose agent is `present`, at the first place the agent is named, depth first. A group left
 /// with no tab goes, as does a split left with none, and a split left with one is that one. A
 /// group shows its saved tab when it is kept, else the nearest kept tab before it, else its
 /// first.
-pub(crate) fn prune_saved(
+pub(crate) fn prune_saved_in(
+    kind: &TabKindInfo,
     state: &PanelState,
     present: &dyn Fn(AgentId) -> bool,
 ) -> Option<SavedNode> {
-    prune(state, present, &mut HashSet::new())
+    prune(kind, state, present, &mut HashSet::new())
 }
 
 fn prune(
+    kind: &TabKindInfo,
     state: &PanelState,
     present: &dyn Fn(AgentId) -> bool,
     seen: &mut HashSet<AgentId>,
@@ -65,10 +73,10 @@ fn prune(
     match &state.info {
         PanelInfo::Stack { sizes, .. } => {
             let axis = state.info.axis()?;
-            prune_split(axis, &state.children, sizes, present, seen)
+            prune_split(kind, axis, &state.children, sizes, present, seen)
         }
         PanelInfo::Tabs { active_index } => {
-            prune_group(&state.children, *active_index, present, seen)
+            prune_group(kind, &state.children, *active_index, present, seen)
         }
         // A tab where a group belongs is not what the tabs' area saves.
         PanelInfo::Panel(_) => None,
@@ -76,6 +84,7 @@ fn prune(
 }
 
 fn prune_split(
+    kind: &TabKindInfo,
     axis: Axis,
     children: &[PanelState],
     sizes: &[Pixels],
@@ -85,7 +94,7 @@ fn prune_split(
     let mut kept = Vec::new();
     let mut kept_sizes = Vec::new();
     for (ix, child) in children.iter().enumerate() {
-        if let Some(node) = prune(child, present, seen) {
+        if let Some(node) = prune(kind, child, present, seen) {
             kept.push(node);
             // A size of 0 or less is the toolkit's "no size".
             kept_sizes.push(sizes.get(ix).copied().filter(|size| *size > Pixels::ZERO));
@@ -102,6 +111,7 @@ fn prune_split(
 }
 
 fn prune_group(
+    kind: &TabKindInfo,
     children: &[PanelState],
     active: usize,
     present: &dyn Fn(AgentId) -> bool,
@@ -110,7 +120,7 @@ fn prune_group(
     let mut tabs = Vec::new();
     let mut shown = 0;
     for (ix, child) in children.iter().enumerate() {
-        let Some(tab) = kept_tab(child, present, seen) else {
+        let Some(tab) = kept_tab(kind, child, present, seen) else {
             continue;
         };
         if ix <= active {
@@ -124,13 +134,14 @@ fn prune_group(
 /// The kind and agent of the saved tab `leaf`, when it comes back. Its kind is told by its
 /// name alone; its agent is then read as that kind saves it.
 fn kept_tab(
+    info: &TabKindInfo,
     leaf: &PanelState,
     present: &dyn Fn(AgentId) -> bool,
     seen: &mut HashSet<AgentId>,
 ) -> Option<(TabKind, AgentId)> {
-    let kind = tab_kind(&leaf.panel_name)?;
+    let kind = tab_kind(info, &leaf.panel_name)?;
     let agent = match kind {
-        TabKind::Chat => chat_agent_in(&leaf.info),
+        TabKind::Chat => (info.agent_in)(&leaf.info),
     };
     let agent = agent.filter(|agent| present(*agent))?;
     seen.insert(agent).then_some((kind, agent))
@@ -486,8 +497,20 @@ mod saved_tests {
     use helmsmith_protocol::ids::AgentId;
     use serde_json::{json, Value};
 
-    use super::{first_shown, fitted, fitting_sizes, prune_saved, saved_tabs, SavedNode, TabKind};
-    use crate::views::chat_panel::ChatPanel;
+    use super::{
+        first_shown, fitted, fitting_sizes, prune_saved_in, saved_tabs, SavedNode, TabKind,
+        TabKindInfo,
+    };
+    use crate::views::chat_panel::{chat_agent_in, ChatPanel};
+
+    /// The saved tree pruned as the app prunes it, its tabs the chats'.
+    fn prune_saved(state: &PanelState, present: &dyn Fn(AgentId) -> bool) -> Option<SavedNode> {
+        let chat = TabKindInfo {
+            name: ChatPanel::NAME,
+            agent_in: chat_agent_in,
+        };
+        prune_saved_in(&chat, state, present)
+    }
 
     fn leaf(name: &str, info: Value) -> PanelState {
         let mut state = PanelState::new(name);

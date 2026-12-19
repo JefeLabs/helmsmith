@@ -1,4 +1,4 @@
-//! What "Check the machine" found there ([`MachineCheck`]): what
+//! What "Check the machine" found there ([`MachineCheck`](super::MachineCheck)): what
 //! [`super::MACHINE_SCRIPT`] and [`super::TOOLS_SCRIPT`] print, read.
 //!
 //! What the other machine prints is its own text, never trusted: a login
@@ -10,12 +10,12 @@
 //! alone, else not known. An error says what was wrong, never what was
 //! answered.
 
-use std::fmt;
-
 use helmsmith_protocol::text;
 
-use super::check::{parse_check, CheckReport};
-use super::error::RemoteError;
+use super::check::parse_check;
+use super::contract::{
+    BinFolder, BinOthers, CheckReport, Machine, RemoteError, Tool, ToolFound, Tools,
+};
 
 /// The line the machine check prints before its own keys, after the
 /// check's.
@@ -35,246 +35,6 @@ const VERSION_CHARS: usize = 200;
 const BIN_OTHER_CHARS: usize = 64;
 /// The most names of entries of `bin` that are not SmithAgents' own kept.
 const BIN_OTHERS_KEPT: usize = 5;
-
-/// What "Check the machine" found. Nothing in it is a secret but
-/// `check.running`'s lockfile, whose Debug hides the token and the
-/// fingerprint. Its `Debug` carries no tool's path ([`ToolFound`]), but it
-/// does carry that machine's own words as they came: the check's `home`
-/// and `user_home` (folders there), its `os` and `arch`, the names of
-/// entries of `bin` ([`BinOthers`]), and an error's line: it is for a
-/// test's failure, never for a log.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MachineCheck {
-    /// The link's check, as Remote::check answers it: the machine, the daemon there, the one
-    /// running.
-    pub check: CheckReport,
-    pub machine: Machine,
-    /// The tools' call; its failure leaves the rest.
-    pub tools: Result<Tools, RemoteError>,
-    /// A command on a connection of its own (ControlMaster=no, ControlPath=none), as the
-    /// port-forward signs in.
-    pub own_connection: Result<(), RemoteError>,
-}
-
-/// What the machine itself has, as [`super::MACHINE_SCRIPT`] read it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Machine {
-    /// $SHELL there (text::line, 200); None when empty.
-    pub login_shell: Option<String>,
-    pub tar: bool,
-    /// The daemon home exists there.
-    pub home_exists: bool,
-    /// What `bin` in the daemon home is there (`bin=`); None where it was not read (an answer
-    /// without the line, or with another word). Only [`BinFolder::NotOurs`] stops a copy.
-    pub bin: Option<BinFolder>,
-    /// `test -w` of the home, or of the nearest folder above it that exists; None: none was
-    /// found.
-    pub writable: Option<bool>,
-    /// Free bytes where the home is or would be (df -Pk); None when not read.
-    pub free_bytes: Option<u64>,
-    /// The machine has a usable `timeout` (Task 4's test). Without one, logind and the user
-    /// manager are not asked (the three readings below are None), and the start launches the
-    /// daemon inside the session.
-    pub usable_timeout: bool,
-    /// logind's KillUserProcesses (b true / b false); None where it cannot be read or is not
-    /// asked. logind's KillExcludeUsers (root by default) and KillOnlyUsers also decide, and are
-    /// not read, so this reading errs towards "ends them".
-    pub ends_processes_at_logout: Option<bool>,
-    /// This user's Linger (`lingers!`); None where it cannot be read or is not asked.
-    pub lingers: Option<bool>,
-    /// The user's own service manager answers (busctl --user, the systemd Manager's Version);
-    /// asked only when the user lingers (and logind answered both of its questions), else None.
-    pub user_manager: Option<bool>,
-    /// Something listens on the daemon's HTTPS port (/proc/net/tcp and tcp6, state 0A); None
-    /// where it cannot be read, or the runtime has no HTTPS.
-    pub port_listening: Option<bool>,
-    /// What `bin` holds that is not SmithAgents' own, read when `bin` is a real folder there
-    /// that is not a link, can be listed and is not SmithAgents' own (`BinFolder::NotOurs`);
-    /// None otherwise, or when the answer had no such lines.
-    pub bin_others: Option<BinOthers>,
-    /// Whether what is mounted in the daemon's folder there can be told at all (`mounts=`): by
-    /// its mount table, else `df`, else `stat`. False only for `mounts=unknown`: a copy would
-    /// then be refused, so the run stops before it (`RemoteError::CannotTellMounts`). An answer
-    /// without the line (an older script's) reads as true.
-    pub mounts_known: bool,
-}
-
-impl Machine {
-    /// What a `bin` that is not SmithAgents' own stops a copy with: `StrayInBin` when it holds the
-    /// daemon's program (decision 95: the owner removes the others there), else `ForeignBin`;
-    /// None for any other `bin`.
-    pub fn bin_refusal(&self) -> Option<RemoteError> {
-        if self.bin != Some(BinFolder::NotOurs) {
-            return None;
-        }
-        Some(match &self.bin_others {
-            Some(others) if others.has_daemon => RemoteError::StrayInBin {
-                names: others.names.clone(),
-                count: others.count,
-            },
-            _ => RemoteError::ForeignBin,
-        })
-    }
-}
-
-/// The entries of a `bin` there that are not SmithAgents' own (`bin_daemon=`, `bin_others=` and
-/// `bin_other=`). Its `Debug` carries the other machine's names: it is for a test's failure,
-/// never for a log.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BinOthers {
-    /// `bin/smithagentsd` is a plain file there, not a link.
-    pub has_daemon: bool,
-    /// Up to five entries that are not SmithAgents' own, in the order the shell listed them,
-    /// each `text::line(name, 64)`, those with nothing left dropped: the other machine's words,
-    /// shown in a sentence only and never logged.
-    pub names: Vec<String>,
-    /// How many such entries there are in all (digits alone; else the names' count), never
-    /// fewer than the names.
-    pub count: u64,
-}
-
-/// What `bin` in the daemon home is, as [`super::MACHINE_SCRIPT`] read it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BinFolder {
-    /// Nothing is there (`bin=none`).
-    Absent,
-    /// A folder that is SmithAgents' own (`bin=ours`): a real folder, not a link, that could be
-    /// listed and is empty or holds, hidden entries included, nothing but the daemon's program as
-    /// a plain file that is not a link and the plugins' folder as a folder that is not a link,
-    /// with nothing mounted at it or anywhere below it, as the first of these that can tell says:
-    /// the mount table there, else `df -P` of it and of each folder in it (the file system and
-    /// the mount point), else `stat`'s device numbers. The kind counts, not only the name: a
-    /// folder or a link named as the program, a file or a link named as the plugins' folder, is
-    /// not. An install may replace it.
-    Ours,
-    /// Anything else (`bin=other`): a folder that holds other files (the `bin` of `~/.local` or
-    /// `/usr/local`), a hidden one included, or an entry of another kind than its name says, a
-    /// folder with something mounted at it or below it (another file system, or a folder of the
-    /// same one bound there), or one where nothing can tell, a folder that cannot be listed or
-    /// whose `ls -A` lists another number of entries than the shell saw, a link, a file. No copy
-    /// or activation touches it: an upgrade would remove what is mounted there with `bin.old`.
-    /// A mount, and a listing that does not agree, name nothing (`ForeignBin`, whose sentence
-    /// says to choose another folder: removing a mount point's contents is the harm this
-    /// prevents).
-    NotOurs,
-}
-
-/// A program the tools' check looks for there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tool {
-    Git,
-    Mise,
-    ClaudeCode,
-    Agy,
-    Codex,
-}
-
-impl Tool {
-    /// Every tool, in the order the check asks for them and a line names
-    /// them.
-    pub const ALL: [Tool; 5] = [
-        Tool::Git,
-        Tool::Mise,
-        Tool::ClaudeCode,
-        Tool::Agy,
-        Tool::Codex,
-    ];
-    /// The agent programs: Claude Code, agy and Codex.
-    pub const AGENT_PROGRAMS: [Tool; 3] = [Tool::ClaudeCode, Tool::Agy, Tool::Codex];
-
-    /// The command's name, as the check looks it up: "git", "mise",
-    /// "claude", "agy", "codex".
-    pub fn command(self) -> &'static str {
-        match self {
-            Tool::Git => "git",
-            Tool::Mise => "mise",
-            Tool::ClaudeCode => "claude",
-            Tool::Agy => "agy",
-            Tool::Codex => "codex",
-        }
-    }
-
-    /// Its name as shown: "git", "mise", "Claude Code", "agy", "Codex".
-    pub fn shown(self) -> &'static str {
-        match self {
-            Tool::Git => "git",
-            Tool::Mise => "mise",
-            Tool::ClaudeCode => "Claude Code",
-            Tool::Agy => "agy",
-            Tool::Codex => "Codex",
-        }
-    }
-}
-
-/// A tool found there. Its `Debug` leaves out `path` (as `SshOutput`'s leaves out stdout), so
-/// anything that prints a MachineCheck's Debug carries no tool's path; it does carry the check's
-/// folders (see [`MachineCheck`]).
-#[derive(Clone, PartialEq, Eq)]
-pub struct ToolFound {
-    /// Where command -v found it under the login shell's PATH (text::line, 1024): never shown or
-    /// logged here.
-    pub path: String,
-    /// The first line its --version printed (text::line, 200), when that bounded call exited 0
-    /// (decision 13: 5 s by `timeout -k 1 5`, else the `perl` watch of its process group, else
-    /// the call's own limit); None: nothing, a failure, or one ended by its limit.
-    pub version_line: Option<String>,
-}
-
-impl ToolFound {
-    /// The first word of the line that starts with a digit and holds a ".", without a trailing
-    /// ")" or ","; else the whole line: "2.1.332 (Claude Code)" is "2.1.332", "git version 2.43.0"
-    /// "2.43.0", "codex-cli 0.151.0" "0.151.0".
-    pub fn version(&self) -> Option<&str> {
-        let line = self.version_line.as_deref()?;
-        let word = line
-            .split_whitespace()
-            .find(|word| word.starts_with(|c: char| c.is_ascii_digit()) && word.contains('.'));
-        Some(word.map_or(line, |word| word.trim_end_matches([')', ','])))
-    }
-}
-
-impl fmt::Debug for ToolFound {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ToolFound")
-            .field("version_line", &self.version_line)
-            .finish_non_exhaustive()
-    }
-}
-
-/// The tools found there, one of each [`Tool`] at most.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Tools {
-    git: Option<ToolFound>,
-    mise: Option<ToolFound>,
-    claude_code: Option<ToolFound>,
-    agy: Option<ToolFound>,
-    codex: Option<ToolFound>,
-}
-
-impl Tools {
-    pub fn get(&self, tool: Tool) -> Option<&ToolFound> {
-        match tool {
-            Tool::Git => self.git.as_ref(),
-            Tool::Mise => self.mise.as_ref(),
-            Tool::ClaudeCode => self.claude_code.as_ref(),
-            Tool::Agy => self.agy.as_ref(),
-            Tool::Codex => self.codex.as_ref(),
-        }
-    }
-
-    /// These tools, with `tool` found as `found`.
-    pub fn with(mut self, tool: Tool, found: ToolFound) -> Tools {
-        let slot = match tool {
-            Tool::Git => &mut self.git,
-            Tool::Mise => &mut self.mise,
-            Tool::ClaudeCode => &mut self.claude_code,
-            Tool::Agy => &mut self.agy,
-            Tool::Codex => &mut self.codex,
-        };
-        *slot = Some(found);
-        self
-    }
-}
 
 /// What [`super::MACHINE_SCRIPT`] printed: the check, as [`parse_check`]
 /// reads it (NoCheck, BadAnswer), and the machine's own lines, those after
@@ -517,7 +277,7 @@ impl<'a> Keys<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::remote::DaemonFound;
+    use crate::remote::{DaemonFound, MachineCheck};
 
     /// A machine check's answer as the script prints it: a login script's
     /// noise, the link's check, the machine's marker, then `lines`.

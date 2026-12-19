@@ -16,7 +16,7 @@ use chrono::{DateTime, FixedOffset};
 use gpui_kit::{App, AppContext as _, Context, EventEmitter, Pixels};
 use helmsmith_center_host::{CenterTabHost, PixelRect, TabId};
 use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
-use helmsmith_protocol::plugin::{PluginState, ResourceItem};
+use helmsmith_protocol::plugin::ResourceItem;
 use helmsmith_theme::native::NativeTheme;
 use helmsmith_theme::state::{AppearanceSettings, ThemeState};
 use helmsmith_theme::tokens::{Appearance, ThemeSet};
@@ -25,16 +25,16 @@ use tokio::sync::mpsc;
 
 use crate::app_state::{AppState, AppStateKey, AppStateStore};
 use crate::appearance::AppearanceRuntime;
+use crate::desktop_model::times::LocalZone;
 use crate::layout_store::{LeftPaneLayout, MAX_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WIDTH};
-use crate::limits_vm::{runtime_info, LocalZone, RuntimeInfoVm};
 use crate::link::{
     AgentCommands, DaemonLink, FeedbackCommands, HostCommands, IntentCommands, LinkFailure,
     MonitorCommands, OperationCommands, ProgramCommands, SandboxCommands, SecretCommands,
     SignInCommands, ToolCommands, VocabularyCommands,
 };
 use crate::model::{Action, Connection, ShellModel};
-use crate::operations::OperationsModel;
 use crate::persistence::PersistenceWorker;
+use crate::registry::Slots;
 use crate::tool_icons::IconCache;
 use crate::tools_vm::{placement, Placement};
 use crate::update::{UpdateState, Updater};
@@ -46,12 +46,11 @@ use crate::views::rail::RailEntry;
 use crate::workspace_vm::THIS_COMPUTER_IN_SENTENCE;
 use crate::workspaces::BUILT_IN_NAME;
 
-use super::chats::ChatsState;
 use super::domains::{
-    AppStateHolder, AppearanceState, ChromeState, ConnectionState, FacadeGuard, HostsState,
-    IntentsState, PluginsState, SecretsState, SharedHooks, ShellDispatcher, ShellServices,
-    SignInsState, WorkspaceAgentsState, WorkspaceMeta,
+    AppStateHolder, AppearanceState, ChromeState, ConnectionState, FacadeGuard, SharedHooks,
+    ShellDispatcher, ShellServices, WorkspaceMeta,
 };
+use super::features::{chats_state, feature_states, FeatureStates};
 use super::{Clock, LinkFailureSource, RightView, SelectedRecord};
 
 /// What `ShellState` tells the shell (legacy event surface preserved for tests).
@@ -123,6 +122,7 @@ impl ShellState {
     ) -> Self {
         Self::new_with_persistence(
             model,
+            Vec::new(),
             appearance,
             link,
             left_pane,
@@ -133,9 +133,13 @@ impl ShellState {
         )
     }
 
+    /// The state of a shell that starts from `model`, then from `actions`:
+    /// they are held, whole, until the shell installs its routes and its
+    /// subscribers ([`ShellDispatcher::install_routes`]).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_with_persistence(
-        model: ShellModel,
+        mut model: ShellModel,
+        actions: Vec<Action>,
         appearance: AppearanceRuntime,
         link: Option<(DaemonLink, mpsc::Receiver<Action>)>,
         left_pane: LeftPaneLayout,
@@ -171,14 +175,14 @@ impl ShellState {
         let appearance_entity = cx.new(|cx| AppearanceState::new(appearance, hooks.clone(), cx));
         let theme_state = appearance_entity.read(cx).theme_state().clone();
         let native_theme = appearance_entity.read(cx).shared_native_theme();
-        let agents = cx.new(|_| {
-            WorkspaceAgentsState::new(theme_state.clone(), app_state_holder.clone(), hooks.clone())
-        });
-        let intents = cx.new(|_| IntentsState::new());
-        let plugins = cx.new(|_| PluginsState::new(hooks.clone()));
-        let secrets = cx.new(|_| SecretsState::new());
-        let sign_ins = cx.new(|_| SignInsState::new());
-        let hosts = cx.new(|_| HostsState::new());
+        let FeatureStates {
+            agents,
+            intents,
+            plugins,
+            secrets,
+            sign_ins,
+            hosts,
+        } = feature_states(theme_state.clone(), app_state_holder.clone(), &hooks, cx);
         let chrome =
             cx.new(|_| ChromeState::new(left_pane, app_state_holder.clone(), hooks.clone()));
         let command_host = cx.new(|_| ShellCommandHost::new());
@@ -199,11 +203,10 @@ impl ShellState {
         connection.update(cx, |conn, _| conn.seed_from_model(&model));
         agents.update(cx, |a, _| a.seed_from_model(&model));
         intents.update(cx, |i, _| i.seed_from_model(&model));
-        plugins.update(cx, |p, _| p.seed_from_model(&model));
         secrets.update(cx, |s, _| s.seed_from_model(&model));
         sign_ins.update(cx, |s, _| s.seed_from_model(&model));
         hosts.update(cx, |h, _| h.seed_from_model(&model));
-        let chats = cx.new(|cx| ChatsState::new(&connection, &agents, cx));
+        let chats = chats_state(&connection, &agents, cx);
 
         let services = ShellServices {
             meta,
@@ -219,9 +222,20 @@ impl ShellState {
             chrome,
             command_host,
             hooks: hooks.clone(),
+            feature_routes: Rc::default(),
+            event_routes: Rc::default(),
+            held: Rc::default(),
+            runtime_info_parts: Rc::default(),
+            slots: Slots::default(),
         };
 
         let _guard = FacadeGuard::enter(&hooks);
+        if !actions.is_empty() {
+            ShellDispatcher::dispatch_all(&services, actions.clone(), None, cx);
+            for action in actions {
+                model.apply(action);
+            }
+        }
         connection.update(cx, |conn, cx| {
             conn.start_background(actions_rx, services.clone(), cx);
         });
@@ -277,11 +291,6 @@ impl ShellState {
 
     pub fn model(&self) -> &ShellModel {
         &self.model
-    }
-
-    /// The prompt-based operations as the facade's model holds them.
-    pub fn operations(&self) -> &OperationsModel {
-        self.model.operations()
     }
 
     pub fn workspace_name(&self) -> &str {
@@ -639,19 +648,22 @@ impl ShellState {
         cx.notify();
     }
 
-    pub fn right_view(&self) -> RightView {
+    /// What the right dock shows, of the tools the plugins domain lists.
+    pub fn right_view(&self, cx: &App) -> RightView {
         if self.right_record
             && self
                 .selected_record
                 .as_ref()
-                .is_some_and(|record| self.record_tool_listed(record))
+                .is_some_and(|record| self.record_tool_listed(record, cx))
         {
             return RightView::Record;
         }
         match &self.right_tool {
             Some(id)
                 if self
-                    .model
+                    .services
+                    .plugins
+                    .read(cx)
                     .plugins()
                     .tool(id)
                     .is_some_and(|tool| placement(tool) == Placement::Right) =>
@@ -697,7 +709,7 @@ impl ShellState {
     }
 
     pub fn select_record(&mut self, record: SelectedRecord, cx: &mut Context<Self>) {
-        if !self.record_tool_listed(&record) {
+        if !self.record_tool_listed(&record, cx) {
             return;
         }
         let _guard = FacadeGuard::enter(&self.services.hooks);
@@ -730,13 +742,8 @@ impl ShellState {
         }
     }
 
-    fn record_tool_listed(&self, record: &SelectedRecord) -> bool {
-        self.model
-            .plugins()
-            .tool(&record.tool_id)
-            .is_some_and(|tool| {
-                tool.plugin_id == record.plugin_id && !matches!(tool.state, PluginState::Disabled)
-            })
+    fn record_tool_listed(&self, record: &SelectedRecord, cx: &App) -> bool {
+        self.services.plugins.read(cx).record_tool_listed(record)
     }
 
     pub fn bottom_tool(&self) -> Option<&str> {
@@ -780,7 +787,7 @@ impl ShellState {
     pub fn dispatch_all(&mut self, actions: Vec<Action>, cx: &mut Context<Self>) {
         let _guard = FacadeGuard::enter(&self.services.hooks);
         let copies = actions.clone();
-        ShellDispatcher::dispatch_all(&self.services, actions, None, cx);
+        let any_changed = ShellDispatcher::dispatch_all(&self.services, actions, None, cx);
         let tab_ids: HashMap<AgentId, TabId> = {
             let agents = self.services.agents.read(cx);
             agents
@@ -795,7 +802,6 @@ impl ShellState {
         let status = self.services.chrome.read(cx).status().cloned();
         let plugins = self.services.plugins.read(cx);
         let record_cleared = self.selected_record.is_some() && plugins.selected_record().is_none();
-        let revision = self.model.revision();
         for copy in copies {
             self.model.apply(copy);
         }
@@ -806,7 +812,6 @@ impl ShellState {
         {
             self.model.apply(extra);
         }
-        let link_changed = link_error != self.link_error;
         self.link_error = link_error;
         self.error_watch_active = polling;
         self.tab_ids = tab_ids;
@@ -815,7 +820,8 @@ impl ShellState {
             self.selected_record = None;
             self.right_record = false;
         }
-        if link_changed || self.model.revision() != revision || record_cleared {
+        // Told as the link's pump would tell it: when any state changed.
+        if any_changed {
             cx.notify();
         }
     }
@@ -895,14 +901,6 @@ impl ShellState {
             &self.runtime_name,
             &self.model.connection(),
             self.link_error.as_ref(),
-        )
-    }
-
-    pub fn runtime_info(&self) -> Option<RuntimeInfoVm> {
-        runtime_info(
-            &self.model,
-            self.now().with_timezone(&chrono::Utc),
-            &*self.zone(),
         )
     }
 

@@ -17,13 +17,16 @@ use gpui_kit::{
     TestSupportExt as _, Window,
 };
 use helmsmith_protocol::secrets::{FileState, PointerInput, SecretsOverview};
+use helmsmith_protocol::sign_ins::SignInsOverview;
 use helmsmith_theme::native::NativeTheme;
 
 use super::radio_group::{
     caption, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,
 };
+use crate::desktop_model::choices::kept_programs;
 use crate::link::{SecretAnswer, SecretCommands};
 use crate::model::Connection;
+use crate::registry::Read;
 use crate::secrets_vm::{
     chosen, field_label, form_start, name_problem, new_variable_name, pointer_of, pointer_problem,
     points_to_choices, secret_error_text, secrets_vm, secrets_vm_kept, ContainerGitVm,
@@ -36,9 +39,8 @@ use crate::secrets_vm::{
 };
 use crate::shell_state::{
     AppearanceState, ChromeState, ConnectionEvent, ConnectionState, RightView, SecretsState,
-    ShellServices, SignInsState, WorkspaceMeta,
+    ShellServices, WorkspaceMeta,
 };
-use crate::sign_ins_vm::kept_programs;
 use crate::theme_adapter::{region_token_paint, Region};
 use crate::tools_vm::shown_text;
 use crate::view_models::{SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
@@ -255,7 +257,7 @@ pub struct SecretsSection {
     secrets: Entity<SecretsState>,
     /// Read when Remove's question opens, to say which programs' sign-ins
     /// are kept ([`kept_programs`]); never drawn from.
-    sign_ins: Entity<SignInsState>,
+    sign_ins: Read<SignInsOverview>,
     chrome: Entity<ChromeState>,
     connection: Entity<ConnectionState>,
     meta: Entity<WorkspaceMeta>,
@@ -273,17 +275,18 @@ pub struct SecretsSection {
 }
 
 impl SecretsSection {
-    /// Takes its entities from `services`, among them the sign-ins, which
-    /// it reads only when Remove's question opens (it draws none of them).
-    pub(super) fn new(
+    /// Takes its entities from `services`, and the sign-ins through
+    /// `sign_ins`, which it reads only when Remove's question opens (it draws
+    /// none of them).
+    pub fn new(
         services: &ShellServices,
+        sign_ins: Read<SignInsOverview>,
         fallback_focus: FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let appearance = services.appearance.clone();
         let secrets = services.secrets.clone();
-        let sign_ins = services.sign_ins.clone();
         let chrome = services.chrome.clone();
         let connection = services.connection.clone();
         let meta = services.meta.clone();
@@ -800,12 +803,7 @@ impl SecretsSection {
             let Some(overview) = self.secrets.read(cx).secrets() else {
                 return;
             };
-            let kept = self
-                .sign_ins
-                .read(cx)
-                .sign_ins()
-                .map(kept_programs)
-                .unwrap_or_default();
+            let kept = self.sign_ins.get(cx).map(kept_programs).unwrap_or_default();
             let vm = secrets_vm_kept(overview, &kept);
             let Some(row) = find_row(&vm, &target).filter(|row| row.removable) else {
                 return;

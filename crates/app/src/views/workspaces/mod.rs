@@ -71,6 +71,7 @@ mod daemon_log;
 mod form;
 mod remove;
 mod sign_ins_popover;
+mod start_page;
 mod steps;
 
 pub use card::{
@@ -104,12 +105,12 @@ pub use sign_ins_popover::{
     SIGN_INS_POPOVER_CHECK_ALL_ID, SIGN_INS_POPOVER_ERROR_ID, SIGN_INS_POPOVER_ID,
     SIGN_INS_POPOVER_RUNTIME_ID, SIGN_INS_POPOVER_SETTINGS_ID, SIGN_INS_POPOVER_UNKNOWN_ID,
 };
+pub use start_page::{init, start_page, workspace_card};
 pub use steps::{
     step_row_id, STEPS_ENDING_ID, STEPS_ID, STEPS_LOG_ID, STEPS_NOTE_ID, STEPS_TITLE_ID,
     STEPS_WARNINGS_ID, TRY_AGAIN_ID,
 };
 
-use std::fmt;
 use std::path::Path;
 use std::time::Instant;
 
@@ -141,16 +142,15 @@ use crate::workspace_vm::{
     FormField, RuntimeRowVm, WorkspaceRowVm, ADD_RUNTIME_ITEM, EDIT_LABEL, LEGEND_DOT_STYLE,
     NEW_WORKSPACE_LABEL, PAGE_INTRO, PAGE_TITLE, REMOVE_LABEL, RENAME_LABEL,
 };
-use crate::workspaces::{sign_in_folders, Place, RuntimeId, RuntimeRef, WorkspaceId};
+use crate::workspaces::{sign_in_folders, Place, RuntimeId, WorkspaceId};
 use check::Panel;
 use daemon_log::{LogPanel, LogState};
 use form::{Part, WorkspaceForm};
-use helmsmith_client::remote::{Asked, DaemonLog, InstallKind};
-use helmsmith_protocol::agent::Isolation;
+use helmsmith_client::remote::{DaemonLog, InstallKind};
 use remove::{confirm_remove, Removal};
 
 /// Key context of the page, for its key bindings (Escape closes it, see
-/// [`crate::app_root::init`]).
+/// [`init`]).
 pub const KEY_CONTEXT: &str = "WorkspacesPage";
 /// Element id of the page.
 pub const PAGE_ID: &str = "workspaces-page";
@@ -221,181 +221,9 @@ pub fn runtime_menu_id(workspace: &WorkspaceId, key: &str) -> ElementId {
     ElementId::Name(format!("workspace-runtime-menu-{workspace}-{key}").into())
 }
 
-/// What the owner chose on the page.
-#[derive(Clone, PartialEq, Eq)]
-pub enum PageEvent {
-    /// A card's `Open`, or `Back to it` on the open Workspace.
-    Open(WorkspaceId),
-    /// `Back to <name>`.
-    Back,
-    /// The New form's `Create Workspace`, with a name already checked and
-    /// trimmed ([`crate::workspace_vm::validate_name`]), its first runtime's
-    /// name checked and trimmed
-    /// ([`crate::workspace_vm::validate_runtime_name`]; `None` when blank),
-    /// and the place of that runtime its fields make, each checked.
-    /// `isolation` is `Some(Container)` when the form's Agent isolation says
-    /// Container, `None` for Worktree: only a Container choice is kept.
-    Create {
-        name: String,
-        runtime_name: Option<String>,
-        place: Place,
-        isolation: Option<Isolation>,
-    },
-    /// The Rename form's `Save`, with a name checked as Create's.
-    Rename { id: WorkspaceId, name: String },
-    /// A runtime's Edit form's `Save`: the runtime `runtime` of Workspace
-    /// `workspace` gets the name `name`, checked and trimmed
-    /// ([`crate::workspace_vm::validate_runtime_name`]; `None` when blank),
-    /// and the place `place` its fields make, each checked, of the kind it
-    /// has.
-    EditRuntime {
-        workspace: WorkspaceId,
-        runtime: RuntimeId,
-        name: Option<String>,
-        place: Place,
-    },
-    /// The question's `Remove`: Workspace `id` leaves the list.
-    Remove(WorkspaceId),
-    /// The New form's `Check the machine` (its fields checked as Create's),
-    /// a row's, or `Check again`.
-    Check(CheckTarget),
-    /// A panel's `Close`: its operation has ended.
-    ClosePanel,
-    /// A runtime menu's Upgrade…, Restart daemon… or Reinstall daemon…: the root asks its question.
-    Ask {
-        workspace: WorkspaceId,
-        runtime: RuntimeId,
-        kind: InstallKind,
-    },
-    /// A question confirmed: its own button was pressed, for the text it
-    /// showed. `asked` is what that text said, taken as the question was
-    /// built ([`asked`]), which the run is asked with.
-    Steps {
-        workspace: WorkspaceId,
-        runtime: RuntimeId,
-        kind: InstallKind,
-        asked: Asked,
-    },
-    /// The steps' `Try again`: the root asks the question of the run the
-    /// steps are of again. It runs nothing by itself.
-    TryAgain,
-    /// The steps' `Cancel`, on the row of "Copy the daemon" while it runs:
-    /// the root ends the copy, and nothing else of the run.
-    CancelCopy,
-    /// A runtime menu's `Show daemon log`: the root reads the log of the
-    /// daemon of the runtime `runtime` of Workspace `workspace` and shows
-    /// it. Nothing is asked first: it changes nothing there.
-    ShowLog {
-        workspace: WorkspaceId,
-        runtime: RuntimeId,
-    },
-    /// The `Show daemon log` a failed "Start the daemon" offers on its row:
-    /// the root reads the log of the daemon of the runtime the steps shown
-    /// are of. The steps come back when that log's panel is closed.
-    StepsLog,
-    /// The question's `Remove`, asked from a runtime's menu: `runtime`
-    /// leaves Workspace `workspace`.
-    RemoveRuntime {
-        workspace: WorkspaceId,
-        runtime: RuntimeRef,
-    },
-    /// The Add form's `Add runtime`: a runtime named `name` (checked and
-    /// trimmed; `None` when blank) at `place` (each field checked) for
-    /// Workspace `workspace`, with `isolation` as [`PageEvent::Create`]'s.
-    AddRuntime {
-        workspace: WorkspaceId,
-        name: Option<String>,
-        place: Place,
-        isolation: Option<Isolation>,
-    },
-}
-
-/// The variant's name and the ids it holds, never a name, a place or a
-/// check's target: an event is logged, and what a person typed is not.
-impl fmt::Debug for PageEvent {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            PageEvent::Open(id) => f.debug_tuple("Open").field(id).finish(),
-            PageEvent::Back => f.write_str("Back"),
-            PageEvent::Create { .. } => f.debug_struct("Create").finish_non_exhaustive(),
-            PageEvent::Rename { id, .. } => f
-                .debug_struct("Rename")
-                .field("id", id)
-                .finish_non_exhaustive(),
-            PageEvent::EditRuntime {
-                workspace, runtime, ..
-            } => f
-                .debug_struct("EditRuntime")
-                .field("workspace", workspace)
-                .field("runtime", runtime)
-                .finish_non_exhaustive(),
-            PageEvent::Remove(id) => f.debug_tuple("Remove").field(id).finish(),
-            PageEvent::Check(CheckTarget::Listed { workspace, runtime }) => f
-                .debug_struct("Check")
-                .field("workspace", workspace)
-                .field("runtime", runtime)
-                .finish(),
-            PageEvent::Check(CheckTarget::New { .. }) => f.write_str("Check(New)"),
-            PageEvent::ClosePanel => f.write_str("ClosePanel"),
-            PageEvent::Ask {
-                workspace,
-                runtime,
-                kind,
-            } => f
-                .debug_struct("Ask")
-                .field("workspace", workspace)
-                .field("runtime", runtime)
-                .field("kind", kind)
-                .finish(),
-            PageEvent::Steps {
-                workspace,
-                runtime,
-                kind,
-                ..
-            } => f
-                .debug_struct("Steps")
-                .field("workspace", workspace)
-                .field("runtime", runtime)
-                .field("kind", kind)
-                .finish_non_exhaustive(),
-            PageEvent::TryAgain => f.write_str("TryAgain"),
-            PageEvent::CancelCopy => f.write_str("CancelCopy"),
-            PageEvent::ShowLog { workspace, runtime } => f
-                .debug_struct("ShowLog")
-                .field("workspace", workspace)
-                .field("runtime", runtime)
-                .finish(),
-            PageEvent::StepsLog => f.write_str("StepsLog"),
-            PageEvent::RemoveRuntime { workspace, runtime } => f
-                .debug_struct("RemoveRuntime")
-                .field("workspace", workspace)
-                .field("runtime", runtime)
-                .finish(),
-            PageEvent::AddRuntime { workspace, .. } => f
-                .debug_struct("AddRuntime")
-                .field("workspace", workspace)
-                .finish_non_exhaustive(),
-        }
-    }
-}
-
-/// What the page disables things by: whether an operation runs, the
-/// Workspaces whose runtime a run holds, and whether another app process
-/// holds the app home, so that this one runs nothing that changes a machine.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Busy {
-    pub running: bool,
-    pub held: Vec<WorkspaceId>,
-    pub runs_elsewhere: bool,
-    /// This app process could not take the app home's lock, for another
-    /// reason than another process holding it, or its window was never told
-    /// that it holds it: it holds none as far as it knows, so it runs
-    /// nothing that changes a machine either.
-    pub unlocked: bool,
-    /// The listed runtime the check or the steps under way are of; `None`:
-    /// none runs, or it is the New form's check.
-    pub operation_of: Option<(WorkspaceId, RuntimeId)>,
-}
+/// What the page says to the root and what the root disables on it by are
+/// the root's own words.
+pub use crate::app_root::start_page::{Busy, PageEvent};
 
 /// The room kept around a part of the form scrolled into view.
 const REVEAL_MARGIN: Pixels = px(8.);

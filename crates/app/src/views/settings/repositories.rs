@@ -27,25 +27,26 @@ use helmsmith_protocol::agent::{AddSourceControl, Repo};
 use helmsmith_protocol::feedback::FeedbackSettings;
 use helmsmith_protocol::hosts::clone_address;
 use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::intent::AgentDefaults;
 
 use super::radio_group::{
     caption, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,
 };
 use crate::hosts_vm::{
-    clone_error_text, clone_wait, cloning_text, ADDRESS_HELP, ADDRESS_LABEL, ADDRESS_PLACEHOLDER,
-    CLONE_LABEL,
+    clone_error_text, clone_wait, cloning_text, new_agents_get_a_set, ADDRESS_HELP, ADDRESS_LABEL,
+    ADDRESS_PLACEHOLDER, CLONE_LABEL, META_HOLDS_A_COPY,
 };
 use crate::link::LinkError;
+use crate::registry::Read;
 use crate::shell_state::{
-    AppearanceState, ConnectionEvent, ConnectionState, HostsState, IntentsState, ShellServices,
-    WorkspaceAgentsState, WorkspaceMeta,
+    AppearanceState, ChromeEvent, ConnectionEvent, ConnectionState, HostsState, ShellServices,
+    WorkspaceMeta,
 };
 use crate::view_models::{
     repo_error_text, repo_matches_sent_path, repo_rows, validate_repo_path_input_in, RepoRowVm,
-    ADD_CHOICES, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT, NO_REPOS_TEXT,
+    SettingsSection, ADD_CHOICES, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT, NO_REPOS_TEXT,
 };
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
-use crate::working_copies_vm::{new_agents_get_a_set, META_HOLDS_A_COPY};
 use crate::workspace_vm::repo_path_label;
 
 /// Element id of the list of repositories.
@@ -139,10 +140,18 @@ struct AddCommand {
     cloning: Option<String>,
 }
 
-pub(super) struct RepositoriesSection {
+/// What Source repositories reads of the runtime's state: its repositories,
+/// its feedback settings (which name META) and its agent defaults.
+#[derive(Clone)]
+pub struct RepositoriesReads {
+    pub repos: Read<[Repo]>,
+    pub feedback: Read<FeedbackSettings>,
+    pub defaults: Read<AgentDefaults>,
+}
+
+pub struct RepositoriesSection {
     appearance: Entity<AppearanceState>,
-    agents: Entity<WorkspaceAgentsState>,
-    intents: Entity<IntentsState>,
+    reads: RepositoriesReads,
     connection: Entity<ConnectionState>,
     meta: Entity<WorkspaceMeta>,
     hosts: Entity<HostsState>,
@@ -165,14 +174,13 @@ pub(super) struct RepositoriesSection {
 }
 
 impl RepositoriesSection {
-    pub(super) fn new(
+    pub fn new(
         services: &ShellServices,
+        reads: RepositoriesReads,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let appearance = services.appearance.clone();
-        let agents = services.agents.clone();
-        let intents = services.intents.clone();
         let connection = services.connection.clone();
         let meta = services.meta.clone();
         let hosts = services.hosts.clone();
@@ -183,11 +191,23 @@ impl RepositoriesSection {
         sync_focus_handles(&mut add_choice_focus, ADD_CHOICES.len(), cx);
         let subscriptions = vec![
             cx.observe(&appearance, |_, _, cx| cx.notify()),
-            cx.observe_in(&agents, window, |this, _, window, cx| {
+            // Settings, Source repositories asked for: the path field takes the focus.
+            cx.subscribe_in(
+                &services.chrome,
+                window,
+                |this, _, event: &ChromeEvent, window, cx| {
+                    if *event == ChromeEvent::FocusSettings(SettingsSection::Repositories) {
+                        this.focus_path_input(window, cx);
+                    }
+                },
+            ),
+            reads.repos.observe_in(window, cx, |this, window, cx| {
                 this.notice_late_add(window, cx);
                 cx.notify();
             }),
-            cx.observe(&intents, |_, _, cx| cx.notify()),
+            reads.feedback.observe(cx, |_, cx| cx.notify()),
+            // It draws whether new agents get a set, which the defaults say.
+            reads.defaults.observe(cx, |_, cx| cx.notify()),
             cx.observe(&meta, |_, _, cx| cx.notify()),
             cx.observe(&hosts, |_, _, cx| cx.notify()),
             cx.observe(&connection, |_, _, cx| cx.notify()),
@@ -230,8 +250,7 @@ impl RepositoriesSection {
         ];
         Self {
             appearance,
-            agents,
-            intents,
+            reads,
             connection,
             meta,
             hosts,
@@ -349,8 +368,8 @@ impl RepositoriesSection {
             return;
         }
         let row = repo_rows(
-            self.agents.read(cx).repos(),
-            self.intents.read(cx).feedback_settings(),
+            self.reads.repos.get(cx).unwrap_or_default(),
+            self.reads.feedback.get(cx),
             self.hosts.read(cx).repo_hosts(),
         )
         .into_iter()
@@ -480,9 +499,10 @@ impl RepositoriesSection {
         self.given_up = None;
         self.sent = Some(SentAdd {
             known: self
-                .agents
-                .read(cx)
-                .repos()
+                .reads
+                .repos
+                .get(cx)
+                .unwrap_or_default()
                 .iter()
                 .map(|repo| repo.id)
                 .collect(),
@@ -582,7 +602,8 @@ impl RepositoriesSection {
         let Some(given_up) = &self.given_up else {
             return;
         };
-        let arrived = self.agents.read(cx).repos().iter().any(|repo| {
+        let repos = self.reads.repos.get(cx).unwrap_or_default();
+        let arrived = repos.iter().any(|repo| {
             !given_up.known.contains(&repo.id)
                 && repo_matches_sent_path(&given_up.path, given_up.canonical.as_deref(), &repo.path)
         });
@@ -699,8 +720,8 @@ impl RepositoriesSection {
     /// there is none.
     fn repo_list(&self, paint: &Paint, cx: &Context<Self>) -> impl IntoElement {
         let rows = repo_rows(
-            self.agents.read(cx).repos(),
-            self.intents.read(cx).feedback_settings(),
+            self.reads.repos.get(cx).unwrap_or_default(),
+            self.reads.feedback.get(cx),
             self.hosts.read(cx).repo_hosts(),
         );
         if rows.is_empty() {
@@ -710,7 +731,7 @@ impl RepositoriesSection {
                 .text_color(paint.muted_foreground)
                 .into_any_element();
         }
-        let sets_on = new_agents_get_a_set(self.intents.read(cx).agent_defaults());
+        let sets_on = new_agents_get_a_set(self.reads.defaults.get(cx));
         let choosing = self.meta_slot.key().copied();
         let switches = Switches {
             busy: self.switch_slot.key().copied(),
@@ -1031,4 +1052,39 @@ fn confirm_turn_off(
                     ),
             )
     });
+}
+
+#[cfg(test)]
+mod watch_tests {
+    use gpui_kit::{AppContext as _, TestAppContext};
+    use helmsmith_protocol::intent::AgentDefaults;
+
+    use super::{RepositoriesReads, RepositoriesSection};
+    use crate::registry::Read;
+    use crate::views::settings::test_support::{notifications, services};
+
+    /// Agent defaults in a state of their own, so that a change of them is
+    /// the only change.
+    struct OwnDefaults(Option<AgentDefaults>);
+
+    #[gpui_kit::test]
+    fn the_section_is_told_when_only_the_defaults_it_draws_change(cx: &mut TestAppContext) {
+        let (_state, services) = services(cx);
+        let defaults = cx.update(|cx| cx.new(|_| OwnDefaults(None)));
+        let cx = cx.add_empty_window();
+        let section = cx.update(|window, cx| {
+            let reads = RepositoriesReads {
+                repos: Read::new(&services.agents, |agents| Some(agents.repos()), cx),
+                feedback: Read::new(&services.intents, |intents| intents.feedback_settings(), cx),
+                defaults: Read::new(&defaults, |own| own.0.as_ref(), cx),
+            };
+            cx.new(|cx| RepositoriesSection::new(&services, reads, window, cx))
+        });
+        let (told, _told) = notifications(cx, &section);
+        defaults.update(cx, |_, cx| cx.notify());
+        assert!(
+            told.get() > 0,
+            "a change of the defaults drawn was not told"
+        );
+    }
 }

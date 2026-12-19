@@ -33,11 +33,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
 use helmsmith_protocol::text;
 
-use super::bundle::{tar_len, Bundle, BundleError, BundleRoots};
-use super::check::{version_order, DaemonFound, VersionOrder};
-use super::error::RemoteError;
-use super::machine::MachineCheck;
-use super::ops::Remote;
+use super::bundle::{tar_len, BundleError};
+use super::check::{version_order, VersionOrder};
+use super::contract::{
+    Asked, Bundle, BundleRoots, DaemonFound, InstallKind, MachineCheck, Remote, RemoteError, Step,
+    Unanswered,
+};
 use super::ssh::clean;
 
 /// What a copy needs free there beyond the bundle's own size: 100 MB.
@@ -45,63 +46,6 @@ const ROOM_TO_SPARE: u64 = 100_000_000;
 /// The most characters kept of each word the other machine said for its
 /// kind (`os`, `arch`) in [`RemoteError::NoBundle`], as the app shows them.
 const KIND_WORD_CHARS: usize = 32;
-
-/// What a run does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InstallKind {
-    /// Puts this app's daemon there where none is, or one that cannot be
-    /// used, and starts it; stops at an older one (the owner goes through
-    /// [`InstallKind::Upgrade`], which asks first).
-    Install,
-    /// As [`InstallKind::Install`], and replaces an older daemon too.
-    Upgrade,
-    /// Copies this app's daemon there whatever is there, but a newer one.
-    Reinstall,
-    /// Stops this app's daemon there and starts it again; copies nothing.
-    Restart,
-}
-
-/// What a run does with a daemon that runs there and did not answer its question, when the
-/// run would stop it (B3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unanswered {
-    /// It ends at the check with `DidNotAnswer`: the owner is asked again first.
-    Refuse,
-    /// It goes on: the owner said yes to a question that said it did not answer.
-    Proceed,
-}
-
-/// What the owner was asked before this run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Asked {
-    /// What the run does with a daemon that runs there and does not answer.
-    pub unanswered: Unanswered,
-    /// The question said that nothing runs there, so nothing would be
-    /// stopped: a daemon found running there ends the run at the check
-    /// with `RunsThere`.
-    pub nothing_runs: bool,
-}
-
-/// The client's steps; the app adds "Connect" and "Add the repository".
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Step {
-    Ssh,
-    Check,
-    Copy,
-    Start,
-}
-
-impl InstallKind {
-    /// Its steps, in order: a restart has no copy.
-    pub fn steps(self) -> &'static [Step] {
-        match self {
-            InstallKind::Restart => &[Step::Ssh, Step::Check, Step::Start],
-            InstallKind::Install | InstallKind::Upgrade | InstallKind::Reinstall => {
-                &[Step::Ssh, Step::Check, Step::Copy, Step::Start]
-            }
-        }
-    }
-}
 
 /// What a run tells, as it goes.
 #[derive(Debug, Clone, PartialEq)]

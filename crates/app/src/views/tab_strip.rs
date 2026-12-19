@@ -17,7 +17,7 @@ use gpui_kit::base::ResizeHandleContext;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{
     DockArea, DockAreaRenderer, DockPlacement, DockSkin, DragPanel, DropIndicator, NodeId, PaneRef,
-    TabGroupContext, TabGroupRenderer,
+    PanelId, TabGroupContext, TabGroupRenderer,
 };
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{
@@ -36,7 +36,6 @@ use helmsmith_theme::native::NativeTheme;
 use crate::shell_state::ShellServices;
 use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
 use crate::view_models::{tab_title, LeftPaneMode};
-use crate::views::chat_panel::ChatPanel;
 use crate::views::overlay::dropdown_menu;
 
 /// The widest a tab is drawn; a longer title is cut short with an ellipsis,
@@ -179,25 +178,33 @@ impl Paint {
 }
 
 /// Our [`TabGroupRenderer`]. One strip draws every group of its area.
+/// The agent of the tab whose panel is the one given, while the area holds it.
+pub type AgentOf = Rc<dyn Fn(PanelId) -> Option<AgentId>>;
+
 pub struct TabStrip {
     area: WeakEntity<DockArea>,
     services: ShellServices,
     actions: TabStripActions,
+    /// Each tab's agent, by its panel.
+    agent_of: AgentOf,
     /// Each group's scroll, by its node. A group whose node changes starts unscrolled.
     scrolls: RefCell<HashMap<u64, GroupScroll>>,
 }
 
 impl TabStrip {
-    /// The strip of `area`'s groups, reading its agents and colours from `services`.
-    pub fn new(
+    /// The strip of `area`'s groups, reading their agents and colours from `services`, each
+    /// tab's agent read from `agent_of` by the tab's panel.
+    pub fn reading(
         area: WeakEntity<DockArea>,
         services: ShellServices,
         actions: TabStripActions,
+        agent_of: AgentOf,
     ) -> Self {
         Self {
             area,
             services,
             actions,
+            agent_of,
             scrolls: RefCell::default(),
         }
     }
@@ -252,7 +259,7 @@ impl TabStrip {
             .iter()
             .enumerate()
             .filter_map(|(ix, panel)| {
-                let agent = panel.view().downcast::<ChatPanel>().ok()?.read(cx).agent();
+                let agent = (self.agent_of)(panel.panel_id(cx))?;
                 let known = agents.agent(agent);
                 Some(TabItem {
                     ix,

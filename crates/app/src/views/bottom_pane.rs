@@ -6,24 +6,32 @@
 //! ([`BottomPaneResize`]) and draws it at its height fitted to the window
 //! ([`bottom_pane_extent`](crate::layout_store::bottom_pane_extent)).
 //!
-//! [`BottomPane`] keeps one [`ToolView`] per tool id the pane has shown
-//! while the daemon lists that tool in the bottom pane, as its view was
-//! built, and passes on their Close.
+//! [`BottomPane`] keeps one tool's view ([`ToolPane`], made by the plugins'
+//! registered factory) per tool id the pane has shown while the daemon
+//! lists that tool in the bottom pane, as its view was built, and passes on
+//! their Close ([`BottomPaneEvent::Close`]).
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui_kit::base::HandleEdge;
 use gpui_kit::component::resize_handle;
 use gpui_kit::{
-    div, AnyView, App, AppContext as _, Axis, Context, Empty, Entity, EventEmitter, Focusable as _,
+    div, AnyView, App, AppContext as _, Axis, Context, Empty, EventEmitter, FocusHandle,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Styled as _,
     Subscription, TestSupportExt as _, Window,
 };
 
+use crate::registry::{CloseBottom, ToolPane, ToolPaneFactory};
 use crate::shell_state::ShellServices;
-use crate::tools_vm::Placement;
 use crate::views::dock_skin::unpainted_handle;
-use crate::views::tool_view::{prune_views, ToolView, ToolViewEvent};
+
+/// What the bottom pane tells the shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BottomPaneEvent {
+    /// A tool's view asked to be closed.
+    Close,
+}
 
 /// Element id of the bottom pane's frame.
 pub const BOTTOM_PANE_ID: &str = "bottom-pane";
@@ -40,66 +48,77 @@ impl Render for BottomPaneResize {
     }
 }
 
-/// The bottom pane's tool views, by tool id. A view's
-/// [`ToolViewEvent::Close`] is emitted as the pane's own.
+/// The bottom pane's tool views, by tool id. A view's asking to be closed
+/// is emitted as the pane's own [`BottomPaneEvent::Close`].
 pub(crate) struct BottomPane {
-    services: ShellServices,
-    views: HashMap<String, (Entity<ToolView>, Subscription)>,
+    /// Makes a tool's view; `None` when no feature registered one.
+    make: Option<ToolPaneFactory>,
+    views: HashMap<String, (ToolPane, Subscription)>,
     /// Drops the views of the tools no longer listed here.
     _prune: Subscription,
 }
 
 impl BottomPane {
-    pub(crate) fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
-        let prune = cx.observe(&services.plugins, |pane, plugins, cx| {
-            prune_views(
-                &mut pane.views,
-                |(view, _)| view,
-                Placement::Bottom,
-                &plugins,
-                cx,
-            );
+    pub(crate) fn new(
+        services: ShellServices,
+        make: Option<ToolPaneFactory>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let prune = cx.observe(&services.plugins, |pane, _, cx| {
+            let before = pane.views.len();
+            pane.views.retain(|_, (view, _)| (view.shows_its_tool)(cx));
+            if pane.views.len() < before {
+                tracing::debug!(
+                    at = %"Bottom",
+                    dropped = before - pane.views.len(),
+                    "tool views the daemon no longer lists as they were"
+                );
+            }
         });
         Self {
-            services,
+            make,
             views: HashMap::new(),
             _prune: prune,
         }
     }
 
     /// The view of the tool `id`, made the first time it is shown (and
-    /// again after it was dropped).
+    /// again after it was dropped): what it draws and the focus it takes.
     pub(crate) fn view(
         &mut self,
         id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<ToolView> {
+    ) -> Option<(AnyView, FocusHandle)> {
         if let Some((view, _)) = self.views.get(id) {
-            return view.clone();
+            return Some((view.view.clone(), view.focus.clone()));
         }
-        let services = self.services.clone();
-        let view =
-            cx.new(|cx| ToolView::new(services, id.to_owned(), Placement::Bottom, window, cx));
-        let close = cx.subscribe(&view, |_, _, event: &ToolViewEvent, cx| cx.emit(*event));
-        self.views.insert(id.to_owned(), (view.clone(), close));
-        view
+        let make = self.make.clone()?;
+        let view = make(id, window, cx);
+        let pane = cx.weak_entity();
+        let close: CloseBottom = Rc::new(move |_, cx| {
+            let _ = pane.update(cx, |_, cx| cx.emit(BottomPaneEvent::Close));
+        });
+        let closed = (view.on_close)(close, window, cx);
+        let shown = (view.view.clone(), view.focus.clone());
+        self.views.insert(id.to_owned(), (view, closed));
+        Some(shown)
     }
 
     /// The view of the tool `id`, if the pane keeps one.
-    pub(crate) fn existing(&self, id: &str) -> Option<Entity<ToolView>> {
-        self.views.get(id).map(|(view, _)| view.clone())
+    pub(crate) fn existing(&self, id: &str) -> Option<AnyView> {
+        self.views.get(id).map(|(view, _)| view.view.clone())
     }
 
     /// Whether the focus is inside one of its views.
     pub(crate) fn contains_focus(&self, window: &Window, cx: &App) -> bool {
         self.views
             .values()
-            .any(|(view, _)| view.read(cx).focus_handle(cx).contains_focused(window, cx))
+            .any(|(view, _)| view.focus.contains_focused(window, cx))
     }
 }
 
-impl EventEmitter<ToolViewEvent> for BottomPane {}
+impl EventEmitter<BottomPaneEvent> for BottomPane {}
 
 /// The pane as the shell draws it: `view`, `height` high across the width
 /// it is given, with the resize handle along its top edge. No line divides it

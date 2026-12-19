@@ -5,10 +5,10 @@ mod agent_defaults;
 mod agent_programs;
 mod appearance;
 mod isolation;
+mod kit;
 mod limits;
 mod operation_caps;
 mod operations;
-mod program_command;
 mod radio_group;
 mod repositories;
 mod sandbox;
@@ -16,6 +16,8 @@ mod sandbox_routes;
 mod secrets;
 mod sign_in_assign;
 mod sign_ins;
+#[cfg(test)]
+mod test_support;
 mod theme_gallery;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -23,33 +25,36 @@ use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
 use gpui_kit::component::{v_flex, Icon, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
+    div, AnyElement, App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
     ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
     TestSupportExt as _, Window,
 };
 
-use crate::secrets_vm::OPEN_SECRETS_LABEL;
+use crate::desktop_model::words::OPEN_SECRETS_LABEL;
+use crate::registry::{SectionView, SettingsEntry};
 use crate::shell::SETTINGS_PANEL;
 use crate::shell_state::{AppearanceState, ChromeEvent, ChromeState, RightView, ShellServices};
 use crate::view_models::SettingsSection;
-use crate::views::operations_watch::OperationsWatch;
 use crate::views::pane_heading;
 use crate::views::rail::RailEntry;
 
-use agent_defaults::{AgentDefaultsSection, DefaultsCoordinator, DefaultsGroups};
-use agent_programs::AgentProgramsGroup;
-use appearance::AppearanceSection;
-use limits::LimitsSection;
-use operation_caps::OperationCapsGroup;
-use operations::OperationsSection;
 use radio_group::Paint;
-use repositories::RepositoriesSection;
-use sign_ins::SignInsSection;
+
+pub use agent_defaults::{AgentDefaultsSection, DefaultsGroups};
+pub use agent_programs::{AgentProgramsGroup, ProgramsReads};
+pub use appearance::AppearanceSection;
+pub use isolation::DefaultsReads;
+pub use kit::DefaultsCoordinator;
+pub use limits::LimitsSection;
+pub use operation_caps::OperationCapsGroup;
+pub use operations::OperationsSection;
+pub use repositories::{RepositoriesReads, RepositoriesSection};
+pub use sign_ins::SignInsSection;
 
 pub use agent_defaults::{
     queue_limit_item_id, QUEUE_LIMIT_ERROR_ID, QUEUE_LIMIT_HELP, QUEUE_LIMIT_HELP_ID,
-    QUEUE_LIMIT_ID, QUEUE_LIMIT_LABEL, QUEUE_LIMIT_LABEL_ID, UNAVAILABLE_LABEL,
+    QUEUE_LIMIT_ID, QUEUE_LIMIT_LABEL, QUEUE_LIMIT_LABEL_ID,
 };
 pub use agent_programs::{
     effort_item_id, model_item_id, program_item_id, program_part_id, ProgramPart,
@@ -69,6 +74,7 @@ pub use isolation::{
     ISOLATION_ERROR_ID, ISOLATION_GROUP_ID, ISOLATION_HELP_ID, MEMORY_ERROR_ID, MEMORY_ID,
     OWN_IMAGE_ERROR_ID, OWN_IMAGE_ID, OWN_IMAGE_SAVE_ID,
 };
+pub use kit::UNAVAILABLE_LABEL;
 pub use limits::{
     limit_error_id, limit_item_id, BUDGETS_HELP_ID, LIMITS_CAPTION_ID, LIMITS_HELP_ID,
     LIMITS_NOW_ID,
@@ -153,66 +159,36 @@ pub struct SettingsPane {
     scroll: ScrollHandle,
     secrets_header_focus: FocusHandle,
     sign_ins_header_focus: FocusHandle,
-    appearance: Entity<AppearanceSection>,
-    agent_defaults: Entity<AgentDefaultsSection>,
-    sign_ins: Entity<SignInsSection>,
-    secrets: Entity<SecretsSection>,
-    repositories: Entity<RepositoriesSection>,
-    limits: Entity<LimitsSection>,
-    operations: Entity<OperationsSection>,
+    /// The registered sections, top to bottom, each made once here.
+    sections: Vec<(SettingsSection, SectionView)>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl SettingsPane {
+    /// The pane of the sections `entries` make, in their order; `focus` is
+    /// the pane's own focus, which the sections were registered with too.
     pub fn new(
         services: ShellServices,
-        operations_watch: Entity<OperationsWatch>,
+        entries: &[SettingsEntry],
+        focus: FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let focus = cx.focus_handle();
         let secrets_header_focus = cx.focus_handle();
         let sign_ins_header_focus = cx.focus_handle();
-        let coordinator = cx.new(|cx| {
-            DefaultsCoordinator::new(services.intents.clone(), services.connection.clone(), cx)
-        });
-        let appearance = cx.new(|cx| AppearanceSection::new(services.appearance.clone(), cx));
-        let programs =
-            cx.new(|cx| AgentProgramsGroup::new(&services, coordinator.clone(), window, cx));
-        let isolation =
-            cx.new(|cx| IsolationGroup::new(&services, coordinator.clone(), window, cx));
-        let sandbox = cx.new(|cx| SandboxGroup::new(&services, coordinator.clone(), window, cx));
-        let caps =
-            cx.new(|cx| OperationCapsGroup::new(&services, operations_watch.clone(), window, cx));
-        let groups = DefaultsGroups {
-            isolation,
-            sandbox,
-            caps,
-            programs,
-        };
-        let agent_defaults = cx.new(|cx| {
-            AgentDefaultsSection::new(
-                services.appearance.clone(),
-                services.intents.clone(),
-                coordinator.clone(),
-                groups,
-                cx,
-            )
-        });
-        let sign_ins = cx.new(|cx| SignInsSection::new(&services, window, cx));
-        let secrets = cx.new(|cx| SecretsSection::new(&services, focus.clone(), window, cx));
-        let repositories = cx.new(|cx| RepositoriesSection::new(&services, window, cx));
-        let limits = cx.new(|cx| {
-            LimitsSection::new(
-                services.appearance.clone(),
-                services.intents.clone(),
-                services.connection.clone(),
-                coordinator,
-                cx,
-            )
-        });
-        let operations =
-            cx.new(|cx| OperationsSection::new(services.clone(), operations_watch, cx));
+        let sections = entries
+            .iter()
+            .filter_map(|entry| {
+                let Some(section) = SettingsSection::parse(entry.id) else {
+                    tracing::warn!(
+                        id = entry.id,
+                        "a Settings section of no known id is left out"
+                    );
+                    return None;
+                };
+                Some((section, (entry.view)(window, cx)))
+            })
+            .collect();
 
         let subscriptions = vec![
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
@@ -235,47 +211,34 @@ impl SettingsPane {
             scroll: ScrollHandle::new(),
             secrets_header_focus,
             sign_ins_header_focus,
-            appearance,
-            agent_defaults,
-            sign_ins,
-            secrets,
-            repositories,
-            limits,
-            operations,
+            sections,
             _subscriptions: subscriptions,
         }
     }
 
-    pub fn secrets_section(&self) -> &Entity<SecretsSection> {
-        &self.secrets
+    /// The Secrets section, which Settings always registers.
+    pub fn secrets_section(&self) -> Entity<SecretsSection> {
+        self.sections
+            .iter()
+            .find_map(|(_, section)| section.view.clone().downcast::<SecretsSection>().ok())
+            .unwrap_or_else(|| unreachable!("Settings registers its Secrets section"))
     }
 
-    /// Observes all 7 child section entities (`appearance`, `agent_defaults`,
-    /// `sign_ins`, `secrets`, `repositories`, `limits`, `operations`) to
-    /// verify pure-render isolation.
+    /// Observes every section, each through the observer it was made with,
+    /// to verify pure-render isolation.
     pub fn observe_child_sections(
         &self,
         on_notify: impl Fn() + Clone + 'static,
         cx: &mut Context<Self>,
     ) -> Vec<Subscription> {
-        fn watch<T: 'static>(
-            entity: &Entity<T>,
-            f: impl Fn() + 'static,
-            cx: &mut Context<SettingsPane>,
-        ) -> Subscription {
-            cx.observe(entity, move |_, _, _| f())
-        }
-        vec![
-            watch(&self.appearance, on_notify.clone(), cx),
-            watch(&self.agent_defaults, on_notify.clone(), cx),
-            watch(&self.sign_ins, on_notify.clone(), cx),
-            watch(&self.secrets, on_notify.clone(), cx),
-            watch(&self.repositories, on_notify.clone(), cx),
-            watch(&self.limits, on_notify.clone(), cx),
-            watch(&self.operations, on_notify, cx),
-        ]
+        self.sections
+            .iter()
+            .map(|(_, section)| section.observe(on_notify.clone(), cx))
+            .collect()
     }
 
+    /// Scrolls `section` to the top and, for Secrets and Sign-ins, focuses
+    /// its header. Source repositories focuses its own path field.
     fn focus_section(
         &mut self,
         section: SettingsSection,
@@ -283,10 +246,8 @@ impl SettingsPane {
         cx: &mut Context<Self>,
     ) {
         tracing::debug!(?section, "focusing a settings section");
-        self.scroll.scroll_to_top_of_item(section.index());
-        if section == SettingsSection::Repositories {
-            self.repositories
-                .update(cx, |repo, cx| repo.focus_path_input(window, cx));
+        if let Some(ix) = self.sections.iter().position(|(held, _)| *held == section) {
+            self.scroll.scroll_to_top_of_item(ix);
         }
         if section == SettingsSection::Secrets {
             self.secrets_header_focus.focus(window, cx);
@@ -410,21 +371,11 @@ impl Focusable for SettingsPane {
 impl Render for SettingsPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let paint = Paint::new(self.appearance_state.read(cx).native_theme(), cx);
-        let sections: Vec<_> = SettingsSection::ALL
-            .into_iter()
-            .map(|section| {
-                let content = match section {
-                    SettingsSection::Appearance => self.appearance.clone().into_any_element(),
-                    SettingsSection::AgentDefaults => {
-                        self.agent_defaults.clone().into_any_element()
-                    }
-                    SettingsSection::SignIns => self.sign_ins.clone().into_any_element(),
-                    SettingsSection::Secrets => self.secrets.clone().into_any_element(),
-                    SettingsSection::Repositories => self.repositories.clone().into_any_element(),
-                    SettingsSection::Limits => self.limits.clone().into_any_element(),
-                    SettingsSection::PromptOperations => self.operations.clone().into_any_element(),
-                };
-                self.section(section, content, &paint, cx)
+        let sections: Vec<_> = self
+            .sections
+            .iter()
+            .map(|(section, view)| {
+                self.section(*section, view.view.clone().into_any_element(), &paint, cx)
             })
             .collect();
         v_flex()

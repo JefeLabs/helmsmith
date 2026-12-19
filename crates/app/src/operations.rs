@@ -1,9 +1,9 @@
-//! What the shell's model holds of the prompt-based operations of the daemon
-//! it is connected to, which is the shown runtime's: the operations, the
-//! monitors' follow-ups and the caps' defaults as a read gives them, the
-//! calls a connect's read and the events bring, and the news of the
-//! automatic calls that ended live. GPUI-free; the
-//! [`ShellModel`](crate::model::ShellModel) and the plugins domain each drive one.
+//! What the operations' feature holds of the prompt-based operations of the
+//! daemon the shell is connected to, which is the shown runtime's: the
+//! operations, the monitors' follow-ups and the caps' defaults as a read
+//! gives them, the calls a connect's read and the events bring, and the news
+//! of the automatic calls that ended live. GPUI-free; its own actions
+//! ([`OperationsAction`]) and the daemon's events drive it.
 //!
 //! A list whose read was refused or got no answer is unknown, never empty.
 //! An event marks the lists to be read again
@@ -30,6 +30,45 @@ use helmsmith_protocol::prompt_operation::{
     PromptOperationOrigin,
 };
 
+use crate::desktop_model::shell_model::{FeatureAction, FeatureId};
+
+/// The prompt-based operations' feature, as its actions name it.
+pub const FEATURE: FeatureId = FeatureId("operations");
+
+/// What happened to the prompt-based operations, the follow-ups, the caps
+/// and the calls: from the watch, a sheet, Settings or a command's answer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OperationsAction {
+    /// The watch began its read of the prompt-based operations numbered so;
+    /// see [`OperationsModel::read_started`].
+    ReadStarted(u64),
+    /// The operations' lists may be wrong (the connection dropped): asks for
+    /// a read and makes the operations not current until one begun after it
+    /// answers.
+    Stale,
+    /// The follow-ups may be wrong (`mark_follow_ups_stale`): the watch's agent-defaults observer and a monitor's
+    /// operation sheet that got no answer send it.
+    FollowUpsStale,
+    /// The lists one read of the operations brought; see [`OperationsModel::load`].
+    Read(OperationsRead),
+    /// A person's operation as a save's answer has it.
+    Upserted(PromptOperation),
+    /// The id of an operation a delete's answer says is gone.
+    Removed(String),
+    /// A monitor's follow-up as a command's answer has it.
+    FollowUpSet(MonitorFollowUp),
+    /// The id of a monitor whose operation a command's answer says was taken off.
+    FollowUpRemoved(String),
+    /// The caps' defaults as a change's answer has them.
+    CapsSet(OperationCaps),
+}
+
+impl From<OperationsAction> for FeatureAction {
+    fn from(action: OperationsAction) -> Self {
+        FeatureAction::new(FEATURE, action)
+    }
+}
+
 /// The most calls the model holds, newest first.
 pub const MAX_CALLS_HELD: usize = 500;
 /// The most news held for the watch; older news is dropped once told or not.
@@ -46,7 +85,7 @@ pub struct CallNews {
 /// was refused or got no answer.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct OperationsRead {
-    /// The watch's number of this read, counted from 1 (`Action::OperationsReadStarted` carries the same).
+    /// The watch's number of this read, counted from 1 ([`OperationsAction::ReadStarted`] carries the same).
     pub number: u64,
     pub operations: Option<Vec<PromptOperation>>,
     pub follow_ups: Option<Vec<MonitorFollowUp>>,
@@ -195,6 +234,29 @@ impl OperationsModel {
     /// (the operations depend on neither a monitor nor the agent defaults); whether the mark changed.
     pub fn mark_follow_ups_stale(&mut self) -> bool {
         !std::mem::replace(&mut self.reread, true)
+    }
+
+    /// Applies `action`; returns whether anything held changed (for a mark,
+    /// what the mark did; for a read's start, whether a read is now out where
+    /// none was).
+    pub fn apply(&mut self, action: OperationsAction) -> bool {
+        match action {
+            // A call sheet draws whether a read is out.
+            OperationsAction::ReadStarted(number) => {
+                let was = self.reading();
+                self.read_started(number);
+                was != self.reading()
+            }
+            // A call sheet draws whether the operations are current.
+            OperationsAction::Stale => self.mark_stale(),
+            OperationsAction::FollowUpsStale => self.mark_follow_ups_stale(),
+            OperationsAction::Read(read) => self.load(read),
+            OperationsAction::Upserted(operation) => self.upsert_operation(operation),
+            OperationsAction::Removed(id) => self.remove_operation(&id),
+            OperationsAction::FollowUpSet(follow_up) => self.set_follow_up(follow_up),
+            OperationsAction::FollowUpRemoved(monitor_id) => self.remove_follow_up(&monitor_id),
+            OperationsAction::CapsSet(caps) => self.set_caps(caps),
+        }
     }
 
     /// Takes a read's lists; a list that is `None` becomes unknown, the calls (`None`) stay. Never news.

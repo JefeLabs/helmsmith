@@ -6,8 +6,8 @@
 //! page of open alerts at once, each given up after the command timeout,
 //! then a second page when the first was full. A second page that is full
 //! too is the cut: the model holds what was read and says it is capped. Both
-//! answered, the model is given them (`Action::MonitorsLoaded`); either
-//! refused or silent, the model drops what it holds (`Action::MonitorsUnknown`)
+//! answered, the model is given them (`MonitorsAction::Loaded`); either
+//! refused or silent, the model drops what it holds (`MonitorsAction::Unknown`)
 //! and the watch says why. A failed read is not tried again by itself: a
 //! connect, a `monitor_updated` or [`AlertsWatch::read_again`] reads again.
 //!
@@ -50,6 +50,7 @@ use helmsmith_protocol::monitor::{Alert, Monitor};
 use crate::alert_notice_vm::{notice_of, os_notices, status_line, AlertNotice, MAX_OS_NOTICES};
 use crate::link::LinkError;
 use crate::model::{Action, Connection};
+use crate::monitors::MonitorsAction;
 use crate::notifier::{NoNotifier, Notifier};
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
@@ -106,7 +107,7 @@ impl AlertsWatch {
     /// once when it is connected. A raised alert is told to the status bar
     /// and, through `notifier` (none means [`NoNotifier`]), to the operating
     /// system.
-    pub(crate) fn new(
+    pub fn new(
         services: ShellServices,
         notifier: Option<Rc<dyn Notifier>>,
         cx: &mut Context<Self>,
@@ -175,7 +176,11 @@ impl AlertsWatch {
         self.gap = None;
         self.last_start = Some(cx.background_executor().now());
         self.read = AlertsRead::Reading;
-        ShellDispatcher::dispatch(&self.services, Action::MonitorsReadStarted, cx);
+        ShellDispatcher::dispatch(
+            &self.services,
+            Action::feature(MonitorsAction::ReadStarted),
+            cx,
+        );
         tracing::debug!("reading the monitors and the open alerts");
         self.task = Some(cx.spawn(async move |this, cx| {
             let (monitors, first) = join(
@@ -387,17 +392,21 @@ impl AlertsWatch {
                 self.read = AlertsRead::Idle;
                 ShellDispatcher::dispatch(
                     &self.services,
-                    Action::MonitorsLoaded {
+                    Action::feature(MonitorsAction::Loaded {
                         monitors,
                         alerts,
                         capped,
-                    },
+                    }),
                     cx,
                 );
             }
             (monitors, alerts) => {
                 self.read = AlertsRead::Failed(failure_text(monitors, alerts));
-                ShellDispatcher::dispatch(&self.services, Action::MonitorsUnknown, cx);
+                ShellDispatcher::dispatch(
+                    &self.services,
+                    Action::feature(MonitorsAction::Unknown),
+                    cx,
+                );
             }
         }
         cx.notify();

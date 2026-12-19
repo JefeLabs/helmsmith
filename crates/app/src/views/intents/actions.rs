@@ -90,7 +90,7 @@ use crate::view_models::NOT_CONNECTED_TEXT;
 use crate::views::input_form::menu_entry_with_line;
 use crate::views::model_text::opens_a_link;
 use crate::views::question::{self, Question};
-use crate::views::row_programs::row_programs;
+use crate::views::row_programs::{row_programs, ProgramsNow};
 use crate::views::settings::open_secrets_button;
 
 /// Element id of the Send button.
@@ -264,7 +264,7 @@ impl IntentsPane {
             let place = where_of(self.services.meta.read(cx).shown_runtime());
             (
                 program_choices(intents.programs(), &place),
-                intents.default_program(),
+                self.services.agents.read(cx).default_program(),
             )
         };
         let (id, current) = (intent.id, intent.program);
@@ -333,12 +333,17 @@ impl IntentsPane {
                 let agents_state = self.services.agents.read(cx);
                 let conn = self.services.connection.read(cx);
                 // The warnings the card's dot reads, so the two agree.
-                let programs = row_programs(self.services.meta.read(cx), intents_state, conn);
+                let now = ProgramsNow {
+                    status: intents_state.programs(),
+                    defaults: agents_state.agent_defaults(),
+                    limits: intents_state.limits(),
+                };
+                let programs = row_programs(self.services.meta.read(cx), now, conn);
                 let holds = Holds {
                     limits: intents_state.limits(),
                     sign_ins: self.services.sign_ins.read(cx).sign_ins(),
                     programs: intents_state.programs(),
-                    default_program: intents_state.default_program(),
+                    default_program: agents_state.default_program(),
                     warnings: &programs.warnings,
                 };
                 let reason = queued_reason_for(

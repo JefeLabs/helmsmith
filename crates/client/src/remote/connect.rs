@@ -79,53 +79,13 @@ use std::time::Duration;
 
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken, DaemonVersion, HostInfo};
 
-use super::check::{version_order, DaemonFound, VersionOrder};
-use super::error::RemoteError;
-use super::ops::Remote;
+use super::check::{version_order, VersionOrder};
+use super::contract::{DaemonFound, Forward, ForwardReason, Remote, RemoteError, Route};
 use super::pin::{connect_pinned_with, pinned_client_config, PinError};
 use super::relay::{Relay, Upstream};
-use super::ssh::{Forward, Route};
 use crate::api::Client;
 use crate::error::ClientError;
 use helmsmith_protocol::daemon::Health;
-
-/// Why the relay carries to an SSH port-forward rather than to HTTPS.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ForwardReason {
-    /// The runtime always uses the forward. `still_listens` is the HTTPS
-    /// port the running daemon's lockfile names, when it was started with
-    /// `--listen` (with HTTPS chosen then): the choice takes effect at its
-    /// next start, and until then it listens there. A number read over SSH,
-    /// nothing else of the lockfile.
-    Always { still_listens: Option<u16> },
-    /// The running daemon was started without `--listen`.
-    NoHttps,
-    /// The machine is reached through another one (`ssh -G` names a
-    /// `proxyjump` or a `proxycommand`): `host` may not be reachable from
-    /// this computer.
-    Proxied { host: String },
-    /// The HTTPS port cannot be reached: refused, unreachable, closed before
-    /// its handshake ended (a daemon's listener that is full closes one at
-    /// accept), or silent through it.
-    Unreachable { host: String, port: u16 },
-    /// The HTTPS port is answered by something other than this runtime's
-    /// daemon: another certificate, or no TLS 1.3.
-    Impostor { host: String, port: u16 },
-}
-
-impl ForwardReason {
-    /// What a log says of it: "always", "no HTTPS", "proxied", "unreachable", "impostor".
-    /// Never its host, which names a machine.
-    pub fn logged(&self) -> &'static str {
-        match self {
-            Self::Always { .. } => "always",
-            Self::NoHttps => "no HTTPS",
-            Self::Proxied { .. } => "proxied",
-            Self::Unreachable { .. } => "unreachable",
-            Self::Impostor { .. } => "impostor",
-        }
-    }
-}
 
 /// How the relay reaches the daemon.
 #[derive(Debug, Clone, PartialEq, Eq)]

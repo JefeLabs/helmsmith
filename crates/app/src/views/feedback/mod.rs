@@ -628,6 +628,11 @@ impl Render for FeedbackPane {
 }
 
 impl FeedbackPane {
+    /// The feedback draft and its capture sequence the pane shows.
+    pub fn feedback(&self) -> &Entity<Feedback> {
+        &self.feedback
+    }
+
     /// The draft: the help, the notices, the result, the cards and the
     /// buttons.
     fn draft_screen(&mut self, paint: &Paint, cx: &mut Context<Self>) -> impl IntoElement {

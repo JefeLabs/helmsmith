@@ -105,7 +105,7 @@ use std::time::{Duration, Instant};
 
 use futures::future::Either;
 
-use gpui_kit::{Context, Entity, Subscription, Task, Window};
+use gpui_kit::{App, Context, Entity, Subscription, Task, Window};
 use helmsmith_client::remote::{
     run_install, Asked, DaemonFound, DaemonLog, InstallEvent, InstallKind, MachineCheck,
     RemoteError, Step, StepNote, Tool, Unanswered,
@@ -113,6 +113,7 @@ use helmsmith_client::remote::{
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
 use tokio::sync::{mpsc, oneshot, watch};
 
+use super::start_page::{Busy, StartPageView};
 use super::{say_lasting, AppRoot, NOT_LISTED_TEXT, RUNTIME_NOT_LISTED_TEXT};
 use crate::app_lock::LockState;
 use crate::check_vm::{
@@ -126,8 +127,6 @@ use crate::link::{logged_remote_error, LinkFailure};
 use crate::model::Connection;
 use crate::remote_runner::{CancelCopy, CopyCanceller};
 use crate::shell_state::ConnectionState;
-use crate::views::workspaces::Busy;
-use crate::views::workspaces::WorkspacesPage;
 use crate::workspace_vm::{remote_failure_text, runtime_shown_name};
 use crate::workspaces::{Place, Runtime, RuntimeId, SshRuntime, Workspace, WorkspaceId};
 
@@ -534,10 +533,10 @@ impl AppRoot {
             // `None`: the work ended without an answer.
             let _ = root.update(cx, |root, cx| root.check_ended(done, cx));
         });
-        let page = self.page.downgrade();
+        let page = self.page.clone();
         let ticks = cx.spawn(async move |_, cx| loop {
             cx.background_executor().timer(TICK).await;
-            if page.update(cx, |_, cx| cx.notify()).is_err() {
+            if !cx.update(|cx| page.update(cx, |page, cx| page.notify(cx))) {
                 break;
             }
         });
@@ -1183,10 +1182,10 @@ impl AppRoot {
         news: Task<()>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let page = self.page.downgrade();
+        let page = self.page.clone();
         let ticks = cx.spawn(async move |_, cx| loop {
             cx.background_executor().timer(TICK).await;
-            if page.update(cx, |_, cx| cx.notify()).is_err() {
+            if !cx.update(|cx| page.update(cx, |page, cx| page.notify(cx))) {
                 break;
             }
         });
@@ -1389,10 +1388,10 @@ impl AppRoot {
         let watch = cx.observe(&connection, |root, connection, cx| {
             root.connect_changed(&connection, cx)
         });
-        let page = self.page.downgrade();
+        let page = self.page.clone();
         let ticks = cx.spawn(async move |_, cx| loop {
             cx.background_executor().timer(TICK).await;
-            if page.update(cx, |_, cx| cx.notify()).is_err() {
+            if !cx.update(|cx| page.update(cx, |page, cx| page.notify(cx))) {
                 break;
             }
         });
@@ -1572,10 +1571,10 @@ impl AppRoot {
             let done = news.await.ok().map(|result| *result);
             let _ = root.update(cx, |root, cx| root.log_ended(done, cx));
         });
-        let page = self.page.downgrade();
+        let page = self.page.clone();
         let ticks = cx.spawn(async move |_, cx| loop {
             cx.background_executor().timer(TICK).await;
-            if page.update(cx, |_, cx| cx.notify()).is_err() {
+            if !cx.update(|cx| page.update(cx, |page, cx| page.notify(cx))) {
                 break;
             }
         });
@@ -1859,12 +1858,12 @@ fn listed(workspace: &WorkspaceId, runtime: &RuntimeId) -> CheckTarget {
 /// `state` of the check of `target`, of the runtime shown as `name` and
 /// titled `title`: in the New form, or in the page's panel.
 fn show(
-    page: &mut WorkspacesPage,
+    page: &dyn StartPageView,
     target: CheckTarget,
     name: String,
     title: String,
     state: CheckState,
-    cx: &mut Context<WorkspacesPage>,
+    cx: &mut App,
 ) {
     match target {
         CheckTarget::New { .. } => page.show_form_check(state, cx),

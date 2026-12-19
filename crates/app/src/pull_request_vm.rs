@@ -13,8 +13,8 @@ use helmsmith_protocol::intent::Intent;
 use serde_json::Value;
 
 use crate::deliver_vm::SHORT_COMMIT;
+use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
 use crate::form_vm::{Entry, FieldKind, FormField};
-use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS};
 
 /// The button that opens the form.
 pub const OPEN_PULL_REQUEST_LABEL: &str = "Open pull request…";

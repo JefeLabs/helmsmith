@@ -7,10 +7,7 @@
 //! inside the single quotes it travels in (a home has no single quote, no
 //! backslash, no exclamation mark and no line break).
 
-use std::net::IpAddr;
-use std::path::PathBuf;
-
-use serde::{Deserialize, Serialize};
+use super::contract::{Destination, RemoteHome};
 
 /// The characters of a destination, and of an address with `@` too.
 fn destination_char(c: char) -> bool {
@@ -40,15 +37,6 @@ pub enum InvalidRemote {
     NotAbsolute,
 }
 
-/// What the owner types after `ssh`: `user@host`, or a Host of their SSH
-/// configuration. 1 to 255 of `A-Z a-z 0-9 . _ @ : % [ ] -`, not starting
-/// with `-`. With an `@`, the user (before the last one) and the host (after
-/// it) are not empty, and the host does not start with `-` either: an older
-/// `ssh` puts it in the owner's `ProxyCommand` as `%h`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct Destination(String);
-
 impl Destination {
     pub fn parse(text: &str) -> Result<Self, InvalidRemote> {
         check_host(text, destination_char, 255)?;
@@ -59,10 +47,6 @@ impl Destination {
         }
         Ok(Self(text.to_owned()))
     }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 impl TryFrom<String> for Destination {
@@ -72,19 +56,6 @@ impl TryFrom<String> for Destination {
         Self::parse(&text)
     }
 }
-
-impl From<Destination> for String {
-    fn from(destination: Destination) -> Self {
-        destination.0
-    }
-}
-
-/// The daemon's home on the remote: absolute or starting with `~/` (which
-/// the remote expands), at most 1024 characters, no single quote, no
-/// backslash, no exclamation mark, no line break (nor a NUL).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct RemoteHome(String);
 
 impl RemoteHome {
     pub fn parse(text: &str) -> Result<Self, InvalidRemote> {
@@ -102,10 +73,6 @@ impl RemoteHome {
         }
         Ok(Self(text.to_owned()))
     }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 impl TryFrom<String> for RemoteHome {
@@ -113,12 +80,6 @@ impl TryFrom<String> for RemoteHome {
 
     fn try_from(text: String) -> Result<Self, InvalidRemote> {
         Self::parse(&text)
-    }
-}
-
-impl From<RemoteHome> for String {
-    fn from(home: RemoteHome) -> Self {
-        home.0
     }
 }
 
@@ -164,29 +125,4 @@ fn check_host(text: &str, allowed: fn(char) -> bool, max: usize) -> Result<(), I
         return Err(InvalidRemote::TooLong);
     }
     Ok(())
-}
-
-/// The address the daemon's HTTPS listener binds on the remote. Port 0: the
-/// system picks it (for tests; a runtime keeps 1 to 65535).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HttpsListen {
-    pub ip: IpAddr,
-    pub port: u16,
-}
-
-/// Everything the client needs to reach a daemon on another machine. It
-/// holds no credential: the token and the fingerprint are read over SSH at
-/// each connect.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemoteConfig {
-    /// The `ssh` program to run. There is no default here: the app names it.
-    pub ssh_program: PathBuf,
-    pub destination: Destination,
-    /// `-p`; None: SSH decides.
-    pub ssh_port: Option<u16>,
-    pub home: RemoteHome,
-    /// None: always the port-forward; the daemon opens no network port.
-    pub https: Option<HttpsListen>,
-    /// Where this computer connects for HTTPS; None: `ssh -G`'s hostname.
-    pub https_address: Option<String>,
 }

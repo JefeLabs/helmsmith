@@ -14,6 +14,8 @@ use helmsmith_protocol::agent_files::{
 };
 use helmsmith_protocol::ids::AgentId;
 
+pub use crate::desktop_model::rail::{AgentTool, ToolLight};
+
 /// A muted tool's hover, and a shown panel's line, with no active agent.
 pub const NO_AGENT: &str = "Open an agent's chat to use its tools.";
 /// A muted `Files` or `Changed files`, for an agent in a container or a sandbox.
@@ -35,14 +37,6 @@ pub const OPEN_IN_INTENTS: &str = "Open in Intents";
 /// The refresh button's hover.
 pub const REFRESH: &str = "Refresh";
 
-/// The agent's tools on the rail, top to bottom; a tool joins only once it works.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum AgentTool {
-    Intent,
-    Files,
-    ChangedFiles,
-}
-
 /// What a tool's rule reads of the active agent.
 pub struct ToolSubject<'a> {
     pub agent: &'a Agent,
@@ -52,26 +46,7 @@ pub struct ToolSubject<'a> {
     pub intent_known: bool,
 }
 
-/// How a tool is drawn: bright, or muted with the sentence that says why.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolLight {
-    Bright,
-    Muted(&'static str),
-}
-
 impl AgentTool {
-    /// Every tool, in the rail's order.
-    pub const ALL: [AgentTool; 3] = [AgentTool::Intent, AgentTool::Files, AgentTool::ChangedFiles];
-
-    /// The rail's tooltip for a bright tool, and its panel's title.
-    pub fn label(self) -> &'static str {
-        match self {
-            AgentTool::Intent => "Intent",
-            AgentTool::Files => "Files",
-            AgentTool::ChangedFiles => "Changed files",
-        }
-    }
-
     /// Whether the tool is bright for `subject`, the active agent; with none, every tool is
     /// muted with [`NO_AGENT`]. When several reasons apply, the first in this order says
     /// why: a container or a sandbox, then no source control.

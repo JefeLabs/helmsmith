@@ -33,6 +33,7 @@ mod detail;
 mod list;
 mod repos;
 mod sections;
+pub mod tool_card;
 
 pub use actions::{
     IMPLEMENT_CANCEL_ID, IMPLEMENT_CONFIRM_ID, IMPLEMENT_DESCRIPTION_ID, IMPLEMENT_ID,
@@ -363,12 +364,7 @@ impl IntentsPane {
     /// takes the focus. Otherwise a keyboard user stays in the pane: back on
     /// the list the focus goes to the card the detail was opened from,
     /// elsewhere to the pane.
-    pub(crate) fn open_screen(
-        &mut self,
-        screen: Screen,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn open_screen(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
         tracing::debug!(?screen, "intents screen");
         let previous = std::mem::replace(&mut self.screen, screen);
         self.error = None;

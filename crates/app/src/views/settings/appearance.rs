@@ -56,7 +56,7 @@ pub const TEXT_SIZE_LABEL: &str = "Text size";
 pub const FONT_LABEL: &str = "Font";
 pub const SIDE_PANE_TEXT_LABEL: &str = "Side pane text";
 
-pub(super) struct AppearanceSection {
+pub struct AppearanceSection {
     appearance: Entity<AppearanceState>,
     /// The themes the gallery shows, from the theme set, which never
     /// changes.
@@ -69,7 +69,7 @@ pub(super) struct AppearanceSection {
 }
 
 impl AppearanceSection {
-    pub(super) fn new(appearance: Entity<AppearanceState>, cx: &mut Context<Self>) -> Self {
+    pub fn new(appearance: Entity<AppearanceState>, cx: &mut Context<Self>) -> Self {
         let set = appearance.read(cx).theme_set();
         let themes = built_in_themes(set);
         // Once, as the themes never change: a blank picture never goes unsaid.

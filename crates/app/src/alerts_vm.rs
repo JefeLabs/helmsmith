@@ -19,11 +19,13 @@ use helmsmith_protocol::monitor::{
     Alert, AlertLevel, Monitor, MonitorOrigin, MonitorState, MonitorTarget,
 };
 
-use crate::intent_vm::{age_text, created_text};
+pub use crate::desktop_model::rail::level_token;
+use crate::desktop_model::times::{age_text, created_text};
+use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 use crate::monitors::MonitorsModel;
 use crate::plugins_model::PluginsModel;
 use crate::table_vm::{tone_token, Cell};
-use crate::tools_vm::{plugin_name, shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
+use crate::tools_vm::plugin_name;
 
 pub const ALERTS_LABEL: &str = "Alerts";
 pub const OPEN_ALERTS_HEADING: &str = "Open alerts";
@@ -194,14 +196,6 @@ impl MonitorRowVm {
             }
         }
         label
-    }
-}
-
-/// The theme token a level is drawn in: `status-warn` or `status-error`.
-pub fn level_token(level: AlertLevel) -> &'static str {
-    match level {
-        AlertLevel::Warn => tone_token(Some("warn")),
-        AlertLevel::Alert => tone_token(Some("error")),
     }
 }
 

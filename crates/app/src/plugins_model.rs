@@ -1,12 +1,57 @@
-//! What the shell's model holds of the daemon's plugins: each plugin's
+//! What the plugins' feature holds of the daemon's plugins: each plugin's
 //! status and the tools, as the link loads them at connect and the daemon's
 //! events change them, and a data revision for each resource that tells an
-//! open table when to read its records again. GPUI-free; the
-//! [`ShellModel`](crate::model::ShellModel) drives it.
+//! open table when to read its records again. GPUI-free; its own actions
+//! ([`PluginsAction`]) and the daemon's events drive it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::plugin::{PluginStatus, ResourceStatus, ToolInfo};
+
+use crate::desktop_model::shell_model::{FeatureAction, FeatureId};
+
+/// The plugins' feature, as its actions name it.
+pub const FEATURE: FeatureId = FeatureId("plugins");
+
+/// What happened to the plugins and their tools: from the link.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PluginsAction {
+    /// Every plugin's status and the tools, as the link reads them at
+    /// connect, or after a plugin event while they are not known: replaces
+    /// both.
+    Loaded {
+        plugins: Vec<PluginStatus>,
+        tools: Vec<ToolInfo>,
+    },
+    /// The plugins or the tools could not be read at connect, and this is
+    /// sent in the place of `Loaded`: drops both, which may be from a
+    /// daemon that has restarted since, so nothing of the plugins is drawn.
+    Unknown,
+    /// The tools, as the link reads them again after a plugin event:
+    /// replaces the tools; ignored while the plugins are not known.
+    ToolsLoaded(Vec<ToolInfo>),
+    /// Plugins' statuses as the link reads them again after `plugin_updated`
+    /// events (each plugin the events named; this app's own saves come so too).
+    /// Only each resource's `fields` are taken (`PluginsModel::take_fields`).
+    FieldsRead(Vec<PluginStatus>),
+}
+
+impl From<PluginsAction> for FeatureAction {
+    fn from(action: PluginsAction) -> Self {
+        FeatureAction::new(FEATURE, action)
+    }
+}
+
+/// Whether `action` is the plugins and their tools as read
+/// ([`PluginsAction::Loaded`]).
+pub fn lists_plugins(action: &FeatureAction) -> bool {
+    action.feature == FEATURE
+        && matches!(
+            action.message::<PluginsAction>(),
+            Some(PluginsAction::Loaded { .. })
+        )
+}
 
 /// The plugins and the tools of one daemon, as the model has them.
 #[derive(Debug, Clone, Default)]
@@ -58,6 +103,12 @@ impl PluginsModel {
             .find(|r| r.kind == kind)
     }
 
+    /// The label of a plugin's resource, while known.
+    pub fn resource_label(&self, plugin: &str, kind: &str) -> Option<String> {
+        self.resource(plugin, kind)
+            .map(|resource| resource.label.clone())
+    }
+
     /// The roles the resources of `shape` give their fields, each once, in
     /// plugin order then field order. Every plugin held counts, whatever its
     /// state, as the daemon's check of a shape operation's placeholders
@@ -90,6 +141,32 @@ impl PluginsModel {
             .get(&(plugin.to_owned(), kind.to_owned()))
             .copied()
             .unwrap_or(0)
+    }
+
+    /// Applies `action`; returns whether anything held changed.
+    pub fn apply(&mut self, action: PluginsAction) -> bool {
+        match action {
+            PluginsAction::Loaded { plugins, tools } => self.load(plugins, tools),
+            PluginsAction::Unknown => self.forget(),
+            PluginsAction::ToolsLoaded(tools) => self.load_tools(tools),
+            PluginsAction::FieldsRead(statuses) => self.take_fields(statuses),
+        }
+    }
+
+    /// Applies the daemon's event `kind` (`plugin_updated`,
+    /// `resource_synced`; any other changes nothing); returns whether
+    /// anything held changed.
+    pub fn apply_event(&mut self, kind: &EventKind) -> bool {
+        match kind {
+            EventKind::PluginUpdated(status) => self.apply_update(status.clone()),
+            EventKind::ResourceSynced {
+                plugin_id,
+                resource,
+                deleted,
+                ..
+            } => self.apply_synced(plugin_id, resource, *deleted),
+            _ => false,
+        }
     }
 
     /// Takes in `plugins` and `tools` in place of what is held (a

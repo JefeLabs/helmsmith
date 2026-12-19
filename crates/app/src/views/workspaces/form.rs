@@ -143,7 +143,7 @@ gpui_kit::actions!(
 );
 
 /// Key context of the form, for its key bindings (Escape closes it, see
-/// [`crate::app_root::init`]).
+/// [`super::init`]).
 pub const FORM_KEY_CONTEXT: &str = "WorkspaceForm";
 /// Element id of the form.
 pub const FORM_ID: &str = "workspace-form";

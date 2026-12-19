@@ -12,14 +12,17 @@ use helmsmith_protocol::agent::Repo;
 use helmsmith_protocol::ids::RepoId;
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::prompt_operation::{
-    CallPreview, CallStarter, CallState, OperationCall, OperationOutcome,
+    CallPreview, CallState, OperationCall, OperationOutcome,
 };
 use helmsmith_protocol::text::{hidden, keep_lines};
 
+use crate::desktop_model::calls;
+use crate::desktop_model::words::{
+    repo_title, shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS,
+};
 use crate::plugins_model::PluginsModel;
 use crate::record_actions_vm::{AGENT_STARTED_TEXT, INTENT_CREATED_TEXT};
-use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
-use crate::view_models::{create_wait_placed, repo_title};
+use crate::view_models::create_wait_placed;
 
 /// How many automatic runs one tell posts on their own; the rest are one count.
 pub const MAX_RUN_NOTICES: usize = 3;
@@ -86,48 +89,11 @@ pub fn more_runs_text(n: u64) -> String {
     )
 }
 
-/// `No records`, `1 record` or `<n> records`.
-fn count_text(count: u64) -> String {
-    match count {
-        0 => "No records".to_owned(),
-        1 => "1 record".to_owned(),
-        n => format!("{n} records"),
-    }
-}
-
-/// What a call was given, as the agent's info says it: none is `No records`;
-/// one record is `<resource> <id>`; more, all of one resource among the
-/// records the call lists, `<n> records of <resource>`; else `<n> records`
-/// (`1 record` when the one is not listed). A resource is named by its label
-/// while `plugins` holds it, else by its kind.
+/// What a call was given, as the agent's info says it
+/// ([`calls::records_text`]). A resource is named by its label while
+/// `plugins` holds it, else by its kind.
 pub fn records_text(call: &OperationCall, plugins: &PluginsModel) -> String {
-    let resource_name = |plugin: &str, kind: &str| {
-        let label = plugins
-            .resource(plugin, kind)
-            .map(|resource| shown_text(&resource.label, MAX_SHOWN_LABEL_CHARS))
-            .filter(|label| !label.is_empty());
-        label.unwrap_or_else(|| shown_text(kind, MAX_SHOWN_LABEL_CHARS))
-    };
-    let count = call.record_count;
-    let Some(first) = call.records.first().filter(|_| count > 0) else {
-        return count_text(count);
-    };
-    if count == 1 {
-        let id = shown_text(&first.id, MAX_SHOWN_LABEL_CHARS);
-        return format!("{} {id}", resource_name(&first.plugin_id, &first.resource));
-    }
-    let one_resource = call
-        .records
-        .iter()
-        .all(|record| record.plugin_id == first.plugin_id && record.resource == first.resource);
-    if one_resource {
-        format!(
-            "{count} records of {}",
-            resource_name(&first.plugin_id, &first.resource)
-        )
-    } else {
-        count_text(count)
-    }
+    calls::records_text(call, |plugin, kind| plugins.resource_label(plugin, kind))
 }
 
 /// The call sheet's heading over the message.
@@ -245,16 +211,5 @@ pub fn start_failed_title(label: &str) -> String {
     format!(
         "Could not start {}",
         shown_text(label, MAX_SHOWN_LABEL_CHARS)
-    )
-}
-
-/// Whether `call` was started by an alert when it opened, not by a person.
-pub(crate) fn started_automatically(call: &OperationCall) -> bool {
-    matches!(
-        call.started_by,
-        CallStarter::Alert {
-            automatic: true,
-            ..
-        }
     )
 }

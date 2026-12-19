@@ -40,7 +40,7 @@ use gpui_kit::{
 };
 use helmsmith_protocol::prompt_operation::OperationCaps;
 
-use super::agent_defaults::{menu_entry, UNAVAILABLE_LABEL};
+use super::kit::{menu_entry, UNAVAILABLE_LABEL};
 use super::radio_group::Paint;
 use crate::model::{Action, Connection};
 use crate::on_alert_vm::RUN_CAP_LABEL;
@@ -48,6 +48,7 @@ use crate::operation_form_vm::{
     caps_unread_text, ceiling_text, default_cap_items, default_cap_text, RECORD_CAP_CHOICES,
     RECORD_CAP_DEFAULT_HELP, RECORD_CAP_LABEL, RUN_CAP_CHOICES, RUN_CAP_DEFAULT_HELP,
 };
+use crate::operations::OperationsAction;
 use crate::shell_state::{ChromeState, ConnectionEvent, RightView, ShellDispatcher, ShellServices};
 use crate::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
@@ -140,7 +141,7 @@ fn is_in_view(chrome: &ChromeState, cx: &App) -> bool {
         && chrome.settings_section_expanded(SettingsSection::AgentDefaults)
 }
 
-pub(super) struct OperationCapsGroup {
+pub struct OperationCapsGroup {
     services: ShellServices,
     watch: Entity<OperationsWatch>,
     slot: CommandSlot<Out>,
@@ -152,8 +153,10 @@ pub(super) struct OperationCapsGroup {
 }
 
 impl OperationCapsGroup {
-    /// Made in `SettingsPane::new` with the watch it was given and its window.
-    pub(super) fn new(
+    /// Made with Agent defaults when the app registers Settings' sections
+    /// ([`Features::all`](crate::registry::Features::all)), with the watch
+    /// of the operations and its window.
+    pub fn new(
         services: &ShellServices,
         watch: Entity<OperationsWatch>,
         window: &mut Window,
@@ -260,7 +263,11 @@ impl OperationCapsGroup {
             cx,
             |this, _, outcome, _, cx| match outcome {
                 CommandOutcome::Answered(caps) => {
-                    ShellDispatcher::dispatch(&this.services, Action::OperationCapsSet(caps), cx);
+                    ShellDispatcher::dispatch(
+                        &this.services,
+                        Action::feature(OperationsAction::CapsSet(caps)),
+                        cx,
+                    );
                 }
                 CommandOutcome::Error(error) => {
                     tracing::warn!(error = %error.logged(), "cannot read the caps' defaults again");
@@ -342,7 +349,11 @@ impl OperationCapsGroup {
                 self.error = Some(DAEMON_SILENT_TEXT.to_owned());
                 // Whether it was made shows once the caps are read again; the
                 // operations it cannot have changed stay current.
-                ShellDispatcher::dispatch(&self.services, Action::FollowUpsStale, cx);
+                ShellDispatcher::dispatch(
+                    &self.services,
+                    Action::feature(OperationsAction::FollowUpsStale),
+                    cx,
+                );
             }
         }
         cx.notify();
@@ -358,10 +369,18 @@ impl OperationCapsGroup {
             run_cap = caps.run_cap,
             "the caps' defaults set"
         );
-        ShellDispatcher::dispatch(&self.services, Action::OperationCapsSet(caps), cx);
+        ShellDispatcher::dispatch(
+            &self.services,
+            Action::feature(OperationsAction::CapsSet(caps)),
+            cx,
+        );
         if self.services.plugins.read(cx).operations().reading() {
             tracing::debug!("a read is out over the caps just set; they are read again");
-            ShellDispatcher::dispatch(&self.services, Action::FollowUpsStale, cx);
+            ShellDispatcher::dispatch(
+                &self.services,
+                Action::feature(OperationsAction::FollowUpsStale),
+                cx,
+            );
         }
     }
 

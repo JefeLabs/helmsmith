@@ -12,21 +12,25 @@
 //! daemon, so a sentence says "this runtime".
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use helmsmith_protocol::agent::AgentProgram;
-use helmsmith_protocol::intent::Intent;
+use helmsmith_protocol::intent::{Intent, IntentState};
 use helmsmith_protocol::secrets::PointerInput;
 use helmsmith_protocol::sign_ins::{
     Account, AgentsSignIn, EndsBy, HowToSignIn, SignIn, SignInChoice, SignInHoldReason, SignInKind,
     SignInState, SignInsOverview, TurnFound,
 };
 
-use crate::limits_vm::{moment_text, LocalZone};
-use crate::link::AssignStep;
+use crate::desktop_model::runtime_info::GivenLines;
+use crate::desktop_model::shell_model::ShellCore;
+use crate::desktop_model::times::{moment_text, LocalZone};
+use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 use crate::secrets_vm::{StateTone, CHECKING_LABEL, COMMAND_BY_HAND_NOTE};
-use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
-use crate::workspaces::{Place, Runtime};
+
+pub use crate::desktop_model::choices::kept_programs;
+pub use crate::programs_vm::{held_line, probing_text, where_of, Where, AGY_FAQ_TEXT};
 
 /// The title of the popover and of the Settings section.
 pub const SIGN_INS_TITLE: &str = "Sign-ins";
@@ -45,8 +49,6 @@ pub const CHANGE_LABEL: &str = "Change…";
 pub const RENEW_LABEL: &str = "Renew…";
 pub const KEEP_IT_LABEL: &str = "Keep it";
 pub const COPY_LABEL: &str = "Copy";
-/// On agy's row, and under agy's machine choice.
-pub const AGY_FAQ_TEXT: &str = "Google's Antigravity FAQ says that running agy inside another application is not supported on consumer plans. A Gemini API key (GEMINI_API_KEY in Secrets) keeps within it.";
 
 /// The variable of Claude Code's token, the one a token's date is about.
 const TOKEN_VARIABLE: &str = "CLAUDE_CODE_OAUTH_TOKEN";
@@ -321,12 +323,32 @@ pub fn sign_in_holds(overview: Option<&SignInsOverview>) -> Vec<(AgentProgram, S
         .collect()
 }
 
-/// The line of a program held for its sign-in.
-pub fn held_line(program: AgentProgram) -> String {
-    format!(
-        "{}'s agents wait until its sign-in is fixed.",
-        program.name()
-    )
+/// The sign-ins' part of a runtime's info area: the hold line of the first
+/// program, in [`AgentProgram::ALL`] order, that is held for its sign-in
+/// while an intent of it is Queued (an intent with no program uses the
+/// defaults' program); nothing without the overview.
+pub fn runtime_info_part(
+    core: &ShellCore,
+    _now: DateTime<Utc>,
+    _zone: &dyn LocalZone,
+) -> GivenLines {
+    let Some(overview) = core.sign_ins() else {
+        return GivenLines::default();
+    };
+    let default = core.default_program();
+    let intents = core.intents();
+    let sign_in_hold = AgentProgram::ALL.into_iter().find_map(|program| {
+        intents
+            .iter()
+            .filter(|intent| intent.state == IntentState::Queued)
+            .filter_map(|intent| intent_sign_in_hold(overview, intent, default))
+            .find(|(held, _)| *held == program)
+            .and_then(|(held, reason)| queue_held_sign_in_text(held, reason))
+    });
+    GivenLines {
+        sign_in_hold,
+        ..GivenLines::default()
+    }
 }
 
 /// The runtime's info line while `program` is held for its sign-in and an
@@ -379,27 +401,6 @@ pub fn try_again_offered(reason: SignInHoldReason) -> bool {
             | SignInHoldReason::AccountOnHold
             | SignInHoldReason::Organization
     )
-}
-
-/// The line of a program whose hold is being probed.
-pub fn probing_text(program: AgentProgram) -> String {
-    format!("{} is being tried again with one intent.", program.name())
-}
-
-/// The programs whose agents rows have the choice `secrets`: the ones whose
-/// removal of a variable holds the program.
-pub fn kept_programs(overview: &SignInsOverview) -> Vec<AgentProgram> {
-    overview
-        .sign_ins
-        .iter()
-        .filter(|row| row.kind == SignInKind::Agents)
-        .filter_map(|row| {
-            let agents = row.agents.as_ref()?;
-            (agents.choice == SignInChoice::Secrets)
-                .then_some(row.program)
-                .flatten()
-        })
-        .collect()
 }
 
 /// Which button an agents row draws to choose its sign-in.
@@ -692,27 +693,6 @@ const KEEP_THE_TOKEN: &str = "Keep the token where the daemon can reach it and n
 const KEEP_THE_KEY: &str = "Keep the key where the daemon can reach it and nobody else can: in your vault or password manager, or in a file only you can read on the daemon's machine. Never in secrets.toml itself.";
 const CODEX_KEY_THEN: &str = "Then send a message: codex login status does not check a key, and the first turn says whether it works.";
 const GEMINI_KEY_THEN: &str = "Then send a message: agy's check does not see a key, and the first turn says whether it works.";
-
-/// Where the runtime's daemon is, for the where line.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Where {
-    ThisComputer,
-    Ssh {
-        destination: String,
-        port: Option<u16>,
-    },
-}
-
-/// Where `runtime`'s daemon is; with no runtime, this computer.
-pub fn where_of(runtime: Option<&Runtime>) -> Where {
-    match runtime.map(|runtime| &runtime.place) {
-        Some(Place::Ssh(ssh)) => Where::Ssh {
-            destination: ssh.destination.as_str().to_owned(),
-            port: ssh.port,
-        },
-        Some(Place::ThisComputer) | None => Where::ThisComputer,
-    }
-}
 
 /// The sentence above a command: where to run it.
 pub fn where_line(place: &Where) -> String {
@@ -1162,6 +1142,73 @@ fn removes_text(row: &SignIn, chosen: AssignChoice) -> Option<String> {
             variable_names(agents).join(", ")
         )
     })
+}
+
+/// One call of an assignment, in the order it is sent.
+//
+// `Debug` is written by hand: a label prints as `Some(..)` or `None`, and a
+// variable's name and its pointer as `..`; none of them is ever logged.
+#[derive(Clone, PartialEq)]
+pub enum AssignStep {
+    /// `PUT /v1/sign-ins/agents/{program}`: which account the program's
+    /// agents use, with the label and the date it keeps.
+    Choice {
+        program: AgentProgram,
+        choice: SignInChoice,
+        label: Option<String>,
+        assigned_on: Option<String>,
+    },
+    /// Adds the agent's sign-in variable `name`, or points it elsewhere.
+    SetVariable { name: String, pointer: PointerInput },
+    /// Removes the agent's sign-in variable `name`.
+    RemoveVariable { name: String },
+}
+
+/// A member `Debug` never prints: `..`.
+struct Hidden;
+
+impl fmt::Debug for Hidden {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("..")
+    }
+}
+
+/// A member `Debug` never prints, but whose presence it says: `Some(..)` or
+/// `None`.
+struct Presence(bool);
+
+impl fmt::Debug for Presence {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(if self.0 { "Some(..)" } else { "None" })
+    }
+}
+
+impl fmt::Debug for AssignStep {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AssignStep::Choice {
+                program,
+                choice,
+                label,
+                assigned_on,
+            } => f
+                .debug_struct("Choice")
+                .field("program", program)
+                .field("choice", choice)
+                .field("label", &Presence(label.is_some()))
+                .field("assigned_on", assigned_on)
+                .finish(),
+            AssignStep::SetVariable { .. } => f
+                .debug_struct("SetVariable")
+                .field("name", &Hidden)
+                .field("pointer", &Hidden)
+                .finish(),
+            AssignStep::RemoveVariable { .. } => f
+                .debug_struct("RemoveVariable")
+                .field("name", &Hidden)
+                .finish(),
+        }
+    }
 }
 
 /// What the person asked of the form.

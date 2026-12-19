@@ -12,13 +12,7 @@
 
 use gpui_kit::{App, SystemNotification};
 
-/// One notification as the app asks for it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OsNotice {
-    pub tag: String,
-    pub title: String,
-    pub body: String,
-}
+pub use crate::desktop_model::notice::OsNotice;
 
 /// Posts a notification to the operating system, or to whatever stands in for it.
 pub trait Notifier {

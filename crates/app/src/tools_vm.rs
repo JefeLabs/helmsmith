@@ -1,5 +1,5 @@
 //! What the rail and a tool's pane say of the plugins' tools, from the
-//! shell's model: the rail's entries ([`rail_tools`]), where a tool opens
+//! plugins' model: the rail's entries ([`rail_tools`]), where a tool opens
 //! ([`placement`]), the mark a plugin that is not ready puts on its tools
 //! ([`state_mark`]), the sentences its pane shows ([`plugin_state_text`],
 //! [`sync_error_text`]), and whether its plugin waits for a secret
@@ -16,22 +16,17 @@
 //! and name to the first bound and cleans a message to 1 KiB; the app does
 //! not count on it.
 
+use std::collections::HashMap;
+
 use gpui_kit::ElementId;
 use helmsmith_protocol::plugin::{PluginState, ResourceStatus, ToolInfo};
-use helmsmith_protocol::text;
 
-use crate::alert_marks::{alert_marks, level_token, AlertMark};
-use crate::model::ShellModel;
-use crate::monitors::MonitorsModel;
+use crate::desktop_model::rail::{level_token, AlertMark};
 use crate::plugins_model::PluginsModel;
 use crate::tool_icons::{IconCache, ToolIcon};
 
-/// The most characters of a tool's label or a plugin's name shown: the
-/// daemon's own limit on a manifest's labels.
-pub const MAX_SHOWN_LABEL_CHARS: usize = 128;
-/// The most characters of a plugin's message or a resource's last error
-/// shown.
-pub const MAX_SHOWN_MESSAGE_CHARS: usize = 1024;
+pub(crate) use crate::desktop_model::words::shown_text;
+pub use crate::desktop_model::words::{MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 
 /// Where a tool's view opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,21 +89,16 @@ impl RailToolVm {
     }
 }
 
-/// The model's tools in its order (the daemon's); `shown` the ids whose
-/// pane is on screen. A tool listed twice gets one button, the first.
-pub fn rail_tools(model: &ShellModel, icons: &IconCache, shown: &[String]) -> Vec<RailToolVm> {
-    rail_tools_from_plugins(model.plugins(), model.monitors(), icons, shown)
-}
-
-/// [`rail_tools`] from the plugins and the monitors of the daemon the shell
-/// is connected to.
-pub fn rail_tools_from_plugins(
+/// The tools of `plugins` in its order (the daemon's), each marked by its
+/// plugin's state and by `marks`, its open alerts by tool id; `shown` the
+/// ids whose pane is on screen. A tool listed twice gets one button, the
+/// first.
+pub fn rail_tools(
     plugins: &PluginsModel,
-    monitors: &MonitorsModel,
+    marks: &HashMap<String, AlertMark>,
     icons: &IconCache,
     shown: &[String],
 ) -> Vec<RailToolVm> {
-    let marks = alert_marks(plugins, monitors);
     let mut seen = std::collections::HashSet::new();
     plugins
         .tools()
@@ -265,13 +255,4 @@ pub fn tool_button_id(id: &str) -> ElementId {
 /// prefix is not `rail-tool-`, so no tool's id makes it a button's.
 pub fn tool_dot_id(id: &str) -> ElementId {
     ElementId::Name(format!("rail-dot-{id}").into())
-}
-
-/// `text` as the app shows what a plugin says: the plugin contract's
-/// [`line`](helmsmith_protocol::text::line), with each
-/// [`hidden`](helmsmith_protocol::text::hidden) character a space, the spaces
-/// of each run made one, trimmed, and cut to `max` characters, the last of
-/// them an ellipsis when cut. It reads no further into `text` than it keeps.
-pub(crate) fn shown_text(text: &str, max: usize) -> String {
-    text::line(text, max)
 }

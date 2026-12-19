@@ -108,12 +108,9 @@
 //! record its button was drawn for. They are in the `plugin_actions`
 //! module, and the starter is [`ActionStarter`].
 //!
-//! Under that row, a row of the prompt-based operations of scope `row` that
-//! apply to the record's resource, offered while the shell is connected,
-//! has operation commands and knows the operations: three buttons and the
-//! rest in a menu, each off while a start waits. A press opens the call
-//! sheet on the record its button was drawn for, while it is still the one
-//! shown. They are in the `operations` module.
+//! Under that row comes what other features put in the
+//! [`RECORD_PANE_ACTIONS`] slot for the record shown, each part off while a
+//! start of the panel's waits.
 //!
 //! The pane reads the record at every render, so a newer copy
 //! ([`ShellState::refresh_selected`]) shows at once; the detail is worked
@@ -122,7 +119,6 @@
 mod actions;
 mod clone;
 mod links;
-mod operations;
 mod plugin_actions;
 
 pub use self::clone::{
@@ -145,7 +141,7 @@ use gpui_kit::{
     ParentElement as _, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, TestSupportExt as _, Window,
 };
-use helmsmith_protocol::plugin::FieldInfo;
+use helmsmith_protocol::plugin::{FieldInfo, RecordRef};
 use helmsmith_theme::native::NativeTheme;
 
 use self::actions::{Command, Match, Opening};
@@ -160,12 +156,12 @@ use crate::actions_vm::record_actions;
 use crate::record_actions_vm::{
     create_intent_question, host_actions, start_agent_question, ticket_repo,
 };
+use crate::registry::{SlotContext, RECORD_PANE_ACTIONS};
 use crate::shell::RECORD_PANEL;
 use crate::shell_state::{ConnectionEvent, RightView, SelectedRecord, ShellServices};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::views::action_start::ActionStarter;
 use crate::views::command_slot::CommandSlot;
-use crate::views::operation_buttons::sync_operation_focus;
 use crate::views::pane_heading;
 
 /// Element id of the panel's frame, which holds its focus.
@@ -266,7 +262,7 @@ struct Drawn {
 }
 
 /// The right dock's Record panel.
-pub(crate) struct RecordPanel {
+pub struct RecordPanel {
     services: ShellServices,
     focus: FocusHandle,
     scroll: ScrollHandle,
@@ -283,17 +279,11 @@ pub(crate) struct RecordPanel {
     opening: Option<Opening>,
     starter: Entity<ActionStarter>,
     action_focus: HashMap<String, FocusHandle>,
-    /// A focus handle for each operation's button, by the operation's id.
-    operation_focus: HashMap<String, FocusHandle>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl RecordPanel {
-    pub(crate) fn new(
-        services: ShellServices,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(services: ShellServices, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let starter = cx.new({
             let services = services.clone();
             |cx| ActionStarter::new(services, cx)
@@ -351,7 +341,6 @@ impl RecordPanel {
             opening: None,
             starter,
             action_focus: HashMap::new(),
-            operation_focus: HashMap::new(),
             _subscriptions: subscriptions,
         };
         panel.sync_record_view(window, cx);
@@ -384,14 +373,13 @@ impl RecordPanel {
     }
 
     fn update_detail(&mut self, cx: &mut Context<Self>) {
-        let (record, fields, action_ids, operation_ids) = {
+        let (record, fields, action_ids) = {
             let plugins_ref = self.services.plugins.read(cx);
             let Some(record) = plugins_ref.selected_record().cloned() else {
                 self.drawn = None;
                 self.shown = None;
                 self.link_focus.clear();
                 self.action_focus.clear();
-                self.operation_focus.clear();
                 return;
             };
             let fields = plugins_ref
@@ -409,11 +397,9 @@ impl RecordPanel {
                         .collect()
                 })
                 .unwrap_or_default();
-            let operation_ids = operations::focus_ids(plugins_ref, &record);
-            (record, fields, action_ids, operation_ids)
+            (record, fields, action_ids)
         };
         plugin_actions::sync_action_focus(&action_ids, &mut self.action_focus, cx);
-        sync_operation_focus(&operation_ids, &mut self.operation_focus, cx);
         let offset = *self.services.connection.read(cx).now().offset();
         let unchanged = self.drawn.as_ref().is_some_and(|drawn| {
             drawn.record == record && drawn.fields == fields && drawn.offset == offset
@@ -448,9 +434,14 @@ impl RecordPanel {
 }
 
 impl RecordPanel {
-    /// The rows under the host actions' row: the plugin's actions, then the
-    /// prompt-based operations.
-    fn plugin_rows(&self, record: &SelectedRecord, cx: &Context<Self>) -> Vec<AnyElement> {
+    /// The rows under the host actions' row: the plugin's actions, then what
+    /// the [`RECORD_PANE_ACTIONS`] slot holds for the record.
+    fn plugin_rows(
+        &self,
+        record: &SelectedRecord,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let plugin_actions = plugin_actions::row(
             &self.services.plugins,
             &self.starter,
@@ -458,14 +449,20 @@ impl RecordPanel {
             record,
             cx,
         );
-        let operations = operations::row(
-            &self.services,
-            self.starter.read(cx).busy(),
-            &self.operation_focus,
-            record,
-            cx,
-        );
-        plugin_actions.into_iter().chain(operations).collect()
+        let context = SlotContext {
+            record: Some(RecordRef {
+                plugin_id: record.plugin_id.clone(),
+                resource: record.resource.clone(),
+                id: record.item.id.clone(),
+            }),
+            busy: self.starter.read(cx).busy(),
+            ..SlotContext::default()
+        };
+        let slot = self
+            .services
+            .slots
+            .render(RECORD_PANE_ACTIONS, &context, window, cx);
+        plugin_actions.into_iter().chain(slot).collect()
     }
 }
 
@@ -649,7 +646,7 @@ impl Focusable for RecordPanel {
 }
 
 impl Render for RecordPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let native = self.services.appearance.read(cx).shared_native_theme();
         let (paint, surface) = Paint::new(native, cx);
         let foreground = paint.foreground;
@@ -719,7 +716,7 @@ impl Render for RecordPanel {
                 })
         });
         let actions = self.actions_row(&drawn.record, &drawn.fields, cx);
-        let plugin_rows = self.plugin_rows(&drawn.record, cx);
+        let plugin_rows = self.plugin_rows(&drawn.record, window, cx);
         frame.child(
             v_flex()
                 .id(RECORD_SCROLL_ID)

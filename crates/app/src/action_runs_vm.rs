@@ -12,10 +12,10 @@ use helmsmith_protocol::action::{ActionRun, RunPlan, RunState, StepKind, MAX_LIN
 use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
 
 use crate::action_runs::{ActionRunsModel, NewsKind, RunNews};
-use crate::intent_vm::age_text;
-use crate::model::ShellModel;
+use crate::desktop_model::times::age_text;
+use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 use crate::plugins_model::PluginsModel;
-use crate::tools_vm::{plugin_name, shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
+use crate::tools_vm::plugin_name;
 
 /// The label of the rail's button for the runs.
 pub const CHANGES_LABEL: &str = "Changes";
@@ -218,12 +218,8 @@ impl RunRowVm {
     }
 }
 
-/// The rows of the runs the model holds, newest proposal first.
-pub fn run_rows(model: &ShellModel, now: DateTime<Utc>) -> Vec<RunRowVm> {
-    run_rows_for(model.action_runs(), model.plugins(), now)
-}
-
-/// The rows of `runs` using `plugins` for plugin display names.
+/// The rows of `runs`, newest proposal first, using `plugins` for plugin
+/// display names.
 pub fn run_rows_for(
     runs: &ActionRunsModel,
     plugins: &PluginsModel,

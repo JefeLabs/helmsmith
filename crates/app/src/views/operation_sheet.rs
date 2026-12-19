@@ -88,6 +88,7 @@ use crate::operation_form_vm::{
     RECORD_CAP_LABEL, REPOSITORY_GONE_LABEL, REPOSITORY_LABEL, SAVE_EDIT_LABEL, SAVE_NEW_LABEL,
     SAVE_SILENT_TEXT, SCOPE_LABEL, THINKING_LABEL,
 };
+use crate::operations::OperationsAction;
 use crate::operations_vm::{applies_to_text, outcome_text, scope_text};
 use crate::sheet_vm::CLOSE_LABEL;
 use crate::shell_state::{ConnectionEvent, IntentsState, ShellDispatcher, ShellServices};
@@ -379,7 +380,11 @@ impl OperationSheet {
                     self.input.update(cx, |input, cx| input.set_off(true, cx));
                 }
                 // A person sees whether it exists: the watch reads the lists.
-                ShellDispatcher::dispatch(&self.services, Action::OperationsStale, cx);
+                ShellDispatcher::dispatch(
+                    &self.services,
+                    Action::feature(OperationsAction::Stale),
+                    cx,
+                );
             }
         }
         cx.notify();
@@ -397,7 +402,11 @@ impl OperationSheet {
     ) {
         tracing::debug!(id = %operation.id, "an operation was saved");
         let said = saved_text(&operation.label);
-        ShellDispatcher::dispatch(&self.services, Action::OperationUpserted(operation), cx);
+        ShellDispatcher::dispatch(
+            &self.services,
+            Action::feature(OperationsAction::Upserted(operation)),
+            cx,
+        );
         self.saved = true;
         // Saved, the sheet takes no more edits: they would go nowhere.
         self.input.update(cx, |input, cx| input.set_off(true, cx));
@@ -519,7 +528,7 @@ impl OperationSheet {
     }
 
     fn program_menu(&self, cx: &App) -> Menu<Option<AgentProgram>> {
-        let defaults = self.services.intents.read(cx).agent_defaults();
+        let defaults = self.services.agents.read(cx).agent_defaults();
         Menu::choice(
             OP_PROGRAM_ID,
             program_items(self.stored.program, defaults),
@@ -539,7 +548,10 @@ impl OperationSheet {
             .model
             .as_deref()
             .filter(|_| self.stored.program == Some(program));
-        let (status, defaults) = (program_status(intents, program), intents.agent_defaults());
+        let (status, defaults) = (
+            program_status(intents, program),
+            self.services.agents.read(cx).agent_defaults(),
+        );
         // A model picked is drawn even when the program lists none, so a
         // pick is never sent unseen.
         let menu = program_model_menu(program, stored, status, defaults).or_else(|| {
@@ -565,7 +577,7 @@ impl OperationSheet {
             .stored
             .effort
             .filter(|_| self.stored.program == Some(program));
-        let defaults = intents.agent_defaults();
+        let defaults = self.services.agents.read(cx).agent_defaults();
         let items = match program_effort_menu(
             program,
             stored,

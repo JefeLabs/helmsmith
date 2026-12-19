@@ -41,11 +41,14 @@ use helmsmith_protocol::secrets::{
     CLAUDE_CODE_SIGN_IN,
 };
 
+use crate::desktop_model::words::{
+    git_hosts_line, shown_text, DAEMON_UNREACHABLE_TEXT, FILE_UNREADABLE_TEXT,
+    MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS, NOT_CONNECTED_TEXT,
+};
 use crate::feedback::text::LINK_STOPPED_TEXT;
-use crate::hosts_vm::git_hosts_line;
 use crate::link::LinkError;
-use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
-use crate::view_models::{DAEMON_UNREACHABLE_TEXT, FILE_UNREADABLE_TEXT, NOT_CONNECTED_TEXT};
+
+pub use crate::desktop_model::words::OPEN_SECRETS_LABEL;
 
 // ---- Texts ------------------------------------------------------------------
 
@@ -144,9 +147,6 @@ pub const REMOVE_COMMAND_TEXT: &str = "This entry runs a command, and the app ca
 /// How the daemon's sentence for the agent's environment ends
 /// (`docs/plugins.md`, the agent's environment).
 pub const SEE_SECRETS: &str = "See Settings, Secrets.";
-/// The button beside a refusal for the agent's environment, and under a
-/// tool whose plugin waits for a secret, that opens this section.
-pub const OPEN_SECRETS_LABEL: &str = "Open Settings, Secrets";
 
 /// The file's sentence when the daemon gives none to show.
 const FILE_UNUSABLE_TEXT: &str = "secrets.toml cannot be used";

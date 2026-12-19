@@ -12,6 +12,7 @@ pub mod action_runs;
 pub mod action_runs_vm;
 pub mod actions_vm;
 pub mod agent_card_vm;
+pub mod agent_rows_vm;
 pub mod agent_tools_vm;
 pub mod alert_marks;
 pub mod alert_notice_vm;
@@ -26,6 +27,7 @@ pub mod call_vm;
 pub mod chat_vm;
 pub mod check_vm;
 pub mod deliver_vm;
+pub mod desktop_model;
 pub mod detail_vm;
 pub mod dot_shapes;
 pub mod engine;
@@ -54,6 +56,7 @@ pub mod programs_vm;
 pub mod pull_request_vm;
 pub mod record_actions_vm;
 pub mod record_vm;
+pub mod registry;
 pub mod remote_runner;
 pub mod sandbox_vm;
 pub mod secrets_vm;
@@ -98,6 +101,7 @@ use crate::feedback::state::{native_file_picker, FeedbackOptions};
 use crate::layout_store::{restored_window_bounds, LayoutStore, MIN_WINDOW_SIZE};
 use crate::link::LinkConfig;
 use crate::persistence::PersistenceWorker;
+use crate::registry::Features;
 use crate::settings::AppSettingsStore;
 use crate::shell::{ShellOptions, TabHostFactory};
 use crate::tabs::{page_origin_from, PAGE_ORIGIN_ENV};
@@ -220,6 +224,20 @@ pub enum AppError {
     Window(String),
 }
 
+/// Sets the app up for a shell: the shell's own key bindings and actions,
+/// then each feature's (`features.init`).
+pub fn init(features: Features, cx: &mut App) {
+    shell::init(cx);
+    (features.init)(cx);
+}
+
+/// Sets the app up for the window's root, after [`init`]: its key bindings,
+/// then its start page's (`features.start_page_init`).
+pub fn init_root(features: Features, cx: &mut App) {
+    app_root::init(cx);
+    (features.start_page_init)(cx);
+}
+
 /// Runs the app until it quits.
 ///
 /// # Errors
@@ -228,7 +246,8 @@ pub enum AppError {
 /// `app` says where the app keeps its files (the list of Workspaces, and
 /// each Workspace's folder, which is its daemon's home and holds its own app
 /// files) and how to start a daemon; the Workspace opened last opens.
-/// `tab_host` builds the web engine for the chat tabs
+/// `features` is what the app registers its features with, in every shell
+/// it opens ([`registry::Features`]). `tab_host` builds the web engine for the chat tabs
 /// ([`tabs::PlaceholderHost`] until a real one lands); it runs once the GPUI
 /// app exists, as the main window's root view is built, and the root owns
 /// the engine. The engine's [`CenterTabHost::shutdown`] runs once, when the
@@ -250,6 +269,7 @@ pub enum AppError {
 /// either way.
 pub fn run(
     app: AppConfig,
+    features: Features,
     tab_host: impl FnOnce(&mut App) -> Box<dyn CenterTabHost> + 'static,
 ) -> Result<(), AppError> {
     // Held to the end of `run`, which is the end of the process.
@@ -270,8 +290,8 @@ pub fn run(
                 Ok(worker) => cx.set_global(AppPersistence(Arc::new(worker))),
                 Err(err) => tracing::warn!(kind = ?err.kind(), "cannot start persistence worker"),
             }
-            shell::init(cx);
-            app_root::init(cx);
+            init(features, cx);
+            init_root(features, cx);
             cx.set_menus(shell::app_menus());
             #[cfg(unix)]
             quit_on_termination_signals(cx);
@@ -279,6 +299,7 @@ pub fn run(
             // frame (the Kit's forced light default never paints).
             if let Err(e) = open_main_window(
                 app,
+                features,
                 (list_read_only, lock),
                 daemons_dir_env,
                 Box::new(tab_host),
@@ -299,6 +320,7 @@ pub fn run(
 
 fn open_main_window(
     app: AppConfig,
+    features: Features,
     (list_read_only, lock): (bool, LockState),
     daemons_dir_env: Option<OsString>,
     tab_host: TabHostFactory,
@@ -352,6 +374,7 @@ fn open_main_window(
                     list_read_only,
                     remote,
                 },
+                features,
                 window,
                 cx,
             );

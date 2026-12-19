@@ -5,157 +5,7 @@
 //! variant carries the daemon's token, a fingerprint, or what `ssh` printed
 //! on its standard output.
 
-use helmsmith_protocol::daemon::DaemonVersion;
-
-/// Why reaching a remote daemon failed.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum RemoteError {
-    /// The `ssh` program could not be started.
-    #[error("the ssh program could not be started")]
-    SshMissing,
-    /// `ssh` exited 255 (it could not connect, or the remote's shell could
-    /// not run the command), or was ended by a signal: the last line it
-    /// printed on stderr, cleaned and bounded (see [`super::Ssh::run`]).
-    #[error("ssh failed: {last_line}")]
-    SshFailed { last_line: String },
-    /// No answer within the call's limit; the call was killed.
-    #[error("ssh did not answer in time")]
-    SshTimedOut,
-    /// The machine answered, but not with the check's marker: it has no
-    /// POSIX sh to run it.
-    #[error("the check could not run on that machine")]
-    NoCheck,
-    /// No daemon in the home there.
-    #[error("the daemon is not installed there")]
-    NotInstalled,
-    /// A daemon is there, but it cannot run or say its version.
-    #[error("the daemon there cannot be used")]
-    Unusable,
-    #[error("the daemon there is older ({} protocol {})", .running.version, .running.protocol)]
-    Older {
-        running: DaemonVersion,
-        needed: DaemonVersion,
-    },
-    #[error("the daemon there is newer ({} protocol {})", .running.version, .running.protocol)]
-    Newer {
-        running: DaemonVersion,
-        needed: DaemonVersion,
-    },
-    /// No daemon started: the exit code of what ended, and the log's last
-    /// lines (cleaned and bounded). What ended is the daemon, before it
-    /// wrote its lockfile, or the command that could not prepare its folder
-    /// (its own message is then the last line). `exit` is None only when no
-    /// lockfile came within the start's 10 s and the daemon had not ended:
-    /// one still starting, which a later start finds.
-    #[error("the daemon did not start")]
-    DidNotStart { exit: Option<i32>, log: Vec<String> },
-    /// The daemon exited 4: its HTTPS port is taken there.
-    #[error("port {port} is already in use there")]
-    PortInUse { port: u16 },
-    /// Health failed on both paths, this many times in a row.
-    #[error("the daemon is not answering ({in_a_row} in a row)")]
-    NotAnswering { in_a_row: u32 },
-    /// The port-forward's `ssh` ended, or was not ready in time: the last
-    /// line it printed, as for [`RemoteError::SshFailed`].
-    #[error("the SSH port-forward failed: {last_line}")]
-    ForwardFailed { last_line: String },
-    /// An answer that does not read as the contract says (a lock line that
-    /// is not JSON). The text says what was wrong, never what was answered:
-    /// an answer can hold the token.
-    #[error("the answer could not be read: {0}")]
-    BadAnswer(String),
-    /// The daemon's bundle could not be copied there, or put in the daemon's
-    /// place: the last line of what failed (a command there, `ssh`, or what
-    /// was sent), cleaned and bounded as `ssh`'s last line is. It can name a
-    /// folder of either machine, so the `Display` leaves it out.
-    #[error("the daemon could not be copied there")]
-    CopyFailed { last_line: String },
-    /// The daemon copied from the bundle in `folder` (on this computer)
-    /// printed `got` for its `--version` there, cleaned and bounded (None
-    /// when it printed nothing: not a program that machine can run), not
-    /// this app's `needed`. The copy was removed there.
-    #[error("the daemon copied there is not the one this app needs")]
-    WrongBundle {
-        folder: std::path::PathBuf,
-        got: Option<String>,
-        needed: DaemonVersion,
-    },
-    /// The daemon there was still running 2 s after its SIGKILL.
-    #[error("the daemon there did not stop")]
-    DidNotStop,
-    /// The machine has no `tar` to unpack the daemon's bundle with.
-    #[error("tar is not installed there")]
-    NoTar,
-    /// No bundle on this computer for the kind of machine `os` and `arch`
-    /// name (the other machine's own words, as the check read them: shown
-    /// only bounded and cleaned). `folder`: where a bundle would go; None
-    /// when the kind's names cannot name a folder.
-    #[error("there is no daemon on this computer for that kind of machine")]
-    NoBundle {
-        os: String,
-        arch: String,
-        folder: Option<std::path::PathBuf>,
-    },
-    /// The bundle in `path` (on this computer) cannot be copied: `reason`
-    /// is `<the file, relative to it>: <what is wrong>`, each part cleaned
-    /// and bounded as `ssh`'s last line is.
-    #[error("the daemon's bundle on this computer cannot be copied")]
-    BadBundle {
-        path: std::path::PathBuf,
-        reason: String,
-    },
-    /// The daemon's folder there, or the folder it would be made in, cannot
-    /// be written.
-    #[error("the daemon's folder there cannot be written")]
-    NotWritable,
-    /// Less free there, in bytes, than the bundle and 100 MB.
-    #[error("not enough free space there ({free} bytes free, {needed} needed)")]
-    NoRoom { free: u64, needed: u64 },
-    /// The daemon's folder there has a `bin` that is not SmithAgents' own
-    /// ([`super::BinFolder::NotOurs`]: a folder holding other files, a
-    /// link, a file, a folder with something mounted at it or below it),
-    /// which a copy and an activation would replace: no install goes there.
-    /// A real folder that could be listed, has nothing mounted in it and
-    /// holds the daemon's program as a plain file is
-    /// [`RemoteError::StrayInBin`] instead ([`super::Machine::bin_refusal`]).
-    #[error("the daemon's folder there has a bin folder that is not SmithAgents' own")]
-    ForeignBin,
-    /// The daemon's own `bin` there also holds entries that are not SmithAgents' own: `names` (up to
-    /// five, cleaned and cut) of `count` in all. Nothing is removed for the owner (decision 95). Not
-    /// retried; the `Display` names none of them.
-    #[error("the daemon's bin folder there holds entries that are not SmithAgents' own")]
-    StrayInBin { names: Vec<String>, count: u64 },
-    /// What is mounted in the daemon's folder there cannot be told: neither its mount table,
-    /// nor `df`, nor `stat` there can say it (the machine check's `mounts=unknown`, read as
-    /// [`super::Machine::mounts_known`]). The copy and the activation would then read every
-    /// folder they meet there as not SmithAgents' own, so no copy is sent. Not retried; the
-    /// `Display` names no folder.
-    #[error("what is mounted in the daemon's folder there cannot be told")]
-    CannotTellMounts,
-    /// An install found a daemon running whose program file there is missing or cannot be used:
-    /// an install stops no daemon. Not retried.
-    #[error("a daemon runs there whose program is missing or cannot be used")]
-    RunsWithoutProgram,
-    /// A daemon runs there and did not answer what it is, and the run would have stopped it. Not
-    /// retried.
-    #[error("the daemon there did not answer")]
-    DidNotAnswer,
-    /// The relay that carries a question to the daemon there could not be opened on this
-    /// computer (its loopback listener): nothing was asked there. Not retried; the `Display`
-    /// names no port and no path.
-    #[error("the relay on this computer could not be opened")]
-    NoLocalRelay,
-    /// A daemon runs there, and the owner's question said that nothing ran there
-    /// ([`super::Asked::nothing_runs`]): the run ended at the check, before that daemon was
-    /// asked anything and before anything was copied or stopped. Not retried.
-    #[error("a daemon runs there")]
-    RunsThere,
-    /// Another remote daemon lifecycle operation (`start`, `copy`, `activate`, `stop`)
-    /// is already holding the remote control lock for this daemon home. Not retried
-    /// automatically by the link.
-    #[error("another remote daemon operation is already in progress")]
-    OperationInProgress,
-}
+use super::contract::RemoteError;
 
 /// Classification of an OpenSSH stderr line for non-retryable failure detection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -252,6 +102,8 @@ fn message(line: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use helmsmith_protocol::daemon::DaemonVersion;
+
     use super::*;
 
     fn failed(line: &str) -> RemoteError {

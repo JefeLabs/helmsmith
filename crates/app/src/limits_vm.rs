@@ -8,22 +8,22 @@
 
 use std::fmt;
 
-use chrono::{DateTime, FixedOffset, NaiveTime, Utc};
+use chrono::{DateTime, Utc};
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::ids::RepoId;
 use helmsmith_protocol::intent::IntentState;
 use helmsmith_protocol::limits::{
     Hold, Limits, LimitsStatus, MachineStatus, PeriodUsage, PlanStatus, PlanWindow, GIB,
 };
+use helmsmith_protocol::program::{HoldReason, ProgramStatus, ProgramsStatus};
 
-use crate::intent_vm::age_text;
-use crate::model::{Connection, ShellModel};
-use crate::programs_vm::{
-    self, git_info_line, program_notes, program_status, queue_held_program_text,
-    try_again_where_text, GitLineVm,
-};
-use crate::sign_ins_vm::{intent_sign_in_hold, queue_held_sign_in_text};
-use crate::view_models::capitalized;
+use crate::desktop_model::connection::Connection;
+use crate::desktop_model::runtime_info::{GivenLines, RuntimeInfoLineVm};
+use crate::desktop_model::shell_model::ShellCore;
+use crate::desktop_model::times::age_text;
+use crate::desktop_model::words::capitalized;
+
+pub use crate::desktop_model::times::{at_text, moment_text, LocalZone};
 
 // ---- Settings ----------------------------------------------------------------
 
@@ -324,73 +324,6 @@ fn runs_text(runs: u64) -> String {
     }
 }
 
-// ---- Times -------------------------------------------------------------------
-
-/// The local time of an instant, in the zone the app shows times in: with
-/// the offset the zone has at that instant, so a time on the other side of
-/// a clock change reads its own hour. The app gives [`chrono::Local`]; a
-/// test gives a zone of its own, never the machine's.
-pub trait LocalZone {
-    fn local(&self, at: DateTime<Utc>) -> DateTime<FixedOffset>;
-}
-
-/// The machine's zone, with its clock changes.
-impl LocalZone for chrono::Local {
-    fn local(&self, at: DateTime<Utc>) -> DateTime<FixedOffset> {
-        at.with_timezone(self).fixed_offset()
-    }
-}
-
-/// A zone with one offset all year.
-impl LocalZone for FixedOffset {
-    fn local(&self, at: DateTime<Utc>) -> DateTime<FixedOffset> {
-        at.with_timezone(self)
-    }
-}
-
-/// `at` in `zone`: "12:40 PM" when it is still to come today
-/// ([`is_later_today`]); "Nov 30 at 12:00 AM" on any other day, and for a
-/// moment that has passed, also earlier today ("Nov 28 at 9:00 AM").
-pub fn moment_text(at: DateTime<Utc>, now: DateTime<Utc>, zone: &dyn LocalZone) -> String {
-    let local = zone.local(at);
-    let time = local.format("%-I:%M %p");
-    if is_later_today(at, now, zone) {
-        time.to_string()
-    } else {
-        format!("{} at {time}", local.format("%b %-d"))
-    }
-}
-
-/// "at 12:40 PM", or "on Nov 30 at 12:00 AM", as [`moment_text`] reads `at`.
-pub fn at_text(at: DateTime<Utc>, now: DateTime<Utc>, zone: &dyn LocalZone) -> String {
-    let preposition = if is_later_today(at, now, zone) {
-        "at"
-    } else {
-        "on"
-    };
-    format!("{preposition} {}", moment_text(at, now, zone))
-}
-
-/// Whether `at` is still to come today: not before `now`, and on the day
-/// `now` is on in `zone` or exactly the midnight that ends it.
-///
-/// A moment that has passed reads with its date. A queued intent's reason
-/// reads the last status the app has, also while it is not connected, so a
-/// hold's time can be past: a day budget read on Sunday morning that ended
-/// at the midnight that began Sunday must not read "at 12:00 AM", which says
-/// tonight.
-fn is_later_today(at: DateTime<Utc>, now: DateTime<Utc>, zone: &dyn LocalZone) -> bool {
-    if at < now {
-        return false;
-    }
-    let at = zone.local(at).naive_local();
-    let today = zone.local(now).date_naive();
-    at.date() == today
-        || today
-            .succ_opt()
-            .is_some_and(|tomorrow| at == tomorrow.and_time(NaiveTime::MIN))
-}
-
 /// When a plan reading was read: "read just now" under a minute, else
 /// "read 12m ago", "read 3h ago" or "read 2d ago".
 fn read_text(seen_at: DateTime<Utc>, now: DateTime<Utc>) -> String {
@@ -588,18 +521,20 @@ pub struct RuntimeInfoVm {
     /// use is at 91%"). A plan hold counts only while an intent of its
     /// program is Queued.
     pub held: Option<String>,
-    /// Each held program's line ([`programs_vm::held_text`], a hold being
-    /// tried again included), in [`AgentProgram::ALL`]'s order, drawn in
+    /// Each held program's line
+    /// ([`held_text`](crate::programs_vm::held_text), a hold being tried
+    /// again included), in [`AgentProgram::ALL`]'s order, drawn in
     /// `status-warn`, whether or not an intent of it waits.
     pub programs: Vec<String>,
-    /// Where Try again is ([`programs_vm::try_again_where_text`]), while a
-    /// held program's line shows here without it.
+    /// Where Try again is ([`try_again_where_text`]), while a held program's
+    /// line shows here without it.
     pub try_again: Option<&'static str>,
     /// Each program that did not say its version, by the daemon's sentence
-    /// ([`programs_vm::program_notes`]): it runs, so it is no warning.
+    /// ([`program_notes`](crate::programs_vm::program_notes)): it runs, so it
+    /// is no warning.
     pub notes: Vec<String>,
-    /// git's line ([`programs_vm::git_info_line`]).
-    pub git: Option<GitLineVm>,
+    /// git's line ([`git_info_line`](crate::programs_vm::git_info_line)).
+    pub git: Option<RuntimeInfoLineVm>,
     /// The machine's numbers that are known, in this order: "CPU 91%",
     /// "Memory 6.1 GB free", "Disk 80 GB free". A number that is not
     /// available is left out.
@@ -609,7 +544,7 @@ pub struct RuntimeInfoVm {
 /// A note is the daemon's sentence, and git's line may hold a path or the
 /// daemon's sentence: of the programs' lines and the notes only how many is
 /// printed, of `try_again` whether it is there, and of git's line its length
-/// ([`GitLineVm`]'s own `Debug`).
+/// ([`RuntimeInfoLineVm`]'s own `Debug`).
 impl fmt::Debug for RuntimeInfoVm {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RuntimeInfoVm")
@@ -646,23 +581,28 @@ impl RuntimeInfoVm {
 pub const NO_READINGS_TEXT: &str = "No readings yet.";
 
 /// What a runtime's popover says: `None` unless connected with the limits'
-/// status, the sign-in overview or the programs status known.
+/// status, the sign-in overview or the programs status known. `given` are
+/// the lines the other features give it, read from the same `model` at the
+/// same `now` and in the same `zone`
+/// ([`given_lines`](crate::desktop_model::runtime_info::given_lines)).
 ///
 /// The hold is, while an intent is Queued, first a program's sign-in hold
-/// (the first program of [`AgentProgram::ALL`] that is held for its sign-in
-/// and has a Queued intent), then a program's own hold (the first program
-/// of [`AgentProgram::ALL`] with a Queued intent whose
-/// [`programs_vm::queue_held_program_text`] says one), then the first limits
-/// hold on every intent other than `spacing` (a plan hold only while an
-/// intent of its program is Queued, an intent with no program being the
-/// defaults' program's). The programs' lines, the notes and git's line come
-/// from the programs status (none without it); the readings are the
-/// machine's numbers that are known (none without the limits' status), read
-/// against the model's limits as the `Now` block reads them.
+/// (`given`'s: the first program of [`AgentProgram::ALL`] that is held for
+/// its sign-in and has a Queued intent), then a program's own hold (the
+/// first program of [`AgentProgram::ALL`] with a Queued intent whose
+/// [`queue_held_program_text`] says one), then the first limits hold on
+/// every intent other than `spacing` (a plan hold only while an intent of
+/// its program is Queued, an intent with no program being the defaults'
+/// program's). The programs' lines, the notes and git's line are `given`'s;
+/// where Try again is comes from the programs status (none without it); the
+/// readings are the machine's numbers that are known (none without the
+/// limits' status), read against the model's limits as the `Now` block
+/// reads them.
 pub fn runtime_info(
-    model: &ShellModel,
+    model: &ShellCore,
     now: DateTime<Utc>,
     zone: &dyn LocalZone,
+    given: &GivenLines,
 ) -> Option<RuntimeInfoVm> {
     if model.connection() != Connection::Connected {
         return None;
@@ -672,29 +612,28 @@ pub fn runtime_info(
         return None;
     }
     Some(RuntimeInfoVm {
-        held: queue_hold(model, now, zone),
-        programs: AgentProgram::ALL
-            .into_iter()
-            .filter_map(|program| programs.and_then(|status| program_status(status, program)))
-            .filter_map(|entry| programs_vm::held_text(entry, model.limits(), now, zone))
-            .collect(),
+        held: queue_hold(model, now, zone, given.sign_in_hold.as_deref()),
+        programs: given.programs.clone(),
         try_again: try_again_where_text(programs),
-        notes: program_notes(programs)
-            .into_iter()
-            .map(|(_, note)| note)
-            .collect(),
-        git: programs.and_then(|status| git_info_line(&status.git)),
+        notes: given.notes.clone(),
+        git: given.git.clone(),
         readings: machine_readings(model),
     })
 }
 
 /// [`RuntimeInfoVm::held`]: `None` while no intent is Queued.
-fn queue_hold(model: &ShellModel, now: DateTime<Utc>, zone: &dyn LocalZone) -> Option<String> {
+fn queue_hold(
+    model: &ShellCore,
+    now: DateTime<Utc>,
+    zone: &dyn LocalZone,
+    sign_in_hold: Option<&str>,
+) -> Option<String> {
     let queued = queued_programs(model);
     if queued.is_empty() {
         return None;
     }
-    sign_in_queue_hold(model)
+    sign_in_hold
+        .map(str::to_owned)
         .or_else(|| program_queue_hold(model, &queued, now, zone))
         .or_else(|| {
             model.limits()?.holds.iter().find_map(|hold| {
@@ -709,9 +648,9 @@ fn queue_hold(model: &ShellModel, now: DateTime<Utc>, zone: &dyn LocalZone) -> O
 
 /// The popover's sentence for the first program, in [`AgentProgram::ALL`]
 /// order, of `queued` that the programs status holds for its usage limit or
-/// for failing runs ([`programs_vm::queue_held_program_text`]).
+/// for failing runs ([`queue_held_program_text`]).
 fn program_queue_hold(
-    model: &ShellModel,
+    model: &ShellCore,
     queued: &[AgentProgram],
     now: DateTime<Utc>,
     zone: &dyn LocalZone,
@@ -727,7 +666,7 @@ fn program_queue_hold(
 
 /// The machine's numbers that are known, as [`RuntimeInfoVm::readings`]
 /// says; none without the limits' status.
-fn machine_readings(model: &ShellModel) -> Vec<String> {
+fn machine_readings(model: &ShellCore) -> Vec<String> {
     let Some(status) = model.limits() else {
         return Vec::new();
     };
@@ -751,7 +690,7 @@ fn machine_readings(model: &ShellModel) -> Vec<String> {
 
 /// The program of each Queued intent of `model` (an intent with no program
 /// uses the defaults' program).
-fn queued_programs(model: &ShellModel) -> Vec<AgentProgram> {
+fn queued_programs(model: &ShellCore) -> Vec<AgentProgram> {
     let default = model.default_program();
     model
         .intents()
@@ -759,23 +698,6 @@ fn queued_programs(model: &ShellModel) -> Vec<AgentProgram> {
         .filter(|intent| intent.state == IntentState::Queued)
         .map(|intent| intent.program.unwrap_or(default))
         .collect()
-}
-
-/// The popover's sentence for the first program, in [`AgentProgram::ALL`]
-/// order, that is held for its sign-in while an intent of it is Queued (an
-/// intent with no program uses the defaults' program).
-fn sign_in_queue_hold(model: &ShellModel) -> Option<String> {
-    let overview = model.sign_ins()?;
-    let default = model.default_program();
-    let intents = model.intents();
-    AgentProgram::ALL.into_iter().find_map(|program| {
-        intents
-            .iter()
-            .filter(|intent| intent.state == IntentState::Queued)
-            .filter_map(|intent| intent_sign_in_hold(overview, intent, default))
-            .find(|(held, _)| *held == program)
-            .and_then(|(held, reason)| queue_held_sign_in_text(held, reason))
-    })
 }
 
 /// The popover's sentence for a hold on every intent, a plan hold naming its
@@ -803,6 +725,77 @@ fn queue_held_text(hold: &Hold, now: DateTime<Utc>, zone: &dyn LocalZone) -> Opt
         Hold::Spacing { .. } => return None,
     };
     Some(format!("Queue held: {what}"))
+}
+
+// ---- A program's hold --------------------------------------------------------
+
+/// Where Try again is, said where a held program's line shows without it.
+pub const TRY_AGAIN_IN_SETTINGS_TEXT: &str = "Try again is in Settings, Agent defaults.";
+
+/// `program`'s entry in `status`.
+pub fn program_status(status: &ProgramsStatus, program: AgentProgram) -> Option<&ProgramStatus> {
+    status
+        .programs
+        .iter()
+        .find(|entry| entry.program == program)
+}
+
+/// The listed entries of `status`, in [`AgentProgram::ALL`]'s order.
+pub(crate) fn listed(status: Option<&ProgramsStatus>) -> impl Iterator<Item = &ProgramStatus> {
+    AgentProgram::ALL
+        .into_iter()
+        .filter_map(move |program| status.and_then(|status| program_status(status, program)))
+}
+
+/// The runtime's "Queue held:" line while an intent of `entry`'s program is
+/// queued and the program is held for its usage limit or for failing runs;
+/// `None` while it is being tried again, for any other hold, a hold without
+/// an end, or no hold. `_limits` is taken as
+/// [`held_text`](crate::programs_vm::held_text) takes it: this line does not
+/// say whether the time is a reset.
+pub fn queue_held_program_text(
+    entry: &ProgramStatus,
+    _limits: Option<&LimitsStatus>,
+    now: DateTime<Utc>,
+    zone: &dyn LocalZone,
+) -> Option<String> {
+    let hold = entry.hold.as_ref()?;
+    if hold.probing {
+        return None;
+    }
+    let until = hold.until?;
+    let name = &entry.name;
+    match hold.reason {
+        HoldReason::Limit => Some(format!(
+            "Queue held: {name}'s usage limit is reached until {}",
+            moment_text(until, now, zone)
+        )),
+        HoldReason::Failing => Some(format!("Queue held: {name}'s runs fail before they begin")),
+        HoldReason::Refused
+        | HoldReason::AccountOnHold
+        | HoldReason::Organization
+        | HoldReason::SignedOut
+        | HoldReason::OtherSignIn
+        | HoldReason::Gone
+        | HoldReason::Unrecognised => None,
+    }
+}
+
+/// Whether `entry`'s block shows Try again: a hold that Try again lifts,
+/// and that is not already being tried again.
+pub fn try_again_shown(entry: &ProgramStatus) -> bool {
+    entry
+        .hold
+        .as_ref()
+        .is_some_and(|hold| hold.reason.lifted_by_try_again() && !hold.probing)
+}
+
+/// [`TRY_AGAIN_IN_SETTINGS_TEXT`] while a listed program's
+/// [`try_again_shown`]; else `None`.
+pub fn try_again_where_text(status: Option<&ProgramsStatus>) -> Option<&'static str> {
+    listed(status)
+        .any(try_again_shown)
+        .then_some(TRY_AGAIN_IN_SETTINGS_TEXT)
 }
 
 // ---- A queued intent ---------------------------------------------------------

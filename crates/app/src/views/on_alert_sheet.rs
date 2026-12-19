@@ -81,6 +81,7 @@ use crate::on_alert_vm::{
     PLUGINS_UNREAD_TEXT, RUN_CAP_LABEL, SAVE_LABEL, UNLISTED_TEXT,
 };
 use crate::operation_form_vm::{cap_items, cap_text, ceiling_text, CANCEL_LABEL, RUN_CAP_CHOICES};
+use crate::operations::OperationsAction;
 use crate::operations_vm::{follow_up_operations, operation_name, OPERATIONS_UNREAD_TEXT};
 use crate::sheet_vm::CLOSE_LABEL;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
@@ -418,10 +419,10 @@ impl OnAlertSheet {
             .as_ref()
             .map_or(CapSetting::Default, |read| read.run_cap.clone());
         let action = match follow_up {
-            Some(follow_up) => Action::FollowUpSet(follow_up),
-            None => Action::FollowUpRemoved(monitor),
+            Some(follow_up) => OperationsAction::FollowUpSet(follow_up),
+            None => OperationsAction::FollowUpRemoved(monitor),
         };
-        ShellDispatcher::dispatch(&self.services, action, cx);
+        ShellDispatcher::dispatch(&self.services, Action::feature(action), cx);
         Read::Answered(on_alert)
     }
 
@@ -490,7 +491,11 @@ impl OnAlertSheet {
                 tracing::warn!("the daemon did not answer a monitor's operation in time");
                 self.note = Some(Note::Silent);
                 // A person sees whether it changed: the watch reads the follow-ups again.
-                ShellDispatcher::dispatch(&self.services, Action::FollowUpsStale, cx);
+                ShellDispatcher::dispatch(
+                    &self.services,
+                    Action::feature(OperationsAction::FollowUpsStale),
+                    cx,
+                );
             }
         }
         cx.notify();
@@ -511,18 +516,18 @@ impl OnAlertSheet {
                 tracing::debug!(%monitor, %operation, "a monitor's operation saved");
                 (
                     saved_text(&self.monitor.label),
-                    Action::FollowUpSet(follow_up),
+                    OperationsAction::FollowUpSet(follow_up),
                 )
             }
             None => {
                 tracing::debug!(%monitor, "a monitor's operation taken off");
                 (
                     removed_text(&self.monitor.label),
-                    Action::FollowUpRemoved(monitor),
+                    OperationsAction::FollowUpRemoved(monitor),
                 )
             }
         };
-        ShellDispatcher::dispatch(&self.services, action, cx);
+        ShellDispatcher::dispatch(&self.services, Action::feature(action), cx);
         self.on_saved(said, window, cx);
     }
 

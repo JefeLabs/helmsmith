@@ -89,6 +89,7 @@ use crate::call_vm::{
 use crate::link::LinkError;
 use crate::model::{Action, Connection};
 use crate::operation_form_vm::CANCEL_LABEL;
+use crate::operations::OperationsAction;
 use crate::operations_vm::{on_text, operation_name, CalledOn, OPERATIONS_UNREAD_TEXT};
 use crate::record_actions_vm::{
     AGENT_STARTED_TEXT, AGENT_STARTED_TITLE, INTENT_CREATED_TEXT, INTENT_CREATED_TITLE,
@@ -610,8 +611,9 @@ impl CallSheet {
             let future = conn.operation_commands().map(|commands| {
                 commands.start_call(id.clone(), self.request.target.clone(), Some(repository))
             });
-            let defaults = self.services.intents.read(cx).agent_defaults();
-            let copies = new_set_copies(self.services.agents.read(cx).repos());
+            let agents = self.services.agents.read(cx);
+            let defaults = agents.agent_defaults();
+            let copies = new_set_copies(agents.repos());
             (
                 future,
                 start_wait(outcome, copies, defaults, conn.command_timeout()),
@@ -939,7 +941,11 @@ impl CallSheet {
                     Retry::Preview => this.retry_preview(cx),
                     Retry::List => {
                         tracing::debug!("a call sheet asks for the operations again");
-                        ShellDispatcher::dispatch(&this.services, Action::OperationsStale, cx);
+                        ShellDispatcher::dispatch(
+                            &this.services,
+                            Action::feature(OperationsAction::Stale),
+                            cx,
+                        );
                     }
                 }))
         });

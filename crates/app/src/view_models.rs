@@ -7,8 +7,7 @@ use std::time::Duration;
 use helmsmith_center_host::PixelRect;
 use helmsmith_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
 use helmsmith_protocol::agent::{
-    AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, CONTAINER_CLONE_TIMEOUT,
-    MAX_SET_COPIES,
+    AddSourceControl, Agent, AgentProgram, Isolation, Repo, CONTAINER_CLONE_TIMEOUT, MAX_SET_COPIES,
 };
 use helmsmith_protocol::feedback::{effective_meta_repo, FeedbackSettings};
 use helmsmith_protocol::hosts::RepoHost;
@@ -19,109 +18,29 @@ use helmsmith_protocol::sandbox::{SandboxChoice, SandboxKind, SandboxState, Sand
 use helmsmith_theme::regions::RegionColors;
 use helmsmith_theme::state::{SidePaneText, ThemeChoice};
 use helmsmith_theme::tokens::{Appearance, SystemPair, TextScale, ThemeSet};
-use unicode_segmentation::UnicodeSegmentation as _;
 
-use crate::hosts_vm::repo_host_line;
-use crate::link::{LinkError, LinkErrorKind, LinkFailure};
-use crate::model::{Connection, ShellModel};
+pub use crate::agent_rows_vm::{
+    agent_dot, program_text, state_dot, state_kind, state_label, warning_kind_in, AgentMark,
+    AgentRowVm, NewAgentClick, NewAgentEntryVm, NewAgentPlan, RepoChoiceVm,
+};
+pub use crate::desktop_model::banners::{
+    connection_banner, BannerSeverity, BannerVm, DotFill, DotStyle, StateKind, SPLIT_BAND,
+};
+pub use crate::desktop_model::words::{
+    agent_initial, repo_error_text, repo_title, version_mismatch_text, DAEMON_UNREACHABLE_TEXT,
+    FILE_UNREADABLE_TEXT, FOLDER_BUSY_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, NOT_INSTALLED_HINT,
+    OLDER_HINT, REPO_ADD_FAILED_TEXT,
+};
+
+pub use crate::programs_vm::{ProgramWarning, RowProgramVm, RowPrograms};
+
+use crate::desktop_model::choices::gets_a_set;
+use crate::desktop_model::words::repo_host_line;
+use crate::link::{LinkError, LinkFailure};
+use crate::model::{Connection, ShellCore};
 use crate::tabs::TabError;
 use crate::update::UpdateState;
-use crate::working_copies_vm::gets_a_set;
 use crate::workspaces::RuntimeShape;
-
-/// How the connection banner is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BannerSeverity {
-    /// Connecting or reconnecting: the link keeps trying by itself.
-    Warning,
-    /// Something the user must act on (another daemon version runs).
-    Error,
-}
-
-/// The connection banner above the center.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BannerVm {
-    /// The headline, then any detail lines.
-    pub text: String,
-    pub severity: BannerSeverity,
-    /// Under the text, until the next plan's buttons (W4): where the way
-    /// out is.
-    pub hint: Option<&'static str>,
-}
-
-/// The banner's hint when the link stopped because no daemon is installed
-/// on the other machine, or the one there cannot be used (W4).
-pub const NOT_INSTALLED_HINT: &str =
-    "Upgrade… on this runtime's row, on the Workspaces page, puts \
-                                      this app's daemon there, after asking.";
-/// The banner's hint when the link stopped because the daemon on the other
-/// machine is older than this app's (W4).
-pub const OLDER_HINT: &str =
-    "Upgrade… on this runtime's row, on the Workspaces page, replaces it, after asking.";
-
-/// What the banner and the status bar say when a daemon of another version
-/// runs: the link keeps retrying, but only quitting that daemon helps.
-pub fn version_mismatch_text(running: &str, expected: &str) -> String {
-    format!(
-        "A different SmithAgents daemon version is running ({running}; this app needs \
-         {expected}). Quit it to continue."
-    )
-}
-
-/// The connection banner of the link to the runtime named `runtime` (its
-/// name in a sentence at the link's start), or `None` when connected.
-///
-/// A version mismatch reads as its own error sentence
-/// ([`version_mismatch_text`]), not as a reconnect, and a failure the link
-/// does not retry ([`LinkFailure::Stopped`]) as its own sentence, an error
-/// whose first line is the headline. Otherwise the first line
-/// says what the link is doing, naming the daemon on the runtime; a
-/// non-blank failure (the link's last connect error) follows, trimmed, on a
-/// second line, as a warning.
-///
-/// A link stopped because the daemon on the other machine is not installed
-/// or cannot be used ([`LinkErrorKind::NotInstalled`]), or is older
-/// ([`LinkErrorKind::Older`]), also has a hint ([`BannerVm::hint`]): where
-/// the way out is. No other banner has one.
-pub fn connection_banner(
-    runtime: &str,
-    connection: &Connection,
-    failure: Option<&LinkFailure>,
-) -> Option<BannerVm> {
-    let headline = match connection {
-        Connection::Connected => return None,
-        Connection::Connecting => format!("Connecting to the daemon on {runtime}…"),
-        Connection::Reconnecting => format!("Reconnecting to the daemon on {runtime}…"),
-    };
-    if let Some(LinkFailure::VersionMismatch { running, expected }) = failure {
-        return Some(BannerVm {
-            text: version_mismatch_text(running, expected),
-            severity: BannerSeverity::Error,
-            hint: None,
-        });
-    }
-    if let Some(LinkFailure::Stopped { message, kind }) = failure {
-        return Some(BannerVm {
-            text: message.clone(),
-            severity: BannerSeverity::Error,
-            hint: match kind {
-                LinkErrorKind::NotInstalled => Some(NOT_INSTALLED_HINT),
-                LinkErrorKind::Older => Some(OLDER_HINT),
-                _ => None,
-            },
-        });
-    }
-    let error = failure.map(LinkFailure::message);
-    let text = match error.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
-        Some(error) => format!("{headline}\n{error}"),
-        None => headline,
-    };
-    Some(BannerVm {
-        text,
-        severity: BannerSeverity::Warning,
-        hint: None,
-    })
-}
 
 /// The text of [`connection_banner`].
 pub fn banner_text(
@@ -299,312 +218,9 @@ impl LeftPaneMode {
 
 // ---- Agents pane -------------------------------------------------------------
 
-/// What the agents pane shows of an agent's activity. Each kind has one label
-/// and one status token, so a state never reads as an agent color.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum StateKind {
-    Idle,
-    Working,
-    Quiet,
-    Done,
-    /// The process died; the next message resumes the session.
-    Dead,
-}
-
-/// The pane's kind for a daemon state. The chat-only daemon never sets
-/// `Blocked`, `Waiting` or `Stopped` (they arrive with Plan 2's queue); until
-/// they get kinds of their own they read as idle.
-pub fn state_kind(state: AgentState) -> StateKind {
-    match state {
-        AgentState::Idle | AgentState::Blocked | AgentState::Waiting | AgentState::Stopped => {
-            StateKind::Idle
-        }
-        AgentState::Working => StateKind::Working,
-        AgentState::Quiet => StateKind::Quiet,
-        AgentState::Done => StateKind::Done,
-        AgentState::Dead => StateKind::Dead,
-    }
-}
-
-/// The words a state shows as.
-pub fn state_label(kind: StateKind) -> &'static str {
-    match kind {
-        StateKind::Idle => "idle",
-        StateKind::Working => "working",
-        StateKind::Quiet => "quiet",
-        StateKind::Done => "done",
-        StateKind::Dead => "stopped unexpectedly",
-    }
-}
-
-/// How a state's status dot is drawn. The fill is a second cue next to the
-/// color, so no state is told apart by color alone: green, yellow and red
-/// differ only in hue, which not everyone sees.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct DotStyle {
-    /// The theme token the dot (or its ring) paints with.
-    pub token: &'static str,
-    /// How much of the dot is painted.
-    pub fill: DotFill,
-    /// Drawn at reduced opacity.
-    pub dimmed: bool,
-}
-
-/// How much of a status dot's outline is painted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DotFill {
-    /// All of it.
-    Solid,
-    /// The outline with a hole at half its size, about the box's centre.
-    Ring,
-    /// Solid below the box's centre, the ring above it.
-    Half,
-    /// Solid, but for an unpainted band [`SPLIT_BAND`] of the box tall
-    /// across the middle of the outline's height.
-    Split,
-}
-
-impl DotFill {
-    /// Its text, as in a dot's id: "solid", "ring", "half" or "split".
-    pub fn as_str(self) -> &'static str {
-        match self {
-            DotFill::Solid => "solid",
-            DotFill::Ring => "ring",
-            DotFill::Half => "half",
-            DotFill::Split => "split",
-        }
-    }
-}
-
-/// Split's unpainted band, as a share of the dot's box.
-pub const SPLIT_BAND: f32 = 0.25;
-
-/// The status dot of a state, its color in four: green while the agent
-/// works, yellow while it waits for the person's next message, red when it
-/// stopped unexpectedly, clear while idle. Each state has a fill of its own:
-/// - idle: a `muted-foreground` ring;
-/// - working: a solid `status-ok` dot;
-/// - quiet (a turn is running but silent): the working dot, dimmed;
-/// - done (it waits for the person's input): a `status-warn` dot, solid
-///   below its centre and a ring above it;
-/// - dead (stopped unexpectedly): a solid `status-error` dot cut across by
-///   an unpainted band.
-///
-/// Done stays yellow until the next message starts a turn, when the daemon
-/// makes the agent working. Only the red, yellow and green hues are reserved
-/// for status (agent colors avoid them). An agent's own dot is
-/// [`agent_dot`]: a blocked agent, idle or done while its program is held or
-/// cannot run, takes the stopped one's red.
-pub fn state_dot(kind: StateKind) -> DotStyle {
-    let (token, fill, dimmed) = match kind {
-        StateKind::Idle => ("muted-foreground", DotFill::Ring, false),
-        StateKind::Working => ("status-ok", DotFill::Solid, false),
-        StateKind::Quiet => ("status-ok", DotFill::Solid, true),
-        StateKind::Done => ("status-warn", DotFill::Half, false),
-        StateKind::Dead => ("status-error", DotFill::Split, false),
-    };
-    DotStyle {
-        token,
-        fill,
-        dimmed,
-    }
-}
-
-/// An agent's status dot: while `kind` is idle or done and `warning` says its
-/// program is held or cannot run, the agent is blocked and its dot is the
-/// stopped one's; else [`state_dot`]`(kind)`.
-pub fn agent_dot(kind: StateKind, warning: Option<ProgramWarning>) -> DotStyle {
-    match (kind, warning) {
-        (StateKind::Idle | StateKind::Done, Some(_)) => state_dot(StateKind::Dead),
-        _ => state_dot(kind),
-    }
-}
-
 /// The theme token a state's status dot paints with ([`state_dot`]).
 pub fn state_token(kind: StateKind) -> &'static str {
     state_dot(kind).token
-}
-
-/// One agent as the pane shows it, in either mode.
-#[derive(Clone, PartialEq)]
-pub struct AgentRowVm {
-    pub id: AgentId,
-    pub name: String,
-    /// What a compact marker shows: [`agent_initial`] of the name.
-    pub initial: String,
-    pub state_label: &'static str,
-    pub state_kind: StateKind,
-    /// Its status dot ([`agent_dot`]): its state's, but blocked's (the
-    /// stopped agent's) while it is idle or done and its program is held or
-    /// cannot run.
-    pub dot: DotStyle,
-    /// The shape its dot is drawn in: its runtime's, while its Workspace has
-    /// two or more usable runtimes; else the circle.
-    pub shape: RuntimeShape,
-    /// The agent color's hue in degrees, unchanged; the theme supplies the
-    /// lightness and chroma.
-    pub accent_hue: f32,
-    pub selected: bool,
-    pub has_open_tab: bool,
-    /// "<name>, <program>, <state label>", then ", on <runtime>" while its
-    /// Workspace has two or more usable runtimes, then ", <mark>" for each
-    /// mark and ", <intent title>" when there is one: the accessibility label
-    /// of the row and of the compact marker, so colliding initials are told
-    /// apart.
-    /// It names the program whether or not line 1 draws it, as "<program> is
-    /// held" or "<program> cannot run" while it is warned of.
-    pub a11y_label: String,
-    /// The marks the row draws after the name ([`agent_marks`]).
-    pub marks: Vec<AgentMark>,
-    /// The agent's intent's title as one clean line; `None` when the agent
-    /// has no intent, the app does not have it, or its title is blank once
-    /// cleaned. Line 2 shows it, else `state_label`.
-    pub intent_title: Option<String>,
-    /// The program's name on line 1; `None`: not drawn.
-    pub program: Option<RowProgramVm>,
-}
-
-/// The program as line 1 draws it, after the agent's name and before the
-/// marks: its name, and why it is warned of in words.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RowProgramVm {
-    pub name: &'static str,
-    /// The theme token it is drawn in: "status-warn" or "muted-foreground".
-    pub token: &'static str,
-    /// Why it is warned of: held, or it cannot run; `None` while it is fine.
-    pub warning: Option<ProgramWarning>,
-}
-
-impl RowProgramVm {
-    /// Whether the program is warned of: drawn in `status-warn`, its words
-    /// ([`RowProgramVm::text`]) saying why, so its colour is not the only
-    /// cue.
-    pub fn warned(&self) -> bool {
-        self.warning.is_some()
-    }
-
-    /// What line 1 draws: "<name> (held)", "<name> (cannot run)", or the
-    /// name alone ([`program_text`]).
-    pub fn text(&self) -> String {
-        program_text(self.name, self.warning)
-    }
-
-    /// What line 1 draws of the program once its name has gone from a
-    /// narrow row: "(held)" or "(cannot run)"; `None` while it is fine.
-    pub fn warning_text(&self) -> Option<String> {
-        self.warning.map(|warning| format!("({})", warning.word()))
-    }
-}
-
-/// A program's name as an agent's row (line 1) and its chat's header draw
-/// it: `"<name> (held)"` or `"<name> (cannot run)"` while `warning` says why
-/// it is warned of, else the name alone.
-pub fn program_text(name: &str, warning: Option<ProgramWarning>) -> String {
-    match warning {
-        Some(warning) => format!("{name} ({})", warning.word()),
-        None => name.to_owned(),
-    }
-}
-
-/// Why a program is warned of: what its line in [`RowPrograms::warnings`]
-/// is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProgramWarning {
-    /// It is held: the line is its hold's.
-    Held,
-    /// It is not usable and not held: the line is its status line.
-    CannotRun,
-}
-
-impl ProgramWarning {
-    /// The words after the program's name in a row's accessible label: "is
-    /// held", "cannot run".
-    pub fn words(self) -> &'static str {
-        match self {
-            Self::Held => "is held",
-            Self::CannotRun => "cannot run",
-        }
-    }
-
-    /// The word line 1 puts in brackets after the program's name: "held" or
-    /// "cannot run".
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Held => "held",
-            Self::CannotRun => "cannot run",
-        }
-    }
-}
-
-/// What the rows know of the programs.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct RowPrograms {
-    /// The runtime's default program; `None` while the agent defaults are not read.
-    pub default: Option<AgentProgram>,
-    /// `program_warnings`: each program held or not usable, why, and its line.
-    pub warnings: Vec<(AgentProgram, ProgramWarning, String)>,
-    /// `program_notes`: each `unknown_version` program's sentence.
-    pub notes: Vec<(AgentProgram, String)>,
-}
-
-/// A warning or a note can be the daemon's sentence or name a machine: only
-/// the programs they are of, and why each is warned of, are printed.
-impl std::fmt::Debug for RowPrograms {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let warnings: Vec<(AgentProgram, ProgramWarning)> = self
-            .warnings
-            .iter()
-            .map(|(program, kind, _)| (*program, *kind))
-            .collect();
-        let notes: Vec<AgentProgram> = self.notes.iter().map(|(program, _)| *program).collect();
-        f.debug_struct("RowPrograms")
-            .field("default", &self.default)
-            .field("warnings", &warnings)
-            .field("notes", &notes)
-            .finish()
-    }
-}
-
-impl RowPrograms {
-    /// `program`'s line in `warnings`, if it has one.
-    pub fn warning_of(&self, program: AgentProgram) -> Option<&str> {
-        self.warning(program).map(|(_, line)| line.as_str())
-    }
-
-    /// Why `program` is in `warnings`, if it is ([`warning_kind_in`]).
-    pub fn warning_kind_of(&self, program: AgentProgram) -> Option<ProgramWarning> {
-        warning_kind_in(&self.warnings, program)
-    }
-
-    /// `program`'s sentence in `notes`, if it has one.
-    pub fn note_of(&self, program: AgentProgram) -> Option<&str> {
-        self.notes
-            .iter()
-            .find(|(listed, _)| *listed == program)
-            .map(|(_, line)| line.as_str())
-    }
-
-    /// `program`'s entry in `warnings`, without the program.
-    fn warning(&self, program: AgentProgram) -> Option<(&ProgramWarning, &String)> {
-        self.warnings
-            .iter()
-            .find(|(listed, _, _)| *listed == program)
-            .map(|(_, kind, line)| (kind, line))
-    }
-}
-
-/// Why `program` is in `warnings` (each program held or not usable, as
-/// [`RowPrograms::warnings`] holds them), if it is: what makes an agent's or
-/// an intent's dot blocked, and what a queued intent's waiting sentence says
-/// of its program, so the two never disagree.
-pub fn warning_kind_in(
-    warnings: &[(AgentProgram, ProgramWarning, String)],
-    program: AgentProgram,
-) -> Option<ProgramWarning> {
-    warnings
-        .iter()
-        .find(|(listed, _, _)| *listed == program)
-        .map(|(_, kind, _)| *kind)
 }
 
 /// The token line 1 draws a warned program's name in.
@@ -633,63 +249,6 @@ fn row_program(program: AgentProgram, programs: &RowPrograms) -> Option<RowProgr
     })
 }
 
-/// The intent's title is the person's own text, and the label ends with it:
-/// both are shown as their length, never their words.
-impl std::fmt::Debug for AgentRowVm {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AgentRowVm")
-            .field("id", &self.id)
-            .field("name", &self.name)
-            .field("initial", &self.initial)
-            .field("state_label", &self.state_label)
-            .field("state_kind", &self.state_kind)
-            .field("dot", &self.dot)
-            .field("shape", &self.shape)
-            .field("accent_hue", &self.accent_hue)
-            .field("selected", &self.selected)
-            .field("has_open_tab", &self.has_open_tab)
-            .field("a11y_label_len", &self.a11y_label.len())
-            .field("marks", &self.marks)
-            .field(
-                "intent_title_len",
-                &self.intent_title.as_ref().map(String::len),
-            )
-            .field("program", &self.program)
-            .finish_non_exhaustive()
-    }
-}
-
-/// A mark an agent carries, drawn on its row and in the bar above its chat.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgentMark {
-    /// The agent works in a container.
-    Container,
-    /// The agent works in Strands Box.
-    StrandsBox,
-    /// The agent works in Docker Sandboxes.
-    DockerSandboxes,
-}
-
-impl AgentMark {
-    /// The words the mark shows as.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Container => "Container",
-            Self::StrandsBox => "Strands Box",
-            Self::DockerSandboxes => "Docker Sandboxes",
-        }
-    }
-
-    /// The word an element id of the mark holds.
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Container => "container",
-            Self::StrandsBox => "strands-box",
-            Self::DockerSandboxes => "docker-sandboxes",
-        }
-    }
-}
-
 /// The marks of `agent`: `Container` for a container agent, else its sandbox's tool, else
 /// none.
 pub fn agent_marks(agent: &Agent) -> Vec<AgentMark> {
@@ -703,9 +262,10 @@ pub fn agent_marks(agent: &Agent) -> Vec<AgentMark> {
     }
 }
 
-/// Every open agent in the model's order (oldest first), each with its
-/// intent's title from the model's intents.
-pub fn agent_rows(model: &ShellModel) -> Vec<AgentRowVm> {
+/// Every open agent in the shell's order (oldest first), each with its
+/// intent's title from the shell's intents: of the shell's state, the
+/// agents, the selection, the tabs and the intents.
+pub fn agent_rows(model: &ShellCore) -> Vec<AgentRowVm> {
     agent_rows_from(model.agents(), model.selected(), model.tabs(), |id| {
         model.intent(id).map(|intent| intent.content.title.clone())
     })
@@ -829,31 +389,6 @@ fn agent_label(
     label
 }
 
-/// The first grapheme of `name` (after leading blanks), uppercased: "Mercury"
-/// and "mars" both give "M", an emoji stays whole. A blank name gives "?".
-pub fn agent_initial(name: &str) -> String {
-    name.trim_start()
-        .graphemes(true)
-        .next()
-        .map_or_else(|| "?".to_owned(), str::to_uppercase)
-}
-
-/// Whether New agent's chooser (the menu beside it) lists repository entries
-/// under each program, and in what order. New agent's own click makes its
-/// agent at once in [`new_agent_repo`] ([`new_agent_click`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NewAgentPlan {
-    /// No repository yet: the chooser lists programs alone.
-    NeedRepo,
-    /// One repository and nothing else to choose: the chooser lists programs
-    /// alone, each making its agent in it.
-    Create(RepoId),
-    /// A choice of repository, isolation or sandbox: the chooser lists the
-    /// entries under each program. `repos` is the order to list them in:
-    /// New agent's repository first, then the rest newest first.
-    Pick { repos: Vec<RepoId> },
-}
-
 /// Decides what New agent's chooser lists. With several repositories the
 /// first is [`new_agent_repo`]'s: `last_used` while it still exists, else the
 /// oldest with source control, else the oldest (by `created_at`; on a tie, the
@@ -920,34 +455,6 @@ pub fn new_agent_repo(repos: &[Repo], last_chosen: Option<RepoId>) -> Option<Rep
         .map(|repo| repo.id)
 }
 
-/// What a click on New agent's label does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NewAgentClick {
-    /// Makes an agent at once in this repository; the runtime's defaults do the rest.
-    Create(RepoId),
-    /// The runtime's daemon is not connected.
-    NotConnected,
-    /// The runtime has no repository.
-    NeedRepo,
-}
-
-impl NewAgentClick {
-    /// Why one click cannot make an agent: [`NOT_CONNECTED_TEXT`] or [`NEED_REPO_TEXT`]; `None` when it can.
-    pub fn why_not(self) -> Option<&'static str> {
-        match self {
-            Self::Create(_) => None,
-            Self::NotConnected => Some(NOT_CONNECTED_TEXT),
-            Self::NeedRepo => Some(NEED_REPO_TEXT),
-        }
-    }
-
-    /// Whether the button is drawn disabled: in the expanded pane when one click cannot make an
-    /// agent; never in the compact strip, where its click says why.
-    pub fn button_disabled(self, compact: bool) -> bool {
-        !compact && self.why_not().is_some()
-    }
-}
-
 /// Not `connected` first, then no repository; else [`NewAgentClick::Create`] in [`new_agent_repo`].
 pub fn new_agent_click(
     connected: bool,
@@ -968,17 +475,6 @@ pub fn new_set_copies(repos: &[Repo]) -> usize {
         .filter(|repo| !repo.is_plain())
         .count()
         .clamp(1, MAX_SET_COPIES)
-}
-
-/// One repository of a menu that chooses one: the New intent screen's, or feedback's.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RepoChoiceVm {
-    pub id: RepoId,
-    /// The folder's name ([`repo_title`]).
-    pub title: String,
-    /// The full path, shown as secondary text.
-    pub path: String,
-    pub preselected: bool,
 }
 
 /// The New intent screen's repository entries, in `order`'s order, `preselected` marked. Ids
@@ -1024,29 +520,6 @@ pub fn isolation_offer(
         _ => engine
             .filter(|engine| container_agent_open && engine.state != EngineState::Unknown)
             .map(|_| Isolation::Container),
-    }
-}
-
-/// One repository entry of New agent's chooser: a repository, with the isolation and the
-/// sandbox the entry sends (`None`: the runtime's default).
-#[derive(Clone, PartialEq, Eq)]
-pub struct NewAgentEntryVm {
-    pub repo: RepoId,
-    pub title: String,
-    pub path: String,
-    pub isolation: Option<Isolation>,
-    pub sandbox: Option<SandboxChoice>,
-}
-
-/// Prints everything but the repository's folder.
-impl std::fmt::Debug for NewAgentEntryVm {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("NewAgentEntryVm")
-            .field("repo", &self.repo)
-            .field("title", &self.title)
-            .field("isolation", &self.isolation)
-            .field("sandbox", &self.sandbox)
-            .finish_non_exhaustive()
     }
 }
 
@@ -1240,22 +713,9 @@ pub fn create_wait_placed(
     }
 }
 
-/// A repository's short name: the last component of its path, or the whole
-/// path when it has none (such as `/`).
-pub fn repo_title(path: &Path) -> String {
-    path.file_name().map_or_else(
-        || path.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    )
-}
-
-/// What a failed command says when the daemon cannot be reached.
-pub const NOT_CONNECTED_TEXT: &str = "Not connected to the daemon";
 /// What a command says when the daemon took the request but never answered
 /// in time, or the connection dropped while it waited.
 pub const DAEMON_SILENT_TEXT: &str = "The daemon did not answer";
-/// What the New agent button says when there is no repository.
-pub const NEED_REPO_TEXT: &str = "Add a source repository first";
 /// What New agent says while its create makes working copies of two or more repositories.
 pub const MAKING_COPIES_TEXT: &str = "Making a working copy of each repository\u{2026}";
 
@@ -1819,137 +1279,11 @@ pub fn repo_rows(
     rows
 }
 
-/// What a failed command says when the request never got an answer (the
-/// connection failed or broke). The error itself is not shown: it is
-/// transport detail.
-pub const DAEMON_UNREACHABLE_TEXT: &str = "Could not reach the daemon";
-
-/// What a failed upload says when a local file to send could not be opened
-/// (nothing was sent).
-pub const FILE_UNREADABLE_TEXT: &str = "A file to upload could not be opened";
-
-/// A failed add, or a failed switch of a repository's source control, as
-/// one line under the path field or in the repository's row.
-///
-/// A daemon answer with a known code reads as our own sentence (the daemon's
-/// messages carry its internal `git: ` / `store: ` prefixes, see
-/// [`repo_code_text`]). Any other answer shows the daemon's message without
-/// that prefix, first letter capitalized, on one line. A connection or
-/// transport failure reads as a generic line. Nothing here prints a request
-/// (so never a token).
-pub fn repo_error_text(error: &LinkError) -> String {
-    match error {
-        LinkError::NotConnected => NOT_CONNECTED_TEXT.to_owned(),
-        LinkError::Stopped => "The daemon link has stopped".to_owned(),
-        LinkError::Client(ClientError::Api { code, message, .. }) => match repo_code_text(code) {
-            Some(text) => text.to_owned(),
-            None => daemon_message_text(message),
-        },
-        LinkError::Client(
-            ClientError::Timeout
-            | ClientError::Connect(_)
-            | ClientError::Transport(_)
-            | ClientError::Decode { .. }
-            | ClientError::ResponseTooLarge { .. }
-            | ClientError::WebSocket(_)
-            | ClientError::EventsHandshakeTooLarge
-            | ClientError::InvalidPathSegment,
-        ) => DAEMON_UNREACHABLE_TEXT.to_owned(),
-        LinkError::Client(ClientError::File { .. }) => FILE_UNREADABLE_TEXT.to_owned(),
-    }
-}
-
-/// Our sentence for a daemon error code an add, a switch of source control
-/// or a choice of the meta repository can answer with. The codes and the
-/// messages they replace are the daemon's (`crates/server/src/api.rs`,
-/// `service.rs`, `git.rs`, `store.rs`); the daemon's own sentence is never
-/// shown for these:
-///
-/// | code | daemon message, or what it answers |
-/// |---|---|
-/// | `path_not_found` | `git: no directory at <path>` |
-/// | `not_a_git_repo` | `git: not a git repository` |
-/// | `bare_repo` | `git: bare repositories are not supported` |
-/// | `no_default_branch` | `git: could not determine the default branch` |
-/// | `repo_exists` | `store: a repo with this path already exists` |
-/// | `folder_busy` | another agent of the plain folder is in a turn |
-/// | `repo_in_use` | the repository is in use by an agent that is not closed or an intent that is not resolved |
-/// | `repo_overlaps` | a plain folder would contain or lie in another repository's, or the daemon's home |
-/// | `repo_has_feedback_intents` | a Feedback intent of it is not Resolved |
-/// | `needs_source_control` | the repository is a plain folder |
-/// | `git_not_installed` | git cannot run |
-/// | `git_identity_missing` | a new repository's first commit has no author |
-/// | `folder_not_empty` | a new repository's folder holds something |
-/// | `not_repo_root` | the folder is a subfolder of a git repository |
-/// | `sandbox_folder_refused` | an agent in a sandbox works in a folder that holds the repository's git folder (the daemon's own sentence, which says what to close, is shown as it is) |
-fn repo_code_text(code: &str) -> Option<&'static str> {
-    Some(match code {
-        "path_not_found" => "No directory at that path.",
-        "not_a_git_repo" => "That directory is not a git repository.",
-        "bare_repo" => "Bare repositories are not supported.",
-        "no_default_branch" => "Could not determine the repository's default branch.",
-        "repo_exists" => "That repository is already added.",
-        "folder_busy" => FOLDER_BUSY_TEXT,
-        "repo_in_use" => "Close the agents and resolve the intents that use this repository first.",
-        "repo_overlaps" => {
-            "That folder overlaps another repository of this runtime, or SmithAgents' own folder."
-        }
-        "repo_has_feedback_intents" => "Resolve this repository's feedback intents first.",
-        "needs_source_control" => "That needs a repository with source control.",
-        "git_not_installed" => "git is not installed.",
-        "git_identity_missing" => {
-            "git has no name and email to commit with. Set them, then try again."
-        }
-        "folder_not_empty" => {
-            "A new repository needs a folder that is empty or does not exist yet."
-        }
-        "not_repo_root" => {
-            "That folder is inside a git repository. Add the repository's own folder."
-        }
-        _ => return None,
-    })
-}
-
-/// What a message refused with `folder_busy` says: one agent works in a plain
-/// folder at a time.
-pub const FOLDER_BUSY_TEXT: &str = "Another agent is working in this folder.";
-
-/// What an add without its own sentence says when the daemon's message is
-/// blank (or only a prefix).
-pub const REPO_ADD_FAILED_TEXT: &str = "The daemon could not add the repository.";
-
-/// The daemon's message for display: one line, without the daemon's
-/// internal `git: ` or `store: ` prefix, first letter capitalized.
-fn daemon_message_text(message: &str) -> String {
-    let message = one_line(message);
-    let message = ["git:", "store:"]
-        .iter()
-        .find_map(|prefix| message.strip_prefix(prefix))
-        .map_or(message.as_str(), str::trim_start);
-    if message.is_empty() {
-        REPO_ADD_FAILED_TEXT.to_owned()
-    } else {
-        capitalized(message)
-    }
-}
-
 /// Whether `repo` (a path the daemon reports for a newly added repository) is
 /// the one an add was sent for: the same path, or, as the daemon records the
 /// git top level of the canonical path, `sent_canonical` inside it.
 pub fn repo_matches_sent_path(sent: &Path, sent_canonical: Option<&Path>, repo: &Path) -> bool {
     sent == repo || sent_canonical.is_some_and(|canonical| canonical.starts_with(repo))
-}
-
-pub(crate) fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-pub(crate) fn capitalized(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
 }
 
 /// What the path field says when it is empty.

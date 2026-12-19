@@ -125,15 +125,19 @@ use gpui_kit::{
     Styled as _, Subscription, TestSupportExt as _, Window,
 };
 use helmsmith_protocol::agent::AgentProgram;
-use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::ids::{AgentId, IntentId};
+use helmsmith_protocol::intent::Intent;
+use helmsmith_protocol::limits::LimitsStatus;
+use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_theme::native::NativeTheme;
 
 use crate::agent_card_vm::{agent_card, operation_detail, AgentCardVm};
 use crate::link::LinkError;
 use crate::model::Action;
+use crate::registry::Read;
 use crate::shell_state::{
-    ChromeState, ConnectionEvent, ConnectionState, IntentsState, PluginsState, ShellDispatcher,
-    ShellServices, WorkspaceAgentsState, WorkspaceMeta,
+    ChromeState, ConnectionEvent, ConnectionState, PluginsState, ShellDispatcher, ShellServices,
+    WorkspaceAgentsState, WorkspaceMeta,
 };
 use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
@@ -144,7 +148,7 @@ use crate::view_models::{
     NOT_CONNECTED_TEXT,
 };
 use crate::views::command_slot::{CommandMap, CommandSlot};
-use crate::views::row_programs::row_programs;
+use crate::views::row_programs::{row_programs, ProgramsNow};
 use crate::views::status_dot::status_dot;
 use crate::workspace_vm::{runtime_shown_name, THIS_COMPUTER};
 use first_line::FirstLine;
@@ -352,8 +356,36 @@ struct AwaitedAgent {
 /// The pane's notifications replace each other rather than stack.
 struct AgentsNotice;
 
+/// What the agents pane reads of the intents' state: the runtime's programs
+/// status and limits status, which its rows' programs and New agent read,
+/// and the intents, whose titles its rows and cards show.
+#[derive(Clone)]
+pub struct AgentsPaneReads {
+    pub programs: Read<ProgramsStatus>,
+    pub limits: Read<LimitsStatus>,
+    pub intents: Read<[Intent]>,
+}
+
+impl AgentsPaneReads {
+    /// The programs status, agent defaults and limits status the rows' and
+    /// the cards' programs read, with `agents`' defaults.
+    fn programs_now<'a>(&self, agents: &'a WorkspaceAgentsState, cx: &'a App) -> ProgramsNow<'a> {
+        ProgramsNow {
+            status: self.programs.get(cx),
+            defaults: agents.agent_defaults(),
+            limits: self.limits.get(cx),
+        }
+    }
+
+    /// The intent `id`, as the app holds it now.
+    fn intent<'a>(&self, id: IntentId, cx: &'a App) -> Option<&'a Intent> {
+        self.intents.get(cx)?.iter().find(|intent| intent.id == id)
+    }
+}
+
 pub struct AgentsPane {
     services: ShellServices,
+    reads: AgentsPaneReads,
     /// The pane's own focus, tracked on its root in both modes.
     focus: FocusHandle,
     /// One focus handle per agent, shared by its row and its marker.
@@ -380,7 +412,14 @@ pub struct AgentsPane {
 }
 
 impl AgentsPane {
-    pub fn new(services: ShellServices, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// The pane on `services`, which reads the intents' state through
+    /// `reads`.
+    pub fn new(
+        services: ShellServices,
+        reads: AgentsPaneReads,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let subscriptions = vec![
             cx.observe_in(&services.agents, window, |this, _, window, cx| {
                 this.on_agents_changed(window, cx);
@@ -404,6 +443,7 @@ impl AgentsPane {
         ];
         Self {
             services,
+            reads,
             focus: cx.focus_handle(),
             item_focus: HashMap::new(),
             order: Vec::new(),
@@ -652,7 +692,7 @@ impl AgentsPane {
             meta: self.services.meta.clone(),
             connection: self.services.connection.clone(),
             agents: self.services.agents.clone(),
-            intents: self.services.intents.clone(),
+            reads: self.reads.clone(),
             plugins: self.services.plugins.clone(),
         };
         move |window, cx| {
@@ -672,14 +712,17 @@ impl AgentsPane {
     fn rows(&self, cx: &App) -> Vec<AgentRowVm> {
         let services = &self.services;
         let agents = services.agents.read(cx);
-        let intents = services.intents.read(cx);
         let meta = services.meta.read(cx);
-        let programs = row_programs(meta, intents, services.connection.read(cx));
+        let programs = row_programs(
+            meta,
+            self.reads.programs_now(agents, cx),
+            services.connection.read(cx),
+        );
         agent_rows_with(
             agents.agents(),
             agents.selected(),
             agents.tabs(),
-            |id| intents.intent(id).map(|i| i.content.title.clone()),
+            |id| self.reads.intent(id, cx).map(|i| i.content.title.clone()),
             &programs,
             meta.shown_shape(),
             meta.shown_in_sentence().as_deref(),
@@ -999,7 +1042,7 @@ impl Focusable for AgentsPane {
 impl Render for AgentsPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Read at each frame, not observed: the pane is a plain child of the
-        // shell, drawn again when the intents store notifies.
+        // shell, drawn again when the agents' or the intents' state notifies.
         let offer = self.isolation_offered(cx);
         let sandboxes = self.sandboxes_offered(cx);
         let click = self.new_agent_click(cx);
@@ -1098,15 +1141,15 @@ fn landing_line(style: StyleRefinement, from: usize, ix: usize, color: Hsla) -> 
 }
 
 /// What an agent's card reads: the runtime shown, the connection's clock,
-/// the agents, the intents with the runtime's agent defaults and its
-/// programs status, and the plugins with the calls of prompt-based
-/// operations.
+/// the agents with the runtime's agent defaults, the intents and the
+/// runtime's programs status, and the plugins with the calls of
+/// prompt-based operations.
 #[derive(Clone)]
 struct CardSources {
     meta: Entity<WorkspaceMeta>,
     connection: Entity<ConnectionState>,
     agents: Entity<WorkspaceAgentsState>,
-    intents: Entity<IntentsState>,
+    reads: AgentsPaneReads,
     plugins: Entity<PluginsState>,
 }
 
@@ -1120,15 +1163,21 @@ fn card_of(sources: &CardSources, id: AgentId, cx: &App) -> Option<AgentCardVm> 
     let runtime = meta
         .shown_runtime()
         .map_or_else(|| THIS_COMPUTER.to_owned(), runtime_shown_name);
-    let intents = sources.intents.read(cx);
-    let agent = sources.agents.read(cx).agent(id)?;
-    let intent = agent.intent_id.and_then(|intent| intents.intent(intent));
-    let mut card = agent_card(agent, intent, &runtime, intents.agent_defaults());
+    let agents = sources.agents.read(cx);
+    let agent = agents.agent(id)?;
+    let intent = agent
+        .intent_id
+        .and_then(|intent| sources.reads.intent(intent, cx));
+    let mut card = agent_card(agent, intent, &runtime, agents.agent_defaults());
     let plugins = sources.plugins.read(cx);
     if let Some(call) = plugins.operations().call_of_agent(id) {
         card.details.push(operation_detail(call, plugins.plugins()));
     }
-    let programs = row_programs(meta, intents, sources.connection.read(cx));
+    let programs = row_programs(
+        meta,
+        sources.reads.programs_now(agents, cx),
+        sources.connection.read(cx),
+    );
     Some(card.with_program_lines(
         programs.note_of(agent.program).map(str::to_owned),
         programs.warning_of(agent.program).map(str::to_owned),

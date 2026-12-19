@@ -9,7 +9,6 @@
 //! pointer. A failure is logged by [`LinkError::logged`] or
 //! [`logged_client_error`] alone.
 
-use std::fmt;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -24,80 +23,15 @@ use helmsmith_protocol::secrets::PointerInput;
 use helmsmith_protocol::sign_ins::{SignInChoice, SignInsOverview};
 use tokio::sync::mpsc;
 
-use super::{logged_client_error, programs, DaemonLink, LinkError, LIMITS_READ_TIMEOUT};
+use super::{logged_client_error, programs, send_read, DaemonLink, LinkError, LIMITS_READ_TIMEOUT};
 use crate::model::Action;
+
+pub use crate::sign_ins_vm::AssignStep;
 
 /// The answer of a sign-in command. The model learns of the overview through
 /// `Action::SignInsLoaded`, which the link sends itself (a fake leaves that
 /// to the test).
 pub type SignInAnswer<T> = LocalBoxFuture<'static, Result<T, LinkError>>;
-
-/// One call of an assignment, in the order it is sent.
-//
-// `Debug` is written by hand: a label prints as `Some(..)` or `None`, and a
-// variable's name and its pointer as `..`; none of them is ever logged.
-#[derive(Clone, PartialEq)]
-pub enum AssignStep {
-    /// `PUT /v1/sign-ins/agents/{program}`: which account the program's
-    /// agents use, with the label and the date it keeps.
-    Choice {
-        program: AgentProgram,
-        choice: SignInChoice,
-        label: Option<String>,
-        assigned_on: Option<String>,
-    },
-    /// Adds the agent's sign-in variable `name`, or points it elsewhere.
-    SetVariable { name: String, pointer: PointerInput },
-    /// Removes the agent's sign-in variable `name`.
-    RemoveVariable { name: String },
-}
-
-/// A member `Debug` never prints: `..`.
-struct Hidden;
-
-impl fmt::Debug for Hidden {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("..")
-    }
-}
-
-/// A member `Debug` never prints, but whose presence it says: `Some(..)` or
-/// `None`.
-struct Presence(bool);
-
-impl fmt::Debug for Presence {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(if self.0 { "Some(..)" } else { "None" })
-    }
-}
-
-impl fmt::Debug for AssignStep {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            AssignStep::Choice {
-                program,
-                choice,
-                label,
-                assigned_on,
-            } => f
-                .debug_struct("Choice")
-                .field("program", program)
-                .field("choice", choice)
-                .field("label", &Presence(label.is_some()))
-                .field("assigned_on", assigned_on)
-                .finish(),
-            AssignStep::SetVariable { .. } => f
-                .debug_struct("SetVariable")
-                .field("name", &Hidden)
-                .field("pointer", &Hidden)
-                .finish(),
-            AssignStep::RemoveVariable { .. } => f
-                .debug_struct("RemoveVariable")
-                .field("name", &Hidden)
-                .finish(),
-        }
-    }
-}
 
 /// An assignment that stopped: `done` steps succeeded (a removal of a
 /// variable already gone counts), the next one failed with `error`.
@@ -362,32 +296,6 @@ async fn read_after_assignment(
             &known.1,
         )
         .await;
-    }
-}
-
-/// Reads an overview after a change and sends it as `loaded` makes it, and
-/// marks the overview known (`known`) so the limits ticks stop rereading it.
-/// A read that fails or does not answer in time is logged once at debug, by
-/// its kind, and sends nothing: the change's own answer stands, and the next
-/// event, or the view coming into view, brings the overview.
-pub(super) async fn send_read<T>(
-    tx: &mpsc::Sender<Action>,
-    limit: Duration,
-    what: &str,
-    read: impl Future<Output = Result<T, ClientError>>,
-    loaded: fn(T) -> Action,
-    known: &AtomicBool,
-) {
-    match tokio::time::timeout(limit, read).await {
-        Ok(Ok(overview)) => {
-            known.store(true, Ordering::Release);
-            let _ = tx.send(loaded(overview)).await;
-        }
-        Ok(Err(e)) => tracing::debug!(
-            "cannot read the {what} after a change: {}",
-            logged_client_error(&e)
-        ),
-        Err(_) => tracing::debug!("the {what} did not come in {limit:?} after a change"),
     }
 }
 

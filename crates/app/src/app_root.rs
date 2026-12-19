@@ -31,7 +31,9 @@
 //! list that could not be read or set aside is never saved, and every shell
 //! says so.
 //!
-//! The root also owns the start page ([`WorkspacesPage`]), made once. ⇧⌘O
+//! The root also owns the start page, which the app gives it
+//! ([`Features::start_page`](crate::registry::Features::start_page)), made
+//! once; the root asks of it through [`start_page::StartPageView`]. ⇧⌘O
 //! ([`ShowWorkspaces`], the app menu's "Workspaces…") draws it over the
 //! shell, from the title bar's bottom to the window's: the open Workspace
 //! stays connected underneath and its chat pages are hidden on the engine
@@ -70,8 +72,9 @@
 //! always and Workspaces open, but nothing is saved to the list, a create,
 //! an edit and a remove are refused, and the shells and the page say so.
 //!
-//! Every shell the root builds gets a Workspace card ([`WorkspaceCard`]) at
-//! the top of its left pane. Its menu's choices reach the root after the
+//! Every shell the root builds gets a Workspace card, which the app makes
+//! ([`Features::workspace_card`](crate::registry::Features::workspace_card)),
+//! at the top of its left pane. Its menu's choices reach the root after the
 //! menu's click, outside any update of the shell: a Workspace
 //! ([`AppRoot::open_from_card`], the same switch as the page's), the page
 //! with its New form ([`AppRoot::show_page_with_form`]), or the page
@@ -86,6 +89,7 @@
 //! no Workspace whose runtime may reach the same daemon is opened.
 
 mod runs;
+pub mod start_page;
 
 use std::collections::{HashSet, VecDeque};
 use std::fs;
@@ -99,7 +103,7 @@ use futures::FutureExt as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, rems, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
+    div, rems, AnyView, App, AppContext as _, Context, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, Styled as _,
     Subscription, WeakFocusHandle, Window,
 };
@@ -113,12 +117,12 @@ use crate::engine::{Engine, OcclusionGuard, OverlayLayer};
 use crate::layout_store::TITLE_BAR_HEIGHT_REMS;
 use crate::link::LinkError;
 use crate::persistence::PersistenceWorker;
+use crate::registry::Features;
 use crate::remote_runner::RemoteRunner;
 use crate::shell::{ActualTextSize, LargerText, Shell, ShellOptions, SmallerText, TabHostFactory};
-use crate::shell_state::{ConnectionEvent, ConnectionState, IntentsState};
+use crate::shell_state::{ConnectionEvent, ConnectionState, WorkspaceAgentsState};
 use crate::tabs::PlaceholderHost;
 use crate::view_models::StatusMessage;
-use crate::views::workspaces::{CloseForm, PageEvent, WorkspaceCard, WorkspacesPage};
 use crate::workspace_vm::{
     entry_shown_name, folder_failed_text, isolation_push, name_to_store, other_shown_names,
     place_refused_text, runtime_in_sentence, runtime_name_refused, runtime_name_to_store,
@@ -134,6 +138,7 @@ use crate::workspaces::{
     MORE_RUNTIMES_UNREADABLE_TEXT, WORKSPACES_FILE,
 };
 use crate::AppPersistence;
+use start_page::{MakeWorkspaceCard, PageEvent, StartPage, StartPageHandle};
 
 gpui_kit::actions!(
     helmsmith_app,
@@ -165,10 +170,9 @@ const RUNTIME_NOT_LISTED_TEXT: &str = "That runtime is no longer in the list.";
 const SAME_RUNTIME_TEXT: &str =
     "A runtime cannot be changed from this computer to another machine, or back.";
 
-/// cmd-shift-o: ShowWorkspaces (KEY_CONTEXT); escape: CloseWorkspaces (the page's context).
-/// Escape in the page's New form is CloseForm, in the form's context: it is
-/// deeper than the page's, so its binding comes first, and the form's text
-/// box, which handles Escape and passes it on, closes the form, not the page.
+/// cmd-shift-o: ShowWorkspaces (KEY_CONTEXT). The start page's own keys
+/// (Escape, which closes it with [`CloseWorkspaces`]) come right after,
+/// through [`Features::start_page_init`].
 ///
 /// Call it after [`crate::shell::init`]. The menu bar shows ⇧⌘O on its
 /// "Workspaces…" item ([`crate::shell::app_menus`]).
@@ -178,19 +182,11 @@ pub fn init(cx: &mut App) {
     } else {
         "ctrl-shift-o"
     };
-    cx.bind_keys([
-        KeyBinding::new(show_workspaces_key, ShowWorkspaces, Some(KEY_CONTEXT)),
-        KeyBinding::new(
-            "escape",
-            CloseWorkspaces,
-            Some(crate::views::workspaces::KEY_CONTEXT),
-        ),
-        KeyBinding::new(
-            "escape",
-            CloseForm,
-            Some(crate::views::workspaces::FORM_KEY_CONTEXT),
-        ),
-    ]);
+    cx.bind_keys([KeyBinding::new(
+        show_workspaces_key,
+        ShowWorkspaces,
+        Some(KEY_CONTEXT),
+    )]);
 }
 
 /// Builds the options of the shell for a Workspace at one of its usable
@@ -240,8 +236,12 @@ pub struct AppRoot {
     app_home: PathBuf,
     shells: ShellFactory,
     shell: Entity<Shell>,
-    /// The start page, drawn over the shell while `page_shown`.
-    page: Entity<WorkspacesPage>,
+    /// The start page, drawn over the shell while `page_shown`, and what
+    /// the root asks of it.
+    page_view: AnyView,
+    page: StartPageHandle,
+    /// Makes the Workspace card of each shell the root builds.
+    workspace_card: MakeWorkspaceCard,
     page_shown: bool,
     page_occlusion: Option<OcclusionGuard>,
     /// Tracked on the element that holds the shell: the focus entering it
@@ -313,15 +313,26 @@ impl AppRoot {
     /// loads the list of Workspaces from the app home, then builds the shell
     /// from `options.shells` for the Workspace opened at launch, on the
     /// engine. A notice from loading the list goes to the shell's status
-    /// bar, and is kept for the start page.
-    pub fn new(options: AppRootOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// bar, and is kept for the start page. Every shell it builds registers
+    /// the app's `features`.
+    pub fn new(
+        options: AppRootOptions,
+        features: Features,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let AppRootOptions {
             app_home,
             tab_host,
-            mut shells,
+            shells: mut options_of,
             list_read_only,
             remote,
         } = options;
+        let mut shells: ShellFactory = Box::new(move |workspace, runtime, folder| {
+            let mut options = options_of(workspace, runtime, folder);
+            options.features = Some(features);
+            options
+        });
         let host = match tab_host {
             Some(factory) => factory(cx),
             None => Box::new(PlaceholderHost) as Box<dyn CenterTabHost>,
@@ -373,7 +384,7 @@ impl AppRoot {
         tracing::info!(workspace = %workspace.id, runtime = %runtime.id, "opening the Workspace");
         let persistence = cx.try_global::<AppPersistence>().map(|p| p.0.clone());
         let shell = build_shell(
-            &mut shells,
+            (&mut shells, features.workspace_card),
             &engine,
             &app_home,
             &workspace,
@@ -385,13 +396,15 @@ impl AppRoot {
         if let Some(notice) = notice {
             say_lasting(&shell, notice, cx);
         }
-        let page = cx.new(|cx| WorkspacesPage::new(window, cx));
+        let StartPage {
+            view: page_view,
+            page,
+            events,
+        } = (features.start_page)(window, cx);
         let shell_area = cx.focus_handle();
 
         let subscriptions = vec![
-            cx.subscribe_in(&page, window, |this, _, event: &PageEvent, window, cx| {
-                this.on_page_event(event, window, cx)
-            }),
+            events,
             // The focus never rests in the shell while the page is shown:
             // the title bar is the shell's, and a click there would give the
             // shell under the page the focus, so its keys would act on what
@@ -466,7 +479,9 @@ impl AppRoot {
             app_home,
             shells,
             shell,
+            page_view,
             page,
+            workspace_card: features.workspace_card,
             page_shown: false,
             page_occlusion: None,
             shell_area,
@@ -523,9 +538,9 @@ impl AppRoot {
         &self.engine
     }
 
-    /// The start page.
-    pub fn page(&self) -> &Entity<WorkspacesPage> {
-        &self.page
+    /// The start page's view, as the root draws it.
+    pub fn start_page(&self) -> AnyView {
+        self.page_view.clone()
     }
 
     /// How the root reaches another machine.
@@ -562,7 +577,7 @@ impl AppRoot {
             self.focus_before_page = window.focused(cx).map(|focus| focus.downgrade());
         }
         self.page_shown = true;
-        if !self.page.focus_handle(cx).contains_focused(window, cx) {
+        if !self.page.contains_focused(window, cx) {
             self.page.update(cx, |page, cx| page.focus(window, cx));
         }
         cx.notify();
@@ -1574,7 +1589,12 @@ impl AppRoot {
     /// it changes the list ([`AppRoot::holds_for_save`]), else handled
     /// ([`AppRoot::handle_page_event`]); a removal that started a save is
     /// remembered while that save is in flight, to drop its repeat.
-    fn on_page_event(&mut self, event: &PageEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_page_event(
+        &mut self,
+        event: &PageEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.holds_for_save(event) {
             return;
         }
@@ -1683,7 +1703,7 @@ impl AppRoot {
     fn push_isolation(
         &mut self,
         runtime: (&WorkspaceId, &RuntimeId),
-        shell: (&Entity<ConnectionState>, &Entity<IntentsState>),
+        shell: (&Entity<ConnectionState>, &Entity<WorkspaceAgentsState>),
         cx: &mut Context<Self>,
     ) {
         let (workspace, runtime) = runtime;
@@ -1713,8 +1733,8 @@ impl AppRoot {
             .get(workspace)
             .and_then(|listed| listed.find(runtime))
             .and_then(|runtime| runtime.isolation);
-        let (connection, intents) = shell;
-        let Some(defaults) = isolation_push(kept, intents.read(cx).agent_defaults()) else {
+        let (connection, agents) = shell;
+        let Some(defaults) = isolation_push(kept, agents.read(cx).agent_defaults()) else {
             return;
         };
         let Some(command) = connection
@@ -2317,7 +2337,7 @@ impl AppRoot {
         // Replacing the shell drops the root's handle, the only one: the old
         // shell is released when this update ends, and its card with it.
         self.shell = build_shell(
-            &mut self.shells,
+            (&mut self.shells, self.workspace_card),
             &self.engine,
             &self.app_home,
             workspace,
@@ -2401,11 +2421,11 @@ fn save_for_switch_async(
 /// `shells` for them and the Workspace's folder, on its own host on `engine`,
 /// with the Workspace's name as shown, whether the runtime is on another
 /// machine and its name in a sentence, which its link starts with, and its
-/// Workspace card, which shows the runtime and which only the shell holds;
-/// its saves go through the app's persistence worker when there is one (the
-/// one the root holds). It takes the focus.
+/// Workspace card, made by `card`, which shows the runtime and which only
+/// the shell holds; its saves go through the app's persistence worker when
+/// there is one (the one the root holds). It takes the focus.
 fn build_shell(
-    shells: &mut ShellFactory,
+    (shells, card): (&mut ShellFactory, MakeWorkspaceCard),
     engine: &Engine,
     app_home: &Path,
     workspace: &Workspace,
@@ -2445,9 +2465,8 @@ fn build_shell(
         meta.set_workspace(workspace.clone(), &runtime.id, cx)
     });
     let root = cx.weak_entity();
-    let card =
-        cx.new(|cx| WorkspaceCard::new(root, services, workspace.clone(), runtime.id.clone(), cx));
-    shell.update(cx, |shell, cx| shell.set_workspace_card(card.into(), cx));
+    let card = card(root, services, workspace.clone(), runtime.id.clone(), cx);
+    shell.update(cx, |shell, cx| shell.set_workspace_card(card, cx));
     shell
 }
 
@@ -2463,12 +2482,12 @@ fn watch_connect(
 ) -> Subscription {
     let services = shell.read(cx).services().clone();
     let (workspace, runtime) = (workspace.clone(), runtime.clone());
-    let intents = services.intents.clone();
+    let agents = services.agents.clone();
     cx.subscribe(
         &services.connection,
         move |root, connection, event: &ConnectionEvent, cx| {
             if matches!(event, ConnectionEvent::Connected) {
-                root.push_isolation((&workspace, &runtime), (&connection, &intents), cx);
+                root.push_isolation((&workspace, &runtime), (&connection, &agents), cx);
             }
         },
     )
@@ -2503,7 +2522,7 @@ fn say_lasting(shell: &Entity<Shell>, text: String, cx: &mut App) {
 impl Render for AppRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::views::overlay::sync_dialog_occlusion(window, cx);
-        let annotating = self.shell.read(cx).annotator().is_some();
+        let annotating = self.shell.read(cx).overlay().is_some();
         div()
             .key_context(KEY_CONTEXT)
             // Not while a screenshot is annotated: the menu's "Workspaces…"
@@ -2536,7 +2555,7 @@ impl Render for AppRoot {
                         .right_0()
                         .bottom_0()
                         .occlude()
-                        .child(self.page.clone()),
+                        .child(self.page_view.clone()),
                 )
             })
     }

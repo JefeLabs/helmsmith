@@ -15,17 +15,17 @@
 //! Only when the model knows its lists do the sections say `No open alerts.`
 //! and `No monitors yet. …`, each under its own heading.
 //!
-//! The rows' buttons ([`buttons`]) mute, turn on and off and delete, an
-//! open alert's row offers its prompt-based operations, and a monitor's row
-//! offers `When it alerts…`, the sheet of what it runs when it alerts
-//! ([`crate::views::on_alert_sheet`]); what the commands send and what comes
-//! of it is [`commands`]'s. `Show recovered` reads the newest recovered
-//! alerts into this view and draws them under the open ones.
+//! The rows' buttons ([`buttons`]) mute, turn on and off and delete; what
+//! the commands send and what comes of it is [`commands`]'s. `Show
+//! recovered` reads the newest recovered alerts into this view and draws
+//! them under the open ones.
 //!
-//! A monitor's row says what it runs when it alerts, its run cap and its
-//! automatic runs in the last 24 hours, and the daemon's note, once the
-//! follow-ups and the operations are known; an open alert's row says what
-//! the newest call started from it did. Neither line changes the row's name.
+//! Other features add to the rows through four slots: an open alert's lines
+//! under its facts ([`ALERT_LINES`]) and its buttons after its Mute
+//! ([`ALERT_ACTIONS`](crate::registry::ALERT_ACTIONS)), a monitor's lines
+//! under its notes ([`MONITOR_LINES`]) and its buttons after its `Turn on`
+//! or `Turn off` ([`MONITOR_ACTIONS`](crate::registry::MONITOR_ACTIONS)).
+//! What they add never changes the row's name.
 
 mod buttons;
 mod commands;
@@ -51,8 +51,7 @@ use crate::alerts_vm::{
     OPEN_ALERTS_HEADING, UNREAD_TEXT,
 };
 use crate::model::Connection;
-use crate::on_alert_vm::{alert_line, follow_up_lines};
-use crate::operations::OperationsModel;
+use crate::registry::{SlotContext, ALERT_LINES, MONITOR_LINES};
 use crate::shell_state::{ConnectionEvent, ShellServices};
 use crate::table_vm::{Cell, LOADING_TEXT, TRY_AGAIN_LABEL};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
@@ -202,14 +201,11 @@ pub struct AlertsView {
     /// The read of the recovered alerts, and what it gave.
     recovered_read: CommandSlot<()>,
     recovered: Recovered,
-    /// A focus handle for each operation's button of an open alert's row, by
-    /// the alert and the operation's id.
-    operation_focus: HashMap<AlertId, HashMap<String, FocusHandle>>,
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
 
 impl AlertsView {
-    pub(crate) fn new(
+    pub fn new(
         services: ShellServices,
         watch: Entity<AlertsWatch>,
         cx: &mut Context<Self>,
@@ -229,7 +225,6 @@ impl AlertsView {
             ),
             cx.observe(&services.plugins, |this, _, cx| {
                 this.prune_failures(cx);
-                this.keep_operation_focus(cx);
                 cx.notify()
             }),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
@@ -237,7 +232,7 @@ impl AlertsView {
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&watch, |_, _, cx| cx.notify()),
         ];
-        let mut view = Self {
+        Self {
             services,
             watch,
             focus: cx.focus_handle(),
@@ -245,11 +240,8 @@ impl AlertsView {
             failures: HashMap::new(),
             recovered_read: CommandSlot::new(),
             recovered: Recovered::Hidden,
-            operation_focus: HashMap::new(),
             _subscriptions: subscriptions,
-        };
-        view.keep_operation_focus(cx);
-        view
+        }
     }
 }
 
@@ -323,7 +315,7 @@ fn chip_parts(cell: &Cell) -> Option<(&str, &'static str)> {
 }
 
 impl Render for AlertsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let native = self.services.appearance.read(cx).native_theme();
         let (surface, foreground) = region_paint(native, Region::RightPane, cx);
         let paint = Paint {
@@ -347,7 +339,7 @@ impl Render for AlertsView {
                 };
                 self.note_body(text, color, retry, cx)
             }
-            Note::Sections => self.sections(&facts, paint, cx),
+            Note::Sections => self.sections(&facts, paint, window, cx),
         };
         v_flex()
             .id(ALERTS_VIEW_ID)
@@ -457,6 +449,7 @@ impl AlertsView {
         &self,
         facts: &Facts,
         paint: Paint,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         v_flex()
@@ -474,8 +467,8 @@ impl AlertsView {
                     .child(
                         v_flex()
                             .w_full()
-                            .child(self.alert_section(facts, paint, cx))
-                            .child(self.monitor_section(facts, paint, cx)),
+                            .child(self.alert_section(facts, paint, window, cx))
+                            .child(self.monitor_section(facts, paint, window, cx)),
                     ),
             )
             .into_any_element()
@@ -486,8 +479,14 @@ impl AlertsView {
         &self,
         facts: &Facts,
         paint: Paint,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let rows: Vec<_> = facts
+            .alerts
+            .iter()
+            .map(|row| self.alert_row(row, paint, window, cx))
+            .collect();
         v_flex()
             .w_full()
             .child(section_heading(OPEN_HEADING_ID, OPEN_ALERTS_HEADING, paint))
@@ -500,12 +499,7 @@ impl AlertsView {
                 };
                 this.child(line(NO_ALERTS_ID, text.to_owned(), paint.muted))
             })
-            .children(
-                facts
-                    .alerts
-                    .iter()
-                    .map(|row| self.alert_row(row, paint, cx)),
-            )
+            .children(rows)
             .when(facts.capped, |this| {
                 this.child(line(CAP_ID, CAP_TEXT.to_owned(), paint.muted))
             })
@@ -517,8 +511,14 @@ impl AlertsView {
         &self,
         facts: &Facts,
         paint: Paint,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let rows: Vec<_> = facts
+            .monitors
+            .iter()
+            .map(|row| self.monitor_row(row, paint, window, cx))
+            .collect();
         v_flex()
             .w_full()
             .child(section_heading(
@@ -534,12 +534,7 @@ impl AlertsView {
                 };
                 this.child(line(NO_MONITORS_ID, text.to_owned(), paint.muted))
             })
-            .children(
-                facts
-                    .monitors
-                    .iter()
-                    .map(|row| self.monitor_row(row, paint, cx)),
-            )
+            .children(rows)
     }
 
     /// One open alert's row.
@@ -547,19 +542,20 @@ impl AlertsView {
         &self,
         row: &AlertRowVm,
         paint: Paint,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let failure = self.failure(&Row::Alert(row.id));
         let label = with_failure(row.accessible_label(), failure.as_deref());
-        let buttons = self.alert_buttons(row, cx);
-        // What the newest call started from the alert did.
-        let operation = self
+        let buttons = self.alert_buttons(row, window, cx);
+        let context = SlotContext {
+            alert: Some(row.id),
+            ..SlotContext::default()
+        };
+        let lines = self
             .services
-            .plugins
-            .read(cx)
-            .operations()
-            .newest_call_of_alert(row.id)
-            .map(alert_line);
+            .slots
+            .render(ALERT_LINES, &context, window, cx);
         let native = self.services.appearance.read(cx).native_theme();
         v_flex()
             .id(alert_row_id(row.id))
@@ -586,10 +582,7 @@ impl AlertsView {
                 this.child(cut(row.record.clone(), paint.muted).w_full())
             })
             .child(cut(row.open_for.clone(), paint.muted).w_full())
-            .children(
-                operation
-                    .map(|text| named_line(alert_operation_line_id(row.id), text, paint.muted)),
-            )
+            .children(lines)
             .when_some(row.mute.clone(), |this, mute| {
                 this.child(named_line(alert_mute_line_id(row.id), mute, paint.muted))
             })
@@ -604,12 +597,20 @@ impl AlertsView {
         &self,
         row: &MonitorRowVm,
         paint: Paint,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let failure = self.failure(&Row::Monitor(row.id.clone()));
         let label = with_failure(row.accessible_label(), failure.as_deref());
-        let buttons = self.monitor_buttons(row, cx);
-        let follow_up = follow_up_of(self.services.plugins.read(cx).operations(), &row.id);
+        let buttons = self.monitor_buttons(row, window, cx);
+        let context = SlotContext {
+            monitor: Some(row.id.clone()),
+            ..SlotContext::default()
+        };
+        let lines = self
+            .services
+            .slots
+            .render(MONITOR_LINES, &context, window, cx);
         let native = self.services.appearance.read(cx).native_theme();
         v_flex()
             .id(monitor_row_id(&row.id))
@@ -645,9 +646,7 @@ impl AlertsView {
                 let id = ElementId::Name(format!("alerts-monitor-{}-note-{n}", row.id).into());
                 named_line(id, note.clone(), paint.muted)
             }))
-            .children(follow_up.into_iter().enumerate().map(|(n, text)| {
-                named_line(monitor_follow_up_line_id(&row.id, n), text, paint.muted)
-            }))
+            .children(lines)
             .child(buttons)
             .children(
                 failure
@@ -660,7 +659,7 @@ impl AlertsView {
 /// `Label` named by its own words, cut like the row's other lines. A line the
 /// row's own name also says is still its own element, so a line that is not
 /// drawn cannot hide behind the name.
-fn named_line(id: ElementId, text: String, color: Hsla) -> impl IntoElement {
+pub(crate) fn named_line(id: ElementId, text: String, color: Hsla) -> impl IntoElement {
     let name = SharedString::from(text.clone());
     cut(text, color)
         .id(id)
@@ -668,19 +667,6 @@ fn named_line(id: ElementId, text: String, color: Hsla) -> impl IntoElement {
         .test_support()
         .aria_label(name)
         .w_full()
-}
-
-/// The lines of what monitor `id` runs when it alerts; none while the
-/// follow-ups or the operations are not known (the line would name the
-/// operation from a list that is not known), and none when it runs nothing.
-fn follow_up_of(operations: &OperationsModel, id: &str) -> Vec<String> {
-    if !operations.follow_ups_known() || !operations.known() {
-        return Vec::new();
-    }
-    operations
-        .follow_up(id)
-        .map(|follow_up| follow_up_lines(follow_up, operations))
-        .unwrap_or_default()
 }
 
 /// A row's name: its words, then why its last change did not go through.

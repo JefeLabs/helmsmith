@@ -5,11 +5,13 @@
 use std::time::Duration;
 
 use helmsmith_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
-use helmsmith_protocol::hosts::{RepoHost, RepoHostState};
+use helmsmith_protocol::intent::AgentDefaults;
 
+use crate::desktop_model::choices::gets_a_set;
+use crate::desktop_model::words::{repo_error_text, shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::link::LinkError;
-use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
-use crate::view_models::repo_error_text;
+
+pub use crate::desktop_model::words::{git_hosts_line, repo_host_line};
 
 /// The add form's choice of a clone of a hosted repository.
 pub const CLONE_CHOICE_LABEL: &str = "A clone of a hosted repository";
@@ -68,37 +70,12 @@ pub fn clone_error_text(error: &LinkError) -> String {
     repo_error_text(error)
 }
 
-/// `<plugin name> · <identity>` when ready; else the identity, when there is one, then ` · `
-/// and the message; the daemon's words through `shown_text`. Empty when the daemon said
-/// nothing to show.
-#[must_use]
-pub fn repo_host_line(host: &RepoHost) -> String {
-    let shown =
-        |text: &str| Some(shown_text(text, MAX_SHOWN_MESSAGE_CHARS)).filter(|s| !s.is_empty());
-    let identity = host.identity.as_deref().and_then(shown);
-    let message = host.message.as_deref().and_then(shown);
-    if host.state == RepoHostState::Ready {
-        let name = host.plugin_name.as_deref().and_then(shown);
-        if let (Some(name), Some(identity)) = (name, &identity) {
-            return format!("{name} · {identity}");
-        }
-    }
-    match (identity, message) {
-        (Some(identity), Some(message)) => format!("{identity} · {message}"),
-        (Some(text), None) | (None, Some(text)) => text,
-        (None, None) => String::new(),
-    }
-}
+/// Under META's tag in Settings, Source repositories, while new agents get working copies.
+pub const META_HOLDS_A_COPY: &str = "Every agent's folder holds a working copy of it.";
 
-/// `Also given to git for <hosts>.` (joined with `, `), or `None` for none.
-#[must_use]
-pub fn git_hosts_line(hosts: &[String]) -> Option<String> {
-    let shown: Vec<String> = hosts
-        .iter()
-        .map(|host| shown_text(host, MAX_SHOWN_LABEL_CHARS))
-        .filter(|host| !host.is_empty())
-        .collect();
-    (!shown.is_empty()).then(|| format!("Also given to git for {}.", shown.join(", ")))
+/// [`gets_a_set`] of a new agent made with the runtime's defaults in a repository with source control.
+pub fn new_agents_get_a_set(defaults: Option<&AgentDefaults>) -> bool {
+    gets_a_set(None, true, defaults)
 }
 
 #[cfg(test)]
