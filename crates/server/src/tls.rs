@@ -252,6 +252,12 @@ pub struct TlsListener {
 }
 
 impl TlsListener {
+    /// The listener's slots, shared, for tests that watch them fill and free.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn slots(&self) -> Slots {
+        self.slots.clone()
+    }
+
     pub fn new(listener: TcpListener, config: Arc<ServerConfig>, limits: TlsLimits) -> Self {
         Self {
             listener,
@@ -369,7 +375,7 @@ struct Open {
 /// A listener's slots: at most `max_open` connections, and at most
 /// `max_per_address` from one address or IPv6 network ([`counted_as`]).
 #[derive(Clone)]
-struct Slots {
+pub struct Slots {
     open: Arc<Mutex<Open>>,
     max_open: usize,
     max_per_address: usize,
@@ -402,8 +408,8 @@ impl Slots {
     }
 
     /// The slots taken.
-    #[cfg(test)]
-    fn open(&self) -> usize {
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn open(&self) -> usize {
         lock(&self.open).all
     }
 }
@@ -502,14 +508,18 @@ mod tests {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 
     use super::*;
-    use crate::api::{serve_socket, Liveness};
-    use crate::events::EventBus;
 
-    /// Pings every 250 ms; an events socket silent for 1 s is closed. The
-    /// limit leaves room for a stall of half a second on the one test thread
-    /// that runs both the server and the client.
+    /// How long the stand-in events socket waits for a frame before it
+    /// closes (the daemon's own socket, which also pings, is driven over
+    /// this listener by the server's tests).
+    struct Liveness {
+        silence_limit: Duration,
+    }
+
+    /// An events socket silent for 1 s is closed. The limit leaves room for
+    /// a stall of half a second on the one test thread that runs both the
+    /// server and the client.
     const QUICK: Liveness = Liveness {
-        ping_every: Duration::from_millis(250),
         silence_limit: Duration::from_secs(1),
     };
     /// Far longer than anything here should take; only guards against a hang.
@@ -666,8 +676,8 @@ mod tests {
 
     /// `/ok` answers 200, `/refused` 401 as the token check does, `/ws` is a
     /// WebSocket that echoes text, `/upload` answers the length of the body
-    /// it read, and `/events` is the daemon's events socket over a bus of
-    /// its own, with [`QUICK`] liveness.
+    /// it read, and `/events` is a stand-in of the daemon's events socket
+    /// that closes once no frame has come for [`QUICK`]'s silence limit.
     fn test_app() -> Router {
         async fn echo(mut socket: WebSocket) {
             while let Some(Ok(message)) = socket.recv().await {
@@ -676,8 +686,11 @@ mod tests {
                 }
             }
         }
-        let bus = EventBus::new(16);
-        let clients = Arc::new(AtomicUsize::new(0));
+        async fn closes_when_silent(mut socket: WebSocket) {
+            while let Ok(Some(Ok(_))) =
+                tokio::time::timeout(QUICK.silence_limit, socket.recv()).await
+            {}
+        }
         Router::new()
             .route("/ok", get(|| async { "ok" }))
             .route("/refused", get(|| async { StatusCode::UNAUTHORIZED }))
@@ -691,13 +704,7 @@ mod tests {
             )
             .route(
                 "/events",
-                get(move |ws: WebSocketUpgrade| {
-                    let (bus, clients) = (bus.clone(), Arc::clone(&clients));
-                    async move {
-                        let sub = bus.subscribe(None).unwrap();
-                        ws.on_upgrade(move |socket| serve_socket(socket, sub, clients, QUICK))
-                    }
-                }),
+                get(|ws: WebSocketUpgrade| async { ws.on_upgrade(closes_when_silent) }),
             )
     }
 

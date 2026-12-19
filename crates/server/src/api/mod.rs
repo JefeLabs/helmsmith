@@ -413,6 +413,8 @@ mod sign_ins;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tls_events_tests;
 
 #[allow(unused_imports)]
 use actions::*;
