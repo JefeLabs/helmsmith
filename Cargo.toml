@@ -29,8 +29,8 @@ members = [
 
     # desktop track
     "crates/app",
-    "crates/capture",
     "crates/client",
+    "crates/clients/desktop/capture",
     "crates/clients/desktop/center-host",
     "crates/clients/desktop/theme",
     "crates/host-desktop",
@@ -136,7 +136,7 @@ wasmtime = { version = "=51.0.0", default-features = false, features = ["async",
 wasmtime-wasi = { version = "=51.0.0", default-features = false, features = ["p2"] }
 wasmtime-wasi-io = "=51.0.0"
 wit-bindgen = { version = "=0.63.0", default-features = false, features = ["macros", "realloc", "std"] }
-# Window capture for feedback (crates/capture). Pinned exactly: its platform
+# Window capture for feedback (crates/clients/desktop/capture). Pinned exactly: its platform
 # capture code changes between releases; upgrade on purpose.
 xcap = "=0.9.10"
 # Already in the lock through GPUI (and re-exported by xcap); only the formats
@@ -167,7 +167,7 @@ helmsmith-server = { path = "crates/server" }
 
 # desktop track
 helmsmith-app = { path = "crates/app" }
-helmsmith-capture = { path = "crates/capture" }
+helmsmith-capture = { path = "crates/clients/desktop/capture" }
 helmsmith-center-host = { path = "crates/clients/desktop/center-host" }
 helmsmith-client = { path = "crates/client" }
 helmsmith-ssh-options = { path = "crates/ssh-options" }
