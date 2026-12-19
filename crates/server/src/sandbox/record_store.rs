@@ -227,16 +227,39 @@ mod tests {
 
     use chrono::{TimeDelta, Utc};
     use helmsmith_plugin_host::Secret;
-    use helmsmith_protocol::ids::{AgentId, MessageId};
+    use helmsmith_protocol::ids::{AgentId, MessageId, RepoId};
     use helmsmith_protocol::sandbox::{Unplaced, UnplacedRoute};
     use serde_json::json;
 
     use super::*;
     use crate::secrets::AgentEnv;
-    use crate::store::agents::seeded;
     use crate::store::agents::AgentRows;
     use crate::store::sandbox_records::NewSandboxRecord;
     use crate::store::Store;
+
+    /// An agent's row for the records to name, with the repository row it
+    /// names, written straight to the state database: the records need an
+    /// agent that is there, nothing else of one.
+    async fn agent_row(store: &Store) -> AgentId {
+        let (repo, agent) = (RepoId::new(), AgentId::new());
+        sqlx::query(
+            "INSERT INTO repos (id, path, created_at) VALUES (?, '/repos/a', '2026-12-01T00:00:00Z')",
+        )
+        .bind(repo.to_string())
+        .execute(store.writer())
+        .await
+        .unwrap_or_else(|e| panic!("no repository row: {e}"));
+        sqlx::query(
+            "INSERT INTO agents (id, name, color_json, repo_id, worktree_path, branch, state, created_at) \
+             VALUES (?, 'amber', '{\"l\":0.5,\"c\":0.25,\"h\":180.0}', ?, '/repos/a', 'agent/amber', 'working', '2026-12-01T00:00:00Z')",
+        )
+        .bind(agent.to_string())
+        .bind(repo.to_string())
+        .execute(store.writer())
+        .await
+        .unwrap_or_else(|e| panic!("no agent row: {e}"));
+        agent
+    }
 
     /// Stores a record of a turn that ended at `ended`.
     async fn stored(store: &Store, agent: AgentId, ended: DateTime<Utc>) -> i64 {
@@ -264,7 +287,7 @@ mod tests {
         let store = Store::open_in_memory()
             .await
             .unwrap_or_else(|e| panic!("no store: {e}"));
-        let agent = seeded(&store, &["amber"]).await[0].id;
+        let agent = agent_row(&store).await;
         stored(&store, agent, Utc::now() - TimeDelta::days(91)).await;
         let tasks = TaskScope::new();
 
@@ -306,7 +329,7 @@ mod tests {
         let store = Store::open_in_memory()
             .await
             .unwrap_or_else(|e| panic!("no store: {e}"));
-        let agent = seeded(&store, &["amber"]).await[0].id;
+        let agent = agent_row(&store).await;
         let now = Utc::now();
         let period = Duration::from_millis(300);
         let ticks = Arc::new(AtomicUsize::new(0));
@@ -344,8 +367,7 @@ mod tests {
         let store = Store::open_in_memory()
             .await
             .unwrap_or_else(|e| panic!("no store: {e}"));
-        let agents = seeded(&store, &["amber"]).await;
-        let agent = agents[0].id;
+        let agent = agent_row(&store).await;
         let now = Utc::now();
         // The agent is closed: its records are kept all the same.
         store.close_agent(agent, now).await.unwrap();
