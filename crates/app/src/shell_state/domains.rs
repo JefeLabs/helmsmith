@@ -1778,12 +1778,15 @@ impl ShellDispatcher {
         Self::dispatch_all(services, vec![action], compat.as_ref(), cx);
     }
 
+    /// Hands `actions` to the domains that hold what each changes, in order,
+    /// and tells each domain that changed once; whether the features' state
+    /// (the plugins domain's) changed.
     pub fn dispatch_all(
         services: &ShellServices,
         actions: Vec<Action>,
         compat: Option<&WeakEntity<ShellState>>,
         cx: &mut App,
-    ) {
+    ) -> bool {
         let was_connected = services.connection.read(cx).connection() == Connection::Connected;
         let mut conn_changed = false;
         let mut became_connected = false;
@@ -1798,10 +1801,8 @@ impl ShellDispatcher {
         let compat_actions = compat.is_some().then(|| actions.clone());
 
         for action in actions {
-            if matches!(
-                &action,
-                Action::RepoAdded(_) | Action::RepoUpdated(_) | Action::PluginsLoaded { .. }
-            ) || matches!(&action, Action::Feature(action) if lists_plugins(action))
+            if matches!(&action, Action::RepoAdded(_) | Action::RepoUpdated(_))
+                || matches!(&action, Action::Feature(action) if lists_plugins(action))
             {
                 hosts_read_wanted = true;
             }
@@ -1942,34 +1943,6 @@ impl ShellDispatcher {
                         intents_changed = true;
                     }
                 }
-                Action::PluginsLoaded { .. }
-                | Action::PluginsUnknown
-                | Action::ToolsLoaded(_)
-                | Action::PluginFieldsRead(_)
-                | Action::ActionRunsLoaded { .. }
-                | Action::ActionRunsOlderLoaded { .. }
-                | Action::ActionRunsUpserted(_)
-                | Action::ActionRunsUnknown
-                | Action::MonitorsReadStarted
-                | Action::MonitorsStale
-                | Action::OperationsReadStarted(_)
-                | Action::OperationsStale
-                | Action::FollowUpsStale
-                | Action::OperationsRead(_)
-                | Action::OperationUpserted(_)
-                | Action::OperationRemoved(_)
-                | Action::FollowUpSet(_)
-                | Action::FollowUpRemoved(_)
-                | Action::OperationCapsSet(_)
-                | Action::MonitorsLoaded { .. }
-                | Action::MonitorsUnknown
-                | Action::MonitorUpserted(_)
-                | Action::MonitorRemoved(_)
-                | Action::AlertUpserted(_) => {
-                    if services.plugins.update(cx, |p, _| p.apply_action(action)) {
-                        plugins_changed = true;
-                    }
-                }
                 Action::SecretsLoaded(_) | Action::SecretsUnknown => {
                     if services.secrets.update(cx, |s, _| s.apply_action(action)) {
                         secrets_changed = true;
@@ -2081,6 +2054,7 @@ impl ShellDispatcher {
                 });
             }
         }
+        plugins_changed
     }
 }
 

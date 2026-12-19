@@ -33,7 +33,6 @@ use crate::link::{
     SignInCommands, ToolCommands, VocabularyCommands,
 };
 use crate::model::{Action, Connection, ShellModel};
-use crate::operations::OperationsModel;
 use crate::persistence::PersistenceWorker;
 use crate::tool_icons::IconCache;
 use crate::tools_vm::{placement, Placement};
@@ -209,7 +208,6 @@ impl ShellState {
         connection.update(cx, |conn, _| conn.seed_from_model(&model));
         agents.update(cx, |a, _| a.seed_from_model(&model));
         intents.update(cx, |i, _| i.seed_from_model(&model));
-        plugins.update(cx, |p, _| p.seed_from_model(&model));
         secrets.update(cx, |s, _| s.seed_from_model(&model));
         sign_ins.update(cx, |s, _| s.seed_from_model(&model));
         hosts.update(cx, |h, _| h.seed_from_model(&model));
@@ -294,11 +292,6 @@ impl ShellState {
 
     pub fn model(&self) -> &ShellModel {
         &self.model
-    }
-
-    /// The prompt-based operations as the facade's model holds them.
-    pub fn operations(&self) -> &OperationsModel {
-        self.model.operations()
     }
 
     pub fn workspace_name(&self) -> &str {
@@ -795,7 +788,7 @@ impl ShellState {
     pub fn dispatch_all(&mut self, actions: Vec<Action>, cx: &mut Context<Self>) {
         let _guard = FacadeGuard::enter(&self.services.hooks);
         let copies = actions.clone();
-        ShellDispatcher::dispatch_all(&self.services, actions, None, cx);
+        let features_changed = ShellDispatcher::dispatch_all(&self.services, actions, None, cx);
         let tab_ids: HashMap<AgentId, TabId> = {
             let agents = self.services.agents.read(cx);
             agents
@@ -830,7 +823,9 @@ impl ShellState {
             self.selected_record = None;
             self.right_record = false;
         }
-        if link_changed || self.model.revision() != revision || record_cleared {
+        // The features' state is no longer in the model: its changes are told
+        // as the dispatcher saw them.
+        if link_changed || self.model.revision() != revision || record_cleared || features_changed {
             cx.notify();
         }
     }

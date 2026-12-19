@@ -1,16 +1,15 @@
 //! GPUI-free shell state: the agent list, open tabs, selection, the
 //! connection, the intents, the agent defaults, the limits status, the
-//! plugins and their tools ([`PluginsModel`]), the daemon's machine and the
-//! path to it, and the daemon's secrets overview (where each secret and
-//! each variable of the agent's environment points, never a value), driven
-//! by [`Action`]s.
+//! daemon's machine and the path to it, and the daemon's secrets overview
+//! (where each secret and each variable of the agent's environment points,
+//! never a value), driven by [`Action`]s. A feature's own actions
+//! ([`Action::Feature`]) and state are its own, never this model's.
 //! Applying one returns the [`Effect`]s the view layer must carry out. Chat
 //! content is not kept here; it belongs to the web tab.
 
 use std::ops::Deref;
 
 use helmsmith_client::remote::PathInUse;
-use helmsmith_protocol::action::ActionRun;
 use helmsmith_protocol::agent::{Agent, Repo};
 use helmsmith_protocol::daemon::HostInfo;
 use helmsmith_protocol::event::{Event, EventKind};
@@ -19,23 +18,14 @@ use helmsmith_protocol::hosts::RepoHost;
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::intent::{AgentDefaults, Intent};
 use helmsmith_protocol::limits::LimitsStatus;
-use helmsmith_protocol::monitor::{Alert, Monitor};
-use helmsmith_protocol::plugin::{PluginStatus, ToolInfo};
 use helmsmith_protocol::program::ProgramsStatus;
-use helmsmith_protocol::prompt_operation::{MonitorFollowUp, OperationCaps, PromptOperation};
 use helmsmith_protocol::secrets::SecretsOverview;
 use helmsmith_protocol::sign_ins::SignInsOverview;
 
 pub use crate::desktop_model::connection::Connection;
 pub use crate::desktop_model::shell_model::ShellCore;
 
-use crate::action_runs::{self, ActionRunsAction, ActionRunsModel};
 use crate::desktop_model::shell_model::FeatureAction;
-use crate::monitors::{self, MonitorsAction, MonitorsModel};
-use crate::operations::{
-    self, moves_operations, OperationsAction, OperationsModel, OperationsRead,
-};
-use crate::plugins_model::{self, PluginsAction, PluginsModel};
 
 /// Something that happened: from the daemon, the link, or the user.
 // Actions are short-lived values moved straight into `apply`; boxing the
@@ -98,24 +88,6 @@ pub enum Action {
     /// SSH port-forward and why), as at each connect; `None` for a daemon
     /// on this computer. Kept until replaced.
     DataPathChanged(Option<PathInUse>),
-    /// Every plugin's status and the tools, as the link reads them at
-    /// connect, or after a plugin event while they are not known: replaces
-    /// both.
-    PluginsLoaded {
-        plugins: Vec<PluginStatus>,
-        tools: Vec<ToolInfo>,
-    },
-    /// The plugins or the tools could not be read at connect, and this is
-    /// sent in the place of `PluginsLoaded`: drops both, which may be from a
-    /// daemon that has restarted since, so nothing of the plugins is drawn.
-    PluginsUnknown,
-    /// The tools, as the link reads them again after a plugin event:
-    /// replaces the tools; ignored while the plugins are not known.
-    ToolsLoaded(Vec<ToolInfo>),
-    /// Plugins' statuses as the link reads them again after `plugin_updated`
-    /// events (each plugin the events named; this app's own saves come so too).
-    /// Only each resource's `fields` are taken (`PluginsModel::take_fields`).
-    PluginFieldsRead(Vec<PluginStatus>),
     /// The daemon's secrets overview, as the link reads it at connect, after
     /// each `secrets_updated` event and after each secrets command: replaces
     /// the overview.
@@ -150,75 +122,8 @@ pub enum Action {
     /// daemon that has restarted since. A read that fails while connected
     /// sends nothing, and the last status stays.
     ProgramsUnknown,
-    /// The runs of plugins' actions, as two listings read at connect give
-    /// them: the newest, and those that await a decision. Each is kept
-    /// unless the model has a later copy; see
-    /// [`ActionRunsModel`](crate::action_runs::ActionRunsModel).
-    ActionRunsLoaded {
-        newest: Vec<ActionRun>,
-        awaiting: Vec<ActionRun>,
-    },
-    /// The page of runs older than the ones listed so far; an empty one is
-    /// the end. `epoch` is the runs'
-    /// [`epoch`](crate::action_runs::ActionRunsModel::epoch) when the page
-    /// was asked for: a page asked for before the listings were read again,
-    /// or before the runs were dropped, is not applied.
-    ActionRunsOlderLoaded {
-        epoch: u64,
-        page: Vec<ActionRun>,
-    },
-    /// Runs as a command's answer has them (an event carries each too).
-    ActionRunsUpserted(Vec<ActionRun>),
-    /// The runs could not be read at connect, and this is sent in the place
-    /// of `ActionRunsLoaded`: drops the runs, which may be from a daemon
-    /// that has restarted since.
-    ActionRunsUnknown,
-    /// A read of the monitors and the open alerts is starting: clears the
-    /// mark that asks for one and what events changed since the last read.
-    MonitorsReadStarted,
-    /// A person's command may have left the lists wrong (a create that got
-    /// no answer): asks for a read. Changes nothing drawn.
-    MonitorsStale,
-    /// The monitors and the open alerts, as a read gives them; see
-    /// [`MonitorsModel::load`].
-    MonitorsLoaded {
-        monitors: Vec<Monitor>,
-        alerts: Vec<Alert>,
-        capped: bool,
-    },
-    /// The lists could not be read: drops them, which may be of a daemon
-    /// that has restarted since.
-    MonitorsUnknown,
-    /// A monitor as a command's answer has it.
-    MonitorUpserted(Monitor),
-    /// The id of a monitor a delete's answer says is gone.
-    MonitorRemoved(String),
-    /// An alert as a command's answer has it (a mute).
-    AlertUpserted(Alert),
-    /// The watch began its read of the prompt-based operations numbered so;
-    /// see [`OperationsModel::read_started`].
-    OperationsReadStarted(u64),
-    /// The operations' lists may be wrong (the connection dropped): asks for
-    /// a read and makes the operations not current until one begun after it
-    /// answers.
-    OperationsStale,
-    /// The follow-ups may be wrong (`mark_follow_ups_stale`): the watch's agent-defaults observer and a monitor's
-    /// operation sheet that got no answer dispatch it.
-    FollowUpsStale,
-    /// The lists one read of the operations brought; see [`OperationsModel::load`].
-    OperationsRead(OperationsRead),
-    /// A person's operation as a save's answer has it.
-    OperationUpserted(PromptOperation),
-    /// The id of an operation a delete's answer says is gone.
-    OperationRemoved(String),
-    /// A monitor's follow-up as a command's answer has it.
-    FollowUpSet(MonitorFollowUp),
-    /// The id of a monitor whose operation a command's answer says was taken off.
-    FollowUpRemoved(String),
-    /// The caps' defaults as a change's answer has them.
-    OperationCapsSet(OperationCaps),
     /// One of a feature's own actions, which the shell hands to that feature
-    /// by its id.
+    /// by its id; the shell's model holds no feature's state.
     Feature(FeatureAction),
 }
 
@@ -239,14 +144,10 @@ pub enum Effect {
 }
 
 /// The shell's state: the part view models read ([`ShellCore`], which it
-/// derefs to), and the features' models. Holds open agents only.
+/// derefs to), and the count of its changes. Holds open agents only.
 #[derive(Debug, Default)]
 pub struct ShellModel {
     core: ShellCore,
-    plugins: PluginsModel,
-    action_runs: ActionRunsModel,
-    monitors: MonitorsModel,
-    operations: OperationsModel,
     /// Counts the changes to what the shell draws from the model.
     revision: u64,
 }
@@ -264,46 +165,13 @@ impl ShellModel {
         Self::default()
     }
 
-    /// The daemon's plugins and their tools; kept across a reconnect until
-    /// the next connect's load answers, and dropped when it fails
-    /// ([`Action::PluginsUnknown`]).
-    pub fn plugins(&self) -> &PluginsModel {
-        &self.plugins
-    }
-
-    /// The runs of plugins' actions of the daemon the shell is connected
-    /// to, and their news; kept across a reconnect until the next connect's
-    /// listings answer, and dropped when they fail
-    /// ([`Action::ActionRunsUnknown`]).
-    pub fn action_runs(&self) -> &ActionRunsModel {
-        &self.action_runs
-    }
-
-    /// The monitors and open alerts of the daemon the shell is connected to,
-    /// and the news of the alerts raised live; kept across a reconnect until
-    /// the next read ends, and dropped when it fails or is not answered in
-    /// time ([`Action::MonitorsUnknown`]).
-    pub fn monitors(&self) -> &MonitorsModel {
-        &self.monitors
-    }
-
-    /// The prompt-based operations, the monitors' follow-ups, the caps'
-    /// defaults and the calls of the daemon the shell is connected to, with
-    /// the news of the automatic calls that ended live.
-    pub fn operations(&self) -> &OperationsModel {
-        &self.operations
-    }
-
     /// Counts the changes to what the shell draws from the model: the agents,
     /// the repositories, the selection, the tabs, the connection, the intents,
-    /// the agent defaults, the limits status, the plugins, their tools and
-    /// their records' data revisions, the daemon's host, the path, the
-    /// secrets overview and the runs of plugins' actions with their news. An
-    /// action that leaves it unchanged (a streamed
-    /// chunk, a replayed event, an older copy of an intent, a limits status
-    /// that differs only in its time, an overview read again unchanged, an
-    /// older or the same copy of a run, chat
-    /// content the web tab shows) needs no redraw.
+    /// the agent defaults, the limits status, the daemon's host, the path and
+    /// the overviews. An action that leaves it unchanged (a streamed chunk, a
+    /// replayed event, an older copy of an intent, a limits status that
+    /// differs only in its time, an overview read again unchanged, chat
+    /// content the web tab shows, a feature's own action) needs no redraw.
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -394,10 +262,6 @@ impl ShellModel {
             }
             Action::LimitsLoaded(status) => self.replace_limits(status),
             Action::LimitsUnknown => self.core.limits.take().is_some(),
-            Action::PluginsLoaded { plugins, tools } => self.plugins.load(plugins, tools),
-            Action::PluginsUnknown => self.plugins.forget(),
-            Action::ToolsLoaded(tools) => self.plugins.load_tools(tools),
-            Action::PluginFieldsRead(statuses) => self.plugins.take_fields(statuses),
             Action::DaemonHostLoaded(host) => {
                 std::mem::replace(&mut self.core.daemon_host, host) != self.core.daemon_host
             }
@@ -428,86 +292,14 @@ impl ShellModel {
                 changed
             }
             Action::ProgramsUnknown => self.core.programs.take().is_some(),
-            Action::ActionRunsLoaded { newest, awaiting } => {
-                self.action_runs.load(newest, awaiting)
-            }
-            Action::ActionRunsOlderLoaded { epoch, page } => {
-                self.action_runs.load_older(epoch, page)
-            }
-            Action::ActionRunsUpserted(runs) => self.action_runs.upsert(runs),
-            Action::ActionRunsUnknown => self.action_runs.forget(),
-            Action::MonitorsReadStarted => {
-                self.monitors.read_started();
-                false
-            }
-            Action::MonitorsStale => {
-                self.monitors.mark_stale();
-                false
-            }
-            Action::MonitorsLoaded {
-                monitors,
-                alerts,
-                capped,
-            } => self.monitors.load(monitors, alerts, capped),
-            Action::MonitorsUnknown => self.monitors.forget(),
-            Action::MonitorUpserted(monitor) => self.monitors.upsert_monitor(monitor),
-            Action::MonitorRemoved(id) => self.monitors.remove_monitor(&id),
-            Action::AlertUpserted(alert) => self.monitors.upsert_alert(alert),
-            // A call sheet draws whether a read is out.
-            Action::OperationsReadStarted(number) => {
-                let was = self.operations.reading();
-                self.operations.read_started(number);
-                was != self.operations.reading()
-            }
-            // A call sheet draws whether the operations are current.
-            Action::OperationsStale => self.operations.mark_stale(),
-            Action::FollowUpsStale => {
-                self.operations.mark_follow_ups_stale();
-                false
-            }
-            Action::OperationsRead(read) => self.operations.load(read),
-            Action::OperationUpserted(operation) => self.operations.upsert_operation(operation),
-            Action::OperationRemoved(id) => self.operations.remove_operation(&id),
-            Action::FollowUpSet(follow_up) => self.operations.set_follow_up(follow_up),
-            Action::FollowUpRemoved(monitor_id) => self.operations.remove_follow_up(&monitor_id),
-            Action::OperationCapsSet(caps) => self.operations.set_caps(caps),
-            Action::Feature(action) => self.apply_feature(action),
+            // A feature's own actions go to its own state, by the shell's
+            // routes: nothing of it is held here.
+            Action::Feature(_) => false,
         };
         if changed {
             self.revision += 1;
         }
         effects
-    }
-
-    /// Hands `action` to the feature's model its id names; whether anything
-    /// the shell draws changed. A mark that asks for a read changes nothing
-    /// drawn here.
-    fn apply_feature(&mut self, action: FeatureAction) -> bool {
-        match action.feature {
-            plugins_model::FEATURE => action
-                .into_message::<PluginsAction>()
-                .is_some_and(|action| self.plugins.apply(action)),
-            action_runs::FEATURE => action
-                .into_message::<ActionRunsAction>()
-                .is_some_and(|action| self.action_runs.apply(action)),
-            monitors::FEATURE => match action.into_message::<MonitorsAction>() {
-                Some(MonitorsAction::Stale) => {
-                    self.monitors.mark_stale();
-                    false
-                }
-                Some(action) => self.monitors.apply(action),
-                None => false,
-            },
-            operations::FEATURE => match action.into_message::<OperationsAction>() {
-                Some(OperationsAction::FollowUpsStale) => {
-                    self.operations.mark_follow_ups_stale();
-                    false
-                }
-                Some(action) => self.operations.apply(action),
-                None => false,
-            },
-            _ => false,
-        }
     }
 
     /// Takes the model and thinking of an agent the daemon answered a choice
@@ -557,39 +349,24 @@ impl ShellModel {
                 self.upsert_intent(intent)
             }
             EventKind::LimitsUpdated(status) => self.replace_limits(status),
-            EventKind::PluginUpdated(status) => {
-                let moved = moves_operations(self.plugins.plugin(&status.id), &status);
-                let applied = self.plugins.apply_update(status);
-                let marked = moved && self.operations.mark_stale();
-                applied || marked
-            }
-            EventKind::ResourceSynced {
-                plugin_id,
-                resource,
-                deleted,
-                ..
-            } => self.plugins.apply_synced(&plugin_id, &resource, deleted),
             // Chat content belongs to the chats domain, which takes it from the agents domain.
             EventKind::MessageAppended(_)
             | EventKind::MessageUpdated(_)
             | EventKind::TurnDelta { .. }
             | EventKind::SecretsUpdated {} => false,
-            EventKind::ActionRunUpdated(run) => self.action_runs.upsert(vec![run]),
             // The link reads the sign-in overview again on `sign_ins_updated`
             // and the programs status on `programs_updated`.
             EventKind::ProgramsUpdated {} | EventKind::SignInsUpdated {} => false,
-            kind @ (EventKind::PromptOperationsUpdated {} | EventKind::OperationCallUpdated(_)) => {
-                self.operations.apply_event(&kind)
-            }
-            kind @ (EventKind::AlertRaised(_) | EventKind::AlertRecovered(_)) => {
-                self.monitors.apply_event(&kind)
-            }
-            // A monitor's change also moves its follow-up: both are told.
-            kind @ EventKind::MonitorUpdated(_) => {
-                let monitors = self.monitors.apply_event(&kind);
-                let operations = self.operations.apply_event(&kind);
-                monitors || operations
-            }
+            // The plugins', the runs', the monitors' and the operations'
+            // events are their features' own.
+            EventKind::PluginUpdated(_)
+            | EventKind::ResourceSynced { .. }
+            | EventKind::ActionRunUpdated(_)
+            | EventKind::PromptOperationsUpdated {}
+            | EventKind::OperationCallUpdated(_)
+            | EventKind::AlertRaised(_)
+            | EventKind::AlertRecovered(_)
+            | EventKind::MonitorUpdated(_) => false,
         }
     }
 

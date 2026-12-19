@@ -8,7 +8,7 @@ use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::plugin::{PluginState, ResourceItem};
 
 use crate::action_runs::{self, ActionRunsAction, ActionRunsModel};
-use crate::model::{Action, ShellModel};
+use crate::model::Action;
 use crate::monitors::{self, MonitorsAction, MonitorsModel};
 use crate::operations::{self, moves_operations, OperationsAction, OperationsModel};
 use crate::plugins_model::{self, PluginsAction, PluginsModel};
@@ -134,58 +134,11 @@ impl PluginsState {
         cx.notify();
     }
 
-    pub(crate) fn seed_from_model(&mut self, model: &ShellModel) {
-        self.plugins = model.plugins().clone();
-        self.action_runs = model.action_runs().clone();
-        self.monitors = model.monitors().clone();
-        self.operations = model.operations().clone();
-    }
-
+    /// The daemon's event in `action`, handed to the models this state holds
+    /// ([`PluginsState::apply_event`]); any other action changes nothing
+    /// here: the features' own come through [`PluginsState::apply_feature`].
     pub(crate) fn apply_action(&mut self, action: Action) -> bool {
         match action {
-            Action::PluginsLoaded { plugins, tools } => self.plugins.load(plugins, tools),
-            Action::PluginsUnknown => self.plugins.forget(),
-            Action::ToolsLoaded(tools) => self.plugins.load_tools(tools),
-            Action::PluginFieldsRead(statuses) => self.plugins.take_fields(statuses),
-            Action::ActionRunsLoaded { newest, awaiting } => {
-                self.action_runs.load(newest, awaiting)
-            }
-            Action::ActionRunsOlderLoaded { epoch, page } => {
-                self.action_runs.load_older(epoch, page)
-            }
-            Action::ActionRunsUpserted(runs) => self.action_runs.upsert(runs),
-            Action::ActionRunsUnknown => self.action_runs.forget(),
-            Action::MonitorsReadStarted => {
-                self.monitors.read_started();
-                false
-            }
-            // Returns what `mark_stale` did, so the watch is woken to read.
-            Action::MonitorsStale => self.monitors.mark_stale(),
-            Action::MonitorsLoaded {
-                monitors,
-                alerts,
-                capped,
-            } => self.monitors.load(monitors, alerts, capped),
-            Action::MonitorsUnknown => self.monitors.forget(),
-            Action::MonitorUpserted(monitor) => self.monitors.upsert_monitor(monitor),
-            Action::MonitorRemoved(id) => self.monitors.remove_monitor(&id),
-            Action::AlertUpserted(alert) => self.monitors.upsert_alert(alert),
-            // A call sheet draws whether a read is out.
-            Action::OperationsReadStarted(number) => {
-                let was = self.operations.reading();
-                self.operations.read_started(number);
-                was != self.operations.reading()
-            }
-            // Return what the marks did, so the watch is woken to read and a
-            // call sheet is told when the operations stop being current.
-            Action::OperationsStale => self.operations.mark_stale(),
-            Action::FollowUpsStale => self.operations.mark_follow_ups_stale(),
-            Action::OperationsRead(read) => self.operations.load(read),
-            Action::OperationUpserted(operation) => self.operations.upsert_operation(operation),
-            Action::OperationRemoved(id) => self.operations.remove_operation(&id),
-            Action::FollowUpSet(follow_up) => self.operations.set_follow_up(follow_up),
-            Action::FollowUpRemoved(monitor_id) => self.operations.remove_follow_up(&monitor_id),
-            Action::OperationCapsSet(caps) => self.operations.set_caps(caps),
             Action::Event(event) => self.apply_event(&event.kind),
             _ => false,
         }
