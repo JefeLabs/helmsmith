@@ -1862,8 +1862,19 @@ impl ShellDispatcher {
                     | EventKind::MonitorUpdated(_)
                     | EventKind::PromptOperationsUpdated {}
                     | EventKind::OperationCallUpdated(_) => {
-                        if services.plugins.update(cx, |p, _| p.apply_action(action)) {
-                            plugins_changed = true;
+                        if services.feature_routes.installed() {
+                            if services.plugins.update(cx, |p, _| p.apply_action(action)) {
+                                plugins_changed = true;
+                            }
+                        } else {
+                            // Kept in its place among the features' actions
+                            // held until the routes are installed.
+                            let plugins = services.plugins.downgrade();
+                            services.feature_routes.hold(Box::new(move |cx| {
+                                plugins
+                                    .update(cx, |p, _| p.apply_action(action))
+                                    .unwrap_or(false)
+                            }));
                         }
                     }
                     EventKind::MessageUpdated(_)

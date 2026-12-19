@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use common::action_runs::proposed;
 use common::monitors::{alert, event, monitor};
-use common::operations::loaded;
+use common::operations::{automatic, call, loaded};
 use common::tools::github_status;
 use common::ui::open_shell_options;
 use gpui_kit::{Entity, Subscription, TestAppContext};
@@ -28,6 +28,7 @@ use helmsmith_app::shell_state::{PluginsState, ShellDispatcher, ShellState};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::monitor::{Alert, Monitor};
 use helmsmith_protocol::plugin::PluginStatus;
+use helmsmith_protocol::prompt_operation::CallState;
 
 /// An offline shell, connected, and its state.
 fn open_connected(cx: &mut TestAppContext) -> Entity<ShellState> {
@@ -268,6 +269,33 @@ fn every_feature_action_a_shell_starts_with_is_applied(cx: &mut TestAppContext) 
         )
     });
     assert_eq!(held, (true, 1, 1, 2));
+}
+
+#[gpui_kit::test]
+fn a_shell_s_first_actions_and_events_reach_the_features_in_their_order(cx: &mut TestAppContext) {
+    // The operations are read, then an automatic call ends: news, as the
+    // list is known. In the other order the end would be no news.
+    let mut options = ShellOptions {
+        actions: vec![
+            operations_read(loaded()),
+            event(
+                6,
+                EventKind::OperationCallUpdated(call(1, CallState::NotRun, automatic(1))),
+            ),
+        ],
+        ..Default::default()
+    };
+    options.model.apply(Action::Snapshot {
+        agents: Vec::new(),
+        repos: Vec::new(),
+        latest_seq: 5,
+    });
+    let (_window, shell) = open_shell_options(cx, options, (1200., 800.));
+    let plugins = shell.read_with(cx, |shell, cx| {
+        shell.state().read(cx).services().plugins.clone()
+    });
+    let serial = plugins.read_with(cx, |p, _| p.operations().last_serial());
+    assert_eq!(serial, 1, "the end came before the read");
 }
 
 fn monitors_read_started() -> Action {

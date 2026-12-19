@@ -187,3 +187,29 @@ fn a_feature_action_is_cloned_and_compared_with_its_message() {
     assert_ne!(action, FeatureAction::new(FeatureId("a"), 7_u64));
     assert_eq!(action.into_message::<u64>(), None);
 }
+
+#[gpui_kit::test]
+fn other_work_held_before_the_routes_keeps_its_place_among_the_actions(cx: &mut TestAppContext) {
+    let a = Seen::default();
+    let mut registry = Registry::default();
+    registry.on_action(FeatureId("a"), keeping(&a));
+    let routes = FeatureRoutes::default();
+    // As the daemon's event that falls between two of a feature's actions.
+    let work = |n: u32| -> Box<dyn FnOnce(&mut gpui_kit::App) -> bool> {
+        let seen = a.clone();
+        Box::new(move |_| {
+            seen.borrow_mut().push(n);
+            false
+        })
+    };
+
+    cx.update(|cx| {
+        routes.route(FeatureAction::new(FeatureId("a"), 1_u32), cx);
+        routes.hold(work(2));
+        routes.route(FeatureAction::new(FeatureId("a"), 3_u32), cx);
+    });
+    assert!(a.borrow().is_empty(), "held: nothing applied yet");
+
+    cx.update(|cx| routes.install(registry.action_routes(), cx));
+    assert_eq!(*a.borrow(), [1, 2, 3]);
+}

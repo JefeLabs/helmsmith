@@ -125,16 +125,27 @@ pub type ActionRoutes = HashMap<FeatureId, SharedRoute>;
 
 /// The routes the shell hands the features' actions to. An action that comes
 /// before the routes are installed is held, and applied, in the order it
-/// came, when they are: none is dropped.
+/// came, when they are: none is dropped. Other work bound for a feature's
+/// state in that time (one of the daemon's events) is held among them
+/// ([`FeatureRoutes::hold`]), so nothing a feature is told changes order.
 #[derive(Default)]
 pub struct FeatureRoutes {
     state: RefCell<RoutesState>,
 }
 
+/// Work bound for a feature's state; whether it changed that state.
+pub type HeldWork = Box<dyn FnOnce(&mut App) -> bool>;
+
 #[derive(Default)]
 struct RoutesState {
     routes: Option<ActionRoutes>,
-    held: Vec<FeatureAction>,
+    held: Vec<Held>,
+}
+
+/// What came before the routes were installed, in the order it came.
+enum Held {
+    Action(FeatureAction),
+    Work(HeldWork),
 }
 
 impl FeatureRoutes {
@@ -146,7 +157,7 @@ impl FeatureRoutes {
         let route = {
             let mut state = self.state.borrow_mut();
             let Some(routes) = &state.routes else {
-                state.held.push(action);
+                state.held.push(Held::Action(action));
                 return false;
             };
             routes.get(&action.feature).cloned()
@@ -163,19 +174,29 @@ impl FeatureRoutes {
         }
     }
 
-    /// Installs `routes` and hands them the actions held so far, in order;
-    /// whether any of those changed its feature's state. Routes installed
-    /// again replace the earlier ones.
+    /// Holds `work` until the routes are installed, after what was held
+    /// before it. Once they are, the caller does its work at once instead:
+    /// see [`FeatureRoutes::installed`].
+    pub fn hold(&self, work: HeldWork) {
+        self.state.borrow_mut().held.push(Held::Work(work));
+    }
+
+    /// Installs `routes` and hands them the actions held so far, and does
+    /// the work held among them, in order; whether any of those changed its
+    /// feature's state. Routes installed again replace the earlier ones.
     pub fn install(&self, routes: ActionRoutes, cx: &mut App) -> bool {
         let held = {
             let mut state = self.state.borrow_mut();
             state.routes = Some(routes);
             std::mem::take(&mut state.held)
         };
-        // Every held action is applied: no short-circuit.
+        // Everything held is applied: no short-circuit.
         let mut changed = false;
-        for action in held {
-            changed |= self.route(action, cx);
+        for held in held {
+            changed |= match held {
+                Held::Action(action) => self.route(action, cx),
+                Held::Work(work) => work(cx),
+            };
         }
         changed
     }
