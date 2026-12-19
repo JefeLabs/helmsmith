@@ -94,11 +94,6 @@ pub trait RepoRows {
     /// Returns [`StoreError::Sqlx`] on read failure.
     async fn readable_repos(&self) -> Result<ReadableRepos, StoreError>;
 
-    /// Warns that the repository of `row` cannot be read, by its id when
-    /// that reads as one and by `e`'s class, never its folder or what the row
-    /// holds, once while the store is open; answers that id.
-    fn warn_unreadable_repo(&self, row: &SqliteRow, e: &StoreError) -> Option<RepoId>;
-
     /// # Errors
     ///
     /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
@@ -185,23 +180,6 @@ impl RepoRows for Store {
         Ok(read)
     }
 
-    fn warn_unreadable_repo(&self, row: &SqliteRow, e: &StoreError) -> Option<RepoId> {
-        let id: Option<RepoId> = row
-            .try_get::<&str, _>("id")
-            .ok()
-            .and_then(|id| id.parse().ok());
-        let key = id.map(|id| id.to_string()).unwrap_or_default();
-        if self.unreadable_repos.first_sight(&key) {
-            tracing::warn!(
-                repo_id = id.map(tracing::field::display),
-                class = e.class(),
-                "a stored repository cannot be read: it is left out where the repositories \
-                 are read, and its agents answer no working copy"
-            );
-        }
-        id
-    }
-
     async fn repo_by_path(&self, path: &Path) -> Result<Option<Repo>, StoreError> {
         let row = sqlx::query("SELECT * FROM repos WHERE path = ?")
             .bind(path.to_string_lossy().into_owned())
@@ -231,6 +209,28 @@ impl RepoRows for Store {
         .fetch_all(self.state.reader())
         .await?;
         ids.iter().map(|id| parse_id(id)).collect()
+    }
+}
+
+impl Store {
+    /// Warns that the repository of `row` cannot be read, by its id when
+    /// that reads as one and by `e`'s class, never its folder or what the row
+    /// holds, once while the store is open; answers that id.
+    pub(super) fn warn_unreadable_repo(&self, row: &SqliteRow, e: &StoreError) -> Option<RepoId> {
+        let id: Option<RepoId> = row
+            .try_get::<&str, _>("id")
+            .ok()
+            .and_then(|id| id.parse().ok());
+        let key = id.map(|id| id.to_string()).unwrap_or_default();
+        if self.unreadable_repos.first_sight(&key) {
+            tracing::warn!(
+                repo_id = id.map(tracing::field::display),
+                class = e.class(),
+                "a stored repository cannot be read: it is left out where the repositories \
+                 are read, and its agents answer no working copy"
+            );
+        }
+        id
     }
 }
 
