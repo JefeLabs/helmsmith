@@ -1920,7 +1920,7 @@ async fn a_refused_before_turn_stores_nothing_and_starts_nothing() {
     });
     let refusal = assert_refused_and_nothing_ran(&sx, &harness, agent.id).await;
     assert_eq!(refusal.code.code(), "sandbox_setup_failed");
-    assert_eq!(refusal.code.status().as_u16(), 502);
+    assert_eq!(refusal.code.status(), 502);
     assert_eq!(refusal.sentence, "the profile is gone");
     assert!(
         !sx.fake

@@ -251,7 +251,7 @@ impl ServiceError {
             Self::ProgramUnavailable(_) => (S::CONFLICT, "program_unavailable"),
             Self::ProgramHeld(_) => (S::CONFLICT, "program_held"),
             Self::Container(r) => (status_of(r.code.status()), r.code.code()),
-            Self::Sandbox(r) => (r.code.status(), r.code.code()),
+            Self::Sandbox(r) => (status_of(r.code.status()), r.code.code()),
             Self::Host(r) => (r.code.status(), r.code.code()),
             Self::Clone(r) => (r.code.status(), r.code.code()),
             Self::Set(r) => (r.code.status(), r.code.code()),

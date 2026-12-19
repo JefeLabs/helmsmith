@@ -9,7 +9,6 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use axum::http::StatusCode;
 use helmsmith_protocol::agent::{AgentProgram, Isolation};
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::sandbox::{AgentSandbox, SandboxKind, SandboxState};
@@ -459,12 +458,13 @@ impl SandboxCode {
         }
     }
 
-    /// The answer's status: a request that is wrong, a tool that failed, or a state that refuses.
-    pub fn status(self) -> StatusCode {
+    /// The answer's HTTP status: 400 for a request that is wrong, 502 for a tool that
+    /// failed, 409 for a state that refuses.
+    pub fn status(&self) -> u16 {
         match self {
-            SandboxCode::NotForContainer => StatusCode::BAD_REQUEST,
-            SandboxCode::SetupFailed => StatusCode::BAD_GATEWAY,
-            _ => StatusCode::CONFLICT,
+            SandboxCode::NotForContainer => 400,
+            SandboxCode::SetupFailed => 502,
+            _ => 409,
         }
     }
 }
@@ -518,7 +518,8 @@ mod tests {
                 SandboxCode::SetupFailed => 502,
                 _ => 409,
             };
-            assert_eq!(code.status().as_u16(), want, "{code:?}");
+            let status: u16 = code.status();
+            assert_eq!(status, want, "{code:?}");
         }
         let refusal = SandboxRefusal {
             code: SandboxCode::FolderRefused,
