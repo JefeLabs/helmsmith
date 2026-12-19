@@ -80,7 +80,6 @@
       "manifest_path": "/path/to/repo/crates/kernel/Cargo.toml",
       "features": {
         "test-util": [
-          "dep:tracing",
           "dep:tracing-subscriber"
         ]
       },
