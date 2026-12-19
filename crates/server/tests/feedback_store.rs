@@ -25,10 +25,10 @@ use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::rows::action_runs::ActionRunRows;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::{
-    action_runs::ActionRunRows,
     agents::AgentRows,
     feedback::{FeedbackRows, Submission},
     intents::IntentRows,

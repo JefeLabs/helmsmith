@@ -891,8 +891,8 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
         ("docs/*.md", "docs/workspaces.md"),
         ("docs/plugins.md", "docs/plugins.md"),
         (
-            "crates/server/src/plugins/embedded/*.toml",
-            "crates/server/src/plugins/embedded/agy.toml",
+            "crates/features/plugins/service/src/embedded/*.toml",
+            "crates/features/plugins/service/src/embedded/agy.toml",
         ),
         (
             "crates/server/tests/bin/**",
@@ -947,7 +947,7 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
     // The reads Cargo cannot see, each named.
     assert!(repo_selects("docs/plugins.md").contains("helmsmith-plugin-protocol"));
     assert!(
-        repo_selects("crates/server/src/plugins/embedded/codex.toml")
+        repo_selects("crates/features/plugins/service/src/embedded/codex.toml")
             .contains("helmsmith-plugin-protocol")
     );
     assert!(repo_selects("plugins/workbrokr/plugin.toml").contains("helmsmith-plugins-tool"));

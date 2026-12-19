@@ -12,7 +12,7 @@
 //!   is read), installs on request, and runs for the daemon's own code.
 //!
 //! Secrets come from the [`SecretSource`] the manager is started with, as it
-//! is: the daemon gives it the secrets service ([`crate::secrets`]), made
+//! is: the daemon gives it the secrets service (the secrets feature), made
 //! from the same plugins and with the same [`CommandFinder`], which runs a
 //! built-in plugin's `from_command`. The secrets a command's `env` names come
 //! from it too, before the command runs. The service is lent a weak
@@ -32,9 +32,9 @@ mod sign_in;
 mod status;
 mod vocabulary;
 
-pub(crate) use commands::missing_command;
+pub use commands::missing_command;
 pub use sign_in::PluginSignIn;
-pub(crate) use status::{clean_message, clean_text};
+pub use status::{clean_message, clean_text};
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
@@ -70,12 +70,12 @@ use super::agents::{self, AgentProvider};
 use super::hosts::{self, HostClaims, HostHolder};
 use super::isolation::{self, IsolationProvider};
 use super::{settings, LoadedIcon, Origin};
-use crate::api::http::ApiError;
-use crate::events::EventBus;
 use crate::record_links::{LinkKeys, MAX_WORKTREE_BYTES};
-use crate::sandbox::AdapterWords;
-use crate::store::plugins::{ItemsQuery, PluginConfig, PluginRows, SyncState};
-use crate::store::{Store, StoreError};
+use crate::rows::plugins::{ItemsQuery, PluginConfig, PluginRows, SyncState};
+use helmsmith_contracts::isolation::AdapterWords;
+use helmsmith_kernel::events::EventBus;
+use helmsmith_kernel::http::ApiError;
+use helmsmith_kernel::store::{Store, StoreError};
 use vocabulary::Effective;
 
 /// How long `shutdown` waits for runs in flight.
@@ -492,7 +492,7 @@ impl From<ManagerError> for ApiError {
             // The daemon was started with SMITHAGENTS_NO_MISE_INSTALL=1: its
             // sentence says so, and how to install mise.
             ManagerError::MiseTakenAway => {
-                Self::new(S::CONFLICT, "mise_missing", crate::plugins::MISE_TAKEN_AWAY)
+                Self::new(S::CONFLICT, "mise_missing", crate::MISE_TAKEN_AWAY)
             }
             // The sentence names a resource and a field or a place of the
             // overrides, never a label or a value.
@@ -602,8 +602,8 @@ pub struct ItemsRequest {
 ///
 /// Every member is the plugin's text as it stored it, which for many
 /// plugins strangers wrote (anyone can open an issue): neither bounded nor
-/// cleaned here. [`crate::record_intent::ticket_seed`] cleans and bounds what
-/// it uses.
+/// cleaned here. The intents' `record_intent::ticket_seed` cleans and bounds
+/// what it uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
     pub title: String,
@@ -1111,7 +1111,7 @@ impl PluginManager {
     }
 
     /// Atomically constructs [`PluginManager`] and a coupled secret source (such
-    /// as [`crate::secrets::SecretsService`]) via [`Arc::new_cyclic`], so the
+    /// as the secrets feature's `SecretsService`) via [`Arc::new_cyclic`], so the
     /// secret source holds an immutable [`PluginsView`] before any task starts.
     pub async fn start_with_secrets<S>(
         store: Store,

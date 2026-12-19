@@ -1,7 +1,7 @@
 //! The command-line programs a built-in plugin depends on: the check before a
 //! run (or, for a plugin without resources, when its status is read) and the
 //! install the user asks for. A secret a plugin's own command prints is the
-//! secrets service's to run ([`crate::secrets`]).
+//! secrets service's to run (in the secrets feature).
 //!
 //! Only built-in plugins' commands are honoured. An installed plugin that
 //! declares commands never runs: running a program a third-party manifest names
@@ -24,7 +24,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::{clean_message, CommandsChecked, Inner, Managed, ManagerError, Problem};
-use crate::plugins::Origin;
+use crate::Origin;
 
 /// How long a check of a plugin's commands is trusted before a run (or a status
 /// read, for a plugin without resources) checks again. `sync_now`, enabling,
@@ -355,7 +355,7 @@ pub(super) fn note_lookup(inner: &Inner, plugin: &Managed, decl: &CommandDecl) {
 
 /// What the user is told about a command that cannot be used, with the
 /// manifest's install hints. A version the command printed is not repeated.
-pub(crate) fn missing_command(decl: &CommandDecl, state: &CommandState) -> Option<MissingCommand> {
+pub fn missing_command(decl: &CommandDecl, state: &CommandState) -> Option<MissingCommand> {
     let reason = match state {
         CommandState::Ready { .. } => return None,
         CommandState::Missing {
@@ -564,7 +564,7 @@ fn cleaned(items: Vec<InstallItem>) -> Vec<InstallItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::embedded_plugins;
+    use crate::embedded_plugins;
 
     #[test]
     fn a_check_is_given_the_fixed_env_and_only_codex_s_a_home_nothing_can_write() {

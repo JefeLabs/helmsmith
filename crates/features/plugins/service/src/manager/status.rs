@@ -14,8 +14,8 @@ use helmsmith_protocol::plugin::{
 };
 
 use super::{commands, Inner, Live, Managed, Problem, ShownIcon, UNREADABLE_STATE};
-use crate::plugins::{settings, Origin};
-use crate::store::plugins::PluginRows;
+use crate::rows::plugins::PluginRows;
+use crate::{settings, Origin};
 
 /// Text from a plugin, a guest or an error, made fit for an API response, an
 /// event or a log: one [`line`], each hidden character
@@ -24,7 +24,7 @@ use crate::store::plugins::PluginRows;
 /// ending in an ellipsis when cut. Reads no further than it keeps, and never
 /// more than [`MAX_READ_CHARS`](helmsmith_plugin_protocol::text::MAX_READ_CHARS)
 /// characters.
-pub(crate) fn clean_message(text: &str) -> String {
+pub fn clean_message(text: &str) -> String {
     let shown = line(text, MAX_MESSAGE_BYTES);
     if shown.len() <= MAX_MESSAGE_BYTES {
         return shown;
@@ -43,7 +43,7 @@ pub(crate) fn clean_message(text: &str) -> String {
 /// stops reading, past
 /// [`MAX_READ_CHARS`](helmsmith_plugin_protocol::text::MAX_READ_CHARS)
 /// characters.
-pub(crate) fn clean_text(text: &str) -> String {
+pub fn clean_text(text: &str) -> String {
     line(text, usize::MAX)
 }
 

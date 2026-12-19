@@ -14,8 +14,8 @@ use helmsmith_plugin_protocol::{split_schema, stored_schema, Manifest, Overrides
 use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
 
 use super::{clean_message, Inner, Managed, ManagerError, PluginManager};
-use crate::store::plugins::PluginRows;
-use crate::store::{Store, StoreError};
+use crate::rows::plugins::PluginRows;
+use helmsmith_kernel::store::{Store, StoreError};
 
 /// The `not_honoured` sentence of a stored row that cannot be read.
 pub(super) const UNREADABLE_OVERRIDES: &str =

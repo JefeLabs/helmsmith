@@ -13,20 +13,20 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use helmsmith_kernel::events::EventBus;
+use helmsmith_kernel::store::Store;
 use helmsmith_plugin_host::{
     CallError, CallHandle, CommandFinder, CommandOverride, CommandState, OverrideTo, PluginRuntime,
     StaticSecrets,
 };
 use helmsmith_plugin_protocol::{HostMode, Manifest, PlanWindows, SyncPage, SyncRequest};
-use helmsmith_protocol::agent::AgentProgram;
-use helmsmith_protocol::plugin::{PluginState, PluginStatus, AGENT_COMMAND_LOOKED_UP};
-use helmsmith_protocol::secrets::{CLAUDE_CODE_SIGN_IN, CLAUDE_CODE_SIGN_IN_VARIABLES};
-use helmsmith_server::events::EventBus;
-use helmsmith_server::plugins::{
+use helmsmith_plugins_service::{
     embedded_plugins, LoadedPlugin, ManagerConfig, ManagerError, Origin, PluginBackend,
     PluginManager, AGY_PLUGIN_ID, CLAUDE_CODE_PLUGIN_ID, CODEX_PLUGIN_ID, FEEDBACK_PLUGIN_ID,
 };
-use helmsmith_server::store::Store;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::plugin::{PluginState, PluginStatus, AGENT_COMMAND_LOOKED_UP};
+use helmsmith_protocol::secrets::{CLAUDE_CODE_SIGN_IN, CLAUDE_CODE_SIGN_IN_VARIABLES};
 use tempfile::TempDir;
 
 // ---------------------------------------------------------------------------

@@ -53,17 +53,17 @@ use helmsmith_server::feedback::FeedbackService;
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::rows::{
+    action_runs::{ActionRunRows, PlanToSend, RunRecord},
+    plugins::{PluginConfig, PluginRows},
+};
 use helmsmith_server::plugins::{
     LoadedPlugin, ManagerConfig, ManagerError, Origin, PluginBackend, PluginManager, WallClock,
 };
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::store::{
-    action_runs::{ActionRunRows, PlanToSend, RunRecord},
-    plugins::{PluginConfig, PluginRows},
-    Store,
-};
+use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use serde_json::{json, Value};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};

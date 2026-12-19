@@ -20,10 +20,10 @@ use super::{
     clean_message, commands, later, wall_after, Inner, Live, Loaded, Managed, PluginBackend,
     Problem,
 };
-use crate::lifecycle::panic_detail;
-use crate::plugins::settings;
-use crate::store::plugins::PluginRows;
-use crate::store::StoreError;
+use crate::rows::plugins::PluginRows;
+use crate::settings;
+use helmsmith_kernel::lifecycle::panic_detail;
+use helmsmith_kernel::store::StoreError;
 
 const NO_PROGRESS: &str = "the plugin did not advance its cursor";
 /// The log's reason for a failed call into a command plugin's runtime,
@@ -129,7 +129,7 @@ struct Call<'a> {
     loaded: &'a Loaded,
     settings: Value,
     cursor: Option<String>,
-    /// The stored listing state: see [`SyncState`](crate::store::plugins::SyncState).
+    /// The stored listing state: see [`SyncState`](crate::rows::plugins::SyncState).
     listing_id: Option<String>,
     listing_from_start: bool,
     generation: u64,

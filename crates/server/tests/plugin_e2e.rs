@@ -48,6 +48,10 @@ use helmsmith_server::feedback::FeedbackService;
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::rows::{
+    action_runs::{ActionRunRows, PlanToSend},
+    plugins::{PluginConfig, PluginRows},
+};
 use helmsmith_server::plugins::{
     discover, load_backend, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
 };
@@ -56,12 +60,7 @@ use helmsmith_server::queue::{Scheduler, SchedulerHandle};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::store::{
-    action_runs::{ActionRunRows, PlanToSend},
-    agents::AgentRows,
-    plugins::{PluginConfig, PluginRows},
-    Store,
-};
+use helmsmith_server::store::{agents::AgentRows, Store};
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};

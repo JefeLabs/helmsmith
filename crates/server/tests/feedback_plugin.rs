@@ -32,7 +32,7 @@ use helmsmith_server::store::Store;
 use tempfile::TempDir;
 
 /// The text the daemon embeds.
-const MANIFEST: &str = include_str!("../src/plugins/embedded/feedback.toml");
+const MANIFEST: &str = include_str!("../../features/plugins/service/src/embedded/feedback.toml");
 const FAKE_GH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/bin/fake-gh");
 const SECOND: Duration = Duration::from_secs(1);
 

@@ -52,7 +52,7 @@ use tokio::task::JoinHandle;
 
 use self::plan::Planned;
 use super::{clean_message, Inner, Managed, ManagerError, PluginManager};
-use crate::store::action_runs::{ActionRunRows, PlanToSend, RunRecord};
+use crate::rows::action_runs::{ActionRunRows, PlanToSend, RunRecord};
 
 /// Runs of one plugin carried out at once: its places.
 const PLACES: usize = 4;
@@ -1171,7 +1171,7 @@ mod tests {
 
     use super::plan::digest;
     use super::*;
-    use crate::store::Store;
+    use helmsmith_kernel::store::Store;
 
     fn note() -> ActionDecl {
         let manifest = Manifest::parse(

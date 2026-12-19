@@ -11,14 +11,12 @@ pub mod limits;
 pub mod monitors;
 pub mod operations;
 pub mod parts;
-pub mod plugins;
 pub mod polish;
 pub mod program_hold;
 pub mod programs;
 pub mod queue;
 pub mod record_intent;
 pub mod record_link_sources;
-pub mod record_links;
 pub mod repo_coord;
 pub mod sandbox;
 pub mod secrets;
@@ -41,3 +39,7 @@ pub use helmsmith_kernel::tasks;
 #[cfg(test)]
 use helmsmith_kernel::test_log;
 pub use helmsmith_kernel::tls;
+
+// The features' crates, under the paths the daemon's code names them by.
+pub use helmsmith_plugins_service as plugins;
+pub use helmsmith_plugins_service::record_links;

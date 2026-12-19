@@ -32,7 +32,7 @@ use sqlx::pool::PoolConnection;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 
-use super::{corrupt, ts, Store, StoreError, WarnedOnce};
+use helmsmith_kernel::store::{corrupt, ts, Store, StoreError, WarnedOnce};
 
 /// A listing's runs when its query names no limit.
 const DEFAULT_LIMIT: u32 = 50;
@@ -821,7 +821,7 @@ mod tests {
     use sqlx::Row;
 
     use super::*;
-    use crate::store::{ts, Store, StoreError};
+    use helmsmith_kernel::store::{ts, Store, StoreError};
 
     const EVERY_STATE: [RunState; 7] = [
         RunState::Proposed,

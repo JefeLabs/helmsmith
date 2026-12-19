@@ -4,7 +4,7 @@
 //! agent's worktree or the folder of one of its working copies, or its
 //! `repository` and `branch` equal those of one of its working copies (for an
 //! agent with no set, its own; the repository by the identity of its
-//! `origin`, as [`crate::repo_identity`] reads it). A container agent links
+//! `origin`, as [`helmsmith_kernel::repo_identity`] reads it). A container agent links
 //! by the second only: its folder is the daemon's own. It links to every intent made
 //! from it. It also links to the open agents and the intents that calls of
 //! prompt-based operations made on it. A link is read when asked, never
@@ -28,8 +28,10 @@ use helmsmith_protocol::agent::{Agent, Repo, MAX_BRANCH_BYTES, MAX_REPOSITORY_BY
 use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
 use helmsmith_protocol::plugin::{RecordLinks, RecordRef};
 
-use crate::repo_identity::{repos_named_within, ALL_REMOTES_TIMEOUT, REMOTE_READ_TIMEOUT};
-use crate::store::StoreError;
+use helmsmith_kernel::repo_identity::{
+    repos_named_within, ALL_REMOTES_TIMEOUT, REMOTE_READ_TIMEOUT,
+};
+use helmsmith_kernel::store::StoreError;
 
 /// What a record's links are read from: the calls of prompt-based
 /// operations, the intents, the agents and the repositories, each kept by

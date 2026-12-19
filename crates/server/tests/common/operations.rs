@@ -58,6 +58,7 @@ use helmsmith_server::operations::{
     gather, AutomaticRuns, Gather, Gathered, OperationError, OperationService,
 };
 use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::rows::plugins::PluginRows;
 use helmsmith_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
     DOCKER_SANDBOXES_PLUGIN_ID, STRANDS_BOX_PLUGIN_ID,
@@ -72,7 +73,6 @@ use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, Secrets
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::monitors::{AlertsQuery, MonitorRows, StoredMonitor};
 use helmsmith_server::store::operations::OperationRows;
-use helmsmith_server::store::plugins::PluginRows;
 use helmsmith_server::store::repos::{repo_folders, RepoRows};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;

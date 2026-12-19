@@ -23,8 +23,8 @@ use helmsmith_protocol::agent::{AgentProgram, Isolation};
 use helmsmith_protocol::sandbox::SandboxKind;
 
 use super::LoadedPlugin;
-use crate::child_env::NO_MISE_INSTALL_ON_RUN;
-use crate::sandbox::AdapterWords;
+use helmsmith_contracts::isolation::AdapterWords;
+use helmsmith_kernel::child_env::NO_MISE_INSTALL_ON_RUN;
 
 /// The commands the isolation providers' bindings name: Strands Box's and
 /// Docker Sandboxes'.
@@ -32,7 +32,7 @@ pub const SANDBOX_COMMANDS: [&str; 2] = ["box", "sbx"];
 
 /// `finder`, with each of [`SANDBOX_COMMANDS`] that no override names never
 /// looked up ([`CommandFinder::never_looked_up`]) when `value`,
-/// [`crate::sandbox::NO_SANDBOX_LOOKUP`]'s, is exactly `1`; else `finder` as
+/// [`helmsmith_contracts::isolation::NO_SANDBOX_LOOKUP`]'s, is exactly `1`; else `finder` as
 /// it is. It is silent: a sandbox tool has no log tripwire here.
 pub fn guard_sandbox_lookup(finder: CommandFinder, value: Option<&OsStr>) -> CommandFinder {
     if value != Some(OsStr::new("1")) {
@@ -350,8 +350,8 @@ mod tests {
     use helmsmith_protocol::sandbox::SandboxKind;
 
     use super::*;
-    use crate::plugins::{LoadedPlugin, Origin, PluginBackend};
-    use crate::sandbox::AdapterWords;
+    use crate::{LoadedPlugin, Origin, PluginBackend};
+    use helmsmith_contracts::isolation::AdapterWords;
 
     /// A copy of `STRANDS_BOX` in
     /// `crates/contracts/plugin-protocol/tests/isolation.rs`: the design's Strands Box
@@ -500,12 +500,12 @@ fixed_env = { BOX_TELEMETRY = "0", DO_NOT_TRACK = "1" }
         };
         // Without the embedded Strands Box and Docker Sandboxes, whose own
         // manifests would keep the adapter.
-        let mut plugins: Vec<LoadedPlugin> = crate::plugins::embedded_plugins()
+        let mut plugins: Vec<LoadedPlugin> = crate::embedded_plugins()
             .into_iter()
             .filter(|p| {
                 ![
-                    crate::plugins::STRANDS_BOX_PLUGIN_ID,
-                    crate::plugins::DOCKER_SANDBOXES_PLUGIN_ID,
+                    crate::STRANDS_BOX_PLUGIN_ID,
+                    crate::DOCKER_SANDBOXES_PLUGIN_ID,
                 ]
                 .contains(&p.manifest.id().as_ref())
             })
@@ -669,7 +669,7 @@ fixed_env = { BOX_TELEMETRY = "0", DO_NOT_TRACK = "1" }
 
     #[test]
     fn this_test_process_s_default_manager_looks_no_sandbox_tool_up() {
-        use crate::sandbox::NO_SANDBOX_LOOKUP;
+        use helmsmith_contracts::isolation::NO_SANDBOX_LOOKUP;
         use std::ffi::OsStr;
 
         assert_eq!(
@@ -678,7 +678,7 @@ fixed_env = { BOX_TELEMETRY = "0", DO_NOT_TRACK = "1" }
             "{NO_SANDBOX_LOOKUP} is 1 in every program cargo runs here \
              (.cargo/config.toml): run the tests through cargo"
         );
-        let finder = crate::plugins::ManagerConfig::default().commands;
+        let finder = crate::ManagerConfig::default().commands;
         for command in SANDBOX_COMMANDS {
             assert!(!finder.looks_up(command), "{command}");
         }

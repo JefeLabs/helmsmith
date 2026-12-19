@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 use helmsmith_plugin_host::{icon_version, MAX_ICON_BYTES};
 use helmsmith_plugin_host::{LoadError, WasmEngine};
 use helmsmith_plugin_protocol::HostMode;
-use helmsmith_plugins_tool::pack_fixtures_once;
-use helmsmith_server::plugins::{
+use helmsmith_plugins_service::{
     discover, load_backend, Origin, PluginBackend, FEEDBACK_PLUGIN_ID,
 };
+use helmsmith_plugins_tool::pack_fixtures_once;
 
 /// Sets the mode; off Unix there are no modes, so this does nothing.
 fn chmod(path: &Path, mode: u32) {

@@ -6,7 +6,7 @@ const FILES: &[&str] = &[
     "crates/contracts/plugin-protocol/src/hosts.rs",
     "crates/protocol/src/hosts.rs",
     "crates/server/src/hosts.rs",
-    "crates/server/src/plugins/hosts.rs",
+    "crates/features/plugins/service/src/hosts.rs",
     "crates/server/src/api/hosts.rs",
     "crates/server/tests/common/hosts.rs",
     "crates/server/tests/host_plugins.rs",

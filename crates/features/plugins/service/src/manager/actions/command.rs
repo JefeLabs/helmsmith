@@ -26,8 +26,8 @@ use helmsmith_protocol::plugin::ResourceItem;
 use serde_json::Value;
 
 use super::plan::{self, Planned};
-use crate::plugins::manager::{clean_message, commands, Inner, Managed};
-use crate::store::action_runs::PlanToSend;
+use crate::manager::{clean_message, commands, Inner, Managed};
+use crate::rows::action_runs::PlanToSend;
 
 /// A command line over [`MAX_COMMAND_LINE_BYTES`], as
 /// [`command_line_bytes`] measures it.

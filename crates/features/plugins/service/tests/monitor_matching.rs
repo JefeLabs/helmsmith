@@ -3,11 +3,9 @@
 //! listing's own conditions, so the grammar has one meaning.
 
 use chrono::{DateTime, Utc};
+use helmsmith_kernel::store::{Store, StoreError};
 use helmsmith_plugin_protocol::{Filter, Item, Manifest, ResourceDecl, SortDir, SyncPage};
-use helmsmith_server::store::{
-    plugins::{ItemsQuery, PluginRows},
-    Store, StoreError,
-};
+use helmsmith_plugins_service::rows::plugins::{ItemsQuery, PluginRows};
 use serde_json::{json, Value};
 
 const AT: &str = "2026-11-26T10:00:00Z";
@@ -20,7 +18,7 @@ fn time(s: &str) -> DateTime<Utc> {
 
 fn typed_manifest() -> Manifest {
     Manifest::parse(include_str!(
-        "../../contracts/plugin-protocol/tests/fixtures/typed.toml"
+        "../../../../contracts/plugin-protocol/tests/fixtures/typed.toml"
     ))
     .unwrap_or_else(|e| panic!("the typed fixture does not parse: {e}"))
 }

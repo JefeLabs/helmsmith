@@ -4381,6 +4381,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-plugins-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures",
+ "helmsmith-contracts",
+ "helmsmith-kernel",
+ "helmsmith-plugin-github",
+ "helmsmith-plugin-host",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugin-workbrokr",
+ "helmsmith-plugins-service",
+ "helmsmith-plugins-tool",
+ "helmsmith-protocol",
+ "helmsmith-test-support",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "helmsmith-plugins-tool"
 version = "0.1.0"
 dependencies = [
@@ -4457,6 +4488,7 @@ dependencies = [
  "helmsmith-plugin-host",
  "helmsmith-plugin-protocol",
  "helmsmith-plugin-workbrokr",
+ "helmsmith-plugins-service",
  "helmsmith-plugins-tool",
  "helmsmith-protocol",
  "helmsmith-server",

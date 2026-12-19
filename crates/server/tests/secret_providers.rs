@@ -30,14 +30,12 @@ use helmsmith_protocol::secrets::{
 };
 use helmsmith_server::events::EventBus;
 use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::rows::plugins::{PluginConfig, PluginRows};
 use helmsmith_server::plugins::{
     LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
 };
 use helmsmith_server::secrets::{AgentEnvSource, CheckScope, SecretsError, SecretsService};
-use helmsmith_server::store::{
-    plugins::{PluginConfig, PluginRows},
-    Store,
-};
+use helmsmith_server::store::Store;
 use serde_json::json;
 use tempfile::TempDir;
 

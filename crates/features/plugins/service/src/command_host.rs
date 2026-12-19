@@ -34,7 +34,7 @@ mod tests {
     use helmsmith_plugin_protocol::{HostMode, Manifest};
 
     use super::*;
-    use crate::plugins::{embedded_plugins, NO_PROGRAM_LOOKUP};
+    use crate::{embedded_plugins, NO_PROGRAM_LOOKUP};
 
     #[test]
     fn the_guard_keeps_work_from_being_looked_up_unless_a_flag_names_it() {
@@ -64,7 +64,7 @@ mod tests {
             "{NO_PROGRAM_LOOKUP} is 1 in every program cargo runs here \
              (.cargo/config.toml): run the tests through cargo"
         );
-        let finder = crate::plugins::ManagerConfig::default().commands;
+        let finder = crate::ManagerConfig::default().commands;
         for command in COMMAND_PLUGIN_PROGRAMS {
             assert!(!finder.looks_up(command), "{command}");
         }

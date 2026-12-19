@@ -2,7 +2,6 @@
 //! store, which this module re-exports under the paths the daemon's code
 //! names it by.
 
-pub mod action_runs;
 pub mod agents;
 pub mod feedback;
 pub mod intents;
@@ -10,7 +9,6 @@ pub mod limits;
 pub mod messages;
 pub mod monitors;
 pub mod operations;
-pub mod plugins;
 pub mod program_holds;
 pub mod repos;
 pub mod sandbox_records;

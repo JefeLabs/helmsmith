@@ -12,13 +12,13 @@ use helmsmith_protocol::plugin::{
     ToolInfo, ValuesPage, ValuesQuery, MAX_RECORD_ID_BYTES,
 };
 
-use super::http::{
+use crate::record_links::RecordLinkSources;
+use crate::{ItemsRequest, LoadedIcon, ManagerError, PluginManager};
+use helmsmith_kernel::http::{
     detached, invalid_filter, invalid_sort, json_body, match_param, query, ApiBytes, ApiError,
     ApiPath,
 };
-use crate::plugins::{ItemsRequest, LoadedIcon, ManagerError, PluginManager};
-use crate::record_links::RecordLinkSources;
-use crate::tasks::TaskScope;
+use helmsmith_kernel::tasks::TaskScope;
 
 // --------------------------------------------------------------- plugins
 

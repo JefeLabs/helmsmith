@@ -15,11 +15,9 @@ use std::sync::Arc;
 use helmsmith_plugin_host::StaticSecrets;
 use helmsmith_protocol::plugin::PluginState;
 use helmsmith_server::events::EventBus;
+use helmsmith_server::plugins::rows::plugins::{PluginConfig, PluginRows};
 use helmsmith_server::plugins::{LoadedPlugin, ManagerConfig, Origin, PluginManager, PluginSignIn};
-use helmsmith_server::store::{
-    plugins::{PluginConfig, PluginRows},
-    Store,
-};
+use helmsmith_server::store::Store;
 use serde_json::json;
 use tempfile::TempDir;
 

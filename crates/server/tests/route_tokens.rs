@@ -334,11 +334,20 @@ const NOT_IN_A_ROUTE_FILE: [&str; 8] = [
 /// The route files `routes()` merges that a feature's crate holds: the
 /// module each is merged as, and the file's path from the repository's
 /// root. Any other is `src/api/<module>.rs` in this crate.
-const FEATURE_ROUTE_FILES: [(&str, &str); 0] = [];
+const FEATURE_ROUTE_FILES: [(&str, &str); 2] = [
+    (
+        "actions",
+        "crates/features/plugins/service/src/routes/actions.rs",
+    ),
+    (
+        "plugins",
+        "crates/features/plugins/service/src/routes/plugins.rs",
+    ),
+];
 
 /// The source folders, from the repository's root, of the features'
 /// crates that hold route files: their code is read as this crate's is.
-const FEATURE_SOURCES: [&str; 0] = [];
+const FEATURE_SOURCES: [&str; 1] = ["crates/features/plugins/service/src"];
 
 /// The route file `routes()` merges as `<module>::routes(..)`: its name as
 /// shown, and its path.

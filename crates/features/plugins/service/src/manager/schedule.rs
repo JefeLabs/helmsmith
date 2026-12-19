@@ -11,7 +11,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use super::{run, Inner, Live, Managed, Problem};
-use crate::lifecycle::panic_detail;
+use helmsmith_kernel::lifecycle::panic_detail;
 
 /// Whether the plugin can start another run now: loaded and allowed to run,
 /// enabled, and under `max_per_plugin` concurrent runs.

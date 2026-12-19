@@ -21,9 +21,9 @@ use super::compose::record_text;
 use super::rules::{applies, takes_monitor_target};
 use super::OperationError;
 use crate::monitors::{compare, resolve, MonitorError, MonitorService, ShapeSort, WatchedFilter};
+use crate::plugins::rows::plugins::{ItemsQuery, PluginRows};
 use crate::plugins::{ItemsRequest, ManagerError, PluginManager};
 use crate::store::monitors::MonitorRows;
-use crate::store::plugins::{ItemsQuery, PluginRows};
 use crate::store::Store;
 
 // The sentences a call's `invalid_call` answers with. None quotes anything a

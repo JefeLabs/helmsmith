@@ -37,15 +37,13 @@ use helmsmith_protocol::secrets::{SecretOrigin, SecretState, SecretStatus, Secre
 use helmsmith_server::events::EventBus;
 use helmsmith_server::monitors::{records_by_shape, resolve, ShapeSort};
 use helmsmith_server::paths::Paths;
+use helmsmith_server::plugins::rows::plugins::{PluginConfig, PluginRows, SyncState};
 use helmsmith_server::plugins::{
     embedded_plugins, ItemsRequest, LoadedPlugin, ManagerConfig, ManagerError, Origin,
     PluginBackend, PluginManager, WallClock,
 };
 use helmsmith_server::secrets::{CheckScope, SecretsService};
-use helmsmith_server::store::{
-    plugins::{PluginConfig, PluginRows, SyncState},
-    Store, StoreError,
-};
+use helmsmith_server::store::{Store, StoreError};
 use serde_json::json;
 use tokio::sync::{broadcast, Barrier, Semaphore};
 use tokio::time::Instant;
@@ -1461,12 +1459,13 @@ fn unreadable() -> PluginState {
     }
 }
 
-/// The daemon's own log lines (sqlx's debug lines quote the tests' raw SQL).
+/// The daemon's own log lines (sqlx's debug lines quote the tests' raw SQL):
+/// the server's and the plugins feature's.
 fn daemon_log_lines() -> Vec<String> {
     logs()
         .text()
         .lines()
-        .filter(|l| l.contains("helmsmith_server"))
+        .filter(|l| l.contains("helmsmith_server") || l.contains("helmsmith_plugins_service"))
         .map(str::to_owned)
         .collect()
 }
@@ -4618,7 +4617,7 @@ fn only_the_item_check_and_the_kinds_read_the_plugin_s_own_resources() {
         "status",
         "link_keys",
     ];
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/plugins");
+    let dir = helmsmith_test_support::repo_root().join("crates/features/plugins/service/src");
     let mut all = Vec::new();
     for file in ["manager.rs", "manager/run.rs", "manager/status.rs"] {
         let source = std::fs::read_to_string(dir.join(file))

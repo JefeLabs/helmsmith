@@ -37,11 +37,11 @@ use super::command::{self, Ended};
 use super::life;
 use super::plan::{self, could_not_be_sent, Planned};
 use super::{end, hold_plan, step, within_bounds, ActionsState, NothingDone};
-use crate::plugins::manager::{clean_message, Inner, Managed, ManagerError, PluginBackend};
-use crate::plugins::settings;
-use crate::store::action_runs::{ActionRunRows, PlanToSend, RunRecord};
-use crate::store::plugins::PluginRows;
-use crate::store::StoreError;
+use crate::manager::{clean_message, Inner, Managed, ManagerError, PluginBackend};
+use crate::rows::action_runs::{ActionRunRows, PlanToSend, RunRecord};
+use crate::rows::plugins::PluginRows;
+use crate::settings;
+use helmsmith_kernel::store::StoreError;
 
 /// An approved run that holds no plan of requests: none the daemon makes.
 const NO_PLAN: &str = "the daemon holds no plan to send for this run; nothing was sent";

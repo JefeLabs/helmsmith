@@ -390,7 +390,6 @@ pub(super) async fn map_method_not_allowed(req: Request<Body>, next: Next) -> Re
     out
 }
 
-mod actions;
 mod agent_files;
 mod agents;
 mod auth;
@@ -406,7 +405,7 @@ pub(crate) use helmsmith_kernel::http;
 mod intents;
 mod monitors;
 mod operations;
-mod plugins;
+use helmsmith_plugins_service::routes::{actions, plugins};
 mod repos;
 mod sandbox_records;
 mod secrets;

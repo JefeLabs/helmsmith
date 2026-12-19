@@ -11,7 +11,7 @@
 //!   its three members is bounded and checked by the plugin protocol's own
 //!   rule before anything is looked up ([`check_record`]), and the record is
 //!   then found by exact match in what the plugin stored
-//!   ([`PluginRows::get_item`](crate::store::plugins::PluginRows::get_item), binds only): an
+//!   ([`PluginRows::get_item`](crate::plugins::rows::plugins::PluginRows::get_item), binds only): an
 //!   address names a stored record of
 //!   a resource whose shape is `ticket`, or nothing.
 //! - The seed is plain text in a fixed layout ([`ticket_seed`]) made of the

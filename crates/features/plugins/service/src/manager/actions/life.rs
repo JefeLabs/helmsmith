@@ -37,8 +37,8 @@ use helmsmith_protocol::ids::ActionRunId;
 use tokio::time::{Instant, MissedTickBehavior};
 
 use super::{cut_short, end, CutShort, NothingDone};
-use crate::plugins::manager::{Inner, ManagerError};
-use crate::store::action_runs::{ActionRunRows, PlanToSend, RunRecord};
+use crate::manager::{Inner, ManagerError};
+use crate::rows::action_runs::{ActionRunRows, PlanToSend, RunRecord};
 
 /// How often the sweep runs after the daemon's start, on tokio's clock.
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
@@ -55,7 +55,7 @@ const DECISION_WAIT_SECS: i64 = 24 * 60 * 60;
 ///
 /// A store that cannot list the open runs, which fails the start. A run
 /// that cannot be read or saved is logged and left as it is stored.
-pub(in crate::plugins::manager) async fn start(inner: &Inner) -> Result<(), ManagerError> {
+pub(in crate::manager) async fn start(inner: &Inner) -> Result<(), ManagerError> {
     recover(inner).await?;
     sweep(inner).await;
     inner.actions.hold(&inner.store.open_action_runs().await?);
@@ -189,7 +189,7 @@ fn left_in_flight(run: &ActionRun) -> bool {
 /// how it ended, or could not read it or save it as `running`. Without
 /// this such a run would stay open, holding its record, until the daemon
 /// was restarted.
-pub(in crate::plugins::manager) async fn sweep(inner: &Inner) {
+pub(in crate::manager) async fn sweep(inner: &Inner) {
     expire_waiting(inner).await;
     end_uncarried(inner).await;
 }
@@ -292,7 +292,7 @@ fn waiting_since(run: &ActionRun) -> DateTime<Utc> {
 /// first a minute from now, until [`stop_sweeping`], the manager stops or
 /// is gone. It holds the manager weakly between sweeps. A sweep that
 /// panics is logged, and the next runs a minute later.
-pub(in crate::plugins::manager) fn start_sweeping(inner: &Arc<Inner>) {
+pub(in crate::manager) fn start_sweeping(inner: &Arc<Inner>) {
     let manager = Arc::downgrade(inner);
     let stop = Arc::clone(&inner.actions.sweep_stop);
     let task = tokio::spawn(async move {
@@ -329,7 +329,7 @@ pub(in crate::plugins::manager) fn start_sweeping(inner: &Arc<Inner>) {
 /// Stops the sweep's task and waits for it to end: a cancellation it has
 /// begun is saved and announced, and none begins after it. The manager is
 /// stopping already, which the sweep reads before each run.
-pub(in crate::plugins::manager) async fn stop_sweeping(inner: &Inner) {
+pub(in crate::manager) async fn stop_sweeping(inner: &Inner) {
     inner.actions.sweep_stop.notify_one();
     let task = inner
         .actions
@@ -349,7 +349,7 @@ pub(in crate::plugins::manager) async fn stop_sweeping(inner: &Inner) {
 /// to fail, and goes no further than the daemon's async runtime lets it. A
 /// run approved and waiting for a place is not waited for: once the manager
 /// stops, its place no longer starts it, and the next start cancels it.
-pub(in crate::plugins::manager) async fn wait_for_running(inner: &Inner, until: Instant) {
+pub(in crate::manager) async fn wait_for_running(inner: &Inner, until: Instant) {
     let mut running = inner.actions.running.subscribe();
     if tokio::time::timeout_at(until, running.wait_for(|n| *n == 0))
         .await

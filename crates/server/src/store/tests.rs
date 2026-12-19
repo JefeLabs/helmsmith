@@ -11,11 +11,11 @@ use super::fixtures::{agent, expected_copies, intent, repo, t, version};
 use super::intents::{origin_json, version_from_row, IntentRows};
 use super::limits::{LimitRows, RunKind};
 use super::messages::MessageRows;
-use super::plugins::{ItemsQuery, PluginRows, SyncState};
 use super::program_holds::ProgramHoldRows;
 use super::repos::{source_control_json, RepoRows};
 use super::working_copies::WorkingCopyRows;
 use super::*;
+use crate::plugins::rows::plugins::{ItemsQuery, PluginRows, SyncState};
 use helmsmith_protocol::agent::{
     Agent, AgentCopy, AgentProgram, ChatMessage, Delivery, Isolation, Repo, Role,
 };

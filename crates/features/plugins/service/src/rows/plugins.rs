@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use sqlx::sqlite::{SqliteConnection, SqliteRow};
 use sqlx::{QueryBuilder, Row, Sqlite};
 
-use super::{corrupt, opt_ts, parse_ts, ts, Store, StoreError};
+use helmsmith_kernel::store::{corrupt, opt_ts, parse_ts, ts, Store, StoreError};
 
 /// Plugin settings kept for one plugin.
 #[derive(Debug, Clone, PartialEq)]

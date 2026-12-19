@@ -17,6 +17,7 @@ helmsmith-kernel.workspace = true
 helmsmith-protocol.workspace = true
 helmsmith-plugin-protocol.workspace = true
 helmsmith-plugin-host.workspace = true
+helmsmith-plugins-service.workspace = true
 sqlx = { workspace = true, features = ["macros"] }
 serde.workspace = true
 tokio.workspace = true
@@ -44,7 +45,7 @@ hyper.workspace = true
 semver.workspace = true
 
 [features]
-test-util = ["helmsmith-agent-run/test-util", "helmsmith-contracts/test-util", "helmsmith-kernel/test-util"]
+test-util = ["helmsmith-agent-run/test-util", "helmsmith-contracts/test-util", "helmsmith-kernel/test-util", "helmsmith-plugins-service/test-util"]
 
 [[test]]
 name = "api"

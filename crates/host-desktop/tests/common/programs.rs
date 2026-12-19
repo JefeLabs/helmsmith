@@ -216,7 +216,7 @@ pub fn programs_status(state: EngineState) -> ProgramsStatus {
 }
 
 /// Two of agy's models as its manifest lists them
-/// (`crates/server/src/plugins/embedded/agy.toml:26-27`), the first its
+/// (`crates/features/plugins/service/src/embedded/agy.toml:26-27`), the first its
 /// `default_model`.
 pub const AGY_MODELS: [(&str, &str); 2] = [
     ("gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"),

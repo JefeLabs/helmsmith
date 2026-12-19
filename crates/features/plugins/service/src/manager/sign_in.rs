@@ -8,7 +8,7 @@ use helmsmith_plugin_protocol::SignInDecl;
 use helmsmith_protocol::plugin::PluginState;
 
 use super::{status, Managed, PluginManager};
-use crate::plugins::Origin;
+use crate::Origin;
 
 /// One plugin's sign-in facts, as the sign-in service reads them.
 #[derive(Debug, Clone)]

@@ -18,7 +18,7 @@ use helmsmith_protocol::program::ModelOption;
 use helmsmith_protocol::secrets::ProgramSignIn;
 
 use super::LoadedPlugin;
-use crate::child_env::NO_MISE_INSTALL_ON_RUN;
+use helmsmith_kernel::child_env::NO_MISE_INSTALL_ON_RUN;
 
 /// Discovery's reason for an installed plugin that declares `[provides.agent]`.
 pub(crate) const INSTALLED_AGENT_PROVIDER: &str = "plugin.toml is not valid here: an installed plugin cannot provide agent programs until approving a third party's commands is built";
@@ -162,7 +162,7 @@ pub(crate) fn default_finder() -> CommandFinder {
     let finder = super::guard_command_plugin_lookup(finder, no_lookup.as_deref());
     let finder = super::guard_sandbox_lookup(
         finder,
-        std::env::var_os(crate::sandbox::NO_SANDBOX_LOOKUP).as_deref(),
+        std::env::var_os(helmsmith_contracts::isolation::NO_SANDBOX_LOOKUP).as_deref(),
     );
     guard_mise_lookup(finder, std::env::var_os(NO_MISE_INSTALL).as_deref())
 }
@@ -296,7 +296,7 @@ fn refusal(
 mod tests {
     use super::*;
 
-    use crate::plugins::Origin;
+    use crate::Origin;
 
     /// A built-in plugin of the agent provider `id`, bound to `codex` by its
     /// command `<id>-cli`, naming `KEY`; it never runs.
@@ -415,7 +415,7 @@ mod tests {
 
     #[test]
     fn the_guarded_commands_are_the_ones_the_embedded_providers_bind() {
-        let mut bound: Vec<String> = crate::plugins::embedded_plugins()
+        let mut bound: Vec<String> = crate::embedded_plugins()
             .iter()
             .filter_map(|plugin| provider(&plugin.manifest))
             .map(|provider| provider.binding.command)
@@ -434,7 +434,7 @@ mod tests {
             "{NO_PROGRAM_LOOKUP} is 1 in every program cargo runs here \
              (.cargo/config.toml): run the tests through cargo"
         );
-        let finder = crate::plugins::ManagerConfig::default().commands;
+        let finder = crate::ManagerConfig::default().commands;
         for command in AGENT_PROGRAM_COMMANDS {
             assert!(!finder.looks_up(command), "{command}");
         }
@@ -467,7 +467,7 @@ mod tests {
             "{NO_MISE_INSTALL} is 1 in every program cargo runs here \
              (.cargo/config.toml): run the tests through cargo"
         );
-        let finder = crate::plugins::ManagerConfig::default().commands;
+        let finder = crate::ManagerConfig::default().commands;
         assert!(!finder.looks_up("mise"));
     }
 }
