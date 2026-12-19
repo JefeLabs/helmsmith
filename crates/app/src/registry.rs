@@ -21,6 +21,7 @@ use helmsmith_protocol::ids::{AgentId, AlertId, IntentId};
 use helmsmith_protocol::plugin::RecordRef;
 use helmsmith_theme::native::NativeTheme;
 
+use crate::app_root::start_page::{MakeStartPage, MakeWorkspaceCard};
 use crate::desktop_model::rail::AlertMark;
 use crate::feedback::state::FeedbackOptions;
 use crate::notifier::Notifier;
@@ -192,16 +193,26 @@ pub struct Features {
     /// Everything else, registered once the Settings pane's focus and the
     /// shell's handle exist.
     pub all: fn(&mut Registry, &ShellServices, ShellParts, &mut App),
+    /// The start page's key bindings, set up right after the root's own.
+    pub start_page_init: fn(&mut App),
+    /// The root's start page, made once with the root.
+    pub start_page: MakeStartPage,
+    /// The Workspace card the root gives each shell it builds.
+    pub workspace_card: MakeWorkspaceCard,
 }
 
 impl Features {
     /// Registers nothing: what a shell made with no features registers,
-    /// which is a mistake the shell reports.
+    /// which is a mistake the shell reports. A root cannot be made with
+    /// it: it has no start page.
     pub const NONE: Features = Features {
         init: |_| {},
         actions: |_, _| {},
         center: |_, _| {},
         all: |_, _, _, _| {},
+        start_page_init: |_| {},
+        start_page: |_, _| panic!("a root was made with no start page"),
+        workspace_card: |_, _, _, _, _| panic!("a root was made with no Workspace card"),
     };
 }
 

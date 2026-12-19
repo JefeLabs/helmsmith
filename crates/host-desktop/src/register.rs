@@ -5,8 +5,9 @@
 //! parts; the panes, the center's tabs, the watches and the bottom views;
 //! what the shell asks of the features (an intent opened, a tool shown, the
 //! agent's tool buttons, the shut-down); Feedback's pane, hold button and
-//! annotator; and what features put in each other's slots. The shell draws
-//! what is registered and names no feature.
+//! annotator; what features put in each other's slots; and the root's start
+//! page, its keys and the Workspace card of each shell. The shell draws what
+//! is registered and names no feature.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -87,6 +88,9 @@ pub const FEATURES: Features = Features {
     actions: register_actions,
     center: register_center,
     all: register_all,
+    start_page_init: helmsmith_app::views::workspaces::init,
+    start_page: helmsmith_app::views::workspaces::start_page,
+    workspace_card: helmsmith_app::views::workspaces::workspace_card,
 };
 
 /// What Settings' sections are made with besides the shell's services: the

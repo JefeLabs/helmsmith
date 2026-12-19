@@ -279,6 +279,7 @@ pub fn run(
             shell::init(cx);
             (features.init)(cx);
             app_root::init(cx);
+            (features.start_page_init)(cx);
             cx.set_menus(shell::app_menus());
             #[cfg(unix)]
             quit_on_termination_signals(cx);
