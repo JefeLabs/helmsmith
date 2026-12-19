@@ -16,7 +16,7 @@
 //!   [`QuestionContext`] makes a question say less than the run can do:
 //!   where its fields contradict each other, it says the stronger thing,
 //!   and a run asked as if nothing ran there stops nothing when something
-//!   does (the library's [`Asked`](helmsmith_runtime_ssh::Asked));
+//!   does (the library's [`Asked`]);
 //! - every ending says what the run left, and no more than is known;
 //! - Cancel is offered only while "Copy the daemon" runs, and
 //!   [`CANCELLED_TEXT`] is said only of a copy the cancel ended.

@@ -3,8 +3,8 @@
 //! Runs a single dedicated OS thread (`"smithagents-persist"`) so `write_all` +
 //! `sync_all` + atomic rename never blocks the GPUI main thread.
 //!
-//! With the `test-support` feature (this crate's tests only), a worker can be
-//! made without that thread ([`PersistenceWorker::held`]): the same queue
+//! With the `test-support` feature (tests only), a worker can be made
+//! without that thread (`PersistenceWorker::held`): the same queue
 //! holds what is queued until the test runs it on its own thread.
 
 use std::collections::{HashMap, VecDeque};
