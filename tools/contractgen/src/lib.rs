@@ -1009,8 +1009,12 @@ mod tests {
             .unwrap_or_else(|| panic!("no Cargo workspace root above {}", env!("CARGO_PKG_NAME")))
     }
 
-    /// Every `.rs` file under `dir`, but the handlers' own `tests.rs`.
+    /// Every `.rs` file under `dir`, but the handlers' own `tests.rs`; or
+    /// `dir` itself when it is a file (a route place of one file).
     fn rust_sources(dir: &Path) -> Vec<String> {
+        if dir.is_file() {
+            return vec![fs::read_to_string(dir).unwrap()];
+        }
         let mut sources = Vec::new();
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
