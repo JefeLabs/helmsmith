@@ -1763,11 +1763,6 @@ pub struct ShellServices {
 }
 
 impl ShellServices {
-    /// The features' parts of a runtime's info area, in registration order.
-    pub fn runtime_info_parts(&self) -> Vec<RuntimeInfoPart> {
-        self.runtime_info_parts.borrow().clone()
-    }
-
     /// Installs `parts` as the features' parts of a runtime's info area.
     pub(crate) fn install_runtime_info(&self, parts: &[RuntimeInfoPart]) {
         *self.runtime_info_parts.borrow_mut() = parts.to_vec();
