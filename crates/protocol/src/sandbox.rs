@@ -662,6 +662,25 @@ pub fn id12(id: AgentId) -> String {
     id.0.simple().to_string().chars().take(12).collect()
 }
 
+/// How many hex digits of the home's hash a sandbox's name holds.
+pub const HOME_DIGITS: usize = 6;
+
+/// Whether `text` has the shape of a sandbox's name: `sa-`, 6 lowercase hex
+/// digits, `-`, 12 lowercase hex digits.
+#[must_use]
+pub fn is_sandbox_name(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix("sa-") else {
+        return false;
+    };
+    let Some((home, id)) = rest.split_once('-') else {
+        return false;
+    };
+    let hex = |part: &str, len: usize| {
+        part.len() == len && part.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    hex(home, HOME_DIGITS) && hex(id, 12)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1033,5 +1052,26 @@ mod tests {
             ]
         );
         assert!(unplaced_sentences(SandboxKind::StrandsBox, &[]).is_empty());
+    }
+
+    #[test]
+    fn only_a_name_of_that_shape_is_a_sandbox_name() {
+        assert!(is_sandbox_name("sa-b54ddc-0123456789ab"));
+        for text in [
+            "",
+            "sa-b54ddc-0123456789a",
+            "sa-b54ddc-0123456789abc",
+            "sa-b54dd-0123456789ab",
+            "sa-B54DDC-0123456789ab",
+            "sa-b54ddc-0123456789AB",
+            "sa-b54ddg-0123456789ab",
+            "sb-b54ddc-0123456789ab",
+            "sa-b54ddc_0123456789ab",
+            " sa-b54ddc-0123456789ab",
+            "sa-b54ddc-0123456789ab\n",
+            "sa-b54ddc-0123456789ab/x",
+        ] {
+            assert!(!is_sandbox_name(text), "{text:?}");
+        }
     }
 }
