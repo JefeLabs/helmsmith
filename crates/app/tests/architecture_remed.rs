@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::action_runs::{approved, proposed};
+use common::panes::{agents_pane, intents_pane};
 use common::programs::programs_status;
 use common::remote::scripted_config;
 use common::secrets::design_overview;
@@ -73,8 +74,8 @@ fn secrets_state_update_wakes_only_secrets_section_not_agents_or_intents(cx: &mu
             let settings = shell.settings_pane().read(cx);
             (
                 shell.services().clone(),
-                shell.agents_pane().clone(),
-                shell.intents_pane().clone(),
+                agents_pane(shell),
+                intents_pane(shell),
                 settings.secrets_section().clone(),
             )
         });
@@ -120,7 +121,7 @@ fn programs_status_update_wakes_intents_state_not_agents(cx: &mut TestAppContext
     let (window, shell) = open_shell(cx, connected_model(vec![agent("Mercury")], Vec::new()));
     render_frame(cx, window);
     let (services, agents_pane) = shell.read_with(cx, |shell, _| {
-        (shell.services().clone(), shell.agents_pane().clone())
+        (shell.services().clone(), agents_pane(shell))
     });
     let intents_state = services.intents.clone();
     let agents_wakes = Rc::new(Cell::new(0usize));
@@ -186,8 +187,8 @@ fn sign_ins_state_update_wakes_only_sign_ins_not_agents_or_intents(cx: &mut Test
     let (services, agents_pane, intents_pane) = shell.read_with(cx, |shell, _| {
         (
             shell.services().clone(),
-            shell.agents_pane().clone(),
-            shell.intents_pane().clone(),
+            agents_pane(shell),
+            intents_pane(shell),
         )
     });
     let sign_ins_state = services.sign_ins.clone();

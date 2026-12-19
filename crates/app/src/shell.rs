@@ -499,6 +499,8 @@ impl Render for LeftPaneResize {
 pub const CHANGES_PANE: PaneId = PaneId("changes");
 /// The bottom pane's Alerts view, which the rail's Alerts entry opens.
 pub const ALERTS_PANE: PaneId = PaneId("alerts");
+/// The left pane's view: the Workspace's agents.
+pub const AGENTS_PANE: PaneId = PaneId("agents");
 
 /// The main window's shell, under its root view.
 pub struct Shell {
@@ -1207,6 +1209,20 @@ impl Shell {
     /// The watch that reads the daemon's prompt-based operations.
     pub fn operations_watch(&self) -> &Entity<OperationsWatch> {
         &self.operations_watch
+    }
+
+    /// The view of the pane `id` this shell shows, once made: the left
+    /// pane's ([`AGENTS_PANE`]) or a right-dock entry's (its
+    /// [`RailEntry::pane`]).
+    pub fn pane(&self, id: PaneId) -> Option<AnyView> {
+        if id == AGENTS_PANE {
+            return Some(self.left_pane.clone().into());
+        }
+        match RailEntry::ALL.iter().find(|entry| entry.pane() == id)? {
+            RailEntry::Intents => Some(self.intents.clone().into()),
+            RailEntry::Settings => Some(self.settings.clone().into()),
+            _ => None,
+        }
     }
 
     pub fn agents_pane(&self) -> &Entity<AgentsPane> {

@@ -15,6 +15,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use common::intents::{intent, model_with};
 use common::operations::{call, loaded};
+use common::panes::agents_pane;
 use common::programs::{held, program_entry, programs_status, status_of};
 use common::sandboxes::{tool_status, with_tools};
 use common::steps::{
@@ -2832,7 +2833,7 @@ fn the_agents_pane_is_told_when_the_workspace_s_runtimes_change(cx: &mut TestApp
         (1200., 800.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
-    let pane = shell.read_with(cx, |shell, _| shell.agents_pane().clone());
+    let pane = shell.read_with(cx, |shell, _| agents_pane(shell));
     let told = Rc::new(Cell::new(0_u32));
     let _watch = cx.update(|cx| {
         let told = told.clone();

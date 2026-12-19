@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use common::chat::{message, message_as, notice, FakeChat};
+use common::panes::{agents_pane, intents_pane};
 use common::programs::{held, program_entry, programs_with_models, status_of};
 use common::steps::{as_drawn, drawn, frame, label_of, with_window};
 use common::ui::{
@@ -1081,8 +1082,8 @@ fn a_streamed_chunk_wakes_the_chat_and_not_the_panes(cx: &mut TestAppContext) {
     assert!(h.send(cx, earth.id, "hello"));
     let (agents_pane, intents_pane, settings_pane) = h.shell.read_with(cx, |shell, _| {
         (
-            shell.agents_pane().clone(),
-            shell.intents_pane().clone(),
+            agents_pane(shell),
+            intents_pane(shell),
             shell.settings_pane().clone(),
         )
     });

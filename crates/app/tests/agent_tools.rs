@@ -15,6 +15,7 @@ use std::time::Duration;
 use chrono::Utc;
 use common::agent_tools::{FakeAgentTools, ToolCall};
 use common::intents::{intent, model_with};
+use common::panes::intents_pane;
 use common::tab_groups::TabsShell;
 use common::tools::github_status;
 use common::ui::{
@@ -2825,7 +2826,7 @@ fn open_in_intents_shows_the_intents_pane_on_that_intent(cx: &mut TestAppContext
     assert_eq!(w.rail_active(cx), Some(RailEntry::Intents));
     let screen = w
         .shell
-        .read_with(cx, |shell, cx| *shell.intents_pane().read(cx).screen());
+        .read_with(cx, |shell, cx| *intents_pane(shell).read(cx).screen());
     assert_eq!(screen, Screen::Detail(w.login.id));
 }
 
