@@ -36,7 +36,7 @@ pub fn init(cx: &mut App) {
 }
 
 /// The root's start page: the Workspaces page, made once, whose events the
-/// root hears ([`AppRoot::on_page_event`]) after the page's own update.
+/// root hears (`AppRoot::on_page_event`) after the page's own update.
 pub fn start_page(window: &mut Window, cx: &mut Context<AppRoot>) -> StartPage {
     let page = cx.new(|cx| WorkspacesPage::new(window, cx));
     let events = cx.subscribe_in(&page, window, |root, _, event: &PageEvent, window, cx| {

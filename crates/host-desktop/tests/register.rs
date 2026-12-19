@@ -67,8 +67,10 @@ fn every_feature_registers_in_today_s_order(cx: &mut TestAppContext) {
 
 /// The shell registers only what it is given: a shell made with no
 /// features is a mistake, reported as soon as it is made (before it reads
-/// anything of the system's).
+/// anything of the system's). The report is a `debug_assert!`, so a
+/// release build skips this test.
 #[gpui_kit::test]
+#[cfg_attr(not(debug_assertions), ignore = "the report is a debug_assert!")]
 #[should_panic(expected = "a shell was made with no features to register")]
 fn a_shell_made_with_no_features_is_a_mistake(cx: &mut TestAppContext) {
     cx.update(|cx| {

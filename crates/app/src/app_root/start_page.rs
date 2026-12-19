@@ -286,7 +286,7 @@ impl StartPageHandle {
 
 /// The start page the app gives the root: its view, which the root draws
 /// and keeps, what the root asks of it, and the root's subscription to
-/// what it says ([`AppRoot::on_page_event`]).
+/// what it says (`AppRoot::on_page_event`).
 pub struct StartPage {
     pub view: AnyView,
     pub page: StartPageHandle,

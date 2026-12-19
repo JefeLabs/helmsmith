@@ -1589,7 +1589,7 @@ impl AppRoot {
     /// it changes the list ([`AppRoot::holds_for_save`]), else handled
     /// ([`AppRoot::handle_page_event`]); a removal that started a save is
     /// remembered while that save is in flight, to drop its repeat.
-    pub fn on_page_event(
+    pub(crate) fn on_page_event(
         &mut self,
         event: &PageEvent,
         window: &mut Window,
