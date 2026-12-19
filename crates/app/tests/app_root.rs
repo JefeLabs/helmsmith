@@ -57,6 +57,7 @@ use helmsmith_app::link::{
 };
 use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_app::plugins_model::PluginsAction;
+use helmsmith_app::register::runtime_info_of;
 use helmsmith_app::secrets_vm::{RowTarget, NOT_SAID_YET_TEXT};
 use helmsmith_app::shell::{Quit, Shell, ShellOptions, ToggleAgentsPane, LEFT_PANE_ID};
 use helmsmith_app::shell_state::{RightView, ShellState};
@@ -911,7 +912,10 @@ fn a_switch_drops_the_limits_status_of_the_workspace_it_leaves(cx: &mut TestAppC
         ],
         "Studio's daemon has said nothing yet"
     );
-    assert!(shell_state(cx, &root).read_with(cx, |state, _| state.runtime_info().is_none()));
+    assert!(shell_state(cx, &root).read_with(cx, |state, _| {
+        let now = state.now().with_timezone(&chrono::Utc);
+        runtime_info_of(state.model(), now, &*state.zone()).is_none()
+    }));
 }
 
 #[gpui_kit::test]

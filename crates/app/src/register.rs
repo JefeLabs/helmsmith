@@ -3,6 +3,7 @@
 //! state gives, and Settings' sections in today's order. The shell draws
 //! what is registered and names no feature.
 
+use chrono::{DateTime, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::{App, AppContext as _, Entity, FocusHandle, Window};
 use helmsmith_protocol::agent::{Agent, Repo};
@@ -14,8 +15,12 @@ use helmsmith_protocol::sign_ins::SignInsOverview;
 
 use crate::action_runs_vm::{changes_button_label, CHANGES_LABEL};
 use crate::alerts_vm::{alerts_button_label, level_token, open_not_muted, ALERTS_LABEL};
+use crate::desktop_model::shell_model::ShellCore;
+use crate::desktop_model::times::LocalZone;
+use crate::limits_vm::{runtime_info, RuntimeInfoVm};
 use crate::registry::{
-    FeatureId, RailBadge, RailEntry, Read, Registry, SectionView, SettingsEntry,
+    given_lines, FeatureId, RailBadge, RailEntry, Read, Registry, RuntimeInfoPart, SectionView,
+    SettingsEntry,
 };
 use crate::shell::{ALERTS_PANE, CHANGES_PANE};
 use crate::shell_state::plugins::action_routes as plugins_action_routes;
@@ -30,6 +35,7 @@ use crate::views::settings::{
     OperationsSection, ProgramsReads, RepositoriesReads, RepositoriesSection, SandboxGroup,
     SecretsSection, SignInsSection,
 };
+use crate::{programs_vm, sign_ins_vm};
 
 /// What Settings' sections are made with besides the shell's services: the
 /// watch of the daemon's prompt-based operations, and the Settings pane's
@@ -59,6 +65,30 @@ pub fn register_all(
 ) {
     register_rail(registry, services);
     register_settings(registry, services, settings, cx);
+    for part in runtime_info_parts() {
+        registry.runtime_info(part);
+    }
+}
+
+/// The features' parts of a runtime's info area besides the limits', in
+/// their order: the programs' lines, then the sign-ins' hold.
+pub fn runtime_info_parts() -> [RuntimeInfoPart; 2] {
+    [
+        programs_vm::runtime_info_part,
+        sign_ins_vm::runtime_info_part,
+    ]
+}
+
+/// What a runtime's popover says of `core` at `now`, its times in `zone`,
+/// with the features' parts as [`register_all`] registers them, put together
+/// by the shell's one [`given_lines`].
+pub fn runtime_info_of(
+    core: &ShellCore,
+    now: DateTime<Utc>,
+    zone: &dyn LocalZone,
+) -> Option<RuntimeInfoVm> {
+    let given = given_lines(&runtime_info_parts(), core, now, zone);
+    runtime_info(core, now, zone, &given)
 }
 
 /// Agent defaults: the Program menu and the programs, the queue limit, the

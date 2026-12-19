@@ -832,6 +832,7 @@ impl Shell {
             focus: cx.focus_handle(),
         };
         register_all(&mut registry, &services, &settings_parts, cx);
+        services.install_runtime_info(registry.runtime_info_parts());
         let settings = cx.new(|cx| {
             SettingsPane::new(
                 services.clone(),

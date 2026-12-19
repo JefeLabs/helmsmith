@@ -37,7 +37,7 @@ use crate::link::{
 use crate::model::{Action, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;
 use crate::plugins_model::lists_plugins;
-use crate::registry::{ActionRoutes, FeatureRoutes};
+use crate::registry::{ActionRoutes, FeatureRoutes, RuntimeInfoPart};
 use crate::theme_adapter::{apply_framework_theme, native_theme_for};
 use crate::tools_vm::{placement, Placement};
 use crate::update::{NoUpdater, UpdateState, Updater};
@@ -1757,6 +1757,21 @@ pub struct ShellServices {
     /// Where the features' actions go; they are held until the shell
     /// installs the registered routes.
     pub(crate) feature_routes: Rc<FeatureRoutes>,
+    /// The features' parts of a runtime's info area, as registered; none
+    /// until the shell installs them.
+    pub(crate) runtime_info_parts: Rc<RefCell<Vec<RuntimeInfoPart>>>,
+}
+
+impl ShellServices {
+    /// The features' parts of a runtime's info area, in registration order.
+    pub fn runtime_info_parts(&self) -> Vec<RuntimeInfoPart> {
+        self.runtime_info_parts.borrow().clone()
+    }
+
+    /// Installs `parts` as the features' parts of a runtime's info area.
+    pub(crate) fn install_runtime_info(&self, parts: &[RuntimeInfoPart]) {
+        *self.runtime_info_parts.borrow_mut() = parts.to_vec();
+    }
 }
 
 /// Routes `Action` batches strictly to owning domain entities and calls

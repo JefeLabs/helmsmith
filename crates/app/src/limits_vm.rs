@@ -18,11 +18,10 @@ use helmsmith_protocol::limits::{
 use helmsmith_protocol::program::{HoldReason, ProgramStatus, ProgramsStatus};
 
 use crate::desktop_model::connection::Connection;
+use crate::desktop_model::runtime_info::{GivenLines, RuntimeInfoLineVm};
 use crate::desktop_model::shell_model::ShellCore;
 use crate::desktop_model::times::age_text;
 use crate::desktop_model::words::capitalized;
-use crate::programs_vm::{self, git_info_line, program_notes, GitLineVm};
-use crate::sign_ins_vm::{intent_sign_in_hold, queue_held_sign_in_text};
 
 pub use crate::desktop_model::times::{at_text, moment_text, LocalZone};
 
@@ -522,18 +521,20 @@ pub struct RuntimeInfoVm {
     /// use is at 91%"). A plan hold counts only while an intent of its
     /// program is Queued.
     pub held: Option<String>,
-    /// Each held program's line ([`programs_vm::held_text`], a hold being
-    /// tried again included), in [`AgentProgram::ALL`]'s order, drawn in
+    /// Each held program's line
+    /// ([`held_text`](crate::programs_vm::held_text), a hold being tried
+    /// again included), in [`AgentProgram::ALL`]'s order, drawn in
     /// `status-warn`, whether or not an intent of it waits.
     pub programs: Vec<String>,
-    /// Where Try again is ([`programs_vm::try_again_where_text`]), while a
-    /// held program's line shows here without it.
+    /// Where Try again is ([`try_again_where_text`]), while a held program's
+    /// line shows here without it.
     pub try_again: Option<&'static str>,
     /// Each program that did not say its version, by the daemon's sentence
-    /// ([`programs_vm::program_notes`]): it runs, so it is no warning.
+    /// ([`program_notes`](crate::programs_vm::program_notes)): it runs, so it
+    /// is no warning.
     pub notes: Vec<String>,
-    /// git's line ([`programs_vm::git_info_line`]).
-    pub git: Option<GitLineVm>,
+    /// git's line ([`git_info_line`](crate::programs_vm::git_info_line)).
+    pub git: Option<RuntimeInfoLineVm>,
     /// The machine's numbers that are known, in this order: "CPU 91%",
     /// "Memory 6.1 GB free", "Disk 80 GB free". A number that is not
     /// available is left out.
@@ -543,7 +544,7 @@ pub struct RuntimeInfoVm {
 /// A note is the daemon's sentence, and git's line may hold a path or the
 /// daemon's sentence: of the programs' lines and the notes only how many is
 /// printed, of `try_again` whether it is there, and of git's line its length
-/// ([`GitLineVm`]'s own `Debug`).
+/// ([`RuntimeInfoLineVm`]'s own `Debug`).
 impl fmt::Debug for RuntimeInfoVm {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RuntimeInfoVm")
@@ -580,23 +581,28 @@ impl RuntimeInfoVm {
 pub const NO_READINGS_TEXT: &str = "No readings yet.";
 
 /// What a runtime's popover says: `None` unless connected with the limits'
-/// status, the sign-in overview or the programs status known.
+/// status, the sign-in overview or the programs status known. `given` are
+/// the lines the other features give it, read from the same `model` at the
+/// same `now` and in the same `zone`
+/// ([`given_lines`](crate::desktop_model::runtime_info::given_lines)).
 ///
 /// The hold is, while an intent is Queued, first a program's sign-in hold
-/// (the first program of [`AgentProgram::ALL`] that is held for its sign-in
-/// and has a Queued intent), then a program's own hold (the first program
-/// of [`AgentProgram::ALL`] with a Queued intent whose
-/// [`programs_vm::queue_held_program_text`] says one), then the first limits
-/// hold on every intent other than `spacing` (a plan hold only while an
-/// intent of its program is Queued, an intent with no program being the
-/// defaults' program's). The programs' lines, the notes and git's line come
-/// from the programs status (none without it); the readings are the
-/// machine's numbers that are known (none without the limits' status), read
-/// against the model's limits as the `Now` block reads them.
+/// (`given`'s: the first program of [`AgentProgram::ALL`] that is held for
+/// its sign-in and has a Queued intent), then a program's own hold (the
+/// first program of [`AgentProgram::ALL`] with a Queued intent whose
+/// [`queue_held_program_text`] says one), then the first limits hold on
+/// every intent other than `spacing` (a plan hold only while an intent of
+/// its program is Queued, an intent with no program being the defaults'
+/// program's). The programs' lines, the notes and git's line are `given`'s;
+/// where Try again is comes from the programs status (none without it); the
+/// readings are the machine's numbers that are known (none without the
+/// limits' status), read against the model's limits as the `Now` block
+/// reads them.
 pub fn runtime_info(
     model: &ShellCore,
     now: DateTime<Utc>,
     zone: &dyn LocalZone,
+    given: &GivenLines,
 ) -> Option<RuntimeInfoVm> {
     if model.connection() != Connection::Connected {
         return None;
@@ -606,29 +612,28 @@ pub fn runtime_info(
         return None;
     }
     Some(RuntimeInfoVm {
-        held: queue_hold(model, now, zone),
-        programs: AgentProgram::ALL
-            .into_iter()
-            .filter_map(|program| programs.and_then(|status| program_status(status, program)))
-            .filter_map(|entry| programs_vm::held_text(entry, model.limits(), now, zone))
-            .collect(),
+        held: queue_hold(model, now, zone, given.sign_in_hold.as_deref()),
+        programs: given.programs.clone(),
         try_again: try_again_where_text(programs),
-        notes: program_notes(programs)
-            .into_iter()
-            .map(|(_, note)| note)
-            .collect(),
-        git: programs.and_then(|status| git_info_line(&status.git)),
+        notes: given.notes.clone(),
+        git: given.git.clone(),
         readings: machine_readings(model),
     })
 }
 
 /// [`RuntimeInfoVm::held`]: `None` while no intent is Queued.
-fn queue_hold(model: &ShellCore, now: DateTime<Utc>, zone: &dyn LocalZone) -> Option<String> {
+fn queue_hold(
+    model: &ShellCore,
+    now: DateTime<Utc>,
+    zone: &dyn LocalZone,
+    sign_in_hold: Option<&str>,
+) -> Option<String> {
     let queued = queued_programs(model);
     if queued.is_empty() {
         return None;
     }
-    sign_in_queue_hold(model)
+    sign_in_hold
+        .map(str::to_owned)
         .or_else(|| program_queue_hold(model, &queued, now, zone))
         .or_else(|| {
             model.limits()?.holds.iter().find_map(|hold| {
@@ -643,7 +648,7 @@ fn queue_hold(model: &ShellCore, now: DateTime<Utc>, zone: &dyn LocalZone) -> Op
 
 /// The popover's sentence for the first program, in [`AgentProgram::ALL`]
 /// order, of `queued` that the programs status holds for its usage limit or
-/// for failing runs ([`programs_vm::queue_held_program_text`]).
+/// for failing runs ([`queue_held_program_text`]).
 fn program_queue_hold(
     model: &ShellCore,
     queued: &[AgentProgram],
@@ -693,23 +698,6 @@ fn queued_programs(model: &ShellCore) -> Vec<AgentProgram> {
         .filter(|intent| intent.state == IntentState::Queued)
         .map(|intent| intent.program.unwrap_or(default))
         .collect()
-}
-
-/// The popover's sentence for the first program, in [`AgentProgram::ALL`]
-/// order, that is held for its sign-in while an intent of it is Queued (an
-/// intent with no program uses the defaults' program).
-fn sign_in_queue_hold(model: &ShellCore) -> Option<String> {
-    let overview = model.sign_ins()?;
-    let default = model.default_program();
-    let intents = model.intents();
-    AgentProgram::ALL.into_iter().find_map(|program| {
-        intents
-            .iter()
-            .filter(|intent| intent.state == IntentState::Queued)
-            .filter_map(|intent| intent_sign_in_hold(overview, intent, default))
-            .find(|(held, _)| *held == program)
-            .and_then(|(held, reason)| queue_held_sign_in_text(held, reason))
-    })
 }
 
 /// The popover's sentence for a hold on every intent, a plan hold naming its

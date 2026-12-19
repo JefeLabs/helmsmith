@@ -7,7 +7,6 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::fmt;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -18,6 +17,9 @@ use helmsmith_protocol::event::Event;
 use helmsmith_protocol::ids::{AgentId, AlertId, IntentId};
 use helmsmith_protocol::plugin::RecordRef;
 
+pub use crate::desktop_model::runtime_info::{
+    given_lines, GivenLines, RuntimeInfoLineVm, RuntimeInfoPart,
+};
 pub use crate::desktop_model::shell_model::{FeatureAction, FeatureId, FeatureMessage};
 
 /// A pane a feature opens, by the name it registers it under.
@@ -207,28 +209,6 @@ impl FeatureRoutes {
     }
 }
 
-/// A feature's line in the runtime's info area, while it has one.
-pub type RuntimeInfoLine = Box<dyn Fn(&App) -> Option<RuntimeInfoLineVm>>;
-
-/// One line of the runtime's info area: its text, drawn in `status-warn`
-/// when `warning`.
-#[derive(Clone, PartialEq, Eq)]
-pub struct RuntimeInfoLineVm {
-    pub text: String,
-    pub warning: bool,
-}
-
-/// The line may hold a path or the daemon's sentence: only its length is
-/// printed.
-impl fmt::Debug for RuntimeInfoLineVm {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RuntimeInfoLineVm")
-            .field("text_chars", &self.text.chars().count())
-            .field("warning", &self.warning)
-            .finish()
-    }
-}
-
 /// Where a slot is drawn: the record, alert, intent or agent the view that
 /// offers it shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -326,7 +306,7 @@ pub struct Registry {
     slots: HashMap<SlotId, Vec<SlotFiller>>,
     events: Vec<EventSubscriber>,
     actions: ActionRoutes,
-    runtime_info: Vec<RuntimeInfoLine>,
+    runtime_info: Vec<RuntimeInfoPart>,
     start_page: Option<PaneFactory>,
 }
 
@@ -374,9 +354,9 @@ impl Registry {
         self.actions.clone()
     }
 
-    /// Adds `line` below the runtime info area's lines so far.
-    pub fn runtime_info(&mut self, line: RuntimeInfoLine) {
-        self.runtime_info.push(line);
+    /// Adds `part` after the runtime info area's parts so far.
+    pub fn runtime_info(&mut self, part: RuntimeInfoPart) {
+        self.runtime_info.push(part);
     }
 
     /// Makes `view` the start page.
@@ -428,8 +408,9 @@ impl Registry {
         &self.events
     }
 
-    /// The runtime info area's lines, top to bottom.
-    pub fn runtime_info_lines(&self) -> &[RuntimeInfoLine] {
+    /// The runtime info area's parts, in registration order; their lines are
+    /// put together by [`given_lines`].
+    pub fn runtime_info_parts(&self) -> &[RuntimeInfoPart] {
         &self.runtime_info
     }
 

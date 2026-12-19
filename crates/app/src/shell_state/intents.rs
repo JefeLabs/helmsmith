@@ -10,6 +10,7 @@ use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::sign_ins::SignInsOverview;
 
+use crate::desktop_model::runtime_info::{given_lines, RuntimeInfoPart};
 use crate::limits_vm::{runtime_info, RuntimeInfoVm};
 use crate::model::{Action, ShellModel};
 
@@ -68,12 +69,14 @@ impl IntentsState {
 
     /// Computes [`RuntimeInfoVm`] from current limits, the programs status,
     /// the agent defaults and the sign-ins' overview (the other domains', as
-    /// the caller reads them) + connection's daemon host/path.
+    /// the caller reads them) + connection's daemon host/path, with the lines
+    /// the features' `parts` give, all read at one time.
     pub fn runtime_info(
         &self,
         conn: &ConnectionState,
         agent_defaults: Option<&AgentDefaults>,
         sign_ins: Option<&SignInsOverview>,
+        parts: &[RuntimeInfoPart],
     ) -> Option<RuntimeInfoVm> {
         let mut model = ShellModel::new();
         model.apply(Action::ConnectionChanged(conn.connection()));
@@ -94,7 +97,10 @@ impl IntentsState {
         }
         model.apply(Action::DaemonHostLoaded(conn.daemon_host().cloned()));
         model.apply(Action::DataPathChanged(conn.data_path().cloned()));
-        runtime_info(&model, conn.now().with_timezone(&Utc), &*conn.zone())
+        let now = conn.now().with_timezone(&Utc);
+        let zone = conn.zone();
+        let given = given_lines(parts, &model, now, &*zone);
+        runtime_info(&model, now, &*zone, &given)
     }
 
     pub(crate) fn seed_from_model(&mut self, model: &ShellModel) {

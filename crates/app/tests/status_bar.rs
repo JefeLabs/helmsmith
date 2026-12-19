@@ -22,6 +22,7 @@ use gpui_kit::{point, px, AppContext as _, ElementId, Entity, Role, TestAppConte
 use helmsmith_app::layout_store::{status_bar_height, MIN_WINDOW_SIZE};
 use helmsmith_app::link::{AgentCommands, LinkError};
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::register::runtime_info_of;
 use helmsmith_app::shell::{Shell, ShellOptions, LEFT_PANE_ID};
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::theme_adapter::{srgb_to_hsla, Region};
@@ -838,9 +839,11 @@ fn the_status_bar_shows_no_readings(cx: &mut TestAppContext) {
     // Connected with a status and a Queued intent under its CPU hold.
     let (window, state) = open_with_limits(cx, example(), Some(IntentState::Queued), size);
     assert!(
-        state.read_with(cx, |state, _| state
-            .runtime_info()
-            .is_some_and(|info| info.held.is_some())),
+        state.read_with(cx, |state, _| {
+            let now = state.now().with_timezone(&chrono::Utc);
+            runtime_info_of(state.model(), now, &*state.zone())
+                .is_some_and(|info| info.held.is_some())
+        }),
         "the queue is held"
     );
     set_status(cx, &state, StatusMessage::info("Centered"));

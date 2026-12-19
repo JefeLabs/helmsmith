@@ -36,7 +36,7 @@
 //! `status-warn`, where Try again is while one of those programs offers it,
 //! each program that did not say its version, git's line (in `status-warn`
 //! when git is missing) and the machine's readings
-//! ([`ShellState::runtime_info`]), or [`NO_READINGS_TEXT`] before the daemon
+//! ([`IntentsState::runtime_info`]), or [`NO_READINGS_TEXT`] before the daemon
 //! has said any of those. The compact card's popover names the Workspace
 //! first. It is built from the shell's state at each frame, so
 //! what it shows follows the state while it is open. It shows while the
@@ -125,7 +125,7 @@
 //! selector's menu and the popover, both on the kit's popup surface, take
 //! the theme's own muted text, not the pane's.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -151,6 +151,7 @@ use crate::app_root::AppRoot;
 use crate::engine::{OcclusionGuard, OverlayLayer};
 use crate::limits_vm::{RuntimeInfoVm, NO_READINGS_TEXT};
 use crate::model::Connection;
+use crate::registry::RuntimeInfoPart;
 use crate::shell_state::{
     AppearanceState, ChromeState, ConnectionState, IntentsState, ShellServices, SignInsState,
     WorkspaceAgentsState, WorkspaceMeta,
@@ -289,6 +290,8 @@ pub struct WorkspaceCard {
     agents: WeakEntity<WorkspaceAgentsState>,
     chrome: WeakEntity<ChromeState>,
     sign_ins: WeakEntity<SignInsState>,
+    /// The features' parts of the runtime's popover.
+    runtime_info_parts: Rc<RefCell<Vec<RuntimeInfoPart>>>,
     fallback_workspace: Workspace,
     /// The runtime of the Workspace the shell shows: the shell is built
     /// again to show another.
@@ -415,6 +418,7 @@ impl WorkspaceCard {
             agents: services.agents.downgrade(),
             chrome: services.chrome.downgrade(),
             sign_ins: services.sign_ins.downgrade(),
+            runtime_info_parts: services.runtime_info_parts.clone(),
             info_focus: cx.focus_handle().tab_stop(true),
             workspace_focus: cx.focus_handle().tab_stop(true),
             info: InfoState::default(),
@@ -691,9 +695,11 @@ impl Render for WorkspaceCard {
             let connected = conn.connection() == Connection::Connected;
             let overview = sign_ins.read(cx).sign_ins().filter(|_| connected);
             let agents = agents.read(cx);
-            let info = intents
-                .read(cx)
-                .runtime_info(conn, agents.agent_defaults(), overview);
+            let parts = self.runtime_info_parts.borrow();
+            let info =
+                intents
+                    .read(cx)
+                    .runtime_info(conn, agents.agent_defaults(), overview, &parts);
             let held = info.as_ref().is_some_and(|info| info.held.is_some());
             let program_held = info.as_ref().is_some_and(|info| !info.programs.is_empty());
             let program = agents.default_program();

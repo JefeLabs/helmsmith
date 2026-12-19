@@ -20,6 +20,8 @@ use helmsmith_protocol::program::{
 };
 use helmsmith_protocol::sign_ins::{SignInKind, SignInsOverview};
 
+use crate::desktop_model::runtime_info::GivenLines;
+use crate::desktop_model::shell_model::ShellCore;
 use crate::desktop_model::times::{at_text, moment_text, LocalZone};
 use crate::limits_vm::listed;
 use crate::workspaces::{Place, Runtime};
@@ -376,21 +378,30 @@ pub fn intent_choice_text(choice: Option<AgentProgram>, default: AgentProgram) -
     }
 }
 
-/// git's line, and whether it carries the warning mark.
-#[derive(Clone, PartialEq, Eq)]
-pub struct GitLineVm {
-    pub text: String,
-    pub warning: bool,
-}
+/// git's line, and whether it carries the warning mark: a line of the
+/// runtime's info area, which the Settings' block shows too.
+pub use crate::desktop_model::runtime_info::RuntimeInfoLineVm as GitLineVm;
 
-/// The line may hold a path or the daemon's sentence: only its length is
-/// printed.
-impl fmt::Debug for GitLineVm {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("GitLineVm")
-            .field("text", &self.text.len())
-            .field("warning", &self.warning)
-            .finish()
+/// The programs' part of a runtime's info area: each held program's line
+/// ([`held_text`]) in [`AgentProgram::ALL`]'s order, each note
+/// ([`program_notes`]) and git's line ([`git_info_line`]); none without the
+/// programs status.
+pub fn runtime_info_part(core: &ShellCore, now: DateTime<Utc>, zone: &dyn LocalZone) -> GivenLines {
+    let Some(status) = core.programs() else {
+        return GivenLines::default();
+    };
+    GivenLines {
+        sign_in_hold: None,
+        programs: AgentProgram::ALL
+            .into_iter()
+            .filter_map(|program| program_status(status, program))
+            .filter_map(|entry| held_text(entry, core.limits(), now, zone))
+            .collect(),
+        notes: program_notes(Some(status))
+            .into_iter()
+            .map(|(_, note)| note)
+            .collect(),
+        git: git_info_line(&status.git),
     }
 }
 

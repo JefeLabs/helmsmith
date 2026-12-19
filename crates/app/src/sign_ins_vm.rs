@@ -16,13 +16,15 @@ use std::fmt;
 
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use helmsmith_protocol::agent::AgentProgram;
-use helmsmith_protocol::intent::Intent;
+use helmsmith_protocol::intent::{Intent, IntentState};
 use helmsmith_protocol::secrets::PointerInput;
 use helmsmith_protocol::sign_ins::{
     Account, AgentsSignIn, EndsBy, HowToSignIn, SignIn, SignInChoice, SignInHoldReason, SignInKind,
     SignInState, SignInsOverview, TurnFound,
 };
 
+use crate::desktop_model::runtime_info::GivenLines;
+use crate::desktop_model::shell_model::ShellCore;
 use crate::desktop_model::times::{moment_text, LocalZone};
 use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 use crate::secrets_vm::{StateTone, CHECKING_LABEL, COMMAND_BY_HAND_NOTE};
@@ -319,6 +321,34 @@ pub fn sign_in_holds(overview: Option<&SignInsOverview>) -> Vec<(AgentProgram, S
         .into_iter()
         .filter_map(|program| Some((program, sign_in_hold(overview, program)?)))
         .collect()
+}
+
+/// The sign-ins' part of a runtime's info area: the hold line of the first
+/// program, in [`AgentProgram::ALL`] order, that is held for its sign-in
+/// while an intent of it is Queued (an intent with no program uses the
+/// defaults' program); nothing without the overview.
+pub fn runtime_info_part(
+    core: &ShellCore,
+    _now: DateTime<Utc>,
+    _zone: &dyn LocalZone,
+) -> GivenLines {
+    let Some(overview) = core.sign_ins() else {
+        return GivenLines::default();
+    };
+    let default = core.default_program();
+    let intents = core.intents();
+    let sign_in_hold = AgentProgram::ALL.into_iter().find_map(|program| {
+        intents
+            .iter()
+            .filter(|intent| intent.state == IntentState::Queued)
+            .filter_map(|intent| intent_sign_in_hold(overview, intent, default))
+            .find(|(held, _)| *held == program)
+            .and_then(|(held, reason)| queue_held_sign_in_text(held, reason))
+    });
+    GivenLines {
+        sign_in_hold,
+        ..GivenLines::default()
+    }
 }
 
 /// The runtime's info line while `program` is held for its sign-in and an

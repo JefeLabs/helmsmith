@@ -25,8 +25,8 @@ use tokio::sync::mpsc;
 
 use crate::app_state::{AppState, AppStateKey, AppStateStore};
 use crate::appearance::AppearanceRuntime;
+use crate::desktop_model::times::LocalZone;
 use crate::layout_store::{LeftPaneLayout, MAX_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WIDTH};
-use crate::limits_vm::{runtime_info, LocalZone, RuntimeInfoVm};
 use crate::link::{
     AgentCommands, DaemonLink, FeedbackCommands, HostCommands, IntentCommands, LinkFailure,
     MonitorCommands, OperationCommands, ProgramCommands, SandboxCommands, SecretCommands,
@@ -228,6 +228,7 @@ impl ShellState {
             command_host,
             hooks: hooks.clone(),
             feature_routes: Rc::default(),
+            runtime_info_parts: Rc::default(),
         };
 
         let _guard = FacadeGuard::enter(&hooks);
@@ -905,14 +906,6 @@ impl ShellState {
             &self.runtime_name,
             &self.model.connection(),
             self.link_error.as_ref(),
-        )
-    }
-
-    pub fn runtime_info(&self) -> Option<RuntimeInfoVm> {
-        runtime_info(
-            &self.model,
-            self.now().with_timezone(&chrono::Utc),
-            &*self.zone(),
         )
     }
 
