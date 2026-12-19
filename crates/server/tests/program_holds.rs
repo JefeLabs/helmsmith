@@ -2646,3 +2646,30 @@ mod claude_cards_runs {
         watch.failed()
     }
 }
+
+/// The run watch over a turn's part events, whatever program gave them.
+mod part_runs {
+    use helmsmith_protocol::parts::ToolKind;
+    use helmsmith_server::harness::{HarnessEvent, PartEvent};
+    use helmsmith_server::parts::fixtures::call;
+    use helmsmith_server::program_hold::{watching, RunEnd};
+
+    #[test]
+    fn a_turn_whose_only_events_are_parts_began() {
+        let call = call("Bash", ToolKind::Execute);
+        let part = HarnessEvent::Part(PartEvent::ToolCall(Box::new(call)));
+        let failed = HarnessEvent::Failed {
+            message: "boom".into(),
+        };
+        let tool = HarnessEvent::ToolUse {
+            name: "Read".into(),
+            summary: String::new(),
+        };
+        assert_eq!(
+            watching(vec![part, failed.clone()]).failed(),
+            watching(vec![tool, failed]).failed()
+        );
+        let thought = HarnessEvent::Part(PartEvent::ThoughtStarted);
+        assert_eq!(watching(vec![thought]).failed(), RunEnd::Answered);
+    }
+}

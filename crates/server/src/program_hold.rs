@@ -599,6 +599,18 @@ pub fn hold_sentence(program: AgentProgram, reason: HoldReason, owned: bool) -> 
     }
 }
 
+/// A streaming watch that has seen `events`, in order: what a run of them
+/// tells the hold, for tests.
+#[cfg(any(test, feature = "test-util"))]
+pub fn watching(events: Vec<HarnessEvent>) -> RunWatch {
+    let mut watch = RunWatch::default();
+    watch.streaming();
+    for event in &events {
+        watch.see(event);
+    }
+    watch
+}
+
 #[cfg(test)]
 mod tests {
     use helmsmith_protocol::limits::{PlanStatus, RateLimitReading};
@@ -1071,15 +1083,6 @@ mod tests {
             .map(next_backoff)
             .collect();
         assert_eq!(got, [30, 60, 120, 240, 240, 240]);
-    }
-
-    fn watching(events: Vec<HarnessEvent>) -> RunWatch {
-        let mut watch = RunWatch::default();
-        watch.streaming();
-        for event in &events {
-            watch.see(event);
-        }
-        watch
     }
 
     fn text(words: &str) -> HarnessEvent {
@@ -1678,25 +1681,5 @@ mod tests {
             hold_sentence(codex, HoldReason::Unrecognised, false),
             "Codex is held, so its agents wait."
         );
-    }
-
-    #[test]
-    fn a_turn_whose_only_events_are_parts_began() {
-        let call =
-            crate::parts::fixtures::call("Bash", helmsmith_protocol::parts::ToolKind::Execute);
-        let part = HarnessEvent::Part(crate::harness::PartEvent::ToolCall(Box::new(call)));
-        let failed = HarnessEvent::Failed {
-            message: "boom".into(),
-        };
-        let tool = HarnessEvent::ToolUse {
-            name: "Read".into(),
-            summary: String::new(),
-        };
-        assert_eq!(
-            watching(vec![part, failed.clone()]).failed(),
-            watching(vec![tool, failed]).failed()
-        );
-        let thought = HarnessEvent::Part(crate::harness::PartEvent::ThoughtStarted);
-        assert_eq!(watching(vec![thought]).failed(), RunEnd::Answered);
     }
 }

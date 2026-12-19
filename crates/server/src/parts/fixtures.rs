@@ -7,13 +7,13 @@ use helmsmith_protocol::parts::{
 };
 
 /// A text output saying `text`.
-pub(crate) fn text_item(text: &str) -> ToolCallContent {
+pub fn text_item(text: &str) -> ToolCallContent {
     super::bound::text_item(text)
 }
 
 /// A completed call of `tool`, titled with the tool and `/work/a.rs`, with
 /// nothing else.
-pub(crate) fn call(tool: &str, kind: ToolKind) -> ToolCall {
+pub fn call(tool: &str, kind: ToolKind) -> ToolCall {
     ToolCall {
         tool_call_id: "toolu_01".into(),
         title: format!("{tool} /work/a.rs"),
@@ -35,7 +35,7 @@ pub(crate) fn call(tool: &str, kind: ToolKind) -> ToolCall {
     }
 }
 
-pub(crate) fn file_patch(path: &str, patch: String, added: u32, removed: u32) -> FilePatch {
+pub fn file_patch(path: &str, patch: String, added: u32, removed: u32) -> FilePatch {
     FilePatch {
         path: path.into(),
         patch,
@@ -48,7 +48,7 @@ pub(crate) fn file_patch(path: &str, patch: String, added: u32, removed: u32) ->
 }
 
 /// An artifact: `/work/report.md`.
-pub(crate) fn link() -> ResourceLink {
+pub fn link() -> ResourceLink {
     ResourceLink {
         link: LinkType::ResourceLink,
         uri: "file:///work/report.md".into(),
@@ -64,7 +64,7 @@ pub(crate) fn link() -> ResourceLink {
 }
 
 /// A sandbox's notice: "The branch is behind."
-pub(crate) fn notice() -> Notice {
+pub fn notice() -> Notice {
     Notice {
         title: "The branch is behind.".into(),
         severity: NoticeSeverity::Info,

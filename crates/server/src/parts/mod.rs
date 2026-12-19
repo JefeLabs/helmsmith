@@ -4,8 +4,8 @@
 //! start, does to a part left open.
 
 pub mod bound;
-#[cfg(test)]
-pub(crate) mod fixtures;
+#[cfg(any(test, feature = "test-util"))]
+pub mod fixtures;
 pub mod fold;
 #[cfg(test)]
 mod mask_tests;
