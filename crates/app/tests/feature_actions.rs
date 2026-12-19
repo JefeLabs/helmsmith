@@ -334,3 +334,30 @@ fn plugins_loaded(plugins: Vec<PluginStatus>) -> Action {
         tools: Vec::new(),
     })
 }
+
+#[gpui_kit::test]
+fn a_reconnect_keeps_the_plugins(cx: &mut TestAppContext) {
+    let state = open_connected(cx);
+    pumped(cx, &state, plugins_loaded(vec![github_status()]));
+    let held = |cx: &mut TestAppContext| {
+        plugins(cx, &state).read_with(cx, |p, _| {
+            (p.plugins().plugin("github").is_some(), p.plugins().known())
+        })
+    };
+    assert_eq!(held(cx), (true, true));
+    // Through the pump and through the facade.
+    pumped(
+        cx,
+        &state,
+        Action::ConnectionChanged(Connection::Reconnecting),
+    );
+    pumped(cx, &state, Action::ConnectionChanged(Connection::Connected));
+    assert_eq!(held(cx), (true, true), "kept across a reconnect");
+    handed(
+        cx,
+        &state,
+        Action::ConnectionChanged(Connection::Reconnecting),
+    );
+    handed(cx, &state, Action::ConnectionChanged(Connection::Connected));
+    assert_eq!(held(cx), (true, true), "kept across a reconnect");
+}
