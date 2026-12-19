@@ -392,9 +392,9 @@ const REPOSITORY_SCANS: [&str; 3] = [
 fn a_change_in_another_crate_runs_the_read_guard() {
     // Nothing the theme builds into selects this crate: the guard runs
     // because it is always run.
-    let verdict = repo_verdict("crates/theme/src/lib.rs");
+    let verdict = repo_verdict("crates/clients/desktop/theme/src/lib.rs");
     let Verdict::Crates(selected) = &verdict else {
-        panic!("crates/theme/src/lib.rs selects no crates: {verdict:?}");
+        panic!("crates/clients/desktop/theme/src/lib.rs selects no crates: {verdict:?}");
     };
     assert!(!selected.contains("affected"), "{selected:?}");
     let guard = TestTarget {

@@ -462,13 +462,13 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/theme"
+          "path": "/path/to/repo/crates/clients/desktop/theme"
         }
       ]
     },
     {
       "name": "helmsmith-theme",
-      "manifest_path": "/path/to/repo/crates/theme/Cargo.toml",
+      "manifest_path": "/path/to/repo/crates/clients/desktop/theme/Cargo.toml",
       "features": {},
       "dependencies": [
         {
@@ -661,7 +661,7 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/capture"
+          "path": "/path/to/repo/crates/clients/desktop/capture"
         },
         {
           "name": "helmsmith-center-host",
@@ -669,7 +669,7 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/center-host"
+          "path": "/path/to/repo/crates/clients/desktop/center-host"
         },
         {
           "name": "helmsmith-client",
@@ -693,7 +693,7 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/theme"
+          "path": "/path/to/repo/crates/clients/desktop/theme"
         },
         {
           "name": "helmsmith-app",
@@ -717,13 +717,13 @@
     },
     {
       "name": "helmsmith-capture",
-      "manifest_path": "/path/to/repo/crates/capture/Cargo.toml",
+      "manifest_path": "/path/to/repo/crates/clients/desktop/capture/Cargo.toml",
       "features": {},
       "dependencies": []
     },
     {
       "name": "helmsmith-center-host",
-      "manifest_path": "/path/to/repo/crates/center-host/Cargo.toml",
+      "manifest_path": "/path/to/repo/crates/clients/desktop/center-host/Cargo.toml",
       "features": {},
       "dependencies": [
         {
@@ -740,7 +740,7 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/theme"
+          "path": "/path/to/repo/crates/clients/desktop/theme"
         }
       ]
     },
@@ -781,7 +781,7 @@
           "kind": "dev",
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/capture"
+          "path": "/path/to/repo/crates/clients/desktop/capture"
         },
         {
           "name": "helmsmith-center-host",
@@ -789,7 +789,7 @@
           "kind": "dev",
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/center-host"
+          "path": "/path/to/repo/crates/clients/desktop/center-host"
         },
         {
           "name": "helmsmith-client",
@@ -821,7 +821,7 @@
           "kind": "dev",
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/theme"
+          "path": "/path/to/repo/crates/clients/desktop/theme"
         }
       ]
     }
