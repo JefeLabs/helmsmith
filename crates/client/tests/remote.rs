@@ -40,8 +40,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use helmsmith_client::remote::{
-    quote, tar_len, DaemonFound, DaemonLog, Remote, RemoteError, Script, ShellWord, Ssh, SshRemote,
-    Tool, FINDER_FIXED_DIRS, START_SCRIPT,
+    quote, tar_len, DaemonFound, DaemonLog, Remote, RemoteError, Script, ShellWord, Ssh,
+    SshFailure, SshRemote, Tool, FINDER_FIXED_DIRS, START_SCRIPT,
 };
 use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo, DaemonVersion};
 

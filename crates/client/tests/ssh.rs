@@ -16,8 +16,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use helmsmith_client::remote::{
-    parse_address, quote, write_tar, Bundle, Destination, InvalidRemote, RemoteConfig, RemoteError,
-    RemoteHome, Route, Script, ShellWord, Ssh,
+    parse_address, quote, write_tar, Bundle, Destination, InvalidRemote, ReadBundle, RemoteConfig,
+    RemoteError, RemoteHome, Route, Script, ShellWord, Ssh, SshFailure,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;

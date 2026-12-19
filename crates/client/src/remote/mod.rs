@@ -64,7 +64,7 @@ mod relay;
 mod scripts;
 mod ssh;
 
-pub use bundle::{megabytes, tar_len, write_tar, BundleError};
+pub use bundle::{megabytes, tar_len, write_tar, BundleError, FindBundle, ReadBundle};
 pub use check::{parse_check, version_order, VersionOrder};
 pub use config::parse_address;
 pub use connect::{ConnectLimits, Connected, Connector, PathInUse};
@@ -74,6 +74,7 @@ pub use contract::{
     Machine, MachineCheck, OwnDaemon, Remote, RemoteConfig, RemoteError, RemoteHome, Route, Step,
     Tool, ToolFound, Tools, Unanswered,
 };
+pub use error::SshFailure;
 pub use install::{install_stops, run_install, InstallEvent, StepNote};
 pub use machine::{parse_machine, parse_own_connection, parse_tools};
 pub use ops::{

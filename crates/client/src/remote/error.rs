@@ -43,11 +43,27 @@ pub(super) fn classify_ssh_line(line: &str) -> SshFailureKind {
     }
 }
 
-impl RemoteError {
+/// What a [`RemoteError`] says of `ssh`'s line, and whether the link tries
+/// again after it.
+pub trait SshFailure {
     /// Whether the link tries again with backoff: a transient failure of SSH,
     /// of the forward, or of the answer may pass; host-key, auth-refusal,
     /// lock-busy, and owner-action failures stop immediately.
-    pub fn retried(&self) -> bool {
+    fn retried(&self) -> bool;
+
+    /// An [`RemoteError::SshFailed`] or [`RemoteError::ForwardFailed`]
+    /// whose line begins, after any `<word>: ` lead, with one of
+    /// [`HOST_KEY_FAILURES`].
+    fn host_key_failure(&self) -> bool;
+
+    /// An [`RemoteError::SshFailed`] or [`RemoteError::ForwardFailed`]
+    /// whose line begins, after any `<word>: ` lead, with
+    /// [`PERMISSION_FAILURE`].
+    fn permission_failure(&self) -> bool;
+}
+
+impl SshFailure for RemoteError {
+    fn retried(&self) -> bool {
         if self.host_key_failure() || self.permission_failure() {
             return false;
         }
@@ -61,29 +77,24 @@ impl RemoteError {
         )
     }
 
-    /// An [`RemoteError::SshFailed`] or [`RemoteError::ForwardFailed`]
-    /// whose line begins, after any `<word>: ` lead, with one of
-    /// [`HOST_KEY_FAILURES`].
-    pub fn host_key_failure(&self) -> bool {
-        self.ssh_raw_line()
-            .is_some_and(|line| classify_ssh_line(line) == SshFailureKind::HostKey)
+    fn host_key_failure(&self) -> bool {
+        ssh_raw_line(self).is_some_and(|line| classify_ssh_line(line) == SshFailureKind::HostKey)
     }
 
-    /// An [`RemoteError::SshFailed`] or [`RemoteError::ForwardFailed`]
-    /// whose line begins, after any `<word>: ` lead, with
-    /// [`PERMISSION_FAILURE`].
-    pub fn permission_failure(&self) -> bool {
-        self.ssh_raw_line()
+    fn permission_failure(&self) -> bool {
+        ssh_raw_line(self)
             .is_some_and(|line| classify_ssh_line(line) == SshFailureKind::AuthRefused)
     }
+}
 
-    /// The raw error line `ssh` printed: of a call, or of the
-    /// port-forward, which signs in on a connection of its own.
-    fn ssh_raw_line(&self) -> Option<&str> {
-        match self {
-            Self::SshFailed { last_line } | Self::ForwardFailed { last_line } => Some(last_line),
-            _ => None,
+/// The raw error line `ssh` printed: of a call, or of the
+/// port-forward, which signs in on a connection of its own.
+fn ssh_raw_line(error: &RemoteError) -> Option<&str> {
+    match error {
+        RemoteError::SshFailed { last_line } | RemoteError::ForwardFailed { last_line } => {
+            Some(last_line)
         }
+        _ => None,
     }
 }
 

@@ -2,15 +2,15 @@
 //! its daemon there.
 //!
 //! A bundle is a folder on this computer holding a `smithagentsd` and its
-//! `plugins/` for one kind of machine; [`BundleRoots::find`] says which
-//! folder. [`Bundle::read`] lists it and refuses anything that is not plainly
+//! `plugins/` for one kind of machine; [`FindBundle::find`] says which
+//! folder. [`ReadBundle::read`] lists it and refuses anything that is not plainly
 //! a file or a folder with a name of plain text. [`write_tar`] writes it as a
 //! ustar stream that says nothing of this computer or its owner: owner and
 //! group 0, no user or group name, times 0, device numbers 0, modes by one
 //! rule, relative names only. [`tar_len`] is that stream's length.
 //!
 //! The other machine's `uname` names the kind of machine, so its words name a
-//! folder here only when they are plain ([`BundleRoots::find`]).
+//! folder here only when they are plain ([`FindBundle::find`]).
 //!
 //! Only the format's limits apply. A file of 8 GiB or more is refused
 //! ([`BundleError::TooLarge`]): ustar's size field holds eleven octal
@@ -55,10 +55,52 @@ const OWNER_ALL: u32 = 0o700;
 /// The mode of a file under `plugins/` with no execute bit, as sent.
 const OWNER_READ_WRITE: u32 = 0o600;
 
-impl BundleRoots {
+/// Where the app finds a bundle for a kind of machine.
+pub trait FindBundle: Sized {
     /// own: std::env::consts::{OS, ARCH} and `daemon_bin`'s folder; daemons_dir: the
     /// non-empty `daemons_dir_env` (SMITHAGENTS_DAEMONS_DIR, read by the caller), else <app home>/daemons.
-    pub fn for_app(app_home: &Path, daemon_bin: &Path, daemons_dir_env: Option<OsString>) -> Self {
+    fn for_app(app_home: &Path, daemon_bin: &Path, daemons_dir_env: Option<OsString>) -> Self;
+
+    /// The own folder when os-arch is this machine's and it holds a smithagentsd, else
+    /// <daemons_dir>/<os>-<arch>/ when it holds one, else NoBundle naming that folder. An os or
+    /// an arch that is not 1 to 32 of a-z 0-9 _ names no folder: NoBundle { folder: None }.
+    ///
+    /// A folder holds a smithagentsd when anything of that name is there:
+    /// what it is, [`ReadBundle::read`] says (a link there is refused, not
+    /// passed over).
+    ///
+    /// # Errors
+    ///
+    /// [`BundleError::NoBundle`], or why the bundle found could not be read.
+    fn find(&self, os: &str, arch: &str) -> Result<Bundle, BundleError>;
+}
+
+/// How the app reads a bundle's folder.
+pub trait ReadBundle: Sized {
+    /// The bundle in `folder`: its smithagentsd and its plugins/, read with symlink_metadata.
+    ///
+    /// Nothing else in `folder` is taken (the app's own folder holds the app
+    /// too). A bundle without `plugins/` is its smithagentsd alone. A link, a
+    /// pipe, a socket or a device is [`BundleError::NotAFile`]; a name that
+    /// is not plain text is [`BundleError::BadName`], one that ustar cannot
+    /// hold [`BundleError::TooLong`], and a folder of either is not walked
+    /// into; a file of 8 GiB or more is [`BundleError::TooLarge`]. `folder`
+    /// itself is the owner's to name, and may be reached through a link.
+    ///
+    /// It walks by path, one look at each: a folder swapped for a link
+    /// after it was looked at is listed through that link. Only
+    /// [`write_tar`] is safe against such a change: it opens each part
+    /// from the folder before it without following a link, so what it
+    /// sends never comes from outside the bundle's folder.
+    ///
+    /// # Errors
+    ///
+    /// The first part of the bundle that is refused or cannot be read.
+    fn read(folder: &Path) -> Result<Self, BundleError>;
+}
+
+impl FindBundle for BundleRoots {
+    fn for_app(app_home: &Path, daemon_bin: &Path, daemons_dir_env: Option<OsString>) -> Self {
         let own = daemon_bin
             .parent()
             .filter(|folder| !folder.as_os_str().is_empty())
@@ -74,14 +116,7 @@ impl BundleRoots {
         Self { own, daemons_dir }
     }
 
-    /// The own folder when os-arch is this machine's and it holds a smithagentsd, else
-    /// <daemons_dir>/<os>-<arch>/ when it holds one, else NoBundle naming that folder. An os or
-    /// an arch that is not 1 to 32 of a-z 0-9 _ names no folder: NoBundle { folder: None }.
-    ///
-    /// A folder holds a smithagentsd when anything of that name is there:
-    /// what it is, [`Bundle::read`] says (a link there is refused, not
-    /// passed over).
-    pub fn find(&self, os: &str, arch: &str) -> Result<Bundle, BundleError> {
+    fn find(&self, os: &str, arch: &str) -> Result<Bundle, BundleError> {
         if !plain_kind(os) || !plain_kind(arch) {
             return Err(BundleError::NoBundle { folder: None });
         }
@@ -121,23 +156,8 @@ fn holds_daemon(folder: &Path) -> bool {
     }
 }
 
-impl Bundle {
-    /// The bundle in `folder`: its smithagentsd and its plugins/, read with symlink_metadata.
-    ///
-    /// Nothing else in `folder` is taken (the app's own folder holds the app
-    /// too). A bundle without `plugins/` is its smithagentsd alone. A link, a
-    /// pipe, a socket or a device is [`BundleError::NotAFile`]; a name that
-    /// is not plain text is [`BundleError::BadName`], one that ustar cannot
-    /// hold [`BundleError::TooLong`], and a folder of either is not walked
-    /// into; a file of 8 GiB or more is [`BundleError::TooLarge`]. `folder`
-    /// itself is the owner's to name, and may be reached through a link.
-    ///
-    /// It walks by path, one look at each: a folder swapped for a link
-    /// after it was looked at is listed through that link. Only
-    /// [`write_tar`] is safe against such a change: it opens each part
-    /// from the folder before it without following a link, so what it
-    /// sends never comes from outside the bundle's folder.
-    pub fn read(folder: &Path) -> Result<Bundle, BundleError> {
+impl ReadBundle for Bundle {
+    fn read(folder: &Path) -> Result<Bundle, BundleError> {
         let mut reader = Reader {
             folder,
             files: Vec::new(),

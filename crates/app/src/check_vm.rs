@@ -36,8 +36,8 @@
 use std::time::{Duration, Instant};
 
 use helmsmith_client::remote::{
-    install_stops, version_order, BundleRoots, DaemonFound, InstallKind, Machine, MachineCheck,
-    RemoteError, Tool, VersionOrder,
+    install_stops, version_order, BundleRoots, DaemonFound, FindBundle, InstallKind, Machine,
+    MachineCheck, RemoteError, Tool, VersionOrder,
 };
 use helmsmith_protocol::daemon::DaemonVersion;
 use helmsmith_protocol::text;

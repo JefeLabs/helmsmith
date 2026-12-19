@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
 use helmsmith_protocol::text;
 
-use super::bundle::{tar_len, BundleError};
+use super::bundle::{tar_len, BundleError, FindBundle};
 use super::check::{version_order, VersionOrder};
 use super::contract::{
     Asked, Bundle, BundleRoots, DaemonFound, InstallKind, MachineCheck, Remote, RemoteError, Step,

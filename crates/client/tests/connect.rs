@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use helmsmith_client::remote::{
     CheckReport, ConnectLimits, Connected, Connector, DaemonFound, ForwardReason, PathInUse,
-    Remote, RemoteConfig, RemoteError, Route, SshRemote,
+    Remote, RemoteConfig, RemoteError, Route, SshFailure, SshRemote,
 };
 use helmsmith_client::{Client, ClientError, SpawnOptions};
 use helmsmith_protocol::daemon::{

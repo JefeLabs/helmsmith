@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 use helmsmith_client::remote::{
     megabytes, parse_address, Destination, ForwardReason, InvalidRemote, PathInUse, RemoteError,
-    RemoteHome,
+    RemoteHome, SshFailure,
 };
 use helmsmith_protocol::agent::Isolation;
 use helmsmith_protocol::intent::AgentDefaults;

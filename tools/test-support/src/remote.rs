@@ -16,8 +16,8 @@ use std::time::Instant;
 use futures::future::BoxFuture;
 use helmsmith_client::remote::{
     tar_len, BinFolder, Bundle, CheckReport, DaemonFound, DaemonLog, Destination, Forward,
-    HttpsListen, Machine, MachineCheck, Remote, RemoteConfig, RemoteError, RemoteHome, Route, Tool,
-    ToolFound, Tools, FINDER_FIXED_DIRS,
+    HttpsListen, Machine, MachineCheck, ReadBundle, Remote, RemoteConfig, RemoteError, RemoteHome,
+    Route, Tool, ToolFound, Tools, FINDER_FIXED_DIRS,
 };
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
 use tokio::io::AsyncReadExt;

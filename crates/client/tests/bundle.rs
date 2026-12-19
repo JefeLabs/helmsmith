@@ -15,7 +15,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use helmsmith_client::remote::{
-    megabytes, tar_len, write_tar, Bundle, BundleError, BundleFile, BundleRoots, OwnDaemon,
+    megabytes, tar_len, write_tar, Bundle, BundleError, BundleFile, BundleRoots, FindBundle,
+    OwnDaemon, ReadBundle,
 };
 use tar::{Archive, EntryType};
 use tempfile::TempDir;

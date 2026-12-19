@@ -43,9 +43,9 @@ use helmsmith_client::remote::{
     copy_unpack_command, extract_framed, install_stops, new_nonce, parse_activate, parse_check,
     parse_copy, parse_log, parse_machine, parse_start, parse_tools, quote, write_tar, BinFolder,
     BinOthers, Bundle, BundleRoots, DaemonFound, InstallKind, Machine as ParsedMachine,
-    MachineCheck, RemoteError, Script, ShellWord, Tool, Tools, ACTIVATE_SCRIPT, CHECK_SCRIPT,
-    COPY_SCRIPT, FINDER_FIXED_DIRS, LOG_SCRIPT, MACHINE_SCRIPT, OWN_CONNECTION_SCRIPT,
-    START_SCRIPT, STOP_SCRIPT, TOOLS_SCRIPT,
+    MachineCheck, ReadBundle, RemoteError, Script, ShellWord, Tool, Tools, ACTIVATE_SCRIPT,
+    CHECK_SCRIPT, COPY_SCRIPT, FINDER_FIXED_DIRS, LOG_SCRIPT, MACHINE_SCRIPT,
+    OWN_CONNECTION_SCRIPT, START_SCRIPT, STOP_SCRIPT, TOOLS_SCRIPT,
 };
 
 const PERL_WATCH: &str = "@n = splice @ARGV, 0, 1; pipe RD, WR; pipe OK, GO; @w = fork; exit 126 if grep { not defined } @w; if (@w[0]) { close WR; close OK; @x = <RD>; close RD; setpgrp; print GO 1; close GO; exec @ARGV; exit 127 } @t = getppid; close RD; close WR; close GO; @g = <OK>; close OK; exit unless @g; close STDIN; close STDOUT; close STDERR; for (1 .. 10 * @n[0]) { exit unless getppid == @t[0]; select undef, undef, undef, 0.1 } exit unless getppid == @t[0]; kill -15, @t; for (1 .. 10) { exit unless kill 0, -@t[0]; select undef, undef, undef, 0.1 } kill -9, @t";

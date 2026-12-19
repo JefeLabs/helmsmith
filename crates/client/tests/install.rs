@@ -26,8 +26,8 @@ use std::time::{Duration, Instant};
 
 use helmsmith_client::remote::{
     install_stops, run_install, tar_len, BinFolder, BinOthers, Bundle, BundleRoots, Connector,
-    DaemonFound, InstallEvent, InstallKind, MachineCheck, PathInUse, Remote, RemoteError,
-    SshRemote, Step, StepNote, Unanswered,
+    DaemonFound, InstallEvent, InstallKind, MachineCheck, PathInUse, ReadBundle, Remote,
+    RemoteError, SshRemote, Step, StepNote, Unanswered,
 };
 use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo, DaemonVersion};
 

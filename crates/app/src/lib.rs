@@ -90,7 +90,7 @@ use gpui_kit::{
 };
 use helmsmith_capture::XcapCapturer;
 use helmsmith_center_host::CenterTabHost;
-use helmsmith_client::remote::{BundleRoots, Remote, SshRemote};
+use helmsmith_client::remote::{BundleRoots, FindBundle, Remote, SshRemote};
 
 use crate::app_lock::{AppLock, LockState};
 use crate::app_root::{AppRoot, AppRootOptions, RemoteOptions, ShellFactory};

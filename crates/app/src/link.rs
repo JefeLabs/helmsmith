@@ -24,7 +24,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use futures::{Stream, StreamExt};
-use helmsmith_client::remote::{Connector, PathInUse, Remote, RemoteError};
+use helmsmith_client::remote::{Connector, PathInUse, Remote, RemoteError, SshFailure};
 use helmsmith_client::{
     ensure_daemon_with, Client, ClientError, EnsureError, EventStreamError, FeedbackFile,
     ReplyChunk, SpawnOptions,
