@@ -1,0 +1,44 @@
+[package]
+name = "helmsmith-desktop-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+helmsmith-protocol.workspace = true
+helmsmith-client.workspace = true
+helmsmith-runtime-ssh.workspace = true
+# Intent times and the runtime info area's moments.
+chrono.workspace = true
+futures.workspace = true
+serde.workspace = true
+# `preserve_order`: the list of Workspaces is written back with its keys in
+# the order they were read, those this version does not know among them
+# (`workspaces.rs`). Named here rather than left to another crate's feature.
+serde_json = { workspace = true, features = ["preserve_order"] }
+tempfile.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+# Agent initials.
+unicode-segmentation.workspace = true
+# Which links in an intent's body may open (`links::body_link_opens`).
+url.workspace = true
+uuid.workspace = true
+
+[target.'cfg(not(unix))'.dependencies]
+# Whether two names are one file, where there is no inode to compare
+# (`workspaces.rs`).
+same-file.workspace = true
+
+[features]
+# This crate's test hooks: a persistence worker with no thread of its own,
+# which a test runs on its own thread (`PersistenceWorker::held`). The app's
+# own `test-support` feature turns it on; a plain build never does.
+test-support = []
+
+[dev-dependencies]
+tempfile.workspace = true

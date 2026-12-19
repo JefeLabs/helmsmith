@@ -31,12 +31,10 @@ use helmsmith_runtime_ssh::{
     RemoteHome, SshFailure,
 };
 
-use crate::desktop_model::banners::{
-    connection_banner, BannerSeverity, BannerVm, DotFill, DotStyle,
-};
-use crate::desktop_model::connection::Connection;
-use crate::desktop_model::link_types::LinkFailure;
-use crate::desktop_model::words::agent_initial;
+use crate::banners::{connection_banner, BannerSeverity, BannerVm, DotFill, DotStyle};
+use crate::connection::Connection;
+use crate::link_types::LinkFailure;
+use crate::words::agent_initial;
 use crate::workspaces::{
     workspace_folder, Kept, Place, PlaceRefused, RemoveRefused, Runtime, RuntimeEntry, RuntimeId,
     RuntimeRef, RuntimeShape, SignInFolders, SshRuntime, Workspace, WorkspaceId, WorkspaceList,
@@ -1377,7 +1375,7 @@ pub fn daemon_version_text() -> String {
 /// being `runtime` ([`runtime_in_sentence`]), its connection `connection`,
 /// the banner the shell shows `banner` (`None` while connected), the path
 /// the link took at its last connect `path`
-/// ([`ShellCore::data_path`](crate::desktop_model::shell_model::ShellCore::data_path)), and
+/// ([`ShellCore::data_path`](crate::shell_model::ShellCore::data_path)), and
 /// whether its runtime's queue is `held`
 /// (the limits model's `RuntimeInfoVm::held`).
 ///

@@ -22,12 +22,9 @@ pub mod app_root;
 pub mod app_state;
 pub mod appearance;
 pub mod assets;
-mod atomic_file;
 pub mod call_vm;
 pub mod chat_vm;
-pub mod check_vm;
 pub mod deliver_vm;
-pub mod desktop_model;
 pub mod detail_vm;
 pub mod dot_shapes;
 pub mod engine;
@@ -36,7 +33,6 @@ pub mod fields_vm;
 pub mod filters_vm;
 pub mod form_vm;
 pub mod hosts_vm;
-pub mod install_vm;
 pub mod intent_vm;
 pub mod isolation_vm;
 pub mod layout_store;
@@ -50,7 +46,6 @@ pub mod on_alert_vm;
 pub mod operation_form_vm;
 pub mod operations;
 pub mod operations_vm;
-pub mod persistence;
 pub mod plugins_model;
 pub mod programs_vm;
 pub mod pull_request_vm;
@@ -74,8 +69,9 @@ pub mod update;
 pub mod view_models;
 pub mod views;
 pub mod working_copies_vm;
-pub mod workspace_vm;
-pub mod workspaces;
+
+pub use helmsmith_desktop_model as desktop_model;
+pub use helmsmith_desktop_model::{check_vm, install_vm, persistence, workspace_vm, workspaces};
 
 use std::cell::RefCell;
 use std::ffi::OsString;
@@ -90,6 +86,7 @@ use gpui_kit::{
 };
 use helmsmith_capture::XcapCapturer;
 use helmsmith_center_host::CenterTabHost;
+use helmsmith_desktop_model::atomic_file;
 use helmsmith_runtime_ssh::{BundleRoots, FindBundle, Remote, SshRemote};
 
 use crate::app_lock::{AppLock, LockState};

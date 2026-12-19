@@ -1545,7 +1545,7 @@ fn the_held_banner_and_the_names_read_as_said() {
 /// comments) names none of them.
 #[test]
 fn the_module_is_pure_and_logs_nothing() {
-    let source = include_str!("../src/install_vm.rs");
+    let source = include_str!("../../clients/desktop/model/src/install_vm.rs");
     let code: String = source
         .lines()
         .filter(|line| !line.trim_start().starts_with("//"))
