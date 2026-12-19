@@ -1,0 +1,266 @@
+//! What the features' actions and the daemon's events do once the shell has
+//! them, as the link's pump hands them over and as the test facade does:
+//! which states are told, the seq rule, and the events one feature's model
+//! passes on to another's. Everything is read from the plugins domain,
+//! which holds the plugins, the runs, the monitors and the operations.
+//!
+//! Kit names are imported one by one: with `test-support` on, a glob import
+//! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
+
+mod common;
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use common::monitors::{alert, event, monitor};
+use common::operations::loaded;
+use common::tools::github_status;
+use common::ui::open_shell_options;
+use gpui_kit::{Entity, Subscription, TestAppContext};
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::operations::OperationsRead;
+use helmsmith_app::shell::ShellOptions;
+use helmsmith_app::shell_state::{PluginsState, ShellDispatcher, ShellState};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::monitor::{Alert, Monitor};
+use helmsmith_protocol::plugin::PluginStatus;
+
+/// An offline shell, connected, and its state.
+fn open_connected(cx: &mut TestAppContext) -> Entity<ShellState> {
+    let mut options = ShellOptions::default();
+    options
+        .model
+        .apply(Action::ConnectionChanged(Connection::Connected));
+    let (_window, shell) = open_shell_options(cx, options, (1200., 800.));
+    cx.run_until_parked();
+    shell.read_with(cx, |shell, _| shell.state().clone())
+}
+
+fn plugins(cx: &mut TestAppContext, state: &Entity<ShellState>) -> Entity<PluginsState> {
+    state.read_with(cx, |state, _| state.services().plugins.clone())
+}
+
+/// Counts the notifications of `entity` for as long as the subscription is
+/// kept.
+fn counted<T: 'static>(
+    cx: &mut TestAppContext,
+    entity: &Entity<T>,
+) -> (Rc<Cell<u32>>, Subscription) {
+    let seen = Rc::new(Cell::new(0));
+    let counter = seen.clone();
+    let subscription =
+        cx.update(|cx| cx.observe(entity, move |_, _| counter.set(counter.get() + 1)));
+    (seen, subscription)
+}
+
+/// Which states were told of an action: the facade, and the plugins domain.
+#[derive(Debug, PartialEq, Eq)]
+struct Told {
+    shell: bool,
+    plugins: bool,
+}
+
+const BOTH: Told = Told {
+    shell: true,
+    plugins: true,
+};
+const NEITHER: Told = Told {
+    shell: false,
+    plugins: false,
+};
+
+/// Hands `action` to the domains as the link's pump does.
+fn pumped(cx: &mut TestAppContext, state: &Entity<ShellState>, action: Action) -> Told {
+    let services = state.read_with(cx, |state, _| state.services().clone());
+    let (shell, _shell) = counted(cx, state);
+    let (plugins, _plugins) = counted(cx, &services.plugins);
+    cx.update(|cx| ShellDispatcher::dispatch(&services, action, cx));
+    Told {
+        shell: shell.get() > 0,
+        plugins: plugins.get() > 0,
+    }
+}
+
+/// Hands `action` to the domains as the test facade does.
+fn handed(cx: &mut TestAppContext, state: &Entity<ShellState>, action: Action) -> Told {
+    let plugins_state = plugins(cx, state);
+    let (shell, _shell) = counted(cx, state);
+    let (plugins, _plugins) = counted(cx, &plugins_state);
+    state.update(cx, |state, cx| state.dispatch(action, cx));
+    Told {
+        shell: shell.get() > 0,
+        plugins: plugins.get() > 0,
+    }
+}
+
+#[gpui_kit::test]
+fn a_monitors_mark_tells_both_states_once_through_the_pump(cx: &mut TestAppContext) {
+    let state = open_connected(cx);
+    assert_eq!(pumped(cx, &state, monitors_read_started()), NEITHER);
+    assert_eq!(pumped(cx, &state, monitors_stale()), BOTH);
+    assert_eq!(
+        pumped(cx, &state, monitors_stale()),
+        NEITHER,
+        "already marked"
+    );
+    let marked = plugins(cx, &state).read_with(cx, |p, _| p.monitors().reread_wanted());
+    assert!(marked);
+}
+
+#[gpui_kit::test]
+fn a_follow_ups_mark_tells_both_states_once_through_the_pump(cx: &mut TestAppContext) {
+    let state = open_connected(cx);
+    assert_eq!(pumped(cx, &state, operations_read_started(1)), BOTH);
+    assert_eq!(pumped(cx, &state, follow_ups_stale()), BOTH);
+    assert_eq!(
+        pumped(cx, &state, follow_ups_stale()),
+        NEITHER,
+        "already marked"
+    );
+    let marked = plugins(cx, &state).read_with(cx, |p, _| p.operations().reread_wanted());
+    assert!(marked);
+}
+
+#[gpui_kit::test]
+fn a_mark_tells_the_plugins_domain_once_through_the_facade(cx: &mut TestAppContext) {
+    let state = open_connected(cx);
+    assert!(handed(cx, &state, monitors_stale()).plugins);
+    assert_eq!(
+        handed(cx, &state, monitors_stale()),
+        NEITHER,
+        "already marked"
+    );
+    handed(cx, &state, operations_read_started(1));
+    assert!(handed(cx, &state, follow_ups_stale()).plugins);
+    assert_eq!(
+        handed(cx, &state, follow_ups_stale()),
+        NEITHER,
+        "already marked"
+    );
+}
+
+#[gpui_kit::test]
+fn a_load_tells_both_states_and_the_same_load_again_neither(cx: &mut TestAppContext) {
+    let state = open_connected(cx);
+    let load = || monitors_loaded(vec![monitor("m1")], vec![alert(1, "m1")]);
+    assert_eq!(pumped(cx, &state, load()), BOTH);
+    assert_eq!(pumped(cx, &state, load()), NEITHER);
+    let state = open_connected(cx);
+    assert_eq!(handed(cx, &state, load()), BOTH);
+    assert_eq!(handed(cx, &state, load()), NEITHER);
+}
+
+#[gpui_kit::test]
+fn a_replayed_alert_raised_is_dropped_by_the_seq_rule(cx: &mut TestAppContext) {
+    let state = open_connected(cx);
+    pumped(cx, &state, monitors_loaded(vec![monitor("m1")], vec![]));
+    let raised = |n| event(10, EventKind::AlertRaised(alert(n, "m1")));
+    pumped(cx, &state, raised(2));
+    // The same seq again, as a reconnect replays it, with another alert.
+    assert_eq!(pumped(cx, &state, raised(3)), NEITHER);
+    let (alerts, news) = plugins(cx, &state).read_with(cx, |p, _| {
+        (p.monitors().alerts().len(), p.monitors().news().len())
+    });
+    assert_eq!((alerts, news), (1, 1));
+}
+
+#[gpui_kit::test]
+fn a_plugin_s_update_marks_the_operations_from_its_old_status(cx: &mut TestAppContext) {
+    let state = open_connected(cx);
+    for action in [
+        plugins_loaded(vec![github_status()]),
+        operations_read_started(1),
+        operations_read(loaded()),
+    ] {
+        pumped(cx, &state, action);
+    }
+    let operations = |cx: &mut TestAppContext| {
+        plugins(cx, &state).read_with(cx, |p, _| {
+            (
+                p.operations().reread_wanted(),
+                p.operations().operations_current(),
+            )
+        })
+    };
+    assert_eq!(operations(cx), (false, true));
+    // Only a resource's count moved: the old status lists the same operations.
+    let mut synced = github_status();
+    synced.resources[0].item_count += 1;
+    let updated = |seq, status| event(seq, EventKind::PluginUpdated(status));
+    pumped(cx, &state, updated(1, synced.clone()));
+    assert_eq!(operations(cx), (false, true));
+    // Turned off, against the old status's on.
+    let mut off = synced;
+    off.enabled = false;
+    pumped(cx, &state, updated(2, off.clone()));
+    assert_eq!(operations(cx), (true, false));
+    // The same status again: the old one is already off.
+    pumped(cx, &state, operations_read_started(2));
+    pumped(
+        cx,
+        &state,
+        operations_read(OperationsRead {
+            number: 2,
+            ..loaded()
+        }),
+    );
+    pumped(cx, &state, updated(3, off));
+    assert_eq!(operations(cx), (false, true));
+}
+
+#[gpui_kit::test]
+fn a_monitor_s_update_moves_the_follow_ups_too(cx: &mut TestAppContext) {
+    let state = open_connected(cx);
+    for action in [
+        operations_read_started(1),
+        operations_read(loaded()),
+        monitors_read_started(),
+    ] {
+        pumped(cx, &state, action);
+    }
+    let updated = event(1, EventKind::MonitorUpdated(monitor("m1")));
+    pumped(cx, &state, updated);
+    let read = plugins(cx, &state).read_with(cx, |p, _| {
+        (
+            p.monitors().reread_wanted(),
+            p.operations().reread_wanted(),
+            p.operations().operations_current(),
+        )
+    });
+    assert_eq!(read, (true, true, true));
+}
+
+fn monitors_read_started() -> Action {
+    Action::MonitorsReadStarted
+}
+
+fn monitors_stale() -> Action {
+    Action::MonitorsStale
+}
+
+fn monitors_loaded(monitors: Vec<Monitor>, alerts: Vec<Alert>) -> Action {
+    Action::MonitorsLoaded {
+        monitors,
+        alerts,
+        capped: false,
+    }
+}
+
+fn follow_ups_stale() -> Action {
+    Action::FollowUpsStale
+}
+
+fn operations_read_started(number: u64) -> Action {
+    Action::OperationsReadStarted(number)
+}
+
+fn operations_read(read: OperationsRead) -> Action {
+    Action::OperationsRead(read)
+}
+
+fn plugins_loaded(plugins: Vec<PluginStatus>) -> Action {
+    Action::PluginsLoaded {
+        plugins,
+        tools: Vec::new(),
+    }
+}
