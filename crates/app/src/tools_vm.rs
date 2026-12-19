@@ -25,7 +25,7 @@ use crate::desktop_model::rail::{level_token, AlertMark};
 use crate::plugins_model::PluginsModel;
 use crate::tool_icons::{IconCache, ToolIcon};
 
-pub(crate) use crate::desktop_model::words::shown_text;
+pub use crate::desktop_model::words::shown_text;
 pub use crate::desktop_model::words::{MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 
 /// Where a tool's view opens.
@@ -137,7 +137,7 @@ fn worse_mark(a: Option<&'static str>, b: Option<&'static str>) -> Option<&'stat
 
 /// The plugin's name as shown (one line, cut), else its id: when the model
 /// does not hold the plugin, or nothing of its name is left to show.
-pub(crate) fn plugin_name(plugins: &PluginsModel, plugin_id: &str) -> String {
+pub fn plugin_name(plugins: &PluginsModel, plugin_id: &str) -> String {
     plugins
         .plugin(plugin_id)
         .map(|plugin| shown_text(&plugin.name, MAX_SHOWN_LABEL_CHARS))
@@ -168,7 +168,7 @@ fn tool_mark(tool: &ToolInfo, plugins: &PluginsModel) -> Option<&'static str> {
 
 /// The tool's label as shown (one line, cut); its id when nothing of the
 /// label is left.
-pub(crate) fn tool_label(tool: &ToolInfo) -> String {
+pub fn tool_label(tool: &ToolInfo) -> String {
     match shown_text(&tool.label, MAX_SHOWN_LABEL_CHARS) {
         label if label.is_empty() => shown_text(&tool.id, MAX_SHOWN_LABEL_CHARS),
         label => label,

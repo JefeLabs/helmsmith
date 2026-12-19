@@ -224,10 +224,8 @@ pub enum StartPlace {
 
 /// The [`StartPlace`] of the open runtime: another machine, named
 /// `runtime`, when `remote`, else this computer. `runtime` is the open
-/// runtime's name in a sentence ([`ShellState::runtime_name`]), as the
-/// banner says it.
-///
-/// [`ShellState::runtime_name`]: crate::shell_state::ShellState::runtime_name
+/// runtime's name in a sentence (the shell's `ShellState::runtime_name`), as
+/// the banner says it.
 pub fn start_place(runtime: &str, remote: bool) -> StartPlace {
     if remote {
         StartPlace::AnotherMachine {
