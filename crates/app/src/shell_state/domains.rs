@@ -14,10 +14,10 @@ use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset};
 use gpui_kit::{App, Context, Entity, EventEmitter, Pixels, Task, WeakEntity};
-use helmsmith_client::remote::PathInUse;
 use helmsmith_protocol::daemon::{DaemonToken, HostInfo};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::IntentId;
+use helmsmith_runtime_ssh::PathInUse;
 use helmsmith_theme::native::NativeTheme;
 use helmsmith_theme::state::{AppearanceSettings, ThemeState};
 use helmsmith_theme::tokens::{Appearance, ThemeSet};

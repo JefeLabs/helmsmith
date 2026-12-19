@@ -277,7 +277,7 @@ impl<'a> Keys<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::remote::{DaemonFound, MachineCheck};
+    use crate::{DaemonFound, MachineCheck};
 
     /// A machine check's answer as the script prints it: a login script's
     /// noise, the link's check, the machine's marker, then `lines`.

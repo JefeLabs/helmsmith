@@ -19,9 +19,9 @@ use helmsmith_app::workspaces::{
     LIST_SET_ASIDE_TEXT, SET_ASIDE_FILE, WORKSPACES_FILE,
 };
 use helmsmith_app::{shell_options, AppConfig};
-use helmsmith_client::remote::{Destination, HttpsListen, RemoteHome};
 use helmsmith_protocol::agent::Isolation;
 use helmsmith_protocol::daemon::read_lockfile;
+use helmsmith_runtime_ssh::{Destination, HttpsListen, RemoteHome};
 use serde_json::{json, Value};
 
 const A: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";

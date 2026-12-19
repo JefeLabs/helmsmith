@@ -32,6 +32,7 @@ rustix = { workspace = true, features = ["process", "fs"] }
 chrono.workspace = true
 futures.workspace = true
 helmsmith-client.workspace = true
+helmsmith-runtime-ssh.workspace = true
 helmsmith-test-support.workspace = true
 log = "0.4"
 rustls = { workspace = true, features = ["tls12"] }

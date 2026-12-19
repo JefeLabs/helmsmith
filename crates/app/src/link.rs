@@ -24,7 +24,6 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use futures::{Stream, StreamExt};
-use helmsmith_client::remote::{Connector, PathInUse, Remote, RemoteError, SshFailure};
 use helmsmith_client::{
     ensure_daemon_with, Client, ClientError, EnsureError, EventStreamError, FeedbackFile,
     ReplyChunk, SpawnOptions,
@@ -43,6 +42,7 @@ use helmsmith_protocol::intent::{
 };
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::sandbox::SandboxChoice;
+use helmsmith_runtime_ssh::{Connector, PathInUse, Remote, RemoteError, SshFailure};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, Notify};
 use tokio::time::{Instant, MissedTickBehavior};
@@ -1916,7 +1916,7 @@ mod tests {
     /// remote link's only after 30 s connected.
     #[test]
     fn a_local_link_always_resets_its_backoff() {
-        use helmsmith_client::remote::{Destination, RemoteConfig, RemoteHome, SshRemote};
+        use helmsmith_runtime_ssh::{Destination, RemoteConfig, RemoteHome, SshRemote};
 
         let local = LinkConfig::new(
             "/path/to/home".into(),

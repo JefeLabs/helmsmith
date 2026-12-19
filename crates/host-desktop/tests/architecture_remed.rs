@@ -37,13 +37,13 @@ use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::ShellDispatcher;
 use helmsmith_app::views::command_slot::{CommandOutcome, CommandSlot};
 use helmsmith_app::views::run_sheet::{self, RUN_SHEET_APPROVE_ID, RUN_SHEET_ID};
-use helmsmith_client::remote::{
-    Bundle, CheckReport, DaemonLog, Forward, MachineCheck, Remote, RemoteConfig, RemoteError, Route,
-};
 use helmsmith_protocol::agent::{Agent, Repo};
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
 use helmsmith_protocol::program::EngineState;
 use helmsmith_protocol::sign_ins::{SignInChoice, SignInHoldReason};
+use helmsmith_runtime_ssh::{
+    Bundle, CheckReport, DaemonLog, Forward, MachineCheck, Remote, RemoteConfig, RemoteError, Route,
+};
 
 fn connected_model(agents: Vec<Agent>, repos: Vec<Repo>) -> ShellModel {
     let mut model = ShellModel::new();

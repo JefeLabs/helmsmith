@@ -37,6 +37,7 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 helmsmith-capture.workspace = true
 helmsmith-center-host.workspace = true
 helmsmith-client.workspace = true
+helmsmith-runtime-ssh.workspace = true
 helmsmith-theme.workspace = true
 # The helpers this crate's, the app's and the client's integration tests share.
 helmsmith-test-support.workspace = true

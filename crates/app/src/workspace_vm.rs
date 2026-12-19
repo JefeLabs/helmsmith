@@ -23,13 +23,13 @@ use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
-use helmsmith_client::remote::{
-    megabytes, parse_address, Destination, ForwardReason, InvalidRemote, PathInUse, RemoteError,
-    RemoteHome, SshFailure,
-};
 use helmsmith_protocol::agent::Isolation;
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::text;
+use helmsmith_runtime_ssh::{
+    megabytes, parse_address, Destination, ForwardReason, InvalidRemote, PathInUse, RemoteError,
+    RemoteHome, SshFailure,
+};
 
 use crate::desktop_model::banners::{
     connection_banner, BannerSeverity, BannerVm, DotFill, DotStyle,

@@ -10,7 +10,6 @@ workspace = true
 
 [dependencies]
 helmsmith-contracts.workspace = true
-helmsmith-ssh-options.workspace = true
 helmsmith-protocol.workspace = true
 # A mute's end is a `DateTime<Utc>`, as core's types have it.
 chrono.workspace = true
@@ -25,27 +24,15 @@ rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-subtle.workspace = true
 thiserror.workspace = true
-# Comparing a remote daemon's version with this app's.
-semver.workspace = true
 tracing.workspace = true
-# The pinned connection to a remote daemon's HTTPS listener (`remote`): the
-# provider, aws-lc-rs, is named where the configuration is built.
-rustls.workspace = true
-tokio-rustls.workspace = true
-# TCP keepalive on a pinned connection, so a remote that vanished is noticed.
-socket2.workspace = true
-# The daemon's bundle, written as a tar stream into `ssh` for another machine.
-tar.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-# `fs`: a bundle's files are opened each from the folder before it, never
-# through a link.
-rustix = { workspace = true, features = ["process", "fs"] }
+rustix = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
-helmsmith-plugin-host.workspace = true
+# The SSH runtime's code, which the remote tests here drive.
+helmsmith-runtime-ssh.workspace = true
 tempfile.workspace = true
 helmsmith-plugins-tool.workspace = true
 # The helpers this crate's and the app's integration tests share.
@@ -54,6 +41,10 @@ helmsmith-test-support.workspace = true
 rcgen.workspace = true
 # A test server that speaks TLS 1.2 only, to see the pinned connection refuse it.
 rustls = { workspace = true, features = ["tls12"] }
+# The test TLS server, the pinned connection's keepalive, and the bundle's tar stream.
+tokio-rustls.workspace = true
+socket2.workspace = true
+tar.workspace = true
 # Capturing the client's logs in a test.
 tracing-subscriber.workspace = true
 # The events stream's silence limit, on a paused clock.

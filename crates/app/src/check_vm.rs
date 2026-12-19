@@ -35,12 +35,12 @@
 
 use std::time::{Duration, Instant};
 
-use helmsmith_client::remote::{
+use helmsmith_protocol::daemon::DaemonVersion;
+use helmsmith_protocol::text;
+use helmsmith_runtime_ssh::{
     install_stops, version_order, BundleRoots, DaemonFound, FindBundle, InstallKind, Machine,
     MachineCheck, RemoteError, Tool, VersionOrder,
 };
-use helmsmith_protocol::daemon::DaemonVersion;
-use helmsmith_protocol::text;
 
 use crate::workspace_vm::{machine_kind_text, remote_failure_text, size_text};
 use crate::workspaces::{DataPathChoice, RuntimeId, SshRuntime, WorkspaceId};

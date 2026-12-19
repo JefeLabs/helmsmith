@@ -12,7 +12,7 @@ use helmsmith_app::workspaces::{
     RuntimeRef, RuntimeShape, SshRuntime, WorkspaceId, WorkspaceList, WorkspacesStore,
     WORKSPACES_FILE,
 };
-use helmsmith_client::remote::{Destination, RemoteHome};
+use helmsmith_runtime_ssh::{Destination, RemoteHome};
 use serde_json::{json, Value};
 
 /// Studio's id.

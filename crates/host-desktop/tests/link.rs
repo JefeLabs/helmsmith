@@ -23,9 +23,6 @@ use helmsmith_app::link::{
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::view_models::{banner_text, repo_error_text};
-use helmsmith_client::remote::{
-    DaemonFound, ForwardReason, PathInUse, Remote, RemoteError, SshRemote,
-};
 use helmsmith_client::{Client, ClientError, SpawnOptions};
 use helmsmith_protocol::agent::{AddSourceControl, AgentState, Isolation, Repo};
 use helmsmith_protocol::daemon::{
@@ -43,6 +40,9 @@ use helmsmith_protocol::secrets::{
     FileState, PointerInput, SecretOrigin, SecretState, SecretsOverview,
 };
 use helmsmith_protocol::{PROTOCOL, VERSION};
+use helmsmith_runtime_ssh::{
+    DaemonFound, ForwardReason, PathInUse, Remote, RemoteError, SshRemote,
+};
 use tokio::sync::mpsc::Receiver;
 
 const WAIT: Duration = Duration::from_secs(20);
@@ -1237,7 +1237,7 @@ fn remote_config(remote: Arc<dyn Remote>) -> LinkConfig {
 /// A remote whose every check fails with one error, and which notes when
 /// each check was asked.
 struct FailingChecks {
-    config: helmsmith_client::remote::RemoteConfig,
+    config: helmsmith_runtime_ssh::RemoteConfig,
     error: RemoteError,
     asked: std::sync::Mutex<Vec<Instant>>,
 }
@@ -1259,13 +1259,13 @@ impl FailingChecks {
 }
 
 impl Remote for FailingChecks {
-    fn config(&self) -> &helmsmith_client::remote::RemoteConfig {
+    fn config(&self) -> &helmsmith_runtime_ssh::RemoteConfig {
         &self.config
     }
 
     fn check(
         &self,
-    ) -> futures::future::BoxFuture<'_, Result<helmsmith_client::remote::CheckReport, RemoteError>>
+    ) -> futures::future::BoxFuture<'_, Result<helmsmith_runtime_ssh::CheckReport, RemoteError>>
     {
         self.asked.lock().unwrap().push(Instant::now());
         let error = self.error.clone();
@@ -1278,21 +1278,20 @@ impl Remote for FailingChecks {
 
     fn route(
         &self,
-    ) -> futures::future::BoxFuture<'_, Result<helmsmith_client::remote::Route, RemoteError>> {
+    ) -> futures::future::BoxFuture<'_, Result<helmsmith_runtime_ssh::Route, RemoteError>> {
         unreachable!("no check passes")
     }
 
     fn forward(
         &self,
         _remote_port: u16,
-    ) -> futures::future::BoxFuture<'_, Result<helmsmith_client::remote::Forward, RemoteError>>
-    {
+    ) -> futures::future::BoxFuture<'_, Result<helmsmith_runtime_ssh::Forward, RemoteError>> {
         unreachable!("no check passes")
     }
 
     fn copy<'a>(
         &'a self,
-        _bundle: &'a helmsmith_client::remote::Bundle,
+        _bundle: &'a helmsmith_runtime_ssh::Bundle,
         _expected: &'a DaemonVersion,
         _progress: &'a (dyn Fn(u64) + Send + Sync),
     ) -> futures::future::BoxFuture<'a, Result<(), RemoteError>> {
@@ -1309,15 +1308,14 @@ impl Remote for FailingChecks {
 
     fn log(
         &self,
-    ) -> futures::future::BoxFuture<'_, Result<helmsmith_client::remote::DaemonLog, RemoteError>>
-    {
+    ) -> futures::future::BoxFuture<'_, Result<helmsmith_runtime_ssh::DaemonLog, RemoteError>> {
         unreachable!("the link reads no log")
     }
 
     fn check_machine<'a>(
         &'a self,
         _connected: &'a (dyn Fn() + Send + Sync),
-    ) -> futures::future::BoxFuture<'a, Result<helmsmith_client::remote::MachineCheck, RemoteError>>
+    ) -> futures::future::BoxFuture<'a, Result<helmsmith_runtime_ssh::MachineCheck, RemoteError>>
     {
         unreachable!("the link does not check the machine")
     }
@@ -1556,7 +1554,7 @@ async fn final_failures_stop_the_link_and_transient_ones_retry() {
     // What the check answers, what the start answers, the sentence, its
     // kind, and all that is ever asked.
     type Case = (
-        Result<helmsmith_client::remote::CheckReport, RemoteError>,
+        Result<helmsmith_runtime_ssh::CheckReport, RemoteError>,
         Option<Result<DaemonInfo, RemoteError>>,
         String,
         LinkErrorKind,

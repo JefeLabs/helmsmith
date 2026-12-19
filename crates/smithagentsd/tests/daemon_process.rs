@@ -5233,7 +5233,7 @@ const KEPT: [(&str, &str); 10] = [
         "a plugin's command, no daemon",
     ),
     (
-        "crates/client/tests/remote_scripts.rs",
+        "crates/providers/runtime/ssh/tests/remote_scripts.rs",
         "the login shell of its fake machine, no daemon of the build",
     ),
     (
@@ -7894,7 +7894,7 @@ async fn a_build_keeps_the_daemon_up_and_its_stop_ends_it() {
 #[test]
 fn the_relay_carries_no_more_than_one_address_may_hold() {
     assert!(
-        helmsmith_client::remote::RelayLimits::default().tls_carried
+        helmsmith_runtime_ssh::RelayLimits::default().tls_carried
             <= helmsmith_server::tls::MAX_PER_ADDRESS
     );
 }

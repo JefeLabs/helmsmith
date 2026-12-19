@@ -14,8 +14,8 @@ use futures::executor::block_on;
 use helmsmith_app::link::logged_remote_error;
 use helmsmith_app::remote_runner::{CancelCopy, RemoteRunner};
 use helmsmith_app::{remote_options, AppConfig};
-use helmsmith_client::remote::{tar_len, Bundle, ReadBundle, Remote, RemoteError};
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
+use helmsmith_runtime_ssh::{tar_len, Bundle, ReadBundle, Remote, RemoteError};
 use helmsmith_test_support::{scripted_config, Asked, Forwards, ScriptedRemote};
 
 #[test]

@@ -29,11 +29,11 @@ use helmsmith_app::views::settings::{
     model_item_id, program_part_id, ProgramPart, INSTALL_CONFIRM_ID, PROGRAMS_CHECK_ID,
 };
 use helmsmith_app::workspaces::{Place, Runtime, SshRuntime, Workspace, WorkspaceId};
-use helmsmith_client::remote::Destination;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::plugin::{InstallAnswer, InstallItem, InstallPlan, PluginStatus};
 use helmsmith_protocol::program::{HoldReason, ModelOption, ProgramState, ProgramsStatus};
+use helmsmith_runtime_ssh::Destination;
 
 /// The height every Settings test window gives the Program menu and the
 /// Agent programs group beyond what it gave before (`agent_programs.rs`').

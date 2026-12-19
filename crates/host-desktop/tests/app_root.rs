@@ -132,7 +132,6 @@ use helmsmith_app::workspaces::{
 use helmsmith_app::workspaces::{RuntimeId, WorkspacesStore};
 use helmsmith_app::{shell_options, AppConfig};
 use helmsmith_center_host::{CenterTabHost, HostCall, PixelRect, RecordingHost, TabId};
-use helmsmith_client::remote::{Destination, ForwardReason, PathInUse, Remote, RemoteHome};
 use helmsmith_desktop_app::register::runtime_info_of;
 use helmsmith_protocol::agent::{Agent, Isolation, Repo, SourceControl};
 use helmsmith_protocol::daemon::HostInfo;
@@ -142,6 +141,7 @@ use helmsmith_protocol::intent::{AgentDefaults, IntentState, Phase};
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::plugin::ResourceItem;
 use helmsmith_protocol::{PROTOCOL, VERSION};
+use helmsmith_runtime_ssh::{Destination, ForwardReason, PathInUse, Remote, RemoteHome};
 use helmsmith_theme::state::{AppearanceSettings, ThemeChoice};
 use helmsmith_theme::tokens::Appearance;
 use serde_json::{json, Value};

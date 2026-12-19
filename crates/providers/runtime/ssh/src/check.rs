@@ -201,7 +201,7 @@ pub fn version_order(running: &DaemonVersion, needed: &DaemonVersion) -> Version
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::remote::{
+    use crate::{
         ACTIVATE_SCRIPT, CHECK_SCRIPT, COPY_SCRIPT, LOG_SCRIPT, MACHINE_SCRIPT,
         OWN_CONNECTION_SCRIPT, START_SCRIPT, STOP_SCRIPT, TOOLS_SCRIPT,
     };

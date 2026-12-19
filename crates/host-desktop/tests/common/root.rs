@@ -36,12 +36,12 @@ use helmsmith_app::workspaces::{Place, Runtime, RuntimeId, SshRuntime, Workspace
 use helmsmith_center_host::{
     CenterTabHost, ExternalUrl, HostError, PageBoot, PixelRect, RecordingHost, TabId, TabSpec,
 };
-use helmsmith_client::remote::{
+use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
+use helmsmith_runtime_ssh::{
     Bundle, BundleRoots, CheckReport, DaemonLog, Forward, MachineCheck, Remote, RemoteConfig,
     RemoteError, Route,
 };
-use helmsmith_protocol::agent::Agent;
-use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
 use helmsmith_theme::state::ThemeState;
 use helmsmith_theme::tokens::Appearance;
 use raw_window_handle::HasWindowHandle;

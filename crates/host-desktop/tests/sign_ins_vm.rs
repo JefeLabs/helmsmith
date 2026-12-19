@@ -966,7 +966,7 @@ fn the_where_line_says_where_to_run_it() {
 #[test]
 fn the_runtimes_place_gives_the_where() {
     use helmsmith_app::workspaces::{Place, Runtime, RuntimeId, RuntimeShape, SshRuntime};
-    use helmsmith_client::remote::Destination;
+    use helmsmith_runtime_ssh::Destination;
 
     assert_eq!(where_of(None), Where::ThisComputer);
     let runtime = |place| Runtime {

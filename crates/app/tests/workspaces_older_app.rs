@@ -14,7 +14,7 @@ use helmsmith_app::workspaces::{
     Place, RemoveRefused, RuntimeEntry, RuntimeId, RuntimeRef, SshRuntime, Workspace, WorkspaceId,
     WorkspaceList, WorkspacesStore, WORKSPACES_FILE,
 };
-use helmsmith_client::remote::Destination;
+use helmsmith_runtime_ssh::Destination;
 use serde_json::{json, Value};
 
 /// Studio's id.

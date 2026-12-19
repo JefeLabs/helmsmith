@@ -22,10 +22,10 @@ use std::time::Duration;
 use common::remote::{https_on, FakeRemote, READY_PATIENCE};
 use helmsmith_app::link::{DaemonLink, LinkConfig, LinkFailure};
 use helmsmith_app::model::{Action, Connection};
-use helmsmith_client::remote::SshRemote;
 use helmsmith_protocol::agent::AddSourceControl;
 use helmsmith_protocol::daemon::{lockfile_path, read_lockfile};
 use helmsmith_protocol::VERSION;
+use helmsmith_runtime_ssh::SshRemote;
 use tokio::sync::mpsc::Receiver;
 
 /// A log writer that keeps everything written to it.

@@ -16,15 +16,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use helmsmith_client::remote::{
-    CheckReport, ConnectLimits, Connected, Connector, DaemonFound, ForwardReason, PathInUse,
-    Remote, RemoteConfig, RemoteError, Route, SshFailure, SshRemote,
-};
 use helmsmith_client::{Client, ClientError, SpawnOptions};
 use helmsmith_protocol::daemon::{
     read_lockfile, DaemonInfo, DaemonVersion, Fingerprint, HostInfo, TlsEndpoint,
 };
 use helmsmith_protocol::PROTOCOL;
+use helmsmith_runtime_ssh::{
+    CheckReport, ConnectLimits, Connected, Connector, DaemonFound, ForwardReason, PathInUse,
+    Remote, RemoteConfig, RemoteError, Route, SshFailure, SshRemote,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -1332,14 +1332,13 @@ impl Remote for GatedChecks {
     fn forward(
         &self,
         remote_port: u16,
-    ) -> futures::future::BoxFuture<'_, Result<helmsmith_client::remote::Forward, RemoteError>>
-    {
+    ) -> futures::future::BoxFuture<'_, Result<helmsmith_runtime_ssh::Forward, RemoteError>> {
         self.inner.forward(remote_port)
     }
 
     fn copy<'a>(
         &'a self,
-        bundle: &'a helmsmith_client::remote::Bundle,
+        bundle: &'a helmsmith_runtime_ssh::Bundle,
         expected: &'a DaemonVersion,
         progress: &'a (dyn Fn(u64) + Send + Sync),
     ) -> futures::future::BoxFuture<'a, Result<(), RemoteError>> {
@@ -1356,15 +1355,14 @@ impl Remote for GatedChecks {
 
     fn log(
         &self,
-    ) -> futures::future::BoxFuture<'_, Result<helmsmith_client::remote::DaemonLog, RemoteError>>
-    {
+    ) -> futures::future::BoxFuture<'_, Result<helmsmith_runtime_ssh::DaemonLog, RemoteError>> {
         self.inner.log()
     }
 
     fn check_machine<'a>(
         &'a self,
         connected: &'a (dyn Fn() + Send + Sync),
-    ) -> futures::future::BoxFuture<'a, Result<helmsmith_client::remote::MachineCheck, RemoteError>>
+    ) -> futures::future::BoxFuture<'a, Result<helmsmith_runtime_ssh::MachineCheck, RemoteError>>
     {
         self.inner.check_machine(connected)
     }

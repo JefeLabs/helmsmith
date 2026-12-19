@@ -47,8 +47,8 @@ use helmsmith_app::workspaces::{
     LIST_READ_ONLY_TEXT, MORE_RUNTIMES_UNREADABLE_TEXT, WORKSPACES_FILE,
 };
 use helmsmith_app::AppPersistence;
-use helmsmith_client::remote::Destination;
 use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_runtime_ssh::Destination;
 use serde_json::{json, Value};
 
 const STUDIO: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";

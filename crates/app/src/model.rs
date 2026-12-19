@@ -9,7 +9,6 @@
 
 use std::ops::Deref;
 
-use helmsmith_client::remote::PathInUse;
 use helmsmith_protocol::agent::{Agent, Repo};
 use helmsmith_protocol::daemon::HostInfo;
 use helmsmith_protocol::event::{Event, EventKind};
@@ -21,6 +20,7 @@ use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::secrets::SecretsOverview;
 use helmsmith_protocol::sign_ins::SignInsOverview;
+use helmsmith_runtime_ssh::PathInUse;
 
 pub use crate::desktop_model::connection::Connection;
 pub use crate::desktop_model::shell_model::ShellCore;

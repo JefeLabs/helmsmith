@@ -106,11 +106,11 @@ use std::time::{Duration, Instant};
 use futures::future::Either;
 
 use gpui_kit::{App, Context, Entity, Subscription, Task, Window};
-use helmsmith_client::remote::{
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
+use helmsmith_runtime_ssh::{
     run_install, Asked, DaemonFound, DaemonLog, InstallEvent, InstallKind, MachineCheck,
     RemoteError, Step, StepNote, Tool, Unanswered,
 };
-use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::start_page::{Busy, StartPageView};

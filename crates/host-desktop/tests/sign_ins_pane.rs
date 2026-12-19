@@ -62,7 +62,6 @@ use helmsmith_app::views::sign_ins::{
     sign_out_open_id, sign_out_question_id, sign_out_steps_id, try_again_id, SignInPlace,
 };
 use helmsmith_app::workspaces::{Place, Runtime, SshRuntime, Workspace, WorkspaceId};
-use helmsmith_client::remote::Destination;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::secrets::{PointerInput, SecretsOverview};
@@ -70,6 +69,7 @@ use helmsmith_protocol::sign_ins::{
     AgentsSignIn, HowToSignIn, LastTurn, SignIn, SignInChoice, SignInHoldReason, SignInState,
     SignInsOverview, TurnFound,
 };
+use helmsmith_runtime_ssh::Destination;
 
 /// How long a command may go unanswered in these tests.
 const TIMEOUT: Duration = Duration::from_millis(200);

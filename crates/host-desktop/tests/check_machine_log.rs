@@ -23,7 +23,7 @@ use helmsmith_app::views::workspaces::{
     HOME_INPUT_ID, NEW_WORKSPACE_ID, RUNTIME_NAME_INPUT_ID, WHERE_SSH_ID,
 };
 use helmsmith_app::workspaces::WorkspaceId;
-use helmsmith_client::remote::{DaemonFound, RemoteError};
+use helmsmith_runtime_ssh::{DaemonFound, RemoteError};
 use helmsmith_test_support::{log_capture, machine_check};
 use serde_json::json;
 

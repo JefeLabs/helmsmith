@@ -28,12 +28,12 @@ use helmsmith_app::install_vm::{
 };
 use helmsmith_app::workspace_vm::{remote_failure_text, size_text, CONNECTED_TEXT};
 use helmsmith_app::workspaces::{DataPathChoice, SshRuntime};
-use helmsmith_client::remote::{
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
+use helmsmith_protocol::text;
+use helmsmith_runtime_ssh::{
     BundleRoots, DaemonFound, DaemonLog, Destination, ForwardReason, InstallEvent, InstallKind,
     MachineCheck, PathInUse, RemoteError, Step, StepNote, Tools, Unanswered,
 };
-use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
-use helmsmith_protocol::text;
 use helmsmith_test_support::machine_check;
 
 use InstallEvent::{Done, Failed, Progress, Running};
@@ -484,7 +484,7 @@ fn the_questions_read_as_the_designs_and_the_rulings_say() {
         ));
     let mut every = ssh.clone();
     every.https_listen = IpAddr::V6(Ipv6Addr::UNSPECIFIED);
-    every.home = helmsmith_client::remote::RemoteHome::parse("/path/to/daemon").unwrap();
+    every.home = helmsmith_runtime_ssh::RemoteHome::parse("/path/to/daemon").unwrap();
     assert_eq!(
         confirm_texts(InstallKind::Install, "build box", &every, &none).1,
         "SmithAgents puts its daemon in /path/to/daemon on dev@build.example, unless this app's \
@@ -524,7 +524,7 @@ fn the_questions_read_as_the_designs_and_the_rulings_say() {
         );
     }
     let mut folder = ssh.clone();
-    folder.home = helmsmith_client::remote::RemoteHome::parse("/path/to/daemon").unwrap();
+    folder.home = helmsmith_runtime_ssh::RemoteHome::parse("/path/to/daemon").unwrap();
     assert_eq!(
         confirm_texts(InstallKind::Reinstall, "build box", &folder, &none_there).1,
         "SmithAgents puts its daemon in /path/to/daemon on dev@build.example, in place of any that \

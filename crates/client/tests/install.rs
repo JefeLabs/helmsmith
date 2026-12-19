@@ -24,12 +24,12 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use helmsmith_client::remote::{
+use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo, DaemonVersion};
+use helmsmith_runtime_ssh::{
     install_stops, run_install, tar_len, BinFolder, BinOthers, Bundle, BundleRoots, Connector,
     DaemonFound, InstallEvent, InstallKind, MachineCheck, PathInUse, ReadBundle, Remote,
     RemoteError, SshRemote, Step, StepNote, Unanswered,
 };
-use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo, DaemonVersion};
 
 use common::{
     connect_patiently, https_on, machine_check, pid_alive, runs_the_daemon_of, scripted_config,
@@ -122,8 +122,8 @@ fn sent<F: Future + Send>(future: F) -> F {
 
 /// What the owner was asked: `unanswered`, and whether the question said
 /// that nothing runs there.
-fn asked(unanswered: Unanswered, nothing_runs: bool) -> helmsmith_client::remote::Asked {
-    helmsmith_client::remote::Asked {
+fn asked(unanswered: Unanswered, nothing_runs: bool) -> helmsmith_runtime_ssh::Asked {
+    helmsmith_runtime_ssh::Asked {
         unanswered,
         nothing_runs,
     }
@@ -157,7 +157,7 @@ async fn run_asked(
     remote: &dyn Remote,
     kind: InstallKind,
     bundles: &BundleRoots,
-    asked: helmsmith_client::remote::Asked,
+    asked: helmsmith_runtime_ssh::Asked,
 ) -> (Result<DaemonInfo, (Step, RemoteError)>, Vec<InstallEvent>) {
     let events = Mutex::new(Vec::new());
     let answer = sent(run_install(
@@ -1573,7 +1573,7 @@ async fn the_progress_ends_at_its_total() {
 #[cfg(debug_assertions)]
 mod over_counting {
     use futures::future::BoxFuture;
-    use helmsmith_client::remote::{CheckReport, DaemonLog, Forward, RemoteConfig, Route};
+    use helmsmith_runtime_ssh::{CheckReport, DaemonLog, Forward, RemoteConfig, Route};
 
     use super::*;
 

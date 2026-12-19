@@ -26,7 +26,7 @@
 //!
 //! A [`Connector`] puts these together every time the link connects: it
 //! checks, starts the daemon if it must, and points its relay at HTTPS or
-//! at a port-forward ([`PathInUse`]), giving a [`Client`](crate::Client) on
+//! at a port-forward ([`PathInUse`]), giving a [`Client`](helmsmith_client::Client) on
 //! the relay ([`Connected`]).
 
 /// The name of the daemon's program at a bundle's top level, and in the

@@ -59,12 +59,12 @@ use helmsmith_app::workspaces::{
     RuntimeShape, SignInFolders, SshRuntime, Workspace, WorkspaceId, WorkspaceList,
     WorkspacesStore, MAX_RUNTIMES, WORKSPACES_FILE,
 };
-use helmsmith_client::remote::{Destination, ForwardReason, PathInUse, RemoteError, RemoteHome};
 use helmsmith_protocol::agent::Isolation;
 use helmsmith_protocol::daemon::DaemonVersion;
 use helmsmith_protocol::intent::{AgentDefaults, IsolationSettings};
 use helmsmith_protocol::sandbox::SandboxKind;
 use helmsmith_protocol::{PROTOCOL, VERSION};
+use helmsmith_runtime_ssh::{Destination, ForwardReason, PathInUse, RemoteError, RemoteHome};
 use serde_json::{json, Value};
 
 const STUDIO: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";

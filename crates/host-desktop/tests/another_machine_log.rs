@@ -71,11 +71,11 @@ use helmsmith_app::views::workspaces::{
 };
 use helmsmith_app::workspace_vm::runtime_in_sentence;
 use helmsmith_app::workspaces::{Place, SshRuntime, WorkspaceId};
-use helmsmith_client::remote::{
+use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo, DaemonToken, DaemonVersion};
+use helmsmith_runtime_ssh::{
     BinFolder, BinOthers, BundleRoots, DaemonFound, DaemonLog, ForwardReason, MachineCheck,
     OwnDaemon, PathInUse, Remote, RemoteError, SshRemote, Tool, ToolFound, Tools,
 };
-use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo, DaemonToken, DaemonVersion};
 use helmsmith_test_support::{
     machine_check, no_mise_installed, no_program_looked_up, stop_a_starting_daemon, stop_daemon,
     Captured,

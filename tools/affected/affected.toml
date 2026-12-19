@@ -73,7 +73,7 @@ extra-edges = [
 "web/src/generated/wire.ts" = ["contractgen"]
 
 # daemon track
-"crates/plugin-host/src/commands.rs" = ["helmsmith-client"]
+"crates/plugin-host/src/commands.rs" = ["helmsmith-runtime-ssh"]
 "crates/server/src/api/**" = ["contractgen"]
 "crates/server/src/plugins/embedded/*.toml" = ["helmsmith-app", "helmsmith-plugin-protocol", "helmsmith-server"]
 "crates/server/tests/bin/**" = ["helmsmith-app", "helmsmith-client", "helmsmith-test-support"]
@@ -151,5 +151,5 @@ test = "vocabulary"
 # The copied-daemon timeout test fails when other test executables run
 # beside it, never alone.
 [[solo]]
-package = "helmsmith-client"
+package = "helmsmith-runtime-ssh"
 test = "remote_scripts"

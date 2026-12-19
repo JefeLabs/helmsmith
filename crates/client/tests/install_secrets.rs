@@ -23,11 +23,11 @@ mod common;
 
 use std::sync::Mutex;
 
-use helmsmith_client::remote::{
+use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo, DaemonVersion};
+use helmsmith_runtime_ssh::{
     run_install, Asked, BundleRoots, InstallEvent, InstallKind, Remote, RemoteError, SshRemote,
     Unanswered,
 };
-use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo, DaemonVersion};
 
 use common::{https_on, log_capture, FakeRemote};
 

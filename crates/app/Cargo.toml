@@ -18,6 +18,7 @@ helmsmith-protocol.workspace = true
 chrono.workspace = true
 futures.workspace = true
 helmsmith-client.workspace = true
+helmsmith-runtime-ssh.workspace = true
 # Feedback: the annotated screenshot is drawn and encoded with `image`; `Screenshot` comes from the capture crate.
 image.workspace = true
 helmsmith-capture.workspace = true

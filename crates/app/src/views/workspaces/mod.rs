@@ -146,7 +146,7 @@ use crate::workspaces::{sign_in_folders, Place, RuntimeId, WorkspaceId};
 use check::Panel;
 use daemon_log::{LogPanel, LogState};
 use form::{Part, WorkspaceForm};
-use helmsmith_client::remote::{DaemonLog, InstallKind};
+use helmsmith_runtime_ssh::{DaemonLog, InstallKind};
 use remove::{confirm_remove, Removal};
 
 /// Key context of the page, for its key bindings (Escape closes it, see

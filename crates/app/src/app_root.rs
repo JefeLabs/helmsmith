@@ -108,9 +108,9 @@ use gpui_kit::{
     Subscription, WeakFocusHandle, Window,
 };
 use helmsmith_center_host::{CenterTabHost, HostError};
-use helmsmith_client::remote::{parse_address, BundleRoots, InstallKind, Remote};
 use helmsmith_protocol::agent::Isolation;
 use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_runtime_ssh::{parse_address, BundleRoots, InstallKind, Remote};
 
 use crate::app_state::{AppStateStore, APP_STATE_FILE_NAME};
 use crate::engine::{Engine, OcclusionGuard, OverlayLayer};

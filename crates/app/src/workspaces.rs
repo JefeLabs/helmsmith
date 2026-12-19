@@ -132,8 +132,8 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use helmsmith_client::remote::{parse_address, Destination, HttpsListen, RemoteConfig, RemoteHome};
 use helmsmith_protocol::agent::Isolation;
+use helmsmith_runtime_ssh::{parse_address, Destination, HttpsListen, RemoteConfig, RemoteHome};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;

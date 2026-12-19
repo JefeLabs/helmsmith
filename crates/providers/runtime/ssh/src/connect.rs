@@ -83,8 +83,8 @@ use super::check::{version_order, VersionOrder};
 use super::contract::{DaemonFound, Forward, ForwardReason, Remote, RemoteError, Route};
 use super::pin::{connect_pinned_with, pinned_client_config, PinError};
 use super::relay::{Relay, Upstream};
-use crate::api::Client;
-use crate::error::ClientError;
+use helmsmith_client::Client;
+use helmsmith_client::ClientError;
 use helmsmith_protocol::daemon::Health;
 
 /// How the relay reaches the daemon.

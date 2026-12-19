@@ -15,7 +15,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use helmsmith_client::remote::{
+use helmsmith_runtime_ssh::{
     parse_address, quote, write_tar, Bundle, Destination, InvalidRemote, ReadBundle, RemoteConfig,
     RemoteError, RemoteHome, Route, Script, ShellWord, Ssh, SshFailure,
 };

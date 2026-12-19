@@ -8,7 +8,6 @@ use std::any::Any;
 use std::cmp::Reverse;
 use std::fmt;
 
-use helmsmith_client::remote::PathInUse;
 use helmsmith_protocol::agent::{Agent, AgentProgram, Repo};
 use helmsmith_protocol::daemon::HostInfo;
 use helmsmith_protocol::feedback::FeedbackSettings;
@@ -19,6 +18,7 @@ use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::secrets::SecretsOverview;
 use helmsmith_protocol::sign_ins::SignInsOverview;
+use helmsmith_runtime_ssh::PathInUse;
 
 use super::connection::Connection;
 

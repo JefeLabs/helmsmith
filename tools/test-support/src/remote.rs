@@ -14,12 +14,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use futures::future::BoxFuture;
-use helmsmith_client::remote::{
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
+use helmsmith_runtime_ssh::{
     tar_len, BinFolder, Bundle, CheckReport, DaemonFound, DaemonLog, Destination, Forward,
     HttpsListen, Machine, MachineCheck, ReadBundle, Remote, RemoteConfig, RemoteError, RemoteHome,
     Route, Tool, ToolFound, Tools, FINDER_FIXED_DIRS,
 };
-use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
 use tokio::io::AsyncReadExt;
 use tokio::net::{TcpStream, UnixListener, UnixStream};
 use tokio::sync::watch;

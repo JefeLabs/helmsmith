@@ -21,8 +21,8 @@ use common::ui::allow_link_threads;
 use gpui_kit::TestAppContext;
 use helmsmith_app::views::workspaces::{CANCEL_COPY_ID, DAEMON_QUESTION_CONFIRM_ID};
 use helmsmith_app::workspaces::WorkspaceId;
-use helmsmith_client::remote::DaemonFound;
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
+use helmsmith_runtime_ssh::DaemonFound;
 use helmsmith_test_support::{log_capture, machine_check};
 use serde_json::json;
 

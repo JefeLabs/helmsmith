@@ -10,7 +10,7 @@ use gpui_kit::{
     AnyView, App, AppContext as _, Context, FocusHandle, Focusable as _, KeyBinding, WeakEntity,
     Window,
 };
-use helmsmith_client::remote::{DaemonLog, InstallKind};
+use helmsmith_runtime_ssh::{DaemonLog, InstallKind};
 
 use super::{CloseForm, WorkspaceCard, WorkspacesPage, FORM_KEY_CONTEXT, KEY_CONTEXT};
 use crate::app_root::start_page::{Busy, PageEvent, StartPage, StartPageHandle, StartPageView};

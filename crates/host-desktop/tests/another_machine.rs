@@ -72,12 +72,12 @@ use helmsmith_app::views::workspaces::{
 };
 use helmsmith_app::workspace_vm::{remote_failure_text, DESTINATION_INVALID, LAST_RUNTIME_TEXT};
 use helmsmith_app::workspaces::{Place, RuntimeId, SshRuntime, WorkspaceId, WORKSPACES_FILE};
-use helmsmith_client::remote::{
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
+use helmsmith_runtime_ssh::{
     Asked as RunAsked, BinFolder, BinOthers, DaemonFound, DaemonLog, Destination, InstallEvent,
     InstallKind, MachineCheck, PathInUse, RemoteError, Step, StepNote, Tool, ToolFound, Tools,
     Unanswered,
 };
-use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
 use helmsmith_test_support::machine_check;
 use serde_json::{json, Value};
 

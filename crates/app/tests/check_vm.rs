@@ -15,14 +15,14 @@ use helmsmith_app::check_vm::{
 };
 use helmsmith_app::workspace_vm::{machine_kind_text, remote_failure_text, size_text};
 use helmsmith_app::workspaces::{DataPathChoice, SshRuntime};
-use helmsmith_client::remote::{
-    parse_machine, parse_tools, BinFolder, BinOthers, BundleRoots, DaemonFound, Destination,
-    MachineCheck, RemoteError, Tool, ToolFound, Tools,
-};
 use helmsmith_protocol::daemon::{
     DaemonInfo, DaemonToken, DaemonVersion, Fingerprint, TlsEndpoint,
 };
 use helmsmith_protocol::text;
+use helmsmith_runtime_ssh::{
+    parse_machine, parse_tools, BinFolder, BinOthers, BundleRoots, DaemonFound, Destination,
+    MachineCheck, RemoteError, Tool, ToolFound, Tools,
+};
 use helmsmith_test_support::machine_check;
 
 /// dev@build.example's defaults.
@@ -493,7 +493,7 @@ fn the_edit_clause_follows_only_what_says_edit() {
 fn the_folder_is_said_as_typed_and_as_read() {
     let with = bundles(true);
     let mut runtime = ssh();
-    runtime.home = helmsmith_client::remote::RemoteHome::parse("~/agents-home").unwrap();
+    runtime.home = helmsmith_runtime_ssh::RemoteHome::parse("~/agents-home").unwrap();
     let say = |check: &MachineCheck| {
         check_sections(
             "build box",

@@ -84,12 +84,12 @@ use helmsmith_app::workspaces::{
     WorkspaceId, LIST_READ_ONLY_TEXT, MORE_RUNTIMES_UNREADABLE_TEXT,
 };
 use helmsmith_center_host::{HostCall, RecordingHost};
-use helmsmith_client::remote::{BinFolder, DaemonFound, Destination, RemoteError};
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
 use helmsmith_protocol::intent::{IntentState, Phase};
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::sign_ins::SignInHoldReason;
+use helmsmith_runtime_ssh::{BinFolder, DaemonFound, Destination, RemoteError};
 use helmsmith_test_support::machine_check;
 use helmsmith_theme::state::{AppearanceSettings, SidePaneText};
 use serde_json::{json, Value};
@@ -2506,7 +2506,7 @@ fn a_second_runtime_with_the_same_default_name_must_be_named(cx: &mut TestAppCon
             Place::Ssh(ssh) => {
                 let mut other = ssh.clone();
                 other.port = Some(2223);
-                other.home = helmsmith_client::remote::RemoteHome::parse("~/third").unwrap();
+                other.home = helmsmith_runtime_ssh::RemoteHome::parse("~/third").unwrap();
                 Place::Ssh(other)
             }
             Place::ThisComputer => unreachable!("the first runtime is on another machine"),

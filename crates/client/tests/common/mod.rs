@@ -21,13 +21,13 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use helmsmith_client::remote::{Connected, Connector, RemoteError};
 use helmsmith_client::{ensure_daemon_with, Client, ClientError, EnsureError, SpawnOptions};
 use helmsmith_plugins_tool::pack_fixtures_once;
 use helmsmith_protocol::agent::{AddSourceControl, AgentState, Role};
 use helmsmith_protocol::daemon::Fingerprint;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::VERSION;
+use helmsmith_runtime_ssh::{Connected, Connector, RemoteError};
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::sign::{CertifiedKey, SingleCertAndKey};
 use rustls::ServerConfig;
@@ -460,8 +460,8 @@ impl TlsServer {
 
     /// The upstream a relay reaches this server by, pinned to its
     /// certificate.
-    pub fn upstream(&self) -> helmsmith_client::remote::Upstream {
-        helmsmith_client::remote::Upstream::Tls {
+    pub fn upstream(&self) -> helmsmith_runtime_ssh::Upstream {
+        helmsmith_runtime_ssh::Upstream::Tls {
             host: "127.0.0.1".into(),
             port: self.port,
             fingerprint: self.fingerprint.clone(),

@@ -1,4 +1,4 @@
-//! Nothing the app, its binary (`host-desktop`), the client or a guide says has
+//! Nothing the app, its binary (`host-desktop`), the client, the SSH runtime or a guide says has
 //! a Workspace run somewhere (the design's D3). `docs/superpowers/` is history
 //! and is not read.
 
@@ -143,6 +143,7 @@ fn no_sentence_says_a_workspace_runs_somewhere() {
         "crates/client/src",
         "crates/contracts/providers/src",
         "crates/host-desktop/src",
+        "crates/providers/runtime/ssh/src",
     ] {
         let before = files.len();
         files_under(&root.join(dir), &mut files);

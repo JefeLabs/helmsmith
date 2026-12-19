@@ -6,7 +6,6 @@ mod sign_ins_fixture;
 
 use chrono::{DateTime, Utc};
 use helmsmith_app::model::{Action, Connection, Effect, ShellModel};
-use helmsmith_client::remote::{ForwardReason, PathInUse};
 use helmsmith_protocol::agent::{
     Agent, AgentProgram, AgentState, Effort, Isolation, Repo, SourceControl,
 };
@@ -19,6 +18,7 @@ use helmsmith_protocol::limits::{
 use helmsmith_protocol::palette::AgentColor;
 use helmsmith_protocol::program::{EngineState, ProgramsStatus};
 use helmsmith_protocol::secrets::SecretsOverview;
+use helmsmith_runtime_ssh::{ForwardReason, PathInUse};
 use sign_ins_fixture::{one_row, overview, PRIVATE_VALUES};
 
 fn t(min: u32) -> DateTime<Utc> {

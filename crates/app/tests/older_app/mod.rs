@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr};
 
-use helmsmith_client::remote::{parse_address, Destination, RemoteHome};
+use helmsmith_runtime_ssh::{parse_address, Destination, RemoteHome};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;

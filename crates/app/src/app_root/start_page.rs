@@ -9,8 +9,8 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui_kit::{AnyView, App, Context, FocusHandle, Subscription, WeakEntity, Window};
-use helmsmith_client::remote::{Asked, DaemonLog, InstallKind};
 use helmsmith_protocol::agent::Isolation;
+use helmsmith_runtime_ssh::{Asked, DaemonLog, InstallKind};
 
 use super::AppRoot;
 use crate::check_vm::{CheckState, CheckTarget};

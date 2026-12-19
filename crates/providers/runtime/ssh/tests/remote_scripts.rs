@@ -39,7 +39,7 @@ use std::process::{Command, Stdio};
 use helmsmith_protocol::daemon::DaemonInfo;
 use helmsmith_test_support::warm;
 
-use helmsmith_client::remote::{
+use helmsmith_runtime_ssh::{
     copy_unpack_command, extract_framed, install_stops, new_nonce, parse_activate, parse_check,
     parse_copy, parse_log, parse_machine, parse_start, parse_tools, quote, write_tar, BinFolder,
     BinOthers, Bundle, BundleRoots, DaemonFound, InstallKind, Machine as ParsedMachine,
@@ -5650,7 +5650,7 @@ fn the_tools_places_are_the_finders_in_its_order() {
             "CommandFinder::default().dirs() missing {fixed}: {default_dirs:?}"
         );
     }
-    let commands_src = include_str!("../../plugin-host/src/commands.rs");
+    let commands_src = include_str!("../../../../plugin-host/src/commands.rs");
     for needle in [
         "fn trusted_ancestors(",
         "std::fs::symlink_metadata",
