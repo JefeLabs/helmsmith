@@ -165,7 +165,7 @@ pub struct IsolationGroup {
 }
 
 impl IsolationGroup {
-    pub(super) fn new(
+    pub(crate) fn new(
         services: &ShellServices,
         coordinator: Entity<DefaultsCoordinator>,
         window: &mut Window,

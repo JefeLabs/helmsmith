@@ -37,12 +37,12 @@ use crate::hosts_vm::{
 };
 use crate::link::LinkError;
 use crate::shell_state::{
-    AppearanceState, ConnectionEvent, ConnectionState, HostsState, IntentsState, ShellServices,
-    WorkspaceAgentsState, WorkspaceMeta,
+    AppearanceState, ChromeEvent, ConnectionEvent, ConnectionState, HostsState, IntentsState,
+    ShellServices, WorkspaceAgentsState, WorkspaceMeta,
 };
 use crate::view_models::{
     repo_error_text, repo_matches_sent_path, repo_rows, validate_repo_path_input_in, RepoRowVm,
-    ADD_CHOICES, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT, NO_REPOS_TEXT,
+    SettingsSection, ADD_CHOICES, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT, NO_REPOS_TEXT,
 };
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 use crate::workspace_vm::repo_path_label;
@@ -138,7 +138,7 @@ struct AddCommand {
     cloning: Option<String>,
 }
 
-pub(super) struct RepositoriesSection {
+pub(crate) struct RepositoriesSection {
     appearance: Entity<AppearanceState>,
     agents: Entity<WorkspaceAgentsState>,
     intents: Entity<IntentsState>,
@@ -164,7 +164,7 @@ pub(super) struct RepositoriesSection {
 }
 
 impl RepositoriesSection {
-    pub(super) fn new(
+    pub(crate) fn new(
         services: &ShellServices,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -182,6 +182,16 @@ impl RepositoriesSection {
         sync_focus_handles(&mut add_choice_focus, ADD_CHOICES.len(), cx);
         let subscriptions = vec![
             cx.observe(&appearance, |_, _, cx| cx.notify()),
+            // Settings, Source repositories asked for: the path field takes the focus.
+            cx.subscribe_in(
+                &services.chrome,
+                window,
+                |this, _, event: &ChromeEvent, window, cx| {
+                    if *event == ChromeEvent::FocusSettings(SettingsSection::Repositories) {
+                        this.focus_path_input(window, cx);
+                    }
+                },
+            ),
             cx.observe_in(&agents, window, |this, _, window, cx| {
                 this.notice_late_add(window, cx);
                 cx.notify();

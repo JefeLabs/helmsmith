@@ -7,9 +7,10 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::{AnyElement, AnyView, App, Window};
+use gpui_kit::{AnyElement, AnyView, App, Entity, Render, Subscription, Window};
 use helmsmith_protocol::event::Event;
 use helmsmith_protocol::ids::{AgentId, AlertId, IntentId};
 use helmsmith_protocol::plugin::RecordRef;
@@ -66,11 +67,41 @@ pub type BadgeSource = Box<dyn Fn(&App) -> Option<RailBadge>>;
 pub struct SettingsEntry {
     pub id: &'static str,
     pub title: &'static str,
-    pub view: PaneFactory,
+    pub view: SectionFactory,
 }
 
 /// Makes a feature's view.
 pub type PaneFactory = Box<dyn Fn(&mut Window, &mut App) -> AnyView>;
+
+/// Makes a Settings section's view.
+pub type SectionFactory = Box<dyn Fn(&mut Window, &mut App) -> SectionView>;
+
+/// A Settings section's view, and a way to be told each time it draws
+/// again, which the view's type would otherwise be needed for.
+pub struct SectionView {
+    pub view: AnyView,
+    observe: Rc<Observer>,
+}
+
+/// Calls the function it is given each time one view is notified.
+type Observer = dyn Fn(Box<dyn Fn()>, &mut App) -> Subscription;
+
+impl SectionView {
+    /// The section `entity`.
+    pub fn new<V: Render>(entity: Entity<V>) -> Self {
+        let observed = entity.clone();
+        Self {
+            view: entity.into(),
+            observe: Rc::new(move |on_notify, cx| cx.observe(&observed, move |_, _| on_notify())),
+        }
+    }
+
+    /// Calls `on_notify` each time the section is notified, for as long as
+    /// the returned subscription is kept.
+    pub fn observe(&self, on_notify: impl Fn() + 'static, cx: &mut App) -> Subscription {
+        (self.observe)(Box::new(on_notify), cx)
+    }
+}
 
 /// What a feature puts in a slot for the place [`SlotContext`] describes, or
 /// `None` when it has nothing to add there.

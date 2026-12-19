@@ -190,7 +190,7 @@ pub struct SandboxGroup {
 }
 
 impl SandboxGroup {
-    pub(super) fn new(
+    pub(crate) fn new(
         services: &ShellServices,
         coordinator: Entity<DefaultsCoordinator>,
         window: &mut Window,

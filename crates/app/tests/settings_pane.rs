@@ -347,6 +347,34 @@ fn count_theme_changes(
 // ---- The pane --------------------------------------------------------------
 
 #[gpui_kit::test]
+fn the_sections_are_registered_and_drawn_in_today_s_order(cx: &mut TestAppContext) {
+    let (window, shell, _) = Setup::new().open(cx);
+    let registered: Vec<(&str, &str)> = shell.read_with(cx, |shell, _| {
+        shell
+            .registry()
+            .settings_entries()
+            .iter()
+            .map(|entry| (entry.id, entry.title))
+            .collect()
+    });
+    let today: Vec<(&str, &str)> = SettingsSection::ALL
+        .into_iter()
+        .map(|section| (section.as_str(), section.title()))
+        .collect();
+    assert_eq!(registered, today);
+    with_window(cx, window, |window, _| {
+        let tops: Vec<_> = SettingsSection::ALL
+            .into_iter()
+            .map(|section| window.find(section_header_id(section)).bounds().top())
+            .collect();
+        assert!(
+            tops.windows(2).all(|pair| pair[0] < pair[1]),
+            "the sections run top to bottom in registration order: {tops:?}"
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn the_pane_paints_card_and_shows_both_sections_expanded_with_labeled_controls(
     cx: &mut TestAppContext,
 ) {

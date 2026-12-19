@@ -275,7 +275,7 @@ pub struct SecretsSection {
 impl SecretsSection {
     /// Takes its entities from `services`, among them the sign-ins, which
     /// it reads only when Remove's question opens (it draws none of them).
-    pub(super) fn new(
+    pub(crate) fn new(
         services: &ShellServices,
         fallback_focus: FocusHandle,
         window: &mut Window,

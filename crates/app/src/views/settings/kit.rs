@@ -94,7 +94,7 @@ impl DefaultsControl {
 /// Shared coordinator ensuring at most one `set_agent_defaults` command is in
 /// flight across [`AgentDefaultsSection`](super::agent_defaults::AgentDefaultsSection)
 /// and [`super::limits::LimitsSection`].
-pub(super) struct DefaultsCoordinator {
+pub(crate) struct DefaultsCoordinator {
     intents: Entity<IntentsState>,
     connection: Entity<ConnectionState>,
     slot: CommandSlot<DefaultsControl>,
@@ -103,7 +103,7 @@ pub(super) struct DefaultsCoordinator {
 }
 
 impl DefaultsCoordinator {
-    pub(super) fn new(
+    pub(crate) fn new(
         intents: Entity<IntentsState>,
         connection: Entity<ConnectionState>,
         cx: &mut Context<Self>,

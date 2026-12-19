@@ -94,7 +94,7 @@ use crate::link::{
 use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
-use crate::register::register_all;
+use crate::register::{register_all, SettingsParts};
 use crate::registry::{PaneId, Registry};
 use crate::settings::AppSettingsStore;
 use crate::shell_state::{
@@ -501,7 +501,8 @@ pub const ALERTS_PANE: PaneId = PaneId("alerts");
 pub struct Shell {
     state: Entity<ShellState>,
     services: ShellServices,
-    /// What the features registered: the rail's entries.
+    /// What the features registered: the rail's entries and Settings'
+    /// sections.
     registry: Registry,
     persistence: Option<Arc<PersistenceWorker>>,
     dock: Entity<DockArea>,
@@ -663,8 +664,6 @@ impl Shell {
             )
         });
         let services = state.read(cx).services().clone();
-        let mut registry = Registry::default();
-        register_all(&mut registry, &services);
         services.meta.update(cx, |meta, cx| {
             if let Some(name) = workspace_name {
                 meta.set_workspace_name(name, cx);
@@ -818,8 +817,21 @@ impl Shell {
         }
         let center = cx.new(|cx| CenterPanel::new(services.clone(), window, cx));
         let operations_watch = cx.new(|cx| OperationsWatch::new(services.clone(), cx));
-        let settings =
-            cx.new(|cx| SettingsPane::new(services.clone(), operations_watch.clone(), window, cx));
+        let settings_parts = SettingsParts {
+            operations_watch: operations_watch.clone(),
+            focus: cx.focus_handle(),
+        };
+        let mut registry = Registry::default();
+        register_all(&mut registry, &services, &settings_parts, cx);
+        let settings = cx.new(|cx| {
+            SettingsPane::new(
+                services.clone(),
+                registry.settings_entries(),
+                settings_parts.focus,
+                window,
+                cx,
+            )
+        });
         let intents = cx.new(|cx| IntentsPane::new(services.clone(), window, cx));
         let left_pane = cx.new(|cx| AgentsPane::new(services.clone(), window, cx));
         let feedback = cx.new(|cx| Feedback::new(feedback.unwrap_or_default(), cx));

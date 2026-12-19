@@ -46,15 +46,16 @@ pub fn queue_limit_item_id(limit: Option<u32>) -> ElementId {
     })
 }
 
-/// The groups Agent defaults draws, each made in `SettingsPane::new` and observed by the section.
-pub(super) struct DefaultsGroups {
+/// The groups Agent defaults draws, each made with the section where it is registered and
+/// observed by the section.
+pub(crate) struct DefaultsGroups {
     pub isolation: Entity<IsolationGroup>,
     pub sandbox: Entity<SandboxGroup>,
     pub caps: Entity<OperationCapsGroup>,
     pub programs: Entity<AgentProgramsGroup>,
 }
 
-pub(super) struct AgentDefaultsSection {
+pub(crate) struct AgentDefaultsSection {
     appearance: Entity<AppearanceState>,
     intents: Entity<IntentsState>,
     coordinator: Entity<DefaultsCoordinator>,
@@ -63,7 +64,7 @@ pub(super) struct AgentDefaultsSection {
 }
 
 impl AgentDefaultsSection {
-    pub(super) fn new(
+    pub(crate) fn new(
         appearance: Entity<AppearanceState>,
         intents: Entity<IntentsState>,
         coordinator: Entity<DefaultsCoordinator>,

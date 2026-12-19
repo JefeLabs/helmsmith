@@ -60,7 +60,7 @@ fn limit_group_id(field: LimitField) -> ElementId {
     ElementId::Name(format!("{}-group", field.id()).into())
 }
 
-pub(super) struct LimitsSection {
+pub(crate) struct LimitsSection {
     appearance: Entity<AppearanceState>,
     intents: Entity<IntentsState>,
     connection: Entity<ConnectionState>,
@@ -74,7 +74,7 @@ pub(super) struct LimitsSection {
 }
 
 impl LimitsSection {
-    pub(super) fn new(
+    pub(crate) fn new(
         appearance: Entity<AppearanceState>,
         intents: Entity<IntentsState>,
         connection: Entity<ConnectionState>,

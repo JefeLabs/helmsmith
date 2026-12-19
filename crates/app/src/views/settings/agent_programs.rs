@@ -397,7 +397,7 @@ pub struct AgentProgramsGroup {
 impl AgentProgramsGroup {
     /// Made in `SettingsPane::new`, beside the Isolation group, on the
     /// coordinator every Agent defaults group writes the record through.
-    pub(super) fn new(
+    pub(crate) fn new(
         services: &ShellServices,
         coordinator: Entity<DefaultsCoordinator>,
         _window: &mut Window,

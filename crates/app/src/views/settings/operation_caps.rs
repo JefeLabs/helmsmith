@@ -140,7 +140,7 @@ fn is_in_view(chrome: &ChromeState, cx: &App) -> bool {
         && chrome.settings_section_expanded(SettingsSection::AgentDefaults)
 }
 
-pub(super) struct OperationCapsGroup {
+pub(crate) struct OperationCapsGroup {
     services: ShellServices,
     watch: Entity<OperationsWatch>,
     slot: CommandSlot<Out>,
@@ -153,7 +153,7 @@ pub(super) struct OperationCapsGroup {
 
 impl OperationCapsGroup {
     /// Made in `SettingsPane::new` with the watch it was given and its window.
-    pub(super) fn new(
+    pub(crate) fn new(
         services: &ShellServices,
         watch: Entity<OperationsWatch>,
         window: &mut Window,
