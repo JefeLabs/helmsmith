@@ -109,134 +109,7 @@
           ],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/kernel"
-        }
-      ]
-    },
-    {
-      "name": "helmsmith-plugin-fixture",
-      "manifest_path": "/path/to/repo/plugins/fixture/Cargo.toml",
-      "features": {},
-      "dependencies": [
-        {
-          "name": "helmsmith-plugin-sdk",
-          "rename": null,
-          "kind": null,
-          "features": [],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/contracts/plugin-sdk"
-        }
-      ]
-    },
-    {
-      "name": "helmsmith-plugin-fixture-wasm",
-      "manifest_path": "/path/to/repo/plugins/fixture-wasm/Cargo.toml",
-      "features": {},
-      "dependencies": [
-        {
-          "name": "helmsmith-plugin-fixture",
-          "rename": null,
-          "kind": null,
-          "features": [],
-          "uses_default_features": true,
-          "path": "/path/to/repo/plugins/fixture"
         },
-        {
-          "name": "helmsmith-plugin-sdk",
-          "rename": null,
-          "kind": null,
-          "features": [
-            "wasm-guest"
-          ],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/contracts/plugin-sdk"
-        }
-      ]
-    },
-    {
-      "name": "helmsmith-plugin-fixture-wasm-fs",
-      "manifest_path": "/path/to/repo/plugins/fixture-wasm-fs/Cargo.toml",
-      "features": {},
-      "dependencies": [
-        {
-          "name": "helmsmith-plugin-sdk",
-          "rename": null,
-          "kind": null,
-          "features": [
-            "wasm-guest"
-          ],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/contracts/plugin-sdk"
-        }
-      ]
-    },
-    {
-      "name": "helmsmith-plugin-github",
-      "manifest_path": "/path/to/repo/plugins/github/Cargo.toml",
-      "features": {},
-      "dependencies": [
-        {
-          "name": "helmsmith-plugin-sdk",
-          "rename": null,
-          "kind": null,
-          "features": [],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/contracts/plugin-sdk"
-        },
-        {
-          "name": "helmsmith-plugin-protocol",
-          "rename": null,
-          "kind": "dev",
-          "features": [],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/contracts/plugin-protocol"
-        }
-      ]
-    },
-    {
-      "name": "helmsmith-plugin-github-wasm",
-      "manifest_path": "/path/to/repo/plugins/github-wasm/Cargo.toml",
-      "features": {},
-      "dependencies": [
-        {
-          "name": "helmsmith-plugin-github",
-          "rename": null,
-          "kind": null,
-          "features": [],
-          "uses_default_features": true,
-          "path": "/path/to/repo/plugins/github"
-        },
-        {
-          "name": "helmsmith-plugin-sdk",
-          "rename": null,
-          "kind": null,
-          "features": [
-            "wasm-guest"
-          ],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/contracts/plugin-sdk"
-        }
-      ]
-    },
-    {
-      "name": "helmsmith-plugin-workbrokr",
-      "manifest_path": "/path/to/repo/plugins/workbrokr/Cargo.toml",
-      "features": {},
-      "dependencies": [
-        {
-          "name": "helmsmith-plugin-protocol",
-          "rename": null,
-          "kind": "dev",
-          "features": [],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/contracts/plugin-protocol"
-        }
-      ]
-    },
-    {
-      "name": "affected",
-      "manifest_path": "/path/to/repo/tools/affected/Cargo.toml",
-      "features": {},
-      "dependencies": [
         {
           "name": "helmsmith-test-support",
           "rename": null,
@@ -397,6 +270,21 @@
       ]
     },
     {
+      "name": "helmsmith-plugin-fixture",
+      "manifest_path": "/path/to/repo/plugins/fixture/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-plugin-sdk",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/plugin-sdk"
+        }
+      ]
+    },
+    {
       "name": "helmsmith-plugins-tool",
       "manifest_path": "/path/to/repo/tools/plugins/Cargo.toml",
       "features": {},
@@ -408,6 +296,126 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/contracts/plugin-protocol"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-plugin-fixture-wasm",
+      "manifest_path": "/path/to/repo/plugins/fixture-wasm/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-plugin-fixture",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/plugins/fixture"
+        },
+        {
+          "name": "helmsmith-plugin-sdk",
+          "rename": null,
+          "kind": null,
+          "features": [
+            "wasm-guest"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/plugin-sdk"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-plugin-fixture-wasm-fs",
+      "manifest_path": "/path/to/repo/plugins/fixture-wasm-fs/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-plugin-sdk",
+          "rename": null,
+          "kind": null,
+          "features": [
+            "wasm-guest"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/plugin-sdk"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-plugin-github",
+      "manifest_path": "/path/to/repo/plugins/github/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-plugin-sdk",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/plugin-sdk"
+        },
+        {
+          "name": "helmsmith-plugin-protocol",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/plugin-protocol"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-plugin-github-wasm",
+      "manifest_path": "/path/to/repo/plugins/github-wasm/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-plugin-github",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/plugins/github"
+        },
+        {
+          "name": "helmsmith-plugin-sdk",
+          "rename": null,
+          "kind": null,
+          "features": [
+            "wasm-guest"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/plugin-sdk"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-plugin-workbrokr",
+      "manifest_path": "/path/to/repo/plugins/workbrokr/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-plugin-protocol",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/plugin-protocol"
+        }
+      ]
+    },
+    {
+      "name": "affected",
+      "manifest_path": "/path/to/repo/tools/affected/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-test-support",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/tools/test-support"
         }
       ]
     },
