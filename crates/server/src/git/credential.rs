@@ -4,15 +4,13 @@
 
 use std::time::Duration;
 
+use crate::sandbox::CREDENTIAL_HELPER;
+
 /// The variable that carries a git token to git, by name: into a one-shot container, or to
 /// the daemon's own clone.
 pub const TOKEN_VAR: &str = "SMITHAGENTS_GIT_TOKEN";
 /// The variable that carries the user name given with it.
 pub const USER_VAR: &str = "SMITHAGENTS_GIT_USER";
-/// A git credential helper, given as an argument. It holds no secret: it reads
-/// [`USER_VAR`] and [`TOKEN_VAR`] from git's environment, and answers only `get`, so it
-/// stores nothing git tells it.
-pub const CREDENTIAL_HELPER: &str = r#"!f() { test "$1" = get || exit 0; echo "username=$SMITHAGENTS_GIT_USER"; echo "password=$SMITHAGENTS_GIT_TOKEN"; }; f"#;
 /// The time a clone has.
 pub const CLONE_TIMEOUT: Duration = Duration::from_secs(600);
 

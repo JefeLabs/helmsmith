@@ -63,11 +63,11 @@ use helmsmith_server::sandbox::machine::Machine;
 use helmsmith_server::sandbox::routes::RouteTable;
 use helmsmith_server::sandbox::service::{
     could_not_be_checked, does_not_guard, not_provided, sweep_sandboxes_at_start, turned_off,
-    SandboxConfig, SandboxService, SANDBOX_CHECK_FOR,
+    SandboxConfig, SandboxService,
 };
 use helmsmith_server::sandbox::{
     RecordEntry, SandboxAdapters, SandboxCode, SandboxRefusal, SandboxRun, SandboxedAgent,
-    ToolAnswer, ToolRecord,
+    ToolAnswer, ToolRecord, SANDBOX_CHECK_FOR,
 };
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, SecretsService};
 use helmsmith_server::service::{

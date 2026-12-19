@@ -15,7 +15,6 @@ pub mod settings;
 pub mod strands_box;
 
 pub use contract::*;
-pub use lookup::NO_SANDBOX_LOOKUP;
 pub use service::SandboxService;
 
 use std::collections::BTreeMap;

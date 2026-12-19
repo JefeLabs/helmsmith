@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 
 use super::guard::REMOVE_TIMEOUT;
-use crate::git::CREDENTIAL_HELPER;
+use crate::sandbox::CREDENTIAL_HELPER;
 
 /// Where a container's work is: its volume `sa-<id12>-work` is mounted here.
 pub const WORK_DIR: &str = "/work";

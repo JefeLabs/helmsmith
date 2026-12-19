@@ -37,7 +37,7 @@ use helmsmith_server::engine::container::{
 use helmsmith_server::engine::lookup::EngineLookup;
 use helmsmith_server::engine::{sweep_at_start, ContainerEngine, Swept};
 use helmsmith_server::events::{DeltaHub, EventBus};
-use helmsmith_server::git::{helper_config, CREDENTIAL_HELPER};
+use helmsmith_server::git::helper_config;
 use helmsmith_server::harness::programs::Programs;
 use helmsmith_server::harness::{Harness, TurnSignal};
 use helmsmith_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
@@ -45,6 +45,7 @@ use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
 use helmsmith_server::programs::{ProgramService, Use};
 use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::sandbox::CREDENTIAL_HELPER;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, HeldGit};
 use helmsmith_server::service::{
     env_collision, AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,

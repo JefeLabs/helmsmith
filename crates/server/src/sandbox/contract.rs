@@ -19,6 +19,21 @@ use crate::secrets::AgentEnv;
 /// How long a stop waits between TERM and KILL for a sandbox tool by default (box's).
 pub const SANDBOX_STOP_GRACE: Duration = Duration::from_secs(10);
 
+/// How long a tool's check may take before it is held as `unknown`.
+pub const SANDBOX_CHECK_FOR: Duration = Duration::from_secs(10);
+
+/// The environment variable that, when exactly `1`, keeps the daemon from
+/// finding a sandbox tool anywhere but where a flag gives it. Exactly `1`
+/// guards: unset, empty, `0` and anything else do not. The repository's
+/// `.cargo/config.toml` sets it to `1` for every program cargo runs, as it
+/// does the plugins' `NO_PROGRAM_LOOKUP`. Under it only a flag counts.
+pub const NO_SANDBOX_LOOKUP: &str = "SMITHAGENTS_NO_SANDBOX_LOOKUP";
+
+/// A git credential helper, given as an argument. It holds no secret: it reads
+/// the git variables `USER_VAR` and `TOKEN_VAR` from git's environment, and answers
+/// only `get`, so it stores nothing git tells it.
+pub const CREDENTIAL_HELPER: &str = r#"!f() { test "$1" = get || exit 0; echo "username=$SMITHAGENTS_GIT_USER"; echo "password=$SMITHAGENTS_GIT_TOKEN"; }; f"#;
+
 /// The daemon's code for one tool. `Send + Sync`; one per kind, shared by every agent.
 #[async_trait]
 pub trait SandboxAdapter: Send + Sync {

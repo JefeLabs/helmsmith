@@ -19,12 +19,11 @@ use tokio::time::Instant;
 
 use super::lookup::{SandboxFile, SandboxLookup};
 use super::machine::Machine;
-use super::{SandboxAdapter, SandboxAdapters, SandboxCode, SandboxRefusal, ToolAnswer};
+use super::{
+    SandboxAdapter, SandboxAdapters, SandboxCode, SandboxRefusal, ToolAnswer, SANDBOX_CHECK_FOR,
+};
 use crate::plugins::{IsolationProvider, PluginManager};
 use crate::store::Store;
-
-/// How long a tool's check may take before it is held as `unknown`.
-pub const SANDBOX_CHECK_FOR: Duration = Duration::from_secs(10);
 
 /// How long a tool's start sweep may take before it is dropped.
 pub const SANDBOX_SWEEP_FOR: Duration = Duration::from_secs(120);
