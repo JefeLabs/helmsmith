@@ -24,6 +24,7 @@ members = [
 
     # daemon track
     "crates/plugin-host",
+    "crates/providers/agent/claude",
     "crates/providers/agent/run",
     "crates/server",
     "crates/smithagentsd",
@@ -163,6 +164,7 @@ helmsmith-protocol = { path = "crates/protocol" }
 helmsmith-test-support = { path = "tools/test-support" }
 
 # daemon track
+helmsmith-agent-claude = { path = "crates/providers/agent/claude" }
 helmsmith-agent-run = { path = "crates/providers/agent/run" }
 helmsmith-plugin-host = { path = "crates/plugin-host" }
 helmsmith-server = { path = "crates/server" }

@@ -1,6 +1,7 @@
 //! A tool call's rules: its input and its result, its title, kind and
 //! output, and the diffs of a call that edits files.
 
+use helmsmith_contracts::agent::PartEvent;
 use helmsmith_protocol::parts::{
     ContentBlock, Diff, FilePatch, Location, SubAgent, ToolCall, ToolCallContent, ToolCallMeta,
     ToolKind, ToolStatus,
@@ -8,7 +9,6 @@ use helmsmith_protocol::parts::{
 use serde_json::{Map, Value};
 
 use super::{str_at, Cards};
-use crate::harness::PartEvent;
 
 /// The tools whose calls make no card: one finds a tool, the others keep
 /// the to-do list or propose the plan, which are parts of their own.
@@ -488,6 +488,7 @@ fn edited(original: &str, old: &str, new: &str, all: bool) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use helmsmith_contracts::agent::HarnessEvent;
     use helmsmith_protocol::parts::ToolKind::{Edit, Execute, Read};
     use helmsmith_protocol::parts::ToolStatus::{Completed, Failed, InProgress, Pending};
     use helmsmith_protocol::parts::{
@@ -497,7 +498,6 @@ mod tests {
 
     use super::super::tests::{cards_of, cards_of_lines, last_call_by_id, lines_of, tool_calls};
     use super::*;
-    use crate::harness::HarnessEvent;
 
     fn ids(calls: &[ToolCall]) -> Vec<String> {
         calls.iter().map(|call| call.tool_call_id.clone()).collect()
@@ -1118,9 +1118,9 @@ mod tests {
 
     #[test]
     fn a_mapper_made_patch_keeps_its_lines_and_counts_when_masked() {
-        use helmsmith_plugin_host::Secret;
-
-        use crate::secrets::{AgentEnv, Masker};
+        use helmsmith_contracts::secret::agent_env::AgentEnv;
+        use helmsmith_contracts::secret::Secret;
+        use helmsmith_kernel::mask::Masker;
 
         // made-up values that the recorded patches hold: a folder in each path, a hunk's line
         let masker = Masker::new(&AgentEnv::new(vec![

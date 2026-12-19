@@ -3,11 +3,9 @@
 pub mod agy;
 pub(crate) mod agy_parser;
 pub mod agy_usage;
-pub mod claude;
-pub mod claude_cards;
-pub mod claude_parser;
 pub mod programs;
 
+pub use helmsmith_agent_claude::{claude, claude_cards, claude_parser};
 #[cfg(feature = "test-util")]
 pub use helmsmith_agent_run::fake;
 pub(crate) use helmsmith_agent_run::run;

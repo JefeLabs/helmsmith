@@ -1,0 +1,30 @@
+[package]
+name = "helmsmith-agent-claude"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Claude Code's harness: its command lines, the parser of its lines and its
+# cards. This crate depends on the protocol, the contracts, the kernel and the
+# agent programs' shared runner only, never on a feature or another provider.
+[dependencies]
+helmsmith-agent-run.workspace = true
+helmsmith-contracts.workspace = true
+helmsmith-kernel.workspace = true
+helmsmith-protocol.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+futures.workspace = true
+semver.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# The test sandbox adapter, for a sandboxed turn's command line.
+helmsmith-contracts = { workspace = true, features = ["test-util"] }

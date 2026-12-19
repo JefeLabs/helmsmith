@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
+use helmsmith_contracts::agent::{HarnessEvent, PartEvent, TodoChange};
 use helmsmith_protocol::agent::TurnMode;
 use helmsmith_protocol::parts::{
     EntryMeta, EntryStatus, FoldMeta, LinkMeta, LinkType, PlanEntry, PlanForm, PlanPart, Priority,
@@ -17,7 +18,6 @@ use helmsmith_protocol::parts::{
 };
 use serde_json::Value;
 
-use super::{HarnessEvent, PartEvent, TodoChange};
 use tools::{begun, makes_card, tool_call};
 
 mod tools;
@@ -677,6 +677,8 @@ fn is_markdown(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use helmsmith_agent_run::run::RunParser;
+    use helmsmith_contracts::agent::TodoChange;
     use helmsmith_protocol::parts::EntryStatus::{Completed, InProgress};
     use helmsmith_protocol::parts::{
         EntryStatus, PlanPart, Priority, ResourceLink, ToolCallContent, ToolStatus,
@@ -684,13 +686,14 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::*;
-    use crate::harness::claude::ClaudeLines;
-    use crate::harness::run::RunParser;
-    use crate::harness::TodoChange;
+    use crate::claude::ClaudeLines;
 
     /// The text of the fixture `name`.
     fn fixture(name: &str) -> String {
-        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        let path = format!(
+            "{}/../../../server/tests/fixtures/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
         std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{name}: {e}"))
     }
 

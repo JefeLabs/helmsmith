@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+helmsmith-agent-claude.workspace = true
 helmsmith-agent-run.workspace = true
 helmsmith-contracts.workspace = true
 helmsmith-kernel.workspace = true

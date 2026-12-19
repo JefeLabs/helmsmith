@@ -2,11 +2,10 @@
 //! --include-partial-messages` lines.
 
 use chrono::{DateTime, Utc};
+use helmsmith_agent_run::structured::usage_of;
+use helmsmith_contracts::agent::{HarnessEvent, KeySource, Refusal, SignInReading};
 use helmsmith_protocol::limits::{PlanStatus, RateLimitReading};
 use serde_json::Value;
-
-use super::structured::usage_of;
-use super::{HarnessEvent, KeySource, Refusal, SignInReading};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ParseError {
@@ -684,7 +683,7 @@ mod tests {
 
     #[test]
     fn tool_use_fixture_keeps_text_blocks_and_tool_call_in_order() {
-        let raw = include_str!("../../tests/fixtures/claude_stream_tool_use.jsonl");
+        let raw = include_str!("../../../../server/tests/fixtures/claude_stream_tool_use.jsonl");
         let events: Vec<HarnessEvent> = raw
             .lines()
             .flat_map(|l| parse_events(l).expect("fixture line parses"))
@@ -723,7 +722,7 @@ mod tests {
 
     #[test]
     fn fixture_parses_to_started_then_text_then_completed() {
-        let raw = include_str!("../../tests/fixtures/claude_stream_hello.jsonl");
+        let raw = include_str!("../../../../server/tests/fixtures/claude_stream_hello.jsonl");
         let events: Vec<HarnessEvent> = raw
             .lines()
             .filter(|l| !l.trim().is_empty())
@@ -911,7 +910,7 @@ mod tests {
     #[test]
     fn a_turn_with_no_sign_in_is_a_refusal() {
         let events = events_of(include_str!(
-            "../../tests/fixtures/claude_stream_not_signed_in.jsonl"
+            "../../../../server/tests/fixtures/claude_stream_not_signed_in.jsonl"
         ));
         assert!(
             matches!(
@@ -957,7 +956,7 @@ mod tests {
     #[test]
     fn the_auth_failed_fixture_parses_to_a_refusal_and_a_failed_completion() {
         let events = events_of(include_str!(
-            "../../tests/fixtures/claude_stream_auth_failed.jsonl"
+            "../../../../server/tests/fixtures/claude_stream_auth_failed.jsonl"
         ));
         assert!(
             matches!(

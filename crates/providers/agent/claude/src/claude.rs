@@ -3,7 +3,7 @@
 //! It holds what is Claude Code's own: its command lines (a turn's, one for
 //! each mode, and a structured run's), the parser of its lines and what a
 //! refused option means. The process itself (starting it, reading it, the
-//! tail of its stderr, ending it) is [`super::run`]'s.
+//! tail of its stderr, ending it) is [`helmsmith_agent_run::run`]'s.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -12,6 +12,21 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use futures::StreamExt;
+use helmsmith_agent_run::run::{self, RunParser, RunShape};
+use helmsmith_agent_run::structured::parse_cli_result;
+use helmsmith_contracts::agent::ContainerRun;
+use helmsmith_contracts::agent::{
+    names_of, Harness, HarnessError, HarnessEvent, ProgramBinding, ProgramRun, StructuredRequest,
+    StructuredResult, TurnPlace, TurnRequest, STDERR_TAIL,
+};
+use helmsmith_contracts::isolation::container::{self, turn_args, ContainerNames};
+use helmsmith_contracts::isolation::guard::{guarded, ContainerGuard};
+use helmsmith_contracts::isolation::SandboxRun;
+use helmsmith_contracts::secret::agent_env::AgentEnv;
+use helmsmith_kernel::child_env::{
+    colliding_name, container_env, set_agent_env_from, set_engine_env_with, set_sandbox_env,
+};
+use helmsmith_kernel::process;
 use helmsmith_protocol::agent::{is_model_name, AgentProgram, Effort, TurnMode};
 use helmsmith_protocol::secrets::{ProgramSignIn, SignInRules, CLAUDE_CODE_SIGN_IN};
 use serde_json::Value;
@@ -19,21 +34,6 @@ use tokio::process::{Child, Command};
 
 use super::claude_cards::{Cards, TurnFacts};
 use super::claude_parser::{parse_value, ParseError};
-use super::run::{self, RunParser, RunShape};
-use super::structured::parse_cli_result;
-use super::ContainerRun;
-use super::{
-    names_of, Harness, HarnessError, HarnessEvent, ProgramBinding, ProgramRun, StructuredRequest,
-    StructuredResult, TurnPlace, TurnRequest, STDERR_TAIL,
-};
-use crate::child_env::{
-    colliding_name, container_env, set_agent_env_from, set_engine_env_with, set_sandbox_env,
-};
-use crate::engine::container::{self, turn_args, ContainerNames};
-use crate::engine::guard::{guarded, ContainerGuard};
-use crate::process;
-use crate::sandbox::SandboxRun;
-use crate::secrets::AgentEnv;
 
 /// Claude Code's sign-in rule alone, from the built constant: what
 /// [`ClaudeCodeHarness::new`] is given, for the tests that make a harness by
@@ -725,11 +725,11 @@ impl Harness for ClaudeCodeHarness {
 mod tests {
     use std::time::Duration;
 
+    use helmsmith_contracts::agent::TurnCopies;
     use helmsmith_protocol::sandbox::SandboxKind;
     use semver::Version;
 
     use super::*;
-    use crate::harness::TurnCopies;
 
     fn structured(model: Option<&str>) -> StructuredRequest {
         StructuredRequest {
@@ -1144,7 +1144,7 @@ mod tests {
     fn claude_is_given_the_agent_s_environment() {
         use std::ffi::OsStr;
 
-        use helmsmith_plugin_host::Secret;
+        use helmsmith_contracts::secret::Secret;
 
         // The real path, through `std::env::vars_os()`. It changes nothing
         // and looks only at the names it chose: `PATH`, which cargo runs
@@ -1182,7 +1182,7 @@ mod tests {
         use std::collections::HashMap;
         use std::ffi::{OsStr, OsString};
 
-        use helmsmith_plugin_host::Secret;
+        use helmsmith_contracts::secret::Secret;
 
         // A daemon's environment of the test's own (every value made up):
         // the process's environment is neither read nor changed. A turn and
@@ -1209,7 +1209,7 @@ mod tests {
         let want: HashMap<&OsStr, Option<&OsStr>> = [
             ("PATH", "/usr/bin"),
             ("CLAUDE_CODE_OAUTH_TOKEN", "assigned-5ecret"),
-            crate::child_env::NO_MISE_INSTALL_ON_RUN,
+            helmsmith_kernel::child_env::NO_MISE_INSTALL_ON_RUN,
         ]
         .into_iter()
         .map(|(k, v)| (OsStr::new(k), Some(OsStr::new(v))))
@@ -1225,19 +1225,19 @@ mod tests {
         .unwrap()
     }
 
-    fn container_run() -> crate::harness::ContainerRun {
-        crate::harness::ContainerRun {
+    fn container_run() -> helmsmith_contracts::agent::ContainerRun {
+        helmsmith_contracts::agent::ContainerRun {
             file: PathBuf::from("/path/to/docker"),
             image: "smithagents-agent:1".into(),
-            labels: crate::engine::container::Labels {
+            labels: helmsmith_contracts::isolation::container::Labels {
                 home: "0123456789abcdef".into(),
                 agent: "1a2b3c4d-5e6f-4a8b-9c0d-112233445566".parse().unwrap(),
             },
-            limits: crate::engine::container::Limits {
+            limits: helmsmith_contracts::isolation::container::Limits {
                 memory_mb: 4096,
                 cpus: 2.0,
             },
-            in_flight: crate::engine::container::InFlight::default(),
+            in_flight: helmsmith_contracts::isolation::container::InFlight::default(),
             remove: remove_nothing,
         }
     }
@@ -1250,7 +1250,7 @@ mod tests {
     fn given(vars: &[(&str, &str)]) -> AgentEnv {
         AgentEnv::new(
             vars.iter()
-                .map(|&(k, v)| (k.to_owned(), helmsmith_plugin_host::Secret::new(v)))
+                .map(|&(k, v)| (k.to_owned(), helmsmith_contracts::secret::Secret::new(v)))
                 .collect(),
         )
     }
@@ -1448,8 +1448,8 @@ mod tests {
     /// A sandboxed turn's place of `kind`, its run built as `sandbox_place`
     /// builds it: `made_with: None`.
     fn sandbox_place(kind: SandboxKind) -> TurnPlace {
-        use crate::sandbox::fake::FakeSandbox;
-        use crate::sandbox::{SandboxRun, SandboxedAgent};
+        use helmsmith_contracts::isolation::fake::FakeSandbox;
+        use helmsmith_contracts::isolation::{SandboxRun, SandboxedAgent};
         use helmsmith_protocol::agent::Isolation;
         use helmsmith_protocol::ids::AgentId;
         use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy};
@@ -1475,7 +1475,7 @@ mod tests {
                 copy_grants: Vec::new(),
             },
             adapter: Arc::new(FakeSandbox::new()),
-            routes: crate::sandbox::routes::RouteTable::default(),
+            routes: helmsmith_contracts::isolation::routes::RouteTable::default(),
             env: AgentEnv::default(),
             run_id: OnceLock::new(),
         }))
