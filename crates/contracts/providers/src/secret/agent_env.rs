@@ -11,23 +11,23 @@
 use std::fmt;
 
 use async_trait::async_trait;
-use helmsmith_contracts::secret::Secret;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::secrets::SecretOrigin;
 
-use crate::harness::TurnSignal;
+use super::Secret;
+use crate::agent::TurnSignal;
 
 /// The route's sentence for a variable's name that is one of the daemon's
 /// ([`CommandDecl::is_reserved_env_name`](helmsmith_plugin_protocol::CommandDecl::is_reserved_env_name)).
-pub(crate) const RESERVED_VARIABLE: &str = "The names SMITHAGENTS_*, LD_*, DYLD_*, PATH and HOME \
+pub const RESERVED_VARIABLE: &str = "The names SMITHAGENTS_*, LD_*, DYLD_*, PATH and HOME \
                                             are the daemon's: an agent's variable cannot have one.";
 /// The route's sentence for a new variable beyond the 64 `[agent_env]` holds.
-pub(crate) const TOO_MANY_VARIABLES: &str = "This daemon's agents are given at most 64 variables.";
+pub const TOO_MANY_VARIABLES: &str = "This daemon's agents are given at most 64 variables.";
 
 /// The warning of a variable whose `env` pointer reads a variable every
 /// agent inherits ([`pointer_warning`]): fixed, and naming nothing. It is
 /// for the overview and the `PUT`'s answer; nothing logs it.
-pub(crate) const INHERITED_POINTER: &str = "Agents of every daemon started from the same \
+pub const INHERITED_POINTER: &str = "Agents of every daemon started from the same \
                                             environment can read the variable this points at. \
                                             Point at a variable named SMITHAGENTS_SECRET_…, a \
                                             command or a provider.";
@@ -40,7 +40,7 @@ const NOT_INHERITED: &str = "SMITHAGENTS_SECRET_";
 /// variable agents inherit, one not named `SMITHAGENTS_SECRET_…`, unless it
 /// is `name` itself (`ANTHROPIC_BASE_URL = { env = "ANTHROPIC_BASE_URL" }`
 /// sets again what agents inherit anyway); else none.
-pub(crate) fn pointer_warning(name: &str, origin: &SecretOrigin) -> Option<String> {
+pub fn pointer_warning(name: &str, origin: &SecretOrigin) -> Option<String> {
     match origin {
         SecretOrigin::Env { name: read } if !read.starts_with(NOT_INHERITED) && read != name => {
             Some(INHERITED_POINTER.to_owned())
@@ -57,7 +57,7 @@ pub(crate) fn pointer_warning(name: &str, origin: &SecretOrigin) -> Option<Strin
 /// How every sentence of the agent's environment begins, and the line the
 /// daemon's log gives while the file cannot be used; alone, what the agent
 /// service's log gives for a message refused for it.
-pub(crate) const COULD_NOT: &str = "the agent's environment could not be put together";
+pub const COULD_NOT: &str = "the agent's environment could not be put together";
 /// Where the owner sees what to fix.
 const SEE: &str = "See Settings, Secrets.";
 
@@ -104,7 +104,7 @@ impl AgentEnv {
 
     /// Each name and its value, sorted by name: for the builder of an
     /// agent's process, which alone takes a value's text.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, &Secret)> {
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Secret)> {
         self.vars.iter().map(|(name, value)| (name.as_str(), value))
     }
 
@@ -172,7 +172,7 @@ impl EnvRefusal {
 }
 
 /// Where the agent's environment comes from: the daemon's secrets service
-/// ([`SecretsService`](super::SecretsService)), the sign-in service over it,
+/// (the server's `SecretsService`), the sign-in service over it,
 /// or a test's own.
 ///
 /// What a source answers is everything an agent's process is given beyond
@@ -358,17 +358,17 @@ impl fmt::Debug for HeldGit {
 /// How the push credential's sentence begins, and alone what the log says of
 /// a refusal for it (never [`COULD_NOT`]'s words: they send the owner to
 /// `[agent_env]`).
-pub(crate) const PUSH_CREDENTIAL_COULD_NOT: &str = "the push credential could not be put together";
+pub const PUSH_CREDENTIAL_COULD_NOT: &str = "the push credential could not be put together";
 
 /// `the push credential could not be put together: container_git.token
 /// (SENTENCE). See Settings, Secrets.`
-pub(crate) fn push_credential_unresolved(sentence: &str) -> String {
+pub fn push_credential_unresolved(sentence: &str) -> String {
     format!("{PUSH_CREDENTIAL_COULD_NOT}: container_git.token ({sentence}). {SEE}")
 }
 
 /// The sentence for the variables of `failed` that did not resolve, each
 /// with its own sentence: one `NAME (SENTENCE)` each, sorted by name.
-pub(crate) fn unresolved(mut failed: Vec<(String, String)>) -> String {
+pub fn unresolved(mut failed: Vec<(String, String)>) -> String {
     failed.sort();
     let each: Vec<String> = failed
         .iter()
@@ -379,7 +379,7 @@ pub(crate) fn unresolved(mut failed: Vec<(String, String)>) -> String {
 
 /// The sentence while the file cannot be used, from the file's own
 /// (`secrets.toml cannot be used: REASON`).
-pub(crate) fn file_unusable(sentence: &str) -> String {
+pub fn file_unusable(sentence: &str) -> String {
     format!("{COULD_NOT}: {sentence}. {SEE}")
 }
 
@@ -407,7 +407,7 @@ impl EnvFailure {
 
 /// What the daemon's log says while the file cannot be used, from what it
 /// says of the file (`secrets.toml cannot be used: CLASS`).
-pub(crate) fn file_unusable_logged(logged: &str) -> String {
+pub fn file_unusable_logged(logged: &str) -> String {
     format!("{COULD_NOT}: {logged}")
 }
 

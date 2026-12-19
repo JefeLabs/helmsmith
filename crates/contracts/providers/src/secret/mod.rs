@@ -1,6 +1,8 @@
 //! A secret's value and the source the host asks for one. A plugin names a
 //! secret; only the host sees its value.
 
+pub mod agent_env;
+
 use std::fmt;
 
 use async_trait::async_trait;

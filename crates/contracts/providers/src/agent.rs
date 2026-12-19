@@ -19,10 +19,10 @@ use helmsmith_protocol::parts::{EntryStatus, PlanEntry, PlanPart, ResourceLink, 
 use helmsmith_protocol::sandbox::SandboxKind;
 use helmsmith_protocol::secrets::SignInRules;
 
-use crate::engine::container::{InFlight, Labels, Limits};
-use crate::engine::guard::Remove;
-use crate::sandbox::SandboxRun;
-use crate::secrets::AgentEnv;
+use crate::isolation::container::{InFlight, Labels, Limits};
+use crate::isolation::guard::Remove;
+use crate::isolation::SandboxRun;
+use crate::secret::agent_env::AgentEnv;
 
 /// Everything needed to run a single turn. Its `Debug` shows the names of
 /// `env`, never a value.
@@ -362,7 +362,7 @@ pub enum HarnessError {
         option: &'static str,
     },
     /// The program cannot run here now: which one, and the sentence that says
-    /// why ([`crate::programs::Unusable`]'s). Its `Display` is the sentence,
+    /// why (the server's `programs::Unusable`'s). Its `Display` is the sentence,
     /// for a turn's message and a pass's; a log takes the program's name and
     /// the class only, since the sentence of a flag's file that is gone names
     /// that file.
@@ -391,7 +391,7 @@ pub enum HarnessError {
 /// program, is given no structured run by `Programs`.
 ///
 /// What real runs showed, and what nobody has tried. Real runs of Claude
-/// Code 2.1.332 under [`claude`](super::claude)'s structured command line showed: a read
+/// Code 2.1.332 under the server's `harness::claude`'s structured command line showed: a read
 /// outside the working folder is refused at once (a file outside it, a
 /// search of a folder outside it, and a plain file of the program's own
 /// configuration folder); the run ends by itself with its structured
@@ -439,7 +439,7 @@ pub trait Harness: Send + Sync {
 }
 
 /// The names of fixed variables, for a `Debug` that never prints a value.
-pub(crate) fn names_of(fixed: &[(String, String)]) -> Vec<&str> {
+pub fn names_of(fixed: &[(String, String)]) -> Vec<&str> {
     fixed.iter().map(|(name, _)| name.as_str()).collect()
 }
 
@@ -542,7 +542,7 @@ impl ModelNotes {
 /// `debug` after, so a stored value that stays does not warn at every turn;
 /// a different one warns again. Only a hash of the text is kept, never the
 /// text, and the table is emptied when it holds 64.
-pub(crate) fn read_model(model: Option<String>, what: &str, notes: &ModelNotes) -> Option<String> {
+pub fn read_model(model: Option<String>, what: &str, notes: &ModelNotes) -> Option<String> {
     let model = model?;
     if is_model_name(&model) {
         return Some(model);
@@ -559,7 +559,7 @@ pub(crate) fn read_model(model: Option<String>, what: &str, notes: &ModelNotes) 
 /// the masker looks for it with the mark of a cut after it (the runner's
 /// `tail_of`). A harness that puts a cut tail in a failure of its own uses
 /// these words and the mark too, or its cut is not known to the masker.
-pub(crate) const STDERR_TAIL: &str = "; stderr: ";
+pub const STDERR_TAIL: &str = "; stderr: ";
 
 /// The sentence for a program that does not run in a container.
 pub fn program_unsupported(program: AgentProgram) -> String {

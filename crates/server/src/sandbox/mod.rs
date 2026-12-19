@@ -1,20 +1,16 @@
 //! The sandbox a guarded agent runs in: the settings that choose and
 //! configure it, and the seam each sandbox tool's code plugs into.
 
-mod contract;
 pub mod docker_sandboxes;
-#[cfg(any(test, feature = "test-util"))]
-pub mod fake;
 pub mod lookup;
 pub mod machine;
-pub mod record;
 pub mod record_store;
-pub mod routes;
 pub mod service;
 pub mod settings;
 pub mod strands_box;
 
-pub use contract::*;
+// The seam itself, with `record`, `routes` and (for tests) `fake`.
+pub use helmsmith_contracts::isolation::*;
 pub use service::SandboxService;
 
 use std::collections::BTreeMap;

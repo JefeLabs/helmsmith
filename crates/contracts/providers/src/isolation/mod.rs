@@ -1,6 +1,13 @@
 //! The seam each sandbox tool's code plugs into: the adapter, what it is
 //! given and what it gives back, and a sandbox's refusals.
 
+pub mod container;
+#[cfg(any(test, feature = "test-util"))]
+pub mod fake;
+pub mod guard;
+pub mod record;
+pub mod routes;
+
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt;
@@ -13,8 +20,8 @@ use helmsmith_protocol::agent::{AgentProgram, Isolation};
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::sandbox::{AgentSandbox, SandboxKind, SandboxState};
 
-use super::routes::RouteTable;
-use crate::secrets::AgentEnv;
+use self::routes::RouteTable;
+use crate::secret::agent_env::AgentEnv;
 
 /// How long a stop waits between TERM and KILL for a sandbox tool by default (box's).
 pub const SANDBOX_STOP_GRACE: Duration = Duration::from_secs(10);
@@ -542,15 +549,15 @@ pub fn could_not_set_up(what: &str) -> SandboxRefusal {
 mod tests {
     use std::sync::Arc;
 
-    use helmsmith_plugin_host::Secret;
     use helmsmith_protocol::agent::{AgentProgram, Isolation};
     use helmsmith_protocol::ids::AgentId;
     use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 
     use super::*;
-    use crate::sandbox::fake;
-    use crate::sandbox::routes::RouteTable;
-    use crate::secrets::AgentEnv;
+    use crate::isolation::fake;
+    use crate::isolation::routes::RouteTable;
+    use crate::secret::agent_env::AgentEnv;
+    use crate::secret::Secret;
 
     #[test]
     fn the_codes_and_their_statuses() {
@@ -643,7 +650,7 @@ mod tests {
             format!("{:?}", run.agent),
             format!(
                 "{:?}",
-                crate::harness::TurnPlace::Sandboxed(Arc::new(run.clone()))
+                crate::agent::TurnPlace::Sandboxed(Arc::new(run.clone()))
             ),
         ];
         for text in &texts {

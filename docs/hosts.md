@@ -194,7 +194,7 @@ A host whose plugin is turned off, cannot run, or has a secret that does not res
 
 **The residuals.** Two things this does not stop: another program of the same user can read a running git's environment, and a hook defined only through a `gitdir:` include can run in `init`, which holds no credential.
 
-**Then the container's clone and push.** A container agent's clone, when the agent is made, and the push of `Deliver changes` run as the container scripts in `crates/server/src/engine/container.rs` (`SETUP_SCRIPT` and `PUSH_SCRIPT`) say. Their guards:
+**Then the container's clone and push.** A container agent's clone, when the agent is made, and the push of `Deliver changes` run as the container scripts in `crates/contracts/providers/src/isolation/container.rs` (`SETUP_SCRIPT` and `PUSH_SCRIPT`) say. Their guards:
 
 - every clone and the push run with https alone (`GIT_ALLOW_PROTOCOL=https` on that one command, `protocol.http.allow=never`), and both clones name their remote `origin` themselves;
 - with a token: the host's certificate checked (`GIT_SSL_NO_VERIFY` unset, `http.sslVerify=true`), no hook of the image's own hook folder (`core.hooksPath=/dev/null`), and an address holding `=` refused;

@@ -46,7 +46,7 @@ hyper-util.workspace = true
 semver.workspace = true
 
 [features]
-test-util = []
+test-util = ["helmsmith-contracts/test-util"]
 
 [[test]]
 name = "api"

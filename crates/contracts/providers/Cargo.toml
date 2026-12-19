@@ -8,6 +8,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The test sandbox adapter (`isolation::fake`), for other crates' tests.
+test-util = []
+
 # The contracts between the daemon's features and its providers. This crate
 # depends on the protocol and the plugin protocol only, never on the kernel,
 # a host or a feature.
@@ -15,8 +19,15 @@ workspace = true
 helmsmith-plugin-protocol.workspace = true
 helmsmith-protocol.workspace = true
 async-trait.workspace = true
+chrono.workspace = true
 futures.workspace = true
+semver.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

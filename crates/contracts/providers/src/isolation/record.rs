@@ -18,7 +18,7 @@ pub const RECORD_READ_FOR: Duration = Duration::from_secs(20);
 
 /// A turn's record as it is kept: masked, with the home folder said as `~`,
 /// cut to [`MAX_RECORD_ENTRIES`].
-pub(crate) struct KeptRecord {
+pub struct KeptRecord {
     pub state: RecordState,
     pub summary: RecordSummary,
     pub entries: Vec<Value>,
@@ -31,7 +31,7 @@ pub(crate) struct KeptRecord {
 /// was not given, the names its tool could not place, and what the tool said
 /// after the turn.
 #[derive(Clone, Default)]
-pub(crate) struct TurnNotes {
+pub struct TurnNotes {
     pub held_back: Vec<String>,
     pub unplaced: Vec<UnplacedRoute>,
     pub said: Option<String>,

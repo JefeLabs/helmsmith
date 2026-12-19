@@ -34,7 +34,6 @@
 //! carries nothing. A failure is logged at `warn` when its state or sentence
 //! is new for its consumer, else at `debug`.
 
-mod agent_env;
 mod file;
 mod mask;
 mod pointer;
@@ -51,6 +50,7 @@ use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use futures::future::Either;
 use futures::stream::{self, StreamExt};
+use helmsmith_contracts::secret::agent_env;
 use helmsmith_plugin_host::{
     CommandFinder, Secret, SecretError, SecretSource, Unresolved, NOTHING_CONFIGURED,
 };

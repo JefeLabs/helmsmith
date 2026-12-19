@@ -11,11 +11,11 @@
 
 pub mod call;
 pub mod check;
-pub mod container;
-pub mod guard;
 pub mod image;
 pub mod lookup;
 mod service;
+
+pub use helmsmith_contracts::isolation::{container, guard};
 
 /// The environment variable that, when exactly `1`, keeps the daemon from
 /// finding the container engine anywhere but where `--docker-bin` gives it.

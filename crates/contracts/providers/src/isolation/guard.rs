@@ -20,15 +20,15 @@ use futures::stream::BoxStream;
 use futures::Stream;
 
 use super::container::InFlight;
-use crate::harness::HarnessEvent;
+use crate::agent::HarnessEvent;
 
 /// The time the guard's and the stop path's `rm -f` have.
 pub const REMOVE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Removes the container `name` with the engine `file`: `rm -f <name>`, at
 /// most [`REMOVE_TIMEOUT`], any failure (a container already gone among
-/// them) ignored. The container engine's own is
-/// `crate::engine::call::remove_one`.
+/// them) ignored. The container engine's own is the server's
+/// `engine::call::remove_one`.
 pub type Remove = fn(file: PathBuf, name: String) -> BoxFuture<'static, ()>;
 
 /// Removes one container by name unless disarmed; the name is in the

@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 
 use super::guard::REMOVE_TIMEOUT;
-use crate::sandbox::CREDENTIAL_HELPER;
+use super::CREDENTIAL_HELPER;
 
 /// Where a container's work is: its volume `sa-<id12>-work` is mounted here.
 pub const WORK_DIR: &str = "/work";
@@ -575,7 +575,7 @@ impl InFlight {
     }
 
     /// Raises the start sweep's gate; the sender drops it again.
-    pub(super) fn begin_sweep(&self) -> tokio::sync::watch::Sender<bool> {
+    pub fn begin_sweep(&self) -> tokio::sync::watch::Sender<bool> {
         self.0.sweeping.send_replace(true);
         self.0.sweeping.clone()
     }
