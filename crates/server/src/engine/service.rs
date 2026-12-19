@@ -17,7 +17,7 @@ use helmsmith_protocol::program::{ContainerEngineStatus, EngineState, ImageState
 
 use tokio_util::sync::CancellationToken;
 
-use super::call::{call, call_with_input, CallFailed, Called, Input, CALL_TIMEOUT};
+use super::call::{call, call_with_input, remove_one, CallFailed, Called, Input, CALL_TIMEOUT};
 use super::check::{check_engine, EngineAnswer, BUILT_IMAGE, CHECK_TIMEOUT, OUTPUT_MAX};
 use super::container::{
     home_label, id12_of, ps_args, rm_args, volume_ls_args, volume_rm_args, ContainerNames, InFlight,
@@ -191,7 +191,7 @@ impl ContainerEngine {
         timeout: Duration,
     ) -> Result<Called, CallFailed> {
         self.inner.in_flight.before_start(name).await;
-        let guard = ContainerGuard::arm(&self.inner.in_flight, file, name);
+        let guard = ContainerGuard::arm(&self.inner.in_flight, file, name, remove_one);
         let snapshot: Vec<_> = std::env::vars_os().collect();
         let answer = call(file, cwd, args, values, timeout, &snapshot).await;
         match &answer {

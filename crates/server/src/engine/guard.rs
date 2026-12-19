@@ -5,6 +5,7 @@
 //! dropped), when it fails, or when its one-shot call is dropped or times
 //! out, `rm -f <name>` runs, so no container of an agent is left running.
 //! A normal end disarms the guard: the engine's `--rm` has removed it.
+//! The removal itself is the [`Remove`] the guard was armed with.
 //!
 //! Nothing here logs, and no `Debug` prints a name or a path.
 
@@ -14,15 +15,21 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use futures::Stream;
 
-use super::call::call;
-use super::container::{rm_args, InFlight};
+use super::container::InFlight;
 use crate::harness::HarnessEvent;
 
 /// The time the guard's and the stop path's `rm -f` have.
 pub const REMOVE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Removes the container `name` with the engine `file`: `rm -f <name>`, at
+/// most [`REMOVE_TIMEOUT`], any failure (a container already gone among
+/// them) ignored. The container engine's own is
+/// `crate::engine::call::remove_one`.
+pub type Remove = fn(file: PathBuf, name: String) -> BoxFuture<'static, ()>;
 
 /// Removes one container by name unless disarmed; the name is in the
 /// in-flight set from `arm` to `remove` or `disarm`. Dropped while armed, it
@@ -39,6 +46,7 @@ struct Armed {
     /// out that entry only, never a newer one of the same name.
     generation: u64,
     in_flight: InFlight,
+    remove: Remove,
 }
 
 impl fmt::Debug for ContainerGuard {
@@ -49,8 +57,8 @@ impl fmt::Debug for ContainerGuard {
 
 impl ContainerGuard {
     /// Notes `name` in `in_flight` (with `file`, the engine that removes it)
-    /// and answers the guard that removes it.
-    pub fn arm(in_flight: &InFlight, file: &Path, name: &str) -> ContainerGuard {
+    /// and answers the guard that removes it with `remove`.
+    pub fn arm(in_flight: &InFlight, file: &Path, name: &str, remove: Remove) -> ContainerGuard {
         let generation = in_flight.insert(name, file);
         ContainerGuard {
             armed: Some(Armed {
@@ -58,13 +66,14 @@ impl ContainerGuard {
                 name: name.to_owned(),
                 generation,
                 in_flight: in_flight.clone(),
+                remove,
             }),
         }
     }
 
-    /// `rm -f <name>`, at most [`REMOVE_TIMEOUT`], run in the system's
-    /// temporary folder; any failure (a container already gone among them)
-    /// is ignored; then the name leaves the set.
+    /// Runs the guard's [`Remove`] (`rm -f <name>`, at most
+    /// [`REMOVE_TIMEOUT`]; any failure, a container already gone among them,
+    /// is ignored); then the name leaves the set.
     pub async fn remove(mut self) {
         if let Some(armed) = self.armed.take() {
             armed.remove().await;
@@ -82,19 +91,7 @@ impl ContainerGuard {
 impl Armed {
     async fn remove(self) {
         self.in_flight.begin_removal(&self.name, self.generation);
-        let args = rm_args(&[self.name.as_str()]);
-        let snapshot: Vec<_> = std::env::vars_os().collect();
-        // Whatever the engine answers, the container is no longer ours to
-        // remove: a failure is ignored.
-        let _ = call(
-            &self.file,
-            &std::env::temp_dir(),
-            &args,
-            &[],
-            REMOVE_TIMEOUT,
-            &snapshot,
-        )
-        .await;
+        (self.remove)(self.file, self.name.clone()).await;
         self.in_flight.remove_if(&self.name, self.generation);
     }
 }
@@ -161,12 +158,58 @@ impl Stream for Guarded {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Mutex, PoisonError};
+
+    use futures::future::BoxFuture;
+
     use super::*;
+
+    /// What [`noting_remove`] was asked to remove, in order.
+    static REMOVED: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+
+    fn noting_remove(file: PathBuf, name: String) -> BoxFuture<'static, ()> {
+        Box::pin(async move {
+            REMOVED
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((file, name));
+        })
+    }
+
+    fn no_remove(_: PathBuf, _: String) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+
+    #[tokio::test]
+    async fn a_removed_guard_runs_the_remover_it_was_given_then_empties_the_set() {
+        let in_flight = InFlight::default();
+        let guard = ContainerGuard::arm(
+            &in_flight,
+            Path::new("/path/marker"),
+            "sa-removed",
+            noting_remove,
+        );
+        guard.remove().await;
+        let removed = REMOVED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert_eq!(
+            removed,
+            [(PathBuf::from("/path/marker"), "sa-removed".to_owned())]
+        );
+        assert!(in_flight.names().is_empty());
+    }
 
     #[test]
     fn a_guard_prints_its_type_only_and_disarming_empties_the_set() {
         let in_flight = InFlight::default();
-        let guard = ContainerGuard::arm(&in_flight, Path::new("/path/marker"), "sa-name-marker");
+        let guard = ContainerGuard::arm(
+            &in_flight,
+            Path::new("/path/marker"),
+            "sa-name-marker",
+            no_remove,
+        );
         assert_eq!(in_flight.names(), ["sa-name-marker"]);
         assert_eq!(format!("{guard:?}"), "ContainerGuard");
         guard.disarm();
@@ -180,6 +223,7 @@ mod tests {
             &in_flight,
             Path::new("/path/marker"),
             "sa-left",
+            no_remove,
         ));
         assert_eq!(in_flight.names(), ["sa-left"]);
     }

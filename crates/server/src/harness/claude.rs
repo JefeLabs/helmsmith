@@ -652,7 +652,7 @@ impl Harness for ClaudeCodeHarness {
             place.in_flight.before_start(&name).await;
             let child = run::spawn(cmd, &req.cwd, WORD).await?;
             // After the spawn: a start that failed made no container.
-            let guard = ContainerGuard::arm(&place.in_flight, &place.file, &name);
+            let guard = ContainerGuard::arm(&place.in_flight, &place.file, &name, place.remove);
             let events =
                 run::turn_events_with(child, req.prompt, lines, WORD, container::exit_sentence);
             return Ok(guarded(said_by_the_daemon(events, args, version), guard));
@@ -1238,6 +1238,7 @@ mod tests {
                 cpus: 2.0,
             },
             in_flight: crate::engine::container::InFlight::default(),
+            remove: crate::engine::call::remove_one,
         }
     }
 

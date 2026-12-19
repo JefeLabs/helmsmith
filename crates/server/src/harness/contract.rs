@@ -20,6 +20,7 @@ use helmsmith_protocol::sandbox::SandboxKind;
 use helmsmith_protocol::secrets::SignInRules;
 
 use crate::engine::container::{InFlight, Labels, Limits};
+use crate::engine::guard::Remove;
 use crate::sandbox::SandboxRun;
 use crate::secrets::AgentEnv;
 
@@ -116,6 +117,8 @@ pub struct ContainerRun {
     pub limits: Limits,
     /// This daemon's containers in flight; the guard puts the turn's there.
     pub in_flight: InFlight,
+    /// What removes the turn's container when its guard does.
+    pub remove: Remove,
 }
 
 impl fmt::Debug for ContainerRun {

@@ -35,6 +35,7 @@ use helmsmith_protocol::program::{
 };
 use helmsmith_protocol::secrets::{PointerInput, CLAUDE_CODE_SIGN_IN_VARIABLES};
 use helmsmith_protocol::sign_ins::{SignIn, SignInChoice, SignInState};
+use helmsmith_server::engine::call::remove_one;
 use helmsmith_server::engine::container::{InFlight, Labels, Limits};
 use helmsmith_server::engine::lookup::EngineLookup;
 use helmsmith_server::engine::ContainerEngine;
@@ -3882,6 +3883,7 @@ async fn container_stream_of(
                 cpus: 2.0,
             },
             in_flight,
+            remove: remove_one,
         }),
         prompt: "hello".into(),
         cwd,

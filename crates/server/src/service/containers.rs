@@ -21,7 +21,7 @@ use crate::child_env::{
     colliding_name, container_env, git_env, holds_sign_in, ContainerEnv, TOKEN_VAR,
 };
 use crate::engine::call::{
-    call, CallFailed, Called, CALL_TIMEOUT, LINE_MAX, PUSH_TIMEOUT, STATUS_TIMEOUT,
+    call, remove_one, CallFailed, Called, CALL_TIMEOUT, LINE_MAX, PUSH_TIMEOUT, STATUS_TIMEOUT,
 };
 use crate::engine::check::{image_missing, BUILT_IMAGE, NOT_INSTALLED, NOT_RUNNING};
 use crate::engine::container::{
@@ -826,6 +826,7 @@ impl AgentService {
             },
             limits: Limits::of(&settings),
             in_flight: engine.in_flight(),
+            remove: remove_one,
         }))
     }
 

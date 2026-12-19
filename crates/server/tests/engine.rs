@@ -8,7 +8,9 @@ use helmsmith_protocol::ids::{AgentId, RepoId};
 use helmsmith_protocol::intent::{AgentDefaults, ContainerSettings, IsolationSettings};
 use helmsmith_protocol::palette::palette;
 use helmsmith_protocol::program::{ContainerEngineStatus, EngineState, ImageState, ImageStatus};
-use helmsmith_server::engine::call::{call, call_with_input, CallFailed, Input, CALL_TIMEOUT};
+use helmsmith_server::engine::call::{
+    call, call_with_input, remove_one, CallFailed, Input, CALL_TIMEOUT,
+};
 use helmsmith_server::engine::check::{
     check_engine, image_missing, BUILT_IMAGE, GUARDED, NOT_INSTALLED, NOT_RUNNING,
 };
@@ -978,8 +980,8 @@ async fn a_guard_that_ends_after_a_newer_one_armed_leaves_the_newer_entry() {
     let name = "sa-0123456789ab";
     // The second turn of the agent is armed while the first guard's removal
     // has not ended.
-    let first = ContainerGuard::arm(&in_flight, fake.file(), name);
-    let second = ContainerGuard::arm(&in_flight, fake.file(), name);
+    let first = ContainerGuard::arm(&in_flight, fake.file(), name, remove_one);
+    let second = ContainerGuard::arm(&in_flight, fake.file(), name, remove_one);
     first.remove().await;
     assert_eq!(
         in_flight.names(),
@@ -1260,7 +1262,12 @@ async fn a_one_shot_retried_after_one_given_up_starts_after_the_removal() {
     let engine = ContainerEngine::new(EngineLookup::flagged(&file), store);
     let name = "sa-0123456789ab-push";
     // The given-up one: its guard drops while its container still exists.
-    drop(ContainerGuard::arm(&engine.in_flight(), &file, name));
+    drop(ContainerGuard::arm(
+        &engine.in_flight(),
+        &file,
+        name,
+        remove_one,
+    ));
     let args = vec!["run".to_owned(), "--name".to_owned(), name.to_owned()];
     let answer = engine
         .one_shot(&file, tmp.path(), name, &args, &[], Duration::from_secs(30))

@@ -8,14 +8,17 @@
 
 use std::ffi::OsString;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use futures::future::BoxFuture;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 use super::check::OUTPUT_MAX;
+use super::container::rm_args;
+use super::guard::REMOVE_TIMEOUT;
 use crate::child_env::{set_engine_env_with, GroupKiller};
 
 /// The time a short call (a volume, `ps`, `rm -f`) has.
@@ -95,6 +98,26 @@ pub async fn call(
         line_max: LINE_MAX,
     };
     call_with_input(file, cwd, args, values, timeout, snapshot, input).await
+}
+
+/// The engine's [`Remove`](super::guard::Remove): `rm -f <name>` with `file`, at most
+/// [`REMOVE_TIMEOUT`], run in the system's temporary folder.
+pub fn remove_one(file: PathBuf, name: String) -> BoxFuture<'static, ()> {
+    Box::pin(async move {
+        let args = rm_args(&[name.as_str()]);
+        let snapshot: Vec<_> = std::env::vars_os().collect();
+        // Whatever the engine answers, the container is no longer ours to
+        // remove: a failure is ignored.
+        let _ = call(
+            &file,
+            &std::env::temp_dir(),
+            &args,
+            &[],
+            REMOVE_TIMEOUT,
+            &snapshot,
+        )
+        .await;
+    })
 }
 
 /// [`call`] with `input.bytes` written to the program's standard input (closed
