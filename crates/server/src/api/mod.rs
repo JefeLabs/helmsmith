@@ -8,7 +8,6 @@
 //! three plugin reads run the same way, so that a caller that gives up does not
 //! end a command's version check before its answer is kept.
 
-use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::future::Future;
@@ -18,12 +17,8 @@ use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes};
 use axum::extract::multipart::MultipartRejection;
-use axum::extract::rejection::BytesRejection;
-use axum::extract::ws::rejection::WebSocketUpgradeRejection;
-use axum::extract::ws::{close_code, CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{
-    DefaultBodyLimit, FromRequest, FromRequestParts, Multipart, Path, Request, State,
-};
+use axum::extract::ws::{close_code, CloseFrame, Message, WebSocket};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Request, State};
 use axum::http::request::Parts;
 use axum::http::{header, Extensions, HeaderMap, HeaderValue, Method, StatusCode, Uri, Version};
 use axum::middleware::{self, Next};
@@ -40,9 +35,7 @@ use helmsmith_protocol::agent::{
     CreateAgentRequest, DeliverAnswer, ListAgentsQuery, ListMessagesQuery, Repo, RepoMatchQuery,
     SendMessageRequest, SetSourceControlRequest, SwitchSourceControl, TurnMode,
 };
-use helmsmith_protocol::daemon::{
-    ErrorBody, EventsQuery, Health, HostInfo, IdentifyQuery, IdentifyResponse,
-};
+use helmsmith_protocol::daemon::{EventsQuery, Health, HostInfo, IdentifyQuery, IdentifyResponse};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::feedback::{
     FeedbackOutcome, FeedbackSettings, FeedbackTargets, SubmissionId,
@@ -90,14 +83,7 @@ use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
 use crate::ui_stream::{Chunk, PartData, ThinkingData, DONE_SSE, STREAM_HEADER};
 
-pub(super) const MAX_BODY_BYTES: usize = 1024 * 1024;
-/// The most a person's prompt-based operation's body is: a label, a target
-/// and a prompt of at most 20,000 characters, each up to four bytes.
-pub(super) const MAX_OPERATION_BODY_BYTES: usize = 128 * 1024;
 pub(super) const COMPRESSION_MIN_BYTES: u64 = 1024;
-pub(super) const MAX_MESSAGE_LIMIT: u32 = 1000;
-pub(super) const DEFAULT_LIST_LIMIT: u32 = 200;
-pub(super) const MAX_LIST_LIMIT: u32 = 1000;
 pub(super) const WS_MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
 #[derive(Clone)]
@@ -497,87 +483,6 @@ pub(super) async fn map_method_not_allowed(req: Request<Body>, next: Next) -> Re
     out
 }
 
-pub(super) struct ApiBytes(pub(super) Bytes);
-
-impl<S: Send + Sync> FromRequest<S> for ApiBytes {
-    type Rejection = ApiError;
-
-    async fn from_request(req: Request<Body>, state: &S) -> Result<Self, Self::Rejection> {
-        match Bytes::from_request(req, state).await {
-            Ok(bytes) => Ok(Self(bytes)),
-            Err(BytesRejection::FailedToBufferBody(err)) => {
-                let status = err.status();
-                if status == StatusCode::PAYLOAD_TOO_LARGE {
-                    Err(ApiError::new(
-                        StatusCode::PAYLOAD_TOO_LARGE,
-                        "payload_too_large",
-                        "request body is too large",
-                    ))
-                } else {
-                    Err(ApiError::new(
-                        status,
-                        "bad_request",
-                        "could not read request body",
-                    ))
-                }
-            }
-            Err(_) => Err(ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "bad_request",
-                "could not read request body",
-            )),
-        }
-    }
-}
-
-pub(super) struct ApiPath<T>(pub(super) T);
-
-impl<S, T> FromRequestParts<S> for ApiPath<T>
-where
-    S: Send + Sync,
-    T: DeserializeOwned + Send,
-{
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        match Path::<T>::from_request_parts(parts, state).await {
-            Ok(Path(val)) => Ok(Self(val)),
-            Err(rejection) => {
-                let _ = rejection.into_response();
-                Err(ApiError::new(
-                    StatusCode::BAD_REQUEST,
-                    "bad_request",
-                    "invalid path parameter",
-                ))
-            }
-        }
-    }
-}
-
-pub(super) struct ApiWs(pub(super) WebSocketUpgrade);
-
-impl<S: Send + Sync> FromRequestParts<S> for ApiWs {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        match WebSocketUpgrade::from_request_parts(parts, state).await {
-            Ok(ws) => Ok(Self(ws)),
-            Err(err) => {
-                let status = match err {
-                    WebSocketUpgradeRejection::MethodNotGet(_) => StatusCode::METHOD_NOT_ALLOWED,
-                    _ => StatusCode::BAD_REQUEST,
-                };
-                let code = if status == StatusCode::METHOD_NOT_ALLOWED {
-                    "method_not_allowed"
-                } else {
-                    "bad_request"
-                };
-                Err(ApiError::new(status, code, err.body_text()))
-            }
-        }
-    }
-}
-
 mod actions;
 mod agent_files;
 mod agents;
@@ -639,9 +544,9 @@ use secrets::*;
 use sign_ins::*;
 
 pub use auth::carries_token;
-pub use error::ApiError;
 #[allow(unused_imports)]
 pub(super) use error::*;
 #[cfg(test)]
 pub(crate) use events::{serve_socket, Liveness};
 pub use events::{WS_PING_EVERY, WS_SILENCE_LIMIT};
+pub use http::ApiError;

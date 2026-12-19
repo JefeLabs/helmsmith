@@ -1031,6 +1031,7 @@ async fn a_delta_over_64_kib_is_sent_in_pieces_of_one_id() {
 mod liveness {
     use std::time::Duration;
 
+    use axum::extract::ws::WebSocketUpgrade;
     use futures::StreamExt as _;
     use tokio::net::{TcpSocket, TcpStream};
     use tokio::time::Instant;

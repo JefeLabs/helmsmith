@@ -2,51 +2,6 @@ use super::*;
 
 // ---------------------------------------------------------------- errors
 
-/// JSON error `{ "error": <code>, "message": <text> }`.
-#[derive(Debug)]
-pub struct ApiError {
-    pub(super) status: StatusCode,
-    /// One of the daemon's own codes (a feedback step's is a `String`).
-    pub(super) code: Cow<'static, str>,
-    pub(super) message: String,
-}
-
-impl ApiError {
-    pub(super) fn new(
-        status: StatusCode,
-        code: impl Into<Cow<'static, str>>,
-        message: impl Into<String>,
-    ) -> Self {
-        Self {
-            status,
-            code: code.into(),
-            message: message.into(),
-        }
-    }
-
-    pub(super) fn bad_request(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::BAD_REQUEST, "bad_request", message)
-    }
-
-    pub(super) fn unauthorized() -> Self {
-        Self::new(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "missing or invalid bearer token",
-        )
-    }
-}
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        let body = ErrorBody {
-            error: self.code.into_owned(),
-            message: self.message,
-        };
-        (self.status, Json(body)).into_response()
-    }
-}
-
 impl From<ServiceError> for ApiError {
     fn from(e: ServiceError) -> Self {
         let (status, code) = e.status_and_code();
@@ -90,31 +45,6 @@ impl From<StoreError> for ApiError {
     fn from(e: StoreError) -> Self {
         ServiceError::Store(e).into()
     }
-}
-
-/// Runs `fut` to completion on `tasks` so a dropped request cannot cancel it.
-impl<E: Into<ApiError>> From<crate::tasks::DetachedError<E>> for ApiError {
-    fn from(e: crate::tasks::DetachedError<E>) -> Self {
-        match e {
-            crate::tasks::DetachedError::Service(inner) => inner.into(),
-            crate::tasks::DetachedError::Panicked | crate::tasks::DetachedError::Cancelled => {
-                ApiError::new(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "internal",
-                    "internal error",
-                )
-            }
-        }
-    }
-}
-
-pub(super) async fn detached<T, E, F>(tasks: &TaskScope, fut: F) -> Result<T, ApiError>
-where
-    T: Send + 'static,
-    E: Into<ApiError> + Send + 'static,
-    F: Future<Output = Result<T, E>> + Send + 'static,
-{
-    tasks.run_detached(fut).await.map_err(ApiError::from)
 }
 
 impl From<ManagerError> for ApiError {
