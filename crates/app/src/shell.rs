@@ -287,10 +287,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(actual_size_key, ActualTextSize, None),
     ]);
     cx.on_action(quit);
-    crate::views::agents::init(cx);
-    crate::views::settings::init(cx);
-    crate::views::intents::init(cx);
-    crate::views::feedback::init(cx);
+    crate::register::init(cx);
 }
 
 /// The macOS menu bar: the app menu ("Workspaces…", the start page, which

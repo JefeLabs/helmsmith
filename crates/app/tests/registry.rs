@@ -282,3 +282,12 @@ fn a_subscriber_is_told_once_at_a_batch_s_end_only_when_it_changed(cx: &mut Test
     assert!(!unchanged);
     assert_eq!(*told.borrow(), ["a", "c"], "no one is told of nothing");
 }
+
+#[test]
+fn the_features_set_the_app_up_in_today_s_order() {
+    let names: Vec<&str> = helmsmith_app::register::FEATURE_INITS
+        .iter()
+        .map(|(name, _)| *name)
+        .collect();
+    assert_eq!(names, ["agents", "settings", "intents", "feedback"]);
+}

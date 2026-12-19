@@ -49,6 +49,26 @@ pub struct SettingsParts {
     pub focus: FocusHandle,
 }
 
+/// Sets the app up for one feature: its key bindings and its actions.
+pub type FeatureInit = fn(&mut App);
+
+/// Each feature's own setup of the app, by the feature's name, in the order
+/// [`init`] runs them.
+pub const FEATURE_INITS: [(&str, FeatureInit); 4] = [
+    ("agents", crate::views::agents::init),
+    ("settings", crate::views::settings::init),
+    ("intents", crate::views::intents::init),
+    ("feedback", crate::views::feedback::init),
+];
+
+/// Sets the app up for the features, each in turn: the shell's own
+/// `init` calls it after its own bindings.
+pub fn init(cx: &mut App) {
+    for (_, init) in FEATURE_INITS {
+        init(cx);
+    }
+}
+
 /// Registers the route of each feature's actions and each feature's
 /// subscriber to the daemon's events. The shell installs them as soon as its
 /// services exist, before [`register_all`] and before any view is made, so it
