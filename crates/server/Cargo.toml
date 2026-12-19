@@ -18,6 +18,7 @@ helmsmith-protocol.workspace = true
 helmsmith-plugin-protocol.workspace = true
 helmsmith-plugin-host.workspace = true
 helmsmith-plugins-service.workspace = true
+helmsmith-secrets-service.workspace = true
 sqlx = { workspace = true, features = ["macros"] }
 serde.workspace = true
 tokio.workspace = true

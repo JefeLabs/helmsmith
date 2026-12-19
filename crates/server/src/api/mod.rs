@@ -408,7 +408,7 @@ mod operations;
 use helmsmith_plugins_service::routes::{actions, plugins};
 mod repos;
 mod sandbox_records;
-mod secrets;
+use helmsmith_secrets_service::routes as secrets;
 mod sign_ins;
 
 #[cfg(test)]

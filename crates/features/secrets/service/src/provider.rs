@@ -28,7 +28,7 @@ use helmsmith_protocol::secrets::{ProviderInfo, SecretState};
 
 use super::resolve::{Outcome, ENTRY_NO_PROVIDER};
 use super::{Inner, Plugin, SecretsService};
-use crate::plugins::{missing_command, LoadedPlugin, Origin};
+use helmsmith_plugins_service::{missing_command, LoadedPlugin, Origin};
 
 /// The sentence of a provider's own secret whose entry points at a
 /// provider: fixed, so the log gives it as it is. A provider's first

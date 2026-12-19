@@ -478,9 +478,9 @@ mod tests {
     use tokio::task::JoinHandle;
 
     use super::*;
-    use crate::secrets::file::{FileRead, SecretsFile};
-    use crate::secrets::pointer::Pointer;
-    use crate::test_log::Log;
+    use crate::file::{FileRead, SecretsFile};
+    use crate::pointer::Pointer;
+    use helmsmith_kernel::test_log::Log;
     use SecretState::{Empty, Failed, SignedOut, Unavailable};
 
     /// Removes a variable the test set when dropped, also when an assertion

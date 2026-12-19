@@ -19,7 +19,6 @@ pub mod record_intent;
 pub mod record_link_sources;
 pub mod repo_coord;
 pub mod sandbox;
-pub mod secrets;
 pub mod service;
 pub mod sign_ins;
 pub mod store;
@@ -43,3 +42,4 @@ pub use helmsmith_kernel::tls;
 // The features' crates, under the paths the daemon's code names them by.
 pub use helmsmith_plugins_service as plugins;
 pub use helmsmith_plugins_service::record_links;
+pub use helmsmith_secrets_service as secrets;

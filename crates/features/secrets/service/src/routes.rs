@@ -7,9 +7,9 @@ use helmsmith_protocol::secrets::{
     AgentVariable, CheckRequest, PointerInput, SecretStatus, SecretsOverview,
 };
 
-use super::http::{detached, json_object, ApiBytes, ApiError, ApiPath, CHECK_BODY};
-use crate::secrets::{CheckScope, SecretsError, SecretsService, COMMAND_BY_HAND};
-use crate::tasks::TaskScope;
+use crate::{CheckScope, SecretsError, SecretsService, COMMAND_BY_HAND};
+use helmsmith_kernel::http::{detached, json_object, ApiBytes, ApiError, ApiPath, CHECK_BODY};
+use helmsmith_kernel::tasks::TaskScope;
 
 // --------------------------------------------------------------- secrets
 

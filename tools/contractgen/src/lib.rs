@@ -75,9 +75,10 @@ const WIRE_GOLDEN_REL: &str = "crates/server/tests/fixtures/wire_golden.json";
 /// The route folders: every route of the daemon's API is declared in a
 /// `.rs` file directly in one of them, or in one listed as a file of its
 /// own (a feature's `routes.rs`).
-const ROUTE_DIRS: [&str; 2] = [
+const ROUTE_DIRS: [&str; 3] = [
     "crates/server/src/api",
     "crates/features/plugins/service/src/routes",
+    "crates/features/secrets/service/src/routes.rs",
 ];
 
 /// The repository's folder: the nearest folder above `start` that holds
@@ -998,9 +999,10 @@ mod tests {
 
     /// The folders whose code reads and writes the routes' bodies: the
     /// daemon's handlers and the client's calls.
-    const ROUTE_CODE: [&str; 3] = [
+    const ROUTE_CODE: [&str; 4] = [
         "crates/server/src/api",
         "crates/features/plugins/service/src/routes",
+        "crates/features/secrets/service/src/routes.rs",
         "crates/client/src/api",
     ];
 

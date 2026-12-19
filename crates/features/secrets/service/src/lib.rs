@@ -35,10 +35,11 @@
 //! is new for its consumer, else at `debug`.
 
 mod file;
-pub(crate) use helmsmith_kernel::mask;
+pub use helmsmith_kernel::mask;
 mod pointer;
 mod provider;
 mod resolve;
+pub mod routes;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -64,28 +65,28 @@ use helmsmith_protocol::secrets::{
 use self::agent_env::push_credential_unresolved;
 /// What the daemon's log gives for an agent environment that could not be
 /// put together: a class that names no variable.
-pub(crate) use self::agent_env::COULD_NOT as AGENT_ENV_CLASS;
+pub use self::agent_env::COULD_NOT as AGENT_ENV_CLASS;
 /// What the daemon's log gives for a push credential that could not be put
 /// together: a class that names nothing of the file.
-pub(crate) use self::agent_env::PUSH_CREDENTIAL_COULD_NOT;
+pub use self::agent_env::PUSH_CREDENTIAL_COULD_NOT;
 pub use self::agent_env::{AgentEnv, AgentEnvSource, EnvFailure, EnvRefusal, SkipFn};
 pub use self::agent_env::{GitCredential, HeldGit};
 use self::file::{
     shown, write_entry, Edit, Entries, FileRead, SecretsFile, Unusable, WriteError, AGENT_ENV,
     CONTAINER_GIT, GIT_TOKEN_KEY, MAX_AGENT_VARIABLES,
 };
-pub(crate) use self::mask::{masked_events, Masker};
+pub use self::mask::{masked_events, Masker};
 /// The `PUT` route's `invalid_pointer` sentence for a command pointer, which
 /// the app never sets.
 pub(crate) use self::pointer::COMMAND_BY_HAND;
 use self::pointer::{is_variable_name, Pointer, BAD_VARIABLE_NAME, PROVIDER_OWN_SECRET};
 use self::provider::Provider;
 use self::resolve::{Memory, Outcome, Source};
-use crate::api::http::ApiError;
-use crate::engine::container::{DEFAULT_GIT_HOST, DEFAULT_GIT_USER};
-use crate::events::EventBus;
-use crate::paths::Paths;
-use crate::plugins::{LoadedPlugin, Origin, PluginsView};
+use helmsmith_contracts::isolation::container::{DEFAULT_GIT_HOST, DEFAULT_GIT_USER};
+use helmsmith_kernel::events::EventBus;
+use helmsmith_kernel::http::ApiError;
+use helmsmith_kernel::paths::Paths;
+use helmsmith_plugins_service::{LoadedPlugin, Origin, PluginsView};
 
 /// How many of a check's secrets are resolved at once.
 const CHECKED_AT_ONCE: usize = 4;

@@ -26,7 +26,7 @@ use helmsmith_protocol::secrets::{FileState, FileStatus};
 use toml_edit::{DocumentMut, InlineTable, Item, Key, KeyMut, RawString, Table, TableLike, Value};
 
 use super::pointer::{is_reference, is_variable_name, Pointer};
-use crate::paths::replace_private_file;
+use helmsmith_kernel::paths::replace_private_file;
 
 /// The first line of a file the daemon makes.
 pub(crate) const HEADER: &str =
@@ -1401,7 +1401,7 @@ mod tests {
     use helmsmith_protocol::secrets::{FileState, FileStatus};
 
     use super::*;
-    use crate::test_log::Log;
+    use helmsmith_kernel::test_log::Log;
 
     const SHAPE_LIT_TOKEN: &str = "lit-plug.token must be { env = ... }, { command = [...] } or { provider = ..., reference = ... }";
     const GROUP_OR_OTHERS: &str = "secrets.toml cannot be used: it is writable by group or others";
