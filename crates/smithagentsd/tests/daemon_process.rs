@@ -7888,3 +7888,13 @@ async fn a_build_keeps_the_daemon_up_and_its_stop_ends_it() {
         "the image's name was logged"
     );
 }
+
+/// The remote relay carries no more TLS connections than the daemon's
+/// listener lets one address hold.
+#[test]
+fn the_relay_carries_no_more_than_one_address_may_hold() {
+    assert!(
+        helmsmith_client::remote::RelayLimits::default().tls_carried
+            <= helmsmith_server::tls::MAX_PER_ADDRESS
+    );
+}
