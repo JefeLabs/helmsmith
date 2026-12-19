@@ -26,8 +26,8 @@ use crate::desktop_model::times::LocalZone;
 use crate::limits_vm::{runtime_info, RuntimeInfoVm};
 use crate::notifier::Notifier;
 use crate::registry::{
-    given_lines, BottomView, DockPane, FeatureId, RailBadge, RailEntry, Read, Registry,
-    RuntimeInfoPart, SectionView, SettingsEntry, ToolPane,
+    given_lines, BottomView, CenterTabs, DockPane, FeatureId, RailBadge, RailEntry, Read, Registry,
+    RuntimeInfoPart, SectionView, SettingsEntry, TabKindInfo, TabPane, ToolPane,
 };
 use crate::shell::{
     AGENTS_PANE, ALERTS_PANE, ALERTS_WATCH, CHANGES_PANE, HOSTS_WATCH, OPERATIONS_WATCH,
@@ -42,6 +42,7 @@ use crate::shell_state::ShellServices;
 use crate::tools_vm::{placement, Placement};
 use crate::view_models::SettingsSection;
 use crate::views::action_runs_watch::ActionRunsWatch;
+use crate::views::agent_bar::AgentBar;
 use crate::views::agent_tools::{
     active_agent_of, active_tool_light, agent_colour, ChangedFilesPanel, FilesPanel,
     IntentToolPanel,
@@ -50,6 +51,7 @@ use crate::views::agents::{AgentsPane, AgentsPaneReads};
 use crate::views::alerts::AlertsView;
 use crate::views::alerts_watch::AlertsWatch;
 use crate::views::changes::ChangesView;
+use crate::views::chat_panel::{chat_agent_in, ChatPanel};
 use crate::views::hosts_watch::HostsWatch;
 use crate::views::intents::{IntentsPane, Screen as IntentScreen};
 use crate::views::operations_watch::OperationsWatch;
@@ -99,6 +101,43 @@ pub fn init(cx: &mut App) {
     for (_, init) in FEATURE_INITS {
         init(cx);
     }
+}
+
+/// Registers the center's tabs: an agent's chat, saved under its name and
+/// brought back by the agent its saved info names, and the agents' bar the
+/// chats share, made with the tabs' area. The shell calls it before it
+/// makes its center.
+pub fn register_center(registry: &mut Registry, services: &ShellServices) {
+    let s = services.clone();
+    registry.center_tabs(
+        TabKindInfo {
+            name: ChatPanel::NAME,
+            agent_in: chat_agent_in,
+        },
+        Box::new(move |cx| {
+            let bar = cx.new(|cx| AgentBar::new(s.clone(), cx));
+            let (made, shown) = (s.clone(), bar.clone());
+            CenterTabs {
+                make: Box::new(move |agent, window, cx| {
+                    let (services, bar) = (made.clone(), bar.clone());
+                    let panel = cx.new(|cx| ChatPanel::new(agent, services, bar, window, cx));
+                    let (closed, services) = (panel.clone(), made.clone());
+                    TabPane::new(
+                        panel,
+                        Box::new(move |cx| {
+                            let text = closed.read(cx).composer_text(cx);
+                            services
+                                .chats
+                                .update(cx, |chats, cx| chats.close_tab(agent, text, cx));
+                        }),
+                    )
+                }),
+                shown: Box::new(move |agents, cx| {
+                    shown.update(cx, |bar, cx| bar.set_shown(agents, cx));
+                }),
+            }
+        }),
+    );
 }
 
 /// Registers the route of each feature's actions and each feature's

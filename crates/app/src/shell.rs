@@ -94,7 +94,7 @@ use crate::link::{
 use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
-use crate::register::{register_actions, register_all, ShellParts};
+use crate::register::{register_actions, register_all, register_center, ShellParts};
 use crate::registry::{BottomView, CloseBottom, DockPane, PaneId, Registry, WatchId};
 use crate::settings::AppSettingsStore;
 use crate::shell_state::{
@@ -821,7 +821,9 @@ impl Shell {
         if let Some(skin) = skin {
             skin.set_toggle_button_visible(false, cx);
         }
-        let center = cx.new(|cx| CenterPanel::new(services.clone(), window, cx));
+        register_center(&mut registry, &services);
+        let center_tabs = registry.center_tabs_of();
+        let center = cx.new(|cx| CenterPanel::new(services.clone(), center_tabs, window, cx));
         let settings_parts = ShellParts {
             focus: cx.focus_handle(),
             notifier,
@@ -2126,6 +2128,7 @@ fn check_callbacks(registry: &Registry) {
             registry.agent_tool_buttons().is_none(),
         ),
         ("bottom tool", registry.bottom_tool().is_none()),
+        ("center tabs", registry.center_tabs_of().is_none()),
         ("right tool", registry.right_tool().is_none()),
     ];
     for (callback, _) in missing.iter().filter(|(_, missing)| *missing) {

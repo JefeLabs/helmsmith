@@ -12,8 +12,6 @@ use gpui_kit::component::dock::{
 use gpui_kit::{px, App, Axis, Pixels, Size};
 use helmsmith_protocol::ids::AgentId;
 
-use crate::views::chat_panel::{chat_agent_in, ChatPanel};
-
 /// How far past its room a split's saved sizes may add up and still be kept: what measuring a
 /// split in floating point leaves over.
 const SIZES_SLACK: Pixels = px(1.);
@@ -53,23 +51,11 @@ pub(crate) enum SavedNode {
     },
 }
 
-/// The saved tree `state` pruned to what can come back: a tab whose kind has a builder and
+/// The saved tree `state` pruned to what can come back: a tab of the `kind` the tabs are and
 /// whose agent is `present`, at the first place the agent is named, depth first. A group left
 /// with no tab goes, as does a split left with none, and a split left with one is that one. A
 /// group shows its saved tab when it is kept, else the nearest kept tab before it, else its
 /// first.
-pub(crate) fn prune_saved(
-    state: &PanelState,
-    present: &dyn Fn(AgentId) -> bool,
-) -> Option<SavedNode> {
-    let chat = TabKindInfo {
-        name: ChatPanel::NAME,
-        agent_in: chat_agent_in,
-    };
-    prune_saved_in(&chat, state, present)
-}
-
-/// [`prune_saved`], the tabs that come back being those `kind` names.
 pub(crate) fn prune_saved_in(
     kind: &TabKindInfo,
     state: &PanelState,

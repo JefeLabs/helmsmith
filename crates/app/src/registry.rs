@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::dock::{panel_handle, BasePanelView, Panel};
+use gpui_kit::component::dock::{panel_handle, BasePanelView, DockArea, Panel, PanelId};
 use gpui_kit::{
     AnyElement, AnyEntity, AnyView, App, AppContext as _, Context, Entity, EntityId, FocusHandle,
     Render, Subscription, Window,
@@ -22,6 +22,7 @@ use helmsmith_protocol::plugin::RecordRef;
 use helmsmith_theme::native::NativeTheme;
 
 use crate::views::rail::AgentToolButton;
+pub use crate::views::tab_layout::TabKindInfo;
 
 pub use crate::desktop_model::runtime_info::{
     given_lines, GivenLines, RuntimeInfoLineVm, RuntimeInfoPart,
@@ -146,6 +147,53 @@ impl DockPane {
 
 /// Makes a pane a dock shows.
 pub type DockPaneFactory = Box<dyn Fn(&mut Window, &mut App) -> DockPane>;
+
+/// An agent's tab in the center's tabs' area: its panel, the id the area
+/// knows it by, and what is done with it as it closes.
+pub struct TabPane {
+    pub panel: Arc<dyn BasePanelView>,
+    pub id: PanelId,
+    pub closing: Box<dyn Fn(&mut App)>,
+    /// Takes the panel out of the area it is in.
+    pub remove: RemoveTab,
+}
+
+/// Takes a tab's panel out of the area it is in.
+pub type RemoveTab = Box<dyn Fn(&Entity<DockArea>, &mut Window, &mut App)>;
+
+/// Makes the tab of the agent it is given.
+pub type MakeTab = Box<dyn Fn(AgentId, &mut Window, &mut App) -> TabPane>;
+
+/// Tells the tabs the agent each group shows.
+pub type ShownTabs = Box<dyn Fn(Vec<AgentId>, &mut App)>;
+
+impl TabPane {
+    /// The tab of the panel `entity`, which `closing` is called for as it
+    /// closes.
+    pub fn new<P: Panel>(entity: Entity<P>, closing: Box<dyn Fn(&mut App)>) -> Self {
+        let removed = entity.clone();
+        Self {
+            id: PanelId::from(entity.entity_id()),
+            panel: panel_handle(entity),
+            closing,
+            remove: Box::new(move |area, window, cx| {
+                area.update(cx, |area, cx| {
+                    area.remove_panel(removed.clone(), window, cx)
+                });
+            }),
+        }
+    }
+}
+
+/// What makes the center's tabs, made once with the tabs' area: an agent's
+/// tab, and the telling of the agents each group shows.
+pub struct CenterTabs {
+    pub make: MakeTab,
+    pub shown: ShownTabs,
+}
+
+/// Makes the center's [`CenterTabs`], with the tabs' area.
+pub type CenterTabsFactory = Box<dyn Fn(&mut App) -> CenterTabs>;
 
 /// Makes a feature's watch, or gives the one already made.
 pub type WatchFactory = Box<dyn Fn(&mut App) -> AnyEntity>;
@@ -445,6 +493,7 @@ pub struct Registry {
     watches: Vec<(WatchId, WatchFactory)>,
     news: Vec<(WatchId, NewsHook)>,
     bottom_tool: Option<ToolPaneFactory>,
+    center_tabs: Option<(TabKindInfo, CenterTabsFactory)>,
     right_tool: Option<ShowRightTool>,
     right_tool_view: Option<RightToolView>,
     open_intent: Option<OpenIntent>,
@@ -534,6 +583,17 @@ impl Registry {
         for (_, news) in &self.news {
             news(window, cx);
         }
+    }
+
+    /// Makes `kind` the tab the center's tabs' area saves and brings back,
+    /// and `make` what makes those tabs.
+    pub fn center_tabs(&mut self, kind: TabKindInfo, make: CenterTabsFactory) {
+        self.center_tabs = Some((kind, make));
+    }
+
+    /// The center's kind of tab and what makes its tabs, once registered.
+    pub fn center_tabs_of(&self) -> Option<(TabKindInfo, &CenterTabsFactory)> {
+        self.center_tabs.as_ref().map(|(kind, make)| (*kind, make))
     }
 
     /// Makes `make` what makes the bottom pane's view of a tool.

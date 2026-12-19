@@ -10,21 +10,19 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, AnyView, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
-    Window,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
 
+use helmsmith_center_host::PixelRect;
 use helmsmith_protocol::ids::AgentId;
 
+use crate::registry::{CenterTabsFactory, TabKindInfo};
 use crate::shell_state::{
     report_agents_center_bounds, ConnectionEvent, ShellServices, WorkspaceAgentsEvent,
-    WorkspaceAgentsState,
 };
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::view_models::{center_rect, OPEN_CHAT_FAILED};
 use crate::views::banner::banner;
-use crate::views::chat::ChatView;
-use crate::views::chat_panel::ChatPanel;
 use crate::views::tab_strip::empty_strip;
 use crate::views::tabs_area::{toggle_agents, TabsArea};
 
@@ -65,21 +63,15 @@ pub(crate) fn notify_tab_failure(text: String, window: &mut Window, cx: &mut App
     );
 }
 
-/// Gives the web engine `bounds`, laid out in `window`, as the center's rectangle.
-pub(crate) fn report_center_bounds(
-    agents: &WeakEntity<WorkspaceAgentsState>,
-    bounds: Bounds<Pixels>,
-    window: &Window,
-    cx: &mut App,
-) {
-    let rect = center_rect(
+/// The center's rectangle for the web engine: `bounds`, laid out in `window`.
+pub(crate) fn center_bounds_rect(bounds: Bounds<Pixels>, window: &Window) -> PixelRect {
+    center_rect(
         bounds.origin.x.into(),
         bounds.origin.y.into(),
         bounds.size.width.into(),
         bounds.size.height.into(),
         window.scale_factor(),
-    );
-    report_agents_center_bounds(agents, rect, cx);
+    )
 }
 
 pub struct CenterPanel {
@@ -93,7 +85,14 @@ impl CenterPanel {
     /// The persisted panel name. Never change it once shipped.
     pub const NAME: &'static str = "Center";
 
-    pub fn new(services: ShellServices, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// The center of the shell built on `services`; its tabs are the kind
+    /// `tabs` names and makes, as a feature registered them.
+    pub fn new(
+        services: ShellServices,
+        tabs: Option<(TabKindInfo, &CenterTabsFactory)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let subscriptions = vec![
             // The tabs' area follows every change of the open tabs and the active agent.
             cx.observe_in(&services.agents, window, |this, _, window, cx| {
@@ -120,7 +119,7 @@ impl CenterPanel {
             cx.observe(&services.chrome, |_, _, cx| cx.notify()),
         ];
         let focus = cx.focus_handle();
-        let tabs = TabsArea::new(&services, focus.clone(), window, cx);
+        let tabs = TabsArea::new(&services, focus.clone(), tabs, window, cx);
         let mut this = Self {
             services,
             focus,
@@ -155,19 +154,7 @@ impl CenterPanel {
 
     /// The view of `agent`'s open tab.
     pub fn tab_view(&self, agent: AgentId) -> Option<AnyView> {
-        self.tabs.panel(agent).map(|panel| panel.clone().into())
-    }
-
-    /// The panel of `agent`'s open tab.
-    pub fn chat_panel(&self, agent: AgentId) -> Option<Entity<ChatPanel>> {
-        self.tabs.panel(agent).cloned()
-    }
-
-    /// The chat of `agent`'s open tab.
-    pub fn chat(&self, agent: AgentId, cx: &App) -> Option<Entity<ChatView>> {
-        self.tabs
-            .panel(agent)
-            .map(|panel| panel.read(cx).chat().clone())
+        self.tabs.panel(agent).map(|tab| tab.panel.view())
     }
 
     /// The tabs' area's place with no tab open: the agents toggle where a strip would be and
@@ -183,7 +170,7 @@ impl CenterPanel {
             .min_h_0()
             .w_full()
             .on_prepaint(move |bounds, window, cx| {
-                report_center_bounds(&agents, bounds, window, cx);
+                report_agents_center_bounds(&agents, center_bounds_rect(bounds, window), cx);
             })
             .child(empty_strip(
                 &self.services,

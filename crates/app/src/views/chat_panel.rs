@@ -15,10 +15,10 @@ use helmsmith_protocol::ids::AgentId;
 use serde_json::json;
 
 use crate::model::Action;
-use crate::shell_state::{ShellDispatcher, ShellServices};
+use crate::shell_state::{report_agents_center_bounds, ShellDispatcher, ShellServices};
 use crate::view_models::tab_title;
 use crate::views::agent_bar::AgentBar;
-use crate::views::center::report_center_bounds;
+use crate::views::center::center_bounds_rect;
 use crate::views::chat::ChatView;
 
 /// Element id of `agent`'s chat panel.
@@ -171,7 +171,8 @@ impl Render for ChatPanel {
                     .w_full()
                     .when_some(report, |this, agents| {
                         this.on_prepaint(move |bounds, window, cx| {
-                            report_center_bounds(&agents, bounds, window, cx);
+                            let rect = center_bounds_rect(bounds, window);
+                            report_agents_center_bounds(&agents, rect, cx);
                         })
                     })
                     .child(self.chat.clone()),
