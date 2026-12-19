@@ -948,13 +948,6 @@ pub trait PluginRows {
     /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
     async fn set_plugin_config(&self, id: &str, cfg: &PluginConfig) -> Result<(), StoreError>;
 
-    /// The plugin's configuration epoch; 0 when it has no configuration row.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on read failure.
-    async fn plugin_config_epoch(&self, id: &str) -> Result<i64, StoreError>;
-
     /// Replaces the plugin's configuration with `cfg`, bumps `config_epoch` in
     /// the state database, and drops all of its sync state (cursors, listings,
     /// due times) in the cache database. Its items stay.
@@ -1252,15 +1245,6 @@ impl PluginRows for Store {
         .execute(self.state.writer())
         .await?;
         Ok(())
-    }
-
-    async fn plugin_config_epoch(&self, id: &str) -> Result<i64, StoreError> {
-        let epoch: Option<i64> =
-            sqlx::query_scalar("SELECT config_epoch FROM plugin_config WHERE plugin_id = ?")
-                .bind(id)
-                .fetch_optional(self.state.reader())
-                .await?;
-        Ok(epoch.unwrap_or(0))
     }
 
     async fn reset_plugin_state(&self, id: &str, cfg: &PluginConfig) -> Result<(), StoreError> {
@@ -1863,5 +1847,16 @@ impl PluginRows for Store {
         .bind(epoch)
         .fetch_all(self.cache.reader())
         .await?)
+    }
+}
+
+impl Store {
+    async fn plugin_config_epoch(&self, id: &str) -> Result<i64, StoreError> {
+        let epoch: Option<i64> =
+            sqlx::query_scalar("SELECT config_epoch FROM plugin_config WHERE plugin_id = ?")
+                .bind(id)
+                .fetch_optional(self.state.reader())
+                .await?;
+        Ok(epoch.unwrap_or(0))
     }
 }

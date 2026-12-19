@@ -342,14 +342,6 @@ pub trait MonitorRows {
     /// [`StoreError::Sqlx`] on a database failure.
     async fn list_alerts(&self, q: &AlertsQuery<'_>) -> Result<Vec<Alert>, StoreError>;
 
-    /// Where the opened alert `id` stands in a listing: its `opened_at` and
-    /// id; `None` when there is no such alert or it was never opened.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    async fn alert_place(&self, id: AlertId) -> Result<Option<(String, String)>, StoreError>;
-
     /// Removes the alert stored as `id`, if any.
     ///
     /// # Errors
@@ -404,19 +396,6 @@ pub trait MonitorRows {
         now: DateTime<Utc>,
         known: &[String],
     ) -> Result<Purged, StoreError>;
-
-    /// What `read` makes of each row; a row it cannot read is left out and
-    /// warned about by its id (`kind` names what the row is, for the warning).
-    fn readable<T>(
-        &self,
-        rows: &[SqliteRow],
-        kind: &str,
-        read: impl Fn(&SqliteRow) -> Option<T>,
-    ) -> Vec<T>;
-
-    /// Warns that the row `id` cannot be read and is left out, naming it by
-    /// its id only, once while the store is open.
-    fn warn_unreadable(&self, kind: &str, id: &str);
 }
 
 #[async_trait]
@@ -630,15 +609,6 @@ impl MonitorRows for Store {
         }
     }
 
-    async fn alert_place(&self, id: AlertId) -> Result<Option<(String, String)>, StoreError> {
-        let row =
-            sqlx::query("SELECT opened_at, id FROM alerts WHERE id = ? AND opened_at IS NOT NULL")
-                .bind(id.to_string())
-                .fetch_optional(self.state.reader())
-                .await?;
-        Ok(row.and_then(|r| Some((r.try_get("opened_at").ok()?, r.try_get("id").ok()?))))
-    }
-
     async fn delete_alert(&self, id: AlertId) -> Result<(), StoreError> {
         sqlx::query("DELETE FROM alerts WHERE id = ?")
             .bind(id.to_string())
@@ -809,7 +779,22 @@ impl MonitorRows for Store {
         tx.commit().await?;
         Ok(purged)
     }
+}
 
+impl Store {
+    /// Where the opened alert `id` stands in a listing: its `opened_at` and
+    /// id; `None` when there is no such alert or it was never opened.
+    async fn alert_place(&self, id: AlertId) -> Result<Option<(String, String)>, StoreError> {
+        let row =
+            sqlx::query("SELECT opened_at, id FROM alerts WHERE id = ? AND opened_at IS NOT NULL")
+                .bind(id.to_string())
+                .fetch_optional(self.state.reader())
+                .await?;
+        Ok(row.and_then(|r| Some((r.try_get("opened_at").ok()?, r.try_get("id").ok()?))))
+    }
+
+    /// What `read` makes of each row; a row it cannot read is left out and
+    /// warned about by its id (`kind` names what the row is, for the warning).
     fn readable<T>(
         &self,
         rows: &[SqliteRow],
@@ -827,6 +812,8 @@ impl MonitorRows for Store {
             .collect()
     }
 
+    /// Warns that the row `id` cannot be read and is left out, naming it by
+    /// its id only, once while the store is open.
     fn warn_unreadable(&self, kind: &str, id: &str) {
         if !self
             .unreadable_monitors

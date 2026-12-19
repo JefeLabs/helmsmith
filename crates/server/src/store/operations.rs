@@ -257,10 +257,6 @@ where
 /// The store's prompt-based operations, monitors' follow-ups and operation calls.
 #[async_trait]
 pub trait OperationRows {
-    /// Warns that the stored operation `id` cannot be read and is left out,
-    /// naming it by its id only, once while the store is open.
-    fn warn_unreadable_operation(&self, id: &str);
-
     /// Warns that the follow-up of monitor `id` cannot be read and is left
     /// out, by the monitor's id only, once while the store is open.
     fn warn_unreadable_follow_up(&self, id: &str);
@@ -269,10 +265,6 @@ pub trait OperationRows {
     /// a list: the first time while the store is open, for every service
     /// over it.
     fn first_left_out_follow_up(&self, id: &str) -> bool;
-
-    /// Warns that the call `id` cannot be read and is left out, by its id
-    /// only, once while the store is open.
-    fn warn_unreadable_call(&self, id: &str);
 
     /// Stores a person's operation as `id`.
     ///
@@ -439,13 +431,6 @@ pub trait OperationRows {
         records: &[RecordRef],
     ) -> Result<(), StoreError>;
 
-    /// The first [`MAX_CALL_RECORDS_SHOWN`] records of call `id`.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    async fn shown_records(&self, id: OperationCallId) -> Result<Vec<RecordRef>, StoreError>;
-
     /// The call `id`, with the first 20 of its records.
     ///
     /// # Errors
@@ -504,11 +489,6 @@ pub trait OperationRows {
         &self,
         since: DateTime<Utc>,
     ) -> Result<AutomaticInFlight, StoreError>;
-
-    /// The ids of `(call id, id)` pairs that read, and how many did not. A call
-    /// whose id cannot be read still holds a place, so a caller counts it as
-    /// one that has not started; it is warned about by the call's id, once.
-    fn readable_ids<T: FromStr>(&self, pairs: &[(String, String)]) -> (Vec<T>, u32);
 
     /// The agents (open ones) and intents of the calls made on `record`,
     /// newest first, at most `limit` of each.
@@ -582,15 +562,6 @@ pub trait OperationRows {
 
 #[async_trait]
 impl OperationRows for Store {
-    fn warn_unreadable_operation(&self, id: &str) {
-        if self
-            .unreadable_operations
-            .first_sight(&format!("operation:{id}"))
-        {
-            tracing::warn!(operation = %id, "a stored prompt-based operation cannot be read, so it is left out");
-        }
-    }
-
     fn warn_unreadable_follow_up(&self, id: &str) {
         if self
             .unreadable_operations
@@ -603,15 +574,6 @@ impl OperationRows for Store {
     fn first_left_out_follow_up(&self, id: &str) -> bool {
         self.unreadable_operations
             .first_sight(&format!("left-out:{id}"))
-    }
-
-    fn warn_unreadable_call(&self, id: &str) {
-        if self
-            .unreadable_operations
-            .first_sight(&format!("call:{id}"))
-        {
-            tracing::warn!(call = %id, "a stored operation call cannot be read, so it is left out");
-        }
     }
 
     async fn insert_user_operation(
@@ -888,26 +850,6 @@ impl OperationRows for Store {
         Ok(())
     }
 
-    async fn shown_records(&self, id: OperationCallId) -> Result<Vec<RecordRef>, StoreError> {
-        let rows = sqlx::query(
-            "SELECT plugin_id, resource, item_id FROM operation_call_records \
-             WHERE call_id = ? ORDER BY ord LIMIT ?",
-        )
-        .bind(id.to_string())
-        .bind(i64::try_from(MAX_CALL_RECORDS_SHOWN).unwrap_or(20))
-        .fetch_all(self.state.reader())
-        .await?;
-        rows.iter()
-            .map(|row| {
-                Ok(RecordRef {
-                    plugin_id: row.try_get("plugin_id")?,
-                    resource: row.try_get("resource")?,
-                    id: row.try_get("item_id")?,
-                })
-            })
-            .collect()
-    }
-
     async fn call(&self, id: OperationCallId) -> Result<Option<OperationCall>, StoreError> {
         let row = sqlx::query(select_call!("WHERE id = ?"))
             .bind(id.to_string())
@@ -1032,26 +974,6 @@ impl OperationRows for Store {
             chat_agents,
             intents,
         })
-    }
-
-    fn readable_ids<T: FromStr>(&self, pairs: &[(String, String)]) -> (Vec<T>, u32) {
-        let mut ids = Vec::with_capacity(pairs.len());
-        let mut unread: u32 = 0;
-        for (call_id, id) in pairs {
-            match id.parse() {
-                Ok(id) => ids.push(id),
-                Err(_) => {
-                    unread = unread.saturating_add(1);
-                    if self
-                        .unreadable_operations
-                        .first_sight(&format!("in-flight:{call_id}"))
-                    {
-                        tracing::warn!(call = %call_id, "the agent or intent of an automatic call cannot be read, so it counts as still starting");
-                    }
-                }
-            }
-        }
-        (ids, unread)
     }
 
     async fn calls_on_record(
@@ -1184,5 +1106,73 @@ impl OperationRows for Store {
         .fetch_optional(self.state.reader())
         .await?;
         id.as_deref().map(parse_id).transpose()
+    }
+}
+
+impl Store {
+    /// Warns that the stored operation `id` cannot be read and is left out,
+    /// naming it by its id only, once while the store is open.
+    fn warn_unreadable_operation(&self, id: &str) {
+        if self
+            .unreadable_operations
+            .first_sight(&format!("operation:{id}"))
+        {
+            tracing::warn!(operation = %id, "a stored prompt-based operation cannot be read, so it is left out");
+        }
+    }
+
+    /// Warns that the call `id` cannot be read and is left out, by its id
+    /// only, once while the store is open.
+    fn warn_unreadable_call(&self, id: &str) {
+        if self
+            .unreadable_operations
+            .first_sight(&format!("call:{id}"))
+        {
+            tracing::warn!(call = %id, "a stored operation call cannot be read, so it is left out");
+        }
+    }
+
+    /// The first [`MAX_CALL_RECORDS_SHOWN`] records of call `id`.
+    async fn shown_records(&self, id: OperationCallId) -> Result<Vec<RecordRef>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT plugin_id, resource, item_id FROM operation_call_records \
+             WHERE call_id = ? ORDER BY ord LIMIT ?",
+        )
+        .bind(id.to_string())
+        .bind(i64::try_from(MAX_CALL_RECORDS_SHOWN).unwrap_or(20))
+        .fetch_all(self.state.reader())
+        .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(RecordRef {
+                    plugin_id: row.try_get("plugin_id")?,
+                    resource: row.try_get("resource")?,
+                    id: row.try_get("item_id")?,
+                })
+            })
+            .collect()
+    }
+
+    /// The ids of `(call id, id)` pairs that read, and how many did not. A call
+    /// whose id cannot be read still holds a place, so a caller counts it as
+    /// one that has not started; it is warned about by the call's id, once.
+    fn readable_ids<T: FromStr>(&self, pairs: &[(String, String)]) -> (Vec<T>, u32) {
+        let mut ids = Vec::with_capacity(pairs.len());
+        let mut unread: u32 = 0;
+        for (call_id, id) in pairs {
+            match id.parse() {
+                Ok(id) => ids.push(id),
+                Err(_) => {
+                    unread = unread.saturating_add(1);
+                    if self
+                        .unreadable_operations
+                        .first_sight(&format!("in-flight:{call_id}"))
+                    {
+                        tracing::warn!(call = %call_id, "the agent or intent of an automatic call cannot be read, so it counts as still starting");
+                    }
+                }
+            }
+        }
+        (ids, unread)
     }
 }

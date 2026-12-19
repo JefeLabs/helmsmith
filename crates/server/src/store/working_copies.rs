@@ -449,34 +449,6 @@ pub trait WorkingCopyRows {
         start_copy: &str,
     ) -> Result<(), StoreError>;
 
-    /// The one transaction of [`Self::insert_agent_with_copies`] and
-    /// [`Self::insert_agent_starting_in`]: the agent row with its append and
-    /// its start copy when there is one, the copies `removed` marked removed,
-    /// and `copies` stored in the agent's unit.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::insert_agent_with_copies`].
-    async fn insert_agent_with_copies_starting_in(
-        &self,
-        agent: &Agent,
-        system_prompt_append: Option<&str>,
-        copies: &[NewCopy],
-        removed: &[WorkingCopyId],
-        start_copy: Option<&str>,
-    ) -> Result<(), StoreError>;
-
-    /// The live copies of the unit of each agent of `agents` with a set, in
-    /// one read, each unit's in the set's order.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
-    async fn live_copies_of_sets(
-        &self,
-        agents: &[Agent],
-    ) -> Result<HashMap<UnitKey, Vec<AgentCopy>>, StoreError>;
-
     /// Whether any agent row of `unit`, open or closed, is a Strands Box agent with a set: one
     /// that worked in the unit's copies in its box. A start with no sandbox reads this; a
     /// container agent (which clones in its container) and a Strands Box agent with no set (a
@@ -719,68 +691,6 @@ impl WorkingCopyRows for Store {
         .await
     }
 
-    async fn insert_agent_with_copies_starting_in(
-        &self,
-        agent: &Agent,
-        system_prompt_append: Option<&str>,
-        copies: &[NewCopy],
-        removed: &[WorkingCopyId],
-        start_copy: Option<&str>,
-    ) -> Result<(), StoreError> {
-        let unit = unit_of(agent);
-        if unit.is_none() && !copies.is_empty() {
-            return Err(corrupt("working copies of an agent with no unit"));
-        }
-        let mut tx = self.state.begin_write().await?;
-        insert_agent_in(&mut tx, agent, system_prompt_append).await?;
-        if let Some(start_copy) = start_copy {
-            sqlx::query("UPDATE agents SET start_copy = ? WHERE id = ?")
-                .bind(start_copy)
-                .bind(agent.id.to_string())
-                .execute(&mut *tx)
-                .await?;
-        }
-        mark_removed_in(&mut tx, removed, agent.created_at).await?;
-        if let Some(unit) = unit {
-            insert_copies_in(&mut tx, unit, copies, agent.created_at).await?;
-        }
-        tx.commit().await?;
-        Ok(())
-    }
-
-    async fn live_copies_of_sets(
-        &self,
-        agents: &[Agent],
-    ) -> Result<HashMap<UnitKey, Vec<AgentCopy>>, StoreError> {
-        let mut intents = BTreeSet::new();
-        let mut sessions = BTreeSet::new();
-        for unit in agents.iter().filter(|a| a.has_set).filter_map(unit_of) {
-            match unit {
-                UnitKey::Intent(id) => intents.insert(id.to_string()),
-                UnitKey::Session(id) => sessions.insert(id.to_string()),
-            };
-        }
-        let mut sets: HashMap<UnitKey, Vec<AgentCopy>> = HashMap::new();
-        if intents.is_empty() && sessions.is_empty() {
-            return Ok(sets);
-        }
-        let rows = sqlx::query(LIVE_ROWS_OF_UNITS)
-            .bind(json_ids(&intents)?)
-            .bind(json_ids(&sessions)?)
-            .fetch_all(self.state.reader())
-            .await?;
-        for row in &rows {
-            let copy = copy_from_row(row)?;
-            sets.entry(copy.unit).or_default().push(AgentCopy {
-                repo_id: copy.repo_id,
-                name: copy.name,
-                branch: Some(copy.branch),
-                base: Some(copy.base),
-            });
-        }
-        Ok(sets)
-    }
-
     async fn unit_set_worked_in_box(&self, unit: UnitKey) -> Result<bool, StoreError> {
         // An agent's unit is its intent's, else its session's (`unit_of`).
         let sql = match unit {
@@ -865,6 +775,74 @@ impl WorkingCopyRows for Store {
 }
 
 impl Store {
+    /// The one transaction of [`Self::insert_agent_with_copies`] and
+    /// [`Self::insert_agent_starting_in`]: the agent row with its append and
+    /// its start copy when there is one, the copies `removed` marked removed,
+    /// and `copies` stored in the agent's unit.
+    async fn insert_agent_with_copies_starting_in(
+        &self,
+        agent: &Agent,
+        system_prompt_append: Option<&str>,
+        copies: &[NewCopy],
+        removed: &[WorkingCopyId],
+        start_copy: Option<&str>,
+    ) -> Result<(), StoreError> {
+        let unit = unit_of(agent);
+        if unit.is_none() && !copies.is_empty() {
+            return Err(corrupt("working copies of an agent with no unit"));
+        }
+        let mut tx = self.state.begin_write().await?;
+        insert_agent_in(&mut tx, agent, system_prompt_append).await?;
+        if let Some(start_copy) = start_copy {
+            sqlx::query("UPDATE agents SET start_copy = ? WHERE id = ?")
+                .bind(start_copy)
+                .bind(agent.id.to_string())
+                .execute(&mut *tx)
+                .await?;
+        }
+        mark_removed_in(&mut tx, removed, agent.created_at).await?;
+        if let Some(unit) = unit {
+            insert_copies_in(&mut tx, unit, copies, agent.created_at).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The live copies of the unit of each agent of `agents` with a set, in
+    /// one read, each unit's in the set's order.
+    async fn live_copies_of_sets(
+        &self,
+        agents: &[Agent],
+    ) -> Result<HashMap<UnitKey, Vec<AgentCopy>>, StoreError> {
+        let mut intents = BTreeSet::new();
+        let mut sessions = BTreeSet::new();
+        for unit in agents.iter().filter(|a| a.has_set).filter_map(unit_of) {
+            match unit {
+                UnitKey::Intent(id) => intents.insert(id.to_string()),
+                UnitKey::Session(id) => sessions.insert(id.to_string()),
+            };
+        }
+        let mut sets: HashMap<UnitKey, Vec<AgentCopy>> = HashMap::new();
+        if intents.is_empty() && sessions.is_empty() {
+            return Ok(sets);
+        }
+        let rows = sqlx::query(LIVE_ROWS_OF_UNITS)
+            .bind(json_ids(&intents)?)
+            .bind(json_ids(&sessions)?)
+            .fetch_all(self.state.reader())
+            .await?;
+        for row in &rows {
+            let copy = copy_from_row(row)?;
+            sets.entry(copy.unit).or_default().push(AgentCopy {
+                repo_id: copy.repo_id,
+                name: copy.name,
+                branch: Some(copy.branch),
+                base: Some(copy.base),
+            });
+        }
+        Ok(sets)
+    }
+
     /// What the one copy of each agent of `agents` with no set is built
     /// from: their repositories in one read, and their intents' base
     /// branches in another. Only the base branch of an intent is read, so an
