@@ -27,7 +27,7 @@ use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::paths::Paths;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::store::{Store, StoreError, Submission};
+use helmsmith_server::store::{action_runs::ActionRunRows, Store, StoreError, Submission};
 use helmsmith_server::tasks::TaskScope;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;

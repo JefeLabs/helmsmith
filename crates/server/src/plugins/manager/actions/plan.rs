@@ -21,8 +21,8 @@ use sha2::{Digest, Sha256};
 use super::super::{clean_message, Inner, Managed, ManagerError, PluginBackend};
 use super::{command, NothingDone};
 use crate::plugins::settings;
+use crate::store::action_runs::PlanToSend;
 use crate::store::plugins::PluginRows;
-use crate::store::PlanToSend;
 
 const ONE_RECORD: &str = "this action applies to one record";
 const SELECTION: &str = "this action applies to 1 to 50 records";

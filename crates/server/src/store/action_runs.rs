@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use helmsmith_plugin_protocol::{
     ActionPlan, MAX_PLAN_DETAILS, MAX_PLAN_HEADERS, MAX_PLAN_HEADER_BYTES, MAX_PLAN_REQUESTS,
@@ -124,7 +125,9 @@ pub enum PlanToSend {
     },
 }
 
-impl Store {
+/// The store's plugin action runs.
+#[async_trait]
+pub trait ActionRunRows {
     /// All of them, or none: one transaction. Each is written as
     /// [`Self::save_action_run`] writes one.
     ///
@@ -133,7 +136,101 @@ impl Store {
     /// [`StoreError::OverBound`], naming the member, when a record is over
     /// a bound ([`over_bound`]); a database error, as for a run whose id is
     /// stored already. Either way none of them is stored.
-    pub async fn insert_action_runs(&self, runs: &[RunRecord]) -> Result<(), StoreError> {
+    async fn insert_action_runs(&self, runs: &[RunRecord]) -> Result<(), StoreError>;
+
+    /// Replaces the stored run of `run.run.id`; `Conflict` when there is
+    /// none. A run that is no longer open is written with its send plan's
+    /// request bodies dropped (`body: None`). The run's own `inputs` are
+    /// never written (the record's hold them), so a run read back has none.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Conflict`] when no run has its id; as
+    /// [`Self::insert_action_runs`] for a record over a bound, and the
+    /// stored run is left as it was.
+    async fn save_action_run(&self, run: &RunRecord) -> Result<(), StoreError>;
+
+    /// [`Self::save_action_run`], on the drive before it returns. The one
+    /// writer connection commits it under `PRAGMA synchronous = FULL` and
+    /// `PRAGMA fullfsync = ON`, so SQLite syncs the WAL at this commit (on
+    /// macOS with `F_FULLFSYNC`, which also flushes the drive's cache); then
+    /// both are set back to the store's own, `NORMAL` and `OFF`
+    /// ([`DbPools::open`]). The WAL is appended to in order and a sync
+    /// covers all of it, so every commit before this one is on the drive
+    /// with it (a run's approval and its move to running); and a later
+    /// checkpoint that copies it into the database file syncs that file
+    /// fully too (`checkpoint_fullfsync`, set by [`DbPools::open`]). A
+    /// writer that cannot be set back is closed rather than handed out
+    /// again, so that no later write pays for a flush; the save stands. For
+    /// the saves before a send or a command's start only: every other write
+    /// keeps `NORMAL`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::save_action_run`]; [`StoreError::Sqlx`] when the writer
+    /// cannot be had or switched, and then nothing was saved.
+    async fn save_action_run_flushed(&self, run: &RunRecord) -> Result<(), StoreError>;
+
+    /// Replaces the stored runs, all of them or none: one transaction, each
+    /// written as [`Self::save_action_run`] writes one.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::save_action_run`]'s, for the first that fails; none of
+    /// them is then saved.
+    async fn save_action_runs(&self, runs: &[RunRecord]) -> Result<(), StoreError>;
+
+    /// The run stored as `id`; `None` when there is none, or when its
+    /// record cannot be read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on read failure.
+    async fn action_run(&self, id: ActionRunId) -> Result<Option<RunRecord>, StoreError>;
+
+    /// Newest proposal first, ties by id descending; `filter.limit`
+    /// clamped to 1..=200, 50 when absent. `filter.before` names a run:
+    /// `Ok(None)` when no run has that id.
+    ///
+    /// `approved: Some(false)` keeps the runs that may be approved
+    /// ([`ActionRun::approvable`]), and `Some(true)` those with an approval
+    /// recorded. A run whose record cannot be read is left out, and the
+    /// listing reads on to fill its page, up to [`MAX_ROWS_READ`] rows; a
+    /// row whose place (its id or its time) cannot be read is left out and
+    /// ends the page there, since the listing cannot step past it.
+    ///
+    /// A page can be short while runs remain, so a client pages on with
+    /// `before` the last run returned until a page comes back empty.
+    async fn action_runs(&self, filter: &RunFilter) -> Result<Option<Vec<RunRecord>>, StoreError>;
+
+    /// Every open run (`ActionRun::is_open`, through the `open` column),
+    /// oldest first.
+    ///
+    /// Ties go by id. A run whose record cannot be read is left out, so
+    /// that one such row never stops the daemon's start, and so is one
+    /// whose record is not open, whatever its column says.
+    async fn open_action_runs(&self) -> Result<Vec<RunRecord>, StoreError>;
+
+    /// The ids of the open runs that await a decision and were proposed at
+    /// `by` or earlier, oldest first: what the sweep reads, each run then
+    /// read whole and judged one at a time. Only ids are read, never a
+    /// record, so a minute's sweep parses no plan and no body. A row whose
+    /// id cannot be read is left out.
+    async fn action_runs_awaiting_since(
+        &self,
+        by: DateTime<Utc>,
+    ) -> Result<Vec<ActionRunId>, StoreError>;
+
+    /// The ids of the open runs that are in flight, oldest first: `running`,
+    /// or `proposed` with an approval recorded (waiting for a place). What
+    /// the sweep reads to find a run no task carries any more; only ids,
+    /// never a record. A row whose id cannot be read is left out.
+    async fn action_runs_in_flight(&self) -> Result<Vec<ActionRunId>, StoreError>;
+}
+
+#[async_trait]
+impl ActionRunRows for Store {
+    async fn insert_action_runs(&self, runs: &[RunRecord]) -> Result<(), StoreError> {
         let rows = runs
             .iter()
             .map(Columns::of)
@@ -165,77 +262,16 @@ impl Store {
         Ok(())
     }
 
-    /// Replaces the stored run of `run.run.id`; `Conflict` when there is
-    /// none. A run that is no longer open is written with its send plan's
-    /// request bodies dropped (`body: None`). The run's own `inputs` are
-    /// never written (the record's hold them), so a run read back has none.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Conflict`] when no run has its id; as
-    /// [`Self::insert_action_runs`] for a record over a bound, and the
-    /// stored run is left as it was.
-    pub async fn save_action_run(&self, run: &RunRecord) -> Result<(), StoreError> {
+    async fn save_action_run(&self, run: &RunRecord) -> Result<(), StoreError> {
         let row = Columns::of(run)?;
         update(self.state.writer(), row).await
     }
 
-    /// [`Self::save_action_run`], on the drive before it returns. The one
-    /// writer connection commits it under `PRAGMA synchronous = FULL` and
-    /// `PRAGMA fullfsync = ON`, so SQLite syncs the WAL at this commit (on
-    /// macOS with `F_FULLFSYNC`, which also flushes the drive's cache); then
-    /// both are set back to the store's own, `NORMAL` and `OFF`
-    /// ([`DbPools::open`]). The WAL is appended to in order and a sync
-    /// covers all of it, so every commit before this one is on the drive
-    /// with it (a run's approval and its move to running); and a later
-    /// checkpoint that copies it into the database file syncs that file
-    /// fully too (`checkpoint_fullfsync`, set by [`DbPools::open`]). A
-    /// writer that cannot be set back is closed rather than handed out
-    /// again, so that no later write pays for a flush; the save stands. For
-    /// the saves before a send or a command's start only: every other write
-    /// keeps `NORMAL`.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::save_action_run`]; [`StoreError::Sqlx`] when the writer
-    /// cannot be had or switched, and then nothing was saved.
-    pub async fn save_action_run_flushed(&self, run: &RunRecord) -> Result<(), StoreError> {
+    async fn save_action_run_flushed(&self, run: &RunRecord) -> Result<(), StoreError> {
         self.save_flushed_after(run, std::future::ready(())).await
     }
 
-    /// [`Self::save_action_run_flushed`], awaiting `after_switch` once the
-    /// writer is switched and before the save (a test stops there).
-    async fn save_flushed_after(
-        &self,
-        run: &RunRecord,
-        after_switch: impl std::future::Future<Output = ()>,
-    ) -> Result<(), StoreError> {
-        let row = Columns::of(run)?;
-        let mut writer = Switched::new(self.state.writer().acquire().await?);
-        let saved = match set_all(&mut writer, FLUSHED).await {
-            Ok(()) => {
-                after_switch.await;
-                update(&mut **writer, row).await
-            }
-            Err(e) => Err(e.into()),
-        };
-        match set_all(&mut writer, NOT_FLUSHED).await {
-            Ok(()) => writer.set_back(),
-            Err(e) => {
-                tracing::warn!("the state database's writer could not be set back after a flushed save, so it is closed: {e}");
-            }
-        }
-        saved
-    }
-
-    /// Replaces the stored runs, all of them or none: one transaction, each
-    /// written as [`Self::save_action_run`] writes one.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::save_action_run`]'s, for the first that fails; none of
-    /// them is then saved.
-    pub async fn save_action_runs(&self, runs: &[RunRecord]) -> Result<(), StoreError> {
+    async fn save_action_runs(&self, runs: &[RunRecord]) -> Result<(), StoreError> {
         let rows = runs
             .iter()
             .map(Columns::of)
@@ -249,13 +285,7 @@ impl Store {
         Ok(())
     }
 
-    /// The run stored as `id`; `None` when there is none, or when its
-    /// record cannot be read.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on read failure.
-    pub async fn action_run(&self, id: ActionRunId) -> Result<Option<RunRecord>, StoreError> {
+    async fn action_run(&self, id: ActionRunId) -> Result<Option<RunRecord>, StoreError> {
         let row = sqlx::query("SELECT id, run_json FROM action_runs WHERE id = ?")
             .bind(id.to_string())
             .fetch_optional(self.state.reader())
@@ -265,23 +295,7 @@ impl Store {
             .and_then(|r| record_of(r, &self.unreadable_runs)))
     }
 
-    /// Newest proposal first, ties by id descending; `filter.limit`
-    /// clamped to 1..=200, 50 when absent. `filter.before` names a run:
-    /// `Ok(None)` when no run has that id.
-    ///
-    /// `approved: Some(false)` keeps the runs that may be approved
-    /// ([`ActionRun::approvable`]), and `Some(true)` those with an approval
-    /// recorded. A run whose record cannot be read is left out, and the
-    /// listing reads on to fill its page, up to [`MAX_ROWS_READ`] rows; a
-    /// row whose place (its id or its time) cannot be read is left out and
-    /// ends the page there, since the listing cannot step past it.
-    ///
-    /// A page can be short while runs remain, so a client pages on with
-    /// `before` the last run returned until a page comes back empty.
-    pub async fn action_runs(
-        &self,
-        filter: &RunFilter,
-    ) -> Result<Option<Vec<RunRecord>>, StoreError> {
+    async fn action_runs(&self, filter: &RunFilter) -> Result<Option<Vec<RunRecord>>, StoreError> {
         let mut after = match filter.before {
             None => None,
             Some(id) => {
@@ -332,13 +346,7 @@ impl Store {
         Ok(Some(kept))
     }
 
-    /// Every open run (`ActionRun::is_open`, through the `open` column),
-    /// oldest first.
-    ///
-    /// Ties go by id. A run whose record cannot be read is left out, so
-    /// that one such row never stops the daemon's start, and so is one
-    /// whose record is not open, whatever its column says.
-    pub async fn open_action_runs(&self) -> Result<Vec<RunRecord>, StoreError> {
+    async fn open_action_runs(&self) -> Result<Vec<RunRecord>, StoreError> {
         let rows = sqlx::query(
             "SELECT id, run_json FROM action_runs WHERE open = 1 ORDER BY proposed_at, id",
         )
@@ -351,12 +359,7 @@ impl Store {
             .collect())
     }
 
-    /// The ids of the open runs that await a decision and were proposed at
-    /// `by` or earlier, oldest first: what the sweep reads, each run then
-    /// read whole and judged one at a time. Only ids are read, never a
-    /// record, so a minute's sweep parses no plan and no body. A row whose
-    /// id cannot be read is left out.
-    pub async fn action_runs_awaiting_since(
+    async fn action_runs_awaiting_since(
         &self,
         by: DateTime<Utc>,
     ) -> Result<Vec<ActionRunId>, StoreError> {
@@ -370,11 +373,7 @@ impl Store {
         Ok(rows.iter().filter_map(id_of).collect())
     }
 
-    /// The ids of the open runs that are in flight, oldest first: `running`,
-    /// or `proposed` with an approval recorded (waiting for a place). What
-    /// the sweep reads to find a run no task carries any more; only ids,
-    /// never a record. A row whose id cannot be read is left out.
-    pub async fn action_runs_in_flight(&self) -> Result<Vec<ActionRunId>, StoreError> {
+    async fn action_runs_in_flight(&self) -> Result<Vec<ActionRunId>, StoreError> {
         let rows = sqlx::query(
             "SELECT id FROM action_runs WHERE open = 1 AND (state = ? \
              OR (state = ? AND approved_at IS NOT NULL)) ORDER BY proposed_at, id",
@@ -384,6 +383,33 @@ impl Store {
         .fetch_all(self.state.reader())
         .await?;
         Ok(rows.iter().filter_map(id_of).collect())
+    }
+}
+
+impl Store {
+    /// [`Self::save_action_run_flushed`], awaiting `after_switch` once the
+    /// writer is switched and before the save (a test stops there).
+    async fn save_flushed_after(
+        &self,
+        run: &RunRecord,
+        after_switch: impl std::future::Future<Output = ()>,
+    ) -> Result<(), StoreError> {
+        let row = Columns::of(run)?;
+        let mut writer = Switched::new(self.state.writer().acquire().await?);
+        let saved = match set_all(&mut writer, FLUSHED).await {
+            Ok(()) => {
+                after_switch.await;
+                update(&mut **writer, row).await
+            }
+            Err(e) => Err(e.into()),
+        };
+        match set_all(&mut writer, NOT_FLUSHED).await {
+            Ok(()) => writer.set_back(),
+            Err(e) => {
+                tracing::warn!("the state database's writer could not be set back after a flushed save, so it is closed: {e}");
+            }
+        }
+        saved
     }
 }
 

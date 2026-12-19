@@ -1,7 +1,7 @@
 //! SQLite persistence for repos, agents, chat messages, intents, settings, plugin data, the
 //! usage runs reported, the plan's windows and plugin action runs.
 
-mod action_runs;
+pub mod action_runs;
 mod agents;
 mod feedback;
 mod intents;
@@ -28,7 +28,6 @@ use sqlx::sqlite::{
 };
 use sqlx::{Row, SqlitePool};
 
-pub use action_runs::{PlanToSend, RunRecord};
 pub use agents::{AgentTurnSettings, ContainerAgentIds};
 pub use feedback::Submission;
 pub use limits::{RunKind, RunUsageRow};

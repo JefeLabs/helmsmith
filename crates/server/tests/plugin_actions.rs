@@ -60,8 +60,9 @@ use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::{
+    action_runs::{ActionRunRows, PlanToSend, RunRecord},
     plugins::{PluginConfig, PluginRows},
-    PlanToSend, RunRecord, Store,
+    Store,
 };
 use helmsmith_server::tasks::TaskScope;
 use serde_json::{json, Value};
