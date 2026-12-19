@@ -4,6 +4,7 @@
 /// The files this test reads, from the repository's folder.
 const FILES: &[&str] = &[
     "crates/client/src/api/hosts.rs",
+    "crates/app/src/desktop_model/words.rs",
     "crates/app/src/hosts_vm.rs",
     "crates/app/src/link/hosts.rs",
     "crates/app/src/pull_request_vm.rs",
