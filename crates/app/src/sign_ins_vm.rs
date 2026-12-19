@@ -12,6 +12,7 @@
 //! daemon, so a sentence says "this runtime".
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use helmsmith_protocol::agent::AgentProgram;
@@ -24,7 +25,6 @@ use helmsmith_protocol::sign_ins::{
 
 use crate::desktop_model::times::{moment_text, LocalZone};
 use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
-use crate::link::AssignStep;
 use crate::secrets_vm::{StateTone, CHECKING_LABEL, COMMAND_BY_HAND_NOTE};
 
 pub use crate::desktop_model::choices::kept_programs;
@@ -1112,6 +1112,73 @@ fn removes_text(row: &SignIn, chosen: AssignChoice) -> Option<String> {
             variable_names(agents).join(", ")
         )
     })
+}
+
+/// One call of an assignment, in the order it is sent.
+//
+// `Debug` is written by hand: a label prints as `Some(..)` or `None`, and a
+// variable's name and its pointer as `..`; none of them is ever logged.
+#[derive(Clone, PartialEq)]
+pub enum AssignStep {
+    /// `PUT /v1/sign-ins/agents/{program}`: which account the program's
+    /// agents use, with the label and the date it keeps.
+    Choice {
+        program: AgentProgram,
+        choice: SignInChoice,
+        label: Option<String>,
+        assigned_on: Option<String>,
+    },
+    /// Adds the agent's sign-in variable `name`, or points it elsewhere.
+    SetVariable { name: String, pointer: PointerInput },
+    /// Removes the agent's sign-in variable `name`.
+    RemoveVariable { name: String },
+}
+
+/// A member `Debug` never prints: `..`.
+struct Hidden;
+
+impl fmt::Debug for Hidden {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("..")
+    }
+}
+
+/// A member `Debug` never prints, but whose presence it says: `Some(..)` or
+/// `None`.
+struct Presence(bool);
+
+impl fmt::Debug for Presence {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(if self.0 { "Some(..)" } else { "None" })
+    }
+}
+
+impl fmt::Debug for AssignStep {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AssignStep::Choice {
+                program,
+                choice,
+                label,
+                assigned_on,
+            } => f
+                .debug_struct("Choice")
+                .field("program", program)
+                .field("choice", choice)
+                .field("label", &Presence(label.is_some()))
+                .field("assigned_on", assigned_on)
+                .finish(),
+            AssignStep::SetVariable { .. } => f
+                .debug_struct("SetVariable")
+                .field("name", &Hidden)
+                .field("pointer", &Hidden)
+                .finish(),
+            AssignStep::RemoveVariable { .. } => f
+                .debug_struct("RemoveVariable")
+                .field("name", &Hidden)
+                .finish(),
+        }
+    }
 }
 
 /// What the person asked of the form.

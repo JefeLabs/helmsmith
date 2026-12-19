@@ -15,15 +15,13 @@ use helmsmith_protocol::intent::IntentState;
 use helmsmith_protocol::limits::{
     Hold, Limits, LimitsStatus, MachineStatus, PeriodUsage, PlanStatus, PlanWindow, GIB,
 };
+use helmsmith_protocol::program::{HoldReason, ProgramStatus, ProgramsStatus};
 
 use crate::desktop_model::connection::Connection;
 use crate::desktop_model::shell_model::ShellCore;
 use crate::desktop_model::times::age_text;
 use crate::desktop_model::words::capitalized;
-use crate::programs_vm::{
-    self, git_info_line, program_notes, program_status, queue_held_program_text,
-    try_again_where_text, GitLineVm,
-};
+use crate::programs_vm::{self, git_info_line, program_notes, GitLineVm};
 use crate::sign_ins_vm::{intent_sign_in_hold, queue_held_sign_in_text};
 
 pub use crate::desktop_model::times::{at_text, moment_text, LocalZone};
@@ -739,6 +737,77 @@ fn queue_held_text(hold: &Hold, now: DateTime<Utc>, zone: &dyn LocalZone) -> Opt
         Hold::Spacing { .. } => return None,
     };
     Some(format!("Queue held: {what}"))
+}
+
+// ---- A program's hold --------------------------------------------------------
+
+/// Where Try again is, said where a held program's line shows without it.
+pub const TRY_AGAIN_IN_SETTINGS_TEXT: &str = "Try again is in Settings, Agent defaults.";
+
+/// `program`'s entry in `status`.
+pub fn program_status(status: &ProgramsStatus, program: AgentProgram) -> Option<&ProgramStatus> {
+    status
+        .programs
+        .iter()
+        .find(|entry| entry.program == program)
+}
+
+/// The listed entries of `status`, in [`AgentProgram::ALL`]'s order.
+pub(crate) fn listed(status: Option<&ProgramsStatus>) -> impl Iterator<Item = &ProgramStatus> {
+    AgentProgram::ALL
+        .into_iter()
+        .filter_map(move |program| status.and_then(|status| program_status(status, program)))
+}
+
+/// The runtime's "Queue held:" line while an intent of `entry`'s program is
+/// queued and the program is held for its usage limit or for failing runs;
+/// `None` while it is being tried again, for any other hold, a hold without
+/// an end, or no hold. `_limits` is taken as
+/// [`held_text`](crate::programs_vm::held_text) takes it: this line does not
+/// say whether the time is a reset.
+pub fn queue_held_program_text(
+    entry: &ProgramStatus,
+    _limits: Option<&LimitsStatus>,
+    now: DateTime<Utc>,
+    zone: &dyn LocalZone,
+) -> Option<String> {
+    let hold = entry.hold.as_ref()?;
+    if hold.probing {
+        return None;
+    }
+    let until = hold.until?;
+    let name = &entry.name;
+    match hold.reason {
+        HoldReason::Limit => Some(format!(
+            "Queue held: {name}'s usage limit is reached until {}",
+            moment_text(until, now, zone)
+        )),
+        HoldReason::Failing => Some(format!("Queue held: {name}'s runs fail before they begin")),
+        HoldReason::Refused
+        | HoldReason::AccountOnHold
+        | HoldReason::Organization
+        | HoldReason::SignedOut
+        | HoldReason::OtherSignIn
+        | HoldReason::Gone
+        | HoldReason::Unrecognised => None,
+    }
+}
+
+/// Whether `entry`'s block shows Try again: a hold that Try again lifts,
+/// and that is not already being tried again.
+pub fn try_again_shown(entry: &ProgramStatus) -> bool {
+    entry
+        .hold
+        .as_ref()
+        .is_some_and(|hold| hold.reason.lifted_by_try_again() && !hold.probing)
+}
+
+/// [`TRY_AGAIN_IN_SETTINGS_TEXT`] while a listed program's
+/// [`try_again_shown`]; else `None`.
+pub fn try_again_where_text(status: Option<&ProgramsStatus>) -> Option<&'static str> {
+    listed(status)
+        .any(try_again_shown)
+        .then_some(TRY_AGAIN_IN_SETTINGS_TEXT)
 }
 
 // ---- A queued intent ---------------------------------------------------------
