@@ -10,11 +10,12 @@
 //! the search finds, is refused: its routes would be missing from the
 //! wire's schema without anyone seeing. Outside the route folders a
 //! `.route(...)` call is a route when its first argument is a string
-//! literal, when it calls a route method, or when it has two arguments and
-//! is not called on a field: `services.feature_routes.route(action, cx)`
-//! is another type's method, and so would be `state.router.route(path, mr)`.
-//! A `.route(` inside a macro's body is read as one when its arguments are
-//! expressions, and refused when they are not.
+//! literal, when it calls a route method, or when it has two arguments,
+//! whatever it is called on; one that is another type's method is allowed
+//! only by its exact file and line. In a route folder, a route whose path
+//! is not a literal or whose methods cannot be read is refused. A `.route(`
+//! inside a macro's body is read as one when its arguments are expressions,
+//! and refused, by file and line, when they are not.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -43,10 +44,13 @@ const METHODS: [(&str, &str); 5] = [
 /// Every route of the daemon, sorted, from the `.rs` files directly in
 /// `route_dirs` (paths from the repository's root): `files` is every `.rs`
 /// file searched, each with its path from the root and its text. A test
-/// module's file is not read.
+/// module's file is not read. `allowed` lists the files and lines of the
+/// two-argument `.route(` calls outside the route folders that are another
+/// type's method: each must still hold one.
 pub(crate) fn routes_of(
     files: &[(PathBuf, String)],
     route_dirs: &[&str],
+    allowed: &[(&str, usize)],
 ) -> Result<Vec<RouteSpec>, String> {
     let codes: Vec<(&Path, Code)> = files
         .iter()
@@ -58,6 +62,7 @@ pub(crate) fn routes_of(
         .collect();
     let mut routes = Vec::new();
     let mut refused = BTreeSet::new();
+    let mut allowed_and_found = BTreeSet::new();
     for (path, code) in &codes {
         if code.whole_file_is_a_test || in_a_test_module(path, &for_tests) {
             continue;
@@ -83,15 +88,32 @@ pub(crate) fn routes_of(
                     dir.display()
                 ));
             }
-            None if code.calls.iter().any(RouteCall::is_a_route) => {
-                refused.insert(format!(
-                    "{} declares a route outside the route folders ({}), where it is not \
-                     read: list its folder among them",
-                    path.display(),
-                    route_dirs.join(", ")
-                ));
+            None => {
+                for call in code.calls.iter().filter(|call| call.is_a_route()) {
+                    let entry = allowed.iter().find(|(file, line)| {
+                        Path::new(file) == *path && *line == call.line && call.is_another_method()
+                    });
+                    if let Some(entry) = entry {
+                        allowed_and_found.insert(*entry);
+                        continue;
+                    }
+                    refused.insert(format!(
+                        "{}:{}: declares a route outside the route folders ({}), where it is \
+                         not read: list its folder among them",
+                        path.display(),
+                        call.line,
+                        route_dirs.join(", ")
+                    ));
+                }
             }
-            None => {}
+        }
+    }
+    for (file, line) in allowed {
+        if !allowed_and_found.contains(&(*file, *line)) {
+            refused.insert(format!(
+                "{file}:{line} is allowed a two-argument .route(...) call that is another \
+                 type's method, but holds none: update the allowed list"
+            ));
         }
     }
     if !refused.is_empty() {
@@ -154,16 +176,24 @@ fn in_a_test_module(path: &Path, for_tests: &BTreeMap<&Path, &BTreeSet<Vec<Strin
 fn routes_in(path: &Path, code: &Code) -> Result<Vec<RouteSpec>, String> {
     let mut routes = Vec::new();
     for call in &code.calls {
+        let at = format!("{}:{}", path.display(), call.line);
         let route = match call.args.first() {
             Some(Expr::Lit(literal)) => match &literal.lit {
                 Lit::Str(route) => route.value(),
-                _ => return Err(missing_path(path)),
+                _ => return Err(missing_path(&at)),
             },
-            _ => return Err(missing_path(path)),
+            _ => return Err(missing_path(&at)),
         };
         let mut methods = Methods::default();
         for arg in call.args.iter().skip(1) {
             methods.visit_expr(arg);
+        }
+        if methods.found.is_empty() {
+            return Err(format!(
+                "{at}: the .route(\"{route}\", ...) call names no route method ({}), so its \
+                 methods cannot be read",
+                METHODS.map(|(name, _)| name).join(", ")
+            ));
         }
         for method in methods.found {
             routes.push(RouteSpec {
@@ -175,11 +205,8 @@ fn routes_in(path: &Path, code: &Code) -> Result<Vec<RouteSpec>, String> {
     Ok(routes)
 }
 
-fn missing_path(path: &Path) -> String {
-    format!(
-        "a .route(...) call in {} has no path literal as its first argument",
-        path.display()
-    )
+fn missing_path(at: &str) -> String {
+    format!("{at}: a .route(...) call has no path literal as its first argument")
 }
 
 /// The route methods a route's method router calls: `get(…)`,
@@ -262,10 +289,10 @@ fn skip_token(input: ParseStream) -> syn::Result<()> {
     })
 }
 
-/// A `.route(…)` call: its arguments, and whether it is called on a field.
+/// A `.route(…)` call: its arguments, and its line.
 struct RouteCall {
     args: Vec<Expr>,
-    on_a_field: bool,
+    line: usize,
 }
 
 impl RouteCall {
@@ -284,7 +311,25 @@ impl RouteCall {
             methods.visit_expr(arg);
             !methods.found.is_empty()
         });
-        path_literal || calls_a_method || (self.args.len() == 2 && !self.on_a_field)
+        path_literal || calls_a_method || self.args.len() == 2
+    }
+
+    /// Whether this call could be another type's method: two arguments,
+    /// neither a path literal first nor a route method.
+    fn is_another_method(&self) -> bool {
+        self.args.len() == 2
+            && !matches!(
+                self.args.first(),
+                Some(Expr::Lit(syn::ExprLit {
+                    lit: Lit::Str(_),
+                    ..
+                }))
+            )
+            && !self.args.iter().any(|arg| {
+                let mut methods = Methods::default();
+                methods.visit_expr(arg);
+                !methods.found.is_empty()
+            })
     }
 }
 
@@ -301,15 +346,20 @@ struct Code {
 
 impl Code {
     fn of(path: &Path, text: &str) -> Result<Self, String> {
-        let file = syn::parse_file(text)
-            .map_err(|e| format!("{} does not parse as Rust: {e}", path.display()))?;
+        let file = syn::parse_file(text).map_err(|e| {
+            format!(
+                "{}:{}: does not parse as Rust: {e}",
+                path.display(),
+                e.span().start().line
+            )
+        })?;
         let whole_file_is_a_test = is_cfg_test(&file.attrs);
         let mut reader = Reader::default();
         if !whole_file_is_a_test {
             reader.visit_file(&file);
         }
         if let Some(error) = reader.error {
-            return Err(format!("{}: {error}", path.display()));
+            return Err(format!("{}:{error}", path.display()));
         }
         let test_modules = reader
             .test_modules
@@ -363,31 +413,31 @@ impl Reader {
 
     /// Takes the `.route(` calls read from a macro's or an unparsed node's
     /// tokens (by `route_calls_in`).
-    fn take_calls(&mut self, scanned: syn::Result<Vec<Vec<Expr>>>) {
+    fn take_calls(&mut self, scanned: syn::Result<Vec<(Vec<Expr>, usize)>>) {
         let found = match scanned {
             Ok(found) => found,
             Err(error) => {
                 self.error.get_or_insert_with(|| {
-                    format!("a .route(...) call inside a macro cannot be read: {error}")
+                    format!(
+                        "{}: a .route(...) call inside a macro cannot be read: {error}",
+                        error.span().start().line
+                    )
                 });
                 return;
             }
         };
-        for args in found {
+        for (args, line) in found {
             for arg in &args {
                 self.visit_expr(arg);
             }
-            self.calls.push(RouteCall {
-                args,
-                on_a_field: false,
-            });
+            self.calls.push(RouteCall { args, line });
         }
     }
 }
 
 /// The arguments of each `.route(…)` call in `input`'s tokens, at any
 /// depth. The arguments must be expressions.
-fn route_calls_in(input: ParseStream) -> syn::Result<Vec<Vec<Expr>>> {
+fn route_calls_in(input: ParseStream) -> syn::Result<Vec<(Vec<Expr>, usize)>> {
     let mut found = Vec::new();
     while !input.is_empty() {
         if input.peek(Token![.]) && input.peek2(syn::Ident) && input.peek3(syn::token::Paren) {
@@ -397,7 +447,7 @@ fn route_calls_in(input: ParseStream) -> syn::Result<Vec<Vec<Expr>>> {
                 let inner;
                 syn::parenthesized!(inner in input);
                 let args = Punctuated::<Expr, Token![,]>::parse_terminated(&inner)?;
-                found.push(args.into_iter().collect());
+                found.push((args.into_iter().collect(), name.span().start().line));
             }
         } else if let Some(inner) = group(input)? {
             found.extend(route_calls_in(&inner)?);
@@ -480,7 +530,7 @@ impl<'ast> Visit<'ast> for Reader {
         if call.method == "route" {
             self.calls.push(RouteCall {
                 args: call.args.iter().cloned().collect(),
-                on_a_field: matches!(call.receiver.as_ref(), Expr::Field(_)),
+                line: call.method.span().start().line,
             });
         }
         visit::visit_expr_method_call(self, call);
@@ -620,7 +670,15 @@ mod tests {
     }
 
     fn read(list: &[(&str, &str)], route_dirs: &[&str]) -> Result<Vec<(String, String)>, String> {
-        routes_of(&files(list), route_dirs)
+        read_allowing(list, route_dirs, &[])
+    }
+
+    fn read_allowing(
+        list: &[(&str, &str)],
+        route_dirs: &[&str],
+        allowed: &[(&str, usize)],
+    ) -> Result<Vec<(String, String)>, String> {
+        routes_of(&files(list), route_dirs, allowed)
             .map(|routes| routes.into_iter().map(|r| (r.path, r.method)).collect())
     }
 
@@ -644,10 +702,9 @@ mod tests {
             ],
             &[API],
         );
-        let refused = outside
-            .as_ref()
-            .err()
-            .is_some_and(|error| error.contains("crates/feature/src/x.rs declares a route"));
+        let refused = outside.as_ref().err().is_some_and(|error| {
+            error.contains("crates/feature/src/x.rs:") && error.contains(": declares a route")
+        });
         (inside, refused)
     }
 
@@ -935,7 +992,7 @@ mod tests {
     }
 
     /// A route call inside a macro's body is read; one that cannot be read
-    /// is refused, naming its file.
+    /// is refused, naming its file and line.
     #[test]
     fn a_route_inside_a_macro_is_read() {
         let source = r#"
@@ -949,7 +1006,25 @@ mod tests {
         let error = read(&[("crates/server/src/api/x.rs", unreadable)], &[API])
             .err()
             .unwrap_or_default();
-        assert!(error.contains("crates/server/src/api/x.rs"), "{error}");
+        assert!(error.contains("crates/server/src/api/x.rs:2:"), "{error}");
+    }
+
+    /// A route-folder `.route(` whose method router calls no route method
+    /// is refused, never dropped from the schema.
+    #[test]
+    fn a_route_folder_route_with_no_method_is_refused() {
+        let source = "pub fn r(mr: MethodRouter) -> Router {\n    Router::new()\n        .route(\"/v1/x\", mr)\n}\n";
+        let error = read(
+            &[
+                ("crates/server/src/api/one.rs", ONE),
+                ("crates/server/src/api/x.rs", source),
+            ],
+            &[API],
+        )
+        .err()
+        .unwrap_or_default();
+        assert!(error.contains("crates/server/src/api/x.rs:3:"), "{error}");
+        assert!(error.contains("no route method"), "{error}");
     }
 
     #[test]
@@ -1024,7 +1099,9 @@ mod tests {
         .err()
         .unwrap_or_default();
         assert!(
-            error.contains("crates/feature/src/api.rs declares a route outside the route folders"),
+            error.contains(
+                "crates/feature/src/api.rs:1: declares a route outside the route folders"
+            ),
             "{error}"
         );
         // A path that is not a string literal is a route too.
@@ -1038,12 +1115,12 @@ mod tests {
         assert!(in_and_out(from_a_router).1);
     }
 
-    /// A method of another type named `route`: no argument, one, or two
-    /// called on a field (`services.feature_routes.route(action, cx)`).
+    /// A method of another type named `route` with no argument or one is
+    /// no route, nor is a test's route.
     #[test]
     fn a_method_named_route_or_a_test_s_route_outside_is_no_route() {
         let others = r#"
-            fn pick(&self) { self.inner.route(); services.feature_routes.route(action, cx); }
+            fn pick(&self) { self.inner.route(); self.pick.route(action); }
             fn one(&self) { self.shared.route().clone(); remote.route().await; }
             // .route("/v1/commented", get(x))
             #[cfg(test)]
@@ -1061,6 +1138,40 @@ mod tests {
                 &[API]
             ),
             Ok(pairs(&[("/v1/one", "GET")]))
+        );
+    }
+
+    /// Outside the route folders any two-argument `.route(` is a route,
+    /// whatever it is called on, but for one on an allowed file and line;
+    /// an allowed line that holds no such call is refused too.
+    #[test]
+    fn a_two_argument_route_outside_is_refused_unless_its_line_is_allowed() {
+        let on_a_field = "pub fn r(state: S) -> Router {\n    state.router.route(path, mr)\n}\n";
+        assert!(in_and_out(on_a_field).1);
+        let feature = "fn pick(&self) {\n    services.feature_routes.route(action, cx);\n}\n";
+        let list = [
+            ("crates/server/src/api/one.rs", ONE),
+            ("crates/feature/src/pick.rs", feature),
+        ];
+        let error = read(&list, &[API]).err().unwrap_or_default();
+        assert!(
+            error.contains("crates/feature/src/pick.rs:2: declares a route"),
+            "{error}"
+        );
+        assert_eq!(
+            read_allowing(&list, &[API], &[("crates/feature/src/pick.rs", 2)]),
+            Ok(pairs(&[("/v1/one", "GET")]))
+        );
+        let error = read_allowing(&list, &[API], &[("crates/feature/src/pick.rs", 1)])
+            .err()
+            .unwrap_or_default();
+        assert!(
+            error.contains("crates/feature/src/pick.rs:2: declares a route"),
+            "{error}"
+        );
+        assert!(
+            error.contains("crates/feature/src/pick.rs:1 is allowed a two-argument"),
+            "{error}"
         );
     }
 

@@ -1354,6 +1354,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "helmsmith-protocol",
+ "proc-macro2",
  "schemars",
  "serde",
  "serde_json",

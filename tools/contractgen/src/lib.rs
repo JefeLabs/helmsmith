@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -328,118 +328,118 @@ fn collect_schemas() -> Result<BTreeMap<String, Value>, String> {
     Ok(schemas)
 }
 
-/// Every `.rs` file of the Cargo workspace's members (the root
-/// `Cargo.toml`'s `members`), each with its path from `root` and its text;
-/// a crate's integration tests (the `tests` folder beside its
-/// `Cargo.toml`), build output and hidden folders left out. A route
-/// declared in any of them outside the route folders is refused.
+/// The `.route(` calls outside the route folders with two arguments that
+/// are another type's method, by exact file and line. Any other is
+/// refused as a route, and an entry whose line holds no such call is
+/// refused too, so a moved line is seen.
+const ALLOWED_ROUTE_CALLS: [(&str, usize); 1] = [
+    // `services.feature_routes.route(action, cx)`: the app's own feature
+    // routing, no daemon route.
+    ("crates/app/src/shell_state/domains.rs", 1966),
+];
+
+/// Every `.rs` file of every path package `cargo metadata` lists for the
+/// workspace at `root` (its members and their path dependencies), each
+/// with its path from `root` and its text; a crate's integration tests
+/// (the `tests` folder beside its `Cargo.toml`), build output and hidden
+/// folders left out. A route declared in any of them outside the route
+/// folders is refused.
 fn searched_files(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
-    let manifest_path = root.join("Cargo.toml");
-    let manifest = fs::read_to_string(&manifest_path)
-        .map_err(|e| format!("failed to read {}: {e}", manifest_path.display()))?;
-    let members = workspace_members(&manifest)?;
-    route_dirs_in_members(&members, &ROUTE_DIRS)?;
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = std::process::Command::new(cargo)
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--offline",
+            "--manifest-path",
+        ])
+        .arg(root.join("Cargo.toml"))
+        .output()
+        .map_err(|e| format!("failed to run cargo metadata: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let metadata = String::from_utf8(output.stdout)
+        .map_err(|e| format!("cargo metadata printed no text: {e}"))?;
+    let root = root
+        .canonicalize()
+        .map_err(|e| format!("failed to read {}: {e}", root.display()))?;
+    let packages = path_packages(&metadata, &root)?;
+    route_dirs_in_packages(&packages, &ROUTE_DIRS)?;
     let mut files = BTreeMap::new();
-    for member in &members {
-        collect_rust_files(root, Path::new(member), &mut files)?;
+    for package in &packages {
+        collect_rust_files(&root, package, &mut files)?;
     }
     Ok(files.into_iter().collect())
 }
 
-/// Every route folder lies in a member, or nothing would search it.
-fn route_dirs_in_members(members: &[String], route_dirs: &[&str]) -> Result<(), String> {
+/// The folder of each path package (one with no `source`) in `cargo
+/// metadata`'s output `metadata`, from `root`. A path package outside
+/// `root`, or output this cannot read, is an error.
+fn path_packages(metadata: &str, root: &Path) -> Result<Vec<PathBuf>, String> {
+    let metadata: Value = serde_json::from_str(metadata)
+        .map_err(|e| format!("cannot read cargo metadata's output: {e}"))?;
+    let packages = metadata["packages"]
+        .as_array()
+        .ok_or("cargo metadata listed no packages")?;
+    let mut folders = BTreeSet::new();
+    for package in packages {
+        if !package["source"].is_null() {
+            continue;
+        }
+        let manifest = package["manifest_path"]
+            .as_str()
+            .ok_or_else(|| format!("cargo metadata gave a path package no manifest: {package}"))?;
+        let folder = Path::new(manifest)
+            .parent()
+            .ok_or_else(|| format!("{manifest} has no folder"))?;
+        // Cargo may name a folder through a link the root's path resolves
+        // (`/var` for `/private/var`).
+        let canonical = folder.canonicalize().ok();
+        let from_root = folder
+            .strip_prefix(root)
+            .or_else(|e| {
+                canonical
+                    .as_deref()
+                    .map_or(Err(e), |folder| folder.strip_prefix(root))
+            })
+            .map_err(|_| {
+                format!(
+                    "the path package {} is outside the repository, where it is not searched",
+                    folder.display()
+                )
+            })?;
+        folders.insert(from_root.to_path_buf());
+    }
+    if folders.is_empty() {
+        return Err("cargo metadata listed no path packages".to_owned());
+    }
+    Ok(folders.into_iter().collect())
+}
+
+/// Every route folder lies in a searched package, or nothing would search
+/// it.
+fn route_dirs_in_packages(packages: &[PathBuf], route_dirs: &[&str]) -> Result<(), String> {
     let outside: Vec<&str> = route_dirs
         .iter()
         .copied()
         .filter(|dir| {
-            !members
+            !packages
                 .iter()
-                .any(|member| Path::new(dir).starts_with(member))
+                .any(|package| Path::new(dir).starts_with(package))
         })
         .collect();
     if outside.is_empty() {
         Ok(())
     } else {
         Err(format!(
-            "the route folders {} lie in no member of the Cargo workspace",
+            "the route folders {} lie in no package of the Cargo workspace",
             outside.join(", ")
         ))
-    }
-}
-
-/// The `members` of the `[workspace]` table of the Cargo manifest
-/// `manifest`: a list of plain paths, with comments and blank lines
-/// between them. Anything else (a glob, a key it cannot read, a list
-/// that does not end) is an error, so no member is ever left out.
-fn workspace_members(manifest: &str) -> Result<Vec<String>, String> {
-    let mut in_workspace = false;
-    let mut list = None;
-    for (at, line) in manifest.lines().enumerate() {
-        let code = line.split('#').next().unwrap_or_default().trim();
-        if code.starts_with('[') && !code.starts_with("[[") && code.ends_with(']') {
-            in_workspace = code == "[workspace]";
-            continue;
-        }
-        let is_members = code
-            .strip_prefix("members")
-            .is_some_and(|rest| rest.trim_start().starts_with('='));
-        if in_workspace && is_members {
-            let rest: String = manifest.lines().skip(at).collect::<Vec<_>>().join("\n");
-            let after_equals = rest.split_once('=').map_or("", |(_, after)| after);
-            list = Some(read_members(after_equals)?);
-            break;
-        }
-    }
-    match list {
-        Some(members) if !members.is_empty() => Ok(members),
-        _ => Err("the root Cargo.toml's [workspace] lists no members".to_owned()),
-    }
-}
-
-/// The paths of the TOML array `text` starts with (after whitespace).
-fn read_members(text: &str) -> Result<Vec<String>, String> {
-    let unreadable = |why: &str| format!("the root Cargo.toml's workspace members: {why}");
-    let mut rest = text
-        .trim_start()
-        .strip_prefix('[')
-        .ok_or_else(|| unreadable("not a list"))?;
-    let mut members = Vec::new();
-    let mut after_entry = false;
-    loop {
-        rest = rest.trim_start();
-        if let Some(comment) = rest.strip_prefix('#') {
-            rest = comment.split_once('\n').map_or("", |(_, next)| next);
-        } else if rest.starts_with(']') {
-            return Ok(members);
-        } else if let Some(next) = rest.strip_prefix(',') {
-            if !after_entry {
-                return Err(unreadable("a comma with no member before it"));
-            }
-            after_entry = false;
-            rest = next;
-        } else if let Some(quoted) = rest.strip_prefix('"') {
-            if after_entry {
-                return Err(unreadable("two members with no comma between them"));
-            }
-            let (member, next) = quoted
-                .split_once('"')
-                .ok_or_else(|| unreadable("a member that does not end"))?;
-            if member.contains(['*', '?', '[', ']', '{', '}', '\\']) {
-                return Err(unreadable(&format!(
-                    "{member} is a glob or an escape, which this reader does not expand"
-                )));
-            }
-            members.push(member.to_owned());
-            after_entry = true;
-            rest = next;
-        } else if rest.is_empty() {
-            return Err(unreadable("the list does not end"));
-        } else {
-            return Err(unreadable(&format!(
-                "cannot read {:?}",
-                rest.lines().next().unwrap_or_default()
-            )));
-        }
     }
 }
 
@@ -478,7 +478,7 @@ fn collect_rust_files(
 }
 
 fn build_wire_schema(root: &Path) -> Result<String, String> {
-    let routes = routes::routes_of(&searched_files(root)?, &ROUTE_DIRS)?;
+    let routes = routes::routes_of(&searched_files(root)?, &ROUTE_DIRS, &ALLOWED_ROUTE_CALLS)?;
     let schemas = collect_schemas()?;
 
     let doc = canonicalize(serde_json::json!({
@@ -1204,7 +1204,7 @@ mod tests {
             searched_tests.is_empty(),
             "a crate's integration tests are not searched: {searched_tests:?}"
         );
-        let routes = routes::routes_of(&files, &ROUTE_DIRS).unwrap();
+        let routes = routes::routes_of(&files, &ROUTE_DIRS, &ALLOWED_ROUTE_CALLS).unwrap();
         assert!(
             routes
                 .iter()
@@ -1213,68 +1213,58 @@ mod tests {
         );
     }
 
-    /// The searched folders are the Cargo workspace's members, read from
-    /// the root `Cargo.toml`; anything the reader does not understand is
-    /// an error, never a member less.
+    /// The searched folders are every path package `cargo metadata`
+    /// lists (the members and their path dependencies); a registry
+    /// package is not one, and a path package outside the repository is
+    /// refused.
     #[test]
-    fn the_searched_folders_are_the_workspace_s_members() {
-        let manifest = r#"
-[package]
-members = ["not/this"]
-
-[workspace]
-# a comment, with "quotes" and [brackets]
-members = [
-    # shared
-    "crates/core", "tools/contractgen", # after an entry
-
-    # a new top-level folder
-    "apps/new",
-]
-resolver = "2"
-
-[workspace.dependencies]
-members = ["nor/this"]
-"#;
+    fn the_searched_folders_are_the_path_packages() {
+        let root = Path::new("/repo");
+        let metadata = r#"{"packages": [
+            {"name": "server", "source": null, "manifest_path": "/repo/crates/server/Cargo.toml"},
+            {"name": "serde", "source": "registry+https://example.invalid",
+             "manifest_path": "/registry/serde/Cargo.toml"},
+            {"name": "dep", "source": null, "manifest_path": "/repo/other/dep/Cargo.toml"}
+        ]}"#;
         assert_eq!(
-            workspace_members(manifest),
+            path_packages(metadata, root),
             Ok(vec![
-                "crates/core".to_owned(),
-                "tools/contractgen".to_owned(),
-                "apps/new".to_owned(),
+                PathBuf::from("crates/server"),
+                PathBuf::from("other/dep")
             ])
         );
-        for (wrong, says) in [
-            ("[workspace]\nmembers = [\"crates/*\"]\n", "glob"),
-            ("[workspace]\nresolver = \"2\"\n", "no members"),
-            ("[workspace]\nmembers = [\"a\" \"b\"]\n", "members"),
-            ("[workspace]\nmembers = [a]\n", "members"),
-            ("[workspace]\nmembers = [\"a\",\n", "members"),
-            ("[workspace]\nmembers = []\n", "no members"),
-            ("[package]\nname = \"x\"\n", "no members"),
+        let outside = r#"{"packages": [
+            {"name": "far", "source": null, "manifest_path": "/elsewhere/far/Cargo.toml"}
+        ]}"#;
+        let error = path_packages(outside, root).err().unwrap_or_default();
+        assert!(error.contains("/elsewhere/far"), "{error}");
+        for wrong in [
+            r#"{"packages": []}"#,
+            r#"{"packages": [{"source": null}]}"#,
+            "[]",
         ] {
-            let error = workspace_members(wrong).err().unwrap_or_default();
-            assert!(error.contains(says), "{wrong:?}: {error}");
+            assert!(path_packages(wrong, root).is_err(), "{wrong}");
         }
     }
 
-    /// A route folder must lie in a member, or nothing would search it.
+    /// A route folder must lie in a searched package, or nothing would
+    /// search it.
     #[test]
-    fn a_route_folder_outside_every_member_is_refused() {
-        let members = ["crates/core".to_owned(), "crates/server".to_owned()];
+    fn a_route_folder_outside_every_package_is_refused() {
+        let packages = [PathBuf::from("crates/core"), PathBuf::from("crates/server")];
         assert_eq!(
-            route_dirs_in_members(&members, &["crates/server/src/api"]),
+            route_dirs_in_packages(&packages, &["crates/server/src/api"]),
             Ok(())
         );
-        let error = route_dirs_in_members(&members, &["crates/serverx/src/api"])
+        let error = route_dirs_in_packages(&packages, &["crates/serverx/src/api"])
             .err()
             .unwrap_or_default();
         assert!(error.contains("crates/serverx/src/api"), "{error}");
     }
 
-    /// A member in a new top-level folder is searched, so a route it
-    /// declares outside the route folders is refused; a crate that is no
-    /// member is not searched.
+    /// A member in a new top-level folder, and a path dependency that is
+    /// no member, are searched, so a route either declares outside the
+    /// route folders is refused; a crate that is neither is not searched.
     #[test]
     fn a_new_member_s_route_file_is_found() {
         let nanos = std::time::SystemTime::now()
@@ -1289,42 +1279,58 @@ members = ["nor/this"]
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text).unwrap();
         };
+        let package = |name: &str, more: &str| {
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{more}")
+        };
         write(
             "Cargo.toml",
-            "[workspace]\nmembers = [\"crates/server\", \"apps/new\"]\n",
+            "[workspace]\nmembers = [\"crates/server\", \"apps/new\"]\nresolver = \"2\"\n",
         );
-        write("crates/server/Cargo.toml", "");
+        write(
+            "crates/server/Cargo.toml",
+            &package(
+                "server",
+                "\n[dependencies]\ndep = { path = \"../../other/dep\" }\n",
+            ),
+        );
+        write("crates/server/src/lib.rs", "");
         write(
             "crates/server/src/api/one.rs",
             r#"pub fn one() -> Router { Router::new().route("/v1/one", get(one)) }"#,
         );
-        write("apps/new/Cargo.toml", "");
+        write("apps/new/Cargo.toml", &package("new", ""));
         write(
             "apps/new/src/lib.rs",
             r#"pub fn new() -> Router { Router::new().route("/v1/new", get(new)) }"#,
         );
-        write("other/x/Cargo.toml", "");
+        write("other/dep/Cargo.toml", &package("dep", ""));
+        write(
+            "other/dep/src/lib.rs",
+            r#"pub fn dep() -> Router { Router::new().route("/v1/dep", get(dep)) }"#,
+        );
+        write("other/x/Cargo.toml", &package("x", ""));
         write("other/x/src/lib.rs", "pub fn f( {");
         let found = searched_files(&root);
         let removed = fs::remove_dir_all(&root);
         let files = found.unwrap();
         removed.unwrap();
         let paths: Vec<&Path> = files.iter().map(|(path, _)| path.as_path()).collect();
+        for searched in ["apps/new/src/lib.rs", "other/dep/src/lib.rs"] {
+            assert!(paths.contains(&Path::new(searched)), "{paths:?}");
+        }
         assert!(
-            paths.contains(&Path::new("apps/new/src/lib.rs")),
+            !paths.iter().any(|path| path.starts_with("other/x")),
             "{paths:?}"
         );
-        assert!(
-            !paths.iter().any(|path| path.starts_with("other")),
-            "{paths:?}"
-        );
-        let error = routes::routes_of(&files, &ROUTE_DIRS)
+        let error = routes::routes_of(&files, &ROUTE_DIRS, &[])
             .err()
             .unwrap_or_default();
-        assert!(
-            error.contains("apps/new/src/lib.rs declares a route outside the route folders"),
-            "{error}"
-        );
+        for refused in [
+            "apps/new/src/lib.rs:1: declares",
+            "other/dep/src/lib.rs:1: declares",
+        ] {
+            assert!(error.contains(refused), "{error}");
+        }
     }
 
     #[test]
