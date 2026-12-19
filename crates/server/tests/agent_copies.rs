@@ -25,6 +25,7 @@ use helmsmith_server::service::{
     AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
 };
 use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::intents::IntentRows;
 use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::working_copies::{NewCopy, WorkingCopyRows};
 use helmsmith_server::store::{Store, StoreError};

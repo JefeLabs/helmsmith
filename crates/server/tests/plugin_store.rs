@@ -9,6 +9,7 @@ use helmsmith_plugin_protocol::{
 };
 use helmsmith_protocol::plugin::ItemsPage;
 use helmsmith_server::store::{
+    intents::IntentRows,
     plugins::{Applied, ItemsQuery, PluginConfig, PluginRows, SyncState},
     repos::RepoRows,
     Store, StoreError,

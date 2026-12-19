@@ -1,6 +1,7 @@
 use super::*;
 use crate::hosts::meta::{readable_meta_repo, ReadMeta};
 use crate::paths::repo_folder_name;
+use crate::store::intents::IntentRows;
 use crate::store::repos::RepoRows;
 
 /// The folder names of the repositories `ids` among `repos`, in `ids`'

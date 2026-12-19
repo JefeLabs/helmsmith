@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use helmsmith_protocol::ids::{IntentId, RepoId};
 use helmsmith_protocol::intent::{Intent, IntentFilter, IntentOrigin, IntentVersion};
@@ -201,7 +202,9 @@ async fn update_intent(conn: &mut SqliteConnection, intent: &Intent) -> Result<(
     Ok(())
 }
 
-impl Store {
+/// The store's intents and their versions.
+#[async_trait]
+pub trait IntentRows {
     /// Inserts the intent and its first version in one transaction. A
     /// duplicate `(repo_id, slug)` is a `StoreError::Conflict`.
     ///
@@ -209,7 +212,142 @@ impl Store {
     ///
     /// Returns [`StoreError::Conflict`] on duplicate `(repo_id, slug)`, or
     /// [`StoreError::Corrupt`] / [`StoreError::Sqlx`] on failure.
-    pub async fn insert_intent(
+    async fn insert_intent(
+        &self,
+        intent: &Intent,
+        first_version: &IntentVersion,
+    ) -> Result<(), StoreError>;
+
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn get_intent(&self, id: IntentId) -> Result<Option<Intent>, StoreError>;
+
+    /// Newest `updated_at` first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn list_intents(&self, filter: IntentFilter) -> Result<Vec<Intent>, StoreError>;
+
+    /// Keyset-paginated listing of intents ordered by `(updated_at DESC, id)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn list_intents_page(
+        &self,
+        filter: IntentFilter,
+        after: Option<(DateTime<Utc>, IntentId)>,
+        limit: u32,
+    ) -> Result<Vec<Intent>, StoreError>;
+
+    /// Full row update, except that a stored origin is kept when the intent
+    /// has none; touches no timestamp itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Conflict`] on duplicate `(repo_id, slug)`, or
+    /// [`StoreError::Corrupt`] / [`StoreError::Sqlx`] on failure.
+    async fn save_intent(&self, intent: &Intent) -> Result<(), StoreError>;
+
+    /// Stores `v` under the next version number (max + 1, computed inside a
+    /// `BEGIN IMMEDIATE` transaction so concurrent callers serialize) and
+    /// returns that number. `v.version` is ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    async fn append_version(&self, v: &IntentVersion) -> Result<u32, StoreError>;
+
+    /// [`Self::save_intent`] and [`Self::append_version`] in one
+    /// transaction: both are stored or neither is. Returns the version number.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Conflict`] on duplicate `(repo_id, slug)`, or
+    /// [`StoreError::Corrupt`] / [`StoreError::Sqlx`] on failure.
+    async fn save_intent_with_version(
+        &self,
+        intent: &Intent,
+        v: &IntentVersion,
+    ) -> Result<u32, StoreError>;
+
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn list_versions(&self, id: IntentId) -> Result<Vec<IntentVersion>, StoreError>;
+
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on read failure.
+    async fn slug_exists(&self, repo_id: RepoId, slug: &str) -> Result<bool, StoreError>;
+
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn intents_in_phase_polishing(&self) -> Result<Vec<Intent>, StoreError>;
+
+    /// `(id, pass)` of every intent currently in `Phase::Polishing`, ordered
+    /// by `(created_at, id)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn polishing_intent_ids(&self) -> Result<Vec<(IntentId, u8)>, StoreError>;
+
+    /// Queued intents, oldest `queued_at` first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn queued_intents(&self) -> Result<Vec<Intent>, StoreError>;
+
+    /// Ids of every `Resolved` intent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn resolved_intent_ids(&self) -> Result<HashSet<IntentId>, StoreError>;
+
+    /// Returns whether `repo_id` has any non-resolved intent with a feedback
+    /// origin.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn has_open_feedback_intent_in_repo(&self, repo_id: RepoId) -> Result<bool, StoreError>;
+
+    /// The ids of the intents made from `record` ([`IntentOrigin::Record`],
+    /// in any state), newest first, at most `limit`. A row whose origin does
+    /// not parse matches nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn intents_from_record(
+        &self,
+        record: &RecordRef,
+        limit: u32,
+    ) -> Result<Vec<IntentId>, StoreError>;
+
+    /// Those of `ids` that have a row, newest first (the id settles two made
+    /// at the same moment), at most `limit`, in one read of ids and times
+    /// only: a row this build cannot read is listed all the same.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on read failure.
+    async fn newest_intents(
+        &self,
+        ids: &[IntentId],
+        limit: u32,
+    ) -> Result<Vec<IntentId>, StoreError>;
+}
+
+#[async_trait]
+impl IntentRows for Store {
+    async fn insert_intent(
         &self,
         intent: &Intent,
         first_version: &IntentVersion,
@@ -248,10 +386,7 @@ impl Store {
         Ok(())
     }
 
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn get_intent(&self, id: IntentId) -> Result<Option<Intent>, StoreError> {
+    async fn get_intent(&self, id: IntentId) -> Result<Option<Intent>, StoreError> {
         let row = sqlx::query("SELECT * FROM intents WHERE id = ?")
             .bind(id.to_string())
             .fetch_optional(self.state.reader())
@@ -261,12 +396,7 @@ impl Store {
             .transpose()
     }
 
-    /// Newest `updated_at` first.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn list_intents(&self, filter: IntentFilter) -> Result<Vec<Intent>, StoreError> {
+    async fn list_intents(&self, filter: IntentFilter) -> Result<Vec<Intent>, StoreError> {
         let state = filter.state.as_ref().map(enum_to_str).transpose()?;
         let repo_id = filter.repo_id.map(|r| r.to_string());
         let rows = match (state, repo_id) {
@@ -303,12 +433,7 @@ impl Store {
             .collect()
     }
 
-    /// Keyset-paginated listing of intents ordered by `(updated_at DESC, id)`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn list_intents_page(
+    async fn list_intents_page(
         &self,
         filter: IntentFilter,
         after: Option<(DateTime<Utc>, IntentId)>,
@@ -409,26 +534,12 @@ impl Store {
             .collect()
     }
 
-    /// Full row update, except that a stored origin is kept when the intent
-    /// has none; touches no timestamp itself.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Conflict`] on duplicate `(repo_id, slug)`, or
-    /// [`StoreError::Corrupt`] / [`StoreError::Sqlx`] on failure.
-    pub async fn save_intent(&self, intent: &Intent) -> Result<(), StoreError> {
+    async fn save_intent(&self, intent: &Intent) -> Result<(), StoreError> {
         let mut conn = self.state.writer().acquire().await?;
         update_intent(&mut conn, intent).await
     }
 
-    /// Stores `v` under the next version number (max + 1, computed inside a
-    /// `BEGIN IMMEDIATE` transaction so concurrent callers serialize) and
-    /// returns that number. `v.version` is ignored.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    pub async fn append_version(&self, v: &IntentVersion) -> Result<u32, StoreError> {
+    async fn append_version(&self, v: &IntentVersion) -> Result<u32, StoreError> {
         let mut tx = self.state.begin_write().await?;
         let next = next_version(&mut tx, v.intent_id).await?;
         insert_version(&mut tx, v, next).await?;
@@ -436,14 +547,7 @@ impl Store {
         u32::try_from(next).map_err(corrupt)
     }
 
-    /// [`Self::save_intent`] and [`Self::append_version`] in one
-    /// transaction: both are stored or neither is. Returns the version number.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Conflict`] on duplicate `(repo_id, slug)`, or
-    /// [`StoreError::Corrupt`] / [`StoreError::Sqlx`] on failure.
-    pub async fn save_intent_with_version(
+    async fn save_intent_with_version(
         &self,
         intent: &Intent,
         v: &IntentVersion,
@@ -456,10 +560,7 @@ impl Store {
         u32::try_from(next).map_err(corrupt)
     }
 
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn list_versions(&self, id: IntentId) -> Result<Vec<IntentVersion>, StoreError> {
+    async fn list_versions(&self, id: IntentId) -> Result<Vec<IntentVersion>, StoreError> {
         let rows =
             sqlx::query("SELECT * FROM intent_versions WHERE intent_id = ? ORDER BY version")
                 .bind(id.to_string())
@@ -468,10 +569,7 @@ impl Store {
         rows.iter().map(version_from_row).collect()
     }
 
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on read failure.
-    pub async fn slug_exists(&self, repo_id: RepoId, slug: &str) -> Result<bool, StoreError> {
+    async fn slug_exists(&self, repo_id: RepoId, slug: &str) -> Result<bool, StoreError> {
         let n: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM intents WHERE repo_id = ? AND slug = ?")
                 .bind(repo_id.to_string())
@@ -481,10 +579,7 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn intents_in_phase_polishing(&self) -> Result<Vec<Intent>, StoreError> {
+    async fn intents_in_phase_polishing(&self) -> Result<Vec<Intent>, StoreError> {
         let rows = sqlx::query(
             "SELECT * FROM intents WHERE json_extract(phase_json, '$.kind') = 'polishing' \
              ORDER BY created_at, id",
@@ -496,13 +591,7 @@ impl Store {
             .collect()
     }
 
-    /// `(id, pass)` of every intent currently in `Phase::Polishing`, ordered
-    /// by `(created_at, id)`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn polishing_intent_ids(&self) -> Result<Vec<(IntentId, u8)>, StoreError> {
+    async fn polishing_intent_ids(&self) -> Result<Vec<(IntentId, u8)>, StoreError> {
         let rows = sqlx::query(
             "SELECT id, CAST(json_extract(phase_json, '$.pass') AS INTEGER) AS pass \
              FROM intents WHERE json_extract(phase_json, '$.kind') = 'polishing' \
@@ -522,12 +611,7 @@ impl Store {
             .collect()
     }
 
-    /// Queued intents, oldest `queued_at` first.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn queued_intents(&self) -> Result<Vec<Intent>, StoreError> {
+    async fn queued_intents(&self) -> Result<Vec<Intent>, StoreError> {
         let rows = sqlx::query(
             "SELECT * FROM intents INDEXED BY intents_queued \
              WHERE state = 'queued' ORDER BY queued_at, id",
@@ -539,12 +623,7 @@ impl Store {
             .collect()
     }
 
-    /// Ids of every `Resolved` intent.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn resolved_intent_ids(&self) -> Result<HashSet<IntentId>, StoreError> {
+    async fn resolved_intent_ids(&self) -> Result<HashSet<IntentId>, StoreError> {
         let ids: Vec<String> =
             sqlx::query_scalar("SELECT id FROM intents WHERE state = 'resolved'")
                 .fetch_all(self.state.reader())
@@ -552,16 +631,7 @@ impl Store {
         ids.iter().map(|id| parse_id(id)).collect()
     }
 
-    /// Returns whether `repo_id` has any non-resolved intent with a feedback
-    /// origin.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn has_open_feedback_intent_in_repo(
-        &self,
-        repo_id: RepoId,
-    ) -> Result<bool, StoreError> {
+    async fn has_open_feedback_intent_in_repo(&self, repo_id: RepoId) -> Result<bool, StoreError> {
         let rows = sqlx::query(
             "SELECT id, origin_json FROM intents \
              WHERE repo_id = ? AND state != 'resolved' AND origin_json IS NOT NULL",
@@ -580,14 +650,7 @@ impl Store {
         Ok(false)
     }
 
-    /// The ids of the intents made from `record` ([`IntentOrigin::Record`],
-    /// in any state), newest first, at most `limit`. A row whose origin does
-    /// not parse matches nothing.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    pub async fn intents_from_record(
+    async fn intents_from_record(
         &self,
         record: &RecordRef,
         limit: u32,
@@ -611,14 +674,7 @@ impl Store {
         ids.iter().map(|id| parse_id(id)).collect()
     }
 
-    /// Those of `ids` that have a row, newest first (the id settles two made
-    /// at the same moment), at most `limit`, in one read of ids and times
-    /// only: a row this build cannot read is listed all the same.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on read failure.
-    pub async fn newest_intents(
+    async fn newest_intents(
         &self,
         ids: &[IntentId],
         limit: u32,

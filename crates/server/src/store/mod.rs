@@ -4,7 +4,7 @@
 pub mod action_runs;
 pub mod agents;
 mod feedback;
-mod intents;
+pub mod intents;
 pub mod limits;
 pub mod messages;
 pub mod monitors;
@@ -390,7 +390,7 @@ impl Store {
 #[cfg(test)]
 pub(super) mod tests {
     use super::agents::{AgentRows, AgentTurnSettings};
-    use super::intents::{origin_json, version_from_row};
+    use super::intents::{origin_json, version_from_row, IntentRows};
     use super::limits::{LimitRows, RunKind};
     use super::messages::MessageRows;
     use super::plugins::{ItemsQuery, PluginRows, SyncState};

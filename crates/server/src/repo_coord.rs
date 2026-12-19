@@ -21,6 +21,7 @@ use crate::paths::Paths;
 use crate::repo_lock::{RepoGuard, RepoLocks};
 use crate::secrets::GitCredential;
 use crate::store::agents::AgentRows;
+use crate::store::intents::IntentRows;
 use crate::store::repos::RepoRows;
 use crate::store::working_copies::WorkingCopyRows;
 use crate::store::{Store, StoreError};

@@ -760,6 +760,7 @@ mod tests {
     use helmsmith_protocol::ids::{AgentId, RepoId};
     use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 
+    use super::super::intents::IntentRows;
     use super::super::repos::RepoRows;
     use super::super::tests::{
         agent, expected_copies, git, intent, repo, seeded, store_with_repo, version,

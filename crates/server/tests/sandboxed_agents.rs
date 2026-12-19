@@ -74,6 +74,7 @@ use helmsmith_server::service::{
     NOT_FOR_CONTAINER, SANDBOX_SET_COMMIT, SIGN_IN_NEEDS_VARIABLE,
 };
 use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::intents::IntentRows;
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::sandbox_records::SandboxRecordRows;

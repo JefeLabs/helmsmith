@@ -35,6 +35,7 @@ use super::service::{ChatPlace, OperationService};
 use super::OperationError;
 use crate::monitors::AlertFollowUps;
 use crate::program_hold::hold_sentence;
+use crate::store::intents::IntentRows;
 use crate::store::{AutomaticInFlight, StoreError};
 use crate::tasks::TaskScope;
 

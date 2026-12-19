@@ -37,6 +37,7 @@ use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::{
     action_runs::ActionRunRows,
     agents::AgentRows,
+    intents::IntentRows,
     limits::{LimitRows, RunKind, RunUsageRow},
     plugins::PluginRows,
     repos::RepoRows,

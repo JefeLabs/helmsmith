@@ -32,6 +32,7 @@ use crate::repo_identity::{
     read_identity, IdentityRead, ALL_REMOTES_TIMEOUT, READS_AT_ONCE, REMOTE_READ_TIMEOUT,
 };
 use crate::store::agents::AgentRows;
+use crate::store::intents::IntentRows;
 use crate::store::repos::RepoRows;
 use crate::store::{Store, StoreError};
 

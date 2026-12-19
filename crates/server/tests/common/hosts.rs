@@ -38,6 +38,7 @@ use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::intents::IntentRows;
 use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;

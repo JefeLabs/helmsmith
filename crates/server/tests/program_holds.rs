@@ -52,6 +52,7 @@ use helmsmith_server::service::{
     AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
 };
 use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::intents::IntentRows;
 use helmsmith_server::store::limits::LimitRows;
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::program_holds::ProgramHoldRows;

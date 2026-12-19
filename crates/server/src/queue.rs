@@ -62,6 +62,7 @@ use crate::events::EventBus;
 use crate::intents::{IntentError, IntentService};
 use crate::programs::HeldPrograms;
 use crate::service::AgentService;
+use crate::store::intents::IntentRows;
 use crate::store::{Store, StoreError};
 
 /// The ids of the `Queued` intents to start now, oldest `queued_at` first: those
