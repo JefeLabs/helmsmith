@@ -1377,7 +1377,7 @@ pub fn daemon_version_text() -> String {
 /// being `runtime` ([`runtime_in_sentence`]), its connection `connection`,
 /// the banner the shell shows `banner` (`None` while connected), the path
 /// the link took at its last connect `path`
-/// ([`ShellModel::data_path`](crate::model::ShellModel::data_path)), and
+/// ([`ShellCore::data_path`](crate::desktop_model::shell_model::ShellCore::data_path)), and
 /// whether its runtime's queue is `held`
 /// ([`RuntimeInfoVm::held`](crate::limits_vm::RuntimeInfoVm::held)).
 ///

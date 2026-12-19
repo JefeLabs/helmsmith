@@ -19,7 +19,7 @@
 //! assistive technology, named "Workspace <name>, Runtime: <shown name>,
 //! <state>" ([`CardVm::compact_a11y_label`]). The dot and the popover follow
 //! the connection and the path the link took
-//! ([`ShellModel::data_path`](crate::model::ShellModel::data_path)): the
+//! ([`ShellCore::data_path`](crate::desktop_model::shell_model::ShellCore::data_path)): the
 //! card observes the shell's state.
 //!
 //! **The runtime's popover** ([`RUNTIME_INFO_ID`]) says, under the card, top

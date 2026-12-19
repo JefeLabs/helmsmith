@@ -203,9 +203,9 @@ const MESSAGE_CHARS: usize = 300;
 const COULD_NOT_TEXT: &str = "The daemon could not do that.";
 
 /// What a failed intent command says, as one line: our sentence for a known
-/// code, else the daemon's message (cleaned onto one line as
-/// [`start_error_text`](crate::intent_vm::start_error_text)'s is, first
-/// letter capitalized, at most 300 characters, "…" when cut). An answer that
+/// code, else the daemon's message (cleaned onto one line as an intent's
+/// start error is, first letter capitalized, at most 300 characters, "…" when
+/// cut). An answer that
 /// was not the daemon's JSON (`http_<status>`: a proxy's page, a plain-text
 /// rejection) shows none of its body.
 pub fn intent_error_text(error: &LinkError) -> String {

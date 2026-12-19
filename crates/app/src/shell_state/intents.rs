@@ -52,7 +52,8 @@ impl IntentsState {
         self.agent_defaults.as_ref()
     }
 
-    /// [`ShellModel::default_program`] for this slice.
+    /// [`ShellCore::default_program`](crate::desktop_model::shell_model::ShellCore::default_program)
+    /// for this slice.
     pub fn default_program(&self) -> AgentProgram {
         self.agent_defaults()
             .map(|defaults| defaults.program)

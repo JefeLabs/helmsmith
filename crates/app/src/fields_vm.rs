@@ -13,7 +13,7 @@
 //! and the draft: nothing here reads or sends anything, and nothing logs.
 //!
 //! What a plugin, a service or a person typed (a label, a key, a value, a
-//! name) is drawn through [`shown_text`](crate::tools_vm): one line, cut.
+//! name) is drawn through [`shown_text`](crate::desktop_model::words): one line, cut.
 
 use helmsmith_protocol::overrides::{
     FieldOverride, ResourceOverrides, ValueOverride, VocabularyOverrides,
