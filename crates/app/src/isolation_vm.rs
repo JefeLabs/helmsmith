@@ -10,6 +10,8 @@ use helmsmith_protocol::agent::{Agent, Isolation};
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::program::{ContainerEngineStatus, EngineState, ImageState, ProgramsStatus};
 
+pub use crate::desktop_model::words::EngineMark;
+
 /// The caption of the group.
 pub const ISOLATION_CAPTION: &str = "Isolation";
 /// The radio's first choice.
@@ -52,17 +54,6 @@ pub const DELIVERY_NOTE: &str = "Delivering needs a token for the repository's h
 pub const MEMORY_CHOICES_MB: [u32; 7] = [512, 1024, 2048, 4096, 8192, 16384, 32768];
 /// What the CPUs menu offers.
 pub const CPU_CHOICES: [f32; 6] = [0.5, 1.0, 2.0, 4.0, 8.0, 16.0];
-
-/// The mark before the engine line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EngineMark {
-    /// The engine runs.
-    Ready,
-    /// It cannot be used; the line says why.
-    Warning,
-    /// Nothing is known of it.
-    Unknown,
-}
 
 /// The engine line: its sentence, its mark and whether Check is offered.
 #[derive(Clone, PartialEq, Eq)]

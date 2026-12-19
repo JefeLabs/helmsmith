@@ -271,3 +271,18 @@ pub fn agent_initial(name: &str) -> String {
         .next()
         .map_or_else(|| "?".to_owned(), str::to_uppercase)
 }
+
+/// The button beside a refusal for the agent's environment, and under a
+/// tool whose plugin waits for a secret, that opens this section.
+pub const OPEN_SECRETS_LABEL: &str = "Open Settings, Secrets";
+
+/// The mark before the engine line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineMark {
+    /// The engine runs.
+    Ready,
+    /// It cannot be used; the line says why.
+    Warning,
+    /// Nothing is known of it.
+    Unknown,
+}

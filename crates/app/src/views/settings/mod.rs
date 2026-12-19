@@ -29,7 +29,7 @@ use gpui_kit::{
     TestSupportExt as _, Window,
 };
 
-use crate::secrets_vm::OPEN_SECRETS_LABEL;
+use crate::desktop_model::words::OPEN_SECRETS_LABEL;
 use crate::shell::SETTINGS_PANEL;
 use crate::shell_state::{AppearanceState, ChromeEvent, ChromeState, RightView, ShellServices};
 use crate::view_models::SettingsSection;

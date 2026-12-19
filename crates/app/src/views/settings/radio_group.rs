@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use helmsmith_theme::native::NativeTheme;
 
-use crate::isolation_vm::EngineMark;
+use crate::desktop_model::words::EngineMark;
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 
 gpui_kit::actions!(
