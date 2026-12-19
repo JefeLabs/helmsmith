@@ -1789,8 +1789,9 @@ impl ShellDispatcher {
     }
 
     /// Hands `actions` to the domains that hold what each changes, in order,
-    /// and tells each domain that changed once; whether the features' state
-    /// (the plugins domain's) changed.
+    /// and tells each domain that changed once; whether any of them changed,
+    /// the shell's own or a feature's. The test facade is told exactly then,
+    /// whether the actions came through it or through the link's pump.
     pub fn dispatch_all(
         services: &ShellServices,
         actions: Vec<Action>,
@@ -2036,21 +2037,21 @@ impl ShellDispatcher {
                 .update(cx, |_, cx| cx.emit(HostsEvent::ReadWanted));
         }
 
+        let any_changed = conn_changed
+            || link_changed
+            || agents_changed
+            || intents_changed
+            || plugins_changed
+            || secrets_changed
+            || sign_ins_changed
+            || hosts_changed
+            || record_cleared;
         if !services.hooks.in_facade() {
             if let (Some(compat), Some(mut compat_actions)) = (compat, compat_actions) {
                 compat_actions.extend(services.agents.update(cx, |a, _| a.take_compat_actions()));
                 let tab_ids = services.agents.read(cx).tab_ids_snapshot();
                 let link_error = services.connection.read(cx).link_error.clone();
                 let polling = services.connection.read(cx).error_watch.is_some();
-                let any_changed = conn_changed
-                    || link_changed
-                    || agents_changed
-                    || intents_changed
-                    || plugins_changed
-                    || secrets_changed
-                    || sign_ins_changed
-                    || hosts_changed
-                    || record_cleared;
                 let _ = compat.update(cx, |s, cx| {
                     s.sync_dispatch_from_domain(
                         compat_actions,
@@ -2064,7 +2065,7 @@ impl ShellDispatcher {
                 });
             }
         }
-        plugins_changed
+        any_changed
     }
 }
 

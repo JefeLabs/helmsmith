@@ -789,7 +789,7 @@ impl ShellState {
     pub fn dispatch_all(&mut self, actions: Vec<Action>, cx: &mut Context<Self>) {
         let _guard = FacadeGuard::enter(&self.services.hooks);
         let copies = actions.clone();
-        let features_changed = ShellDispatcher::dispatch_all(&self.services, actions, None, cx);
+        let any_changed = ShellDispatcher::dispatch_all(&self.services, actions, None, cx);
         let tab_ids: HashMap<AgentId, TabId> = {
             let agents = self.services.agents.read(cx);
             agents
@@ -804,7 +804,6 @@ impl ShellState {
         let status = self.services.chrome.read(cx).status().cloned();
         let plugins = self.services.plugins.read(cx);
         let record_cleared = self.selected_record.is_some() && plugins.selected_record().is_none();
-        let revision = self.model.revision();
         for copy in copies {
             self.model.apply(copy);
         }
@@ -815,7 +814,6 @@ impl ShellState {
         {
             self.model.apply(extra);
         }
-        let link_changed = link_error != self.link_error;
         self.link_error = link_error;
         self.error_watch_active = polling;
         self.tab_ids = tab_ids;
@@ -824,9 +822,8 @@ impl ShellState {
             self.selected_record = None;
             self.right_record = false;
         }
-        // The features' state is no longer in the model: its changes are told
-        // as the dispatcher saw them.
-        if link_changed || self.model.revision() != revision || record_cleared || features_changed {
+        // Told as the link's pump would tell it: when any state changed.
+        if any_changed {
             cx.notify();
         }
     }

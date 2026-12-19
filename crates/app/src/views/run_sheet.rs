@@ -688,17 +688,19 @@ fn dispatch_upserted(
     runs: Vec<ActionRun>,
     cx: &mut App,
 ) {
-    let copy = compat.is_some().then(|| runs.clone());
+    // Through the shell's state when there is one, which hands the runs to
+    // the plugins domain and is told as the link's pump would tell it.
+    if let Some(compat) = compat.and_then(WeakEntity::upgrade) {
+        compat.update(cx, |s, cx| {
+            s.dispatch(Action::feature(ActionRunsAction::Upserted(runs)), cx);
+        });
+        return;
+    }
     let _ = plugins.update(cx, |p, cx| {
         if p.apply_feature(ActionRunsAction::Upserted(runs).into()) {
             cx.notify();
         }
     });
-    if let (Some(compat), Some(copy)) = (compat, copy) {
-        let _ = compat.update(cx, |s, cx| {
-            s.dispatch(Action::feature(ActionRunsAction::Upserted(copy)), cx);
-        });
-    }
 }
 
 #[allow(clippy::too_many_arguments)]

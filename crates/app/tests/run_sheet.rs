@@ -1099,3 +1099,36 @@ fn a_batch_that_is_cancelled_reads_its_runs_and_the_sheet_follows(cx: &mut TestA
     assert!(!enabled(cx, window, RUN_SHEET_APPROVE_ID));
     assert!(!enabled(cx, window, RUN_SHEET_CANCEL_RUN_ID));
 }
+
+/// The runs a command's answer brings are handed over as the link's pump
+/// hands its news: the shell's state is told of them as the plugins domain
+/// is.
+#[gpui_kit::test]
+fn an_answered_approval_tells_the_shell_s_state_as_the_plugins(cx: &mut TestAppContext) {
+    let opened = open_with(cx, vec![proposed(1, "i-1")]);
+    let window = opened.window;
+    sheet(cx, &opened, SheetRuns::One(run_id(1)));
+    click(cx, window, RUN_SHEET_APPROVE_ID);
+    let plugins = opened
+        .state
+        .read_with(cx, |state, _| state.services().plugins.clone());
+    let (state_told, _state) = counted(cx, &opened.state);
+    let (plugins_told, _plugins) = counted(cx, &plugins);
+    opened.tools.answer_run(Ok(approved(proposed(1, "i-1"))));
+    frame(cx, window);
+    assert!(plugins_told.get() > 0, "the run changed");
+    assert!(state_told.get() > 0, "the shell's state is told too");
+}
+
+/// Counts the notifications of `entity` for as long as the subscription is
+/// kept.
+fn counted<T: 'static>(
+    cx: &mut TestAppContext,
+    entity: &Entity<T>,
+) -> (Rc<std::cell::Cell<u32>>, gpui_kit::Subscription) {
+    let seen = Rc::new(std::cell::Cell::new(0));
+    let counter = seen.clone();
+    let subscription =
+        cx.update(|cx| cx.observe(entity, move |_, _| counter.set(counter.get() + 1)));
+    (seen, subscription)
+}
