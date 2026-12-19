@@ -21,6 +21,10 @@
 # `always`: tests every check runs, whatever changed: the protocol's check
 # and the tests that read the whole repository. `filters` keeps a target to
 # the tests it names (given to the test binary as filters).
+#
+# `solo`: test executables that run alone, after every other one has
+# ended, whatever `--jobs` says; each is a package's `--test` target. An
+# entry that names no test executable the build made fails the run.
 
 extra-edges = [
     # shared
@@ -134,3 +138,10 @@ filters = ["no_notifier_is_the_default_and_the_platform_one_is_built_in_one_plac
 [[always]]
 package = "helmsmith-app"
 test = "vocabulary"
+
+# desktop track
+# The copied-daemon timeout test fails when other test executables run
+# beside it, never alone.
+[[solo]]
+package = "helmsmith-client"
+test = "remote_scripts"

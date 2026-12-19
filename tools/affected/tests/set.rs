@@ -476,6 +476,38 @@ fn each_always_filter_names_a_test_in_its_file() {
     }
 }
 
+/// Each test executable the config makes run alone is an integration test
+/// of its package: a wrong name would fail every run, so it is caught here
+/// without a build. The client's remote scripts are among them: their
+/// copied-daemon timeout test fails beside other test executables.
+#[test]
+fn each_solo_entry_names_a_test_file_of_its_package() {
+    let root = repo_root_on_disk();
+    let ws = repo();
+    let solo = repo_config().solo;
+    assert!(
+        solo.iter()
+            .any(|entry| entry.package == "helmsmith-client" && entry.test == "remote_scripts"),
+        "{solo:?}"
+    );
+    for entry in solo {
+        let Some(krate) = ws.crates.iter().find(|k| k.name == entry.package) else {
+            panic!("{} is not a crate", entry.package);
+        };
+        let file = root
+            .join(&krate.dir)
+            .join("tests")
+            .join(format!("{}.rs", entry.test));
+        assert!(
+            file.is_file(),
+            "{} --test {}: no {}",
+            entry.package,
+            entry.test,
+            file.display()
+        );
+    }
+}
+
 /// Whether `text` has `fn <name>(` with `#[test]` or `#[tokio::test…]` on
 /// the line right above it: not a helper, nor a test another attribute
 /// (such as a `cfg`) stands between. An `#[ignore]` anywhere in the

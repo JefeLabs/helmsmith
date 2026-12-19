@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::run::{TestSelection, PREBUILT_BINS_VAR};
-use crate::set::Workspace;
+use crate::set::{SoloTest, Workspace};
 use crate::AffectedError;
 
 /// The variable that holds the library search path cargo gives the
@@ -244,6 +244,36 @@ pub fn chosen_tests(selection: &TestSelection, built: &Built) -> Chosen {
         }));
     }
     chosen
+}
+
+/// Which of `runs` run alone, in their order: each whose executable an
+/// entry of `solo` names, whatever its filters.
+///
+/// # Errors
+///
+/// [`AffectedError::UnknownSolo`], naming each entry of `solo` that names
+/// no test executable the build made (`built` holds every one, chosen for
+/// this run or not).
+pub fn alone_runs(
+    solo: &[SoloTest],
+    built: &Built,
+    runs: &[TestRun],
+) -> Result<Vec<bool>, AffectedError> {
+    let names = |entry: &SoloTest, test: &TestExecutable| {
+        test.package == entry.package && test.kind == "test" && test.name == entry.test
+    };
+    let unknown: Vec<String> = solo
+        .iter()
+        .filter(|entry| !built.tests.iter().any(|test| names(entry, test)))
+        .map(|entry| format!("{} --test {}", entry.package, entry.test))
+        .collect();
+    if !unknown.is_empty() {
+        return Err(AffectedError::UnknownSolo(unknown.join(", ")));
+    }
+    Ok(runs
+        .iter()
+        .map(|run| solo.iter().any(|entry| names(entry, &run.executable)))
+        .collect())
 }
 
 /// What `cargo metadata` says of a package that cargo gives its tests.

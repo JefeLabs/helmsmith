@@ -129,6 +129,12 @@ impl Shop {
     /// cargo exits 0 and prints no warning; `shop-app`'s integration test
     /// `flow` exits `test_exit`, every other test executable 0.
     fn new(model_at_base: &str, test_exit: u8, baselines: &str) -> Self {
+        Self::configured(model_at_base, test_exit, baselines, "")
+    }
+
+    /// As [`Shop::new`], with `config` added to the check's config at the
+    /// base: a change to it after the base would ask for the full check.
+    fn configured(model_at_base: &str, test_exit: u8, baselines: &str, config: &str) -> Self {
         let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch folder: {e}"));
         let bin = tmp.path().join("bin");
         let home = tmp.path().join("home");
@@ -169,7 +175,9 @@ impl Shop {
         );
         write(
             &repo.join("tools/affected/affected.toml"),
-            "[[always]]\npackage = \"shop-model\"\ntest = \"vocabulary\"\nfilters = [\"no_old_words\"]\n",
+            &format!(
+                "[[always]]\npackage = \"shop-model\"\ntest = \"vocabulary\"\nfilters = [\"no_old_words\"]\n{config}"
+            ),
         );
         scratch.git(&repo, &["add", "-A"]);
         scratch.git(&repo, &["commit", "-q", "-m", "the shop"]);
@@ -913,4 +921,67 @@ fn a_run_of_every_crate_runs_every_package_s_tests_with_no_base() {
     );
     assert_eq!(shop.calls().len(), 8, "{:?}", shop.calls());
     assert_eq!(read(&shop.baselines), COUNTS);
+}
+
+/// `shop-app`'s `flow` named in the config's `solo`.
+const FLOW_ALONE: &str = "\n[[solo]]\npackage = \"shop-app\"\ntest = \"flow\"\n";
+
+#[test]
+fn a_solo_executable_runs_alone_after_the_rest_at_any_jobs() {
+    for jobs in ["4", "2", "1"] {
+        let shop = Shop::configured("shop-model", 0, COUNTS, FLOW_ALONE);
+        // Recorded as the longest, flow would start first in the pool.
+        write(&shop.timings(), r#"{"shop-app test flow": 9.0}"#);
+        if jobs != "1" {
+            // The other two wait for each other: they still run side by
+            // side, or one records `alone`.
+            shop.rendezvous();
+        }
+        let (stdout, out) = shop.affected("run", &[OsStr::new("--jobs"), OsStr::new(jobs)]);
+        assert_eq!(out.status.code(), Some(0), "{}", said(&stdout, &out));
+        let events = shop.events();
+        assert_eq!(events.len(), 6, "--jobs {jobs}: {events:?}");
+        assert!(
+            !events.iter().any(|event| event.starts_with("alone")),
+            "--jobs {jobs}: {events:?}"
+        );
+        // flow starts once every other has ended, and none starts after.
+        assert_eq!(
+            events[4..],
+            ["start flow", "end flow"],
+            "--jobs {jobs}: {events:?}"
+        );
+        assert!(
+            stdout.contains("alone, after the rest: shop-app test flow\n"),
+            "{stdout}"
+        );
+        let lines = block(&stdout, "$ shop-app test flow: ");
+        assert!(
+            lines
+                .last()
+                .is_some_and(|line| line.starts_with("test executable exit 0 (")),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("test executables: 3 run, 0 failed or not built\n"),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
+fn a_solo_entry_that_names_no_test_executable_fails_the_run_before_any_test() {
+    let misnamed = "\n[[solo]]\npackage = \"shop-app\"\ntest = \"flows\"\n";
+    let shop = Shop::configured("shop-model", 0, COUNTS, misnamed);
+    let (stdout, out) = shop.affected("run", &[]);
+    assert_eq!(out.status.code(), Some(2), "{}", said(&stdout, &out));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(
+            "affected: the config's solo names shop-app --test flows, and the build made no \
+             such test executable\n"
+        ),
+        "{}",
+        said(&stdout, &out)
+    );
+    assert!(shop.runs().is_empty(), "{:?}", shop.runs());
 }

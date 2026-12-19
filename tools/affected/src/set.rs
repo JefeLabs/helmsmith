@@ -152,6 +152,18 @@ pub struct Config {
     /// Patterns of files outside every crate that no check reads. Any other
     /// such file, read by no reader, asks for the full check.
     pub ignore: Vec<String>,
+    /// Test executables that run alone, after every other one has ended,
+    /// whatever `--jobs` says.
+    pub solo: Vec<SoloTest>,
+}
+
+/// A test executable that runs alone: one package's `--test` target.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SoloTest {
+    pub package: String,
+    /// The `--test` name.
+    pub test: String,
 }
 
 /// Tests to run: one `--test` target of a package, or all its tests, and
@@ -180,6 +192,8 @@ struct ConfigFile {
     readers: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     ignore: IgnoreTable,
+    #[serde(default)]
+    solo: Vec<SoloTest>,
 }
 
 #[derive(Default, Deserialize)]
@@ -192,7 +206,8 @@ struct IgnoreTable {
 /// Reads the check's config: `extra-edges`, a list of `[used, user]` pairs;
 /// `[readers]`, a table from a path pattern to the crates that read the
 /// files it matches; `[ignore]`, whose `paths` lists patterns no check
-/// reads; and `always`, a list of `{ package, test, filters }` tables.
+/// reads; `always`, a list of `{ package, test, filters }` tables; and
+/// `solo`, a list of `{ package, test }` tables.
 ///
 /// # Errors
 ///
@@ -204,6 +219,7 @@ pub fn read_config(toml: &str) -> Result<Config, AffectedError> {
         always: file.always,
         readers: file.readers.into_iter().collect(),
         ignore: file.ignore.paths,
+        solo: file.solo,
     })
 }
 

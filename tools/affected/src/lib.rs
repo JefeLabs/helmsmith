@@ -14,7 +14,7 @@ mod schedule;
 mod set;
 
 pub use exec::{
-    chosen_tests, config_env, dylib_search_path, packages_from_metadata, read_build,
+    alone_runs, chosen_tests, config_env, dylib_search_path, packages_from_metadata, read_build,
     test_environment, Built, Chosen, PackageEnv, RunEnv, TestExecutable, TestRun, DYLIB_VAR,
 };
 pub use lints::{
@@ -30,7 +30,7 @@ pub use run::{
 pub use schedule::{longest_first, side_by_side, timing_key, Timings, TIMINGS_FILE};
 pub use set::{
     crates_missing_an_edge, every_crate, read_config, verdict, workspace_from_metadata, Change,
-    Config, CrateInfo, FullReason, LayoutRule, TestTarget, Verdict, Workspace,
+    Config, CrateInfo, FullReason, LayoutRule, SoloTest, TestTarget, Verdict, Workspace,
 };
 
 /// Why the check's inputs could not be read.
@@ -46,6 +46,10 @@ pub enum AffectedError {
     /// cannot give the tests what cargo would.
     #[error("the cargo config's [env] could not be read: {0}")]
     CargoConfig(String),
+    /// An entry of the config's `solo` names no test executable the build
+    /// made: never let pass, or the test it meant would run beside others.
+    #[error("the config's solo names {0}, and the build made no such test executable")]
+    UnknownSolo(String),
     /// The check's config (`affected.toml`) is not the TOML it reads.
     #[error("the check's config could not be read: {0}")]
     Config(#[from] toml::de::Error),

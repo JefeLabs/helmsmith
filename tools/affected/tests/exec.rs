@@ -8,9 +8,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use affected::{
-    chosen_tests, config_env, dylib_search_path, packages_from_metadata, read_build,
-    test_environment, workspace_from_metadata, Built, PackageEnv, RunEnv, TestExecutable, TestRun,
-    TestSelection, TestTarget, Workspace, DYLIB_VAR, PREBUILT_BINS_VAR,
+    alone_runs, chosen_tests, config_env, dylib_search_path, packages_from_metadata, read_build,
+    test_environment, workspace_from_metadata, Built, PackageEnv, RunEnv, SoloTest, TestExecutable,
+    TestRun, TestSelection, TestTarget, Workspace, DYLIB_VAR, PREBUILT_BINS_VAR,
 };
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
@@ -206,6 +206,57 @@ fn a_selected_package_or_an_always_target_the_build_did_not_make_is_missing() {
             "shop-model --test gone: the build made no such test executable"
         ]
     );
+}
+
+fn solo(package: &str, test: &str) -> SoloTest {
+    SoloTest {
+        package: package.to_owned(),
+        test: test.to_owned(),
+    }
+}
+
+#[test]
+fn a_run_whose_executable_solo_names_runs_alone_with_or_without_filters() {
+    let built = shop_built();
+    let run = |index: usize, filters: &[&str]| TestRun {
+        executable: built.tests[index].clone(),
+        filters: strings(filters),
+    };
+    let runs = [
+        run(0, &[]),
+        run(1, &[]),
+        run(1, &["one_flow"]),
+        run(3, &["no_old_words"]),
+    ];
+    // A solo entry names a `--test` target, never a library of that name.
+    let solo_list = [solo("shop-app", "flow"), solo("shop-model", "vocabulary")];
+    let alone = alone_runs(&solo_list, &built, &runs)
+        .unwrap_or_else(|e| panic!("every solo entry is built: {e}"));
+    assert_eq!(alone, [false, true, true, true]);
+    // An entry the build made but this run did not choose is no error.
+    let alone = alone_runs(&[solo("shop-fake", "wiring")], &built, &runs)
+        .unwrap_or_else(|e| panic!("shop-fake's wiring is built: {e}"));
+    assert_eq!(alone, [false; 4]);
+}
+
+#[test]
+fn a_solo_entry_the_build_made_no_executable_for_is_an_error() {
+    let built = shop_built();
+    // A library's name, a test of another package, and a test that is
+    // gone: each would let its test run beside others unnoticed.
+    for (entry, said) in [
+        (solo("shop-app", "shop_app"), "shop-app --test shop_app"),
+        (solo("shop-model", "flow"), "shop-model --test flow"),
+        (solo("shop-app", "gone"), "shop-app --test gone"),
+    ] {
+        let error = alone_runs(&[solo("shop-app", "flow"), entry], &built, &[])
+            .err()
+            .unwrap_or_else(|| panic!("{said} is no test executable of the build"));
+        assert_eq!(
+            error.to_string(),
+            format!("the config's solo names {said}, and the build made no such test executable")
+        );
+    }
 }
 
 fn shop_app_env() -> PackageEnv {

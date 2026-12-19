@@ -11,8 +11,9 @@
 //! longest a run before recorded first, each one's output held back and
 //! printed whole when it ends, and every minute the ones still running
 //! named with their time so far. `--jobs 1` runs them one after another in
-//! the build's order, their output not held back. `run --all` checks every
-//! crate, whatever changed.
+//! the build's order, their output not held back. Whatever `--jobs` says,
+//! the ones the config's `solo` names run last, one at a time. `run --all`
+//! checks every crate, whatever changed.
 //!
 //! `affected print --base <rev> [--layout-changes full|affected]`
 //! `affected run --base <rev> --baselines <file> [--layout-changes …] [--write-baselines] [--jobs <n>]`
@@ -35,14 +36,15 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use affected::{
-    baselines_text, carried_baselines, changed_files, chosen_tests, config_env, counts_by_crate,
-    dylib_search_path, every_crate, gone_crates, judge, longest_first, moved_crates, package_name,
-    packages_from_metadata, parse_args, plan_commands, read_baselines, read_build, read_config,
-    renamed_files, renamed_in_place, run_id, side_by_side, stale_bin_folders, test_environment,
-    timing_key, updated_baselines, verdict, workspace_from_metadata, workspace_members, Action,
-    Args, Baselines, Built, Change, CommandLine, HelperBuild, PackageEnv, RunEnv, Step, TestRun,
-    TestSelection, Timings, Verdict, Workspace, DYLIB_VAR, EXIT_CLEAN, EXIT_FAILED, EXIT_FULL,
-    EXIT_TOOL, NO_CRATE, PREBUILT_FOLDER, TIMINGS_FILE, USAGE,
+    alone_runs, baselines_text, carried_baselines, changed_files, chosen_tests, config_env,
+    counts_by_crate, dylib_search_path, every_crate, gone_crates, judge, longest_first,
+    moved_crates, package_name, packages_from_metadata, parse_args, plan_commands, read_baselines,
+    read_build, read_config, renamed_files, renamed_in_place, run_id, side_by_side,
+    stale_bin_folders, test_environment, timing_key, updated_baselines, verdict,
+    workspace_from_metadata, workspace_members, Action, Args, Baselines, Built, Change,
+    CommandLine, HelperBuild, PackageEnv, RunEnv, SoloTest, Step, TestRun, TestSelection, Timings,
+    Verdict, Workspace, DYLIB_VAR, EXIT_CLEAN, EXIT_FAILED, EXIT_FULL, EXIT_TOOL, NO_CRATE,
+    PREBUILT_FOLDER, TIMINGS_FILE, USAGE,
 };
 
 /// The check's config, from the repository's root.
@@ -146,7 +148,7 @@ fn check(args: &Args) -> Result<u8, String> {
             }
             Ok(EXIT_CLEAN)
         }
-        Some(lints) => run(args, &root, &cargo, &steps, &lints),
+        Some(lints) => run(args, &root, &cargo, &steps, &lints, &config.solo),
     }
 }
 
@@ -190,13 +192,14 @@ fn prepared_baselines(args: &Args, ws: &Workspace) -> Result<Lints, String> {
 /// Takes the steps in order, all of them whatever fails, each with its
 /// elapsed seconds, then judges every crate's lint count from clippy's run
 /// and, when everything is clean and asked to, writes them into the
-/// baselines.
+/// baselines. The test executables `solo` names run alone.
 fn run(
     args: &Args,
     root: &Path,
     cargo: &Cargo,
     steps: &[Step],
     lints: &Lints,
+    solo: &[SoloTest],
 ) -> Result<u8, String> {
     let mut failed = false;
     // `None` until the build passed: a failed build runs no test.
@@ -227,6 +230,7 @@ fn run(
                 built.as_ref(),
                 cargo,
                 args.jobs,
+                solo,
                 prebuilt.as_deref(),
             )?,
             Step::Lint(command) => {
@@ -272,14 +276,17 @@ fn run(
 /// folder with what `cargo test` would give it, all of them whatever fails:
 /// `jobs` side by side, the longest a run before recorded first, each one's
 /// output printed whole when it ends; or, at one job, one after another in
-/// the build's order, their output not held back. Then it records each
-/// one's time and names each failure again. Its exit code: 1 when one
-/// failed or was not built, else 0.
+/// the build's order, their output not held back. Those `solo` names run
+/// after all the others, one at a time. Then it records each one's time
+/// and names each failure again. Its exit code: 1 when one failed or was
+/// not built, else 0. An entry of `solo` the build made no test executable
+/// for is an error, before any runs.
 fn run_tests(
     selection: &TestSelection,
     built: Option<&Built>,
     cargo: &Cargo,
     jobs: usize,
+    solo: &[SoloTest],
     prebuilt: Option<&Path>,
 ) -> Result<i32, String> {
     let Some(built) = built else {
@@ -287,6 +294,7 @@ fn run_tests(
         return Ok(1);
     };
     let chosen = chosen_tests(selection, built);
+    let alone = alone_runs(solo, built, &chosen.runs).map_err(|e| e.to_string())?;
     let packages = packages_from_metadata(&cargo.metadata).map_err(|e| e.to_string())?;
     let shared = run_env(built, cargo, prebuilt)?;
     let ready = chosen
@@ -298,41 +306,12 @@ fn run_tests(
     let mut timings = std::fs::read_to_string(&timings_file)
         .map(|text| Timings::read(&text))
         .unwrap_or_default();
-    let mut codes = vec![-1; ready.len()];
-    if jobs == 1 {
-        for (index, test) in ready.iter().enumerate() {
-            println!("{}", test.header);
-            let started = Instant::now();
-            codes[index] = inherited_test(test);
-            let seconds = started.elapsed().as_secs_f64();
-            println!("test executable exit {} ({seconds:.1} s)", codes[index]);
-            timings.record(test.run, seconds);
-        }
+    let codes = if jobs == 1 {
+        one_at_a_time(&ready, &alone, &mut timings)
     } else {
         let order = longest_first(&chosen.runs, &timings);
-        let ordered: Vec<&Ready> = order.iter().map(|&index| &ready[index]).collect();
-        side_by_side(
-            jobs,
-            &ordered,
-            |test| captured_test(test),
-            |position, ran| {
-                let index = order[position];
-                print!("{}", ran.block(&ready[index].header));
-                timings.record(ready[index].run, ran.seconds);
-                codes[index] = ran.code;
-            },
-            STILL_RUNNING_EVERY,
-            |running| {
-                for (position, so_far) in running {
-                    println!(
-                        "still running: {} ({} s)",
-                        timing_key(ready[order[*position]].run),
-                        so_far.as_secs()
-                    );
-                }
-            },
-        );
-    }
+        side_by_side_then_alone(&ready, &order, &alone, jobs, &mut timings)
+    };
     write_timings(&timings_file, &timings);
     let mut failures: Vec<String> = ready
         .iter()
@@ -361,6 +340,90 @@ fn run_tests(
         println!("{failure}");
     }
     Ok(i32::from(!failures.is_empty()))
+}
+
+/// Says which of `indexes` (into `ready`) run alone next, when any do.
+fn say_alone(ready: &[Ready], indexes: &[usize]) {
+    if indexes.is_empty() {
+        return;
+    }
+    let names: Vec<String> = indexes
+        .iter()
+        .map(|&index| timing_key(ready[index].run))
+        .collect();
+    println!("alone, after the rest: {}", names.join(", "));
+}
+
+/// Runs `ready` one after another in the build's order, those `alone`
+/// marks last, their output not held back; each one's exit code, in
+/// `ready`'s order.
+fn one_at_a_time(ready: &[Ready], alone: &[bool], timings: &mut Timings) -> Vec<i32> {
+    let (rest, last): (Vec<usize>, Vec<usize>) = (0..ready.len()).partition(|&i| !alone[i]);
+    let mut codes = vec![-1; ready.len()];
+    for (position, &index) in rest.iter().chain(&last).enumerate() {
+        if position == rest.len() {
+            say_alone(ready, &last);
+        }
+        let test = &ready[index];
+        println!("{}", test.header);
+        let started = Instant::now();
+        codes[index] = inherited_test(test);
+        let seconds = started.elapsed().as_secs_f64();
+        println!("test executable exit {} ({seconds:.1} s)", codes[index]);
+        timings.record(test.run, seconds);
+    }
+    codes
+}
+
+/// Runs `ready` in `order` (indexes into it), `jobs` side by side, then
+/// those `alone` marks one at a time, each one's output printed whole when
+/// it ends; each one's exit code, in `ready`'s order.
+fn side_by_side_then_alone(
+    ready: &[Ready],
+    order: &[usize],
+    alone: &[bool],
+    jobs: usize,
+    timings: &mut Timings,
+) -> Vec<i32> {
+    let (pool, last): (Vec<usize>, Vec<usize>) = order.iter().partition(|&&i| !alone[i]);
+    let mut codes = vec![-1; ready.len()];
+    held_back_runs(ready, &pool, jobs, timings, &mut codes);
+    say_alone(ready, &last);
+    held_back_runs(ready, &last, 1, timings, &mut codes);
+    codes
+}
+
+/// Runs the `indexes` of `ready`, in that order, `jobs` at once, keeping
+/// each one's time and exit code.
+fn held_back_runs(
+    ready: &[Ready],
+    indexes: &[usize],
+    jobs: usize,
+    timings: &mut Timings,
+    codes: &mut [i32],
+) {
+    let ordered: Vec<&Ready> = indexes.iter().map(|&index| &ready[index]).collect();
+    side_by_side(
+        jobs,
+        &ordered,
+        |test| captured_test(test),
+        |position, ran| {
+            let index = indexes[position];
+            print!("{}", ran.block(&ready[index].header));
+            timings.record(ready[index].run, ran.seconds);
+            codes[index] = ran.code;
+        },
+        STILL_RUNNING_EVERY,
+        |running| {
+            for (position, so_far) in running {
+                println!(
+                    "still running: {} ({} s)",
+                    timing_key(ready[indexes[*position]].run),
+                    so_far.as_secs()
+                );
+            }
+        },
+    );
 }
 
 /// One test executable ready to run: the run, its package's folder, what
