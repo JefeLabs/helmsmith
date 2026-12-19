@@ -29,6 +29,7 @@ use crate::paths::UnitKey;
 use crate::secrets::AgentEnvSource;
 use crate::store::agents::AgentRows;
 use crate::store::limits::{LimitRows, RunKind, RunUsageRow};
+use crate::store::messages::MessageRows;
 use crate::store::repos::RepoRows;
 use crate::test_log::Log;
 

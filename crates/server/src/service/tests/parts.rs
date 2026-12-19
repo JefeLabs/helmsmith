@@ -12,7 +12,7 @@ use crate::events::DeltaItem;
 use crate::harness::{PartEvent, TodoChange};
 use crate::parts::bound::bound;
 use crate::parts::{close, fixtures};
-use crate::store::NewMessage;
+use crate::store::messages::{MessageRows, NewMessage};
 
 fn part(event: PartEvent) -> HarnessEvent {
     HarnessEvent::Part(event)

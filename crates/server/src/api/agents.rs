@@ -23,6 +23,7 @@ use super::http::{
 use crate::events::{DeltaHub, DeltaItem, DeltaRx, EventBus, TurnDelta};
 use crate::service::{AgentService, ServiceError};
 use crate::store::agents::AgentRows;
+use crate::store::messages::MessageRows;
 use crate::store::Store;
 use crate::tasks::TaskScope;
 use crate::ui_stream::{Chunk, PartData, ThinkingData, DONE_SSE, STREAM_HEADER};

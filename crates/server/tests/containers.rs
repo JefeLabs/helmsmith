@@ -52,6 +52,7 @@ use helmsmith_server::service::{
     DELIVERY_HOST_NOT_PLAIN, UNDELIVERED_WORK, WORK_MISSING,
 };
 use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::{NewCopy, Store};
 use helmsmith_server::tasks::TaskScope;

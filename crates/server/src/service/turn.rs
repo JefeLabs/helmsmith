@@ -14,8 +14,9 @@ use crate::paths::write_turn_settings;
 use crate::programs::{ProgramService, Unusable};
 use crate::sandbox::{inside_clone, SandboxTurnEnd};
 use crate::store::agents::AgentRows;
+use crate::store::messages::{MessageRows, NewMessage};
 use crate::store::repos::RepoRows;
-use crate::store::{unit_of, NewMessage};
+use crate::store::unit_of;
 use crate::working_copies::turn_folders;
 
 /// The line the turn's start carries for each copy in `Gathered::unread`.

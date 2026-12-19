@@ -18,6 +18,7 @@ use helmsmith_protocol::prompt_operation::{
 };
 use helmsmith_server::store::{
     agents::{AgentRows, AgentTurnSettings},
+    messages::MessageRows,
     repos::RepoRows,
     AutomaticInFlight, SettledCalls, Store, StoreError,
 };

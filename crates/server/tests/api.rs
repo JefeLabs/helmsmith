@@ -42,6 +42,7 @@ use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, SecretsService};
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::program_holds::ProgramHoldRows;
 use helmsmith_server::store::sandbox_records::{NewSandboxRecord, SandboxRecordRows};
 use helmsmith_server::store::Store;

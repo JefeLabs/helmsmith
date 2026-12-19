@@ -6,7 +6,7 @@ pub mod agents;
 mod feedback;
 mod intents;
 pub mod limits;
-mod messages;
+pub mod messages;
 pub mod monitors;
 mod operations;
 pub mod plugins;
@@ -29,8 +29,6 @@ use sqlx::sqlite::{
 use sqlx::{Row, SqlitePool};
 
 pub use feedback::Submission;
-pub(crate) use messages::logged_word;
-pub use messages::{NewMessage, OpenPart};
 pub use operations::{AutomaticInFlight, SettledCalls, StoredOperation};
 pub(crate) use operations::{UNREADABLE_CALL, UNREADABLE_OPERATION};
 pub(crate) use settings::AGENT_DEFAULTS_KEY;
@@ -396,6 +394,7 @@ pub(super) mod tests {
     use super::agents::{AgentRows, AgentTurnSettings};
     use super::intents::{origin_json, version_from_row};
     use super::limits::{LimitRows, RunKind};
+    use super::messages::MessageRows;
     use super::plugins::{ItemsQuery, PluginRows, SyncState};
     use super::program_holds::ProgramHoldRows;
     use super::repos::{source_control_json, RepoRows};

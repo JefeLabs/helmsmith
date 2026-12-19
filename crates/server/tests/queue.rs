@@ -51,6 +51,7 @@ use helmsmith_server::service::{
 use helmsmith_server::sign_ins::assignment::{digest, under, Origin};
 use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::limits::{LimitRows, RunKind, RunUsageRow};
+use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use sqlx::sqlite::SqliteConnectOptions;
