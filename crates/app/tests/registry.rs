@@ -160,7 +160,8 @@ fn installed_slots_draw_what_the_registry_was_filled_with(cx: &mut TestAppContex
         }),
     );
     let slots = Slots::default();
-    slots.install(registry.slot_fillers());
+    let fillers = Rc::new(registry.slot_fillers());
+    slots.install(&fillers);
     let of = |monitor: &str| SlotContext {
         monitor: Some(monitor.to_owned()),
         ..SlotContext::default()

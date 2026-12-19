@@ -97,7 +97,7 @@ use crate::persistence::PersistenceWorker;
 use crate::register::{register_actions, register_all, register_center, ShellParts};
 use crate::registry::{
     BottomView, CloseBottom, DockPane, MakeOverlay, Overlay, OwnButton, PaneId, Registry,
-    ShellHandle, ShellRequest, WatchId,
+    ShellHandle, ShellRequest, SlotFillers, WatchId,
 };
 use crate::settings::AppSettingsStore;
 use crate::shell_state::{
@@ -506,6 +506,9 @@ pub struct Shell {
     /// What the features registered: the rail's entries and Settings'
     /// sections.
     registry: Registry,
+    /// The slots' fillers its services draw from, which the shell owns: the
+    /// services hold them only weakly.
+    _slot_fillers: Rc<SlotFillers>,
     persistence: Option<Arc<PersistenceWorker>>,
     dock: Entity<DockArea>,
     /// Each right-dock rail entry's pane, as a panel of the dock's one tab
@@ -838,7 +841,8 @@ impl Shell {
         };
         register_all(&mut registry, &services, parts, cx);
         services.install_runtime_info(registry.runtime_info_parts());
-        services.slots.install(registry.slot_fillers());
+        let slot_fillers = Rc::new(registry.slot_fillers());
+        services.slots.install(&slot_fillers);
         let settings = cx.new(|cx| {
             SettingsPane::new(
                 services.clone(),
@@ -1116,6 +1120,7 @@ impl Shell {
             state,
             services,
             registry,
+            _slot_fillers: slot_fillers,
             persistence,
             dock,
             right_panels,

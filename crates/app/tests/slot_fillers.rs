@@ -8,7 +8,7 @@
 mod common;
 
 use common::ui::open_shell;
-use gpui_kit::TestAppContext;
+use gpui_kit::{AppContext as _, TestAppContext};
 use helmsmith_app::model::ShellModel;
 use helmsmith_app::registry::{ALERT_ACTIONS, ALERT_LINES, MONITOR_ACTIONS, MONITOR_LINES};
 
@@ -20,4 +20,26 @@ fn operations_fills_the_alerts_view_s_four_slots(cx: &mut TestAppContext) {
             .map(|slot| shell.registry().slot(slot).len())
     });
     assert_eq!(filled, [1, 1, 1, 1]);
+}
+
+#[gpui_kit::test]
+fn a_closed_shell_s_fillers_let_go_of_its_states(cx: &mut TestAppContext) {
+    let (window, shell) = open_shell(cx, ShellModel::default());
+    let (state, connection, plugins) = shell.read_with(cx, |shell, _| {
+        let services = shell.services();
+        (
+            shell.state().downgrade(),
+            services.connection.downgrade(),
+            services.plugins.downgrade(),
+        )
+    });
+    drop(shell);
+
+    cx.update_window(window.into(), |_, window, _| window.remove_window())
+        .unwrap_or_else(|e| panic!("the window is gone: {e}"));
+    cx.run_until_parked();
+
+    assert!(state.upgrade().is_none(), "the shell's state is kept");
+    assert!(connection.upgrade().is_none(), "the connection is kept");
+    assert!(plugins.upgrade().is_none(), "the plugins' state is kept");
 }

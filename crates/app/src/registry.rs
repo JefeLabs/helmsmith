@@ -7,7 +7,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
@@ -330,20 +330,26 @@ pub type SlotFillers = HashMap<SlotId, Vec<Rc<SlotFiller>>>;
 
 /// The slots' fillers as the shell installs them in its services, for the
 /// views that offer slots to draw: none until [`Slots::install`].
+///
+/// It holds them weakly: the shell owns them. A filler holds the services
+/// it draws from, and the services hold this, so holding them strongly here
+/// would keep a closed shell's states alive.
 #[derive(Clone, Default)]
 pub struct Slots {
-    installed: Rc<RefCell<Option<Rc<SlotFillers>>>>,
+    installed: Rc<RefCell<Option<Weak<SlotFillers>>>>,
 }
 
 impl Slots {
-    /// Installs `fillers`, what the features registered.
-    pub fn install(&self, fillers: SlotFillers) {
-        *self.installed.borrow_mut() = Some(Rc::new(fillers));
+    /// Installs `fillers`, what the features registered, which the caller
+    /// keeps for as long as the slots are drawn.
+    pub fn install(&self, fillers: &Rc<SlotFillers>) {
+        *self.installed.borrow_mut() = Some(Rc::downgrade(fillers));
     }
 
     /// What the fillers of `slot` put there for `context`, in registration
     /// order. Before the shell installs the slots it is a mistake, logged
-    /// as an error (and a failure in a debug build), and draws nothing.
+    /// as an error (and a failure in a debug build), and draws nothing; once
+    /// the shell that owns them is gone, it draws nothing.
     pub fn render(
         &self,
         slot: SlotId,
@@ -351,7 +357,8 @@ impl Slots {
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<AnyElement> {
-        let Some(fillers) = self.installed.borrow().clone() else {
+        let installed = self.installed.borrow().clone();
+        let Some(installed) = installed else {
             tracing::error!(
                 slot = slot.0,
                 "a slot was drawn before the shell installed the slots"
@@ -360,6 +367,10 @@ impl Slots {
                 false,
                 "a slot was drawn before the shell installed the slots"
             );
+            return Vec::new();
+        };
+        let Some(fillers) = installed.upgrade() else {
+            tracing::debug!(slot = slot.0, "a slot was drawn after its shell was gone");
             return Vec::new();
         };
         fillers
