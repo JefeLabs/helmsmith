@@ -31,14 +31,14 @@ use self::check::check_box;
 use self::env::{BoxConfig, BoxEnv};
 use self::grant::{grant_of, grant_tables, grants_of_set, make_ref_folders, GitGrant};
 use self::history::{after_box_turn, clean_box_again};
-use self::profile::{could_not_set_up, create_profile, delete_profile, profile_name};
+use self::profile::{create_profile, delete_profile, profile_name};
 use self::rewrite::{edit_profile, prepare_turn, profile_file};
 use self::runner::BOX_CALL_FOR;
 use self::sweep::sweep_box;
 use self::turn::{run_args, BoxSorter};
 use super::{
-    AfterTurn, SandboxAdapter, SandboxRefusal, SandboxRun, SandboxStop, SandboxTurnEnd,
-    SandboxedAgent, Spawn, StderrSorter, ToolAnswer, SANDBOX_STOP_GRACE,
+    could_not_set_up, AfterTurn, SandboxAdapter, SandboxRefusal, SandboxRun, SandboxStop,
+    SandboxTurnEnd, SandboxedAgent, Spawn, StderrSorter, ToolAnswer, SANDBOX_STOP_GRACE,
 };
 
 /// Strands Box's adapter. One per daemon; its state is on disk in the

@@ -18,7 +18,7 @@ use crate::brief::{session_append, SetBrief};
 use crate::copy_settings::{copy_local_settings, LocalCopy};
 use crate::feedback::{readable_meta_repo, ReadMeta};
 use crate::git::HostGit;
-use crate::sandbox::strands_box::grant::grant_folder;
+use crate::sandbox::grant_folder;
 use crate::store::{CopyRow, NewCopy, UnitKey};
 use crate::working_copies::{
     boxed_branch_refused, boxed_unit_branch, boxed_unit_refused, branch_checked_out, branch_taken,

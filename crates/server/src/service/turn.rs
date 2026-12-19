@@ -12,8 +12,7 @@ use crate::feedback::{readable_meta_repo, ReadMeta};
 use crate::harness::{ProgramBinding, TurnCopies, TurnPlace};
 use crate::paths::write_turn_settings;
 use crate::programs::{ProgramService, Unusable};
-use crate::sandbox::docker_sandboxes::others::inside_clone;
-use crate::sandbox::SandboxTurnEnd;
+use crate::sandbox::{inside_clone, SandboxTurnEnd};
 use crate::store::{unit_of, NewMessage};
 use crate::working_copies::turn_folders;
 

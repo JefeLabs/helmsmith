@@ -67,7 +67,7 @@ use helmsmith_server::sandbox::docker_sandboxes::create::{
 };
 use helmsmith_server::sandbox::docker_sandboxes::env::{SbxConfig, SbxEnv, System};
 use helmsmith_server::sandbox::docker_sandboxes::name::sandbox_name;
-use helmsmith_server::sandbox::docker_sandboxes::others::{extra_mount, inside_clone, source_of};
+use helmsmith_server::sandbox::docker_sandboxes::others::{extra_mount, source_of};
 use helmsmith_server::sandbox::docker_sandboxes::record::{policy_log_args, read_totals};
 use helmsmith_server::sandbox::docker_sandboxes::runner::{
     args, call_sbx, SbxCall, SbxCallError, SbxOut, Wiped, SBX_CALL_FOR, SBX_CREATE_FOR,
@@ -83,8 +83,9 @@ use helmsmith_server::sandbox::routes::{
 };
 use helmsmith_server::sandbox::service::{SandboxConfig, SandboxService};
 use helmsmith_server::sandbox::{
-    AdapterWords, OtherRepo, SandboxAdapter, SandboxAdapters, SandboxCode, SandboxRefusal,
-    SandboxRun, SandboxTurnEnd, SandboxedAgent, ToolRecord, Undelivered, CANNOT_ASK,
+    inside_clone, AdapterWords, OtherRepo, SandboxAdapter, SandboxAdapters, SandboxCode,
+    SandboxRefusal, SandboxRun, SandboxTurnEnd, SandboxedAgent, ToolRecord, Undelivered,
+    CANNOT_ASK,
 };
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};

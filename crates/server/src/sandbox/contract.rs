@@ -29,6 +29,37 @@ pub const SANDBOX_CHECK_FOR: Duration = Duration::from_secs(10);
 /// does the plugins' `NO_PROGRAM_LOOKUP`. Under it only a flag counts.
 pub const NO_SANDBOX_LOOKUP: &str = "SMITHAGENTS_NO_SANDBOX_LOOKUP";
 
+/// The home folder inside a Docker sandbox, where the clones are made from.
+pub const SANDBOX_HOME: &str = "/home/agent";
+/// A Docker sandbox's folder of the other repositories' clones.
+pub const SANDBOX_REPOS: &str = "/home/agent/repos";
+/// A Docker sandbox's folder of the other repositories' read-only mounts.
+pub const SANDBOX_SOURCES: &str = "/sources";
+
+/// Where the clone of the other repository `name` is inside a Docker
+/// sandbox: `/home/agent/repos/<name>`.
+#[must_use]
+pub fn inside_clone(name: &str) -> PathBuf {
+    Path::new(SANDBOX_REPOS).join(name)
+}
+
+/// The branch's own folder in a Strands Box grant: its first two segments
+/// when the second is 8 hex digits and a name follows
+/// (`agent/1a2b3c4d/mercury` has `agent/1a2b3c4d`).
+#[must_use]
+pub fn grant_folder(branch: &str) -> Option<&str> {
+    let mut segments = branch.splitn(3, '/');
+    let first = segments.next()?;
+    let second = segments.next()?;
+    let name = segments.next()?;
+    let is_hex8 = second.len() == 8
+        && second
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let usable = !matches!(first, "" | "." | "..") && !name.is_empty();
+    (is_hex8 && usable).then(|| &branch[..first.len() + 1 + second.len()])
+}
+
 /// A git credential helper, given as an argument. It holds no secret: it reads
 /// the git variables `USER_VAR` and `TOKEN_VAR` from git's environment, and answers
 /// only `get`, so it stores nothing git tells it.
@@ -496,6 +527,14 @@ impl fmt::Debug for SandboxRefusal {
         f.debug_struct("SandboxRefusal")
             .field("code", &self.code)
             .finish_non_exhaustive()
+    }
+}
+
+/// `Strands Box could not set up this agent: <what>.`
+pub fn could_not_set_up(what: &str) -> SandboxRefusal {
+    SandboxRefusal {
+        code: SandboxCode::SetupFailed,
+        sentence: format!("Strands Box could not set up this agent: {what}."),
     }
 }
 

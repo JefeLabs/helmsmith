@@ -23,13 +23,13 @@ use super::back::{
 use super::create::{git_args, is_gone, remove_sandbox, start_args, stop_args};
 use super::env::SbxConfig;
 use super::name::{is_sandbox_name, sandbox_name};
-use super::others::{bring_back_others_at_close, clone_is_gone, inside_clone};
+use super::others::{bring_back_others_at_close, clone_is_gone};
 use super::runner::{call_sbx, SbxCall, SbxCallError, SbxOut, SbxOutput, SBX_CALL_FOR};
 use super::state::{self, AgentFile};
 use crate::git::{is_commit_id, HostGit};
 use crate::paths::Paths;
 use crate::repo_lock::RepoLocks;
-use crate::sandbox::{Undelivered, CANNOT_ASK};
+use crate::sandbox::{inside_clone, Undelivered, CANNOT_ASK};
 
 /// All the close's question has, the waits for a repository's lock included.
 pub const UNDELIVERED_FOR: Duration = Duration::from_secs(20);

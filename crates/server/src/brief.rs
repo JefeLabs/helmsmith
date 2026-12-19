@@ -22,7 +22,7 @@ use helmsmith_protocol::intent::{
 };
 use helmsmith_protocol::text::line;
 
-use crate::sandbox::docker_sandboxes::others::SANDBOX_REPOS;
+use crate::sandbox::SANDBOX_REPOS;
 
 /// Title of the section that points a feedback intent's agent at its files.
 pub const EVIDENCE_TITLE: &str = "Evidence";

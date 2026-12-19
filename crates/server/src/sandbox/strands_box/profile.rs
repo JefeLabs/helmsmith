@@ -19,7 +19,7 @@ use super::check::private_folders;
 use super::env::{BoxConfig, BoxEnv};
 use super::runner::{call_box, BoxCall, BoxCallError, BoxOutput, BOX_CALL_FOR};
 use crate::sandbox::record::home_as_tilde;
-use crate::sandbox::{SandboxCode, SandboxRefusal, SandboxedAgent};
+use crate::sandbox::{could_not_set_up, SandboxCode, SandboxRefusal, SandboxedAgent};
 
 /// Said when the agent's folder is one box would refuse.
 pub const FOLDER_REFUSED: &str = "Strands Box cannot guard a folder under /tmp or the home folder itself. Move the repository, or choose no sandbox.";
@@ -199,14 +199,6 @@ fn is_error_line(line: &str) -> bool {
         .iter()
         .find_map(|prefix| line.strip_prefix(prefix))
         .is_some_and(|rest| rest.starts_with("error"))
-}
-
-/// `Strands Box could not set up this agent: <what>.`
-pub(crate) fn could_not_set_up(what: &str) -> SandboxRefusal {
-    SandboxRefusal {
-        code: SandboxCode::SetupFailed,
-        sentence: format!("Strands Box could not set up this agent: {what}."),
-    }
 }
 
 /// `Strands Box could not set up this agent: LINE.` from box's stderr: its

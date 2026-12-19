@@ -20,9 +20,7 @@ use super::{AgentService, CreateAgentOptions, ServiceError};
 use crate::brief::box_session_append;
 use crate::git::{self, BoxLimits, HostGit};
 use crate::sandbox::service::does_not_guard;
-use crate::sandbox::strands_box::grant::grant_folder;
-use crate::sandbox::strands_box::profile::could_not_set_up;
-use crate::sandbox::{CopyGrant, SandboxCode, SandboxRefusal};
+use crate::sandbox::{could_not_set_up, grant_folder, CopyGrant, SandboxCode, SandboxRefusal};
 use crate::store::{NewCopy, UnitKey};
 use crate::working_copies::{
     boxed_branch_refused, copy_failed, ref_storage_refused, worktree_config_refused, SetCode,
