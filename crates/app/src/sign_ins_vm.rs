@@ -26,9 +26,9 @@ use crate::desktop_model::times::{moment_text, LocalZone};
 use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 use crate::link::AssignStep;
 use crate::secrets_vm::{StateTone, CHECKING_LABEL, COMMAND_BY_HAND_NOTE};
-use crate::workspaces::{Place, Runtime};
 
 pub use crate::desktop_model::choices::kept_programs;
+pub use crate::programs_vm::{held_line, probing_text, where_of, Where, AGY_FAQ_TEXT};
 
 /// The title of the popover and of the Settings section.
 pub const SIGN_INS_TITLE: &str = "Sign-ins";
@@ -47,8 +47,6 @@ pub const CHANGE_LABEL: &str = "Change…";
 pub const RENEW_LABEL: &str = "Renew…";
 pub const KEEP_IT_LABEL: &str = "Keep it";
 pub const COPY_LABEL: &str = "Copy";
-/// On agy's row, and under agy's machine choice.
-pub const AGY_FAQ_TEXT: &str = "Google's Antigravity FAQ says that running agy inside another application is not supported on consumer plans. A Gemini API key (GEMINI_API_KEY in Secrets) keeps within it.";
 
 /// The variable of Claude Code's token, the one a token's date is about.
 const TOKEN_VARIABLE: &str = "CLAUDE_CODE_OAUTH_TOKEN";
@@ -323,14 +321,6 @@ pub fn sign_in_holds(overview: Option<&SignInsOverview>) -> Vec<(AgentProgram, S
         .collect()
 }
 
-/// The line of a program held for its sign-in.
-pub fn held_line(program: AgentProgram) -> String {
-    format!(
-        "{}'s agents wait until its sign-in is fixed.",
-        program.name()
-    )
-}
-
 /// The runtime's info line while `program` is held for its sign-in and an
 /// intent of it is queued: `Queue held: Claude Code is not signed in`. None
 /// for a reason that is not a sign-in's.
@@ -381,11 +371,6 @@ pub fn try_again_offered(reason: SignInHoldReason) -> bool {
             | SignInHoldReason::AccountOnHold
             | SignInHoldReason::Organization
     )
-}
-
-/// The line of a program whose hold is being probed.
-pub fn probing_text(program: AgentProgram) -> String {
-    format!("{} is being tried again with one intent.", program.name())
 }
 
 /// Which button an agents row draws to choose its sign-in.
@@ -678,27 +663,6 @@ const KEEP_THE_TOKEN: &str = "Keep the token where the daemon can reach it and n
 const KEEP_THE_KEY: &str = "Keep the key where the daemon can reach it and nobody else can: in your vault or password manager, or in a file only you can read on the daemon's machine. Never in secrets.toml itself.";
 const CODEX_KEY_THEN: &str = "Then send a message: codex login status does not check a key, and the first turn says whether it works.";
 const GEMINI_KEY_THEN: &str = "Then send a message: agy's check does not see a key, and the first turn says whether it works.";
-
-/// Where the runtime's daemon is, for the where line.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Where {
-    ThisComputer,
-    Ssh {
-        destination: String,
-        port: Option<u16>,
-    },
-}
-
-/// Where `runtime`'s daemon is; with no runtime, this computer.
-pub fn where_of(runtime: Option<&Runtime>) -> Where {
-    match runtime.map(|runtime| &runtime.place) {
-        Some(Place::Ssh(ssh)) => Where::Ssh {
-            destination: ssh.destination.as_str().to_owned(),
-            port: ssh.port,
-        },
-        Some(Place::ThisComputer) | None => Where::ThisComputer,
-    }
-}
 
 /// The sentence above a command: where to run it.
 pub fn where_line(place: &Where) -> String {

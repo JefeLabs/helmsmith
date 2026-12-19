@@ -19,17 +19,17 @@ use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 use std::ops::Bound;
 
-use helmsmith_protocol::agent::{
-    Agent, AgentProgram, AgentState, ChatMessage, Effort, Role, TurnMode,
-};
+use helmsmith_protocol::agent::{Agent, AgentState, ChatMessage, Effort, Role, TurnMode};
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::parts::{NoticeSeverity, PartKind};
-use helmsmith_protocol::program::{ModelOption, ProgramStatus, ProgramsStatus};
+use helmsmith_protocol::program::{ProgramStatus, ProgramsStatus};
 use helmsmith_protocol::sandbox::SandboxKind;
 use serde::Deserialize as _;
 
-use crate::agent_rows_vm::program_text;
-use crate::view_models::ProgramWarning;
+use crate::programs_vm::{program_text, ProgramWarning};
+
+pub(crate) use crate::programs_vm::effort_item;
+pub use crate::programs_vm::{effort_label, program_effort_menu, program_model_menu, Menu};
 
 /// The live reply before any of its text has come.
 pub const WORKING: &str = "Working…";
@@ -504,34 +504,6 @@ pub fn header_detail(
     detail
 }
 
-/// A dropdown of the composer: the button's text, and the items.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Menu<T> {
-    /// The button's text: the chosen item's.
-    pub shown: String,
-    /// Each item's value and text; `None` is "Default (…)", first.
-    pub items: Vec<(Option<T>, String)>,
-    /// The value of the item shown and checked: the agent's own, or `None`
-    /// for "Default (…)".
-    pub chosen: Option<T>,
-}
-
-impl<T: PartialEq> Menu<T> {
-    /// The menu of `items`, `chosen` shown on its button.
-    fn of(items: Vec<(Option<T>, String)>, chosen: Option<T>) -> Self {
-        let shown = items
-            .iter()
-            .find(|(value, _)| *value == chosen)
-            .map(|(_, text)| text.clone())
-            .unwrap_or_default();
-        Self {
-            shown,
-            items,
-            chosen,
-        }
-    }
-}
-
 /// "Default (…)" then the program's list; a stored model outside the list is added after it, as its id.
 ///
 /// `status` is the agent's program's entry of the programs status, and `defaults` the runtime's: "Default" names
@@ -546,50 +518,6 @@ pub fn model_menu(
     program_model_menu(agent.program, agent.model.as_deref(), status, defaults)
 }
 
-/// [`model_menu`] of a program rather than an agent: what `model_menu(agent, …)` gives is
-/// `program_model_menu(agent.program, agent.model.as_deref(), …)`. `chosen` is the model stored.
-pub fn program_model_menu(
-    program: AgentProgram,
-    chosen: Option<&str>,
-    status: Option<&ProgramStatus>,
-    defaults: Option<&AgentDefaults>,
-) -> Option<Menu<String>> {
-    let listed = status.map_or(&[][..], |status| status.models.as_slice());
-    if listed.is_empty() && chosen.is_none() {
-        return None;
-    }
-    let runtime = defaults.and_then(|defaults| defaults.programs.of(program).model.as_deref());
-    let first = match runtime {
-        Some(id) => {
-            let named = listed.iter().find(|option| option.id == id);
-            format!(
-                "Default ({})",
-                named.map_or_else(|| id.to_owned(), model_item)
-            )
-        }
-        None => "Default".to_owned(),
-    };
-    let mut items = vec![(None, first)];
-    items.extend(
-        listed
-            .iter()
-            .map(|option| (Some(option.id.clone()), model_item(option))),
-    );
-    if let Some(stored) = chosen.filter(|stored| !listed.iter().any(|option| option.id == *stored))
-    {
-        items.push((Some(stored.to_owned()), stored.to_owned()));
-    }
-    Some(Menu::of(items, chosen.map(str::to_owned)))
-}
-
-/// A listed model's item: its label, and its note after a dot when it has one.
-fn model_item(option: &ModelOption) -> String {
-    match &option.note {
-        Some(note) => format!("{} · {note}", option.label),
-        None => option.label.clone(),
-    }
-}
-
 /// "Default (…)" then the program's thinking levels, in the order its programs status lists them; a stored level
 /// the program does not list is added after them.
 ///
@@ -601,51 +529,6 @@ pub fn effort_menu(
     defaults: Option<&AgentDefaults>,
 ) -> Option<Menu<Effort>> {
     program_effort_menu(agent.program, agent.effort, status, defaults)
-}
-
-/// [`effort_menu`] of a program rather than an agent: what `effort_menu(agent, …)` gives is
-/// `program_effort_menu(agent.program, agent.effort, …)`. `chosen` is the level stored.
-pub fn program_effort_menu(
-    program: AgentProgram,
-    chosen: Option<Effort>,
-    status: Option<&ProgramStatus>,
-    defaults: Option<&AgentDefaults>,
-) -> Option<Menu<Effort>> {
-    let listed = status.map_or(&[][..], |status| status.efforts.as_slice());
-    if listed.is_empty() {
-        return None;
-    }
-    let runtime = defaults.and_then(|defaults| defaults.programs.of(program).effort);
-    let first = match runtime {
-        Some(effort) => format!("Default ({})", effort_item(effort)),
-        None => "Default thinking".to_owned(),
-    };
-    let mut items = vec![(None, first)];
-    items.extend(
-        listed
-            .iter()
-            .map(|effort| (Some(*effort), effort_item(*effort))),
-    );
-    if let Some(stored) = chosen.filter(|stored| !listed.contains(stored)) {
-        items.push((Some(stored), effort_item(stored)));
-    }
-    Some(Menu::of(items, chosen))
-}
-
-/// A thinking level's item: "Low thinking", "Extra high thinking".
-pub(crate) fn effort_item(effort: Effort) -> String {
-    format!("{} thinking", effort_label(effort))
-}
-
-/// A thinking level's name: "Low", "Medium", "High", "Extra high", "Max".
-pub fn effort_label(effort: Effort) -> &'static str {
-    match effort {
-        Effort::Low => "Low",
-        Effort::Medium => "Medium",
-        Effort::High => "High",
-        Effort::Xhigh => "Extra high",
-        Effort::Max => "Max",
-    }
 }
 
 /// The modes `agent`'s turns may run in, in [`TurnMode::ALL`]'s order: Agent

@@ -28,9 +28,10 @@ use crate::desktop_model::words::{
 };
 use crate::limits_vm::{hold_for, hold_reason};
 use crate::link::LinkError;
-use crate::programs_vm::{program_status, program_warnings, waiting_text};
+use crate::programs_vm::{
+    program_status, program_warnings, waiting_text, ProgramWarning, RowPrograms,
+};
 use crate::sign_ins_vm::{intent_sign_in_hold, waiting_sign_in_text, where_of};
-use crate::view_models::{ProgramWarning, RowPrograms};
 use crate::workspaces::RuntimeShape;
 
 pub use crate::desktop_model::choices::default_repo;

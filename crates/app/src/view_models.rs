@@ -32,6 +32,8 @@ pub use crate::desktop_model::words::{
     OLDER_HINT, REPO_ADD_FAILED_TEXT,
 };
 
+pub use crate::programs_vm::{ProgramWarning, RowProgramVm, RowPrograms};
+
 use crate::hosts_vm::repo_host_line;
 use crate::link::{LinkError, LinkFailure};
 use crate::model::{Connection, ShellModel};
@@ -219,125 +221,6 @@ impl LeftPaneMode {
 /// The theme token a state's status dot paints with ([`state_dot`]).
 pub fn state_token(kind: StateKind) -> &'static str {
     state_dot(kind).token
-}
-
-/// The program as line 1 draws it, after the agent's name and before the
-/// marks: its name, and why it is warned of in words.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RowProgramVm {
-    pub name: &'static str,
-    /// The theme token it is drawn in: "status-warn" or "muted-foreground".
-    pub token: &'static str,
-    /// Why it is warned of: held, or it cannot run; `None` while it is fine.
-    pub warning: Option<ProgramWarning>,
-}
-
-impl RowProgramVm {
-    /// Whether the program is warned of: drawn in `status-warn`, its words
-    /// ([`RowProgramVm::text`]) saying why, so its colour is not the only
-    /// cue.
-    pub fn warned(&self) -> bool {
-        self.warning.is_some()
-    }
-
-    /// What line 1 draws: "<name> (held)", "<name> (cannot run)", or the
-    /// name alone ([`program_text`]).
-    pub fn text(&self) -> String {
-        program_text(self.name, self.warning)
-    }
-
-    /// What line 1 draws of the program once its name has gone from a
-    /// narrow row: "(held)" or "(cannot run)"; `None` while it is fine.
-    pub fn warning_text(&self) -> Option<String> {
-        self.warning.map(|warning| format!("({})", warning.word()))
-    }
-}
-
-/// Why a program is warned of: what its line in [`RowPrograms::warnings`]
-/// is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProgramWarning {
-    /// It is held: the line is its hold's.
-    Held,
-    /// It is not usable and not held: the line is its status line.
-    CannotRun,
-}
-
-impl ProgramWarning {
-    /// The words after the program's name in a row's accessible label: "is
-    /// held", "cannot run".
-    pub fn words(self) -> &'static str {
-        match self {
-            Self::Held => "is held",
-            Self::CannotRun => "cannot run",
-        }
-    }
-
-    /// The word line 1 puts in brackets after the program's name: "held" or
-    /// "cannot run".
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Held => "held",
-            Self::CannotRun => "cannot run",
-        }
-    }
-}
-
-/// What the rows know of the programs.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct RowPrograms {
-    /// The runtime's default program; `None` while the agent defaults are not read.
-    pub default: Option<AgentProgram>,
-    /// `program_warnings`: each program held or not usable, why, and its line.
-    pub warnings: Vec<(AgentProgram, ProgramWarning, String)>,
-    /// `program_notes`: each `unknown_version` program's sentence.
-    pub notes: Vec<(AgentProgram, String)>,
-}
-
-/// A warning or a note can be the daemon's sentence or name a machine: only
-/// the programs they are of, and why each is warned of, are printed.
-impl std::fmt::Debug for RowPrograms {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let warnings: Vec<(AgentProgram, ProgramWarning)> = self
-            .warnings
-            .iter()
-            .map(|(program, kind, _)| (*program, *kind))
-            .collect();
-        let notes: Vec<AgentProgram> = self.notes.iter().map(|(program, _)| *program).collect();
-        f.debug_struct("RowPrograms")
-            .field("default", &self.default)
-            .field("warnings", &warnings)
-            .field("notes", &notes)
-            .finish()
-    }
-}
-
-impl RowPrograms {
-    /// `program`'s line in `warnings`, if it has one.
-    pub fn warning_of(&self, program: AgentProgram) -> Option<&str> {
-        self.warning(program).map(|(_, line)| line.as_str())
-    }
-
-    /// Why `program` is in `warnings`, if it is ([`warning_kind_in`]).
-    pub fn warning_kind_of(&self, program: AgentProgram) -> Option<ProgramWarning> {
-        warning_kind_in(&self.warnings, program)
-    }
-
-    /// `program`'s sentence in `notes`, if it has one.
-    pub fn note_of(&self, program: AgentProgram) -> Option<&str> {
-        self.notes
-            .iter()
-            .find(|(listed, _)| *listed == program)
-            .map(|(_, line)| line.as_str())
-    }
-
-    /// `program`'s entry in `warnings`, without the program.
-    fn warning(&self, program: AgentProgram) -> Option<(&ProgramWarning, &String)> {
-        self.warnings
-            .iter()
-            .find(|(listed, _, _)| *listed == program)
-            .map(|(_, kind, line)| (kind, line))
-    }
 }
 
 /// The token line 1 draws a warned program's name in.

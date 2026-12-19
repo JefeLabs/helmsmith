@@ -1,14 +1,16 @@
 //! The agents pane's rows and New agent's choices: an agent's state as a
 //! kind, a label and a dot, its marks, and what New agent offers.
 
-use helmsmith_protocol::agent::{AgentProgram, AgentState, Isolation};
+use helmsmith_protocol::agent::{AgentState, Isolation};
 use helmsmith_protocol::ids::{AgentId, RepoId};
 use helmsmith_protocol::sandbox::SandboxChoice;
 
 use crate::desktop_model::banners::{DotFill, DotStyle, StateKind};
 use crate::desktop_model::words::{NEED_REPO_TEXT, NOT_CONNECTED_TEXT};
-use crate::view_models::{ProgramWarning, RowProgramVm};
+use crate::programs_vm::{ProgramWarning, RowProgramVm};
 use crate::workspaces::RuntimeShape;
+
+pub use crate::programs_vm::{program_text, warning_kind_in};
 
 /// The pane's kind for a daemon state. The chat-only daemon never sets
 /// `Blocked`, `Waiting` or `Stopped` (they arrive with Plan 2's queue); until
@@ -116,31 +118,6 @@ pub struct AgentRowVm {
     pub intent_title: Option<String>,
     /// The program's name on line 1; `None`: not drawn.
     pub program: Option<RowProgramVm>,
-}
-
-/// A program's name as an agent's row (line 1) and its chat's header draw
-/// it: `"<name> (held)"` or `"<name> (cannot run)"` while `warning` says why
-/// it is warned of, else the name alone.
-pub fn program_text(name: &str, warning: Option<ProgramWarning>) -> String {
-    match warning {
-        Some(warning) => format!("{name} ({})", warning.word()),
-        None => name.to_owned(),
-    }
-}
-
-/// Why `program` is in `warnings` (each program held or not usable, as
-/// [`RowPrograms::warnings`](crate::view_models::RowPrograms::warnings)
-/// holds them), if it is: what makes an agent's or an intent's dot blocked,
-/// and what a queued intent's waiting sentence says of its program, so the
-/// two never disagree.
-pub fn warning_kind_in(
-    warnings: &[(AgentProgram, ProgramWarning, String)],
-    program: AgentProgram,
-) -> Option<ProgramWarning> {
-    warnings
-        .iter()
-        .find(|(listed, _, _)| *listed == program)
-        .map(|(_, kind, _)| *kind)
 }
 
 /// The intent's title is the person's own text, and the label ends with it:

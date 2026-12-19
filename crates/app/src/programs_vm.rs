@@ -16,14 +16,12 @@ use helmsmith_protocol::intent::{AgentDefaults, ProgramDefaults, ProgramSettings
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::plugin::{InstallItem, InstallPlan};
 use helmsmith_protocol::program::{
-    GitState, GitStatus, HoldReason, ProgramState, ProgramStatus, ProgramsStatus,
+    GitState, GitStatus, HoldReason, ModelOption, ProgramState, ProgramStatus, ProgramsStatus,
 };
 use helmsmith_protocol::sign_ins::{SignInKind, SignInsOverview};
 
-use crate::chat_vm::{program_effort_menu, program_model_menu, Menu};
 use crate::desktop_model::times::{at_text, moment_text, LocalZone};
-use crate::sign_ins_vm::{held_line, probing_text, Where, AGY_FAQ_TEXT};
-use crate::view_models::ProgramWarning;
+use crate::workspaces::{Place, Runtime};
 
 /// The caption of the default program's menu.
 pub const PROGRAM_CAPTION: &str = "Program";
@@ -808,4 +806,308 @@ pub fn program_block(entry: &ProgramStatus, facts: &BlockFacts<'_>) -> ProgramBl
     );
     block.try_again = try_again_shown(entry);
     block
+}
+
+// ---- A program on an agent's row ---------------------------------------------
+
+/// The program as line 1 draws it, after the agent's name and before the
+/// marks: its name, and why it is warned of in words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RowProgramVm {
+    pub name: &'static str,
+    /// The theme token it is drawn in: "status-warn" or "muted-foreground".
+    pub token: &'static str,
+    /// Why it is warned of: held, or it cannot run; `None` while it is fine.
+    pub warning: Option<ProgramWarning>,
+}
+
+impl RowProgramVm {
+    /// Whether the program is warned of: drawn in `status-warn`, its words
+    /// ([`RowProgramVm::text`]) saying why, so its colour is not the only
+    /// cue.
+    pub fn warned(&self) -> bool {
+        self.warning.is_some()
+    }
+
+    /// What line 1 draws: "<name> (held)", "<name> (cannot run)", or the
+    /// name alone ([`program_text`]).
+    pub fn text(&self) -> String {
+        program_text(self.name, self.warning)
+    }
+
+    /// What line 1 draws of the program once its name has gone from a
+    /// narrow row: "(held)" or "(cannot run)"; `None` while it is fine.
+    pub fn warning_text(&self) -> Option<String> {
+        self.warning.map(|warning| format!("({})", warning.word()))
+    }
+}
+
+/// Why a program is warned of: what its line in [`RowPrograms::warnings`]
+/// is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgramWarning {
+    /// It is held: the line is its hold's.
+    Held,
+    /// It is not usable and not held: the line is its status line.
+    CannotRun,
+}
+
+impl ProgramWarning {
+    /// The words after the program's name in a row's accessible label: "is
+    /// held", "cannot run".
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Held => "is held",
+            Self::CannotRun => "cannot run",
+        }
+    }
+
+    /// The word line 1 puts in brackets after the program's name: "held" or
+    /// "cannot run".
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Held => "held",
+            Self::CannotRun => "cannot run",
+        }
+    }
+}
+
+/// What the rows know of the programs.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct RowPrograms {
+    /// The runtime's default program; `None` while the agent defaults are not read.
+    pub default: Option<AgentProgram>,
+    /// `program_warnings`: each program held or not usable, why, and its line.
+    pub warnings: Vec<(AgentProgram, ProgramWarning, String)>,
+    /// `program_notes`: each `unknown_version` program's sentence.
+    pub notes: Vec<(AgentProgram, String)>,
+}
+
+/// A warning or a note can be the daemon's sentence or name a machine: only
+/// the programs they are of, and why each is warned of, are printed.
+impl std::fmt::Debug for RowPrograms {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let warnings: Vec<(AgentProgram, ProgramWarning)> = self
+            .warnings
+            .iter()
+            .map(|(program, kind, _)| (*program, *kind))
+            .collect();
+        let notes: Vec<AgentProgram> = self.notes.iter().map(|(program, _)| *program).collect();
+        f.debug_struct("RowPrograms")
+            .field("default", &self.default)
+            .field("warnings", &warnings)
+            .field("notes", &notes)
+            .finish()
+    }
+}
+
+impl RowPrograms {
+    /// `program`'s line in `warnings`, if it has one.
+    pub fn warning_of(&self, program: AgentProgram) -> Option<&str> {
+        self.warning(program).map(|(_, line)| line.as_str())
+    }
+
+    /// Why `program` is in `warnings`, if it is ([`warning_kind_in`]).
+    pub fn warning_kind_of(&self, program: AgentProgram) -> Option<ProgramWarning> {
+        warning_kind_in(&self.warnings, program)
+    }
+
+    /// `program`'s sentence in `notes`, if it has one.
+    pub fn note_of(&self, program: AgentProgram) -> Option<&str> {
+        self.notes
+            .iter()
+            .find(|(listed, _)| *listed == program)
+            .map(|(_, line)| line.as_str())
+    }
+
+    /// `program`'s entry in `warnings`, without the program.
+    fn warning(&self, program: AgentProgram) -> Option<(&ProgramWarning, &String)> {
+        self.warnings
+            .iter()
+            .find(|(listed, _, _)| *listed == program)
+            .map(|(_, kind, line)| (kind, line))
+    }
+}
+
+/// A program's name as an agent's row (line 1) and its chat's header draw
+/// it: `"<name> (held)"` or `"<name> (cannot run)"` while `warning` says why
+/// it is warned of, else the name alone.
+pub fn program_text(name: &str, warning: Option<ProgramWarning>) -> String {
+    match warning {
+        Some(warning) => format!("{name} ({})", warning.word()),
+        None => name.to_owned(),
+    }
+}
+
+/// Why `program` is in `warnings` (each program held or not usable, as
+/// [`RowPrograms::warnings`](crate::view_models::RowPrograms::warnings)
+/// holds them), if it is: what makes an agent's or an intent's dot blocked,
+/// and what a queued intent's waiting sentence says of its program, so the
+/// two never disagree.
+pub fn warning_kind_in(
+    warnings: &[(AgentProgram, ProgramWarning, String)],
+    program: AgentProgram,
+) -> Option<ProgramWarning> {
+    warnings
+        .iter()
+        .find(|(listed, _, _)| *listed == program)
+        .map(|(_, kind, _)| *kind)
+}
+
+// ---- A program's menus -------------------------------------------------------
+
+/// A dropdown of the composer: the button's text, and the items.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Menu<T> {
+    /// The button's text: the chosen item's.
+    pub shown: String,
+    /// Each item's value and text; `None` is "Default (…)", first.
+    pub items: Vec<(Option<T>, String)>,
+    /// The value of the item shown and checked: the agent's own, or `None`
+    /// for "Default (…)".
+    pub chosen: Option<T>,
+}
+
+impl<T: PartialEq> Menu<T> {
+    /// The menu of `items`, `chosen` shown on its button.
+    fn of(items: Vec<(Option<T>, String)>, chosen: Option<T>) -> Self {
+        let shown = items
+            .iter()
+            .find(|(value, _)| *value == chosen)
+            .map(|(_, text)| text.clone())
+            .unwrap_or_default();
+        Self {
+            shown,
+            items,
+            chosen,
+        }
+    }
+}
+
+/// [`model_menu`](crate::chat_vm::model_menu) of a program rather than an agent: what `model_menu(agent, …)` gives is
+/// `program_model_menu(agent.program, agent.model.as_deref(), …)`. `chosen` is the model stored.
+pub fn program_model_menu(
+    program: AgentProgram,
+    chosen: Option<&str>,
+    status: Option<&ProgramStatus>,
+    defaults: Option<&AgentDefaults>,
+) -> Option<Menu<String>> {
+    let listed = status.map_or(&[][..], |status| status.models.as_slice());
+    if listed.is_empty() && chosen.is_none() {
+        return None;
+    }
+    let runtime = defaults.and_then(|defaults| defaults.programs.of(program).model.as_deref());
+    let first = match runtime {
+        Some(id) => {
+            let named = listed.iter().find(|option| option.id == id);
+            format!(
+                "Default ({})",
+                named.map_or_else(|| id.to_owned(), model_item)
+            )
+        }
+        None => "Default".to_owned(),
+    };
+    let mut items = vec![(None, first)];
+    items.extend(
+        listed
+            .iter()
+            .map(|option| (Some(option.id.clone()), model_item(option))),
+    );
+    if let Some(stored) = chosen.filter(|stored| !listed.iter().any(|option| option.id == *stored))
+    {
+        items.push((Some(stored.to_owned()), stored.to_owned()));
+    }
+    Some(Menu::of(items, chosen.map(str::to_owned)))
+}
+
+/// A listed model's item: its label, and its note after a dot when it has one.
+fn model_item(option: &ModelOption) -> String {
+    match &option.note {
+        Some(note) => format!("{} · {note}", option.label),
+        None => option.label.clone(),
+    }
+}
+
+/// [`effort_menu`](crate::chat_vm::effort_menu) of a program rather than an agent: what `effort_menu(agent, …)` gives is
+/// `program_effort_menu(agent.program, agent.effort, …)`. `chosen` is the level stored.
+pub fn program_effort_menu(
+    program: AgentProgram,
+    chosen: Option<Effort>,
+    status: Option<&ProgramStatus>,
+    defaults: Option<&AgentDefaults>,
+) -> Option<Menu<Effort>> {
+    let listed = status.map_or(&[][..], |status| status.efforts.as_slice());
+    if listed.is_empty() {
+        return None;
+    }
+    let runtime = defaults.and_then(|defaults| defaults.programs.of(program).effort);
+    let first = match runtime {
+        Some(effort) => format!("Default ({})", effort_item(effort)),
+        None => "Default thinking".to_owned(),
+    };
+    let mut items = vec![(None, first)];
+    items.extend(
+        listed
+            .iter()
+            .map(|effort| (Some(*effort), effort_item(*effort))),
+    );
+    if let Some(stored) = chosen.filter(|stored| !listed.contains(stored)) {
+        items.push((Some(stored), effort_item(stored)));
+    }
+    Some(Menu::of(items, chosen))
+}
+
+/// A thinking level's item: "Low thinking", "Extra high thinking".
+pub(crate) fn effort_item(effort: Effort) -> String {
+    format!("{} thinking", effort_label(effort))
+}
+
+/// A thinking level's name: "Low", "Medium", "High", "Extra high", "Max".
+pub fn effort_label(effort: Effort) -> &'static str {
+    match effort {
+        Effort::Low => "Low",
+        Effort::Medium => "Medium",
+        Effort::High => "High",
+        Effort::Xhigh => "Extra high",
+        Effort::Max => "Max",
+    }
+}
+
+// ---- Where a program runs, and its held lines --------------------------------
+
+/// On agy's row, and under agy's machine choice.
+pub const AGY_FAQ_TEXT: &str = "Google's Antigravity FAQ says that running agy inside another application is not supported on consumer plans. A Gemini API key (GEMINI_API_KEY in Secrets) keeps within it.";
+
+/// The line of a program held for its sign-in.
+pub fn held_line(program: AgentProgram) -> String {
+    format!(
+        "{}'s agents wait until its sign-in is fixed.",
+        program.name()
+    )
+}
+
+/// The line of a program whose hold is being probed.
+pub fn probing_text(program: AgentProgram) -> String {
+    format!("{} is being tried again with one intent.", program.name())
+}
+
+/// Where the runtime's daemon is, for the where line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Where {
+    ThisComputer,
+    Ssh {
+        destination: String,
+        port: Option<u16>,
+    },
+}
+
+/// Where `runtime`'s daemon is; with no runtime, this computer.
+pub fn where_of(runtime: Option<&Runtime>) -> Where {
+    match runtime.map(|runtime| &runtime.place) {
+        Some(Place::Ssh(ssh)) => Where::Ssh {
+            destination: ssh.destination.as_str().to_owned(),
+            port: ssh.port,
+        },
+        Some(Place::ThisComputer) | None => Where::ThisComputer,
+    }
 }
