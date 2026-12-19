@@ -32,9 +32,9 @@ members = [
     "crates/capture",
     "crates/center-host",
     "crates/client",
+    "crates/clients/desktop/theme",
     "crates/host-desktop",
     "crates/ssh-options",
-    "crates/theme",
 ]
 resolver = "2"
 
@@ -171,7 +171,7 @@ helmsmith-capture = { path = "crates/capture" }
 helmsmith-center-host = { path = "crates/center-host" }
 helmsmith-client = { path = "crates/client" }
 helmsmith-ssh-options = { path = "crates/ssh-options" }
-helmsmith-theme = { path = "crates/theme" }
+helmsmith-theme = { path = "crates/clients/desktop/theme" }
 
 # Image work (decoding, drawing the annotated PNG, thumbnails, encoding) is
 # unusably slow unoptimized: these few packages are built optimized in debug
