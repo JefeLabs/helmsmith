@@ -7,16 +7,16 @@
 //! Applying one returns the [`Effect`]s the view layer must carry out. Chat
 //! content is not kept here; it belongs to the web tab.
 
-use std::cmp::Reverse;
+use std::ops::Deref;
 
 use helmsmith_client::remote::PathInUse;
 use helmsmith_protocol::action::ActionRun;
-use helmsmith_protocol::agent::{Agent, AgentProgram, Repo};
+use helmsmith_protocol::agent::{Agent, Repo};
 use helmsmith_protocol::daemon::HostInfo;
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::feedback::FeedbackSettings;
 use helmsmith_protocol::hosts::RepoHost;
-use helmsmith_protocol::ids::{AgentId, IntentId};
+use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::intent::{AgentDefaults, Intent};
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::monitor::{Alert, Monitor};
@@ -27,6 +27,7 @@ use helmsmith_protocol::secrets::SecretsOverview;
 use helmsmith_protocol::sign_ins::SignInsOverview;
 
 pub use crate::desktop_model::connection::Connection;
+pub use crate::desktop_model::shell_model::ShellCore;
 
 use crate::action_runs::ActionRunsModel;
 use crate::monitors::MonitorsModel;
@@ -71,7 +72,7 @@ pub enum Action {
     /// Every intent, as the link lists them at connect: replaces the list.
     IntentsLoaded(Vec<Intent>),
     /// An intent as a command's answer has it (an event carries it too).
-    /// Kept unless the model has a later copy; see [`ShellModel::intents`].
+    /// Kept unless the model has a later copy; see [`ShellCore::intents`].
     IntentUpserted(Intent),
     /// The agent defaults, as loaded at connect or as a change answers them.
     AgentDefaultsLoaded(AgentDefaults),
@@ -224,29 +225,12 @@ pub enum Effect {
     UpdateTabAccent(AgentId),
 }
 
-/// The shell's state. Holds open agents only.
+/// The shell's state: the part view models read ([`ShellCore`], which it
+/// derefs to), and the features' models. Holds open agents only.
 #[derive(Debug, Default)]
 pub struct ShellModel {
-    agents: Vec<Agent>,
-    repos: Vec<Repo>,
-    selected: Option<AgentId>,
-    tabs: Vec<AgentId>,
-    active_tab: Option<AgentId>,
-    connection: Connection,
-    last_seq: Option<u64>,
-    intents: Vec<Intent>,
-    /// An `IntentsLoaded` was applied.
-    intents_loaded: bool,
-    agent_defaults: Option<AgentDefaults>,
-    feedback_settings: Option<FeedbackSettings>,
-    limits: Option<LimitsStatus>,
-    daemon_host: Option<HostInfo>,
-    data_path: Option<PathInUse>,
+    core: ShellCore,
     plugins: PluginsModel,
-    secrets: Option<SecretsOverview>,
-    sign_ins: Option<SignInsOverview>,
-    repo_hosts: Option<Vec<RepoHost>>,
-    programs: Option<ProgramsStatus>,
     action_runs: ActionRunsModel,
     monitors: MonitorsModel,
     operations: OperationsModel,
@@ -254,103 +238,17 @@ pub struct ShellModel {
     revision: u64,
 }
 
+impl Deref for ShellModel {
+    type Target = ShellCore;
+
+    fn deref(&self) -> &ShellCore {
+        &self.core
+    }
+}
+
 impl ShellModel {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Open agents, oldest first (ties broken by id).
-    pub fn agents(&self) -> Vec<&Agent> {
-        let mut agents: Vec<&Agent> = self.agents.iter().collect();
-        agents.sort_by_key(|a| (a.created_at, a.id.0));
-        agents
-    }
-
-    /// The open agent `id`, if the model has it.
-    pub fn agent(&self, id: AgentId) -> Option<&Agent> {
-        self.agents.iter().find(|a| a.id == id)
-    }
-
-    pub fn repos(&self) -> &[Repo] {
-        &self.repos
-    }
-
-    pub fn selected(&self) -> Option<AgentId> {
-        self.selected
-    }
-
-    pub fn tabs(&self) -> &[AgentId] {
-        &self.tabs
-    }
-
-    pub fn active_tab(&self) -> Option<AgentId> {
-        self.active_tab
-    }
-
-    pub fn connection(&self) -> Connection {
-        self.connection
-    }
-
-    pub fn last_seq(&self) -> Option<u64> {
-        self.last_seq
-    }
-
-    /// Every intent the model has, the most recently changed first (ties
-    /// broken by id). Of two copies of an intent the model keeps the one
-    /// with the later `updated_at`, whatever order they arrive in.
-    pub fn intents(&self) -> Vec<&Intent> {
-        let mut intents: Vec<&Intent> = self.intents.iter().collect();
-        intents.sort_by_key(|i| (Reverse(i.updated_at), i.id.0));
-        intents
-    }
-
-    /// The intent `id`, if the model has it.
-    pub fn intent(&self, id: IntentId) -> Option<&Intent> {
-        self.intents.iter().find(|i| i.id == id)
-    }
-
-    /// Whether the intent list was loaded (an `IntentsLoaded` was applied
-    /// since the app started); before that an empty list means nothing.
-    pub fn intents_loaded(&self) -> bool {
-        self.intents_loaded
-    }
-
-    /// The agent defaults, once loaded.
-    pub fn agent_defaults(&self) -> Option<&AgentDefaults> {
-        self.agent_defaults.as_ref()
-    }
-
-    /// The program an intent with none of its own uses: the defaults', and
-    /// while they are unknown the default program.
-    pub fn default_program(&self) -> AgentProgram {
-        self.agent_defaults()
-            .map(|defaults| defaults.program)
-            .unwrap_or_default()
-    }
-
-    /// The feedback settings, once loaded.
-    pub fn feedback_settings(&self) -> Option<&FeedbackSettings> {
-        self.feedback_settings.as_ref()
-    }
-
-    /// The daemon's limits status, once loaded; kept across a reconnect
-    /// until the read at the next connect answers, and gone when that read
-    /// fails ([`Action::LimitsUnknown`]).
-    pub fn limits(&self) -> Option<&LimitsStatus> {
-        self.limits.as_ref()
-    }
-
-    /// The machine the daemon runs on, as the last connect's health said;
-    /// kept across a reconnect.
-    pub fn daemon_host(&self) -> Option<&HostInfo> {
-        self.daemon_host.as_ref()
-    }
-
-    /// How the link reaches a daemon on another machine, as at the last
-    /// connect; `None` for a daemon on this computer. Kept across a
-    /// reconnect.
-    pub fn data_path(&self) -> Option<&PathInUse> {
-        self.data_path.as_ref()
     }
 
     /// The daemon's plugins and their tools; kept across a reconnect until
@@ -358,33 +256,6 @@ impl ShellModel {
     /// ([`Action::PluginsUnknown`]).
     pub fn plugins(&self) -> &PluginsModel {
         &self.plugins
-    }
-
-    /// The daemon's secrets overview, once loaded; kept across a reconnect
-    /// until the read at the next connect answers, and gone when that read
-    /// fails ([`Action::SecretsUnknown`]).
-    pub fn secrets(&self) -> Option<&SecretsOverview> {
-        self.secrets.as_ref()
-    }
-
-    /// The daemon's sign-ins overview, once loaded; kept across a reconnect
-    /// until the read at the next connect answers, and gone when that read
-    /// fails ([`Action::SignInsUnknown`]).
-    pub fn sign_ins(&self) -> Option<&SignInsOverview> {
-        self.sign_ins.as_ref()
-    }
-
-    /// Each repository's host, once read; gone when a read fails or is not answered in time
-    /// ([`Action::RepoHostsUnknown`]). A dropped connection keeps them until the next read.
-    pub fn repo_hosts(&self) -> Option<&[RepoHost]> {
-        self.repo_hosts.as_deref()
-    }
-
-    /// The daemon's programs status, once loaded; kept across a reconnect
-    /// until the read at the next connect answers, and gone when that read
-    /// fails ([`Action::ProgramsUnknown`]).
-    pub fn programs(&self) -> Option<&ProgramsStatus> {
-        self.programs.as_ref()
     }
 
     /// The runs of plugins' actions of the daemon the shell is connected
@@ -432,12 +303,12 @@ impl ShellModel {
                 repos,
                 latest_seq,
             } => {
-                self.agents = agents
+                self.core.agents = agents
                     .into_iter()
                     .filter(|a| a.closed_at.is_none())
                     .collect();
-                self.repos = repos;
-                self.last_seq = Some(latest_seq);
+                self.core.repos = repos;
+                self.core.last_seq = Some(latest_seq);
                 self.drop_missing_tabs(&mut effects);
                 self.fix_selection();
                 true
@@ -445,25 +316,25 @@ impl ShellModel {
             Action::Event(event) => self.apply_event(event, &mut effects),
             Action::AgentAnswered(answered) => self.take_answer(answered),
             Action::ConnectionChanged(connection) => {
-                std::mem::replace(&mut self.connection, connection) != connection
+                std::mem::replace(&mut self.core.connection, connection) != connection
             }
             Action::SelectAgent(id) => {
-                let changed = self.has_agent(id) && self.selected != Some(id);
+                let changed = self.has_agent(id) && self.core.selected != Some(id);
                 if changed {
-                    self.selected = Some(id);
+                    self.core.selected = Some(id);
                 }
                 changed
             }
             Action::OpenTab(id) => {
                 if self.has_agent(id) {
-                    self.selected = Some(id);
-                    if self.tabs.contains(&id) {
+                    self.core.selected = Some(id);
+                    if self.core.tabs.contains(&id) {
                         effects.push(Effect::FocusCenterTab(id));
                     } else {
-                        self.tabs.push(id);
+                        self.core.tabs.push(id);
                         effects.push(Effect::OpenCenterTab(id));
                     }
-                    self.active_tab = Some(id);
+                    self.core.active_tab = Some(id);
                 }
                 self.has_agent(id)
             }
@@ -477,13 +348,14 @@ impl ShellModel {
                 true
             }
             Action::RepoAdded(repo) => {
-                match self.repos.iter_mut().find(|r| r.id == repo.id) {
+                match self.core.repos.iter_mut().find(|r| r.id == repo.id) {
                     Some(existing) => *existing = repo,
-                    None => self.repos.push(repo),
+                    None => self.core.repos.push(repo),
                 }
                 true
             }
-            Action::RepoUpdated(repo) => match self.repos.iter_mut().find(|r| r.id == repo.id) {
+            Action::RepoUpdated(repo) => match self.core.repos.iter_mut().find(|r| r.id == repo.id)
+            {
                 Some(existing) if *existing != repo => {
                     *existing = repo;
                     true
@@ -491,58 +363,58 @@ impl ShellModel {
                 _ => false,
             },
             Action::IntentsLoaded(intents) => {
-                let changed = !self.intents_loaded || self.intents != intents;
-                self.intents = intents;
-                self.intents_loaded = true;
+                let changed = !self.core.intents_loaded || self.core.intents != intents;
+                self.core.intents = intents;
+                self.core.intents_loaded = true;
                 changed
             }
             Action::IntentUpserted(intent) => self.upsert_intent(intent),
             Action::AgentDefaultsLoaded(defaults) => {
-                let changed = self.agent_defaults.as_ref() != Some(&defaults);
-                self.agent_defaults = Some(defaults);
+                let changed = self.core.agent_defaults.as_ref() != Some(&defaults);
+                self.core.agent_defaults = Some(defaults);
                 changed
             }
             Action::FeedbackSettingsLoaded(settings) => {
-                let changed = self.feedback_settings.as_ref() != Some(&settings);
-                self.feedback_settings = Some(settings);
+                let changed = self.core.feedback_settings.as_ref() != Some(&settings);
+                self.core.feedback_settings = Some(settings);
                 changed
             }
             Action::LimitsLoaded(status) => self.replace_limits(status),
-            Action::LimitsUnknown => self.limits.take().is_some(),
+            Action::LimitsUnknown => self.core.limits.take().is_some(),
             Action::PluginsLoaded { plugins, tools } => self.plugins.load(plugins, tools),
             Action::PluginsUnknown => self.plugins.forget(),
             Action::ToolsLoaded(tools) => self.plugins.load_tools(tools),
             Action::PluginFieldsRead(statuses) => self.plugins.take_fields(statuses),
             Action::DaemonHostLoaded(host) => {
-                std::mem::replace(&mut self.daemon_host, host) != self.daemon_host
+                std::mem::replace(&mut self.core.daemon_host, host) != self.core.daemon_host
             }
             Action::DataPathChanged(path) => {
-                std::mem::replace(&mut self.data_path, path) != self.data_path
+                std::mem::replace(&mut self.core.data_path, path) != self.core.data_path
             }
             Action::SecretsLoaded(overview) => {
-                let changed = self.secrets.as_ref() != Some(&overview);
-                self.secrets = Some(overview);
+                let changed = self.core.secrets.as_ref() != Some(&overview);
+                self.core.secrets = Some(overview);
                 changed
             }
-            Action::SecretsUnknown => self.secrets.take().is_some(),
+            Action::SecretsUnknown => self.core.secrets.take().is_some(),
             Action::SignInsLoaded(overview) => {
-                let changed = self.sign_ins.as_ref() != Some(&overview);
-                self.sign_ins = Some(overview);
+                let changed = self.core.sign_ins.as_ref() != Some(&overview);
+                self.core.sign_ins = Some(overview);
                 changed
             }
-            Action::SignInsUnknown => self.sign_ins.take().is_some(),
+            Action::SignInsUnknown => self.core.sign_ins.take().is_some(),
             Action::RepoHostsLoaded(hosts) => {
-                let changed = self.repo_hosts.as_deref() != Some(hosts.as_slice());
-                self.repo_hosts = Some(hosts);
+                let changed = self.core.repo_hosts.as_deref() != Some(hosts.as_slice());
+                self.core.repo_hosts = Some(hosts);
                 changed
             }
-            Action::RepoHostsUnknown => self.repo_hosts.take().is_some(),
+            Action::RepoHostsUnknown => self.core.repo_hosts.take().is_some(),
             Action::ProgramsLoaded(status) => {
-                let changed = self.programs.as_ref() != Some(&status);
-                self.programs = Some(status);
+                let changed = self.core.programs.as_ref() != Some(&status);
+                self.core.programs = Some(status);
                 changed
             }
-            Action::ProgramsUnknown => self.programs.take().is_some(),
+            Action::ProgramsUnknown => self.core.programs.take().is_some(),
             Action::ActionRunsLoaded { newest, awaiting } => {
                 self.action_runs.load(newest, awaiting)
             }
@@ -596,7 +468,7 @@ impl ShellModel {
     /// Takes the model and thinking of an agent the daemon answered a choice
     /// with into the agent of that id held; whether they changed.
     fn take_answer(&mut self, answered: Agent) -> bool {
-        match self.agents.iter_mut().find(|a| a.id == answered.id) {
+        match self.core.agents.iter_mut().find(|a| a.id == answered.id) {
             Some(held) if held.model != answered.model || held.effort != answered.effort => {
                 held.model = answered.model;
                 held.effort = answered.effort;
@@ -609,28 +481,28 @@ impl ShellModel {
     /// Applies one daemon event; returns whether anything the shell draws
     /// changed.
     fn apply_event(&mut self, event: Event, effects: &mut Vec<Effect>) -> bool {
-        if self.last_seq.is_some_and(|last| event.seq <= last) {
+        if self.core.last_seq.is_some_and(|last| event.seq <= last) {
             return false;
         }
-        self.last_seq = Some(event.seq);
+        self.core.last_seq = Some(event.seq);
         match event.kind {
             EventKind::AgentCreated(agent) | EventKind::AgentUpdated(agent) => {
                 if agent.closed_at.is_some() {
                     return self.remove_agent(agent.id, effects);
                 }
                 let id = agent.id;
-                match self.agents.iter_mut().find(|a| a.id == id) {
+                match self.core.agents.iter_mut().find(|a| a.id == id) {
                     Some(existing) if *existing == agent => false,
                     Some(existing) => {
                         let recolored = existing.color != agent.color;
                         *existing = agent;
-                        if recolored && self.tabs.contains(&id) {
+                        if recolored && self.core.tabs.contains(&id) {
                             effects.push(Effect::UpdateTabAccent(id));
                         }
                         true
                     }
                     None => {
-                        self.agents.push(agent);
+                        self.core.agents.push(agent);
                         true
                     }
                 }
@@ -681,7 +553,7 @@ impl ShellModel {
     /// stamps every read with it, so a status read again every 15 seconds
     /// would otherwise always be a change.
     fn replace_limits(&mut self, status: LimitsStatus) -> bool {
-        let changed = self.limits.as_ref().is_none_or(|old| {
+        let changed = self.core.limits.as_ref().is_none_or(|old| {
             // Every member is named: one added later must be decided here.
             let LimitsStatus {
                 at: _,
@@ -697,7 +569,7 @@ impl ShellModel {
                 || *holds != status.holds
                 || *plan_notes != status.plan_notes
         });
-        self.limits = Some(status);
+        self.core.limits = Some(status);
         changed
     }
 
@@ -706,14 +578,14 @@ impl ShellModel {
     /// and events replay after a reconnect). Returns whether the stored copy
     /// changed: an identical copy changes nothing.
     fn upsert_intent(&mut self, intent: Intent) -> bool {
-        match self.intents.iter_mut().find(|i| i.id == intent.id) {
+        match self.core.intents.iter_mut().find(|i| i.id == intent.id) {
             Some(stored) if stored.updated_at > intent.updated_at || *stored == intent => false,
             Some(stored) => {
                 *stored = intent;
                 true
             }
             None => {
-                self.intents.push(intent);
+                self.core.intents.push(intent);
                 true
             }
         }
@@ -723,8 +595,9 @@ impl ShellModel {
     /// order), then, if the active tab was among them, focuses at most one
     /// surviving tab: the nearest before it, else the nearest after.
     fn drop_missing_tabs(&mut self, effects: &mut Vec<Effect>) {
-        let old = std::mem::take(&mut self.tabs);
+        let old = std::mem::take(&mut self.core.tabs);
         let old_active = self
+            .core
             .active_tab
             .and_then(|a| old.iter().position(|t| *t == a));
         let (kept, gone): (Vec<AgentId>, Vec<AgentId>) =
@@ -739,43 +612,43 @@ impl ShellModel {
                     .find(survives)
                     .or_else(|| old[at..].iter().find(survives))
                     .copied();
-                self.active_tab = next;
+                self.core.active_tab = next;
                 effects.extend(next.map(Effect::FocusCenterTab));
             }
         }
-        self.tabs = kept;
+        self.core.tabs = kept;
     }
 
     fn has_agent(&self, id: AgentId) -> bool {
-        self.agents.iter().any(|a| a.id == id)
+        self.core.agents.iter().any(|a| a.id == id)
     }
 
     /// Removes agent `id` and its tab; returns whether the model had it.
     fn remove_agent(&mut self, id: AgentId, effects: &mut Vec<Effect>) -> bool {
         let had = self.has_agent(id);
-        self.agents.retain(|a| a.id != id);
+        self.core.agents.retain(|a| a.id != id);
         self.close_tab(id, effects);
         self.fix_selection();
         had
     }
 
     fn fix_selection(&mut self) {
-        if self.selected.is_some_and(|id| !self.has_agent(id)) {
-            self.selected = None;
+        if self.core.selected.is_some_and(|id| !self.has_agent(id)) {
+            self.core.selected = None;
         }
     }
 
     /// Closes `id`'s tab if open; returns whether it was. When it was
     /// active, the tab before it (else the one after) becomes active.
     fn close_tab(&mut self, id: AgentId, effects: &mut Vec<Effect>) -> bool {
-        let Some(index) = self.tabs.iter().position(|t| *t == id) else {
+        let Some(index) = self.core.tabs.iter().position(|t| *t == id) else {
             return false;
         };
-        self.tabs.remove(index);
+        self.core.tabs.remove(index);
         effects.push(Effect::CloseCenterTab(id));
-        if self.active_tab == Some(id) {
+        if self.core.active_tab == Some(id) {
             let next = self.neighbour(index);
-            self.active_tab = next;
+            self.core.active_tab = next;
             if let Some(next) = next {
                 effects.push(Effect::FocusCenterTab(next));
             }
@@ -788,8 +661,8 @@ impl ShellModel {
     fn neighbour(&self, index: usize) -> Option<AgentId> {
         index
             .checked_sub(1)
-            .and_then(|i| self.tabs.get(i))
-            .or_else(|| self.tabs.get(index))
+            .and_then(|i| self.core.tabs.get(i))
+            .or_else(|| self.core.tabs.get(index))
             .copied()
     }
 
@@ -802,15 +675,15 @@ impl ShellModel {
         selected: Option<AgentId>,
         effects: &mut Vec<Effect>,
     ) {
-        if let Some(index) = self.tabs.iter().position(|t| *t == id) {
-            self.tabs.remove(index);
+        if let Some(index) = self.core.tabs.iter().position(|t| *t == id) {
+            self.core.tabs.remove(index);
             effects.push(Effect::CloseCenterTab(id));
-            if self.active_tab == Some(id) {
-                let back = active.filter(|tab| self.tabs.contains(tab));
-                self.active_tab = back.or_else(|| self.neighbour(index));
-                effects.extend(self.active_tab.map(Effect::FocusCenterTab));
+            if self.core.active_tab == Some(id) {
+                let back = active.filter(|tab| self.core.tabs.contains(tab));
+                self.core.active_tab = back.or_else(|| self.neighbour(index));
+                effects.extend(self.core.active_tab.map(Effect::FocusCenterTab));
             }
         }
-        self.selected = selected.filter(|agent| self.has_agent(*agent));
+        self.core.selected = selected.filter(|agent| self.has_agent(*agent));
     }
 }

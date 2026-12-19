@@ -15,12 +15,13 @@ use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::sign_ins::SignInsOverview;
 use helmsmith_protocol::text;
 
+use crate::desktop_model::connection::Connection;
 use crate::desktop_model::markdown::{heading_of, stripped};
+use crate::desktop_model::shell_model::ShellCore;
 use crate::desktop_model::times::LocalZone;
 use crate::desktop_model::words::{daemon_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::limits_vm::{hold_for, hold_reason};
 use crate::link::LinkError;
-use crate::model::{Connection, ShellModel};
 use crate::programs_vm::{program_status, program_warnings, waiting_text};
 use crate::sign_ins_vm::{intent_sign_in_hold, waiting_sign_in_text, where_of};
 use crate::view_models::{
@@ -403,7 +404,7 @@ fn card(
 /// runtime: the list draws [`intent_cards_for`] with what `row_programs`
 /// reads and the shown runtime's shape and words.
 pub fn intent_cards(
-    model: &ShellModel,
+    model: &ShellCore,
     filter: IntentFilterChoice,
     now: DateTime<FixedOffset>,
 ) -> Vec<IntentCardVm> {
@@ -449,7 +450,7 @@ pub fn intent_cards_for(
 }
 
 /// What the list says instead of cards, if anything.
-pub fn list_empty_text(model: &ShellModel, filter: IntentFilterChoice) -> Option<&'static str> {
+pub fn list_empty_text(model: &ShellCore, filter: IntentFilterChoice) -> Option<&'static str> {
     let intents = model.intents();
     list_empty_text_for(&intents, model.intents_loaded(), model.connection(), filter)
 }
@@ -648,7 +649,7 @@ pub struct DependencyVm {
     pub status: ItemStatus,
 }
 
-pub fn dependency_vm(model: &ShellModel, item: &Item) -> DependencyVm {
+pub fn dependency_vm(model: &ShellCore, item: &Item) -> DependencyVm {
     let target = item.intent_ref.and_then(|id| model.intent(id));
     dependency_vm_for(target, item)
 }
@@ -683,7 +684,7 @@ pub fn dependency_vm_for(target: Option<&Intent>, item: &Item) -> DependencyVm {
 /// warnings are read as at this computer: where a program is words a
 /// warning's line, never whether it is warned of.
 pub fn queued_reason(
-    model: &ShellModel,
+    model: &ShellCore,
     intent: &Intent,
     now: DateTime<Utc>,
     zone: &dyn LocalZone,
@@ -837,7 +838,7 @@ fn folder_holder_for<'a>(
 /// Whether `intent`'s repository is a plain folder, as the model has it: its
 /// agent works in the folder itself, on no branch, so resolving it means the
 /// work is finished there rather than landed on a default branch.
-pub fn works_in_folder(model: &ShellModel, intent: &Intent) -> bool {
+pub fn works_in_folder(model: &ShellCore, intent: &Intent) -> bool {
     works_in_folder_for(model.repos(), intent)
 }
 

@@ -16,8 +16,9 @@ use helmsmith_protocol::limits::{
     Hold, Limits, LimitsStatus, MachineStatus, PeriodUsage, PlanStatus, PlanWindow, GIB,
 };
 
+use crate::desktop_model::connection::Connection;
+use crate::desktop_model::shell_model::ShellCore;
 use crate::desktop_model::times::age_text;
-use crate::model::{Connection, ShellModel};
 use crate::programs_vm::{
     self, git_info_line, program_notes, program_status, queue_held_program_text,
     try_again_where_text, GitLineVm,
@@ -595,7 +596,7 @@ pub const NO_READINGS_TEXT: &str = "No readings yet.";
 /// machine's numbers that are known (none without the limits' status), read
 /// against the model's limits as the `Now` block reads them.
 pub fn runtime_info(
-    model: &ShellModel,
+    model: &ShellCore,
     now: DateTime<Utc>,
     zone: &dyn LocalZone,
 ) -> Option<RuntimeInfoVm> {
@@ -624,7 +625,7 @@ pub fn runtime_info(
 }
 
 /// [`RuntimeInfoVm::held`]: `None` while no intent is Queued.
-fn queue_hold(model: &ShellModel, now: DateTime<Utc>, zone: &dyn LocalZone) -> Option<String> {
+fn queue_hold(model: &ShellCore, now: DateTime<Utc>, zone: &dyn LocalZone) -> Option<String> {
     let queued = queued_programs(model);
     if queued.is_empty() {
         return None;
@@ -646,7 +647,7 @@ fn queue_hold(model: &ShellModel, now: DateTime<Utc>, zone: &dyn LocalZone) -> O
 /// order, of `queued` that the programs status holds for its usage limit or
 /// for failing runs ([`programs_vm::queue_held_program_text`]).
 fn program_queue_hold(
-    model: &ShellModel,
+    model: &ShellCore,
     queued: &[AgentProgram],
     now: DateTime<Utc>,
     zone: &dyn LocalZone,
@@ -662,7 +663,7 @@ fn program_queue_hold(
 
 /// The machine's numbers that are known, as [`RuntimeInfoVm::readings`]
 /// says; none without the limits' status.
-fn machine_readings(model: &ShellModel) -> Vec<String> {
+fn machine_readings(model: &ShellCore) -> Vec<String> {
     let Some(status) = model.limits() else {
         return Vec::new();
     };
@@ -686,7 +687,7 @@ fn machine_readings(model: &ShellModel) -> Vec<String> {
 
 /// The program of each Queued intent of `model` (an intent with no program
 /// uses the defaults' program).
-fn queued_programs(model: &ShellModel) -> Vec<AgentProgram> {
+fn queued_programs(model: &ShellCore) -> Vec<AgentProgram> {
     let default = model.default_program();
     model
         .intents()
@@ -699,7 +700,7 @@ fn queued_programs(model: &ShellModel) -> Vec<AgentProgram> {
 /// The popover's sentence for the first program, in [`AgentProgram::ALL`]
 /// order, that is held for its sign-in while an intent of it is Queued (an
 /// intent with no program uses the defaults' program).
-fn sign_in_queue_hold(model: &ShellModel) -> Option<String> {
+fn sign_in_queue_hold(model: &ShellCore) -> Option<String> {
     let overview = model.sign_ins()?;
     let default = model.default_program();
     let intents = model.intents();

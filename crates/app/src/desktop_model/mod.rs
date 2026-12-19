@@ -8,5 +8,6 @@ pub mod link_types;
 pub mod links;
 pub mod markdown;
 pub mod notice;
+pub mod shell_model;
 pub mod times;
 pub mod words;
