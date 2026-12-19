@@ -186,20 +186,13 @@ pub struct SchedulerRx {
     rx: mpsc::UnboundedReceiver<Msg>,
 }
 
-/// Pre-creates the scheduler channel so [`LimitsMonitor::new`] and
-/// [`IntentService::new`] can receive [`Kicker`] at construction time.
+/// Pre-creates the scheduler channel so [`IntentService::new`] can receive
+/// [`Kicker`] at construction time, and [`LimitsMonitor::new`] a kick that
+/// calls it.
 pub fn channel() -> (Kicker, SchedulerRx) {
     let (tx, rx) = mpsc::unbounded_channel();
     let kicker = Kicker { tx };
     (kicker.clone(), SchedulerRx { kicker, rx })
-}
-
-#[cfg(test)]
-impl SchedulerRx {
-    /// Whether a wake waits here, before any scheduler reads it; it is taken.
-    pub(crate) fn took_a_kick(&mut self) -> bool {
-        matches!(self.rx.try_recv(), Ok(Msg::Kick))
-    }
 }
 
 /// Wakes the scheduler for a pass; cheap to clone, never blocks. Kicks that
@@ -298,8 +291,9 @@ impl Drop for PassGuard<'_> {
 }
 
 impl Scheduler {
-    /// Pre-creates the scheduler channel so [`LimitsMonitor::new`] and
-    /// [`IntentService::new`] can receive [`Kicker`] at construction time.
+    /// Pre-creates the scheduler channel so [`IntentService::new`] can
+    /// receive [`Kicker`] at construction time, and [`LimitsMonitor::new`] a
+    /// kick that calls it.
     pub fn channel() -> (Kicker, SchedulerRx) {
         channel()
     }

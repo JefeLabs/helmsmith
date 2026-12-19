@@ -51,7 +51,6 @@ use super::{day_of, week_of, MachineProbe, Period, StartGate, WallClock};
 use crate::events::EventBus;
 use crate::harness::AgyKeyUse;
 use crate::lifecycle::panic_detail;
-use crate::queue::Kicker;
 use crate::store::{RunKind, RunUsageRow, Store, StoreError};
 
 /// How long a disk read may take before it is given up on.
@@ -63,6 +62,10 @@ pub const DISK_TIMEOUT: Duration = Duration::from_secs(2);
 pub const SAMPLE_EVERY: Duration = Duration::from_secs(5);
 /// Retention horizon for `run_usage` rows pruned at startup and local-day rollover.
 pub const RUN_USAGE_RETENTION: TimeDelta = TimeDelta::days(30);
+
+/// Wakes the queue's scheduler: what the runtime gives the monitor at start,
+/// so it can wake the queue when what holds it changes.
+pub type Kick = Arc<dyn Fn() + Send + Sync>;
 
 /// Watches the machine, the usage and the plan, and says what holds the
 /// queue. Clones share one monitor.
@@ -107,7 +110,7 @@ struct Inner {
     /// up on or not.
     reading: Arc<Mutex<HashSet<Option<RepoId>>>>,
     /// Wakes the queue's scheduler, when connected.
-    kicker: Option<Kicker>,
+    kick: Option<Kick>,
     /// The intents the scheduler's last pass found a limit keeping waiting.
     waiting: AtomicUsize,
     /// Cached day/week usage sums, valid while `(usage_generation, day_period, week_period)` match.
@@ -170,7 +173,7 @@ impl LimitsMonitor {
         home: PathBuf,
         probe: Arc<dyn MachineProbe>,
         clock: Arc<dyn WallClock>,
-        kicker: Option<Kicker>,
+        kick: Option<Kick>,
     ) -> Self {
         let started = clock.now();
         Self {
@@ -193,7 +196,7 @@ impl LimitsMonitor {
                 unlisted: AtomicBool::new(false),
                 held_by: Mutex::default(),
                 reading: Arc::default(),
-                kicker,
+                kick,
                 waiting: AtomicUsize::new(0),
                 usage_cache: Mutex::default(),
                 last_pruned_day: Mutex::default(),
@@ -387,8 +390,8 @@ impl LimitsMonitor {
     }
 
     fn kick_queue(&self) {
-        if let Some(kicker) = self.inner.kicker.as_ref() {
-            kicker.kick();
+        if let Some(kick) = self.inner.kick.as_ref() {
+            kick();
         }
     }
 

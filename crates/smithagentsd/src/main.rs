@@ -40,7 +40,7 @@ use helmsmith_server::lifecycle::{
     acquire_instance_lock, clear_turn_settings, generate_instance_id, generate_token,
     remove_lockfile, write_lockfile, write_panic_line, IdleMonitor, LockError,
 };
-use helmsmith_server::limits::{LimitsMonitor, SysinfoProbe, SystemClock};
+use helmsmith_server::limits::{Kick, LimitsMonitor, SysinfoProbe, SystemClock};
 use helmsmith_server::monitors::{MonitorEngine, MonitorService};
 use helmsmith_server::operations::{AutomaticRuns, OperationService};
 use helmsmith_server::parts::close_all_open;
@@ -52,7 +52,7 @@ use helmsmith_server::plugins::{
 };
 use helmsmith_server::plugins::{guard_mise_lookup, mise_install_taken_away, NO_MISE_INSTALL};
 use helmsmith_server::programs::ProgramService;
-use helmsmith_server::queue::Scheduler;
+use helmsmith_server::queue::{Kicker, Scheduler};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::repo_lock::RepoLocks;
 use helmsmith_server::sandbox::docker_sandboxes::env::{SbxConfig, SbxEnv};
@@ -340,6 +340,13 @@ fn polish_model_from(value: Option<String>) -> Option<String> {
     value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
 }
 
+/// What the limits monitor is given to wake the queue: a call of the
+/// scheduler's `kicker`.
+fn kick_of(kicker: &Kicker) -> Kick {
+    let kicker = kicker.clone();
+    Arc::new(move || kicker.kick())
+}
+
 /// `https` is the `--listen` address, bound.
 async fn run(
     paths: &Paths,
@@ -461,7 +468,7 @@ async fn run(
         paths.home.clone(),
         Arc::new(SysinfoProbe::new()),
         Arc::new(SystemClock),
-        Some(kicker.clone()),
+        Some(kick_of(&kicker)),
     )
     .with_agy_default_model(program_service.default_model(AgentProgram::Agy))
     .with_agy_key_use(program_service.agy_key_use());
