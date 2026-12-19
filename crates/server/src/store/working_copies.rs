@@ -644,10 +644,7 @@ impl WorkingCopyRows for Store {
 
     async fn agent_with_copies(&self, agent: Agent) -> Result<Agent, StoreError> {
         #[cfg(test)]
-        if self
-            .read_backs_fail
-            .load(std::sync::atomic::Ordering::SeqCst)
-        {
+        if self.read_backs_fail() {
             return Err(corrupt("a read made to fail"));
         }
         let mut filled = self.agents_with_copies(vec![agent]).await?;
@@ -886,16 +883,6 @@ async fn row_sources(store: &Store, agents: &[Agent]) -> Result<RowSources, Stor
         }
     }
     Ok(sources)
-}
-
-/// While `fail` holds, every read of an agent with its copies
-/// ([`WorkingCopyRows::agent_with_copies`]: a creator's read-back, and
-/// `get_agent`) fails as a row that cannot be read does.
-#[cfg(test)]
-pub(crate) fn fail_read_backs(store: &Store, fail: bool) {
-    store
-        .read_backs_fail
-        .store(fail, std::sync::atomic::Ordering::SeqCst);
 }
 
 #[cfg(test)]

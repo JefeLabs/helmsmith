@@ -314,7 +314,7 @@ pub struct Store {
     /// interleave their reads and writes.
     operation_writes: Arc<tokio::sync::Mutex<()>>,
     /// Whether a new agent's read-back fails, for the creators' tests.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     read_backs_fail: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -370,7 +370,7 @@ impl Store {
             unreadable_repos: WarnedOnce::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
             operation_writes: Arc::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-util"))]
             read_backs_fail: Arc::default(),
         })
     }
@@ -403,7 +403,7 @@ impl Store {
             unreadable_repos: WarnedOnce::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
             operation_writes: Arc::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-util"))]
             read_backs_fail: Arc::default(),
         })
     }
@@ -418,6 +418,22 @@ impl Store {
     /// for this store and its clones, whichever service holds it.
     pub(crate) fn operation_writes(&self) -> Arc<tokio::sync::Mutex<()>> {
         Arc::clone(&self.operation_writes)
+    }
+
+    /// While `fail` holds, every read of an agent with its copies (a
+    /// creator's read-back, and `get_agent`) fails as a row that cannot be
+    /// read does: for the creators' tests.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn fail_read_backs(&self, fail: bool) {
+        self.read_backs_fail
+            .store(fail, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether [`Store::fail_read_backs`] holds now.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn read_backs_fail(&self) -> bool {
+        self.read_backs_fail
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 

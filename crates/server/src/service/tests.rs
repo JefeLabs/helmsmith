@@ -34,7 +34,7 @@ use crate::store::intents::IntentRows;
 use crate::store::limits::{LimitRows, RunKind, RunUsageRow};
 use crate::store::messages::MessageRows;
 use crate::store::repos::{write_repo_unreadable, RepoRows};
-use crate::store::working_copies::{fail_read_backs, WorkingCopyRows};
+use crate::store::working_copies::WorkingCopyRows;
 use crate::test_log::Log;
 
 mod parts;
@@ -1506,9 +1506,9 @@ async fn made_while_read_backs_fail(
 ) -> Agent {
     let (log, _capturing) = Log::capture();
     let mut rx = fx.live();
-    fail_read_backs(&fx.store, true);
+    fx.store.fail_read_backs(true);
     let made = create.await;
-    fail_read_backs(&fx.store, false);
+    fx.store.fail_read_backs(false);
 
     let agent = made.unwrap_or_else(|e| panic!("the agent was not made: {e}"));
     let created = loop {
