@@ -861,7 +861,7 @@ impl Shell {
             window,
             cx,
         );
-        let left_pane = registry.pane_view(AGENTS_PANE).map(|make| make(window, cx));
+        let left_pane = registry.make_pane(AGENTS_PANE, window, cx);
         made_dock_pane(
             &registry,
             RailEntry::Feedback.pane(),

@@ -237,6 +237,17 @@ fn a_feature_action_is_cloned_and_compared_with_its_message() {
     assert_eq!(action.into_message::<u64>(), None);
 }
 
+#[gpui_kit::test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "no pane registered: agents")]
+fn a_pane_the_shell_needs_and_no_feature_registered_is_a_mistake(cx: &mut TestAppContext) {
+    let registry = Registry::default();
+    let window = cx.add_empty_window();
+    window.update(|window, cx| {
+        registry.make_pane(PaneId("agents"), window, cx);
+    });
+}
+
 #[test]
 #[cfg(debug_assertions)]
 #[should_panic(expected = "registered twice")]

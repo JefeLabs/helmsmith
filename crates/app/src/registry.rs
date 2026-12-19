@@ -890,6 +890,17 @@ impl Registry {
             .map(|(_, view)| view)
     }
 
+    /// Makes the pane `id`, which the shell needs. One no feature registered
+    /// is a mistake: logged as an error, and a failure in a debug build.
+    pub fn make_pane(&self, id: PaneId, window: &mut Window, cx: &mut App) -> Option<AnyView> {
+        let made = self.pane_view(id).map(|make| make(window, cx));
+        if made.is_none() {
+            tracing::error!(pane = id.0, "no pane registered");
+            debug_assert!(false, "no pane registered: {}", id.0);
+        }
+        made
+    }
+
     /// The subscribers to the daemon's events, in registration order, for
     /// [`EventBatch::new`] and [`EventRoutes::install`].
     pub fn event_subscribers(&self) -> &[Rc<EventSubscriber>] {
