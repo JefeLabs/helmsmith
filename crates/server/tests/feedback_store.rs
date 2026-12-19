@@ -142,7 +142,7 @@ async fn a_database_from_0003_migrates_and_keeps_its_intents() {
             .create_if_missing(true)
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -202,7 +202,7 @@ async fn a_database_from_0004_migrates_its_repositories_to_git() {
             .create_if_missing(true)
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -353,7 +353,7 @@ async fn a_database_from_0007_keeps_its_feedback_origins() {
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
         // Every migration before this one, found by its name, not its number.
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         let origin_kind = m
             .migrations
             .iter()
@@ -591,7 +591,7 @@ async fn a_database_from_0008_gains_an_empty_table_of_runs() {
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
         // Every migration before this one, found by its name, not its number.
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         let action_runs = m
             .migrations
             .iter()

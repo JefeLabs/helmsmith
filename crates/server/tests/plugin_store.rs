@@ -1535,7 +1535,7 @@ async fn migrating_from_a_database_at_0002_keeps_existing_rows() {
             .create_if_missing(true)
             .foreign_keys(true);
         let pool = sqlx::SqlitePool::connect_with(opts).await.unwrap();
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -3104,7 +3104,7 @@ async fn upgrading_pre_split_database_drops_legacy_cache_tables_and_keeps_durabl
             .create_if_missing(true)
             .foreign_keys(true);
         let pool = sqlx::SqlitePool::connect_with(opts).await.unwrap();
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()

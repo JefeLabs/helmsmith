@@ -3,10 +3,9 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use helmsmith_contracts::agent::TurnSettingsFile;
 use helmsmith_protocol::agent::Repo;
 use helmsmith_protocol::ids::{IntentId, WorkSessionId};
-
-use crate::harness::TurnSettingsFile;
 
 /// A unit of work: an intent, or a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -27,7 +26,7 @@ impl UnitKey {
 
     /// The unit's `intent_id` and `work_session_id` columns in a row of
     /// `working_copies`: its id in its own column, null in the other.
-    pub(crate) fn columns(self) -> (Option<String>, Option<String>) {
+    pub fn columns(self) -> (Option<String>, Option<String>) {
         match self {
             UnitKey::Intent(id) => (Some(id.to_string()), None),
             UnitKey::Session(id) => (None, Some(id.to_string())),
@@ -35,7 +34,7 @@ impl UnitKey {
     }
 
     /// The unit's id, as its own column of `working_copies` holds it.
-    pub(crate) fn id(self) -> String {
+    pub fn id(self) -> String {
         match self {
             UnitKey::Intent(id) => id.to_string(),
             UnitKey::Session(id) => id.to_string(),
@@ -232,7 +231,11 @@ impl Paths {
 
 /// Creates `dir` with mode 0700 (its missing parents with the default mode)
 /// and sets 0700 on it if it already existed.
-pub(crate) fn ensure_private_dir(dir: &Path) -> io::Result<()> {
+///
+/// # Errors
+///
+/// Returns the I/O error of a folder that cannot be made or set.
+pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
     if let Some(parent) = dir.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -260,7 +263,11 @@ pub(crate) fn ensure_private_dir(dir: &Path) -> io::Result<()> {
 /// and an edit could be lost or a partial file shown. This is the lockfile's
 /// writer, and the lockfile has one writer, the daemon holding the instance
 /// lock. A file of the owner's is written with [`replace_private_file`].
-pub(crate) fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+///
+/// # Errors
+///
+/// Returns the I/O error of a write, sync or rename that fails.
+pub fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut name = path
         .file_name()
         .ok_or_else(|| io::Error::other("the path names no file"))?
@@ -284,7 +291,11 @@ pub(crate) fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// name is tried. A write that fails removes its own temporary file and
 /// leaves `path` as it was. `path` itself is replaced: a link there is not
 /// followed.
-pub(crate) fn replace_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+///
+/// # Errors
+///
+/// Returns the I/O error of a write, sync or rename that fails.
+pub fn replace_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
     /// The next temporary file's number in this process.
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -406,7 +417,7 @@ fn continues_a_name(c: char) -> bool {
 /// (a quote, a space, `:`, `;`, `,`, `)`, a newline), or by a `.` that no
 /// such character follows (a sentence's end). A longer name that
 /// holds it, such as `/mnt/HOME/x` or `HOMEother`, is left as it is.
-pub(crate) fn home_as_tilde(text: &str, home: &str) -> String {
+pub fn home_as_tilde(text: &str, home: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
     for (at, _) in text.match_indices(home) {

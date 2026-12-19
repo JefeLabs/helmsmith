@@ -1,3 +1,11 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::Utc;
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::SqlitePool;
+
 use super::agents::{seeded, AgentRows, AgentTurnSettings};
 use super::fixtures::{agent, expected_copies, intent, repo, t, version};
 use super::intents::{origin_json, version_from_row, IntentRows};
@@ -124,7 +132,7 @@ async fn database_from_0001_migrates_without_touching_rows() {
             .create_if_missing(true)
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -263,7 +271,7 @@ async fn a_database_from_before_0014_gains_the_tables_and_loses_nothing() {
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
         // Every migration below this one (the literal is this file's number).
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -313,7 +321,7 @@ async fn a_database_from_before_0018_gains_plugin_vocabulary_and_loses_nothing()
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
         // Every migration below this one (the literal is this file's number).
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -363,7 +371,7 @@ async fn a_database_from_before_0019_reads_its_agents_unsandboxed_and_loses_noth
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
         // Every migration below this one (the literal is this file's number).
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -467,7 +475,7 @@ async fn a_database_from_before_0021_reads_its_messages_and_loses_nothing() {
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
         // Every migration below this one (the literal is this file's number).
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -549,7 +557,7 @@ async fn a_database_from_before_0020_gains_the_mode_and_loses_nothing() {
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
         // Every migration below this one (the literal is this file's number).
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -607,7 +615,7 @@ async fn a_database_from_before_0022_gains_the_columns_and_loses_nothing() {
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
         // Every migration below this one (the literal is this file's number).
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -669,7 +677,7 @@ async fn a_database_from_before_0023_gains_the_tables_and_loses_nothing() {
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
         // Every migration below this one (the literal is this file's number).
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -741,7 +749,7 @@ async fn a_database_from_before_0024_gains_the_tables_and_loses_nothing() {
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
         // Every migration below this one (the literal is this file's number).
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -822,7 +830,7 @@ async fn an_agent_made_before_answers_one_copy_from_its_row() {
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
         // Every migration below 0024, which kept the first sessions and sets.
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -911,7 +919,7 @@ async fn agents_and_intents_made_before_0010_are_claude_code_s_and_the_default_p
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
         // Every migration below this one (the literal is this file's number).
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -981,7 +989,7 @@ async fn a_database_from_before_0013_moves_its_plan_readings_to_claude_code_and_
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
         // Every migration below this one (the literal is this file's number).
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -1062,7 +1070,7 @@ async fn a_database_from_before_0007_gains_empty_usage_and_keeps_its_defaults() 
             .create_if_missing(true)
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
-        let mut m = sqlx::migrate!("./migrations");
+        let mut m = sqlx::migrate!("../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -1105,7 +1113,7 @@ async fn database_before_0015(db: &std::path::Path, ids: (RepoId, AgentId, Agent
         .create_if_missing(true)
         .foreign_keys(true);
     let pool = SqlitePool::connect_with(opts).await.unwrap();
-    let mut m = sqlx::migrate!("./migrations");
+    let mut m = sqlx::migrate!("../kernel/migrations");
     m.migrations = m
         .migrations
         .iter()

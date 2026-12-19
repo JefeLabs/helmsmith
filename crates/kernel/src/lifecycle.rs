@@ -258,7 +258,7 @@ pub fn write_panic_line(
 /// Extracts a static string message from a caught panic payload, replacing
 /// formatted `String` payloads and non-string payloads with
 /// [`PANIC_MESSAGE_WITHHELD`] because a dynamic panic can carry secrets.
-pub(crate) fn panic_detail(payload: &(dyn Any + Send)) -> &'static str {
+pub fn panic_detail(payload: &(dyn Any + Send)) -> &'static str {
     payload
         .downcast_ref::<&'static str>()
         .copied()
@@ -271,7 +271,7 @@ pub(crate) fn panic_detail(payload: &(dyn Any + Send)) -> &'static str {
 /// them) are preserved; formatted `String` payloads and non-string payloads
 /// are replaced with [`PANIC_MESSAGE_WITHHELD`] because a panic can carry
 /// secrets outside a turn's masker.
-pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> String {
+pub fn panic_message(payload: &(dyn Any + Send)) -> String {
     format!("panic: {}", panic_detail(payload))
 }
 

@@ -6,20 +6,24 @@ use helmsmith_protocol::prompt_operation::{OperationCaps, DEFAULT_RECORD_CAP, DE
 use super::{corrupt, Store, StoreError};
 
 /// Settings key of this daemon's [`OperationCaps`].
-pub(crate) const OPERATION_CAPS_KEY: &str = "operation_caps";
+pub const OPERATION_CAPS_KEY: &str = "operation_caps";
 
 /// Settings key of [`AgentDefaults`].
-pub(crate) const AGENT_DEFAULTS_KEY: &str = "agent_defaults";
+pub const AGENT_DEFAULTS_KEY: &str = "agent_defaults";
 
 /// Settings key of the count of closes that left a container agent's volumes
 /// to the start's sweep.
-pub(crate) const CONTAINER_SWEEP_OWED_KEY: &str = "container_sweep_owed";
+pub const CONTAINER_SWEEP_OWED_KEY: &str = "container_sweep_owed";
 
 /// Stores `json` under `key`, replacing what was there: the one statement of
-/// [`Store::set_setting`] and of
-/// [`Store::set_setting_forgetting_sessions`], which runs it inside its
+/// [`Store::set_setting`] and of the agents' store's
+/// `set_setting_forgetting_sessions`, which runs it inside its
 /// transaction.
-pub(super) async fn upsert_setting_in(
+///
+/// # Errors
+///
+/// Returns [`StoreError::Sqlx`] if the statement fails.
+pub async fn upsert_setting_in(
     conn: &mut sqlx::SqliteConnection,
     key: &str,
     json: String,

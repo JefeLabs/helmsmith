@@ -8,12 +8,10 @@ pub mod git;
 pub mod harness;
 pub mod hosts;
 pub mod intents;
-pub mod lifecycle;
 pub mod limits;
 pub mod monitors;
 pub mod operations;
 pub mod parts;
-pub mod paths;
 pub mod plugins;
 pub mod polish;
 pub mod program_hold;
@@ -37,6 +35,8 @@ pub mod working_copies;
 // The kernel's modules, under the paths the daemon's code names them by.
 use helmsmith_kernel::child_env;
 pub use helmsmith_kernel::events;
+pub use helmsmith_kernel::lifecycle;
+pub use helmsmith_kernel::paths;
 use helmsmith_kernel::process;
 #[cfg(test)]
 use helmsmith_kernel::test_log;

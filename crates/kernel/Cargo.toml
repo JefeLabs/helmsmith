@@ -11,7 +11,7 @@ workspace = true
 [features]
 # For other crates' tests: the stand-in clock and machine probe, the event
 # bus's channel count and the test log.
-test-util = ["dep:tracing", "dep:tracing-subscriber"]
+test-util = ["dep:tracing-subscriber"]
 
 # What every part of the daemon uses and no feature owns. This crate depends
 # on the protocol and the contracts only, never on a host, a provider or a
@@ -23,17 +23,22 @@ aho-corasick.workspace = true
 chrono.workspace = true
 fs2.workspace = true
 futures.workspace = true
-rustix = { workspace = true, features = ["process"] }
+rand.workspace = true
+rustix = { workspace = true, features = ["process", "fs"] }
+serde.workspace = true
 serde_json.workspace = true
+sqlx = { workspace = true, features = ["macros"] }
 # The machine's CPU use and memory, for the limits. 0.31.4 is the copy GPUI
 # already brings into `Cargo.lock`, so the lock keeps one.
 sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
 thiserror.workspace = true
 tokio.workspace = true
-tracing = { workspace = true, optional = true }
+tracing.workspace = true
+uuid.workspace = true
 tracing-subscriber = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The crate's own test hooks, so its own tests of them run too.
 helmsmith-kernel = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

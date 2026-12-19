@@ -4147,14 +4147,18 @@ dependencies = [
  "helmsmith-contracts",
  "helmsmith-kernel",
  "helmsmith-protocol",
+ "rand 0.10.4",
  "rustix 1.1.6",
+ "serde",
  "serde_json",
+ "sqlx",
  "sysinfo",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
