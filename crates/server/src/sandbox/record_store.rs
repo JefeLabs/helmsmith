@@ -13,6 +13,7 @@ use super::record::{KeptRecord, TurnNotes, MAX_RECORD_ENTRIES};
 use super::{RecordEntry, ToolRecord};
 use crate::paths::home_as_tilde;
 use crate::secrets::Masker;
+use crate::store::sandbox_records::SandboxRecordRows;
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
 
@@ -232,8 +233,9 @@ mod tests {
 
     use super::*;
     use crate::secrets::AgentEnv;
+    use crate::store::sandbox_records::NewSandboxRecord;
     use crate::store::tests::seeded;
-    use crate::store::{NewSandboxRecord, Store};
+    use crate::store::Store;
 
     /// Stores a record of a turn that ended at `ended`.
     async fn stored(store: &Store, agent: AgentId, ended: DateTime<Utc>) -> i64 {

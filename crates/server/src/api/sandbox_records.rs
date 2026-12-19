@@ -7,6 +7,7 @@ use helmsmith_protocol::sandbox::{SandboxRecord, SandboxRecordRow};
 use super::container_image::IsolationRoutes;
 use super::http::{agent_id, not_found, once, query_pairs, whole_number, ApiError, ApiPath};
 use crate::service::ServiceError;
+use crate::store::sandbox_records::SandboxRecordRows;
 
 /// An agent's sandbox records' routes.
 pub fn routes(state: IsolationRoutes) -> Router {

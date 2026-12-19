@@ -89,6 +89,7 @@ use helmsmith_server::sandbox::{
 };
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
+use helmsmith_server::store::sandbox_records::SandboxRecordRows;
 use helmsmith_server::store::{NewCopy, Store};
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::{claude_fixture, fake_claude, shell_script, FakeSbx, FakeSbxCall};

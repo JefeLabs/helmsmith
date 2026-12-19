@@ -39,7 +39,8 @@ use crate::sandbox::{
     SandboxedAgent, ToolRecord, Undelivered, CANNOT_ASK,
 };
 use crate::secrets::{AgentEnv, Masker};
-use crate::store::{unit_of, NewSandboxRecord};
+use crate::store::sandbox_records::{NewSandboxRecord, SandboxRecordRows};
+use crate::store::unit_of;
 
 /// The refusal of a Strands Box set agent's turn when its working copies' rows cannot be
 /// read: its sandbox is limited to the copies the rows name, never to a copy's `.git` file.

@@ -1,5 +1,6 @@
 //! The record a sandbox tool kept of each turn of a sandboxed agent.
 
+use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use helmsmith_protocol::ids::{AgentId, MessageId};
 use helmsmith_protocol::sandbox::{
@@ -46,7 +47,9 @@ fn row_from(r: &SqliteRow) -> Result<SandboxRecordRow, StoreError> {
     })
 }
 
-impl Store {
+/// The store's records of sandboxed turns.
+#[async_trait]
+pub trait SandboxRecordRows {
     /// Stores `record` and answers its number, which is higher than every
     /// earlier record's.
     ///
@@ -55,7 +58,46 @@ impl Store {
     /// Returns [`StoreError::Corrupt`] if a member cannot be written as JSON,
     /// or [`StoreError::Sqlx`] on failure (an agent that does not exist
     /// included).
-    pub async fn insert_sandbox_record(
+    async fn insert_sandbox_record(&self, record: &NewSandboxRecord<'_>)
+        -> Result<i64, StoreError>;
+
+    /// The records of `agent` without their entries, newest first: those with
+    /// a number below `before` when it is given, at most `limit`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn sandbox_records(
+        &self,
+        agent: AgentId,
+        before: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<SandboxRecordRow>, StoreError>;
+
+    /// One record of `agent`, whole; `None` for no such record, or one of
+    /// another agent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn sandbox_record(
+        &self,
+        agent: AgentId,
+        id: i64,
+    ) -> Result<Option<SandboxRecord>, StoreError>;
+
+    /// Deletes the records whose turn ended before `cutoff`, whether or not
+    /// their agent is still open, and answers how many.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn prune_sandbox_records_before(&self, cutoff: DateTime<Utc>) -> Result<u64, StoreError>;
+}
+
+#[async_trait]
+impl SandboxRecordRows for Store {
+    async fn insert_sandbox_record(
         &self,
         record: &NewSandboxRecord<'_>,
     ) -> Result<i64, StoreError> {
@@ -84,13 +126,7 @@ impl Store {
         Ok(id)
     }
 
-    /// The records of `agent` without their entries, newest first: those with
-    /// a number below `before` when it is given, at most `limit`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
-    pub async fn sandbox_records(
+    async fn sandbox_records(
         &self,
         agent: AgentId,
         before: Option<i64>,
@@ -109,13 +145,7 @@ impl Store {
         rows.iter().map(row_from).collect()
     }
 
-    /// One record of `agent`, whole; `None` for no such record, or one of
-    /// another agent.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
-    pub async fn sandbox_record(
+    async fn sandbox_record(
         &self,
         agent: AgentId,
         id: i64,
@@ -154,16 +184,7 @@ impl Store {
         }))
     }
 
-    /// Deletes the records whose turn ended before `cutoff`, whether or not
-    /// their agent is still open, and answers how many.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    pub async fn prune_sandbox_records_before(
-        &self,
-        cutoff: DateTime<Utc>,
-    ) -> Result<u64, StoreError> {
+    async fn prune_sandbox_records_before(&self, cutoff: DateTime<Utc>) -> Result<u64, StoreError> {
         let done = sqlx::query("DELETE FROM sandbox_records WHERE ended_at < ?")
             .bind(ts(cutoff))
             .execute(self.state.writer())
