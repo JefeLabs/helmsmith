@@ -2,6 +2,7 @@
 //! app gives the root, what the root asks of it, and the card the root
 //! gives each shell.
 
+use std::ops::Deref;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -43,7 +44,7 @@ pub fn start_page(window: &mut Window, cx: &mut Context<AppRoot>) -> StartPage {
     });
     StartPage {
         view: page.clone().into(),
-        page: StartPageHandle::new(Rc::new(page.downgrade())),
+        page: StartPageHandle::new(Rc::new(PageHandle(page.downgrade()))),
         events,
     }
 }
@@ -61,7 +62,20 @@ pub fn workspace_card(
         .into()
 }
 
-impl StartPageView for WeakEntity<WorkspacesPage> {
+/// The page as the root asks it: a weak handle, the root holding the view.
+/// The feature's own type, so that the shell's trait is implemented on a
+/// type of the crate that implements it.
+struct PageHandle(WeakEntity<WorkspacesPage>);
+
+impl Deref for PageHandle {
+    type Target = WeakEntity<WorkspacesPage>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl StartPageView for PageHandle {
     fn focus_handle(&self, cx: &App) -> Option<FocusHandle> {
         self.upgrade().map(|page| page.focus_handle(cx))
     }
