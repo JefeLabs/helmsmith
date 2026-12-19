@@ -7,6 +7,7 @@ members = [
     "crates/contracts/plugin-protocol",
     "crates/contracts/plugin-sdk",
     "crates/contracts/providers",
+    "crates/kernel",
     "crates/protocol",
     "plugins/fixture",
     "plugins/fixture-wasm",
@@ -150,6 +151,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 
 # shared
 helmsmith-contracts = { path = "crates/contracts/providers" }
+helmsmith-kernel = { path = "crates/kernel" }
 helmsmith-plugin-fixture = { path = "plugins/fixture" }
 helmsmith-plugin-github = { path = "plugins/github" }
 helmsmith-plugin-protocol = { path = "crates/contracts/plugin-protocol" }

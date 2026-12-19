@@ -11,9 +11,9 @@
 //! a [`MachineProbe`], so tests decide both. The [`LimitsMonitor`] samples the
 //! machine, answers the queue's [`StartGate`] and publishes the status.
 
-pub mod clock;
+pub use helmsmith_kernel::clock;
 pub mod monitor;
-pub mod probe;
+pub use helmsmith_kernel::probe;
 pub mod rules;
 #[cfg(all(test, feature = "test-util"))]
 mod tests;

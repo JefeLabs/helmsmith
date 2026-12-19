@@ -118,8 +118,8 @@ use futures::stream::{self, BoxStream, StreamExt};
 use helmsmith_contracts::secret::Secret;
 use serde_json::{Map, Value};
 
-use super::AgentEnv;
-use crate::harness::{HarnessEvent, PartEvent, TodoChange, STDERR_TAIL};
+use helmsmith_contracts::agent::{HarnessEvent, PartEvent, TodoChange, STDERR_TAIL};
+use helmsmith_contracts::secret::agent_env::AgentEnv;
 
 /// The shortest value masked, in bytes: a shorter one is too likely to be
 /// ordinary text.
@@ -143,7 +143,7 @@ const HOLDS_A_VALUE: &str = "secret";
 /// That `Debug` (the plan's) prints variables' names, which are keys of
 /// `secrets.toml`: it is never logged. A text that is logged goes through
 /// [`Masker::mask_for_log`], whose mask names nothing.
-pub(crate) struct Masker {
+pub struct Masker {
     /// Each value whose [`matched`] part is [`MIN_MASKED_BYTES`] or more,
     /// with the name its mark shows: longest first, then by its variable's
     /// name. That is the variable's name, or [`HOLDS_A_VALUE`] for a name
@@ -353,7 +353,7 @@ impl Masker {
     /// The values of `env` of [`MIN_MASKED_BYTES`] or more, each without the
     /// line break at its end. Whether a name holds a value is decided here,
     /// once: a name that the log's masking would change.
-    pub(crate) fn new(env: &AgentEnv) -> Masker {
+    pub fn new(env: &AgentEnv) -> Masker {
         let mut values: Vec<(String, Secret)> = env
             .iter()
             .filter(|(_, value)| matched(value).len() >= MIN_MASKED_BYTES)
@@ -429,7 +429,7 @@ impl Masker {
 
     /// Every exact occurrence of a value replaced by `[NAME]`; and in a
     /// failure's stderr tail, the tail's rules too (the module's doc).
-    pub(crate) fn mask(&self, text: &str) -> String {
+    pub fn mask(&self, text: &str) -> String {
         self.masked(text, false, Mask::Name)
     }
 
@@ -455,7 +455,7 @@ impl Masker {
     /// The values go first, so a value is masked whole whatever it holds;
     /// then each mark. A name that holds a value has the mark `[secret]`
     /// already.
-    pub(crate) fn mask_for_log(&self, text: &str) -> String {
+    pub fn mask_for_log(&self, text: &str) -> String {
         let logged = self.masked(text, false, Mask::Log);
         let Some(ac) = &self.log_marks_ac else {
             return logged;
@@ -739,7 +739,7 @@ impl Masker {
     /// key with no value in it keeps itself; a masked key that comes out as
     /// a key already there takes the first of `KEY (2)`, `KEY (3)`, … that
     /// is not, so no entry is lost and the entries masked alike say so.
-    pub(crate) fn mask_json(&self, value: &mut Value) {
+    pub fn mask_json(&self, value: &mut Value) {
         self.mask_json_with(value, &|text| self.mask(text));
     }
 
@@ -955,7 +955,7 @@ impl Mask {
 ///
 /// With an empty `masker`, `events` is given back as it is. The stream is
 /// fused: after its end it answers its end again.
-pub(crate) fn masked_events(
+pub fn masked_events(
     events: BoxStream<'static, HarnessEvent>,
     masker: impl Into<Arc<Masker>>,
 ) -> BoxStream<'static, HarnessEvent> {
@@ -1427,8 +1427,8 @@ mod tests {
     use serde_json::{json, Map, Value};
 
     use super::*;
-    use crate::harness::{HarnessEvent, STDERR_TAIL};
-    use crate::secrets::AgentEnv;
+    use helmsmith_contracts::agent::{HarnessEvent, STDERR_TAIL};
+    use helmsmith_contracts::secret::agent_env::AgentEnv;
 
     fn masker() -> Masker {
         Masker::new(&AgentEnv::new(vec![
@@ -1636,7 +1636,7 @@ mod tests {
     fn a_refusal_passes_through_masking_unchanged() {
         let (tx, rx) = mpsc::unbounded();
         let mut out = masked_events(rx.boxed(), masker());
-        let refusal = || HarnessEvent::Refusal(crate::harness::Refusal::NotSignedIn);
+        let refusal = || HarnessEvent::Refusal(helmsmith_contracts::agent::Refusal::NotSignedIn);
         send(&tx, refusal());
         assert_eq!(ready_now(&mut out), [refusal()]);
         // Behind text held for a possible value, it waits and keeps its place.
@@ -1649,7 +1649,7 @@ mod tests {
 
     #[test]
     fn a_sign_in_reading_passes_through_masking_unchanged() {
-        use crate::harness::{KeySource, SignInReading};
+        use helmsmith_contracts::agent::{KeySource, SignInReading};
         let (tx, rx) = mpsc::unbounded();
         let mut out = masked_events(rx.boxed(), masker());
         let reading = || HarnessEvent::SignIn(SignInReading::KeySource(KeySource::None));

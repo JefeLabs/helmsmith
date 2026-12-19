@@ -2,22 +2,24 @@
 //! what an agent's process is given and what the container engine's is; and
 //! how one is stopped together with what it started.
 
+pub mod lists;
+
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::time::Duration;
 
-use helmsmith_plugin_host::env_lists::{NO_AUTO_INSTALL, PLATFORM_ENV_ALLOWLIST};
+use helmsmith_contracts::secret::agent_env::AgentEnv;
+use helmsmith_contracts::secret::agent_env::GitCredential;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::sandbox::BOX_ENV_ALLOWLIST;
 use helmsmith_protocol::secrets::SignInRules;
 use tokio::process::Command;
 
-use crate::secrets::AgentEnv;
-use crate::secrets::GitCredential;
+use self::lists::{NO_AUTO_INSTALL, PLATFORM_ENV_ALLOWLIST};
 
 /// Set last on every agent program's process: a program that is a mise shim
 /// never installs. The plugin host's own pair, so the two cannot differ.
-pub(crate) const NO_MISE_INSTALL_ON_RUN: (&str, &str) = NO_AUTO_INSTALL;
+pub const NO_MISE_INSTALL_ON_RUN: (&str, &str) = NO_AUTO_INSTALL;
 
 /// The variable that keeps git from asking for a password; its value, `0`,
 /// is set on the command's environment.
@@ -32,7 +34,7 @@ pub const USER_VAR: &str = "SMITHAGENTS_GIT_USER";
 /// The longest a process group that was asked to stop ([`GroupKiller::stop`])
 /// gets before it is killed: enough for git to remove its lock files and for
 /// an agent to stop what it started, short enough not to hold anything up.
-pub(crate) const STOP_GRACE: Duration = Duration::from_secs(2);
+pub const STOP_GRACE: Duration = Duration::from_secs(2);
 /// How often [`GroupKiller::stop`] looks whether the leader has ended.
 const STOP_POLL: Duration = Duration::from_millis(20);
 
@@ -44,7 +46,7 @@ const PLUGIN_SECRET_PREFIX: &[u8] = b"SMITHAGENTS_SECRET_";
 /// needs a plugin's secret. Other `SMITHAGENTS_*` variables, such as
 /// `SMITHAGENTS_HOME`, stay. (An agent's process is built by
 /// [`set_agent_env`] instead.)
-pub(crate) fn remove_plugin_secrets(cmd: &mut Command) -> &mut Command {
+pub fn remove_plugin_secrets(cmd: &mut Command) -> &mut Command {
     let inherited = std::env::vars_os().map(|(name, _)| name);
     let set_here = cmd.as_std().get_envs().map(|(name, _)| name.to_owned());
     let names: Vec<_> = inherited
@@ -81,7 +83,7 @@ pub(crate) fn remove_plugin_secrets(cmd: &mut Command) -> &mut Command {
 ///
 /// This is the one place that takes the text of a value of `given`
 /// (`Secret::expose`); it goes only into what this returns.
-pub(crate) fn agent_process_env(
+pub fn agent_process_env(
     snapshot: impl IntoIterator<Item = (OsString, OsString)>,
     given: &AgentEnv,
     program: AgentProgram,
@@ -132,7 +134,7 @@ pub(crate) fn agent_process_env(
 /// The sign-in check of Claude Code (`sign_ins::claude::run_auth_status`) is
 /// its first caller that is not a turn; a harness builds with
 /// [`set_agent_env_from`], so a test can hand it a snapshot.
-pub(crate) fn set_agent_env<'c>(
+pub fn set_agent_env<'c>(
     cmd: &'c mut Command,
     given: &AgentEnv,
     program: AgentProgram,
@@ -147,7 +149,7 @@ pub(crate) fn set_agent_env<'c>(
 /// per variable. Nothing reaches the process that is not in that result: not
 /// a variable the daemon sets after the snapshot, not one set on `cmd`
 /// before.
-pub(crate) fn set_agent_env_from<'c>(
+pub fn set_agent_env_from<'c>(
     cmd: &'c mut Command,
     snapshot: impl IntoIterator<Item = (OsString, OsString)>,
     given: &AgentEnv,
@@ -166,7 +168,7 @@ pub(crate) fn set_agent_env_from<'c>(
 /// process inherits nothing of the daemon's, and gets only what its adapter
 /// built. Never put `cmd` in a log line or a message: its `Debug` shows the
 /// values.
-pub(crate) fn set_sandbox_env(cmd: &mut Command, env: &[(OsString, OsString)]) {
+pub fn set_sandbox_env(cmd: &mut Command, env: &[(OsString, OsString)]) {
     cmd.env_clear();
     cmd.envs(env.iter().cloned());
 }
@@ -174,7 +176,7 @@ pub(crate) fn set_sandbox_env(cmd: &mut Command, env: &[(OsString, OsString)]) {
 /// `snapshot`'s pairs whose name is in [`BOX_ENV_ALLOWLIST`] (never a
 /// secret, a socket or a cloud key), in the list's order. Names are compared
 /// byte for byte; a name that comes twice keeps its last value.
-pub(crate) fn box_process_env(snapshot: &[(OsString, OsString)]) -> Vec<(OsString, OsString)> {
+pub fn box_process_env(snapshot: &[(OsString, OsString)]) -> Vec<(OsString, OsString)> {
     BOX_ENV_ALLOWLIST
         .iter()
         .filter_map(|known| {
@@ -230,7 +232,7 @@ pub(crate) fn engine_process_env(
 /// variable of [`engine_process_env`]`(snapshot)`. Nothing reaches the
 /// process that is not in that result, not what was set on `cmd` before.
 /// Never put `cmd` in a log line or a message: its `Debug` shows the values.
-pub(crate) fn set_engine_env_from(
+pub fn set_engine_env_from(
     cmd: &mut Command,
     snapshot: impl IntoIterator<Item = (OsString, OsString)>,
 ) -> &mut Command {
@@ -244,7 +246,7 @@ pub(crate) fn set_engine_env_from(
 /// [`set_engine_env_from`], then each of `values` set on `cmd`: the one way a
 /// value reaches the container engine's command. The arguments name a value
 /// (`-e NAME`); they never hold it.
-pub(crate) fn set_engine_env_with(
+pub fn set_engine_env_with(
     cmd: &mut Command,
     snapshot: &[(OsString, OsString)],
     values: &[(OsString, OsString)],
@@ -256,7 +258,7 @@ pub(crate) fn set_engine_env_with(
 /// What a container's program is given: the names for `-e`, the values for
 /// the engine command's environment (the arguments name a value, never hold
 /// it). `Debug` prints the names only.
-pub(crate) struct ContainerEnv {
+pub struct ContainerEnv {
     names: Vec<String>,
     values: Vec<(OsString, OsString)>,
 }
@@ -264,12 +266,12 @@ pub(crate) struct ContainerEnv {
 impl ContainerEnv {
     /// The variables' names, each once, sorted ([`git_env`]'s are in its
     /// own order).
-    pub(crate) fn names(&self) -> &[String] {
+    pub fn names(&self) -> &[String] {
         &self.names
     }
 
     /// The variables, as `(name, value)`, in the order of [`Self::names`].
-    pub(crate) fn values(&self) -> &[(OsString, OsString)] {
+    pub fn values(&self) -> &[(OsString, OsString)] {
         &self.values
     }
 }
@@ -291,7 +293,7 @@ impl std::fmt::Debug for ContainerEnv {
 ///
 /// This is the one caller of [`agent_process_env`] for a container, and so
 /// the one place that takes the text of a value of `given` for it.
-pub(crate) fn container_env(
+pub fn container_env(
     given: &AgentEnv,
     program: AgentProgram,
     rules: &SignInRules,
@@ -318,7 +320,7 @@ pub(crate) fn container_env(
 ///
 /// With [`container_env`], the one place that takes the text of a git token
 /// for a process: a one-shot container's, or the daemon's own clone's.
-pub(crate) fn git_env(credential: Option<&GitCredential>) -> ContainerEnv {
+pub fn git_env(credential: Option<&GitCredential>) -> ContainerEnv {
     let mut values = vec![(OsString::from(NO_PROMPT_VAR), OsString::from("0"))];
     if let Some(credential) = credential {
         values.push((
@@ -347,7 +349,7 @@ pub(crate) fn is_engine_name(name: &str) -> bool {
 }
 
 /// The first of `env`'s names, sorted, that is an engine's name.
-pub(crate) fn colliding_name(env: &ContainerEnv) -> Option<&str> {
+pub fn colliding_name(env: &ContainerEnv) -> Option<&str> {
     env.names()
         .iter()
         .map(String::as_str)
@@ -357,11 +359,7 @@ pub(crate) fn colliding_name(env: &ContainerEnv) -> Option<&str> {
 /// Whether `env` holds one of `program`'s sign-in variables
 /// (`ProgramSignIn::variables`; its folder does not count). A program with
 /// no rule needs none: true.
-pub(crate) fn holds_sign_in(
-    env: &ContainerEnv,
-    program: AgentProgram,
-    rules: &SignInRules,
-) -> bool {
+pub fn holds_sign_in(env: &ContainerEnv, program: AgentProgram, rules: &SignInRules) -> bool {
     rules.rule(program).is_none_or(|rule| {
         env.names()
             .iter()
@@ -377,17 +375,17 @@ pub(crate) fn holds_sign_in(
 /// is then killed while its leader is not yet reaped and the id cannot have
 /// been given to another process. For the same reason, disarm it once the
 /// leader has been waited for.
-pub(crate) struct GroupKiller(Option<u32>);
+pub struct GroupKiller(Option<u32>);
 
 impl GroupKiller {
     /// A guard for the group led by the process with this id (`None`: the
     /// process is already gone, and nothing is killed).
-    pub(crate) fn of(leader: Option<u32>) -> Self {
+    pub fn of(leader: Option<u32>) -> Self {
         Self(leader)
     }
 
     /// Leaves the group alone from here on.
-    pub(crate) fn disarm(&mut self) {
+    pub fn disarm(&mut self) {
         self.0 = None;
     }
 
@@ -396,13 +394,13 @@ impl GroupKiller {
     /// being reaped, so the group's id stays its own. The guard stays armed:
     /// what is left when it is dropped is killed. Nothing happens once it
     /// is disarmed.
-    pub(crate) async fn stop(&self) {
+    pub async fn stop(&self) {
         self.stop_after(STOP_GRACE).await;
     }
 
     /// [`Self::stop`], waiting `grace` instead of [`STOP_GRACE`]: a sandbox
     /// tool has a grace of its own.
-    pub(crate) async fn stop_after(&self, grace: Duration) {
+    pub async fn stop_after(&self, grace: Duration) {
         let Some(leader) = self.0 else {
             return;
         };
@@ -414,7 +412,7 @@ impl GroupKiller {
     }
 
     /// Kills the group now, once.
-    pub(crate) fn kill(&mut self) {
+    pub fn kill(&mut self) {
         kill_group(self.0.take());
     }
 }
@@ -426,7 +424,7 @@ impl Drop for GroupKiller {
 }
 
 /// Sends SIGKILL to every process of the group led by `leader`.
-pub(crate) fn kill_group(leader: Option<u32>) {
+pub fn kill_group(leader: Option<u32>) {
     signal_group(leader, rustix::process::Signal::KILL);
 }
 
@@ -471,7 +469,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::secrets::AgentEnv;
+    use helmsmith_contracts::secret::agent_env::AgentEnv;
 
     // Every value below is made up; `5ecret` marks the ones a leak would show.
 
@@ -1193,7 +1191,7 @@ mod tests {
 
     #[test]
     fn a_one_shot_container_gets_git_s_variables_by_name_and_the_credential_with_them() {
-        use crate::secrets::GitCredential;
+        use helmsmith_contracts::secret::agent_env::GitCredential;
         // No credential: git is told never to ask for one.
         let bare = git_env(None);
         assert_eq!(bare.names(), ["GIT_TERMINAL_PROMPT"]);

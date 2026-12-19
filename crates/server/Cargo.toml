@@ -10,10 +10,10 @@ workspace = true
 
 [dependencies]
 helmsmith-contracts.workspace = true
+helmsmith-kernel.workspace = true
 helmsmith-protocol.workspace = true
 helmsmith-plugin-protocol.workspace = true
 helmsmith-plugin-host.workspace = true
-aho-corasick.workspace = true
 sqlx = { workspace = true, features = ["macros"] }
 serde.workspace = true
 tokio.workspace = true
@@ -35,9 +35,6 @@ rand.workspace = true
 rustix = { workspace = true, features = ["process", "fs"] }
 tower-http = { workspace = true, features = ["compression-gzip", "compression-zstd"] }
 toml_edit.workspace = true
-# The machine's CPU use and memory, for the limits. 0.31.4 is the copy GPUI
-# already brings into `Cargo.lock`, so the lock keeps one.
-sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
 rustls.workspace = true
 tokio-rustls.workspace = true
 rcgen.workspace = true
@@ -46,7 +43,7 @@ hyper-util.workspace = true
 semver.workspace = true
 
 [features]
-test-util = ["helmsmith-contracts/test-util"]
+test-util = ["helmsmith-contracts/test-util", "helmsmith-kernel/test-util"]
 
 [[test]]
 name = "api"

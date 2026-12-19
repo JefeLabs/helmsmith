@@ -5225,7 +5225,7 @@ const KEPT: [(&str, &str); 10] = [
         "spawn_in_env sets them",
     ),
     (
-        "crates/server/src/child_env.rs",
+        "crates/kernel/src/child_env.rs",
         "an agent's process, the container engine's or a sandbox tool's, no daemon",
     ),
     (

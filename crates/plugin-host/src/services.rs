@@ -685,8 +685,8 @@ impl fmt::Debug for HostServices {
 /// blank in an answer the plugin reads (a listing, or what its completion
 /// reads). The header's whole value is the credential itself and is masked
 /// at any length. The same number, for the same reason, as the daemon's
-/// masker of what an agent prints (`MIN_MASKED_BYTES` in the server's
-/// `secrets::mask`), which this crate cannot reach: the server depends on
+/// masker of what an agent prints (`MIN_MASKED_BYTES` in the kernel's
+/// `mask`), which this crate cannot reach: the server depends on
 /// it, not it on the server.
 const MIN_MASKED_BYTES: usize = 8;
 

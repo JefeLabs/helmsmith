@@ -1,10 +1,8 @@
 pub mod agent_files;
 pub mod api;
 pub mod brief;
-mod child_env;
 pub mod copy_settings;
 pub mod engine;
-pub mod events;
 pub mod feedback;
 pub mod git;
 pub mod harness;
@@ -18,7 +16,6 @@ pub mod parts;
 pub mod paths;
 pub mod plugins;
 pub mod polish;
-mod process;
 pub mod program_hold;
 pub mod programs;
 pub mod queue;
@@ -33,8 +30,13 @@ pub mod service;
 pub mod sign_ins;
 pub mod store;
 pub mod tasks;
-#[cfg(test)]
-mod test_log;
 pub mod tls;
 pub mod ui_stream;
 pub mod working_copies;
+
+// The kernel's modules, under the paths the daemon's code names them by.
+use helmsmith_kernel::child_env;
+pub use helmsmith_kernel::events;
+use helmsmith_kernel::process;
+#[cfg(test)]
+use helmsmith_kernel::test_log;

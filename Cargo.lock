@@ -4137,6 +4137,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-kernel"
+version = "0.1.0"
+dependencies = [
+ "aho-corasick",
+ "chrono",
+ "fs2",
+ "futures",
+ "helmsmith-contracts",
+ "helmsmith-kernel",
+ "helmsmith-protocol",
+ "rustix 1.1.6",
+ "serde_json",
+ "sysinfo",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "helmsmith-plugin-fixture"
 version = "0.1.0"
 dependencies = [
@@ -4189,6 +4210,7 @@ dependencies = [
  "chrono",
  "futures",
  "helmsmith-contracts",
+ "helmsmith-kernel",
  "helmsmith-plugin-fixture",
  "helmsmith-plugin-protocol",
  "helmsmith-plugins-tool",
@@ -4307,7 +4329,6 @@ dependencies = [
 name = "helmsmith-server"
 version = "0.1.0"
 dependencies = [
- "aho-corasick",
  "async-trait",
  "axum",
  "chrono",
@@ -4316,6 +4337,7 @@ dependencies = [
  "futures",
  "helmsmith-client",
  "helmsmith-contracts",
+ "helmsmith-kernel",
  "helmsmith-plugin-fixture",
  "helmsmith-plugin-github",
  "helmsmith-plugin-host",
@@ -4340,7 +4362,6 @@ dependencies = [
  "sha2 0.10.9",
  "sqlx",
  "subtle",
- "sysinfo",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

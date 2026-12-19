@@ -174,7 +174,7 @@ impl Masker {
     /// or a value's line begins inside what would be kept (a value whose
     /// first character is the line's `-`), is masked whole: no value is
     /// kept. The patch keeps its lines and its hunks' counts.
-    pub(crate) fn mask_patch(&self, patch: &str) -> String {
+    pub fn mask_patch(&self, patch: &str) -> String {
         if self.is_empty() {
             return patch.to_owned();
         }
@@ -449,8 +449,8 @@ mod tests {
 
     use super::super::tests::env_of;
     use super::are_counts;
-    use crate::secrets::mask::Masker;
-    use crate::secrets::AgentEnv;
+    use crate::mask::Masker;
+    use helmsmith_contracts::secret::agent_env::AgentEnv;
 
     const VALUE: &str = "s3cr3t-value-99";
 

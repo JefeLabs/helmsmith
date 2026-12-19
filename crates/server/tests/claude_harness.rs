@@ -684,7 +684,7 @@ async fn a_turn_given_up_on_kills_claude_if_it_does_not_stop() {
     // so whatever ends it now is the harness's kill.
     assert!(pid_alive(&claude), "claude stopped although it runs on");
 
-    // Past the grace: `STOP_GRACE` in src/child_env.rs, two seconds, which a
+    // Past the grace: `STOP_GRACE` in crates/kernel/src/child_env.rs, two seconds, which a
     // test cannot name.
     tokio::time::advance(Duration::from_secs(3)).await;
     while pid_alive(&claude) {

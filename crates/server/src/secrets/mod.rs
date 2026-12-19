@@ -35,7 +35,7 @@
 //! is new for its consumer, else at `debug`.
 
 mod file;
-pub(crate) mod mask;
+pub(crate) use helmsmith_kernel::mask;
 mod pointer;
 mod provider;
 mod resolve;

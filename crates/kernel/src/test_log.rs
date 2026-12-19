@@ -18,7 +18,7 @@ thread_local! {
 /// The lines logged on a test's thread while its [`Capturing`] lives (a
 /// `#[tokio::test]` runs the code under test on its thread).
 #[derive(Clone, Default)]
-pub(crate) struct Log(Arc<Mutex<Vec<u8>>>);
+pub struct Log(Arc<Mutex<Vec<u8>>>);
 
 /// Writes to the capture of the thread it is on, if there is one.
 struct ThreadLog;
@@ -42,7 +42,7 @@ impl std::io::Write for ThreadLog {
 }
 
 /// Ends the thread's capture when dropped.
-pub(crate) struct Capturing;
+pub struct Capturing;
 
 impl Drop for Capturing {
     fn drop(&mut self) {
@@ -57,7 +57,7 @@ impl Log {
     /// A subscriber set for one thread is not enough while tests run side
     /// by side: `tracing` remembers per log line whether anyone listens, and
     /// a line another thread reaches first is remembered as unheard.
-    pub(crate) fn capture() -> (Log, Capturing) {
+    pub fn capture() -> (Log, Capturing) {
         static SUBSCRIBER: OnceLock<()> = OnceLock::new();
         SUBSCRIBER.get_or_init(|| {
             let subscriber = tracing_subscriber::fmt()
@@ -75,7 +75,7 @@ impl Log {
     }
 
     /// The lines logged that contain `text`.
-    pub(crate) fn lines(&self, text: &str) -> Vec<String> {
+    pub fn lines(&self, text: &str) -> Vec<String> {
         String::from_utf8(self.0.lock().unwrap().clone())
             .unwrap()
             .lines()

@@ -8,7 +8,6 @@
 //! The plugin host also installs mise when an install finds none.
 
 mod commands;
-pub mod env_lists;
 mod http;
 mod icon;
 mod linked;
@@ -25,8 +24,8 @@ pub use commands::{
     CommandRunError, CommandState, InstallError, Installed, MissingReason, OverrideTo,
     ProviderAnswer, MISE_INSTALL_URL,
 };
-pub use env_lists::NO_AUTO_INSTALL;
-pub use env_lists::PLATFORM_ENV_ALLOWLIST;
+pub use helmsmith_kernel::child_env::lists::NO_AUTO_INSTALL;
+pub use helmsmith_kernel::child_env::lists::PLATFORM_ENV_ALLOWLIST;
 pub use http::HttpPolicy;
 pub use linked::{LinkedRuntime, MAX_ABANDONED};
 pub use mise::{

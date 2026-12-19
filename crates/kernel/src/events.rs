@@ -52,7 +52,7 @@ pub struct EventBus {
 }
 
 /// Non-owning handle to [`EventBus`] that breaks strong reference cycles
-/// in background subscribers (e.g. [`crate::programs::ProgramService`]).
+/// in background subscribers (e.g. the daemon's `ProgramService`).
 #[derive(Clone)]
 pub struct WeakEventBus {
     inner: Weak<Mutex<Inner>>,
@@ -281,8 +281,8 @@ impl DeltaHub {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn channel_count(&self) -> usize {
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn channel_count(&self) -> usize {
         self.lock().len()
     }
 }

@@ -10,7 +10,7 @@ use tokio::process::Command;
 /// leading a process group of its own (so it can be stopped together with
 /// what it started, see [`GroupKiller`](crate::child_env::GroupKiller)). The
 /// caller gives it its environment.
-pub(crate) fn command(file: &Path, args: Vec<String>, cwd: &Path) -> Command {
+pub fn command(file: &Path, args: Vec<String>, cwd: &Path) -> Command {
     let mut cmd = Command::new(file);
     cmd.args(args)
         .current_dir(cwd)
