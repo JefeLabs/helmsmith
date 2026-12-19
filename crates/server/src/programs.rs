@@ -44,6 +44,7 @@ use crate::plugins::{AgentProvider, CommandsChecked, PluginManager, NO_PROGRAM_L
 use crate::program_hold::{hold_sentence, Change, HoldRecord, HoldState, RunEnd};
 use crate::sandbox::SandboxService;
 use crate::secrets::SecretsService;
+use crate::store::program_holds::ProgramHoldRows;
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
 

@@ -10,7 +10,7 @@ mod messages;
 mod monitors;
 mod operations;
 pub mod plugins;
-mod program_holds;
+pub mod program_holds;
 mod repos;
 pub mod sandbox_records;
 mod settings;
@@ -399,6 +399,7 @@ pub(super) mod tests {
     use super::intents::{origin_json, version_from_row};
     use super::limits::{LimitRows, RunKind};
     use super::plugins::{ItemsQuery, PluginRows, SyncState};
+    use super::program_holds::ProgramHoldRows;
     use super::repos::source_control_json;
     use super::*;
     use helmsmith_protocol::agent::{
