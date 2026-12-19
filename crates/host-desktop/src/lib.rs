@@ -12,13 +12,11 @@ pub use register::FEATURES;
 /// Sets the app up for a shell: the shell's own key bindings and actions,
 /// then each feature's.
 pub fn init(cx: &mut App) {
-    helmsmith_app::shell::init(cx);
-    (FEATURES.init)(cx);
+    helmsmith_app::init(FEATURES, cx);
 }
 
 /// Sets the app up for the window's root, after [`init`]: its key bindings,
 /// then its start page's.
 pub fn init_root(cx: &mut App) {
-    helmsmith_app::app_root::init(cx);
-    (FEATURES.start_page_init)(cx);
+    helmsmith_app::init_root(FEATURES, cx);
 }

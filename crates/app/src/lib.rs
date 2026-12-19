@@ -224,6 +224,20 @@ pub enum AppError {
     Window(String),
 }
 
+/// Sets the app up for a shell: the shell's own key bindings and actions,
+/// then each feature's (`features.init`).
+pub fn init(features: Features, cx: &mut App) {
+    shell::init(cx);
+    (features.init)(cx);
+}
+
+/// Sets the app up for the window's root, after [`init`]: its key bindings,
+/// then its start page's (`features.start_page_init`).
+pub fn init_root(features: Features, cx: &mut App) {
+    app_root::init(cx);
+    (features.start_page_init)(cx);
+}
+
 /// Runs the app until it quits.
 ///
 /// # Errors
@@ -276,10 +290,8 @@ pub fn run(
                 Ok(worker) => cx.set_global(AppPersistence(Arc::new(worker))),
                 Err(err) => tracing::warn!(kind = ?err.kind(), "cannot start persistence worker"),
             }
-            shell::init(cx);
-            (features.init)(cx);
-            app_root::init(cx);
-            (features.start_page_init)(cx);
+            init(features, cx);
+            init_root(features, cx);
             cx.set_menus(shell::app_menus());
             #[cfg(unix)]
             quit_on_termination_signals(cx);
