@@ -4,7 +4,7 @@
 /// The files this test reads, from the repository's folder.
 const FILES: &[&str] = &[
     "crates/plugin-protocol/src/hosts.rs",
-    "crates/core/src/hosts.rs",
+    "crates/protocol/src/hosts.rs",
     "crates/server/src/hosts.rs",
     "crates/server/src/plugins/hosts.rs",
     "crates/server/src/api/hosts.rs",

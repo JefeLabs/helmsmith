@@ -69,7 +69,7 @@ use uuid::Uuid;
 
 mod routes;
 
-const WIRE_SCHEMA_REL: &str = "crates/core/wire-schema.json";
+const WIRE_SCHEMA_REL: &str = "crates/protocol/wire-schema.json";
 const WIRE_TS_REL: &str = "web/src/generated/wire.ts";
 const WIRE_GOLDEN_REL: &str = "crates/server/tests/fixtures/wire_golden.json";
 /// The route folders: every route of the daemon's API is declared in a
@@ -1021,7 +1021,7 @@ mod tests {
     /// `JsonSchema`.
     fn core_schema_types(root: &Path) -> BTreeSet<String> {
         let mut names = BTreeSet::new();
-        for source in rust_sources(&root.join("crates/core/src")) {
+        for source in rust_sources(&root.join("crates/protocol/src")) {
             let mut attrs = String::new();
             let mut depth = 0i32;
             for line in source.lines().map(str::trim) {
@@ -1254,7 +1254,10 @@ mod tests {
     /// search it.
     #[test]
     fn a_route_folder_outside_every_package_is_refused() {
-        let packages = [PathBuf::from("crates/core"), PathBuf::from("crates/server")];
+        let packages = [
+            PathBuf::from("crates/protocol"),
+            PathBuf::from("crates/server"),
+        ];
         assert_eq!(
             route_dirs_in_packages(&packages, &["crates/server/src/api"]),
             Ok(())

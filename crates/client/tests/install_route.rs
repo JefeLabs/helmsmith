@@ -96,7 +96,7 @@ async fn the_plan_is_read_and_an_older_daemon_without_the_get_says_405() {
 }
 
 /// The JSON of a plugin's status (`PLUGIN_JSON` of the tests in
-/// `crates/core/src/event.rs`, copied).
+/// `crates/protocol/src/event.rs`, copied).
 const PLUGIN: &str = r#"{"id":"github","name":"GitHub","version":"1.0.0","host":"wasm","builtin":true,"enabled":true,"state":{"kind":"needs_auth","missing":["token"],"message":"add a token"},"hosts":["api.github.com"],"secrets":["token"],"settings":[{"key":"org","label":"Org","kind":"string","required":false}],"resources":[{"kind":"issues","label":"Issues","item_count":4,"last_run_at":"2026-11-26T08:00:00Z","last_ok_at":null,"next_due_at":null,"last_error":null,"syncing":false,"shape":null,"fields":[]}],"icon":null,"tools":[],"views":[],"not_honoured":[],"provides":[]}"#;
 
 /// A 200 answer with this JSON body.

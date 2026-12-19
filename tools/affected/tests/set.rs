@@ -749,7 +749,7 @@ const NOT_READS: [(&str, &str, &str); 11] = [
         "read by the app's vocabulary test, which every check runs (always)",
     ),
     (
-        "crates/core/src/feedback.rs",
+        "crates/protocol/src/feedback.rs",
         "platform",
         "a JSON key of a feedback report",
     ),

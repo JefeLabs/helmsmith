@@ -117,7 +117,7 @@ fn each_test_executable_of_the_build_is_given_to_its_package() {
 
 #[test]
 fn a_build_script_s_native_folders_are_kept_without_their_kind() {
-    let json = r#"{"reason":"build-script-executed","package_id":"path+file:///path/to/repo/crates/core#helmsmith-protocol@0.1.0","linked_libs":[],"linked_paths":["native=/path/to/repo/target/debug/build/x/out/lib","/path/to/elsewhere"],"cfgs":[],"env":[],"out_dir":"/path/to/repo/target/debug/build/x/out"}"#;
+    let json = r#"{"reason":"build-script-executed","package_id":"path+file:///path/to/repo/crates/protocol#helmsmith-protocol@0.1.0","linked_libs":[],"linked_paths":["native=/path/to/repo/target/debug/build/x/out/lib","/path/to/elsewhere"],"cfgs":[],"env":[],"out_dir":"/path/to/repo/target/debug/build/x/out"}"#;
     let built = read_build(json, &repo(), Path::new("/path/to/repo"))
         .unwrap_or_else(|e| panic!("reading the build's output: {e}"));
     assert_eq!(

@@ -27,7 +27,7 @@ fn the_daemon_and_the_core_never_name_a_workspace() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
         &mut files,
     );
-    files_under(&root.join("crates/core/src"), &mut files);
+    files_under(&root.join("crates/protocol/src"), &mut files);
     assert!(!files.is_empty(), "no source file was found");
 
     let mut found = Vec::new();

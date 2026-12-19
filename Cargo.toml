@@ -4,9 +4,9 @@
 # changes on the two sides merge without a conflict. Each block stays sorted.
 members = [
     # shared
-    "crates/core",
     "crates/plugin-protocol",
     "crates/plugin-sdk",
+    "crates/protocol",
     "plugins/fixture",
     "plugins/fixture-wasm",
     "plugins/fixture-wasm-fs",
@@ -154,7 +154,7 @@ helmsmith-plugin-protocol = { path = "crates/plugin-protocol" }
 helmsmith-plugin-sdk = { path = "crates/plugin-sdk" }
 helmsmith-plugin-workbrokr = { path = "plugins/workbrokr" }
 helmsmith-plugins-tool = { path = "tools/plugins" }
-helmsmith-protocol = { path = "crates/core" }
+helmsmith-protocol = { path = "crates/protocol" }
 helmsmith-test-support = { path = "tools/test-support" }
 
 # daemon track
