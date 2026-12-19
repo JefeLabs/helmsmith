@@ -139,8 +139,8 @@ impl ShellState {
     }
 
     /// The state of a shell that starts from `model`, then from `actions`:
-    /// the features' among them are held until the shell installs its routes
-    /// ([`ShellDispatcher::install_routes`]).
+    /// they are held, whole, until the shell installs its routes and its
+    /// subscribers ([`ShellDispatcher::install_routes`]).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_with_persistence(
         mut model: ShellModel,
