@@ -1,87 +1,11 @@
-//! The values that describe a remote: where `ssh` goes, the daemon's home
-//! there, and its HTTPS listener.
-//!
-//! Each value that reaches `ssh` or the remote shell is checked when it is
-//! made, so it can never be read as an option of `ssh` (a destination and
-//! its host part never start with `-`) or be read as anything but itself
-//! inside the single quotes it travels in (a home has no single quote, no
-//! backslash, no exclamation mark and no line break).
+//! The address of a remote daemon's HTTPS listener, checked when it is
+//! made. Where `ssh` goes and the daemon's home there are checked with the
+//! contract's own values ([`Destination`](super::Destination),
+//! [`RemoteHome`](super::RemoteHome)): a destination and its host part
+//! never start with `-`; a home has no single quote, no backslash, no
+//! exclamation mark and no line break.
 
-use super::contract::{Destination, RemoteHome};
-
-/// The characters of a destination, and of an address with `@` too.
-fn destination_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '@' | ':' | '%' | '[' | ']' | '-')
-}
-
-/// What cannot travel inside single quotes: a single quote ends them, a
-/// backslash is an escape there for a `fish` login shell, an exclamation
-/// mark is a history event there for `csh` and `tcsh` (`'[!0-9]'` is "0:
-/// Event not found.", and nothing runs), a line break ends the command line
-/// for `csh`, and a NUL cannot be passed in an argument at all. Without
-/// these, POSIX shells, `csh`, `tcsh` and `fish` read the same word.
-pub(super) const fn unquotable(c: char) -> bool {
-    matches!(c, '\'' | '\\' | '!' | '\n' | '\r' | '\0')
-}
-
-/// Why a destination, a home or an address was refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum InvalidRemote {
-    #[error("it is empty")]
-    Empty,
-    #[error("it has a character that is not allowed there")]
-    Characters,
-    #[error("it is too long")]
-    TooLong,
-    #[error("it is not an absolute path, nor one that starts with ~/")]
-    NotAbsolute,
-}
-
-impl Destination {
-    pub fn parse(text: &str) -> Result<Self, InvalidRemote> {
-        check_host(text, destination_char, 255)?;
-        if let Some((user, host)) = text.rsplit_once('@') {
-            if user.is_empty() || host.is_empty() || host.starts_with('-') {
-                return Err(InvalidRemote::Characters);
-            }
-        }
-        Ok(Self(text.to_owned()))
-    }
-}
-
-impl TryFrom<String> for Destination {
-    type Error = InvalidRemote;
-
-    fn try_from(text: String) -> Result<Self, InvalidRemote> {
-        Self::parse(&text)
-    }
-}
-
-impl RemoteHome {
-    pub fn parse(text: &str) -> Result<Self, InvalidRemote> {
-        if text.is_empty() {
-            return Err(InvalidRemote::Empty);
-        }
-        if text.chars().any(unquotable) {
-            return Err(InvalidRemote::Characters);
-        }
-        if !(text.starts_with('/') || text.starts_with("~/")) {
-            return Err(InvalidRemote::NotAbsolute);
-        }
-        if text.chars().count() > 1024 {
-            return Err(InvalidRemote::TooLong);
-        }
-        Ok(Self(text.to_owned()))
-    }
-}
-
-impl TryFrom<String> for RemoteHome {
-    type Error = InvalidRemote;
-
-    fn try_from(text: String) -> Result<Self, InvalidRemote> {
-        Self::parse(&text)
-    }
-}
+use super::contract::{check_host, destination_char, InvalidRemote};
 
 /// A host name or an IP address, where this computer connects for HTTPS:
 /// 1 to 255 of a destination's characters but `@`, not starting with `-`.
@@ -110,19 +34,4 @@ pub fn parse_address(text: &str) -> Result<String, InvalidRemote> {
         }
     }
     Ok(text.to_owned())
-}
-
-/// 1 to `max` characters, each `allowed`, the first not `-`.
-fn check_host(text: &str, allowed: fn(char) -> bool, max: usize) -> Result<(), InvalidRemote> {
-    if text.is_empty() {
-        return Err(InvalidRemote::Empty);
-    }
-    if text.starts_with('-') || !text.chars().all(allowed) {
-        return Err(InvalidRemote::Characters);
-    }
-    // ASCII only, by now: a byte is a character.
-    if text.len() > max {
-        return Err(InvalidRemote::TooLong);
-    }
-    Ok(())
 }

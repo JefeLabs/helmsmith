@@ -66,13 +66,13 @@ mod ssh;
 
 pub use bundle::{megabytes, tar_len, write_tar, BundleError};
 pub use check::{parse_check, version_order, VersionOrder};
-pub use config::{parse_address, InvalidRemote};
+pub use config::parse_address;
 pub use connect::{ConnectLimits, Connected, Connector, PathInUse};
 pub use contract::{
     Asked, BinFolder, BinOthers, Bundle, BundleFile, BundleRoots, CheckReport, DaemonFound,
-    DaemonLog, Destination, Forward, ForwardReason, HttpsListen, InstallKind, Machine,
-    MachineCheck, OwnDaemon, Remote, RemoteConfig, RemoteError, RemoteHome, Route, Step, Tool,
-    ToolFound, Tools, Unanswered,
+    DaemonLog, Destination, Forward, ForwardReason, HttpsListen, InstallKind, InvalidRemote,
+    Machine, MachineCheck, OwnDaemon, Remote, RemoteConfig, RemoteError, RemoteHome, Route, Step,
+    Tool, ToolFound, Tools, Unanswered,
 };
 pub use install::{install_stops, run_install, InstallEvent, StepNote};
 pub use machine::{parse_machine, parse_own_connection, parse_tools};

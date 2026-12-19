@@ -50,9 +50,10 @@ use helmsmith_ssh_options::{
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 
-use super::config::{parse_address, unquotable, InvalidRemote};
+use super::config::parse_address;
 use super::contract::{
-    Destination, Forward, ForwardCleanup, RemoteConfig, RemoteError, RemoteHome, Route,
+    unquotable, Destination, Forward, ForwardCleanup, InvalidRemote, RemoteConfig, RemoteError,
+    RemoteHome, Route,
 };
 use super::error::{classify_ssh_line, SshFailureKind};
 
