@@ -3,9 +3,12 @@
 //! state gives, and Settings' sections in today's order. The shell draws
 //! what is registered and names no feature.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use chrono::{DateTime, Utc};
 use gpui_kit::assets::IconName;
-use gpui_kit::{App, AppContext as _, Entity, FocusHandle, Window};
+use gpui_kit::{App, AppContext as _, Entity, FocusHandle, WeakEntity, Window};
 use helmsmith_protocol::agent::{Agent, Repo};
 use helmsmith_protocol::feedback::FeedbackSettings;
 use helmsmith_protocol::intent::AgentDefaults;
@@ -15,14 +18,15 @@ use helmsmith_protocol::sign_ins::SignInsOverview;
 
 use crate::action_runs_vm::{changes_button_label, CHANGES_LABEL};
 use crate::alerts_vm::{alerts_button_label, level_token, open_not_muted, ALERTS_LABEL};
+use crate::desktop_model::rail::AgentTool;
 use crate::desktop_model::shell_model::ShellCore;
 use crate::desktop_model::times::LocalZone;
 use crate::limits_vm::{runtime_info, RuntimeInfoVm};
 use crate::registry::{
-    given_lines, FeatureId, RailBadge, RailEntry, Read, Registry, RuntimeInfoPart, SectionView,
-    SettingsEntry,
+    given_lines, DockPane, FeatureId, RailBadge, RailEntry, Read, Registry, RuntimeInfoPart,
+    SectionView, SettingsEntry,
 };
-use crate::shell::{AGENTS_PANE, ALERTS_PANE, CHANGES_PANE};
+use crate::shell::{AGENTS_PANE, ALERTS_PANE, CHANGES_PANE, RECORD_PANE};
 use crate::shell_state::agents::event_subscriber as agents_events;
 use crate::shell_state::intents::event_subscriber as intents_events;
 use crate::shell_state::plugins::{
@@ -30,9 +34,16 @@ use crate::shell_state::plugins::{
 };
 use crate::shell_state::ShellServices;
 use crate::view_models::SettingsSection;
+use crate::views::agent_tools::{
+    active_agent_of, active_tool_light, agent_colour, ChangedFilesPanel, FilesPanel,
+    IntentToolPanel,
+};
 use crate::views::agents::{AgentsPane, AgentsPaneReads};
+use crate::views::intents::{IntentsPane, Screen as IntentScreen};
 use crate::views::operations_watch::OperationsWatch;
+use crate::views::rail::AgentToolButton;
 use crate::views::rail::RailEntry as RightDockEntry;
+use crate::views::record_pane::RecordPanel;
 use crate::views::settings::{
     AgentDefaultsSection, AgentProgramsGroup, AppearanceSection, DefaultsCoordinator,
     DefaultsGroups, DefaultsReads, IsolationGroup, LimitsSection, OperationCapsGroup,
@@ -103,7 +114,10 @@ pub fn register_all(
     register_panes(registry, services);
 }
 
-/// The panes the features' views fill: the left pane's agents.
+/// The panes the features' views fill: the left pane's agents; in the right
+/// dock, the intents, the selected record and the active agent's three
+/// tools; and what the shell asks of them: opening an intent, and the rail's
+/// buttons of the agent's tools.
 fn register_panes(registry: &mut Registry, services: &ShellServices) {
     let s = services.clone();
     registry.pane(
@@ -114,6 +128,60 @@ fn register_panes(registry: &mut Registry, services: &ShellServices) {
                 .into()
         }),
     );
+    let intents: Rc<RefCell<Option<WeakEntity<IntentsPane>>>> = Rc::default();
+    let (s, made) = (services.clone(), intents.clone());
+    registry.dock_pane(
+        RightDockEntry::Intents.pane(),
+        Box::new(move |window, cx| {
+            let pane = cx.new(|cx| IntentsPane::new(s.clone(), window, cx));
+            *made.borrow_mut() = Some(pane.downgrade());
+            DockPane::new(pane)
+        }),
+    );
+    registry.on_open_intent(Box::new(move |id, window, cx| {
+        let pane = intents.borrow().as_ref().and_then(WeakEntity::upgrade);
+        match pane {
+            Some(pane) => pane.update(cx, |pane, cx| {
+                pane.open_screen(IntentScreen::Detail(id), window, cx)
+            }),
+            None => tracing::error!("no intents pane to open an intent in"),
+        }
+    }));
+    let s = services.clone();
+    registry.dock_pane(
+        RECORD_PANE,
+        Box::new(move |window, cx| {
+            DockPane::new(cx.new(|cx| RecordPanel::new(s.clone(), window, cx)))
+        }),
+    );
+    let s = services.clone();
+    registry.dock_pane(
+        RightDockEntry::Agent(AgentTool::Intent).pane(),
+        Box::new(move |_, cx| DockPane::new(cx.new(|cx| IntentToolPanel::new(s.clone(), cx)))),
+    );
+    let s = services.clone();
+    registry.dock_pane(
+        RightDockEntry::Agent(AgentTool::Files).pane(),
+        Box::new(move |_, cx| DockPane::new(cx.new(|cx| FilesPanel::new(s.clone(), cx)))),
+    );
+    let s = services.clone();
+    registry.dock_pane(
+        RightDockEntry::Agent(AgentTool::ChangedFiles).pane(),
+        Box::new(move |_, cx| DockPane::new(cx.new(|cx| ChangedFilesPanel::new(s.clone(), cx)))),
+    );
+    let s = services.clone();
+    registry.on_agent_tool_buttons(Box::new(move |native, cx| {
+        let accent =
+            active_agent_of(s.agents.read(cx)).and_then(|agent| agent_colour(agent, native));
+        AgentTool::ALL
+            .into_iter()
+            .map(|tool| AgentToolButton {
+                entry: RightDockEntry::Agent(tool),
+                light: active_tool_light(tool, &s, cx),
+                accent,
+            })
+            .collect()
+    }));
 }
 
 /// The features' parts of a runtime's info area besides the limits', in

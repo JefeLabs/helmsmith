@@ -8,8 +8,10 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::dock::{panel_handle, BasePanelView, Panel};
 use gpui_kit::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, EntityId, Render, Subscription,
     Window,
@@ -17,6 +19,9 @@ use gpui_kit::{
 use helmsmith_protocol::event::Event;
 use helmsmith_protocol::ids::{AgentId, AlertId, IntentId};
 use helmsmith_protocol::plugin::RecordRef;
+use helmsmith_theme::native::NativeTheme;
+
+use crate::views::rail::AgentToolButton;
 
 pub use crate::desktop_model::runtime_info::{
     given_lines, GivenLines, RuntimeInfoLineVm, RuntimeInfoPart,
@@ -108,6 +113,42 @@ impl SectionView {
         (self.observe)(Box::new(on_notify), cx)
     }
 }
+
+/// A pane a dock shows: its panel, and a way to be told each time its view
+/// is notified, which its type would otherwise be needed for.
+#[derive(Clone)]
+pub struct DockPane {
+    pub panel: Arc<dyn BasePanelView>,
+    observe: Rc<Observer>,
+}
+
+impl DockPane {
+    /// The pane of the panel `entity`.
+    pub fn new<P: Panel>(entity: Entity<P>) -> Self {
+        let observed = entity.clone();
+        Self {
+            panel: panel_handle(entity),
+            observe: Rc::new(move |on_notify, cx| cx.observe(&observed, move |_, _| on_notify())),
+        }
+    }
+
+    /// Calls `on_notify` each time the pane's view is notified, for as long
+    /// as the returned subscription is kept.
+    pub fn observe(&self, on_notify: impl Fn() + 'static, cx: &mut App) -> Subscription {
+        (self.observe)(Box::new(on_notify), cx)
+    }
+}
+
+/// Makes a pane a dock shows.
+pub type DockPaneFactory = Box<dyn Fn(&mut Window, &mut App) -> DockPane>;
+
+/// Opens the intent of the id it is given in the pane that shows intents,
+/// once that pane is on screen.
+pub type OpenIntent = Box<dyn Fn(IntentId, &mut Window, &mut App)>;
+
+/// The rail's buttons of the active agent's tools, in their order, drawn
+/// with the native theme when there is one.
+pub type AgentToolButtons = Box<dyn Fn(Option<&NativeTheme>, &App) -> Vec<AgentToolButton>>;
 
 /// What a feature puts in a slot for the place [`SlotContext`] describes, or
 /// `None` when it has nothing to add there.
@@ -347,6 +388,9 @@ pub struct Registry {
     rail: Vec<RailEntry>,
     settings: Vec<SettingsEntry>,
     panes: Vec<(PaneId, PaneFactory)>,
+    dock_panes: Vec<(PaneId, DockPaneFactory)>,
+    open_intent: Option<OpenIntent>,
+    agent_tool_buttons: Option<AgentToolButtons>,
     slots: HashMap<SlotId, Vec<SlotFiller>>,
     events: Vec<Rc<EventSubscriber>>,
     actions: ActionRoutes,
@@ -368,6 +412,41 @@ impl Registry {
     /// Registers the pane `id`, made by `view`.
     pub fn pane(&mut self, id: PaneId, view: PaneFactory) {
         self.panes.push((id, view));
+    }
+
+    /// Registers the dock pane `id`, made by `pane`.
+    pub fn dock_pane(&mut self, id: PaneId, pane: DockPaneFactory) {
+        self.dock_panes.push((id, pane));
+    }
+
+    /// The factory of the dock pane `id`, if one is registered.
+    pub fn dock_pane_view(&self, id: PaneId) -> Option<&DockPaneFactory> {
+        self.dock_panes
+            .iter()
+            .find(|(pane, _)| *pane == id)
+            .map(|(_, pane)| pane)
+    }
+
+    /// Makes `open` what opens an intent in the pane that shows intents.
+    pub fn on_open_intent(&mut self, open: OpenIntent) {
+        self.open_intent = Some(open);
+    }
+
+    /// What opens an intent in the pane that shows intents, once registered.
+    pub fn open_intent(&self) -> Option<&OpenIntent> {
+        self.open_intent.as_ref()
+    }
+
+    /// Makes `buttons` what gives the rail's buttons of the active agent's
+    /// tools.
+    pub fn on_agent_tool_buttons(&mut self, buttons: AgentToolButtons) {
+        self.agent_tool_buttons = Some(buttons);
+    }
+
+    /// What gives the rail's buttons of the active agent's tools, once
+    /// registered.
+    pub fn agent_tool_buttons(&self) -> Option<&AgentToolButtons> {
+        self.agent_tool_buttons.as_ref()
     }
 
     /// Adds `filler` after the fillers of `slot` so far.

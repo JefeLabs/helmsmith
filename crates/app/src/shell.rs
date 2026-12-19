@@ -95,7 +95,7 @@ use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
 use crate::register::{register_actions, register_all, SettingsParts};
-use crate::registry::{PaneId, Registry};
+use crate::registry::{DockPane, PaneId, Registry};
 use crate::settings::AppSettingsStore;
 use crate::shell_state::{
     ChromeEvent, Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource, PluginsEvent,
@@ -109,10 +109,6 @@ use crate::tools_vm::{
 use crate::update::{NoUpdater, Updater};
 use crate::view_models::{update_button, LeftPaneMode};
 use crate::views::action_runs_watch::ActionRunsWatch;
-use crate::views::agent_tools::{
-    active_agent_of, active_tool_light, agent_colour, ChangedFilesPanel, FilesPanel,
-    IntentToolPanel,
-};
 use crate::views::alerts::AlertsView;
 use crate::views::alerts_watch::AlertsWatch;
 use crate::views::bottom_pane::{bottom_pane, BottomPane, BottomPaneResize};
@@ -121,10 +117,8 @@ use crate::views::changes::ChangesView;
 use crate::views::dock_skin::{unpainted_handle, ShellDockSkin, SurfaceOf};
 use crate::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEvent};
 use crate::views::hosts_watch::HostsWatch;
-use crate::views::intents::{IntentsPane, Screen as IntentScreen};
 use crate::views::operations_watch::OperationsWatch;
 use crate::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RailTool, RAIL_WIDTH};
-use crate::views::record_pane::RecordPanel;
 use crate::views::settings::SettingsPane;
 use crate::views::status_bar::status_bar;
 use crate::views::title_bar::title_bar;
@@ -497,6 +491,8 @@ pub const CHANGES_PANE: PaneId = PaneId("changes");
 pub const ALERTS_PANE: PaneId = PaneId("alerts");
 /// The left pane's view: the Workspace's agents.
 pub const AGENTS_PANE: PaneId = PaneId("agents");
+/// The right dock's pane of the record a tool's table selected.
+pub const RECORD_PANE: PaneId = PaneId("record");
 
 /// The main window's shell, under its root view.
 pub struct Shell {
@@ -520,14 +516,14 @@ pub struct Shell {
     /// Drawn above the agents pane: the Workspace card the root gives the
     /// shell ([`Shell::set_workspace_card`]).
     workspace_card: Option<AnyView>,
-    /// The Intents pane, which [`ChromeEvent::OpenIntent`] opens on a detail.
-    intents: Entity<IntentsPane>,
+    /// The right dock's panes the features registered, by their ids: the
+    /// intents, the agent's tools and the record.
+    dock_panes: Vec<(PaneId, DockPane)>,
     /// The right dock's Tool panel, and its panel in the dock's group.
     tool_panel: Entity<ToolPanel>,
     tool_panel_id: PanelId,
-    /// The right dock's Record panel, and its panel in the dock's group.
-    record_panel: Entity<RecordPanel>,
-    record_panel_id: PanelId,
+    /// The record pane's panel in the dock's group.
+    record_panel_id: Option<PanelId>,
     /// The bottom pane's tool views.
     bottom_pane: Entity<BottomPane>,
     /// Reads the runs of plugins' actions when the model connects; the
@@ -847,7 +843,15 @@ impl Shell {
                 cx,
             )
         });
-        let intents = cx.new(|cx| IntentsPane::new(services.clone(), window, cx));
+        check_callbacks(&registry);
+        let mut dock_panes = Vec::new();
+        made_dock_pane(
+            &registry,
+            RailEntry::Intents.pane(),
+            &mut dock_panes,
+            window,
+            cx,
+        );
         let left_pane = registry.pane_view(AGENTS_PANE).map(|make| make(window, cx));
         let feedback = cx.new(|cx| Feedback::new(feedback.unwrap_or_default(), cx));
         let feedback_pane =
@@ -862,49 +866,56 @@ impl Shell {
         });
         let tool_panel = cx.new(|cx| ToolPanel::new(services.clone(), cx));
         let tool_panel_id = PanelId::from(tool_panel.entity_id());
-        let record_panel = cx.new(|cx| RecordPanel::new(services.clone(), window, cx));
-        let record_panel_id = PanelId::from(record_panel.entity_id());
+        made_dock_pane(&registry, RECORD_PANE, &mut dock_panes, window, cx);
         let bottom_pane = cx.new(|cx| BottomPane::new(services.clone(), cx));
         let runs_watch = cx.new(|cx| ActionRunsWatch::new(services.clone(), cx));
         let alerts_watch = cx.new(|cx| AlertsWatch::new(services.clone(), notifier, cx));
         let hosts_watch = cx.new(|cx| HostsWatch::new(services.clone(), cx));
         let changes = cx.new(|cx| ChangesView::new(services.clone(), runs_watch.clone(), cx));
         let alerts = cx.new(|cx| AlertsView::new(services.clone(), alerts_watch.clone(), cx));
-        let intent_tool = cx.new(|cx| IntentToolPanel::new(services.clone(), cx));
-        let files = cx.new(|cx| FilesPanel::new(services.clone(), cx));
-        let changed_files = cx.new(|cx| ChangedFilesPanel::new(services.clone(), cx));
-        let right_panels = vec![
+        for tool in AgentTool::ALL {
+            made_dock_pane(
+                &registry,
+                RailEntry::Agent(tool).pane(),
+                &mut dock_panes,
+                window,
+                cx,
+            );
+        }
+        let mut right_panels = vec![
             (RailEntry::Settings, PanelId::from(settings.entity_id())),
             (
                 RailEntry::Feedback,
                 PanelId::from(feedback_pane.entity_id()),
             ),
-            (RailEntry::Intents, PanelId::from(intents.entity_id())),
-            (
-                RailEntry::Agent(AgentTool::Intent),
-                PanelId::from(intent_tool.entity_id()),
-            ),
-            (
-                RailEntry::Agent(AgentTool::Files),
-                PanelId::from(files.entity_id()),
-            ),
-            (
-                RailEntry::Agent(AgentTool::ChangedFiles),
-                PanelId::from(changed_files.entity_id()),
-            ),
         ];
+        let registered = std::iter::once(RailEntry::Intents)
+            .chain(AgentTool::ALL.map(RailEntry::Agent))
+            .filter_map(|entry| {
+                let pane = dock_pane_of(&dock_panes, entry.pane())?;
+                Some((entry, pane.panel.panel_id(cx)))
+            });
+        right_panels.extend(registered.collect::<Vec<_>>());
+        let record_panel_id =
+            dock_pane_of(&dock_panes, RECORD_PANE).map(|pane| pane.panel.panel_id(cx));
         let shown = panel_of(&right_panels, services.chrome.read(cx).right_entry());
+        let in_right_dock = std::iter::once(RailEntry::Intents.pane())
+            .chain(AgentTool::ALL.map(|tool| RailEntry::Agent(tool).pane()))
+            .filter_map(|id| dock_pane_of(&dock_panes, id).map(|pane| pane.panel.clone()))
+            .collect::<Vec<_>>();
+        let record_in_dock = dock_pane_of(&dock_panes, RECORD_PANE).map(|pane| pane.panel.clone());
         dock.update(cx, |area, cx| {
             let center = DockLayout::tabs().panel_view(panel_handle(center.clone()), cx);
-            let right = DockLayout::tabs()
+            let mut right = DockLayout::tabs()
                 .panel_view(panel_handle(settings.clone()), cx)
-                .panel_view(panel_handle(feedback_pane), cx)
-                .panel_view(panel_handle(intents.clone()), cx)
-                .panel_view(panel_handle(intent_tool), cx)
-                .panel_view(panel_handle(files), cx)
-                .panel_view(panel_handle(changed_files), cx)
-                .panel_view(panel_handle(tool_panel.clone()), cx)
-                .panel_view(panel_handle(record_panel.clone()), cx);
+                .panel_view(panel_handle(feedback_pane), cx);
+            for panel in in_right_dock {
+                right = right.panel_view(panel, cx);
+            }
+            right = right.panel_view(panel_handle(tool_panel.clone()), cx);
+            if let Some(panel) = record_in_dock {
+                right = right.panel_view(panel, cx);
+            }
             area.set_center(center, window, cx);
             area.set_dock(DockPlacement::Right, right, window, cx);
             area.set_dock_size(DockPlacement::Right, right_size, window, cx);
@@ -978,10 +989,9 @@ impl Shell {
                     ChromeEvent::OpenIntent(id) => {
                         tracing::debug!(source = "open intent", intent = %id, "rail show");
                         this.show_rail_entry(RailEntry::Intents, window, cx);
-                        let id = *id;
-                        this.intents.update(cx, |pane, cx| {
-                            pane.open_screen(IntentScreen::Detail(id), window, cx)
-                        });
+                        if let Some(open) = this.registry.open_intent() {
+                            open(*id, window, cx);
+                        }
                         cx.notify();
                     }
                     ChromeEvent::FocusSettings(_) => {}
@@ -1144,10 +1154,9 @@ impl Shell {
             center,
             settings,
             workspace_card: None,
-            intents,
+            dock_panes,
             tool_panel,
             tool_panel_id,
-            record_panel,
             record_panel_id,
             bottom_pane,
             runs_watch,
@@ -1214,19 +1223,14 @@ impl Shell {
         if id == AGENTS_PANE {
             return self.left_pane.clone();
         }
-        match RailEntry::ALL.iter().find(|entry| entry.pane() == id)? {
-            RailEntry::Intents => Some(self.intents.clone().into()),
-            RailEntry::Settings => Some(self.settings.clone().into()),
-            _ => None,
+        if id == RailEntry::Settings.pane() {
+            return Some(self.settings.clone().into());
         }
+        dock_pane_of(&self.dock_panes, id).map(|pane| pane.panel.view())
     }
 
     pub fn center_panel(&self) -> &Entity<CenterPanel> {
         &self.center
-    }
-
-    pub fn intents_pane(&self) -> &Entity<IntentsPane> {
-        &self.intents
     }
 
     pub fn settings_pane(&self) -> &Entity<SettingsPane> {
@@ -1246,8 +1250,10 @@ impl Shell {
             .update(cx, |s, cx| s.observe_child_sections(on_notify.clone(), cx));
         let f1 = on_notify.clone();
         subs.push(cx.observe(&self.hold_button, move |_, _, _| f1()));
-        let f2 = on_notify.clone();
-        subs.push(cx.observe(&self.record_panel, move |_, _, _| f2()));
+        if let Some(record) = dock_pane_of(&self.dock_panes, RECORD_PANE) {
+            let f2 = on_notify.clone();
+            subs.push(record.observe(f2, cx));
+        }
         let f3 = on_notify;
         subs.push(cx.observe(&self.bottom_pane, move |_, _, _| f3()));
         subs
@@ -1379,16 +1385,10 @@ impl Shell {
     /// bright or muted by its own rule, a bright one bordered in the agent's
     /// colour.
     fn agent_tool_buttons(&self, native: Option<&NativeTheme>, cx: &App) -> Vec<AgentToolButton> {
-        let accent = active_agent_of(self.services.agents.read(cx))
-            .and_then(|agent| agent_colour(agent, native));
-        AgentTool::ALL
-            .into_iter()
-            .map(|tool| AgentToolButton {
-                entry: RailEntry::Agent(tool),
-                light: active_tool_light(tool, &self.services, cx),
-                accent,
-            })
-            .collect()
+        self.registry
+            .agent_tool_buttons()
+            .map(|buttons| buttons(native, cx))
+            .unwrap_or_default()
     }
 
     /// The rail's click: selecting the entry on screen closes its dock;
@@ -1425,7 +1425,7 @@ impl Shell {
     fn right_pane_has_focus(&self, window: &Window, cx: &App) -> bool {
         let dock = self.dock.read(cx);
         let panels = self.right_panels.iter().map(|(_, panel)| *panel);
-        let others = [self.tool_panel_id, self.record_panel_id];
+        let others = std::iter::once(self.tool_panel_id).chain(self.record_panel_id);
         panels.chain(others).any(|panel| {
             dock.panel(panel)
                 .is_some_and(|pane| pane.focus_handle(cx).contains_focused(window, cx))
@@ -1746,7 +1746,9 @@ impl Shell {
         self.services.chrome.update(cx, |chrome, cx| {
             chrome.set_right_view(RightView::Record, cx)
         });
-        let panel = self.record_panel_id;
+        let Some(panel) = self.record_panel_id else {
+            return;
+        };
         self.dock.update(cx, |area, cx| {
             area.select_panel(panel, window, cx);
             if !area.is_dock_open(DockPlacement::Right) {
@@ -1755,10 +1757,9 @@ impl Shell {
         });
         self.refit_right_dock(window, cx);
         if had_focus {
-            self.record_panel
-                .read(cx)
-                .focus_handle(cx)
-                .focus(window, cx);
+            if let Some(record) = dock_pane_of(&self.dock_panes, RECORD_PANE) {
+                record.panel.focus_handle(cx).focus(window, cx);
+            }
         }
     }
 
@@ -2087,6 +2088,49 @@ impl Shell {
         self.services
             .chrome
             .update(cx, |chrome, cx| chrome.set_right_dock_open(open, cx));
+    }
+}
+
+/// Makes the dock pane `id` the features registered and adds it to `made`.
+/// A pane the shell needs that no feature registered is a mistake: logged
+/// as an error, and a failure in a debug build.
+fn made_dock_pane(
+    registry: &Registry,
+    id: PaneId,
+    made: &mut Vec<(PaneId, DockPane)>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    match registry.dock_pane_view(id) {
+        Some(make) => made.push((id, make(window, cx))),
+        None => {
+            tracing::error!(pane = id.0, "no dock pane registered");
+            debug_assert!(false, "no dock pane registered: {}", id.0);
+        }
+    }
+}
+
+/// The dock pane `id` among `panes`.
+fn dock_pane_of(panes: &[(PaneId, DockPane)], id: PaneId) -> Option<&DockPane> {
+    panes
+        .iter()
+        .find(|(pane, _)| *pane == id)
+        .map(|(_, pane)| pane)
+}
+
+/// Logs as an error, and fails a debug build, each callback the shell calls
+/// that no feature registered.
+fn check_callbacks(registry: &Registry) {
+    let missing = [
+        ("open intent", registry.open_intent().is_none()),
+        (
+            "agent tool buttons",
+            registry.agent_tool_buttons().is_none(),
+        ),
+    ];
+    for (callback, _) in missing.iter().filter(|(_, missing)| *missing) {
+        tracing::error!(callback, "no callback registered");
+        debug_assert!(false, "no callback registered: {callback}");
     }
 }
 
