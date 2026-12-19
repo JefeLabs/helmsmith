@@ -77,7 +77,7 @@ use helmsmith_protocol::prompt_operation::{
     CapSetting, OperationOutcome, OperationScope, OperationTarget, PromptOperation,
 };
 
-use crate::chat_vm::{effort_item, program_effort_menu, program_model_menu};
+use crate::chat_vm::{program_effort_menu, program_model_menu};
 use crate::form_vm::Entry;
 use crate::model::{Action, Connection};
 use crate::operation_form_vm::{
@@ -90,6 +90,7 @@ use crate::operation_form_vm::{
 };
 use crate::operations::OperationsAction;
 use crate::operations_vm::{applies_to_text, outcome_text, scope_text};
+use crate::programs_vm::effort_item;
 use crate::sheet_vm::CLOSE_LABEL;
 use crate::shell_state::{ConnectionEvent, IntentsState, ShellDispatcher, ShellServices};
 use crate::theme_adapter::token_paint;

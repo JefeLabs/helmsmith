@@ -28,7 +28,6 @@ use serde::Deserialize as _;
 
 use crate::programs_vm::{program_text, ProgramWarning};
 
-pub(crate) use crate::programs_vm::effort_item;
 pub use crate::programs_vm::{effort_label, program_effort_menu, program_model_menu, Menu};
 
 /// The live reply before any of its text has come.

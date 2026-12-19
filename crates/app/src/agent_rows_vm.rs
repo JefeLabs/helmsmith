@@ -85,7 +85,7 @@ pub struct AgentRowVm {
     pub id: AgentId,
     pub name: String,
     /// What a compact marker shows:
-    /// [`agent_initial`](crate::view_models::agent_initial) of the name.
+    /// [`agent_initial`](crate::desktop_model::words::agent_initial) of the name.
     pub initial: String,
     pub state_label: &'static str,
     pub state_kind: StateKind,
@@ -110,7 +110,7 @@ pub struct AgentRowVm {
     /// held" or "<program> cannot run" while it is warned of.
     pub a11y_label: String,
     /// The marks the row draws after the name
-    /// ([`agent_marks`](crate::view_models::agent_marks)).
+    /// (`agent_marks`).
     pub marks: Vec<AgentMark>,
     /// The agent's intent's title as one clean line; `None` when the agent
     /// has no intent, the app does not have it, or its title is blank once
@@ -179,8 +179,7 @@ impl AgentMark {
 
 /// Whether New agent's chooser (the menu beside it) lists repository entries
 /// under each program, and in what order. New agent's own click makes its
-/// agent at once in [`new_agent_repo`](crate::view_models::new_agent_repo)
-/// ([`new_agent_click`](crate::view_models::new_agent_click)).
+/// agent at once in `new_agent_repo` (`new_agent_click`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NewAgentPlan {
     /// No repository yet: the chooser lists programs alone.
