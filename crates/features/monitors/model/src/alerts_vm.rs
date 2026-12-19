@@ -19,13 +19,14 @@ use helmsmith_protocol::monitor::{
     Alert, AlertLevel, Monitor, MonitorOrigin, MonitorState, MonitorTarget,
 };
 
-pub use crate::desktop_model::rail::level_token;
-use crate::desktop_model::times::{age_text, created_text};
-use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
+pub use helmsmith_desktop_model::rail::level_token;
+use helmsmith_desktop_model::times::{age_text, created_text};
+use helmsmith_desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
+use helmsmith_plugins_model::plugins_model::PluginsModel;
+use helmsmith_plugins_model::table_vm::{tone_token, Cell};
+use helmsmith_plugins_model::tools_vm::plugin_name;
+
 use crate::monitors::MonitorsModel;
-use crate::plugins_model::PluginsModel;
-use crate::table_vm::{tone_token, Cell};
-use crate::tools_vm::plugin_name;
 
 pub const ALERTS_LABEL: &str = "Alerts";
 pub const OPEN_ALERTS_HEADING: &str = "Open alerts";

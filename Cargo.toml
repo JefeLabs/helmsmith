@@ -36,6 +36,7 @@ members = [
     "crates/clients/desktop/theme",
     "crates/features/isolation/model",
     "crates/features/limits/model",
+    "crates/features/monitors/model",
     "crates/features/plugins/model",
     "crates/features/programs/model",
     "crates/features/repositories/model",
@@ -182,6 +183,7 @@ helmsmith-client = { path = "crates/client" }
 helmsmith-desktop-model = { path = "crates/clients/desktop/model" }
 helmsmith-isolation-model = { path = "crates/features/isolation/model" }
 helmsmith-limits-model = { path = "crates/features/limits/model" }
+helmsmith-monitors-model = { path = "crates/features/monitors/model" }
 helmsmith-plugins-model = { path = "crates/features/plugins/model" }
 helmsmith-programs-model = { path = "crates/features/programs/model" }
 helmsmith-repositories-model = { path = "crates/features/repositories/model" }

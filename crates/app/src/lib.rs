@@ -11,9 +11,6 @@
 pub mod agent_card_vm;
 pub mod agent_rows_vm;
 pub mod agent_tools_vm;
-pub mod alert_marks;
-pub mod alert_notice_vm;
-pub mod alerts_vm;
 pub mod app_lock;
 pub mod app_root;
 pub mod app_state;
@@ -28,8 +25,6 @@ pub mod intent_vm;
 pub mod layout_store;
 pub mod link;
 pub mod model;
-pub mod monitor_form_vm;
-pub mod monitors;
 pub mod notifier;
 pub mod on_alert_vm;
 pub mod operation_form_vm;
@@ -53,6 +48,9 @@ pub use helmsmith_desktop_model as desktop_model;
 pub use helmsmith_desktop_model::{check_vm, install_vm, persistence, workspace_vm, workspaces};
 pub use helmsmith_isolation_model::{isolation_vm, record_vm, sandbox_vm};
 pub use helmsmith_limits_model::limits_vm;
+pub use helmsmith_monitors_model::{
+    alert_marks, alert_notice_vm, alerts_vm, monitor_form_vm, monitors,
+};
 pub use helmsmith_plugins_model::{
     action_runs, action_runs_vm, actions_vm, detail_vm, fields_vm, filters_vm, form_vm,
     plugins_model, record_actions_vm, sheet_vm, table_vm, tools_vm,

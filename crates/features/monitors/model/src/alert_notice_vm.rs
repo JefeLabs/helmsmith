@@ -5,8 +5,8 @@
 
 use helmsmith_protocol::monitor::{Alert, AlertLevel, Monitor};
 
-use crate::desktop_model::notice::OsNotice;
-use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
+use helmsmith_desktop_model::notice::OsNotice;
+use helmsmith_desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
 
 /// The most notifications of their own one dispatch gives the operating system.
 pub const MAX_OS_NOTICES: usize = 3;

@@ -3,7 +3,7 @@
 //! A [`MonitorDraft`] is what a monitor is made from: the filter a table is
 //! saved from ([`draft_from_filter`]) or the person's monitor an edit starts
 //! from ([`draft_from_monitor`]). [`fields_for`] gives the form's boxes for a
-//! kind of monitor, [`form_values`](crate::form_vm::form_values) checks what
+//! kind of monitor, [`form_values`](helmsmith_plugins_model::form_vm::form_values) checks what
 //! the boxes hold, and [`new_monitor`] turns those values into what the daemon
 //! takes, or returns every problem, in the fields' order, and then nothing is
 //! sent. The target and the filter go as the draft has them, untouched.
@@ -25,9 +25,9 @@ use helmsmith_protocol::monitor::{
 use helmsmith_protocol::plugin::{FieldInfo, ViewInfo};
 use serde_json::{Map, Value};
 
-use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
-use crate::filters_vm::{chip_text, chips, condition_read};
-use crate::form_vm::{Choice, Entry, FieldKind, FormField, Problem};
+use helmsmith_desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
+use helmsmith_plugins_model::filters_vm::{chip_text, chips, condition_read};
+use helmsmith_plugins_model::form_vm::{Choice, Entry, FieldKind, FormField, Problem};
 
 /// The sheet's title when a table's filter is saved.
 pub const SAVE_AS_MONITOR_TITLE: &str = "Save this filter as a monitor";
