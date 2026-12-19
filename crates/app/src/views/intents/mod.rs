@@ -33,6 +33,7 @@ mod detail;
 mod list;
 mod repos;
 mod sections;
+pub(crate) mod tool_card;
 
 pub use actions::{
     IMPLEMENT_CANCEL_ID, IMPLEMENT_CONFIRM_ID, IMPLEMENT_DESCRIPTION_ID, IMPLEMENT_ID,

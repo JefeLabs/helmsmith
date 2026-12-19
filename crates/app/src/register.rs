@@ -68,6 +68,7 @@ use crate::views::changes::ChangesView;
 use crate::views::chat_panel::{chat_agent_in, ChatPanel};
 use crate::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEvent};
 use crate::views::hosts_watch::HostsWatch;
+use crate::views::intents::tool_card::fill_tool_card_slot;
 use crate::views::intents::{IntentsPane, Screen as IntentScreen};
 use crate::views::operation_buttons::alerts::fill_alert_slots;
 use crate::views::operation_buttons::record::fill_record_slot;
@@ -251,6 +252,7 @@ pub fn register_all(
     register_panes(registry, services);
     fill_alert_slots(registry, services, cx);
     fill_record_slot(registry, services, cx);
+    fill_tool_card_slot(registry, services);
     register_watches(registry, services, operations_watch, parts.notifier.clone());
     register_feedback(registry, services, parts.shell, parts.feedback);
 }
