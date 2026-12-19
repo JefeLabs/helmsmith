@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 use chrono::{DateTime, FixedOffset, Utc};
 use helmsmith_client::ClientError;
 use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, Repo};
-use helmsmith_protocol::ids::{IntentId, ItemId, RepoId};
+use helmsmith_protocol::ids::{IntentId, ItemId};
 use helmsmith_protocol::intent::{
     Answer, Content, Intent, IntentKind, IntentState, Item, ItemStatus, Phase, Question,
 };
@@ -15,18 +15,25 @@ use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::sign_ins::SignInsOverview;
 use helmsmith_protocol::text;
 
-use crate::limits_vm::{hold_for, hold_reason, LocalZone};
+use crate::desktop_model::markdown::{heading_of, stripped};
+use crate::desktop_model::times::LocalZone;
+use crate::desktop_model::words::{daemon_text, MAX_SHOWN_MESSAGE_CHARS};
+use crate::limits_vm::{hold_for, hold_reason};
 use crate::link::LinkError;
 use crate::model::{Connection, ShellModel};
 use crate::programs_vm::{program_status, program_warnings, waiting_text};
 use crate::sign_ins_vm::{intent_sign_in_hold, waiting_sign_in_text, where_of};
-use crate::tools_vm::MAX_SHOWN_MESSAGE_CHARS;
 use crate::view_models::{
-    agent_dot, capitalized, one_line, program_text, state_dot, state_kind, state_label,
-    warning_kind_in, DotFill, DotStyle, ProgramWarning, RowPrograms, StateKind,
-    DAEMON_UNREACHABLE_TEXT, FILE_UNREADABLE_TEXT, FOLDER_BUSY_TEXT, NOT_CONNECTED_TEXT,
+    agent_dot, one_line, program_text, state_dot, state_kind, state_label, warning_kind_in,
+    DotFill, DotStyle, ProgramWarning, RowPrograms, StateKind, NOT_CONNECTED_TEXT,
 };
 use crate::workspaces::RuntimeShape;
+
+pub use crate::desktop_model::choices::default_repo;
+pub use crate::desktop_model::links::body_link_opens;
+pub use crate::desktop_model::markdown::body_text;
+pub use crate::desktop_model::times::{age_text, created_text};
+pub use crate::desktop_model::words::intent_error_text;
 
 // ---- Kinds -------------------------------------------------------------------
 
@@ -169,11 +176,6 @@ impl IntentFilterChoice {
 
 /// How many characters a preview line keeps.
 const PREVIEW_CHARS: usize = 200;
-/// How many characters of a line [`stripped`] strips marks from: plenty for
-/// a [`PREVIEW_CHARS`] preview or the four lines of the agents list's card,
-/// and a bound on [`without_links`], which scans the rest of the line again
-/// for each `[` that opens no link.
-const STRIPPED_CHARS: usize = 2_000;
 
 /// The first heading and the first line of text of a Markdown body, as plain
 /// text for a card.
@@ -183,87 +185,10 @@ pub struct BodyPreview {
     pub line: Option<String>,
 }
 
-/// The heading text of `line` when it is a Markdown heading (one to six
-/// `#` and a space).
-fn heading_of(line: &str) -> Option<&str> {
-    let marks = line.chars().take_while(|c| *c == '#').count();
-    if !(1..=6).contains(&marks) {
-        return None;
-    }
-    line[marks..].strip_prefix(' ')
-}
-
-/// `[text](url)` becomes `text`.
-fn without_links(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(open) = rest.find('[') {
-        let after = &rest[open + 1..];
-        let link = after.find("](").and_then(|close| {
-            let url = &after[close + 2..];
-            url.find(')').map(|end| (close, close + 2 + end + 1))
-        });
-        match link {
-            Some((close, consumed)) => {
-                out.push_str(&rest[..open]);
-                out.push_str(&after[..close]);
-                rest = &after[consumed..];
-            }
-            None => {
-                out.push_str(&rest[..=open]);
-                rest = after;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 /// A line as plain text ([`stripped`]), cut to [`PREVIEW_CHARS`]
 /// characters.
 fn plain(line: &str) -> String {
     stripped(line).chars().take(PREVIEW_CHARS).collect()
-}
-
-/// A line without its marks: no list or quote marker, links reduced to their
-/// text, no emphasis or code marks, trimmed. Only its first
-/// [`STRIPPED_CHARS`] characters are read.
-fn stripped(line: &str) -> String {
-    let line = match line.char_indices().nth(STRIPPED_CHARS) {
-        Some((end, _)) => &line[..end],
-        None => line,
-    };
-    let line = line.trim();
-    let line = ["- ", "* ", "> "]
-        .iter()
-        .find_map(|marker| line.strip_prefix(marker))
-        .unwrap_or_else(|| {
-            let digits = line.chars().take_while(char::is_ascii_digit).count();
-            match line[digits..].strip_prefix(". ") {
-                Some(rest) if digits > 0 => rest,
-                _ => line,
-            }
-        });
-    let line = without_links(line)
-        .replace("**", "")
-        .replace("__", "")
-        .replace('`', "");
-    line.trim().to_owned()
-}
-
-/// A Markdown body as one line of plain text, for the agents list's card:
-/// its fence lines left out, each other line without its marks
-/// ([`stripped`], a heading's text without its `#`), the empty ones left
-/// out, joined by one space.
-pub(crate) fn plain_text(markdown: &str) -> String {
-    markdown
-        .split('\n')
-        .map(|line| line.strip_suffix('\r').unwrap_or(line))
-        .filter(|line| !line.trim_start().starts_with("```"))
-        .map(|line| stripped(heading_of(line).unwrap_or(line)))
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 pub fn body_preview(markdown: &str) -> BodyPreview {
@@ -293,26 +218,6 @@ pub fn body_preview(markdown: &str) -> BodyPreview {
     BodyPreview {
         heading: heading.filter(|text| !text.is_empty()),
         line,
-    }
-}
-
-// ---- Times -------------------------------------------------------------------
-
-/// When an intent was created, in the given zone: "Nov 26, 2026, 6:15 AM".
-pub fn created_text(at: DateTime<Utc>, offset: FixedOffset) -> String {
-    at.with_timezone(&offset)
-        .format("%b %-d, %Y, %-I:%M %p")
-        .to_string()
-}
-
-/// How long ago `since` was: "now", "5m", "4h" or "3d".
-pub fn age_text(since: DateTime<Utc>, now: DateTime<Utc>) -> String {
-    let seconds = (now - since).num_seconds();
-    match seconds {
-        s if s < 60 => "now".to_owned(),
-        s if s < 3600 => format!("{}m", s / 60),
-        s if s < 86_400 => format!("{}h", s / 3600),
-        s => format!("{}d", s / 86_400),
     }
 }
 
@@ -723,25 +628,6 @@ pub fn polish_failed_text(message: &str) -> String {
     format!("Polish failed: {kept}")
 }
 
-/// The body to show: the current behavior, or the seed text when that is
-/// blank.
-pub fn body_text(intent: &Intent) -> &str {
-    if intent.content.current_behavior.trim().is_empty() {
-        &intent.seed.text
-    } else {
-        &intent.content.current_behavior
-    }
-}
-
-/// Whether a link in an intent's body may open: only an absolute `http` or
-/// `https` URL (in any case) with a host. The body is model output, so a
-/// file, another app's scheme (or this one's), `javascript:`, `mailto:`, a
-/// relative path and anything unparsable open nothing.
-pub fn body_link_opens(url: &str) -> bool {
-    url::Url::parse(url)
-        .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
-}
-
 /// Whether the header (title, kind) can be edited: a draft that is not being
 /// polished, or a complete intent.
 pub fn header_editable(intent: &Intent) -> bool {
@@ -1021,41 +907,6 @@ pub fn shows_pull_request_url(url: &str) -> bool {
 
 // ---- Create and settings -----------------------------------------------------
 
-/// The repository the create screen starts with: `last_used` while it still
-/// exists, else the oldest.
-pub fn default_repo(repos: &[Repo], last_used: Option<RepoId>) -> Option<RepoId> {
-    last_used
-        .filter(|id| repos.iter().any(|repo| repo.id == *id))
-        .or_else(|| {
-            repos
-                .iter()
-                .min_by_key(|repo| repo.created_at)
-                .map(|r| r.id)
-        })
-}
-
-/// How many characters of a daemon's message a line shows.
-const MESSAGE_CHARS: usize = 300;
-/// What a failed command says when the daemon's answer has no sentence to
-/// show.
-const COULD_NOT_TEXT: &str = "The daemon could not do that.";
-
-/// What a failed intent command says, as one line: our sentence for a known
-/// code, else the daemon's message (cleaned onto one line as
-/// [`start_error_text`]'s is, first letter capitalized, at most 300
-/// characters, "…" when cut). An answer that was not the
-/// daemon's JSON (`http_<status>`: a proxy's page, a plain-text rejection)
-/// shows none of its body.
-pub fn intent_error_text(error: &LinkError) -> String {
-    match error {
-        LinkError::Client(ClientError::Api { code, .. }) => match intent_code_text(code) {
-            Some(text) => text.to_owned(),
-            None => daemon_text(error),
-        },
-        _ => daemon_text(error),
-    }
-}
-
 /// What a failed idea action ("Open pull request", "Create implementation
 /// intent") says: as [`intent_error_text`], except that the daemon's own
 /// sentence for `invalid_state` is shown ("the agent is still working",
@@ -1067,52 +918,6 @@ pub fn idea_action_error_text(error: &LinkError) -> String {
         }
         _ => intent_error_text(error),
     }
-}
-
-/// The daemon's message of `error` by [`intent_error_text`]'s rules, or our
-/// sentence for a failure that has none.
-fn daemon_text(error: &LinkError) -> String {
-    match error {
-        LinkError::NotConnected => NOT_CONNECTED_TEXT.to_owned(),
-        LinkError::Stopped => "The daemon link has stopped".to_owned(),
-        LinkError::Client(
-            ClientError::Timeout
-            | ClientError::Connect(_)
-            | ClientError::Transport(_)
-            | ClientError::Decode { .. }
-            | ClientError::ResponseTooLarge { .. }
-            | ClientError::WebSocket(_)
-            | ClientError::EventsHandshakeTooLarge
-            | ClientError::InvalidPathSegment,
-        ) => DAEMON_UNREACHABLE_TEXT.to_owned(),
-        LinkError::Client(ClientError::File { .. }) => FILE_UNREADABLE_TEXT.to_owned(),
-        LinkError::Client(ClientError::Api { code, message, .. }) => {
-            let line = text::line(message, MAX_SHOWN_MESSAGE_CHARS);
-            if code.starts_with("http_") || line.is_empty() {
-                return COULD_NOT_TEXT.to_owned();
-            }
-            let mut kept: String = line.chars().take(MESSAGE_CHARS).collect();
-            if kept.len() < line.len() {
-                kept.push('…');
-            }
-            capitalized(&kept)
-        }
-    }
-}
-
-/// Our sentence for a daemon error code an intent command can answer with.
-fn intent_code_text(code: &str) -> Option<&'static str> {
-    Some(match code {
-        "polishing" => "The intent is still being polished.",
-        "invalid_state" => "The intent changed, so this is no longer possible.",
-        "already_answered" => "That question is already answered.",
-        "dependency_cycle" => "Those intents would depend on each other.",
-        "dependency_cross_repo" => "A dependency must be in the same repository.",
-        "intent_not_found" => "That intent no longer exists.",
-        "repo_not_found" => "That repository no longer exists.",
-        "folder_busy" => FOLDER_BUSY_TEXT,
-        _ => return None,
-    })
 }
 
 /// The queue limits Agent defaults offers.

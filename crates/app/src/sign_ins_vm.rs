@@ -22,11 +22,13 @@ use helmsmith_protocol::sign_ins::{
     SignInState, SignInsOverview, TurnFound,
 };
 
-use crate::limits_vm::{moment_text, LocalZone};
+use crate::desktop_model::times::{moment_text, LocalZone};
+use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 use crate::link::AssignStep;
 use crate::secrets_vm::{StateTone, CHECKING_LABEL, COMMAND_BY_HAND_NOTE};
-use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 use crate::workspaces::{Place, Runtime};
+
+pub use crate::desktop_model::choices::kept_programs;
 
 /// The title of the popover and of the Settings section.
 pub const SIGN_INS_TITLE: &str = "Sign-ins";
@@ -384,22 +386,6 @@ pub fn try_again_offered(reason: SignInHoldReason) -> bool {
 /// The line of a program whose hold is being probed.
 pub fn probing_text(program: AgentProgram) -> String {
     format!("{} is being tried again with one intent.", program.name())
-}
-
-/// The programs whose agents rows have the choice `secrets`: the ones whose
-/// removal of a variable holds the program.
-pub fn kept_programs(overview: &SignInsOverview) -> Vec<AgentProgram> {
-    overview
-        .sign_ins
-        .iter()
-        .filter(|row| row.kind == SignInKind::Agents)
-        .filter_map(|row| {
-            let agents = row.agents.as_ref()?;
-            (agents.choice == SignInChoice::Secrets)
-                .then_some(row.program)
-                .flatten()
-        })
-        .collect()
 }
 
 /// Which button an agents row draws to choose its sign-in.

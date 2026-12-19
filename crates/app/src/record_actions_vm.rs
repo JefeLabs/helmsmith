@@ -48,9 +48,11 @@ use helmsmith_protocol::intent::Intent;
 use helmsmith_protocol::plugin::{FieldInfo, RecordLinks, ResourceItem};
 use serde_json::Value;
 
-use crate::intent_vm::{default_repo, intent_error_text};
+use crate::desktop_model::choices::default_repo;
+use crate::desktop_model::words::{
+    intent_error_text, shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS,
+};
 use crate::link::LinkError;
-use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::repo_title;
 
 /// The button of [`HostAction::CreateIntent`]. It ends with "…" because it

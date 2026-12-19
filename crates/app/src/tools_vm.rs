@@ -18,7 +18,6 @@
 
 use gpui_kit::ElementId;
 use helmsmith_protocol::plugin::{PluginState, ResourceStatus, ToolInfo};
-use helmsmith_protocol::text;
 
 use crate::alert_marks::{alert_marks, level_token, AlertMark};
 use crate::model::ShellModel;
@@ -26,12 +25,8 @@ use crate::monitors::MonitorsModel;
 use crate::plugins_model::PluginsModel;
 use crate::tool_icons::{IconCache, ToolIcon};
 
-/// The most characters of a tool's label or a plugin's name shown: the
-/// daemon's own limit on a manifest's labels.
-pub const MAX_SHOWN_LABEL_CHARS: usize = 128;
-/// The most characters of a plugin's message or a resource's last error
-/// shown.
-pub const MAX_SHOWN_MESSAGE_CHARS: usize = 1024;
+pub(crate) use crate::desktop_model::words::shown_text;
+pub use crate::desktop_model::words::{MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 
 /// Where a tool's view opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,13 +260,4 @@ pub fn tool_button_id(id: &str) -> ElementId {
 /// prefix is not `rail-tool-`, so no tool's id makes it a button's.
 pub fn tool_dot_id(id: &str) -> ElementId {
     ElementId::Name(format!("rail-dot-{id}").into())
-}
-
-/// `text` as the app shows what a plugin says: the plugin contract's
-/// [`line`](helmsmith_protocol::text::line), with each
-/// [`hidden`](helmsmith_protocol::text::hidden) character a space, the spaces
-/// of each run made one, trimmed, and cut to `max` characters, the last of
-/// them an ellipsis when cut. It reads no further into `text` than it keeps.
-pub(crate) fn shown_text(text: &str, max: usize) -> String {
-    text::line(text, max)
 }

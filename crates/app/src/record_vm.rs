@@ -12,7 +12,7 @@ use helmsmith_protocol::sandbox::{
 };
 use serde_json::Value;
 
-use crate::intent_vm::created_text;
+use crate::desktop_model::times::created_text;
 use crate::sandbox_vm::records_text;
 
 /// The sheet's filter that keeps the denied entries only.

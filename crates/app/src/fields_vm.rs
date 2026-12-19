@@ -20,8 +20,8 @@ use helmsmith_protocol::overrides::{
 };
 use helmsmith_protocol::plugin::{FieldInfo, Vocabulary};
 
+use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 use crate::form_vm::{Choice, FieldKind, FormField, Problem};
-use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 
 /// The button in a tool view's heading that opens the sheet.
 pub const EDIT_FIELDS_LABEL: &str = "Edit fields…";

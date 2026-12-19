@@ -8,7 +8,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, FixedOffset, NaiveTime, Utc};
+use chrono::{DateTime, Utc};
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::ids::RepoId;
 use helmsmith_protocol::intent::IntentState;
@@ -16,7 +16,7 @@ use helmsmith_protocol::limits::{
     Hold, Limits, LimitsStatus, MachineStatus, PeriodUsage, PlanStatus, PlanWindow, GIB,
 };
 
-use crate::intent_vm::age_text;
+use crate::desktop_model::times::age_text;
 use crate::model::{Connection, ShellModel};
 use crate::programs_vm::{
     self, git_info_line, program_notes, program_status, queue_held_program_text,
@@ -24,6 +24,8 @@ use crate::programs_vm::{
 };
 use crate::sign_ins_vm::{intent_sign_in_hold, queue_held_sign_in_text};
 use crate::view_models::capitalized;
+
+pub use crate::desktop_model::times::{at_text, moment_text, LocalZone};
 
 // ---- Settings ----------------------------------------------------------------
 
@@ -322,73 +324,6 @@ fn runs_text(runs: u64) -> String {
         1 => "1 run".to_owned(),
         n => format!("{n} runs"),
     }
-}
-
-// ---- Times -------------------------------------------------------------------
-
-/// The local time of an instant, in the zone the app shows times in: with
-/// the offset the zone has at that instant, so a time on the other side of
-/// a clock change reads its own hour. The app gives [`chrono::Local`]; a
-/// test gives a zone of its own, never the machine's.
-pub trait LocalZone {
-    fn local(&self, at: DateTime<Utc>) -> DateTime<FixedOffset>;
-}
-
-/// The machine's zone, with its clock changes.
-impl LocalZone for chrono::Local {
-    fn local(&self, at: DateTime<Utc>) -> DateTime<FixedOffset> {
-        at.with_timezone(self).fixed_offset()
-    }
-}
-
-/// A zone with one offset all year.
-impl LocalZone for FixedOffset {
-    fn local(&self, at: DateTime<Utc>) -> DateTime<FixedOffset> {
-        at.with_timezone(self)
-    }
-}
-
-/// `at` in `zone`: "12:40 PM" when it is still to come today
-/// ([`is_later_today`]); "Nov 30 at 12:00 AM" on any other day, and for a
-/// moment that has passed, also earlier today ("Nov 28 at 9:00 AM").
-pub fn moment_text(at: DateTime<Utc>, now: DateTime<Utc>, zone: &dyn LocalZone) -> String {
-    let local = zone.local(at);
-    let time = local.format("%-I:%M %p");
-    if is_later_today(at, now, zone) {
-        time.to_string()
-    } else {
-        format!("{} at {time}", local.format("%b %-d"))
-    }
-}
-
-/// "at 12:40 PM", or "on Nov 30 at 12:00 AM", as [`moment_text`] reads `at`.
-pub fn at_text(at: DateTime<Utc>, now: DateTime<Utc>, zone: &dyn LocalZone) -> String {
-    let preposition = if is_later_today(at, now, zone) {
-        "at"
-    } else {
-        "on"
-    };
-    format!("{preposition} {}", moment_text(at, now, zone))
-}
-
-/// Whether `at` is still to come today: not before `now`, and on the day
-/// `now` is on in `zone` or exactly the midnight that ends it.
-///
-/// A moment that has passed reads with its date. A queued intent's reason
-/// reads the last status the app has, also while it is not connected, so a
-/// hold's time can be past: a day budget read on Sunday morning that ended
-/// at the midnight that began Sunday must not read "at 12:00 AM", which says
-/// tonight.
-fn is_later_today(at: DateTime<Utc>, now: DateTime<Utc>, zone: &dyn LocalZone) -> bool {
-    if at < now {
-        return false;
-    }
-    let at = zone.local(at).naive_local();
-    let today = zone.local(now).date_naive();
-    at.date() == today
-        || today
-            .succ_opt()
-            .is_some_and(|tomorrow| at == tomorrow.and_time(NaiveTime::MIN))
 }
 
 /// When a plan reading was read: "read just now" under a minute, else

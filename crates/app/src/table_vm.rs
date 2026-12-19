@@ -29,8 +29,10 @@ use helmsmith_protocol::plugin::{
 use helmsmith_protocol::text::hidden;
 use serde_json::{Map, Value};
 
-use crate::intent_vm::age_text;
-use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
+use crate::desktop_model::times::age_text;
+use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
+
+pub use crate::desktop_model::links::{web_address, MAX_CELL_CHARS};
 
 /// The records a page asks for.
 pub const PAGE_SIZE: u32 = 100;
@@ -38,11 +40,6 @@ pub const PAGE_SIZE: u32 = 100;
 pub const MAX_ROWS: usize = 2_000;
 /// The most children an expanded row asks for and holds: one page.
 pub const CHILDREN_LIMIT: u32 = 200;
-/// The most characters of a value a cell shows. It is past the 1024 bytes
-/// the daemon indexes, so a value too long to sort or filter by still reads
-/// as itself, and bounded so a long body is never laid out whole on one line.
-/// The detail shows the whole value.
-pub const MAX_CELL_CHARS: usize = 4_096;
 /// The most tags a cell shows as chips; one more chip says how many are left
 /// out. The daemon indexes at most as many.
 pub const MAX_CHIPS: usize = 50;
@@ -572,46 +569,6 @@ pub fn cell_link(item: &ResourceItem, column: &ColumnVm) -> Option<String> {
         key => item.fields.get(key)?.as_str()?,
     };
     web_address(text)
-}
-
-/// The address a link cell opens, which is `text` itself: what opens is the
-/// very string the cell shows, and `web_address` returns nothing else.
-///
-/// `text` comes from a plugin, so it opens only when it is an absolute
-/// `http://` or `https://` address (in any case) with a host and without a
-/// user or a password, shown in a cell exactly as it is (at most
-/// [`MAX_CELL_CHARS`], no space, control, line break or bidirectional mark),
-/// without a backslash (which the parser would read as a slash), and whose
-/// authority the URL parser reads as written, ignoring ASCII case. That last
-/// rule refuses every host the parser would turn into another one before
-/// opening it: a look-alike letter it would write in punycode, an encoded or
-/// ideographic dot, a missing host it would take from the path, a number it
-/// would read as an address, and a default or empty port it would drop. A
-/// host the plugin writes in punycode itself is read as written, so it
-/// opens. `javascript:`, `file:`, `data:`, any other scheme, a relative path
-/// and anything that does not parse open nothing.
-pub fn web_address(text: &str) -> Option<String> {
-    let (scheme, rest) = text.split_once("://")?;
-    let web_scheme = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
-    let shown_as_it_is = text.chars().count() <= MAX_CELL_CHARS
-        && !text.chars().any(|c| c.is_whitespace() || c == '\\')
-        && shown_text(text, MAX_CELL_CHARS) == text;
-    if !web_scheme || !shown_as_it_is {
-        return None;
-    }
-    let url = url::Url::parse(text).ok()?;
-    let host = url.host_str().filter(|host| !host.is_empty())?;
-    let read = match url.port() {
-        Some(port) => format!("{host}:{port}"),
-        None => host.to_owned(),
-    };
-    // What the authority is as written: up to the path, query or fragment.
-    let written = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let opens = matches!(url.scheme(), "http" | "https")
-        && url.username().is_empty()
-        && url.password().is_none()
-        && written.eq_ignore_ascii_case(&read);
-    opens.then(|| text.to_owned())
 }
 
 // ---- The table -----------------------------------------------------------------

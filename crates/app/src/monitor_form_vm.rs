@@ -25,9 +25,9 @@ use helmsmith_protocol::monitor::{
 use helmsmith_protocol::plugin::{FieldInfo, ViewInfo};
 use serde_json::{Map, Value};
 
+use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
 use crate::filters_vm::{chip_text, chips, condition_read};
 use crate::form_vm::{Choice, Entry, FieldKind, FormField, Problem};
-use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS};
 
 /// The sheet's title when a table's filter is saved.
 pub const SAVE_AS_MONITOR_TITLE: &str = "Save this filter as a monitor";

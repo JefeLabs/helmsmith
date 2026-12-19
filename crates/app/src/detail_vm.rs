@@ -48,9 +48,10 @@ use helmsmith_protocol::plugin::{FieldInfo, ResourceItem};
 use helmsmith_protocol::text::{hidden, keep_lines};
 use serde_json::{Map, Value};
 
-use crate::intent_vm::created_text;
-use crate::table_vm::{cell, cell_link, columns, Cell, CellKind, ColumnVm, MAX_CELL_CHARS};
-use crate::tools_vm::shown_text;
+use crate::desktop_model::links::MAX_CELL_CHARS;
+use crate::desktop_model::times::created_text;
+use crate::desktop_model::words::shown_text;
+use crate::table_vm::{cell, cell_link, columns, Cell, CellKind, ColumnVm};
 
 /// The most characters of a record's title shown: the daemon's own bound.
 pub const MAX_TITLE_CHARS: usize = 512;

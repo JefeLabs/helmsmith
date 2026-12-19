@@ -7,9 +7,11 @@ use std::time::Duration;
 use helmsmith_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
 use helmsmith_protocol::hosts::{RepoHost, RepoHostState};
 
+use crate::desktop_model::words::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::link::LinkError;
-use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::repo_error_text;
+
+pub use crate::desktop_model::words::git_hosts_line;
 
 /// The add form's choice of a clone of a hosted repository.
 pub const CLONE_CHOICE_LABEL: &str = "A clone of a hosted repository";
@@ -88,17 +90,6 @@ pub fn repo_host_line(host: &RepoHost) -> String {
         (Some(text), None) | (None, Some(text)) => text,
         (None, None) => String::new(),
     }
-}
-
-/// `Also given to git for <hosts>.` (joined with `, `), or `None` for none.
-#[must_use]
-pub fn git_hosts_line(hosts: &[String]) -> Option<String> {
-    let shown: Vec<String> = hosts
-        .iter()
-        .map(|host| shown_text(host, MAX_SHOWN_LABEL_CHARS))
-        .filter(|host| !host.is_empty())
-        .collect();
-    (!shown.is_empty()).then(|| format!("Also given to git for {}.", shown.join(", ")))
 }
 
 #[cfg(test)]

@@ -7,11 +7,11 @@ use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::intent::{AgentDefaults, Intent};
 use helmsmith_protocol::prompt_operation::OperationCall;
 
-use crate::call_vm::{records_text, started_automatically};
 use crate::chat_vm::run_settings;
-use crate::intent_vm::{body_text, plain_text};
+use crate::desktop_model::calls::{records_text, started_automatically};
+use crate::desktop_model::markdown::{body_text, plain_text};
+use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
 use crate::plugins_model::PluginsModel;
-use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS};
 use crate::view_models::{capitalized, state_kind, state_label};
 use crate::workspace_vm::clean_line;
 
@@ -37,7 +37,12 @@ pub fn operation_detail(call: &OperationCall, plugins: &PluginsModel) -> (&'stat
     let on = if call.record_count == 0 {
         String::new()
     } else {
-        format!(", on {}", records_text(call, plugins))
+        let records = records_text(call, |plugin, kind| {
+            plugins
+                .resource(plugin, kind)
+                .map(|resource| resource.label.clone())
+        });
+        format!(", on {records}")
     };
     let when = if started_automatically(call) {
         ", when an alert opened"

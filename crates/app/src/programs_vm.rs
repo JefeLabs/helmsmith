@@ -21,7 +21,7 @@ use helmsmith_protocol::program::{
 use helmsmith_protocol::sign_ins::{SignInKind, SignInsOverview};
 
 use crate::chat_vm::{program_effort_menu, program_model_menu, Menu};
-use crate::limits_vm::{at_text, moment_text, LocalZone};
+use crate::desktop_model::times::{at_text, moment_text, LocalZone};
 use crate::sign_ins_vm::{held_line, probing_text, Where, AGY_FAQ_TEXT};
 use crate::view_models::ProgramWarning;
 

@@ -18,7 +18,6 @@ use helmsmith_protocol::sandbox::{SandboxChoice, SandboxKind, SandboxState, Sand
 use helmsmith_theme::regions::RegionColors;
 use helmsmith_theme::state::{SidePaneText, ThemeChoice};
 use helmsmith_theme::tokens::{Appearance, SystemPair, TextScale, ThemeSet};
-use unicode_segmentation::UnicodeSegmentation as _;
 
 pub use crate::agent_rows_vm::{
     agent_dot, program_text, state_dot, state_kind, state_label, warning_kind_in, AgentMark,
@@ -27,12 +26,12 @@ pub use crate::agent_rows_vm::{
 pub use crate::desktop_model::banners::{
     connection_banner, BannerSeverity, BannerVm, DotFill, DotStyle, StateKind, SPLIT_BAND,
 };
-pub(crate) use crate::desktop_model::words::{capitalized, one_line};
 pub use crate::desktop_model::words::{
-    repo_error_text, repo_title, version_mismatch_text, DAEMON_UNREACHABLE_TEXT,
+    agent_initial, repo_error_text, repo_title, version_mismatch_text, DAEMON_UNREACHABLE_TEXT,
     FILE_UNREADABLE_TEXT, FOLDER_BUSY_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, NOT_INSTALLED_HINT,
     OLDER_HINT, REPO_ADD_FAILED_TEXT,
 };
+pub(crate) use crate::desktop_model::words::{capitalized, one_line};
 
 use crate::hosts_vm::repo_host_line;
 use crate::link::{LinkError, LinkFailure};
@@ -505,15 +504,6 @@ fn agent_label(
         label.push_str(title);
     }
     label
-}
-
-/// The first grapheme of `name` (after leading blanks), uppercased: "Mercury"
-/// and "mars" both give "M", an emoji stays whole. A blank name gives "?".
-pub fn agent_initial(name: &str) -> String {
-    name.trim_start()
-        .graphemes(true)
-        .next()
-        .map_or_else(|| "?".to_owned(), str::to_uppercase)
 }
 
 /// Decides what New agent's chooser lists. With several repositories the

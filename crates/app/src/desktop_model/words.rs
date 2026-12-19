@@ -4,6 +4,8 @@
 use std::path::Path;
 
 use helmsmith_client::ClientError;
+use helmsmith_protocol::text;
+use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::link_types::LinkError;
 
@@ -164,4 +166,108 @@ pub(crate) fn capitalized(text: &str) -> String {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => String::new(),
     }
+}
+
+/// The most characters of a tool's label or a plugin's name shown: the
+/// daemon's own limit on a manifest's labels.
+pub const MAX_SHOWN_LABEL_CHARS: usize = 128;
+/// The most characters of a plugin's message or a resource's last error
+/// shown.
+pub const MAX_SHOWN_MESSAGE_CHARS: usize = 1024;
+
+/// `text` as the app shows what a plugin says: the plugin contract's
+/// [`line`](helmsmith_protocol::text::line), with each
+/// [`hidden`](helmsmith_protocol::text::hidden) character a space, the spaces
+/// of each run made one, trimmed, and cut to `max` characters, the last of
+/// them an ellipsis when cut. It reads no further into `text` than it keeps.
+pub(crate) fn shown_text(text: &str, max: usize) -> String {
+    text::line(text, max)
+}
+
+/// `Also given to git for <hosts>.` (joined with `, `), or `None` for none.
+#[must_use]
+pub fn git_hosts_line(hosts: &[String]) -> Option<String> {
+    let shown: Vec<String> = hosts
+        .iter()
+        .map(|host| shown_text(host, MAX_SHOWN_LABEL_CHARS))
+        .filter(|host| !host.is_empty())
+        .collect();
+    (!shown.is_empty()).then(|| format!("Also given to git for {}.", shown.join(", ")))
+}
+
+/// How many characters of a daemon's message a line shows.
+const MESSAGE_CHARS: usize = 300;
+/// What a failed command says when the daemon's answer has no sentence to
+/// show.
+const COULD_NOT_TEXT: &str = "The daemon could not do that.";
+
+/// What a failed intent command says, as one line: our sentence for a known
+/// code, else the daemon's message (cleaned onto one line as
+/// [`start_error_text`](crate::intent_vm::start_error_text)'s is, first
+/// letter capitalized, at most 300 characters, "…" when cut). An answer that
+/// was not the daemon's JSON (`http_<status>`: a proxy's page, a plain-text
+/// rejection) shows none of its body.
+pub fn intent_error_text(error: &LinkError) -> String {
+    match error {
+        LinkError::Client(ClientError::Api { code, .. }) => match intent_code_text(code) {
+            Some(text) => text.to_owned(),
+            None => daemon_text(error),
+        },
+        _ => daemon_text(error),
+    }
+}
+
+/// The daemon's message of `error` by [`intent_error_text`]'s rules, or our
+/// sentence for a failure that has none.
+pub(crate) fn daemon_text(error: &LinkError) -> String {
+    match error {
+        LinkError::NotConnected => NOT_CONNECTED_TEXT.to_owned(),
+        LinkError::Stopped => "The daemon link has stopped".to_owned(),
+        LinkError::Client(
+            ClientError::Timeout
+            | ClientError::Connect(_)
+            | ClientError::Transport(_)
+            | ClientError::Decode { .. }
+            | ClientError::ResponseTooLarge { .. }
+            | ClientError::WebSocket(_)
+            | ClientError::EventsHandshakeTooLarge
+            | ClientError::InvalidPathSegment,
+        ) => DAEMON_UNREACHABLE_TEXT.to_owned(),
+        LinkError::Client(ClientError::File { .. }) => FILE_UNREADABLE_TEXT.to_owned(),
+        LinkError::Client(ClientError::Api { code, message, .. }) => {
+            let line = text::line(message, MAX_SHOWN_MESSAGE_CHARS);
+            if code.starts_with("http_") || line.is_empty() {
+                return COULD_NOT_TEXT.to_owned();
+            }
+            let mut kept: String = line.chars().take(MESSAGE_CHARS).collect();
+            if kept.len() < line.len() {
+                kept.push('…');
+            }
+            capitalized(&kept)
+        }
+    }
+}
+
+/// Our sentence for a daemon error code an intent command can answer with.
+fn intent_code_text(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "polishing" => "The intent is still being polished.",
+        "invalid_state" => "The intent changed, so this is no longer possible.",
+        "already_answered" => "That question is already answered.",
+        "dependency_cycle" => "Those intents would depend on each other.",
+        "dependency_cross_repo" => "A dependency must be in the same repository.",
+        "intent_not_found" => "That intent no longer exists.",
+        "repo_not_found" => "That repository no longer exists.",
+        "folder_busy" => FOLDER_BUSY_TEXT,
+        _ => return None,
+    })
+}
+
+/// The first grapheme of `name` (after leading blanks), uppercased: "Mercury"
+/// and "mars" both give "M", an emoji stays whole. A blank name gives "?".
+pub fn agent_initial(name: &str) -> String {
+    name.trim_start()
+        .graphemes(true)
+        .next()
+        .map_or_else(|| "?".to_owned(), str::to_uppercase)
 }
