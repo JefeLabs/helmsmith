@@ -33,6 +33,7 @@ use crate::plugins::PluginManager;
 use crate::programs::{not_shown_to_polish, polishes};
 use crate::service::{default_place, AgentService, ServiceError};
 use crate::store::monitors::MonitorRows;
+use crate::store::operations::OperationRows;
 use crate::store::repos::RepoRows;
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;

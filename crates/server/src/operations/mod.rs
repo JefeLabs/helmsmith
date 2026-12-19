@@ -19,7 +19,8 @@ use helmsmith_protocol::prompt_operation::MAX_OPERATIONS;
 use crate::intents::IntentError;
 use crate::monitors::MonitorError;
 use crate::service::ServiceError;
-use crate::store::{StoreError, UNREADABLE_CALL, UNREADABLE_OPERATION};
+use crate::store::operations::{UNREADABLE_CALL, UNREADABLE_OPERATION};
+use crate::store::StoreError;
 
 pub use automatic::AutomaticRuns;
 pub use compose::{compose, record_text, Composed, RecordsFile, RecordsPlace};

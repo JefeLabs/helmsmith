@@ -37,6 +37,7 @@ use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::intents::IntentRows;
 use helmsmith_server::store::limits::{LimitRows, RunKind};
 use helmsmith_server::store::messages::{MessageRows, NewMessage};
+use helmsmith_server::store::operations::OperationRows;
 use helmsmith_server::store::program_holds::ProgramHoldRows;
 use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::Store;

@@ -36,7 +36,8 @@ use super::OperationError;
 use crate::monitors::AlertFollowUps;
 use crate::program_hold::hold_sentence;
 use crate::store::intents::IntentRows;
-use crate::store::{AutomaticInFlight, StoreError};
+use crate::store::operations::{AutomaticInFlight, OperationRows};
+use crate::store::StoreError;
 use crate::tasks::TaskScope;
 
 const NO_INTENTS: &str = "an automatic run of this operation makes no intent on this daemon; \

@@ -8,7 +8,7 @@ pub mod intents;
 pub mod limits;
 pub mod messages;
 pub mod monitors;
-mod operations;
+pub mod operations;
 pub mod plugins;
 pub mod program_holds;
 pub mod repos;
@@ -29,8 +29,6 @@ use sqlx::sqlite::{
 use sqlx::{Row, SqlitePool};
 
 pub use feedback::Submission;
-pub use operations::{AutomaticInFlight, SettledCalls, StoredOperation};
-pub(crate) use operations::{UNREADABLE_CALL, UNREADABLE_OPERATION};
 pub(crate) use settings::AGENT_DEFAULTS_KEY;
 
 #[derive(Debug, thiserror::Error)]

@@ -20,6 +20,7 @@ use crate::monitors::MonitorService;
 use crate::operations::{cap_range, CallAnswer, OperationError, OperationService};
 use crate::plugins::PluginManager;
 use crate::service::AgentService;
+use crate::store::operations::OperationRows;
 use crate::store::Store;
 use crate::tasks::TaskScope;
 

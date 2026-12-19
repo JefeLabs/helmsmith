@@ -35,6 +35,7 @@ use helmsmith_server::operations::{
 use helmsmith_server::paths::Paths;
 use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::monitors::AlertsQuery;
+use helmsmith_server::store::operations::OperationRows;
 use helmsmith_server::store::plugins::PluginRows;
 use helmsmith_server::store::{Store, StoreError};
 use operations_support::{

@@ -12,6 +12,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use helmsmith_protocol::ids::{AgentId, IntentId, OperationCallId, RepoId};
 use helmsmith_protocol::plugin::RecordRef;
@@ -253,9 +254,334 @@ where
     Ok(())
 }
 
-impl Store {
+/// The store's prompt-based operations, monitors' follow-ups and operation calls.
+#[async_trait]
+pub trait OperationRows {
     /// Warns that the stored operation `id` cannot be read and is left out,
     /// naming it by its id only, once while the store is open.
+    fn warn_unreadable_operation(&self, id: &str);
+
+    /// Warns that the follow-up of monitor `id` cannot be read and is left
+    /// out, by the monitor's id only, once while the store is open.
+    fn warn_unreadable_follow_up(&self, id: &str);
+
+    /// Whether to warn now that the follow-up of monitor `id` is left out of
+    /// a list: the first time while the store is open, for every service
+    /// over it.
+    fn first_left_out_follow_up(&self, id: &str) -> bool;
+
+    /// Warns that the call `id` cannot be read and is left out, by its id
+    /// only, once while the store is open.
+    fn warn_unreadable_call(&self, id: &str);
+
+    /// Stores a person's operation as `id`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure (an operation with this id
+    /// is stored already, for one), [`StoreError::Corrupt`] if it cannot be
+    /// written as JSON.
+    async fn insert_user_operation(
+        &self,
+        id: &str,
+        new: &NewPromptOperation,
+        at: DateTime<Utc>,
+    ) -> Result<(), StoreError>;
+
+    /// Replaces a person's operation and its `updated_at`; false when there
+    /// is no row of that id. A row that cannot be read is replaced like any
+    /// other here: the caller reads it first with [`Store::user_operation`],
+    /// which refuses it.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`] if
+    /// it cannot be written as JSON.
+    async fn update_user_operation(
+        &self,
+        id: &str,
+        new: &NewPromptOperation,
+        at: DateTime<Utc>,
+    ) -> Result<bool, StoreError>;
+
+    /// The person's operation stored as `id`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`]
+    /// for a row it cannot read, so no caller writes over it.
+    async fn user_operation(&self, id: &str) -> Result<Option<StoredOperation>, StoreError>;
+
+    /// Every person's operation, by `created_at`, then id. One whose row
+    /// cannot be read is left out and warned about by its id.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn user_operations(&self) -> Result<Vec<StoredOperation>, StoreError>;
+
+    /// How many operations are stored, readable or not.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn user_operation_count(&self) -> Result<usize, StoreError>;
+
+    /// Removes a person's operation, readable or not; false when there is no
+    /// row of that id.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn delete_user_operation(&self, id: &str) -> Result<bool, StoreError>;
+
+    /// Sets the operation monitor `monitor_id` runs when it alerts, and its
+    /// run cap, replacing what was there.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`] if
+    /// the cap cannot be written as JSON.
+    async fn set_follow_up(
+        &self,
+        monitor_id: &str,
+        on_alert: &OnAlert,
+        at: DateTime<Utc>,
+    ) -> Result<(), StoreError>;
+
+    /// Takes the follow-up off monitor `monitor_id`; false when it had none.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn remove_follow_up(&self, monitor_id: &str) -> Result<bool, StoreError>;
+
+    /// The follow-up of monitor `monitor_id`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`]
+    /// for a row it cannot read.
+    async fn follow_up(&self, monitor_id: &str) -> Result<Option<OnAlert>, StoreError>;
+
+    /// Every monitor's follow-up, by monitor id. One whose row cannot be read
+    /// is left out and warned about by its monitor's id.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn follow_ups(&self) -> Result<Vec<(String, OnAlert)>, StoreError>;
+
+    /// How many monitors run `operation_id`, readable rows or not: a
+    /// person's (a row in `monitors`), and a plugin's in `declared`, the
+    /// monitors the plugins' manifests declare. The follow-up of a plugin's
+    /// monitor no longer declared counts for nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure. A list of strings is
+    /// always written as JSON; were `declared` ever not, the failure is
+    /// [`StoreError::Corrupt`] with a sentence of its own, an internal error
+    /// that names no stored row.
+    async fn monitors_running(
+        &self,
+        operation_id: &str,
+        declared: &[String],
+    ) -> Result<u64, StoreError>;
+
+    /// Writes `call` and up to 2,000 of `records`, in one transaction. With
+    /// `automatic`, false (and nothing written) when an automatic call of the
+    /// same alert is there already. `automatic` is what the row records,
+    /// whatever `call.started_by` says.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure (a call with this id is
+    /// stored already, for one).
+    async fn insert_call(
+        &self,
+        call: &OperationCall,
+        records: &[RecordRef],
+        automatic: bool,
+    ) -> Result<bool, StoreError>;
+
+    /// Writes `call`'s state, agent, intent, counts, reason and `updated_at`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn update_call(&self, call: &OperationCall) -> Result<(), StoreError>;
+
+    /// [`Store::update_call`], and the call's records replaced by up to
+    /// 2,000 of `records`, in one transaction: a call composed again for
+    /// another place.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn update_call_with_records(
+        &self,
+        call: &OperationCall,
+        records: &[RecordRef],
+    ) -> Result<(), StoreError>;
+
+    /// Writes up to 2,000 of `records` for call `id` when it has none yet: an
+    /// automatic dataset call's, claimed before its run gathered them. A call
+    /// that has records keeps them.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure (no call of this id, for
+    /// one).
+    async fn set_call_records(
+        &self,
+        id: OperationCallId,
+        records: &[RecordRef],
+    ) -> Result<(), StoreError>;
+
+    /// The first [`MAX_CALL_RECORDS_SHOWN`] records of call `id`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn shown_records(&self, id: OperationCallId) -> Result<Vec<RecordRef>, StoreError>;
+
+    /// The call `id`, with the first 20 of its records.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`]
+    /// for a row it cannot read.
+    async fn call(&self, id: OperationCallId) -> Result<Option<OperationCall>, StoreError>;
+
+    /// The calls `q` asks for, newest first (`created_at DESC, rowid DESC`:
+    /// calls made at one instant list the last written first), `limit` held
+    /// to 1 to 200 (50 with none). A row that cannot be read is left out and
+    /// warned about by its id.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn calls(&self, q: &OperationCallsQuery) -> Result<Vec<OperationCall>, StoreError>;
+
+    /// Automatic calls made at or after `since` that are not `not_run`: of
+    /// `monitor_id`, or of every monitor for `None`. Calls still `starting`
+    /// and calls that `failed` count.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn automatic_runs_since(
+        &self,
+        monitor_id: Option<&str>,
+        since: DateTime<Utc>,
+    ) -> Result<u32, StoreError>;
+
+    /// Whether an automatic call of `operation_id` made at or after `since`,
+    /// not `not_run`, handed over `record` (through
+    /// `operation_call_records_item`).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn automatic_run_on_record(
+        &self,
+        operation_id: &str,
+        record: &RecordRef,
+        since: DateTime<Utc>,
+    ) -> Result<bool, StoreError>;
+
+    /// What automatic calls hold now: those still `starting`, by outcome; the
+    /// open agents of the `started` `chat` ones; the intents of the `started`
+    /// `intent` ones made at or after `since`. One read transaction, so a
+    /// call that moves from `starting` to `started` meanwhile is counted
+    /// once, never in neither.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn automatic_in_flight(
+        &self,
+        since: DateTime<Utc>,
+    ) -> Result<AutomaticInFlight, StoreError>;
+
+    /// The ids of `(call id, id)` pairs that read, and how many did not. A call
+    /// whose id cannot be read still holds a place, so a caller counts it as
+    /// one that has not started; it is warned about by the call's id, once.
+    fn readable_ids<T: FromStr>(&self, pairs: &[(String, String)]) -> (Vec<T>, u32);
+
+    /// The agents (open ones) and intents of the calls made on `record`,
+    /// newest first, at most `limit` of each.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn calls_on_record(
+        &self,
+        record: &RecordRef,
+        limit: u32,
+    ) -> Result<(Vec<AgentId>, Vec<IntentId>), StoreError>;
+
+    /// Every call still `starting`, by what its row names, in one
+    /// transaction, updated at `at`: an `intent` call that names no intent
+    /// first names the newest intent whose stored origin names the call (an
+    /// origin that is not JSON names none); then one whose agent's message
+    /// was recorded (a `user` message of that agent), or that names its
+    /// intent, becomes `started`; every other becomes `failed`, with
+    /// `intent_reason` for an `intent` call and `agent_reason` for a `chat`
+    /// one. No call is left `starting`. Then lists the open agents of every
+    /// call `failed` with `agent_reason`, at this start or an earlier one
+    /// (whose close failed or was cut short), but for an agent with a `user`
+    /// message since: a person uses it.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn settle_starting_calls(
+        &self,
+        agent_reason: &str,
+        intent_reason: &str,
+        at: DateTime<Utc>,
+    ) -> Result<SettledCalls, StoreError>;
+
+    /// The newest intent whose stored origin names the call `call` (an
+    /// origin that is not JSON names none), as a start's settling finds it.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`] for
+    /// an id it cannot read.
+    async fn intent_of_call(&self, call: OperationCallId) -> Result<Option<IntentId>, StoreError>;
+
+    /// Removes the calls made before `before` whose agent is closed or that
+    /// have none, with their records, never one still `starting`; how many.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn purge_operation_calls(&self, before: DateTime<Utc>) -> Result<u64, StoreError>;
+
+    /// The ids of the calls whose agent is closed or that have none and are
+    /// not `starting`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`] for
+    /// an id it cannot read.
+    async fn finished_call_ids(&self) -> Result<Vec<OperationCallId>, StoreError>;
+
+    /// The repository of this daemon's newest agent (closed ones included)
+    /// whose repository is still added.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`] for
+    /// an id it cannot read.
+    async fn last_used_repo(&self) -> Result<Option<RepoId>, StoreError>;
+}
+
+#[async_trait]
+impl OperationRows for Store {
     fn warn_unreadable_operation(&self, id: &str) {
         if self
             .unreadable_operations
@@ -265,9 +591,7 @@ impl Store {
         }
     }
 
-    /// Warns that the follow-up of monitor `id` cannot be read and is left
-    /// out, by the monitor's id only, once while the store is open.
-    pub(crate) fn warn_unreadable_follow_up(&self, id: &str) {
+    fn warn_unreadable_follow_up(&self, id: &str) {
         if self
             .unreadable_operations
             .first_sight(&format!("follow-up:{id}"))
@@ -276,16 +600,11 @@ impl Store {
         }
     }
 
-    /// Whether to warn now that the follow-up of monitor `id` is left out of
-    /// a list: the first time while the store is open, for every service
-    /// over it.
-    pub(crate) fn first_left_out_follow_up(&self, id: &str) -> bool {
+    fn first_left_out_follow_up(&self, id: &str) -> bool {
         self.unreadable_operations
             .first_sight(&format!("left-out:{id}"))
     }
 
-    /// Warns that the call `id` cannot be read and is left out, by its id
-    /// only, once while the store is open.
     fn warn_unreadable_call(&self, id: &str) {
         if self
             .unreadable_operations
@@ -295,14 +614,7 @@ impl Store {
         }
     }
 
-    /// Stores a person's operation as `id`.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure (an operation with this id
-    /// is stored already, for one), [`StoreError::Corrupt`] if it cannot be
-    /// written as JSON.
-    pub async fn insert_user_operation(
+    async fn insert_user_operation(
         &self,
         id: &str,
         new: &NewPromptOperation,
@@ -322,16 +634,7 @@ impl Store {
         Ok(())
     }
 
-    /// Replaces a person's operation and its `updated_at`; false when there
-    /// is no row of that id. A row that cannot be read is replaced like any
-    /// other here: the caller reads it first with [`Store::user_operation`],
-    /// which refuses it.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`] if
-    /// it cannot be written as JSON.
-    pub async fn update_user_operation(
+    async fn update_user_operation(
         &self,
         id: &str,
         new: &NewPromptOperation,
@@ -348,13 +651,7 @@ impl Store {
         Ok(done.rows_affected() > 0)
     }
 
-    /// The person's operation stored as `id`.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`]
-    /// for a row it cannot read, so no caller writes over it.
-    pub async fn user_operation(&self, id: &str) -> Result<Option<StoredOperation>, StoreError> {
+    async fn user_operation(&self, id: &str) -> Result<Option<StoredOperation>, StoreError> {
         let row = sqlx::query(
             "SELECT id, spec_json, created_at, updated_at FROM prompt_operations WHERE id = ?",
         )
@@ -365,13 +662,7 @@ impl Store {
             .transpose()
     }
 
-    /// Every person's operation, by `created_at`, then id. One whose row
-    /// cannot be read is left out and warned about by its id.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn user_operations(&self) -> Result<Vec<StoredOperation>, StoreError> {
+    async fn user_operations(&self) -> Result<Vec<StoredOperation>, StoreError> {
         let rows = sqlx::query(
             "SELECT id, spec_json, created_at, updated_at FROM prompt_operations \
              ORDER BY created_at, id",
@@ -392,25 +683,14 @@ impl Store {
             .collect())
     }
 
-    /// How many operations are stored, readable or not.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn user_operation_count(&self) -> Result<usize, StoreError> {
+    async fn user_operation_count(&self) -> Result<usize, StoreError> {
         let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM prompt_operations")
             .fetch_one(self.state.reader())
             .await?;
         Ok(usize::try_from(n).unwrap_or(0))
     }
 
-    /// Removes a person's operation, readable or not; false when there is no
-    /// row of that id.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn delete_user_operation(&self, id: &str) -> Result<bool, StoreError> {
+    async fn delete_user_operation(&self, id: &str) -> Result<bool, StoreError> {
         let done = sqlx::query("DELETE FROM prompt_operations WHERE id = ?")
             .bind(id)
             .execute(self.state.writer())
@@ -418,14 +698,7 @@ impl Store {
         Ok(done.rows_affected() > 0)
     }
 
-    /// Sets the operation monitor `monitor_id` runs when it alerts, and its
-    /// run cap, replacing what was there.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`] if
-    /// the cap cannot be written as JSON.
-    pub async fn set_follow_up(
+    async fn set_follow_up(
         &self,
         monitor_id: &str,
         on_alert: &OnAlert,
@@ -448,12 +721,7 @@ impl Store {
         Ok(())
     }
 
-    /// Takes the follow-up off monitor `monitor_id`; false when it had none.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn remove_follow_up(&self, monitor_id: &str) -> Result<bool, StoreError> {
+    async fn remove_follow_up(&self, monitor_id: &str) -> Result<bool, StoreError> {
         let done = sqlx::query("DELETE FROM monitor_follow_ups WHERE monitor_id = ?")
             .bind(monitor_id)
             .execute(self.state.writer())
@@ -461,13 +729,7 @@ impl Store {
         Ok(done.rows_affected() > 0)
     }
 
-    /// The follow-up of monitor `monitor_id`.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`]
-    /// for a row it cannot read.
-    pub async fn follow_up(&self, monitor_id: &str) -> Result<Option<OnAlert>, StoreError> {
+    async fn follow_up(&self, monitor_id: &str) -> Result<Option<OnAlert>, StoreError> {
         let row = sqlx::query(
             "SELECT monitor_id, operation_id, run_cap_json FROM monitor_follow_ups \
              WHERE monitor_id = ?",
@@ -483,13 +745,7 @@ impl Store {
         .transpose()
     }
 
-    /// Every monitor's follow-up, by monitor id. One whose row cannot be read
-    /// is left out and warned about by its monitor's id.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn follow_ups(&self) -> Result<Vec<(String, OnAlert)>, StoreError> {
+    async fn follow_ups(&self) -> Result<Vec<(String, OnAlert)>, StoreError> {
         let rows = sqlx::query(
             "SELECT monitor_id, operation_id, run_cap_json FROM monitor_follow_ups \
              ORDER BY monitor_id",
@@ -510,18 +766,7 @@ impl Store {
             .collect())
     }
 
-    /// How many monitors run `operation_id`, readable rows or not: a
-    /// person's (a row in `monitors`), and a plugin's in `declared`, the
-    /// monitors the plugins' manifests declare. The follow-up of a plugin's
-    /// monitor no longer declared counts for nothing.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure. A list of strings is
-    /// always written as JSON; were `declared` ever not, the failure is
-    /// [`StoreError::Corrupt`] with a sentence of its own, an internal error
-    /// that names no stored row.
-    pub async fn monitors_running(
+    async fn monitors_running(
         &self,
         operation_id: &str,
         declared: &[String],
@@ -540,16 +785,7 @@ impl Store {
         Ok(u64::try_from(n).unwrap_or(0))
     }
 
-    /// Writes `call` and up to 2,000 of `records`, in one transaction. With
-    /// `automatic`, false (and nothing written) when an automatic call of the
-    /// same alert is there already. `automatic` is what the row records,
-    /// whatever `call.started_by` says.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure (a call with this id is
-    /// stored already, for one).
-    pub async fn insert_call(
+    async fn insert_call(
         &self,
         call: &OperationCall,
         records: &[RecordRef],
@@ -613,23 +849,11 @@ impl Store {
         Ok(true)
     }
 
-    /// Writes `call`'s state, agent, intent, counts, reason and `updated_at`.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn update_call(&self, call: &OperationCall) -> Result<(), StoreError> {
+    async fn update_call(&self, call: &OperationCall) -> Result<(), StoreError> {
         write_call(self.state.writer(), call).await
     }
 
-    /// [`Store::update_call`], and the call's records replaced by up to
-    /// 2,000 of `records`, in one transaction: a call composed again for
-    /// another place.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn update_call_with_records(
+    async fn update_call_with_records(
         &self,
         call: &OperationCall,
         records: &[RecordRef],
@@ -645,15 +869,7 @@ impl Store {
         Ok(())
     }
 
-    /// Writes up to 2,000 of `records` for call `id` when it has none yet: an
-    /// automatic dataset call's, claimed before its run gathered them. A call
-    /// that has records keeps them.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure (no call of this id, for
-    /// one).
-    pub async fn set_call_records(
+    async fn set_call_records(
         &self,
         id: OperationCallId,
         records: &[RecordRef],
@@ -672,7 +888,6 @@ impl Store {
         Ok(())
     }
 
-    /// The first [`MAX_CALL_RECORDS_SHOWN`] records of call `id`.
     async fn shown_records(&self, id: OperationCallId) -> Result<Vec<RecordRef>, StoreError> {
         let rows = sqlx::query(
             "SELECT plugin_id, resource, item_id FROM operation_call_records \
@@ -693,13 +908,7 @@ impl Store {
             .collect()
     }
 
-    /// The call `id`, with the first 20 of its records.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`]
-    /// for a row it cannot read.
-    pub async fn call(&self, id: OperationCallId) -> Result<Option<OperationCall>, StoreError> {
+    async fn call(&self, id: OperationCallId) -> Result<Option<OperationCall>, StoreError> {
         let row = sqlx::query(select_call!("WHERE id = ?"))
             .bind(id.to_string())
             .fetch_optional(self.state.reader())
@@ -712,15 +921,7 @@ impl Store {
         Ok(Some(call))
     }
 
-    /// The calls `q` asks for, newest first (`created_at DESC, rowid DESC`:
-    /// calls made at one instant list the last written first), `limit` held
-    /// to 1 to 200 (50 with none). A row that cannot be read is left out and
-    /// warned about by its id.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn calls(&self, q: &OperationCallsQuery) -> Result<Vec<OperationCall>, StoreError> {
+    async fn calls(&self, q: &OperationCallsQuery) -> Result<Vec<OperationCall>, StoreError> {
         let limit = q
             .limit
             .unwrap_or(DEFAULT_CALLS_LISTED)
@@ -750,14 +951,7 @@ impl Store {
         Ok(calls)
     }
 
-    /// Automatic calls made at or after `since` that are not `not_run`: of
-    /// `monitor_id`, or of every monitor for `None`. Calls still `starting`
-    /// and calls that `failed` count.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn automatic_runs_since(
+    async fn automatic_runs_since(
         &self,
         monitor_id: Option<&str>,
         since: DateTime<Utc>,
@@ -773,14 +967,7 @@ impl Store {
         Ok(count_of(n))
     }
 
-    /// Whether an automatic call of `operation_id` made at or after `since`,
-    /// not `not_run`, handed over `record` (through
-    /// `operation_call_records_item`).
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn automatic_run_on_record(
+    async fn automatic_run_on_record(
         &self,
         operation_id: &str,
         record: &RecordRef,
@@ -803,16 +990,7 @@ impl Store {
         Ok(found)
     }
 
-    /// What automatic calls hold now: those still `starting`, by outcome; the
-    /// open agents of the `started` `chat` ones; the intents of the `started`
-    /// `intent` ones made at or after `since`. One read transaction, so a
-    /// call that moves from `starting` to `started` meanwhile is counted
-    /// once, never in neither.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn automatic_in_flight(
+    async fn automatic_in_flight(
         &self,
         since: DateTime<Utc>,
     ) -> Result<AutomaticInFlight, StoreError> {
@@ -856,9 +1034,6 @@ impl Store {
         })
     }
 
-    /// The ids of `(call id, id)` pairs that read, and how many did not. A call
-    /// whose id cannot be read still holds a place, so a caller counts it as
-    /// one that has not started; it is warned about by the call's id, once.
     fn readable_ids<T: FromStr>(&self, pairs: &[(String, String)]) -> (Vec<T>, u32) {
         let mut ids = Vec::with_capacity(pairs.len());
         let mut unread: u32 = 0;
@@ -879,13 +1054,7 @@ impl Store {
         (ids, unread)
     }
 
-    /// The agents (open ones) and intents of the calls made on `record`,
-    /// newest first, at most `limit` of each.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn calls_on_record(
+    async fn calls_on_record(
         &self,
         record: &RecordRef,
         limit: u32,
@@ -921,22 +1090,7 @@ impl Store {
         ))
     }
 
-    /// Every call still `starting`, by what its row names, in one
-    /// transaction, updated at `at`: an `intent` call that names no intent
-    /// first names the newest intent whose stored origin names the call (an
-    /// origin that is not JSON names none); then one whose agent's message
-    /// was recorded (a `user` message of that agent), or that names its
-    /// intent, becomes `started`; every other becomes `failed`, with
-    /// `intent_reason` for an `intent` call and `agent_reason` for a `chat`
-    /// one. No call is left `starting`. Then lists the open agents of every
-    /// call `failed` with `agent_reason`, at this start or an earlier one
-    /// (whose close failed or was cut short), but for an agent with a `user`
-    /// message since: a person uses it.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn settle_starting_calls(
+    async fn settle_starting_calls(
         &self,
         agent_reason: &str,
         intent_reason: &str,
@@ -991,17 +1145,7 @@ impl Store {
         })
     }
 
-    /// The newest intent whose stored origin names the call `call` (an
-    /// origin that is not JSON names none), as a start's settling finds it.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`] for
-    /// an id it cannot read.
-    pub async fn intent_of_call(
-        &self,
-        call: OperationCallId,
-    ) -> Result<Option<IntentId>, StoreError> {
+    async fn intent_of_call(&self, call: OperationCallId) -> Result<Option<IntentId>, StoreError> {
         let found: Option<String> = sqlx::query_scalar(newest_intent_naming!("?"))
             .bind(call.to_string())
             .fetch_optional(self.state.reader())
@@ -1009,13 +1153,7 @@ impl Store {
         found.as_deref().map(parse_id).transpose()
     }
 
-    /// Removes the calls made before `before` whose agent is closed or that
-    /// have none, with their records, never one still `starting`; how many.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn purge_operation_calls(&self, before: DateTime<Utc>) -> Result<u64, StoreError> {
+    async fn purge_operation_calls(&self, before: DateTime<Utc>) -> Result<u64, StoreError> {
         let done = sqlx::query(
             "DELETE FROM operation_calls WHERE created_at < ? AND state <> 'starting' \
              AND NOT EXISTS \
@@ -1027,14 +1165,7 @@ impl Store {
         Ok(done.rows_affected())
     }
 
-    /// The ids of the calls whose agent is closed or that have none and are
-    /// not `starting`.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`] for
-    /// an id it cannot read.
-    pub async fn finished_call_ids(&self) -> Result<Vec<OperationCallId>, StoreError> {
+    async fn finished_call_ids(&self) -> Result<Vec<OperationCallId>, StoreError> {
         let ids: Vec<String> = sqlx::query_scalar(
             "SELECT c.id FROM operation_calls c WHERE c.state <> 'starting' AND NOT EXISTS \
              (SELECT 1 FROM agents a WHERE a.id = c.agent_id AND a.closed_at IS NULL) \
@@ -1045,14 +1176,7 @@ impl Store {
         ids.iter().map(|id| parse_id(id)).collect()
     }
 
-    /// The repository of this daemon's newest agent (closed ones included)
-    /// whose repository is still added.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`] for
-    /// an id it cannot read.
-    pub async fn last_used_repo(&self) -> Result<Option<RepoId>, StoreError> {
+    async fn last_used_repo(&self) -> Result<Option<RepoId>, StoreError> {
         let id: Option<String> = sqlx::query_scalar(
             "SELECT a.repo_id FROM agents a JOIN repos r ON r.id = a.repo_id \
              ORDER BY a.created_at DESC, a.rowid DESC LIMIT 1",

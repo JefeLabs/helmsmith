@@ -71,6 +71,7 @@ use helmsmith_server::sandbox::SandboxAdapters;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, SecretsService};
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::monitors::{AlertsQuery, MonitorRows, StoredMonitor};
+use helmsmith_server::store::operations::OperationRows;
 use helmsmith_server::store::plugins::PluginRows;
 use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::Store;

@@ -37,6 +37,7 @@ use crate::repo_identity::source_repo_for;
 use crate::secrets::AgentEnv;
 use crate::service::{refusal_sentence, ServiceError, StartGate};
 use crate::store::agents::{AgentRows, AgentTurnSettings};
+use crate::store::operations::OperationRows;
 use crate::store::repos::RepoRows;
 use crate::store::StoreError;
 
