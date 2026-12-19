@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use helmsmith_protocol::agent::Repo;
 
+use crate::harness::TurnSettingsFile;
 use crate::store::UnitKey;
 
 /// A repository folder's last name, "repo" when its path has none.
@@ -344,6 +345,20 @@ pub fn ensure_private_real_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Makes `dir` and writes a turn's settings file there, `<dir>/<uuid>.json`
+/// (0600, its folder 0700), holding `{"permissions":{"deny":deny}}`. The file
+/// is removed when what this answers is dropped.
+///
+/// # Errors
+/// The folder or the file cannot be written.
+pub fn write_turn_settings(dir: &Path, deny: &[String]) -> io::Result<TurnSettingsFile> {
+    ensure_private_real_dir(dir)?;
+    let path = dir.join(format!("{}.json", uuid::Uuid::new_v4()));
+    let text = serde_json::json!({ "permissions": { "deny": deny } }).to_string();
+    write_private_file(&path, text.as_bytes())?;
+    Ok(TurnSettingsFile::adopt(path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -532,5 +547,38 @@ mod tests {
             std::fs::metadata(&fresh).unwrap().permissions().mode() & 0o777,
             0o700
         );
+    }
+
+    /// The permission bits of `path`.
+    #[cfg(unix)]
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_file_holds_the_rules_privately_and_goes_when_dropped() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("turn-settings");
+        let file =
+            write_turn_settings(&dir, &["Bash(rm*)".to_owned(), "Read(//w/x)".to_owned()]).unwrap();
+        let text = std::fs::read_to_string(file.path()).unwrap();
+        assert_eq!(
+            text,
+            r#"{"permissions":{"deny":["Bash(rm*)","Read(//w/x)"]}}"#
+        );
+        assert_eq!(mode(file.path()), 0o600);
+        assert_eq!(mode(&dir), 0o700);
+        let path = file.path().to_owned();
+        drop(file);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn the_file_prints_its_type_alone() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let file = write_turn_settings(&tmp.path().join("turn-settings"), &[]).unwrap();
+        assert_eq!(format!("{file:?}"), "TurnSettingsFile");
     }
 }

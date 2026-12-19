@@ -9,11 +9,11 @@ use helmsmith_protocol::agent::{AgentProgram, TurnMode};
 use helmsmith_protocol::limits::{PlanStatus, RateLimitReading, TurnUsage};
 use helmsmith_protocol::parts::ToolStatus;
 use helmsmith_server::harness::claude::ClaudeCodeHarness;
-use helmsmith_server::harness::turn_settings::TurnSettingsFile;
 use helmsmith_server::harness::{
     Harness, HarnessError, HarnessEvent, PartEvent, StructuredRequest, TurnCopies, TurnPlace,
     TurnRequest,
 };
+use helmsmith_server::paths::write_turn_settings;
 use helmsmith_server::secrets::AgentEnv;
 
 const FIXTURE: &str = concat!(
@@ -709,8 +709,7 @@ async fn a_turn_s_settings_file_outlives_claude() {
         ("FAKE_CLAUDE_TERM_FILE", asked.to_str().unwrap()),
     ]);
     let file =
-        TurnSettingsFile::write(&dir.path().join("turn-settings"), &["Bash(rm*)".to_owned()])
-            .unwrap();
+        write_turn_settings(&dir.path().join("turn-settings"), &["Bash(rm*)".to_owned()]).unwrap();
     let path = file.path().to_owned();
     let mut r = req(env.dir.path(), None);
     r.copies = TurnCopies {

@@ -6,7 +6,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -19,7 +19,6 @@ use helmsmith_protocol::parts::{EntryStatus, PlanEntry, PlanPart, ResourceLink, 
 use helmsmith_protocol::sandbox::SandboxKind;
 use helmsmith_protocol::secrets::SignInRules;
 
-use super::turn_settings;
 use crate::engine::container::{InFlight, Labels, Limits};
 use crate::sandbox::SandboxRun;
 use crate::secrets::AgentEnv;
@@ -65,7 +64,7 @@ pub struct TurnCopies {
     /// folder (the set's `worktree/`), so a file in any copy gets its link.
     pub links_from_set: bool,
     /// The settings file itself, handed to the program's run so it is removed after the program.
-    pub keep: Option<Arc<turn_settings::TurnSettingsFile>>,
+    pub keep: Option<Arc<TurnSettingsFile>>,
 }
 
 impl fmt::Debug for TurnCopies {
@@ -552,6 +551,53 @@ pub fn sandbox_program_unsupported(kind: SandboxKind, program: AgentProgram) -> 
         kind.label(),
         program.name()
     )
+}
+
+/// A turn's settings file: the deny rules gathered for one turn, in a private
+/// file Claude Code is given with `--settings`. Removed when dropped; a
+/// removal that fails is logged by its kind only. The kernel's
+/// `write_turn_settings` writes one.
+pub struct TurnSettingsFile {
+    path: PathBuf,
+}
+
+impl TurnSettingsFile {
+    /// Takes the file at `path` as a turn's settings file: it is removed when
+    /// this is dropped.
+    #[must_use]
+    pub fn adopt(path: PathBuf) -> TurnSettingsFile {
+        TurnSettingsFile { path }
+    }
+
+    /// Where the file is.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Two are the same file when their paths are.
+impl PartialEq for TurnSettingsFile {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path
+    }
+}
+
+impl Eq for TurnSettingsFile {}
+
+/// Its type's name only: never its path.
+impl std::fmt::Debug for TurnSettingsFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TurnSettingsFile")
+    }
+}
+
+impl Drop for TurnSettingsFile {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_file(&self.path) {
+            tracing::debug!("a turn's settings file was not removed: {:?}", e.kind());
+        }
+    }
 }
 
 /// The cell's value before anything was written.

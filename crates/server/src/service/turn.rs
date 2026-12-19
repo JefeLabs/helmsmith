@@ -9,8 +9,8 @@ use super::*;
 use crate::copy_settings::{gather_deny, Gathered, OtherCopy};
 use crate::events::DeltaItem;
 use crate::feedback::{readable_meta_repo, ReadMeta};
-use crate::harness::turn_settings::TurnSettingsFile;
 use crate::harness::{ProgramBinding, TurnCopies, TurnPlace};
+use crate::paths::write_turn_settings;
 use crate::programs::{ProgramService, Unusable};
 use crate::sandbox::docker_sandboxes::others::inside_clone;
 use crate::sandbox::SandboxTurnEnd;
@@ -768,7 +768,7 @@ impl AgentService {
             return Ok(Ok(copies));
         }
         let dir = self.inner.paths.turn_settings_dir();
-        match TurnSettingsFile::write(&dir, &gathered.deny) {
+        match write_turn_settings(&dir, &gathered.deny) {
             Ok(file) => {
                 copies.settings_file = Some(file.path().to_owned());
                 copies.keep = Some(Arc::new(file));
