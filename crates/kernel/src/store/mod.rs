@@ -1,6 +1,8 @@
 //! SQLite persistence for repos, agents, chat messages, intents, settings, plugin data, the
 //! usage runs reported, the plan's windows and plugin action runs.
 
+#[cfg(any(test, feature = "test-util"))]
+pub mod fixtures;
 pub mod settings;
 
 use std::collections::BTreeSet;

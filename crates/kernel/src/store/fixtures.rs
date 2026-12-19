@@ -15,13 +15,13 @@ use helmsmith_protocol::palette::palette;
 
 use super::parse_ts;
 
-pub(super) fn git(default_branch: &str) -> SourceControl {
+pub fn git(default_branch: &str) -> SourceControl {
     SourceControl::Git {
         default_branch: default_branch.into(),
     }
 }
 
-pub(super) fn repo(path: &str) -> Repo {
+pub fn repo(path: &str) -> Repo {
     Repo {
         id: RepoId::new(),
         path: path.into(),
@@ -30,7 +30,7 @@ pub(super) fn repo(path: &str) -> Repo {
     }
 }
 
-pub(super) fn agent(repo_id: RepoId, name: &str) -> Agent {
+pub fn agent(repo_id: RepoId, name: &str) -> Agent {
     Agent {
         id: AgentId::new(),
         name: name.into(),
@@ -58,7 +58,7 @@ pub(super) fn agent(repo_id: RepoId, name: &str) -> Agent {
 /// `agent` as the store reads it back: with the one working copy the store fills for an
 /// agent with no set, of `repo`, counted against `intent_base` (its intent's base branch),
 /// else the repository's default branch; no base for a plain repository.
-pub(crate) fn expected_copies(agent: &Agent, repo: &Repo, intent_base: Option<&str>) -> Agent {
+pub fn expected_copies(agent: &Agent, repo: &Repo, intent_base: Option<&str>) -> Agent {
     let base = repo
         .default_branch()
         .map(|default| intent_base.unwrap_or(default).to_owned());
@@ -73,7 +73,7 @@ pub(crate) fn expected_copies(agent: &Agent, repo: &Repo, intent_base: Option<&s
     }
 }
 
-pub(super) fn content(title: &str) -> Content {
+pub fn content(title: &str) -> Content {
     Content {
         title: title.into(),
         kind: IntentKind::Bug,
@@ -103,7 +103,7 @@ pub(super) fn content(title: &str) -> Content {
     }
 }
 
-pub(super) fn intent(repo_id: RepoId, slug: &str) -> Intent {
+pub fn intent(repo_id: RepoId, slug: &str) -> Intent {
     let now = Utc::now();
     Intent {
         id: IntentId::new(),
@@ -131,7 +131,7 @@ pub(super) fn intent(repo_id: RepoId, slug: &str) -> Intent {
     }
 }
 
-pub(super) fn version(i: &Intent, v: u32) -> IntentVersion {
+pub fn version(i: &Intent, v: u32) -> IntentVersion {
     IntentVersion {
         intent_id: i.id,
         version: v,
@@ -141,11 +141,11 @@ pub(super) fn version(i: &Intent, v: u32) -> IntentVersion {
     }
 }
 
-pub(super) fn t(s: &str) -> DateTime<Utc> {
-    parse_ts(s).unwrap()
+pub fn t(s: &str) -> DateTime<Utc> {
+    parse_ts(s).unwrap_or_else(|e| panic!("a test time {s:?} does not parse: {e}"))
 }
 
-pub(super) fn usage(input: u64, output: u64, cw: u64, cr: u64, cost: Option<f64>) -> TurnUsage {
+pub fn usage(input: u64, output: u64, cw: u64, cr: u64, cost: Option<f64>) -> TurnUsage {
     TurnUsage {
         input_tokens: input,
         output_tokens: output,

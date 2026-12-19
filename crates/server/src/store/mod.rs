@@ -17,6 +17,4 @@ pub mod working_copies;
 pub use helmsmith_kernel::store::*;
 
 #[cfg(test)]
-mod fixtures;
-#[cfg(test)]
 mod tests;
