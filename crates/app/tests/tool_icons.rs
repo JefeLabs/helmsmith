@@ -27,6 +27,7 @@ use gpui_kit::{Entity, TestAppContext, WindowHandle};
 use helmsmith_app::assets::AppAssets;
 use helmsmith_app::link::ToolCommands;
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::tool_icons::{IconCache, ToolIcon};
@@ -71,10 +72,10 @@ fn loaded(tools: Vec<ToolInfo>) -> Action {
     status.name = "Typed".into();
     status.icon = None;
     status.tools = tools.clone();
-    Action::PluginsLoaded {
+    Action::feature(PluginsAction::Loaded {
         plugins: vec![status],
         tools,
-    }
+    })
 }
 
 #[test]
@@ -152,7 +153,11 @@ fn a_file_icon_shows_the_generic_icon_and_its_bytes_are_never_asked_for(cx: &mut
     assert_eq!(icon_requests(&fake), 0, "at connect");
     dispatch(cx, &state, loaded(tools.clone()));
     assert_eq!(icon_requests(&fake), 0, "after PluginsLoaded");
-    dispatch(cx, &state, Action::ToolsLoaded(tools.clone()));
+    dispatch(
+        cx,
+        &state,
+        Action::feature(PluginsAction::ToolsLoaded(tools.clone())),
+    );
     assert_eq!(icon_requests(&fake), 0, "after ToolsLoaded");
     // A reconnect.
     dispatch(

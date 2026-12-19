@@ -38,7 +38,8 @@ use helmsmith_app::actions_vm::SELECTION_FULL_TEXT;
 use helmsmith_app::layout_store::BottomPaneLayout;
 use helmsmith_app::link::LinkError;
 use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::operations::OperationsRead;
+use helmsmith_app::operations::{OperationsAction, OperationsRead};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::{SelectedRecord, ShellServices, ShellState};
 use helmsmith_app::tools_vm::tool_button_id;
@@ -266,10 +267,10 @@ fn open(
     dispatch(
         cx,
         &opened,
-        Action::PluginsLoaded {
+        Action::feature(PluginsAction::Loaded {
             plugins: vec![plugin],
             tools,
-        },
+        }),
     );
     opened
 }
@@ -383,7 +384,12 @@ fn read_number(operations: Vec<PromptOperation>) -> OperationsRead {
 
 /// [`read_number`] as the action that loads it.
 fn read_of(operations: Vec<PromptOperation>) -> Action {
-    Action::OperationsRead(read_number(operations))
+    operations_read(read_number(operations))
+}
+
+/// `read` as the action that loads it.
+fn operations_read(read: OperationsRead) -> Action {
+    Action::feature(OperationsAction::Read(read))
 }
 
 fn own(id: &str, scope: OperationScope) -> PromptOperation {
@@ -571,7 +577,7 @@ fn a_refused_read_keeps_the_marks(cx: &mut TestAppContext) {
         failure: Some(STORE_SENTENCE.into()),
         ..read_number(Vec::new())
     };
-    dispatch(cx, &opened, Action::OperationsRead(refused));
+    dispatch(cx, &opened, operations_read(refused));
     assert!(
         !opened
             .services
@@ -1231,9 +1237,9 @@ fn new_prompt_based_operation_needs_the_plugins_known(cx: &mut TestAppContext) {
     // The plugins become unknown after the frame was drawn and before the press.
     with_window(cx, window, |window, cx| {
         let at = window.find(NEW_OPERATION_ID).bounds().center();
-        opened
-            .state
-            .update(cx, |state, cx| state.dispatch(Action::PluginsUnknown, cx));
+        opened.state.update(cx, |state, cx| {
+            state.dispatch(Action::feature(PluginsAction::Unknown), cx)
+        });
         press_at(window, at, cx);
     });
     frame(cx, window);
@@ -1287,7 +1293,7 @@ fn rescoped(id: &str, scope: OperationScope, number: u64) -> Action {
         .into_iter()
         .map(|op| if op.id == id { own(id, scope) } else { op })
         .collect();
-    Action::OperationsRead(OperationsRead {
+    operations_read(OperationsRead {
         number,
         ..read_number(operations)
     })
@@ -1315,7 +1321,7 @@ fn a_press_after_the_operation_went_does_nothing(cx: &mut TestAppContext) {
     dispatch(
         cx,
         &opened,
-        Action::OperationsRead(OperationsRead {
+        operations_read(OperationsRead {
             number: 51,
             ..read_number(vec![own("own-dataset", OperationScope::Dataset)])
         }),
@@ -1329,7 +1335,7 @@ fn a_press_after_the_operation_went_does_nothing(cx: &mut TestAppContext) {
         cx,
         &opened,
         button,
-        dispatching(&opened, Action::OperationsRead(read)),
+        dispatching(&opened, operations_read(read)),
     );
 }
 

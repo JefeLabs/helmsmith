@@ -30,8 +30,10 @@ use gpui_kit::{
     AppContext as _, ElementId, Entity, Focusable as _, InputEvent as _, Modifiers, MouseButton,
     MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext, WindowHandle,
 };
+use helmsmith_app::action_runs::ActionRunsAction;
 use helmsmith_app::actions_vm::SELECTION_FULL_TEXT;
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::{Clock, RightView, ShellState};
 use helmsmith_app::tools_vm::tool_button_id;
@@ -166,7 +168,11 @@ fn dispatch(cx: &mut TestAppContext, opened: &Opened, action: Action) {
 
 fn load(cx: &mut TestAppContext, opened: &Opened, plugins: Vec<PluginStatus>) {
     let tools = plugins.iter().flat_map(|p| p.tools.clone()).collect();
-    dispatch(cx, opened, Action::PluginsLoaded { plugins, tools });
+    dispatch(
+        cx,
+        opened,
+        Action::feature(PluginsAction::Loaded { plugins, tools }),
+    );
 }
 
 /// An issue of `octo-org/widgets`, id `i-<n>`.
@@ -421,10 +427,10 @@ fn a_press_after_the_marks_or_the_action_changed_starts_nothing(cx: &mut TestApp
         let tools = changed.tools.clone();
         opened.state.update(cx, |state, cx| {
             state.dispatch(
-                Action::PluginsLoaded {
+                Action::feature(PluginsAction::Loaded {
                     plugins: vec![changed],
                     tools,
-                },
+                }),
                 cx,
             )
         });
@@ -600,7 +606,7 @@ fn a_selection_with_an_open_run_starts_nothing_and_says_so(cx: &mut TestAppConte
     dispatch(
         cx,
         &opened,
-        Action::ActionRunsUpserted(vec![labels_run(1, "i-1", 1)]),
+        Action::feature(ActionRunsAction::Upserted(vec![labels_run(1, "i-1", 1)])),
     );
     click(cx, window, mark_id(0));
     click(cx, window, mark_id(1));

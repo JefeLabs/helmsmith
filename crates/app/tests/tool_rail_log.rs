@@ -19,6 +19,7 @@ use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, TestAppContext, WindowHandle};
 use helmsmith_app::model::Action;
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::tools_vm::tool_button_id;
 
@@ -84,10 +85,10 @@ fn the_log_names_no_tool_when_one_is_opened_from_the_rail(cx: &mut TestAppContex
     let status = github_status();
     state.update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![status.clone()],
                 tools: status.tools.clone(),
-            },
+            }),
             cx,
         )
     });

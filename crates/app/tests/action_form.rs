@@ -29,8 +29,10 @@ use gpui_kit::{
     AppContext as _, ElementId, Entity, InputEvent as _, Modifiers, MouseButton, MouseDownEvent,
     MouseUpEvent, Pixels, Point, TestAppContext, WindowHandle,
 };
+use helmsmith_app::action_runs::ActionRunsAction;
 use helmsmith_app::actions_vm::START_SILENT_TEXT;
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{Clock, ShellState};
 use helmsmith_app::tools_vm::tool_button_id;
@@ -216,10 +218,10 @@ fn shown(
     dispatch(
         cx,
         &opened,
-        Action::PluginsLoaded {
+        Action::feature(PluginsAction::Loaded {
             plugins: vec![plugin],
             tools,
-        },
+        }),
     );
     click(cx, opened.window, tool_button_id(tool));
     opened.tools.answer_items(Ok(page(items, None)));
@@ -525,7 +527,7 @@ fn an_open_run_of_the_action_opens_its_sheet_and_no_form(cx: &mut TestAppContext
     dispatch(
         cx,
         &opened,
-        Action::ActionRunsUpserted(vec![comment_run(1, RECORD)]),
+        Action::feature(ActionRunsAction::Upserted(vec![comment_run(1, RECORD)])),
     );
     click(cx, opened.window, record_action_id("comment"));
     assert!(drawn(cx, opened.window, RUN_SHEET_ID) && !drawn(cx, opened.window, ACTION_FORM_ID));

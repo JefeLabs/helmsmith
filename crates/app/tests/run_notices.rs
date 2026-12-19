@@ -29,7 +29,9 @@ use gpui_kit::base::Root;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
+use helmsmith_app::action_runs::ActionRunsAction;
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::{Clock, SelectedRecord, ShellState};
 use helmsmith_app::views::action_runs_watch::{more_done_id, run_notice_id};
@@ -284,7 +286,7 @@ fn news_waits_until_the_runs_are_known(cx: &mut TestAppContext) {
     // either: the news is made, but the model does not know its runs.
     opened.state.update(cx, |state, cx| {
         state.dispatch(event(1, ended.clone()), cx);
-        state.dispatch(Action::ActionRunsUnknown, cx);
+        state.dispatch(Action::feature(ActionRunsAction::Unknown), cx);
     });
     frame(cx, opened.window);
     assert_eq!(
@@ -293,10 +295,10 @@ fn news_waits_until_the_runs_are_known(cx: &mut TestAppContext) {
         "nothing is told while unknown"
     );
     // The runs are read again: the news is told, once.
-    let load = Action::ActionRunsLoaded {
+    let load = Action::feature(ActionRunsAction::Loaded {
         newest: vec![ended],
         awaiting: Vec::new(),
-    };
+    });
     dispatch(cx, &opened, load.clone());
     assert_eq!(
         text(cx, opened.window, run_notice_id(run_id(1))).as_deref(),
@@ -349,10 +351,10 @@ fn a_runs_notice_and_a_starts_notice_do_not_replace_each_other(cx: &mut TestAppC
     dispatch(
         cx,
         &opened,
-        Action::PluginsLoaded {
+        Action::feature(PluginsAction::Loaded {
             plugins: vec![status],
             tools,
-        },
+        }),
     );
     let record = SelectedRecord {
         tool_id: "github:issues".into(),

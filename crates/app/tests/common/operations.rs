@@ -14,9 +14,8 @@ use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use helmsmith_app::link::{LinkError, OperationCommands};
-use helmsmith_app::model::{Action, ShellModel};
 use helmsmith_app::operations::{OperationsModel, OperationsRead};
-use helmsmith_app::plugins_model::PluginsModel;
+use helmsmith_app::plugins_model::{PluginsAction, PluginsModel};
 use helmsmith_client::ClientError;
 use helmsmith_protocol::agent::{AgentProgram, Isolation, Repo};
 use helmsmith_protocol::ids::{OperationCallId, RepoId};
@@ -220,12 +219,12 @@ pub fn plugins_with_github() -> PluginsModel {
 
 /// The plugins as a model holds them once `plugins` are loaded, in that order.
 pub fn plugins_with(plugins: Vec<PluginStatus>) -> PluginsModel {
-    let mut model = ShellModel::new();
-    model.apply(Action::PluginsLoaded {
+    let mut model = PluginsModel::default();
+    model.apply(PluginsAction::Loaded {
         plugins,
         tools: Vec::new(),
     });
-    model.plugins().clone()
+    model
 }
 
 /// Agent defaults whose new agents use `program`, every other default as it

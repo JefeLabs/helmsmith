@@ -31,6 +31,7 @@ use gpui_kit::{Background, WindowHandle};
 use helmsmith_app::app_state::AppStateStore;
 use helmsmith_app::layout_store::{saved_dock, LayoutStore};
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::secrets_vm::{
     kept_sign_in_remove_text, origin_text, sign_in_line, RowTarget, AGENT_ENV_HELP, CHANGE_LABEL,
     CHECK_GOES_ON_TEXT, COMMAND_BY_HAND_NOTE, CONTAINER_GIT_CAPTION, CONTAINER_GIT_HELP,
@@ -1089,7 +1090,8 @@ fn open_settings_secrets_opens_the_closed_dock_on_the_section_and_asks_once(
     // secret open in the bottom pane.
     let plugins = vec![with_state(github_status(), needs_auth())];
     let tools = plugins.iter().flat_map(|p| p.tools.clone()).collect();
-    dispatch(cx, &opened, Action::PluginsLoaded { plugins, tools });
+    let loaded = PluginsAction::Loaded { plugins, tools };
+    dispatch(cx, &opened, Action::feature(loaded));
     rail(cx, &opened, RailEntry::Settings);
     assert!(!dock_open(cx, &opened));
     click(cx, opened.window, tool_button_id("github:issues"));

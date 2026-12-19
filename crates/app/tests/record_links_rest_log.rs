@@ -24,6 +24,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, TestAppContext, WindowHandle};
 use helmsmith_app::link::ToolCommands;
 use helmsmith_app::model::Action;
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{RightView, SelectedRecord};
 use helmsmith_app::views::rail::RailEntry;
@@ -123,10 +124,10 @@ fn an_agent_s_turn_while_the_pane_shows_something_else_starts_no_rest(cx: &mut T
     let status = github_status();
     state.update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![status.clone()],
                 tools: status.tools.clone(),
-            },
+            }),
             cx,
         )
     });

@@ -24,6 +24,7 @@ use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, TestAppContext, WindowHandle};
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::tools_vm::tool_button_id;
 use helmsmith_app::views::tool_table::TOOL_TRY_AGAIN_ID;
@@ -116,10 +117,10 @@ fn the_log_holds_counts_and_codes_and_nothing_a_plugin_or_service_wrote(cx: &mut
     let status = github_status();
     dispatch(
         cx,
-        Action::PluginsLoaded {
+        Action::feature(PluginsAction::Loaded {
             plugins: vec![status.clone()],
             tools: status.tools.clone(),
-        },
+        }),
     );
     click(cx, window, tool_button_id("github:issues"));
 
@@ -150,7 +151,7 @@ fn the_log_holds_counts_and_codes_and_nothing_a_plugin_or_service_wrote(cx: &mut
     {
         field.label = "Tags".into();
     }
-    dispatch(cx, Action::PluginFieldsRead(vec![read]));
+    dispatch(cx, Action::feature(PluginsAction::FieldsRead(vec![read])));
 
     // The read it started is never answered.
     cx.executor().advance_clock(Duration::from_secs(5));

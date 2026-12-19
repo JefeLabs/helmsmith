@@ -43,8 +43,10 @@ use gpui_kit::base::Root;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
+use helmsmith_app::action_runs::ActionRunsAction;
 use helmsmith_app::link::LinkError;
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::sheet_vm::SheetRuns;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{Clock, SelectedRecord, ShellState};
@@ -227,12 +229,15 @@ fn the_log_holds_nothing_of_a_run_but_its_ids_and_state(cx: &mut TestAppContext)
     let tools = Rc::new(FakeTools::default());
     let mut model = ShellModel::new();
     model.apply(Action::ConnectionChanged(Connection::Connected));
-    model.apply(Action::ActionRunsUpserted(vec![zebra(1), zebra(2)]));
     let clock: Clock = Rc::new(|| DateTime::parse_from_rfc3339("2026-11-29T12:00:00Z").unwrap());
     let (window, shell) = open_shell_options(
         cx,
         ShellOptions {
             model,
+            actions: vec![Action::feature(ActionRunsAction::Upserted(vec![
+                zebra(1),
+                zebra(2),
+            ]))],
             tool_commands: Some(tools.clone()),
             clock: Some(clock),
             command_timeout: Some(TIMEOUT),
@@ -353,10 +358,10 @@ fn the_log_holds_nothing_of_a_run_but_its_ids_and_state(cx: &mut TestAppContext)
         cx,
         window,
         &state,
-        Action::PluginsLoaded {
+        Action::feature(PluginsAction::Loaded {
             plugins: vec![work],
             tools: tools_of_work,
-        },
+        }),
     );
     let record = SelectedRecord {
         tool_id: "work:efforts".into(),

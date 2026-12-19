@@ -5,45 +5,66 @@ mod common;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use common::action_runs::{
-    approved, at, batch_id, cancelled, conflict_awaiting, conflict_final, done, event, failed,
-    in_batch, local_command, proposed, refused, run_id, running, RUN_TIME,
+    approved, at, batch_id, cancelled, conflict_awaiting, conflict_final, done, failed, in_batch,
+    local_command, proposed, refused, run_id, running, updated, RUN_TIME,
 };
 use common::tools::github_status;
-use helmsmith_app::action_runs::NewsKind;
+use helmsmith_app::action_runs::{ActionRunsAction, ActionRunsModel, NewsKind};
 use helmsmith_app::action_runs_vm::{
     action_label, changes_button_label, changes_of_text, handed_over_text, notice, record_text,
-    run_notice, run_rows, said, says, RunNotice, RunStatus, DETAILS_LABEL, NO_RUNS_TEXT,
-    PLUGIN_TEXT, RESOURCE_TEXT, REVIEW_LABEL, RUNS_UNREAD_TEXT, SENTENCE_BREAK, SHOW_OLDER_LABEL,
+    run_notice, run_rows_for, said, says, RunNotice, RunRowVm, RunStatus, DETAILS_LABEL,
+    NO_RUNS_TEXT, PLUGIN_TEXT, RESOURCE_TEXT, REVIEW_LABEL, RUNS_UNREAD_TEXT, SENTENCE_BREAK,
+    SHOW_OLDER_LABEL,
 };
-use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_app::plugins_model::{PluginsAction, PluginsModel};
 use helmsmith_protocol::action::ActionRun;
 
 fn run_time() -> DateTime<Utc> {
     RUN_TIME.parse().unwrap()
 }
 
+/// The plugins and the runs, as the plugins' feature holds them.
+struct Held {
+    plugins: PluginsModel,
+    runs: ActionRunsModel,
+}
+
 /// A model holding the GitHub plugin and `runs`, as the load at connect
 /// leaves it.
-fn model_with(runs: Vec<ActionRun>) -> ShellModel {
-    let mut model = ShellModel::new();
+fn model_with(runs: Vec<ActionRun>) -> Held {
+    let mut plugins = PluginsModel::default();
     let status = github_status();
     let tools = status.tools.clone();
-    model.apply(Action::PluginsLoaded {
+    plugins.apply(PluginsAction::Loaded {
         plugins: vec![status],
         tools,
     });
-    model.apply(Action::ActionRunsLoaded {
+    Held {
+        plugins,
+        runs: listed(runs),
+    }
+}
+
+/// Runs `runs` as the newest listing, no plugin held.
+fn listed(runs: Vec<ActionRun>) -> ActionRunsModel {
+    let mut model = ActionRunsModel::default();
+    model.apply(ActionRunsAction::Loaded {
         newest: runs,
         awaiting: Vec::new(),
     });
     model
 }
 
+/// The rows of the runs `model` holds, newest proposal first.
+fn run_rows(model: &Held, now: DateTime<Utc>) -> Vec<RunRowVm> {
+    run_rows_for(&model.runs, &model.plugins, now)
+}
+
 /// The one piece of news `model` holds, as a notice.
-fn only_notice(model: &ShellModel) -> Option<RunNotice> {
-    let news = model.action_runs().news();
+fn only_notice(model: &Held) -> Option<RunNotice> {
+    let news = model.runs.news();
     assert_eq!(news.len(), 1, "{news:?}");
-    notice(&news[0], model.action_runs())
+    notice(&news[0], &model.runs)
 }
 
 #[test]
@@ -316,13 +337,9 @@ fn a_row_of_a_run_that_handed_something_over_says_so_whole() {
 fn a_run_of_a_plugin_the_model_does_not_hold_names_its_id() {
     let mut run = proposed(1, "i-1");
     run.plugin_id = "unknown-plugin".into();
-    let model = {
-        let mut model = ShellModel::new();
-        model.apply(Action::ActionRunsLoaded {
-            newest: vec![run],
-            awaiting: Vec::new(),
-        });
-        model
+    let model = Held {
+        plugins: PluginsModel::default(),
+        runs: listed(vec![run]),
     };
     assert_eq!(run_rows(&model, run_time())[0].plugin, "unknown-plugin");
 }
@@ -364,14 +381,11 @@ fn a_notice_is_made_for_an_ending_and_a_changed_plan_and_not_for_a_cancel_the_pe
     let start = |run: ActionRun| model_with(vec![run]);
 
     let mut model = start(running(approved(base.clone())));
-    model.apply(event(
+    model.runs.apply_event(&updated(failed(
+        running(approved(base.clone())),
+        "the service answered 500 to request 1 of 1",
         1,
-        failed(
-            running(approved(base.clone())),
-            "the service answered 500 to request 1 of 1",
-            1,
-        ),
-    ));
+    )));
     assert_eq!(
         only_notice(&model),
         Some(RunNotice {
@@ -382,23 +396,24 @@ fn a_notice_is_made_for_an_ending_and_a_changed_plan_and_not_for_a_cancel_the_pe
     );
 
     let mut model = start(approved(base.clone()));
-    model.apply(event(1, conflict_awaiting(approved(base.clone()))));
+    model
+        .runs
+        .apply_event(&updated(conflict_awaiting(approved(base.clone()))));
     let changed = only_notice(&model).unwrap();
     assert_eq!(changed.title, "Comment: the plan changed");
     assert!(changed.error);
 
     let mut model = start(base.clone());
-    model.apply(event(1, cancelled(base.clone(), None)));
+    model
+        .runs
+        .apply_event(&updated(cancelled(base.clone(), None)));
     assert_eq!(only_notice(&model), None);
 
     let mut model = start(base.clone());
-    model.apply(event(
-        1,
-        cancelled(
-            base.clone(),
-            Some("not approved within 24 hours; nothing was sent"),
-        ),
-    ));
+    model.runs.apply_event(&updated(cancelled(
+        base.clone(),
+        Some("not approved within 24 hours; nothing was sent"),
+    )));
     let expired = only_notice(&model).unwrap();
     assert_eq!(expired.title, "Comment was cancelled");
     assert_eq!(
@@ -452,10 +467,12 @@ fn each_ending_has_its_title_and_only_done_is_not_an_error() {
 #[test]
 fn a_notice_of_a_run_the_model_does_not_hold_is_none() {
     let mut model = model_with(vec![approved(proposed(1, "i-1"))]);
-    model.apply(event(1, conflict_awaiting(approved(proposed(1, "i-1")))));
-    let news = model.action_runs().news()[0];
-    model.apply(Action::ActionRunsUnknown);
-    assert_eq!(notice(&news, model.action_runs()), None);
+    model
+        .runs
+        .apply_event(&updated(conflict_awaiting(approved(proposed(1, "i-1")))));
+    let news = model.runs.news()[0];
+    model.runs.apply(ActionRunsAction::Unknown);
+    assert_eq!(notice(&news, &model.runs), None);
 }
 
 #[test]

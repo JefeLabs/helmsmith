@@ -29,6 +29,7 @@ use helmsmith_app::hosts_vm::{
     CLONE_ADDRESS_IN_FOLDER_TEXT, CLONE_RECORD_CHANGED_TEXT, CLONE_WAIT,
 };
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::record_actions_vm::CLONE_FOLDER_HELP;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{SelectedRecord, ShellState};
@@ -84,10 +85,10 @@ fn shown(cx: &mut TestAppContext, clone_url: &str) -> Opened {
     let tools = status.tools.clone();
     state.update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![status],
                 tools,
-            },
+            }),
             cx,
         )
     });

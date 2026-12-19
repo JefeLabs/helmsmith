@@ -18,14 +18,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use common::monitors::{
-    alert, alert_id, event, loaded_with, monitor, recovered, FakeMonitors, MonitorCall,
+    alert, alert_id, event, loaded_action, monitor, recovered, FakeMonitors, MonitorCall,
 };
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle};
 use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::monitors::MonitorsModel;
+use helmsmith_app::monitors::{MonitorsAction, MonitorsModel};
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::view_models::DAEMON_SILENT_TEXT;
@@ -285,7 +285,7 @@ fn a_stale_mark_reads_again_once(cx: &mut TestAppContext) {
     }
     let opened = open_with(cx, fake, ShellOptions::default());
     assert_eq!(opened.fake.sent().len(), 2);
-    dispatch(cx, &opened, Action::MonitorsStale);
+    dispatch(cx, &opened, Action::feature(MonitorsAction::Stale));
     assert_eq!(opened.fake.sent().len(), 2);
     advance(cx, &opened, REREAD_GAP);
     assert_eq!(opened.fake.sent().len(), 4);
@@ -298,7 +298,7 @@ fn a_stale_mark_reads_again_once(cx: &mut TestAppContext) {
         &opened,
         Action::ConnectionChanged(Connection::Reconnecting),
     );
-    dispatch(cx, &opened, Action::MonitorsStale);
+    dispatch(cx, &opened, Action::feature(MonitorsAction::Stale));
     advance(cx, &opened, REREAD_GAP * 2);
     assert_eq!(opened.fake.sent().len(), 4);
     opened.fake.answer_monitors(Ok(vec![monitor("m1")]));
@@ -401,7 +401,7 @@ fn a_dropped_connection_gives_the_reads_up_and_a_reconnect_reads_again(cx: &mut 
     let fake = Rc::new(FakeMonitors::default());
     fake.hold_answers();
     let options = ShellOptions {
-        model: loaded_with(vec![monitor("m0")], vec![alert(7, "m0")]),
+        actions: vec![loaded_action(vec![monitor("m0")], vec![alert(7, "m0")])],
         ..Default::default()
     };
     let opened = open_with(cx, fake, options);
@@ -481,7 +481,7 @@ fn a_drop_and_a_reconnect_add_no_read(cx: &mut TestAppContext) {
     fake.answer_open_alerts(Ok(vec![alert(1, "m1")]));
     let opened = open_with(cx, fake, ShellOptions::default());
     // A stale mark waits out the gap; the connection drops before it ends.
-    dispatch(cx, &opened, Action::MonitorsStale);
+    dispatch(cx, &opened, Action::feature(MonitorsAction::Stale));
     dispatch(
         cx,
         &opened,

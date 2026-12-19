@@ -44,7 +44,7 @@ use helmsmith_app::call_vm::{
     OPERATION_CHANGED_TEXT, OPERATION_GONE_TEXT, READ_AGAIN_TEXT,
 };
 use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::operations::OperationsRead;
+use helmsmith_app::operations::{OperationsAction, OperationsRead};
 use helmsmith_app::operations_vm::{records_target, CalledOn};
 use helmsmith_app::record_actions_vm::{
     AGENT_STARTED_TEXT, AGENT_STARTED_TITLE, INTENT_CREATED_TEXT, INTENT_CREATED_TITLE,
@@ -1196,7 +1196,7 @@ fn a_read_answered_after_a_drop_offers_no_start(cx: &mut TestAppContext) {
         calls: None,
         failure: None,
     };
-    dispatch(cx, &opened, Action::OperationsRead(read));
+    dispatch(cx, &opened, Action::feature(OperationsAction::Read(read)));
     assert!(opened.services.plugins.read_with(cx, |plugins, _| {
         let operations = plugins.operations();
         operations.known() && operations.operations_current()
@@ -1349,7 +1349,8 @@ fn an_edited_operation_withholds_start_until_read_again(cx: &mut TestAppContext)
     let mut edited = triage();
     edited.label = "Triage again".into();
     edited.prompt = "Triage this issue again".into();
-    dispatch(cx, &opened, Action::OperationUpserted(edited.clone()));
+    let upserted = OperationsAction::Upserted(edited.clone());
+    dispatch(cx, &opened, Action::feature(upserted));
     assert!(!start_on(cx, &opened));
     assert_eq!(said(cx, &opened).as_deref(), Some(OPERATION_CHANGED_TEXT));
     assert_eq!(
@@ -1363,12 +1364,14 @@ fn an_edited_operation_withholds_start_until_read_again(cx: &mut TestAppContext)
     assert!(start_on(cx, &opened), "the new message offers Start");
     assert_eq!(said(cx, &opened), None);
 
-    dispatch(cx, &opened, Action::OperationRemoved("triage".into()));
+    let removed = OperationsAction::Removed("triage".into());
+    dispatch(cx, &opened, Action::feature(removed));
     assert!(!start_on(cx, &opened));
     assert_eq!(said(cx, &opened).as_deref(), Some(OPERATION_GONE_TEXT));
     assert!(!drawn(cx, opened.window, CALL_TRY_AGAIN_ID));
     // For good: its coming back offers nothing.
-    dispatch(cx, &opened, Action::OperationUpserted(edited));
+    let upserted = OperationsAction::Upserted(edited);
+    dispatch(cx, &opened, Action::feature(upserted));
     assert!(!start_on(cx, &opened));
     assert_eq!(said(cx, &opened).as_deref(), Some(OPERATION_GONE_TEXT));
 }

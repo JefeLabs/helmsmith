@@ -23,14 +23,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use common::monitors::{
-    alert, alert_id, event, loaded_with, monitor, recovered, FakeMonitors, FakeNotifier,
+    alert, alert_id, event, loaded_action, monitor, recovered, FakeMonitors, FakeNotifier,
 };
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle};
 use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::monitors::MonitorsModel;
+use helmsmith_app::monitors::{MonitorsAction, MonitorsModel};
 use helmsmith_app::notifier::OsNotice;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::ShellState;
@@ -312,17 +312,9 @@ fn after_a_forget_one_new_raise_reads_as_one_alert(cx: &mut TestAppContext) {
     );
     // A raise, not yet told; an unreadable re-read drops it with the lists.
     dispatch(cx, &opened, raised(1, waiting(1)));
-    dispatch(cx, &opened, Action::MonitorsUnknown);
+    dispatch(cx, &opened, Action::feature(MonitorsAction::Unknown));
     assert!(!model(cx, &opened).known());
-    dispatch(
-        cx,
-        &opened,
-        Action::MonitorsLoaded {
-            monitors: vec![reviews(0)],
-            alerts: Vec::new(),
-            capped: false,
-        },
-    );
+    dispatch(cx, &opened, loaded_action(vec![reviews(0)], Vec::new()));
     // One new raise, in the window the first one started.
     dispatch(cx, &opened, raised(2, waiting(2)));
     advance(cx, &opened, TELL_WINDOW);
@@ -340,7 +332,7 @@ fn nothing_is_told_while_the_lists_are_not_known(cx: &mut TestAppContext) {
         answering(vec![reviews(0)], Vec::new()),
         Some(notifier.clone()),
     );
-    dispatch(cx, &opened, Action::MonitorsUnknown);
+    dispatch(cx, &opened, Action::feature(MonitorsAction::Unknown));
     dispatch(cx, &opened, raised(1, waiting(1)));
     advance(cx, &opened, TELL_WINDOW * 2);
     assert!(notifier.posted().is_empty());
@@ -349,11 +341,7 @@ fn nothing_is_told_while_the_lists_are_not_known(cx: &mut TestAppContext) {
     dispatch(
         cx,
         &opened,
-        Action::MonitorsLoaded {
-            monitors: vec![reviews(1)],
-            alerts: vec![waiting(1)],
-            capped: false,
-        },
+        loaded_action(vec![reviews(1)], vec![waiting(1)]),
     );
     advance(cx, &opened, TELL_WINDOW * 2);
     assert!(notifier.posted().is_empty());
@@ -448,7 +436,11 @@ fn a_recovery_and_an_unmute_tell_nothing(cx: &mut TestAppContext) {
     );
     let before = status(cx, &opened);
     // The answer of an unmute, a recovery and the monitor's update.
-    dispatch(cx, &opened, Action::AlertUpserted(waiting(1)));
+    dispatch(
+        cx,
+        &opened,
+        Action::feature(MonitorsAction::AlertUpserted(waiting(1))),
+    );
     dispatch(
         cx,
         &opened,
@@ -493,7 +485,7 @@ fn a_model_that_was_loaded_before_the_shell_tells_only_what_comes_after(cx: &mut
     fake.answer_open_alerts(Ok(vec![waiting(1)]));
     cx.update(|cx| cx.set_reduce_motion(true));
     let mut options = ShellOptions {
-        model: loaded_with(vec![reviews(1)], vec![waiting(1)]),
+        actions: vec![loaded_action(vec![reviews(1)], vec![waiting(1)])],
         monitor_commands: Some(fake),
         command_timeout: Some(TIMEOUT),
         notifier: Some(notifier.clone()),

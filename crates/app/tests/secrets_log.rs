@@ -40,6 +40,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
 use helmsmith_app::app_state::AppStateStore;
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::secrets_vm::RowTarget;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::ShellState;
@@ -487,7 +488,8 @@ fn the_secrets_section_logs_no_name_no_reference_and_no_sentence(cx: &mut TestAp
         },
     )];
     let tools = plugins.iter().flat_map(|p| p.tools.clone()).collect();
-    dispatch(cx, window, &state, Action::PluginsLoaded { plugins, tools });
+    let loaded = PluginsAction::Loaded { plugins, tools };
+    dispatch(cx, window, &state, Action::feature(loaded));
     click(cx, window, tool_button_id("notes:recent"));
     click(cx, window, TOOL_SECRETS_ID);
 

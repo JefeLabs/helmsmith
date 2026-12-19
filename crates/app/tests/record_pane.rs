@@ -53,6 +53,7 @@ use gpui_kit::{
 use helmsmith_app::layout_store::{saved_dock, LayoutStore};
 use helmsmith_app::link::LinkError;
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::record_actions_vm::{
     host_action_id, HostAction, AGENT_STARTED_TEXT, CREATE_INTENT_LABEL, CREATE_INTENT_SILENT_TEXT,
     INTENT_CREATED_TEXT, START_AGENT_LABEL, START_AGENT_SILENT_TEXT,
@@ -177,7 +178,11 @@ fn dispatch(cx: &mut TestAppContext, opened: &Opened, action: Action) {
 
 fn load(cx: &mut TestAppContext, opened: &Opened, plugins: Vec<PluginStatus>) {
     let tools = plugins.iter().flat_map(|p| p.tools.clone()).collect();
-    dispatch(cx, opened, Action::PluginsLoaded { plugins, tools });
+    dispatch(
+        cx,
+        opened,
+        Action::feature(PluginsAction::Loaded { plugins, tools }),
+    );
 }
 
 fn open_tool(cx: &mut TestAppContext, opened: &Opened, id: &str) -> Entity<ToolView> {
@@ -1765,13 +1770,13 @@ fn a_create_without_a_link_says_so_and_leaves_nothing_disabled(cx: &mut TestAppC
 
     // A shell with no tool commands at all (offline: no link, none
     // injected): Create intent sends nothing and says so.
-    let mut model = model_with(vec![], vec![], vec![alpha()]);
-    model.apply(Action::PluginsLoaded {
-        plugins: vec![github_status()],
-        tools: github_status().tools,
-    });
+    let model = model_with(vec![], vec![], vec![alpha()]);
     let options = ShellOptions {
         model,
+        actions: vec![Action::feature(PluginsAction::Loaded {
+            plugins: vec![github_status()],
+            tools: github_status().tools,
+        })],
         clock: Some(fixed_clock()),
         ..Default::default()
     };

@@ -271,36 +271,36 @@ fn every_feature_action_a_shell_starts_with_is_applied(cx: &mut TestAppContext) 
 }
 
 fn monitors_read_started() -> Action {
-    Action::MonitorsReadStarted
+    Action::feature(MonitorsAction::ReadStarted)
 }
 
 fn monitors_stale() -> Action {
-    Action::MonitorsStale
+    Action::feature(MonitorsAction::Stale)
 }
 
 fn monitors_loaded(monitors: Vec<Monitor>, alerts: Vec<Alert>) -> Action {
-    Action::MonitorsLoaded {
+    Action::feature(MonitorsAction::Loaded {
         monitors,
         alerts,
         capped: false,
-    }
+    })
 }
 
 fn follow_ups_stale() -> Action {
-    Action::FollowUpsStale
+    Action::feature(OperationsAction::FollowUpsStale)
 }
 
 fn operations_read_started(number: u64) -> Action {
-    Action::OperationsReadStarted(number)
+    Action::feature(OperationsAction::ReadStarted(number))
 }
 
 fn operations_read(read: OperationsRead) -> Action {
-    Action::OperationsRead(read)
+    Action::feature(OperationsAction::Read(read))
 }
 
 fn plugins_loaded(plugins: Vec<PluginStatus>) -> Action {
-    Action::PluginsLoaded {
+    Action::feature(PluginsAction::Loaded {
         plugins,
         tools: Vec::new(),
-    }
+    })
 }

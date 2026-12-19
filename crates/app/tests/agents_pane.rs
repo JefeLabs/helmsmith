@@ -41,7 +41,8 @@ use helmsmith_app::app_state::{AppState, AppStateKey, AppStateStore};
 use helmsmith_app::layout_store::{COMPACT_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WIDTH};
 use helmsmith_app::link::{AgentCommands, LinkError};
 use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::operations::OperationsRead;
+use helmsmith_app::operations::{OperationsAction, OperationsRead};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::programs_vm::new_agent_item_text;
 use helmsmith_app::shell::{ShellOptions, LEFT_PANE_ID};
 use helmsmith_app::shell_state::ShellState;
@@ -1045,19 +1046,30 @@ fn hovering_a_marker_shows_its_card(cx: &mut TestAppContext) {
 fn the_card_of_an_operation_s_agent_names_it(cx: &mut TestAppContext) {
     let mercury = agent_with("Mercury", 0, 200.0, AgentState::Working);
     let mars = agent_with("Mars", 1, 260.0, AgentState::Idle);
-    let mut model = connected(vec![mercury.clone(), mars.clone()], vec![]);
-    model.apply(Action::PluginsLoaded {
-        plugins: vec![github_status()],
-        tools: Vec::new(),
-    });
+    let model = connected(vec![mercury.clone(), mars.clone()], vec![]);
     let mut made = call(1, CallState::Started, CallStarter::Person);
     made.agent_id = Some(mercury.id);
-    model.apply(Action::OperationsRead(OperationsRead {
-        calls: Some(vec![made]),
-        ..loaded()
-    }));
+    let actions = vec![
+        Action::feature(PluginsAction::Loaded {
+            plugins: vec![github_status()],
+            tools: Vec::new(),
+        }),
+        Action::feature(OperationsAction::Read(OperationsRead {
+            calls: Some(vec![made]),
+            ..loaded()
+        })),
+    ];
     let fake = Rc::new(FakeCommands::default());
-    let (window, _) = open_with_commands(cx, model, &fake, None);
+    let (window, _) = open_pane(
+        cx,
+        ShellOptions {
+            model,
+            actions,
+            commands: Some(fake.clone()),
+            connection_info: Some(fake_connection()),
+            ..Default::default()
+        },
+    );
 
     rest_on(cx, window, agent_row_id(mercury.id));
     let card = card_texts(cx, window).unwrap_or_else(|| panic!("Mercury's card shows"));

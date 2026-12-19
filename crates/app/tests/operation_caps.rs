@@ -34,7 +34,9 @@ use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::operation_form_vm::{
     ceiling_text, RECORD_CAP_DEFAULT_HELP, RUN_CAP_DEFAULT_HELP,
 };
+use helmsmith_app::operations::OperationsAction;
 use helmsmith_app::operations_vm::{records_target, CalledOn};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{ChromeState, PluginsState, ShellServices, ShellState};
 use helmsmith_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
@@ -171,6 +173,10 @@ fn open(cx: &mut TestAppContext, fake: Option<&FakeOperations>, connected: bool)
         intent_commands: Some(Rc::new(FakeIntents::default())),
         command_timeout: Some(TIMEOUT),
         runtime_name: Some("build box".to_owned()),
+        actions: vec![Action::feature(PluginsAction::Loaded {
+            plugins: vec![github_status()],
+            tools: Vec::new(),
+        })],
         ..Default::default()
     };
     if connected {
@@ -178,10 +184,6 @@ fn open(cx: &mut TestAppContext, fake: Option<&FakeOperations>, connected: bool)
             .model
             .apply(Action::ConnectionChanged(Connection::Connected));
     }
-    options.model.apply(Action::PluginsLoaded {
-        plugins: vec![github_status()],
-        tools: Vec::new(),
-    });
     let (window, shell) = open_shell_options(cx, options, (1200., 7050.));
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     let chrome = shell.read_with(cx, |shell, _| shell.services().chrome.clone());
@@ -746,7 +748,11 @@ fn caps_read_during_a_change_are_read_again_before_the_next(cx: &mut TestAppCont
     choose(cx, window, RUN_CAP_DEFAULT_ID, Some(10));
     // A mark while the change is out: the watch reads the lists during it.
     let reads = count(&fake, &OpCommand::Caps);
-    dispatch(cx, &opened, Action::FollowUpsStale);
+    dispatch(
+        cx,
+        &opened,
+        Action::feature(OperationsAction::FollowUpsStale),
+    );
     cx.executor().advance_clock(REREAD_GAP);
     frame(cx, window);
     assert_eq!(count(&fake, &OpCommand::Caps), reads + 1);
@@ -798,7 +804,11 @@ fn caps_read_before_a_change_answers_leave_the_change_s_caps_offered(cx: &mut Te
     choose(cx, window, RUN_CAP_DEFAULT_ID, Some(10));
     // A read during the change, as in the test above.
     let reads = count(&fake, &OpCommand::Caps);
-    dispatch(cx, &opened, Action::FollowUpsStale);
+    dispatch(
+        cx,
+        &opened,
+        Action::feature(OperationsAction::FollowUpsStale),
+    );
     cx.executor().advance_clock(REREAD_GAP);
     frame(cx, window);
     assert_eq!(count(&fake, &OpCommand::Caps), reads + 1);

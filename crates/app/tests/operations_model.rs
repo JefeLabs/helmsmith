@@ -1,8 +1,9 @@
-//! The prompt-based operations the shell's model holds: each list a read
-//! gives, the calls events bring, the news of an automatic call's end, the
-//! marks that ask for a read and whether the operations are current. Pure
-//! but for the last tests, which open a headless shell, connected and with
-//! no daemon, to see the events reach the plugins domain.
+//! The prompt-based operations the operations' feature holds: each list a
+//! read gives, the calls events bring, the news of an automatic call's end,
+//! the marks that ask for a read and whether the operations are current.
+//! Pure but for the last tests, which open a headless shell, connected and
+//! with no daemon, to see the events reach the plugins domain, which holds
+//! the operations beside the monitors and the plugins whose events move them.
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import
 //! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
@@ -19,10 +20,13 @@ use common::operations::{
 use common::tools::github_status;
 use common::ui::open_shell_options;
 use gpui_kit::{Entity, TestAppContext};
-use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::monitors::MonitorsAction;
 use helmsmith_app::operations::{
-    moves_operations, OperationsModel, OperationsRead, MAX_CALLS_HELD, MAX_CALL_NEWS,
+    moves_operations, OperationsAction, OperationsModel, OperationsRead, MAX_CALLS_HELD,
+    MAX_CALL_NEWS,
 };
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_protocol::event::EventKind;
@@ -368,41 +372,89 @@ fn a_command_s_answer_changes_nothing_that_was_not_read() {
     assert!(model.follow_up("m1").is_none());
 }
 
-#[test]
-fn the_shell_model_routes_the_events_to_the_operations() {
-    let mut model = ShellModel::new();
-    model.apply(Action::OperationsReadStarted(1));
-    model.apply(Action::OperationsRead(loaded()));
-    assert!(model.operations().operations_current());
-    model.apply(Action::MonitorsReadStarted);
-    model.apply(event(1, EventKind::MonitorUpdated(monitor("m1"))));
-    assert!(model.monitors().reread_wanted() && model.operations().reread_wanted());
-    assert!(model.operations().operations_current());
-    model.apply(Action::OperationsReadStarted(2));
-    model.apply(Action::OperationsRead(OperationsRead {
-        number: 2,
-        ..loaded()
-    }));
-    model.apply(Action::PluginsLoaded {
-        plugins: vec![github_status()],
-        tools: vec![],
+#[gpui_kit::test]
+fn the_shell_routes_the_events_to_the_operations(cx: &mut TestAppContext) {
+    let state = open_connected(cx);
+    dispatch_all(
+        cx,
+        &state,
+        vec![
+            operations(OperationsAction::ReadStarted(1)),
+            operations(OperationsAction::Read(loaded())),
+        ],
+    );
+    assert!(domain(cx, &state, |m| m.operations_current()));
+    dispatch_all(
+        cx,
+        &state,
+        vec![
+            Action::feature(MonitorsAction::ReadStarted),
+            event(1, EventKind::MonitorUpdated(monitor("m1"))),
+        ],
+    );
+    let monitors_marked = state.read_with(cx, |state, cx| {
+        state.services().plugins.read(cx).monitors().reread_wanted()
     });
+    assert!(monitors_marked && domain(cx, &state, |m| m.reread_wanted()));
+    assert!(domain(cx, &state, |m| m.operations_current()));
+    dispatch_all(
+        cx,
+        &state,
+        vec![
+            operations(OperationsAction::ReadStarted(2)),
+            operations(OperationsAction::Read(OperationsRead {
+                number: 2,
+                ..loaded()
+            })),
+            plugins_loaded(),
+        ],
+    );
     let mut synced = github_status();
     synced.resources[0].item_count += 1;
-    model.apply(event(2, EventKind::PluginUpdated(synced.clone())));
-    assert!(!model.operations().reread_wanted());
-    assert!(model.operations().operations_current());
+    dispatch_all(
+        cx,
+        &state,
+        vec![event(2, EventKind::PluginUpdated(synced.clone()))],
+    );
+    assert!(!domain(cx, &state, |m| m.reread_wanted()));
+    assert!(domain(cx, &state, |m| m.operations_current()));
     let mut off = synced;
     off.enabled = false;
-    model.apply(event(3, EventKind::PluginUpdated(off)));
-    assert!(model.plugins().plugin("github").is_some_and(|p| !p.enabled));
-    assert!(model.operations().reread_wanted() && !model.operations().operations_current());
-    model.apply(Action::OperationsStale);
-    model.apply(event(
-        4,
-        EventKind::OperationCallUpdated(call(1, CallState::NotRun, automatic(1))),
-    ));
-    assert_eq!(model.operations().news().len(), 1);
+    dispatch_all(cx, &state, vec![event(3, EventKind::PluginUpdated(off))]);
+    let github_off = state.read_with(cx, |state, cx| {
+        let plugins = state.services().plugins.read(cx);
+        plugins
+            .plugins()
+            .plugin("github")
+            .is_some_and(|p| !p.enabled)
+    });
+    assert!(github_off);
+    assert!(domain(cx, &state, |m| m.reread_wanted() && !m.operations_current()));
+    dispatch_all(
+        cx,
+        &state,
+        vec![
+            operations(OperationsAction::Stale),
+            event(
+                4,
+                EventKind::OperationCallUpdated(call(1, CallState::NotRun, automatic(1))),
+            ),
+        ],
+    );
+    assert_eq!(domain(cx, &state, |m| m.news().len()), 1);
+}
+
+/// One of the operations' own actions, as the shell carries it.
+fn operations(action: OperationsAction) -> Action {
+    Action::feature(action)
+}
+
+/// The GitHub plugin, loaded with no tools.
+fn plugins_loaded() -> Action {
+    Action::feature(PluginsAction::Loaded {
+        plugins: vec![github_status()],
+        tools: vec![],
+    })
 }
 
 /// An offline shell, connected, and its state.
@@ -421,15 +473,14 @@ fn dispatch_all(cx: &mut TestAppContext, state: &Entity<ShellState>, actions: Ve
     cx.run_until_parked();
 }
 
-/// What the plugins domain and the facade's model hold, read by `read`.
-fn both<T>(
+/// What the plugins domain holds of the operations, read by `read`.
+fn domain<T>(
     cx: &mut TestAppContext,
     state: &Entity<ShellState>,
     read: impl Fn(&OperationsModel) -> T,
-) -> (T, T) {
+) -> T {
     state.read_with(cx, |state, cx| {
-        let domain = read(state.services().plugins.read(cx).operations());
-        (domain, read(state.operations()))
+        read(state.services().plugins.read(cx).operations())
     })
 }
 
@@ -440,22 +491,22 @@ fn the_events_reach_the_plugins_domain_through_the_dispatcher(cx: &mut TestAppCo
         cx,
         &state,
         vec![
-            Action::OperationsRead(loaded()),
+            operations(OperationsAction::Read(loaded())),
             event(
                 1,
                 EventKind::OperationCallUpdated(call(1, CallState::NotRun, automatic(1))),
             ),
         ],
     );
-    assert_eq!(both(cx, &state, |m| m.news().len()), (1, 1));
-    assert_eq!(both(cx, &state, |m| m.operations_current()), (true, true));
+    assert_eq!(domain(cx, &state, |m| m.news().len()), 1);
+    assert!(domain(cx, &state, |m| m.operations_current()));
     dispatch_all(
         cx,
         &state,
         vec![event(2, EventKind::PromptOperationsUpdated {})],
     );
-    assert_eq!(both(cx, &state, |m| m.reread_wanted()), (true, true));
-    assert_eq!(both(cx, &state, |m| m.operations_current()), (false, false));
+    assert!(domain(cx, &state, |m| m.reread_wanted()));
+    assert!(!domain(cx, &state, |m| m.operations_current()));
     // A replay of seq 1, as a reconnect gives it: dropped.
     dispatch_all(
         cx,
@@ -465,8 +516,8 @@ fn the_events_reach_the_plugins_domain_through_the_dispatcher(cx: &mut TestAppCo
             EventKind::OperationCallUpdated(call(2, CallState::NotRun, automatic(2))),
         )],
     );
-    assert_eq!(both(cx, &state, |m| m.news().len()), (1, 1));
-    assert_eq!(both(cx, &state, |m| m.calls().len()), (1, 1));
+    assert_eq!(domain(cx, &state, |m| m.news().len()), 1);
+    assert_eq!(domain(cx, &state, |m| m.calls().len()), 1);
 }
 
 #[gpui_kit::test]
@@ -478,16 +529,13 @@ fn a_monitor_s_and_a_plugin_s_update_reach_the_operations_through_the_dispatcher
         cx,
         &state,
         vec![
-            Action::PluginsLoaded {
-                plugins: vec![github_status()],
-                tools: vec![],
-            },
-            Action::OperationsReadStarted(1),
-            Action::OperationsRead(loaded()),
-            Action::MonitorsReadStarted,
+            plugins_loaded(),
+            operations(OperationsAction::ReadStarted(1)),
+            operations(OperationsAction::Read(loaded())),
+            Action::feature(MonitorsAction::ReadStarted),
         ],
     );
-    assert_eq!(both(cx, &state, |m| m.reread_wanted()), (false, false));
+    assert!(!domain(cx, &state, |m| m.reread_wanted()));
     dispatch_all(
         cx,
         &state,
@@ -497,9 +545,13 @@ fn a_monitor_s_and_a_plugin_s_update_reach_the_operations_through_the_dispatcher
         state.services().plugins.read(cx).monitors().reread_wanted()
     });
     assert!(monitors_marked);
-    assert_eq!(both(cx, &state, |m| m.reread_wanted()), (true, true));
-    assert_eq!(both(cx, &state, |m| m.operations_current()), (true, true));
-    dispatch_all(cx, &state, vec![Action::OperationsReadStarted(2)]);
+    assert!(domain(cx, &state, |m| m.reread_wanted()));
+    assert!(domain(cx, &state, |m| m.operations_current()));
+    dispatch_all(
+        cx,
+        &state,
+        vec![operations(OperationsAction::ReadStarted(2))],
+    );
     let mut synced = github_status();
     synced.resources[0].item_count += 1;
     dispatch_all(
@@ -507,19 +559,19 @@ fn a_monitor_s_and_a_plugin_s_update_reach_the_operations_through_the_dispatcher
         &state,
         vec![event(2, EventKind::PluginUpdated(synced.clone()))],
     );
-    assert_eq!(both(cx, &state, |m| m.reread_wanted()), (false, false));
+    assert!(!domain(cx, &state, |m| m.reread_wanted()));
     let mut off = synced;
     off.enabled = false;
     dispatch_all(cx, &state, vec![event(3, EventKind::PluginUpdated(off))]);
-    assert_eq!(both(cx, &state, |m| m.reread_wanted()), (true, true));
-    assert_eq!(both(cx, &state, |m| m.operations_current()), (false, false));
+    assert!(domain(cx, &state, |m| m.reread_wanted()));
+    assert!(!domain(cx, &state, |m| m.operations_current()));
 }
 
 /// Read 1 began and was answered with nothing the daemon could give.
-fn failed_read() -> Vec<Action> {
+fn failed_read() -> Vec<OperationsAction> {
     vec![
-        Action::OperationsReadStarted(1),
-        Action::OperationsRead(OperationsRead {
+        OperationsAction::ReadStarted(1),
+        OperationsAction::Read(OperationsRead {
             number: 1,
             operations: None,
             follow_ups: None,
@@ -672,47 +724,66 @@ fn a_connect_s_calls_drop_a_held_call_no_event_changed() {
     assert_eq!(held, vec![call_id(2)]);
 }
 
-#[test]
-fn a_plugin_s_update_while_the_plugins_are_unknown_marks_the_operations_stale() {
-    let mut model = ShellModel::new();
-    model.apply(Action::OperationsReadStarted(1));
-    model.apply(Action::OperationsRead(loaded()));
-    assert!(model.operations().operations_current());
-    assert!(model.plugins().plugin("github").is_none());
-    model.apply(event(1, EventKind::PluginUpdated(github_status())));
-    assert!(model.operations().reread_wanted());
-    assert!(!model.operations().operations_current());
+#[gpui_kit::test]
+fn a_plugin_s_update_while_the_plugins_are_unknown_marks_the_operations_stale(
+    cx: &mut TestAppContext,
+) {
+    let state = open_connected(cx);
+    dispatch_all(
+        cx,
+        &state,
+        vec![
+            operations(OperationsAction::ReadStarted(1)),
+            operations(OperationsAction::Read(loaded())),
+        ],
+    );
+    assert!(domain(cx, &state, |m| m.operations_current()));
+    let github_held = state.read_with(cx, |state, cx| {
+        let plugins = state.services().plugins.read(cx);
+        plugins.plugins().plugin("github").is_some()
+    });
+    assert!(!github_held);
+    dispatch_all(
+        cx,
+        &state,
+        vec![event(1, EventKind::PluginUpdated(github_status()))],
+    );
+    assert!(domain(cx, &state, |m| m.reread_wanted()));
+    assert!(!domain(cx, &state, |m| m.operations_current()));
 }
 
 #[test]
 fn a_read_s_start_after_a_failed_one_is_a_change() {
-    let mut model = ShellModel::new();
+    let mut model = OperationsModel::default();
     for action in failed_read() {
         model.apply(action);
     }
-    assert!(!model.operations().reading());
-    let before = model.revision();
-    model.apply(Action::OperationsReadStarted(2));
-    assert!(model.operations().reading());
+    assert!(!model.reading());
+    let changed = model.apply(OperationsAction::ReadStarted(2));
+    assert!(model.reading());
     assert!(
-        model.revision() > before,
+        changed,
         "a sheet that draws whether a read is out is not redrawn"
     );
     // A start while that read is out flips nothing.
-    let before = model.revision();
-    model.apply(Action::OperationsReadStarted(3));
-    assert_eq!(model.revision(), before);
+    let changed = model.apply(OperationsAction::ReadStarted(3));
+    assert!(!changed);
 }
 
 #[gpui_kit::test]
 fn a_read_s_start_after_a_failed_one_tells_the_plugins_domain(cx: &mut TestAppContext) {
     let state = open_connected(cx);
-    dispatch_all(cx, &state, failed_read());
+    let failed = failed_read().into_iter().map(operations).collect();
+    dispatch_all(cx, &state, failed);
     let plugins = state.read_with(cx, |state, _| state.services().plugins.clone());
     let told = Rc::new(Cell::new(0usize));
     let counted = told.clone();
     let _told = cx.update(|cx| cx.observe(&plugins, move |_, _| counted.set(counted.get() + 1)));
-    dispatch_all(cx, &state, vec![Action::OperationsReadStarted(2)]);
+    dispatch_all(
+        cx,
+        &state,
+        vec![operations(OperationsAction::ReadStarted(2))],
+    );
     assert!(told.get() >= 1, "the views are not told a read is out");
-    assert_eq!(both(cx, &state, |m| m.reading()), (true, true));
+    assert!(domain(cx, &state, |m| m.reading()));
 }

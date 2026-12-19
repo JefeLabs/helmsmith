@@ -12,9 +12,8 @@ use helmsmith_app::alerts_vm::{
     alert_rows, alerts_button_label, alerts_of_text, level_token, monitor_rows, open_not_muted,
     CAP_TEXT, NO_ALERTS_TEXT, UNREAD_TEXT,
 };
-use helmsmith_app::model::{Action, ShellModel};
-use helmsmith_app::monitors::MonitorsModel;
-use helmsmith_app::plugins_model::PluginsModel;
+use helmsmith_app::monitors::{MonitorsAction, MonitorsModel};
+use helmsmith_app::plugins_model::{PluginsAction, PluginsModel};
 use helmsmith_app::table_vm::{tone_token, Cell};
 use helmsmith_app::tools_vm::{MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 use helmsmith_protocol::monitor::{
@@ -64,12 +63,12 @@ fn model_with(levels: &[(AlertLevel, bool)]) -> MonitorsModel {
 /// The plugins of a daemon that has GitHub (its resources are `issue`,
 /// `pull_request`, `repository` and `branch`).
 fn plugins() -> PluginsModel {
-    let mut model = ShellModel::new();
-    model.apply(Action::PluginsLoaded {
+    let mut model = PluginsModel::default();
+    model.apply(PluginsAction::Loaded {
         plugins: vec![github_status()],
         tools: github_status().tools,
     });
-    model.plugins().clone()
+    model
 }
 
 /// Alert `n`, opened `seconds` before now.
@@ -485,15 +484,14 @@ fn the_rails_count_leaves_out_what_a_muted_monitor_covers() {
 fn the_button_counts_nothing_while_the_lists_are_not_known() {
     // A raise before the first load is held for the load, but the lists are
     // not known: the button says nothing yet, as the rail's dots do.
-    let mut model = ShellModel::new();
-    model.apply(Action::MonitorsReadStarted);
-    model.apply(common::monitors::event(
-        5,
-        helmsmith_protocol::event::EventKind::AlertRaised(alert(7, "m1")),
-    ));
-    assert!(!model.monitors().known());
-    assert_eq!(model.monitors().alerts().len(), 1);
-    assert_eq!(open_not_muted(model.monitors()), (0, None));
+    let mut model = MonitorsModel::default();
+    model.apply(MonitorsAction::ReadStarted);
+    model.apply_event(&helmsmith_protocol::event::EventKind::AlertRaised(alert(
+        7, "m1",
+    )));
+    assert!(!model.known());
+    assert_eq!(model.alerts().len(), 1);
+    assert_eq!(open_not_muted(&model), (0, None));
 }
 
 #[test]

@@ -32,6 +32,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
 use helmsmith_app::link::ToolCommands;
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::record_actions_vm::{open_agent_entry_id, OPEN_AGENT_LABEL, OPEN_INTENT_LABEL};
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{Clock, SelectedRecord, ShellState};
@@ -152,10 +153,10 @@ fn opened_with(
     let plugins = vec![status.clone()];
     state.update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins,
                 tools: status.tools.clone(),
-            },
+            }),
             cx,
         )
     });
@@ -492,7 +493,7 @@ fn a_change_of_the_resource_s_fields_asks_again(cx: &mut TestAppContext) {
         .unwrap_or_else(|| panic!("the author field"))
         .role = Some("assignee".into());
     o.state.update(cx, |state, cx| {
-        state.dispatch(Action::PluginFieldsRead(vec![read]), cx)
+        state.dispatch(Action::feature(PluginsAction::FieldsRead(vec![read])), cx)
     });
     frame(cx, o.window);
     assert!(

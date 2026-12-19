@@ -2712,8 +2712,6 @@ mod tests {
 
     #[tokio::test]
     async fn forward_drains_ws_events_immediately_while_slow_rereads_are_in_flight() {
-        use crate::model::ShellModel;
-
         let (events_tx, events) =
             futures::channel::mpsc::unbounded::<Result<Event, EventStreamError>>();
         let (tx, mut rx) = mpsc::channel(16);
@@ -2757,17 +2755,12 @@ mod tests {
             .expect("forward must cancel hung tasks and exit promptly");
         assert!(matches!(forwarded, Ok(())));
 
-        let mut model = ShellModel::new();
-        model.apply(Action::Snapshot {
-            agents: Vec::new(),
-            repos: Vec::new(),
-            latest_seq: 0,
-        });
-        model.apply(Action::PluginsLoaded {
+        let mut plugins = crate::plugins_model::PluginsModel::default();
+        plugins.apply(PluginsAction::Loaded {
             plugins: vec![github()],
             tools: vec![issues_tool()],
         });
-        assert_eq!(model.plugins().tools(), [issues_tool()]);
+        assert_eq!(plugins.tools(), [issues_tool()]);
     }
 
     fn secrets_event(seq: u64) -> Event {

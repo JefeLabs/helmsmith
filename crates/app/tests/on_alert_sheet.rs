@@ -41,13 +41,15 @@ use helmsmith_app::layout_store::{
     BottomPaneLayout, MAX_LEFT_PANE_WIDTH, MIN_CENTER_WIDTH, MIN_WINDOW_SIZE,
 };
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::monitors::MonitorsAction;
 use helmsmith_app::on_alert_vm::{
     removed_text, saved_text, unread_text, CONTAINER_TEXT, ON_ALERT_SILENT_TEXT, ON_ALERT_TEXT,
     PLUGINS_UNREAD_TEXT, UNLISTED_TEXT,
 };
 use helmsmith_app::operation_form_vm::ceiling_text;
-use helmsmith_app::operations::{OperationsModel, OperationsRead};
+use helmsmith_app::operations::{OperationsAction, OperationsModel, OperationsRead};
 use helmsmith_app::operations_vm::OPERATIONS_UNREAD_TEXT;
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::sheet_vm::CLOSE_LABEL;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::{ShellServices, ShellState};
@@ -224,6 +226,14 @@ struct Opened {
     monitors: Rc<FakeMonitors>,
 }
 
+/// The GitHub plugin, loaded with no tools.
+fn github_loaded() -> Action {
+    Action::feature(PluginsAction::Loaded {
+        plugins: vec![github_status()],
+        tools: Vec::new(),
+    })
+}
+
 /// The person's monitor `m1` (`Stale issues`) and GitHub's `p1`.
 fn both_monitors() -> Vec<Monitor> {
     vec![
@@ -289,15 +299,12 @@ fn open_sized(
         monitor_commands: Some(monitors.clone()),
         command_timeout: Some(TIMEOUT),
         runtime_name: Some(RUNTIME.to_owned()),
+        actions: vec![github_loaded()],
         ..Default::default()
     };
     options
         .model
         .apply(Action::ConnectionChanged(Connection::Connected));
-    options.model.apply(Action::PluginsLoaded {
-        plugins: vec![github_status()],
-        tools: Vec::new(),
-    });
     let (window, shell) = open_shell_options(cx, options, size);
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     let services = shell.read_with(cx, |shell, _| shell.services().clone());
@@ -783,7 +790,7 @@ fn nothing_is_offered_while_what_applies_is_not_known(cx: &mut TestAppContext) {
     assert!(enabled(cx, window, ON_ALERT_OPERATION_ID));
     assert!(enabled(cx, window, ON_ALERT_SAVE_ID));
     // The plugins are not known: what applies is not known.
-    dispatch(cx, &opened, Action::PluginsUnknown);
+    dispatch(cx, &opened, Action::feature(PluginsAction::Unknown));
     for control in [ON_ALERT_OPERATION_ID, ON_ALERT_RUN_CAP_ID, ON_ALERT_SAVE_ID] {
         assert!(!enabled(cx, window, control), "{control} is on");
     }
@@ -798,27 +805,20 @@ fn nothing_is_offered_while_what_applies_is_not_known(cx: &mut TestAppContext) {
         Some("Triage triage"),
         "the operation read is still named"
     );
-    dispatch(
-        cx,
-        &opened,
-        Action::PluginsLoaded {
-            plugins: vec![github_status()],
-            tools: Vec::new(),
-        },
-    );
+    dispatch(cx, &opened, github_loaded());
     assert!(enabled(cx, window, ON_ALERT_SAVE_ID));
     // The operations are not known.
     dispatch(
         cx,
         &opened,
-        Action::OperationsRead(OperationsRead {
+        Action::feature(OperationsAction::Read(OperationsRead {
             number: 50,
             operations: None,
             follow_ups: Some(Vec::new()),
             caps: Some(caps(Some(2000), Some(5))),
             calls: None,
             failure: Some(STORE_SENTENCE.into()),
-        }),
+        })),
     );
     for control in [ON_ALERT_OPERATION_ID, ON_ALERT_RUN_CAP_ID, ON_ALERT_SAVE_ID] {
         assert!(!enabled(cx, window, control), "{control} is on");
@@ -979,7 +979,8 @@ fn a_press_after_the_monitor_went_opens_nothing(cx: &mut TestAppContext) {
     with_window(cx, window, |window, cx| {
         let at = window.find(monitor_on_alert_id("m1")).bounds().center();
         state.update(cx, |state, cx| {
-            state.dispatch(Action::MonitorRemoved("m1".into()), cx)
+            let removed = MonitorsAction::MonitorRemoved("m1".into());
+            state.dispatch(Action::feature(removed), cx)
         });
         click_at(window, at, cx);
     });
@@ -1374,7 +1375,7 @@ fn a_count_monitor_is_offered_nothing_while_the_plugins_are_unknown(cx: &mut Tes
     let runs = follow_up("c1", "sum");
     let opened = open_sized(cx, vec![runs.clone()], held, WINDOW);
     let window = opened.window;
-    dispatch(cx, &opened, Action::PluginsUnknown);
+    dispatch(cx, &opened, Action::feature(PluginsAction::Unknown));
     open_sheet(cx, &opened, "c1", Some(runs));
     for control in [ON_ALERT_OPERATION_ID, ON_ALERT_RUN_CAP_ID, ON_ALERT_SAVE_ID] {
         assert!(!enabled(cx, window, control), "{control} is on");
@@ -1405,14 +1406,7 @@ fn a_count_monitor_is_offered_nothing_while_the_plugins_are_unknown(cx: &mut Tes
         "the row does not say what the count runs"
     );
     // The plugins read, the count's own operations are offered.
-    dispatch(
-        cx,
-        &opened,
-        Action::PluginsLoaded {
-            plugins: vec![github_status()],
-            tools: Vec::new(),
-        },
-    );
+    dispatch(cx, &opened, github_loaded());
     assert!(!drawn(cx, window, ON_ALERT_SAID_ID));
     assert_eq!(
         entries(cx, window, ON_ALERT_OPERATION_ID),

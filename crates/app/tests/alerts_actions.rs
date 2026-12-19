@@ -30,6 +30,7 @@ use helmsmith_app::alerts_vm::{
 };
 use helmsmith_app::layout_store::BottomPaneLayout;
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::monitors::MonitorsAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{Clock, ShellState};
 use helmsmith_app::table_vm::LOADING_TEXT;
@@ -284,7 +285,8 @@ fn an_alert_of_a_muted_monitor_has_no_mute_buttons_and_the_monitor_row_has_the_u
     // The daemon's event for the alert follows; the monitor no longer
     // muted, the alert has its button again.
     opened.state.update(cx, |state, cx| {
-        state.dispatch(Action::AlertUpserted(alert(1, "m1")), cx)
+        let upserted = MonitorsAction::AlertUpserted(alert(1, "m1"));
+        state.dispatch(Action::feature(upserted), cx)
     });
     frame(cx, opened.window);
     assert!(drawn(cx, opened.window, alert_mute_id(alert_id(1))));
@@ -699,10 +701,12 @@ fn a_failure_goes_with_its_row_and_a_monitor_made_again_shows_none(cx: &mut Test
     click(cx, opened.window, monitor_enable_id("m2"));
     assert!(drawn(cx, opened.window, monitor_failure_id("m2")));
     // A read finds the monitor gone, then a monitor of the same id made.
-    let load = |monitors: Vec<Monitor>| Action::MonitorsLoaded {
-        monitors,
-        alerts: vec![],
-        capped: false,
+    let load = |monitors: Vec<Monitor>| {
+        Action::feature(MonitorsAction::Loaded {
+            monitors,
+            alerts: vec![],
+            capped: false,
+        })
     };
     opened
         .state

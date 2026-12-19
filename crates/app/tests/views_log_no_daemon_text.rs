@@ -18,6 +18,7 @@ use common::ui::open_shell_options;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, TestAppContext};
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::Clock;
 use helmsmith_app::tools_vm::tool_button_id;
@@ -44,10 +45,10 @@ fn a_refused_read_of_the_records_is_logged_without_the_daemons_message(cx: &mut 
     let listed = status.tools.clone();
     state.update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![status],
                 tools: listed,
-            },
+            }),
             cx,
         )
     });

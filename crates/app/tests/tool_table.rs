@@ -32,6 +32,7 @@ use gpui_kit::{
 };
 use helmsmith_app::link::LinkError;
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::{Clock, ShellState};
 use helmsmith_app::table_vm::{cell, columns, Cell};
@@ -148,7 +149,16 @@ fn dispatch(cx: &mut TestAppContext, opened: &Opened, action: Action) {
 /// The daemon lists `plugins` and their tools, in that order.
 fn load(cx: &mut TestAppContext, opened: &Opened, plugins: Vec<PluginStatus>) {
     let tools = plugins.iter().flat_map(|p| p.tools.clone()).collect();
-    dispatch(cx, opened, Action::PluginsLoaded { plugins, tools });
+    dispatch(
+        cx,
+        opened,
+        Action::feature(PluginsAction::Loaded { plugins, tools }),
+    );
+}
+
+/// The fields of `statuses`, read again after a plugin's event.
+fn fields_read(statuses: Vec<PluginStatus>) -> Action {
+    Action::feature(PluginsAction::FieldsRead(statuses))
 }
 
 fn event(cx: &mut TestAppContext, opened: &Opened, seq: u64, kind: EventKind) {
@@ -862,10 +872,10 @@ fn offline_a_table_asks_nothing_and_says_it_is_loading(cx: &mut TestAppContext) 
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     state.update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![github_status()],
                 tools: github_status().tools,
-            },
+            }),
             cx,
         )
     });
@@ -890,10 +900,10 @@ fn a_table_whose_first_read_had_no_link_reads_when_the_link_comes(cx: &mut TestA
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     state.update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![github_status()],
                 tools: github_status().tools,
-            },
+            }),
             cx,
         )
     });
@@ -937,10 +947,10 @@ fn a_held_first_read_and_a_moved_revision_make_one_read_on_reconnecting(cx: &mut
     let load = |cx: &mut TestAppContext| {
         state.update(cx, |state, cx| {
             state.dispatch(
-                Action::PluginsLoaded {
+                Action::feature(PluginsAction::Loaded {
                     plugins: vec![github_status()],
                     tools: github_status().tools,
-                },
+                }),
                 cx,
             )
         });
@@ -1856,7 +1866,7 @@ fn a_role_given_keeps_the_chips_the_selection_and_the_marks(cx: &mut TestAppCont
         .find(|f| f.key == "labels")
         .unwrap()
         .role = Some("labels".into());
-    dispatch(cx, &opened, Action::PluginFieldsRead(vec![read]));
+    dispatch(cx, &opened, fields_read(vec![read]));
     assert_eq!(
         opened.shell.read_with(cx, |s, cx| s
             .tool_view("github:issues", cx)
@@ -1929,7 +1939,7 @@ fn a_chip_on_a_field_no_longer_filterable_goes(cx: &mut TestAppContext) {
     dispatch(
         cx,
         &opened,
-        Action::PluginFieldsRead(vec![with_issue_filter(
+        fields_read(vec![with_issue_filter(
             github_with_actions(),
             json!({"status": ["open"], "risk": ["high"]}),
         )]),
@@ -2025,7 +2035,7 @@ fn fields_changed_while_not_connected_are_read_once_on_reconnecting(cx: &mut Tes
         .find(|f| f.key == "labels")
         .unwrap()
         .label = "Tags".into();
-    dispatch(cx, &opened, Action::PluginFieldsRead(vec![read]));
+    dispatch(cx, &opened, fields_read(vec![read]));
     assert_eq!(opened.tools.items_params().len(), asked, "nothing is asked");
     assert!(
         headers(cx, &view).contains(&"Labels".to_owned()),
@@ -2073,10 +2083,10 @@ fn a_reloaded_list_with_new_fields_is_read_once_on_reconnecting(cx: &mut TestApp
     dispatch(
         cx,
         &opened,
-        Action::PluginsLoaded {
+        Action::feature(PluginsAction::Loaded {
             plugins: vec![read],
             tools,
-        },
+        }),
     );
     assert_eq!(opened.tools.items_params().len(), asked, "nothing is asked");
     dispatch(
@@ -2112,7 +2122,7 @@ fn a_chip_lost_while_not_connected_goes_with_one_first_page_on_reconnecting(
     dispatch(
         cx,
         &opened,
-        Action::PluginFieldsRead(vec![with_issue_filter(
+        fields_read(vec![with_issue_filter(
             github_with_actions(),
             json!({"status": ["open"], "risk": ["high"]}),
         )]),

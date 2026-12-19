@@ -28,6 +28,7 @@ use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle};
 use helmsmith_app::hosts_vm::CLONE_CHOICE_LABEL;
 use helmsmith_app::link::{AgentCommands, LinkError};
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::{SelectedRecord, ShellState};
 use helmsmith_app::views::agent_bar::{DELIVER_ID, OPEN_PULL_REQUEST_ID};
@@ -292,10 +293,10 @@ fn the_hosts_paths_log_no_identity_no_address_and_no_sentence(cx: &mut TestAppCo
     state.update(cx, |state, cx| {
         state.dispatch(Action::RepoHostsLoaded(vec![]), cx);
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![status],
                 tools,
-            },
+            }),
             cx,
         );
     });

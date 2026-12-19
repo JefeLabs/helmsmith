@@ -6,6 +6,7 @@ mod common;
 
 use common::action_runs::{approved, proposed, running};
 use common::tools::{github_with_actions, needs_auth, with_state, work_status};
+use helmsmith_app::action_runs::{ActionRunsAction, ActionRunsModel};
 use helmsmith_app::actions_vm::{
     button_label, form_subtitle, in_progress_text, is_remote, local_question, local_question_title,
     local_runs_text, open_runs, record_actions, records_text, selection_actions,
@@ -13,7 +14,6 @@ use helmsmith_app::actions_vm::{
     OfferTarget, CLEAR_LABEL, FORM_CANCEL_LABEL, REMOTE_FORM_NOTE, REVIEW_PLAN_LABEL, RUN_LABEL,
     SELECTION_FULL_TEXT, START_SILENT_TEXT,
 };
-use helmsmith_app::model::{Action, ShellModel};
 use helmsmith_protocol::action::{ActionInfo, AppliesToInfo, StartRunsRequest};
 use helmsmith_protocol::plugin::PluginStatus;
 use serde_json::json;
@@ -196,7 +196,7 @@ fn a_forms_subtitle_names_the_plugin_and_the_records() {
 #[test]
 fn the_open_runs_of_an_offer_are_those_of_its_records() {
     let github = github_with_actions();
-    let mut shell = ShellModel::new();
+    let mut model = ActionRunsModel::default();
     let mut close_on_1 = proposed(1, "i-1");
     close_on_1.action = "close".into();
     let mut close_on_2 = running(approved(proposed(2, "i-2")));
@@ -205,12 +205,12 @@ fn the_open_runs_of_an_offer_are_those_of_its_records() {
     done_on_3.action = "close".into();
     done_on_3.state = helmsmith_protocol::action::RunState::Done;
     done_on_3.awaits_decision = false;
-    shell.apply(Action::ActionRunsUpserted(vec![
+    model.apply(ActionRunsAction::Upserted(vec![
         close_on_1.clone(),
         close_on_2.clone(),
         done_on_3,
     ]));
-    let model = shell.action_runs();
+    let model = &model;
 
     let offer = offer_of(
         &github,

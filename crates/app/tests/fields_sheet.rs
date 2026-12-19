@@ -33,6 +33,7 @@ use helmsmith_app::fields_vm::{
 use helmsmith_app::layout_store::MIN_WINDOW_SIZE;
 use helmsmith_app::link::{LinkError, ToolCommands, VocabularyCommands, VocabularySaved};
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::tools_vm::tool_button_id;
@@ -226,10 +227,10 @@ fn shell_sized(cx: &mut TestAppContext, connection: Connection, height: f32) -> 
     let tools_listed = status.tools.clone();
     state.update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![status],
                 tools: tools_listed,
-            },
+            }),
             cx,
         )
     });
@@ -892,10 +893,10 @@ fn a_long_resource_label_is_one_line_in_the_title_and_never_pushes_save_out(
     let tools_listed = status.tools.clone();
     o.state.update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![status],
                 tools: tools_listed,
-            },
+            }),
             cx,
         )
     });
@@ -1167,10 +1168,10 @@ fn a_field_s_type_is_drawn_clean(cx: &mut TestAppContext) {
     let tools_listed = status.tools.clone();
     o.state.update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![status],
                 tools: tools_listed,
-            },
+            }),
             cx,
         )
     });
@@ -1209,10 +1210,10 @@ fn edit_fields_is_drawn_only_while_it_can_open(cx: &mut TestAppContext) {
     let tools = status.tools.clone();
     o.state.update(cx, |s, cx| {
         s.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![status],
                 tools,
-            },
+            }),
             cx,
         )
     });

@@ -15,6 +15,7 @@
 
 mod common;
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -23,7 +24,7 @@ use common::operations::{by_hand_on, call, caps, operation, FakeOperations, OpCo
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle};
+use gpui_kit::{AppContext as _, Entity, Subscription, TestAppContext, WindowHandle};
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::operations::OperationsModel;
 use helmsmith_app::shell::{Shell, ShellOptions};
@@ -95,13 +96,6 @@ fn model(cx: &mut TestAppContext, opened: &Opened) -> OperationsModel {
     })
 }
 
-/// The facade's copy of the same.
-fn facade(cx: &mut TestAppContext, opened: &Opened) -> OperationsModel {
-    opened
-        .state
-        .read_with(cx, |state, _| state.operations().clone())
-}
-
 fn read_state(cx: &mut TestAppContext, opened: &Opened) -> OperationsReadState {
     opened.shell.read_with(cx, |shell, cx| {
         shell.operations_watch().read(cx).read().clone()
@@ -126,10 +120,15 @@ fn read_again(cx: &mut TestAppContext, opened: &Opened) {
     frame(cx, opened.window);
 }
 
-fn revision(cx: &mut TestAppContext, opened: &Opened) -> u64 {
-    opened
-        .state
-        .read_with(cx, |state, _| state.model().revision())
+/// Counts the times the plugins domain, which holds the operations, is told
+/// of a change, for as long as the subscription is kept.
+fn told(cx: &mut TestAppContext, shell: &Entity<Shell>) -> (Rc<Cell<u32>>, Subscription) {
+    let plugins = shell.read_with(cx, |shell, _| shell.services().plugins.clone());
+    let told = Rc::new(Cell::new(0));
+    let counted = told.clone();
+    let subscription =
+        cx.update(|cx| cx.observe(&plugins, move |_, _| counted.set(counted.get() + 1)));
+    (told, subscription)
 }
 
 /// The four reads of a connect.
@@ -194,10 +193,6 @@ fn a_connected_shell_reads_the_four_lists(cx: &mut TestAppContext) {
     assert_eq!(held.operations().len(), 2);
     assert!(held.operations_current());
     assert!(!held.reading());
-    // The facade's copy got the same read.
-    let copy = facade(cx, &opened);
-    assert!(copy.known() && copy.operations_current());
-    assert_eq!(copy.caps(), held.caps());
     assert_eq!(read_state(cx, &opened), OperationsReadState::Idle);
     assert_eq!(caps_failure(cx, &opened), None);
 }
@@ -333,11 +328,11 @@ fn try_again_does_nothing_while_disconnected(cx: &mut TestAppContext) {
         &opened,
         Action::ConnectionChanged(Connection::Reconnecting),
     );
-    let before = revision(cx, &opened);
+    let (changes, _changes) = told(cx, &opened.shell);
     read_again(cx, &opened);
     assert_eq!(opened.fake.sent().len(), 4);
     assert_eq!(read_state(cx, &opened), OperationsReadState::Idle);
-    assert_eq!(revision(cx, &opened), before);
+    assert_eq!(changes.get(), 0, "a read began while disconnected");
 }
 
 #[gpui_kit::test]
@@ -349,13 +344,11 @@ fn try_again_does_nothing_with_no_commands(cx: &mut TestAppContext) {
         .apply(Action::ConnectionChanged(Connection::Connected));
     let (window, shell) = open_shell_options(cx, options, (1200., 800.));
     frame(cx, window);
-    let state = shell.read_with(cx, |shell, _| shell.state().clone());
     let watch = shell.read_with(cx, |shell, _| shell.operations_watch().clone());
-    let before = state.read_with(cx, |state, _| state.model().revision());
+    let (changes, _changes) = told(cx, &shell);
     watch.update(cx, |watch, cx| watch.read_again(cx));
     frame(cx, window);
-    let after = state.read_with(cx, |state, _| state.model().revision());
-    assert_eq!(after, before, "a read began with no commands");
+    assert_eq!(changes.get(), 0, "a read began with no commands");
     let read = watch.read_with(cx, |watch, _| watch.read().clone());
     assert_eq!(read, OperationsReadState::Idle);
 }
@@ -424,11 +417,11 @@ fn a_dropped_connection_gives_up_the_reads(cx: &mut TestAppContext) {
     let held = model(cx, &opened);
     assert!(!held.known() && !held.follow_ups_known() && held.caps().is_none());
     // The answers come late: nothing is dispatched for the reads given up.
-    let before = revision(cx, &opened);
+    let (changes, _changes) = told(cx, &opened.shell);
     opened.fake.release();
     frame(cx, opened.window);
     advance(cx, &opened, TIMEOUT);
-    assert_eq!(revision(cx, &opened), before);
+    assert_eq!(changes.get(), 0, "a read given up was applied");
     let held = model(cx, &opened);
     assert!(!held.known() && !held.follow_ups_known() && held.caps().is_none());
     assert_eq!(read_state(cx, &opened), OperationsReadState::Idle);
@@ -451,7 +444,6 @@ fn a_dropped_connection_gives_up_the_reads(cx: &mut TestAppContext) {
     assert!(held.known());
     assert_eq!(held.operations().len(), 2);
     assert_eq!(held.caps(), Some(caps(Some(2000), Some(5))));
-    assert!(!facade(cx, &opened).operations_current());
     // Nothing is read while disconnected.
     let sent = opened.fake.sent().len();
     advance(cx, &opened, REREAD_GAP * 2);

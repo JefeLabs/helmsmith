@@ -50,6 +50,7 @@ use helmsmith_app::operation_form_vm::{
     REPOSITORY_GONE_LABEL, SAVE_SILENT_TEXT,
 };
 use helmsmith_app::operations::OperationsModel;
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::sheet_vm::CLOSE_LABEL;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::ShellServices;
@@ -228,15 +229,15 @@ fn open_with(cx: &mut TestAppContext, prepare: impl FnOnce(&mut ShellModel)) -> 
     let mut options = ShellOptions {
         operation_commands: Some(Rc::new(fake.clone())),
         command_timeout: Some(TIMEOUT),
+        actions: vec![Action::feature(PluginsAction::Loaded {
+            plugins: vec![github_status()],
+            tools: Vec::new(),
+        })],
         ..Default::default()
     };
     options
         .model
         .apply(Action::ConnectionChanged(Connection::Connected));
-    options.model.apply(Action::PluginsLoaded {
-        plugins: vec![github_status()],
-        tools: Vec::new(),
-    });
     options
         .model
         .apply(Action::ProgramsLoaded(programs_with_models()));

@@ -8,24 +8,31 @@ mod common;
 
 use common::tools::{auth_rejected, github_status, needs_auth, right_tool_status, with_state};
 use gpui_kit::ElementId;
-use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_app::monitors::MonitorsModel;
+use helmsmith_app::plugins_model::{PluginsAction, PluginsModel};
 use helmsmith_app::tool_icons::{IconCache, ToolIcon};
 use helmsmith_app::tools_vm::{
-    placement, plugin_state_text, rail_tools, state_mark, sync_error_text, tool_button_id,
-    Placement,
+    placement, plugin_state_text, rail_tools_from_plugins, state_mark, sync_error_text,
+    tool_button_id, Placement, RailToolVm,
 };
 use helmsmith_protocol::plugin::{PluginState, PluginStatus, ToolInfo};
 
 /// A model that has loaded `status` and its tools, as the link does at
 /// connect.
-fn loaded_with(status: PluginStatus) -> ShellModel {
-    let mut model = ShellModel::new();
+fn loaded_with(status: PluginStatus) -> PluginsModel {
+    let mut model = PluginsModel::default();
     let tools = status.tools.clone();
-    model.apply(Action::PluginsLoaded {
+    model.apply(PluginsAction::Loaded {
         plugins: vec![status],
         tools,
     });
     model
+}
+
+/// The rail's tools of `plugins`, with no monitor's alerts; `shown` the ids
+/// whose pane is on screen.
+fn rail_tools(plugins: &PluginsModel, icons: &IconCache, shown: &[String]) -> Vec<RailToolVm> {
+    rail_tools_from_plugins(plugins, &MonitorsModel::default(), icons, shown)
 }
 
 /// The GitHub plugin's issues tool, placed at `placement`.
@@ -105,8 +112,8 @@ fn a_tools_name_carries_its_plugin() {
     orphan.id = "gone:recent".into();
     orphan.plugin_id = "gone".into();
     tools.push(orphan);
-    let mut model = ShellModel::new();
-    model.apply(Action::PluginsLoaded {
+    let mut model = PluginsModel::default();
+    model.apply(PluginsAction::Loaded {
         plugins: vec![github, other, copycat],
         tools,
     });
@@ -173,8 +180,8 @@ fn a_plugin_never_set_up_puts_no_mark_on_its_tools() {
     }
 
     // Nor when the model does not hold the plugin of a listed tool.
-    let mut model = ShellModel::new();
-    model.apply(Action::PluginsLoaded {
+    let mut model = PluginsModel::default();
+    model.apply(PluginsAction::Loaded {
         plugins: Vec::new(),
         tools: with_state(github_status(), needs_settings()).tools,
     });
@@ -347,8 +354,8 @@ fn a_tool_listed_twice_has_one_button_and_other_plugins_follow_in_order() {
     let mut tools = github.tools.clone();
     tools.push(github.tools[0].clone());
     tools.extend(notes.tools.clone());
-    let mut model = ShellModel::new();
-    model.apply(Action::PluginsLoaded {
+    let mut model = PluginsModel::default();
+    model.apply(PluginsAction::Loaded {
         plugins: vec![github, notes],
         tools,
     });
@@ -367,5 +374,5 @@ fn a_tool_listed_twice_has_one_button_and_other_plugins_follow_in_order() {
 
 #[test]
 fn nothing_is_listed_before_the_plugins_are_known() {
-    assert!(rail_tools(&ShellModel::new(), &IconCache::default(), &[]).is_empty());
+    assert!(rail_tools(&PluginsModel::default(), &IconCache::default(), &[]).is_empty());
 }

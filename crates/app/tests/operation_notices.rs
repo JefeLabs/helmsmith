@@ -25,6 +25,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::operations::OperationsAction;
 use helmsmith_app::operations::OperationsModel;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::ShellState;
@@ -450,7 +451,7 @@ fn news_held_before_the_shell_opened_is_not_told(cx: &mut TestAppContext) {
         answer_lists(&fake);
     }
     let before = vec![
-        Action::OperationsRead(loaded()),
+        Action::feature(OperationsAction::Read(loaded())),
         event(
             6,
             EventKind::OperationCallUpdated(call(1, CallState::NotRun, automatic(1))),

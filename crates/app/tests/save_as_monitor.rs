@@ -24,6 +24,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::monitor_form_vm::NO_CONDITION_TEXT;
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::tools_vm::tool_button_id;
@@ -128,10 +129,10 @@ fn open_tool(
     let tool_list = status.tools.clone();
     state.update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![status],
                 tools: tool_list,
-            },
+            }),
             cx,
         )
     });
@@ -289,10 +290,10 @@ fn the_button_is_not_offered_when_the_model_no_longer_holds_the_resource(cx: &mu
     let tool_list = status.tools.clone();
     opened.state.update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![status],
                 tools: tool_list,
-            },
+            }),
             cx,
         )
     });

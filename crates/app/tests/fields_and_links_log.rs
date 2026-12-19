@@ -32,6 +32,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
 use helmsmith_app::link::VocabularySaved;
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{SelectedRecord, ShellState, DEFAULT_COMMAND_TIMEOUT};
 use helmsmith_app::tools_vm::tool_button_id;
@@ -268,10 +269,10 @@ fn the_log_holds_counts_and_codes_and_nothing_a_record_or_a_person_wrote(cx: &mu
     let status = github_status();
     state.update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![status.clone()],
                 tools: status.tools.clone(),
-            },
+            }),
             cx,
         )
     });

@@ -35,8 +35,11 @@ use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{px, size, AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::monitors::MonitorsAction;
 use helmsmith_app::operation_form_vm::draft_from_table;
+use helmsmith_app::operations::OperationsAction;
 use helmsmith_app::operations_vm::{records_target, CalledOn};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::views::alerts_watch::{REREAD_GAP, TELL_WINDOW};
 use helmsmith_app::views::call_sheet::{self, CallRequest, CALL_SHEET_ID, CALL_START_ID};
@@ -400,7 +403,7 @@ fn a_delete_s_refusal(
     held.label = "Secret Label Review".into();
     held.prompt = "Secret prompt {row.title}".into();
     state.update(cx, |state, cx| {
-        state.dispatch(Action::OperationUpserted(held), cx)
+        state.dispatch(Action::feature(OperationsAction::Upserted(held)), cx)
     });
     state.update(cx, |state, cx| state.reveal(RailEntry::Settings, cx));
     frame(cx, window);
@@ -445,7 +448,9 @@ fn a_call_previewed_and_started(
     fake.answer_follow_ups(Ok(Vec::new()));
     fake.answer_caps(Ok(caps(Some(2000), Some(5))));
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
-    state.update(cx, |state, cx| state.dispatch(Action::OperationsStale, cx));
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::feature(OperationsAction::Stale), cx)
+    });
     cx.executor().advance_clock(REREAD_GAP);
     frame(cx, window);
     let current = services.plugins.read_with(cx, |plugins, _| {
@@ -525,18 +530,18 @@ fn a_monitor_s_operation_set(
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     state.update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![github_status()],
                 tools: Vec::new(),
-            },
+            }),
             cx,
         );
         state.dispatch(
-            Action::MonitorsLoaded {
+            Action::feature(MonitorsAction::Loaded {
                 monitors: vec![issue_monitor("m1", "Secret Monitor", MonitorKind::Each)],
                 alerts: Vec::new(),
                 capped: false,
-            },
+            }),
             cx,
         );
     });

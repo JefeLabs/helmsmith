@@ -14,7 +14,8 @@ use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use gpui_kit::App;
 use helmsmith_app::link::{LinkError, MonitorCommands};
-use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_app::model::Action;
+use helmsmith_app::monitors::{MonitorsAction, MonitorsModel};
 use helmsmith_app::notifier::{Notifier, OsNotice};
 use helmsmith_client::ClientError;
 use helmsmith_protocol::event::{Event, EventKind};
@@ -96,15 +97,24 @@ pub fn recovered(mut alert: Alert) -> Alert {
     alert
 }
 
-/// A model that applied `MonitorsLoaded` with these lists.
-pub fn loaded_with(monitors: Vec<Monitor>, alerts: Vec<Alert>) -> ShellModel {
-    let mut model = ShellModel::new();
-    model.apply(Action::MonitorsLoaded {
+/// A model that applied `MonitorsAction::Loaded` with these lists.
+pub fn loaded_with(monitors: Vec<Monitor>, alerts: Vec<Alert>) -> MonitorsModel {
+    let mut model = MonitorsModel::default();
+    model.apply(MonitorsAction::Loaded {
         monitors,
         alerts,
         capped: false,
     });
     model
+}
+
+/// These lists, as a read gives them to the shell.
+pub fn loaded_action(monitors: Vec<Monitor>, alerts: Vec<Alert>) -> Action {
+    Action::feature(MonitorsAction::Loaded {
+        monitors,
+        alerts,
+        capped: false,
+    })
 }
 
 /// The daemon's event `seq` of `kind`.

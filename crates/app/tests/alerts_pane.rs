@@ -34,7 +34,9 @@ use helmsmith_app::alerts_vm::{CAP_TEXT, NO_ALERTS_TEXT, NO_MONITORS_TEXT, UNREA
 use helmsmith_app::layout_store::BottomPaneLayout;
 use helmsmith_app::link::LinkError;
 use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::operations::OperationsRead;
+use helmsmith_app::monitors::MonitorsAction;
+use helmsmith_app::operations::{OperationsAction, OperationsRead};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::{Clock, ShellState};
 use helmsmith_app::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
@@ -532,7 +534,7 @@ fn the_button_counts_open_alerts_that_are_not_muted_and_dots_in_the_worst_tone(
     dispatch(
         cx,
         &opened,
-        Action::AlertUpserted(muted(level(alert(2, "m1"), AlertLevel::Alert))),
+        upserted(muted(level(alert(2, "m1"), AlertLevel::Alert))),
     );
     assert_eq!(
         text(cx, opened.window, RAIL_ALERTS_ID).as_deref(),
@@ -546,7 +548,7 @@ fn the_button_counts_open_alerts_that_are_not_muted_and_dots_in_the_worst_tone(
     dispatch(
         cx,
         &opened,
-        Action::AlertUpserted(muted(level(alert(1, "m1"), AlertLevel::Warn))),
+        upserted(muted(level(alert(1, "m1"), AlertLevel::Warn))),
     );
     assert_eq!(
         text(cx, opened.window, RAIL_ALERTS_ID).as_deref(),
@@ -575,10 +577,10 @@ fn a_tool_button_carries_the_dot_of_its_alerts(cx: &mut TestAppContext) {
     dispatch(
         cx,
         &opened,
-        Action::PluginsLoaded {
+        Action::feature(PluginsAction::Loaded {
             plugins: vec![status],
             tools,
-        },
+        }),
     );
     let native = dark_native();
     // The tool that shows the record's resource has the dot, in warn's token,
@@ -599,13 +601,13 @@ fn a_tool_button_carries_the_dot_of_its_alerts(cx: &mut TestAppContext) {
     // The level moves the dot's token.
     let mut worse = about_pulls.clone();
     worse.level = AlertLevel::Alert;
-    dispatch(cx, &opened, Action::AlertUpserted(worse));
+    dispatch(cx, &opened, upserted(worse));
     assert_eq!(
         paint_of(cx, opened.window, tool_dot_id("github:pulls")),
         token_background(&native, "status-error")
     );
     // Muted, it marks nothing.
-    dispatch(cx, &opened, Action::AlertUpserted(muted(about_pulls)));
+    dispatch(cx, &opened, upserted(muted(about_pulls)));
     assert!(!drawn(cx, opened.window, tool_dot_id("github:pulls")));
     assert_eq!(
         text(cx, opened.window, tool_button_id("github:pulls")).as_deref(),
@@ -621,10 +623,10 @@ fn alerts_changes_and_a_tool_take_turns_in_the_bottom_pane(cx: &mut TestAppConte
     dispatch(
         cx,
         &opened,
-        Action::PluginsLoaded {
+        Action::feature(PluginsAction::Loaded {
             plugins: vec![status],
             tools,
-        },
+        }),
     );
     click(cx, opened.window, tool_button_id("github:issues"));
     assert!(drawn(cx, opened.window, TOOL_TABLE_ID));
@@ -744,11 +746,11 @@ fn a_muted_alert_row_is_drawn_muted_and_a_capped_list_shows_the_cap_note(cx: &mu
     dispatch(
         cx,
         &opened,
-        Action::MonitorsLoaded {
+        Action::feature(MonitorsAction::Loaded {
             monitors: vec![monitor("m1")],
             alerts: vec![alert(1, "m1")],
             capped: true,
-        },
+        }),
     );
     assert!(says(cx, opened.window, CAP_TEXT));
 }
@@ -788,14 +790,19 @@ fn operations_answering(
 /// Read 50, numbered past the watch's own: `triage` when `operations`, else
 /// none (refused), and `follow_ups`.
 fn read_number(operations: bool, follow_ups: Vec<MonitorFollowUp>) -> Action {
-    Action::OperationsRead(OperationsRead {
+    Action::feature(OperationsAction::Read(OperationsRead {
         number: 50,
         operations: operations.then(|| vec![operation("triage", OperationScope::Row)]),
         follow_ups: Some(follow_ups),
         caps: Some(caps(Some(2000), Some(5))),
         calls: None,
         failure: (!operations).then(|| "internal error".to_owned()),
-    })
+    }))
+}
+
+/// `alert` as a command's answer has it.
+fn upserted(alert: Alert) -> Action {
+    Action::feature(MonitorsAction::AlertUpserted(alert))
 }
 
 #[gpui_kit::test]

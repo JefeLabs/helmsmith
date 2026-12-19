@@ -31,6 +31,7 @@ use helmsmith_app::filters_vm::{
 };
 use helmsmith_app::layout_store::MIN_BOTTOM_PANE_HEIGHT;
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::{Clock, ShellState};
 use helmsmith_app::tools_vm::tool_button_id;
@@ -173,7 +174,8 @@ fn open_at(cx: &mut TestAppContext, connection: Connection) -> Opened {
 fn load(cx: &mut TestAppContext, opened: &Opened, plugins: Vec<PluginStatus>) {
     let tools = plugins.iter().flat_map(|p| p.tools.clone()).collect();
     opened.state.update(cx, |state, cx| {
-        state.dispatch(Action::PluginsLoaded { plugins, tools }, cx)
+        let loaded = PluginsAction::Loaded { plugins, tools };
+        state.dispatch(Action::feature(loaded), cx)
     });
     frame(cx, opened.window);
 }

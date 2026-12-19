@@ -32,8 +32,10 @@ use gpui_kit::{
     AppContext as _, ElementId, Entity, InputEvent as _, Modifiers, MouseButton, MouseDownEvent,
     MouseUpEvent, Pixels, Point, TestAppContext, WindowHandle,
 };
+use helmsmith_app::action_runs::ActionRunsAction;
 use helmsmith_app::actions_vm::START_SILENT_TEXT;
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::record_actions_vm::{host_action_id, HostAction};
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{Clock, ShellState};
@@ -206,7 +208,11 @@ fn dispatch(cx: &mut TestAppContext, opened: &Opened, action: Action) {
 
 fn load(cx: &mut TestAppContext, opened: &Opened, plugins: Vec<PluginStatus>) {
     let tools = plugins.iter().flat_map(|p| p.tools.clone()).collect();
-    dispatch(cx, opened, Action::PluginsLoaded { plugins, tools });
+    dispatch(
+        cx,
+        opened,
+        Action::feature(PluginsAction::Loaded { plugins, tools }),
+    );
 }
 
 /// An issue of `octo-org/widgets`.
@@ -373,7 +379,7 @@ fn an_open_run_of_the_action_opens_its_sheet_and_starts_nothing(cx: &mut TestApp
     dispatch(
         cx,
         &opened,
-        Action::ActionRunsUpserted(vec![close_run(1, RECORD)]),
+        Action::feature(ActionRunsAction::Upserted(vec![close_run(1, RECORD)])),
     );
     click(cx, opened.window, record_action_id("close"));
     assert!(drawn(cx, opened.window, RUN_SHEET_ID));
@@ -669,10 +675,10 @@ fn a_press_after_the_record_or_the_action_changed_sends_nothing(cx: &mut TestApp
         let tools = changed.tools.clone();
         opened.state.update(cx, |state, cx| {
             state.dispatch(
-                Action::PluginsLoaded {
+                Action::feature(PluginsAction::Loaded {
                     plugins: vec![changed],
                     tools,
-                },
+                }),
                 cx,
             )
         });

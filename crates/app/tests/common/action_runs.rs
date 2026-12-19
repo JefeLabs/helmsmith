@@ -269,6 +269,13 @@ pub fn local_command(n: u32, record: &str) -> ActionRun {
     }
 }
 
+/// What the daemon's `action_run_updated` event for `run` says. As the
+/// daemon sends it, it carries no inputs.
+pub fn updated(mut run: ActionRun) -> EventKind {
+    run.inputs = None;
+    EventKind::ActionRunUpdated(run)
+}
+
 /// The daemon's `action_run_updated` event `seq` for `run`, at the run's
 /// `updated_at`. As the daemon sends it, it carries no inputs.
 pub fn event(seq: u64, mut run: ActionRun) -> Action {

@@ -39,6 +39,7 @@ use helmsmith_app::intent_vm::{intent_state_label, kind_label};
 use helmsmith_app::layout_store::MIN_WINDOW_SIZE;
 use helmsmith_app::link::LinkError;
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{
     Shell, ShellOptions, AGENT_INTENT_PANEL, CHANGED_FILES_PANEL, FILES_PANEL,
 };
@@ -831,7 +832,10 @@ fn the_agent_tools_sit_between_the_built_ins_and_the_plugins_tools(cx: &mut Test
     let w = World::open(cx);
     let plugins = vec![github_status()];
     let tools = plugins.iter().flat_map(|p| p.tools.clone()).collect();
-    w.dispatch(cx, Action::PluginsLoaded { plugins, tools });
+    w.dispatch(
+        cx,
+        Action::feature(PluginsAction::Loaded { plugins, tools }),
+    );
 
     let order: Vec<ElementId> = [RailEntry::Intents.element_id()]
         .into_iter()
@@ -2603,7 +2607,10 @@ fn the_rail_keeps_room_for_the_plugins_tools_at_the_smallest_window(cx: &mut Tes
     let w = World::open_in(cx, smallest);
     let plugins = vec![github_status()];
     let tools = plugins.iter().flat_map(|p| p.tools.clone()).collect();
-    w.dispatch(cx, Action::PluginsLoaded { plugins, tools });
+    w.dispatch(
+        cx,
+        Action::feature(PluginsAction::Loaded { plugins, tools }),
+    );
 
     let (group, button) = w.with_window(cx, |window, _| {
         (

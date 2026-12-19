@@ -33,6 +33,8 @@ use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::monitor_form_vm::{
     draft_from_filter, MonitorDraft, CREATE_SILENT_TEXT, MESSAGE_HELP, SPAN_PROBLEM, WAIT_HELP,
 };
+use helmsmith_app::monitors::MonitorsAction;
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{ShellServices, ShellState};
 use helmsmith_app::view_models::NOT_CONNECTED_TEXT;
@@ -724,10 +726,10 @@ fn the_edit_sheet_names_the_target_by_the_plugins_words(cx: &mut TestAppContext)
     let tools = status.tools.clone();
     opened.state.update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![status],
                 tools,
-            },
+            }),
             cx,
         )
     });
@@ -737,7 +739,10 @@ fn the_edit_sheet_names_the_target_by_the_plugins_words(cx: &mut TestAppContext)
         resource: "issue".into(),
     };
     opened.state.update(cx, |state, cx| {
-        state.dispatch(Action::MonitorUpserted(on_issues), cx)
+        state.dispatch(
+            Action::feature(MonitorsAction::MonitorUpserted(on_issues)),
+            cx,
+        )
     });
     frame(cx, window);
     click(cx, window, monitor_edit_id("m2"));

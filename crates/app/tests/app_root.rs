@@ -56,6 +56,7 @@ use helmsmith_app::link::{
     AssignError, DaemonPlace, LinkConfig, LinkError, LinkErrorKind, LinkFailure,
 };
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::secrets_vm::{RowTarget, NOT_SAID_YET_TEXT};
 use helmsmith_app::shell::{Quit, Shell, ShellOptions, ToggleAgentsPane, LEFT_PANE_ID};
 use helmsmith_app::shell_state::{RightView, ShellState};
@@ -920,23 +921,25 @@ fn a_switch_drops_the_plugins_of_the_workspace_it_leaves(cx: &mut TestAppContext
     // Local's daemon has listed its GitHub plugin and its tools.
     shell_state(cx, &root).update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![github_status()],
                 tools: github_tools(),
-            },
+            }),
             cx,
         )
     });
     assert!(
-        shell_state(cx, &root).read_with(cx, |state, _| state.model().plugins().known()),
+        shell_state(cx, &root).read_with(cx, |state, cx| {
+            state.services().plugins.read(cx).plugins().known()
+        }),
         "local's plugins are held"
     );
 
     open_workspace(cx, window, &root, &studio());
 
     assert_eq!(open_id(cx, &root), studio());
-    shell_state(cx, &root).read_with(cx, |state, _| {
-        let plugins = state.model().plugins();
+    shell_state(cx, &root).read_with(cx, |state, cx| {
+        let plugins = state.services().plugins.read(cx).plugins();
         assert!(!plugins.known(), "Studio's daemon has listed nothing yet");
         assert!(plugins.tools().is_empty());
         assert!(plugins.plugin("github").is_none());
@@ -1200,10 +1203,10 @@ fn a_switch_drops_the_tools_and_the_bottom_pane_of_the_workspace_it_leaves(
     // Local's daemon has listed its GitHub plugin; Issues is open below.
     shell_state(cx, &root).update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![github_status()],
                 tools: github_tools(),
-            },
+            }),
             cx,
         )
     });
@@ -1306,10 +1309,10 @@ fn open_issues(
 ) -> Entity<ToolView> {
     shell_state(cx, root).update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![github_status()],
                 tools: github_tools(),
-            },
+            }),
             cx,
         )
     });

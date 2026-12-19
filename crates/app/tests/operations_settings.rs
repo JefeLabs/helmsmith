@@ -29,6 +29,7 @@ use gpui_kit::{AppContext as _, ElementId, Entity, Pixels, TestAppContext, Windo
 use helmsmith_app::link::OperationCommands;
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::operations::OperationsModel;
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::table_vm::LOADING_TEXT;
@@ -136,6 +137,10 @@ fn open(cx: &mut TestAppContext, fake: Option<&FakeOperations>, connected: bool)
         intent_commands: Some(Rc::new(FakeIntents::default())),
         command_timeout: Some(TIMEOUT),
         runtime_name: Some("build box".to_owned()),
+        actions: vec![Action::feature(PluginsAction::Loaded {
+            plugins: vec![github_status()],
+            tools: Vec::new(),
+        })],
         ..Default::default()
     };
     if connected {
@@ -143,10 +148,6 @@ fn open(cx: &mut TestAppContext, fake: Option<&FakeOperations>, connected: bool)
             .model
             .apply(Action::ConnectionChanged(Connection::Connected));
     }
-    options.model.apply(Action::PluginsLoaded {
-        plugins: vec![github_status()],
-        tools: Vec::new(),
-    });
     let (window, shell) = open_shell_options(cx, options, (1200., 7050.));
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);

@@ -40,6 +40,7 @@ use helmsmith_app::layout_store::{
     MIN_BOTTOM_PANE_HEIGHT, MIN_CENTER_HEIGHT,
 };
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::secrets_vm::OPEN_SECRETS_LABEL;
 use helmsmith_app::shell::{Shell, ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL, TOOL_PANEL};
 use helmsmith_app::shell_state::{RightView, ShellState};
@@ -121,7 +122,8 @@ fn open(cx: &mut TestAppContext) -> Opened {
 fn load(cx: &mut TestAppContext, opened: &Opened, plugins: Vec<PluginStatus>) {
     let tools = plugins.iter().flat_map(|p| p.tools.clone()).collect();
     opened.state.update(cx, |state, cx| {
-        state.dispatch(Action::PluginsLoaded { plugins, tools }, cx)
+        let loaded = PluginsAction::Loaded { plugins, tools };
+        state.dispatch(Action::feature(loaded), cx)
     });
     frame(cx, opened.window);
 }
@@ -884,7 +886,7 @@ fn a_tool_that_went_away_opens_nothing(cx: &mut TestAppContext) {
 /// The daemon lists `tools` again (after a plugin event).
 fn relist(cx: &mut TestAppContext, opened: &Opened, tools: Vec<ToolInfo>) {
     opened.state.update(cx, |state, cx| {
-        state.dispatch(Action::ToolsLoaded(tools), cx)
+        state.dispatch(Action::feature(PluginsAction::ToolsLoaded(tools)), cx)
     });
     frame(cx, opened.window);
 }
@@ -1092,10 +1094,10 @@ fn opening_a_tool_reads_its_first_page_and_nothing_else(cx: &mut TestAppContext)
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     state.update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins: vec![github_status()],
                 tools: github_status().tools,
-            },
+            }),
             cx,
         )
     });
@@ -1142,10 +1144,10 @@ fn a_fields_read_keeps_the_view_and_reads_only_when_the_fields_differ(cx: &mut T
     };
     dispatch(
         cx,
-        Action::PluginsLoaded {
+        Action::feature(PluginsAction::Loaded {
             plugins: vec![github_status()],
             tools: github_status().tools,
-        },
+        }),
     );
     click(cx, window, tool_button_id("github:issues"));
     let first = kept_view(cx, &shell, "github:issues").expect("its view");
@@ -1161,7 +1163,10 @@ fn a_fields_read_keeps_the_view_and_reads_only_when_the_fields_differ(cx: &mut T
         let plugins = shell.read(cx).services().plugins.clone();
         cx.observe(&plugins, move |_, _| woken.set(woken.get() + 1))
     });
-    dispatch(cx, Action::PluginFieldsRead(vec![github_status()]));
+    dispatch(
+        cx,
+        Action::feature(PluginsAction::FieldsRead(vec![github_status()])),
+    );
     assert_eq!(kept_view(cx, &shell, "github:issues"), Some(first));
     assert_eq!(
         fake.items_params().len(),
@@ -1185,7 +1190,7 @@ fn a_fields_read_keeps_the_view_and_reads_only_when_the_fields_differ(cx: &mut T
         .find(|f| f.key == "author")
         .unwrap()
         .role = Some("assignee".into());
-    dispatch(cx, Action::PluginFieldsRead(vec![read]));
+    dispatch(cx, Action::feature(PluginsAction::FieldsRead(vec![read])));
     assert_eq!(
         kept_view(cx, &shell, "github:issues"),
         Some(first),

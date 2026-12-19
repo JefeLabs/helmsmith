@@ -6,10 +6,10 @@ mod common;
 
 use chrono::FixedOffset;
 use common::action_runs::{
-    approved, batch_id, cancelled, conflict_awaiting, digest, done, event, failed, in_batch,
-    local_command, proposed, request, run_id, running,
+    approved, batch_id, cancelled, conflict_awaiting, digest, done, failed, in_batch,
+    local_command, proposed, request, run_id, running, updated,
 };
-use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_app::action_runs::{ActionRunsAction, ActionRunsModel};
 use helmsmith_app::sheet_vm::{
     approve_label, cancel_label, digest_text, history_lines, note_text, on_text, outcome_link,
     plan_vm, sheet_title, Decision, SheetRuns, Shown, APPROVAL_SILENT_TEXT, CANCEL_SILENT_TEXT,
@@ -23,9 +23,9 @@ use helmsmith_protocol::action::{
 };
 
 /// A model that was told of `runs` once, as a command's answer tells it.
-fn model_of(runs: Vec<ActionRun>) -> ShellModel {
-    let mut model = ShellModel::new();
-    model.apply(Action::ActionRunsUpserted(runs));
+fn model_of(runs: Vec<ActionRun>) -> ActionRunsModel {
+    let mut model = ActionRunsModel::default();
+    model.apply(ActionRunsAction::Upserted(runs));
     model
 }
 
@@ -209,41 +209,41 @@ fn over_a_bound() -> Vec<(&'static str, RunPlan)> {
 #[test]
 fn approvals_name_the_digest_that_was_shown_and_nothing_once_a_plan_changed() {
     let mut model = model_of(vec![proposed(1, "i-1")]);
-    let shown = Shown::take(SheetRuns::One(run_id(1)), model.action_runs());
+    let shown = Shown::take(SheetRuns::One(run_id(1)), &model);
     assert_eq!(
-        shown.decision(model.action_runs()),
+        shown.decision(&model),
         Some(Decision::ApproveOne {
             id: run_id(1),
             plan_digest: digest("first")
         })
     );
     assert_eq!(
-        shown.approvals(model.action_runs()),
+        shown.approvals(&model),
         [RunApproval {
             id: run_id(1),
             plan_digest: "6669727374000000000000000000000000000000000000000000000000000000".into(),
         }]
     );
-    assert!(!shown.changed(model.action_runs()));
+    assert!(!shown.changed(&model));
     // Approved elsewhere, then a conflict with a new plan: the copy still shows the first.
-    model.apply(event(1, conflict_awaiting(approved(proposed(1, "i-1")))));
+    model.apply_event(&updated(conflict_awaiting(approved(proposed(1, "i-1")))));
     assert_eq!(
-        model.action_runs().run(run_id(1)).unwrap().plan_digest,
+        model.run(run_id(1)).unwrap().plan_digest,
         Some(digest("second"))
     );
-    assert!(shown.changed(model.action_runs()));
-    assert_eq!(shown.approvals(model.action_runs()), Vec::new());
-    assert_eq!(shown.decision(model.action_runs()), None);
+    assert!(shown.changed(&model));
+    assert_eq!(shown.approvals(&model), Vec::new());
+    assert_eq!(shown.decision(&model), None);
     // The copy is the one taken: its plan and its digest are the first's.
     assert_eq!(shown.runs(), [proposed(1, "i-1")]);
     assert_eq!(shown.runs()[0].plan_digest, Some(digest("first")));
     // It can still be cancelled.
-    assert_eq!(shown.cancellable(model.action_runs()), [run_id(1)]);
+    assert_eq!(shown.cancellable(&model), [run_id(1)]);
     // Shown again, it approves the new plan and no other.
-    let again = Shown::take(SheetRuns::One(run_id(1)), model.action_runs());
-    assert!(!again.changed(model.action_runs()));
+    let again = Shown::take(SheetRuns::One(run_id(1)), &model);
+    assert!(!again.changed(&model));
     assert_eq!(
-        again.decision(model.action_runs()),
+        again.decision(&model),
         Some(Decision::ApproveOne {
             id: run_id(1),
             plan_digest: digest("second")
@@ -266,7 +266,7 @@ fn a_run_that_no_longer_awaits_is_left_out_and_is_no_change() {
         in_batch(proposed(2, "i-2"), 7),
         planless,
     ]);
-    let shown = Shown::take(SheetRuns::Batch(batch_id(7)), model.action_runs());
+    let shown = Shown::take(SheetRuns::Batch(batch_id(7)), &model);
     assert_eq!(shown.runs().len(), 3);
     // In the order the model holds them: the later id first.
     assert_eq!(
@@ -274,7 +274,7 @@ fn a_run_that_no_longer_awaits_is_left_out_and_is_no_change() {
         [run_id(3), run_id(2), run_id(1)]
     );
     assert_eq!(
-        shown.decision(model.action_runs()),
+        shown.decision(&model),
         Some(Decision::ApproveBatch {
             id: batch_id(7),
             runs: vec![
@@ -289,14 +289,11 @@ fn a_run_that_no_longer_awaits_is_left_out_and_is_no_change() {
             ],
         })
     );
+    assert_eq!(shown.cancellable(&model), [run_id(2), run_id(1)]);
+    model.apply_event(&updated(cancelled(in_batch(proposed(2, "i-2"), 7), None)));
+    assert!(!shown.changed(&model));
     assert_eq!(
-        shown.cancellable(model.action_runs()),
-        [run_id(2), run_id(1)]
-    );
-    model.apply(event(1, cancelled(in_batch(proposed(2, "i-2"), 7), None)));
-    assert!(!shown.changed(model.action_runs()));
-    assert_eq!(
-        shown.decision(model.action_runs()),
+        shown.decision(&model),
         Some(Decision::ApproveBatch {
             id: batch_id(7),
             runs: vec![RunApproval {
@@ -305,15 +302,15 @@ fn a_run_that_no_longer_awaits_is_left_out_and_is_no_change() {
             }],
         })
     );
-    assert_eq!(shown.cancellable(model.action_runs()), [run_id(1)]);
+    assert_eq!(shown.cancellable(&model), [run_id(1)]);
     // One run of a batch with a new plan: nothing of the batch is approved.
-    model.apply(event(
-        2,
-        conflict_awaiting(approved(in_batch(proposed(1, "i-1"), 7))),
-    ));
-    assert!(shown.changed(model.action_runs()));
-    assert_eq!(shown.approvals(model.action_runs()), Vec::new());
-    assert_eq!(shown.decision(model.action_runs()), None);
+    model.apply_event(&updated(conflict_awaiting(approved(in_batch(
+        proposed(1, "i-1"),
+        7,
+    )))));
+    assert!(shown.changed(&model));
+    assert_eq!(shown.approvals(&model), Vec::new());
+    assert_eq!(shown.decision(&model), None);
 }
 
 #[test]
@@ -322,15 +319,15 @@ fn a_batch_approves_only_the_runs_it_drew() {
         in_batch(proposed(1, "i-1"), 7),
         in_batch(proposed(2, "i-2"), 7),
     ]);
-    let shown = Shown::take(SheetRuns::Batch(batch_id(7)), model.action_runs());
+    let shown = Shown::take(SheetRuns::Batch(batch_id(7)), &model);
     // A third run of the batch the model learns of after the sheet opened.
-    model.apply(Action::ActionRunsUpserted(vec![in_batch(
+    model.apply(ActionRunsAction::Upserted(vec![in_batch(
         proposed(3, "i-3"),
         7,
     )]));
-    assert_eq!(model.action_runs().batch(batch_id(7)).len(), 3);
+    assert_eq!(model.batch(batch_id(7)).len(), 3);
     assert_eq!(
-        shown.approvals(model.action_runs()),
+        shown.approvals(&model),
         [
             RunApproval {
                 id: run_id(2),
@@ -342,37 +339,34 @@ fn a_batch_approves_only_the_runs_it_drew() {
             },
         ]
     );
-    assert_eq!(
-        shown.cancellable(model.action_runs()),
-        [run_id(2), run_id(1)]
-    );
+    assert_eq!(shown.cancellable(&model), [run_id(2), run_id(1)]);
 }
 
 #[test]
 fn a_run_approved_elsewhere_or_not_known_any_more_approves_nothing_and_is_no_change() {
     let mut model = model_of(vec![proposed(1, "i-1")]);
-    let shown = Shown::take(SheetRuns::One(run_id(1)), model.action_runs());
+    let shown = Shown::take(SheetRuns::One(run_id(1)), &model);
     // Approved by another client: the same plan, and no decision is awaited.
-    model.apply(event(1, approved(proposed(1, "i-1"))));
-    assert!(!shown.changed(model.action_runs()));
-    assert_eq!(shown.decision(model.action_runs()), None);
-    assert_eq!(note_text(&shown, model.action_runs()), None);
-    assert_eq!(shown.cancellable(model.action_runs()), [run_id(1)]);
+    model.apply_event(&updated(approved(proposed(1, "i-1"))));
+    assert!(!shown.changed(&model));
+    assert_eq!(shown.decision(&model), None);
+    assert_eq!(note_text(&shown, &model), None);
+    assert_eq!(shown.cancellable(&model), [run_id(1)]);
     // Running: nothing to cancel either.
-    model.apply(event(2, running(approved(proposed(1, "i-1")))));
-    assert_eq!(shown.cancellable(model.action_runs()), []);
+    model.apply_event(&updated(running(approved(proposed(1, "i-1")))));
+    assert_eq!(shown.cancellable(&model), []);
     // The model dropped its runs: the copies stay, and nothing is offered.
-    model.apply(Action::ActionRunsUnknown);
+    model.apply(ActionRunsAction::Unknown);
     assert_eq!(shown.runs().len(), 1);
-    assert!(!shown.changed(model.action_runs()));
-    assert_eq!(shown.approvals(model.action_runs()), Vec::new());
-    assert_eq!(shown.decision(model.action_runs()), None);
-    assert_eq!(shown.cancellable(model.action_runs()), []);
-    assert_eq!(note_text(&shown, model.action_runs()), None);
+    assert!(!shown.changed(&model));
+    assert_eq!(shown.approvals(&model), Vec::new());
+    assert_eq!(shown.decision(&model), None);
+    assert_eq!(shown.cancellable(&model), []);
+    assert_eq!(note_text(&shown, &model), None);
     // A sheet opened on a run the model does not hold has no copy.
-    let none = Shown::take(SheetRuns::One(run_id(9)), model.action_runs());
+    let none = Shown::take(SheetRuns::One(run_id(9)), &model);
     assert!(none.runs().is_empty());
-    assert_eq!(none.decision(model.action_runs()), None);
+    assert_eq!(none.decision(&model), None);
     assert_eq!(sheet_title(&none), "");
 }
 
@@ -390,14 +384,10 @@ fn a_digest_that_is_not_a_digest_approves_nothing() {
         let mut run = proposed(1, "i-1");
         run.plan_digest = Some(not_a_digest.clone());
         let model = model_of(vec![run]);
-        let shown = Shown::take(SheetRuns::One(run_id(1)), model.action_runs());
-        assert!(!shown.changed(model.action_runs()));
-        assert_eq!(
-            shown.approvals(model.action_runs()),
-            Vec::new(),
-            "{not_a_digest:?}"
-        );
-        assert_eq!(shown.decision(model.action_runs()), None);
+        let shown = Shown::take(SheetRuns::One(run_id(1)), &model);
+        assert!(!shown.changed(&model));
+        assert_eq!(shown.approvals(&model), Vec::new(), "{not_a_digest:?}");
+        assert_eq!(shown.decision(&model), None);
     }
     // No digest at all, and a digest with no plan to show: neither is approved.
     let mut no_digest = proposed(1, "i-1");
@@ -406,16 +396,16 @@ fn a_digest_that_is_not_a_digest_approves_nothing() {
     no_plan.plan = None;
     let model = model_of(vec![no_digest, no_plan]);
     for id in [run_id(1), run_id(2)] {
-        let shown = Shown::take(SheetRuns::One(id), model.action_runs());
+        let shown = Shown::take(SheetRuns::One(id), &model);
         assert_eq!(shown.runs().len(), 1);
-        assert_eq!(shown.decision(model.action_runs()), None);
+        assert_eq!(shown.decision(&model), None);
     }
     // 64 lower-case hex characters are one.
     let mut run = proposed(3, "i-3");
     run.plan_digest = Some("0123456789abcdef".repeat(4));
     let model = model_of(vec![run]);
     assert_eq!(
-        Shown::take(SheetRuns::One(run_id(3)), model.action_runs()).decision(model.action_runs()),
+        Shown::take(SheetRuns::One(run_id(3)), &model).decision(&model),
         Some(Decision::ApproveOne {
             id: run_id(3),
             plan_digest: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
@@ -547,7 +537,7 @@ fn a_cut_body_keeps_its_approval_and_hidden_characters_lose_it() {
         fine,
         flagged_in_batch,
     ]);
-    let runs = model.action_runs();
+    let runs = &model;
 
     let vm = plan_vm(cut.plan.as_ref().unwrap());
     let body = vm.requests[0].body.as_ref().unwrap();
@@ -609,15 +599,15 @@ fn a_flagged_run_that_awaits_no_more_holds_back_nothing_of_its_batch() {
         in_batch(proposed(5, "i-5"), 8),
         flagged(in_batch(proposed(6, "i-6"), 8)),
     ]);
-    let shown = Shown::take(SheetRuns::Batch(batch_id(8)), model.action_runs());
-    assert_eq!(shown.decision(model.action_runs()), None);
+    let shown = Shown::take(SheetRuns::Batch(batch_id(8)), &model);
+    assert_eq!(shown.decision(&model), None);
     // The flagged run is cancelled: what is left was shown as it is sent.
-    model.apply(event(
-        1,
-        cancelled(flagged(in_batch(proposed(6, "i-6"), 8)), None),
-    ));
+    model.apply_event(&updated(cancelled(
+        flagged(in_batch(proposed(6, "i-6"), 8)),
+        None,
+    )));
     assert_eq!(
-        shown.decision(model.action_runs()),
+        shown.decision(&model),
         Some(Decision::ApproveBatch {
             id: batch_id(8),
             runs: vec![RunApproval {
@@ -626,10 +616,7 @@ fn a_flagged_run_that_awaits_no_more_holds_back_nothing_of_its_batch() {
             }],
         })
     );
-    assert_eq!(
-        note_text(&shown, model.action_runs()),
-        Some(NOTHING_SENT_TEXT)
-    );
+    assert_eq!(note_text(&shown, &model), Some(NOTHING_SENT_TEXT));
 }
 
 #[test]
@@ -742,16 +729,16 @@ fn a_plan_is_drawn_whole_or_says_it_is_not() {
         in_batch(proposed(2, "i-2"), 7),
         large_and_flagged,
     ]);
-    let shown = Shown::take(SheetRuns::One(run_id(1)), model.action_runs());
-    assert_eq!(shown.approvals(model.action_runs()), Vec::new());
-    assert_eq!(shown.decision(model.action_runs()), None);
-    assert_eq!(note_text(&shown, model.action_runs()), Some(NOT_WHOLE_TEXT));
-    assert_eq!(shown.cancellable(model.action_runs()), [run_id(1)]);
+    let shown = Shown::take(SheetRuns::One(run_id(1)), &model);
+    assert_eq!(shown.approvals(&model), Vec::new());
+    assert_eq!(shown.decision(&model), None);
+    assert_eq!(note_text(&shown, &model), Some(NOT_WHOLE_TEXT));
+    assert_eq!(shown.cancellable(&model), [run_id(1)]);
     // In a batch, one plan that is not whole leaves the batch with no approval.
-    let shown = Shown::take(SheetRuns::Batch(batch_id(7)), model.action_runs());
+    let shown = Shown::take(SheetRuns::Batch(batch_id(7)), &model);
     assert_eq!(shown.runs().len(), 2);
-    assert_eq!(shown.decision(model.action_runs()), None);
-    assert_eq!(note_text(&shown, model.action_runs()), Some(NOT_WHOLE_TEXT));
+    assert_eq!(shown.decision(&model), None);
+    assert_eq!(note_text(&shown, &model), Some(NOT_WHOLE_TEXT));
 }
 
 #[test]
@@ -875,25 +862,19 @@ fn the_sheets_own_words() {
         in_batch(proposed(3, "i-3"), 7),
         in_batch(proposed(4, "i-4"), 7),
     ]);
-    let one = Shown::take(SheetRuns::One(run_id(1)), model.action_runs());
+    let one = Shown::take(SheetRuns::One(run_id(1)), &model);
     assert_eq!(sheet_title(&one), "Comment: Issue i-1");
-    let batch = Shown::take(SheetRuns::Batch(batch_id(7)), model.action_runs());
+    let batch = Shown::take(SheetRuns::Batch(batch_id(7)), &model);
     assert_eq!(sheet_title(&batch), "Comment: 3 runs");
     // A batch the model holds one run of reads as one run.
-    let batch_of_one = Shown::take(SheetRuns::Batch(batch_id(1)), model.action_runs());
+    let batch_of_one = Shown::take(SheetRuns::Batch(batch_id(1)), &model);
     assert_eq!(sheet_title(&batch_of_one), "Comment: Issue i-1");
 
     // The note while a run of requests awaits, and none once none does.
-    assert_eq!(
-        note_text(&one, model.action_runs()),
-        Some(NOTHING_SENT_TEXT)
-    );
-    model.apply(event(1, approved(proposed(1, "i-1"))));
-    assert_eq!(note_text(&one, model.action_runs()), None);
-    assert_eq!(
-        note_text(&batch, model.action_runs()),
-        Some(NOTHING_SENT_TEXT)
-    );
+    assert_eq!(note_text(&one, &model), Some(NOTHING_SENT_TEXT));
+    model.apply_event(&updated(approved(proposed(1, "i-1"))));
+    assert_eq!(note_text(&one, &model), None);
+    assert_eq!(note_text(&batch, &model), Some(NOTHING_SENT_TEXT));
 
     assert_eq!(
         NOTHING_SENT_TEXT,
@@ -955,19 +936,19 @@ fn a_batch_with_one_changed_run_approves_nothing_of_the_rest() {
         in_batch(proposed(1, "i-1"), 7),
         in_batch(proposed(2, "i-2"), 7),
     ]);
-    let shown = Shown::take(SheetRuns::Batch(batch_id(7)), model.action_runs());
-    assert_eq!(shown.approvals(model.action_runs()).len(), 2);
+    let shown = Shown::take(SheetRuns::Batch(batch_id(7)), &model);
+    assert_eq!(shown.approvals(&model).len(), 2);
     // Run 1 gets a new plan; run 2 still awaits a decision on the plan drawn.
-    model.apply(event(
-        1,
-        conflict_awaiting(approved(in_batch(proposed(1, "i-1"), 7))),
-    ));
-    let held = model.action_runs().run(run_id(2)).unwrap();
+    model.apply_event(&updated(conflict_awaiting(approved(in_batch(
+        proposed(1, "i-1"),
+        7,
+    )))));
+    let held = model.run(run_id(2)).unwrap();
     assert!(held.approvable());
     assert_eq!(held.plan_digest, Some(digest("first")));
-    assert!(shown.changed(model.action_runs()));
-    assert_eq!(shown.approvals(model.action_runs()), Vec::new());
-    assert_eq!(shown.decision(model.action_runs()), None);
+    assert!(shown.changed(&model));
+    assert_eq!(shown.approvals(&model), Vec::new());
+    assert_eq!(shown.decision(&model), None);
 }
 
 #[test]
@@ -980,12 +961,12 @@ fn a_plan_that_is_not_whole_holds_back_its_batch() {
     let vm = plan_vm(large.plan.as_ref().unwrap());
     assert!(!vm.whole && vm.as_sent());
     let model = model_of(vec![in_batch(proposed(1, "i-1"), 7), large]);
-    let shown = Shown::take(SheetRuns::Batch(batch_id(7)), model.action_runs());
+    let shown = Shown::take(SheetRuns::Batch(batch_id(7)), &model);
     assert_eq!(shown.runs().len(), 2);
-    assert!(model.action_runs().run(run_id(1)).unwrap().approvable());
-    assert_eq!(shown.approvals(model.action_runs()), Vec::new());
-    assert_eq!(shown.decision(model.action_runs()), None);
-    assert_eq!(note_text(&shown, model.action_runs()), Some(NOT_WHOLE_TEXT));
+    assert!(model.run(run_id(1)).unwrap().approvable());
+    assert_eq!(shown.approvals(&model), Vec::new());
+    assert_eq!(shown.decision(&model), None);
+    assert_eq!(note_text(&shown, &model), Some(NOT_WHOLE_TEXT));
 }
 
 #[test]
@@ -1002,31 +983,25 @@ fn a_flag_on_any_request_removes_the_approval() {
     assert_eq!(vm.requests.len(), 2);
     assert!(!vm.requests[0].hidden && vm.requests[1].hidden);
     let model = model_of(vec![run]);
-    let shown = Shown::take(SheetRuns::One(run_id(1)), model.action_runs());
-    assert_eq!(shown.approvals(model.action_runs()), Vec::new());
-    assert_eq!(shown.decision(model.action_runs()), None);
-    assert_eq!(
-        note_text(&shown, model.action_runs()),
-        Some(NOT_AS_SENT_TEXT)
-    );
+    let shown = Shown::take(SheetRuns::One(run_id(1)), &model);
+    assert_eq!(shown.approvals(&model), Vec::new());
+    assert_eq!(shown.decision(&model), None);
+    assert_eq!(note_text(&shown, &model), Some(NOT_AS_SENT_TEXT));
 }
 
 #[test]
 fn a_run_the_model_holds_with_no_digest_any_more_is_a_change() {
     let mut model = model_of(vec![proposed(1, "i-1")]);
-    let shown = Shown::take(SheetRuns::One(run_id(1)), model.action_runs());
-    assert!(!shown.changed(model.action_runs()));
+    let shown = Shown::take(SheetRuns::One(run_id(1)), &model);
+    assert!(!shown.changed(&model));
     // A later copy of the run with no plan digest.
     let mut later = approved(proposed(1, "i-1"));
     later.awaits_decision = true;
     later.plan_digest = None;
-    model.apply(event(1, later));
-    assert_eq!(
-        model.action_runs().run(run_id(1)).unwrap().plan_digest,
-        None
-    );
-    assert!(shown.changed(model.action_runs()));
-    assert_eq!(shown.decision(model.action_runs()), None);
+    model.apply_event(&updated(later));
+    assert_eq!(model.run(run_id(1)).unwrap().plan_digest, None);
+    assert!(shown.changed(&model));
+    assert_eq!(shown.decision(&model), None);
 }
 
 #[test]
@@ -1035,18 +1010,13 @@ fn a_plan_that_arrives_after_the_sheet_opened_is_a_change() {
     planless.plan = None;
     planless.plan_digest = None;
     let mut model = model_of(vec![planless]);
-    let shown = Shown::take(SheetRuns::One(run_id(1)), model.action_runs());
-    assert!(!shown.changed(model.action_runs()));
+    let shown = Shown::take(SheetRuns::One(run_id(1)), &model);
+    assert!(!shown.changed(&model));
     // The run's plan arrives in a later copy.
     let mut later = proposed(1, "i-1");
     later.updated_at += chrono::TimeDelta::seconds(1);
-    model.apply(event(1, later));
-    assert!(model
-        .action_runs()
-        .run(run_id(1))
-        .unwrap()
-        .plan_digest
-        .is_some());
-    assert!(shown.changed(model.action_runs()));
-    assert_eq!(shown.decision(model.action_runs()), None);
+    model.apply_event(&updated(later));
+    assert!(model.run(run_id(1)).unwrap().plan_digest.is_some());
+    assert!(shown.changed(&model));
+    assert_eq!(shown.decision(&model), None);
 }

@@ -23,6 +23,7 @@ use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, TestAppContext, WindowHandle};
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::record_actions_vm::{host_action_id, HostAction};
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::SelectedRecord;
@@ -155,10 +156,10 @@ fn the_log_names_no_tool_when_a_record_is_selected_or_acted_on(cx: &mut TestAppC
     let listed = plugins.iter().flat_map(|p| p.tools.clone()).collect();
     state.update(cx, |state, cx| {
         state.dispatch(
-            Action::PluginsLoaded {
+            Action::feature(PluginsAction::Loaded {
                 plugins,
                 tools: listed,
-            },
+            }),
             cx,
         )
     });

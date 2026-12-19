@@ -32,6 +32,7 @@ use gpui_kit::{
     AppContext as _, ElementId, Entity, InputEvent as _, Modifiers, MouseButton, MouseDownEvent,
     MouseUpEvent, TestAppContext, WindowHandle,
 };
+use helmsmith_app::action_runs::ActionRunsAction;
 use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_app::sheet_vm::{
     SheetRuns, APPROVAL_SILENT_TEXT, CANCEL_SILENT_TEXT, GONE_TEXT, HIDDEN_COMMAND_TEXT,
@@ -147,9 +148,9 @@ fn open_with(cx: &mut TestAppContext, runs: Vec<ActionRun>) -> Opened {
     let tools = Rc::new(FakeTools::default());
     let mut model = ShellModel::new();
     model.apply(Action::ConnectionChanged(Connection::Connected));
-    model.apply(Action::ActionRunsUpserted(runs.clone()));
     let options = ShellOptions {
         model,
+        actions: vec![Action::feature(ActionRunsAction::Upserted(runs.clone()))],
         tool_commands: Some(tools.clone()),
         clock: Some(fixed_clock()),
         command_timeout: Some(TIMEOUT),
@@ -194,9 +195,9 @@ fn dispatch(cx: &mut TestAppContext, opened: &Opened, action: Action) {
 }
 
 fn awaiting(cx: &mut TestAppContext, opened: &Opened) -> usize {
-    opened
-        .state
-        .read_with(cx, |state, _| state.model().action_runs().awaiting())
+    opened.state.read_with(cx, |state, cx| {
+        state.services().plugins.read(cx).action_runs().awaiting()
+    })
 }
 
 fn advance(cx: &mut TestAppContext, opened: &Opened, by: Duration) {
@@ -302,10 +303,10 @@ fn a_sheet_with_no_copy_says_so_and_has_only_close(cx: &mut TestAppContext) {
     dispatch(
         cx,
         &opened,
-        Action::ActionRunsLoaded {
+        Action::feature(ActionRunsAction::Loaded {
             newest: vec![],
             awaiting: vec![],
-        },
+        }),
     );
     assert_eq!(
         text(cx, window, RUN_SHEET_NOTE_ID).as_deref(),
@@ -610,7 +611,7 @@ fn a_sheet_that_awaits_with_approve_off_always_says_why(cx: &mut TestAppContext)
     let window = opened.window;
     sheet(cx, &opened, SheetRuns::One(run_id(1)));
     assert!(enabled(cx, window, RUN_SHEET_APPROVE_ID));
-    dispatch(cx, &opened, Action::ActionRunsUnknown);
+    dispatch(cx, &opened, Action::feature(ActionRunsAction::Unknown));
     assert!(!enabled(cx, window, RUN_SHEET_APPROVE_ID));
     assert_eq!(
         text(cx, window, RUN_SHEET_UNSURE_ID).as_deref(),

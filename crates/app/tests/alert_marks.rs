@@ -10,20 +10,19 @@ mod common;
 use common::monitors::{alert, monitor};
 use common::tools::{github_status, needs_auth, with_state};
 use helmsmith_app::alert_marks::{alert_marks, level_token, AlertMark};
-use helmsmith_app::model::{Action, ShellModel};
 use helmsmith_app::monitors::MonitorsModel;
-use helmsmith_app::plugins_model::PluginsModel;
+use helmsmith_app::plugins_model::{PluginsAction, PluginsModel};
 use helmsmith_app::tool_icons::IconCache;
-use helmsmith_app::tools_vm::{rail_tools, RailToolVm};
+use helmsmith_app::tools_vm::{rail_tools_from_plugins, RailToolVm};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::monitor::{Alert, AlertLevel, AlertRecord, MonitorTarget};
 use helmsmith_protocol::plugin::{PluginState, PluginStatus};
 
 /// A model that has loaded `status` and its tools, as the link does at connect.
-fn loaded_with(status: PluginStatus) -> ShellModel {
-    let mut model = ShellModel::new();
+fn loaded_with(status: PluginStatus) -> PluginsModel {
+    let mut model = PluginsModel::default();
     let tools = status.tools.clone();
-    model.apply(Action::PluginsLoaded {
+    model.apply(PluginsAction::Loaded {
         plugins: vec![status],
         tools,
     });
@@ -32,7 +31,12 @@ fn loaded_with(status: PluginStatus) -> ShellModel {
 
 /// The GitHub plugin and its three tools, ready.
 fn github_plugins() -> PluginsModel {
-    loaded_with(github_status()).plugins().clone()
+    loaded_with(github_status())
+}
+
+/// The rail's tools of `plugins`, marked by the open alerts of `monitors`.
+fn rail_tools(plugins: &PluginsModel, monitors: &MonitorsModel) -> Vec<RailToolVm> {
+    rail_tools_from_plugins(plugins, monitors, &IconCache::default(), &[])
 }
 
 /// An `each` alert of monitor `m1` whose record is of `resource` of `plugin`.
@@ -127,17 +131,9 @@ fn a_count_alert_marks_by_the_monitors_target() {
 #[test]
 fn the_tool_takes_the_worse_of_its_plugins_state_and_its_alerts() {
     let mark_of = |state: PluginState, level: AlertLevel| -> Option<&'static str> {
-        let mut model = loaded_with(with_state(github_status(), state));
-        model.apply(Action::MonitorsLoaded {
-            monitors: vec![monitor("m1")],
-            alerts: vec![each_alert_for("github", "issue", level)],
-            capped: false,
-        });
-        tool(
-            &rail_tools(&model, &IconCache::default(), &[]),
-            "github:issues",
-        )
-        .mark
+        let plugins = loaded_with(with_state(github_status(), state));
+        let monitors = model_with_alert(each_alert_for("github", "issue", level));
+        tool(&rail_tools(&plugins, &monitors), "github:issues").mark
     };
     // A plugin needing sign-in (warn) with an alert-level alert: error.
     assert_eq!(
@@ -164,8 +160,7 @@ fn the_tool_takes_the_worse_of_its_plugins_state_and_its_alerts() {
         Some("status-error")
     );
     // Neither: no dot.
-    let model = loaded_with(github_status());
-    let rail = rail_tools(&model, &IconCache::default(), &[]);
+    let rail = rail_tools(&github_plugins(), &MonitorsModel::default());
     assert!(rail.iter().all(|tool| tool.mark.is_none()));
     assert!(rail.iter().all(|tool| tool.alerts.is_none()));
 }
@@ -265,7 +260,7 @@ fn label(alerts: Option<(AlertLevel, u32)>, attention: bool) -> String {
     } else {
         PluginState::Ready
     };
-    let mut model = loaded_with(with_state(github_status(), state));
+    let plugins = loaded_with(with_state(github_status(), state));
     let open: Vec<Alert> = match alerts {
         None => vec![],
         Some((level, n)) => (1..=n)
@@ -278,16 +273,8 @@ fn label(alerts: Option<(AlertLevel, u32)>, attention: bool) -> String {
             })
             .collect(),
     };
-    model.apply(Action::MonitorsLoaded {
-        monitors: vec![monitor("m1")],
-        alerts: open,
-        capped: false,
-    });
-    tool(
-        &rail_tools(&model, &IconCache::default(), &[]),
-        "github:issues",
-    )
-    .accessible_label()
+    let monitors = model_with_alerts(open);
+    tool(&rail_tools(&plugins, &monitors), "github:issues").accessible_label()
 }
 
 #[test]

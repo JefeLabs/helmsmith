@@ -24,6 +24,7 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::{Entity, TestAppContext, WindowHandle};
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::{ShellDispatcher, ShellState};
 use helmsmith_app::views::hosts_watch::{HOSTS_READ_WAIT, HOSTS_REREAD_GAP};
@@ -134,10 +135,10 @@ fn an_added_repository_a_switch_and_a_plugins_load_read_them_again(cx: &mut Test
     for (n, action) in [
         Action::RepoAdded(alpha()),
         Action::RepoUpdated(alpha()),
-        Action::PluginsLoaded {
+        Action::feature(PluginsAction::Loaded {
             plugins: vec![host_plugin_status()],
             tools: vec![],
-        },
+        }),
     ]
     .into_iter()
     .enumerate()
@@ -162,10 +163,10 @@ fn only_a_host_plugin_s_update_reads_them_again(cx: &mut TestAppContext) {
     dispatch(
         cx,
         &opened,
-        Action::PluginsLoaded {
+        Action::feature(PluginsAction::Loaded {
             plugins: vec![host_plugin_status(), other.clone()],
             tools: vec![],
-        },
+        }),
     );
     advance(cx, &opened, HOSTS_REREAD_GAP);
     assert_eq!(opened.fake.reads(), 2);
@@ -324,10 +325,10 @@ fn a_host_plugin_s_update_wakes_no_view(cx: &mut TestAppContext) {
     dispatch(
         cx,
         &opened,
-        Action::PluginsLoaded {
+        Action::feature(PluginsAction::Loaded {
             plugins: vec![host_plugin_status()],
             tools: vec![],
-        },
+        }),
     );
     let services = opened
         .shell

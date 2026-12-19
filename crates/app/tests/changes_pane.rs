@@ -28,8 +28,10 @@ use common::ui::{
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
+use helmsmith_app::action_runs::ActionRunsAction;
 use helmsmith_app::action_runs_vm::{NO_RUNS_TEXT, RUNS_UNREAD_TEXT};
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::{Clock, ShellState};
 use helmsmith_app::table_vm::LOADING_TEXT;
@@ -244,7 +246,7 @@ fn the_rail_button_counts_what_awaits_once_the_runs_are_known(cx: &mut TestAppCo
     dispatch(
         cx,
         &opened,
-        Action::ActionRunsUpserted(vec![proposed(5, "i-5")]),
+        Action::feature(ActionRunsAction::Upserted(vec![proposed(5, "i-5")])),
     );
     assert_eq!(rail_label(cx, &opened).as_deref(), Some("Changes"));
     answer_both(
@@ -269,13 +271,13 @@ fn the_rail_button_counts_what_awaits_once_the_runs_are_known(cx: &mut TestAppCo
     dispatch(
         cx,
         &opened,
-        Action::ActionRunsUpserted(vec![proposed(6, "i-6")]),
+        Action::feature(ActionRunsAction::Upserted(vec![proposed(6, "i-6")])),
     );
     assert_eq!(
         rail_label(cx, &opened).as_deref(),
         Some("Changes (1 awaiting your approval)")
     );
-    dispatch(cx, &opened, Action::ActionRunsUnknown);
+    dispatch(cx, &opened, Action::feature(ActionRunsAction::Unknown));
     assert_eq!(rail_label(cx, &opened).as_deref(), Some("Changes"));
 }
 
@@ -448,10 +450,10 @@ fn a_page_asked_before_a_listing_was_read_is_not_applied(cx: &mut TestAppContext
     dispatch(
         cx,
         &opened,
-        Action::ActionRunsLoaded {
+        Action::feature(ActionRunsAction::Loaded {
             newest: vec![at(proposed(3, "i-3"), 9), proposed(1, "i-1")],
             awaiting: Vec::new(),
-        },
+        }),
     );
     opened
         .tools
@@ -474,10 +476,10 @@ fn closing_changes_gives_the_focus_back_to_where_it_was_before_the_pane(cx: &mut
     dispatch(
         cx,
         &opened,
-        Action::PluginsLoaded {
+        Action::feature(PluginsAction::Loaded {
             plugins: vec![status],
             tools,
-        },
+        }),
     );
     // The focus is somewhere in the window (the first place Tab reaches).
     press(cx, opened.window, "tab");
@@ -549,10 +551,10 @@ fn changes_takes_the_bottom_pane_and_gives_the_tool_back(cx: &mut TestAppContext
     dispatch(
         cx,
         &opened,
-        Action::PluginsLoaded {
+        Action::feature(PluginsAction::Loaded {
             plugins: vec![status],
             tools,
-        },
+        }),
     );
     click(cx, opened.window, tool_button_id("github:issues"));
     assert!(drawn(cx, opened.window, TOOL_TABLE_ID));

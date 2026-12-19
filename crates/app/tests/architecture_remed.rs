@@ -27,8 +27,10 @@ use gpui_kit::base::Root;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Context, TestAppContext, WindowHandle};
+use helmsmith_app::action_runs::ActionRunsAction;
 use helmsmith_app::link::{LinkConfig, LinkError};
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::sheet_vm::SheetRuns;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::ShellDispatcher;
@@ -429,18 +431,21 @@ fn run_sheet_drops_immediately_on_close_and_workspace_switch_cancels_hosted_task
     let run = proposed(1, "42");
     let mut model = ShellModel::new();
     model.apply(Action::ConnectionChanged(Connection::Connected));
-    model.apply(Action::PluginsLoaded {
-        plugins: vec![github_with_actions()],
-        tools: Vec::new(),
-    });
-    model.apply(Action::ActionRunsLoaded {
-        newest: vec![run.clone()],
-        awaiting: vec![run.clone()],
-    });
+    let actions = vec![
+        Action::feature(PluginsAction::Loaded {
+            plugins: vec![github_with_actions()],
+            tools: Vec::new(),
+        }),
+        Action::feature(ActionRunsAction::Loaded {
+            newest: vec![run.clone()],
+            awaiting: vec![run.clone()],
+        }),
+    ];
     let (window, shell) = open_shell_options(
         cx,
         ShellOptions {
             model,
+            actions,
             tool_commands: Some(tools.clone()),
             ..Default::default()
         },
@@ -493,7 +498,7 @@ fn run_sheet_drops_immediately_on_close_and_workspace_switch_cancels_hosted_task
     cx.update(|cx| {
         ShellDispatcher::dispatch(
             &services,
-            Action::ActionRunsUpserted(vec![run2.clone()]),
+            Action::feature(ActionRunsAction::Upserted(vec![run2.clone()])),
             cx,
         );
     });
