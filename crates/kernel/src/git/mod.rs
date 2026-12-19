@@ -85,7 +85,7 @@ pub enum GitError {
 }
 
 /// `exit status <n>`, or `no exit status` for a process killed by a signal.
-pub(crate) fn exit_status_text(status: &Option<i32>) -> String {
+pub fn exit_status_text(status: &Option<i32>) -> String {
     match status {
         Some(n) => format!("exit status {n}"),
         None => "no exit status".to_string(),

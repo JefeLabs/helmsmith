@@ -13,7 +13,7 @@ const FILES: &[&str] = &[
     "crates/server/tests/repo_hosts.rs",
     "crates/server/tests/agent_pull_request.rs",
     "crates/contracts/plugin-protocol/tests/hosts.rs",
-    "crates/server/src/git/credential.rs",
+    "crates/kernel/src/git/credential.rs",
     "crates/server/tests/git_credential.rs",
     "crates/server/src/hosts/git_clone.rs",
     "crates/server/src/hosts/git_clone_tests.rs",

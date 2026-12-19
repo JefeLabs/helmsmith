@@ -43,7 +43,7 @@ use tokio::time::Instant;
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
 
-use crate::api::http::query;
+use crate::http::query;
 
 /// Query string `token` is honored only for this path: browsers cannot set
 /// headers on WebSocket upgrades.

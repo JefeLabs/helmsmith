@@ -73,9 +73,7 @@ pub async fn with_git_program<F: std::future::Future>(program: PathBuf, f: F) ->
 /// that makes it: the one [`with_git_program`] set there, when it set one. A
 /// task-local value is not given to a spawned task by itself.
 #[cfg(feature = "test-util")]
-pub(crate) fn carried<F: std::future::Future>(
-    f: F,
-) -> impl std::future::Future<Output = F::Output> {
+pub fn carried<F: std::future::Future>(f: F) -> impl std::future::Future<Output = F::Output> {
     let program = PROGRAM_OVERRIDE.try_with(PathBuf::clone).ok();
     async move {
         match program {
@@ -87,7 +85,7 @@ pub(crate) fn carried<F: std::future::Future>(
 
 /// `f` as it is: with no tests' hook, every task runs the daemon's git.
 #[cfg(not(feature = "test-util"))]
-pub(crate) fn carried<F: std::future::Future>(f: F) -> F {
+pub fn carried<F: std::future::Future>(f: F) -> F {
     f
 }
 
@@ -138,24 +136,24 @@ pub fn runs_hooks_from_configuration(version: &str) -> bool {
 }
 
 /// A git version: major, minor and patch.
-pub(crate) type Version = (u32, u32, u32);
+pub type Version = (u32, u32, u32);
 
 /// The first git that runs hooks defined in configuration
 /// (`hook.<name>.command`, `git help hook`). It knows no
 /// `hook.<event>.enabled`, which came in a later version (2.56.1 has it).
-pub(crate) const HOOKS_FROM_CONFIGURATION: Version = (2, 54, 0);
+pub const HOOKS_FROM_CONFIGURATION: Version = (2, 54, 0);
 
 /// The first version the tests take to honour `hook.<event>.enabled=false` in `init` for a
 /// hook of the user's configuration. Of the gits measured, 2.56.1 does and Apple's 2.54.0
 /// does not; 2.55.x and 2.56.0 were not measured, so 2.56.0 is a guess that turns the tests
 /// red if it is wrong.
-#[cfg(test)]
-pub(crate) const EVENT_SWITCH_SINCE: Version = (2, 56, 0);
+#[cfg(any(test, feature = "test-util"))]
+pub const EVENT_SWITCH_SINCE: Version = (2, 56, 0);
 
 /// The version a `git --version` line says, as major, minor and patch:
 /// `git version 2.56.1`, `git version 2.54.0 (Apple Git-157)`,
 /// `git version 2.45.1.windows.1`. A missing patch is 0.
-pub(crate) fn parse_version(text: &str) -> Option<Version> {
+pub fn parse_version(text: &str) -> Option<Version> {
     let number = text
         .trim()
         .strip_prefix("git version ")?
@@ -179,7 +177,11 @@ pub(crate) fn parse_version(text: &str) -> Option<Version> {
 /// macOS `/usr/bin/git` is the selected developer tools' git, and an update
 /// of them changes it), and what it said before would then decide for
 /// another git.
-pub(crate) async fn program_version() -> Result<Option<Version>, GitError> {
+///
+/// # Errors
+///
+/// The [`GitError`] of a git that cannot be run.
+pub async fn program_version() -> Result<Option<Version>, GitError> {
     let ran = run(
         git_command(Path::new("/"), &["--version"]),
         local_timeout(),
@@ -233,7 +235,7 @@ pub fn installed_as_last_found() -> Option<bool> {
 /// [`GitError::NotInstalled`] for `e` that says the git program itself was
 /// not found, else `e`. Only for a command run in a folder known to exist:
 /// a missing working folder fails the same way.
-pub(crate) fn missing_program(e: GitError) -> GitError {
+pub fn missing_program(e: GitError) -> GitError {
     match e {
         GitError::Io(io) if io.kind() == std::io::ErrorKind::NotFound => {
             remember_installed(false);
@@ -246,7 +248,7 @@ pub(crate) fn missing_program(e: GitError) -> GitError {
 /// Builds a git command with a sanitized environment. `LC_ALL`/`LANGUAGE` are
 /// pinned to `C` so the stderr patterns we match are never localized, and no
 /// plugin secret is passed on.
-pub(crate) fn git_command(cwd: &Path, args: &[&str]) -> Command {
+pub fn git_command(cwd: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new(program());
     cmd.args(args)
         .current_dir(cwd)
@@ -280,11 +282,11 @@ pub(super) async fn git_within(
     run(git_command(cwd, args), timeout, None, OUTPUT_MAX).await
 }
 
-pub(crate) fn stderr_of(out: &Ran) -> String {
+pub fn stderr_of(out: &Ran) -> String {
     String::from_utf8_lossy(&out.stderr).trim().to_string()
 }
 
-pub(crate) fn stdout_of(out: &Ran) -> String {
+pub fn stdout_of(out: &Ran) -> String {
     out.stdout_text()
 }
 
@@ -323,9 +325,9 @@ pub const LOCAL_TIMEOUT: Duration = Duration::from_secs(60);
 /// runs, no other agent or intent can start.
 pub const CHECKOUT_TIMEOUT: Duration = Duration::from_secs(600);
 /// The most of stdout a command keeps; the rest is read and dropped.
-pub(crate) const OUTPUT_MAX: u64 = 16 * 1024 * 1024;
+pub const OUTPUT_MAX: u64 = 16 * 1024 * 1024;
 /// The most of stderr a command keeps, only ever to classify a failure.
-pub(crate) const ERROR_OUTPUT_MAX: u64 = 64 * 1024;
+pub const ERROR_OUTPUT_MAX: u64 = 64 * 1024;
 
 tokio::task_local! {
     /// Another [`LOCAL_TIMEOUT`] and [`CHECKOUT_TIMEOUT`] for one task (see
@@ -334,7 +336,7 @@ tokio::task_local! {
 }
 
 /// The time a local command may take in this task.
-pub(crate) fn local_timeout() -> Duration {
+pub fn local_timeout() -> Duration {
     TIMEOUT_OVERRIDE
         .try_with(|timeout| *timeout)
         .unwrap_or(LOCAL_TIMEOUT)
@@ -356,7 +358,11 @@ pub async fn with_git_timeout<F: std::future::Future>(timeout: Duration, f: F) -
 
 /// `f` (a git call not made through [`run`]) limited to [`local_timeout`];
 /// git is killed when the time is up.
-pub(crate) async fn bounded<T>(
+///
+/// # Errors
+///
+/// `f`'s error, or `TimedOut`.
+pub async fn bounded<T>(
     f: impl std::future::Future<Output = Result<T, GitError>>,
 ) -> Result<T, GitError> {
     tokio::time::timeout(local_timeout(), f)
@@ -371,7 +377,7 @@ pub(crate) async fn bounded<T>(
 /// event ([`configured_hooks_off`], which [`isolated_command`] adds; git
 /// 2.56 honours it, 2.54 does not), and for the feedback tool's commands
 /// that write, also by name ([`HooksOff`]).
-pub(crate) const ISOLATED_CONFIG: [&str; 14] = [
+pub const ISOLATED_CONFIG: [&str; 14] = [
     "-c",
     "core.hooksPath=/dev/null",
     "-c",
@@ -424,7 +430,7 @@ pub(super) const INHERITED_CONFIG_PREFIXES: [&[u8]; 2] = [b"GIT_CONFIG_KEY_", b"
 /// `hook.<name>.command`, `git help hook`, from git 2.54);
 /// [`configured_hooks_off`] switches the second kind off for each, on a git
 /// that knows that switch (2.56 does, 2.54 does not).
-pub(crate) const HOOK_EVENTS: [&str; 28] = [
+pub const HOOK_EVENTS: [&str; 28] = [
     "applypatch-msg",
     "pre-applypatch",
     "post-applypatch",
@@ -486,7 +492,7 @@ pub(super) fn isolated_command(cwd: &Path, args: &[&str]) -> Command {
 }
 
 /// [`isolated_command`] with `hooks` switched off by name as well.
-pub(crate) fn isolated_command_with(cwd: &Path, hooks: &HooksOff, args: &[&str]) -> Command {
+pub fn isolated_command_with(cwd: &Path, hooks: &HooksOff, args: &[&str]) -> Command {
     let hooks_off = configured_hooks_off();
     let all: Vec<&str> = ISOLATED_CONFIG
         .iter()
@@ -517,9 +523,9 @@ pub(crate) fn isolated_command_with(cwd: &Path, hooks: &HooksOff, args: &[&str])
 }
 
 /// What a command printed (the start of it) and how it ended.
-pub(crate) struct Ran {
-    pub(crate) status: ExitStatus,
-    pub(crate) stdout: Vec<u8>,
+pub struct Ran {
+    pub status: ExitStatus,
+    pub stdout: Vec<u8>,
     pub(super) stderr: Vec<u8>,
 }
 
@@ -549,7 +555,11 @@ pub(super) const PIPES_AFTER_EXIT: Duration = Duration::from_secs(2);
 /// group is asked to stop, so git removes its lock files, then killed; when
 /// the future is dropped it is killed at once. Once git has ended on its
 /// own, what it left running is left alone and not waited for.
-pub(crate) async fn run(
+///
+/// # Errors
+///
+/// `TimedOut`, or the [`GitError`] of a git that cannot be started or read.
+pub async fn run(
     mut cmd: Command,
     timeout: Duration,
     input: Option<&[u8]>,
@@ -743,7 +753,7 @@ impl HooksOff {
     /// # Errors
     ///
     /// `NotSafe` when the read fails or a name is not one an argument can hold.
-    pub(crate) async fn read_strictly(dir: &Path) -> Result<HooksOff, GitError> {
+    pub async fn read_strictly(dir: &Path) -> Result<HooksOff, GitError> {
         let mut read = HOOK_KEYS.to_vec();
         read.push(HOOK_KEYS_PATTERN);
         HooksOff::strict(isolated_command(dir, &read)).await
@@ -757,10 +767,7 @@ impl HooksOff {
     /// # Errors
     ///
     /// `NotSafe` as [`HooksOff::read_strictly`].
-    pub(crate) async fn read_strictly_outside(
-        dir: &Path,
-        ceiling: &Path,
-    ) -> Result<HooksOff, GitError> {
+    pub async fn read_strictly_outside(dir: &Path, ceiling: &Path) -> Result<HooksOff, GitError> {
         let mut read = HOOK_KEYS.to_vec();
         read.push(HOOK_KEYS_PATTERN);
         let mut cmd = isolated_command(dir, &read);
@@ -778,7 +785,11 @@ impl HooksOff {
     }
 }
 
-pub(crate) fn refuse_option_like(value: &str) -> Result<(), GitError> {
+/// # Errors
+///
+/// `UnsafeArgument` when `value` starts with `-`, which git would read as an
+/// option.
+pub fn refuse_option_like(value: &str) -> Result<(), GitError> {
     if value.starts_with('-') {
         Err(GitError::UnsafeArgument)
     } else {

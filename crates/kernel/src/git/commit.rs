@@ -133,7 +133,7 @@ pub(super) const PUSH_NOT_FAST_FORWARD: [&str; 2] = ["(non-fast-forward)", "(fet
 /// The start of a line `origin` printed (a hook's, say), never git's own.
 pub(super) const REMOTE_LINE: &str = "remote:";
 /// No credential, or a wrong one, over HTTPS or SSH.
-pub(crate) const PUSH_AUTH: [&str; 8] = [
+pub const PUSH_AUTH: [&str; 8] = [
     "Authentication failed",
     "could not read Username",
     "could not read Password",
@@ -162,7 +162,11 @@ pub(super) const PUSH_NO_REMOTE: &str = "'origin' does not appear to be a git re
 /// must be a full commit id (40 or 64 hex digits) and `remote_branch` a
 /// valid branch name that starts with neither `-` nor `+`, else `Failed`
 /// with no exit status before git runs.
-pub(crate) async fn push_commit(
+///
+/// # Errors
+///
+/// As above, and the [`GitError`] of a push that fails.
+pub async fn push_commit(
     repo_root: &Path,
     commit: &str,
     remote_branch: &str,

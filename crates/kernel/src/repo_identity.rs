@@ -100,7 +100,7 @@ async fn source_repo_within<E>(
 /// ending `overall` ([`ALL_REMOTES_TIMEOUT`]) after the first starts; one not
 /// read in time, or not readable, is left out with a debug line naming its
 /// id only.
-pub(crate) async fn repos_named_within(
+pub async fn repos_named_within(
     repos: Vec<Repo>,
     identity: &str,
     limit: Duration,
@@ -182,7 +182,7 @@ pub async fn repo_match<E>(
 
 /// What a repository's `origin` names.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum IdentityRead {
+pub enum IdentityRead {
     /// [`remote_identity`]'s answer.
     Identity(String),
     /// No source control, no `origin`, or one that names no hosted repository.
@@ -198,7 +198,7 @@ pub(crate) enum IdentityRead {
 /// control, nor once `until` has passed. A URL holding a control character, or an identity
 /// holding a hidden character, is `Hidden`.
 /// A debug line names the repository's id only: never its path, its URL or what git said.
-pub(crate) async fn read_identity(repo: &Repo, until: Instant) -> IdentityRead {
+pub async fn read_identity(repo: &Repo, until: Instant) -> IdentityRead {
     if repo.is_plain() {
         return IdentityRead::NoRemote;
     }

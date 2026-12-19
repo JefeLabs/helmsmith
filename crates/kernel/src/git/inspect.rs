@@ -79,7 +79,11 @@ pub async fn common_dir(repo_root: &Path) -> Result<PathBuf, GitError> {
 
 /// The repository's own git directory, absolute: for a linked worktree, the
 /// folder under the main repository's `worktrees/`. Read as [`common_dir`].
-pub(crate) async fn git_dir(repo_root: &Path) -> Result<PathBuf, GitError> {
+///
+/// # Errors
+///
+/// The [`GitError`] of a git that fails to answer.
+pub async fn git_dir(repo_root: &Path) -> Result<PathBuf, GitError> {
     let ran = isolated(repo_root, &["rev-parse", "--git-dir"]).await?;
     ran.ok()?;
     folder_answer(repo_root, &ran.stdout_text(), true)
@@ -88,7 +92,11 @@ pub(crate) async fn git_dir(repo_root: &Path) -> Result<PathBuf, GitError> {
 /// The folder git runs the repository's hooks from as the person's own git
 /// is configured (`core.hooksPath` is followed; the isolated calls switch it
 /// off), absolute. The folder may not exist.
-pub(crate) async fn hooks_dir(repo_root: &Path) -> Result<PathBuf, GitError> {
+///
+/// # Errors
+///
+/// The [`GitError`] of a git that fails to answer.
+pub async fn hooks_dir(repo_root: &Path) -> Result<PathBuf, GitError> {
     let ran = git_raw(repo_root, &["rev-parse", "--git-path", "hooks"]).await?;
     ran.ok()?;
     folder_answer(repo_root, &ran.stdout_text(), false)

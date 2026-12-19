@@ -119,7 +119,7 @@ pub async fn init_repo(path: &Path) -> Result<RepoInfo, GitError> {
 }
 
 /// Whether `path` is a folder (or a link to one) that holds nothing.
-pub(crate) async fn is_empty_folder(path: &Path) -> bool {
+pub async fn is_empty_folder(path: &Path) -> bool {
     match tokio::fs::read_dir(path).await {
         Ok(mut entries) => matches!(entries.next_entry().await, Ok(None)),
         Err(_) => false,
@@ -128,7 +128,7 @@ pub(crate) async fn is_empty_folder(path: &Path) -> bool {
 
 /// The topmost of `path` and its parents that does not exist; `path` is
 /// absolute and missing.
-pub(crate) async fn first_missing(path: &Path) -> PathBuf {
+pub async fn first_missing(path: &Path) -> PathBuf {
     let mut top = path;
     for parent in path.ancestors().skip(1) {
         if tokio::fs::symlink_metadata(parent).await.is_ok() {
@@ -173,7 +173,7 @@ pub(super) async fn init_and_commit(path: &Path) -> Result<RepoInfo, GitError> {
 /// Removes what a failed [`init_repo`] made: `made`, the first folder it
 /// created, or else everything in `path`, which was an empty folder. Best
 /// effort: what cannot be removed stays, and is logged.
-pub(crate) async fn take_back_init(path: &Path, made: Option<&Path>) {
+pub async fn take_back_init(path: &Path, made: Option<&Path>) {
     let removed = match made {
         Some(made) => match tokio::fs::remove_dir_all(made).await {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),

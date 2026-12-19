@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use crate::sandbox::CREDENTIAL_HELPER;
+use helmsmith_contracts::isolation::CREDENTIAL_HELPER;
 
 /// The time a clone has.
 pub const CLONE_TIMEOUT: Duration = Duration::from_secs(600);

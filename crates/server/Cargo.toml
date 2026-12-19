@@ -28,7 +28,6 @@ tokio-util.workspace = true
 futures.workspace = true
 hmac.workspace = true
 axum.workspace = true
-subtle.workspace = true
 sha2.workspace = true
 fs2.workspace = true
 rand.workspace = true
@@ -39,7 +38,6 @@ rustls.workspace = true
 tokio-rustls.workspace = true
 rcgen.workspace = true
 hyper.workspace = true
-hyper-util.workspace = true
 semver.workspace = true
 
 [features]

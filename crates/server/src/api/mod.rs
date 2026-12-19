@@ -401,7 +401,7 @@ mod events;
 mod feedback;
 mod gathered;
 mod hosts;
-pub(crate) mod http;
+pub(crate) use helmsmith_kernel::http;
 mod intents;
 mod monitors;
 mod operations;

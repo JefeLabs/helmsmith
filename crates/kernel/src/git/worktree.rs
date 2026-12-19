@@ -109,7 +109,7 @@ async fn no_attributes(dir: &Path, version: Version) -> Result<Vec<String>, GitE
 /// The git command `args` with the settings and environment of
 /// [`Checkout::Untrusted`], and `extra` settings after them (the switches
 /// [`switched_off`] makes).
-pub(crate) fn untrusted_command(cwd: &Path, extra: &[String], args: &[&str]) -> Command {
+pub fn untrusted_command(cwd: &Path, extra: &[String], args: &[&str]) -> Command {
     let hooks_off = configured_hooks_off();
     let all: Vec<&str> = [
         "-c",
@@ -218,7 +218,7 @@ pub(super) async fn no_hook_would_run(dir: &Path, switches: &[String], event: &s
 /// Whether git, asked with `cmd` (a `git hook list -z <event>` made by a command
 /// builder), would run no hook for that event: every entry `disabled` or
 /// `event-disabled`, or git says it found none. Anything else is not sure, and so false.
-pub(crate) async fn no_hook_would_run_with(cmd: Command) -> bool {
+pub async fn no_hook_would_run_with(cmd: Command) -> bool {
     let asked = run(cmd, local_timeout(), None, OUTPUT_MAX).await;
     let Ok(ran) = asked else {
         return false;
@@ -403,7 +403,11 @@ pub(super) async fn untrusted_worktree(
 
 /// Steps 2 and 3 of [`untrusted_worktree`], in `dir`, a new worktree that
 /// holds no file yet.
-pub(crate) async fn fill_untrusted(dir: &Path, version: Version) -> Result<(), GitError> {
+///
+/// # Errors
+///
+/// The [`GitError`] of a step that fails.
+pub async fn fill_untrusted(dir: &Path, version: Version) -> Result<(), GitError> {
     fill(dir, version, Checkout::Untrusted).await
 }
 
@@ -911,7 +915,7 @@ pub async fn remove_worktree_at(repo_root: &Path, dir: &Path) -> Result<(), GitE
 }
 
 /// [`remove_worktree_at`] for a `Drop`: blocking, at most `timeout`.
-pub(crate) fn remove_worktree_at_blocking(repo_root: &Path, dir: &Path, timeout: Duration) -> bool {
+pub fn remove_worktree_at_blocking(repo_root: &Path, dir: &Path, timeout: Duration) -> bool {
     run_blocking(remove_worktree_command(repo_root, dir), timeout)
 }
 

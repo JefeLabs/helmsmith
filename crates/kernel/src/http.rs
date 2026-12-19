@@ -17,27 +17,27 @@ use serde::de::DeserializeOwned;
 use crate::store::StoreError;
 use crate::tasks::TaskScope;
 
-pub(super) const MAX_BODY_BYTES: usize = 1024 * 1024;
+pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 /// The most a person's prompt-based operation's body is: a label, a target
 /// and a prompt of at most 20,000 characters, each up to four bytes.
-pub(super) const MAX_OPERATION_BODY_BYTES: usize = 128 * 1024;
-pub(super) const MAX_MESSAGE_LIMIT: u32 = 1000;
-pub(super) const DEFAULT_LIST_LIMIT: u32 = 200;
-pub(super) const MAX_LIST_LIMIT: u32 = 1000;
+pub const MAX_OPERATION_BODY_BYTES: usize = 128 * 1024;
+pub const MAX_MESSAGE_LIMIT: u32 = 1000;
+pub const DEFAULT_LIST_LIMIT: u32 = 200;
+pub const MAX_LIST_LIMIT: u32 = 1000;
 
 // ---------------------------------------------------------------- errors
 
 /// JSON error `{ "error": <code>, "message": <text> }`.
 #[derive(Debug)]
 pub struct ApiError {
-    pub(crate) status: StatusCode,
+    pub status: StatusCode,
     /// One of the daemon's own codes (a feedback step's is a `String`).
-    pub(crate) code: Cow<'static, str>,
-    pub(crate) message: String,
+    pub code: Cow<'static, str>,
+    pub message: String,
 }
 
 impl ApiError {
-    pub(crate) fn new(
+    pub fn new(
         status: StatusCode,
         code: impl Into<Cow<'static, str>>,
         message: impl Into<String>,
@@ -49,11 +49,11 @@ impl ApiError {
         }
     }
 
-    pub(super) fn bad_request(message: impl Into<String>) -> Self {
+    pub fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "bad_request", message)
     }
 
-    pub(super) fn unauthorized() -> Self {
+    pub fn unauthorized() -> Self {
         Self::new(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
@@ -102,7 +102,11 @@ impl<E: Into<ApiError>> From<crate::tasks::DetachedError<E>> for ApiError {
     }
 }
 
-pub(super) async fn detached<T, E, F>(tasks: &TaskScope, fut: F) -> Result<T, ApiError>
+/// # Errors
+///
+/// `fut`'s error as its [`ApiError`], or `internal` when its task panicked
+/// or was cancelled.
+pub async fn detached<T, E, F>(tasks: &TaskScope, fut: F) -> Result<T, ApiError>
 where
     T: Send + 'static,
     E: Into<ApiError> + Send + 'static,
@@ -113,7 +117,7 @@ where
 
 // ------------------------------------------------------------- extractors
 
-pub(super) struct ApiBytes(pub(super) Bytes);
+pub struct ApiBytes(pub Bytes);
 
 impl<S: Send + Sync> FromRequest<S> for ApiBytes {
     type Rejection = ApiError;
@@ -146,7 +150,7 @@ impl<S: Send + Sync> FromRequest<S> for ApiBytes {
     }
 }
 
-pub(super) struct ApiPath<T>(pub(super) T);
+pub struct ApiPath<T>(pub T);
 
 impl<S, T> FromRequestParts<S> for ApiPath<T>
 where
@@ -170,7 +174,7 @@ where
     }
 }
 
-pub(super) struct ApiWs(pub(super) WebSocketUpgrade);
+pub struct ApiWs(pub WebSocketUpgrade);
 
 impl<S: Send + Sync> FromRequestParts<S> for ApiWs {
     type Rejection = ApiError;
@@ -194,33 +198,45 @@ impl<S: Send + Sync> FromRequestParts<S> for ApiWs {
     }
 }
 
-pub(crate) fn query<T: DeserializeOwned>(uri: &Uri) -> Result<T, ApiError> {
+/// # Errors
+///
+/// `bad_request` when the query does not read as a `T`.
+pub fn query<T: DeserializeOwned>(uri: &Uri) -> Result<T, ApiError> {
     axum::extract::Query::<T>::try_from_uri(uri)
         .map(|q| q.0)
         .map_err(|e| ApiError::bad_request(e.to_string()))
 }
 
-pub(super) fn json_body<T: DeserializeOwned>(body: &Bytes) -> Result<T, ApiError> {
+/// # Errors
+///
+/// `bad_request` when the body is not JSON of a `T`.
+pub fn json_body<T: DeserializeOwned>(body: &Bytes) -> Result<T, ApiError> {
     serde_json::from_slice(body).map_err(|e| ApiError::bad_request(format!("invalid JSON: {e}")))
 }
 
-pub(super) fn path_id<T: std::str::FromStr>(raw: &str, what: &str) -> Result<T, ApiError> {
+/// # Errors
+///
+/// `bad_request` when `raw` is not an id of `what`.
+pub fn path_id<T: std::str::FromStr>(raw: &str, what: &str) -> Result<T, ApiError> {
     raw.parse()
         .map_err(|_| ApiError::bad_request(format!("invalid {what} id")))
 }
 
-pub(super) fn agent_id(raw: &str) -> Result<AgentId, ApiError> {
+/// # Errors
+///
+/// `bad_request` when `raw` is not an agent's id.
+pub fn agent_id(raw: &str) -> Result<AgentId, ApiError> {
     raw.parse()
         .map_err(|_| ApiError::bad_request("invalid agent id"))
 }
 
 /// The value of the match route's parameter `name`: present, not empty and
 /// at most `max` bytes.
-pub(super) fn match_param(
-    value: Option<String>,
-    name: &str,
-    max: usize,
-) -> Result<String, ApiError> {
+///
+/// # Errors
+///
+/// `bad_request` when it is missing, empty or longer.
+pub fn match_param(value: Option<String>, name: &str, max: usize) -> Result<String, ApiError> {
     match value {
         Some(value) if value.len() > max => Err(ApiError::bad_request(format!(
             "{name} is at most {max} bytes"
@@ -230,15 +246,15 @@ pub(super) fn match_param(
     }
 }
 
-pub(super) enum CursorKey<T> {
+pub enum CursorKey<T> {
     TimestampAndId(chrono::DateTime<chrono::Utc>, T),
     IdOnly(T),
 }
 
-pub(super) fn parse_cursor<T: std::str::FromStr>(
-    raw: &str,
-    what: &str,
-) -> Result<CursorKey<T>, ApiError> {
+/// # Errors
+///
+/// `bad_request` when `raw` is no cursor of `what`.
+pub fn parse_cursor<T: std::str::FromStr>(raw: &str, what: &str) -> Result<CursorKey<T>, ApiError> {
     if let Some((ts_part, id_part)) = raw.split_once(',').or_else(|| raw.split_once('|')) {
         let at = chrono::DateTime::parse_from_rfc3339(ts_part)
             .map_err(|_| ApiError::bad_request(format!("invalid {what} cursor timestamp")))?
@@ -254,24 +270,28 @@ pub(super) fn parse_cursor<T: std::str::FromStr>(
     Ok(CursorKey::IdOnly(id))
 }
 
-pub(super) async fn not_found() -> ApiError {
+pub async fn not_found() -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "not_found", "not found")
 }
 
 /// A value of the runs' listing query, decoded, is at most this many bytes.
-pub(super) const MAX_RUNS_QUERY_VALUE_BYTES: usize = 4096;
+pub const MAX_RUNS_QUERY_VALUE_BYTES: usize = 4096;
 /// The refusal of a listing whose query gives a key it reads twice.
-pub(super) const QUERY_KEY_TWICE: &str = "a key of the query is given twice";
+pub const QUERY_KEY_TWICE: &str = "a key of the query is given twice";
 /// The refusal of a listing whose `limit` is not a whole number.
-pub(super) const LIMIT_NOT_A_NUMBER: &str = "limit must be a whole number";
+pub(crate) const LIMIT_NOT_A_NUMBER: &str = "limit must be a whole number";
 /// The refusal of a listing whose query cannot be read as its pairs.
-pub(super) const QUERY_UNREAD: &str = "the query cannot be read";
+pub const QUERY_UNREAD: &str = "the query cannot be read";
 
 /// A listing's `limit`: a value of digits alone is a number whatever its
 /// size, one beyond what a `u32` holds read as the largest (the store
 /// brings every limit into 1 to 200); any other, empty or with a sign
 /// included, is refused with [`LIMIT_NOT_A_NUMBER`].
-pub(super) fn whole_number(value: &str) -> Result<u32, ApiError> {
+///
+/// # Errors
+///
+/// `bad_request` with [`LIMIT_NOT_A_NUMBER`], as above.
+pub fn whole_number(value: &str) -> Result<u32, ApiError> {
     if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
         return Err(ApiError::bad_request(LIMIT_NOT_A_NUMBER));
     }
@@ -283,7 +303,11 @@ const NOT_JSON: &str = "the body is not JSON";
 
 /// A body read as JSON, then as `T`; each failure is a fixed sentence, which
 /// quotes nothing of the body.
-pub(super) fn read_body<T: DeserializeOwned>(
+///
+/// # Errors
+///
+/// `bad_request` with that sentence.
+pub fn read_body<T: DeserializeOwned>(
     body: &Bytes,
     wrong: impl FnOnce() -> ApiError,
 ) -> Result<T, ApiError> {
@@ -294,7 +318,11 @@ pub(super) fn read_body<T: DeserializeOwned>(
 
 /// The query's pairs, each decoded. A value is at most 4 KiB, except the
 /// one of the key `long_ok` (the caller bounds it).
-pub(super) fn query_pairs(uri: &Uri, long_ok: &str) -> Result<Vec<(String, String)>, ApiError> {
+///
+/// # Errors
+///
+/// `bad_request` when the query cannot be read or a value is too long.
+pub fn query_pairs(uri: &Uri, long_ok: &str) -> Result<Vec<(String, String)>, ApiError> {
     let pairs: Vec<(String, String)> = axum::extract::Query::try_from_uri(uri)
         .map(|q| q.0)
         .map_err(|_| ApiError::bad_request(QUERY_UNREAD))?;
@@ -310,7 +338,11 @@ pub(super) fn query_pairs(uri: &Uri, long_ok: &str) -> Result<Vec<(String, Strin
 }
 
 /// `value` into `slot`, which must not have been filled before.
-pub(super) fn once<T>(slot: &mut Option<T>, value: T) -> Result<(), ApiError> {
+///
+/// # Errors
+///
+/// `bad_request` when a key of the query is given twice.
+pub fn once<T>(slot: &mut Option<T>, value: T) -> Result<(), ApiError> {
     if slot.is_some() {
         return Err(ApiError::bad_request(QUERY_KEY_TWICE));
     }
@@ -318,15 +350,14 @@ pub(super) fn once<T>(slot: &mut Option<T>, value: T) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// The refusal of a check's body that is not a [`CheckRequest`].
-pub(super) const CHECK_BODY: &str =
-    r#"the body must be {}, {"plugin_id": "<id>"} or {"agent_env": true}"#;
+/// The refusal of a check's body that is not the secrets' `CheckRequest`.
+pub const CHECK_BODY: &str = r#"the body must be {}, {"plugin_id": "<id>"} or {"agent_env": true}"#;
 
 /// `body` as a `T`, when it is a JSON object that is one. Only an object:
 /// serde also reads a struct, or an enum tagged inside, from a list of its
 /// values (`["env", "NAME"]`), a form no route documents. The parser's
 /// message is dropped, since it can quote what it read.
-pub(super) fn json_object<T: DeserializeOwned>(body: &Bytes) -> Option<T> {
+pub fn json_object<T: DeserializeOwned>(body: &Bytes) -> Option<T> {
     let value: serde_json::Value = serde_json::from_slice(body).ok()?;
     if !value.is_object() {
         return None;
@@ -334,10 +365,10 @@ pub(super) fn json_object<T: DeserializeOwned>(body: &Bytes) -> Option<T> {
     serde_json::from_value(value).ok()
 }
 
-pub(super) fn invalid_sort(message: impl Into<String>) -> ApiError {
+pub fn invalid_sort(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::BAD_REQUEST, "invalid_sort", message)
 }
 
-pub(super) fn invalid_filter(message: impl Into<String>) -> ApiError {
+pub fn invalid_filter(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::BAD_REQUEST, "invalid_filter", message)
 }
