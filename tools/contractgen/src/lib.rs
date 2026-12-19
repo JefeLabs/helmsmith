@@ -1289,10 +1289,32 @@ mod tests {
         let package = |name: &str, more: &str| {
             format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{more}")
         };
+        // Each route place's package but the server's, empty: every route
+        // place must lie in a searched package.
+        let features: Vec<&str> = ROUTE_DIRS
+            .iter()
+            .filter_map(|place| place.split_once("/src").map(|(package, _)| package))
+            .filter(|package| *package != "crates/server")
+            .collect();
+        let members: Vec<String> = ["crates/server", "apps/new"]
+            .iter()
+            .chain(&features)
+            .map(|member| format!("\"{member}\""))
+            .collect();
         write(
             "Cargo.toml",
-            "[workspace]\nmembers = [\"crates/server\", \"apps/new\"]\nresolver = \"2\"\n",
+            &format!(
+                "[workspace]\nmembers = [{}]\nresolver = \"2\"\n",
+                members.join(", ")
+            ),
         );
+        for (n, feature) in features.iter().enumerate() {
+            write(
+                &format!("{feature}/Cargo.toml"),
+                &package(&format!("feature{n}"), ""),
+            );
+            write(&format!("{feature}/src/lib.rs"), "");
+        }
         write(
             "crates/server/Cargo.toml",
             &package(
