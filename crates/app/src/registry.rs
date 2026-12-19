@@ -336,17 +336,18 @@ impl Registry {
         self.events.push(subscriber);
     }
 
-    /// Makes `route` the one the actions of `feature` are handed to, in place
-    /// of one registered before.
+    /// Makes `route` the one the actions of `feature` are handed to. Each
+    /// feature registers one route: a second is a mistake, logged as an
+    /// error (and a failure in a debug build), and replaces the first.
     pub fn on_action(&mut self, feature: FeatureId, route: ActionRoute) {
-        self.actions.insert(feature, Rc::from(route));
-    }
-
-    /// Hands `action` to its feature's route: whether the feature's state
-    /// changed, or `None` when no route is registered for it.
-    pub fn route_action(&self, action: FeatureAction, cx: &mut App) -> Option<bool> {
-        let route = self.actions.get(&action.feature)?;
-        Some(route(action, cx))
+        let replaced = self.actions.insert(feature, Rc::from(route)).is_some();
+        if replaced {
+            tracing::error!(
+                feature = feature.0,
+                "a feature's action route registered twice"
+            );
+        }
+        debug_assert!(!replaced, "a feature's action route registered twice");
     }
 
     /// The routes registered so far, for [`FeatureRoutes::install`].

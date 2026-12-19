@@ -136,16 +136,19 @@ fn a_feature_action_reaches_only_its_own_feature(cx: &mut TestAppContext) {
     let mut registry = Registry::default();
     registry.on_action(FeatureId("a"), keeping(&a));
     registry.on_action(FeatureId("b"), keeping(&b));
+    let routes = FeatureRoutes::default();
+    cx.update(|cx| routes.install(registry.action_routes(), cx));
 
     let routed = cx.update(|cx| {
         [
-            registry.route_action(FeatureAction::new(FeatureId("a"), 7_u32), cx),
-            registry.route_action(FeatureAction::new(FeatureId("a"), 8_u32), cx),
-            registry.route_action(FeatureAction::new(FeatureId("c"), 9_u32), cx),
+            routes.route(FeatureAction::new(FeatureId("a"), 7_u32), cx),
+            routes.route(FeatureAction::new(FeatureId("a"), 8_u32), cx),
+            // No feature "c": logged as an error, and nothing changed.
+            routes.route(FeatureAction::new(FeatureId("c"), 9_u32), cx),
         ]
     });
 
-    assert_eq!(routed, [Some(true), Some(true), None]);
+    assert_eq!(routed, [true, true, false]);
     assert_eq!(*a.borrow(), [7, 8]);
     assert!(b.borrow().is_empty());
 }
@@ -212,4 +215,14 @@ fn other_work_held_before_the_routes_keeps_its_place_among_the_actions(cx: &mut 
 
     cx.update(|cx| routes.install(registry.action_routes(), cx));
     assert_eq!(*a.borrow(), [1, 2, 3]);
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "registered twice")]
+fn a_second_route_for_one_feature_is_a_mistake() {
+    let a = Seen::default();
+    let mut registry = Registry::default();
+    registry.on_action(FeatureId("a"), keeping(&a));
+    registry.on_action(FeatureId("a"), keeping(&a));
 }

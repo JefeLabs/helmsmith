@@ -1839,6 +1839,10 @@ impl ShellDispatcher {
                     c.last_seq = Some(seq);
                 });
                 if let EventKind::PluginUpdated(status) = &event.kind {
+                    // Read now, even while a load of the plugins is still held
+                    // (only before the shell installs the routes, so only for
+                    // the actions a test starts a shell with): that load asks
+                    // for the hosts' read itself.
                     let serves_hosts = services
                         .plugins
                         .read(cx)
