@@ -5229,7 +5229,7 @@ const KEPT: [(&str, &str); 10] = [
         "an agent's process, the container engine's or a sandbox tool's, no daemon",
     ),
     (
-        "crates/plugin-host/src/secrets.rs",
+        "crates/providers/context/host/src/secrets.rs",
         "a plugin's command, no daemon",
     ),
     (

@@ -903,8 +903,8 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
             "crates/server/tests/fixtures/ui_stream_golden.sse",
         ),
         (
-            "crates/plugin-host/src/commands.rs",
-            "crates/plugin-host/src/commands.rs",
+            "crates/providers/context/host/src/commands.rs",
+            "crates/providers/context/host/src/commands.rs",
         ),
         ("plugins/*/plugin.toml", "plugins/github/plugin.toml"),
         ("plugins/**/*.svg", "plugins/github/icons/issues.svg"),

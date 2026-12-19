@@ -73,7 +73,7 @@ extra-edges = [
 "web/src/generated/wire.ts" = ["contractgen"]
 
 # daemon track
-"crates/plugin-host/src/commands.rs" = ["helmsmith-client"]
+"crates/providers/context/host/src/commands.rs" = ["helmsmith-client"]
 "crates/server/src/api/**" = ["contractgen"]
 "crates/server/src/plugins/embedded/*.toml" = ["helmsmith-app", "helmsmith-plugin-protocol", "helmsmith-server"]
 "crates/server/tests/bin/**" = ["helmsmith-app", "helmsmith-client", "helmsmith-test-support"]

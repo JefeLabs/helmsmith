@@ -43,7 +43,7 @@ impl Drop for CancelOnDrop {
 
 mod bindings {
     wasmtime::component::bindgen!({
-        path: "../contracts/plugin-sdk/wit/plugin.wit",
+        path: "../../../contracts/plugin-sdk/wit/plugin.wit",
         world: "plugin",
         imports: { default: async },
         exports: { default: async },
@@ -58,7 +58,7 @@ use bindings::PluginPre;
 /// one linker and one host implementation serve both.
 mod bindings_v2 {
     wasmtime::component::bindgen!({
-        path: "../contracts/plugin-sdk/wit/plugin.wit",
+        path: "../../../contracts/plugin-sdk/wit/plugin.wit",
         world: "plugin-v2",
         imports: { default: async },
         exports: { default: async },
@@ -76,7 +76,7 @@ use bindings_v2::PluginV2Pre;
 /// `Auth::AwsSigV4` while sharing `smithagents:plugin/types` with contracts 1 and 2.
 mod bindings_v3 {
     wasmtime::component::bindgen!({
-        path: "../contracts/plugin-sdk/wit/plugin.wit",
+        path: "../../../contracts/plugin-sdk/wit/plugin.wit",
         world: "plugin-v3",
         imports: { default: async },
         exports: { default: async },

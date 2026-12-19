@@ -104,7 +104,7 @@ fn manifest(id: &str, extra: &str) -> Manifest {
 
 /// `plain-plug`'s manifest plus `localhost`, the one name that resolves
 /// without the network. `Manifest::parse` refuses it (it has no dot), so it
-/// is added after parsing, as `crates/plugin-host/tests/http_policy.rs` does.
+/// is added after parsing, as `crates/providers/context/host/tests/http_policy.rs` does.
 fn plain_manifest() -> Manifest {
     let mut m = manifest("plain-plug", TOKEN_SECRET);
     m.add_loopback_host_for_test();

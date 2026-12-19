@@ -4510,7 +4510,7 @@ HTTPS through the host.
   each, a minute for mise's proof), and the daemon does not stop for being
   idle while it runs. The
   pinned mise is raised only by a reviewed change of `MISE_VERSION` and
-  `MISE_RELEASES` (`crates/plugin-host/src/mise.rs`), copied from mise's
+  `MISE_RELEASES` (`crates/providers/context/host/src/mise.rs`), copied from mise's
   release page; nothing is fetched at run time to decide what is trusted.
   Only built-in plugins' commands can be
   installed. While a daemon flag gives the command `claude`, `agy` or
