@@ -42,3 +42,11 @@ pub struct StartGate {
     /// Programs a plan hold keeps waiting: their queued intents take no slot.
     pub programs: HashSet<AgentProgram>,
 }
+
+/// `PROGRAM's plan limits could not be read. Check again to try again.`
+pub fn plan_unread(program: AgentProgram) -> String {
+    format!(
+        "{}'s plan limits could not be read. Check again to try again.",
+        program.name()
+    )
+}

@@ -22,11 +22,11 @@ use helmsmith_protocol::limits::{
 use tempfile::TempDir;
 
 use super::{
-    FixedClock, Kick, LimitsMonitor, MachineProbe, RepoFolders, ScriptedProbe, StartGate, WallClock,
+    plan_unread, FixedClock, Kick, LimitsMonitor, MachineProbe, RepoFolders, ScriptedProbe,
+    StartGate, WallClock,
 };
 use crate::events::EventBus;
 use crate::harness::AgyKeyUse;
-use crate::programs::plan_unread;
 use crate::store::limits::{LimitRows, RunKind, RunUsageRow};
 use crate::store::AGENT_DEFAULTS_KEY;
 use crate::store::{Store, StoreError};

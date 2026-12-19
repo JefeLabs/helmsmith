@@ -39,7 +39,7 @@ use crate::events::{EventBus, WeakEventBus};
 use crate::harness::agy::{credential_by_names, AgyCredential, AgyFolders};
 use crate::harness::agy_usage::{run_plan, PLAN_RUN_TIMEOUT};
 use crate::harness::{AgyKeyUse, PlanRunAnswer, ProgramBinding, ProgramRun};
-use crate::limits::{LimitsMonitor, SystemClock, WallClock};
+use crate::limits::{plan_unread, LimitsMonitor, SystemClock, WallClock};
 use crate::plugins::{AgentProvider, CommandsChecked, PluginManager, NO_PROGRAM_LOOKUP};
 use crate::program_hold::{hold_sentence, Change, HoldRecord, HoldState, RunEnd};
 use crate::sandbox::SandboxService;
@@ -89,14 +89,6 @@ pub fn polishes(program: AgentProgram) -> bool {
 pub fn not_shown_to_polish(program: AgentProgram) -> String {
     format!(
         "{} is not yet shown to keep its reads inside the repository's folder, so polish passes do not run under it. They run under this runtime's default program: choose Claude Code in Settings, Agent defaults, to polish.",
-        program.name()
-    )
-}
-
-/// `PROGRAM's plan limits could not be read. Check again to try again.`
-pub fn plan_unread(program: AgentProgram) -> String {
-    format!(
-        "{}'s plan limits could not be read. Check again to try again.",
         program.name()
     )
 }
