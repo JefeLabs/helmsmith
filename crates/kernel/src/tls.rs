@@ -375,13 +375,28 @@ struct Open {
     by_address: HashMap<Counted, usize>,
 }
 
-/// A listener's slots: at most `max_open` connections, and at most
-/// `max_per_address` from one address or IPv6 network ([`counted_as`]).
-#[derive(Clone)]
-pub struct Slots {
-    open: Arc<Mutex<Open>>,
-    max_open: usize,
-    max_per_address: usize,
+#[cfg(any(test, feature = "test-util"))]
+pub use self::slots::Slots;
+#[cfg(not(any(test, feature = "test-util")))]
+use self::slots::Slots;
+
+/// Holds [`Slots`] so that the type is public only to tests, through
+/// `test-util` (the `harness` module): only the listener makes or takes
+/// slots.
+mod slots {
+    use std::sync::{Arc, Mutex};
+
+    use super::Open;
+
+    /// A listener's slots: at most `max_open` connections, and at most
+    /// `max_per_address` from one address or IPv6 network
+    /// ([`counted_as`](super::counted_as)).
+    #[derive(Clone)]
+    pub struct Slots {
+        pub(super) open: Arc<Mutex<Open>>,
+        pub(super) max_open: usize,
+        pub(super) max_per_address: usize,
+    }
 }
 
 impl Slots {

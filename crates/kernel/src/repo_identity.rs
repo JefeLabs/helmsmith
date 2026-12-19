@@ -136,6 +136,10 @@ pub async fn repos_named_within(
 /// within that however many repositories there are. A branch git cannot
 /// read in that time, or at all, is not there, with a debug line naming the
 /// repository's id only.
+///
+/// # Errors
+///
+/// Returns the listing's error.
 pub async fn repo_match<E>(
     repos: impl Future<Output = Result<Vec<Repo>, E>>,
     identity: &str,

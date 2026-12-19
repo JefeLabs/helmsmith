@@ -165,7 +165,7 @@ pub(super) const PUSH_NO_REMOTE: &str = "'origin' does not appear to be a git re
 ///
 /// # Errors
 ///
-/// As above, and the [`GitError`] of a push that fails.
+/// As above, and the [`PushError`] that says why a push failed.
 pub async fn push_commit(
     repo_root: &Path,
     commit: &str,

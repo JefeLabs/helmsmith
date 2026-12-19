@@ -6,14 +6,14 @@ use helmsmith_protocol::prompt_operation::{OperationCaps, DEFAULT_RECORD_CAP, DE
 use super::{corrupt, Store, StoreError};
 
 /// Settings key of this daemon's [`OperationCaps`].
-pub const OPERATION_CAPS_KEY: &str = "operation_caps";
+pub(crate) const OPERATION_CAPS_KEY: &str = "operation_caps";
 
 /// Settings key of [`AgentDefaults`].
 pub const AGENT_DEFAULTS_KEY: &str = "agent_defaults";
 
 /// Settings key of the count of closes that left a container agent's volumes
 /// to the start's sweep.
-pub const CONTAINER_SWEEP_OWED_KEY: &str = "container_sweep_owed";
+pub(crate) const CONTAINER_SWEEP_OWED_KEY: &str = "container_sweep_owed";
 
 /// Stores `json` under `key`, replacing what was there: the one statement of
 /// [`Store::set_setting`] and of the agents' store's

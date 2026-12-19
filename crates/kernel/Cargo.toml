@@ -10,7 +10,9 @@ workspace = true
 
 [features]
 # For other crates' tests: the stand-in clock and machine probe, the event
-# bus's channel count and the test log.
+# bus's channel count, the test log, the store's pools, warned keys and
+# failing read-backs, the HTTPS listener's harness and slots, and git's
+# program and timeout overrides, its test programs and EVENT_SWITCH_SINCE.
 test-util = ["dep:tracing-subscriber"]
 
 # What every part of the daemon uses and no feature owns. This crate depends

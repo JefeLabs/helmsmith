@@ -46,7 +46,7 @@ const PLUGIN_SECRET_PREFIX: &[u8] = b"SMITHAGENTS_SECRET_";
 /// needs a plugin's secret. Other `SMITHAGENTS_*` variables, such as
 /// `SMITHAGENTS_HOME`, stay. (An agent's process is built by
 /// [`set_agent_env`] instead.)
-pub fn remove_plugin_secrets(cmd: &mut Command) -> &mut Command {
+pub(crate) fn remove_plugin_secrets(cmd: &mut Command) -> &mut Command {
     let inherited = std::env::vars_os().map(|(name, _)| name);
     let set_here = cmd.as_std().get_envs().map(|(name, _)| name.to_owned());
     let names: Vec<_> = inherited
@@ -424,7 +424,7 @@ impl Drop for GroupKiller {
 }
 
 /// Sends SIGKILL to every process of the group led by `leader`.
-pub fn kill_group(leader: Option<u32>) {
+pub(crate) fn kill_group(leader: Option<u32>) {
     signal_group(leader, rustix::process::Signal::KILL);
 }
 

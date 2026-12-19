@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
+use helmsmith_kernel::child_env::STOP_GRACE;
 use helmsmith_plugin_host::Secret;
 use helmsmith_protocol::agent::{AgentProgram, TurnMode};
 use helmsmith_protocol::limits::{PlanStatus, RateLimitReading, TurnUsage};
@@ -684,9 +685,8 @@ async fn a_turn_given_up_on_kills_claude_if_it_does_not_stop() {
     // so whatever ends it now is the harness's kill.
     assert!(pid_alive(&claude), "claude stopped although it runs on");
 
-    // Past the grace: `STOP_GRACE` in crates/kernel/src/child_env.rs, two seconds, which a
-    // test cannot name.
-    tokio::time::advance(Duration::from_secs(3)).await;
+    // Past the grace.
+    tokio::time::advance(STOP_GRACE + Duration::from_secs(1)).await;
     while pid_alive(&claude) {
         assert!(
             start.elapsed() < PATIENCE,
