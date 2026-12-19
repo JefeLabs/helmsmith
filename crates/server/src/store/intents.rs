@@ -336,7 +336,7 @@ impl IntentRows for Store {
         intent: &Intent,
         first_version: &IntentVersion,
     ) -> Result<(), StoreError> {
-        let mut tx = self.state.begin_write().await?;
+        let mut tx = self.begin_write().await?;
         sqlx::query(
             "INSERT INTO intents (id, repo_id, slug, state, phase_json, seed_json, \
              content_json, agent_id, created_at, updated_at, queued_at, sent_at, \
@@ -373,10 +373,10 @@ impl IntentRows for Store {
     async fn get_intent(&self, id: IntentId) -> Result<Option<Intent>, StoreError> {
         let row = sqlx::query("SELECT * FROM intents WHERE id = ?")
             .bind(id.to_string())
-            .fetch_optional(self.state.reader())
+            .fetch_optional(self.reader())
             .await?;
         row.as_ref()
-            .map(|r| intent_from_row(r, &self.unreadable_origins))
+            .map(|r| intent_from_row(r, self.unreadable_origins()))
             .transpose()
     }
 
@@ -386,19 +386,19 @@ impl IntentRows for Store {
         let rows = match (state, repo_id) {
             (None, None) => {
                 sqlx::query("SELECT * FROM intents ORDER BY updated_at DESC, id")
-                    .fetch_all(self.state.reader())
+                    .fetch_all(self.reader())
                     .await?
             }
             (Some(state), None) => {
                 sqlx::query("SELECT * FROM intents WHERE state = ? ORDER BY updated_at DESC, id")
                     .bind(state)
-                    .fetch_all(self.state.reader())
+                    .fetch_all(self.reader())
                     .await?
             }
             (None, Some(repo_id)) => {
                 sqlx::query("SELECT * FROM intents WHERE repo_id = ? ORDER BY updated_at DESC, id")
                     .bind(repo_id)
-                    .fetch_all(self.state.reader())
+                    .fetch_all(self.reader())
                     .await?
             }
             (Some(state), Some(repo_id)) => {
@@ -408,12 +408,12 @@ impl IntentRows for Store {
                 )
                 .bind(repo_id)
                 .bind(state)
-                .fetch_all(self.state.reader())
+                .fetch_all(self.reader())
                 .await?
             }
         };
         rows.iter()
-            .map(|r| intent_from_row(r, &self.unreadable_origins))
+            .map(|r| intent_from_row(r, self.unreadable_origins()))
             .collect()
     }
 
@@ -432,7 +432,7 @@ impl IntentRows for Store {
                 (None, None, None) => {
                     sqlx::query("SELECT * FROM intents ORDER BY updated_at DESC, id LIMIT ?")
                         .bind(limit)
-                        .fetch_all(self.state.reader())
+                        .fetch_all(self.reader())
                         .await?
                 }
                 (Some(state), None, None) => sqlx::query(
@@ -440,14 +440,14 @@ impl IntentRows for Store {
                 )
                 .bind(state)
                 .bind(limit)
-                .fetch_all(self.state.reader())
+                .fetch_all(self.reader())
                 .await?,
                 (None, Some(repo_id), None) => sqlx::query(
                     "SELECT * FROM intents WHERE repo_id = ? ORDER BY updated_at DESC, id LIMIT ?",
                 )
                 .bind(repo_id)
                 .bind(limit)
-                .fetch_all(self.state.reader())
+                .fetch_all(self.reader())
                 .await?,
                 (Some(state), Some(repo_id), None) => {
                     sqlx::query(
@@ -457,7 +457,7 @@ impl IntentRows for Store {
                     .bind(repo_id)
                     .bind(state)
                     .bind(limit)
-                    .fetch_all(self.state.reader())
+                    .fetch_all(self.reader())
                     .await?
                 }
                 (None, None, Some((at, id))) => {
@@ -469,7 +469,7 @@ impl IntentRows for Store {
                     .bind(at)
                     .bind(id)
                     .bind(limit)
-                    .fetch_all(self.state.reader())
+                    .fetch_all(self.reader())
                     .await?
                 }
                 (Some(state), None, Some((at, id))) => {
@@ -482,7 +482,7 @@ impl IntentRows for Store {
                     .bind(at)
                     .bind(id)
                     .bind(limit)
-                    .fetch_all(self.state.reader())
+                    .fetch_all(self.reader())
                     .await?
                 }
                 (None, Some(repo_id), Some((at, id))) => {
@@ -495,7 +495,7 @@ impl IntentRows for Store {
                     .bind(at)
                     .bind(id)
                     .bind(limit)
-                    .fetch_all(self.state.reader())
+                    .fetch_all(self.reader())
                     .await?
                 }
                 (Some(state), Some(repo_id), Some((at, id))) => {
@@ -509,22 +509,22 @@ impl IntentRows for Store {
                     .bind(at)
                     .bind(id)
                     .bind(limit)
-                    .fetch_all(self.state.reader())
+                    .fetch_all(self.reader())
                     .await?
                 }
             };
         rows.iter()
-            .map(|r| intent_from_row(r, &self.unreadable_origins))
+            .map(|r| intent_from_row(r, self.unreadable_origins()))
             .collect()
     }
 
     async fn save_intent(&self, intent: &Intent) -> Result<(), StoreError> {
-        let mut conn = self.state.writer().acquire().await?;
+        let mut conn = self.writer().acquire().await?;
         update_intent(&mut conn, intent).await
     }
 
     async fn append_version(&self, v: &IntentVersion) -> Result<u32, StoreError> {
-        let mut tx = self.state.begin_write().await?;
+        let mut tx = self.begin_write().await?;
         let next = next_version(&mut tx, v.intent_id).await?;
         insert_version(&mut tx, v, next).await?;
         tx.commit().await?;
@@ -536,7 +536,7 @@ impl IntentRows for Store {
         intent: &Intent,
         v: &IntentVersion,
     ) -> Result<u32, StoreError> {
-        let mut tx = self.state.begin_write().await?;
+        let mut tx = self.begin_write().await?;
         update_intent(&mut tx, intent).await?;
         let next = next_version(&mut tx, v.intent_id).await?;
         insert_version(&mut tx, v, next).await?;
@@ -548,7 +548,7 @@ impl IntentRows for Store {
         let rows =
             sqlx::query("SELECT * FROM intent_versions WHERE intent_id = ? ORDER BY version")
                 .bind(id.to_string())
-                .fetch_all(self.state.reader())
+                .fetch_all(self.reader())
                 .await?;
         rows.iter().map(version_from_row).collect()
     }
@@ -558,7 +558,7 @@ impl IntentRows for Store {
             sqlx::query_scalar("SELECT COUNT(*) FROM intents WHERE repo_id = ? AND slug = ?")
                 .bind(repo_id.to_string())
                 .bind(slug)
-                .fetch_one(self.state.reader())
+                .fetch_one(self.reader())
                 .await?;
         Ok(n > 0)
     }
@@ -568,10 +568,10 @@ impl IntentRows for Store {
             "SELECT * FROM intents WHERE json_extract(phase_json, '$.kind') = 'polishing' \
              ORDER BY created_at, id",
         )
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         rows.iter()
-            .map(|r| intent_from_row(r, &self.unreadable_origins))
+            .map(|r| intent_from_row(r, self.unreadable_origins()))
             .collect()
     }
 
@@ -581,7 +581,7 @@ impl IntentRows for Store {
              FROM intents WHERE json_extract(phase_json, '$.kind') = 'polishing' \
              ORDER BY created_at, id",
         )
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         rows.iter()
             .map(|r| {
@@ -600,17 +600,17 @@ impl IntentRows for Store {
             "SELECT * FROM intents INDEXED BY intents_queued \
              WHERE state = 'queued' ORDER BY queued_at, id",
         )
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         rows.iter()
-            .map(|r| intent_from_row(r, &self.unreadable_origins))
+            .map(|r| intent_from_row(r, self.unreadable_origins()))
             .collect()
     }
 
     async fn resolved_intent_ids(&self) -> Result<HashSet<IntentId>, StoreError> {
         let ids: Vec<String> =
             sqlx::query_scalar("SELECT id FROM intents WHERE state = 'resolved'")
-                .fetch_all(self.state.reader())
+                .fetch_all(self.reader())
                 .await?;
         ids.iter().map(|id| parse_id(id)).collect()
     }
@@ -621,12 +621,12 @@ impl IntentRows for Store {
              WHERE repo_id = ? AND state != 'resolved' AND origin_json IS NOT NULL",
         )
         .bind(repo_id.to_string())
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         for r in &rows {
             let id: IntentId = parse_id(r.try_get("id")?)?;
             let origin =
-                origin_from_column(id, r.try_get("origin_json")?, &self.unreadable_origins);
+                origin_from_column(id, r.try_get("origin_json")?, self.unreadable_origins());
             if matches!(origin, Some(IntentOrigin::Feedback(_))) {
                 return Ok(true);
             }
@@ -653,7 +653,7 @@ impl IntentRows for Store {
         .bind(&record.resource)
         .bind(&record.id)
         .bind(i64::from(limit))
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         ids.iter().map(|id| parse_id(id)).collect()
     }
@@ -673,10 +673,7 @@ impl IntentRows for Store {
         }
         query.push(") ORDER BY created_at DESC, id DESC LIMIT ");
         query.push_bind(i64::from(limit));
-        let found: Vec<String> = query
-            .build_query_scalar()
-            .fetch_all(self.state.reader())
-            .await?;
+        let found: Vec<String> = query.build_query_scalar().fetch_all(self.reader()).await?;
         Ok(found.iter().filter_map(|id| id.parse().ok()).collect())
     }
 }
@@ -727,7 +724,7 @@ mod tests {
             sqlx::query("UPDATE intents SET more_repo_ids_json = ? WHERE id = ?")
                 .bind(stored)
                 .bind(i.id.to_string())
-                .execute(store.state.writer())
+                .execute(store.writer())
                 .await
                 .unwrap();
             let read = store.get_intent(i.id).await;
@@ -990,7 +987,7 @@ mod tests {
         }
         sqlx::query("UPDATE intents SET origin_json = '{not json' WHERE id = ?")
             .bind(made[6].id.to_string())
-            .execute(store.state.writer())
+            .execute(store.writer())
             .await
             .unwrap();
 

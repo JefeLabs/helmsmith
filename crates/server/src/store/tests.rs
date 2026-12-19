@@ -293,7 +293,7 @@ async fn a_database_from_before_0014_gains_the_tables_and_loses_nothing() {
         ("alerts", "SELECT COUNT(*) FROM alerts"),
     ] {
         let count: i64 = sqlx::query_scalar(count)
-            .fetch_one(store.state.reader())
+            .fetch_one(store.reader())
             .await
             .unwrap();
         assert_eq!(count, 0, "{table} is there and empty");
@@ -338,7 +338,7 @@ async fn a_database_from_before_0018_gains_plugin_vocabulary_and_loses_nothing()
     );
     assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM plugin_vocabulary")
-        .fetch_one(store.state.reader())
+        .fetch_one(store.reader())
         .await
         .unwrap();
     assert_eq!(count, 0, "plugin_vocabulary is there and empty");
@@ -422,7 +422,7 @@ async fn a_database_from_before_0019_reads_its_agents_unsandboxed_and_loses_noth
     assert_eq!(defaults.isolation.default, Isolation::Container);
     assert_eq!(defaults.isolation.sandbox, SandboxSettings::default());
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sandbox_records")
-        .fetch_one(store.state.reader())
+        .fetch_one(store.reader())
         .await
         .unwrap();
     assert_eq!(count, 0, "sandbox_records is there and empty");
@@ -516,7 +516,7 @@ async fn a_database_from_before_0021_reads_its_messages_and_loses_nothing() {
         "SELECT COUNT(*) FROM messages WHERE kind IS NULL AND part IS NULL \
          AND open = 0 AND rev = 0 AND updated_at IS NULL",
     )
-    .fetch_one(store.state.reader())
+    .fetch_one(store.reader())
     .await;
     assert!(at_defaults.is_ok(), "the columns are there");
     assert_eq!(at_defaults.unwrap(), 3);
@@ -586,7 +586,7 @@ async fn a_database_from_before_0020_gains_the_mode_and_loses_nothing() {
     let mode: Result<Option<String>, _> =
         sqlx::query_scalar("SELECT mode FROM messages WHERE id = ?")
             .bind(msg.id.to_string())
-            .fetch_one(store.state.reader())
+            .fetch_one(store.reader())
             .await;
     assert!(
         matches!(mode, Ok(None)),
@@ -648,7 +648,7 @@ async fn a_database_from_before_0022_gains_the_columns_and_loses_nothing() {
     let columns: Result<(Option<String>, Option<String>), _> =
         sqlx::query_as("SELECT model, effort FROM agents WHERE id = ?")
             .bind(a.id.to_string())
-            .fetch_one(store.state.reader())
+            .fetch_one(store.reader())
             .await;
     assert!(
         matches!(columns, Ok((None, None))),
@@ -709,7 +709,7 @@ async fn a_database_from_before_0023_gains_the_tables_and_loses_nothing() {
         ),
     ] {
         let count: i64 = sqlx::query_scalar(count_sql)
-            .fetch_one(store.state.reader())
+            .fetch_one(store.reader())
             .await
             .unwrap();
         assert_eq!(count, 0, "{table} is there and empty");
@@ -720,7 +720,7 @@ async fn a_database_from_before_0023_gains_the_tables_and_loses_nothing() {
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?",
         )
         .bind(index)
-        .fetch_one(store.state.reader())
+        .fetch_one(store.reader())
         .await
         .unwrap();
         assert_eq!(found, 1, "{index} exists");
@@ -775,7 +775,7 @@ async fn a_database_from_before_0024_gains_the_tables_and_loses_nothing() {
     let agent_columns: Result<(Option<String>, i64), _> =
         sqlx::query_as("SELECT work_session_id, has_set FROM agents WHERE id = ?")
             .bind(a.id.to_string())
-            .fetch_one(store.state.reader())
+            .fetch_one(store.reader())
             .await;
     assert!(
         matches!(agent_columns, Ok((None, 0))),
@@ -784,7 +784,7 @@ async fn a_database_from_before_0024_gains_the_tables_and_loses_nothing() {
     let intent_columns: Result<(String, Option<String>), _> =
         sqlx::query_as("SELECT more_repo_ids_json, work_branch FROM intents WHERE id = ?")
             .bind(i.id.to_string())
-            .fetch_one(store.state.reader())
+            .fetch_one(store.reader())
             .await;
     assert!(
         matches!(&intent_columns, Ok((more, None)) if more == "[]"),
@@ -796,7 +796,7 @@ async fn a_database_from_before_0024_gains_the_tables_and_loses_nothing() {
         ("working_copies", "SELECT COUNT(*) FROM working_copies"),
     ] {
         let count: Result<i64, _> = sqlx::query_scalar(count_sql)
-            .fetch_one(store.state.reader())
+            .fetch_one(store.reader())
             .await;
         assert!(
             matches!(count, Ok(0)),
@@ -868,7 +868,7 @@ async fn an_unreadable_repository_leaves_its_agents_with_no_copy_and_fails_no_re
     sqlx::query("UPDATE repos SET source_control = ? WHERE id = ?")
         .bind(r#"{"jj":{"default_branch":"main"}}"#)
         .bind(unreadable.id.to_string())
-        .execute(store.state.writer())
+        .execute(store.writer())
         .await
         .unwrap();
 
@@ -1215,7 +1215,7 @@ async fn on_disk_store_applies_wal_pragmas_and_truncates_wal_on_close() {
         .await
         .unwrap();
 
-    for db_pools in [&store.state, &store.cache] {
+    for db_pools in [store.state(), store.cache()] {
         for (pool, expected_cache, expected_query_only) in [
             (db_pools.writer(), -32000_i64, 0_i64),
             (db_pools.reader(), -16000_i64, 1_i64),
@@ -1265,7 +1265,7 @@ async fn on_disk_store_applies_wal_pragmas_and_truncates_wal_on_close() {
     }
 
     let write_err = sqlx::query("DELETE FROM repos")
-        .execute(store.state.reader())
+        .execute(store.reader())
         .await
         .unwrap_err();
     assert!(
@@ -1275,7 +1275,7 @@ async fn on_disk_store_applies_wal_pragmas_and_truncates_wal_on_close() {
     );
 
     let cache_write_err = sqlx::query("DELETE FROM resource_sync")
-        .execute(store.cache.reader())
+        .execute(store.cache().reader())
         .await
         .unwrap_err();
     assert!(

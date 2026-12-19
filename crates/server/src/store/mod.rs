@@ -301,8 +301,8 @@ impl WarnedOnce {
 
 #[derive(Clone)]
 pub struct Store {
-    pub(super) state: DbPools,
-    pub(super) cache: DbPools,
+    state: DbPools,
+    cache: DbPools,
     unreadable_origins: WarnedOnce,
     unreadable_runs: WarnedOnce,
     unreadable_monitors: WarnedOnce,
@@ -418,6 +418,70 @@ impl Store {
     /// for this store and its clones, whichever service holds it.
     pub(crate) fn operation_writes(&self) -> Arc<tokio::sync::Mutex<()>> {
         Arc::clone(&self.operation_writes)
+    }
+
+    /// The state database's read-only connections.
+    pub(crate) fn reader(&self) -> &SqlitePool {
+        self.state.reader()
+    }
+
+    /// The state database's one writer connection.
+    pub(crate) fn writer(&self) -> &SqlitePool {
+        self.state.writer()
+    }
+
+    /// A write transaction on the state database, begun at once
+    /// (`BEGIN IMMEDIATE`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] if the transaction cannot begin.
+    pub(crate) async fn begin_write(
+        &self,
+    ) -> Result<sqlx::Transaction<'_, sqlx::Sqlite>, StoreError> {
+        self.state.begin_write().await
+    }
+
+    /// The state database's connections, for the store's tests of them.
+    #[cfg(test)]
+    pub(crate) fn state(&self) -> &DbPools {
+        &self.state
+    }
+
+    /// The plugin cache database's connections.
+    pub(crate) fn cache(&self) -> &DbPools {
+        &self.cache
+    }
+
+    /// The intents whose stored origin could not be read and was warned about.
+    pub(crate) fn unreadable_origins(&self) -> &WarnedOnce {
+        &self.unreadable_origins
+    }
+
+    /// The action runs whose stored record could not be read and was warned about.
+    pub(crate) fn unreadable_runs(&self) -> &WarnedOnce {
+        &self.unreadable_runs
+    }
+
+    /// The monitors and alerts whose row could not be read and was warned about.
+    pub(crate) fn unreadable_monitors(&self) -> &WarnedOnce {
+        &self.unreadable_monitors
+    }
+
+    /// The operations' rows that could not be read and were warned about.
+    pub(crate) fn unreadable_operations(&self) -> &WarnedOnce {
+        &self.unreadable_operations
+    }
+
+    /// The repositories whose row could not be read and was warned about.
+    pub(crate) fn unreadable_repos(&self) -> &WarnedOnce {
+        &self.unreadable_repos
+    }
+
+    /// Bumps [`Store::usage_generation`]: `run_usage` rows were inserted or
+    /// pruned.
+    pub(crate) fn note_usage_changed(&self) {
+        self.usage_generation.fetch_add(1, Ordering::AcqRel);
     }
 
     /// While `fail` holds, every read of an agent with its copies (a

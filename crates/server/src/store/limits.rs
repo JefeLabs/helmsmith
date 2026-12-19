@@ -1,7 +1,5 @@
 //! Run usage and plan-window persistence, plus 30-day retention pruning.
 
-use std::sync::atomic::Ordering;
-
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use helmsmith_protocol::agent::AgentProgram;
@@ -210,15 +208,15 @@ impl LimitRows for Store {
         .bind(stored_count(u.cache_creation_tokens))
         .bind(stored_count(u.cache_read_tokens))
         .bind(u.cost_usd)
-        .execute(self.state.writer())
+        .execute(self.writer())
         .await?;
-        self.usage_generation.fetch_add(1, Ordering::AcqRel);
+        self.note_usage_changed();
         Ok(())
     }
 
     async fn run_usage_rows(&self) -> Result<Vec<RunUsageRow>, StoreError> {
         let rows = sqlx::query("SELECT * FROM run_usage ORDER BY ended_at, id")
-            .fetch_all(self.state.reader())
+            .fetch_all(self.reader())
             .await?;
         rows.iter().map(run_usage_from_row).collect()
     }
@@ -236,7 +234,7 @@ impl LimitRows for Store {
         )
         .bind(ts(from))
         .bind(ts(to))
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         let mut sum = TurnUsage::default();
         for r in &rows {
@@ -268,17 +266,17 @@ impl LimitRows for Store {
     async fn prune_run_usage_before(&self, cutoff: DateTime<Utc>) -> Result<u64, StoreError> {
         let deleted = sqlx::query("DELETE FROM run_usage WHERE ended_at < ?")
             .bind(ts(cutoff))
-            .execute(self.state.writer())
+            .execute(self.writer())
             .await?
             .rows_affected();
         if deleted > 0 {
-            self.usage_generation.fetch_add(1, Ordering::AcqRel);
+            self.note_usage_changed();
         }
         Ok(deleted)
     }
 
     async fn save_plan_window(&self, reading: &PlanWindow) -> Result<(), StoreError> {
-        insert_plan_window(self.state.writer(), reading).await
+        insert_plan_window(self.writer(), reading).await
     }
 
     async fn replace_plan_windows(
@@ -287,7 +285,7 @@ impl LimitRows for Store {
         readings: &[PlanWindow],
     ) -> Result<(), StoreError> {
         let name = enum_to_str(&program)?;
-        let mut tx = self.state.begin_write().await?;
+        let mut tx = self.begin_write().await?;
         // On an error the transaction is rolled back as it drops.
         sqlx::query("DELETE FROM plan_windows WHERE program = ?")
             .bind(name)
@@ -306,7 +304,7 @@ impl LimitRows for Store {
 
     async fn plan_windows(&self) -> Result<Vec<PlanWindow>, StoreError> {
         let rows = sqlx::query("SELECT * FROM plan_windows ORDER BY seen_at, rowid")
-            .fetch_all(self.state.reader())
+            .fetch_all(self.reader())
             .await?;
         rows.iter().map(plan_window_from_row).collect()
     }
@@ -457,7 +455,7 @@ mod tests {
         assert_eq!((sum.runs, sum.input_tokens), (3, u64::MAX));
 
         sqlx::query("UPDATE run_usage SET output_tokens = -1")
-            .execute(store.state.writer())
+            .execute(store.writer())
             .await
             .unwrap();
         assert!(matches!(

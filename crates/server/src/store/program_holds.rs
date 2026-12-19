@@ -77,14 +77,14 @@ impl ProgramHoldRows for Store {
         .bind(i64::from(record.backoff_mins))
         .bind(i64::from(record.probing))
         .bind(record.under.as_deref())
-        .execute(self.state.writer())
+        .execute(self.writer())
         .await?;
         Ok(())
     }
 
     async fn program_holds(&self) -> Result<Vec<(AgentProgram, HoldRecord)>, StoreError> {
         let rows = sqlx::query("SELECT * FROM program_holds ORDER BY program")
-            .fetch_all(self.state.reader())
+            .fetch_all(self.reader())
             .await?;
         let mut holds = Vec::with_capacity(rows.len());
         for row in &rows {
@@ -104,7 +104,7 @@ impl ProgramHoldRows for Store {
     async fn delete_program_hold(&self, program: AgentProgram) -> Result<(), StoreError> {
         sqlx::query("DELETE FROM program_holds WHERE program = ?")
             .bind(enum_to_str(&program)?)
-            .execute(self.state.writer())
+            .execute(self.writer())
             .await?;
         Ok(())
     }
@@ -187,7 +187,7 @@ mod tests {
         sqlx::query(insert)
             .bind("codex")
             .bind("next_reason")
-            .execute(store.state.writer())
+            .execute(store.writer())
             .await
             .unwrap();
         let read = store.program_holds().await.unwrap();
@@ -200,7 +200,7 @@ mod tests {
         sqlx::query(insert)
             .bind("some_future_program")
             .bind("limit")
-            .execute(store.state.writer())
+            .execute(store.writer())
             .await
             .unwrap();
         let read = store.program_holds().await.unwrap();
@@ -209,7 +209,7 @@ mod tests {
 
         // A time that cannot be read is still a corrupt row.
         sqlx::query("UPDATE program_holds SET since = 'never' WHERE program = 'codex'")
-            .execute(store.state.writer())
+            .execute(store.writer())
             .await
             .unwrap();
         assert!(matches!(

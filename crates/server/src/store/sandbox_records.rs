@@ -120,7 +120,7 @@ impl SandboxRecordRows for Store {
         .bind(serde_json::to_string(record.summary).map_err(corrupt)?)
         .bind(serde_json::to_string(record.entries).map_err(corrupt)?)
         .bind(totals)
-        .fetch_one(self.state.writer())
+        .fetch_one(self.writer())
         .await?
         .try_get("id")?;
         Ok(id)
@@ -140,7 +140,7 @@ impl SandboxRecordRows for Store {
         .bind(agent.to_string())
         .bind(before.unwrap_or(i64::MAX))
         .bind(i64::from(limit))
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         rows.iter().map(row_from).collect()
     }
@@ -157,7 +157,7 @@ impl SandboxRecordRows for Store {
         ))
         .bind(agent.to_string())
         .bind(id)
-        .fetch_optional(self.state.reader())
+        .fetch_optional(self.reader())
         .await?;
         let Some(row) = row else {
             return Ok(None);
@@ -187,7 +187,7 @@ impl SandboxRecordRows for Store {
     async fn prune_sandbox_records_before(&self, cutoff: DateTime<Utc>) -> Result<u64, StoreError> {
         let done = sqlx::query("DELETE FROM sandbox_records WHERE ended_at < ?")
             .bind(ts(cutoff))
-            .execute(self.state.writer())
+            .execute(self.writer())
             .await?;
         Ok(done.rows_affected())
     }

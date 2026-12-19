@@ -202,7 +202,7 @@ impl ActionRunRows for Store {
             .iter()
             .map(Columns::of)
             .collect::<Result<Vec<_>, _>>()?;
-        let mut tx = self.state.begin_write().await?;
+        let mut tx = self.begin_write().await?;
         for row in rows {
             sqlx::query(
                 "INSERT INTO action_runs (id, batch_id, plugin_id, action, resource, target, \
@@ -231,7 +231,7 @@ impl ActionRunRows for Store {
 
     async fn save_action_run(&self, run: &RunRecord) -> Result<(), StoreError> {
         let row = Columns::of(run)?;
-        update(self.state.writer(), row).await
+        update(self.writer(), row).await
     }
 
     async fn save_action_run_flushed(&self, run: &RunRecord) -> Result<(), StoreError> {
@@ -243,7 +243,7 @@ impl ActionRunRows for Store {
             .iter()
             .map(Columns::of)
             .collect::<Result<Vec<_>, _>>()?;
-        let mut tx = self.state.begin_write().await?;
+        let mut tx = self.begin_write().await?;
         for row in rows {
             // On an error the transaction is rolled back as it drops.
             update(&mut *tx, row).await?;
@@ -255,11 +255,11 @@ impl ActionRunRows for Store {
     async fn action_run(&self, id: ActionRunId) -> Result<Option<RunRecord>, StoreError> {
         let row = sqlx::query("SELECT id, run_json FROM action_runs WHERE id = ?")
             .bind(id.to_string())
-            .fetch_optional(self.state.reader())
+            .fetch_optional(self.reader())
             .await?;
         Ok(row
             .as_ref()
-            .and_then(|r| record_of(r, &self.unreadable_runs)))
+            .and_then(|r| record_of(r, self.unreadable_runs())))
     }
 
     async fn action_runs(&self, filter: &RunFilter) -> Result<Option<Vec<RunRecord>>, StoreError> {
@@ -268,14 +268,14 @@ impl ActionRunRows for Store {
             Some(id) => {
                 let row = sqlx::query("SELECT proposed_at, id FROM action_runs WHERE id = ?")
                     .bind(id.to_string())
-                    .fetch_optional(self.state.reader())
+                    .fetch_optional(self.reader())
                     .await?;
                 let Some(row) = row else {
                     return Ok(None);
                 };
                 // A run whose place cannot be read has no runs listed after
                 // it.
-                let Some(place) = place_of(&row, &self.unreadable_runs) else {
+                let Some(place) = place_of(&row, self.unreadable_runs()) else {
                     return Ok(Some(Vec::new()));
                 };
                 Some(place)
@@ -293,18 +293,18 @@ impl ActionRunRows for Store {
             let rows = listing(filter, after.as_ref(), wanted)
                 .build()
                 .persistent(false)
-                .fetch_all(self.state.reader())
+                .fetch_all(self.reader())
                 .await?;
             read += rows.len();
             for row in &rows {
                 // On from the last row read, whether its record could be
                 // read or not; a row whose place cannot be read ends the
                 // page with what was kept.
-                let Some(place) = place_of(row, &self.unreadable_runs) else {
+                let Some(place) = place_of(row, self.unreadable_runs()) else {
                     return Ok(Some(kept));
                 };
                 after = Some(place);
-                kept.extend(record_of(row, &self.unreadable_runs));
+                kept.extend(record_of(row, self.unreadable_runs()));
             }
             if rows.len() < wanted {
                 break;
@@ -317,11 +317,11 @@ impl ActionRunRows for Store {
         let rows = sqlx::query(
             "SELECT id, run_json FROM action_runs WHERE open = 1 ORDER BY proposed_at, id",
         )
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         Ok(rows
             .iter()
-            .filter_map(|r| record_of(r, &self.unreadable_runs))
+            .filter_map(|r| record_of(r, self.unreadable_runs()))
             .filter(|r| r.run.is_open())
             .collect())
     }
@@ -335,7 +335,7 @@ impl ActionRunRows for Store {
              AND awaits_decision = 1 ORDER BY proposed_at, id",
         )
         .bind(ts(by))
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         Ok(rows.iter().filter_map(id_of).collect())
     }
@@ -347,7 +347,7 @@ impl ActionRunRows for Store {
         )
         .bind(RunState::Running.name())
         .bind(RunState::Proposed.name())
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         Ok(rows.iter().filter_map(id_of).collect())
     }
@@ -361,7 +361,7 @@ async fn save_flushed_after(
     after_switch: impl std::future::Future<Output = ()>,
 ) -> Result<(), StoreError> {
     let row = Columns::of(run)?;
-    let mut writer = Switched::new(store.state.writer().acquire().await?);
+    let mut writer = Switched::new(store.writer().acquire().await?);
     let saved = match set_all(&mut writer, FLUSHED).await {
         Ok(()) => {
             after_switch.await;
@@ -951,7 +951,7 @@ mod tests {
             "SELECT state, awaits_decision, open, target FROM action_runs WHERE id = ?",
         )
         .bind(id.to_string())
-        .fetch_one(store.state.reader())
+        .fetch_one(store.reader())
         .await
         .unwrap();
         (
@@ -1495,7 +1495,7 @@ mod tests {
         assert!(!runs[4].run.is_open());
         sqlx::query("UPDATE action_runs SET open = 1 WHERE id = ?")
             .bind(runs[4].run.id.to_string())
-            .execute(store.state.writer())
+            .execute(store.writer())
             .await
             .unwrap();
         assert_eq!(
@@ -1536,8 +1536,8 @@ mod tests {
     /// unreadable read of it does not warn again.
     fn warned_about(store: &Store, id: ActionRunId) -> bool {
         let key = id.to_string();
-        store.unreadable_runs.contains(&key)
-            && !store.unreadable_runs.first_sight(&key, MAX_WARNED_RUNS)
+        store.unreadable_runs().contains(&key)
+            && !store.unreadable_runs().first_sight(&key, MAX_WARNED_RUNS)
     }
 
     /// Inserts by hand an open row of plugin `fixture` for `id`, proposed
@@ -1554,7 +1554,7 @@ mod tests {
         .bind(ts(when))
         .bind(ts(when))
         .bind(run_json)
-        .execute(store.state.writer())
+        .execute(store.writer())
         .await
         .unwrap();
     }
@@ -1741,12 +1741,12 @@ mod tests {
         .bind(ts(at(3)))
         .bind(ts(at(3)))
         .bind(serde_json::to_string(&hidden).unwrap())
-        .execute(store.state.writer())
+        .execute(store.writer())
         .await
         .unwrap();
         let kind: String = sqlx::query("SELECT typeof(id) FROM action_runs WHERE proposed_at = ?")
             .bind(ts(at(3)))
-            .fetch_one(store.state.reader())
+            .fetch_one(store.reader())
             .await
             .unwrap()
             .get(0);
@@ -1778,7 +1778,7 @@ mod tests {
         sqlx::query("UPDATE action_runs SET proposed_at = ? WHERE id = ?")
             .bind(ts(at(4)).into_bytes())
             .bind(late.run.id.to_string())
-            .execute(store.state.writer())
+            .execute(store.writer())
             .await
             .unwrap();
         let captured = Captured::default();
@@ -2096,7 +2096,7 @@ mod tests {
     ) -> Vec<String> {
         listing_as("EXPLAIN QUERY PLAN SELECT", filter, after, 50)
             .build()
-            .fetch_all(store.state.reader())
+            .fetch_all(store.reader())
             .await
             .unwrap()
             .iter()
@@ -2188,7 +2188,7 @@ mod tests {
         ] {
             let steps: Vec<String> =
                 sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
-                    .fetch_all(store.state.reader())
+                    .fetch_all(store.reader())
                     .await
                     .unwrap()
                     .iter()
@@ -2291,7 +2291,7 @@ mod tests {
         // A row whose id is no id is left out, as an unreadable row is.
         sqlx::query("UPDATE action_runs SET id = 'not-an-id' WHERE id = ?")
             .bind(old.run.id.to_string())
-            .execute(store.state.writer())
+            .execute(store.writer())
             .await
             .unwrap();
         assert_eq!(
@@ -2318,7 +2318,7 @@ mod tests {
         sqlx::query("UPDATE action_runs SET run_json = ? WHERE id = ?")
             .bind(serde_json::to_string(&past).unwrap())
             .bind(over.run.id.to_string())
-            .execute(store.state.writer())
+            .execute(store.writer())
             .await
             .unwrap();
         assert_eq!(store.action_run(over.run.id).await.unwrap(), None);
@@ -2357,14 +2357,14 @@ mod tests {
     #[tokio::test]
     async fn the_flushed_pragmas_are_full_and_fullfsync_and_set_back() {
         let (_dir, store) = on_disk().await;
-        let mut cache = store.cache.writer().acquire().await.unwrap();
+        let mut cache = store.cache().writer().acquire().await.unwrap();
         assert_eq!(
             safety(&mut cache).await,
             (1, 0, 1),
             "the cache's writer: NORMAL, OFF, ON"
         );
         drop(cache);
-        let mut conn = store.state.writer().acquire().await.unwrap();
+        let mut conn = store.writer().acquire().await.unwrap();
         assert_eq!(
             safety(&mut conn).await,
             (1, 0, 1),
@@ -2402,7 +2402,7 @@ mod tests {
             }
         }
         drop(save);
-        let mut conn = tokio::time::timeout(deadline, store.state.writer().acquire())
+        let mut conn = tokio::time::timeout(deadline, store.writer().acquire())
             .await
             .expect("the writer came back to the pool")
             .unwrap();
@@ -2426,7 +2426,7 @@ mod tests {
         sent.run.requests_sent = 1;
         store.save_action_run_flushed(&sent).await.unwrap();
         assert_eq!(store.action_run(run.run.id).await.unwrap(), Some(sent));
-        let mut conn = store.state.writer().acquire().await.unwrap();
+        let mut conn = store.writer().acquire().await.unwrap();
         assert_eq!(safety(&mut conn).await, (1, 0, 1));
         drop(conn);
         // A run with no row: a conflict, as for `save_action_run`, and the
@@ -2436,7 +2436,7 @@ mod tests {
             store.save_action_run_flushed(&unknown).await,
             Err(StoreError::Conflict(_))
         ));
-        let mut conn = store.state.writer().acquire().await.unwrap();
+        let mut conn = store.writer().acquire().await.unwrap();
         assert_eq!(safety(&mut conn).await, (1, 0, 1));
     }
 }

@@ -125,7 +125,7 @@ impl RepoRows for Store {
         .bind(repo.path.to_string_lossy().into_owned())
         .bind(source_control_json(repo.source_control.as_ref())?)
         .bind(ts(repo.created_at))
-        .execute(self.state.writer())
+        .execute(self.writer())
         .await;
         match res {
             Ok(_) => Ok(()),
@@ -146,7 +146,7 @@ impl RepoRows for Store {
         sqlx::query("UPDATE repos SET source_control = ? WHERE id = ?")
             .bind(source_control_json(to)?)
             .bind(id.to_string())
-            .execute(self.state.writer())
+            .execute(self.writer())
             .await?;
         Ok(())
     }
@@ -154,21 +154,21 @@ impl RepoRows for Store {
     async fn get_repo(&self, id: RepoId) -> Result<Option<Repo>, StoreError> {
         let row = sqlx::query("SELECT * FROM repos WHERE id = ?")
             .bind(id.to_string())
-            .fetch_optional(self.state.reader())
+            .fetch_optional(self.reader())
             .await?;
         row.as_ref().map(repo_from_row).transpose()
     }
 
     async fn list_repos(&self) -> Result<Vec<Repo>, StoreError> {
         let rows = sqlx::query("SELECT * FROM repos ORDER BY created_at, id")
-            .fetch_all(self.state.reader())
+            .fetch_all(self.reader())
             .await?;
         rows.iter().map(repo_from_row).collect()
     }
 
     async fn readable_repos(&self) -> Result<ReadableRepos, StoreError> {
         let rows = sqlx::query("SELECT * FROM repos ORDER BY created_at, id")
-            .fetch_all(self.state.reader())
+            .fetch_all(self.reader())
             .await?;
         let mut read = ReadableRepos::default();
         for row in &rows {
@@ -183,7 +183,7 @@ impl RepoRows for Store {
     async fn repo_by_path(&self, path: &Path) -> Result<Option<Repo>, StoreError> {
         let row = sqlx::query("SELECT * FROM repos WHERE path = ?")
             .bind(path.to_string_lossy().into_owned())
-            .fetch_optional(self.state.reader())
+            .fetch_optional(self.reader())
             .await?;
         row.as_ref().map(repo_from_row).transpose()
     }
@@ -191,7 +191,7 @@ impl RepoRows for Store {
     async fn plain_repo_ids(&self) -> Result<HashSet<RepoId>, StoreError> {
         let ids: Vec<String> =
             sqlx::query_scalar("SELECT id FROM repos WHERE source_control IS NULL")
-                .fetch_all(self.state.reader())
+                .fetch_all(self.reader())
                 .await?;
         ids.iter().map(|id| parse_id(id)).collect()
     }
@@ -206,7 +206,7 @@ impl RepoRows for Store {
                AND i.state = 'sent' \
                AND a.closed_at IS NULL",
         )
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         ids.iter().map(|id| parse_id(id)).collect()
     }
@@ -225,7 +225,7 @@ pub(super) fn warn_unreadable_repo(
         .ok()
         .and_then(|id| id.parse().ok());
     let key = id.map(|id| id.to_string()).unwrap_or_default();
-    if store.unreadable_repos.first_sight(&key, MAX_WARNED_ROWS) {
+    if store.unreadable_repos().first_sight(&key, MAX_WARNED_ROWS) {
         tracing::warn!(
             repo_id = id.map(tracing::field::display),
             class = e.class(),
@@ -247,10 +247,7 @@ pub(crate) async fn spoil_repos(store: &Store, spoiled: bool) {
     } else {
         "ALTER TABLE repos_spoiled RENAME TO repos"
     };
-    sqlx::query(sql)
-        .execute(store.state.writer())
-        .await
-        .unwrap();
+    sqlx::query(sql).execute(store.writer()).await.unwrap();
 }
 
 /// For a test of a row that cannot be read: the row of `id` written as
@@ -261,7 +258,7 @@ pub(crate) async fn write_repo_unreadable(store: &Store, id: RepoId) {
     sqlx::query("UPDATE repos SET source_control = ? WHERE id = ?")
         .bind(r#"{"jj":{"default_branch":"main"}}"#)
         .bind(id.to_string())
-        .execute(store.state.writer())
+        .execute(store.writer())
         .await
         .unwrap();
 }
@@ -360,7 +357,7 @@ mod tests {
         sqlx::query("UPDATE repos SET source_control = ? WHERE id = ?")
             .bind(r#"{"jj":{"default_branch":"main"}}"#)
             .bind(unreadable.id.to_string())
-            .execute(store.state.writer())
+            .execute(store.writer())
             .await
             .unwrap();
         assert!(store.list_repos().await.is_err());

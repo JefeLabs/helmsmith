@@ -566,7 +566,7 @@ pub trait OperationRows {
 impl OperationRows for Store {
     fn warn_unreadable_follow_up(&self, id: &str) {
         if self
-            .unreadable_operations
+            .unreadable_operations()
             .first_sight(&format!("follow-up:{id}"), MAX_WARNED_ROWS)
         {
             tracing::warn!(monitor = %id, "a stored follow-up of a monitor cannot be read, so it is left out");
@@ -574,7 +574,7 @@ impl OperationRows for Store {
     }
 
     fn first_left_out_follow_up(&self, id: &str) -> bool {
-        self.unreadable_operations
+        self.unreadable_operations()
             .first_sight(&format!("left-out:{id}"), MAX_WARNED_ROWS)
     }
 
@@ -593,7 +593,7 @@ impl OperationRows for Store {
         .bind(spec_json)
         .bind(ts(at))
         .bind(ts(at))
-        .execute(self.state.writer())
+        .execute(self.writer())
         .await?;
         Ok(())
     }
@@ -610,7 +610,7 @@ impl OperationRows for Store {
                 .bind(spec_json)
                 .bind(ts(at))
                 .bind(id)
-                .execute(self.state.writer())
+                .execute(self.writer())
                 .await?;
         Ok(done.rows_affected() > 0)
     }
@@ -620,7 +620,7 @@ impl OperationRows for Store {
             "SELECT id, spec_json, created_at, updated_at FROM prompt_operations WHERE id = ?",
         )
         .bind(id)
-        .fetch_optional(self.state.reader())
+        .fetch_optional(self.reader())
         .await?;
         row.map(|r| operation_of(&r).ok_or_else(unreadable_operation))
             .transpose()
@@ -631,7 +631,7 @@ impl OperationRows for Store {
             "SELECT id, spec_json, created_at, updated_at FROM prompt_operations \
              ORDER BY created_at, id",
         )
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         Ok(rows
             .iter()
@@ -650,7 +650,7 @@ impl OperationRows for Store {
 
     async fn user_operation_count(&self) -> Result<usize, StoreError> {
         let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM prompt_operations")
-            .fetch_one(self.state.reader())
+            .fetch_one(self.reader())
             .await?;
         Ok(usize::try_from(n).unwrap_or(0))
     }
@@ -658,7 +658,7 @@ impl OperationRows for Store {
     async fn delete_user_operation(&self, id: &str) -> Result<bool, StoreError> {
         let done = sqlx::query("DELETE FROM prompt_operations WHERE id = ?")
             .bind(id)
-            .execute(self.state.writer())
+            .execute(self.writer())
             .await?;
         Ok(done.rows_affected() > 0)
     }
@@ -681,7 +681,7 @@ impl OperationRows for Store {
         .bind(&on_alert.operation_id)
         .bind(run_cap_json)
         .bind(ts(at))
-        .execute(self.state.writer())
+        .execute(self.writer())
         .await?;
         Ok(())
     }
@@ -689,7 +689,7 @@ impl OperationRows for Store {
     async fn remove_follow_up(&self, monitor_id: &str) -> Result<bool, StoreError> {
         let done = sqlx::query("DELETE FROM monitor_follow_ups WHERE monitor_id = ?")
             .bind(monitor_id)
-            .execute(self.state.writer())
+            .execute(self.writer())
             .await?;
         Ok(done.rows_affected() > 0)
     }
@@ -700,7 +700,7 @@ impl OperationRows for Store {
              WHERE monitor_id = ?",
         )
         .bind(monitor_id)
-        .fetch_optional(self.state.reader())
+        .fetch_optional(self.reader())
         .await?;
         row.map(|r| {
             follow_up_of(&r)
@@ -715,7 +715,7 @@ impl OperationRows for Store {
             "SELECT monitor_id, operation_id, run_cap_json FROM monitor_follow_ups \
              ORDER BY monitor_id",
         )
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         Ok(rows
             .iter()
@@ -745,7 +745,7 @@ impl OperationRows for Store {
         )
         .bind(operation_id)
         .bind(declared)
-        .fetch_one(self.state.reader())
+        .fetch_one(self.reader())
         .await?;
         Ok(u64::try_from(n).unwrap_or(0))
     }
@@ -786,7 +786,7 @@ impl OperationRows for Store {
         } else {
             insert_call_sql!("")
         };
-        let mut tx = self.state.begin_write().await?;
+        let mut tx = self.begin_write().await?;
         let done = sqlx::query(sql)
             .bind(call.id.to_string())
             .bind(&call.operation_id)
@@ -815,7 +815,7 @@ impl OperationRows for Store {
     }
 
     async fn update_call(&self, call: &OperationCall) -> Result<(), StoreError> {
-        write_call(self.state.writer(), call).await
+        write_call(self.writer(), call).await
     }
 
     async fn update_call_with_records(
@@ -823,7 +823,7 @@ impl OperationRows for Store {
         call: &OperationCall,
         records: &[RecordRef],
     ) -> Result<(), StoreError> {
-        let mut tx = self.state.begin_write().await?;
+        let mut tx = self.begin_write().await?;
         write_call(&mut *tx, call).await?;
         sqlx::query("DELETE FROM operation_call_records WHERE call_id = ?")
             .bind(call.id.to_string())
@@ -839,7 +839,7 @@ impl OperationRows for Store {
         id: OperationCallId,
         records: &[RecordRef],
     ) -> Result<(), StoreError> {
-        let mut tx = self.state.begin_write().await?;
+        let mut tx = self.begin_write().await?;
         let held: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM operation_call_records WHERE call_id = ?")
                 .bind(id.to_string())
@@ -856,7 +856,7 @@ impl OperationRows for Store {
     async fn call(&self, id: OperationCallId) -> Result<Option<OperationCall>, StoreError> {
         let row = sqlx::query(select_call!("WHERE id = ?"))
             .bind(id.to_string())
-            .fetch_optional(self.state.reader())
+            .fetch_optional(self.reader())
             .await?;
         let Some(row) = row else {
             return Ok(None);
@@ -879,7 +879,7 @@ impl OperationRows for Store {
         .bind(q.alert.map(|id| id.to_string()))
         .bind(q.monitor.as_deref())
         .bind(i64::from(limit))
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         let mut calls = Vec::with_capacity(rows.len());
         for row in &rows {
@@ -907,7 +907,7 @@ impl OperationRows for Store {
         )
         .bind(ts(since))
         .bind(monitor_id)
-        .fetch_one(self.state.reader())
+        .fetch_one(self.reader())
         .await?;
         Ok(count_of(n))
     }
@@ -930,7 +930,7 @@ impl OperationRows for Store {
         .bind(&record.id)
         .bind(operation_id)
         .bind(ts(since))
-        .fetch_one(self.state.reader())
+        .fetch_one(self.reader())
         .await?;
         Ok(found)
     }
@@ -939,7 +939,7 @@ impl OperationRows for Store {
         &self,
         since: DateTime<Utc>,
     ) -> Result<AutomaticInFlight, StoreError> {
-        let mut tx = self.state.reader().begin().await?;
+        let mut tx = self.reader().begin().await?;
         let starting: Vec<(String, i64)> = sqlx::query_as(
             "SELECT outcome, COUNT(*) FROM operation_calls \
              WHERE state = 'starting' AND automatic = 1 GROUP BY outcome",
@@ -994,7 +994,7 @@ impl OperationRows for Store {
         .bind(&record.resource)
         .bind(&record.id)
         .bind(i64::from(limit))
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         let intents: Vec<String> = sqlx::query_scalar(
             "SELECT c.intent_id FROM operation_call_records r \
@@ -1007,7 +1007,7 @@ impl OperationRows for Store {
         .bind(&record.resource)
         .bind(&record.id)
         .bind(i64::from(limit))
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         Ok((
             agents.iter().filter_map(|id| id.parse().ok()).collect(),
@@ -1022,7 +1022,7 @@ impl OperationRows for Store {
         at: DateTime<Utc>,
     ) -> Result<SettledCalls, StoreError> {
         let at = ts(at);
-        let mut tx = self.state.begin_write().await?;
+        let mut tx = self.begin_write().await?;
         // The intent is made before its call is written `started`: a stop
         // between the two leaves an intent whose call names none.
         sqlx::query(concat!(
@@ -1073,7 +1073,7 @@ impl OperationRows for Store {
     async fn intent_of_call(&self, call: OperationCallId) -> Result<Option<IntentId>, StoreError> {
         let found: Option<String> = sqlx::query_scalar(newest_intent_naming!("?"))
             .bind(call.to_string())
-            .fetch_optional(self.state.reader())
+            .fetch_optional(self.reader())
             .await?;
         found.as_deref().map(parse_id).transpose()
     }
@@ -1085,7 +1085,7 @@ impl OperationRows for Store {
              (SELECT 1 FROM agents a WHERE a.id = operation_calls.agent_id AND a.closed_at IS NULL)",
         )
         .bind(ts(before))
-        .execute(self.state.writer())
+        .execute(self.writer())
         .await?;
         Ok(done.rows_affected())
     }
@@ -1096,7 +1096,7 @@ impl OperationRows for Store {
              (SELECT 1 FROM agents a WHERE a.id = c.agent_id AND a.closed_at IS NULL) \
              ORDER BY c.created_at, c.rowid",
         )
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         ids.iter().map(|id| parse_id(id)).collect()
     }
@@ -1106,7 +1106,7 @@ impl OperationRows for Store {
             "SELECT a.repo_id FROM agents a JOIN repos r ON r.id = a.repo_id \
              ORDER BY a.created_at DESC, a.rowid DESC LIMIT 1",
         )
-        .fetch_optional(self.state.reader())
+        .fetch_optional(self.reader())
         .await?;
         id.as_deref().map(parse_id).transpose()
     }
@@ -1116,7 +1116,7 @@ impl OperationRows for Store {
 /// naming it by its id only, once while the store is open.
 fn warn_unreadable_operation(store: &Store, id: &str) {
     if store
-        .unreadable_operations
+        .unreadable_operations()
         .first_sight(&format!("operation:{id}"), MAX_WARNED_ROWS)
     {
         tracing::warn!(operation = %id, "a stored prompt-based operation cannot be read, so it is left out");
@@ -1127,7 +1127,7 @@ fn warn_unreadable_operation(store: &Store, id: &str) {
 /// only, once while the store is open.
 fn warn_unreadable_call(store: &Store, id: &str) {
     if store
-        .unreadable_operations
+        .unreadable_operations()
         .first_sight(&format!("call:{id}"), MAX_WARNED_ROWS)
     {
         tracing::warn!(call = %id, "a stored operation call cannot be read, so it is left out");
@@ -1142,7 +1142,7 @@ async fn shown_records(store: &Store, id: OperationCallId) -> Result<Vec<RecordR
     )
     .bind(id.to_string())
     .bind(i64::try_from(MAX_CALL_RECORDS_SHOWN).unwrap_or(20))
-    .fetch_all(store.state.reader())
+    .fetch_all(store.reader())
     .await?;
     rows.iter()
         .map(|row| {
@@ -1167,7 +1167,7 @@ fn readable_ids<T: FromStr>(store: &Store, pairs: &[(String, String)]) -> (Vec<T
             Err(_) => {
                 unread = unread.saturating_add(1);
                 if store
-                    .unreadable_operations
+                    .unreadable_operations()
                     .first_sight(&format!("in-flight:{call_id}"), MAX_WARNED_ROWS)
                 {
                     tracing::warn!(call = %call_id, "the agent or intent of an automatic call cannot be read, so it counts as still starting");

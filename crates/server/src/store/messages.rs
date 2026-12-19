@@ -410,7 +410,7 @@ impl MessageRows for Store {
         .bind(ts(Utc::now()))
         .bind(agent_id.to_string())
         .bind(id.to_string())
-        .fetch_optional(self.state.writer())
+        .fetch_optional(self.writer())
         .await?;
         row.as_ref()
             .map(|row| message_from(row, Form::Folded))
@@ -430,7 +430,7 @@ impl MessageRows for Store {
         .bind(ts(Utc::now()))
         .bind(agent_id.to_string())
         .bind(id.to_string())
-        .fetch_optional(self.state.writer())
+        .fetch_optional(self.writer())
         .await?;
         row.as_ref()
             .map(|row| message_from(row, Form::Folded))
@@ -453,7 +453,7 @@ impl MessageRows for Store {
         ))
         .bind(agent_id.to_string())
         .bind(seq)
-        .fetch_optional(self.state.reader())
+        .fetch_optional(self.reader())
         .await?;
         row.as_ref()
             .map(|row| message_from(row, Form::Whole))
@@ -465,7 +465,7 @@ impl MessageRows for Store {
             "SELECT id, kind, part FROM messages WHERE agent_id = ? AND open = 1 ORDER BY seq",
         )
         .bind(agent_id.to_string())
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         rows.iter()
             .map(|r| {
@@ -483,7 +483,7 @@ impl MessageRows for Store {
     async fn agents_with_open_parts(&self) -> Result<Vec<AgentId>, StoreError> {
         let agents: Vec<String> =
             sqlx::query_scalar("SELECT DISTINCT agent_id FROM messages WHERE open = 1")
-                .fetch_all(self.state.reader())
+                .fetch_all(self.reader())
                 .await?;
         agents.iter().map(|agent| parse_id(agent)).collect()
     }
@@ -502,7 +502,7 @@ impl MessageRows for Store {
         ))
         .bind(agent_id.to_string())
         .bind(session_id)
-        .fetch_optional(self.state.reader())
+        .fetch_optional(self.reader())
         .await?;
         row.as_ref()
             .map(|row| message_from(row, Form::Whole))
@@ -526,7 +526,7 @@ impl MessageRows for Store {
         .bind(agent_id.to_string())
         .bind(after)
         .bind(i64::from(limit))
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         messages_from_rows(&rows, Form::Folded)
     }
@@ -583,7 +583,7 @@ impl MessageRows for Store {
         let rows = sql
             .build()
             .persistent(false)
-            .fetch_all(self.state.reader())
+            .fetch_all(self.reader())
             .await?;
         messages_from_rows(&rows, Form::Folded)
     }
@@ -594,7 +594,7 @@ async fn insert_row(
     agent_id: AgentId,
     row: RowToStore<'_>,
 ) -> Result<ChatMessage, StoreError> {
-    let mut tx = store.state.begin_write().await?;
+    let mut tx = store.begin_write().await?;
     let seq: i64 =
         sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE agent_id = ?")
             .bind(agent_id.to_string())
@@ -631,10 +631,7 @@ pub(crate) async fn refuse_updates_of(store: &Store, id: MessageId) {
         "CREATE TRIGGER refuse_message_updates BEFORE UPDATE ON messages WHEN OLD.id = '{id}' \
          BEGIN SELECT RAISE(ABORT, 'refused for a test'); END"
     ));
-    sqlx::query(sql)
-        .execute(store.state.writer())
-        .await
-        .unwrap();
+    sqlx::query(sql).execute(store.writer()).await.unwrap();
 }
 
 /// The part the message `id` holds, as stored.
@@ -642,7 +639,7 @@ pub(crate) async fn refuse_updates_of(store: &Store, id: MessageId) {
 pub(crate) async fn stored_part_of(store: &Store, id: MessageId) -> Option<String> {
     sqlx::query_scalar("SELECT part FROM messages WHERE id = ?")
         .bind(id.to_string())
-        .fetch_one(store.state.reader())
+        .fetch_one(store.reader())
         .await
         .unwrap()
 }
@@ -762,7 +759,7 @@ mod tests {
         .bind(kind)
         .bind(part)
         .bind(open)
-        .execute(store.state.writer())
+        .execute(store.writer())
         .await
         .unwrap();
     }
@@ -771,7 +768,7 @@ mod tests {
     async fn raw_part(store: &Store, seq: i64) -> String {
         sqlx::query_scalar("SELECT part FROM messages WHERE seq = ?")
             .bind(seq)
-            .fetch_one(store.state.reader())
+            .fetch_one(store.reader())
             .await
             .unwrap()
     }
@@ -1318,7 +1315,7 @@ mod tests {
         // A newer build's word, beside the words this build knows.
         sqlx::query("UPDATE messages SET mode = 'review' WHERE id = ?")
             .bind(newer.id.to_string())
-            .execute(store.state.writer())
+            .execute(store.writer())
             .await
             .unwrap();
 

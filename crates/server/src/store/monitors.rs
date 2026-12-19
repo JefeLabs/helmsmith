@@ -384,7 +384,7 @@ impl MonitorRows for Store {
         .bind(spec_json)
         .bind(ts(m.created_at))
         .bind(ts(m.updated_at))
-        .execute(self.state.writer())
+        .execute(self.writer())
         .await?;
         Ok(())
     }
@@ -395,7 +395,7 @@ impl MonitorRows for Store {
             .bind(spec_json)
             .bind(ts(m.updated_at))
             .bind(&m.id)
-            .execute(self.state.writer())
+            .execute(self.writer())
             .await?;
         Ok(done.rows_affected() > 0)
     }
@@ -404,7 +404,7 @@ impl MonitorRows for Store {
         let row =
             sqlx::query("SELECT id, spec_json, created_at, updated_at FROM monitors WHERE id = ?")
                 .bind(id)
-                .fetch_optional(self.state.reader())
+                .fetch_optional(self.reader())
                 .await?;
         row.map(|r| monitor_of(&r).ok_or_else(unreadable))
             .transpose()
@@ -414,13 +414,13 @@ impl MonitorRows for Store {
         let rows = sqlx::query(
             "SELECT id, spec_json, created_at, updated_at FROM monitors ORDER BY created_at, id",
         )
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         Ok(readable(self, &rows, "monitor", monitor_of))
     }
 
     async fn delete_user_monitor(&self, id: &str) -> Result<bool, StoreError> {
-        let mut tx = self.state.begin_write().await?;
+        let mut tx = self.begin_write().await?;
         let done = sqlx::query("DELETE FROM monitors WHERE id = ?")
             .bind(id)
             .execute(&mut *tx)
@@ -442,14 +442,14 @@ impl MonitorRows for Store {
     async fn monitor_row(&self, id: &str) -> Result<Option<MonitorRow>, StoreError> {
         let row = sqlx::query(select_row!("WHERE monitor_id = ?"))
             .bind(id)
-            .fetch_optional(self.state.reader())
+            .fetch_optional(self.reader())
             .await?;
         row.map(|r| row_of(&r).ok_or_else(unreadable)).transpose()
     }
 
     async fn monitor_rows(&self) -> Result<Vec<MonitorRow>, StoreError> {
         let rows = sqlx::query(select_row!("ORDER BY monitor_id"))
-            .fetch_all(self.state.reader())
+            .fetch_all(self.reader())
             .await?;
         Ok(readable(self, &rows, "monitor", row_of))
     }
@@ -481,7 +481,7 @@ impl MonitorRows for Store {
         .bind(notes_json)
         .bind(row.evaluated_at.map(ts))
         .bind(ts(row.seen_at))
-        .execute(self.state.writer())
+        .execute(self.writer())
         .await?;
         Ok(())
     }
@@ -519,7 +519,7 @@ impl MonitorRows for Store {
         .bind(a.alert.muted_until.map(ts))
         .bind(a.alert.notified_at.map(ts))
         .bind(alert_json)
-        .execute(self.state.writer())
+        .execute(self.writer())
         .await?;
         Ok(())
     }
@@ -527,7 +527,7 @@ impl MonitorRows for Store {
     async fn alert(&self, id: AlertId) -> Result<Option<StoredAlert>, StoreError> {
         let row = sqlx::query(select_alert!("WHERE id = ?"))
             .bind(id.to_string())
-            .fetch_optional(self.state.reader())
+            .fetch_optional(self.reader())
             .await?;
         row.map(|r| stored_alert_of(&r).ok_or_else(unreadable))
             .transpose()
@@ -538,14 +538,14 @@ impl MonitorRows for Store {
             "WHERE monitor_id = ? AND phase IN ('pending', 'open') ORDER BY since, id"
         ))
         .bind(monitor_id)
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         Ok(readable(self, &rows, "alert", stored_alert_of))
     }
 
     async fn open_alerts(&self) -> Result<Vec<StoredAlert>, StoreError> {
         let rows = sqlx::query(select_alert!("WHERE phase = 'open' ORDER BY opened_at, id"))
-            .fetch_all(self.state.reader())
+            .fetch_all(self.reader())
             .await?;
         Ok(readable(self, &rows, "alert", stored_alert_of))
     }
@@ -565,7 +565,7 @@ impl MonitorRows for Store {
             let rows = alerts_page(q, after.as_ref(), wanted)
                 .build()
                 .persistent(false)
-                .fetch_all(self.state.reader())
+                .fetch_all(self.reader())
                 .await?;
             for row in &rows {
                 let (Ok(opened_at), Ok(id)) = (
@@ -587,7 +587,7 @@ impl MonitorRows for Store {
     async fn delete_alert(&self, id: AlertId) -> Result<(), StoreError> {
         sqlx::query("DELETE FROM alerts WHERE id = ?")
             .bind(id.to_string())
-            .execute(self.state.writer())
+            .execute(self.writer())
             .await?;
         Ok(())
     }
@@ -597,7 +597,7 @@ impl MonitorRows for Store {
         monitor_id: &str,
         at: DateTime<Utc>,
     ) -> Result<Vec<Alert>, StoreError> {
-        let mut tx = self.state.begin_write().await?;
+        let mut tx = self.begin_write().await?;
         let rows = sqlx::query(select_alert!(
             "WHERE monitor_id = ? AND phase IN ('pending', 'open') ORDER BY since, id"
         ))
@@ -655,7 +655,7 @@ impl MonitorRows for Store {
             "WHERE monitor_id = ? AND phase IN ('pending', 'open') ORDER BY since, id"
         ))
         .bind(monitor_id)
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         let unreadable: Vec<String> = rows
             .iter()
@@ -665,7 +665,7 @@ impl MonitorRows for Store {
         if unreadable.is_empty() {
             return Ok(0);
         }
-        let mut tx = self.state.begin_write().await?;
+        let mut tx = self.begin_write().await?;
         let mut settled = 0;
         for id in &unreadable {
             warn_unreadable(self, "alert", id);
@@ -689,7 +689,7 @@ impl MonitorRows for Store {
         known: &[String],
     ) -> Result<Purged, StoreError> {
         let cutoff = ts(now - Duration::days(KEPT_DAYS));
-        let mut tx = self.state.begin_write().await?;
+        let mut tx = self.begin_write().await?;
         for id in known {
             sqlx::query("UPDATE monitor_state SET seen_at = ? WHERE monitor_id = ?")
                 .bind(ts(now))
@@ -762,7 +762,7 @@ async fn alert_place(store: &Store, id: AlertId) -> Result<Option<(String, Strin
     let row =
         sqlx::query("SELECT opened_at, id FROM alerts WHERE id = ? AND opened_at IS NOT NULL")
             .bind(id.to_string())
-            .fetch_optional(store.state.reader())
+            .fetch_optional(store.reader())
             .await?;
     Ok(row.and_then(|r| Some((r.try_get("opened_at").ok()?, r.try_get("id").ok()?))))
 }
@@ -790,7 +790,7 @@ fn readable<T>(
 /// its id only, once while the store is open.
 fn warn_unreadable(store: &Store, kind: &str, id: &str) {
     if !store
-        .unreadable_monitors
+        .unreadable_monitors()
         .first_sight(&format!("{kind}:{id}"), MAX_WARNED_ROWS)
     {
         return;

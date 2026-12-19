@@ -508,7 +508,7 @@ impl WorkingCopyRows for Store {
         copies: &[NewCopy],
         at: DateTime<Utc>,
     ) -> Result<(), StoreError> {
-        let mut tx = self.state.begin_write().await?;
+        let mut tx = self.begin_write().await?;
         insert_copies_in(&mut tx, unit, copies, at).await?;
         tx.commit().await?;
         Ok(())
@@ -521,7 +521,7 @@ impl WorkingCopyRows for Store {
         };
         let rows = sqlx::query(sql)
             .bind(unit.id())
-            .fetch_all(self.state.reader())
+            .fetch_all(self.reader())
             .await?;
         rows.iter().map(copy_from_row).collect()
     }
@@ -531,7 +531,7 @@ impl WorkingCopyRows for Store {
         let rows = sqlx::query(unit_rows!())
             .bind(intent_id)
             .bind(session_id)
-            .fetch_all(self.state.reader())
+            .fetch_all(self.reader())
             .await?;
         rows.iter().map(copy_from_row).collect()
     }
@@ -544,7 +544,7 @@ impl WorkingCopyRows for Store {
         if ids.is_empty() {
             return Ok(());
         }
-        let mut tx = self.state.begin_write().await?;
+        let mut tx = self.begin_write().await?;
         mark_removed_in(&mut tx, ids, at).await?;
         tx.commit().await?;
         Ok(())
@@ -566,7 +566,7 @@ impl WorkingCopyRows for Store {
         let touched = sqlx::query(sql)
             .bind(ts(at))
             .bind(unit.id())
-            .execute(self.state.writer())
+            .execute(self.writer())
             .await?
             .rows_affected();
         Ok(touched)
@@ -578,14 +578,14 @@ impl WorkingCopyRows for Store {
              WHERE repo_id = ? AND removed_at IS NULL ORDER BY branch",
         )
         .bind(repo_id.to_string())
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?)
     }
 
     async fn repo_in_use(&self, repo_id: RepoId) -> Result<bool, StoreError> {
         let in_use: i64 = sqlx::query_scalar(REPO_IN_USE)
             .bind(repo_id.to_string())
-            .fetch_one(self.state.reader())
+            .fetch_one(self.reader())
             .await?;
         Ok(in_use != 0)
     }
@@ -593,7 +593,7 @@ impl WorkingCopyRows for Store {
     async fn held_branches(&self, repo_id: RepoId) -> Result<Vec<String>, StoreError> {
         Ok(sqlx::query_scalar(HELD_BRANCHES)
             .bind(repo_id.to_string())
-            .fetch_all(self.state.reader())
+            .fetch_all(self.reader())
             .await?)
     }
 
@@ -601,7 +601,7 @@ impl WorkingCopyRows for Store {
         let stored: Option<Option<String>> =
             sqlx::query_scalar("SELECT work_branch FROM intents WHERE id = ?")
                 .bind(id.to_string())
-                .fetch_optional(self.state.reader())
+                .fetch_optional(self.reader())
                 .await?;
         Ok(stored.flatten())
     }
@@ -611,7 +611,7 @@ impl WorkingCopyRows for Store {
         id: IntentId,
         branch: &str,
     ) -> Result<Option<String>, StoreError> {
-        let mut tx = self.state.begin_write().await?;
+        let mut tx = self.begin_write().await?;
         sqlx::query("UPDATE intents SET work_branch = ? WHERE id = ? AND work_branch IS NULL")
             .bind(branch)
             .bind(id.to_string())
@@ -705,7 +705,7 @@ impl WorkingCopyRows for Store {
         let exists: i64 = sqlx::query_scalar(sql)
             .bind(unit.id())
             .bind(SandboxKind::StrandsBox.word())
-            .fetch_one(self.state.reader())
+            .fetch_one(self.reader())
             .await?;
         Ok(exists != 0)
     }
@@ -728,7 +728,7 @@ impl WorkingCopyRows for Store {
         let exists: i64 = sqlx::query_scalar(sql)
             .bind(unit.id())
             .bind(unit.id())
-            .fetch_one(self.state.reader())
+            .fetch_one(self.reader())
             .await?;
         Ok(exists != 0)
     }
@@ -755,7 +755,7 @@ impl WorkingCopyRows for Store {
             .bind(branch)
             .bind(&repo)
             .bind(branch)
-            .fetch_one(self.state.reader())
+            .fetch_one(self.reader())
             .await?;
         Ok(exists != 0)
     }
@@ -767,7 +767,7 @@ impl WorkingCopyRows for Store {
         let created: Option<String> =
             sqlx::query_scalar("SELECT created_at FROM work_sessions WHERE id = ?")
                 .bind(id.to_string())
-                .fetch_optional(self.state.reader())
+                .fetch_optional(self.reader())
                 .await?;
         created.as_deref().map(parse_ts).transpose()
     }
@@ -789,7 +789,7 @@ async fn insert_agent_with_copies_starting_in(
     if unit.is_none() && !copies.is_empty() {
         return Err(corrupt("working copies of an agent with no unit"));
     }
-    let mut tx = store.state.begin_write().await?;
+    let mut tx = store.begin_write().await?;
     insert_agent_in(&mut tx, agent, system_prompt_append).await?;
     if let Some(start_copy) = start_copy {
         sqlx::query("UPDATE agents SET start_copy = ? WHERE id = ?")
@@ -827,7 +827,7 @@ async fn live_copies_of_sets(
     let rows = sqlx::query(LIVE_ROWS_OF_UNITS)
         .bind(json_ids(&intents)?)
         .bind(json_ids(&sessions)?)
-        .fetch_all(store.state.reader())
+        .fetch_all(store.reader())
         .await?;
     for row in &rows {
         let copy = copy_from_row(row)?;
@@ -858,7 +858,7 @@ async fn row_sources(store: &Store, agents: &[Agent]) -> Result<RowSources, Stor
     if !repo_ids.is_empty() {
         let rows = sqlx::query("SELECT * FROM repos WHERE id IN (SELECT value FROM json_each(?))")
             .bind(json_ids(&repo_ids)?)
-            .fetch_all(store.state.reader())
+            .fetch_all(store.reader())
             .await?;
         for row in &rows {
             match repo_from_row(row) {
@@ -876,7 +876,7 @@ async fn row_sources(store: &Store, agents: &[Agent]) -> Result<RowSources, Stor
             "SELECT id, base_branch FROM intents WHERE id IN (SELECT value FROM json_each(?))",
         )
         .bind(json_ids(&intent_ids)?)
-        .fetch_all(store.state.reader())
+        .fetch_all(store.reader())
         .await?;
         for (id, base) in rows {
             sources.intent_bases.insert(parse_id(&id)?, base);
@@ -893,7 +893,7 @@ mod tests {
     async fn plan_of(store: &Store, sql: &str) -> Vec<String> {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
             .bind(RepoId::new().to_string())
-            .fetch_all(store.state.reader())
+            .fetch_all(store.reader())
             .await
             .unwrap_or_else(|e| panic!("plan: {e}"));
         let steps: Vec<String> = rows

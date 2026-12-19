@@ -1222,7 +1222,7 @@ impl PluginRows for Store {
         let row =
             sqlx::query("SELECT enabled, settings_json FROM plugin_config WHERE plugin_id = ?")
                 .bind(id)
-                .fetch_optional(self.state.reader())
+                .fetch_optional(self.reader())
                 .await?;
         row.map(|r| {
             Ok(PluginConfig {
@@ -1242,14 +1242,14 @@ impl PluginRows for Store {
         .bind(id)
         .bind(i64::from(cfg.enabled))
         .bind(serde_json::to_string(&cfg.settings).map_err(corrupt)?)
-        .execute(self.state.writer())
+        .execute(self.writer())
         .await?;
         Ok(())
     }
 
     async fn reset_plugin_state(&self, id: &str, cfg: &PluginConfig) -> Result<(), StoreError> {
         let settings = serde_json::to_string(&cfg.settings).map_err(corrupt)?;
-        let mut state_tx = self.state.begin_write().await?;
+        let mut state_tx = self.begin_write().await?;
         sqlx::query(
             "INSERT INTO plugin_config (plugin_id, enabled, settings_json, config_epoch) \
              VALUES (?, ?, ?, 1) \
@@ -1264,7 +1264,7 @@ impl PluginRows for Store {
         .await?;
         state_tx.commit().await?;
 
-        let mut cache_tx = self.cache.begin_write().await?;
+        let mut cache_tx = self.cache().begin_write().await?;
         sqlx::query("DELETE FROM resource_sync WHERE plugin_id = ?")
             .bind(id)
             .execute(&mut *cache_tx)
@@ -1278,7 +1278,7 @@ impl PluginRows for Store {
         let row = sqlx::query("SELECT * FROM resource_sync WHERE plugin_id = ? AND resource = ?")
             .bind(id)
             .bind(resource)
-            .fetch_optional(self.cache.reader())
+            .fetch_optional(self.cache().reader())
             .await?;
         row.and_then(|r| {
             let row_epoch = match r.try_get::<i64, _>("config_epoch") {
@@ -1337,7 +1337,7 @@ impl PluginRows for Store {
         .bind(s.listing_id.as_deref())
         .bind(i64::from(s.listing_from_start))
         .bind(epoch)
-        .execute(self.cache.writer())
+        .execute(self.cache().writer())
         .await?;
         Ok(())
     }
@@ -1358,7 +1358,7 @@ impl PluginRows for Store {
         let synced_at = ts(at);
         let epoch = plugin_config_epoch(self, id).await?;
 
-        let mut tx = self.cache.begin_write().await?;
+        let mut tx = self.cache().begin_write().await?;
         let upserted = apply_upserts(&mut tx, id, resource, run_id, &synced_at, prepared).await?;
         let removed =
             delete_with_children(&mut tx, id, resource, page.deletes.clone(), manifest).await?;
@@ -1407,7 +1407,7 @@ impl PluginRows for Store {
         manifest: &Manifest,
     ) -> Result<Applied, StoreError> {
         let epoch = plugin_config_epoch(self, id).await?;
-        let mut tx = self.cache.begin_write().await?;
+        let mut tx = self.cache().begin_write().await?;
         let unseen: Vec<String> = sqlx::query_scalar(
             "SELECT item_id FROM resource_items WHERE plugin_id = ? AND resource = ? AND run_id <> ?",
         )
@@ -1432,7 +1432,7 @@ impl PluginRows for Store {
         // sorts after the first batch's "".
         let mut after = String::new();
         loop {
-            let mut tx = self.cache.begin_write().await?;
+            let mut tx = self.cache().begin_write().await?;
             let rows = sqlx::query(
                 "SELECT item_id, title, url, source_updated_at, version, fields_json \
                  FROM resource_items WHERE plugin_id = ? AND resource = ? AND item_id > ? \
@@ -1493,7 +1493,7 @@ impl PluginRows for Store {
         .bind(ts(now))
         .bind(fingerprint)
         .bind(epoch)
-        .execute(self.cache.writer())
+        .execute(self.cache().writer())
         .await?;
         Ok(())
     }
@@ -1514,7 +1514,7 @@ impl PluginRows for Store {
         .bind(resource)
         .bind(schema)
         .bind(epoch)
-        .execute(self.cache.writer())
+        .execute(self.cache().writer())
         .await?;
         Ok(())
     }
@@ -1523,7 +1523,7 @@ impl PluginRows for Store {
         let row: Option<String> =
             sqlx::query_scalar("SELECT overrides_json FROM plugin_vocabulary WHERE plugin_id = ?")
                 .bind(id)
-                .fetch_optional(self.state.reader())
+                .fetch_optional(self.reader())
                 .await?;
         Ok(row)
     }
@@ -1545,13 +1545,13 @@ impl PluginRows for Store {
                 .bind(id)
                 .bind(json)
                 .bind(ts(at))
-                .execute(self.state.writer())
+                .execute(self.writer())
                 .await?;
             }
             None => {
                 sqlx::query("DELETE FROM plugin_vocabulary WHERE plugin_id = ?")
                     .bind(id)
-                    .execute(self.state.writer())
+                    .execute(self.writer())
                     .await?;
             }
         }
@@ -1559,7 +1559,7 @@ impl PluginRows for Store {
     }
 
     async fn delete_resource(&self, id: &str, resource: &str) -> Result<u32, StoreError> {
-        let mut tx = self.cache.begin_write().await?;
+        let mut tx = self.cache().begin_write().await?;
         let n = sqlx::query("DELETE FROM resource_items WHERE plugin_id = ? AND resource = ?")
             .bind(id)
             .bind(resource)
@@ -1668,7 +1668,7 @@ impl PluginRows for Store {
         let rows = sql
             .build()
             .persistent(false)
-            .fetch_all(self.cache.reader())
+            .fetch_all(self.cache().reader())
             .await?;
 
         let page = &rows[..rows.len().min(limit as usize)];
@@ -1705,7 +1705,7 @@ impl PluginRows for Store {
         let n: i64 = sql
             .build()
             .persistent(false)
-            .fetch_one(self.cache.reader())
+            .fetch_one(self.cache().reader())
             .await?
             .try_get(0)?;
         u64::try_from(n).map_err(corrupt)
@@ -1735,7 +1735,7 @@ impl PluginRows for Store {
         let n: i64 = sql
             .build()
             .persistent(false)
-            .fetch_one(self.cache.reader())
+            .fetch_one(self.cache().reader())
             .await?
             .try_get(0)?;
         u64::try_from(n).map_err(corrupt)
@@ -1767,7 +1767,7 @@ impl PluginRows for Store {
         let rows = sql
             .build()
             .persistent(false)
-            .fetch_all(self.cache.reader())
+            .fetch_all(self.cache().reader())
             .await?;
         let found = rows
             .iter()
@@ -1793,7 +1793,7 @@ impl PluginRows for Store {
         .bind(id)
         .bind(resource)
         .bind(item_id)
-        .fetch_optional(self.cache.reader())
+        .fetch_optional(self.cache().reader())
         .await?;
         row.as_ref().map(resource_item_from_row).transpose()
     }
@@ -1814,7 +1814,7 @@ impl PluginRows for Store {
         .bind(resource)
         .bind(field)
         .bind(i64::from(limit) + 1)
-        .fetch_all(self.cache.reader())
+        .fetch_all(self.cache().reader())
         .await?;
         let more = rows.len() > limit as usize;
         let values = rows
@@ -1831,7 +1831,7 @@ impl PluginRows for Store {
         )
         .bind(id)
         .bind(resource)
-        .fetch_one(self.cache.reader())
+        .fetch_one(self.cache().reader())
         .await?;
         u64::try_from(n).map_err(corrupt)
     }
@@ -1845,7 +1845,7 @@ impl PluginRows for Store {
         )
         .bind(id)
         .bind(epoch)
-        .fetch_all(self.cache.reader())
+        .fetch_all(self.cache().reader())
         .await?)
     }
 }
@@ -1854,7 +1854,7 @@ async fn plugin_config_epoch(store: &Store, id: &str) -> Result<i64, StoreError>
     let epoch: Option<i64> =
         sqlx::query_scalar("SELECT config_epoch FROM plugin_config WHERE plugin_id = ?")
             .bind(id)
-            .fetch_optional(store.state.reader())
+            .fetch_optional(store.reader())
             .await?;
     Ok(epoch.unwrap_or(0))
 }

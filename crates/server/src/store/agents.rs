@@ -362,7 +362,7 @@ impl AgentRows for Store {
             .bind(settings.model.as_deref())
             .bind(effort)
             .bind(id.to_string())
-            .execute(self.state.writer())
+            .execute(self.writer())
             .await?;
         Ok(())
     }
@@ -388,7 +388,7 @@ impl AgentRows for Store {
         .bind(patch.effort.is_some())
         .bind(effort)
         .bind(id.to_string())
-        .execute(self.state.writer())
+        .execute(self.writer())
         .await?
         .rows_affected();
         Ok(written > 0)
@@ -397,7 +397,7 @@ impl AgentRows for Store {
     async fn agent_turn_settings(&self, id: AgentId) -> Result<AgentTurnSettings, StoreError> {
         let row = sqlx::query("SELECT model, effort FROM agents WHERE id = ?")
             .bind(id.to_string())
-            .fetch_optional(self.state.reader())
+            .fetch_optional(self.reader())
             .await?;
         let Some(row) = row else {
             return Ok(AgentTurnSettings::default());
@@ -413,13 +413,13 @@ impl AgentRows for Store {
         let mut programs = BTreeSet::from([self.agent_defaults().await?.program]);
         let open: Vec<String> =
             sqlx::query_scalar("SELECT DISTINCT program FROM agents WHERE closed_at IS NULL")
-                .fetch_all(self.state.reader())
+                .fetch_all(self.reader())
                 .await?;
         let unresolved: Vec<String> = sqlx::query_scalar(
             "SELECT DISTINCT program FROM intents WHERE state <> ? AND program IS NOT NULL",
         )
         .bind(enum_to_str(&IntentState::Resolved)?)
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         programs.extend(
             open.iter()
@@ -438,7 +438,7 @@ impl AgentRows for Store {
         agent: &Agent,
         system_prompt_append: Option<&str>,
     ) -> Result<(), StoreError> {
-        let mut tx = self.state.begin_write().await?;
+        let mut tx = self.begin_write().await?;
         insert_agent_in(&mut tx, agent, system_prompt_append).await?;
         tx.commit().await?;
         Ok(())
@@ -447,7 +447,7 @@ impl AgentRows for Store {
     async fn get_agent(&self, id: AgentId) -> Result<Option<Agent>, StoreError> {
         let row = sqlx::query("SELECT * FROM agents WHERE id = ?")
             .bind(id.to_string())
-            .fetch_optional(self.state.reader())
+            .fetch_optional(self.reader())
             .await?;
         match row.as_ref().map(agent_from_row).transpose()? {
             Some(agent) => Ok(Some(self.agent_with_copies(agent).await?)),
@@ -461,7 +461,7 @@ impl AgentRows for Store {
         } else {
             "SELECT * FROM agents WHERE closed_at IS NULL ORDER BY created_at, id"
         };
-        let rows = sqlx::query(sql).fetch_all(self.state.reader()).await?;
+        let rows = sqlx::query(sql).fetch_all(self.reader()).await?;
         let agents = rows.iter().map(agent_from_row).collect::<Result<_, _>>()?;
         self.agents_with_copies(agents).await
     }
@@ -477,14 +477,14 @@ impl AgentRows for Store {
                 (true, None) => {
                     sqlx::query("SELECT * FROM agents ORDER BY created_at, id LIMIT ?")
                         .bind(i64::from(limit))
-                        .fetch_all(self.state.reader())
+                        .fetch_all(self.reader())
                         .await?
                 }
                 (false, None) => sqlx::query(
                     "SELECT * FROM agents WHERE closed_at IS NULL ORDER BY created_at, id LIMIT ?",
                 )
                 .bind(i64::from(limit))
-                .fetch_all(self.state.reader())
+                .fetch_all(self.reader())
                 .await?,
                 (true, Some((created_at, id))) => {
                     sqlx::query(
@@ -494,7 +494,7 @@ impl AgentRows for Store {
                     .bind(ts(created_at))
                     .bind(id.to_string())
                     .bind(i64::from(limit))
-                    .fetch_all(self.state.reader())
+                    .fetch_all(self.reader())
                     .await?
                 }
                 (false, Some((created_at, id))) => sqlx::query(
@@ -504,7 +504,7 @@ impl AgentRows for Store {
                 .bind(ts(created_at))
                 .bind(id.to_string())
                 .bind(i64::from(limit))
-                .fetch_all(self.state.reader())
+                .fetch_all(self.reader())
                 .await?,
             };
         let agents = rows.iter().map(agent_from_row).collect::<Result<_, _>>()?;
@@ -517,7 +517,7 @@ impl AgentRows for Store {
              AND isolation <> 'container' AND sandbox_json IS NULL ORDER BY created_at, id",
         )
         .bind(enum_to_str(&program)?)
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         let agents = rows.iter().map(agent_from_row).collect::<Result<_, _>>()?;
         self.agents_with_copies(agents).await
@@ -527,7 +527,7 @@ impl AgentRows for Store {
         let exists: i64 = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM agents WHERE isolation = 'container' AND closed_at IS NULL)",
         )
-        .fetch_one(self.state.reader())
+        .fetch_one(self.reader())
         .await?;
         Ok(exists != 0)
     }
@@ -538,7 +538,7 @@ impl AgentRows for Store {
              AND json_extract(sandbox_json, '$.provider') = ?)",
         )
         .bind(kind.word())
-        .fetch_one(self.state.reader())
+        .fetch_one(self.reader())
         .await?;
         Ok(exists != 0)
     }
@@ -552,7 +552,7 @@ impl AgentRows for Store {
              AND json_extract(sandbox_json, '$.provider') = ? ORDER BY created_at, id",
         )
         .bind(kind.word())
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         ids.iter().map(|id| parse_id(id)).collect()
     }
@@ -561,7 +561,7 @@ impl AgentRows for Store {
         let rows: Vec<(String, bool)> = sqlx::query_as(
             "SELECT id, closed_at IS NOT NULL FROM agents WHERE isolation = 'container'",
         )
-        .fetch_all(self.state.reader())
+        .fetch_all(self.reader())
         .await?;
         let mut ids = ContainerAgentIds::default();
         for (id, closed) in rows {
@@ -579,7 +579,7 @@ impl AgentRows for Store {
         sqlx::query("UPDATE agents SET state = ? WHERE id = ?")
             .bind(enum_to_str(&state)?)
             .bind(id.to_string())
-            .execute(self.state.writer())
+            .execute(self.writer())
             .await?;
         Ok(())
     }
@@ -588,7 +588,7 @@ impl AgentRows for Store {
         sqlx::query("UPDATE agents SET harness_session_id = ? WHERE id = ?")
             .bind(session)
             .bind(id.to_string())
-            .execute(self.state.writer())
+            .execute(self.writer())
             .await?;
         Ok(())
     }
@@ -596,7 +596,7 @@ impl AgentRows for Store {
     async fn mark_stale_running_agents_dead(&self) -> Result<u64, StoreError> {
         let res = sqlx::query("UPDATE agents SET state = ? WHERE state IN ('working', 'quiet')")
             .bind(enum_to_str(&AgentState::Dead)?)
-            .execute(self.state.writer())
+            .execute(self.writer())
             .await?;
         Ok(res.rows_affected())
     }
@@ -605,7 +605,7 @@ impl AgentRows for Store {
         sqlx::query("UPDATE agents SET closed_at = ? WHERE id = ? AND closed_at IS NULL")
             .bind(ts(at))
             .bind(id.to_string())
-            .execute(self.state.writer())
+            .execute(self.writer())
             .await?;
         Ok(())
     }
@@ -614,7 +614,7 @@ impl AgentRows for Store {
         sqlx::query("UPDATE agents SET delivery_json = ? WHERE id = ?")
             .bind(serde_json::to_string(delivery).map_err(corrupt)?)
             .bind(id.to_string())
-            .execute(self.state.writer())
+            .execute(self.writer())
             .await?;
         Ok(())
     }
@@ -627,7 +627,7 @@ impl AgentRows for Store {
         sqlx::query("UPDATE agents SET system_prompt_append = ? WHERE id = ?")
             .bind(text)
             .bind(id.to_string())
-            .execute(self.state.writer())
+            .execute(self.writer())
             .await?;
         Ok(())
     }
@@ -636,7 +636,7 @@ impl AgentRows for Store {
         let v: Option<Option<String>> =
             sqlx::query_scalar("SELECT system_prompt_append FROM agents WHERE id = ?")
                 .bind(id.to_string())
-                .fetch_optional(self.state.reader())
+                .fetch_optional(self.reader())
                 .await?;
         Ok(v.flatten())
     }
@@ -645,7 +645,7 @@ impl AgentRows for Store {
         let v: Option<Option<String>> =
             sqlx::query_scalar("SELECT start_copy FROM agents WHERE id = ?")
                 .bind(id.to_string())
-                .fetch_optional(self.state.reader())
+                .fetch_optional(self.reader())
                 .await?;
         Ok(v.flatten())
     }
@@ -672,7 +672,7 @@ pub async fn set_setting_forgetting_sessions<T: serde::Serialize>(
     ids: &[AgentId],
 ) -> Result<(), StoreError> {
     let json = serde_json::to_string(value).map_err(corrupt)?;
-    let mut tx = store.state.begin_write().await?;
+    let mut tx = store.begin_write().await?;
     upsert_setting_in(&mut tx, key, json).await?;
     forget_in(&mut tx, ids).await?;
     tx.commit().await?;
@@ -722,10 +722,7 @@ pub(crate) async fn refuse_new_agents(store: &Store, refused: bool) {
     } else {
         "DROP TRIGGER refuse_new_agents"
     };
-    sqlx::query(sql)
-        .execute(store.state.writer())
-        .await
-        .unwrap();
+    sqlx::query(sql).execute(store.writer()).await.unwrap();
 }
 
 /// For a test of a read that fails: the row of agent `id` is written
@@ -735,7 +732,7 @@ pub(crate) async fn refuse_new_agents(store: &Store, refused: bool) {
 pub(crate) async fn write_agent_unreadable(store: &Store, id: AgentId) {
     let written = sqlx::query("UPDATE agents SET state = 'SECRET-CANARY-STATE' WHERE id = ?")
         .bind(id.to_string())
-        .execute(store.state.writer())
+        .execute(store.writer())
         .await
         .unwrap();
     assert_eq!(written.rows_affected(), 1, "no row of {id}");
@@ -751,10 +748,7 @@ pub(crate) async fn refuse_agent_updates(store: &Store, refused: bool) {
     } else {
         "DROP TRIGGER refuse_agent_updates"
     };
-    sqlx::query(sql)
-        .execute(store.state.writer())
-        .await
-        .unwrap();
+    sqlx::query(sql).execute(store.writer()).await.unwrap();
 }
 
 /// A store with a repository and one agent of it for each of `names`.
@@ -1289,7 +1283,7 @@ mod tests {
         // As a newer build might write them.
         sqlx::query("UPDATE agents SET model = 'opus', effort = 'ultra' WHERE id = ?")
             .bind(a.id.to_string())
-            .execute(store.state.writer())
+            .execute(store.writer())
             .await
             .unwrap();
         let stored = Agent {
