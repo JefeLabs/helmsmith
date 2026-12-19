@@ -298,3 +298,22 @@ impl From<ServiceError> for ApiError {
         Self::new(status, code, e.to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_number_is_its_status_and_one_that_is_not_a_status_is_500() {
+        assert_eq!(status_of(409), StatusCode::CONFLICT);
+        assert_eq!(status_of(502), StatusCode::BAD_GATEWAY);
+        assert_eq!(status_of(400), StatusCode::BAD_REQUEST);
+        for not_a_status in [0, 99, 1000, u16::MAX] {
+            assert_eq!(
+                status_of(not_a_status),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "{not_a_status}"
+            );
+        }
+    }
+}

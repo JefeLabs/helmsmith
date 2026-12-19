@@ -1510,6 +1510,50 @@ mod tests {
     }
 
     #[test]
+    fn every_container_refusal_is_answered_with_its_status_and_code() {
+        let want = [
+            (ContainerCode::Unavailable, 409, "container_unavailable"),
+            (ContainerCode::ImageMissing, 409, "container_image_missing"),
+            (ContainerCode::FromBranch, 409, "container_from_branch"),
+            (
+                ContainerCode::ProgramUnsupported,
+                409,
+                "container_program_unsupported",
+            ),
+            (
+                ContainerCode::SignInNeedsToken,
+                409,
+                "container_sign_in_needs_token",
+            ),
+            (ContainerCode::EnvCollision, 409, "container_env_collision"),
+            (ContainerCode::WorkMissing, 409, "container_work_missing"),
+            (ContainerCode::CloneFailed, 502, "container_clone_failed"),
+            (ContainerCode::NeedsRemote, 409, "needs_remote"),
+            (ContainerCode::RemoteNotHttps, 409, "remote_not_https"),
+            (ContainerCode::UndeliveredWork, 409, "undelivered_work"),
+            (ContainerCode::NeedsContainer, 409, "needs_container"),
+            (ContainerCode::NothingToDeliver, 409, "nothing_to_deliver"),
+            (
+                ContainerCode::DeliveryCredentialMissing,
+                409,
+                "delivery_credential_missing",
+            ),
+            (ContainerCode::DeliveryFailed, 502, "delivery_failed"),
+            (ContainerCode::ImageBuilding, 409, "image_building"),
+        ];
+        assert_eq!(want.map(|(code, _, _)| code), ContainerCode::ALL);
+        for (code, status, word) in want {
+            let e = ServiceError::Container(ContainerRefusal::new(code, "a sentence"));
+            let (answered, answered_word) = e.status_and_code();
+            assert_eq!(
+                (answered.as_u16(), answered_word),
+                (status, word),
+                "{code:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_refusal_debug_prints_the_code_only() {
         let r = ContainerRefusal::new(
             ContainerCode::ImageMissing,
