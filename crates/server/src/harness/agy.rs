@@ -9,7 +9,6 @@
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
@@ -25,7 +24,7 @@ use serde_json::json;
 use super::agy_parser::{AgyLines, StructuredSlot};
 use super::run::{self, FirstStep};
 use super::{
-    names_of, program_unsupported, sandbox_program_unsupported, Harness, HarnessError,
+    names_of, program_unsupported, sandbox_program_unsupported, AgyKeyUse, Harness, HarnessError,
     HarnessEvent, ProgramRun, StructuredRequest, StructuredResult, TurnPlace, TurnRequest,
 };
 use crate::child_env::{agent_process_env, set_sandbox_env};
@@ -131,49 +130,6 @@ impl Drop for SchemaFile {
     fn drop(&mut self) {
         if let Err(e) = std::fs::remove_file(&self.path) {
             tracing::debug!("a schema file of agy's was not removed: {:?}", e.kind());
-        }
-    }
-}
-
-/// The cell's value before anything was written.
-const KEY_NOT_KNOWN: u8 = 0;
-/// agy runs on the user's login.
-const KEY_LOGIN: u8 = 1;
-/// agy runs on a Gemini API key.
-const KEY_KEY: u8 = 2;
-
-/// Whether agy runs on a Gemini API key: the latest of the names' answer
-/// ([`credential_by_names`] is [`AgyCredential::Key`], at the daemon's
-/// start, at Check again and when the secrets change) and an agy run's
-/// ([`runs_on_key`], written when the run builds its environment, never at
-/// its end). One cell, the latest writer wins; shared by the program
-/// service, each [`AgyHarness`] it makes and the limits monitor (a clone is
-/// the same cell). Not known until one of them wrote it.
-#[derive(Clone, Default, Debug)]
-pub struct AgyKeyUse {
-    cell: Arc<AtomicU8>,
-}
-
-impl AgyKeyUse {
-    /// Writes `on_key`; answers whether the cell held another value (or none).
-    pub fn record(&self, on_key: bool) -> bool {
-        let value = if on_key { KEY_KEY } else { KEY_LOGIN };
-        self.cell.swap(value, Ordering::SeqCst) != value
-    }
-
-    /// Writes `on_key`; answers whether what a hold reads changed: whether
-    /// agy ran on a key before (not known counts as its login, as for a hold)
-    /// differs from `on_key`.
-    pub fn record_for_holds(&self, on_key: bool) -> bool {
-        let value = if on_key { KEY_KEY } else { KEY_LOGIN };
-        (self.cell.swap(value, Ordering::SeqCst) == KEY_KEY) != on_key
-    }
-
-    /// `None` until one was recorded.
-    pub fn on_key(&self) -> Option<bool> {
-        match self.cell.load(Ordering::SeqCst) {
-            KEY_NOT_KNOWN => None,
-            value => Some(value == KEY_KEY),
         }
     }
 }

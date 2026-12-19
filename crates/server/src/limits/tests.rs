@@ -22,7 +22,7 @@ use tempfile::TempDir;
 
 use super::{FixedClock, LimitsMonitor, MachineProbe, ScriptedProbe, StartGate, WallClock};
 use crate::events::EventBus;
-use crate::harness::agy::AgyKeyUse;
+use crate::harness::AgyKeyUse;
 use crate::programs::plan_unread;
 use crate::store::AGENT_DEFAULTS_KEY;
 use crate::store::{RunKind, RunUsageRow, Store};

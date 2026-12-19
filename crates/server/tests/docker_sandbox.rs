@@ -41,7 +41,7 @@ use helmsmith_server::git::GIT_OWN_ENV;
 use helmsmith_server::harness::claude::ClaudeCodeHarness;
 use helmsmith_server::harness::programs::Programs;
 use helmsmith_server::harness::{
-    Harness, HarnessError, HarnessEvent, TurnCopies, TurnPlace, TurnRequest,
+    Harness, HarnessError, HarnessEvent, TurnCopies, TurnPlace, TurnRequest, TurnSignal,
 };
 use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig};
 use helmsmith_server::limits::{MachineProbe, ScriptedProbe};
@@ -88,7 +88,6 @@ use helmsmith_server::sandbox::{
 };
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
-use helmsmith_server::sign_ins::turn::TurnSignal;
 use helmsmith_server::store::{NewCopy, Store, UnitKey};
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::{claude_fixture, fake_claude, shell_script, FakeSbx, FakeSbxCall};

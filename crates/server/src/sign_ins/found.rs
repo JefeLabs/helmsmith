@@ -9,8 +9,7 @@ use helmsmith_protocol::sign_ins::{SignInChoice, TurnFound};
 
 use super::assignment::parse_under;
 use super::claude::{expected_method, AuthMethod, Expected};
-use super::turn::{TurnEnded, TurnRefusal, TurnSignal};
-use crate::harness::KeySource;
+use crate::harness::{KeySource, TurnEnded, TurnRefusal, TurnSignal};
 use crate::program_hold::HoldRecord;
 
 /// The `apiKeySource` the assignment expects of a turn.

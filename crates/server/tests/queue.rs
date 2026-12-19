@@ -31,9 +31,9 @@ use helmsmith_protocol::program::{HoldReason, ProgramHold};
 use helmsmith_protocol::sign_ins::SignInChoice;
 use helmsmith_server::brief::{compose, DepSummary, Place, SetBrief, OUTSIDE_TICKET_MARK};
 use helmsmith_server::events::{DeltaHub, EventBus};
-use helmsmith_server::harness::agy::AgyKeyUse;
 use helmsmith_server::harness::{
-    Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
+    AgyKeyUse, Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult,
+    TurnRequest,
 };
 use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig, PolishRunner};
 use helmsmith_server::limits::rules::Cadence;

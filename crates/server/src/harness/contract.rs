@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -551,4 +552,164 @@ pub fn sandbox_program_unsupported(kind: SandboxKind, program: AgentProgram) -> 
         kind.label(),
         program.name()
     )
+}
+
+/// The cell's value before anything was written.
+const KEY_NOT_KNOWN: u8 = 0;
+/// agy runs on the user's login.
+const KEY_LOGIN: u8 = 1;
+/// agy runs on a Gemini API key.
+const KEY_KEY: u8 = 2;
+
+/// Whether agy runs on a Gemini API key: the latest of the names' answer
+/// (agy's `credential_by_names` is its `AgyCredential::Key`, at the daemon's
+/// start, at Check again and when the secrets change) and an agy run's
+/// (agy's `runs_on_key`, written when the run builds its environment, never
+/// at its end). One cell, the latest writer wins; shared by the program
+/// service, each `AgyHarness` it makes and the limits monitor (a clone is
+/// the same cell). Not known until one of them wrote it.
+#[derive(Clone, Default, Debug)]
+pub struct AgyKeyUse {
+    cell: Arc<AtomicU8>,
+}
+
+impl AgyKeyUse {
+    /// Writes `on_key`; answers whether the cell held another value (or none).
+    pub fn record(&self, on_key: bool) -> bool {
+        let value = if on_key { KEY_KEY } else { KEY_LOGIN };
+        self.cell.swap(value, Ordering::SeqCst) != value
+    }
+
+    /// Writes `on_key`; answers whether what a hold reads changed: whether
+    /// agy ran on a key before (not known counts as its login, as for a hold)
+    /// differs from `on_key`.
+    pub fn record_for_holds(&self, on_key: bool) -> bool {
+        let value = if on_key { KEY_KEY } else { KEY_LOGIN };
+        (self.cell.swap(value, Ordering::SeqCst) == KEY_KEY) != on_key
+    }
+
+    /// `None` until one was recorded.
+    pub fn on_key(&self) -> Option<bool> {
+        match self.cell.load(Ordering::SeqCst) {
+            KEY_NOT_KNOWN => None,
+            value => Some(value == KEY_KEY),
+        }
+    }
+}
+
+/// The strongest category of sign-in refusal a turn showed. A turn's refusal
+/// shows in two lines (the message's and the result's): the more specific
+/// category wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnRefusal {
+    /// The program refused the sign-in: a key or token it refused, a 401, or
+    /// no sign-in at all.
+    Refused,
+    /// The account is on hold.
+    AccountOnHold,
+    /// The account's organization does not allow the sign-in.
+    Organization,
+}
+
+impl TurnRefusal {
+    /// Whether this category says more than `other`: an account on hold and
+    /// an organization that does not allow it beat the plain refusal.
+    pub fn beats(self, other: TurnRefusal) -> bool {
+        self.rank() > other.rank()
+    }
+
+    fn rank(self) -> u8 {
+        match self {
+            TurnRefusal::Refused => 0,
+            TurnRefusal::AccountOnHold | TurnRefusal::Organization => 1,
+        }
+    }
+}
+
+impl From<Refusal> for TurnRefusal {
+    fn from(refusal: Refusal) -> TurnRefusal {
+        match refusal {
+            Refusal::AuthenticationFailed | Refusal::Unauthorized | Refusal::NotSignedIn => {
+                TurnRefusal::Refused
+            }
+            Refusal::AccountOnHold => TurnRefusal::AccountOnHold,
+            Refusal::OrganizationNotAllowed => TurnRefusal::Organization,
+        }
+    }
+}
+
+/// How a turn ended, as far as its sign-in is concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnEnded {
+    /// The program answered (a result that is no error was seen).
+    Completed,
+    /// It did not. `status_key` is whether its error result carried an
+    /// `api_error_status` member: Claude Code's own failure, as opposed to
+    /// one that never reached its API.
+    Failed { status_key: bool },
+}
+
+/// What one turn (or one polish pass) of an agent's program read of its
+/// sign-in, as a signal handed to the sign-in service at the turn's end.
+/// Text-free: nothing here is a program's own words, and nothing here holds
+/// anything: a signal only says what was seen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TurnSignal {
+    /// Where the program said its key came from.
+    pub key_source: Option<KeySource>,
+    /// The strongest refusal the turn showed, if any.
+    pub refusal: Option<TurnRefusal>,
+    pub ended: TurnEnded,
+    /// When the program said the login it ran under ends.
+    pub credential_expires_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_categories_of_refusal_map_as_the_design_says() {
+        for refusal in [
+            Refusal::AuthenticationFailed,
+            Refusal::Unauthorized,
+            Refusal::NotSignedIn,
+        ] {
+            assert_eq!(TurnRefusal::from(refusal), TurnRefusal::Refused);
+        }
+        assert_eq!(
+            TurnRefusal::from(Refusal::AccountOnHold),
+            TurnRefusal::AccountOnHold
+        );
+        assert_eq!(
+            TurnRefusal::from(Refusal::OrganizationNotAllowed),
+            TurnRefusal::Organization
+        );
+    }
+
+    #[test]
+    fn the_specific_categories_beat_the_plain_refusal_and_not_each_other() {
+        use TurnRefusal::*;
+        assert!(AccountOnHold.beats(Refused));
+        assert!(Organization.beats(Refused));
+        assert!(!Refused.beats(AccountOnHold));
+        assert!(!Refused.beats(Refused));
+        assert!(!AccountOnHold.beats(Organization));
+        assert!(!Organization.beats(AccountOnHold));
+    }
+
+    #[test]
+    fn a_signal_prints_no_text() {
+        let signal = TurnSignal {
+            key_source: Some(KeySource::ApiKeyHelper),
+            refusal: Some(TurnRefusal::Organization),
+            ended: TurnEnded::Failed { status_key: true },
+            credential_expires_at: None,
+        };
+        assert_eq!(
+            format!("{signal:?}"),
+            "TurnSignal { key_source: Some(ApiKeyHelper), refusal: Some(Organization), \
+             ended: Failed { status_key: true }, credential_expires_at: None }"
+        );
+    }
 }

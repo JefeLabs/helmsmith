@@ -47,6 +47,7 @@ use helmsmith_server::harness::programs::Programs;
 use helmsmith_server::harness::{
     sandbox_program_unsupported, Harness, HarnessError, HarnessEvent, KeySource, Refusal,
     SignInReading, StructuredRequest, StructuredResult, TurnCopies, TurnPlace, TurnRequest,
+    TurnSignal,
 };
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::limits::SystemClock;
@@ -73,7 +74,6 @@ use helmsmith_server::service::{
     sign_in_not_carried, AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
     NOT_FOR_CONTAINER, SIGN_IN_NEEDS_VARIABLE,
 };
-use helmsmith_server::sign_ins::turn::TurnSignal;
 use helmsmith_server::store::Store;
 use helmsmith_server::store::UnitKey;
 use helmsmith_server::tasks::TaskScope;

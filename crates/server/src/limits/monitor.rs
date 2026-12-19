@@ -49,7 +49,7 @@ use tracing::{debug, error, info, warn};
 use super::rules::{self, Cadence, CpuWindow, Inputs, Readings};
 use super::{day_of, week_of, MachineProbe, Period, StartGate, WallClock};
 use crate::events::EventBus;
-use crate::harness::agy::AgyKeyUse;
+use crate::harness::AgyKeyUse;
 use crate::lifecycle::panic_detail;
 use crate::queue::Kicker;
 use crate::store::{RunKind, RunUsageRow, Store, StoreError};

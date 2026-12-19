@@ -39,7 +39,7 @@ use helmsmith_protocol::sandbox::SandboxKind;
 
 use crate::events::{DeltaHub, EventBus};
 use crate::git::{self, GitError};
-use crate::harness::{Harness, HarnessEvent, ModelNotes, TurnRequest};
+use crate::harness::{Harness, HarnessEvent, ModelNotes, TurnRequest, TurnSignal};
 use crate::limits::LimitsMonitor;
 use crate::paths::Paths;
 use crate::program_hold::{RunEnd, RunWatch};
@@ -48,7 +48,6 @@ use crate::repo_coord::RepoCoordinator;
 use crate::secrets::{
     masked_events, AgentEnv, AgentEnvSource, EnvRefusal, Masker, AGENT_ENV_CLASS,
 };
-use crate::sign_ins::turn::TurnSignal;
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
 use key_source::KeySources;

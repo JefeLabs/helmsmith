@@ -98,7 +98,9 @@ use tokio_util::sync::CancellationToken;
 use crate::brief::{self, DepSummary, Place};
 use crate::events::EventBus;
 use crate::git::{self, GitError};
-use crate::harness::{Harness, HarnessError, ModelNotes, StructuredResult};
+use crate::harness::{
+    Harness, HarnessError, ModelNotes, StructuredResult, TurnEnded, TurnRefusal, TurnSignal,
+};
 use crate::paths::Paths;
 use crate::polish::{
     apply_pass1, apply_pass2, pass1_request, pass2_request, seed_from_transcript,
@@ -113,7 +115,6 @@ use crate::service::{
     refusal_sentence, AgentService, CreateAgentOptions, ServiceError, PROGRAM_HELD_CLASS,
     PROGRAM_UNAVAILABLE_CLASS,
 };
-use crate::sign_ins::turn::{TurnEnded, TurnRefusal, TurnSignal};
 use crate::store::{Store, StoreError, AGENT_DEFAULTS_KEY};
 use crate::tasks::{DetachedError, TaskScope};
 

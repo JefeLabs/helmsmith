@@ -15,7 +15,7 @@ use helmsmith_plugin_host::secret_contract::Secret;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::secrets::SecretOrigin;
 
-use crate::sign_ins::turn::TurnSignal;
+use crate::harness::TurnSignal;
 
 /// The route's sentence for a variable's name that is one of the daemon's
 /// ([`CommandDecl::is_reserved_env_name`](helmsmith_plugin_protocol::CommandDecl::is_reserved_env_name)).

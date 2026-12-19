@@ -17,7 +17,6 @@ pub mod record;
 pub mod rows;
 pub mod schedule;
 pub mod sources;
-pub mod turn;
 
 mod assign;
 mod sign_out;
@@ -47,6 +46,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use crate::events::{EventBus, WeakEventBus};
+use crate::harness::TurnSignal;
 use crate::program_hold::{hold_sentence, HoldRecord};
 use crate::secrets::{AgentEnv, AgentEnvSource, EnvRefusal, GitCredential, HeldGit, SkipFn};
 use crate::store::StoreError;
@@ -56,7 +56,6 @@ use hold_rules::{decide, Basis, Found3, HoldFacts, HoldMove};
 use record::SignInsRecord;
 use rows::{hold_state, refusal_sentence, HoldView};
 use schedule::{next_check, next_wait, RowTimes, Trigger};
-use turn::TurnSignal;
 
 /// How many rows are checked at once.
 const AT_ONCE: usize = 4;
@@ -3343,8 +3342,8 @@ mod tests {
 
     fn signal(
         key_source: Option<crate::harness::KeySource>,
-        refusal: Option<turn::TurnRefusal>,
-        ended: turn::TurnEnded,
+        refusal: Option<crate::harness::TurnRefusal>,
+        ended: crate::harness::TurnEnded,
     ) -> TurnSignal {
         TurnSignal {
             key_source,
@@ -3367,7 +3366,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_refusal_asks_for_no_expected_source_and_holds_with_the_record_it_read() {
-        use turn::{TurnEnded, TurnRefusal};
+        use crate::harness::{TurnEnded, TurnRefusal};
         let (fake, svc, _bus) = service(vec![claude_row()]);
         let read = e1_hold(HoldReason::Refused);
         fake.holds
@@ -3400,8 +3399,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_completed_turn_as_expected_holds_nothing_and_another_source_holds() {
-        use crate::harness::KeySource;
-        use turn::TurnEnded;
+        use crate::harness::{KeySource, TurnEnded};
         let (fake, svc, _bus) = service(vec![claude_row()]);
         *fake.expected.lock().unwrap() = ExpectedSource::Is(KeySource::None);
         let asked_of = |fake: &Fake| fake.set_asked.lock().unwrap().len();
@@ -3434,7 +3432,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_end_of_e1s_own_limit_or_failing_hold_is_never_replaced_by_a_turn() {
-        use turn::{TurnEnded, TurnRefusal};
+        use crate::harness::{TurnEnded, TurnRefusal};
         let (fake, svc, _bus) = service(vec![claude_row()]);
         for reason in [HoldReason::Limit, HoldReason::Failing] {
             fake.holds
@@ -3461,7 +3459,7 @@ mod tests {
 
     #[tokio::test]
     async fn note_turn_marks_the_rows_stale_wakes_nothing_and_reads_no_rows() {
-        use turn::TurnEnded;
+        use crate::harness::TurnEnded;
         let (fake, svc, _bus) = service(vec![claude_row()]);
         svc.overview().await;
         assert!(!svc.inner.lock().stale && !wake_is_stored(&svc).await);
@@ -3485,7 +3483,7 @@ mod tests {
 
     #[tokio::test]
     async fn note_turn_reads_no_rows_and_publishes_nothing_and_the_overview_says_so_once() {
-        use turn::TurnEnded;
+        use crate::harness::TurnEnded;
         let (fake, svc, bus) = service(vec![claude_row()]);
         // The baseline: from here on a published overview is a change.
         svc.overview().await;

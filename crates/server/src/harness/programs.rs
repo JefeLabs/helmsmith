@@ -296,7 +296,8 @@ mod tests {
     #[tokio::test]
     async fn agys_structured_run_reads_the_harness_snapshot() {
         use crate::events::EventBus;
-        use crate::harness::agy::{AgyFolders, AgyKeyUse};
+        use crate::harness::agy::AgyFolders;
+        use crate::harness::AgyKeyUse;
         use crate::paths::Paths;
         use crate::plugins::{embedded_plugins, ManagerConfig, PluginManager};
         use crate::store::Store;
