@@ -228,6 +228,8 @@ impl ShellState {
             command_host,
             hooks: hooks.clone(),
             feature_routes: Rc::default(),
+            event_routes: Rc::default(),
+            held: Rc::default(),
             runtime_info_parts: Rc::default(),
         };
 

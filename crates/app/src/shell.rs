@@ -669,11 +669,17 @@ impl Shell {
             )
         });
         let services = state.read(cx).services().clone();
-        // The features' actions go to their routes from here on; those that
-        // came before are applied now, before any view is made.
+        // The features' actions go to their routes, and the daemon's events
+        // to the features' subscribers, from here on; what came before is
+        // applied now, before any view is made.
         let mut registry = Registry::default();
         register_actions(&mut registry, &services);
-        ShellDispatcher::install_routes(&services, registry.action_routes(), cx);
+        ShellDispatcher::install_routes(
+            &services,
+            registry.action_routes(),
+            registry.event_subscribers().to_vec(),
+            cx,
+        );
         services.meta.update(cx, |meta, cx| {
             if let Some(name) = workspace_name {
                 meta.set_workspace_name(name, cx);

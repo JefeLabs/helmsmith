@@ -112,8 +112,75 @@ impl SectionView {
 /// `None` when it has nothing to add there.
 pub type SlotFiller = Box<dyn Fn(&SlotContext, &mut Window, &mut App) -> Option<AnyElement>>;
 
-/// Called with each event the daemon sends.
-pub type EventSubscriber = Box<dyn Fn(&Event, &mut App)>;
+/// A feature that follows the daemon's events: `apply` is handed each event
+/// the shell takes, in the order they came, and takes in those of its kinds
+/// without telling anyone (whether its state changed); `notify` tells those
+/// who watch its state, once at the end of a batch that changed it.
+pub struct EventSubscriber {
+    pub apply: EventApply,
+    pub notify: Box<dyn Fn(&mut App)>,
+}
+
+/// Takes in one of the daemon's events; whether its feature's state changed.
+pub type EventApply = Box<dyn Fn(&Event, &mut App) -> bool>;
+
+/// One batch of the daemon's events handed to the subscribers: each event
+/// goes to every subscriber in registration order, and each subscriber
+/// whose state changed is told once, at [`EventBatch::finish`].
+pub struct EventBatch<'a> {
+    subscribers: &'a [Rc<EventSubscriber>],
+    changed: Vec<bool>,
+}
+
+impl<'a> EventBatch<'a> {
+    /// A batch for `subscribers`, nothing handed yet.
+    pub fn new(subscribers: &'a [Rc<EventSubscriber>]) -> Self {
+        Self {
+            subscribers,
+            changed: vec![false; subscribers.len()],
+        }
+    }
+
+    /// Hands `event` to every subscriber, in registration order.
+    pub fn apply(&mut self, event: &Event, cx: &mut App) {
+        for (subscriber, changed) in self.subscribers.iter().zip(&mut self.changed) {
+            *changed |= (subscriber.apply)(event, cx);
+        }
+    }
+
+    /// Tells each subscriber whose state changed, in registration order;
+    /// whether any changed.
+    pub fn finish(self, cx: &mut App) -> bool {
+        let mut any = false;
+        for (subscriber, changed) in self.subscribers.iter().zip(self.changed) {
+            if changed {
+                (subscriber.notify)(cx);
+                any = true;
+            }
+        }
+        any
+    }
+}
+
+/// The subscribers the shell hands the daemon's events to: none until the
+/// shell installs the registered ones.
+#[derive(Default)]
+pub struct EventRoutes {
+    subscribers: RefCell<Option<Vec<Rc<EventSubscriber>>>>,
+}
+
+impl EventRoutes {
+    /// Installs `subscribers`, in place of any installed before.
+    pub fn install(&self, subscribers: Vec<Rc<EventSubscriber>>) {
+        *self.subscribers.borrow_mut() = Some(subscribers);
+    }
+
+    /// The installed subscribers, in registration order; `None` before
+    /// [`EventRoutes::install`].
+    pub fn subscribers(&self) -> Option<Vec<Rc<EventSubscriber>>> {
+        self.subscribers.borrow().clone()
+    }
+}
 
 /// Applies one of its feature's actions to the feature's state; whether
 /// anything the feature draws changed.
@@ -304,7 +371,7 @@ pub struct Registry {
     settings: Vec<SettingsEntry>,
     panes: Vec<(PaneId, PaneFactory)>,
     slots: HashMap<SlotId, Vec<SlotFiller>>,
-    events: Vec<EventSubscriber>,
+    events: Vec<Rc<EventSubscriber>>,
     actions: ActionRoutes,
     runtime_info: Vec<RuntimeInfoPart>,
     start_page: Option<PaneFactory>,
@@ -331,9 +398,10 @@ impl Registry {
         self.slots.entry(slot).or_default().push(filler);
     }
 
-    /// Adds `subscriber` to those the daemon's events are handed to.
+    /// Adds `subscriber` after those the daemon's events are handed to so
+    /// far.
     pub fn on_event(&mut self, subscriber: EventSubscriber) {
-        self.events.push(subscriber);
+        self.events.push(Rc::new(subscriber));
     }
 
     /// Makes `route` the one the actions of `feature` are handed to. Each
@@ -404,8 +472,9 @@ impl Registry {
             .map(|(_, view)| view)
     }
 
-    /// The subscribers to the daemon's events, in registration order.
-    pub fn event_subscribers(&self) -> &[EventSubscriber] {
+    /// The subscribers to the daemon's events, in registration order, for
+    /// [`EventBatch::new`] and [`EventRoutes::install`].
+    pub fn event_subscribers(&self) -> &[Rc<EventSubscriber>] {
         &self.events
     }
 

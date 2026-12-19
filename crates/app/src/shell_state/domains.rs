@@ -37,7 +37,9 @@ use crate::link::{
 use crate::model::{Action, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;
 use crate::plugins_model::lists_plugins;
-use crate::registry::{ActionRoutes, FeatureRoutes, RuntimeInfoPart};
+use crate::registry::{
+    ActionRoutes, EventBatch, EventRoutes, EventSubscriber, FeatureRoutes, RuntimeInfoPart,
+};
 use crate::theme_adapter::{apply_framework_theme, native_theme_for};
 use crate::tools_vm::{placement, Placement};
 use crate::update::{NoUpdater, UpdateState, Updater};
@@ -1754,9 +1756,13 @@ pub struct ShellServices {
     pub chrome: Entity<ChromeState>,
     pub command_host: Entity<ShellCommandHost>,
     pub(crate) hooks: Rc<SharedHooks>,
-    /// Where the features' actions go; they are held until the shell
-    /// installs the registered routes.
+    /// Where the features' actions go, by the routes the shell installs.
     pub(crate) feature_routes: Rc<FeatureRoutes>,
+    /// Who the daemon's events go to, as the shell installs them.
+    pub(crate) event_routes: Rc<EventRoutes>,
+    /// The batches dispatched before the shell installed the routes and the
+    /// subscribers, whole and in order, each with the facade it came with.
+    pub(crate) held: Rc<RefCell<Vec<HeldBatch>>>,
     /// The features' parts of a runtime's info area, as registered; none
     /// until the shell installs them.
     pub(crate) runtime_info_parts: Rc<RefCell<Vec<RuntimeInfoPart>>>,
@@ -1767,19 +1773,40 @@ impl ShellServices {
     pub(crate) fn install_runtime_info(&self, parts: &[RuntimeInfoPart]) {
         *self.runtime_info_parts.borrow_mut() = parts.to_vec();
     }
+
+    /// How many batches are held until the shell installs the routes and the
+    /// subscribers: none once it has.
+    pub fn held_batches(&self) -> usize {
+        self.held.borrow().len()
+    }
 }
+
+/// A batch of actions held until the shell installs the routes and the
+/// subscribers, and the facade it was dispatched with.
+pub(crate) type HeldBatch = (Vec<Action>, Option<WeakEntity<ShellState>>);
 
 /// Routes `Action` batches strictly to owning domain entities and calls
 /// `cx.notify()` only on entities whose domain state changed.
 pub struct ShellDispatcher;
 
 impl ShellDispatcher {
-    /// Installs the features' `routes` and applies the features' actions
-    /// held until now, in the order they came; the plugins domain, which
-    /// holds those features' models, is told once if any changed it.
-    pub fn install_routes(services: &ShellServices, routes: ActionRoutes, cx: &mut App) {
+    /// Installs the features' action `routes` and the `subscribers` to the
+    /// daemon's events, then dispatches the batches held until now, whole
+    /// and in the order they came.
+    pub fn install_routes(
+        services: &ShellServices,
+        routes: ActionRoutes,
+        subscribers: Vec<Rc<EventSubscriber>>,
+        cx: &mut App,
+    ) {
+        services.event_routes.install(subscribers);
+        // Nothing is routed before this: every batch was held whole.
         if services.feature_routes.install(routes, cx) {
             services.plugins.update(cx, |_, cx| cx.notify());
+        }
+        let held = std::mem::take(&mut *services.held.borrow_mut());
+        for (actions, compat) in held {
+            Self::dispatch_all(services, actions, compat.as_ref(), cx);
         }
     }
 
@@ -1798,6 +1825,13 @@ impl ShellDispatcher {
         compat: Option<&WeakEntity<ShellState>>,
         cx: &mut App,
     ) -> bool {
+        // Until the shell installs the routes and the subscribers, a batch is
+        // held whole, so that nothing in it passes anything else.
+        let Some(subscribers) = services.event_routes.subscribers() else {
+            services.held.borrow_mut().push((actions, compat.cloned()));
+            return false;
+        };
+        let mut events = EventBatch::new(&subscribers);
         let was_connected = services.connection.read(cx).connection() == Connection::Connected;
         let mut conn_changed = false;
         let mut became_connected = false;
@@ -1839,10 +1873,9 @@ impl ShellDispatcher {
                     c.last_seq = Some(seq);
                 });
                 if let EventKind::PluginUpdated(status) = &event.kind {
-                    // Read now, even while a load of the plugins is still held
-                    // (only before the shell installs the routes, so only for
-                    // the actions a test starts a shell with): that load asks
-                    // for the hosts' read itself.
+                    // Judged before any subscriber has the event, so from the
+                    // plugins as they were; no event changes what a plugin
+                    // provides in any case.
                     let serves_hosts = services
                         .plugins
                         .read(cx)
@@ -1851,54 +1884,7 @@ impl ShellDispatcher {
                         .is_some_and(|plugin| plugin.provides.iter().any(|c| c == "host"));
                     hosts_read_wanted |= serves_hosts;
                 }
-                match &event.kind {
-                    EventKind::AgentCreated(_)
-                    | EventKind::AgentUpdated(_)
-                    | EventKind::AgentClosed { .. }
-                    | EventKind::MessageAppended(_) => {
-                        if services
-                            .agents
-                            .update(cx, |a, cx| a.apply_action(action, cx))
-                        {
-                            agents_changed = true;
-                        }
-                    }
-                    EventKind::IntentCreated(_)
-                    | EventKind::IntentUpdated(_)
-                    | EventKind::LimitsUpdated(_) => {
-                        if services.intents.update(cx, |i, _| i.apply_action(action)) {
-                            intents_changed = true;
-                        }
-                    }
-                    EventKind::PluginUpdated(_)
-                    | EventKind::ResourceSynced { .. }
-                    | EventKind::ActionRunUpdated(_)
-                    | EventKind::AlertRaised(_)
-                    | EventKind::AlertRecovered(_)
-                    | EventKind::MonitorUpdated(_)
-                    | EventKind::PromptOperationsUpdated {}
-                    | EventKind::OperationCallUpdated(_) => {
-                        if services.feature_routes.installed() {
-                            if services.plugins.update(cx, |p, _| p.apply_action(action)) {
-                                plugins_changed = true;
-                            }
-                        } else {
-                            // Kept in its place among the features' actions
-                            // held until the routes are installed.
-                            let plugins = services.plugins.downgrade();
-                            services.feature_routes.hold(Box::new(move |cx| {
-                                plugins
-                                    .update(cx, |p, _| p.apply_action(action))
-                                    .unwrap_or(false)
-                            }));
-                        }
-                    }
-                    EventKind::MessageUpdated(_)
-                    | EventKind::TurnDelta { .. }
-                    | EventKind::SecretsUpdated {}
-                    | EventKind::SignInsUpdated {}
-                    | EventKind::ProgramsUpdated {} => {}
-                }
+                events.apply(event, cx);
                 continue;
             }
 
@@ -2016,6 +2002,9 @@ impl ShellDispatcher {
         if conn_changed || link_changed {
             services.connection.update(cx, |_, cx| cx.notify());
         }
+        // The features the events changed are told in registration order,
+        // which is the order of the domains told below.
+        let events_changed = events.finish(cx);
         if agents_changed {
             services.agents.update(cx, |_, cx| cx.notify());
         }
@@ -2043,6 +2032,7 @@ impl ShellDispatcher {
 
         let any_changed = conn_changed
             || link_changed
+            || events_changed
             || agents_changed
             || intents_changed
             || plugins_changed

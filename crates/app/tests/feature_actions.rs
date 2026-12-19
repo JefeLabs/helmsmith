@@ -361,3 +361,25 @@ fn a_reconnect_keeps_the_plugins(cx: &mut TestAppContext) {
     handed(cx, &state, Action::ConnectionChanged(Connection::Connected));
     assert_eq!(held(cx), (true, true), "kept across a reconnect");
 }
+
+#[gpui_kit::test]
+fn the_held_batches_are_all_applied_once_a_shell_is_made(cx: &mut TestAppContext) {
+    // Handed over while the shell's state is made, before anything is
+    // installed: held, whole, then applied.
+    let options = ShellOptions {
+        actions: vec![
+            plugins_loaded(vec![github_status()]),
+            event(1, EventKind::MonitorUpdated(monitor("m1"))),
+            Action::ConnectionChanged(Connection::Connected),
+        ],
+        ..Default::default()
+    };
+    let (_window, shell) = open_shell_options(cx, options, (1200., 800.));
+    let services = shell.read_with(cx, |shell, _| shell.services().clone());
+    assert_eq!(services.held_batches(), 0);
+    let applied = services.plugins.read_with(cx, |p, _| {
+        (p.plugins().known(), p.monitors().reread_wanted())
+    });
+    let connected = services.connection.read_with(cx, |c, _| c.connection());
+    assert_eq!((applied, connected), ((true, true), Connection::Connected));
+}

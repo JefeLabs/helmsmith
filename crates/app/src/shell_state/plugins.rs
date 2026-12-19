@@ -8,11 +8,10 @@ use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::plugin::{PluginState, ResourceItem};
 
 use crate::action_runs::{self, ActionRunsAction, ActionRunsModel};
-use crate::model::Action;
 use crate::monitors::{self, MonitorsAction, MonitorsModel};
 use crate::operations::{self, moves_operations, OperationsAction, OperationsModel};
 use crate::plugins_model::{self, PluginsAction, PluginsModel};
-use crate::registry::{ActionRoute, FeatureAction, FeatureId};
+use crate::registry::{ActionRoute, EventSubscriber, FeatureAction, FeatureId};
 use crate::tool_icons::IconCache;
 
 use super::domains::{ChromeState, SharedHooks};
@@ -134,16 +133,6 @@ impl PluginsState {
         cx.notify();
     }
 
-    /// The daemon's event in `action`, handed to the models this state holds
-    /// ([`PluginsState::apply_event`]); any other action changes nothing
-    /// here: the features' own come through [`PluginsState::apply_feature`].
-    pub(crate) fn apply_action(&mut self, action: Action) -> bool {
-        match action {
-            Action::Event(event) => self.apply_event(&event.kind),
-            _ => false,
-        }
-    }
-
     /// Hands the daemon's event `kind` to each model this state holds;
     /// whether any changed. A monitor's change also moves its follow-up, and
     /// a plugin's update that may change the operations listed (judged
@@ -231,4 +220,33 @@ pub(crate) fn action_routes(plugins: &Entity<PluginsState>) -> Vec<(FeatureId, A
         (feature, route)
     })
     .collect()
+}
+
+/// The subscriber of the features whose models `plugins` holds to the
+/// daemon's events: a plugin's update and a resource's sync, a run's update,
+/// an alert raised or recovered, a monitor's update, the operations' change
+/// and a call's update.
+pub(crate) fn event_subscriber(plugins: &Entity<PluginsState>) -> EventSubscriber {
+    let (apply, notify) = (plugins.downgrade(), plugins.downgrade());
+    EventSubscriber {
+        apply: Box::new(move |event, cx| {
+            let ours = matches!(
+                event.kind,
+                EventKind::PluginUpdated(_)
+                    | EventKind::ResourceSynced { .. }
+                    | EventKind::ActionRunUpdated(_)
+                    | EventKind::AlertRaised(_)
+                    | EventKind::AlertRecovered(_)
+                    | EventKind::MonitorUpdated(_)
+                    | EventKind::PromptOperationsUpdated {}
+                    | EventKind::OperationCallUpdated(_)
+            );
+            ours && apply
+                .update(cx, |plugins, _| plugins.apply_event(&event.kind))
+                .unwrap_or(false)
+        }),
+        notify: Box::new(move |cx| {
+            let _ = notify.update(cx, |_, cx| cx.notify());
+        }),
+    }
 }

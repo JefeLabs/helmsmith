@@ -14,9 +14,10 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::{div, IntoElement as _, TestAppContext};
 use helmsmith_app::registry::{
-    ActionRoute, FeatureAction, FeatureId, FeatureRoutes, PaneId, RailEntry, Registry,
-    SettingsEntry, SlotContext, SlotId, ALERT_ACTIONS, RECORD_PANE_ACTIONS,
+    ActionRoute, EventBatch, EventSubscriber, FeatureAction, FeatureId, FeatureRoutes, PaneId,
+    RailEntry, Registry, SettingsEntry, SlotContext, SlotId, ALERT_ACTIONS, RECORD_PANE_ACTIONS,
 };
+use helmsmith_protocol::event::{Event, EventKind};
 
 fn rail_entry(feature: &'static str, label: &'static str) -> RailEntry {
     RailEntry {
@@ -225,4 +226,74 @@ fn a_second_route_for_one_feature_is_a_mistake() {
     let mut registry = Registry::default();
     registry.on_action(FeatureId("a"), keeping(&a));
     registry.on_action(FeatureId("a"), keeping(&a));
+}
+
+/// The daemon's event of `seq`, of a kind no subscriber here reads.
+fn daemon_event(seq: u64) -> Event {
+    Event {
+        seq,
+        at: chrono::Utc::now(),
+        kind: EventKind::SecretsUpdated {},
+    }
+}
+
+/// A subscriber `name` that writes each event it is handed into `log`,
+/// changes its state on the seqs `changes_on`, and writes `name` into
+/// `told` when it is told of a change.
+fn logging(
+    name: &'static str,
+    changes_on: &'static [u64],
+    log: &Rc<RefCell<Vec<(&'static str, u64)>>>,
+    told: &Rc<RefCell<Vec<&'static str>>>,
+) -> EventSubscriber {
+    let (log, told) = (log.clone(), told.clone());
+    EventSubscriber {
+        apply: Box::new(move |event, _| {
+            log.borrow_mut().push((name, event.seq));
+            changes_on.contains(&event.seq)
+        }),
+        notify: Box::new(move |_| told.borrow_mut().push(name)),
+    }
+}
+
+#[gpui_kit::test]
+fn every_subscriber_is_handed_each_event_in_registration_order(cx: &mut TestAppContext) {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let mut registry = Registry::default();
+    registry.on_event(logging("a", &[], &log, &told));
+    registry.on_event(logging("b", &[], &log, &told));
+    cx.update(|cx| {
+        let mut batch = EventBatch::new(registry.event_subscribers());
+        batch.apply(&daemon_event(1), cx);
+        batch.apply(&daemon_event(2), cx);
+        batch.finish(cx);
+    });
+    assert_eq!(*log.borrow(), [("a", 1), ("b", 1), ("a", 2), ("b", 2)]);
+}
+
+#[gpui_kit::test]
+fn a_subscriber_is_told_once_at_a_batch_s_end_only_when_it_changed(cx: &mut TestAppContext) {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let mut registry = Registry::default();
+    registry.on_event(logging("a", &[1, 2], &log, &told));
+    registry.on_event(logging("b", &[], &log, &told));
+    registry.on_event(logging("c", &[2], &log, &told));
+    let changed = cx.update(|cx| {
+        let mut batch = EventBatch::new(registry.event_subscribers());
+        batch.apply(&daemon_event(1), cx);
+        batch.apply(&daemon_event(2), cx);
+        assert!(told.borrow().is_empty(), "no one is told before the end");
+        batch.finish(cx)
+    });
+    assert_eq!(*told.borrow(), ["a", "c"]);
+    assert!(changed, "the batch changed a state");
+    let unchanged = cx.update(|cx| {
+        let mut batch = EventBatch::new(registry.event_subscribers());
+        batch.apply(&daemon_event(3), cx);
+        batch.finish(cx)
+    });
+    assert!(!unchanged);
+    assert_eq!(*told.borrow(), ["a", "c"], "no one is told of nothing");
 }

@@ -2,6 +2,7 @@
 //! status: [`IntentsState`].
 
 use chrono::Utc;
+use gpui_kit::Entity;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::feedback::FeedbackSettings;
 use helmsmith_protocol::ids::IntentId;
@@ -13,6 +14,7 @@ use helmsmith_protocol::sign_ins::SignInsOverview;
 use crate::desktop_model::runtime_info::{given_lines, RuntimeInfoPart};
 use crate::limits_vm::{runtime_info, RuntimeInfoVm};
 use crate::model::{Action, ShellModel};
+use crate::registry::EventSubscriber;
 
 use super::domains::ConnectionState;
 
@@ -176,5 +178,29 @@ impl IntentsState {
         });
         self.limits = Some(status);
         changed
+    }
+}
+
+/// The intents' subscriber to the daemon's events: an intent created or
+/// updated, and the limits' status.
+pub(crate) fn event_subscriber(intents: &Entity<IntentsState>) -> EventSubscriber {
+    let (apply, notify) = (intents.downgrade(), intents.downgrade());
+    EventSubscriber {
+        apply: Box::new(move |event, cx| {
+            let ours = matches!(
+                event.kind,
+                EventKind::IntentCreated(_)
+                    | EventKind::IntentUpdated(_)
+                    | EventKind::LimitsUpdated(_)
+            );
+            ours && apply
+                .update(cx, |intents, _| {
+                    intents.apply_action(Action::Event(event.clone()))
+                })
+                .unwrap_or(false)
+        }),
+        notify: Box::new(move |cx| {
+            let _ = notify.update(cx, |_, cx| cx.notify());
+        }),
     }
 }

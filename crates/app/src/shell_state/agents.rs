@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
-use gpui_kit::{App, Context, EventEmitter, WeakEntity};
+use gpui_kit::{App, Context, Entity, EventEmitter, WeakEntity};
 use helmsmith_center_host::{validated_origin, CenterTabHost, PixelRect, TabEvent, TabId};
 use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, ChatMessage, Repo};
 use helmsmith_protocol::daemon::DaemonToken;
@@ -18,6 +18,7 @@ use raw_window_handle::HasWindowHandle;
 use crate::agent_tools_vm::turn_ended;
 use crate::app_state::AppStateKey;
 use crate::model::{Action, Effect, ShellModel};
+use crate::registry::EventSubscriber;
 use crate::tabs::{PlaceholderHost, TabError, TabManager, DEFAULT_PAGE_ORIGIN};
 use crate::view_models::{tab_error_text, StatusMessage, OPEN_CHAT_FAILED};
 
@@ -695,4 +696,29 @@ pub(crate) fn report_agents_center_bounds(
             listener(rect, cx);
         }
     });
+}
+
+/// The agents' subscriber to the daemon's events: an agent created, updated
+/// or closed, and a message an agent stored (passed on to the chats).
+pub(crate) fn event_subscriber(agents: &Entity<WorkspaceAgentsState>) -> EventSubscriber {
+    let (apply, notify) = (agents.downgrade(), agents.downgrade());
+    EventSubscriber {
+        apply: Box::new(move |event, cx| {
+            let ours = matches!(
+                event.kind,
+                EventKind::AgentCreated(_)
+                    | EventKind::AgentUpdated(_)
+                    | EventKind::AgentClosed { .. }
+                    | EventKind::MessageAppended(_)
+            );
+            ours && apply
+                .update(cx, |agents, cx| {
+                    agents.apply_action(Action::Event(event.clone()), cx)
+                })
+                .unwrap_or(false)
+        }),
+        notify: Box::new(move |cx| {
+            let _ = notify.update(cx, |_, cx| cx.notify());
+        }),
+    }
 }

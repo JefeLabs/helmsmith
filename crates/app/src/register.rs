@@ -23,7 +23,11 @@ use crate::registry::{
     SettingsEntry,
 };
 use crate::shell::{ALERTS_PANE, CHANGES_PANE};
-use crate::shell_state::plugins::action_routes as plugins_action_routes;
+use crate::shell_state::agents::event_subscriber as agents_events;
+use crate::shell_state::intents::event_subscriber as intents_events;
+use crate::shell_state::plugins::{
+    action_routes as plugins_action_routes, event_subscriber as plugins_events,
+};
 use crate::shell_state::ShellServices;
 use crate::view_models::SettingsSection;
 use crate::views::agents::AgentsPaneReads;
@@ -45,13 +49,21 @@ pub struct SettingsParts {
     pub focus: FocusHandle,
 }
 
-/// Registers the route of each feature's actions. The shell installs them as
-/// soon as its services exist, before [`register_all`] and before any view is
-/// made, so it is kept apart from the rest.
+/// Registers the route of each feature's actions and each feature's
+/// subscriber to the daemon's events. The shell installs them as soon as its
+/// services exist, before [`register_all`] and before any view is made, so it
+/// is kept apart from the rest.
+///
+/// The subscribers are told of a batch's changes in this order, which is the
+/// order the shell told the agents', the intents' and the plugins' states in
+/// before they subscribed.
 pub fn register_actions(registry: &mut Registry, services: &ShellServices) {
     for (feature, route) in plugins_action_routes(&services.plugins) {
         registry.on_action(feature, route);
     }
+    registry.on_event(agents_events(&services.agents));
+    registry.on_event(intents_events(&services.intents));
+    registry.on_event(plugins_events(&services.plugins));
 }
 
 /// Registers everything else the app's features add to the shell built on
