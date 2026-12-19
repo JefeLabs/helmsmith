@@ -879,8 +879,7 @@ pub fn program_text(name: &str, warning: Option<ProgramWarning>) -> String {
 }
 
 /// Why `program` is in `warnings` (each program held or not usable, as
-/// [`RowPrograms::warnings`](crate::view_models::RowPrograms::warnings)
-/// holds them), if it is: what makes an agent's or an intent's dot blocked,
+/// [`RowPrograms::warnings`] holds them), if it is: what makes an agent's or an intent's dot blocked,
 /// and what a queued intent's waiting sentence says of its program, so the
 /// two never disagree.
 pub fn warning_kind_in(

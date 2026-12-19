@@ -1,5 +1,7 @@
 //! Words more than one part of the app says: the connection's sentences, a
-//! repository's short name, and what a failed command or add says.
+//! repository's short name, what a failed command or add says, how a plugin's
+//! text is cut for display, a repository host's line, the Open Secrets
+//! button's label, and the mark before the engine line.
 
 use std::path::Path;
 
