@@ -56,6 +56,7 @@ use helmsmith_server::store::intents::IntentRows;
 use helmsmith_server::store::limits::LimitRows;
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::program_holds::ProgramHoldRows;
+use helmsmith_server::store::repos::repo_folders;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use tempfile::TempDir;
@@ -1228,6 +1229,7 @@ async fn runs_built(
     let limits = with_limits.then(|| {
         LimitsMonitor::new(
             store.clone(),
+            repo_folders(&store),
             bus.clone(),
             paths.home.clone(),
             Arc::new(ScriptedProbe::plenty()),

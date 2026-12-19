@@ -66,6 +66,7 @@ use helmsmith_server::sign_ins::schedule::RECENT;
 use helmsmith_server::sign_ins::sources::DaemonSources;
 use helmsmith_server::sign_ins::{Checked, SignInOptions, SignInService, SignInSources};
 use helmsmith_server::store::limits::LimitRows;
+use helmsmith_server::store::repos::repo_folders;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::{agy_fixture, fake_agy, shell_script, FakeDocker};
@@ -2093,6 +2094,7 @@ impl PlanFx {
         );
         let limits = LimitsMonitor::new(
             store.clone(),
+            repo_folders(&store),
             bus.clone(),
             agy.dir("home"),
             Arc::new(ScriptedProbe::default()),

@@ -5,10 +5,11 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use helmsmith_protocol::agent::{AgentProgram, Repo};
 use helmsmith_protocol::event::EventKind;
@@ -20,15 +21,15 @@ use helmsmith_protocol::limits::{
 };
 use tempfile::TempDir;
 
-use super::{FixedClock, Kick, LimitsMonitor, MachineProbe, ScriptedProbe, StartGate, WallClock};
+use super::{
+    FixedClock, Kick, LimitsMonitor, MachineProbe, RepoFolders, ScriptedProbe, StartGate, WallClock,
+};
 use crate::events::EventBus;
 use crate::harness::AgyKeyUse;
 use crate::programs::plan_unread;
 use crate::store::limits::{LimitRows, RunKind, RunUsageRow};
-use crate::store::repos::spoil_repos;
-use crate::store::repos::RepoRows;
-use crate::store::Store;
 use crate::store::AGENT_DEFAULTS_KEY;
+use crate::store::{Store, StoreError};
 use crate::test_log::Log;
 
 fn t(rfc3339: &str) -> DateTime<Utc> {
@@ -68,11 +69,48 @@ const PATIENT: Duration = Duration::from_secs(120);
 /// The disk timeout of a handle that gives a hung read up on.
 const QUICK: Duration = Duration::from_millis(50);
 
-/// A monitor over an in-memory store, a machine with plenty free, a clock at
-/// [`now`] five hours behind UTC, and a temporary home.
+/// The repositories the monitor is given, kept in memory, oldest first.
+/// While `spoiled`, listing them fails, as with a damaged database.
+#[derive(Default)]
+struct Repos {
+    listed: Mutex<Vec<Repo>>,
+    spoiled: AtomicBool,
+}
+
+impl Repos {
+    fn add(&self, repo: Repo) {
+        self.listed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(repo);
+    }
+
+    fn spoil(&self, spoiled: bool) {
+        self.spoiled.store(spoiled, Ordering::SeqCst);
+    }
+}
+
+#[async_trait]
+impl RepoFolders for Repos {
+    async fn readable_repos(&self) -> Result<Vec<Repo>, StoreError> {
+        if self.spoiled.load(Ordering::SeqCst) {
+            return Err(StoreError::Corrupt("no repositories' table".into()));
+        }
+        Ok(self
+            .listed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone())
+    }
+}
+
+/// A monitor over an in-memory store, the repositories it is given, a
+/// machine with plenty free, a clock at [`now`] five hours behind UTC, and
+/// a temporary home.
 struct Fx {
     m: LimitsMonitor,
     store: Store,
+    repos: Arc<Repos>,
     bus: EventBus,
     probe: ScriptedProbe,
     clock: Arc<FixedClock>,
@@ -85,6 +123,7 @@ async fn fx() -> Fx {
     let home = tmp.path().join("home");
     std::fs::create_dir(&home).unwrap();
     let store = Store::open_in_memory().await.unwrap();
+    let repos = Arc::new(Repos::default());
     let bus = EventBus::new(256);
     let probe = ScriptedProbe::plenty();
     let clock = Arc::new(FixedClock::new(
@@ -93,6 +132,7 @@ async fn fx() -> Fx {
     ));
     let m = LimitsMonitor::new(
         store.clone(),
+        repos.clone(),
         bus.clone(),
         home.clone(),
         Arc::new(probe.clone()),
@@ -103,6 +143,7 @@ async fn fx() -> Fx {
     Fx {
         m,
         store,
+        repos,
         bus,
         probe,
         clock,
@@ -112,11 +153,12 @@ async fn fx() -> Fx {
 }
 
 impl Fx {
-    /// Another monitor over the same store, bus, machine and clock, as after
-    /// a restart.
+    /// Another monitor over the same store, repositories, bus, machine and
+    /// clock, as after a restart.
     fn monitor(&self) -> LimitsMonitor {
         LimitsMonitor::new(
             self.store.clone(),
+            self.repos.clone(),
             self.bus.clone(),
             self.home.clone(),
             Arc::new(self.probe.clone()),
@@ -148,7 +190,7 @@ impl Fx {
             source_control: None,
             created_at: now(),
         };
-        self.store.insert_repo(&repo).await.unwrap();
+        self.repos.add(repo.clone());
         repo
     }
 
@@ -279,6 +321,26 @@ async fn the_status_has_the_latest_readings_and_the_usage_of_the_day_and_the_wee
         (120, 240)
     );
     assert!(s.plan.is_empty() && s.holds.is_empty());
+}
+
+#[tokio::test]
+async fn the_disks_read_are_those_of_the_repositories_the_monitor_is_given() {
+    let f = fx().await;
+    let given = Repo {
+        id: RepoId::new(),
+        path: f.tmp.path().join("given"),
+        source_control: None,
+        created_at: now(),
+    };
+    f.repos.add(given.clone());
+    f.probe.set_disk(&given.path, Some(disk_gib(5, 1000)));
+
+    f.m.sample_now().await;
+    let s = f.m.status().await.unwrap_or_else(|e| panic!("status: {e}"));
+
+    let disks: Vec<_> = s.machine.disks.iter().map(|d| d.repo_id).collect();
+    assert_eq!(disks, [None, Some(given.id)], "the store has no repository");
+    assert_eq!(s.machine.disks[1].available_bytes, Some(5 * GIB));
 }
 
 #[tokio::test]
@@ -523,6 +585,7 @@ async fn a_read_that_panics_is_not_available_and_logged() {
     let probe = Arc::new(Panicking::default());
     let m = LimitsMonitor::new(
         f.store.clone(),
+        f.repos.clone(),
         f.bus.clone(),
         f.home.clone(),
         probe.clone(),
@@ -910,13 +973,13 @@ async fn repositories_that_cannot_be_listed_are_logged_once_and_once_when_they_c
     let (log, _logging) = Log::capture();
     let not_read = || log.lines("the repositories' disks are not read").len();
     let read_again = || log.lines("the repositories' disks are read again").len();
-    spoil_repos(&f.store, true).await;
+    f.repos.spoil(true);
     for _ in 0..3 {
         f.m.sample_now().await;
     }
     assert_eq!((not_read(), read_again()), (1, 0), "logged once");
 
-    spoil_repos(&f.store, false).await;
+    f.repos.spoil(false);
     f.m.sample_now().await;
     f.m.sample_now().await;
     assert_eq!((not_read(), read_again()), (1, 1));
@@ -1273,6 +1336,7 @@ async fn recheck_holds_publishes_and_wakes_the_queue() {
     };
     let m = LimitsMonitor::new(
         f.store.clone(),
+        f.repos.clone(),
         f.bus.clone(),
         f.home.clone(),
         Arc::new(f.probe.clone()),

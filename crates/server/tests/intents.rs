@@ -43,7 +43,7 @@ use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::intents::IntentRows;
 use helmsmith_server::store::limits::{LimitRows, RunKind};
 use helmsmith_server::store::messages::MessageRows;
-use helmsmith_server::store::repos::RepoRows;
+use helmsmith_server::store::repos::{repo_folders, RepoRows};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use serde_json::{json, Value};
@@ -234,6 +234,7 @@ async fn build(real_runner: bool, file_db: bool) -> Fx {
     ));
     let limits = LimitsMonitor::new(
         store.clone(),
+        repo_folders(&store),
         bus.clone(),
         paths.home.clone(),
         Arc::new(probe.clone()),

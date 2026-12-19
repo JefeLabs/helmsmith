@@ -69,6 +69,7 @@ use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::sign_ins::sources::DaemonSources;
 use helmsmith_server::sign_ins::{SignInService, SignInServiceHandle};
 use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::repos::repo_folders;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_server::tls::{
@@ -458,6 +459,7 @@ async fn run(
     // the start's first among them, record their readings here.
     let limits = LimitsMonitor::new(
         store.clone(),
+        repo_folders(&store),
         bus.clone(),
         paths.home.clone(),
         Arc::new(SysinfoProbe::new()),

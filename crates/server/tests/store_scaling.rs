@@ -40,7 +40,7 @@ use helmsmith_server::store::{
     intents::IntentRows,
     limits::{LimitRows, RunKind, RunUsageRow},
     plugins::PluginRows,
-    repos::RepoRows,
+    repos::{repo_folders, RepoRows},
     Store,
 };
 use helmsmith_server::tasks::TaskScope;
@@ -1038,6 +1038,7 @@ async fn run_usage_cache_invalidates_on_insert_midnight_dst_and_30d_pruning() {
     ));
     let m = LimitsMonitor::new(
         store.clone(),
+        repo_folders(&store),
         bus,
         home.clone(),
         Arc::new(probe),
@@ -1135,6 +1136,7 @@ async fn run_usage_cache_invalidates_on_insert_midnight_dst_and_30d_pruning() {
     let dst_clock = Arc::new(DstSummerClock::new(ts_parse("2026-03-08T04:59:00Z")));
     let dst_monitor = LimitsMonitor::new(
         store.clone(),
+        repo_folders(&store),
         EventBus::new(16),
         home,
         Arc::new(ScriptedProbe::plenty()),

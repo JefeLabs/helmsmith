@@ -73,7 +73,7 @@ use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::monitors::{AlertsQuery, MonitorRows, StoredMonitor};
 use helmsmith_server::store::operations::OperationRows;
 use helmsmith_server::store::plugins::PluginRows;
-use helmsmith_server::store::repos::RepoRows;
+use helmsmith_server::store::repos::{repo_folders, RepoRows};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::FakeDocker;
@@ -812,6 +812,7 @@ fn limits_monitor(
 ) -> LimitsMonitor {
     LimitsMonitor::new(
         store.clone(),
+        repo_folders(store),
         bus.clone(),
         paths.home.clone(),
         Arc::new(probe.clone()),

@@ -33,7 +33,7 @@ use crate::store::agents::{
 use crate::store::intents::IntentRows;
 use crate::store::limits::{LimitRows, RunKind, RunUsageRow};
 use crate::store::messages::MessageRows;
-use crate::store::repos::{write_repo_unreadable, RepoRows};
+use crate::store::repos::{repo_folders, write_repo_unreadable, RepoRows};
 use crate::store::working_copies::WorkingCopyRows;
 use crate::test_log::Log;
 
@@ -163,6 +163,7 @@ async fn fixture_with(harness: FakeHarness, quiet_after: Duration) -> Fx {
     ));
     let limits = LimitsMonitor::new(
         store.clone(),
+        repo_folders(&store),
         bus.clone(),
         paths.home.clone(),
         Arc::new(ScriptedProbe::plenty()),

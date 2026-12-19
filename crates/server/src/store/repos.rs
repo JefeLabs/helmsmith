@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use helmsmith_protocol::agent::{Repo, SourceControl};
@@ -10,6 +11,7 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 
 use super::{corrupt, parse_id, parse_ts, ts, Store, StoreError, MAX_WARNED_ROWS};
+use crate::limits::RepoFolders;
 
 pub(super) fn repo_from_row(r: &SqliteRow) -> Result<Repo, StoreError> {
     Ok(Repo {
@@ -236,18 +238,20 @@ pub(super) fn warn_unreadable_repo(
     id
 }
 
-/// For a test of what a failed listing does: while `spoiled`, the
-/// repositories' table is not there under its name, so listing the
-/// repositories fails, as with a damaged database. (A row that cannot be
-/// read fails no listing: [`RepoRows::readable_repos`] reads past it.)
-#[cfg(test)]
-pub(crate) async fn spoil_repos(store: &Store, spoiled: bool) {
-    let sql = if spoiled {
-        "ALTER TABLE repos RENAME TO repos_spoiled"
-    } else {
-        "ALTER TABLE repos_spoiled RENAME TO repos"
-    };
-    sqlx::query(sql).execute(store.writer()).await.unwrap();
+/// The repositories of `store` whose disks the limits read: those
+/// [`RepoRows::readable_repos`] reads.
+pub fn repo_folders(store: &Store) -> Arc<dyn RepoFolders> {
+    Arc::new(StoreRepoFolders(store.clone()))
+}
+
+/// The store, read as the limits' [`RepoFolders`].
+struct StoreRepoFolders(Store);
+
+#[async_trait]
+impl RepoFolders for StoreRepoFolders {
+    async fn readable_repos(&self) -> Result<Vec<Repo>, StoreError> {
+        Ok(RepoRows::readable_repos(&self.0).await?.repos)
+    }
 }
 
 /// For a test of a row that cannot be read: the row of `id` written as

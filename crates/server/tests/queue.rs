@@ -53,6 +53,7 @@ use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::intents::IntentRows;
 use helmsmith_server::store::limits::{LimitRows, RunKind, RunUsageRow};
 use helmsmith_server::store::messages::MessageRows;
+use helmsmith_server::store::repos::repo_folders;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use sqlx::sqlite::SqliteConnectOptions;
@@ -250,6 +251,7 @@ async fn fx_build(quiet_after: Duration, programs: Option<ProgramService>) -> Fx
     let agy_key = AgyKeyUse::default();
     let limits = LimitsMonitor::new(
         store.clone(),
+        repo_folders(&store),
         bus.clone(),
         paths.home.clone(),
         Arc::new(probe.clone()),
@@ -367,6 +369,7 @@ async fn programs_fx_with(
         .await;
     let limits = LimitsMonitor::new(
         base.store.clone(),
+        repo_folders(&base.store),
         base.bus.clone(),
         base.paths.home.clone(),
         Arc::new(base.probe.clone()),
@@ -3001,6 +3004,7 @@ async fn restart_starts_an_intent_whose_dependency_resolved_while_down() {
     let (kicker, sched_rx) = Scheduler::channel();
     let limits = LimitsMonitor::new(
         f.store.clone(),
+        repo_folders(&f.store),
         f.bus.clone(),
         f.paths.home.clone(),
         Arc::new(f.probe.clone()),

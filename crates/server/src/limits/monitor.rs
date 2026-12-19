@@ -22,6 +22,9 @@
 //! up on, and is not read again until that read ends: a read of a dead
 //! network volume blocks in the kernel for good, and each would keep a
 //! thread.
+//!
+//! The repositories whose disks are read are another feature's rows: they
+//! are listed through the [`RepoFolders`] the runtime gives.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -32,9 +35,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use futures::FutureExt;
-use helmsmith_protocol::agent::{is_model_name, AgentProgram};
+use helmsmith_protocol::agent::{is_model_name, AgentProgram, Repo};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
 use helmsmith_protocol::intent::AgentDefaults;
@@ -52,8 +56,20 @@ use crate::events::EventBus;
 use crate::harness::AgyKeyUse;
 use crate::lifecycle::panic_detail;
 use crate::store::limits::{LimitRows, RunKind, RunUsageRow};
-use crate::store::repos::RepoRows;
 use crate::store::{Store, StoreError};
+
+/// The repositories whose disks the monitor reads: what the runtime gives
+/// it.
+#[async_trait]
+pub trait RepoFolders: Send + Sync {
+    /// The repositories whose rows can be read, oldest first; one whose row
+    /// cannot be read is left out.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] when the repositories cannot be listed.
+    async fn readable_repos(&self) -> Result<Vec<Repo>, StoreError>;
+}
 
 /// How long a disk read may take before it is given up on.
 pub const DISK_TIMEOUT: Duration = Duration::from_secs(2);
@@ -83,6 +99,7 @@ pub struct LimitsMonitor {
 
 struct Inner {
     store: Store,
+    repos: Arc<dyn RepoFolders>,
     bus: EventBus,
     /// The daemon's home: its disk under the floor holds every intent.
     home: PathBuf,
@@ -171,6 +188,7 @@ impl LimitsMonitor {
     /// available until the first.
     pub fn new(
         store: Store,
+        repos: Arc<dyn RepoFolders>,
         bus: EventBus,
         home: PathBuf,
         probe: Arc<dyn MachineProbe>,
@@ -181,6 +199,7 @@ impl LimitsMonitor {
         Self {
             inner: Arc::new(Inner {
                 store,
+                repos,
                 bus,
                 home,
                 probe,
@@ -488,7 +507,7 @@ impl LimitsMonitor {
         // A repository row that cannot be read is left out: it stops no
         // other repository's disk (the disk floor holds the intents it could
         // concern).
-        let repos = inner.store.readable_repos().await?.repos;
+        let repos = inner.repos.readable_repos().await?;
 
         let (cpu_mean, memory, home_disk, repo_disks) = {
             let machine = lock(&inner.machine);
@@ -714,12 +733,12 @@ impl LimitsMonitor {
     async fn read_disks(&self) -> Vec<(Option<RepoId>, Option<DiskReading>)> {
         let mut folders = vec![(None, self.inner.home.clone())];
         let unlisted = &self.inner.unlisted;
-        match self.inner.store.readable_repos().await {
-            Ok(read) => {
+        match self.inner.repos.readable_repos().await {
+            Ok(repos) => {
                 if unlisted.swap(false, Ordering::SeqCst) {
                     info!("the repositories' disks are read again");
                 }
-                folders.extend(read.repos.into_iter().map(|r| (Some(r.id), r.path)));
+                folders.extend(repos.into_iter().map(|r| (Some(r.id), r.path)));
             }
             Err(e) => {
                 if unlisted.swap(true, Ordering::SeqCst) {
