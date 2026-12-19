@@ -75,9 +75,6 @@ const WIRE_GOLDEN_REL: &str = "crates/server/tests/fixtures/wire_golden.json";
 /// The route folders: every route of the daemon's API is declared in a
 /// `.rs` file directly in one of them.
 const ROUTE_DIRS: [&str; 1] = ["crates/server/src/api"];
-/// The folders searched for `.rs` files: every crate of the Cargo workspace
-/// is in one. A route declared outside the route folders is refused.
-const SEARCHED_DIRS: [&str; 3] = ["crates", "plugins", "tools"];
 
 /// The repository's folder: the nearest folder above `start` that holds
 /// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
@@ -331,21 +328,125 @@ fn collect_schemas() -> Result<BTreeMap<String, Value>, String> {
     Ok(schemas)
 }
 
-/// Every `.rs` file under the searched folders, each with its path from
-/// `root` and its text; a crate's integration tests (the `tests` folder
-/// beside its `Cargo.toml`), build output and hidden folders left out.
+/// Every `.rs` file of the Cargo workspace's members (the root
+/// `Cargo.toml`'s `members`), each with its path from `root` and its text;
+/// a crate's integration tests (the `tests` folder beside its
+/// `Cargo.toml`), build output and hidden folders left out. A route
+/// declared in any of them outside the route folders is refused.
 fn searched_files(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
-    let mut files = Vec::new();
-    for dir in SEARCHED_DIRS {
-        collect_rust_files(root, Path::new(dir), &mut files)?;
+    let manifest_path = root.join("Cargo.toml");
+    let manifest = fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("failed to read {}: {e}", manifest_path.display()))?;
+    let members = workspace_members(&manifest)?;
+    route_dirs_in_members(&members, &ROUTE_DIRS)?;
+    let mut files = BTreeMap::new();
+    for member in &members {
+        collect_rust_files(root, Path::new(member), &mut files)?;
     }
-    Ok(files)
+    Ok(files.into_iter().collect())
+}
+
+/// Every route folder lies in a member, or nothing would search it.
+fn route_dirs_in_members(members: &[String], route_dirs: &[&str]) -> Result<(), String> {
+    let outside: Vec<&str> = route_dirs
+        .iter()
+        .copied()
+        .filter(|dir| {
+            !members
+                .iter()
+                .any(|member| Path::new(dir).starts_with(member))
+        })
+        .collect();
+    if outside.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the route folders {} lie in no member of the Cargo workspace",
+            outside.join(", ")
+        ))
+    }
+}
+
+/// The `members` of the `[workspace]` table of the Cargo manifest
+/// `manifest`: a list of plain paths, with comments and blank lines
+/// between them. Anything else (a glob, a key it cannot read, a list
+/// that does not end) is an error, so no member is ever left out.
+fn workspace_members(manifest: &str) -> Result<Vec<String>, String> {
+    let mut in_workspace = false;
+    let mut list = None;
+    for (at, line) in manifest.lines().enumerate() {
+        let code = line.split('#').next().unwrap_or_default().trim();
+        if code.starts_with('[') && !code.starts_with("[[") && code.ends_with(']') {
+            in_workspace = code == "[workspace]";
+            continue;
+        }
+        let is_members = code
+            .strip_prefix("members")
+            .is_some_and(|rest| rest.trim_start().starts_with('='));
+        if in_workspace && is_members {
+            let rest: String = manifest.lines().skip(at).collect::<Vec<_>>().join("\n");
+            let after_equals = rest.split_once('=').map_or("", |(_, after)| after);
+            list = Some(read_members(after_equals)?);
+            break;
+        }
+    }
+    match list {
+        Some(members) if !members.is_empty() => Ok(members),
+        _ => Err("the root Cargo.toml's [workspace] lists no members".to_owned()),
+    }
+}
+
+/// The paths of the TOML array `text` starts with (after whitespace).
+fn read_members(text: &str) -> Result<Vec<String>, String> {
+    let unreadable = |why: &str| format!("the root Cargo.toml's workspace members: {why}");
+    let mut rest = text
+        .trim_start()
+        .strip_prefix('[')
+        .ok_or_else(|| unreadable("not a list"))?;
+    let mut members = Vec::new();
+    let mut after_entry = false;
+    loop {
+        rest = rest.trim_start();
+        if let Some(comment) = rest.strip_prefix('#') {
+            rest = comment.split_once('\n').map_or("", |(_, next)| next);
+        } else if rest.starts_with(']') {
+            return Ok(members);
+        } else if let Some(next) = rest.strip_prefix(',') {
+            if !after_entry {
+                return Err(unreadable("a comma with no member before it"));
+            }
+            after_entry = false;
+            rest = next;
+        } else if let Some(quoted) = rest.strip_prefix('"') {
+            if after_entry {
+                return Err(unreadable("two members with no comma between them"));
+            }
+            let (member, next) = quoted
+                .split_once('"')
+                .ok_or_else(|| unreadable("a member that does not end"))?;
+            if member.contains(['*', '?', '[', ']', '{', '}', '\\']) {
+                return Err(unreadable(&format!(
+                    "{member} is a glob or an escape, which this reader does not expand"
+                )));
+            }
+            members.push(member.to_owned());
+            after_entry = true;
+            rest = next;
+        } else if rest.is_empty() {
+            return Err(unreadable("the list does not end"));
+        } else {
+            return Err(unreadable(&format!(
+                "cannot read {:?}",
+                rest.lines().next().unwrap_or_default()
+            )));
+        }
+    }
 }
 
 fn collect_rust_files(
     root: &Path,
     dir: &Path,
-    files: &mut Vec<(PathBuf, String)>,
+    files: &mut BTreeMap<PathBuf, String>,
 ) -> Result<(), String> {
     let full = root.join(dir);
     let entries =
@@ -370,7 +471,7 @@ fn collect_rust_files(
         } else if kind.is_file() && name.ends_with(".rs") {
             let text = fs::read_to_string(root.join(&path))
                 .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-            files.push((path, text));
+            files.insert(path, text);
         }
     }
     Ok(())
@@ -1109,6 +1210,120 @@ mod tests {
                 .iter()
                 .any(|route| route.path == "/v1/health" && route.method == "GET"),
             "{routes:?}"
+        );
+    }
+
+    /// The searched folders are the Cargo workspace's members, read from
+    /// the root `Cargo.toml`; anything the reader does not understand is
+    /// an error, never a member less.
+    #[test]
+    fn the_searched_folders_are_the_workspace_s_members() {
+        let manifest = r#"
+[package]
+members = ["not/this"]
+
+[workspace]
+# a comment, with "quotes" and [brackets]
+members = [
+    # shared
+    "crates/core", "tools/contractgen", # after an entry
+
+    # a new top-level folder
+    "apps/new",
+]
+resolver = "2"
+
+[workspace.dependencies]
+members = ["nor/this"]
+"#;
+        assert_eq!(
+            workspace_members(manifest),
+            Ok(vec![
+                "crates/core".to_owned(),
+                "tools/contractgen".to_owned(),
+                "apps/new".to_owned(),
+            ])
+        );
+        for (wrong, says) in [
+            ("[workspace]\nmembers = [\"crates/*\"]\n", "glob"),
+            ("[workspace]\nresolver = \"2\"\n", "no members"),
+            ("[workspace]\nmembers = [\"a\" \"b\"]\n", "members"),
+            ("[workspace]\nmembers = [a]\n", "members"),
+            ("[workspace]\nmembers = [\"a\",\n", "members"),
+            ("[workspace]\nmembers = []\n", "no members"),
+            ("[package]\nname = \"x\"\n", "no members"),
+        ] {
+            let error = workspace_members(wrong).err().unwrap_or_default();
+            assert!(error.contains(says), "{wrong:?}: {error}");
+        }
+    }
+
+    /// A route folder must lie in a member, or nothing would search it.
+    #[test]
+    fn a_route_folder_outside_every_member_is_refused() {
+        let members = ["crates/core".to_owned(), "crates/server".to_owned()];
+        assert_eq!(
+            route_dirs_in_members(&members, &["crates/server/src/api"]),
+            Ok(())
+        );
+        let error = route_dirs_in_members(&members, &["crates/serverx/src/api"])
+            .err()
+            .unwrap_or_default();
+        assert!(error.contains("crates/serverx/src/api"), "{error}");
+    }
+
+    /// A member in a new top-level folder is searched, so a route it
+    /// declares outside the route folders is refused; a crate that is no
+    /// member is not searched.
+    #[test]
+    fn a_new_member_s_route_file_is_found() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let root = std::env::temp_dir().join(format!(
+            "contractgen-new-member-{}-{nanos}",
+            std::process::id()
+        ));
+        let write = |path: &str, text: &str| {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/server\", \"apps/new\"]\n",
+        );
+        write("crates/server/Cargo.toml", "");
+        write(
+            "crates/server/src/api/one.rs",
+            r#"pub fn one() -> Router { Router::new().route("/v1/one", get(one)) }"#,
+        );
+        write("apps/new/Cargo.toml", "");
+        write(
+            "apps/new/src/lib.rs",
+            r#"pub fn new() -> Router { Router::new().route("/v1/new", get(new)) }"#,
+        );
+        write("other/x/Cargo.toml", "");
+        write("other/x/src/lib.rs", "pub fn f( {");
+        let found = searched_files(&root);
+        let removed = fs::remove_dir_all(&root);
+        let files = found.unwrap();
+        removed.unwrap();
+        let paths: Vec<&Path> = files.iter().map(|(path, _)| path.as_path()).collect();
+        assert!(
+            paths.contains(&Path::new("apps/new/src/lib.rs")),
+            "{paths:?}"
+        );
+        assert!(
+            !paths.iter().any(|path| path.starts_with("other")),
+            "{paths:?}"
+        );
+        let error = routes::routes_of(&files, &ROUTE_DIRS)
+            .err()
+            .unwrap_or_default();
+        assert!(
+            error.contains("apps/new/src/lib.rs declares a route outside the route folders"),
+            "{error}"
         );
     }
 

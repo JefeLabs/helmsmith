@@ -1,13 +1,29 @@
 //! The daemon's routes, read from its route files: the `.rs` files
-//! directly in the route folders. A `.route(` in a comment, a string or a
-//! `#[cfg(test)]` item is no route. A folder inside a route folder, or a
-//! route declared in any other file the search finds, is refused: its
-//! routes would be missing from the wire's schema without anyone seeing.
+//! directly in the route folders. Every searched file is parsed as Rust
+//! (with `syn`), so a `.route(` in a comment or a literal is never code, and
+//! a file that does not parse is refused. What `#[cfg(test)]` stands on (an
+//! item, an impl's or a trait's item, a statement, an expression, a field,
+//! an argument, a match arm) is no code; `#![cfg(test)]` makes the whole
+//! file a test only when it is among the file's own inner attributes.
+//!
+//! A folder inside a route folder, or a route declared in any other file
+//! the search finds, is refused: its routes would be missing from the
+//! wire's schema without anyone seeing. Outside the route folders a
+//! `.route(...)` call is a route when its first argument is a string
+//! literal, when it calls a route method, or when it has two arguments and
+//! is not called on a field: `services.feature_routes.route(action, cx)`
+//! is another type's method, and so would be `state.router.route(path, mr)`.
+//! A `.route(` inside a macro's body is read as one when its arguments are
+//! expressions, and refused when they are not.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use syn::parse::{ParseStream, Parser as _};
+use syn::punctuated::Punctuated;
+use syn::visit::{self, Visit};
+use syn::{Attribute, Expr, ImplItem, Item, Lit, Token, TraitItem};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) struct RouteSpec {
@@ -34,9 +50,9 @@ pub(crate) fn routes_of(
 ) -> Result<Vec<RouteSpec>, String> {
     let codes: Vec<(&Path, Code)> = files
         .iter()
-        .map(|(path, text)| (path.as_path(), Code::of(text)))
-        .collect();
-    let for_tests: BTreeMap<&Path, &BTreeSet<String>> = codes
+        .map(|(path, text)| Code::of(path, text).map(|code| (path.as_path(), code)))
+        .collect::<Result<_, _>>()?;
+    let for_tests: BTreeMap<&Path, &BTreeSet<Vec<String>>> = codes
         .iter()
         .map(|(path, code)| (*path, &code.test_modules))
         .collect();
@@ -67,7 +83,7 @@ pub(crate) fn routes_of(
                     dir.display()
                 ));
             }
-            None if declares_a_route(code)? => {
+            None if code.calls.iter().any(RouteCall::is_a_route) => {
                 refused.insert(format!(
                     "{} declares a route outside the route folders ({}), where it is not \
                      read: list its folder among them",
@@ -93,11 +109,25 @@ pub(crate) fn routes_of(
 }
 
 /// Whether the module of the file at `path` is, or is inside, one that a
-/// file declares under `#[cfg(test)]` (`mod tests;`). The module `name` in
-/// the folder `dir` is declared by `dir/mod.rs`, `dir/lib.rs`,
+/// file declares under `#[cfg(test)]` (`mod tests;`, or `mod tests;` in an
+/// inline `mod inner { … }`, whose file is `inner/tests.rs`). The modules
+/// of the folder `dir` are declared by `dir/mod.rs`, `dir/lib.rs`,
 /// `dir/main.rs` or the file `dir.rs` beside the folder.
-fn in_a_test_module(path: &Path, for_tests: &BTreeMap<&Path, &BTreeSet<String>>) -> bool {
-    let declared = |dir: &Path, name: &str| {
+fn in_a_test_module(path: &Path, for_tests: &BTreeMap<&Path, &BTreeSet<Vec<String>>>) -> bool {
+    let components: Vec<String> = path
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    let Some(stem) = path.file_stem().map(|stem| stem.to_string_lossy()) else {
+        return false;
+    };
+    let mut modules = components.clone();
+    if let Some(last) = modules.last_mut() {
+        *last = stem.into_owned();
+    }
+    let mut dir = PathBuf::new();
+    for (at, component) in components.iter().enumerate() {
+        let rest = &modules[at..];
         let mut declarers: Vec<PathBuf> = ["mod.rs", "lib.rs", "main.rs"]
             .iter()
             .map(|file| dir.join(file))
@@ -105,21 +135,12 @@ fn in_a_test_module(path: &Path, for_tests: &BTreeMap<&Path, &BTreeSet<String>>)
         if dir.file_name().is_some() {
             declarers.push(dir.with_extension("rs"));
         }
-        declarers.iter().any(|declarer| {
+        let declared = declarers.iter().any(|declarer| {
             for_tests
                 .get(declarer.as_path())
-                .is_some_and(|names| names.contains(name))
-        })
-    };
-    let mut dir = PathBuf::new();
-    let components: Vec<_> = path.components().collect();
-    for (at, component) in components.iter().enumerate() {
-        let name = if at + 1 == components.len() {
-            path.file_stem().and_then(|stem| stem.to_str())
-        } else {
-            component.as_os_str().to_str()
-        };
-        if name.is_some_and(|name| declared(&dir, name)) {
+                .is_some_and(|tests| tests.iter().any(|test| rest.starts_with(test)))
+        });
+        if declared {
             return true;
         }
         dir.push(component);
@@ -127,438 +148,465 @@ fn in_a_test_module(path: &Path, for_tests: &BTreeMap<&Path, &BTreeSet<String>>)
     false
 }
 
-/// The routes the `.route(` calls of the file at `path` declare.
+/// The routes the `.route(` calls of the file at `path` declare: each
+/// call's first argument is its path, and each route method its other
+/// arguments call is one of its methods.
 fn routes_in(path: &Path, code: &Code) -> Result<Vec<RouteSpec>, String> {
     let mut routes = Vec::new();
-    for (body, _) in code.route_calls(path)? {
-        let first_quote = body.find('"').ok_or_else(|| {
-            format!(
-                "missing path literal in .route({body}) in {}",
-                path.display()
-            )
-        })?;
-        let after_first = &body[first_quote + 1..];
-        let end_quote = after_first.find('"').ok_or_else(|| {
-            format!(
-                "unterminated path literal in .route({body}) in {}",
-                path.display()
-            )
-        })?;
-        let route = &after_first[..end_quote];
-        let rest = &after_first[end_quote + 1..];
-        for (name, method) in METHODS {
-            if calls(rest, name) {
-                routes.push(RouteSpec {
-                    path: route.to_owned(),
-                    method: method.to_owned(),
-                });
-            }
+    for call in &code.calls {
+        let route = match call.args.first() {
+            Some(Expr::Lit(literal)) => match &literal.lit {
+                Lit::Str(route) => route.value(),
+                _ => return Err(missing_path(path)),
+            },
+            _ => return Err(missing_path(path)),
+        };
+        let mut methods = Methods::default();
+        for arg in call.args.iter().skip(1) {
+            methods.visit_expr(arg);
+        }
+        for method in methods.found {
+            routes.push(RouteSpec {
+                path: route.clone(),
+                method: method.to_owned(),
+            });
         }
     }
     Ok(routes)
 }
 
-/// Whether a `.route(` call of `code` is a route: its first argument is a
-/// string literal, or it calls a route method. A method of another type
-/// named `route` (`self.inner.route()`, `routes.route(action, cx)`) is not.
-fn declares_a_route(code: &Code) -> Result<bool, String> {
-    Ok(code.route_calls(Path::new(""))?.iter().any(|(_, bare)| {
-        bare.trim_start().starts_with('"') || METHODS.iter().any(|(name, _)| calls(bare, name))
-    }))
+fn missing_path(path: &Path) -> String {
+    format!(
+        "a .route(...) call in {} has no path literal as its first argument",
+        path.display()
+    )
 }
 
-/// Whether `text` calls `name`: `name(` that is not the end of a longer
-/// name (`budget(` and `target(` call no `get`).
-fn calls(text: &str, name: &str) -> bool {
-    let call = format!("{name}(");
-    text.match_indices(&call).any(|(at, _)| {
-        !matches!(
-            text[..at].chars().next_back(),
-            Some(c) if c.is_alphanumeric() || c == '_'
-        )
+/// The route methods a route's method router calls: `get(…)`,
+/// `axum::routing::post(…)`, `.delete(…)`, nested ones too.
+#[derive(Default)]
+struct Methods {
+    found: BTreeSet<&'static str>,
+}
+
+impl Methods {
+    fn note(&mut self, name: &str) {
+        if let Some((_, method)) = METHODS.iter().find(|(call, _)| *call == name) {
+            self.found.insert(method);
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for Methods {
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if let Expr::Path(function) = call.func.as_ref()
+            && let Some(last) = function.path.segments.last()
+        {
+            self.note(&last.ident.to_string());
+        }
+        visit::visit_expr_call(self, call);
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        self.note(&call.method.to_string());
+        visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        // A route method called inside a macro's body.
+        if let Ok(names) = mac.parse_body_with(method_calls_in) {
+            for name in names {
+                self.note(&name);
+            }
+        }
+    }
+}
+
+/// The names called in `input`'s tokens (`name(…)`), at any depth.
+fn method_calls_in(input: ParseStream) -> syn::Result<Vec<String>> {
+    let mut names = Vec::new();
+    while !input.is_empty() {
+        if input.peek(syn::Ident) && input.peek2(syn::token::Paren) {
+            let name: syn::Ident = input.parse()?;
+            names.push(name.to_string());
+        } else if let Some(inner) = group(input)? {
+            names.extend(method_calls_in(&inner)?);
+        } else {
+            skip_token(input)?;
+        }
+    }
+    Ok(names)
+}
+
+/// The group (`(…)`, `[…]` or `{…}`) that `input` starts with, if it does.
+fn group<'a>(input: ParseStream<'a>) -> syn::Result<Option<syn::parse::ParseBuffer<'a>>> {
+    let inner;
+    if input.peek(syn::token::Paren) {
+        syn::parenthesized!(inner in input);
+    } else if input.peek(syn::token::Bracket) {
+        syn::bracketed!(inner in input);
+    } else if input.peek(syn::token::Brace) {
+        syn::braced!(inner in input);
+    } else {
+        return Ok(None);
+    }
+    Ok(Some(inner))
+}
+
+fn skip_token(input: ParseStream) -> syn::Result<()> {
+    input.step(|cursor| {
+        cursor
+            .token_tree()
+            .map(|(_, next)| ((), next))
+            .ok_or_else(|| cursor.error("expected a token"))
     })
 }
 
-/// A file's code: its text with every comment, and every item
-/// `#[cfg(test)]` stands on, made spaces (lines kept), and the same with
-/// each string's and char's contents made spaces too (`bare`), so a search
-/// of `bare` finds only code and its brackets.
+/// A `.route(…)` call: its arguments, and whether it is called on a field.
+struct RouteCall {
+    args: Vec<Expr>,
+    on_a_field: bool,
+}
+
+impl RouteCall {
+    /// Whether this call, outside the route folders, is a route (see the
+    /// module's doc).
+    fn is_a_route(&self) -> bool {
+        let path_literal = matches!(
+            self.args.first(),
+            Some(Expr::Lit(syn::ExprLit {
+                lit: Lit::Str(_),
+                ..
+            }))
+        );
+        let calls_a_method = self.args.iter().any(|arg| {
+            let mut methods = Methods::default();
+            methods.visit_expr(arg);
+            !methods.found.is_empty()
+        });
+        path_literal || calls_a_method || (self.args.len() == 2 && !self.on_a_field)
+    }
+}
+
+/// A file's code, as `syn` reads it.
 struct Code {
-    text: String,
-    bare: String,
+    /// Its `.route(` calls, none of them under `#[cfg(test)]`.
+    calls: Vec<RouteCall>,
     /// The modules it declares under `#[cfg(test)]` in files of their own
-    /// (`mod tests;`).
-    test_modules: BTreeSet<String>,
-    /// It starts with `#![cfg(test)]`.
+    /// (`mod tests;`), each by its path of module names from the file.
+    test_modules: BTreeSet<Vec<String>>,
+    /// Its own inner attributes say `#![cfg(test)]`.
     whole_file_is_a_test: bool,
 }
 
 impl Code {
-    fn of(source: &str) -> Self {
-        let mut text = source.as_bytes().to_vec();
-        let mut bare = text.clone();
-        blank_comments_and_literals(source.as_bytes(), &mut text, &mut bare);
-        let mut code = Self {
-            text: String::new(),
-            bare: String::new(),
-            test_modules: BTreeSet::new(),
-            whole_file_is_a_test: false,
+    fn of(path: &Path, text: &str) -> Result<Self, String> {
+        let file = syn::parse_file(text)
+            .map_err(|e| format!("{} does not parse as Rust: {e}", path.display()))?;
+        let whole_file_is_a_test = is_cfg_test(&file.attrs);
+        let mut reader = Reader::default();
+        if !whole_file_is_a_test {
+            reader.visit_file(&file);
+        }
+        if let Some(error) = reader.error {
+            return Err(format!("{}: {error}", path.display()));
+        }
+        let test_modules = reader
+            .test_modules
+            .difference(&reader.other_modules)
+            .cloned()
+            .collect();
+        Ok(Self {
+            calls: reader.calls,
+            test_modules,
+            whole_file_is_a_test,
+        })
+    }
+}
+
+/// Whether `attrs` hold `#[cfg(test)]` (or `#![cfg(test)]`).
+fn is_cfg_test(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("cfg")
+            && attr
+                .parse_args::<syn::Ident>()
+                .is_ok_and(|ident| ident == "test")
+    })
+}
+
+/// Reads a file's `.route(` calls and module declarations, past what
+/// `#[cfg(test)]` stands on.
+#[derive(Default)]
+struct Reader {
+    calls: Vec<RouteCall>,
+    /// The inline modules the visit is in, `None` for one with a
+    /// `#[path]` (whose files are elsewhere).
+    modules: Vec<Option<String>>,
+    /// How many blocks (a function's body, a closure's) the visit is in.
+    blocks: usize,
+    test_modules: BTreeSet<Vec<String>>,
+    other_modules: BTreeSet<Vec<String>>,
+    error: Option<String>,
+}
+
+impl Reader {
+    /// The path of the module `name` declared where the visit is, if its
+    /// file can be told.
+    fn module_path(&self, name: &syn::Ident, attrs: &[Attribute]) -> Option<Vec<String>> {
+        if self.blocks > 0 || attrs.iter().any(|attr| attr.path().is_ident("path")) {
+            return None;
+        }
+        let mut path: Vec<String> = self.modules.iter().cloned().collect::<Option<_>>()?;
+        path.push(name.to_string());
+        Some(path)
+    }
+
+    /// Takes the `.route(` calls read from a macro's or an unparsed node's
+    /// tokens (by `route_calls_in`).
+    fn take_calls(&mut self, scanned: syn::Result<Vec<Vec<Expr>>>) {
+        let found = match scanned {
+            Ok(found) => found,
+            Err(error) => {
+                self.error.get_or_insert_with(|| {
+                    format!("a .route(...) call inside a macro cannot be read: {error}")
+                });
+                return;
+            }
         };
-        blank_test_items(&mut text, &mut bare, &mut code);
-        // Only ASCII bytes were written, over whole characters.
-        code.text = String::from_utf8_lossy(&text).into_owned();
-        code.bare = String::from_utf8_lossy(&bare).into_owned();
-        code
-    }
-
-    /// Each `.route(` call's arguments, as written and bare.
-    fn route_calls(&self, path: &Path) -> Result<Vec<(&str, &str)>, String> {
-        const CALL: &str = ".route(";
-        let mut found = Vec::new();
-        for (at, _) in self.bare.match_indices(CALL) {
-            let start = at + CALL.len();
-            let end = closing(self.bare.as_bytes(), start, b'(', b')')
-                .ok_or_else(|| format!("unterminated .route(...) call in {}", path.display()))?;
-            found.push((&self.text[start..end], &self.bare[start..end]));
-        }
-        Ok(found)
-    }
-}
-
-/// The index of the `close` that ends a group whose `open` is just before
-/// `start`, nested groups skipped.
-fn closing(bytes: &[u8], start: usize, open: u8, close: u8) -> Option<usize> {
-    let mut depth = 1usize;
-    for (at, &byte) in bytes.iter().enumerate().skip(start) {
-        if byte == open {
-            depth += 1;
-        } else if byte == close {
-            depth -= 1;
-            if depth == 0 {
-                return Some(at);
+        for args in found {
+            for arg in &args {
+                self.visit_expr(arg);
             }
-        }
-    }
-    None
-}
-
-/// Makes `range` of `bytes` spaces, its line ends kept.
-fn blank(bytes: &mut [u8], range: std::ops::Range<usize>) {
-    for byte in &mut bytes[range] {
-        if *byte != b'\n' {
-            *byte = b' ';
+            self.calls.push(RouteCall {
+                args,
+                on_a_field: false,
+            });
         }
     }
 }
 
-fn is_ident(byte: Option<&u8>) -> bool {
-    byte.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_' || !b.is_ascii())
-}
-
-/// Makes every comment of `source` spaces in `text` and `bare`, and every
-/// string's and char's contents spaces in `bare`.
-fn blank_comments_and_literals(source: &[u8], text: &mut [u8], bare: &mut [u8]) {
-    let mut at = 0;
-    while at < source.len() {
-        at = match source[at] {
-            b'/' if source.get(at + 1) == Some(&b'/') => {
-                let end = source[at..]
-                    .iter()
-                    .position(|b| *b == b'\n')
-                    .map_or(source.len(), |n| at + n);
-                blank(text, at..end);
-                blank(bare, at..end);
-                end
+/// The arguments of each `.route(…)` call in `input`'s tokens, at any
+/// depth. The arguments must be expressions.
+fn route_calls_in(input: ParseStream) -> syn::Result<Vec<Vec<Expr>>> {
+    let mut found = Vec::new();
+    while !input.is_empty() {
+        if input.peek(Token![.]) && input.peek2(syn::Ident) && input.peek3(syn::token::Paren) {
+            input.parse::<Token![.]>()?;
+            let name: syn::Ident = input.parse()?;
+            if name == "route" {
+                let inner;
+                syn::parenthesized!(inner in input);
+                let args = Punctuated::<Expr, Token![,]>::parse_terminated(&inner)?;
+                found.push(args.into_iter().collect());
             }
-            b'/' if source.get(at + 1) == Some(&b'*') => {
-                let end = block_comment_end(source, at);
-                blank(text, at..end);
-                blank(bare, at..end);
-                end
-            }
-            b'"' => {
-                let end = string_end(source, at + 1);
-                blank(bare, at + 1..end.saturating_sub(1).max(at + 1));
-                end
-            }
-            b'r' if raw_string_can_start(source, at) => match raw_string(source, at) {
-                Some((contents, end)) => {
-                    blank(bare, contents);
-                    end
-                }
-                None => at + 1,
-            },
-            b'\'' => match char_literal_end(source, at) {
-                Some(end) => {
-                    blank(bare, at + 1..end - 1);
-                    end
-                }
-                None => at + 1,
-            },
-            _ => at + 1,
-        };
+        } else if let Some(inner) = group(input)? {
+            found.extend(route_calls_in(&inner)?);
+        } else {
+            skip_token(input)?;
+        }
     }
+    Ok(found)
 }
 
-/// Where the block comment that starts at `at` ends, nested ones included.
-fn block_comment_end(source: &[u8], at: usize) -> usize {
-    let mut depth = 0usize;
-    let mut i = at;
-    while i < source.len() {
-        match (source[i], source.get(i + 1)) {
-            (b'/', Some(b'*')) => {
-                depth += 1;
-                i += 2;
-            }
-            (b'*', Some(b'/')) => {
-                depth -= 1;
-                i += 2;
-                if depth == 0 {
-                    return i;
+impl<'ast> Visit<'ast> for Reader {
+    fn visit_item(&mut self, item: &'ast Item) {
+        let test = is_cfg_test(item_attrs(item));
+        match item {
+            Item::Mod(module) if module.content.is_none() => {
+                if let Some(path) = self.module_path(&module.ident, &module.attrs) {
+                    if test {
+                        self.test_modules.insert(path);
+                    } else {
+                        self.other_modules.insert(path);
+                    }
                 }
             }
-            _ => i += 1,
-        }
-    }
-    source.len()
-}
-
-/// Where the string whose contents start at `start` ends: just after its
-/// closing quote.
-fn string_end(source: &[u8], start: usize) -> usize {
-    let mut i = start;
-    while i < source.len() {
-        match source[i] {
-            b'\\' => i += 2,
-            b'"' => return i + 1,
-            _ => i += 1,
-        }
-    }
-    source.len()
-}
-
-/// Whether the `r` at `at` is not inside a name (`br` aside).
-fn raw_string_can_start(source: &[u8], at: usize) -> bool {
-    let before = at.checked_sub(1).and_then(|i| source.get(i));
-    let byte_raw =
-        before == Some(&b'b') && !is_ident(at.checked_sub(2).and_then(|i| source.get(i)));
-    !is_ident(before) || byte_raw
-}
-
-/// The raw string that starts with the `r` at `at`, if one does: its
-/// contents and where it ends.
-fn raw_string(source: &[u8], at: usize) -> Option<(std::ops::Range<usize>, usize)> {
-    let hashes = source[at + 1..].iter().take_while(|b| **b == b'#').count();
-    let open = at + 1 + hashes;
-    if source.get(open) != Some(&b'"') {
-        return None;
-    }
-    let mut closer = vec![b'"'];
-    closer.extend(std::iter::repeat_n(b'#', hashes));
-    let close = source[open + 1..]
-        .windows(closer.len())
-        .position(|window| window == closer.as_slice())
-        .map_or(source.len(), |n| open + 1 + n);
-    Some((open + 1..close, (close + closer.len()).min(source.len())))
-}
-
-/// Where the char literal that starts with the `'` at `at` ends, just after
-/// its closing `'`; `None` for a lifetime.
-fn char_literal_end(source: &[u8], at: usize) -> Option<usize> {
-    if source.get(at + 1) == Some(&b'\\') {
-        let close = source[at + 3..].iter().position(|b| *b == b'\'')?;
-        return Some(at + 3 + close + 1);
-    }
-    let first = *source.get(at + 1)?;
-    let width = match first {
-        0x00..=0x7f => 1,
-        0xc0..=0xdf => 2,
-        0xe0..=0xef => 3,
-        _ => 4,
-    };
-    (source.get(at + 1 + width) == Some(&b'\'')).then_some(at + 2 + width)
-}
-
-/// Makes each item `#[cfg(test)]` stands on spaces in `text` and `bare`
-/// (`bare` has no comment or literal left to mislead the search), noting in
-/// `code` each module it declares in a file of its own, and whether the
-/// whole file is a test (`#![cfg(test)]`).
-fn blank_test_items(text: &mut [u8], bare: &mut [u8], code: &mut Code) {
-    let mut from = 0;
-    while let Some(found) = find(bare, b"#", from) {
-        let Some((inner, after)) = attribute(bare, found) else {
-            from = found + 1;
-            continue;
-        };
-        let is_cfg_test = squeezed(&bare[found..after]) == b"#[cfg(test)]";
-        if inner && squeezed(&bare[found..after]) == b"#![cfg(test)]" {
-            code.whole_file_is_a_test = true;
-            return;
-        }
-        if !is_cfg_test {
-            from = after;
-            continue;
-        }
-        let start = skip_attributes(bare, after);
-        let end = item_end(bare, start);
-        if let Some(name) = module_file(&bare[start..end]) {
-            code.test_modules.insert(name);
-        }
-        blank(text, found..end);
-        blank(bare, found..end);
-        from = end;
-    }
-}
-
-fn find(bytes: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    bytes
-        .get(from..)?
-        .windows(needle.len())
-        .position(|window| window == needle)
-        .map(|n| from + n)
-}
-
-/// The attribute that starts at the `#` at `at`, if one does: whether it
-/// is an inner one (`#!`), and where it ends.
-fn attribute(bare: &[u8], at: usize) -> Option<(bool, usize)> {
-    let mut i = at + 1;
-    let inner = bare.get(i) == Some(&b'!');
-    if inner {
-        i += 1;
-    }
-    while bare.get(i).is_some_and(u8::is_ascii_whitespace) {
-        i += 1;
-    }
-    if bare.get(i) != Some(&b'[') {
-        return None;
-    }
-    closing(bare, i + 1, b'[', b']').map(|close| (inner, close + 1))
-}
-
-/// `bytes` without their whitespace.
-fn squeezed(bytes: &[u8]) -> Vec<u8> {
-    bytes
-        .iter()
-        .copied()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect()
-}
-
-/// Past the whitespace and outer attributes from `at`.
-fn skip_attributes(bare: &[u8], mut at: usize) -> usize {
-    loop {
-        while bare.get(at).is_some_and(u8::is_ascii_whitespace) {
-            at += 1;
-        }
-        match attribute(bare, at) {
-            Some((false, after)) if bare.get(at) == Some(&b'#') => at = after,
-            _ => return at,
-        }
-    }
-}
-
-/// The words an item starts with (after its visibility): a module, a
-/// function, a `use`, a type, an impl and so on. Its braces are its own.
-const ITEM_KEYWORDS: [&str; 15] = [
-    "async",
-    "const",
-    "enum",
-    "extern",
-    "fn",
-    "impl",
-    "macro_rules",
-    "mod",
-    "static",
-    "struct",
-    "trait",
-    "type",
-    "union",
-    "unsafe",
-    "use",
-];
-
-/// Where what `#[cfg(test)]` stands on, from `start`, ends. An item ends
-/// after its first `;` outside brackets, or after the `}` that closes its
-/// first `{`. Anything else (a field, an argument, a statement, an arm)
-/// ends after a block it starts with, after its first `,` or `;` outside
-/// brackets, or before a closer it did not open: when unsure it takes
-/// less, so no code after it is lost.
-fn item_end(bare: &[u8], start: usize) -> usize {
-    let head = String::from_utf8_lossy(&bare[start..bare.len().min(start + 200)]);
-    let word: String = without_visibility(&head)
-        .chars()
-        .take_while(|c| c.is_alphanumeric() || *c == '_')
-        .collect();
-    if ITEM_KEYWORDS.contains(&word.as_str()) {
-        whole_item_end(bare, start)
-    } else {
-        part_end(bare, start)
-    }
-}
-
-fn whole_item_end(bare: &[u8], start: usize) -> usize {
-    let mut depth = 0usize;
-    for (at, &byte) in bare.iter().enumerate().skip(start) {
-        match byte {
-            b'(' | b'[' => depth += 1,
-            b')' | b']' => depth = depth.saturating_sub(1),
-            b';' if depth == 0 => return at + 1,
-            b'{' if depth == 0 => {
-                return closing(bare, at + 1, b'{', b'}').map_or(bare.len(), |close| close + 1);
+            _ if test => {}
+            Item::Mod(module) => {
+                let has_path = module.attrs.iter().any(|attr| attr.path().is_ident("path"));
+                self.modules
+                    .push((!has_path).then(|| module.ident.to_string()));
+                visit::visit_item(self, item);
+                self.modules.pop();
             }
-            _ => {}
+            Item::Verbatim(tokens) => self.take_calls(route_calls_in.parse2(tokens.clone())),
+            _ => visit::visit_item(self, item),
         }
     }
-    bare.len()
-}
 
-fn part_end(bare: &[u8], start: usize) -> usize {
-    if bare.get(start) == Some(&b'{') {
-        return closing(bare, start + 1, b'{', b'}').map_or(bare.len(), |close| close + 1);
-    }
-    let mut depth = 0usize;
-    for (at, &byte) in bare.iter().enumerate().skip(start) {
-        match byte {
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' if depth == 0 => return at,
-            b')' | b']' | b'}' => depth -= 1,
-            b',' | b';' if depth == 0 => return at + 1,
-            _ => {}
+    fn visit_impl_item(&mut self, item: &'ast ImplItem) {
+        match item {
+            ImplItem::Verbatim(tokens) => self.take_calls(route_calls_in.parse2(tokens.clone())),
+            _ if is_cfg_test(impl_item_attrs(item)) => {}
+            _ => visit::visit_impl_item(self, item),
         }
     }
-    bare.len()
+
+    fn visit_trait_item(&mut self, item: &'ast TraitItem) {
+        match item {
+            TraitItem::Verbatim(tokens) => self.take_calls(route_calls_in.parse2(tokens.clone())),
+            _ if is_cfg_test(trait_item_attrs(item)) => {}
+            _ => visit::visit_trait_item(self, item),
+        }
+    }
+
+    fn visit_block(&mut self, block: &'ast syn::Block) {
+        self.blocks += 1;
+        visit::visit_block(self, block);
+        self.blocks -= 1;
+    }
+
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        if !is_cfg_test(&local.attrs) {
+            visit::visit_local(self, local);
+        }
+    }
+
+    fn visit_stmt_macro(&mut self, stmt: &'ast syn::StmtMacro) {
+        if !is_cfg_test(&stmt.attrs) {
+            visit::visit_stmt_macro(self, stmt);
+        }
+    }
+
+    fn visit_expr(&mut self, expr: &'ast Expr) {
+        match expr {
+            Expr::Verbatim(tokens) => self.take_calls(route_calls_in.parse2(tokens.clone())),
+            _ if is_cfg_test(expr_attrs(expr)) => {}
+            _ => visit::visit_expr(self, expr),
+        }
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        if call.method == "route" {
+            self.calls.push(RouteCall {
+                args: call.args.iter().cloned().collect(),
+                on_a_field: matches!(call.receiver.as_ref(), Expr::Field(_)),
+            });
+        }
+        visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        self.take_calls(mac.parse_body_with(route_calls_in));
+    }
+
+    fn visit_field(&mut self, field: &'ast syn::Field) {
+        if !is_cfg_test(&field.attrs) {
+            visit::visit_field(self, field);
+        }
+    }
+
+    fn visit_field_value(&mut self, field: &'ast syn::FieldValue) {
+        if !is_cfg_test(&field.attrs) {
+            visit::visit_field_value(self, field);
+        }
+    }
+
+    fn visit_pat_type(&mut self, argument: &'ast syn::PatType) {
+        if !is_cfg_test(&argument.attrs) {
+            visit::visit_pat_type(self, argument);
+        }
+    }
+
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        if !is_cfg_test(&arm.attrs) {
+            visit::visit_arm(self, arm);
+        }
+    }
+
+    fn visit_variant(&mut self, variant: &'ast syn::Variant) {
+        if !is_cfg_test(&variant.attrs) {
+            visit::visit_variant(self, variant);
+        }
+    }
 }
 
-/// `text` from its first word on, past a visibility (`pub`, `pub(…)`).
-fn without_visibility(text: &str) -> &str {
-    let rest = text.trim_start();
-    let Some(after) = rest.strip_prefix("pub") else {
-        return rest;
-    };
-    if after.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
-        // A name that starts with `pub`.
-        return rest;
+fn item_attrs(item: &Item) -> &[Attribute] {
+    match item {
+        Item::Const(item) => &item.attrs,
+        Item::Enum(item) => &item.attrs,
+        Item::ExternCrate(item) => &item.attrs,
+        Item::Fn(item) => &item.attrs,
+        Item::ForeignMod(item) => &item.attrs,
+        Item::Impl(item) => &item.attrs,
+        Item::Macro(item) => &item.attrs,
+        Item::Mod(item) => &item.attrs,
+        Item::Static(item) => &item.attrs,
+        Item::Struct(item) => &item.attrs,
+        Item::Trait(item) => &item.attrs,
+        Item::TraitAlias(item) => &item.attrs,
+        Item::Type(item) => &item.attrs,
+        Item::Union(item) => &item.attrs,
+        Item::Use(item) => &item.attrs,
+        _ => &[],
     }
-    let after = after.trim_start();
-    if after.starts_with('(') {
-        return after
-            .find(')')
-            .map_or(after, |close| after[close + 1..].trim_start());
-    }
-    after
 }
 
-/// The module's name when `item` is `mod <name>;` (after a visibility, if
-/// it has one): a module in a file of its own.
-fn module_file(item: &[u8]) -> Option<String> {
-    let item = String::from_utf8_lossy(item);
-    let name = without_visibility(&item)
-        .strip_prefix("mod")?
-        .trim_end()
-        .strip_suffix(';')?
-        .trim();
-    let is_name = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
-    is_name.then(|| name.to_owned())
+fn impl_item_attrs(item: &ImplItem) -> &[Attribute] {
+    match item {
+        ImplItem::Const(item) => &item.attrs,
+        ImplItem::Fn(item) => &item.attrs,
+        ImplItem::Type(item) => &item.attrs,
+        ImplItem::Macro(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
+fn trait_item_attrs(item: &TraitItem) -> &[Attribute] {
+    match item {
+        TraitItem::Const(item) => &item.attrs,
+        TraitItem::Fn(item) => &item.attrs,
+        TraitItem::Type(item) => &item.attrs,
+        TraitItem::Macro(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
+/// An expression's own attributes: `#[cfg(test)]` on a statement that is
+/// an expression (`for`, a block, a call) stands here.
+fn expr_attrs(expr: &Expr) -> &[Attribute] {
+    match expr {
+        Expr::Array(e) => &e.attrs,
+        Expr::Assign(e) => &e.attrs,
+        Expr::Async(e) => &e.attrs,
+        Expr::Await(e) => &e.attrs,
+        Expr::Binary(e) => &e.attrs,
+        Expr::Block(e) => &e.attrs,
+        Expr::Break(e) => &e.attrs,
+        Expr::Call(e) => &e.attrs,
+        Expr::Cast(e) => &e.attrs,
+        Expr::Closure(e) => &e.attrs,
+        Expr::Const(e) => &e.attrs,
+        Expr::Continue(e) => &e.attrs,
+        Expr::Field(e) => &e.attrs,
+        Expr::ForLoop(e) => &e.attrs,
+        Expr::Group(e) => &e.attrs,
+        Expr::If(e) => &e.attrs,
+        Expr::Index(e) => &e.attrs,
+        Expr::Infer(e) => &e.attrs,
+        Expr::Let(e) => &e.attrs,
+        Expr::Lit(e) => &e.attrs,
+        Expr::Loop(e) => &e.attrs,
+        Expr::Macro(e) => &e.attrs,
+        Expr::Match(e) => &e.attrs,
+        Expr::MethodCall(e) => &e.attrs,
+        Expr::Paren(e) => &e.attrs,
+        Expr::Path(e) => &e.attrs,
+        Expr::Range(e) => &e.attrs,
+        Expr::RawAddr(e) => &e.attrs,
+        Expr::Reference(e) => &e.attrs,
+        Expr::Repeat(e) => &e.attrs,
+        Expr::Return(e) => &e.attrs,
+        Expr::Struct(e) => &e.attrs,
+        Expr::Try(e) => &e.attrs,
+        Expr::TryBlock(e) => &e.attrs,
+        Expr::Tuple(e) => &e.attrs,
+        Expr::Unary(e) => &e.attrs,
+        Expr::Unsafe(e) => &e.attrs,
+        Expr::While(e) => &e.attrs,
+        Expr::Yield(e) => &e.attrs,
+        _ => &[],
+    }
 }
 
 #[cfg(test)]
@@ -583,17 +631,38 @@ mod tests {
     }
 
     const API: &str = "crates/server/src/api";
+    const ONE: &str = r#"pub fn one() -> Router { Router::new().route("/v1/one", get(one)) }"#;
+
+    /// Reads `source` as a route file and as a file outside the route
+    /// folders: the routes it declares, and whether it is refused.
+    fn in_and_out(source: &str) -> (Result<Vec<(String, String)>, String>, bool) {
+        let inside = read(&[("crates/server/src/api/x.rs", source)], &[API]);
+        let outside = read(
+            &[
+                ("crates/server/src/api/one.rs", ONE),
+                ("crates/feature/src/x.rs", source),
+            ],
+            &[API],
+        );
+        let refused = outside
+            .as_ref()
+            .err()
+            .is_some_and(|error| error.contains("crates/feature/src/x.rs declares a route"));
+        (inside, refused)
+    }
 
     /// `budget(` and `target(` end in `get(`: a method is a call of its own
     /// name only, wherever it falls in the route's call.
     #[test]
     fn a_route_method_is_read_only_as_a_whole_word() {
         let source = r#"
-            Router::new()
-                .route("/v1/budget", post(budget(limits)))
-                .route("/v1/target", put(retarget(runs)).delete(drop_target))
-                .route("/v1/runs", post(target(runs)).get(list_runs))
-                .route("/v1/plain", axum::routing::get(read))
+            pub fn routes() -> Router {
+                Router::new()
+                    .route("/v1/budget", post(budget(limits)))
+                    .route("/v1/target", put(retarget(runs)).delete(drop_target))
+                    .route("/v1/runs", post(target(runs)).get(list_runs))
+                    .route("/v1/plain", axum::routing::get(read))
+            }
         "#;
         assert_eq!(
             read(&[("crates/server/src/api/runs.rs", source)], &[API]),
@@ -615,7 +684,7 @@ mod tests {
             /// Serves `.route("/v1/item", get(doc))`.
             pub fn routes() -> Router {
                 // .route("/v1/line", get(old))
-                /* .route("/v1/block", get(old)) /* nested */ .route("/v1/after", get(old)) */
+                /* .route("/v1/block", get(old)) */
                 Router::new().route("/v1/real", get(real)) // .route("/v1/tail", get(x))
             }
         "#;
@@ -625,16 +694,34 @@ mod tests {
         );
     }
 
+    /// A block comment inside a block comment does not end it.
+    #[test]
+    fn a_route_in_a_nested_block_comment_is_no_route() {
+        let source = r#"
+            pub fn routes() -> Router {
+                /* outer /* inner */ .route("/v1/after", get(old)) */
+                Router::new().route("/v1/real", get(real))
+            }
+        "#;
+        assert_eq!(
+            in_and_out(source),
+            (Ok(pairs(&[("/v1/real", "GET")])), true)
+        );
+        let only_comment = r#"
+            /* /* inner */ Router::new().route("/v1/after", get(old)) */
+            pub fn f() {}
+        "#;
+        assert!(!in_and_out(only_comment).1);
+    }
+
     #[test]
     fn a_comment_or_a_route_inside_a_literal_is_not_read_as_one() {
         // `//` in a string starts no comment, a `.route(` inside a string
-        // or a raw string is text, and a quote or a bracket in a char
-        // literal opens nothing.
+        // is text, and a quote or a bracket in a char literal opens nothing.
         let source = concat!(
             "pub fn routes() -> Router {\n",
             "    let url = \"http://example.invalid/x\"; let quote = '\"'; let open = '(';\n",
             "    let said = \".route(\\\"/v1/said\\\", get(x))\";\n",
-            "    let raw = r#\"a \".route(\" in a raw string\"#;\n",
             "    let life: &'static str = \"\";\n",
             "    Router::new().route(\"/v1/real\", post(real))\n",
             "}\n",
@@ -643,6 +730,36 @@ mod tests {
             read(&[("crates/server/src/api/a.rs", source)], &[API]),
             Ok(pairs(&[("/v1/real", "POST")]))
         );
+    }
+
+    /// A raw string, a raw byte string or a raw C string holding `.route(`,
+    /// and `"#` inside a `##` one, is text.
+    #[test]
+    fn a_route_inside_a_raw_string_is_no_route() {
+        let source = concat!(
+            "pub fn routes() -> Router {\n",
+            "    let raw = r##\"a \"# .route(\"/v1/raw\", get(x)) in a raw string\"##;\n",
+            "    let bytes = br#\".route(\"/v1/bytes\", get(x))\"#;\n",
+            "    Router::new().route(\"/v1/real\", post(real))\n",
+            "}\n",
+        );
+        assert_eq!(
+            in_and_out(source),
+            (Ok(pairs(&[("/v1/real", "POST")])), true)
+        );
+        let quiet = "pub fn f() { let raw = r#\".route(\"/v1/raw\", get(x))\"#; }";
+        assert!(!in_and_out(quiet).1);
+    }
+
+    #[test]
+    fn a_route_inside_a_raw_c_string_is_no_route() {
+        let source = concat!(
+            "pub fn routes() -> Router {\n",
+            "    let c = cr#\"\".route(\"/v1/inside\", get(x))\"#;\n",
+            "    Router::new().route(\"/v1/i\", get(i))\n",
+            "}\n",
+        );
+        assert_eq!(in_and_out(source), (Ok(pairs(&[("/v1/i", "GET")])), true));
     }
 
     #[test]
@@ -668,7 +785,7 @@ mod tests {
                 Router::new().route("/v1/helper", get(x))
             }
         "#;
-        let in_tests = r#"Router::new().route("/v1/file", get(x))"#;
+        let in_tests = r#"pub fn f() -> Router { Router::new().route("/v1/file", get(x)) }"#;
         let whole = "#![cfg(test)]\nfn f() { Router::new().route(\"/v1/whole\", get(x)); }";
         assert_eq!(
             read(
@@ -680,6 +797,62 @@ mod tests {
                 &[API]
             ),
             Ok(pairs(&[("/v1/real", "GET")]))
+        );
+    }
+
+    /// The review's first probe: `#![cfg(test)]` inside a module makes only
+    /// that module a test, never the whole file.
+    #[test]
+    fn a_test_module_s_inner_cfg_test_hides_only_that_module() {
+        let source = r#"
+            pub fn r() -> Router { Router::new().route("/v1/a", get(a)) }
+            mod tests {
+                #![cfg(test)]
+                fn t() -> Router { Router::new().route("/v1/test", get(t)) }
+            }
+        "#;
+        assert_eq!(in_and_out(source), (Ok(pairs(&[("/v1/a", "GET")])), true));
+    }
+
+    /// The review's second probe: a test-only macro item, or a test-only
+    /// statement that ends in a block, takes nothing after it.
+    #[test]
+    fn a_test_only_macro_item_or_block_statement_hides_nothing_after_it() {
+        let macro_item = r#"
+            #[cfg(test)]
+            thread_local! { static X: u8 = 0; }
+            pub fn r() -> Router { Router::new().route("/v1/b", get(b)) }
+        "#;
+        assert_eq!(
+            in_and_out(macro_item),
+            (Ok(pairs(&[("/v1/b", "GET")])), true)
+        );
+        let block_statement = r#"
+            pub fn r(r: Router) -> Router {
+                #[cfg(test)]
+                for p in probes() { p.arm(); }
+                let r = r.route("/v1/c", get(c));
+                r
+            }
+        "#;
+        assert_eq!(
+            in_and_out(block_statement),
+            (Ok(pairs(&[("/v1/c", "GET")])), true)
+        );
+    }
+
+    #[test]
+    fn a_test_only_impl_hides_nothing_after_it() {
+        let source = r#"
+            #[cfg(test)]
+            impl State {
+                fn probe() -> Router { Router::new().route("/v1/probe", get(p)) }
+            }
+            pub fn r() -> Router { Router::new().route("/v1/after", get(a)) }
+        "#;
+        assert_eq!(
+            in_and_out(source),
+            (Ok(pairs(&[("/v1/after", "GET")])), true)
         );
     }
 
@@ -736,14 +909,70 @@ mod tests {
         );
     }
 
+    /// A `#[cfg(test)] mod tests;` inside an inline module names that
+    /// module's `tests`, never the file's own.
     #[test]
-    fn the_routes_are_read_from_every_route_folder() {
-        let one = r#"Router::new().route("/v1/one", get(one))"#;
-        let two = r#"Router::new().route("/v1/two", delete(two))"#;
+    fn a_nested_test_module_names_its_own_file() {
+        let source = r#"
+            mod tests;
+            mod inner {
+                #[cfg(test)]
+                mod tests;
+            }
+        "#;
+        let tests = r#"pub fn r() -> Router { Router::new().route("/v1/tests", get(t)) }"#;
         assert_eq!(
             read(
                 &[
-                    ("crates/server/src/api/one.rs", one),
+                    ("crates/server/src/api/mod.rs", source),
+                    ("crates/server/src/api/tests.rs", tests),
+                    ("crates/server/src/api/inner/tests.rs", ONE),
+                ],
+                &[API]
+            ),
+            Ok(pairs(&[("/v1/tests", "GET")]))
+        );
+    }
+
+    /// A route call inside a macro's body is read; one that cannot be read
+    /// is refused, naming its file.
+    #[test]
+    fn a_route_inside_a_macro_is_read() {
+        let source = r#"
+            pub fn r() -> Vec<Router> { vec![Router::new().route("/v1/m", get(m))] }
+        "#;
+        assert_eq!(in_and_out(source), (Ok(pairs(&[("/v1/m", "GET")])), true));
+        let unreadable = r#"
+            macro_rules! routes { ($p:expr) => { Router::new().route($p, get(x)) } }
+            pub fn r() -> Router { Router::new().route("/v1/real", get(real)) }
+        "#;
+        let error = read(&[("crates/server/src/api/x.rs", unreadable)], &[API])
+            .err()
+            .unwrap_or_default();
+        assert!(error.contains("crates/server/src/api/x.rs"), "{error}");
+    }
+
+    #[test]
+    fn a_file_that_does_not_parse_is_refused() {
+        let error = read(
+            &[
+                ("crates/server/src/api/one.rs", ONE),
+                ("crates/feature/src/broken.rs", "pub fn f( {"),
+            ],
+            &[API],
+        )
+        .err()
+        .unwrap_or_default();
+        assert!(error.contains("crates/feature/src/broken.rs"), "{error}");
+    }
+
+    #[test]
+    fn the_routes_are_read_from_every_route_folder() {
+        let two = r#"pub fn two() -> Router { Router::new().route("/v1/two", delete(two)) }"#;
+        assert_eq!(
+            read(
+                &[
+                    ("crates/server/src/api/one.rs", ONE),
                     ("crates/feature/src/api/two.rs", two),
                 ],
                 &[API, "crates/feature/src/api"]
@@ -754,10 +983,9 @@ mod tests {
 
     #[test]
     fn a_folder_inside_a_route_folder_is_refused() {
-        let one = r#"Router::new().route("/v1/one", get(one))"#;
         let error = read(
             &[
-                ("crates/server/src/api/one.rs", one),
+                ("crates/server/src/api/one.rs", ONE),
                 ("crates/server/src/api/more/two.rs", "pub fn two() {}"),
             ],
             &[API],
@@ -774,7 +1002,7 @@ mod tests {
             read(
                 &[
                     ("crates/server/src/api/mod.rs", declared),
-                    ("crates/server/src/api/tests/flows.rs", one),
+                    ("crates/server/src/api/tests/flows.rs", ONE),
                 ],
                 &[API]
             ),
@@ -784,12 +1012,11 @@ mod tests {
 
     #[test]
     fn a_route_outside_the_route_folders_is_refused() {
-        let one = r#"Router::new().route("/v1/one", get(one))"#;
         let moved =
             r#"pub fn routes() -> Router { Router::new().route("/v1/moved", post(moved)) }"#;
         let error = read(
             &[
-                ("crates/server/src/api/one.rs", one),
+                ("crates/server/src/api/one.rs", ONE),
                 ("crates/feature/src/api.rs", moved),
             ],
             &[API],
@@ -801,37 +1028,34 @@ mod tests {
             "{error}"
         );
         // A path that is not a string literal is a route too.
-        let by_name = "Router::new().route(MOVED, get(moved))";
-        let error = read(
-            &[
-                ("crates/server/src/api/one.rs", one),
-                ("crates/feature/src/lib.rs", by_name),
-            ],
-            &[API],
-        )
-        .err()
-        .unwrap_or_default();
-        assert!(
-            error.contains("crates/feature/src/lib.rs declares a route"),
-            "{error}"
-        );
+        let by_name = "pub fn r() -> Router { Router::new().route(MOVED, get(moved)) }";
+        assert!(in_and_out(by_name).1);
+        // And so is a route whose path and method router are both named.
+        let both_named =
+            "pub fn r(path: &str, mr: MethodRouter) -> Router { Router::new().route(path, mr) }";
+        assert!(in_and_out(both_named).1);
+        let from_a_router = "pub fn r(router: Router) -> Router { router.route(path, mr) }";
+        assert!(in_and_out(from_a_router).1);
     }
 
+    /// A method of another type named `route`: no argument, one, or two
+    /// called on a field (`services.feature_routes.route(action, cx)`).
     #[test]
     fn a_method_named_route_or_a_test_s_route_outside_is_no_route() {
-        let one = r#"Router::new().route("/v1/one", get(one))"#;
         let others = r#"
             fn pick(&self) { self.inner.route(); services.feature_routes.route(action, cx); }
+            fn one(&self) { self.shared.route().clone(); remote.route().await; }
             // .route("/v1/commented", get(x))
             #[cfg(test)]
             mod tests {
                 fn server() -> Router { Router::new().route("/ok", get(ok)) }
             }
         "#;
+        assert!(!in_and_out(others).1);
         assert_eq!(
             read(
                 &[
-                    ("crates/server/src/api/one.rs", one),
+                    ("crates/server/src/api/one.rs", ONE),
                     ("crates/feature/src/relay.rs", others),
                 ],
                 &[API]
