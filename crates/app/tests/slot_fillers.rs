@@ -10,7 +10,9 @@ mod common;
 use common::ui::open_shell;
 use gpui_kit::{AppContext as _, TestAppContext};
 use helmsmith_app::model::ShellModel;
-use helmsmith_app::registry::{ALERT_ACTIONS, ALERT_LINES, MONITOR_ACTIONS, MONITOR_LINES};
+use helmsmith_app::registry::{
+    ALERT_ACTIONS, ALERT_LINES, MONITOR_ACTIONS, MONITOR_LINES, RECORD_PANE_ACTIONS,
+};
 
 #[gpui_kit::test]
 fn operations_fills_the_alerts_view_s_four_slots(cx: &mut TestAppContext) {
@@ -20,6 +22,15 @@ fn operations_fills_the_alerts_view_s_four_slots(cx: &mut TestAppContext) {
             .map(|slot| shell.registry().slot(slot).len())
     });
     assert_eq!(filled, [1, 1, 1, 1]);
+}
+
+#[gpui_kit::test]
+fn operations_fills_the_record_pane_s_actions(cx: &mut TestAppContext) {
+    let (_, shell) = open_shell(cx, ShellModel::default());
+    let filled = shell.read_with(cx, |shell, _| {
+        shell.registry().slot(RECORD_PANE_ACTIONS).len()
+    });
+    assert_eq!(filled, 1);
 }
 
 #[gpui_kit::test]
