@@ -116,7 +116,6 @@ use crate::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RailTool
 use crate::views::settings::SettingsPane;
 use crate::views::status_bar::status_bar;
 use crate::views::title_bar::title_bar;
-use crate::views::tool_view::ToolView;
 
 gpui_kit::actions!(
     smithagents_shell,
@@ -1661,14 +1660,6 @@ impl Shell {
                 .and_then(|existing| existing(id, cx))
         })
     }
-
-    /// [`Shell::tool_pane`] as the plugins' view; kept only until the tests
-    /// take it through their own helper.
-    pub fn tool_view(&self, id: &str, cx: &App) -> Option<Entity<ToolView>> {
-        self.tool_pane(id, cx)
-            .and_then(|view| view.downcast::<ToolView>().ok())
-    }
-
     fn show_bottom_tool(&mut self, id: &str, window: &mut Window, cx: &mut App) {
         if !self.bottom_has_focus(window, cx) {
             self.focus_before_bottom = window.focused(cx).map(|focus| focus.downgrade());
