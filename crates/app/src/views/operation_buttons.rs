@@ -16,6 +16,8 @@
 //! place, which focuses it before the sheet opens, so the keyboard comes
 //! back to it when the sheet closes.
 
+pub(crate) mod alerts;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 
