@@ -63,17 +63,21 @@ use helmsmith_protocol::secrets::{
 use helmsmith_protocol::sign_ins::{
     SignInAgentsRequest, SignInCheckRequest, SignInSettingsRequest, SignInsOverview,
 };
-use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
+mod routes;
+
 const WIRE_SCHEMA_REL: &str = "crates/core/wire-schema.json";
 const WIRE_TS_REL: &str = "web/src/generated/wire.ts";
 const WIRE_GOLDEN_REL: &str = "crates/server/tests/fixtures/wire_golden.json";
-/// The daemon's route files: every route of the API is declared in one of
-/// the `.rs` files of this folder (its `tests.rs` excepted).
-const API_DIR_REL: &str = "crates/server/src/api";
+/// The route folders: every route of the daemon's API is declared in a
+/// `.rs` file directly in one of them.
+const ROUTE_DIRS: [&str; 1] = ["crates/server/src/api"];
+/// The folders searched for `.rs` files: every crate of the Cargo workspace
+/// is in one. A route declared outside the route folders is refused.
+const SEARCHED_DIRS: [&str; 3] = ["crates", "plugins", "tools"];
 
 /// The repository's folder: the nearest folder above `start` that holds
 /// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
@@ -88,12 +92,6 @@ pub fn repo_root(start: &Path) -> Option<PathBuf> {
                     .is_ok_and(|text| text.contains("[workspace]"))
         })
         .map(Path::to_path_buf)
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-struct RouteSpec {
-    path: String,
-    method: String,
 }
 
 #[derive(Debug, Clone)]
@@ -158,90 +156,6 @@ fn schema_entry<T: schemars::JsonSchema>() -> Result<Value, String> {
     serde_json::to_value(schema)
         .map(canonicalize)
         .map_err(|e| format!("failed to serialize schema: {e}"))
-}
-
-/// Whether `text` calls `name`: `name(` that is not the end of a longer
-/// name (`budget(` and `target(` call no `get`).
-fn calls(text: &str, name: &str) -> bool {
-    let call = format!("{name}(");
-    text.match_indices(&call).any(|(at, _)| {
-        !matches!(
-            text[..at].chars().next_back(),
-            Some(c) if c.is_alphanumeric() || c == '_'
-        )
-    })
-}
-
-fn extract_routes(api_mod_source: &str) -> Result<Vec<RouteSpec>, String> {
-    let bytes = api_mod_source.as_bytes();
-    let mut routes = Vec::new();
-    let mut pos = 0usize;
-
-    while let Some(rel) = api_mod_source[pos..].find(".route(") {
-        let call_start = pos + rel + ".route(".len();
-        let mut depth = 1usize;
-        let mut i = call_start;
-        let mut in_str = false;
-        let mut escaped = false;
-
-        while i < bytes.len() && depth > 0 {
-            let b = bytes[i];
-            if in_str {
-                if escaped {
-                    escaped = false;
-                } else if b == b'\\' {
-                    escaped = true;
-                } else if b == b'"' {
-                    in_str = false;
-                }
-            } else {
-                match b {
-                    b'"' => in_str = true,
-                    b'(' => depth += 1,
-                    b')' => depth -= 1,
-                    _ => {}
-                }
-            }
-            i += 1;
-        }
-        if depth != 0 {
-            return Err("unterminated .route(...) call in crates/server/src/api".to_owned());
-        }
-
-        let call_body = &api_mod_source[call_start..i - 1];
-        let first_quote = call_body
-            .find('"')
-            .ok_or_else(|| format!("missing path literal in .route({call_body})"))?;
-        let after_first = &call_body[first_quote + 1..];
-        let end_quote = after_first
-            .find('"')
-            .ok_or_else(|| format!("unterminated path literal in .route({call_body})"))?;
-        let path = after_first[..end_quote].to_owned();
-        let rest = &after_first[end_quote + 1..];
-
-        for (name, method) in [
-            ("get", "GET"),
-            ("post", "POST"),
-            ("patch", "PATCH"),
-            ("put", "PUT"),
-            ("delete", "DELETE"),
-        ] {
-            if calls(rest, name) {
-                routes.push(RouteSpec {
-                    path: path.clone(),
-                    method: method.to_owned(),
-                });
-            }
-        }
-        pos = i;
-    }
-
-    if routes.is_empty() {
-        return Err("no routes parsed from crates/server/src/api".to_owned());
-    }
-    routes.sort();
-    routes.dedup();
-    Ok(routes)
 }
 
 /// Builds the array of `(name, schema)` pairs from the type names, so each
@@ -417,37 +331,53 @@ fn collect_schemas() -> Result<BTreeMap<String, Value>, String> {
     Ok(schemas)
 }
 
-/// The source of every route file of the daemon, one after another in the
-/// order of their names: what [`extract_routes`] reads.
-fn route_files_source(root: &Path) -> Result<String, String> {
-    let dir = root.join(API_DIR_REL);
-    let entries =
-        fs::read_dir(&dir).map_err(|e| format!("failed to read {}: {e}", dir.display()))?;
+/// Every `.rs` file under the searched folders, each with its path from
+/// `root` and its text; a crate's integration tests (the `tests` folder
+/// beside its `Cargo.toml`), build output and hidden folders left out.
+fn searched_files(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let mut files = Vec::new();
+    for dir in SEARCHED_DIRS {
+        collect_rust_files(root, Path::new(dir), &mut files)?;
+    }
+    Ok(files)
+}
+
+fn collect_rust_files(
+    root: &Path,
+    dir: &Path,
+    files: &mut Vec<(PathBuf, String)>,
+) -> Result<(), String> {
+    let full = root.join(dir);
+    let entries =
+        fs::read_dir(&full).map_err(|e| format!("failed to read {}: {e}", full.display()))?;
+    let is_crate = full.join("Cargo.toml").is_file();
     for entry in entries {
-        let path = entry
-            .map_err(|e| format!("failed to read {}: {e}", dir.display()))?
-            .path();
-        let is_routes = path.extension().is_some_and(|e| e == "rs")
-            && path.file_name().is_some_and(|n| n != "tests.rs");
-        if is_routes {
-            files.push(path);
+        let entry = entry.map_err(|e| format!("failed to read {}: {e}", full.display()))?;
+        let name = entry.file_name();
+        let path = dir.join(&name);
+        let kind = entry
+            .file_type()
+            .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+        let name = name.to_string_lossy();
+        if kind.is_dir() {
+            let left_out = name.starts_with('.')
+                || name == "target"
+                || name == "node_modules"
+                || (is_crate && name == "tests");
+            if !left_out {
+                collect_rust_files(root, &path, files)?;
+            }
+        } else if kind.is_file() && name.ends_with(".rs") {
+            let text = fs::read_to_string(root.join(&path))
+                .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+            files.push((path, text));
         }
     }
-    files.sort();
-    let mut source = String::new();
-    for path in files {
-        let text = fs::read_to_string(&path)
-            .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-        source.push_str(&text);
-        source.push('\n');
-    }
-    Ok(source)
+    Ok(())
 }
 
 fn build_wire_schema(root: &Path) -> Result<String, String> {
-    let api_source = route_files_source(root)?;
-    let routes = extract_routes(&api_source)?;
+    let routes = routes::routes_of(&searched_files(root)?, &ROUTE_DIRS)?;
     let schemas = collect_schemas()?;
 
     let doc = canonicalize(serde_json::json!({
@@ -1143,32 +1073,42 @@ mod tests {
         );
     }
 
-    /// `budget(` and `target(` end in `get(`: a method is a call of its own
-    /// name only, wherever it falls in the route's call.
+    /// Every route of this repository is in a route folder, and the
+    /// daemon's own are read.
     #[test]
-    fn a_route_method_is_read_only_as_a_whole_word() {
-        let source = r#"
-            Router::new()
-                .route("/v1/budget", post(budget(limits)))
-                .route("/v1/target", put(retarget(runs)).delete(drop_target))
-                .route("/v1/runs", post(target(runs)).get(list_runs))
-                .route("/v1/plain", axum::routing::get(read))
-        "#;
-        let routes = extract_routes(source).unwrap();
-        let read: Vec<(&str, &str)> = routes
+    fn this_repository_s_routes_are_read_from_its_route_folders() {
+        let root = workspace_root();
+        let files = searched_files(&root).unwrap();
+        assert!(
+            files
+                .iter()
+                .any(|(path, _)| path == Path::new("crates/server/src/api/mod.rs")),
+            "the search found the route folder's files"
+        );
+        // Their test servers declare routes of their own.
+        let integration_test = |path: &Path| {
+            path.ancestors().any(|dir| {
+                dir.file_name().is_some_and(|name| name == "tests")
+                    && dir
+                        .parent()
+                        .is_some_and(|krate| root.join(krate).join("Cargo.toml").is_file())
+            })
+        };
+        let searched_tests: Vec<&PathBuf> = files
             .iter()
-            .map(|r| (r.path.as_str(), r.method.as_str()))
+            .map(|(path, _)| path)
+            .filter(|path| integration_test(path))
             .collect();
-        assert_eq!(
-            read,
-            [
-                ("/v1/budget", "POST"),
-                ("/v1/plain", "GET"),
-                ("/v1/runs", "GET"),
-                ("/v1/runs", "POST"),
-                ("/v1/target", "DELETE"),
-                ("/v1/target", "PUT"),
-            ]
+        assert!(
+            searched_tests.is_empty(),
+            "a crate's integration tests are not searched: {searched_tests:?}"
+        );
+        let routes = routes::routes_of(&files, &ROUTE_DIRS).unwrap();
+        assert!(
+            routes
+                .iter()
+                .any(|route| route.path == "/v1/health" && route.method == "GET"),
+            "{routes:?}"
         );
     }
 
