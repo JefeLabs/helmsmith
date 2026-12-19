@@ -10,9 +10,9 @@ use helmsmith_plugin_protocol::{Item, Manifest, SyncPage};
 use helmsmith_protocol::ids::AlertId;
 use helmsmith_protocol::monitor::{
     Alert, AlertLevel, AlertRecord, AlertState, Compare, Monitor, MonitorKind, MonitorOrigin,
-    MonitorState, MonitorTarget,
+    MonitorState, MonitorTarget, Watched,
 };
-use helmsmith_server::monitors::{evaluate, is_stale, resolve, Change, Evaluation, Watched};
+use helmsmith_server::monitors::{evaluate, is_stale, resolve, Change, Evaluation};
 use helmsmith_server::store::{Phase, Store, StoreError, StoredAlert};
 use monitors_support::{item, manifest, time, watched, AT};
 use serde_json::{json, Value};

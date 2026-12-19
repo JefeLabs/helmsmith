@@ -10,7 +10,8 @@ use std::sync::{Mutex, PoisonError};
 
 use chrono::{DateTime, Utc};
 use helmsmith_plugin_protocol::{Item, Manifest};
-use helmsmith_server::monitors::{Declared, Sources, Watched};
+use helmsmith_protocol::monitor::{Declared, Watched};
+use helmsmith_server::monitors::Sources;
 use helmsmith_server::plugins::WallClock;
 use serde_json::Value;
 

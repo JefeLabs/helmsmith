@@ -10,7 +10,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::intent::AgentDefaults;
-use helmsmith_protocol::monitor::Monitor;
+use helmsmith_protocol::monitor::{Declared, Monitor, Watched};
 use helmsmith_protocol::prompt_operation::{
     CallPreview, CallStarter, CallTarget, CapSetting, MonitorFollowUp, NewPromptOperation, OnAlert,
     OperationCall, OperationCallRequest, OperationCallsQuery, OperationOutcome, PromptOperation,
@@ -27,7 +27,7 @@ use super::rules::{
 use super::{runner, OperationError, NOT_FOUND, STOPPED_BEFORE_INTENT, STOPPED_BEFORE_START};
 use crate::events::EventBus;
 use crate::intents::IntentService;
-use crate::monitors::{Declared, MonitorError, MonitorService, Watched};
+use crate::monitors::{MonitorError, MonitorService};
 use crate::paths::Paths;
 use crate::plugins::PluginManager;
 use crate::programs::{not_shown_to_polish, polishes};

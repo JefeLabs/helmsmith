@@ -23,14 +23,14 @@ use helmsmith_plugin_protocol::{
 use helmsmith_protocol::ids::AlertId;
 use helmsmith_protocol::monitor::{
     Alert, AlertLevel, AlertRecord, AlertState, Compare, Monitor, MonitorKind, MonitorState,
-    MonitorTarget,
+    MonitorTarget, Watched,
 };
 use helmsmith_protocol::plugin::ResourceItem;
 use helmsmith_protocol::text::line;
 use serde_json::{Number, Value};
 
 use super::{
-    resolve, Resolved, Watched, WatchedFilter, MAX_EACH_ALERTS, NO_DATA_INTERVALS, NO_DATA_MIN_SECS,
+    resolve, Resolved, WatchedFilter, MAX_EACH_ALERTS, NO_DATA_INTERVALS, NO_DATA_MIN_SECS,
 };
 use crate::store::{ItemsQuery, Phase, Store, StoreError, StoredAlert};
 

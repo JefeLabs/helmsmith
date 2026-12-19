@@ -56,6 +56,7 @@ use helmsmith_plugin_protocol::{
 };
 use helmsmith_protocol::agent::{MAX_BRANCH_BYTES, MAX_REPOSITORY_BYTES};
 use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::monitor::{Declared, Watched};
 use helmsmith_protocol::overrides::PluginVocabulary;
 use helmsmith_protocol::plugin::{
     Catalog, CatalogPlugin, ItemsPage, MissingCommand, PluginStatus, ToolInfo,
@@ -71,7 +72,6 @@ use super::isolation::{self, IsolationProvider};
 use super::{settings, LoadedIcon, Origin};
 use crate::api::http::ApiError;
 use crate::events::EventBus;
-use crate::monitors::{Declared, Watched};
 use crate::record_links::{LinkKeys, MAX_WORKTREE_BYTES};
 use crate::sandbox::AdapterWords;
 use crate::store::{ItemsQuery, PluginConfig, Store, StoreError, SyncState};

@@ -17,7 +17,7 @@ pub use follow_up::AlertFollowUps;
 // operations' messages to read the same way.
 pub(crate) use eval::item_value;
 pub use service::{MonitorError, MonitorService};
-pub use sources::{Declared, Sources, Watched};
+pub use sources::Sources;
 pub(crate) use watch::compare;
 pub use watch::{
     check_target, depends_on_time, records_by_shape, resolve, Resolved, ShapeError, ShapeSort,
