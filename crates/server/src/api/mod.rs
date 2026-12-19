@@ -38,6 +38,7 @@ use crate::limits::LimitsMonitor;
 use crate::monitors::MonitorService;
 use crate::plugins::PluginManager;
 use crate::programs::ProgramService;
+use crate::record_link_sources::StoreLinkSources;
 use crate::secrets::SecretsService;
 use crate::service::{AgentService, AgentServiceSessions};
 use crate::sign_ins::SignInService;
@@ -133,8 +134,8 @@ impl FromRef<AppState> for PluginRoutes {
     fn from_ref(s: &AppState) -> Self {
         Self {
             plugins: s.plugins.clone(),
-            store: s.store.clone(),
             tasks: s.tasks.clone(),
+            links: Arc::new(StoreLinkSources(s.store.clone())),
         }
     }
 }

@@ -14,22 +14,78 @@
 //! through the plugin's effective declaration ([`LinkKeys`]); this module
 //! never sees a plugin. Nothing here is logged but a repository's id, and
 //! nothing is read from disk but a repository's `origin`.
+//!
+//! The agents, intents, repositories and calls are other features' rows:
+//! they are read through the [`RecordLinkSources`] the runtime gives.
 
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 use std::time::Duration;
 
-use helmsmith_protocol::agent::{Agent, MAX_BRANCH_BYTES, MAX_REPOSITORY_BYTES};
+use async_trait::async_trait;
+use helmsmith_protocol::agent::{Agent, Repo, MAX_BRANCH_BYTES, MAX_REPOSITORY_BYTES};
 use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
 use helmsmith_protocol::plugin::{RecordLinks, RecordRef};
 
 use crate::repo_identity::{repos_named_within, ALL_REMOTES_TIMEOUT, REMOTE_READ_TIMEOUT};
-use crate::store::agents::AgentRows;
-use crate::store::intents::IntentRows;
-use crate::store::operations::OperationRows;
-use crate::store::repos::RepoRows;
-use crate::store::{Store, StoreError};
+use crate::store::StoreError;
+
+/// What a record's links are read from: the calls of prompt-based
+/// operations, the intents, the agents and the repositories, each kept by
+/// the feature that owns it. The runtime gives it.
+#[async_trait]
+pub trait RecordLinkSources: Send + Sync {
+    /// The agents (open ones) and intents of the calls made on `record`,
+    /// newest first, at most `limit` of each.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn calls_on_record(
+        &self,
+        record: &RecordRef,
+        limit: u32,
+    ) -> Result<(Vec<AgentId>, Vec<IntentId>), StoreError>;
+
+    /// The ids of the intents made from `record`, in any state, newest
+    /// first, at most `limit`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn intents_from_record(
+        &self,
+        record: &RecordRef,
+        limit: u32,
+    ) -> Result<Vec<IntentId>, StoreError>;
+
+    /// Those of `ids` that have a row, newest first (the id settles two made
+    /// at the same moment), at most `limit`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on read failure.
+    async fn newest_intents(
+        &self,
+        ids: &[IntentId],
+        limit: u32,
+    ) -> Result<Vec<IntentId>, StoreError>;
+
+    /// The open agents, or every agent, with their working copies.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn list_agents(&self, include_closed: bool) -> Result<Vec<Agent>, StoreError>;
+
+    /// The repository `id`, when it has a row.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn get_repo(&self, id: RepoId) -> Result<Option<Repo>, StoreError>;
+}
 
 /// The most agents, and the most intents, a record links to.
 pub const MAX_LINKS: usize = 20;
@@ -63,29 +119,29 @@ impl fmt::Debug for LinkKeys {
 }
 
 /// This daemon's open agents and the intents `record` links to, each list
-/// newest first and at most [`MAX_LINKS`] long.
+/// newest first and at most [`MAX_LINKS`] long, read from `sources`.
 ///
 /// # Errors
 ///
 /// [`StoreError`] when the calls of operations made on the record, the
 /// agents, a repository or the intents cannot be read.
 pub async fn links(
-    store: &Store,
+    sources: &dyn RecordLinkSources,
     record: &RecordRef,
     keys: &LinkKeys,
 ) -> Result<RecordLinks, StoreError> {
     let limit = u32::try_from(MAX_LINKS).unwrap_or(u32::MAX);
-    let (called, made) = store.calls_on_record(record, limit).await?;
+    let (called, made) = sources.calls_on_record(record, limit).await?;
     let agents = agent_links(
-        store,
+        sources,
         keys,
         &called,
         REMOTE_READ_TIMEOUT,
         ALL_REMOTES_TIMEOUT,
     )
     .await?;
-    let from_record = store.intents_from_record(record, limit).await?;
-    let intents = newest_intents(store, from_record, made).await?;
+    let from_record = sources.intents_from_record(record, limit).await?;
+    let intents = newest_intents(sources, from_record, made).await?;
     Ok(RecordLinks { agents, intents })
 }
 
@@ -94,7 +150,7 @@ pub async fn links(
 /// repeats, at most [`MAX_LINKS`], read by id and time alone. With no call's
 /// intent, `from_record` as it is.
 async fn newest_intents(
-    store: &Store,
+    sources: &dyn RecordLinkSources,
     from_record: Vec<IntentId>,
     made: Vec<IntentId>,
 ) -> Result<Vec<IntentId>, StoreError> {
@@ -108,7 +164,7 @@ async fn newest_intents(
         .into_iter()
         .collect();
     let limit = u32::try_from(MAX_LINKS).unwrap_or(u32::MAX);
-    store.newest_intents(&ids, limit).await
+    sources.newest_intents(&ids, limit).await
 }
 
 /// The agents part of [`links`]: the open agents the keys name, and those
@@ -116,7 +172,7 @@ async fn newest_intents(
 /// the remote reads' limits given (for this module's own test of the time
 /// limits).
 async fn agent_links(
-    store: &Store,
+    sources: &dyn RecordLinkSources,
     keys: &LinkKeys,
     called: &[AgentId],
     limit: Duration,
@@ -128,11 +184,11 @@ async fn agent_links(
     if worktree.is_none() && by_branch.is_none() && called.is_empty() {
         return Ok(Vec::new());
     }
-    let open = store.list_agents(false).await?;
+    let open = sources.list_agents(false).await?;
     let branch = by_branch.as_ref().map(|(_, branch)| *branch);
     let named = match &by_branch {
         Some((repository, branch)) => {
-            repositories_named(store, &open, repository, branch, limit, overall).await?
+            repositories_named(sources, &open, repository, branch, limit, overall).await?
         }
         None => BTreeSet::new(),
     };
@@ -219,7 +275,7 @@ fn on_worktree(agent: &Agent, worktree: &str) -> bool {
 /// The ids of the repositories the agents work on `branch` in whose `origin`
 /// names `repository`. Each repository is read once.
 async fn repositories_named(
-    store: &Store,
+    sources: &dyn RecordLinkSources,
     agents: &[Agent],
     repository: &str,
     branch: &str,
@@ -234,7 +290,7 @@ async fn repositories_named(
         .collect();
     let mut repos = Vec::with_capacity(candidates.len());
     for id in candidates {
-        if let Some(repo) = store.get_repo(id).await? {
+        if let Some(repo) = sources.get_repo(id).await? {
             repos.push(repo);
         }
     }
@@ -248,12 +304,99 @@ mod tests {
     use std::process::Command;
     use std::time::Instant;
 
+    use async_trait::async_trait;
     use chrono::Utc;
     use helmsmith_protocol::agent::{AgentProgram, AgentState, Isolation, Repo, SourceControl};
     use helmsmith_protocol::palette::palette;
     use tempfile::TempDir;
 
     use super::*;
+
+    /// The agents, repositories, intents and calls a record's links are read
+    /// from, kept in memory: the store's rows of the features that own them.
+    #[derive(Default)]
+    struct Sources {
+        /// Every agent, open or closed, oldest first.
+        agents: Vec<Agent>,
+        repos: Vec<Repo>,
+        /// The agents and intents of the calls made on the record.
+        called: (Vec<AgentId>, Vec<IntentId>),
+        /// The intents made from the record.
+        from_record: Vec<IntentId>,
+        /// Every intent that has a row, newest first.
+        newest: Vec<IntentId>,
+    }
+
+    #[async_trait]
+    impl RecordLinkSources for Sources {
+        async fn calls_on_record(
+            &self,
+            _: &RecordRef,
+            _: u32,
+        ) -> Result<(Vec<AgentId>, Vec<IntentId>), StoreError> {
+            Ok(self.called.clone())
+        }
+
+        async fn intents_from_record(
+            &self,
+            _: &RecordRef,
+            _: u32,
+        ) -> Result<Vec<IntentId>, StoreError> {
+            Ok(self.from_record.clone())
+        }
+
+        async fn newest_intents(
+            &self,
+            ids: &[IntentId],
+            limit: u32,
+        ) -> Result<Vec<IntentId>, StoreError> {
+            let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+            let newest = self.newest.iter().filter(|id| ids.contains(id));
+            Ok(newest.take(limit).copied().collect())
+        }
+
+        async fn list_agents(&self, include_closed: bool) -> Result<Vec<Agent>, StoreError> {
+            let listed = self
+                .agents
+                .iter()
+                .filter(|a| include_closed || a.closed_at.is_none());
+            Ok(listed.cloned().collect())
+        }
+
+        async fn get_repo(&self, id: RepoId) -> Result<Option<Repo>, StoreError> {
+            Ok(self.repos.iter().find(|repo| repo.id == id).cloned())
+        }
+    }
+
+    #[tokio::test]
+    async fn the_links_are_read_through_the_sources_they_are_given() {
+        let repo_id = RepoId::new();
+        let open = agent_at(repo_id, Path::new("/path/to/open"), Some("knob"));
+        let closed = Agent {
+            closed_at: Some(Utc::now()),
+            ..agent_at(repo_id, Path::new("/path/to/closed"), Some("knob"))
+        };
+        let (made, from_record, other) = (IntentId::new(), IntentId::new(), IntentId::new());
+        let sources = Sources {
+            agents: vec![open.clone(), closed.clone()],
+            called: (vec![open.id, closed.id], vec![made]),
+            from_record: vec![from_record],
+            newest: vec![other, from_record, made],
+            ..Sources::default()
+        };
+        let record = RecordRef {
+            plugin_id: "tracker".into(),
+            resource: "issue".into(),
+            id: "#8".into(),
+        };
+
+        let found = links(&sources, &record, &LinkKeys::default())
+            .await
+            .unwrap_or_else(|e| panic!("links: {e}"));
+
+        assert_eq!(found.agents, [open.id], "a closed call's agent is not open");
+        assert_eq!(found.intents, [from_record, made]);
+    }
 
     fn git(dir: &Path, args: &[&str]) {
         let out = Command::new("git")
@@ -286,7 +429,7 @@ mod tests {
         dir
     }
 
-    async fn add(store: &Store, dir: PathBuf) -> Repo {
+    fn add(sources: &mut Sources, dir: PathBuf) -> Repo {
         let repo = Repo {
             id: RepoId::new(),
             path: dir,
@@ -295,10 +438,7 @@ mod tests {
             }),
             created_at: Utc::now(),
         };
-        store
-            .insert_repo(&repo)
-            .await
-            .unwrap_or_else(|e| panic!("insert repo: {e}"));
+        sources.repos.push(repo.clone());
         repo
     }
 
@@ -361,9 +501,7 @@ mod tests {
     #[tokio::test]
     async fn a_repository_whose_remote_does_not_answer_is_skipped_by_the_links() {
         let tmp = TempDir::new().unwrap_or_else(|e| panic!("tempdir: {e}"));
-        let store = Store::open_in_memory()
-            .await
-            .unwrap_or_else(|e| panic!("store: {e}"));
+        let mut sources = Sources::default();
         // git opens the included file to read it, and a pipe nobody writes
         // to holds it there.
         let fifo = tmp.path().join("never-written");
@@ -380,18 +518,13 @@ mod tests {
                 config.write_all(format!("[include]\n\tpath = {}\n", fifo.display()).as_bytes())
             })
             .unwrap_or_else(|e| panic!("config: {e}"));
-        let stuck = add(&store, stuck).await;
+        let stuck = add(&mut sources, stuck);
         let widgets = repo_dir(&tmp, "widgets", Some("https://github.com/octo-org/widgets"));
-        let widgets = add(&store, widgets).await;
+        let widgets = add(&mut sources, widgets);
         let wt = tmp.path().join("wt");
         let on_stuck = agent_at(stuck.id, &wt.join("on-stuck"), Some("knob"));
         let on_knob = agent_at(widgets.id, &wt.join("on-knob"), Some("knob"));
-        for a in [&on_stuck, &on_knob] {
-            store
-                .insert_agent(a)
-                .await
-                .unwrap_or_else(|e| panic!("insert agent: {e}"));
-        }
+        sources.agents.extend([on_stuck, on_knob.clone()]);
 
         let keys = LinkKeys {
             worktree: None,
@@ -404,7 +537,7 @@ mod tests {
         let found = tokio::time::timeout(
             Duration::from_secs(30),
             agent_links(
-                &store,
+                &sources,
                 &keys,
                 &[],
                 Duration::from_secs(3),
@@ -421,10 +554,8 @@ mod tests {
     #[tokio::test]
     async fn a_sandboxed_agent_links_by_worktree_only_when_its_work_is_here() {
         use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
-        let store = Store::open_in_memory()
-            .await
-            .unwrap_or_else(|e| panic!("store: {e}"));
-        let repo = add(&store, PathBuf::from("/path/to/repo")).await;
+        let mut sources = Sources::default();
+        let repo = add(&mut sources, PathBuf::from("/path/to/repo"));
         let strands = Agent {
             sandbox: Some(AgentSandbox {
                 provider: SandboxKind::StrandsBox,
@@ -439,20 +570,21 @@ mod tests {
             }),
             ..agent_at(repo.id, Path::new("/path/to/wt"), Some("other"))
         };
-        for a in [&strands, &docker] {
-            store
-                .insert_agent(a)
-                .await
-                .unwrap_or_else(|e| panic!("insert agent: {e}"));
-        }
+        sources.agents.extend([strands.clone(), docker]);
         let keys = LinkKeys {
             worktree: Some("/path/to/wt".into()),
             repository: None,
             branch: None,
         };
-        let found = agent_links(&store, &keys, &[], REMOTE_READ_TIMEOUT, ALL_REMOTES_TIMEOUT)
-            .await
-            .unwrap_or_else(|e| panic!("links: {e}"));
+        let found = agent_links(
+            &sources,
+            &keys,
+            &[],
+            REMOTE_READ_TIMEOUT,
+            ALL_REMOTES_TIMEOUT,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("links: {e}"));
         assert_eq!(
             found,
             [strands.id],

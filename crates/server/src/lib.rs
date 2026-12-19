@@ -17,6 +17,7 @@ pub mod program_hold;
 pub mod programs;
 pub mod queue;
 pub mod record_intent;
+pub mod record_link_sources;
 pub mod record_links;
 pub mod repo_coord;
 pub mod sandbox;

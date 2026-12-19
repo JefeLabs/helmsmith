@@ -21,16 +21,28 @@ use helmsmith_protocol::plugin::{RecordLinks, RecordRef};
 use helmsmith_protocol::prompt_operation::{
     CallStarter, CallState, OperationCall, OperationOutcome,
 };
-use helmsmith_server::record_links::{links, LinkKeys, MAX_LINKS};
+use helmsmith_server::record_link_sources::StoreLinkSources;
+use helmsmith_server::record_links::{LinkKeys, MAX_LINKS};
 use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::intents::IntentRows;
 use helmsmith_server::store::operations::OperationRows;
 use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::working_copies::{NewCopy, WorkingCopyRows};
-use helmsmith_server::store::Store;
+use helmsmith_server::store::{Store, StoreError};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 use tempfile::TempDir;
+
+/// The links of `record`, read from `store` as the daemon's routes read
+/// them.
+async fn links(
+    store: &Store,
+    record: &RecordRef,
+    keys: &LinkKeys,
+) -> Result<RecordLinks, StoreError> {
+    let sources = StoreLinkSources(store.clone());
+    helmsmith_server::record_links::links(&sources, record, keys).await
+}
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")

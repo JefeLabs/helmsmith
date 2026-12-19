@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use axum::extract::State;
 use axum::http::{header, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
@@ -15,7 +17,7 @@ use super::http::{
     ApiPath,
 };
 use crate::plugins::{ItemsRequest, LoadedIcon, ManagerError, PluginManager};
-use crate::store::Store;
+use crate::record_links::RecordLinkSources;
 use crate::tasks::TaskScope;
 
 // --------------------------------------------------------------- plugins
@@ -24,8 +26,9 @@ use crate::tasks::TaskScope;
 #[derive(Clone)]
 pub struct PluginRoutes {
     pub plugins: PluginManager,
-    pub store: Store,
     pub tasks: TaskScope,
+    /// What a record's links are read from.
+    pub links: Arc<dyn RecordLinkSources>,
 }
 
 /// The plugins' routes.
@@ -438,7 +441,7 @@ pub(super) async fn record_links_route(
         resource: kind,
         id: item,
     };
-    let links = crate::record_links::links(&s.store, &record, &keys)
+    let links = crate::record_links::links(&*s.links, &record, &keys)
         .await
         .map_err(|e| ApiError::from(ManagerError::Store(e)))?;
     Ok(Json(links))
