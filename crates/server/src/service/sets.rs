@@ -13,8 +13,8 @@ use helmsmith_protocol::intent::{CopyLine, Intent};
 
 use super::agents::{agent_branch, boxed_branch};
 use super::containers::Making;
+use super::set_brief::{session_append, SetBrief};
 use super::*;
-use crate::brief::{session_append, SetBrief};
 use crate::copy_settings::{copy_local_settings, LocalCopy};
 use crate::git::HostGit;
 use crate::hosts::meta::{readable_meta_repo, ReadMeta};

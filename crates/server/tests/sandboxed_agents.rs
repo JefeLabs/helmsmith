@@ -38,7 +38,6 @@ use helmsmith_protocol::sandbox::{
     SandboxKind, SandboxSettings, SandboxState, SecretRoute, Unplaced, UnplacedRoute,
 };
 use helmsmith_server::api::{router, AppState};
-use helmsmith_server::brief::SANDBOX_SET_COMMIT;
 use helmsmith_server::engine::check::NOT_INSTALLED;
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
@@ -72,7 +71,7 @@ use helmsmith_server::sandbox::{
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, SecretsService};
 use helmsmith_server::service::{
     sign_in_not_carried, AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
-    NOT_FOR_CONTAINER, SIGN_IN_NEEDS_VARIABLE,
+    NOT_FOR_CONTAINER, SANDBOX_SET_COMMIT, SIGN_IN_NEEDS_VARIABLE,
 };
 use helmsmith_server::store::Store;
 use helmsmith_server::store::UnitKey;

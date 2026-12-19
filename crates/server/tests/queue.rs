@@ -29,7 +29,7 @@ use helmsmith_protocol::limits::{
 };
 use helmsmith_protocol::program::{HoldReason, ProgramHold};
 use helmsmith_protocol::sign_ins::SignInChoice;
-use helmsmith_server::brief::{compose, DepSummary, Place, SetBrief, OUTSIDE_TICKET_MARK};
+use helmsmith_server::brief::{compose, DepSummary, Place, OUTSIDE_TICKET_MARK};
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::harness::{
     AgyKeyUse, Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult,
@@ -46,7 +46,7 @@ use helmsmith_server::queue::{Kicker, Scheduler, SchedulerHandle};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, EnvRefusal, SkipFn};
 use helmsmith_server::service::{
-    AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
+    AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError, SetBrief,
 };
 use helmsmith_server::sign_ins::assignment::{digest, under, Origin};
 use helmsmith_server::store::{RunKind, RunUsageRow, Store};
