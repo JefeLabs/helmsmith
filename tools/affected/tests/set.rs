@@ -910,6 +910,10 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
         ("plugins/**/*.svg", "plugins/github/icons/issues.svg"),
         ("web/src/generated/wire.ts", "web/src/generated/wire.ts"),
         ("crates/server/src/api/**", "crates/server/src/api/mod.rs"),
+        (
+            "crates/features/plugins/service/src/routes/**",
+            "crates/features/plugins/service/src/routes/actions.rs",
+        ),
         ("crates/client/src/api/**", "crates/client/src/api/mod.rs"),
         ("crates/**/*.rs", "crates/server/src/lib.rs"),
         ("crates/**/Cargo.toml", "crates/server/Cargo.toml"),
