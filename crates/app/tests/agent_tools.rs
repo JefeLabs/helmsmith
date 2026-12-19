@@ -2744,13 +2744,14 @@ impl Render for RailProbe {
             Empty.into_any_element(),
             ChangesButton {
                 selected: false,
-                awaiting: 0,
+                label: "Changes".to_owned(),
+                awaiting: false,
             },
             |_, _| {},
             AlertsButton {
                 selected: false,
-                open: 0,
-                tone: None,
+                label: "Alerts".to_owned(),
+                dot: None,
             },
             |_, _| {},
             vec![AgentToolButton {

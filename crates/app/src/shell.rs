@@ -73,10 +73,11 @@ use helmsmith_center_host::CenterTabHost;
 use helmsmith_theme::native::NativeTheme;
 use helmsmith_theme::tokens::ThemeSet;
 
-use crate::agent_tools_vm::AgentTool;
-use crate::alerts_vm::open_not_muted;
+use crate::action_runs_vm::changes_button_label;
+use crate::alerts_vm::{alerts_button_label, level_token, open_not_muted};
 use crate::app_state::AppStateStore;
 use crate::appearance::AppearanceRuntime;
+use crate::desktop_model::rail::AgentTool;
 use crate::engine::{Engine, OcclusionGuard, OverlayLayer};
 use crate::feedback::draft::AttachmentId;
 use crate::feedback::state::{Feedback, FeedbackEvent, FeedbackOptions};
@@ -102,7 +103,9 @@ use crate::shell_state::{
 };
 use crate::tabs::{PlaceholderHost, DEFAULT_PAGE_ORIGIN};
 use crate::theme_adapter::{region_paint, OsAppearance, Region, SystemAppearanceSource};
-use crate::tools_vm::{placement, rail_tools_from_plugins, Placement};
+use crate::tools_vm::{
+    placement, rail_tools_from_plugins, tool_button_id, tool_dot_id, Placement, RailToolVm,
+};
 use crate::update::{NoUpdater, Updater};
 use crate::view_models::{update_button, LeftPaneMode};
 use crate::views::action_runs_watch::ActionRunsWatch;
@@ -122,7 +125,7 @@ use crate::views::hosts_watch::HostsWatch;
 use crate::views::intents::{IntentsPane, Screen as IntentScreen};
 use crate::views::operations_watch::OperationsWatch;
 use crate::views::rail::{
-    rail, AgentToolButton, AlertsButton, ChangesButton, RailEntry, RAIL_WIDTH,
+    rail, AgentToolButton, AlertsButton, ChangesButton, RailEntry, RailTool, RAIL_WIDTH,
 };
 use crate::views::record_pane::RecordPanel;
 use crate::views::settings::SettingsPane;
@@ -2045,6 +2048,20 @@ fn panel_of(panels: &[(RailEntry, PanelId)], entry: RailEntry) -> Option<PanelId
         .map(|(_, panel)| *panel)
 }
 
+/// What the rail draws of a plugin's tool: its ids, its accessible label,
+/// its icon, its dot and whether its pane is on screen.
+fn rail_tool(tool: RailToolVm) -> RailTool {
+    RailTool {
+        button_id: tool_button_id(&tool.id),
+        dot_id: tool_dot_id(&tool.id),
+        label: tool.accessible_label(),
+        mark: tool.mark,
+        selected: tool.selected,
+        icon: tool.icon,
+        id: tool.id,
+    }
+}
+
 /// The right dock's width for `preferred` beside the left pane `left` in
 /// `window`. The left pane counts as drawn with the right dock at its minimum,
 /// which is its remembered width unless the window is too small for both.
@@ -2126,7 +2143,10 @@ impl Render for Shell {
                 plugins.monitors(),
                 plugins.tool_icons(),
                 &shown,
-            );
+            )
+            .into_iter()
+            .map(rail_tool)
+            .collect::<Vec<_>>();
             let runs = plugins.action_runs();
             let awaiting = if runs.known() { runs.awaiting() } else { 0 };
             (tools, awaiting, open_not_muted(plugins.monitors()))
@@ -2205,13 +2225,14 @@ impl Render for Shell {
                 self.hold_button.clone().into_any_element(),
                 ChangesButton {
                     selected: changes_shown && bottom.open,
-                    awaiting,
+                    label: changes_button_label(awaiting),
+                    awaiting: awaiting > 0,
                 },
                 on_changes,
                 AlertsButton {
                     selected: alerts_shown && bottom.open,
-                    open: open_alerts,
-                    tone: alerts_tone,
+                    label: alerts_button_label(open_alerts),
+                    dot: alerts_tone.filter(|_| open_alerts > 0).map(level_token),
                 },
                 on_alerts,
                 self.agent_tool_buttons(native.as_deref(), cx),

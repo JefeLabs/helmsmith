@@ -8,7 +8,7 @@
 //! Below the built-in entries, after a divider, the active agent's tools
 //! ([`AgentTool`], [`AgentToolButton`]): bright with a left border in the
 //! agent's colour, or muted, never hidden. After another divider, the
-//! plugins' tools in the daemon's order ([`RailToolVm`]), in a group that
+//! plugins' tools in the daemon's order ([`RailTool`]), in a group that
 //! scrolls when it does not fit. A tool whose plugin is not ready carries a
 //! dot in its mark's token at its top right. `Shell::select_tool` opens a tool in the bottom pane or
 //! the right dock.
@@ -25,16 +25,12 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
     Styled as _, TestSupportExt as _, Window,
 };
-use helmsmith_protocol::monitor::AlertLevel;
 use helmsmith_theme::native::NativeTheme;
 use helmsmith_theme::regions::Part;
 
-use crate::action_runs_vm::changes_button_label;
-use crate::agent_tools_vm::{AgentTool, ToolLight};
-use crate::alerts_vm::{alerts_button_label, level_token};
+use crate::desktop_model::rail::{AgentTool, ToolLight};
 use crate::theme_adapter::{part_paint, region_paint, region_token_paint, Region};
-use crate::tool_icons::icon_element;
-use crate::tools_vm::{tool_button_id, tool_dot_id, RailToolVm};
+use crate::tool_icons::{icon_element, ToolIcon};
 
 /// Element id of the rail.
 pub const RAIL_ID: &str = "icon-rail";
@@ -160,24 +156,40 @@ pub(crate) fn rail_button(
         .accessibility_label(entry.label())
 }
 
+/// One plugin tool's button, as the rail draws it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RailTool {
+    /// The tool's full id, `<plugin>:<tool>`, which its click is called with.
+    pub id: String,
+    /// The element id of its button.
+    pub button_id: ElementId,
+    /// The element id of the dot over its button.
+    pub dot_id: ElementId,
+    /// Its tooltip and accessible name.
+    pub label: String,
+    pub icon: ToolIcon,
+    /// The token of its dot, while it has one.
+    pub mark: Option<&'static str>,
+    /// Its pane is on screen.
+    pub selected: bool,
+}
+
 /// A plugin tool's button: its icon in `foreground` on `tile` while
-/// selected, named and described by its accessible label, a click calling
-/// `on_click`; with its mark's dot in `mark` over its top right corner.
+/// selected, named and described by its label, a click calling `on_click`;
+/// with its mark's dot in `mark` over its top right corner.
 fn tool_button(
-    tool: RailToolVm,
+    tool: RailTool,
     foreground: Hsla,
     tile: Hsla,
     mark: Option<Hsla>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let label = tool.accessible_label();
-    let dot_id = tool_dot_id(&tool.id);
-    let button = rail_ghost(tool_button_id(&tool.id), tool.selected, tile)
+    let button = rail_ghost(tool.button_id, tool.selected, tile)
         .icon(icon_element(&tool.icon, foreground))
-        .tooltip(label.clone())
-        .accessibility_label(label)
+        .tooltip(tool.label.clone())
+        .accessibility_label(tool.label)
         .on_click(on_click);
-    with_dot(button, mark, Some(dot_id))
+    with_dot(button, mark, Some(tool.dot_id))
 }
 
 /// `button` over which a dot in `color` sits at the top right corner, while
@@ -208,18 +220,20 @@ fn with_dot(button: Button, color: Option<Hsla>, dot_id: Option<ElementId>) -> A
 pub const RAIL_CHANGES_ID: &str = "rail-changes";
 
 /// What the Changes button draws.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangesButton {
     /// The bottom pane shows Changes.
     pub selected: bool,
-    /// How many runs await a decision, as far as they are known: a dot while
-    /// above 0.
-    pub awaiting: usize,
+    /// Its tooltip and accessible name, which says how many runs await a
+    /// decision.
+    pub label: String,
+    /// Runs await a decision, as far as they are known: a dot.
+    pub awaiting: bool,
 }
 
 /// The Changes button: its icon in `foreground` on `tile` while selected,
-/// named by [`changes_button_label`], with the dot the tools' buttons carry,
-/// in `dot`, over its top right corner while `changes.awaiting` is above 0.
+/// named by its label, with the dot the tools' buttons carry, in `dot`, over
+/// its top right corner while runs await a decision.
 fn changes_button(
     changes: ChangesButton,
     foreground: Hsla,
@@ -227,13 +241,12 @@ fn changes_button(
     dot: Hsla,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let label = changes_button_label(changes.awaiting);
     let button = rail_ghost(RAIL_CHANGES_ID, changes.selected, tile)
         .icon(Icon::new(IconName::ListChecks).text_color(foreground))
-        .tooltip(label.clone())
-        .accessibility_label(label)
+        .tooltip(changes.label.clone())
+        .accessibility_label(changes.label)
         .on_click(move |_, window, cx| on_click(window, cx));
-    with_dot(button, (changes.awaiting > 0).then_some(dot), None)
+    with_dot(button, changes.awaiting.then_some(dot), None)
 }
 
 /// Element id of the Alerts button.
@@ -242,19 +255,21 @@ pub const RAIL_ALERTS_ID: &str = "rail-alerts";
 pub const RAIL_ALERTS_DOT_ID: &str = "rail-alerts-dot";
 
 /// What the Alerts button draws.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlertsButton {
     /// The bottom pane shows Alerts.
     pub selected: bool,
-    /// How many open alerts that are not muted the model holds.
-    pub open: usize,
-    /// The worst level among them, which gives the dot its token.
-    pub tone: Option<AlertLevel>,
+    /// Its tooltip and accessible name, which says how many open alerts that
+    /// are not muted the model holds.
+    pub label: String,
+    /// The token of the worst level among them, which the dot is drawn in,
+    /// while there is one.
+    pub dot: Option<&'static str>,
 }
 
 /// The Alerts button: a bell in `foreground` on `tile` while selected, named
-/// by [`alerts_button_label`], with a dot over its top right corner in the
-/// token of the worst open alert that is not muted, while there is one.
+/// by its label, with a dot over its top right corner in the token of the
+/// worst open alert that is not muted, while there is one.
 fn alerts_button(
     alerts: AlertsButton,
     foreground: Hsla,
@@ -263,16 +278,14 @@ fn alerts_button(
     cx: &App,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let label = alerts_button_label(alerts.open);
     let button = rail_ghost(RAIL_ALERTS_ID, alerts.selected, tile)
         .icon(Icon::new(IconName::Bell).text_color(foreground))
-        .tooltip(label.clone())
-        .accessibility_label(label)
+        .tooltip(alerts.label.clone())
+        .accessibility_label(alerts.label)
         .on_click(move |_, window, cx| on_click(window, cx));
     let dot = alerts
-        .tone
-        .filter(|_| alerts.open > 0)
-        .map(|tone| region_token_paint(native, Region::Rail, level_token(tone), cx));
+        .dot
+        .map(|token| region_token_paint(native, Region::Rail, token, cx));
     with_dot(button, dot, Some(RAIL_ALERTS_DOT_ID.into()))
 }
 
@@ -363,7 +376,7 @@ pub fn rail(
     alerts: AlertsButton,
     on_alerts: impl Fn(&mut Window, &mut App) + 'static,
     agent_tools: Vec<AgentToolButton>,
-    tools: Vec<RailToolVm>,
+    tools: Vec<RailTool>,
     on_tool: impl Fn(&str, &mut Window, &mut App) + Clone + 'static,
     native: Option<&NativeTheme>,
     cx: &App,
