@@ -73,7 +73,8 @@ const WIRE_SCHEMA_REL: &str = "crates/protocol/wire-schema.json";
 const WIRE_TS_REL: &str = "web/src/generated/wire.ts";
 const WIRE_GOLDEN_REL: &str = "crates/server/tests/fixtures/wire_golden.json";
 /// The route folders: every route of the daemon's API is declared in a
-/// `.rs` file directly in one of them.
+/// `.rs` file directly in one of them, or in one listed as a file of its
+/// own (a feature's `routes.rs`).
 const ROUTE_DIRS: [&str; 1] = ["crates/server/src/api"];
 
 /// The repository's folder: the nearest folder above `start` that holds
