@@ -16,7 +16,7 @@ use chrono::{DateTime, FixedOffset};
 use gpui_kit::{App, AppContext as _, Context, EventEmitter, Pixels};
 use helmsmith_center_host::{CenterTabHost, PixelRect, TabId};
 use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
-use helmsmith_protocol::plugin::{PluginState, ResourceItem};
+use helmsmith_protocol::plugin::ResourceItem;
 use helmsmith_theme::native::NativeTheme;
 use helmsmith_theme::state::{AppearanceSettings, ThemeState};
 use helmsmith_theme::tokens::{Appearance, ThemeSet};
@@ -656,19 +656,22 @@ impl ShellState {
         cx.notify();
     }
 
-    pub fn right_view(&self) -> RightView {
+    /// What the right dock shows, of the tools the plugins domain lists.
+    pub fn right_view(&self, cx: &App) -> RightView {
         if self.right_record
             && self
                 .selected_record
                 .as_ref()
-                .is_some_and(|record| self.record_tool_listed(record))
+                .is_some_and(|record| self.record_tool_listed(record, cx))
         {
             return RightView::Record;
         }
         match &self.right_tool {
             Some(id)
                 if self
-                    .model
+                    .services
+                    .plugins
+                    .read(cx)
                     .plugins()
                     .tool(id)
                     .is_some_and(|tool| placement(tool) == Placement::Right) =>
@@ -714,7 +717,7 @@ impl ShellState {
     }
 
     pub fn select_record(&mut self, record: SelectedRecord, cx: &mut Context<Self>) {
-        if !self.record_tool_listed(&record) {
+        if !self.record_tool_listed(&record, cx) {
             return;
         }
         let _guard = FacadeGuard::enter(&self.services.hooks);
@@ -747,13 +750,8 @@ impl ShellState {
         }
     }
 
-    fn record_tool_listed(&self, record: &SelectedRecord) -> bool {
-        self.model
-            .plugins()
-            .tool(&record.tool_id)
-            .is_some_and(|tool| {
-                tool.plugin_id == record.plugin_id && !matches!(tool.state, PluginState::Disabled)
-            })
+    fn record_tool_listed(&self, record: &SelectedRecord, cx: &App) -> bool {
+        self.services.plugins.read(cx).record_tool_listed(record)
     }
 
     pub fn bottom_tool(&self) -> Option<&str> {

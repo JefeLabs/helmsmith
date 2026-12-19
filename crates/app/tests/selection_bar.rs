@@ -460,7 +460,7 @@ fn marked_records_start_one_run_each_in_the_tables_order(cx: &mut TestAppContext
         .state
         .read_with(cx, |state, _| state.selected_record().is_none()));
     assert_ne!(
-        opened.state.read_with(cx, |state, _| state.right_view()),
+        opened.state.read_with(cx, |state, cx| state.right_view(cx)),
         RightView::Record
     );
     assert_eq!(

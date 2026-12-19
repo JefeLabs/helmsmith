@@ -898,8 +898,8 @@ const ENV_REFUSAL: &str = "could not start the agent: the agent's environment co
 
 /// Whether the right dock shows Settings with the Secrets section expanded.
 fn on_settings_secrets(cx: &mut TestAppContext, opened: &Opened) -> bool {
-    opened.state.read_with(cx, |state, _| {
-        state.right_view() == RightView::Entry(RailEntry::Settings)
+    opened.state.read_with(cx, |state, cx| {
+        state.right_view(cx) == RightView::Entry(RailEntry::Settings)
             && state.right_dock_open()
             && state.settings_section_expanded(SettingsSection::Secrets)
     })

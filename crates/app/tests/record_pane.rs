@@ -202,7 +202,7 @@ fn tool_of(cx: &mut TestAppContext, status: PluginStatus, id: &str) -> (Opened, 
 }
 
 fn right_view(cx: &mut TestAppContext, opened: &Opened) -> RightView {
-    opened.state.read_with(cx, |state, _| state.right_view())
+    opened.state.read_with(cx, |state, cx| state.right_view(cx))
 }
 
 fn right_dock_open(cx: &mut TestAppContext, opened: &Opened) -> bool {

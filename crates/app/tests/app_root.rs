@@ -1438,9 +1438,9 @@ fn a_switch_drops_the_detail(cx: &mut TestAppContext) {
         assert!(window.try_find(record_field_id("reference")).is_none());
     })
     .unwrap();
-    shell_state(cx, &root).read_with(cx, |state, _| {
+    shell_state(cx, &root).read_with(cx, |state, cx| {
         assert!(state.selected_record().is_none());
-        assert!(matches!(state.right_view(), RightView::Entry(_)));
+        assert!(matches!(state.right_view(cx), RightView::Entry(_)));
     });
     assert!(
         local_state.upgrade().is_none(),

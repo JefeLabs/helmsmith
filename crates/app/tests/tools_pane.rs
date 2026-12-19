@@ -360,8 +360,8 @@ fn a_tool_whose_plugin_is_not_ready_is_marked_and_says_why(cx: &mut TestAppConte
 
 /// Whether the right dock shows Settings with the Secrets section expanded.
 fn on_settings_secrets(cx: &mut TestAppContext, opened: &Opened) -> bool {
-    opened.state.read_with(cx, |state, _| {
-        state.right_view() == RightView::Entry(RailEntry::Settings)
+    opened.state.read_with(cx, |state, cx| {
+        state.right_view(cx) == RightView::Entry(RailEntry::Settings)
             && state.right_dock_open()
             && state.settings_section_expanded(SettingsSection::Secrets)
     })
@@ -434,7 +434,7 @@ fn a_tool_waiting_for_a_secret_opens_settings_secrets(cx: &mut TestAppContext) {
     );
     click(cx, window, tool_button_id("notes:recent"));
     assert_eq!(
-        opened.state.read_with(cx, |state, _| state.right_view()),
+        opened.state.read_with(cx, |state, cx| state.right_view(cx)),
         RightView::Tool("notes:recent".into())
     );
     click(cx, window, TOOL_SECRETS_ID);
@@ -597,7 +597,7 @@ fn a_right_placed_tool_opens_in_the_right_pane(cx: &mut TestAppContext) {
         assert!(window.find_all_by_role(Role::Tab).is_empty(), "no tab bar");
     });
     assert_eq!(
-        state.read_with(cx, |state, _| state.right_view()),
+        state.read_with(cx, |state, cx| state.right_view(cx)),
         RightView::Tool("notes:recent".into())
     );
     assert_eq!(
