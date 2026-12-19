@@ -5,6 +5,7 @@ use helmsmith_protocol::program::HoldReason;
 
 use super::*;
 use crate::agent_files::FilesRefusal;
+use crate::api::container_image::status_of;
 use crate::api::http::ApiError;
 use crate::hosts::{CloneRefusal, HostRefusal, RepositoryError};
 use crate::program_hold::hold_sentence;
@@ -172,12 +173,6 @@ pub(crate) fn refusal_sentence(program: AgentProgram, refused: NotAdmitted) -> S
         NotAdmitted::Held { sentence, .. } => sentence,
         NotAdmitted::ProbeBusy => hold_sentence(program, HoldReason::Unrecognised, false),
     }
-}
-
-/// A refusal code's status number as the answer's status. No code gives a
-/// number that is not a status; one would be answered as 500.
-fn status_of(status: u16) -> StatusCode {
-    StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 impl ServiceError {
@@ -391,6 +386,50 @@ mod tests {
             assert_eq!(error.to_string(), text);
             assert_eq!(error.status_and_code(), answer, "{text}");
         }
+    }
+
+    /// The answer `error` is given as (status, code, message) and the
+    /// `request failed: ` lines it logs, each from that text on, so that the
+    /// module that logs it does not count.
+    fn answered(error: impl Into<ApiError>) -> ((StatusCode, String, String), Vec<String>) {
+        let (log, capturing) = crate::test_log::Log::capture();
+        let answer: ApiError = error.into();
+        drop(capturing);
+        let lines = log
+            .lines("request failed: ")
+            .iter()
+            .filter_map(|line| line.split_once("request failed: "))
+            .map(|(_, logged)| logged.to_owned())
+            .collect();
+        (
+            (answer.status, answer.code.into_owned(), answer.message),
+            lines,
+        )
+    }
+
+    #[test]
+    fn an_isolation_error_is_answered_as_the_agents_service_s() {
+        use crate::api::container_image::IsolationError;
+        use helmsmith_protocol::agent::ContainerCode;
+
+        let refused =
+            |code| ContainerRefusal::new(code, "names /path/to/a and smithagents-agent:1");
+        let pairs = std::iter::once((IsolationError::AgentNotFound, ServiceError::AgentNotFound))
+            .chain(ContainerCode::ALL.into_iter().map(|code| {
+                (
+                    IsolationError::Container(refused(code)),
+                    ServiceError::Container(refused(code)),
+                )
+            }));
+        let mut logged = 0;
+        for (isolation, service) in pairs {
+            let name = format!("{service:?}");
+            let service = answered(service);
+            logged += service.1.len();
+            assert_eq!(answered(isolation), service, "{name}");
+        }
+        // The codes answered 502 are logged: the lines were compared too.
+        assert_eq!(logged, 2);
     }
 
     /// How many variants `GitError` has; [`git_ordinal`] numbers them.

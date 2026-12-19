@@ -4,9 +4,8 @@ use axum::routing::get;
 use axum::{Json, Router};
 use helmsmith_protocol::sandbox::{SandboxRecord, SandboxRecordRow};
 
-use super::container_image::IsolationRoutes;
+use super::container_image::{IsolationError, IsolationRoutes};
 use super::http::{agent_id, not_found, once, query_pairs, whole_number, ApiError, ApiPath};
-use crate::service::ServiceError;
 use crate::store::agents::AgentRows;
 use crate::store::sandbox_records::SandboxRecordRows;
 
@@ -77,7 +76,7 @@ pub(super) async fn list_sandbox_records(
     s.store
         .get_agent(id)
         .await?
-        .ok_or(ServiceError::AgentNotFound)?;
+        .ok_or(IsolationError::AgentNotFound)?;
     Ok(Json(s.store.sandbox_records(id, before, limit).await?))
 }
 
@@ -92,7 +91,7 @@ pub(super) async fn get_sandbox_record(
     s.store
         .get_agent(id)
         .await?
-        .ok_or(ServiceError::AgentNotFound)?;
+        .ok_or(IsolationError::AgentNotFound)?;
     match s.store.sandbox_record(id, record).await? {
         Some(found) => Ok(Json(found)),
         None => Err(not_found().await),

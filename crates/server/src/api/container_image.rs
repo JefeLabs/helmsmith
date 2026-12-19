@@ -1,15 +1,64 @@
+use std::borrow::Cow;
+
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Json, Router};
+use helmsmith_protocol::agent::ContainerRefusal;
 use helmsmith_protocol::program::ProgramsStatus;
 
 use super::http::{detached, ApiError};
 use crate::paths::Paths;
 use crate::programs::ProgramService;
-use crate::service::ServiceError;
 use crate::store::Store;
 use crate::tasks::TaskScope;
+
+/// What the isolation's routes refuse with: each is answered, and logged,
+/// as the agents service's variant of the same name is.
+#[derive(Debug, thiserror::Error)]
+pub enum IsolationError {
+    #[error("agent not found")]
+    AgentNotFound,
+    /// A container refusal: the sentence of the design, logged by its code
+    /// only since it may name a variable, an image or a file.
+    #[error("{}", .0.sentence)]
+    Container(ContainerRefusal),
+}
+
+impl IsolationError {
+    /// The error as the daemon's log gives it: a container refusal by its
+    /// code only.
+    fn logged(&self) -> Cow<'_, str> {
+        match self {
+            Self::AgentNotFound => Cow::Owned(self.to_string()),
+            Self::Container(r) => Cow::Owned(format!("refused: {}", r.code.code())),
+        }
+    }
+
+    /// The HTTP status and the stable code this error is answered with.
+    fn status_and_code(&self) -> (StatusCode, &'static str) {
+        match self {
+            Self::AgentNotFound => (StatusCode::NOT_FOUND, "agent_not_found"),
+            Self::Container(r) => (status_of(r.code.status()), r.code.code()),
+        }
+    }
+}
+
+impl From<IsolationError> for ApiError {
+    fn from(e: IsolationError) -> Self {
+        let (status, code) = e.status_and_code();
+        if status.is_server_error() {
+            tracing::error!("request failed: {}", e.logged());
+        }
+        Self::new(status, code, e.to_string())
+    }
+}
+
+/// A refusal code's status number as the answer's status. No code gives a
+/// number that is not a status; one would be answered as 500.
+pub fn status_of(status: u16) -> StatusCode {
+    StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+}
 
 /// What the isolation's routes use: the agent image's build and an agent's
 /// sandbox records.
@@ -63,7 +112,7 @@ pub(super) async fn build_container_image(
         programs
             .build_image(&tasks, home)
             .await
-            .map_err(ServiceError::Container)
+            .map_err(IsolationError::Container)
     })
     .await?;
     Ok((StatusCode::ACCEPTED, Json(status)))

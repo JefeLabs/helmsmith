@@ -394,7 +394,7 @@ mod agent_files;
 mod agents;
 mod auth;
 mod connection;
-mod container_image;
+pub(crate) mod container_image;
 #[cfg(test)]
 mod error;
 mod events;
