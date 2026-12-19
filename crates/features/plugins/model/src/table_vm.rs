@@ -29,11 +29,11 @@ use helmsmith_protocol::plugin::{
 use helmsmith_protocol::text::hidden;
 use serde_json::{Map, Value};
 
-use crate::desktop_model::rail::{STATUS_ERROR_TOKEN, STATUS_WARN_TOKEN};
-use crate::desktop_model::times::age_text;
-use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
+use helmsmith_desktop_model::rail::{STATUS_ERROR_TOKEN, STATUS_WARN_TOKEN};
+use helmsmith_desktop_model::times::age_text;
+use helmsmith_desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 
-pub use crate::desktop_model::links::{web_address, MAX_CELL_CHARS};
+pub use helmsmith_desktop_model::links::{web_address, MAX_CELL_CHARS};
 
 /// The records a page asks for.
 pub const PAGE_SIZE: u32 = 100;

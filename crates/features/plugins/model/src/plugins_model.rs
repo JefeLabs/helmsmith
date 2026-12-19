@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::plugin::{PluginStatus, ResourceStatus, ToolInfo};
 
-use crate::desktop_model::shell_model::{FeatureAction, FeatureId};
+use helmsmith_desktop_model::shell_model::{FeatureAction, FeatureId};
 
 /// The plugins' feature, as its actions name it.
 pub const FEATURE: FeatureId = FeatureId("plugins");

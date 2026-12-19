@@ -8,9 +8,6 @@
 //! on that engine. `host-desktop` stays a thin `main` that builds the
 //! [`AppConfig`], picks the engine and calls [`run`].
 
-pub mod action_runs;
-pub mod action_runs_vm;
-pub mod actions_vm;
 pub mod agent_card_vm;
 pub mod agent_rows_vm;
 pub mod agent_tools_vm;
@@ -25,13 +22,9 @@ pub mod assets;
 pub mod call_vm;
 pub mod chat_vm;
 pub mod deliver_vm;
-pub mod detail_vm;
 pub mod dot_shapes;
 pub mod engine;
 pub mod feedback;
-pub mod fields_vm;
-pub mod filters_vm;
-pub mod form_vm;
 pub mod hosts_vm;
 pub mod intent_vm;
 pub mod layout_store;
@@ -45,22 +38,17 @@ pub mod operation_form_vm;
 pub mod operations;
 pub mod operations_vm;
 pub mod plugins_elements;
-pub mod plugins_model;
 pub mod programs_vm;
 pub mod pull_request_vm;
-pub mod record_actions_vm;
 pub mod registry;
 pub mod remote_runner;
 pub mod settings;
-pub mod sheet_vm;
 pub mod shell;
 pub mod shell_state;
 pub mod sign_ins_vm;
-pub mod table_vm;
 pub mod tabs;
 pub mod theme_adapter;
 pub mod tool_icons;
-pub mod tools_vm;
 pub mod update;
 pub mod view_models;
 pub mod views;
@@ -70,6 +58,10 @@ pub use helmsmith_desktop_model as desktop_model;
 pub use helmsmith_desktop_model::{check_vm, install_vm, persistence, workspace_vm, workspaces};
 pub use helmsmith_isolation_model::{isolation_vm, record_vm, sandbox_vm};
 pub use helmsmith_limits_model::limits_vm;
+pub use helmsmith_plugins_model::{
+    action_runs, action_runs_vm, actions_vm, detail_vm, fields_vm, filters_vm, form_vm,
+    plugins_model, record_actions_vm, sheet_vm, table_vm, tools_vm,
+};
 pub use helmsmith_secrets_model::secrets_vm;
 
 use std::cell::RefCell;

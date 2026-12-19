@@ -22,11 +22,12 @@ use helmsmith_protocol::action::{
 use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
 use helmsmith_protocol::text::keep_lines;
 
+use helmsmith_desktop_model::links::web_address;
+use helmsmith_desktop_model::times::created_text;
+use helmsmith_desktop_model::words::shown_text;
+
 use crate::action_runs::ActionRunsModel;
 use crate::action_runs_vm::{action_label, record_text};
-use crate::desktop_model::links::web_address;
-use crate::desktop_model::times::created_text;
-use crate::desktop_model::words::shown_text;
 
 /// The most requests of a plan the sheet draws.
 pub const MAX_DRAWN_REQUESTS: usize = 10;

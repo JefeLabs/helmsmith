@@ -4006,6 +4006,7 @@ dependencies = [
  "helmsmith-desktop-model",
  "helmsmith-isolation-model",
  "helmsmith-limits-model",
+ "helmsmith-plugins-model",
  "helmsmith-protocol",
  "helmsmith-runtime-ssh",
  "helmsmith-secrets-model",
@@ -4326,6 +4327,18 @@ name = "helmsmith-plugin-workbrokr"
 version = "0.1.0"
 dependencies = [
  "helmsmith-plugin-protocol",
+]
+
+[[package]]
+name = "helmsmith-plugins-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-client",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]

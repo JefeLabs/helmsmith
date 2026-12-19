@@ -28,11 +28,11 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, FixedOffset, NaiveTime, Utc};
+use helmsmith_desktop_model::times::created_text;
+use helmsmith_desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
 use helmsmith_protocol::plugin::{FieldInfo, ViewInfo};
 use serde_json::{Map, Value};
 
-use crate::desktop_model::times::created_text;
-use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
 use crate::table_vm::{columns, figure_text};
 
 /// The spans a date's menu offers, newer than each and older than each.

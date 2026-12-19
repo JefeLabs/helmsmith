@@ -16,7 +16,7 @@ use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
 use uuid::Uuid;
 
-use crate::desktop_model::shell_model::{FeatureAction, FeatureId};
+use helmsmith_desktop_model::shell_model::{FeatureAction, FeatureId};
 
 /// The action runs' feature, as its actions name it.
 pub const FEATURE: FeatureId = FeatureId("action_runs");

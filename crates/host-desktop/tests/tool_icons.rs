@@ -221,17 +221,11 @@ fn names_one_of(line: &str, names: &[&str]) -> bool {
 
 /// The files this plan added or changed in the app that show what plugins
 /// supply: their tools, records and details.
-const PLAN_FILES: [&str; 17] = [
-    "detail_vm.rs",
-    "filters_vm.rs",
+const PLAN_FILES: [&str; 11] = [
     "link/tools.rs",
     "plugins_elements.rs",
-    "plugins_model.rs",
-    "record_actions_vm.rs",
     "shell.rs",
-    "table_vm.rs",
     "tool_icons.rs",
-    "tools_vm.rs",
     "views/bottom_pane.rs",
     "views/filter_bar.rs",
     "views/rail.rs",
@@ -239,6 +233,16 @@ const PLAN_FILES: [&str; 17] = [
     "views/record_pane/actions.rs",
     "views/tool_table.rs",
     "views/tool_view.rs",
+];
+
+/// The plugins model's files among them, in the model's own crate.
+const PLAN_MODEL_FILES: [&str; 6] = [
+    "detail_vm.rs",
+    "filters_vm.rs",
+    "plugins_model.rs",
+    "record_actions_vm.rs",
+    "table_vm.rs",
+    "tools_vm.rs",
 ];
 
 /// What draws an image or starts a program: an image element or source, an
@@ -269,6 +273,14 @@ fn no_app_source_hands_bytes_to_the_svg_parser() {
         sources.contains(&src.join("tool_icons.rs")),
         "the sources were not found under {}",
         src.display()
+    );
+    // The plugins model, which the app's views show, is held to the same rule.
+    let model = helmsmith_test_support::repo_root().join("crates/features/plugins/model/src");
+    rust_sources(&model, &mut sources);
+    assert!(
+        sources.contains(&model.join("tools_vm.rs")),
+        "the plugins model's sources were not found under {}",
+        model.display()
     );
     // The desktop host, which builds every view, is held to the same rule.
     let host = helmsmith_test_support::repo_root().join("crates/host-desktop/src");
@@ -305,10 +317,13 @@ fn what_plugins_supply_opens_one_link_and_draws_no_image() {
         assert!(PLAN_FILES.contains(&file), "{file} is scanned");
     }
     let src = helmsmith_test_support::repo_root().join("crates/app/src");
+    let model = helmsmith_test_support::repo_root().join("crates/features/plugins/model/src");
+    let scanned = (PLAN_FILES.iter().map(|file| (&src, *file)))
+        .chain(PLAN_MODEL_FILES.iter().map(|file| (&model, *file)));
     let mut opens = Vec::new();
     let mut found = Vec::new();
-    for file in PLAN_FILES {
-        let path = src.join(file);
+    for (root, file) in scanned {
+        let path = root.join(file);
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("{} is not there: {e}", path.display()));
         for (n, line) in text.lines().enumerate() {

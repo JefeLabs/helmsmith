@@ -47,11 +47,11 @@ use helmsmith_protocol::intent::Intent;
 use helmsmith_protocol::plugin::{FieldInfo, RecordLinks, ResourceItem};
 use serde_json::Value;
 
-use crate::desktop_model::choices::default_repo;
-use crate::desktop_model::words::{
+use helmsmith_desktop_model::choices::default_repo;
+use helmsmith_desktop_model::link_types::LinkError;
+use helmsmith_desktop_model::words::{
     intent_error_text, repo_title, shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS,
 };
-use crate::link::LinkError;
 
 /// The button of [`HostAction::CreateIntent`]. It ends with "…" because it
 /// asks first, as the app's other buttons that ask do.

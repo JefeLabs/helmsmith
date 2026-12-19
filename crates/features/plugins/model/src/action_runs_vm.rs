@@ -8,12 +8,12 @@
 //! handed something over.
 
 use chrono::{DateTime, Utc};
+use helmsmith_desktop_model::times::age_text;
+use helmsmith_desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 use helmsmith_protocol::action::{ActionRun, RunPlan, RunState, StepKind, MAX_LINE_CHARS};
 use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
 
 use crate::action_runs::{ActionRunsModel, NewsKind, RunNews};
-use crate::desktop_model::times::age_text;
-use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 use crate::plugins_model::PluginsModel;
 use crate::tools_vm::plugin_name;
 

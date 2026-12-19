@@ -44,13 +44,13 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset, Utc};
+use helmsmith_desktop_model::links::MAX_CELL_CHARS;
+use helmsmith_desktop_model::times::created_text;
+use helmsmith_desktop_model::words::shown_text;
 use helmsmith_protocol::plugin::{FieldInfo, ResourceItem};
 use helmsmith_protocol::text::{hidden, keep_lines};
 use serde_json::{Map, Value};
 
-use crate::desktop_model::links::MAX_CELL_CHARS;
-use crate::desktop_model::times::created_text;
-use crate::desktop_model::words::shown_text;
 use crate::table_vm::{cell, cell_link, columns, Cell, CellKind, ColumnVm};
 
 /// The most characters of a record's title shown: the daemon's own bound.

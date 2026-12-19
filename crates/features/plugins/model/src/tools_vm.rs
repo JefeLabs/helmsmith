@@ -22,8 +22,8 @@ use helmsmith_protocol::plugin::{PluginState, ResourceStatus, ToolInfo};
 
 use crate::plugins_model::PluginsModel;
 
-pub use crate::desktop_model::words::shown_text;
-pub use crate::desktop_model::words::{MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
+pub use helmsmith_desktop_model::words::shown_text;
+pub use helmsmith_desktop_model::words::{MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 
 /// Where a tool's view opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

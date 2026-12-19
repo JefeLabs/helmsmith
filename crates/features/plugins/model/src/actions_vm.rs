@@ -18,11 +18,11 @@
 //!
 //! GPUI-free.
 
+use helmsmith_desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
 use helmsmith_protocol::action::{ActionInfo, ActionRun, StartRunsRequest, MAX_LINE_CHARS};
 use helmsmith_protocol::plugin::{PluginState, PluginStatus};
 
 use crate::action_runs::ActionRunsModel;
-use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
 
 /// The most records one selection holds: the daemon's bound.
 pub const MAX_SELECTION: usize = 50;
