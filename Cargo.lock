@@ -4093,11 +4093,30 @@ dependencies = [
 name = "helmsmith-desktop-app"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "fs2",
+ "futures",
+ "gpui-kit",
  "helmsmith-app",
+ "helmsmith-capture",
+ "helmsmith-center-host",
+ "helmsmith-client",
+ "helmsmith-plugin-host",
  "helmsmith-protocol",
+ "helmsmith-test-support",
+ "helmsmith-theme",
+ "hmac 0.12.1",
+ "image",
  "log",
+ "raw-window-handle",
+ "rustix 1.1.6",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

@@ -162,7 +162,7 @@ fn a_connected_shell_reads_the_monitors_and_the_first_page_of_alerts(cx: &mut Te
 
 #[test]
 fn the_watch_reads_the_monitor_routes_and_never_the_catalog() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let root = helmsmith_test_support::repo_root().join("crates/app/src");
     for file in ["views/alerts_watch.rs", "monitors.rs", "alerts_vm.rs"] {
         let text = std::fs::read_to_string(root.join(file))
             .unwrap_or_else(|e| panic!("could not read {file}: {e}"));

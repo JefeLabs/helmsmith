@@ -24,3 +24,29 @@ tracing-subscriber.workspace = true
 # forward them even when a dependency turns it on.
 tracing-subscriber = { workspace = true, features = ["tracing-log"] }
 log = "0.4"
+# The whole-app tests (`tests/`): headless shells and roots of the app
+# crate, with its test hooks (`test-support`), and what they use directly.
+helmsmith-app = { workspace = true, features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }
+helmsmith-capture.workspace = true
+helmsmith-center-host.workspace = true
+helmsmith-client.workspace = true
+helmsmith-theme.workspace = true
+# The helpers this crate's, the app's and the client's integration tests share.
+helmsmith-test-support.workspace = true
+# For testing catalog icons against the daemon's SVG check without pulling roxmltree into core.
+helmsmith-plugin-host.workspace = true
+chrono.workspace = true
+fs2.workspace = true
+futures.workspace = true
+hmac.workspace = true
+image.workspace = true
+raw-window-handle.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["process"] }

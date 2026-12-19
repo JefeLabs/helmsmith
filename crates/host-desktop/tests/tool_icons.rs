@@ -261,7 +261,7 @@ fn rust_sources(dir: &Path, found: &mut Vec<PathBuf>) {
 
 #[test]
 fn no_app_source_hands_bytes_to_the_svg_parser() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = helmsmith_test_support::repo_root().join("crates/app/src");
     let mut sources = Vec::new();
     rust_sources(&src, &mut sources);
     assert!(
@@ -295,7 +295,7 @@ fn what_plugins_supply_opens_one_link_and_draws_no_image() {
     for file in ["views/rail.rs", "shell.rs"] {
         assert!(PLAN_FILES.contains(&file), "{file} is scanned");
     }
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = helmsmith_test_support::repo_root().join("crates/app/src");
     let mut opens = Vec::new();
     let mut found = Vec::new();
     for file in PLAN_FILES {

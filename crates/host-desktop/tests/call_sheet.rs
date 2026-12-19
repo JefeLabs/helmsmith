@@ -1555,7 +1555,7 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn only_the_call_sheet_starts_a_call() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = helmsmith_test_support::repo_root().join("crates/app/src");
     let read = |path: &Path| {
         std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
     };

@@ -563,7 +563,7 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn views_read_colours_through_their_region() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = helmsmith_test_support::repo_root().join("crates/app/src");
     let mut files = rust_files(&src.join("views"));
     files.push(src.join("shell.rs"));
     assert!(files.len() > 50, "the views are found: {}", files.len());
@@ -615,8 +615,8 @@ fn chat_view_code(file: &str) -> String {
 /// The product code of the view file `file` under `src/views`, its comment
 /// lines left out.
 fn view_code(file: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("src/views")
+    let path = helmsmith_test_support::repo_root()
+        .join("crates/app/src/views")
         .join(file);
     let text =
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
@@ -736,7 +736,7 @@ const CHAT_TEXT_LABELS: [(&str, &str); 3] = [
 /// source, as a label's colour cannot be read headless).
 #[test]
 fn every_label_in_the_chat_is_given_its_region_s_colour() {
-    let chat = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/views/chat");
+    let chat = helmsmith_test_support::repo_root().join("crates/app/src/views/chat");
     let mut bare = Vec::new();
     for path in rust_files(&chat) {
         let Ok(file) = path.strip_prefix(&chat) else {
