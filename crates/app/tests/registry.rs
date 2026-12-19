@@ -180,6 +180,7 @@ fn installed_slots_draw_what_the_registry_was_filled_with(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+#[cfg(debug_assertions)]
 #[should_panic(expected = "a slot was drawn before the shell installed the slots")]
 fn a_slot_drawn_before_the_slots_are_installed_is_a_mistake(cx: &mut TestAppContext) {
     let slots = Slots::default();

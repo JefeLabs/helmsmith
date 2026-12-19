@@ -1,7 +1,13 @@
 //! What the app registers with the shell ([`Registry`]), feature by feature:
-//! the rail's entries in today's order, each with the badge its feature's
-//! state gives, and Settings' sections in today's order. The shell draws
-//! what is registered and names no feature.
+//! the features' action routes and subscribers to the daemon's events; the
+//! rail's entries in today's order, each with the badge its feature's state
+//! gives; Settings' sections in today's order; the runtime info area's
+//! parts; the panes, the center's tabs, the watches and the bottom views;
+//! what the shell asks of the features (an intent opened, a tool shown, the
+//! agent's tool buttons, the shut-down); Feedback's pane, hold button and
+//! annotator; and what features put in each other's slots. It also makes
+//! the features' states. The shell draws what is registered and names no
+//! feature.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -277,6 +283,7 @@ fn register_feedback(
                 cx.new(|cx| HoldButton::new(s.chrome.clone(), s.appearance.clone(), window, cx));
             let Some(feedback) = shown.borrow().clone() else {
                 tracing::error!("no feedback draft for the hold button");
+                debug_assert!(false, "no feedback draft for the hold button");
                 return OwnButton::new(hold, Vec::new());
             };
             let subscriptions = vec![
@@ -288,6 +295,10 @@ fn register_feedback(
     );
     registry.on_shut_down(Box::new(move |window, cx| {
         let Some(feedback) = draft.borrow().clone() else {
+            // The draft is made with the Feedback pane, which every shell
+            // makes before it can shut down.
+            tracing::error!("no feedback draft to let go of at shut-down");
+            debug_assert!(false, "no feedback draft to let go of at shut-down");
             return;
         };
         let images = feedback.update(cx, |feedback, _| feedback.take_images());
@@ -371,10 +382,8 @@ fn feedback_events(
     )
 }
 
-/// The watches, in the order they are made (the operations' one, made
-/// already, then the runs', the alerts' and the hosts'), the order they are
-/// told the plugins' news in (the runs', then the operations'), and the
-/// bottom views two of them feed: Changes and Alerts.
+/// The plugins' tools: the right dock's tool pane and what shows a tool in
+/// it, and the bottom pane's tool views.
 fn register_tools(registry: &mut Registry, services: &ShellServices) {
     let panel: Rc<RefCell<Option<WeakEntity<ToolPanel>>>> = Rc::default();
     let (s, made) = (services.clone(), panel.clone());
@@ -394,7 +403,10 @@ fn register_tools(registry: &mut Registry, services: &ShellServices) {
                 Some(panel) => {
                     panel.update(cx, |panel, cx| panel.view(id, window, cx));
                 }
-                None => tracing::error!("no tool pane to show a tool in"),
+                None => {
+                    tracing::error!("no tool pane to show a tool in");
+                    debug_assert!(false, "no tool pane to show a tool in");
+                }
             }
         }),
         Box::new(move |id, cx| {
@@ -425,6 +437,10 @@ fn register_tools(registry: &mut Registry, services: &ShellServices) {
     }));
 }
 
+/// The watches, in the order they are made (the operations' one, made
+/// already, then the runs', the alerts' and the hosts'), the order they are
+/// told the plugins' news in (the runs', then the operations'), and the
+/// bottom views two of them feed: Changes and Alerts.
 fn register_watches(
     registry: &mut Registry,
     services: &ShellServices,
@@ -465,7 +481,10 @@ fn register_watches(
             let watch = told.borrow().clone();
             match watch {
                 Some(watch) => watch.update(cx, |watch, cx| watch.tell_news(window, cx)),
-                None => tracing::error!("no runs' watch to tell the news"),
+                None => {
+                    tracing::error!("no runs' watch to tell the news");
+                    debug_assert!(false, "no runs' watch to tell the news");
+                }
             }
         }),
     );
@@ -547,7 +566,10 @@ fn register_panes(registry: &mut Registry, services: &ShellServices) {
             Some(pane) => pane.update(cx, |pane, cx| {
                 pane.open_screen(IntentScreen::Detail(id), window, cx)
             }),
-            None => tracing::error!("no intents pane to open an intent in"),
+            None => {
+                tracing::error!("no intents pane to open an intent in");
+                debug_assert!(false, "no intents pane to open an intent in");
+            }
         }
     }));
     let s = services.clone();

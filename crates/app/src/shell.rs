@@ -1206,9 +1206,10 @@ impl Shell {
         &self.settings
     }
 
-    /// Attaches observers to child entities (`HoldButton`, `RecordPanel`,
-    /// `BottomPane`, and all `SettingsPane` child sections) to verify pure
-    /// `render()` emits zero child `cx.notify()` calls.
+    /// Attaches observers to child entities (each rail button a feature
+    /// draws itself, the record pane, `BottomPane`, and all `SettingsPane`
+    /// child sections) to verify pure `render()` emits zero child
+    /// `cx.notify()` calls.
     pub fn observe_render_children(
         &self,
         on_notify: impl Fn() + Clone + 'static,
@@ -2150,7 +2151,7 @@ fn check_callbacks(registry: &Registry) {
 }
 
 /// The right-dock rail entry that opens the pane `pane`; a pane no entry
-/// opens is a mistake, logged as an error.
+/// opens is a mistake, logged as an error (and a failure in a debug build).
 fn rail_entry_of(pane: PaneId) -> Option<RailEntry> {
     let entry = RailEntry::ALL
         .iter()
@@ -2159,6 +2160,7 @@ fn rail_entry_of(pane: PaneId) -> Option<RailEntry> {
         .find(|entry| entry.pane() == pane);
     if entry.is_none() {
         tracing::error!(pane = pane.0, "no rail entry opens this pane");
+        debug_assert!(false, "no rail entry opens this pane: {}", pane.0);
     }
     entry
 }
