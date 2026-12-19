@@ -178,7 +178,7 @@
           "kind": "dev",
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/plugin-host"
+          "path": "/path/to/repo/crates/providers/context/host"
         },
         {
           "name": "helmsmith-plugins-tool",
@@ -206,7 +206,7 @@
     },
     {
       "name": "helmsmith-plugin-host",
-      "manifest_path": "/path/to/repo/crates/plugin-host/Cargo.toml",
+      "manifest_path": "/path/to/repo/crates/providers/context/host/Cargo.toml",
       "features": {},
       "dependencies": [
         {
@@ -516,7 +516,7 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/plugin-host"
+          "path": "/path/to/repo/crates/providers/context/host"
         },
         {
           "name": "helmsmith-protocol",
@@ -574,7 +574,11 @@
     {
       "name": "helmsmith-agent-claude",
       "manifest_path": "/path/to/repo/crates/providers/agent/claude/Cargo.toml",
-      "features": {},
+      "features": {
+        "test-util": [
+          "dep:helmsmith-test-support"
+        ]
+      },
       "dependencies": [
         {
           "name": "helmsmith-agent-run",
@@ -609,6 +613,24 @@
           "path": "/path/to/repo/crates/protocol"
         },
         {
+          "name": "helmsmith-test-support",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/tools/test-support"
+        },
+        {
+          "name": "helmsmith-agent-claude",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/agent/claude"
+        },
+        {
           "name": "helmsmith-contracts",
           "rename": null,
           "kind": "dev",
@@ -617,6 +639,78 @@
           ],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/contracts/providers"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-isolation-docker-sandboxes",
+      "manifest_path": "/path/to/repo/crates/providers/isolation/docker-sandboxes/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-contracts",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/providers"
+        },
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-isolation-strands-box",
+      "manifest_path": "/path/to/repo/crates/providers/isolation/strands-box/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-contracts",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/providers"
+        },
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
         }
       ]
     },
@@ -677,7 +771,7 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/plugin-host"
+          "path": "/path/to/repo/crates/providers/context/host"
         },
         {
           "name": "helmsmith-plugin-protocol",
@@ -696,12 +790,38 @@
           "path": "/path/to/repo/crates/protocol"
         },
         {
+          "name": "helmsmith-agent-claude",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/agent/claude"
+        },
+        {
           "name": "helmsmith-client",
           "rename": null,
           "kind": "dev",
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-isolation-docker-sandboxes",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/isolation/docker-sandboxes"
+        },
+        {
+          "name": "helmsmith-isolation-strands-box",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/isolation/strands-box"
         },
         {
           "name": "helmsmith-plugin-fixture",
@@ -771,12 +891,28 @@
       "features": {},
       "dependencies": [
         {
+          "name": "helmsmith-isolation-docker-sandboxes",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/isolation/docker-sandboxes"
+        },
+        {
+          "name": "helmsmith-isolation-strands-box",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/isolation/strands-box"
+        },
+        {
           "name": "helmsmith-plugin-host",
           "rename": null,
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/plugin-host"
+          "path": "/path/to/repo/crates/providers/context/host"
         },
         {
           "name": "helmsmith-protocol",
@@ -969,7 +1105,7 @@
           "kind": "dev",
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/plugin-host"
+          "path": "/path/to/repo/crates/providers/context/host"
         },
         {
           "name": "helmsmith-test-support",
