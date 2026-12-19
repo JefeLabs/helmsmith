@@ -2340,7 +2340,7 @@ fn the_accepted_side_of_an_agent_provider_s_limits() {
 /// here.
 #[test]
 fn the_guides_command_manifest_example_parses() {
-    let guide = include_str!("../../../docs/plugins.md");
+    let guide = include_str!("../../../../docs/plugins.md");
     let mut blocks = guide.split("```toml\n").skip(1).filter_map(|rest| {
         let block = rest.split("```").next()?;
         block.contains("host = \"command\"").then_some(block)

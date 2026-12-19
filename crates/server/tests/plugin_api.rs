@@ -1998,7 +1998,7 @@ const ROUND_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 
 fn typed_manifest() -> Manifest {
     Manifest::parse(include_str!(
-        "../../plugin-protocol/tests/fixtures/typed.toml"
+        "../../contracts/plugin-protocol/tests/fixtures/typed.toml"
     ))
     .unwrap()
 }

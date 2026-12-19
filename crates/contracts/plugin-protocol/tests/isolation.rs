@@ -220,10 +220,10 @@ fn a_plain_word_is_a_lower_case_name_of_at_most_32_characters() {
 #[test]
 fn a_manifest_without_isolation_has_none() {
     for text in [
-        include_str!("../../server/src/plugins/embedded/agy.toml"),
-        include_str!("../../server/src/plugins/embedded/claude-code.toml"),
-        include_str!("../../server/src/plugins/embedded/codex.toml"),
-        include_str!("../../server/src/plugins/embedded/feedback.toml"),
+        include_str!("../../../server/src/plugins/embedded/agy.toml"),
+        include_str!("../../../server/src/plugins/embedded/claude-code.toml"),
+        include_str!("../../../server/src/plugins/embedded/codex.toml"),
+        include_str!("../../../server/src/plugins/embedded/feedback.toml"),
     ] {
         let m = Manifest::parse(text).unwrap();
         assert_eq!(m.provides().isolation, None);

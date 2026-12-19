@@ -354,7 +354,7 @@ mod tests {
     use crate::sandbox::AdapterWords;
 
     /// A copy of `STRANDS_BOX` in
-    /// `crates/plugin-protocol/tests/isolation.rs`: the design's Strands Box
+    /// `crates/contracts/plugin-protocol/tests/isolation.rs`: the design's Strands Box
     /// `[provides.isolation]`.
     const STRANDS_BOX: &str = r#"
 [provides.isolation]

@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 
 const PLUGIN: &str = "typed";
-const TYPED: &str = include_str!("../../plugin-protocol/tests/fixtures/typed.toml");
+const TYPED: &str = include_str!("../../contracts/plugin-protocol/tests/fixtures/typed.toml");
 const CAP_NOTE: &str = "more than 500 records match; alerts are kept for the first 500";
 
 fn typed() -> Manifest {

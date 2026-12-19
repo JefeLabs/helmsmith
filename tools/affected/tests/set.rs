@@ -996,8 +996,10 @@ fn the_wasm_plugins_select_the_tool_that_packs_them() {
 fn a_manifest_selects_the_crates_it_turns_a_feature_on_for() {
     // `wasm-guest = ["helmsmith-plugin-sdk/wasm-guest"]`: plugin-protocol's
     // manifest changes how plugin-sdk builds.
-    assert!(repo_selects("crates/plugin-protocol/Cargo.toml").contains("helmsmith-plugin-sdk"));
-    assert!(!repo_selects("crates/plugin-protocol/src/lib.rs").contains("helmsmith-plugin-sdk"));
+    assert!(repo_selects("crates/contracts/plugin-protocol/Cargo.toml")
+        .contains("helmsmith-plugin-sdk"));
+    assert!(!repo_selects("crates/contracts/plugin-protocol/src/lib.rs")
+        .contains("helmsmith-plugin-sdk"));
     // `features = ["schema"]` on a dependency does too.
     assert!(repo_selects("tools/contractgen/Cargo.toml").contains("helmsmith-protocol"));
 }

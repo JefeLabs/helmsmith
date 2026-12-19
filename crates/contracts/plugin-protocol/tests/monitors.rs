@@ -297,7 +297,7 @@ values = [
 /// The fenced `toml` blocks of the guide's `## Monitors and alerts`
 /// section: from its heading to the next `## ` heading.
 fn guide_monitor_blocks() -> Vec<&'static str> {
-    let guide = include_str!("../../../docs/plugins.md");
+    let guide = include_str!("../../../../docs/plugins.md");
     let Some((_, after)) = guide.split_once("\n## Monitors and alerts\n") else {
         panic!("the guide has no section `## Monitors and alerts`");
     };

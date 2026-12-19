@@ -20,7 +20,7 @@ fn time(s: &str) -> DateTime<Utc> {
 
 fn typed_manifest() -> Manifest {
     Manifest::parse(include_str!(
-        "../../plugin-protocol/tests/fixtures/typed.toml"
+        "../../contracts/plugin-protocol/tests/fixtures/typed.toml"
     ))
     .unwrap_or_else(|e| panic!("the typed fixture does not parse: {e}"))
 }

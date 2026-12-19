@@ -234,7 +234,7 @@ fn a_monitor_s_on_alert_stays_ignored_and_noted() {
 /// The guide's `## Prompt-based operations` section: from its heading to the
 /// next `## ` heading.
 fn guide_operations_section() -> &'static str {
-    let guide = include_str!("../../../docs/plugins.md");
+    let guide = include_str!("../../../../docs/plugins.md");
     let Some((_, after)) = guide.split_once("\n## Prompt-based operations\n") else {
         panic!("the guide has no section `## Prompt-based operations`");
     };

@@ -420,7 +420,7 @@ fn data() {
     symlink("../../..", b.join("plugins/a/up")).unwrap();
     let feedback_dir = own.parent().and_then(Path::parent).unwrap_or(own);
     let typed = include_str!(
-        "../../plugin-protocol/tests/fixtures/typed.toml"
+        "../../contracts/plugin-protocol/tests/fixtures/typed.toml"
     );
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let lifetime: &'static str = "'";

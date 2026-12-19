@@ -285,7 +285,7 @@ fn a_manifest_without_actions_reads_as_before() {
     // in Task 11).
     for text in [
         include_str!("fixtures/typed.toml"),
-        include_str!("../../server/src/plugins/embedded/feedback.toml"),
+        include_str!("../../../server/src/plugins/embedded/feedback.toml"),
     ] {
         assert!(Manifest::parse(text).unwrap().actions().is_empty());
     }

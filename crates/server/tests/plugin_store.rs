@@ -27,7 +27,7 @@ fn time(s: &str) -> DateTime<Utc> {
 /// indexed.
 fn typed_manifest() -> Manifest {
     Manifest::parse(include_str!(
-        "../../plugin-protocol/tests/fixtures/typed.toml"
+        "../../contracts/plugin-protocol/tests/fixtures/typed.toml"
     ))
     .unwrap()
 }

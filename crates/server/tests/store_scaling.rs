@@ -446,7 +446,7 @@ async fn query_plans_use_scaling_indexes() {
 async fn batched_apply_page_equivalence_and_throughput() {
     let store = Store::open_in_memory().await.unwrap();
     let manifest = Manifest::parse(include_str!(
-        "../../plugin-protocol/tests/fixtures/typed.toml"
+        "../../contracts/plugin-protocol/tests/fixtures/typed.toml"
     ))
     .unwrap();
     let at = ts_parse("2026-12-01T10:00:00Z");

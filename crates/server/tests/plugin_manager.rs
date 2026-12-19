@@ -2393,7 +2393,7 @@ async fn items_are_read_through_the_manager() {
 
 fn typed_manifest() -> Manifest {
     Manifest::parse(include_str!(
-        "../../plugin-protocol/tests/fixtures/typed.toml"
+        "../../contracts/plugin-protocol/tests/fixtures/typed.toml"
     ))
     .unwrap()
 }
@@ -4748,7 +4748,7 @@ async fn a_plugin_held_for_a_secret_does_not_run_a_restarted_listing_until_it_re
     // The typed fixture with one secret, which needs the one host.
     let typed = Manifest::parse(&format!(
         "hosts = [\"api.example.com\"]\n{}\n[[secrets]]\nkey = \"token\"\nlabel = \"Token\"\n",
-        include_str!("../../plugin-protocol/tests/fixtures/typed.toml")
+        include_str!("../../contracts/plugin-protocol/tests/fixtures/typed.toml")
     ))
     .unwrap();
     let signed_in = Arc::new(AtomicBool::new(true));

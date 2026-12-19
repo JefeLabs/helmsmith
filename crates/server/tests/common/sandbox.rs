@@ -17,7 +17,7 @@ pub fn canary(dir: &Path, name: &str) -> PathBuf {
 /// The whole test manifest of a Strands Box provider: `id = "strands-box"`,
 /// `contract = 1`, `host = "in-process"`, one `[[commands]]` `box`
 /// (`min_version = "0.3.3"`, `install_url`), then its `[provides.isolation]`
-/// (a copy of `crates/plugin-protocol/tests/isolation.rs`' `manifest(STRANDS_BOX)`).
+/// (a copy of `crates/contracts/plugin-protocol/tests/isolation.rs`' `manifest(STRANDS_BOX)`).
 pub const STRANDS_BOX_MANIFEST: &str = r#"
 id = "strands-box"
 name = "Strands Box"

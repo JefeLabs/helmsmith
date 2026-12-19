@@ -4,8 +4,8 @@
 # changes on the two sides merge without a conflict. Each block stays sorted.
 members = [
     # shared
+    "crates/contracts/plugin-protocol",
     "crates/contracts/plugin-sdk",
-    "crates/plugin-protocol",
     "crates/protocol",
     "plugins/fixture",
     "plugins/fixture-wasm",
@@ -150,7 +150,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # shared
 helmsmith-plugin-fixture = { path = "plugins/fixture" }
 helmsmith-plugin-github = { path = "plugins/github" }
-helmsmith-plugin-protocol = { path = "crates/plugin-protocol" }
+helmsmith-plugin-protocol = { path = "crates/contracts/plugin-protocol" }
 helmsmith-plugin-sdk = { path = "crates/contracts/plugin-sdk" }
 helmsmith-plugin-workbrokr = { path = "plugins/workbrokr" }
 helmsmith-plugins-tool = { path = "tools/plugins" }

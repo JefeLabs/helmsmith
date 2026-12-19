@@ -3,7 +3,7 @@
 
 /// The files this test reads, from the repository's folder.
 const FILES: &[&str] = &[
-    "crates/plugin-protocol/src/hosts.rs",
+    "crates/contracts/plugin-protocol/src/hosts.rs",
     "crates/protocol/src/hosts.rs",
     "crates/server/src/hosts.rs",
     "crates/server/src/plugins/hosts.rs",
@@ -12,7 +12,7 @@ const FILES: &[&str] = &[
     "crates/server/tests/host_plugins.rs",
     "crates/server/tests/repo_hosts.rs",
     "crates/server/tests/agent_pull_request.rs",
-    "crates/plugin-protocol/tests/hosts.rs",
+    "crates/contracts/plugin-protocol/tests/hosts.rs",
     "crates/server/src/git/credential.rs",
     "crates/server/tests/git_credential.rs",
     "crates/server/src/hosts/git_clone.rs",
