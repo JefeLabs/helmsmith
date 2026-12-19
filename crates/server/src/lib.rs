@@ -7,12 +7,10 @@ pub mod feedback;
 pub mod harness;
 pub mod hosts;
 pub mod intents;
-pub mod limits;
 pub mod monitors;
 pub mod operations;
 pub mod parts;
 pub mod polish;
-pub mod program_hold;
 pub mod programs;
 pub mod queue;
 pub mod record_intent;
@@ -40,6 +38,8 @@ use helmsmith_kernel::test_log;
 pub use helmsmith_kernel::tls;
 
 // The features' crates, under the paths the daemon's code names them by.
+pub use helmsmith_limits_service as limits;
+pub use helmsmith_limits_service::program_hold;
 pub use helmsmith_plugins_service as plugins;
 pub use helmsmith_plugins_service::record_links;
 pub use helmsmith_secrets_service as secrets;

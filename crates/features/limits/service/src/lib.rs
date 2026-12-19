@@ -9,14 +9,23 @@
 //!
 //! This module reads the time through a [`WallClock`] and the machine through
 //! a [`MachineProbe`], so tests decide both. The [`LimitsMonitor`] samples the
-//! machine, answers the queue's [`StartGate`] and publishes the status.
+//! machine, answers the queue's [`StartGate`] and publishes the status. With
+//! the programs' holds, and the usage's, the plan's and the holds' rows.
 
 pub use helmsmith_kernel::clock;
 pub mod monitor;
 pub use helmsmith_kernel::probe;
+pub mod program_hold;
 pub mod rules;
 #[cfg(all(test, feature = "test-util"))]
 mod tests;
+
+/// The usage's, the plan's and the programs' holds' rows in the daemon's
+/// state database.
+pub mod rows {
+    pub mod limits;
+    pub mod program_holds;
+}
 
 use std::collections::HashSet;
 

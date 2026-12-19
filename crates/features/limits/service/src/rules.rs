@@ -1515,9 +1515,11 @@ mod tests {
     fn every_model_agys_manifest_names_has_a_group() {
         // A model of no group is never held by agy's plan: one the manifest
         // adds with a prefix the rule does not know fails here, not quietly.
-        let agent = crate::plugins::embedded_plugins()
+        let agent = helmsmith_plugins_service::embedded_plugins()
             .into_iter()
-            .find(|plugin| plugin.manifest.id().as_ref() == crate::plugins::AGY_PLUGIN_ID)
+            .find(|plugin| {
+                plugin.manifest.id().as_ref() == helmsmith_plugins_service::AGY_PLUGIN_ID
+            })
             .and_then(|plugin| plugin.manifest.provides().agent.clone())
             .unwrap();
         assert!(!agent.models.is_empty(), "agy's manifest lists its models");
@@ -1614,8 +1616,8 @@ mod tests {
     #[test]
     fn one_group_at_zero_holds_its_models_alone() {
         let now = t("2026-12-09T12:00:00Z");
-        let text = include_str!("../../tests/fixtures/agy_usage_disabled.txt");
-        let plan: Vec<PlanWindow> = crate::harness::agy_usage::read_usage(text)
+        let text = include_str!("../../../../server/tests/fixtures/agy_usage_disabled.txt");
+        let plan: Vec<PlanWindow> = helmsmith_agent_agy::agy_usage::read_usage(text)
             .into_iter()
             .map(|r| PlanWindow {
                 program: AgentProgram::Agy,

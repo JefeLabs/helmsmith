@@ -33,6 +33,7 @@ use helmsmith_server::harness::{
 use helmsmith_server::intents::{
     CreateExtras, IntentError, IntentService, IntentServiceConfig, PolishRunner,
 };
+use helmsmith_server::limits::rows::limits::{LimitRows, RunKind};
 use helmsmith_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use helmsmith_server::paths::{Paths, UnitKey};
 use helmsmith_server::polish::MAX_SEED_BYTES;
@@ -41,7 +42,6 @@ use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::intents::IntentRows;
-use helmsmith_server::store::limits::{LimitRows, RunKind};
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::repos::{repo_folders, RepoRows};
 use helmsmith_server::store::Store;

@@ -4265,6 +4265,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-limits-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "futures",
+ "helmsmith-agent-agy",
+ "helmsmith-agent-claude",
+ "helmsmith-agent-run",
+ "helmsmith-contracts",
+ "helmsmith-kernel",
+ "helmsmith-limits-service",
+ "helmsmith-plugins-service",
+ "helmsmith-protocol",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "helmsmith-plugin-fixture"
 version = "0.1.0"
 dependencies = [
@@ -4507,6 +4529,7 @@ dependencies = [
  "helmsmith-isolation-docker-sandboxes",
  "helmsmith-isolation-strands-box",
  "helmsmith-kernel",
+ "helmsmith-limits-service",
  "helmsmith-plugin-fixture",
  "helmsmith-plugin-github",
  "helmsmith-plugin-host",

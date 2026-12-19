@@ -396,7 +396,8 @@ pub fn probing(mut entry: ProgramStatus) -> ProgramStatus {
 
 /// The sentence of a hold of a sign-in's reason that the sign-in service did
 /// not set, as the daemon's `hold_sentence` writes it
-/// (`crates/server/src/program_hold.rs`), for the six sign-in reasons.
+/// (`crates/features/limits/service/src/program_hold.rs`), for the six
+/// sign-in reasons.
 fn hold_sentence(program: AgentProgram, reason: HoldReason) -> String {
     let name = program.name();
     match reason {

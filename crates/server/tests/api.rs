@@ -32,6 +32,7 @@ use helmsmith_server::harness::{
     HarnessEvent, KeySource, PartEvent, Refusal, SignInReading, TodoChange,
 };
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::limits::rows::program_holds::ProgramHoldRows;
 use helmsmith_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
@@ -43,7 +44,6 @@ use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, SecretsService};
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::messages::MessageRows;
-use helmsmith_server::store::program_holds::ProgramHoldRows;
 use helmsmith_server::store::repos::repo_folders;
 use helmsmith_server::store::sandbox_records::{NewSandboxRecord, SandboxRecordRows};
 use helmsmith_server::store::Store;

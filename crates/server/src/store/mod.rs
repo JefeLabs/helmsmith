@@ -5,11 +5,9 @@
 pub mod agents;
 pub mod feedback;
 pub mod intents;
-pub mod limits;
 pub mod messages;
 pub mod monitors;
 pub mod operations;
-pub mod program_holds;
 pub mod repos;
 pub mod sandbox_records;
 pub mod working_copies;

@@ -9,12 +9,12 @@ use sqlx::SqlitePool;
 use super::agents::{seeded, AgentRows, AgentTurnSettings};
 use super::fixtures::{agent, expected_copies, intent, repo, t, version};
 use super::intents::{origin_json, version_from_row, IntentRows};
-use super::limits::{LimitRows, RunKind};
 use super::messages::MessageRows;
-use super::program_holds::ProgramHoldRows;
 use super::repos::{source_control_json, RepoRows};
 use super::working_copies::WorkingCopyRows;
 use super::*;
+use crate::limits::rows::limits::{LimitRows, RunKind};
+use crate::limits::rows::program_holds::ProgramHoldRows;
 use crate::plugins::rows::plugins::{ItemsQuery, PluginRows, SyncState};
 use helmsmith_protocol::agent::{
     Agent, AgentCopy, AgentProgram, ChatMessage, Delivery, Isolation, Repo, Role,

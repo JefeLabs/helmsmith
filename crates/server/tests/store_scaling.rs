@@ -27,6 +27,7 @@ use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::limits::rows::limits::{LimitRows, RunKind, RunUsageRow};
 use helmsmith_server::limits::{first_moment, FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::rows::{action_runs::ActionRunRows, plugins::PluginRows};
@@ -38,7 +39,6 @@ use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::{
     agents::AgentRows,
     intents::IntentRows,
-    limits::{LimitRows, RunKind, RunUsageRow},
     repos::{repo_folders, RepoRows},
     Store,
 };

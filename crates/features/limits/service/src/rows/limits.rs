@@ -8,7 +8,7 @@ use helmsmith_protocol::limits::{PeriodUsage, PlanWindow, TurnUsage};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite};
 
-use super::{
+use helmsmith_kernel::store::{
     corrupt, enum_from_str, enum_to_str, opt_ts, parse_id, parse_ts, ts, Store, StoreError,
 };
 
@@ -315,8 +315,8 @@ mod tests {
     use chrono::TimeDelta;
     use helmsmith_protocol::limits::{PlanStatus, PlanWindow};
 
-    use super::super::fixtures::{t, usage};
     use super::*;
+    use helmsmith_kernel::store::fixtures::{t, usage};
 
     #[tokio::test]
     async fn usage_rows_sum_by_period_and_keep_their_agent_and_intent() {
@@ -654,7 +654,7 @@ mod tests {
                 "type": "rate_limit_event",
                 "rate_limit_info": {"status": "rejected", "resetsAt": resets_at},
             });
-            let reading = crate::harness::claude_parser::rate_limit_of(&line).unwrap();
+            let reading = helmsmith_agent_claude::claude_parser::rate_limit_of(&line).unwrap();
             let window = PlanWindow {
                 program: AgentProgram::ClaudeCode,
                 window: reading.window,

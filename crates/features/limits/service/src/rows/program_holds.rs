@@ -5,8 +5,10 @@ use helmsmith_protocol::agent::AgentProgram;
 use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 
-use super::{corrupt, enum_from_str, enum_to_str, opt_ts, parse_ts, ts, Store, StoreError};
 use crate::program_hold::HoldRecord;
+use helmsmith_kernel::store::{
+    corrupt, enum_from_str, enum_to_str, opt_ts, parse_ts, ts, Store, StoreError,
+};
 
 fn hold_from_row(r: &SqliteRow) -> Result<(AgentProgram, HoldRecord), StoreError> {
     let program = enum_from_str(r.try_get("program")?)?;
@@ -115,10 +117,10 @@ mod tests {
     use helmsmith_protocol::agent::AgentProgram;
     use helmsmith_protocol::program::HoldReason;
 
-    use super::super::fixtures::t;
-    use super::super::{Store, StoreError};
     use super::ProgramHoldRows;
     use crate::program_hold::HoldRecord;
+    use helmsmith_kernel::store::fixtures::t;
+    use helmsmith_kernel::store::{Store, StoreError};
 
     fn record(reason: HoldReason, until: Option<&str>, probing: bool) -> HoldRecord {
         HoldRecord {

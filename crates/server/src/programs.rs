@@ -39,12 +39,12 @@ use crate::events::{EventBus, WeakEventBus};
 use crate::harness::agy::{credential_by_names, AgyCredential, AgyFolders};
 use crate::harness::agy_usage::{run_plan, PLAN_RUN_TIMEOUT};
 use crate::harness::{AgyKeyUse, PlanRunAnswer, ProgramBinding, ProgramRun};
+use crate::limits::rows::program_holds::ProgramHoldRows;
 use crate::limits::{plan_unread, LimitsMonitor, SystemClock, WallClock};
 use crate::plugins::{AgentProvider, CommandsChecked, PluginManager, NO_PROGRAM_LOOKUP};
 use crate::program_hold::{hold_sentence, Change, HoldRecord, HoldState, RunEnd};
 use crate::sandbox::SandboxService;
 use crate::secrets::SecretsService;
-use crate::store::program_holds::ProgramHoldRows;
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
 

@@ -25,12 +25,12 @@ use super::{
     plan_unread, FixedClock, Kick, LimitsMonitor, MachineProbe, RepoFolders, ScriptedProbe,
     StartGate, WallClock,
 };
-use crate::events::EventBus;
-use crate::harness::AgyKeyUse;
-use crate::store::limits::{LimitRows, RunKind, RunUsageRow};
-use crate::store::AGENT_DEFAULTS_KEY;
-use crate::store::{Store, StoreError};
-use crate::test_log::Log;
+use crate::rows::limits::{LimitRows, RunKind, RunUsageRow};
+use helmsmith_contracts::agent::AgyKeyUse;
+use helmsmith_kernel::events::EventBus;
+use helmsmith_kernel::store::AGENT_DEFAULTS_KEY;
+use helmsmith_kernel::store::{Store, StoreError};
+use helmsmith_kernel::test_log::Log;
 
 fn t(rfc3339: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(rfc3339)
@@ -1149,9 +1149,10 @@ const GEMINI_MODEL: &str = "gemini-3.8-flash-medium";
 const CLAUDE_MODEL: &str = "claude-opus-5-5-high";
 
 /// agy's `/usage` text: four windows.
-const AGY_USAGE: &str = include_str!("../../tests/fixtures/agy_usage.txt");
+const AGY_USAGE: &str = include_str!("../../../../server/tests/fixtures/agy_usage.txt");
 /// agy's `/usage` text: three of those windows and a `disabled` one.
-const AGY_USAGE_DISABLED: &str = include_str!("../../tests/fixtures/agy_usage_disabled.txt");
+const AGY_USAGE_DISABLED: &str =
+    include_str!("../../../../server/tests/fixtures/agy_usage_disabled.txt");
 
 impl Fx {
     /// The plan hold on, and agy's stored model `model`, written as it is
@@ -1248,7 +1249,7 @@ async fn a_stored_model_that_is_not_a_name_holds_as_the_default() {
 #[tokio::test]
 async fn plan_readings_are_saved_with_one_seen_at_and_published() {
     let f = fx().await;
-    let readings = crate::harness::agy_usage::read_usage(AGY_USAGE);
+    let readings = helmsmith_agent_agy::agy_usage::read_usage(AGY_USAGE);
     assert_eq!(readings.len(), 4);
     let before = f.published().len();
     // Not the monitor's clock: the run's end, as its caller gives it.
@@ -1285,7 +1286,7 @@ async fn a_window_no_longer_listed_is_removed() {
         seen_at: now() - secs(60),
     };
     f.store.save_plan_window(&claude).await.unwrap();
-    let read = crate::harness::agy_usage::read_usage;
+    let read = helmsmith_agent_agy::agy_usage::read_usage;
     f.m.record_plan_readings(AgentProgram::Agy, &read(AGY_USAGE), now() - secs(30))
         .await
         .unwrap();

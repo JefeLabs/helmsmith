@@ -9,11 +9,11 @@ use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::limits::PlanStatus;
 use helmsmith_protocol::program::HoldReason;
 
-use crate::engine::container::is_engine_failure;
-use crate::harness::{
+use crate::rules::believed_reset_at;
+use helmsmith_contracts::agent::{
     HarnessEvent, KeySource, Refusal, SignInReading, TurnEnded, TurnRefusal, TurnSignal,
 };
-use crate::limits::rules::believed_reset_at;
+use helmsmith_contracts::isolation::container::is_engine_failure;
 
 /// The first back-off, in minutes.
 pub const BACKOFF_FIRST_MINS: u32 = 15;
@@ -616,8 +616,8 @@ mod tests {
     use helmsmith_protocol::limits::{PlanStatus, RateLimitReading};
 
     use super::*;
-    use crate::harness::claude_parser::parse_events;
-    use crate::harness::Refusal;
+    use helmsmith_agent_claude::claude_parser::parse_events;
+    use helmsmith_contracts::agent::Refusal;
 
     fn now() -> DateTime<Utc> {
         "2026-12-03T10:00:00Z".parse().unwrap()
@@ -1092,11 +1092,11 @@ mod tests {
     /// A watch that is streaming, after it has seen what agy's parser gives
     /// for the lines of `fixture`.
     fn watching_agy(fixture: &str) -> RunWatch {
-        let mut parser = crate::harness::agy_parser::AgyLines::turn();
+        let mut parser = helmsmith_agent_agy::agy_parser::AgyLines::turn();
         let mut events = Vec::new();
         for line in fixture.lines().filter(|line| !line.trim().is_empty()) {
             events.extend(
-                crate::harness::run::RunParser::line(&mut parser, line)
+                helmsmith_agent_run::run::RunParser::line(&mut parser, line)
                     .unwrap_or_else(|e| panic!("a line was not read: {e}")),
             );
         }
@@ -1105,7 +1105,8 @@ mod tests {
 
     #[test]
     fn an_interrupted_run_is_not_counted_even_after_a_tool() {
-        let interrupted = include_str!("../tests/fixtures/agy_stream_interrupted.jsonl");
+        let interrupted =
+            include_str!("../../../../server/tests/fixtures/agy_stream_interrupted.jsonl");
         let watch = watching_agy(interrupted);
         // A tool began, which alone would read as a run that answered.
         assert!(watch.began);
@@ -1128,7 +1129,7 @@ mod tests {
     #[test]
     fn a_refused_key_is_refused() {
         let watch = watching_agy(include_str!(
-            "../tests/fixtures/agy_stream_key_refused.jsonl"
+            "../../../../server/tests/fixtures/agy_stream_key_refused.jsonl"
         ));
         assert_eq!(watch.failed(), RunEnd::Refused);
     }
@@ -1147,7 +1148,8 @@ mod tests {
     }
 
     fn engine_failed(code: i32) -> HarnessEvent {
-        let sentence = crate::engine::container::exit_sentence(code).unwrap_or_default();
+        let sentence =
+            helmsmith_contracts::isolation::container::exit_sentence(code).unwrap_or_default();
         HarnessEvent::Failed {
             message: format!("claude exited with exit status: {code}. {sentence}"),
         }
@@ -1549,13 +1551,13 @@ mod tests {
     /// taken out, read by agy's parser: an error result of agy's that no
     /// reading recognises, then its exit with a status, as that turn ended.
     fn agy_error_result() -> Vec<HarnessEvent> {
-        let raw = include_str!("../tests/fixtures/agy_stream_key_refused.jsonl")
+        let raw = include_str!("../../../../server/tests/fixtures/agy_stream_key_refused.jsonl")
             .replace("API key not valid", "a made-up error");
-        let mut parser = crate::harness::agy_parser::AgyLines::turn();
+        let mut parser = helmsmith_agent_agy::agy_parser::AgyLines::turn();
         let mut events = Vec::new();
         for line in raw.lines().filter(|line| !line.trim().is_empty()) {
             events.extend(
-                crate::harness::run::RunParser::line(&mut parser, line)
+                helmsmith_agent_run::run::RunParser::line(&mut parser, line)
                     .unwrap_or_else(|e| panic!("a line was not read: {e}")),
             );
         }
@@ -1609,7 +1611,7 @@ mod tests {
         assert_eq!(on_own_model(crash), RunEnd::BeforeBegan);
         // agy's recorded refused key.
         let mut refused = watching_agy(include_str!(
-            "../tests/fixtures/agy_stream_key_refused.jsonl"
+            "../../../../server/tests/fixtures/agy_stream_key_refused.jsonl"
         ));
         refused.own_model();
         assert_eq!(refused.failed(), RunEnd::Refused);
@@ -1646,8 +1648,8 @@ mod tests {
     #[test]
     fn a_refused_fixture_turn_reads_as_one_refusal() {
         let fixtures = [
-            include_str!("../tests/fixtures/claude_stream_not_signed_in.jsonl"),
-            include_str!("../tests/fixtures/claude_stream_auth_failed.jsonl"),
+            include_str!("../../../../server/tests/fixtures/claude_stream_not_signed_in.jsonl"),
+            include_str!("../../../../server/tests/fixtures/claude_stream_auth_failed.jsonl"),
         ];
         for raw in fixtures {
             let mut events = Vec::new();

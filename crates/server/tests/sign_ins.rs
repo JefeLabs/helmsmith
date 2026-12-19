@@ -41,6 +41,7 @@ use helmsmith_server::harness::claude_parser::parse_events;
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::harness::{HarnessEvent, SignInReading};
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::limits::rows::program_holds::ProgramHoldRows;
 use helmsmith_server::limits::SystemClock;
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, Origin, PluginManager};
@@ -58,7 +59,6 @@ use helmsmith_server::sign_ins::{
     SignInSources,
 };
 use helmsmith_server::store::agents::AgentRows;
-use helmsmith_server::store::program_holds::ProgramHoldRows;
 use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
