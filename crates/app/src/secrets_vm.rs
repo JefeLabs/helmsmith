@@ -42,10 +42,9 @@ use helmsmith_protocol::secrets::{
 };
 
 use crate::desktop_model::words::{
-    git_hosts_line, shown_text, DAEMON_UNREACHABLE_TEXT, FILE_UNREADABLE_TEXT,
+    git_hosts_line, shown_text, DAEMON_UNREACHABLE_TEXT, FILE_UNREADABLE_TEXT, LINK_STOPPED_TEXT,
     MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS, NOT_CONNECTED_TEXT,
 };
-use crate::feedback::text::LINK_STOPPED_TEXT;
 use crate::link::LinkError;
 
 pub use crate::desktop_model::words::OPEN_SECRETS_LABEL;
@@ -311,7 +310,7 @@ pub struct SecretRowVm {
     /// back). `None` without a Remove.
     pub remove_question: Option<RemoveQuestion>,
     /// `Also given to git for <hosts>.` for a plugin's secret whose plugin holds hosts that
-    /// give it to git ([`git_hosts_line`](crate::hosts_vm::git_hosts_line)); `None` for none
+    /// give it to git ([`git_hosts_line`]); `None` for none
     /// and for a variable.
     pub git_line: Option<String>,
 }

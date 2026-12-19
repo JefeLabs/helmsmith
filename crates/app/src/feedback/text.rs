@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+pub use crate::desktop_model::words::LINK_STOPPED_TEXT;
+
 /// How long the Feedback button is held to capture.
 pub const HOLD: Duration = Duration::from_secs(3);
 /// A box must be at least this many points each way.
@@ -282,7 +284,6 @@ pub const REPO_GONE_TEXT: &str = "That repository no longer exists.";
 /// control (Feedback works by committing files), and the daemon's refusal of
 /// a submission to a plain folder.
 pub const NEEDS_SOURCE_CONTROL_TEXT: &str = "Feedback needs a repository with source control.";
-pub const LINK_STOPPED_TEXT: &str = "The daemon link has stopped";
 /// "Start over"'s tooltip.
 pub const START_OVER_TOOLTIP: &str = "Keep the screenshots and text, and send as a new submission.";
 /// What Start over asks first while the daemon may still be making the
