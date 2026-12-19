@@ -1,6 +1,6 @@
 use super::polish::folder_names;
 use super::*;
-use crate::feedback::ReadMeta;
+use crate::hosts::meta::{readable_meta_repo, ReadMeta};
 use crate::service::{SetPlan, StartGate};
 use crate::store::ReadableRepos;
 use crate::working_copies::{gets_set, unit_branch, SetCode, SetRefusal};
@@ -181,7 +181,7 @@ impl IntentService {
         }
         let store = &self.inner.store;
         let read = store.readable_repos().await?;
-        let meta = crate::feedback::readable_meta_repo(store, &read).await?;
+        let meta = readable_meta_repo(store, &read).await?;
         let repos = FloorRepos::of(&read, meta);
         open.retain(|intent| !waits_for_a_low_disk(intent, &repos, low, isolation));
         Ok(())

@@ -1,5 +1,5 @@
 use super::*;
-use crate::feedback::ReadMeta;
+use crate::hosts::meta::{readable_meta_repo, ReadMeta};
 use crate::paths::repo_folder_name;
 
 /// The folder names of the repositories `ids` among `repos`, in `ids`'
@@ -380,7 +380,7 @@ impl IntentService {
         if !primary_has_source_control {
             return Ok(Vec::new());
         }
-        let meta = match crate::feedback::readable_meta_repo(store, &read).await? {
+        let meta = match readable_meta_repo(store, &read).await? {
             ReadMeta::Known(meta) => meta.filter(|&meta| meta != intent.repo_id),
             ReadMeta::Unreadable => None,
         };
