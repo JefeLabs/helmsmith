@@ -31,11 +31,11 @@ use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle}
 use helmsmith_app::action_runs::ActionRunsAction;
 use helmsmith_app::action_runs_vm::{NO_RUNS_TEXT, RUNS_UNREAD_TEXT};
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::{Clock, ShellState};
 use helmsmith_app::table_vm::LOADING_TEXT;
-use helmsmith_app::tools_vm::tool_button_id;
 use helmsmith_app::view_models::NOT_CONNECTED_TEXT;
 use helmsmith_app::views::changes::{
     changes_open_id, changes_review_all_id, changes_row_id, CHANGES_CLOSE_ID, CHANGES_NOTE_ID,

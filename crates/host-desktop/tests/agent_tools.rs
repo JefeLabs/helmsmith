@@ -40,13 +40,13 @@ use helmsmith_app::intent_vm::{intent_state_label, kind_label};
 use helmsmith_app::layout_store::MIN_WINDOW_SIZE;
 use helmsmith_app::link::LinkError;
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{
     Shell, ShellOptions, AGENT_INTENT_PANEL, CHANGED_FILES_PANEL, FILES_PANEL,
 };
 use helmsmith_app::shell_state::{ShellServices, ShellState};
 use helmsmith_app::theme_adapter::{agent_accent, srgb_to_hsla};
-use helmsmith_app::tools_vm::tool_button_id;
 use helmsmith_app::views::agent_tools::{
     tool_shown, ChangedFilesPanel, FilesPanel, IntentToolPanel, AGENT_INTENT_BAR_ID,
     AGENT_INTENT_BODY_ID, AGENT_INTENT_OPEN_ID, AGENT_INTENT_SENTENCE_ID, CHANGED_FILES_BAR_ID,

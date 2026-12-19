@@ -40,11 +40,11 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
 use helmsmith_app::app_state::AppStateStore;
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::secrets_vm::RowTarget;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::ShellState;
-use helmsmith_app::tools_vm::tool_button_id;
 use helmsmith_app::view_models::SettingsSection;
 use helmsmith_app::views::intents::{
     intent_card_id, DETAIL_BACK_ID, POLISH_SECRETS_ID, SEND_ID, START_ERROR_SECRETS_ID,

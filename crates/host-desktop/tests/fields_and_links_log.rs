@@ -32,10 +32,10 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
 use helmsmith_app::link::VocabularySaved;
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{SelectedRecord, ShellState, DEFAULT_COMMAND_TIMEOUT};
-use helmsmith_app::tools_vm::tool_button_id;
 use helmsmith_app::views::fields_sheet::{
     fields_role_choice_id, fields_role_id, FIELDS_ADD_BUTTON_ID, FIELDS_SAVE_ID,
 };

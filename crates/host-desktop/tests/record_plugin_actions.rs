@@ -35,11 +35,11 @@ use gpui_kit::{
 use helmsmith_app::action_runs::ActionRunsAction;
 use helmsmith_app::actions_vm::START_SILENT_TEXT;
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_elements::{host_action_id, tool_button_id};
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::record_actions_vm::{host_action_id, HostAction};
+use helmsmith_app::record_actions_vm::HostAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{Clock, ShellState};
-use helmsmith_app::tools_vm::tool_button_id;
 use helmsmith_app::view_models::NOT_CONNECTED_TEXT;
 use helmsmith_app::views::action_runs_watch::run_notice_id;
 use helmsmith_app::views::action_start::{

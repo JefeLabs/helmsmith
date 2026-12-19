@@ -24,10 +24,10 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::monitor_form_vm::NO_CONDITION_TEXT;
+use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::ShellState;
-use helmsmith_app::tools_vm::tool_button_id;
 use helmsmith_app::views::filter_bar::{filter_chip_id, filter_item_id};
 use helmsmith_app::views::monitor_sheet::{
     MONITOR_SHEET_CONTEXT_ID, MONITOR_SHEET_NOTE_ID, MONITOR_SHEET_SAVE_ID, MONITOR_SHEET_TITLE_ID,

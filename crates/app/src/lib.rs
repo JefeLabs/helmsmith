@@ -44,6 +44,7 @@ pub mod on_alert_vm;
 pub mod operation_form_vm;
 pub mod operations;
 pub mod operations_vm;
+pub mod plugins_elements;
 pub mod plugins_model;
 pub mod programs_vm;
 pub mod pull_request_vm;

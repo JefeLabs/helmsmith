@@ -34,10 +34,10 @@ use gpui_kit::{
 use helmsmith_app::action_runs::ActionRunsAction;
 use helmsmith_app::actions_vm::SELECTION_FULL_TEXT;
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::{Clock, RightView, ShellState};
-use helmsmith_app::tools_vm::tool_button_id;
 use helmsmith_app::views::action_runs_watch::run_notice_id;
 use helmsmith_app::views::action_start::{
     ACTION_FORM_CANCEL_ID, ACTION_FORM_ID, ACTION_FORM_SUBMIT_ID, ACTION_FORM_SUBTITLE_ID,

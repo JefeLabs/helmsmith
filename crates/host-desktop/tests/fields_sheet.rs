@@ -33,10 +33,10 @@ use helmsmith_app::fields_vm::{
 use helmsmith_app::layout_store::MIN_WINDOW_SIZE;
 use helmsmith_app::link::{LinkError, ToolCommands, VocabularyCommands, VocabularySaved};
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::ShellState;
-use helmsmith_app::tools_vm::tool_button_id;
 use helmsmith_app::view_models::{StatusKind, DAEMON_SILENT_TEXT};
 use helmsmith_app::views::fields_sheet::{
     fields_add_id, fields_category_choice_id, fields_category_id, fields_entry_id,

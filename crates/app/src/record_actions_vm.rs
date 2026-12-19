@@ -39,7 +39,6 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use gpui_kit::ElementId;
 use helmsmith_client::ClientError;
 use helmsmith_protocol::agent::{Agent, Repo, MAX_BRANCH_BYTES, MAX_REPOSITORY_BYTES};
 use helmsmith_protocol::hosts::{record_clone_address, RepoHost};
@@ -492,19 +491,6 @@ fn clone_action(
     })
 }
 
-/// The element id of `action`'s button: `record-create-intent`,
-/// `record-start-agent` or `record-clone`.
-pub fn host_action_id(action: &HostAction) -> ElementId {
-    let name = match action {
-        HostAction::CreateIntent => "record-create-intent",
-        HostAction::StartAgent { .. } => "record-start-agent",
-        HostAction::Clone { .. } => "record-clone",
-        HostAction::OpenAgent { .. } => "record-open-agent",
-        HostAction::OpenIntent { .. } => "record-open-intent",
-    };
-    ElementId::Name(name.into())
-}
-
 /// The button of [`HostAction::OpenAgent`]. It opens the agent's chat, so it
 /// asks nothing first.
 pub const OPEN_AGENT_LABEL: &str = "Open agent";
@@ -575,16 +561,6 @@ pub fn link_basis(agents: &[&Agent], intents: &[&Intent]) -> LinkBasis {
     let mut intents: Vec<IntentId> = intents.iter().map(|intent| intent.id).collect();
     intents.sort();
     LinkBasis { agents, intents }
-}
-
-/// A menu entry of several linked agents: `record-open-agent-<id>`.
-pub fn open_agent_entry_id(id: AgentId) -> ElementId {
-    ElementId::Name(format!("record-open-agent-{id}").into())
-}
-
-/// A menu entry of several linked intents: `record-open-intent-<id>`.
-pub fn open_intent_entry_id(id: IntentId) -> ElementId {
-    ElementId::Name(format!("record-open-intent-{id}").into())
 }
 
 /// The entry's text for `agent`: its name, on one line and cut.

@@ -19,9 +19,9 @@ use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, TestAppContext, WindowHandle};
 use helmsmith_app::model::Action;
+use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::ShellOptions;
-use helmsmith_app::tools_vm::tool_button_id;
 
 /// A log writer that keeps everything written to it.
 #[derive(Clone, Default)]

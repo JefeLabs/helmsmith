@@ -36,11 +36,11 @@ use helmsmith_app::link::LinkError;
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::monitors::MonitorsAction;
 use helmsmith_app::operations::{OperationsAction, OperationsRead};
+use helmsmith_app::plugins_elements::{tool_button_id, tool_dot_id};
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::{Clock, ShellState};
 use helmsmith_app::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
-use helmsmith_app::tools_vm::{tool_button_id, tool_dot_id};
 use helmsmith_app::view_models::NOT_CONNECTED_TEXT;
 use helmsmith_app::views::alerts::{
     alert_level_dot_id, alert_mute_line_id, alert_operation_line_id, alert_row_id,

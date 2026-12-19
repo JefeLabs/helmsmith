@@ -23,10 +23,10 @@ use helmsmith_protocol::plugin::{FieldInfo, RecordLinks, ResourceItem};
 use super::{RecordKey, RecordPanel, MATCH_REST};
 use crate::link::LinkError;
 use crate::model::Action;
+use crate::plugins_elements::{host_action_id, open_agent_entry_id, open_intent_entry_id};
 use crate::record_actions_vm::{
-    agent_entry_text, host_action_id, intent_entry_text, link_actions, link_basis,
-    open_agent_entry_id, open_intent_entry_id, HostAction, LinkBasis, OPEN_AGENT_LABEL,
-    OPEN_INTENT_LABEL,
+    agent_entry_text, intent_entry_text, link_actions, link_basis, HostAction, LinkBasis,
+    OPEN_AGENT_LABEL, OPEN_INTENT_LABEL,
 };
 use crate::shell_state::{SelectedRecord, ShellDispatcher};
 use crate::views::answered;

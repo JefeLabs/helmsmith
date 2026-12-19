@@ -33,11 +33,12 @@ use gpui_kit::{
 };
 use helmsmith_app::link::LinkError;
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::{Clock, ShellState};
 use helmsmith_app::table_vm::{cell, columns, Cell};
-use helmsmith_app::tools_vm::{plugin_state_text, tool_button_id};
+use helmsmith_app::tools_vm::plugin_state_text;
 use helmsmith_app::views::filter_bar::{filter_chip_id, SORT_BUTTON_ID};
 use helmsmith_app::views::tool_table::{
     disclosure_id, mark_id, TOOL_FIGURE_ID, TOOL_NOTE_ID, TOOL_TABLE_ID, TOOL_TRY_AGAIN_ID,

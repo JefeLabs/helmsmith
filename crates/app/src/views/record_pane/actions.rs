@@ -29,13 +29,13 @@ use super::{
 use crate::intent_vm::intent_error_text;
 use crate::link::LinkError;
 use crate::model::Action;
+use crate::plugins_elements::host_action_id;
 use crate::record_actions_vm::{
-    create_intent_question, host_action_id, host_actions, start_agent_error_text,
-    start_agent_question, start_place, ticket_repo, HostAction, AGENT_STARTED_TEXT,
-    AGENT_STARTED_TITLE, CREATE_INTENT_CONFIRM_LABEL, CREATE_INTENT_LABEL,
-    CREATE_INTENT_SILENT_TEXT, CREATE_INTENT_TITLE, INTENT_CREATED_TEXT, INTENT_CREATED_TITLE,
-    START_AGENT_CONFIRM_LABEL, START_AGENT_LABEL, START_AGENT_SILENT_TEXT, START_AGENT_TITLE,
-    START_FAILED_TITLE,
+    create_intent_question, host_actions, start_agent_error_text, start_agent_question,
+    start_place, ticket_repo, HostAction, AGENT_STARTED_TEXT, AGENT_STARTED_TITLE,
+    CREATE_INTENT_CONFIRM_LABEL, CREATE_INTENT_LABEL, CREATE_INTENT_SILENT_TEXT,
+    CREATE_INTENT_TITLE, INTENT_CREATED_TEXT, INTENT_CREATED_TITLE, START_AGENT_CONFIRM_LABEL,
+    START_AGENT_LABEL, START_AGENT_SILENT_TEXT, START_AGENT_TITLE, START_FAILED_TITLE,
 };
 use crate::shell_state::{RightView, SelectedRecord, ShellDispatcher};
 use crate::tools_vm::{plugin_name, shown_text, MAX_SHOWN_MESSAGE_CHARS};

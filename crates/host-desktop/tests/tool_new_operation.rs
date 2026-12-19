@@ -24,9 +24,9 @@ use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{px, AppContext as _, Bounds, ElementId, Pixels, TestAppContext, WindowHandle};
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::ShellOptions;
-use helmsmith_app::tools_vm::tool_button_id;
 use helmsmith_app::views::operation_buttons::{operation_button_id, Place};
 use helmsmith_app::views::operation_sheet::{
     OPERATION_SHEET_ID, OPERATION_SHEET_TITLE_ID, OP_APPLIES_TO_ID,

@@ -54,14 +54,14 @@ use gpui_kit::{
 use helmsmith_app::layout_store::{saved_dock, LayoutStore};
 use helmsmith_app::link::LinkError;
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_elements::{host_action_id, tool_button_id};
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::record_actions_vm::{
-    host_action_id, HostAction, AGENT_STARTED_TEXT, CREATE_INTENT_LABEL, CREATE_INTENT_SILENT_TEXT,
+    HostAction, AGENT_STARTED_TEXT, CREATE_INTENT_LABEL, CREATE_INTENT_SILENT_TEXT,
     INTENT_CREATED_TEXT, START_AGENT_LABEL, START_AGENT_SILENT_TEXT,
 };
 use helmsmith_app::shell::{Shell, ShellOptions, RECORD_PANEL};
 use helmsmith_app::shell_state::{Clock, RightView, SelectedRecord, ShellState};
-use helmsmith_app::tools_vm::tool_button_id;
 use helmsmith_app::view_models::{CONTAINER_COMMAND_TIMEOUT, NOT_CONNECTED_TEXT, SET_COPY_TIMEOUT};
 use helmsmith_app::views::intents::DETAIL_TITLE_ID;
 use helmsmith_app::views::rail::RailEntry;

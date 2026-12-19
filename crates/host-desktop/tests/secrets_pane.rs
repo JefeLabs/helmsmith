@@ -31,6 +31,7 @@ use gpui_kit::{Background, WindowHandle};
 use helmsmith_app::app_state::AppStateStore;
 use helmsmith_app::layout_store::{saved_dock, LayoutStore};
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::secrets_vm::{
     kept_sign_in_remove_text, origin_text, sign_in_line, RowTarget, AGENT_ENV_HELP, CHANGE_LABEL,
@@ -42,7 +43,6 @@ use helmsmith_app::secrets_vm::{
 };
 use helmsmith_app::shell::{Shell, ShellOptions, SETTINGS_PANEL};
 use helmsmith_app::shell_state::ShellState;
-use helmsmith_app::tools_vm::tool_button_id;
 use helmsmith_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use helmsmith_app::views::rail::RailEntry;
 use helmsmith_app::views::settings::{

@@ -18,10 +18,10 @@ use common::ui::open_shell_options;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, TestAppContext};
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::Clock;
-use helmsmith_app::tools_vm::tool_button_id;
 use helmsmith_test_support::log_capture;
 
 const MARKER: &str = "zebra-daemon-message-61";

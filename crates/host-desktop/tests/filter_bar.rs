@@ -32,10 +32,10 @@ use helmsmith_app::filters_vm::{
 };
 use helmsmith_app::layout_store::MIN_BOTTOM_PANE_HEIGHT;
 use helmsmith_app::model::{Action, Connection};
+use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_app::shell_state::{Clock, ShellState};
-use helmsmith_app::tools_vm::tool_button_id;
 use helmsmith_app::views::bottom_pane::{BOTTOM_PANE_ID, BOTTOM_PANE_RESIZE_ID};
 use helmsmith_app::views::filter_bar::{
     filter_chip_id, filter_item_id, sort_item_id, FILTER_APPLY_ID, FILTER_BAR_ID, FILTER_CHIPS_ID,

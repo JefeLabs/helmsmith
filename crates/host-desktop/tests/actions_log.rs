@@ -47,11 +47,11 @@ use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle}
 use helmsmith_app::action_runs::ActionRunsAction;
 use helmsmith_app::link::LinkError;
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::sheet_vm::SheetRuns;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{Clock, SelectedRecord, ShellState};
-use helmsmith_app::tools_vm::tool_button_id;
 use helmsmith_app::views::action_start::{
     ACTION_FORM_CANCEL_ID, ACTION_FORM_SUBMIT_ID, LOCAL_QUESTION_CANCEL_ID, LOCAL_QUESTION_RUN_ID,
 };

@@ -94,6 +94,7 @@ use crate::link::{
 use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
+use crate::plugins_elements::{rail_tools, tool_button_id, tool_dot_id, RailToolVm};
 use crate::registry::{
     BottomView, CloseBottom, DockPane, Features, MakeOverlay, Overlay, OwnButton, PaneId, Registry,
     ShellHandle, ShellParts, ShellRequest, SlotFillers, WatchId,
@@ -105,7 +106,7 @@ use crate::shell_state::{
 };
 use crate::tabs::{PlaceholderHost, DEFAULT_PAGE_ORIGIN};
 use crate::theme_adapter::{region_paint, OsAppearance, Region, SystemAppearanceSource};
-use crate::tools_vm::{placement, rail_tools, tool_button_id, tool_dot_id, Placement, RailToolVm};
+use crate::tools_vm::{placement, Placement};
 use crate::update::{NoUpdater, Updater};
 use crate::view_models::{update_button, LeftPaneMode};
 use crate::views::bottom_pane::{bottom_pane, BottomPane, BottomPaneEvent, BottomPaneResize};

@@ -39,9 +39,10 @@ use crate::hosts_vm::{
     CLONE_RECORD_CHANGED_TEXT,
 };
 use crate::link::LinkError;
+use crate::plugins_elements::host_action_id;
 use crate::record_actions_vm::{
-    clone_folder_label, clone_label, clone_title, cloned_text, host_action_id, host_actions,
-    HostAction, CLONE_FAILED_TITLE, CLONE_FOLDER_HELP,
+    clone_folder_label, clone_label, clone_title, cloned_text, host_actions, HostAction,
+    CLONE_FAILED_TITLE, CLONE_FOLDER_HELP,
 };
 use crate::shell_state::ShellServices;
 use crate::theme_adapter::token_paint;

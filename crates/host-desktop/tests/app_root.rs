@@ -59,12 +59,12 @@ use helmsmith_app::link::{
     AssignError, DaemonPlace, LinkConfig, LinkError, LinkErrorKind, LinkFailure,
 };
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::secrets_vm::{RowTarget, NOT_SAID_YET_TEXT};
 use helmsmith_app::shell::{Quit, Shell, ShellOptions, ToggleAgentsPane, LEFT_PANE_ID};
 use helmsmith_app::shell_state::{RightView, ShellState};
 use helmsmith_app::tabs::SharedHost;
-use helmsmith_app::tools_vm::tool_button_id;
 use helmsmith_app::view_models::LeftPaneMode;
 use helmsmith_app::views::agents::{
     agent_row_id, CONFIRM_CLOSE_ID, EXPANDED_TITLE_ID, NOTICE_ID as AGENTS_NOTICE_ID,

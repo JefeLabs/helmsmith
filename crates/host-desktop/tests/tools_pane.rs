@@ -41,11 +41,12 @@ use helmsmith_app::layout_store::{
     MIN_BOTTOM_PANE_HEIGHT, MIN_CENTER_HEIGHT,
 };
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::secrets_vm::OPEN_SECRETS_LABEL;
 use helmsmith_app::shell::{Shell, ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL, TOOL_PANEL};
 use helmsmith_app::shell_state::{RightView, ShellState};
-use helmsmith_app::tools_vm::{plugin_state_text, tool_button_id, waits_for_a_secret};
+use helmsmith_app::tools_vm::{plugin_state_text, waits_for_a_secret};
 use helmsmith_app::view_models::SettingsSection;
 use helmsmith_app::views::bottom_pane::{BOTTOM_PANE_ID, BOTTOM_PANE_RESIZE_ID};
 use helmsmith_app::views::rail::{RailEntry, RAIL_ID};
