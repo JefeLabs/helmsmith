@@ -124,13 +124,14 @@ fn open(cx: &mut TestAppContext, calls: Vec<OperationCall>) -> Opened {
     open_with(cx, fake, Vec::new())
 }
 
-/// An offline shell, connected, at seq 5, its model given `before` next,
-/// and its operation commands `fake`.
+/// An offline shell, connected, at seq 5, that starts with the actions
+/// `before`, and its operation commands `fake`.
 fn open_with(cx: &mut TestAppContext, fake: FakeOperations, before: Vec<Action>) -> Opened {
     cx.update(|cx| cx.set_reduce_motion(true));
     let mut options = ShellOptions {
         operation_commands: Some(Rc::new(fake.clone())),
         command_timeout: Some(TIMEOUT),
+        actions: before,
         ..Default::default()
     };
     options.model.apply(Action::Snapshot {
@@ -141,9 +142,6 @@ fn open_with(cx: &mut TestAppContext, fake: FakeOperations, before: Vec<Action>)
     options
         .model
         .apply(Action::ConnectionChanged(Connection::Connected));
-    for action in before {
-        options.model.apply(action);
-    }
     let (window, shell) = open_shell_options(cx, options, (1200., 800.));
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);
