@@ -1570,6 +1570,28 @@ fn only_the_call_sheet_starts_a_call() {
         .collect();
     starters.sort();
     assert_eq!(starters, ["link/operations.rs", "views/call_sheet.rs"]);
+    // The desktop host, which builds every view, starts no call either.
+    let host = helmsmith_test_support::repo_root().join("crates/host-desktop/src");
+    let host_files = rust_files(&host);
+    assert!(
+        host_files.contains(&host.join("register.rs")),
+        "the desktop host's sources were not found under {}",
+        host.display()
+    );
+    let host_starters: Vec<String> = host_files
+        .into_iter()
+        .filter(|path| read(path).contains("start_call("))
+        .filter_map(|path| {
+            path.strip_prefix(&host)
+                .ok()
+                .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+        })
+        .collect();
+    assert_eq!(
+        host_starters,
+        Vec::<String>::new(),
+        "the desktop host starts a call"
+    );
     // The files of prompt-based operations name no approval.
     for file in [
         "call_vm.rs",

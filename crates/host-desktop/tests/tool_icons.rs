@@ -269,6 +269,14 @@ fn no_app_source_hands_bytes_to_the_svg_parser() {
         "the sources were not found under {}",
         src.display()
     );
+    // The desktop host, which builds every view, is held to the same rule.
+    let host = helmsmith_test_support::repo_root().join("crates/host-desktop/src");
+    rust_sources(&host, &mut sources);
+    assert!(
+        sources.contains(&host.join("register.rs")),
+        "the desktop host's sources were not found under {}",
+        host.display()
+    );
     let mut found = Vec::new();
     for source in &sources {
         let text = std::fs::read_to_string(source).unwrap();
