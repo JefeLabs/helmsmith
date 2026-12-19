@@ -18,6 +18,7 @@
 
 pub(crate) mod alerts;
 pub(crate) mod record;
+pub(crate) mod tool;
 
 use std::collections::HashMap;
 use std::rc::Rc;

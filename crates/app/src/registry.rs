@@ -58,6 +58,8 @@ pub const MONITOR_LINES: SlotId = SlotId("monitor_lines");
 pub const RECORD_PANE_ACTIONS: SlotId = SlotId("record_pane_actions");
 /// A record pane's "Clone to …".
 pub const RECORD_PANE_CLONE: SlotId = SlotId("record_pane_clone");
+/// The end of a tool view's toolbar, for the view's resource.
+pub const TOOL_ACTIONS: SlotId = SlotId("tool_actions");
 /// A tool view's actions on its filter.
 pub const TOOL_FILTER_ACTIONS: SlotId = SlotId("tool_filter_actions");
 /// The intents pane's actions on an intent.
@@ -527,8 +529,8 @@ impl FeatureRoutes {
     }
 }
 
-/// Where a slot is drawn: the record, alert, intent or agent the view that
-/// offers it shows.
+/// Where a slot is drawn: the record, alert, monitor, intent, agent or
+/// resource the view that offers it shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlotContext {
     pub record: Option<RecordRef>,
@@ -537,6 +539,8 @@ pub struct SlotContext {
     pub monitor: Option<String>,
     pub intent: Option<IntentId>,
     pub agent: Option<AgentId>,
+    /// A tool view's plugin id and resource.
+    pub resource: Option<(String, String)>,
     /// The view's own start waits: what a slot draws there is off.
     pub busy: bool,
 }

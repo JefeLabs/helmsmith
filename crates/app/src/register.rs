@@ -73,6 +73,7 @@ use crate::views::intents::tool_card::fill_tool_card_slot;
 use crate::views::intents::{IntentsPane, Screen as IntentScreen};
 use crate::views::operation_buttons::alerts::fill_alert_slots;
 use crate::views::operation_buttons::record::fill_record_slot;
+use crate::views::operation_buttons::tool::fill_tool_slot;
 use crate::views::operations_watch::OperationsWatch;
 use crate::views::rail::AgentToolButton;
 use crate::views::rail::RailEntry as RightDockEntry;
@@ -253,6 +254,7 @@ pub fn register_all(
     register_panes(registry, services);
     fill_alert_slots(registry, services, cx);
     fill_record_slot(registry, services, cx);
+    fill_tool_slot(registry, services);
     fill_tool_card_slot(registry, services);
     register_watches(registry, services, operations_watch, parts.notifier.clone());
     register_feedback(registry, services, parts.shell, parts.feedback);

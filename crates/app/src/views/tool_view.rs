@@ -45,9 +45,9 @@
 //! marked. Either opens the call sheet ([`crate::views::call_sheet`]) and
 //! nothing when the operation no longer applies there. A call made clears
 //! the marks; a Start refused or unanswered, or a sheet cancelled, keeps
-//! them. The toolbar ends with `New prompt-based operation…` while the
-//! shell is connected, has operation commands and holds the resource: it
-//! opens the editor ([`crate::views::operation_sheet`]) for that resource.
+//! them. The toolbar ends with what other features put in its
+//! [`TOOL_ACTIONS`] slot for the view's resource (`New prompt-based
+//! operation…`).
 //!
 //! **Fields.** While the shell is connected, has vocabulary commands and
 //! holds the view's resource, the heading offers `Edit fields…` before
@@ -99,10 +99,8 @@ use crate::actions_vm::{
 use crate::fields_vm::{FieldsRequest, EDIT_FIELDS_LABEL};
 use crate::model::Connection;
 use crate::monitor_form_vm::draft_from_filter;
-use crate::operation_form_vm::draft_from_table;
-use crate::operations_vm::{
-    dataset_target, placed, records_target, resource_operations, CalledOn, NEW_OPERATION_LABEL,
-};
+use crate::operations_vm::{dataset_target, placed, records_target, resource_operations, CalledOn};
+use crate::registry::{SlotContext, TOOL_ACTIONS};
 use crate::shell::TOOL_PANEL;
 use crate::shell_state::{PluginsState, RightView, SelectedRecord, ShellServices};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
@@ -114,8 +112,8 @@ use crate::views::action_start::{ActionStarter, StarterEvent};
 use crate::views::call_sheet::CallRequest;
 use crate::views::filter_bar::{FilterBar, FilterBarEvent};
 use crate::views::operation_buttons::{
-    focus_keys, open_call, operation_buttons, operation_commands_connected, operations_offered,
-    still_offered, sync_operation_focus, Place, Press, NO_LONGER_OFFERED,
+    focus_keys, open_call, operation_buttons, operations_offered, still_offered,
+    sync_operation_focus, Place, Press, NO_LONGER_OFFERED,
 };
 use crate::views::pane_heading;
 use crate::views::settings::open_secrets_button;
@@ -481,10 +479,11 @@ impl ToolView {
     }
 
     /// The toolbar's row of buttons: the plugin's actions, the view's
-    /// operations, `Save this filter as a monitor…` and `New prompt-based
-    /// operation…`; `None` when none is offered. Each action and operation
-    /// is off while a start waits.
-    fn toolbar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// operations, `Save this filter as a monitor…` and what the
+    /// [`TOOL_ACTIONS`] slot holds for the view's resource, each a sibling in
+    /// the row; `None` when none is offered. Each action and operation is
+    /// off while a start waits.
+    fn toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let busy = self.starter.read(cx).busy();
         let (plugin_id, resource) = self.plugin_and_resource(cx);
         let actions: Vec<ActionInfo> = self
@@ -504,8 +503,16 @@ impl ToolView {
             .retain(|(row, id), _| *row != Row::Toolbar || actions.iter().any(|a| a.id == *id));
         let operations = self.toolbar_operations(busy, cx);
         let save = self.save_as_monitor_offered(cx);
-        let new_operation = self.new_operation_resource(cx).is_some();
-        if actions.is_empty() && operations.is_empty() && !save && !new_operation {
+        let context = SlotContext {
+            resource: Some((plugin_id, resource)),
+            busy,
+            ..SlotContext::default()
+        };
+        let slot = self
+            .services
+            .slots
+            .render(TOOL_ACTIONS, &context, window, cx);
+        if actions.is_empty() && operations.is_empty() && !save && slot.is_empty() {
             return None;
         }
         let mut buttons: Vec<AnyElement> = actions
@@ -532,9 +539,7 @@ impl ToolView {
         if save {
             buttons.push(self.save_as_monitor_button(cx));
         }
-        if new_operation {
-            buttons.push(self.new_operation_button(cx));
-        }
+        buttons.extend(slot);
         Some(
             h_flex()
                 .id(TOOL_ACTIONS_ID)
@@ -878,17 +883,6 @@ impl ToolView {
         if !operations_offered(&self.services, cx) {
             return None;
         }
-        self.new_operation_resource(cx)
-    }
-
-    /// The model's resource `New prompt-based operation…` opens the editor
-    /// for: `Some` only while the shell is connected, has operation commands
-    /// and holds the resource (so the plugins, which a connect reads after
-    /// its snapshot, are known). The offer and the press read it.
-    fn new_operation_resource<'a>(&self, cx: &'a App) -> Option<&'a ResourceStatus> {
-        if !operation_commands_connected(&self.services, cx) {
-            return None;
-        }
         let (plugin_id, resource) = self.plugin_and_resource(cx);
         self.services
             .plugins
@@ -1039,30 +1033,6 @@ impl ToolView {
             "the marks or the operations changed since the button was drawn; nothing started";
         open_call(&self.services, request, stale, focus, window, cx);
     }
-
-    fn new_operation_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        Button::new(NEW_OPERATION_ID)
-            .label(NEW_OPERATION_LABEL)
-            .accessibility_label(NEW_OPERATION_LABEL)
-            .outline()
-            .small()
-            .on_click(cx.listener(|this, _, window, cx| this.new_operation(window, cx)))
-            .into_any_element()
-    }
-
-    /// Opens the editor of a new operation over the view's resource, as the
-    /// model holds it at the press; nothing when the button is no longer
-    /// offered.
-    fn new_operation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let draft = {
-            let Some(resource) = self.new_operation_resource(cx) else {
-                tracing::debug!("the editor's button was pressed after it was no longer offered");
-                return;
-            };
-            draft_from_table(self.table.read(cx).delegate().plugin(), resource)
-        };
-        crate::views::operation_sheet::open(self.services.clone(), draft, window, cx);
-    }
 }
 
 impl EventEmitter<ToolViewEvent> for ToolView {}
@@ -1153,7 +1123,7 @@ fn status_line(
 }
 
 impl Render for ToolView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let native = self.services.appearance.read(cx).native_theme();
         let (surface, foreground) = region_paint(native, Region::RightPane, cx);
         let destructive = region_token_paint(native, Region::RightPane, "destructive", cx);
@@ -1185,7 +1155,7 @@ impl Render for ToolView {
                 .py_2()
                 .child(note_line(text, color, retry))
         });
-        let toolbar = self.toolbar(cx);
+        let toolbar = self.toolbar(window, cx);
         let selection_bar = self.selection_bar(cx);
         let edit_fields = self
             .fields_resource(cx)
