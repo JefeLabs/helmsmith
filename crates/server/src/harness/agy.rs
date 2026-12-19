@@ -25,12 +25,11 @@ use serde_json::json;
 use super::agy_parser::{AgyLines, StructuredSlot};
 use super::run::{self, FirstStep};
 use super::{
-    Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnPlace,
-    TurnRequest,
+    names_of, Harness, HarnessError, HarnessEvent, ProgramRun, StructuredRequest, StructuredResult,
+    TurnPlace, TurnRequest,
 };
 use crate::child_env::{agent_process_env, set_sandbox_env};
 use crate::paths::{ensure_private_real_dir, write_private_file, Paths};
-use crate::programs::{names_of, ProgramRun};
 use crate::secrets::AgentEnv;
 use crate::service::{program_unsupported, sandbox_program_unsupported};
 

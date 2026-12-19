@@ -98,8 +98,7 @@ use tokio_util::sync::CancellationToken;
 use crate::brief::{self, DepSummary, Place};
 use crate::events::EventBus;
 use crate::git::{self, GitError};
-use crate::harness::programs::ModelNotes;
-use crate::harness::{Harness, HarnessError, StructuredResult};
+use crate::harness::{Harness, HarnessError, ModelNotes, StructuredResult};
 use crate::paths::Paths;
 use crate::polish::{
     apply_pass1, apply_pass2, pass1_request, pass2_request, seed_from_transcript,

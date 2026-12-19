@@ -7,26 +7,21 @@
 //! that, a turn in a mode its program has no line for, or one a Strands Box
 //! cannot hold, fails with [`HarnessError::ModeRefused`].
 
-use std::collections::hash_map::DefaultHasher;
-use std::collections::HashSet;
 use std::ffi::OsString;
-use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use helmsmith_protocol::agent::{
-    is_model_name, AgentProgram, TurnMode, MODE_UNAVAILABLE, MODE_UNSUPPORTED,
-};
+use helmsmith_protocol::agent::{AgentProgram, TurnMode, MODE_UNAVAILABLE, MODE_UNSUPPORTED};
 use helmsmith_protocol::sandbox::SandboxKind;
 
 use super::agy::{place_refusal, AgyHarness};
 use super::claude::ClaudeCodeHarness;
 use super::{
-    Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnPlace,
-    TurnRequest,
+    read_model, Harness, HarnessError, HarnessEvent, ModelNotes, ProgramRun, StructuredRequest,
+    StructuredResult, TurnPlace, TurnRequest,
 };
-use crate::programs::{not_shown_to_polish, polishes, ProgramRun, ProgramService, Unusable};
+use crate::programs::{not_shown_to_polish, polishes, ProgramService, Unusable};
 use crate::tasks::TaskScope;
 
 /// The daemon's harness: each request to the adapter of its `program`, which
@@ -135,51 +130,6 @@ impl Programs {
             self.service.agy_key_use(),
         ))
     }
-}
-
-/// Model warnings already given, as hashes of `(what, model)`: at most 64,
-/// then emptied. One for each owner (a harness, an agent service, an intent
-/// service), so one daemon's warning never silences another's in the same
-/// process; an owner that is `Clone` holds it in an `Arc`.
-#[derive(Debug, Default)]
-pub struct ModelNotes {
-    seen: Mutex<HashSet<u64>>,
-}
-
-impl ModelNotes {
-    /// Whether this is the first reading of `model` for `what` since the
-    /// table was last emptied; it is noted. The lock is never held across an
-    /// await.
-    fn first(&self, what: &str, model: &str) -> bool {
-        let mut hasher = DefaultHasher::new();
-        (what, model).hash(&mut hasher);
-        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-        if seen.len() >= 64 {
-            seen.clear();
-        }
-        seen.insert(hasher.finish())
-    }
-}
-
-/// `model` as a run may be given it: only a model name ([`is_model_name`]).
-/// A stored model can be any text, so one that is not is no model at all, and
-/// is logged by its kind alone, never its value. `what` says whose request.
-///
-/// The line is a `warn` the first time this text is seen for `what`, and a
-/// `debug` after, so a stored value that stays does not warn at every turn;
-/// a different one warns again. Only a hash of the text is kept, never the
-/// text, and the table is emptied when it holds 64.
-pub(crate) fn read_model(model: Option<String>, what: &str, notes: &ModelNotes) -> Option<String> {
-    let model = model?;
-    if is_model_name(&model) {
-        return Some(model);
-    }
-    if notes.first(what, &model) {
-        tracing::warn!("a model that is not a model name was left out of {what}'s request");
-    } else {
-        tracing::debug!("a model that is not a model name was left out of {what}'s request");
-    }
-    None
 }
 
 #[async_trait]

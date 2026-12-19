@@ -1,16 +1,21 @@
 //! What a harness is given and gives back: the turn, the structured run,
-//! where a turn runs, and the events and errors of a run.
+//! where a turn runs, and the events and errors of a run; what a program's
+//! run is given of it, and the model a run may be given.
 
+use std::collections::hash_map::DefaultHasher;
+use std::collections::HashSet;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use helmsmith_protocol::agent::{AgentProgram, Effort, TurnMode};
+use helmsmith_protocol::agent::{is_model_name, AgentProgram, Effort, TurnMode};
 use helmsmith_protocol::limits::{RateLimitReading, TurnUsage};
 use helmsmith_protocol::parts::{EntryStatus, PlanEntry, PlanPart, ResourceLink, ToolCall};
+use helmsmith_protocol::secrets::SignInRules;
 
 use super::turn_settings;
 use crate::engine::container::{InFlight, Labels, Limits};
@@ -427,4 +432,98 @@ pub trait Harness: Send + Sync {
         &self,
         req: StructuredRequest,
     ) -> Result<StructuredResult, HarnessError>;
+}
+
+/// The names of fixed variables, for a `Debug` that never prints a value.
+pub(crate) fn names_of(fixed: &[(String, String)]) -> Vec<&str> {
+    fixed.iter().map(|(name, _)| name.as_str()).collect()
+}
+
+/// What a run of a program runs. `Debug` prints no path and no value.
+#[derive(Clone)]
+pub struct ProgramRun {
+    pub program: AgentProgram,
+    /// The file the check found: a flag's, or the lookup's.
+    pub file: PathBuf,
+    /// The version its check read; `None` for `unknown_version`.
+    pub version: Option<semver::Version>,
+    pub fixed_env: Vec<(String, String)>,
+    pub default_model: Option<String>,
+    pub rules: Arc<SignInRules>,
+}
+
+impl std::fmt::Debug for ProgramRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProgramRun")
+            .field("program", &self.program)
+            .field("version", &self.version)
+            .field("fixed_env", &names_of(&self.fixed_env))
+            .field("default_model", &self.default_model)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a container needs of a program: no file of this computer. `Debug`
+/// prints the names of the fixed variables, never a value.
+#[derive(Clone)]
+pub struct ProgramBinding {
+    pub program: AgentProgram,
+    pub fixed_env: Vec<(String, String)>,
+    pub default_model: Option<String>,
+    pub rules: Arc<SignInRules>,
+}
+
+impl std::fmt::Debug for ProgramBinding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProgramBinding")
+            .field("program", &self.program)
+            .field("fixed_env", &names_of(&self.fixed_env))
+            .field("default_model", &self.default_model)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Model warnings already given, as hashes of `(what, model)`: at most 64,
+/// then emptied. One for each owner (a harness, an agent service, an intent
+/// service), so one daemon's warning never silences another's in the same
+/// process; an owner that is `Clone` holds it in an `Arc`.
+#[derive(Debug, Default)]
+pub struct ModelNotes {
+    seen: Mutex<HashSet<u64>>,
+}
+
+impl ModelNotes {
+    /// Whether this is the first reading of `model` for `what` since the
+    /// table was last emptied; it is noted. The lock is never held across an
+    /// await.
+    fn first(&self, what: &str, model: &str) -> bool {
+        let mut hasher = DefaultHasher::new();
+        (what, model).hash(&mut hasher);
+        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        if seen.len() >= 64 {
+            seen.clear();
+        }
+        seen.insert(hasher.finish())
+    }
+}
+
+/// `model` as a run may be given it: only a model name ([`is_model_name`]).
+/// A stored model can be any text, so one that is not is no model at all, and
+/// is logged by its kind alone, never its value. `what` says whose request.
+///
+/// The line is a `warn` the first time this text is seen for `what`, and a
+/// `debug` after, so a stored value that stays does not warn at every turn;
+/// a different one warns again. Only a hash of the text is kept, never the
+/// text, and the table is emptied when it holds 64.
+pub(crate) fn read_model(model: Option<String>, what: &str, notes: &ModelNotes) -> Option<String> {
+    let model = model?;
+    if is_model_name(&model) {
+        return Some(model);
+    }
+    if notes.first(what, &model) {
+        tracing::warn!("a model that is not a model name was left out of {what}'s request");
+    } else {
+        tracing::debug!("a model that is not a model name was left out of {what}'s request");
+    }
+    None
 }

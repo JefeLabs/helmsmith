@@ -23,15 +23,14 @@ use super::run::{self, RunParser, RunShape, STDERR_TAIL};
 use super::structured::parse_cli_result;
 use super::ContainerRun;
 use super::{
-    Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnPlace,
-    TurnRequest,
+    names_of, Harness, HarnessError, HarnessEvent, ProgramBinding, ProgramRun, StructuredRequest,
+    StructuredResult, TurnPlace, TurnRequest,
 };
 use crate::child_env::{
     colliding_name, container_env, set_agent_env_from, set_engine_env_with, set_sandbox_env,
 };
 use crate::engine::container::{self, turn_args, ContainerNames};
 use crate::engine::guard::{guarded, ContainerGuard};
-use crate::programs::{names_of, ProgramBinding, ProgramRun};
 use crate::sandbox::SandboxRun;
 use crate::secrets::AgentEnv;
 

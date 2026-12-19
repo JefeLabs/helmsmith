@@ -29,10 +29,9 @@ use crate::engine::container::{
 };
 use crate::engine::{ContainerEngine, ReadyEngine};
 use crate::git::{CREDENTIAL_HELPER, TOKEN_VAR};
-use crate::harness::{ContainerRun, TurnPlace};
+use crate::harness::{ContainerRun, ProgramBinding, TurnPlace};
 use crate::hosts::fill_compare;
 use crate::paths::ensure_private_dir;
-use crate::programs::ProgramBinding;
 use crate::secrets::{AgentEnvSource, GitCredential, HeldGit};
 
 pub const FROM_BRANCH: &str =

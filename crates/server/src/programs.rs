@@ -38,7 +38,7 @@ use crate::engine::ContainerEngine;
 use crate::events::{EventBus, WeakEventBus};
 use crate::harness::agy::{credential_by_names, AgyCredential, AgyFolders, AgyKeyUse};
 use crate::harness::agy_usage::{run_plan, PLAN_RUN_TIMEOUT};
-use crate::harness::Refusal;
+use crate::harness::{ProgramBinding, ProgramRun, Refusal};
 use crate::limits::{LimitsMonitor, SystemClock, WallClock};
 use crate::plugins::{AgentProvider, CommandsChecked, PluginManager, NO_PROGRAM_LOOKUP};
 use crate::program_hold::{hold_sentence, Change, HoldRecord, HoldState, RunEnd};
@@ -108,55 +108,6 @@ pub fn unknown_version_sentence(program: AgentProgram) -> String {
         "{} did not say its version; SmithAgents runs it anyway.",
         program.name()
     )
-}
-
-/// The names of fixed variables, for a `Debug` that never prints a value.
-pub(crate) fn names_of(fixed: &[(String, String)]) -> Vec<&str> {
-    fixed.iter().map(|(name, _)| name.as_str()).collect()
-}
-
-/// What a run of a program runs. `Debug` prints no path and no value.
-#[derive(Clone)]
-pub struct ProgramRun {
-    pub program: AgentProgram,
-    /// The file the check found: a flag's, or the lookup's.
-    pub file: PathBuf,
-    /// The version its check read; `None` for `unknown_version`.
-    pub version: Option<semver::Version>,
-    pub fixed_env: Vec<(String, String)>,
-    pub default_model: Option<String>,
-    pub rules: Arc<SignInRules>,
-}
-
-impl std::fmt::Debug for ProgramRun {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ProgramRun")
-            .field("program", &self.program)
-            .field("version", &self.version)
-            .field("fixed_env", &names_of(&self.fixed_env))
-            .field("default_model", &self.default_model)
-            .finish_non_exhaustive()
-    }
-}
-
-/// What a container needs of a program: no file of this computer. `Debug`
-/// prints the names of the fixed variables, never a value.
-#[derive(Clone)]
-pub struct ProgramBinding {
-    pub program: AgentProgram,
-    pub fixed_env: Vec<(String, String)>,
-    pub default_model: Option<String>,
-    pub rules: Arc<SignInRules>,
-}
-
-impl std::fmt::Debug for ProgramBinding {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ProgramBinding")
-            .field("program", &self.program)
-            .field("fixed_env", &names_of(&self.fixed_env))
-            .field("default_model", &self.default_model)
-            .finish_non_exhaustive()
-    }
 }
 
 /// Why a program does not run.

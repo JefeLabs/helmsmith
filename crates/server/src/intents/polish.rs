@@ -96,8 +96,7 @@ impl IntentService {
             AgentProgram::ClaudeCode => self.polish_model().or_else(|| settings.model.clone()),
             _ => settings.model.clone(),
         };
-        let model =
-            crate::harness::programs::read_model(model, "a polish pass", &self.inner.model_notes);
+        let model = crate::harness::read_model(model, "a polish pass", &self.inner.model_notes);
         Ok((program, model, settings.effort))
     }
 

@@ -39,8 +39,7 @@ use helmsmith_protocol::sandbox::SandboxKind;
 
 use crate::events::{DeltaHub, EventBus};
 use crate::git::{self, GitError};
-use crate::harness::programs::ModelNotes;
-use crate::harness::{Harness, HarnessEvent, TurnRequest};
+use crate::harness::{Harness, HarnessEvent, ModelNotes, TurnRequest};
 use crate::limits::LimitsMonitor;
 use crate::paths::Paths;
 use crate::program_hold::{RunEnd, RunWatch};

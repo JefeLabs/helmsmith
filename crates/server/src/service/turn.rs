@@ -10,8 +10,8 @@ use crate::copy_settings::{gather_deny, Gathered, OtherCopy};
 use crate::events::DeltaItem;
 use crate::feedback::{readable_meta_repo, ReadMeta};
 use crate::harness::turn_settings::TurnSettingsFile;
-use crate::harness::{TurnCopies, TurnPlace};
-use crate::programs::{ProgramBinding, ProgramService, Unusable};
+use crate::harness::{ProgramBinding, TurnCopies, TurnPlace};
+use crate::programs::{ProgramService, Unusable};
 use crate::sandbox::docker_sandboxes::others::inside_clone;
 use crate::sandbox::SandboxTurnEnd;
 use crate::store::{unit_of, NewMessage};
@@ -599,11 +599,8 @@ impl AgentService {
         defaults: Option<String>,
     ) -> (Option<String>, bool) {
         let notes = &self.inner.model_notes;
-        let Some(own) = crate::harness::programs::read_model(own, "a turn", notes) else {
-            return (
-                crate::harness::programs::read_model(defaults, "a turn", notes),
-                false,
-            );
+        let Some(own) = crate::harness::read_model(own, "a turn", notes) else {
+            return (crate::harness::read_model(defaults, "a turn", notes), false);
         };
         let default = defaults
             .filter(|model| helmsmith_protocol::agent::is_model_name(model))
