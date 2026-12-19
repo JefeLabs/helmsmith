@@ -164,7 +164,7 @@ impl Client {
     /// Creates a client whose HTTP and WebSocket connections go through the
     /// Unix-domain socket `socket`, while still reporting `info.port`.
     #[cfg(unix)]
-    pub(crate) fn over_unix(info: &DaemonInfo, socket: PathBuf) -> Client {
+    pub fn over_unix(info: &DaemonInfo, socket: PathBuf) -> Client {
         let http = reqwest::Client::builder()
             .no_proxy()
             .connect_timeout(CONNECT_TIMEOUT)
@@ -219,7 +219,13 @@ impl Client {
     }
 
     /// [`Client::health`], giving up after `timeout`.
-    pub(crate) async fn health_within(&self, timeout: Duration) -> Result<Health, ClientError> {
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Timeout`] when no answer came within `timeout`; another
+    /// [`ClientError`] when the request failed, the daemon answered an error, or its
+    /// answer could not be read.
+    pub async fn health_within(&self, timeout: Duration) -> Result<Health, ClientError> {
         self.fetch_with_timeout(self.http.get(self.url("/v1/health")), timeout)
             .await
     }
