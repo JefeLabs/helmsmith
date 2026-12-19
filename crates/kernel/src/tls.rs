@@ -45,6 +45,9 @@ use tokio_rustls::TlsAcceptor;
 
 use crate::http::query;
 
+#[cfg(any(test, feature = "test-util"))]
+pub mod harness;
+
 /// Query string `token` is honored only for this path: browsers cannot set
 /// headers on WebSocket upgrades.
 const EVENTS_PATH: &str = "/v1/events";
@@ -490,23 +493,20 @@ impl AsyncWrite for TlsConnection {
 mod tests {
     use std::net::{Ipv4Addr, Ipv6Addr};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Mutex;
 
     use axum::extract::ws::{WebSocket, WebSocketUpgrade};
     use axum::http::StatusCode;
     use axum::routing::{get, post};
     use futures::{SinkExt as _, StreamExt as _};
-    use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-    use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider};
-    use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-    use rustls::{ClientConfig, DigitallySignedStruct, HandshakeKind, SignatureScheme};
+    use rustls::HandshakeKind;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::sync::mpsc;
-    use tokio_rustls::client;
-    use tokio_rustls::TlsConnector;
     use tokio_tungstenite::tungstenite;
     use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 
+    use super::harness::{
+        all_free, client_config, connect, connect_13, limits, serve_app, PATIENCE, TOKEN,
+    };
     use super::*;
 
     /// How long the stand-in events socket waits for a frame before it
@@ -522,128 +522,8 @@ mod tests {
     const QUICK: Liveness = Liveness {
         silence_limit: Duration::from_secs(1),
     };
-    /// Far longer than anything here should take; only guards against a hang.
-    const PATIENCE: Duration = Duration::from_secs(15);
     /// A head limit for the tests that wait it out.
     const SHORT_HEAD: Duration = Duration::from_millis(300);
-    /// The token [`serve_test_app`] serves with.
-    const TOKEN: &str = "test-token";
-
-    /// The daemon's limits, with `max_open` slots, all of which one address
-    /// may hold.
-    fn limits(max_open: usize) -> TlsLimits {
-        TlsLimits {
-            handshake: HANDSHAKE_LIMIT,
-            head: HEAD_LIMIT,
-            max_open,
-            max_per_address: max_open,
-        }
-    }
-
-    /// Trusts only the certificate whose fingerprint is `pinned`, and keeps
-    /// the end-entity certificate it was shown.
-    #[derive(Debug)]
-    struct Pinned {
-        pinned: Fingerprint,
-        shown: Mutex<Option<Vec<u8>>>,
-        provider: Arc<CryptoProvider>,
-    }
-
-    impl ServerCertVerifier for Pinned {
-        fn verify_server_cert(
-            &self,
-            end_entity: &CertificateDer<'_>,
-            _intermediates: &[CertificateDer<'_>],
-            _server_name: &ServerName<'_>,
-            _ocsp_response: &[u8],
-            _now: UnixTime,
-        ) -> Result<ServerCertVerified, rustls::Error> {
-            *self.shown.lock().unwrap() = Some(end_entity.to_vec());
-            if Fingerprint::of_der(end_entity) == self.pinned {
-                Ok(ServerCertVerified::assertion())
-            } else {
-                Err(rustls::Error::General("not the pinned certificate".into()))
-            }
-        }
-
-        fn verify_tls12_signature(
-            &self,
-            message: &[u8],
-            cert: &CertificateDer<'_>,
-            dss: &DigitallySignedStruct,
-        ) -> Result<HandshakeSignatureValid, rustls::Error> {
-            verify_tls12_signature(
-                message,
-                cert,
-                dss,
-                &self.provider.signature_verification_algorithms,
-            )
-        }
-
-        fn verify_tls13_signature(
-            &self,
-            message: &[u8],
-            cert: &CertificateDer<'_>,
-            dss: &DigitallySignedStruct,
-        ) -> Result<HandshakeSignatureValid, rustls::Error> {
-            verify_tls13_signature(
-                message,
-                cert,
-                dss,
-                &self.provider.signature_verification_algorithms,
-            )
-        }
-
-        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-            self.provider
-                .signature_verification_algorithms
-                .supported_schemes()
-        }
-    }
-
-    /// A client speaking only `versions` and offering ALPN `http/1.1`, that
-    /// trusts only the certificate whose fingerprint is `pinned`. It keeps
-    /// rustls's default session store, so it offers to resume a session
-    /// whenever it holds one.
-    fn client_config(
-        pinned: &Fingerprint,
-        versions: &[&'static rustls::SupportedProtocolVersion],
-    ) -> (Arc<ClientConfig>, Arc<Pinned>) {
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let verifier = Arc::new(Pinned {
-            pinned: pinned.clone(),
-            shown: Mutex::new(None),
-            provider: Arc::clone(&provider),
-        });
-        let mut config = ClientConfig::builder_with_provider(provider)
-            .with_protocol_versions(versions)
-            .unwrap()
-            .dangerous()
-            .with_custom_certificate_verifier(verifier.clone())
-            .with_no_client_auth();
-        config.alpn_protocols = vec![b"http/1.1".to_vec()];
-        (Arc::new(config), verifier)
-    }
-
-    async fn connect(
-        port: u16,
-        config: Arc<ClientConfig>,
-    ) -> io::Result<client::TlsStream<TcpStream>> {
-        let exchange = async {
-            let tcp = TcpStream::connect(("127.0.0.1", port)).await?;
-            let name = ServerName::try_from("127.0.0.1").unwrap();
-            TlsConnector::from(config).connect(name, tcp).await
-        };
-        tokio::time::timeout(PATIENCE, exchange)
-            .await
-            .expect("the handshake neither ended nor failed")
-    }
-
-    /// A TLS 1.3 connection to `port` that trusts only `pinned`.
-    async fn connect_13(port: u16, pinned: &Fingerprint) -> client::TlsStream<TcpStream> {
-        let (config, _) = client_config(pinned, &[&rustls::version::TLS13]);
-        connect(port, config).await.expect("the handshake failed")
-    }
 
     /// A listener on 127.0.0.1 with `limits` and a certificate of its own,
     /// accepting in a task: each connection it hands out is sent on the
@@ -708,20 +588,9 @@ mod tests {
             )
     }
 
-    /// [`serve`] of [`test_app`] on a listener with `limits`, never stopped.
+    /// [`serve_app`] of [`test_app`] with `limits`.
     async fn serve_test_app(limits: TlsLimits) -> (u16, Fingerprint, Slots) {
-        let (config, fingerprint) = make_server_config().unwrap();
-        let tcp = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let port = tcp.local_addr().unwrap().port();
-        let listener = TlsListener::new(tcp, config, limits);
-        let slots = listener.slots.clone();
-        tokio::spawn(serve(
-            listener,
-            test_app(),
-            Arc::from(TOKEN),
-            std::future::pending(),
-        ));
-        (port, fingerprint, slots)
+        serve_app(test_app(), limits).await
     }
 
     async fn next(accepted: &mut mpsc::UnboundedReceiver<TlsConnection>) -> TlsConnection {
@@ -800,19 +669,6 @@ mod tests {
         tokio::time::timeout(PATIENCE, read)
             .await
             .expect("no response")
-    }
-
-    /// Waits until every slot of `slots` is free again.
-    async fn all_free(slots: &Slots) {
-        let deadline = Instant::now() + PATIENCE;
-        while slots.open() != 0 {
-            assert!(
-                Instant::now() < deadline,
-                "{} slots still taken",
-                slots.open()
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
     }
 
     #[tokio::test]
