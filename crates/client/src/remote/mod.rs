@@ -54,7 +54,6 @@ mod bundle;
 mod check;
 mod config;
 mod connect;
-mod contract;
 mod error;
 mod install;
 mod machine;
@@ -63,6 +62,9 @@ mod pin;
 mod relay;
 mod scripts;
 mod ssh;
+
+// The contract this module keeps with the app, from the contracts crate.
+use helmsmith_contracts::runtime as contract;
 
 pub use bundle::{megabytes, tar_len, write_tar, BundleError, FindBundle, ReadBundle};
 pub use check::{parse_check, version_order, VersionOrder};

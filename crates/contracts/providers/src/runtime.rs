@@ -7,7 +7,7 @@
 //! itself inside the single quotes it travels in.
 //!
 //! Nothing here runs `ssh`, reads a file or opens a connection. The code
-//! that does sits beside it in this module: parsing an HTTPS listener's
+//! that does is the client's `remote` module: parsing an HTTPS listener's
 //! address (`config.rs`), reading a [`Bundle`] or finding one
 //! ([`BundleRoots`], `bundle.rs`), telling what a [`RemoteError`] says of
 //! `ssh`'s line (`error.rs`), and `SshRemote`, which does what [`Remote`]
@@ -42,7 +42,7 @@ pub trait Remote: Send + Sync + 'static {
     /// moves, the two questions' 7 s, the 10 s wait, the owner's login script).
     ///
     /// No start of the same home may run from before the copy until the activation has ended:
-    /// the caller holds its link to that daemon off (see [`super::run_install`]). A daemon still
+    /// the caller holds its link to that daemon off (see the client's `run_install`). A daemon still
     /// starting has no lockfile yet, so the stop does not see it, and a start between the stop's
     /// last look and the moves launches the old `bin`; the activation then answers Ok with the
     /// old program running.
@@ -129,7 +129,7 @@ impl From<RemoteHome> for String {
 }
 
 /// The characters of a destination, and of an address with `@` too.
-pub(super) fn destination_char(c: char) -> bool {
+pub fn destination_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '@' | ':' | '%' | '[' | ']' | '-')
 }
 
@@ -139,7 +139,7 @@ pub(super) fn destination_char(c: char) -> bool {
 /// Event not found.", and nothing runs), a line break ends the command line
 /// for `csh`, and a NUL cannot be passed in an argument at all. Without
 /// these, POSIX shells, `csh`, `tcsh` and `fish` read the same word.
-pub(super) const fn unquotable(c: char) -> bool {
+pub const fn unquotable(c: char) -> bool {
     matches!(c, '\'' | '\\' | '!' | '\n' | '\r' | '\0')
 }
 
@@ -209,11 +209,11 @@ impl TryFrom<String> for RemoteHome {
 }
 
 /// 1 to `max` characters, each `allowed`, the first not `-`.
-pub(super) fn check_host(
-    text: &str,
-    allowed: fn(char) -> bool,
-    max: usize,
-) -> Result<(), InvalidRemote> {
+///
+/// # Errors
+///
+/// Why `text` is refused.
+pub fn check_host(text: &str, allowed: fn(char) -> bool, max: usize) -> Result<(), InvalidRemote> {
     if text.is_empty() {
         return Err(InvalidRemote::Empty);
     }
@@ -293,7 +293,7 @@ pub enum Route {
     },
 }
 
-pub(super) trait ForwardCleanup: Send + Sync {
+pub trait ForwardCleanup: Send + Sync {
     fn cleanup(self: Box<Self>);
     fn cleanup_in_background(self: Box<Self>);
 }
@@ -327,14 +327,14 @@ impl Forward {
         }
     }
 
-    pub(super) fn from_cleanup(socket: PathBuf, cleanup: impl ForwardCleanup + 'static) -> Self {
+    pub fn from_cleanup(socket: PathBuf, cleanup: impl ForwardCleanup + 'static) -> Self {
         Self {
             socket,
             guard: Some(Box::new(cleanup)),
         }
     }
 
-    /// The local end, for [`super::Upstream::Plain`].
+    /// The local end, for the client's `Upstream::Plain`.
     pub fn socket(&self) -> &Path {
         &self.socket
     }
@@ -423,7 +423,7 @@ pub struct MachineCheck {
     pub own_connection: Result<(), RemoteError>,
 }
 
-/// What the machine itself has, as [`super::MACHINE_SCRIPT`] read it.
+/// What the machine itself has, as the client's `MACHINE_SCRIPT` read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Machine {
     /// $SHELL there (text::line, 200); None when empty.
@@ -500,7 +500,7 @@ pub struct BinOthers {
     pub count: u64,
 }
 
-/// What `bin` in the daemon home is, as [`super::MACHINE_SCRIPT`] read it.
+/// What `bin` in the daemon home is, as the client's `MACHINE_SCRIPT` read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinFolder {
     /// Nothing is there (`bin=none`).
@@ -651,7 +651,7 @@ pub enum RemoteError {
     SshMissing,
     /// `ssh` exited 255 (it could not connect, or the remote's shell could
     /// not run the command), or was ended by a signal: the last line it
-    /// printed on stderr, cleaned and bounded (see [`super::Ssh::run`]).
+    /// printed on stderr, cleaned and bounded (see the client's `Ssh::run`).
     #[error("ssh failed: {last_line}")]
     SshFailed { last_line: String },
     /// No answer within the call's limit; the call was killed.
@@ -748,12 +748,12 @@ pub enum RemoteError {
     #[error("not enough free space there ({free} bytes free, {needed} needed)")]
     NoRoom { free: u64, needed: u64 },
     /// The daemon's folder there has a `bin` that is not SmithAgents' own
-    /// ([`super::BinFolder::NotOurs`]: a folder holding other files, a
+    /// ([`BinFolder::NotOurs`]: a folder holding other files, a
     /// link, a file, a folder with something mounted at it or below it),
     /// which a copy and an activation would replace: no install goes there.
     /// A real folder that could be listed, has nothing mounted in it and
     /// holds the daemon's program as a plain file is
-    /// [`RemoteError::StrayInBin`] instead ([`super::Machine::bin_refusal`]).
+    /// [`RemoteError::StrayInBin`] instead ([`Machine::bin_refusal`]).
     #[error("the daemon's folder there has a bin folder that is not SmithAgents' own")]
     ForeignBin,
     /// The daemon's own `bin` there also holds entries that are not SmithAgents' own: `names` (up to
@@ -763,7 +763,7 @@ pub enum RemoteError {
     StrayInBin { names: Vec<String>, count: u64 },
     /// What is mounted in the daemon's folder there cannot be told: neither its mount table,
     /// nor `df`, nor `stat` there can say it (the machine check's `mounts=unknown`, read as
-    /// [`super::Machine::mounts_known`]). The copy and the activation would then read every
+    /// [`Machine::mounts_known`]). The copy and the activation would then read every
     /// folder they meet there as not SmithAgents' own, so no copy is sent. Not retried; the
     /// `Display` names no folder.
     #[error("what is mounted in the daemon's folder there cannot be told")]
@@ -782,7 +782,7 @@ pub enum RemoteError {
     #[error("the relay on this computer could not be opened")]
     NoLocalRelay,
     /// A daemon runs there, and the owner's question said that nothing ran there
-    /// ([`super::Asked::nothing_runs`]): the run ended at the check, before that daemon was
+    /// ([`Asked::nothing_runs`]): the run ended at the check, before that daemon was
     /// asked anything and before anything was copied or stopped. Not retried.
     #[error("a daemon runs there")]
     RunsThere,

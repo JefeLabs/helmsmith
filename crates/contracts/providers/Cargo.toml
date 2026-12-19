@@ -13,6 +13,10 @@ workspace = true
 # a host or a feature.
 [dependencies]
 helmsmith-plugin-protocol.workspace = true
+helmsmith-protocol.workspace = true
 async-trait.workspace = true
+futures.workspace = true
+serde.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 tracing.workspace = true

@@ -141,6 +141,7 @@ fn no_sentence_says_a_workspace_runs_somewhere() {
     for dir in [
         "crates/app/src",
         "crates/client/src",
+        "crates/contracts/providers/src",
         "crates/host-desktop/src",
     ] {
         let before = files.len();
