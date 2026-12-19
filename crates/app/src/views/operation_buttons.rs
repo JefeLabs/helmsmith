@@ -17,6 +17,7 @@
 //! back to it when the sheet closes.
 
 pub(crate) mod alerts;
+pub(crate) mod record;
 
 use std::collections::HashMap;
 use std::rc::Rc;

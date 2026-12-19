@@ -53,7 +53,7 @@ pub const MONITOR_ACTIONS: SlotId = SlotId("monitor_actions");
 /// A monitor's lines in the alerts view, under its notes and over its
 /// buttons.
 pub const MONITOR_LINES: SlotId = SlotId("monitor_lines");
-/// A record pane's buttons and sheets.
+/// A record pane's rows under its plugin actions' row, for the record shown.
 pub const RECORD_PANE_ACTIONS: SlotId = SlotId("record_pane_actions");
 /// A record pane's "Clone to …".
 pub const RECORD_PANE_CLONE: SlotId = SlotId("record_pane_clone");
@@ -533,6 +533,8 @@ pub struct SlotContext {
     pub monitor: Option<String>,
     pub intent: Option<IntentId>,
     pub agent: Option<AgentId>,
+    /// The view's own start waits: what a slot draws there is off.
+    pub busy: bool,
 }
 
 /// Another feature's state, as a view that shows it is given it: what the
