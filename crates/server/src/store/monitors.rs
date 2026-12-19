@@ -12,9 +12,8 @@
 //! it met (a label, a title, a message, a filter's value), so it is never
 //! kept.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
@@ -23,7 +22,7 @@ use helmsmith_protocol::monitor::{Alert, AlertState, MonitorState, NewMonitor};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
 
-use super::{enum_from_str, enum_to_str, parse_ts, ts, Store, StoreError};
+use super::{enum_from_str, enum_to_str, parse_ts, ts, Store, StoreError, MAX_WARNED_ROWS};
 
 /// The most a monitor's `spec_json` may hold, in bytes.
 const MAX_SPEC_BYTES: usize = 16 * 1024;
@@ -42,9 +41,6 @@ const MAX_LIMIT: u32 = 500;
 const KEPT_DAYS: i64 = 30;
 /// The most recovered alerts the purge keeps for one monitor, the newest.
 const KEPT_RECOVERED: i64 = 5_000;
-/// How many unreadable rows are remembered as warned about; past that, one
-/// not held is warned about at each read, so none goes unreported.
-const MAX_WARNED_ROWS: usize = 1000;
 
 /// The fixed text of a single-row read that cannot be parsed.
 const UNREADABLE: &str = "a stored monitor or alert cannot be read";
@@ -74,27 +70,6 @@ macro_rules! select_alert {
 
 fn unreadable() -> StoreError {
     StoreError::Corrupt(UNREADABLE.into())
-}
-
-/// The ids of the rows that could not be read and were warned about,
-/// shared by a store's clones, so each is warned about once while the store
-/// is open rather than at every evaluation.
-#[derive(Clone, Default)]
-pub(super) struct UnreadableRows(Arc<Mutex<BTreeSet<String>>>);
-
-impl UnreadableRows {
-    /// Whether to warn about `key` now: at its first unreadable read, and at
-    /// every one while the set is full and does not hold it.
-    pub(super) fn first_sight(&self, key: &str) -> bool {
-        let mut seen = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if seen.contains(key) {
-            return false;
-        }
-        if seen.len() < MAX_WARNED_ROWS {
-            seen.insert(key.to_owned());
-        }
-        true
-    }
 }
 
 /// A person's monitor as the store keeps it.
@@ -816,7 +791,7 @@ fn readable<T>(
 fn warn_unreadable(store: &Store, kind: &str, id: &str) {
     if !store
         .unreadable_monitors
-        .first_sight(&format!("{kind}:{id}"))
+        .first_sight(&format!("{kind}:{id}"), MAX_WARNED_ROWS)
     {
         return;
     }
@@ -1024,6 +999,7 @@ fn stored_alert_of(row: &SqliteRow) -> Option<StoredAlert> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::WarnedOnce;
 
     #[test]
     fn a_phase_reads_back_as_it_is_written() {
@@ -1035,9 +1011,9 @@ mod tests {
 
     #[test]
     fn the_first_sight_of_a_row_is_warned_about_once() {
-        let rows = UnreadableRows::default();
-        assert!(rows.first_sight("alert:a"));
-        assert!(!rows.first_sight("alert:a"));
-        assert!(rows.first_sight("monitor:a"));
+        let rows = WarnedOnce::default();
+        assert!(rows.first_sight("alert:a", MAX_WARNED_ROWS));
+        assert!(!rows.first_sight("alert:a", MAX_WARNED_ROWS));
+        assert!(rows.first_sight("monitor:a", MAX_WARNED_ROWS));
     }
 }

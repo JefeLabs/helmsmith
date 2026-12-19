@@ -16,10 +16,11 @@ pub mod sandbox_records;
 mod settings;
 pub mod working_copies;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -262,15 +263,51 @@ impl DbPools {
     }
 }
 
+/// How many unreadable rows are remembered as warned about, where a
+/// feature gives no number of its own; past that, one not held is warned
+/// about at each read, so none goes unreported.
+pub(crate) const MAX_WARNED_ROWS: usize = 1000;
+
+/// The keys of the stored rows that could not be read and were warned
+/// about, shared by a store's clones, so each is warned about once while
+/// the store is open rather than at every read. It holds at most the
+/// number its feature gives: past that, a key it does not hold is warned
+/// about at each read, so none goes unreported.
+#[derive(Clone, Default)]
+pub(crate) struct WarnedOnce(Arc<Mutex<BTreeSet<String>>>);
+
+impl WarnedOnce {
+    /// Whether to warn about `key` now: at its first unreadable read, and at
+    /// every one while the set holds `max` keys and not this one.
+    pub(crate) fn first_sight(&self, key: &str, max: usize) -> bool {
+        let mut seen = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if seen.contains(key) {
+            return false;
+        }
+        if seen.len() < max {
+            seen.insert(key.to_owned());
+        }
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn contains(&self, key: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(key)
+    }
+}
+
 #[derive(Clone)]
 pub struct Store {
     pub(super) state: DbPools,
     pub(super) cache: DbPools,
-    unreadable_origins: intents::UnreadableOrigins,
-    unreadable_runs: action_runs::UnreadableRuns,
-    unreadable_monitors: monitors::UnreadableRows,
-    unreadable_operations: monitors::UnreadableRows,
-    unreadable_repos: monitors::UnreadableRows,
+    unreadable_origins: WarnedOnce,
+    unreadable_runs: WarnedOnce,
+    unreadable_monitors: WarnedOnce,
+    unreadable_operations: WarnedOnce,
+    unreadable_repos: WarnedOnce,
     usage_generation: Arc<AtomicU64>,
     /// The lock every change of the prompt-based operations runs under,
     /// shared by a store's clones, so two services over one store never
@@ -326,11 +363,11 @@ impl Store {
         Ok(Store {
             state,
             cache,
-            unreadable_origins: intents::UnreadableOrigins::default(),
-            unreadable_runs: action_runs::UnreadableRuns::default(),
-            unreadable_monitors: monitors::UnreadableRows::default(),
-            unreadable_operations: monitors::UnreadableRows::default(),
-            unreadable_repos: monitors::UnreadableRows::default(),
+            unreadable_origins: WarnedOnce::default(),
+            unreadable_runs: WarnedOnce::default(),
+            unreadable_monitors: WarnedOnce::default(),
+            unreadable_operations: WarnedOnce::default(),
+            unreadable_repos: WarnedOnce::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
             operation_writes: Arc::default(),
             #[cfg(test)]
@@ -359,11 +396,11 @@ impl Store {
         Ok(Store {
             state,
             cache,
-            unreadable_origins: intents::UnreadableOrigins::default(),
-            unreadable_runs: action_runs::UnreadableRuns::default(),
-            unreadable_monitors: monitors::UnreadableRows::default(),
-            unreadable_operations: monitors::UnreadableRows::default(),
-            unreadable_repos: monitors::UnreadableRows::default(),
+            unreadable_origins: WarnedOnce::default(),
+            unreadable_runs: WarnedOnce::default(),
+            unreadable_monitors: WarnedOnce::default(),
+            unreadable_operations: WarnedOnce::default(),
+            unreadable_repos: WarnedOnce::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
             operation_writes: Arc::default(),
             #[cfg(test)]

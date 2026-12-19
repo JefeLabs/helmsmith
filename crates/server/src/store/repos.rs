@@ -9,7 +9,7 @@ use helmsmith_protocol::ids::RepoId;
 use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 
-use super::{corrupt, parse_id, parse_ts, ts, Store, StoreError};
+use super::{corrupt, parse_id, parse_ts, ts, Store, StoreError, MAX_WARNED_ROWS};
 
 pub(super) fn repo_from_row(r: &SqliteRow) -> Result<Repo, StoreError> {
     Ok(Repo {
@@ -225,7 +225,7 @@ pub(super) fn warn_unreadable_repo(
         .ok()
         .and_then(|id| id.parse().ok());
     let key = id.map(|id| id.to_string()).unwrap_or_default();
-    if store.unreadable_repos.first_sight(&key) {
+    if store.unreadable_repos.first_sight(&key, MAX_WARNED_ROWS) {
         tracing::warn!(
             repo_id = id.map(tracing::field::display),
             class = e.class(),

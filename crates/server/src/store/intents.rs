@@ -1,7 +1,6 @@
 //! Intent and intent-version persistence, projections, and keyset pagination.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -13,36 +12,21 @@ use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 
 use super::{
     corrupt, enum_from_str, enum_to_str, opt_ts, parse_id, parse_ts, ts, Store, StoreError,
+    WarnedOnce,
 };
 
 /// How many intents with an unreadable origin a store remembers having
-/// warned about.
+/// warned about: past that, an intent it does not hold is warned about at
+/// each read, so no unreadable origin goes unreported.
 const MAX_WARNED_ORIGINS: usize = 1024;
 
-/// The intents whose stored origin could not be read and was warned about,
-/// shared by a store's clones, so each is warned about once while the store
-/// is open rather than at every read. It holds at most
-/// [`MAX_WARNED_ORIGINS`]: past that, an intent it does not hold is warned
-/// about at each read, so no unreadable origin goes unreported.
-#[derive(Clone, Default)]
-pub(super) struct UnreadableOrigins(Arc<Mutex<HashSet<IntentId>>>);
-
-impl UnreadableOrigins {
-    /// Whether to warn about intent `id` now: at its first unreadable read,
-    /// and at every one while the set is full and does not hold it.
-    fn first_sight(&self, id: IntentId) -> bool {
-        let mut seen = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if seen.contains(&id) {
-            return false;
-        }
-        if seen.len() < MAX_WARNED_ORIGINS {
-            seen.insert(id);
-        }
-        true
-    }
+/// Whether to warn about intent `id` now: at its first unreadable read,
+/// and at every one while `warned` is full and does not hold it.
+fn first_sight(warned: &WarnedOnce, id: IntentId) -> bool {
+    warned.first_sight(&id.to_string(), MAX_WARNED_ORIGINS)
 }
 
-fn intent_from_row(r: &SqliteRow, warned: &UnreadableOrigins) -> Result<Intent, StoreError> {
+fn intent_from_row(r: &SqliteRow, warned: &WarnedOnce) -> Result<Intent, StoreError> {
     let id = parse_id(r.try_get("id")?)?;
     Ok(Intent {
         id,
@@ -91,16 +75,16 @@ fn program_column(intent: &Intent) -> Result<Option<String>, StoreError> {
 /// hides the intent nor stops the daemon's start. The row keeps the value:
 /// a save never replaces a stored origin with none ([`update_intent`]). The
 /// warning names the intent and never the value, once per intent while the
-/// store is open ([`UnreadableOrigins`]).
+/// store is open ([`WarnedOnce`]).
 fn origin_from_column(
     id: IntentId,
     stored: Option<String>,
-    warned: &UnreadableOrigins,
+    warned: &WarnedOnce,
 ) -> Option<IntentOrigin> {
     match serde_json::from_str(&stored?) {
         Ok(origin) => Some(origin),
         Err(e) => {
-            if warned.first_sight(id) {
+            if first_sight(warned, id) {
                 tracing::warn!(intent_id = %id, category = ?e.classify(), "the stored origin of an intent cannot be read, so it reads as none");
             }
             None
@@ -1025,18 +1009,18 @@ mod tests {
 
     #[test]
     fn an_unreadable_origin_is_warned_about_once_while_there_is_room() {
-        let warned = UnreadableOrigins::default();
+        let warned = WarnedOnce::default();
         let first = IntentId::new();
-        assert!(warned.first_sight(first));
-        assert!(!warned.first_sight(first));
-        assert!(!warned.clone().first_sight(first), "the clones share it");
+        assert!(first_sight(&warned, first));
+        assert!(!first_sight(&warned, first));
+        assert!(!first_sight(&warned.clone(), first), "the clones share it");
         for _ in 1..MAX_WARNED_ORIGINS {
-            assert!(warned.first_sight(IntentId::new()));
+            assert!(first_sight(&warned, IntentId::new()));
         }
         // Full: one more is warned about at each read; those it holds, not.
         let past = IntentId::new();
-        assert!(warned.first_sight(past));
-        assert!(warned.first_sight(past));
-        assert!(!warned.first_sight(first));
+        assert!(first_sight(&warned, past));
+        assert!(first_sight(&warned, past));
+        assert!(!first_sight(&warned, first));
     }
 }

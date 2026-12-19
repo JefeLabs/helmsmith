@@ -12,9 +12,7 @@
 //! (`as_kept`).
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -34,7 +32,7 @@ use sqlx::pool::PoolConnection;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 
-use super::{corrupt, ts, Store, StoreError};
+use super::{corrupt, ts, Store, StoreError, WarnedOnce};
 
 /// A listing's runs when its query names no limit.
 const DEFAULT_LIMIT: u32 = 50;
@@ -54,37 +52,6 @@ const MAX_ROWS_READ: usize = 5 * MAX_LIMIT as usize;
 /// How many runs with a record that cannot be read are remembered as
 /// warned about: the rows four listings can read.
 const MAX_WARNED_RUNS: usize = 4 * MAX_ROWS_READ;
-
-/// The ids of the runs whose record could not be read and was warned
-/// about, shared by a store's clones, so each is warned about once while
-/// the store is open rather than at every listing. It holds at most
-/// [`MAX_WARNED_RUNS`]: past that, a run it does not hold is warned about
-/// at each read, so none goes unreported.
-#[derive(Clone, Default)]
-pub(super) struct UnreadableRuns(Arc<Mutex<BTreeSet<String>>>);
-
-impl UnreadableRuns {
-    /// Whether to warn about the run `id` now: at its first unreadable read,
-    /// and at every one while the set is full and does not hold it.
-    fn first_sight(&self, id: &str) -> bool {
-        let mut seen = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if seen.contains(id) {
-            return false;
-        }
-        if seen.len() < MAX_WARNED_RUNS {
-            seen.insert(id.to_owned());
-        }
-        true
-    }
-
-    #[cfg(test)]
-    fn contains(&self, id: &str) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(id)
-    }
-}
 
 /// A run as the store keeps it: what the API shows (its `inputs` None), the
 /// inputs, and what is sent.
@@ -516,7 +483,7 @@ where
 /// `None` when either cannot be read as text (edited by hand), so that
 /// the row is unreadable like any other: warned about once, by its id as
 /// [`record_of`] reads it (empty when that cannot be read either).
-fn place_of(row: &SqliteRow, warned: &UnreadableRuns) -> Option<(String, String)> {
+fn place_of(row: &SqliteRow, warned: &WarnedOnce) -> Option<(String, String)> {
     match (row.try_get("proposed_at"), row.try_get("id")) {
         (Ok(proposed_at), Ok(id)) => Some((proposed_at, id)),
         _ => {
@@ -660,8 +627,8 @@ fn as_kept(record: &RunRecord) -> Cow<'_, RunRecord> {
 /// so a run that could never be changed or ended), so that one such row
 /// neither fails a listing nor stops the daemon's start, and is never read
 /// as another run. The warning names the run by its id, never by what the row holds,
-/// once while the store is open ([`UnreadableRuns`]).
-fn record_of(row: &SqliteRow, warned: &UnreadableRuns) -> Option<RunRecord> {
+/// once while the store is open ([`WarnedOnce`]).
+fn record_of(row: &SqliteRow, warned: &WarnedOnce) -> Option<RunRecord> {
     let id = row.try_get::<String, _>("id").unwrap_or_default();
     let record = row
         .try_get::<String, _>("run_json")
@@ -675,9 +642,10 @@ fn record_of(row: &SqliteRow, warned: &UnreadableRuns) -> Option<RunRecord> {
 }
 
 /// Warns that the run `id`'s row cannot be read and is left out, naming
-/// it by its id only, once while the store is open ([`UnreadableRuns::first_sight`]).
-fn warn_unreadable(id: &str, warned: &UnreadableRuns) {
-    if warned.first_sight(id) {
+/// it by its id only, once while the store is open, and at each read once
+/// [`MAX_WARNED_RUNS`] runs are held ([`WarnedOnce::first_sight`]).
+fn warn_unreadable(id: &str, warned: &WarnedOnce) {
+    if warned.first_sight(id, MAX_WARNED_RUNS) {
         tracing::warn!(run_id = ?id, "the stored record of an action run cannot be read, so it is left out");
     }
 }
@@ -1568,7 +1536,8 @@ mod tests {
     /// unreadable read of it does not warn again.
     fn warned_about(store: &Store, id: ActionRunId) -> bool {
         let key = id.to_string();
-        store.unreadable_runs.contains(&key) && !store.unreadable_runs.first_sight(&key)
+        store.unreadable_runs.contains(&key)
+            && !store.unreadable_runs.first_sight(&key, MAX_WARNED_RUNS)
     }
 
     /// Inserts by hand an open row of plugin `fixture` for `id`, proposed

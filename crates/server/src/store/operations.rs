@@ -23,7 +23,9 @@ use helmsmith_protocol::prompt_operation::{
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
 
-use super::{enum_from_str, enum_to_str, parse_id, parse_ts, ts, Store, StoreError};
+use super::{
+    enum_from_str, enum_to_str, parse_id, parse_ts, ts, Store, StoreError, MAX_WARNED_ROWS,
+};
 
 /// The fixed text of a single-row read of an operation that cannot be parsed.
 pub(crate) const UNREADABLE_OPERATION: &str = "a stored prompt-based operation cannot be read";
@@ -565,7 +567,7 @@ impl OperationRows for Store {
     fn warn_unreadable_follow_up(&self, id: &str) {
         if self
             .unreadable_operations
-            .first_sight(&format!("follow-up:{id}"))
+            .first_sight(&format!("follow-up:{id}"), MAX_WARNED_ROWS)
         {
             tracing::warn!(monitor = %id, "a stored follow-up of a monitor cannot be read, so it is left out");
         }
@@ -573,7 +575,7 @@ impl OperationRows for Store {
 
     fn first_left_out_follow_up(&self, id: &str) -> bool {
         self.unreadable_operations
-            .first_sight(&format!("left-out:{id}"))
+            .first_sight(&format!("left-out:{id}"), MAX_WARNED_ROWS)
     }
 
     async fn insert_user_operation(
@@ -1115,7 +1117,7 @@ impl OperationRows for Store {
 fn warn_unreadable_operation(store: &Store, id: &str) {
     if store
         .unreadable_operations
-        .first_sight(&format!("operation:{id}"))
+        .first_sight(&format!("operation:{id}"), MAX_WARNED_ROWS)
     {
         tracing::warn!(operation = %id, "a stored prompt-based operation cannot be read, so it is left out");
     }
@@ -1126,7 +1128,7 @@ fn warn_unreadable_operation(store: &Store, id: &str) {
 fn warn_unreadable_call(store: &Store, id: &str) {
     if store
         .unreadable_operations
-        .first_sight(&format!("call:{id}"))
+        .first_sight(&format!("call:{id}"), MAX_WARNED_ROWS)
     {
         tracing::warn!(call = %id, "a stored operation call cannot be read, so it is left out");
     }
@@ -1166,7 +1168,7 @@ fn readable_ids<T: FromStr>(store: &Store, pairs: &[(String, String)]) -> (Vec<T
                 unread = unread.saturating_add(1);
                 if store
                     .unreadable_operations
-                    .first_sight(&format!("in-flight:{call_id}"))
+                    .first_sight(&format!("in-flight:{call_id}"), MAX_WARNED_ROWS)
                 {
                     tracing::warn!(call = %call_id, "the agent or intent of an automatic call cannot be read, so it counts as still starting");
                 }
