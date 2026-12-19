@@ -15,19 +15,22 @@ use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::sign_ins::SignInsOverview;
 use helmsmith_protocol::text;
 
+use crate::agent_rows_vm::{
+    agent_dot, program_text, state_dot, state_kind, state_label, warning_kind_in,
+};
+use crate::desktop_model::banners::{DotFill, DotStyle, StateKind};
 use crate::desktop_model::connection::Connection;
 use crate::desktop_model::markdown::{heading_of, stripped};
 use crate::desktop_model::shell_model::ShellCore;
 use crate::desktop_model::times::LocalZone;
-use crate::desktop_model::words::{daemon_text, MAX_SHOWN_MESSAGE_CHARS};
+use crate::desktop_model::words::{
+    daemon_text, one_line, MAX_SHOWN_MESSAGE_CHARS, NOT_CONNECTED_TEXT,
+};
 use crate::limits_vm::{hold_for, hold_reason};
 use crate::link::LinkError;
 use crate::programs_vm::{program_status, program_warnings, waiting_text};
 use crate::sign_ins_vm::{intent_sign_in_hold, waiting_sign_in_text, where_of};
-use crate::view_models::{
-    agent_dot, one_line, program_text, state_dot, state_kind, state_label, warning_kind_in,
-    DotFill, DotStyle, ProgramWarning, RowPrograms, StateKind, NOT_CONNECTED_TEXT,
-};
+use crate::view_models::{ProgramWarning, RowPrograms};
 use crate::workspaces::RuntimeShape;
 
 pub use crate::desktop_model::choices::default_repo;

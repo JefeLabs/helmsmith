@@ -19,12 +19,12 @@ use helmsmith_protocol::limits::{
 use crate::desktop_model::connection::Connection;
 use crate::desktop_model::shell_model::ShellCore;
 use crate::desktop_model::times::age_text;
+use crate::desktop_model::words::capitalized;
 use crate::programs_vm::{
     self, git_info_line, program_notes, program_status, queue_held_program_text,
     try_again_where_text, GitLineVm,
 };
 use crate::sign_ins_vm::{intent_sign_in_hold, queue_held_sign_in_text};
-use crate::view_models::capitalized;
 
 pub use crate::desktop_model::times::{at_text, moment_text, LocalZone};
 

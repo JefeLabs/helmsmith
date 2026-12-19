@@ -16,10 +16,9 @@ use helmsmith_protocol::prompt_operation::{
 };
 use serde_json::Value;
 
-use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
+use crate::desktop_model::words::{repo_title, shown_text, MAX_SHOWN_LABEL_CHARS};
 use crate::form_vm::{Entry, FieldKind, FormField, Problem};
 use crate::plugins_model::PluginsModel;
-use crate::view_models::repo_title;
 
 /// The editor's title for a new operation.
 pub const NEW_TITLE: &str = "New prompt-based operation";

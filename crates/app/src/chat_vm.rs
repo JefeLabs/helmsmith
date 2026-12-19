@@ -28,7 +28,8 @@ use helmsmith_protocol::program::{ModelOption, ProgramStatus, ProgramsStatus};
 use helmsmith_protocol::sandbox::SandboxKind;
 use serde::Deserialize as _;
 
-use crate::view_models::{program_text, ProgramWarning};
+use crate::agent_rows_vm::program_text;
+use crate::view_models::ProgramWarning;
 
 /// The live reply before any of its text has come.
 pub const WORKING: &str = "Working…";

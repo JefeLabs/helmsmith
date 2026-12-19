@@ -7,9 +7,8 @@ use std::time::Duration;
 use helmsmith_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
 use helmsmith_protocol::hosts::{RepoHost, RepoHostState};
 
-use crate::desktop_model::words::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
+use crate::desktop_model::words::{repo_error_text, shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::link::LinkError;
-use crate::view_models::repo_error_text;
 
 pub use crate::desktop_model::words::git_hosts_line;
 

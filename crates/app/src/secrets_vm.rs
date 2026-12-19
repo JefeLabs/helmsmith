@@ -42,11 +42,11 @@ use helmsmith_protocol::secrets::{
 };
 
 use crate::desktop_model::words::{
-    git_hosts_line, shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS,
+    git_hosts_line, shown_text, DAEMON_UNREACHABLE_TEXT, FILE_UNREADABLE_TEXT,
+    MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS, NOT_CONNECTED_TEXT,
 };
 use crate::feedback::text::LINK_STOPPED_TEXT;
 use crate::link::LinkError;
-use crate::view_models::{DAEMON_UNREACHABLE_TEXT, FILE_UNREADABLE_TEXT, NOT_CONNECTED_TEXT};
 
 // ---- Texts ------------------------------------------------------------------
 

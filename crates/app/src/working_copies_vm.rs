@@ -4,7 +4,7 @@ use helmsmith_protocol::agent::{Isolation, Repo};
 use helmsmith_protocol::ids::RepoId;
 use helmsmith_protocol::intent::AgentDefaults;
 
-use crate::view_models::repo_title;
+use crate::desktop_model::words::repo_title;
 
 /// The last line of New agent's chooser.
 pub const NEW_AGENTS_GET_A_SET: &str =

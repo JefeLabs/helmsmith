@@ -28,11 +28,11 @@ use super::text::{
     NO_REMOTE_REASON, PLUGIN_OFF_REASON, PUBLIC_WARNING, REPO_GONE_TEXT, TOO_MANY_BOXES_REASON,
     UPLOAD_TOO_LARGE_TEXT, VIDEO_TOO_LARGE_REASON,
 };
-use crate::link::LinkError;
-use crate::view_models::{
+use crate::desktop_model::words::{
     capitalized, one_line, DAEMON_UNREACHABLE_TEXT, FILE_UNREADABLE_TEXT, NEED_REPO_TEXT,
     NOT_CONNECTED_TEXT,
 };
+use crate::link::LinkError;
 
 /// The feedback kinds, in the order the Submit screen offers them.
 pub const KINDS: [FeedbackKind; 3] = [

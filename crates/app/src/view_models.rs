@@ -31,7 +31,6 @@ pub use crate::desktop_model::words::{
     FILE_UNREADABLE_TEXT, FOLDER_BUSY_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, NOT_INSTALLED_HINT,
     OLDER_HINT, REPO_ADD_FAILED_TEXT,
 };
-pub(crate) use crate::desktop_model::words::{capitalized, one_line};
 
 use crate::hosts_vm::repo_host_line;
 use crate::link::{LinkError, LinkFailure};

@@ -50,10 +50,9 @@ use serde_json::Value;
 
 use crate::desktop_model::choices::default_repo;
 use crate::desktop_model::words::{
-    intent_error_text, shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS,
+    intent_error_text, repo_title, shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS,
 };
 use crate::link::LinkError;
-use crate::view_models::repo_title;
 
 /// The button of [`HostAction::CreateIntent`]. It ends with "…" because it
 /// asks first, as the app's other buttons that ask do.

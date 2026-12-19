@@ -31,11 +31,12 @@ use helmsmith_protocol::agent::Isolation;
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::text;
 
+use crate::desktop_model::banners::{
+    connection_banner, BannerSeverity, BannerVm, DotFill, DotStyle,
+};
+use crate::desktop_model::words::agent_initial;
 use crate::link::LinkFailure;
 use crate::model::Connection;
-use crate::view_models::{
-    agent_initial, connection_banner, BannerSeverity, BannerVm, DotFill, DotStyle,
-};
 use crate::workspaces::{
     workspace_folder, Kept, Place, PlaceRefused, RemoveRefused, Runtime, RuntimeEntry, RuntimeId,
     RuntimeRef, RuntimeShape, SignInFolders, SshRuntime, Workspace, WorkspaceId, WorkspaceList,
