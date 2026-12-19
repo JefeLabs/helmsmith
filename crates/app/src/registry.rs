@@ -11,7 +11,8 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, Render, Subscription, Window,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, EntityId, Render, Subscription,
+    Window,
 };
 use helmsmith_protocol::event::Event;
 use helmsmith_protocol::ids::{AgentId, AlertId, IntentId};
@@ -115,8 +116,10 @@ pub type SlotFiller = Box<dyn Fn(&SlotContext, &mut Window, &mut App) -> Option<
 /// A feature that follows the daemon's events: `apply` is handed each event
 /// the shell takes, in the order they came, and takes in those of its kinds
 /// without telling anyone (whether its state changed); `notify` tells those
-/// who watch its state, once at the end of a batch that changed it.
+/// who watch its state, the entity `owner`, once at the end of a batch that
+/// changed it.
 pub struct EventSubscriber {
+    pub owner: EntityId,
     pub apply: EventApply,
     pub notify: Box<dyn Fn(&mut App)>,
 }
@@ -146,6 +149,21 @@ impl<'a> EventBatch<'a> {
         for (subscriber, changed) in self.subscribers.iter().zip(&mut self.changed) {
             *changed |= (subscriber.apply)(event, cx);
         }
+    }
+
+    /// Marks the subscriber whose state is the entity `owner` as changed by
+    /// something other than an event, so that it is told once, in its place,
+    /// at [`EventBatch::finish`]; `false` when no subscriber's state is
+    /// `owner`.
+    pub fn mark(&mut self, owner: EntityId) -> bool {
+        let mut marked = false;
+        for (subscriber, changed) in self.subscribers.iter().zip(&mut self.changed) {
+            if subscriber.owner == owner {
+                *changed = true;
+                marked = true;
+            }
+        }
+        marked
     }
 
     /// Tells each subscriber whose state changed, in registration order;
@@ -192,44 +210,30 @@ type SharedRoute = Rc<dyn Fn(FeatureAction, &mut App) -> bool>;
 /// Each feature's route, by the feature's id.
 pub type ActionRoutes = HashMap<FeatureId, SharedRoute>;
 
-/// The routes the shell hands the features' actions to. An action that comes
-/// before the routes are installed is held, and applied, in the order it
-/// came, when they are: none is dropped. Other work bound for a feature's
-/// state in that time (one of the daemon's events) is held among them
-/// ([`FeatureRoutes::hold`]), so nothing a feature is told changes order.
+/// The routes the shell hands the features' actions to. The shell's
+/// dispatcher holds whole every batch that comes before it installs them
+/// ([`ShellDispatcher::install_routes`](crate::shell_state::ShellDispatcher::install_routes)),
+/// so an action is only ever routed once they are installed.
 #[derive(Default)]
 pub struct FeatureRoutes {
-    state: RefCell<RoutesState>,
-}
-
-/// Work bound for a feature's state; whether it changed that state.
-pub type HeldWork = Box<dyn FnOnce(&mut App) -> bool>;
-
-#[derive(Default)]
-struct RoutesState {
-    routes: Option<ActionRoutes>,
-    held: Vec<Held>,
-}
-
-/// What came before the routes were installed, in the order it came.
-enum Held {
-    Action(FeatureAction),
-    Work(HeldWork),
+    routes: RefCell<Option<ActionRoutes>>,
 }
 
 impl FeatureRoutes {
     /// Hands `action` to its feature's route; whether the feature's state
-    /// changed. Before [`FeatureRoutes::install`] the action is held, and
-    /// nothing has changed yet. An action of a feature with no route is
-    /// logged as an error: no feature of the app sends one.
+    /// changed. An action of a feature with no route, or one routed before
+    /// [`FeatureRoutes::install`], is logged as an error and changes nothing:
+    /// no feature of the app sends one, and the dispatcher routes none early.
     pub fn route(&self, action: FeatureAction, cx: &mut App) -> bool {
-        let route = {
-            let mut state = self.state.borrow_mut();
-            let Some(routes) = &state.routes else {
-                state.held.push(Held::Action(action));
+        let route = match &*self.routes.borrow() {
+            Some(routes) => routes.get(&action.feature).cloned(),
+            None => {
+                tracing::error!(
+                    feature = action.feature.0,
+                    "a feature's action routed before the routes are installed"
+                );
                 return false;
-            };
-            routes.get(&action.feature).cloned()
+            }
         };
         match route {
             Some(route) => route(action, cx),
@@ -243,36 +247,9 @@ impl FeatureRoutes {
         }
     }
 
-    /// Holds `work` until the routes are installed, after what was held
-    /// before it. Once they are, the caller does its work at once instead:
-    /// see [`FeatureRoutes::installed`].
-    pub fn hold(&self, work: HeldWork) {
-        self.state.borrow_mut().held.push(Held::Work(work));
-    }
-
-    /// Installs `routes` and hands them the actions held so far, and does
-    /// the work held among them, in order; whether any of those changed its
-    /// feature's state. Routes installed again replace the earlier ones.
-    pub fn install(&self, routes: ActionRoutes, cx: &mut App) -> bool {
-        let held = {
-            let mut state = self.state.borrow_mut();
-            state.routes = Some(routes);
-            std::mem::take(&mut state.held)
-        };
-        // Everything held is applied: no short-circuit.
-        let mut changed = false;
-        for held in held {
-            changed |= match held {
-                Held::Action(action) => self.route(action, cx),
-                Held::Work(work) => work(cx),
-            };
-        }
-        changed
-    }
-
-    /// Whether the routes are installed.
-    pub fn installed(&self) -> bool {
-        self.state.borrow().routes.is_some()
+    /// Installs `routes`, in place of any installed before.
+    pub fn install(&self, routes: ActionRoutes) {
+        *self.routes.borrow_mut() = Some(routes);
     }
 }
 

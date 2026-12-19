@@ -703,6 +703,7 @@ pub(crate) fn report_agents_center_bounds(
 pub(crate) fn event_subscriber(agents: &Entity<WorkspaceAgentsState>) -> EventSubscriber {
     let (apply, notify) = (agents.downgrade(), agents.downgrade());
     EventSubscriber {
+        owner: agents.entity_id(),
         apply: Box::new(move |event, cx| {
             let ours = matches!(
                 event.kind,

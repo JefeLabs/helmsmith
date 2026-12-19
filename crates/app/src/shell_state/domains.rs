@@ -1801,9 +1801,7 @@ impl ShellDispatcher {
     ) {
         services.event_routes.install(subscribers);
         // Nothing is routed before this: every batch was held whole.
-        if services.feature_routes.install(routes, cx) {
-            services.plugins.update(cx, |_, cx| cx.notify());
-        }
+        services.feature_routes.install(routes);
         let held = std::mem::take(&mut *services.held.borrow_mut());
         for (actions, compat) in held {
             Self::dispatch_all(services, actions, compat.as_ref(), cx);
@@ -2002,18 +2000,19 @@ impl ShellDispatcher {
         if conn_changed || link_changed {
             services.connection.update(cx, |_, cx| cx.notify());
         }
-        // The features the events changed are told in registration order,
-        // which is the order of the domains told below.
-        let events_changed = events.finish(cx);
-        if agents_changed {
+        // A state the other actions changed is told in its subscriber's place,
+        // so each is told once, in the order the features registered:
+        // agents, intents, plugins. One no subscriber follows is told here.
+        if agents_changed && !events.mark(services.agents.entity_id()) {
             services.agents.update(cx, |_, cx| cx.notify());
         }
-        if intents_changed {
+        if intents_changed && !events.mark(services.intents.entity_id()) {
             services.intents.update(cx, |_, cx| cx.notify());
         }
-        if plugins_changed || record_cleared {
+        if (plugins_changed || record_cleared) && !events.mark(services.plugins.entity_id()) {
             services.plugins.update(cx, |_, cx| cx.notify());
         }
+        let events_changed = events.finish(cx);
         if secrets_changed {
             services.secrets.update(cx, |_, cx| cx.notify());
         }

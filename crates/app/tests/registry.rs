@@ -2,8 +2,10 @@
 //! puts on the rail, in Settings and in the named slots of other features'
 //! views. It keeps everything in the order it was registered, and a slot no
 //! feature fills draws nothing. A feature's action reaches that feature
-//! alone, and an action that comes before the routes are installed is held
-//! for them, never dropped.
+//! alone, and each of the daemon's events reaches every subscriber, each
+//! told once per batch. (What comes before the shell installs the routes and
+//! the subscribers is held by the shell's dispatcher: see feature_actions.rs
+//! and daemon_events.rs.)
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import
 //! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
@@ -12,7 +14,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::{div, IntoElement as _, TestAppContext};
+use gpui_kit::{div, AppContext as _, IntoElement as _, TestAppContext};
 use helmsmith_app::registry::{
     ActionRoute, EventBatch, EventSubscriber, FeatureAction, FeatureId, FeatureRoutes, PaneId,
     RailEntry, Registry, SettingsEntry, SlotContext, SlotId, ALERT_ACTIONS, RECORD_PANE_ACTIONS,
@@ -138,7 +140,7 @@ fn a_feature_action_reaches_only_its_own_feature(cx: &mut TestAppContext) {
     registry.on_action(FeatureId("a"), keeping(&a));
     registry.on_action(FeatureId("b"), keeping(&b));
     let routes = FeatureRoutes::default();
-    cx.update(|cx| routes.install(registry.action_routes(), cx));
+    routes.install(registry.action_routes());
 
     let routed = cx.update(|cx| {
         [
@@ -154,34 +156,6 @@ fn a_feature_action_reaches_only_its_own_feature(cx: &mut TestAppContext) {
     assert!(b.borrow().is_empty());
 }
 
-#[gpui_kit::test]
-fn actions_before_the_routes_are_held_and_applied_in_order(cx: &mut TestAppContext) {
-    let (a, b) = (Seen::default(), Seen::default());
-    let mut registry = Registry::default();
-    registry.on_action(FeatureId("a"), keeping(&a));
-    registry.on_action(FeatureId("b"), keeping(&b));
-    let routes = FeatureRoutes::default();
-
-    let before = cx.update(|cx| {
-        [
-            routes.route(FeatureAction::new(FeatureId("a"), 1_u32), cx),
-            routes.route(FeatureAction::new(FeatureId("b"), 2_u32), cx),
-            routes.route(FeatureAction::new(FeatureId("a"), 3_u32), cx),
-        ]
-    });
-    assert_eq!(before, [false; 3], "held: nothing applied yet");
-    assert!(a.borrow().is_empty() && b.borrow().is_empty());
-
-    let installed = cx.update(|cx| routes.install(registry.action_routes(), cx));
-    assert!(installed, "the held actions changed something");
-    assert_eq!(*a.borrow(), [1, 3]);
-    assert_eq!(*b.borrow(), [2]);
-
-    let after = cx.update(|cx| routes.route(FeatureAction::new(FeatureId("b"), 4_u32), cx));
-    assert!(after);
-    assert_eq!(*b.borrow(), [2, 4]);
-}
-
 #[test]
 fn a_feature_action_is_cloned_and_compared_with_its_message() {
     let action = FeatureAction::new(FeatureId("a"), 7_u32);
@@ -190,32 +164,6 @@ fn a_feature_action_is_cloned_and_compared_with_its_message() {
     assert_ne!(action, FeatureAction::new(FeatureId("b"), 7_u32));
     assert_ne!(action, FeatureAction::new(FeatureId("a"), 7_u64));
     assert_eq!(action.into_message::<u64>(), None);
-}
-
-#[gpui_kit::test]
-fn other_work_held_before_the_routes_keeps_its_place_among_the_actions(cx: &mut TestAppContext) {
-    let a = Seen::default();
-    let mut registry = Registry::default();
-    registry.on_action(FeatureId("a"), keeping(&a));
-    let routes = FeatureRoutes::default();
-    // As the daemon's event that falls between two of a feature's actions.
-    let work = |n: u32| -> Box<dyn FnOnce(&mut gpui_kit::App) -> bool> {
-        let seen = a.clone();
-        Box::new(move |_| {
-            seen.borrow_mut().push(n);
-            false
-        })
-    };
-
-    cx.update(|cx| {
-        routes.route(FeatureAction::new(FeatureId("a"), 1_u32), cx);
-        routes.hold(work(2));
-        routes.route(FeatureAction::new(FeatureId("a"), 3_u32), cx);
-    });
-    assert!(a.borrow().is_empty(), "held: nothing applied yet");
-
-    cx.update(|cx| routes.install(registry.action_routes(), cx));
-    assert_eq!(*a.borrow(), [1, 2, 3]);
 }
 
 #[test]
@@ -241,19 +189,56 @@ fn daemon_event(seq: u64) -> Event {
 /// changes its state on the seqs `changes_on`, and writes `name` into
 /// `told` when it is told of a change.
 fn logging(
+    cx: &mut TestAppContext,
     name: &'static str,
     changes_on: &'static [u64],
     log: &Rc<RefCell<Vec<(&'static str, u64)>>>,
     told: &Rc<RefCell<Vec<&'static str>>>,
 ) -> EventSubscriber {
     let (log, told) = (log.clone(), told.clone());
+    let state = cx.update(|cx| cx.new(|_| State));
     EventSubscriber {
+        owner: state.entity_id(),
         apply: Box::new(move |event, _| {
             log.borrow_mut().push((name, event.seq));
             changes_on.contains(&event.seq)
         }),
-        notify: Box::new(move |_| told.borrow_mut().push(name)),
+        notify: Box::new(move |_| {
+            // The state lives as long as its subscriber.
+            let _ = &state;
+            told.borrow_mut().push(name);
+        }),
     }
+}
+
+/// A subscriber's state, which holds nothing here.
+struct State;
+
+#[gpui_kit::test]
+fn a_state_another_action_changed_is_told_once_in_its_subscriber_s_place(cx: &mut TestAppContext) {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let mut registry = Registry::default();
+    registry.on_event(logging(cx, "a", &[], &log, &told));
+    registry.on_event(logging(cx, "b", &[1], &log, &told));
+    registry.on_event(logging(cx, "c", &[], &log, &told));
+    let owner = |n: usize| registry.event_subscribers()[n].owner;
+    let (b, c) = (owner(1), owner(2));
+    let stranger = cx.update(|cx| cx.new(|_| State));
+    let marked = cx.update(|cx| {
+        let mut batch = EventBatch::new(registry.event_subscribers());
+        let marked = [batch.mark(c), batch.mark(stranger.entity_id())];
+        batch.apply(&daemon_event(1), cx);
+        let b_marked = batch.mark(b);
+        batch.finish(cx);
+        (marked, b_marked)
+    });
+    assert_eq!(marked, ([true, false], true));
+    assert_eq!(
+        *told.borrow(),
+        ["b", "c"],
+        "in registration order, once each"
+    );
 }
 
 #[gpui_kit::test]
@@ -261,8 +246,8 @@ fn every_subscriber_is_handed_each_event_in_registration_order(cx: &mut TestAppC
     let log = Rc::new(RefCell::new(Vec::new()));
     let told = Rc::new(RefCell::new(Vec::new()));
     let mut registry = Registry::default();
-    registry.on_event(logging("a", &[], &log, &told));
-    registry.on_event(logging("b", &[], &log, &told));
+    registry.on_event(logging(cx, "a", &[], &log, &told));
+    registry.on_event(logging(cx, "b", &[], &log, &told));
     cx.update(|cx| {
         let mut batch = EventBatch::new(registry.event_subscribers());
         batch.apply(&daemon_event(1), cx);
@@ -277,9 +262,9 @@ fn a_subscriber_is_told_once_at_a_batch_s_end_only_when_it_changed(cx: &mut Test
     let log = Rc::new(RefCell::new(Vec::new()));
     let told = Rc::new(RefCell::new(Vec::new()));
     let mut registry = Registry::default();
-    registry.on_event(logging("a", &[1, 2], &log, &told));
-    registry.on_event(logging("b", &[], &log, &told));
-    registry.on_event(logging("c", &[2], &log, &told));
+    registry.on_event(logging(cx, "a", &[1, 2], &log, &told));
+    registry.on_event(logging(cx, "b", &[], &log, &told));
+    registry.on_event(logging(cx, "c", &[2], &log, &told));
     let changed = cx.update(|cx| {
         let mut batch = EventBatch::new(registry.event_subscribers());
         batch.apply(&daemon_event(1), cx);

@@ -14,6 +14,7 @@ use chrono::Utc;
 use common::action_runs::proposed;
 use common::hosts::{git_repo, ALPHA_REPO};
 use common::intents::intent;
+use common::monitors::{alert, monitor};
 use common::programs::programs_with_modes;
 use common::sandbox_part::secrets_of;
 use common::sign_ins::one_row;
@@ -155,4 +156,70 @@ fn the_facade_is_told_of_an_action_as_the_pump_would_tell_it(cx: &mut TestAppCon
             "runs",
         ]
     );
+}
+
+/// The states told, in the order they were told.
+type Told = Rc<std::cell::RefCell<Vec<&'static str>>>;
+
+/// Writes `name` into `order` each time `entity` is told, for as long as
+/// the subscription is kept.
+fn watched<T: 'static>(
+    cx: &mut TestAppContext,
+    order: &Told,
+    name: &'static str,
+    entity: &Entity<T>,
+) -> gpui_kit::Subscription {
+    let order = order.clone();
+    cx.update(|cx| cx.observe(entity, move |_, _| order.borrow_mut().push(name)))
+}
+
+/// A batch tells each state it changed once, at its end, in the shell's
+/// order of its states (agents, intents, plugins), whether an event or
+/// another action changed it.
+#[gpui_kit::test]
+fn a_batch_tells_each_state_once_in_the_shell_s_order(cx: &mut TestAppContext) {
+    let state = open(cx);
+    let services = state.read_with(cx, |state, _| state.services().clone());
+    cx.update(|cx| {
+        ShellDispatcher::dispatch(
+            &services,
+            Action::feature(MonitorsAction::Loaded {
+                monitors: vec![monitor("m1")],
+                alerts: Vec::new(),
+                capped: false,
+            }),
+            cx,
+        )
+    });
+    let order = Told::default();
+    let _agents = watched(cx, &order, "agents", &services.agents);
+    let _intents = watched(cx, &order, "intents", &services.intents);
+    let _plugins = watched(cx, &order, "plugins", &services.plugins);
+    let raised = |seq, n| {
+        Action::Event(Event {
+            seq,
+            at: Utc::now(),
+            kind: EventKind::AlertRaised(alert(n, "m1")),
+        })
+    };
+    let bea = agent("Bea");
+    cx.update(|cx| {
+        ShellDispatcher::dispatch_all(
+            &services,
+            vec![
+                raised(1, 1),
+                Action::IntentsLoaded(vec![intent("one", IntentState::Draft, Phase::Review)]),
+                Action::Event(Event {
+                    seq: 2,
+                    at: Utc::now(),
+                    kind: EventKind::AgentCreated(bea.clone()),
+                }),
+                Action::SelectAgent(bea.id),
+                raised(3, 2),
+            ],
+            None,
+            cx,
+        )
+    });
+    assert_eq!(*order.borrow(), ["agents", "intents", "plugins"]);
 }

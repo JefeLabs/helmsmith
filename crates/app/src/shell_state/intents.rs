@@ -186,6 +186,7 @@ impl IntentsState {
 pub(crate) fn event_subscriber(intents: &Entity<IntentsState>) -> EventSubscriber {
     let (apply, notify) = (intents.downgrade(), intents.downgrade());
     EventSubscriber {
+        owner: intents.entity_id(),
         apply: Box::new(move |event, cx| {
             let ours = matches!(
                 event.kind,

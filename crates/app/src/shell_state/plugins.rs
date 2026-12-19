@@ -229,6 +229,7 @@ pub(crate) fn action_routes(plugins: &Entity<PluginsState>) -> Vec<(FeatureId, A
 pub(crate) fn event_subscriber(plugins: &Entity<PluginsState>) -> EventSubscriber {
     let (apply, notify) = (plugins.downgrade(), plugins.downgrade());
     EventSubscriber {
+        owner: plugins.entity_id(),
         apply: Box::new(move |event, cx| {
             let ours = matches!(
                 event.kind,
