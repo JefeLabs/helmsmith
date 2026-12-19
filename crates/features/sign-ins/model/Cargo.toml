@@ -1,0 +1,17 @@
+[package]
+name = "helmsmith-sign-ins-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+helmsmith-desktop-model.workspace = true
+helmsmith-programs-model.workspace = true
+helmsmith-protocol.workspace = true
+helmsmith-secrets-model.workspace = true
+# When a row was checked and when a token or a login ends.
+chrono.workspace = true

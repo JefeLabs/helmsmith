@@ -4012,6 +4012,7 @@ dependencies = [
  "helmsmith-repositories-model",
  "helmsmith-runtime-ssh",
  "helmsmith-secrets-model",
+ "helmsmith-sign-ins-model",
  "helmsmith-test-support",
  "helmsmith-theme",
  "image",
@@ -4504,6 +4505,17 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "zstd",
+]
+
+[[package]]
+name = "helmsmith-sign-ins-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-desktop-model",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "helmsmith-secrets-model",
 ]
 
 [[package]]

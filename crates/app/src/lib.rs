@@ -41,7 +41,6 @@ pub mod remote_runner;
 pub mod settings;
 pub mod shell;
 pub mod shell_state;
-pub mod sign_ins_vm;
 pub mod tabs;
 pub mod theme_adapter;
 pub mod tool_icons;
@@ -61,6 +60,7 @@ pub use helmsmith_plugins_model::{
 pub use helmsmith_programs_model::programs_vm;
 pub use helmsmith_repositories_model::{deliver_vm, hosts_vm, pull_request_vm};
 pub use helmsmith_secrets_model::secrets_vm;
+pub use helmsmith_sign_ins_model::sign_ins_vm;
 
 use std::cell::RefCell;
 use std::ffi::OsString;

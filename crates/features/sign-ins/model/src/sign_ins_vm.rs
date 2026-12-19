@@ -23,14 +23,16 @@ use helmsmith_protocol::sign_ins::{
     SignInState, SignInsOverview, TurnFound,
 };
 
-use crate::desktop_model::runtime_info::GivenLines;
-use crate::desktop_model::shell_model::ShellCore;
-use crate::desktop_model::times::{moment_text, LocalZone};
-use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
-use crate::secrets_vm::{StateTone, CHECKING_LABEL, COMMAND_BY_HAND_NOTE};
+use helmsmith_desktop_model::runtime_info::GivenLines;
+use helmsmith_desktop_model::shell_model::ShellCore;
+use helmsmith_desktop_model::times::{moment_text, LocalZone};
+use helmsmith_desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
+use helmsmith_secrets_model::secrets_vm::{StateTone, CHECKING_LABEL, COMMAND_BY_HAND_NOTE};
 
-pub use crate::desktop_model::choices::kept_programs;
-pub use crate::programs_vm::{held_line, probing_text, where_of, Where, AGY_FAQ_TEXT};
+pub use helmsmith_desktop_model::choices::kept_programs;
+pub use helmsmith_programs_model::programs_vm::{
+    held_line, probing_text, where_of, Where, AGY_FAQ_TEXT,
+};
 
 /// The title of the popover and of the Settings section.
 pub const SIGN_INS_TITLE: &str = "Sign-ins";
