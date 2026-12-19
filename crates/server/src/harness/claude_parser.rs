@@ -2,9 +2,10 @@
 //! --include-partial-messages` lines.
 
 use chrono::{DateTime, Utc};
-use helmsmith_protocol::limits::{PlanStatus, RateLimitReading, TurnUsage};
+use helmsmith_protocol::limits::{PlanStatus, RateLimitReading};
 use serde_json::Value;
 
+use super::structured::usage_of;
 use super::{HarnessEvent, KeySource, Refusal, SignInReading};
 
 #[derive(Debug, thiserror::Error)]
@@ -189,34 +190,6 @@ fn result_readings(result: &Value) -> impl Iterator<Item = SignInReading> {
         .and_then(|at| at.parse::<DateTime<Utc>>().ok())
         .map(SignInReading::CredentialExpiresAt);
     status.into_iter().chain(ends)
-}
-
-/// A result object's usage: `usage.input_tokens`, `usage.output_tokens`,
-/// `usage.cache_creation_input_tokens`, `usage.cache_read_input_tokens` (a missing or
-/// non-integer count is 0) and `total_cost_usd` (a finite number >= 0, else `None`).
-/// `None` when the object has neither a `usage` object nor a cost.
-pub fn usage_of(result: &Value) -> Option<TurnUsage> {
-    let usage = result.get("usage").filter(|u| u.is_object());
-    let cost_usd = result
-        .get("total_cost_usd")
-        .and_then(Value::as_f64)
-        .filter(|c| c.is_finite() && *c >= 0.0);
-    if usage.is_none() && cost_usd.is_none() {
-        return None;
-    }
-    let count = |key: &str| {
-        usage
-            .and_then(|u| u.get(key))
-            .and_then(Value::as_u64)
-            .unwrap_or(0)
-    };
-    Some(TurnUsage {
-        input_tokens: count("input_tokens"),
-        output_tokens: count("output_tokens"),
-        cache_creation_tokens: count("cache_creation_input_tokens"),
-        cache_read_tokens: count("cache_read_input_tokens"),
-        cost_usd,
-    })
 }
 
 /// The reading under a `rate_limit_event` line's `rate_limit_info`; `None` when it
