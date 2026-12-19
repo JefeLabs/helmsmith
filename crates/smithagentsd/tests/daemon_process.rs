@@ -5269,6 +5269,21 @@ fn every_cleared_environment_keeps_the_four_switches() {
             }
         }
     }
+    // Every crate's folder under `dir`, at any depth: a folder that holds a
+    // `Cargo.toml`, whose own folders are not searched further.
+    fn crate_dirs(dir: &Path, into: &mut Vec<PathBuf>) {
+        if dir.join("Cargo.toml").is_file() {
+            into.push(dir.to_path_buf());
+            return;
+        }
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if path.is_dir() && name != "target" && name != "node_modules" {
+                crate_dirs(&path, into);
+            }
+        }
+    }
     let root = std::fs::canonicalize(helmsmith_test_support::repo_root()).unwrap();
     let mut files = Vec::new();
     for (group, parts) in [
@@ -5276,8 +5291,9 @@ fn every_cleared_environment_keeps_the_four_switches() {
         ("tools", &["src", "tests"][..]),
         ("plugins", &["src", "tests"][..]),
     ] {
-        for member in std::fs::read_dir(root.join(group)).unwrap() {
-            let member = member.unwrap().path();
+        let mut members = Vec::new();
+        crate_dirs(&root.join(group), &mut members);
+        for member in members {
             for part in parts {
                 rust_files(&member.join(part), &mut files);
             }
@@ -5287,6 +5303,12 @@ fn every_cleared_environment_keeps_the_four_switches() {
         files.len() > 100,
         "the sources were not found under {}",
         root.display()
+    );
+    assert!(
+        files
+            .iter()
+            .any(|file| file.starts_with(root.join("crates/contracts"))),
+        "the scan did not find the crates under crates/contracts"
     );
     let mut unlisted: Vec<String> = files
         .iter()

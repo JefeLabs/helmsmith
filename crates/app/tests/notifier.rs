@@ -28,20 +28,37 @@ fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
-/// Every `.rs` file under `crates/*/src` and `crates/*/tests`, with its text
-/// and its path from the `crates` folder (`app/src/lib.rs`).
+/// Every crate's folder under `dir`, at any depth: a folder that holds a
+/// `Cargo.toml`, whose own folders are not searched further.
+fn crate_dirs(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
+    if dir.join("Cargo.toml").is_file() {
+        found.push(dir.to_path_buf());
+        return Ok(());
+    }
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("could not read {dir:?}: {e}"))?;
+    for entry in entries {
+        let path = entry
+            .map_err(|e| format!("could not read an entry of {dir:?}: {e}"))?
+            .path();
+        if path.is_dir() {
+            crate_dirs(&path, found)?;
+        }
+    }
+    Ok(())
+}
+
+/// Every `.rs` file under the `src` and `tests` folders of every crate under
+/// `crates`, at any depth, with its text and its path from the `crates`
+/// folder (`app/src/lib.rs`).
 fn sources() -> Vec<(PathBuf, String)> {
     let crates = helmsmith_test_support::repo_root().join("crates");
     let crates = crates
         .canonicalize()
         .unwrap_or_else(|e| panic!("could not find the crates folder: {e}"));
     let mut files = Vec::new();
-    let members = std::fs::read_dir(&crates)
-        .unwrap_or_else(|e| panic!("could not read the crates folder: {e}"));
+    let mut members = Vec::new();
+    crate_dirs(&crates, &mut members).unwrap_or_else(|e| panic!("{e}"));
     for member in members {
-        let member = member
-            .unwrap_or_else(|e| panic!("could not read a crate: {e}"))
-            .path();
         for folder in ["src", "tests"] {
             let dir = member.join(folder);
             if dir.is_dir() {
@@ -82,6 +99,12 @@ fn no_notifier_is_the_default_and_the_platform_one_is_built_in_one_place() {
             .iter()
             .any(|(path, _)| path == Path::new("app/src/lib.rs")),
         "the scan did not find the app's lib.rs"
+    );
+    assert!(
+        sources
+            .iter()
+            .any(|(path, _)| path.starts_with("contracts")),
+        "the scan did not find the crates under crates/contracts"
     );
     for (path, text) in sources {
         let name = path.display();
