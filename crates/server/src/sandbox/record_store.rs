@@ -233,9 +233,9 @@ mod tests {
 
     use super::*;
     use crate::secrets::AgentEnv;
+    use crate::store::agents::seeded;
     use crate::store::agents::AgentRows;
     use crate::store::sandbox_records::NewSandboxRecord;
-    use crate::store::tests::seeded;
     use crate::store::Store;
 
     /// Stores a record of a turn that ended at `ended`.

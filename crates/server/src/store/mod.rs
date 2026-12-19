@@ -438,4 +438,6 @@ impl Store {
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+mod fixtures;
+#[cfg(test)]
+mod tests;

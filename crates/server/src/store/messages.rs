@@ -656,7 +656,8 @@ mod tests {
     };
     use serde_json::{json, Value};
 
-    use super::super::tests::{repo, seeded};
+    use super::super::agents::seeded;
+    use super::super::fixtures::repo;
     use super::*;
     use crate::parts::fixtures::{call, link, text_item};
     use crate::test_log::Log;

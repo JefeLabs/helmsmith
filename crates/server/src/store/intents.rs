@@ -687,8 +687,9 @@ mod tests {
     use helmsmith_protocol::feedback::FeedbackOrigin;
     use helmsmith_protocol::intent::{IntentFilter, IntentOrigin, IntentState, Phase};
 
+    use super::super::agents::store_with_repo;
+    use super::super::fixtures::{intent, repo, version};
     use super::super::repos::RepoRows;
-    use super::super::tests::{intent, repo, store_with_repo, version};
     use super::*;
 
     #[tokio::test]

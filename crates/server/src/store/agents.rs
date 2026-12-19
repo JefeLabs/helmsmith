@@ -757,6 +757,35 @@ pub(crate) async fn refuse_agent_updates(store: &Store, refused: bool) {
         .unwrap();
 }
 
+/// A store with a repository and one agent of it for each of `names`.
+#[cfg(test)]
+pub(crate) async fn seeded(store: &Store, names: &[&str]) -> Vec<Agent> {
+    use super::fixtures::{agent, repo};
+    use super::repos::RepoRows;
+
+    let r = repo("/repos/a");
+    store.insert_repo(&r).await.unwrap();
+    let mut out = Vec::new();
+    for n in names {
+        let a = agent(r.id, n);
+        store.insert_agent(&a).await.unwrap();
+        out.push(a);
+    }
+    out
+}
+
+/// An in-memory store holding one repository.
+#[cfg(test)]
+pub(super) async fn store_with_repo() -> (Store, helmsmith_protocol::agent::Repo) {
+    use super::fixtures::repo;
+    use super::repos::RepoRows;
+
+    let store = Store::open_in_memory().await.unwrap();
+    let r = repo("/repos/i");
+    store.insert_repo(&r).await.unwrap();
+    (store, r)
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
@@ -764,11 +793,9 @@ mod tests {
     use helmsmith_protocol::ids::{AgentId, RepoId};
     use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 
+    use super::super::fixtures::{agent, expected_copies, git, intent, repo, version};
     use super::super::intents::IntentRows;
     use super::super::repos::RepoRows;
-    use super::super::tests::{
-        agent, expected_copies, git, intent, repo, seeded, store_with_repo, version,
-    };
     use super::*;
 
     #[tokio::test]

@@ -185,8 +185,8 @@ mod tests {
     use super::bound::{bound, text_item};
     use super::fixtures::{call, file_patch, link, notice};
     use super::*;
+    use crate::store::agents::seeded;
     use crate::store::messages::{stored_part_of, NewMessage};
-    use crate::store::tests::seeded;
 
     fn bash_with_status(status: ToolStatus) -> ToolCall {
         let mut call = call("Bash", ToolKind::Execute);

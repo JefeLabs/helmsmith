@@ -115,7 +115,7 @@ mod tests {
     use helmsmith_protocol::agent::AgentProgram;
     use helmsmith_protocol::program::HoldReason;
 
-    use super::super::tests::t;
+    use super::super::fixtures::t;
     use super::super::{Store, StoreError};
     use super::ProgramHoldRows;
     use crate::program_hold::HoldRecord;

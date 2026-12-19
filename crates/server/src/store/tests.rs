@@ -1,4 +1,5 @@
-use super::agents::{AgentRows, AgentTurnSettings};
+use super::agents::{seeded, AgentRows, AgentTurnSettings};
+use super::fixtures::{agent, expected_copies, intent, repo, t, version};
 use super::intents::{origin_json, version_from_row, IntentRows};
 use super::limits::{LimitRows, RunKind};
 use super::messages::MessageRows;
@@ -8,179 +9,14 @@ use super::repos::{source_control_json, RepoRows};
 use super::working_copies::WorkingCopyRows;
 use super::*;
 use helmsmith_protocol::agent::{
-    Agent, AgentCopy, AgentProgram, AgentState, ChatMessage, Delivery, Isolation, Repo, Role,
-    SourceControl,
+    Agent, AgentCopy, AgentProgram, ChatMessage, Delivery, Isolation, Repo, Role,
 };
-use helmsmith_protocol::ids::{AgentId, IntentId, ItemId, MessageId, QuestionId, RepoId};
-use helmsmith_protocol::intent::{
-    AgentDefaults, Answer, Content, Intent, IntentKind, IntentState, IntentVersion,
-    IsolationSettings, Item, ItemStatus, Phase, Question, QuestionOption, Seed, SeedSource,
-    VersionAuthor,
-};
-use helmsmith_protocol::limits::{Limits, TurnUsage};
-use helmsmith_protocol::palette::palette;
+use helmsmith_protocol::ids::{AgentId, MessageId, RepoId};
+use helmsmith_protocol::intent::{AgentDefaults, Intent, IntentState, IsolationSettings};
+use helmsmith_protocol::limits::Limits;
 use helmsmith_protocol::sandbox::{SandboxKind, SandboxSettings};
 
 use crate::paths::UnitKey;
-
-pub(super) fn git(default_branch: &str) -> SourceControl {
-    SourceControl::Git {
-        default_branch: default_branch.into(),
-    }
-}
-
-pub(super) fn repo(path: &str) -> Repo {
-    Repo {
-        id: RepoId::new(),
-        path: path.into(),
-        source_control: Some(git("main")),
-        created_at: Utc::now(),
-    }
-}
-
-pub(super) fn agent(repo_id: RepoId, name: &str) -> Agent {
-    Agent {
-        id: AgentId::new(),
-        name: name.into(),
-        color: palette()[0],
-        repo_id,
-        worktree_path: format!("/tmp/wt/{name}").into(),
-        branch: Some(format!("agent/{name}")),
-        harness_session_id: Some("sess".into()),
-        state: AgentState::Working,
-        created_at: Utc::now(),
-        closed_at: None,
-        intent_id: None,
-        program: AgentProgram::ClaudeCode,
-        isolation: Isolation::Worktree,
-        delivery: None,
-        sandbox: None,
-        model: None,
-        effort: None,
-        work_session_id: None,
-        working_copies: Vec::new(),
-        has_set: false,
-    }
-}
-
-/// `agent` as the store reads it back: with the one working copy the store fills for an
-/// agent with no set, of `repo`, counted against `intent_base` (its intent's base branch),
-/// else the repository's default branch; no base for a plain repository.
-pub(crate) fn expected_copies(agent: &Agent, repo: &Repo, intent_base: Option<&str>) -> Agent {
-    let base = repo
-        .default_branch()
-        .map(|default| intent_base.unwrap_or(default).to_owned());
-    Agent {
-        working_copies: vec![AgentCopy {
-            repo_id: repo.id,
-            name: crate::paths::repo_folder_name(&repo.path),
-            branch: agent.branch.clone(),
-            base,
-        }],
-        ..agent.clone()
-    }
-}
-
-pub(crate) async fn seeded(store: &Store, names: &[&str]) -> Vec<Agent> {
-    let r = repo("/repos/a");
-    store.insert_repo(&r).await.unwrap();
-    let mut out = Vec::new();
-    for n in names {
-        let a = agent(r.id, n);
-        store.insert_agent(&a).await.unwrap();
-        out.push(a);
-    }
-    out
-}
-
-pub(super) fn content(title: &str) -> Content {
-    Content {
-        title: title.into(),
-        kind: IntentKind::Bug,
-        current_behavior: "broken".into(),
-        questions: vec![Question {
-            id: QuestionId::new(),
-            text: "which?".into(),
-            options: vec![QuestionOption {
-                id: "a".into(),
-                label: "A".into(),
-            }],
-            answer: Answer::Option {
-                option_id: "a".into(),
-            },
-        }],
-        preconditions: vec![],
-        criteria: vec![Item {
-            id: ItemId::new(),
-            text: "works".into(),
-            status: ItemStatus::Accepted,
-            edited: true,
-            intent_ref: None,
-            fixed: false,
-        }],
-        stories: vec![],
-        depends_on: vec![],
-    }
-}
-
-pub(super) fn intent(repo_id: RepoId, slug: &str) -> Intent {
-    let now = Utc::now();
-    Intent {
-        id: IntentId::new(),
-        repo_id,
-        more_repo_ids: Vec::new(),
-        slug: slug.into(),
-        state: IntentState::Draft,
-        phase: Phase::Polishing { pass: 1 },
-        seed: Seed {
-            kind: None,
-            source: SeedSource::Text,
-            text: "seed".into(),
-        },
-        content: content(slug),
-        agent_id: None,
-        created_at: now,
-        updated_at: now,
-        queued_at: None,
-        sent_at: None,
-        resolved_at: None,
-        last_start_error: Some("boom".into()),
-        base_branch: None,
-        origin: None,
-        program: None,
-    }
-}
-
-pub(super) fn version(i: &Intent, v: u32) -> IntentVersion {
-    IntentVersion {
-        intent_id: i.id,
-        version: v,
-        author: VersionAuthor::Seed,
-        content: i.content.clone(),
-        at: Utc::now(),
-    }
-}
-
-pub(super) async fn store_with_repo() -> (Store, Repo) {
-    let store = Store::open_in_memory().await.unwrap();
-    let r = repo("/repos/i");
-    store.insert_repo(&r).await.unwrap();
-    (store, r)
-}
-
-pub(super) fn t(s: &str) -> DateTime<Utc> {
-    parse_ts(s).unwrap()
-}
-
-pub(super) fn usage(input: u64, output: u64, cw: u64, cr: u64, cost: Option<f64>) -> TurnUsage {
-    TurnUsage {
-        input_tokens: input,
-        output_tokens: output,
-        cache_creation_tokens: cw,
-        cache_read_tokens: cr,
-        cost_usd: cost,
-    }
-}
 
 #[tokio::test]
 async fn state_persists_across_reopen() {

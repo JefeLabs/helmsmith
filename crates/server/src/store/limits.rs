@@ -317,7 +317,7 @@ mod tests {
     use chrono::TimeDelta;
     use helmsmith_protocol::limits::{PlanStatus, PlanWindow};
 
-    use super::super::tests::{t, usage};
+    use super::super::fixtures::{t, usage};
     use super::*;
 
     #[tokio::test]
