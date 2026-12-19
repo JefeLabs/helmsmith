@@ -578,8 +578,8 @@ pub fn sandbox_program_unsupported(kind: SandboxKind, program: AgentProgram) -> 
 
 /// A turn's settings file: the deny rules gathered for one turn, in a private
 /// file Claude Code is given with `--settings`. Removed when dropped; a
-/// removal that fails is logged by its kind only. The kernel's
-/// `write_turn_settings` writes one.
+/// removal that fails is logged by its kind only. `paths::write_turn_settings`
+/// writes one.
 pub struct TurnSettingsFile {
     path: PathBuf,
 }
