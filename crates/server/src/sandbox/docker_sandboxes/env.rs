@@ -219,7 +219,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::limits::ScriptedProbe;
+    use helmsmith_kernel::probe::ScriptedProbe;
 
     #[test]
     fn the_production_config_holds_the_production_bounds() {
