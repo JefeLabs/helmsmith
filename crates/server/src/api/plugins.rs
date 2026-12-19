@@ -1,6 +1,70 @@
-use super::*;
+use axum::extract::State;
+use axum::http::{header, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use helmsmith_plugin_protocol::MAX_FILTER_BYTES;
+use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
+use helmsmith_protocol::plugin::{
+    ItemsPage, ItemsQuery, PluginState, PluginStatus, RecordLinks, RecordLinksQuery, RecordRef,
+    ToolInfo, ValuesPage, ValuesQuery,
+};
+
+use super::http::{
+    detached, invalid_filter, invalid_sort, json_body, match_param, query, ApiBytes, ApiError,
+    ApiPath,
+};
+use crate::plugins::{ItemsRequest, LoadedIcon, ManagerError, PluginManager};
+use crate::store::Store;
+use crate::tasks::TaskScope;
 
 // --------------------------------------------------------------- plugins
+
+/// What the plugins' routes and the action runs' use.
+#[derive(Clone)]
+pub struct PluginRoutes {
+    pub plugins: PluginManager,
+    pub store: Store,
+    pub tasks: TaskScope,
+}
+
+/// The plugins' routes.
+pub fn routes(state: PluginRoutes) -> Router {
+    Router::new()
+        .route("/v1/plugins", get(list_plugins))
+        .route("/v1/tools", get(list_tools))
+        .route("/v1/plugins/{id}", get(get_plugin))
+        .route("/v1/plugins/{id}/icon", get(plugin_icon))
+        .route("/v1/plugins/{id}/tools/{tool}/icon", get(tool_icon))
+        .route("/v1/plugins/{id}/enable", post(enable_plugin))
+        .route("/v1/plugins/{id}/disable", post(disable_plugin))
+        .route(
+            "/v1/plugins/{id}/settings",
+            get(get_plugin_settings).put(put_plugin_settings),
+        )
+        .route(
+            "/v1/plugins/{id}/vocabulary",
+            get(get_plugin_vocabulary).put(put_plugin_vocabulary),
+        )
+        .route(
+            "/v1/plugins/{id}/resources/{kind}/sync",
+            post(sync_plugin_resource),
+        )
+        .route("/v1/plugins/{id}/resources/{kind}/items", get(plugin_items))
+        .route(
+            "/v1/plugins/{id}/resources/{kind}/values",
+            get(plugin_values),
+        )
+        .route(
+            "/v1/plugins/{id}/resources/{kind}/links",
+            get(record_links_route),
+        )
+        .route(
+            "/v1/plugins/{id}/commands/{name}/install",
+            get(plugin_install_plan).post(install_plugin_command),
+        )
+        .with_state(state)
+}
 
 /// The body of `PUT /v1/plugins/{id}/settings` is at most this long.
 pub(super) const MAX_SETTINGS_BYTES: usize = 64 * 1024;
@@ -26,7 +90,7 @@ pub(super) const ICON_POLICY: &str = "default-src 'none'; sandbox";
 /// Detached: a client that gives up must not end the version checks before
 /// their answer is kept.
 pub(super) async fn list_plugins(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
 ) -> Result<Json<Vec<PluginStatus>>, ApiError> {
     detached(&s.tasks, async move {
         Ok::<_, ApiError>(s.plugins.list().await)
@@ -35,52 +99,19 @@ pub(super) async fn list_plugins(
     .map(Json)
 }
 
-pub(super) async fn list_tools(State(s): State<AppState>) -> Json<Vec<ToolInfo>> {
+pub(super) async fn list_tools(State(s): State<PluginRoutes>) -> Json<Vec<ToolInfo>> {
     Json(s.plugins.tools().await)
 }
 
-/// Detached: a client that gives up must not end the version checks before
-/// their answer is kept.
-pub(super) async fn catalog(State(s): State<AppState>) -> Result<Json<Catalog>, ApiError> {
-    let operations = operations_of(&s);
-    detached(&s.tasks, async move {
-        let mut catalog = s.plugins.catalog().await;
-        // The monitors of this daemon, when it runs any. A failure reading
-        // them leaves the rest of the catalog: `monitors` is then empty,
-        // which says "none, or not readable now", never "none exist".
-        if let Some(monitors) = &s.monitors {
-            match monitors.list(None).await {
-                Ok(list) => catalog.monitors = list,
-                Err(e) => tracing::warn!(
-                    reason = %e.reason(),
-                    "the catalog could not read the monitors"
-                ),
-            }
-        }
-        // The prompt-based operations, the same way: empty when they cannot
-        // be read now.
-        match operations.list().await {
-            Ok(list) => catalog.operations = list,
-            Err(e) => tracing::warn!(
-                reason = %e.reason(),
-                "the catalog could not read the prompt-based operations"
-            ),
-        }
-        Ok::<_, ApiError>(catalog)
-    })
-    .await
-    .map(Json)
-}
-
 pub(super) async fn plugin_icon(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Response, ApiError> {
     Ok(icon_response(s.plugins.icon(&id, None)?))
 }
 
 pub(super) async fn tool_icon(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath((id, tool)): ApiPath<(String, String)>,
 ) -> Result<Response, ApiError> {
     Ok(icon_response(s.plugins.icon(&id, Some(&tool))?))
@@ -102,7 +133,7 @@ pub(super) fn icon_response(icon: LoadedIcon) -> Response {
 /// Detached: a client that gives up must not end the version checks before
 /// their answer is kept.
 pub(super) async fn get_plugin(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<PluginStatus>, ApiError> {
     detached(&s.tasks, async move {
@@ -113,14 +144,14 @@ pub(super) async fn get_plugin(
 }
 
 pub(super) async fn enable_plugin(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<PluginStatus>, ApiError> {
     set_plugin_enabled(&s.tasks, s.plugins, id, true).await
 }
 
 pub(super) async fn disable_plugin(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<PluginStatus>, ApiError> {
     set_plugin_enabled(&s.tasks, s.plugins, id, false).await
@@ -143,14 +174,14 @@ pub(super) async fn set_plugin_enabled(
 }
 
 pub(super) async fn get_plugin_settings(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     Ok(Json(s.plugins.settings(&id).await?))
 }
 
 pub(super) async fn put_plugin_settings(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<PluginStatus>, ApiError> {
@@ -180,7 +211,7 @@ pub(super) async fn put_plugin_settings(
 
 /// `GET /v1/plugins/{id}/vocabulary`: this daemon's overrides of the plugin.
 pub(super) async fn get_plugin_vocabulary(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<PluginVocabulary>, ApiError> {
     Ok(Json(s.plugins.vocabulary(&id)?))
@@ -190,7 +221,7 @@ pub(super) async fn get_plugin_vocabulary(
 /// settings' `PUT` is: a client that gives up must not leave the row stored
 /// while the rebuild and the event never follow.
 pub(super) async fn put_plugin_vocabulary(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<PluginVocabulary>, ApiError> {
@@ -224,7 +255,7 @@ pub(super) fn not_ready_message(state: &PluginState) -> String {
 }
 
 pub(super) async fn sync_plugin_resource(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath((id, kind)): ApiPath<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     let conflict =
@@ -293,7 +324,7 @@ pub(super) async fn sync_plugin_resource(
 /// the install and what the install installed, in order (mise, Node.js, the
 /// command); whether the command runs is the status's state.
 pub(super) async fn install_plugin_command(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath((id, name)): ApiPath<(String, String)>,
 ) -> Result<Json<helmsmith_protocol::plugin::InstallAnswer>, ApiError> {
     let plugins = s.plugins;
@@ -313,7 +344,7 @@ pub(super) async fn install_plugin_command(
 /// cut the run short, which would kill `node` alone and leave what it
 /// started; the run ends at its own bound, with its process group.
 pub(super) async fn plugin_install_plan(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath((id, name)): ApiPath<(String, String)>,
 ) -> Result<Json<helmsmith_protocol::plugin::InstallPlan>, ApiError> {
     let plugins = s.plugins;
@@ -325,19 +356,11 @@ pub(super) async fn plugin_install_plan(
     .map(Json)
 }
 
-pub(super) fn invalid_sort(message: impl Into<String>) -> ApiError {
-    ApiError::new(StatusCode::BAD_REQUEST, "invalid_sort", message)
-}
-
-pub(super) fn invalid_filter(message: impl Into<String>) -> ApiError {
-    ApiError::new(StatusCode::BAD_REQUEST, "invalid_filter", message)
-}
-
 /// The listing's `sort`, `filter` and `parent` are bounded before they are
 /// read, since a refusal may quote them; the manager checks them against the
 /// resource's declared fields.
 pub(super) async fn plugin_items(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath((id, kind)): ApiPath<(String, String)>,
     uri: Uri,
 ) -> Result<Json<ItemsPage>, ApiError> {
@@ -401,7 +424,7 @@ pub(super) const LINKS_QUERY: &str = "the query must be item=<record id>";
 /// `GET /v1/plugins/{id}/resources/{kind}/links?item=`: the open agents and
 /// intents of this daemon the stored record links to.
 pub(super) async fn record_links_route(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath((id, kind)): ApiPath<(String, String)>,
     uri: Uri,
 ) -> Result<Json<RecordLinks>, ApiError> {
@@ -422,7 +445,7 @@ pub(super) async fn record_links_route(
 }
 
 pub(super) async fn plugin_values(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath((id, kind)): ApiPath<(String, String)>,
     uri: Uri,
 ) -> Result<Json<ValuesPage>, ApiError> {

@@ -602,6 +602,7 @@ mod repos;
 mod sandbox_sets;
 mod sandboxes;
 mod sets;
+mod sign_in_sessions;
 mod turn;
 
 #[cfg(all(test, feature = "test-util"))]
@@ -624,3 +625,4 @@ pub use sandboxes::{
     AFTER_TURN_WHEN_STOPPING, NOT_FOR_CONTAINER, SIGN_IN_NEEDS_VARIABLE,
 };
 pub(crate) use sets::SetPlan;
+pub use sign_in_sessions::AgentServiceSessions;

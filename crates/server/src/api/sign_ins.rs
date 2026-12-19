@@ -1,15 +1,47 @@
-use async_trait::async_trait;
-use helmsmith_protocol::sign_ins::SignInAgentsRequest;
+use std::sync::Arc;
 
-use super::*;
-use crate::service::QuietProgram;
-use crate::sign_ins::{AgentSessions, AgentsBusy, QuietAgents};
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::sign_ins::{
+    SignInAgentsRequest, SignInCheckRequest, SignInSettingsRequest, SignInsOverview,
+};
+
+use super::http::{detached, json_object, ApiBytes, ApiError, ApiPath};
+use crate::sign_ins::{AgentSessions, SignInError, SignInService};
+use crate::store::StoreError;
+use crate::tasks::TaskScope;
 
 // -------------------------------------------------------------- sign-ins
 
+/// What the sign-ins' routes use. `sessions` is the agents' quiet window,
+/// which the runtime gives.
+#[derive(Clone)]
+pub struct SignInRoutes {
+    pub sign_ins: Option<SignInService>,
+    pub sessions: Arc<dyn AgentSessions>,
+    pub tasks: TaskScope,
+}
+
+/// The sign-ins' routes.
+pub fn routes(state: SignInRoutes) -> Router {
+    Router::new()
+        .route("/v1/sign-ins", get(get_sign_ins))
+        .route("/v1/sign-ins/check", post(check_sign_ins))
+        .route("/v1/sign-ins/settings", put(put_sign_in_settings))
+        .route("/v1/sign-ins/agents/{program}", put(put_sign_in_agents))
+        .route(
+            "/v1/sign-ins/agents/{program}/sign-out",
+            post(post_sign_in_agents_sign_out),
+        )
+        .with_state(state)
+}
+
 /// The refusal of a check's body that is not a [`SignInCheckRequest`]. Fixed:
-/// a parser's message quotes what it did not expect. (`secrets.rs` has its
-/// own `CHECK_BODY`; both modules are `use`d whole.)
+/// a parser's message quotes what it did not expect. (The secrets' check
+/// has its own `CHECK_BODY`.)
 pub(super) const SIGN_IN_CHECK_BODY: &str = r#"the body must be {} or {"id": "<sign-in id>"}"#;
 /// The refusal of a settings body that is not a [`SignInSettingsRequest`].
 pub(super) const SIGN_IN_SETTINGS_BODY: &str =
@@ -17,7 +49,7 @@ pub(super) const SIGN_IN_SETTINGS_BODY: &str =
 
 /// The sign-in service the daemon connects before it serves; a router built
 /// without one (tests only) answers 503.
-pub(super) fn sign_in_service(s: &AppState) -> Result<SignInService, ApiError> {
+pub(super) fn sign_in_service(s: &SignInRoutes) -> Result<SignInService, ApiError> {
     s.sign_ins.clone().ok_or_else(|| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -29,7 +61,7 @@ pub(super) fn sign_in_service(s: &AppState) -> Result<SignInService, ApiError> {
 
 /// Every sign-in of this daemon's runtime, as it holds them: runs no check.
 pub(super) async fn get_sign_ins(
-    State(s): State<AppState>,
+    State(s): State<SignInRoutes>,
 ) -> Result<Json<SignInsOverview>, ApiError> {
     Ok(Json(sign_in_service(&s)?.overview().await))
 }
@@ -38,7 +70,7 @@ pub(super) async fn get_sign_ins(
 /// on their own. `{}` is every row, `{"id": "<id>"}` one. Any other body,
 /// and a `null` id, is refused with [`SIGN_IN_CHECK_BODY`].
 pub(super) async fn check_sign_ins(
-    State(s): State<AppState>,
+    State(s): State<SignInRoutes>,
     ApiBytes(body): ApiBytes,
 ) -> Result<StatusCode, ApiError> {
     let service = sign_in_service(&s)?;
@@ -59,7 +91,7 @@ pub(super) async fn check_sign_ins(
 /// as every write of `secrets.rs`: a client that gives up mid-request
 /// cannot cancel a save half way.
 pub(super) async fn put_sign_in_settings(
-    State(s): State<AppState>,
+    State(s): State<SignInRoutes>,
     ApiBytes(body): ApiBytes,
 ) -> Result<StatusCode, ApiError> {
     let service = sign_in_service(&s)?;
@@ -82,30 +114,6 @@ pub(super) async fn put_sign_in_settings(
 /// expect.
 pub(super) const SIGN_IN_AGENTS_BODY: &str = r#"the body must be {"choice": "machine", "own_folder" or "secrets", "label": <text or null>, "assigned_on": <YYYY-MM-DD or null>}"#;
 
-/// What the agent service gives the sign-in service for a change of a
-/// program's sign-in folder: its quiet window.
-struct AgentServiceSessions(AgentService);
-
-/// The agent service's window, held until it is dropped.
-struct Window(QuietProgram);
-
-impl QuietAgents for Window {
-    fn agents(&self) -> &[AgentId] {
-        self.0.agents()
-    }
-}
-
-#[async_trait]
-impl AgentSessions for AgentServiceSessions {
-    async fn quiet(&self, program: AgentProgram) -> Result<Box<dyn QuietAgents>, AgentsBusy> {
-        match self.0.quiet_program(program).await {
-            Ok(window) => Ok(Box::new(Window(window))),
-            Err(ServiceError::Store(e)) => Err(AgentsBusy::Unreadable(e)),
-            Err(_) => Err(AgentsBusy::InFlight),
-        }
-    }
-}
-
 /// The program a path names, or E1's 400 `unknown_program`.
 fn program_of(word: &str) -> Result<AgentProgram, ApiError> {
     AgentProgram::from_adapter(word).ok_or_else(|| {
@@ -126,7 +134,7 @@ pub(super) const SIGN_OUT_BODY: &str = "the body must be {}";
 /// that gives up cannot cancel a sign-out half way. A refusal or a failure
 /// answers a fixed sentence, never what the program printed.
 pub(super) async fn post_sign_in_agents_sign_out(
-    State(s): State<AppState>,
+    State(s): State<SignInRoutes>,
     ApiPath(word): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<StatusCode, ApiError> {
@@ -148,7 +156,7 @@ pub(super) async fn post_sign_in_agents_sign_out(
 /// never repeats what was sent (a label, a date), only the sentence of its
 /// code.
 pub(super) async fn put_sign_in_agents(
-    State(s): State<AppState>,
+    State(s): State<SignInRoutes>,
     ApiPath(word): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<StatusCode, ApiError> {
@@ -156,9 +164,9 @@ pub(super) async fn put_sign_in_agents(
     let service = sign_in_service(&s)?;
     let request: SignInAgentsRequest =
         json_object(&body).ok_or_else(|| ApiError::bad_request(SIGN_IN_AGENTS_BODY))?;
-    let sessions = AgentServiceSessions(s.service.clone());
+    let sessions = Arc::clone(&s.sessions);
     detached(&s.tasks, async move {
-        service.assign(program, &request, &sessions).await
+        service.assign(program, &request, sessions.as_ref()).await
     })
     .await?;
     Ok(StatusCode::NO_CONTENT)

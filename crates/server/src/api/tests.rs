@@ -1,12 +1,21 @@
 use super::*;
 
-use serde_json::json;
+use std::convert::Infallible;
 
+use serde_json::json;
+use tokio::sync::broadcast;
+
+use crate::events::{DeltaItem, DeltaRx};
 use crate::feedback::FeedbackError;
 use crate::git::GitError;
 use crate::intents::IntentError;
+use crate::plugins::ManagerError;
 use crate::program_hold::hold_sentence;
-use helmsmith_protocol::intent::Phase;
+use crate::ui_stream::Chunk;
+use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, ChatMessage};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, MessageId, RepoId};
+use helmsmith_protocol::intent::{IntentState, Phase};
 use helmsmith_protocol::program::HoldReason;
 
 /// The variant's name. Exhaustive on purpose: a new `IntentError`
@@ -1035,6 +1044,8 @@ mod liveness {
 
     use axum::extract::ws::WebSocketUpgrade;
     use futures::StreamExt as _;
+    use helmsmith_protocol::event::EventKind;
+    use helmsmith_protocol::ids::AgentId;
     use tokio::net::{TcpSocket, TcpStream};
     use tokio::time::Instant;
     use tokio_tungstenite::tungstenite::Message as WsMessage;

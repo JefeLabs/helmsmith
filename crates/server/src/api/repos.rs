@@ -1,7 +1,22 @@
-use super::*;
+use axum::extract::State;
+use axum::http::Uri;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use helmsmith_protocol::agent::{AddRepoRequest, Repo, RepoMatchQuery};
+
+use super::hosts::{add_clone, RepositoryRoutes};
+use super::http::{detached, json_body, match_param, ApiBytes, ApiError};
+
+/// The repositories' own routes.
+pub fn routes(state: RepositoryRoutes) -> Router {
+    Router::new()
+        .route("/v1/repos", post(add_repo).get(list_repos))
+        .route("/v1/repos/match", get(repo_match))
+        .with_state(state)
+}
 
 pub(super) async fn add_repo(
-    State(s): State<AppState>,
+    State(s): State<RepositoryRoutes>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<Repo>, ApiError> {
     let AddRepoRequest {
@@ -16,8 +31,8 @@ pub(super) async fn add_repo(
     if clone_from.is_some() {
         return Err(ApiError::bad_request(CLONE_FROM_WITHOUT_CLONE));
     }
-    let svc = s.service;
-    detached(&s.tasks, async move { svc.add_repo(&path, choice).await })
+    let coord = s.repo_coord;
+    detached(&s.tasks, async move { coord.add_repo(&path, choice).await })
         .await
         .map(Json)
 }
@@ -25,7 +40,9 @@ pub(super) async fn add_repo(
 /// The refusal of a `clone_from` that comes with any choice but `clone`.
 pub(super) const CLONE_FROM_WITHOUT_CLONE: &str = "clone_from is taken only with the choice clone.";
 
-pub(super) async fn list_repos(State(s): State<AppState>) -> Result<Json<Vec<Repo>>, ApiError> {
+pub(super) async fn list_repos(
+    State(s): State<RepositoryRoutes>,
+) -> Result<Json<Vec<Repo>>, ApiError> {
     Ok(Json(s.store.list_repos().await?))
 }
 
@@ -41,7 +58,7 @@ pub(super) const MATCH_QUERY: &str = "the query must be repository=<identity>&br
 /// the parameter and never its value, and neither is logged. It reads, and
 /// fetches nothing.
 pub(super) async fn repo_match(
-    State(s): State<AppState>,
+    State(s): State<RepositoryRoutes>,
     uri: Uri,
 ) -> Result<Json<helmsmith_protocol::agent::RepoMatch>, ApiError> {
     let RepoMatchQuery { repository, branch } = axum::extract::Query::try_from_uri(&uri)

@@ -1,11 +1,27 @@
-use super::*;
-
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
 use helmsmith_protocol::prompt_operation::{
-    NewPromptOperation, OperationCall, OperationCallRequest, OperationCallsQuery, OperationCaps,
-    PromptOperation, MAX_RECORD_CAP, MAX_RUN_CAP,
+    MonitorFollowUp, NewPromptOperation, OnAlert, OperationCall, OperationCallRequest,
+    OperationCallsQuery, OperationCaps, PromptOperation, MAX_RECORD_CAP, MAX_RUN_CAP,
 };
 
+use super::http::{
+    agent_id, detached, once, path_id, query_pairs, read_body, whole_number, ApiBytes, ApiError,
+    ApiPath, MAX_OPERATION_BODY_BYTES,
+};
+use super::monitors::monitor_service;
+use crate::events::EventBus;
+use crate::intents::IntentService;
+use crate::monitors::MonitorService;
 use crate::operations::{cap_range, CallAnswer, OperationError, OperationService};
+use crate::plugins::PluginManager;
+use crate::service::AgentService;
+use crate::store::Store;
+use crate::tasks::TaskScope;
 
 // ------------------------------------------------- prompt-based operations
 //
@@ -21,6 +37,60 @@ const NOT_A_CALL: &str = "the body is not a call of an operation: it has a key a
                           take, or lacks or mistypes one it needs";
 const NOT_CAPS: &str = "the body is not the caps' defaults: both record_cap and run_cap are \
                         needed, each a number or null";
+const NOT_AN_ON_ALERT: &str = "the body is not a monitor's operation: it has a key one does not \
+                               take, or lacks or mistypes one it needs";
+
+/// What the prompt-based operations' routes use: every service an
+/// operation's service is made of.
+#[derive(Clone)]
+pub struct OperationRoutes {
+    pub bus: EventBus,
+    pub intents: IntentService,
+    pub monitors: Option<MonitorService>,
+    pub plugins: PluginManager,
+    pub service: AgentService,
+    pub store: Store,
+    pub tasks: TaskScope,
+}
+
+/// The prompt-based operations' routes, a monitor's operation's among them.
+pub fn routes(state: OperationRoutes) -> Router {
+    Router::new()
+        .route(
+            "/v1/monitors/{id}/on-alert",
+            get(get_monitor_on_alert)
+                .put(put_monitor_on_alert)
+                .delete(delete_monitor_on_alert)
+                .layer(DefaultBodyLimit::max(MAX_OPERATION_BODY_BYTES)),
+        )
+        .route("/v1/monitor-follow-ups", get(list_monitor_follow_ups))
+        // An operation's body is at most 128 KiB: inside the router's 1 MiB
+        // limit, so it replaces it for these two routes. A call's body keeps
+        // the router's.
+        .route(
+            "/v1/prompt-operations",
+            get(list_prompt_operations)
+                .post(create_prompt_operation)
+                .layer(DefaultBodyLimit::max(MAX_OPERATION_BODY_BYTES)),
+        )
+        .route(
+            "/v1/prompt-operations/{id}",
+            get(get_prompt_operation)
+                .put(update_prompt_operation)
+                .delete(delete_prompt_operation)
+                .layer(DefaultBodyLimit::max(MAX_OPERATION_BODY_BYTES)),
+        )
+        .route(
+            "/v1/prompt-operations/{id}/calls",
+            post(call_prompt_operation),
+        )
+        .route("/v1/operation-calls", get(list_operation_calls))
+        .route(
+            "/v1/settings/operation-caps",
+            get(get_operation_caps).put(put_operation_caps),
+        )
+        .with_state(state)
+}
 
 /// A person's operation, as `POST` and `PUT` take it.
 fn operation_body(body: &Bytes) -> Result<NewPromptOperation, ApiError> {
@@ -77,7 +147,7 @@ impl From<OperationError> for ApiError {
 
 /// The operation service over this state: every service over one store
 /// takes the same lock for its changes.
-pub(super) fn operations_of(s: &AppState) -> OperationService {
+pub(super) fn operations_of(s: &OperationRoutes) -> OperationService {
     OperationService::new(
         s.store.clone(),
         s.bus.clone(),
@@ -88,16 +158,66 @@ pub(super) fn operations_of(s: &AppState) -> OperationService {
     )
 }
 
+// ------------------------------------------------------- a monitor's operation
+//
+// The operation a monitor runs when it alerts is the operations' (their
+// service and their lock); a monitor that cannot be read answers as it does
+// on the monitor routes, and nothing is written for it.
+
+/// `GET /v1/monitors/{id}/on-alert`: its operation, or `null`.
+pub(super) async fn get_monitor_on_alert(
+    State(s): State<OperationRoutes>,
+    ApiPath(id): ApiPath<String>,
+) -> Result<Json<Option<MonitorFollowUp>>, ApiError> {
+    monitor_service(&s.monitors)?;
+    Ok(Json(operations_of(&s).follow_up(&id).await?))
+}
+
+/// `PUT /v1/monitors/{id}/on-alert`: sets its operation and run cap.
+pub(super) async fn put_monitor_on_alert(
+    State(s): State<OperationRoutes>,
+    ApiPath(id): ApiPath<String>,
+    ApiBytes(body): ApiBytes,
+) -> Result<Json<MonitorFollowUp>, ApiError> {
+    monitor_service(&s.monitors)?;
+    let on_alert: OnAlert = read_body(&body, || {
+        ApiError::new(StatusCode::BAD_REQUEST, "invalid_on_alert", NOT_AN_ON_ALERT)
+    })?;
+    let ops = operations_of(&s);
+    let set = async move { ops.set_follow_up(&id, on_alert).await };
+    Ok(Json(detached(&s.tasks, set).await?))
+}
+
+/// `DELETE /v1/monitors/{id}/on-alert`: takes its operation off; one with
+/// none is not refused.
+pub(super) async fn delete_monitor_on_alert(
+    State(s): State<OperationRoutes>,
+    ApiPath(id): ApiPath<String>,
+) -> Result<StatusCode, ApiError> {
+    monitor_service(&s.monitors)?;
+    let ops = operations_of(&s);
+    detached(&s.tasks, async move { ops.remove_follow_up(&id).await }).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /v1/monitor-follow-ups`: every monitor's operation.
+pub(super) async fn list_monitor_follow_ups(
+    State(s): State<OperationRoutes>,
+) -> Result<Json<Vec<MonitorFollowUp>>, ApiError> {
+    monitor_service(&s.monitors)?;
+    Ok(Json(operations_of(&s).follow_ups().await?))
+}
+
 /// `GET /v1/prompt-operations`: a person's own, then each enabled plugin's.
 pub(super) async fn list_prompt_operations(
-    State(s): State<AppState>,
+    State(s): State<OperationRoutes>,
 ) -> Result<Json<Vec<PromptOperation>>, ApiError> {
     Ok(Json(operations_of(&s).list().await?))
 }
 
 /// `POST /v1/prompt-operations`: makes a person's operation.
 pub(super) async fn create_prompt_operation(
-    State(s): State<AppState>,
+    State(s): State<OperationRoutes>,
     ApiBytes(body): ApiBytes,
 ) -> Result<(StatusCode, Json<PromptOperation>), ApiError> {
     let new = operation_body(&body)?;
@@ -109,7 +229,7 @@ pub(super) async fn create_prompt_operation(
 /// `GET /v1/prompt-operations/{id}`: a plugin's (`tickets:summarize`) or a
 /// person's.
 pub(super) async fn get_prompt_operation(
-    State(s): State<AppState>,
+    State(s): State<OperationRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<PromptOperation>, ApiError> {
     Ok(Json(operations_of(&s).get(&id).await?))
@@ -117,7 +237,7 @@ pub(super) async fn get_prompt_operation(
 
 /// `PUT /v1/prompt-operations/{id}`: replaces a person's operation.
 pub(super) async fn update_prompt_operation(
-    State(s): State<AppState>,
+    State(s): State<OperationRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<PromptOperation>, ApiError> {
@@ -129,7 +249,7 @@ pub(super) async fn update_prompt_operation(
 
 /// `DELETE /v1/prompt-operations/{id}`: removes a person's operation.
 pub(super) async fn delete_prompt_operation(
-    State(s): State<AppState>,
+    State(s): State<OperationRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<StatusCode, ApiError> {
     let ops = operations_of(&s);
@@ -140,7 +260,7 @@ pub(super) async fn delete_prompt_operation(
 /// `POST /v1/prompt-operations/{id}/calls`: `200` and the preview with
 /// `preview: true`, else `201` and the call, started.
 pub(super) async fn call_prompt_operation(
-    State(s): State<AppState>,
+    State(s): State<OperationRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Response, ApiError> {
@@ -158,7 +278,7 @@ pub(super) async fn call_prompt_operation(
 /// `GET /v1/operation-calls?agent=&alert=&monitor=&limit=`: newest first,
 /// `limit` 1 to 200 (50).
 pub(super) async fn list_operation_calls(
-    State(s): State<AppState>,
+    State(s): State<OperationRoutes>,
     uri: Uri,
 ) -> Result<Json<Vec<OperationCall>>, ApiError> {
     let mut q = OperationCallsQuery::default();
@@ -177,7 +297,7 @@ pub(super) async fn list_operation_calls(
 
 /// `GET /v1/settings/operation-caps`: the caps' defaults.
 pub(super) async fn get_operation_caps(
-    State(s): State<AppState>,
+    State(s): State<OperationRoutes>,
 ) -> Result<Json<OperationCaps>, ApiError> {
     let caps = s
         .store
@@ -191,7 +311,7 @@ pub(super) async fn get_operation_caps(
 /// `null` for no limit (a zero reads as `null`); the answer is what is
 /// stored.
 pub(super) async fn put_operation_caps(
-    State(s): State<AppState>,
+    State(s): State<OperationRoutes>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<OperationCaps>, ApiError> {
     let asked: OperationCaps = read_body(&body, || {
@@ -226,6 +346,8 @@ fn checked_caps(caps: OperationCaps) -> Result<OperationCaps, ApiError> {
 mod tests {
     use super::*;
     use crate::intents::IntentError;
+    use crate::service::ServiceError;
+    use crate::store::StoreError;
 
     /// The store's fixed sentence for a call it cannot read.
     const UNREADABLE_CALL: &str = "a stored operation call cannot be read";

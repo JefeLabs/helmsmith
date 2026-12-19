@@ -1,4 +1,17 @@
-use super::*;
+use axum::extract::State;
+use axum::http::Uri;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use helmsmith_protocol::action::{
+    ActionBatch, ActionRun, ApproveBatch, RunFilter, RunState, StartRunsRequest,
+};
+use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
+
+use super::http::{
+    json_body, path_id, whole_number, ApiBytes, ApiError, ApiPath, MAX_RUNS_QUERY_VALUE_BYTES,
+    QUERY_KEY_TWICE, QUERY_UNREAD,
+};
+use super::plugins::PluginRoutes;
 
 // ----------------------------------------------------------- action runs
 //
@@ -8,18 +21,29 @@ use super::*;
 // handlers log nothing; the manager's lines name a run's id, plugin, action
 // and state. No refusal quotes a value, an id or a body the client sent.
 
-/// A value of the runs' listing query, decoded, is at most this many bytes.
-pub(super) const MAX_RUNS_QUERY_VALUE_BYTES: usize = 4096;
 /// The refusal of a start's body that is JSON and not a start. Fixed, as
 /// [`CHECK_BODY`] is: a parser's message quotes what it did not expect.
 pub(super) const START_BODY: &str =
     r#"the body must be {"resource": "<kind>", "targets": ["<record id>", ...], "inputs": {...}}"#;
-/// The refusal of a listing whose query gives a key it reads twice.
-pub(super) const QUERY_KEY_TWICE: &str = "a key of the query is given twice";
-/// The refusal of a listing whose `limit` is not a whole number.
-pub(super) const LIMIT_NOT_A_NUMBER: &str = "limit must be a whole number";
-/// The refusal of a listing whose query cannot be read as its pairs.
-pub(super) const QUERY_UNREAD: &str = "the query cannot be read";
+
+/// The action runs' routes.
+pub fn routes(state: PluginRoutes) -> Router {
+    Router::new()
+        .route(
+            "/v1/plugins/{id}/actions/{action}/runs",
+            post(start_action_runs),
+        )
+        .route("/v1/action-runs", get(list_action_runs))
+        .route("/v1/action-runs/{id}", get(get_action_run))
+        .route("/v1/action-runs/{id}/approve", post(approve_action_run))
+        .route("/v1/action-runs/{id}/cancel", post(cancel_action_run))
+        .route(
+            "/v1/action-batches/{id}/approve",
+            post(approve_action_batch),
+        )
+        .route("/v1/action-batches/{id}/cancel", post(cancel_action_batch))
+        .with_state(state)
+}
 
 /// `POST /v1/plugins/{id}/actions/{action}/runs`: starts a run of the
 /// action on each record the body names (one for an action that applies to
@@ -29,7 +53,7 @@ pub(super) const QUERY_UNREAD: &str = "the query cannot be read";
 /// have (a mistyped `inputs`, say), with [`START_BODY`]: a start is read
 /// exactly, never with a default in the place of what was mistyped.
 pub(super) async fn start_action_runs(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath((id, action)): ApiPath<(String, String)>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<ActionBatch>, ApiError> {
@@ -45,7 +69,7 @@ pub(super) async fn start_action_runs(
 /// `GET /v1/action-runs`: a page of runs, newest proposal first, without
 /// their inputs ([`run_filter`] reads the query).
 pub(super) async fn list_action_runs(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     uri: Uri,
 ) -> Result<Json<Vec<ActionRun>>, ApiError> {
     let filter = run_filter(&uri)?;
@@ -55,7 +79,7 @@ pub(super) async fn list_action_runs(
 /// `GET /v1/action-runs/{id}`: one run with its inputs, the only answer
 /// that carries them.
 pub(super) async fn get_action_run(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<ActionRun>, ApiError> {
     let run: ActionRunId = path_id(&id, "action run")?;
@@ -67,7 +91,7 @@ pub(super) async fn get_action_run(
 /// answers `plan_changed` and approves nothing (a body that is not JSON is
 /// refused first, as every route refuses one).
 pub(super) async fn approve_action_run(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<ActionRun>, ApiError> {
@@ -79,7 +103,7 @@ pub(super) async fn approve_action_run(
 
 /// `POST /v1/action-runs/{id}/cancel`: it takes no body.
 pub(super) async fn cancel_action_run(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<ActionRun>, ApiError> {
     let run: ActionRunId = path_id(&id, "action run")?;
@@ -92,7 +116,7 @@ pub(super) async fn cancel_action_run(
 /// names none (`name each run to approve with its plan's digest`), and
 /// approves nothing.
 pub(super) async fn approve_action_batch(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<ActionBatch>, ApiError> {
@@ -109,7 +133,7 @@ pub(super) async fn approve_action_batch(
 
 /// `POST /v1/action-batches/{id}/cancel`: it takes no body.
 pub(super) async fn cancel_action_batch(
-    State(s): State<AppState>,
+    State(s): State<PluginRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<ActionBatch>, ApiError> {
     let batch: ActionBatchId = path_id(&id, "action batch")?;
@@ -175,16 +199,4 @@ pub(super) fn run_filter(uri: &Uri) -> Result<RunFilter, ApiError> {
         }
     }
     Ok(filter)
-}
-
-/// A listing's `limit`: a value of digits alone is a number whatever its
-/// size, one beyond what a `u32` holds read as the largest (the store
-/// brings every limit into 1 to 200); any other, empty or with a sign
-/// included, is refused with [`LIMIT_NOT_A_NUMBER`].
-pub(super) fn whole_number(value: &str) -> Result<u32, ApiError> {
-    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(ApiError::bad_request(LIMIT_NOT_A_NUMBER));
-    }
-    // Digits alone fail to parse only when they are too many.
-    Ok(value.parse().unwrap_or(u32::MAX))
 }

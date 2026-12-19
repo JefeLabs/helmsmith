@@ -1,7 +1,59 @@
-use super::*;
+use std::collections::VecDeque;
+use std::convert::Infallible;
+use std::time::Duration;
+
+use axum::body::{Body, Bytes};
+use axum::extract::State;
+use axum::http::{header, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use helmsmith_protocol::agent::{
+    Agent, AgentPatch, AgentState, ChatMessage, CloseAgentRequest, CreateAgentRequest,
+    DeliverAnswer, ListAgentsQuery, ListMessagesQuery, SendMessageRequest, TurnMode,
+};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, MessageId};
+use tokio::sync::broadcast::{self, error::RecvError};
+
+use super::http::{
+    agent_id, detached, json_body, not_found, parse_cursor, query, ApiBytes, ApiError, ApiPath,
+    CursorKey, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_MESSAGE_LIMIT,
+};
+use crate::events::{DeltaHub, DeltaItem, DeltaRx, EventBus, TurnDelta};
+use crate::service::{AgentService, ServiceError};
+use crate::store::Store;
+use crate::tasks::TaskScope;
+use crate::ui_stream::{Chunk, PartData, ThinkingData, DONE_SSE, STREAM_HEADER};
+
+/// What the agents' routes use.
+#[derive(Clone)]
+pub struct AgentRoutes {
+    pub service: AgentService,
+    pub store: Store,
+    pub bus: EventBus,
+    pub deltas: DeltaHub,
+    pub tasks: TaskScope,
+}
+
+/// The agents' routes and their chat.
+pub fn routes(state: AgentRoutes) -> Router {
+    Router::new()
+        .route("/v1/agents", post(create_agent).get(list_agents))
+        .route("/v1/agents/{id}", get(get_agent).patch(patch_agent))
+        .route("/v1/agents/{id}/close", post(close_agent))
+        .route("/v1/agents/{id}/deliver", post(deliver_agent))
+        .route(
+            "/v1/agents/{id}/messages",
+            post(send_message).get(list_messages),
+        )
+        .route("/v1/agents/{id}/messages/{seq}", get(get_message))
+        .route("/v1/agents/{id}/chat", post(chat))
+        .with_state(state)
+}
 
 pub(super) async fn create_agent(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<Agent>, ApiError> {
     let CreateAgentRequest {
@@ -21,7 +73,7 @@ pub(super) async fn create_agent(
 }
 
 pub(super) async fn list_agents(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     uri: Uri,
 ) -> Result<Json<Vec<Agent>>, ApiError> {
     let q: ListAgentsQuery = query(&uri)?;
@@ -54,7 +106,7 @@ pub(super) async fn list_agents(
 }
 
 pub(super) async fn get_agent(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<Agent>, ApiError> {
     let id = agent_id(&id)?;
@@ -71,7 +123,7 @@ pub(super) async fn get_agent(
 /// the agent as it is then. Runs detached, so a client that goes away leaves
 /// no write half made and no event unsaid.
 pub(super) async fn patch_agent(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<Agent>, ApiError> {
@@ -86,7 +138,7 @@ pub(super) async fn patch_agent(
 /// Closes an agent. The body is optional: an old client sends none, which
 /// closes as ever (`discard_undelivered` false).
 pub(super) async fn close_agent(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<StatusCode, ApiError> {
@@ -109,7 +161,7 @@ pub(super) async fn close_agent(
 /// client that goes away leaves neither a half-made push nor a delivery
 /// that was not saved.
 pub(super) async fn deliver_agent(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<DeliverAnswer>, ApiError> {
     let id = agent_id(&id)?;
@@ -119,7 +171,7 @@ pub(super) async fn deliver_agent(
 }
 
 pub(super) async fn send_message(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<(StatusCode, Json<ChatMessage>), ApiError> {
@@ -152,7 +204,7 @@ pub(super) fn message_body(body: &Bytes) -> Result<(String, TurnMode), ApiError>
 /// task, so dropping the response never cancels it. Subscribing happens before
 /// `send_message` so no delta is missed.
 pub(super) async fn chat(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Response, ApiError> {
@@ -479,7 +531,7 @@ pub(super) fn chat_stream(
 }
 
 pub(super) async fn list_messages(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
     uri: Uri,
 ) -> Result<Json<Vec<ChatMessage>>, ApiError> {
@@ -500,7 +552,7 @@ const MESSAGE_NOT_A_NUMBER: &str = "a message's number is a whole number";
 /// part whole, where a listing folds it. A number that names no message of
 /// the agent (0, or one too large for any) is a 404.
 pub(super) async fn get_message(
-    State(s): State<AppState>,
+    State(s): State<AgentRoutes>,
     ApiPath((id, seq)): ApiPath<(String, String)>,
 ) -> Result<Json<ChatMessage>, ApiError> {
     let id = agent_id(&id)?;

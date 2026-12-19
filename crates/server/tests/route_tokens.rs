@@ -2,12 +2,16 @@
 //! on the HTTPS listener's router.
 //!
 //! axum gives no list of a router's routes, so the list is read from the
-//! source of `routes()` in `src/api.rs`, where every route is declared. It
-//! cannot go stale: a route added there is in it the moment it is written,
-//! and the checks below fail when one is declared anywhere it would escape
-//! the token: after the token's layer in `routes()`, or anywhere else in the
-//! crate's code (a `.route(`, `.merge(`, `.nest(`, a fallback or another
-//! `Router::` call). The router itself confirms the list: with the token, a
+//! source of `routes()` in `src/api/mod.rs` and of the `routes()` of each
+//! route file it merges (`.merge(<file>::routes(..))`), where every route is
+//! declared. It cannot go stale: a route added there is in it the moment it
+//! is written, and the checks below fail when one is declared anywhere it
+//! would escape the token: after the token's layer in `routes()` (a merge
+//! too), in a route file's `routes()` beside a layer, a nest, a merge or a
+//! fallback of its own, in a `routes()` that is never merged, or anywhere
+//! else in the crate's code (a `.route(`, `.merge(`, `.nest(`, a fallback
+//! or another `Router::` call). A merge of a file with no `pub fn routes(`
+//! fails too. The router itself confirms the list: with the token, a
 //! method no route takes is answered 405 with an `Allow` header naming
 //! exactly the methods read for that path, which no handler runs to give.
 //! Without the token, that method at each path is answered 401 first, so a
@@ -47,7 +51,8 @@ const TOKEN: &str = "test-token-123";
 /// The most one request is given: an upper bound for a busy machine.
 const WAIT: Duration = Duration::from_secs(10);
 /// The calls that add a route or a service to a router. In the crate's code
-/// they appear only in `routes()`, before its layers.
+/// they appear only in `routes()`, before its layers, and as routes in the
+/// `routes()` of the route files it merges.
 const ROUTING_CALLS: [&str; 7] = [
     "route",
     "route_service",
@@ -224,12 +229,12 @@ fn arguments(code: &str, from: usize, to: usize) -> Vec<(usize, usize)> {
     parts
 }
 
-/// The range of the body of `fn <name>(` in masked `code`, between its
-/// braces; there must be exactly one.
-fn fn_body(code: &str, name: &str) -> (usize, usize) {
+/// The range of the body of `fn <name>(` in masked `code`, the code of
+/// `file`, between its braces; there must be exactly one.
+fn fn_body(code: &str, name: &str, file: &str) -> (usize, usize) {
     let head = format!("fn {name}(");
     let found: Vec<usize> = code.match_indices(&head).map(|(i, _)| i).collect();
-    assert_eq!(found.len(), 1, "one `{head}` in src/api/mod.rs");
+    assert_eq!(found.len(), 1, "one `{head}` in {file}");
     let params = found[0] + head.len() - 1;
     let open = closing(code, params) + code[closing(code, params)..].find('{').unwrap();
     (open + 1, closing(code, open))
@@ -253,23 +258,160 @@ fn line_of(code: &str, at: usize) -> usize {
     code[..at].matches('\n').count() + 1
 }
 
-/// What `routes()` in `src/api.rs` declares.
+/// What `routes()` in `src/api/mod.rs` declares, with the route files it
+/// merges.
 struct Declared {
-    /// Every `.route(` of its chain, as (methods, path), in order: those
-    /// after the token's layer too, so the requests below find them
-    /// answered without the token.
+    /// Every `.route(` of its chain and of each merged file's `routes()`, as
+    /// (methods, path), in order: those after the token's layer too, so the
+    /// requests below find them answered without the token.
     routes: Vec<(BTreeSet<Method>, String)>,
-    /// Each call of the chain that the token's layer does not cover (one
-    /// after its first layer that is not a layer), by its line.
+    /// Each call the token's layer does not cover (one of the chain after
+    /// its first layer that is not a layer), and each call of a merged
+    /// file's `routes()` that is not a route, by its line.
     misplaced: Vec<String>,
+    /// The route files `routes()` merges.
+    merged: BTreeSet<PathBuf>,
 }
 
-/// The routes `routes()` in `src/api.rs` declares. Panics, naming the line,
-/// at a shape this reading does not know (so it is taught, never skipped).
+/// The methods and the path of the route `call` declares in `file`.
+/// Panics, naming the line, at a shape this reading does not know.
+fn route_of(source: &str, code: &str, call: &Call, file: &str) -> (BTreeSet<Method>, String) {
+    let line = line_of(code, call.at);
+    let args = arguments(code, call.args.0, call.args.1);
+    assert_eq!(
+        args.len(),
+        2,
+        "{file}:{line}: a route has a path and its methods"
+    );
+    let path = source[args[0].0..args[0].1].trim();
+    assert!(
+        path.starts_with('"') && path.ends_with('"') && path.len() >= 2,
+        "{file}:{line}: a route's path is a string literal here, so it can be read"
+    );
+    let path = path[1..path.len() - 1].to_owned();
+    let mut methods = BTreeSet::new();
+    let (m_from, m_to) = args[1];
+    let expression = code[m_from..m_to].trim_start();
+    let first = expression
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(expression.len());
+    let mut names = vec![expression[..first].to_owned()];
+    names.extend(chain_calls(code, m_from, m_to).into_iter().map(|c| c.name));
+    for name in names {
+        let method = match name.as_str() {
+            "get" => Method::GET,
+            "post" => Method::POST,
+            "put" => Method::PUT,
+            "patch" => Method::PATCH,
+            "delete" => Method::DELETE,
+            // A route's own layer, inside the token's.
+            "layer" => continue,
+            other => panic!(
+                "{file}:{line}: `{other}` in a route's methods: teach this test what it serves"
+            ),
+        };
+        methods.insert(method);
+    }
+    assert!(!methods.is_empty(), "{file}:{line}: a route with no method");
+    (methods, path)
+}
+
+/// The calls a merged file's `routes()` may not hold anywhere: what would
+/// add a route, a layer or a fallback the reading above does not see. A
+/// `.layer(` inside a route's own methods is that route's, and allowed.
+const NOT_IN_A_ROUTE_FILE: [&str; 8] = [
+    "route_service",
+    "route_layer",
+    "nest",
+    "nest_service",
+    "merge",
+    "fallback",
+    "fallback_service",
+    "layer",
+];
+
+/// What the route file `.merge(<module>::routes(..))` names at `line` of
+/// `routes()` declares, added to `declared`. Its `pub fn routes(` starts
+/// from `Router::new()`, declares routes (each with its own layer at most)
+/// and ends by giving them their state; anything else in it is misplaced.
+fn merged(argument: &str, line: usize, declared: &mut Declared) {
+    let module = argument
+        .trim()
+        .split_once("::routes(")
+        .map(|(module, _)| module.trim())
+        .filter(|m| !m.is_empty() && m.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or_else(|| {
+            panic!("src/api/mod.rs:{line}: a merge of `{argument}`: teach this test what it serves")
+        });
+    let file = format!("src/api/{module}.rs");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(&file);
+    let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{file}: {e}"));
+    let (code, _) = without_test_modules(&masked(&source));
+    declared.merged.insert(path);
+    let heads = code.matches("pub fn routes(").count();
+    if heads != 1 || code.matches("fn routes(").count() != 1 {
+        declared.misplaced.push(format!(
+            "src/api/mod.rs:{line}: merges {file}, which has {heads} `pub fn routes(` (it needs one)"
+        ));
+        return;
+    }
+    let (from, to) = fn_body(&code, "routes", &file);
+    if !code[from..to].trim_start().starts_with("Router::new()") {
+        declared
+            .misplaced
+            .push(format!("{file}: routes() starts from Router::new()"));
+    }
+    let routers = code[from..to].matches("Router::").count();
+    if routers != 1 {
+        declared.misplaced.push(format!(
+            "{file}: routes() names `Router::` {routers} times: only its one `Router::new()`"
+        ));
+    }
+    let calls = chain_calls(&code, from, to);
+    let mut own = Vec::new();
+    for (n, call) in calls.iter().enumerate() {
+        match call.name.as_str() {
+            "route" => {
+                declared.routes.push(route_of(&source, &code, call, &file));
+                own.push(call.args);
+            }
+            "with_state" if n + 1 == calls.len() => {}
+            other => declared.misplaced.push(format!(
+                "{file}:{}: `.{other}(` in routes(): a route file's routes() only declares \
+                 routes and gives them their state",
+                line_of(&code, call.at)
+            )),
+        }
+    }
+    // Nothing was read past: a `.route(` inside another call, or a call that
+    // adds a layer, a route or a fallback anywhere but a route's own methods.
+    if calls_of(&code, from, to, "route").len() != own.len() {
+        declared.misplaced.push(format!(
+            "{file}: a `.route(` in routes() that is not one of its chain's own"
+        ));
+    }
+    let chain: BTreeSet<usize> = calls.iter().map(|call| call.at).collect();
+    for name in NOT_IN_A_ROUTE_FILE {
+        for at in calls_of(&code, from, to, name) {
+            let in_a_route = name == "layer" && own.iter().any(|&(a, b)| a < at && at < b);
+            if !in_a_route && !chain.contains(&at) {
+                declared.misplaced.push(format!(
+                    "{file}:{}: `.{name}(` in routes() outside a route's own methods",
+                    line_of(&code, at)
+                ));
+            }
+        }
+    }
+}
+
+/// The routes `routes()` in `src/api/mod.rs` declares, its own and those of
+/// each route file it merges. Panics, naming the line, at a shape this
+/// reading does not know (so it is taught, never skipped).
 fn declared() -> Declared {
+    let file = "src/api/mod.rs";
     let source = include_str!("../src/api/mod.rs");
     let code = masked(source);
-    let (from, to) = fn_body(&code, "routes");
+    let (from, to) = fn_body(&code, "routes", file);
     assert!(
         code[from..to].trim_start().starts_with("Router::new()"),
         "routes() starts from Router::new()"
@@ -289,72 +431,40 @@ fn declared() -> Declared {
     let mut declared = Declared {
         routes: Vec::new(),
         misplaced: Vec::new(),
+        merged: BTreeSet::new(),
     };
+    let mut own = 0;
     for (n, call) in calls.iter().enumerate() {
         let line = line_of(&code, call.at);
         if n >= first_layer && call.name != "layer" {
             declared.misplaced.push(format!(
-                "src/api/mod.rs:{line}: `.{}(` after the token's layer in routes(): what it adds \
+                "{file}:{line}: `.{}(` after the token's layer in routes(): what it adds \
                  is served without the token",
                 call.name
             ));
         }
         match call.name.as_str() {
-            "route" => {}
-            "fallback" | "layer" => continue,
+            "route" => {
+                declared.routes.push(route_of(source, &code, call, file));
+                own += 1;
+            }
+            // Reported as misplaced after the token's layer, and its routes
+            // read all the same, so the requests below find them answered.
+            "merge" => merged(&code[call.args.0..call.args.1], line, &mut declared),
+            // The routes above it, given the router's whole state.
+            "with_state" | "fallback" | "layer" => {}
             // Reported as misplaced: the token does not cover it.
-            _ if n >= first_layer => continue,
+            _ if n >= first_layer => {}
             other => {
-                panic!("src/api/mod.rs:{line}: `.{other}(` in routes(): teach this test what it serves")
+                panic!("{file}:{line}: `.{other}(` in routes(): teach this test what it serves")
             }
         }
-        let args = arguments(&code, call.args.0, call.args.1);
-        assert_eq!(
-            args.len(),
-            2,
-            "src/api/mod.rs:{line}: a route has a path and its methods"
-        );
-        let path = source[args[0].0..args[0].1].trim();
-        assert!(
-            path.starts_with('"') && path.ends_with('"') && path.len() >= 2,
-            "src/api/mod.rs:{line}: a route's path is a string literal here, so it can be read"
-        );
-        let path = path[1..path.len() - 1].to_owned();
-        let mut methods = BTreeSet::new();
-        let (m_from, m_to) = args[1];
-        let expression = code[m_from..m_to].trim_start();
-        let first = expression
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .unwrap_or(expression.len());
-        let mut names = vec![expression[..first].to_owned()];
-        names.extend(chain_calls(&code, m_from, m_to).into_iter().map(|c| c.name));
-        for name in names {
-            let method = match name.as_str() {
-                "get" => Method::GET,
-                "post" => Method::POST,
-                "put" => Method::PUT,
-                "patch" => Method::PATCH,
-                "delete" => Method::DELETE,
-                // A route's own layer, inside the token's.
-                "layer" => continue,
-                other => panic!(
-                    "src/api/mod.rs:{line}: `{other}` in a route's methods: teach this test \
-                     what it serves"
-                ),
-            };
-            methods.insert(method);
-        }
-        assert!(
-            !methods.is_empty(),
-            "src/api/mod.rs:{line}: a route with no method"
-        );
-        declared.routes.push((methods, path));
     }
     // Nothing was read past: a `.route(` deeper in the chain (inside
     // another call) is one this reading did not see.
     assert_eq!(
         calls_of(&code, from, to, "route").len(),
-        declared.routes.len(),
+        own,
         "every `.route(` in routes() is one of the chain's own"
     );
     declared
@@ -443,14 +553,16 @@ fn routes_are_added_only_in_routes_before_the_token_s_layer() {
             test_files.insert(dir.join(format!("{name}.rs")));
             test_files.insert(dir.join(&name));
         }
-        if file.ends_with("src/api/mod.rs") {
-            let (from, to) = fn_body(&code, "routes");
+        let routed = file.ends_with("src/api/mod.rs") || declared.merged.contains(file);
+        if routed {
+            let shown = file.strip_prefix(&root).unwrap().display().to_string();
+            let (from, to) = fn_body(&code, "routes", &format!("src/{shown}"));
             code.replace_range(from..to, &" ".repeat(to - from));
         }
-        checked.push((file.clone(), code));
+        checked.push((file.clone(), code, routed));
     }
     let mut found = declared.misplaced;
-    for (file, code) in &checked {
+    for (file, code, routed) in &checked {
         if test_files
             .iter()
             .any(|test| file == test || file.starts_with(test))
@@ -458,6 +570,14 @@ fn routes_are_added_only_in_routes_before_the_token_s_layer() {
             continue;
         }
         let shown = file.strip_prefix(&root).unwrap().display().to_string();
+        if let Some(at) = code.find("fn routes(").filter(|_| !routed) {
+            // Its routes would be served by nothing, or by a router that
+            // never passes the token's layer.
+            found.push(format!(
+                "src/{shown}:{}: `fn routes(` that routes() in src/api/mod.rs does not merge",
+                line_of(code, at)
+            ));
+        }
         for name in ROUTING_CALLS {
             for at in calls_of(code, 0, code.len(), name) {
                 found.push(format!("src/{shown}:{}: `.{name}(`", line_of(code, at)));
@@ -469,8 +589,8 @@ fn routes_are_added_only_in_routes_before_the_token_s_layer() {
     }
     assert!(
         found.is_empty(),
-        "routes are added only in routes() in src/api.rs, before the token's layer; \
-         anywhere else they can be served without it:\n{}",
+        "routes are added only in routes() in src/api/mod.rs, or in a route file's routes() \
+         it merges, before the token's layer; anywhere else they can be served without it:\n{}",
         found.join("\n")
     );
 }

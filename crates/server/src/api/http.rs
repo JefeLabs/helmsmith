@@ -238,3 +238,91 @@ pub(super) fn parse_cursor<T: std::str::FromStr>(
         .map_err(|_| ApiError::bad_request(format!("invalid {what} cursor")))?;
     Ok(CursorKey::IdOnly(id))
 }
+
+pub(super) async fn not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "not_found", "not found")
+}
+
+/// A value of the runs' listing query, decoded, is at most this many bytes.
+pub(super) const MAX_RUNS_QUERY_VALUE_BYTES: usize = 4096;
+/// The refusal of a listing whose query gives a key it reads twice.
+pub(super) const QUERY_KEY_TWICE: &str = "a key of the query is given twice";
+/// The refusal of a listing whose `limit` is not a whole number.
+pub(super) const LIMIT_NOT_A_NUMBER: &str = "limit must be a whole number";
+/// The refusal of a listing whose query cannot be read as its pairs.
+pub(super) const QUERY_UNREAD: &str = "the query cannot be read";
+
+/// A listing's `limit`: a value of digits alone is a number whatever its
+/// size, one beyond what a `u32` holds read as the largest (the store
+/// brings every limit into 1 to 200); any other, empty or with a sign
+/// included, is refused with [`LIMIT_NOT_A_NUMBER`].
+pub(super) fn whole_number(value: &str) -> Result<u32, ApiError> {
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ApiError::bad_request(LIMIT_NOT_A_NUMBER));
+    }
+    // Digits alone fail to parse only when they are too many.
+    Ok(value.parse().unwrap_or(u32::MAX))
+}
+
+const NOT_JSON: &str = "the body is not JSON";
+
+/// A body read as JSON, then as `T`; each failure is a fixed sentence, which
+/// quotes nothing of the body.
+pub(super) fn read_body<T: DeserializeOwned>(
+    body: &Bytes,
+    wrong: impl FnOnce() -> ApiError,
+) -> Result<T, ApiError> {
+    let value: serde_json::Value = serde_json::from_slice(body)
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad_request", NOT_JSON))?;
+    serde_json::from_value(value).map_err(|_| wrong())
+}
+
+/// The query's pairs, each decoded. A value is at most 4 KiB, except the
+/// one of the key `long_ok` (the caller bounds it).
+pub(super) fn query_pairs(uri: &Uri, long_ok: &str) -> Result<Vec<(String, String)>, ApiError> {
+    let pairs: Vec<(String, String)> = axum::extract::Query::try_from_uri(uri)
+        .map(|q| q.0)
+        .map_err(|_| ApiError::bad_request(QUERY_UNREAD))?;
+    if pairs
+        .iter()
+        .any(|(key, value)| key != long_ok && value.len() > MAX_RUNS_QUERY_VALUE_BYTES)
+    {
+        return Err(ApiError::bad_request(
+            "a value of the query is longer than 4 KiB",
+        ));
+    }
+    Ok(pairs)
+}
+
+/// `value` into `slot`, which must not have been filled before.
+pub(super) fn once<T>(slot: &mut Option<T>, value: T) -> Result<(), ApiError> {
+    if slot.is_some() {
+        return Err(ApiError::bad_request(QUERY_KEY_TWICE));
+    }
+    *slot = Some(value);
+    Ok(())
+}
+
+/// The refusal of a check's body that is not a [`CheckRequest`].
+pub(super) const CHECK_BODY: &str =
+    r#"the body must be {}, {"plugin_id": "<id>"} or {"agent_env": true}"#;
+
+/// `body` as a `T`, when it is a JSON object that is one. Only an object:
+/// serde also reads a struct, or an enum tagged inside, from a list of its
+/// values (`["env", "NAME"]`), a form no route documents. The parser's
+/// message is dropped, since it can quote what it read.
+pub(super) fn json_object<T: DeserializeOwned>(body: &Bytes) -> Option<T> {
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    if !value.is_object() {
+        return None;
+    }
+    serde_json::from_value(value).ok()
+}
+
+pub(super) fn invalid_sort(message: impl Into<String>) -> ApiError {
+    ApiError::new(StatusCode::BAD_REQUEST, "invalid_sort", message)
+}
+
+pub(super) fn invalid_filter(message: impl Into<String>) -> ApiError {
+    ApiError::new(StatusCode::BAD_REQUEST, "invalid_filter", message)
+}
