@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use helmsmith_protocol::agent::Isolation;
 use helmsmith_protocol::ids::AgentId;
-use helmsmith_protocol::sandbox::BoxPolicy;
+use helmsmith_protocol::sandbox::{id12, BoxPolicy};
 use semver::Version;
 use tokio::io::AsyncReadExt;
 
@@ -41,12 +41,6 @@ const PROFILE_OUT_MAX: usize = 64 * 1024;
 
 /// The most characters of box's own line in a setup sentence.
 const SETUP_LINE_MAX: usize = 200;
-
-/// The id's first 12 hex digits.
-#[must_use]
-pub fn id12(id: AgentId) -> String {
-    id.0.simple().to_string().chars().take(12).collect()
-}
 
 /// The agent's profile: `sa-` and [`id12`].
 #[must_use]

@@ -11,7 +11,7 @@ use helmsmith_protocol::ids::AlertId;
 use helmsmith_protocol::monitor::{
     Alert, AlertLevel, Monitor, MonitorKind, MonitorTarget, ShapeRecord, Watched,
 };
-use helmsmith_protocol::plugin::ResourceItem;
+use helmsmith_protocol::plugin::{ResourceItem, MAX_RECORD_ID_BYTES};
 use helmsmith_protocol::prompt_operation::{
     CallTarget, OperationScope, PromptOperation, MAX_RECORDS_FILE_BYTES, MAX_SELECTION,
 };
@@ -22,7 +22,6 @@ use super::rules::{applies, takes_monitor_target};
 use super::OperationError;
 use crate::monitors::{compare, resolve, MonitorError, MonitorService, ShapeSort, WatchedFilter};
 use crate::plugins::{ItemsRequest, ManagerError, PluginManager};
-use crate::record_intent::MAX_RECORD_ID_BYTES;
 use crate::store::{ItemsQuery, Store};
 
 // The sentences a call's `invalid_call` answers with. None quotes anything a

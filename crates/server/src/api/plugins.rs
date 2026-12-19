@@ -7,7 +7,7 @@ use helmsmith_plugin_protocol::MAX_FILTER_BYTES;
 use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
 use helmsmith_protocol::plugin::{
     ItemsPage, ItemsQuery, PluginState, PluginStatus, RecordLinks, RecordLinksQuery, RecordRef,
-    ToolInfo, ValuesPage, ValuesQuery,
+    ToolInfo, ValuesPage, ValuesQuery, MAX_RECORD_ID_BYTES,
 };
 
 use super::http::{
@@ -431,7 +431,7 @@ pub(super) async fn record_links_route(
     let q: RecordLinksQuery = axum::extract::Query::try_from_uri(&uri)
         .map(|q| q.0)
         .map_err(|_| ApiError::bad_request(LINKS_QUERY))?;
-    let item = match_param(q.item, "item", crate::record_intent::MAX_RECORD_ID_BYTES)?;
+    let item = match_param(q.item, "item", MAX_RECORD_ID_BYTES)?;
     let keys = s.plugins.link_keys(&id, &kind, &item).await?;
     let record = RecordRef {
         plugin_id: id,
