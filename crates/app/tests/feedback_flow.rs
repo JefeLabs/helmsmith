@@ -21,6 +21,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::feedback::{png, run_hop, FeedbackSetup};
+use common::panes::{annotator as annotator_of, feedback as feedback_of};
 use common::ui::open_shell_options;
 use gpui_kit::base::{test_support, Root};
 use gpui_kit::component::dock::DockPlacement;
@@ -141,7 +142,7 @@ fn dock_open(cx: &mut TestAppContext, shell: &Entity<Shell>) -> bool {
 }
 
 fn annotator_open(cx: &mut TestAppContext, shell: &Entity<Shell>) -> bool {
-    shell.read_with(cx, |shell, _| shell.annotator().is_some())
+    shell.read_with(cx, |shell, _| annotator_of(shell).is_some())
 }
 
 fn draft(cx: &TestAppContext, feedback: &Entity<Feedback>) -> Draft {
@@ -382,7 +383,7 @@ fn the_whole_path_from_hold_to_a_restored_draft(cx: &mut TestAppContext) {
 fn the_default_options_never_reach_the_screen_or_a_dialog(cx: &mut TestAppContext) {
     let (window, shell) = open_shell_options(cx, ShellOptions::default(), (1200., 800.));
     frame(cx, window);
-    let feedback = shell.read_with(cx, |shell, _| shell.feedback().clone());
+    let feedback = shell.read_with(cx, feedback_of);
 
     // A full hold. The default frame hop is the window's next frame, which
     // the test platform runs only when asked.

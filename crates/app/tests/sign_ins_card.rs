@@ -15,6 +15,7 @@ use chrono::{DateTime, Utc};
 use common::feedback::{act, capture_now, FeedbackSetup};
 use common::intents::{intent, model_with, FakeIntents};
 use common::page::{click, drawn, frame, has_focus, name, open_with, press, shell_state};
+use common::panes::{annotator as annotator_of, feedback as feedback_of};
 use common::programs::{git_missing, program_entry, status_of, GIT_MISSING};
 use common::root::{no_remote, offline_shells_with_sign_ins, BuiltSignIns};
 use common::secrets::api_error;
@@ -662,13 +663,13 @@ fn the_popover_is_not_shown_over_the_annotator(cx: &mut TestAppContext) {
 
     let feedback = opened
         .root
-        .read_with(cx, |root, cx| root.shell().read(cx).feedback().clone());
+        .read_with(cx, |root, cx| feedback_of(root.shell().read(cx), cx));
     capture_now(cx, window, &feedback, &setup);
     frame(cx, window);
     let annotating = |cx: &mut TestAppContext| {
         opened
             .root
-            .read_with(cx, |root, cx| root.shell().read(cx).annotator().is_some())
+            .read_with(cx, |root, cx| annotator_of(root.shell().read(cx)).is_some())
     };
     assert!(annotating(cx), "the annotator is open");
     assert!(!drawn(cx, window, SIGN_INS_POPOVER_ID));

@@ -20,6 +20,7 @@ use common::feedback_submit::{
     outcome_with_intent, outcome_with_issue, targets, FakeFeedback, FeedbackCall, BRANCH,
 };
 use common::intents::{intent, model_with, FakeIntents};
+use common::panes::feedback as feedback_of;
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::component::dock::DockPlacement;
@@ -125,7 +126,7 @@ fn open(
         Some(RailEntry::Feedback)
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
-    let feedback = shell.read_with(cx, |shell, _| shell.feedback().clone());
+    let feedback = shell.read_with(cx, feedback_of);
     Opened {
         window,
         shell,

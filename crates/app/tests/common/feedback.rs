@@ -22,6 +22,7 @@ use helmsmith_app::feedback::state::{
 use helmsmith_app::shell::{Shell, ShellOptions};
 use helmsmith_capture::{test_pattern, FakeCapturer};
 
+use super::panes::feedback as feedback_of;
 use super::ui::open_shell_options;
 
 type Hop = Box<dyn FnOnce(&mut Window, &mut App)>;
@@ -111,7 +112,7 @@ impl FeedbackSetup {
     ) -> (WindowHandle<Root>, Entity<Shell>, Entity<Feedback>) {
         let (window, shell) = open_shell_options(cx, self.options(), (1200., 800.));
         cx.run_until_parked();
-        let feedback = cx.read(|cx| shell.read(cx).feedback().clone());
+        let feedback = cx.read(|cx| feedback_of(shell.read(cx), cx));
         (window, shell, feedback)
     }
 

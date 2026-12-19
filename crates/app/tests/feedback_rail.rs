@@ -11,6 +11,7 @@ mod common;
 use std::time::Duration;
 
 use common::feedback::{run_hop, FeedbackSetup};
+use common::panes::hold_button;
 use common::ui::{agent, applied_selected_tile, open_shell_options, painted_at};
 use gpui_kit::base::Root;
 use gpui_kit::component::dock::DockPlacement;
@@ -134,7 +135,7 @@ fn ring_shown(cx: &mut TestAppContext, window: WindowHandle<Root>) -> bool {
 }
 
 fn progress(cx: &mut TestAppContext, shell: &Entity<Shell>) -> f32 {
-    shell.read_with(cx, |shell, cx| shell.hold_button().read(cx).progress(cx))
+    shell.read_with(cx, |shell, cx| hold_button(shell).read(cx).progress(cx))
 }
 
 fn rail_active(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Option<RailEntry> {

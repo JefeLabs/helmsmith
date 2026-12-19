@@ -26,7 +26,9 @@ use chrono::{DateTime, Utc};
 use common::feedback::{act, capture_now, FeedbackSetup};
 use common::feedback_submit::{outcome_with_issue, targets, FakeFeedback};
 use common::intents::{intent, model_with, FakeIntents, IntentCall};
-use common::panes::tool_view as shown_tool_view;
+use common::panes::{
+    annotator as annotator_of, feedback as feedback_of, tool_view as shown_tool_view,
+};
 use common::remote::{FakeRemote, READY_PATIENCE};
 use common::root::{
     engine_on, no_remote, offline_shells, offline_shells_asked, offline_shells_with_sign_ins,
@@ -1561,11 +1563,11 @@ fn the_runtimes_popover_is_hidden_while_a_screenshot_is_annotated(cx: &mut TestA
         "popover occludes the webview"
     );
 
-    let feedback = root.read_with(cx, |root, cx| root.shell().read(cx).feedback().clone());
+    let feedback = root.read_with(cx, |root, cx| feedback_of(root.shell().read(cx), cx));
     capture_now(cx, window, &feedback, &setup);
     frame(cx, window);
     let annotating = |cx: &mut TestAppContext| {
-        root.read_with(cx, |root, cx| root.shell().read(cx).annotator().is_some())
+        root.read_with(cx, |root, cx| annotator_of(root.shell().read(cx)).is_some())
     };
     assert!(annotating(cx), "the annotator is open");
     assert!(
@@ -1653,7 +1655,7 @@ fn a_switch_takes_the_old_shells_pictures_out_of_the_atlas(cx: &mut TestAppConte
 
     // In local: a screenshot, its card's thumbnail drawn.
     click(cx, window, RailEntry::Feedback.element_id());
-    let feedback = root.read_with(cx, |root, cx| root.shell().read(cx).feedback().clone());
+    let feedback = root.read_with(cx, |root, cx| feedback_of(root.shell().read(cx), cx));
     capture_now(cx, window, &feedback, &setup);
     act(cx, window, &feedback, |feedback, _, cx| {
         feedback.finish_annotating(cx)
@@ -1670,7 +1672,7 @@ fn a_switch_takes_the_old_shells_pictures_out_of_the_atlas(cx: &mut TestAppConte
     });
     frame(cx, window);
     let annotator = root
-        .read_with(cx, |root, cx| root.shell().read(cx).annotator().cloned())
+        .read_with(cx, |root, cx| annotator_of(root.shell().read(cx)))
         .expect("the annotator is open");
     let picture = annotator
         .read_with(cx, |annotator, _| annotator.image())
@@ -1717,7 +1719,7 @@ fn a_feedback_upload_cut_off_by_a_switch_leaves_its_draft(cx: &mut TestAppContex
 
     // In local: one screenshot, then the Submit screen, "Fix the zoom", sent.
     click(cx, window, RailEntry::Feedback.element_id());
-    let feedback = root.read_with(cx, |root, cx| root.shell().read(cx).feedback().clone());
+    let feedback = root.read_with(cx, |root, cx| feedback_of(root.shell().read(cx), cx));
     capture_now(cx, window, &feedback, &setup);
     act(cx, window, &feedback, |feedback, _, cx| {
         feedback.finish_annotating(cx)
@@ -1752,7 +1754,7 @@ fn a_feedback_upload_cut_off_by_a_switch_leaves_its_draft(cx: &mut TestAppContex
     );
 
     open_workspace(cx, window, &root, &WorkspaceId::local());
-    let feedback = root.read_with(cx, |root, cx| root.shell().read(cx).feedback().clone());
+    let feedback = root.read_with(cx, |root, cx| feedback_of(root.shell().read(cx), cx));
     feedback.read_with(cx, |feedback, _| {
         assert!(!feedback.submitting());
         assert_eq!(feedback.draft().main_idea, "Fix the zoom");
@@ -2487,10 +2489,10 @@ fn the_page_does_not_open_over_the_annotator(cx: &mut TestAppContext) {
     activate(cx, window);
     assert!(action_available(cx, window, &ShowWorkspaces));
     click(cx, window, RailEntry::Feedback.element_id());
-    let feedback = root.read_with(cx, |root, cx| root.shell().read(cx).feedback().clone());
+    let feedback = root.read_with(cx, |root, cx| feedback_of(root.shell().read(cx), cx));
     capture_now(cx, window, &feedback, &setup);
     frame(cx, window);
-    assert!(root.read_with(cx, |root, cx| root.shell().read(cx).annotator().is_some()));
+    assert!(root.read_with(cx, |root, cx| annotator_of(root.shell().read(cx)).is_some()));
 
     assert!(!action_available(cx, window, &ShowWorkspaces));
     press(cx, window, "cmd-shift-o");

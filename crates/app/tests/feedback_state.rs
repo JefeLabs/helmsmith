@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::feedback::{act, capture_now, file_names, png, record_events, run_hop, FeedbackSetup};
+use common::panes::feedback as feedback_of;
 use common::ui::open_shell_options;
 use futures::FutureExt as _;
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
@@ -644,7 +645,7 @@ fn without_a_store_the_draft_is_kept_in_memory(cx: &mut TestAppContext) {
         ..Default::default()
     };
     let (window, shell) = open_shell_options(cx, options, (1200., 800.));
-    let feedback = cx.read(|cx| shell.read(cx).feedback().clone());
+    let feedback = cx.read(|cx| feedback_of(shell.read(cx), cx));
     assert!(cx.read(|cx| feedback.read(cx).store().is_none()));
     capture_now(cx, window, &feedback, &setup);
     let id = annotating(cx, &feedback).expect("the capture is kept");
@@ -671,7 +672,7 @@ fn without_a_store_the_draft_is_kept_in_memory(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_default_options_answer_unsupported_and_pick_nothing(cx: &mut TestAppContext) {
     let (window, shell) = open_shell_options(cx, ShellOptions::default(), (1200., 800.));
-    let feedback = cx.read(|cx| shell.read(cx).feedback().clone());
+    let feedback = cx.read(|cx| feedback_of(shell.read(cx), cx));
     act(cx, window, &feedback, |f, window, cx| {
         f.add_files(window, cx)
     });
@@ -1180,7 +1181,7 @@ fn a_picture_that_takes_too_long_is_dropped(cx: &mut TestAppContext) {
     let mut options = setup.options();
     options.feedback.as_mut().unwrap().picture_timeout = Some(Duration::ZERO);
     let (window, shell) = open_shell_options(cx, options, (1200., 800.));
-    let feedback = cx.read(|cx| shell.read(cx).feedback().clone());
+    let feedback = cx.read(|cx| feedback_of(shell.read(cx), cx));
     let events = record_events(cx, &feedback);
 
     // Whether the picture's job ran or was dropped unstarted, its result is

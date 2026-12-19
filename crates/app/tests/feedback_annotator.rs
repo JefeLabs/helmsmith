@@ -15,6 +15,7 @@ mod common;
 use std::sync::Arc;
 
 use common::feedback::{act, capture_now, FeedbackSetup};
+use common::panes::{annotator as annotator_of, feedback as feedback_of};
 use common::ui::{
     agent, dark_native, fake_connection, open_shell_options, painted_at, token_background,
 };
@@ -132,7 +133,7 @@ fn close(cx: &mut TestAppContext, window: WindowHandle<Root>, shell: Entity<Shel
 }
 
 fn annotator(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Option<Entity<Annotator>> {
-    shell.read_with(cx, |shell, _| shell.annotator().cloned())
+    shell.read_with(cx, |shell, _| annotator_of(shell))
 }
 
 fn boxes(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Vec<Annotation> {
@@ -768,7 +769,7 @@ fn open_with_tabs(
     options.model = model;
     options.connection_info = Some(fake_connection());
     let (window, shell) = open_shell_options(cx, options, (1200., 800.));
-    let feedback = shell.read_with(cx, |shell, _| shell.feedback().clone());
+    let feedback = shell.read_with(cx, feedback_of);
     frame(cx, window);
     capture_now(cx, window, &feedback, setup);
     frame(cx, window);
@@ -933,7 +934,7 @@ fn closing_the_pane_after_annotating_gives_the_focus_back(cx: &mut TestAppContex
     options.model = model;
     options.connection_info = Some(fake_connection());
     let (window, shell) = open_shell_options(cx, options, (1200., 800.));
-    let feedback = shell.read_with(cx, |shell, _| shell.feedback().clone());
+    let feedback = shell.read_with(cx, feedback_of);
     frame(cx, window);
     let row_focused = |cx: &mut TestAppContext| {
         with_window(cx, window, |window, _| window.find(row.clone()).focused()) == Some(true)
