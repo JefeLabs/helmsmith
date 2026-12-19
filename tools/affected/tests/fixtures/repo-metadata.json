@@ -32,6 +32,31 @@
       "dependencies": []
     },
     {
+      "name": "helmsmith-contracts",
+      "manifest_path": "/path/to/repo/crates/contracts/providers/Cargo.toml",
+      "features": {
+        "test-util": []
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-plugin-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/plugin-protocol"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        }
+      ]
+    },
+    {
       "name": "helmsmith-protocol",
       "manifest_path": "/path/to/repo/crates/protocol/Cargo.toml",
       "features": {
@@ -214,6 +239,14 @@
       "features": {},
       "dependencies": [
         {
+          "name": "helmsmith-contracts",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/providers"
+        },
+        {
           "name": "helmsmith-protocol",
           "rename": null,
           "kind": null,
@@ -266,6 +299,14 @@
       "manifest_path": "/path/to/repo/crates/plugin-host/Cargo.toml",
       "features": {},
       "dependencies": [
+        {
+          "name": "helmsmith-contracts",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/providers"
+        },
         {
           "name": "helmsmith-plugin-protocol",
           "rename": null,
@@ -391,9 +432,19 @@
       "name": "helmsmith-server",
       "manifest_path": "/path/to/repo/crates/server/Cargo.toml",
       "features": {
-        "test-util": []
+        "test-util": [
+          "helmsmith-contracts/test-util"
+        ]
       },
       "dependencies": [
+        {
+          "name": "helmsmith-contracts",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/providers"
+        },
         {
           "name": "helmsmith-plugin-host",
           "rename": null,
