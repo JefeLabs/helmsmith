@@ -24,30 +24,27 @@ use helmsmith_runtime_ssh::PathInUse;
 use super::connection::Connection;
 
 /// The shell's state that view models read. Holds open agents only.
-///
-/// Its fields are public so that the shell's model can change them from
-/// any crate; view models read it through the getters.
 #[derive(Debug, Default)]
 pub struct ShellCore {
-    pub agents: Vec<Agent>,
-    pub repos: Vec<Repo>,
-    pub selected: Option<AgentId>,
-    pub tabs: Vec<AgentId>,
-    pub active_tab: Option<AgentId>,
-    pub connection: Connection,
-    pub last_seq: Option<u64>,
-    pub intents: Vec<Intent>,
+    agents: Vec<Agent>,
+    repos: Vec<Repo>,
+    selected: Option<AgentId>,
+    tabs: Vec<AgentId>,
+    active_tab: Option<AgentId>,
+    connection: Connection,
+    last_seq: Option<u64>,
+    intents: Vec<Intent>,
     /// An `IntentsLoaded` was applied.
-    pub intents_loaded: bool,
-    pub agent_defaults: Option<AgentDefaults>,
-    pub feedback_settings: Option<FeedbackSettings>,
-    pub limits: Option<LimitsStatus>,
-    pub daemon_host: Option<HostInfo>,
-    pub data_path: Option<PathInUse>,
-    pub secrets: Option<SecretsOverview>,
-    pub sign_ins: Option<SignInsOverview>,
-    pub repo_hosts: Option<Vec<RepoHost>>,
-    pub programs: Option<ProgramsStatus>,
+    intents_loaded: bool,
+    agent_defaults: Option<AgentDefaults>,
+    feedback_settings: Option<FeedbackSettings>,
+    limits: Option<LimitsStatus>,
+    daemon_host: Option<HostInfo>,
+    data_path: Option<PathInUse>,
+    secrets: Option<SecretsOverview>,
+    sign_ins: Option<SignInsOverview>,
+    repo_hosts: Option<Vec<RepoHost>>,
+    programs: Option<ProgramsStatus>,
 }
 
 impl ShellCore {
