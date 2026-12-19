@@ -869,14 +869,7 @@ impl Shell {
             window,
             cx,
         );
-        let own_buttons = registry.make_own_buttons(window, cx);
-        if !own_buttons
-            .iter()
-            .any(|(pane, _)| *pane == RailEntry::Feedback.pane())
-        {
-            tracing::error!("no button of its own for the Feedback entry");
-            debug_assert!(false, "no button of its own for the Feedback entry");
-        }
+        let own_buttons = made_own_buttons(&registry, window, cx);
         made_dock_pane(&registry, TOOL_PANE, &mut dock_panes, window, cx);
         let tool_panel_id =
             dock_pane_of(&dock_panes, TOOL_PANE).map(|pane| pane.panel.panel_id(cx));
@@ -884,19 +877,7 @@ impl Shell {
         let bottom_tool = registry.bottom_tool();
         let bottom_pane = cx.new(|cx| BottomPane::new(services.clone(), bottom_tool, cx));
         let watches = registry.make_watches(cx);
-        let mut bottom_views = Vec::new();
-        for id in [CHANGES_PANE, ALERTS_PANE] {
-            match registry
-                .bottom_view_of(id)
-                .and_then(|make| make(window, cx))
-            {
-                Some(view) => bottom_views.push((id, view)),
-                None => {
-                    tracing::error!(pane = id.0, "no bottom view registered");
-                    debug_assert!(false, "no bottom view registered: {}", id.0);
-                }
-            }
-        }
+        let bottom_views = made_bottom_views(&registry, window, cx);
         for tool in AgentTool::ALL {
             made_dock_pane(
                 &registry,
@@ -2112,6 +2093,49 @@ fn made_dock_pane(
             debug_assert!(false, "no dock pane registered: {}", id.0);
         }
     }
+}
+
+/// Makes the rail buttons the features draw themselves. The Feedback entry
+/// needs one: none registered is a mistake, logged as an error, and a
+/// failure in a debug build.
+fn made_own_buttons(
+    registry: &Registry,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<(PaneId, OwnButton)> {
+    let own_buttons = registry.make_own_buttons(window, cx);
+    if !own_buttons
+        .iter()
+        .any(|(pane, _)| *pane == RailEntry::Feedback.pane())
+    {
+        tracing::error!("no button of its own for the Feedback entry");
+        debug_assert!(false, "no button of its own for the Feedback entry");
+    }
+    own_buttons
+}
+
+/// Makes the bottom pane's views, Changes and Alerts, in that order. One no
+/// feature registered is a mistake, logged as an error, and a failure in a
+/// debug build.
+fn made_bottom_views(
+    registry: &Registry,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<(PaneId, BottomView)> {
+    let mut bottom_views = Vec::new();
+    for id in [CHANGES_PANE, ALERTS_PANE] {
+        match registry
+            .bottom_view_of(id)
+            .and_then(|make| make(window, cx))
+        {
+            Some(view) => bottom_views.push((id, view)),
+            None => {
+                tracing::error!(pane = id.0, "no bottom view registered");
+                debug_assert!(false, "no bottom view registered: {}", id.0);
+            }
+        }
+    }
+    bottom_views
 }
 
 /// The dock pane `id` among `panes`.
