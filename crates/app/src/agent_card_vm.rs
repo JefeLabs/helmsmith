@@ -37,11 +37,7 @@ pub fn operation_detail(call: &OperationCall, plugins: &PluginsModel) -> (&'stat
     let on = if call.record_count == 0 {
         String::new()
     } else {
-        let records = records_text(call, |plugin, kind| {
-            plugins
-                .resource(plugin, kind)
-                .map(|resource| resource.label.clone())
-        });
+        let records = records_text(call, |plugin, kind| plugins.resource_label(plugin, kind));
         format!(", on {records}")
     };
     let when = if started_automatically(call) {

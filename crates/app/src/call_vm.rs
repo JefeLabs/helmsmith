@@ -93,11 +93,7 @@ pub fn more_runs_text(n: u64) -> String {
 /// ([`calls::records_text`]). A resource is named by its label while
 /// `plugins` holds it, else by its kind.
 pub fn records_text(call: &OperationCall, plugins: &PluginsModel) -> String {
-    calls::records_text(call, |plugin, kind| {
-        plugins
-            .resource(plugin, kind)
-            .map(|resource| resource.label.clone())
-    })
+    calls::records_text(call, |plugin, kind| plugins.resource_label(plugin, kind))
 }
 
 /// The call sheet's heading over the message.

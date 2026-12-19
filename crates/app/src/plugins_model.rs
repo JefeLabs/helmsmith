@@ -58,6 +58,12 @@ impl PluginsModel {
             .find(|r| r.kind == kind)
     }
 
+    /// The label of a plugin's resource, while known.
+    pub fn resource_label(&self, plugin: &str, kind: &str) -> Option<String> {
+        self.resource(plugin, kind)
+            .map(|resource| resource.label.clone())
+    }
+
     /// The roles the resources of `shape` give their fields, each once, in
     /// plugin order then field order. Every plugin held counts, whatever its
     /// state, as the daemon's check of a shape operation's placeholders
