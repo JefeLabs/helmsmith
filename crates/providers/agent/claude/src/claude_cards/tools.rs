@@ -496,8 +496,9 @@ mod tests {
     };
     use serde_json::{json, Value};
 
-    use super::super::tests::{cards_of, cards_of_lines, last_call_by_id, lines_of, tool_calls};
+    use super::super::tests::{cards_of, cards_of_lines, last_call_by_id, lines_of};
     use super::*;
+    use crate::test_util::tool_calls;
 
     fn ids(calls: &[ToolCall]) -> Vec<String> {
         calls.iter().map(|call| call.tool_call_id.clone()).collect()

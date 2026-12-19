@@ -24,9 +24,16 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+# The repository's root, where the cards' test helpers find the shared
+# fixtures; only with `test-util`.
+helmsmith-test-support = { workspace = true, optional = true }
+
+[features]
+# The cards' test helpers (`test_util`), for other crates' tests.
+test-util = ["dep:helmsmith-test-support"]
 
 [dev-dependencies]
+# The crate's own test helpers, so its own tests use them too.
+helmsmith-agent-claude = { workspace = true, features = ["test-util"] }
 # The test sandbox adapter, for a sandboxed turn's command line.
 helmsmith-contracts = { workspace = true, features = ["test-util"] }
-# The repository's root, where the cards' tests find their shared fixtures.
-helmsmith-test-support.workspace = true

@@ -4019,6 +4019,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "futures",
+ "helmsmith-agent-claude",
  "helmsmith-agent-run",
  "helmsmith-contracts",
  "helmsmith-kernel",

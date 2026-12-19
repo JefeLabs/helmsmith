@@ -4,3 +4,5 @@
 pub mod claude;
 pub mod claude_cards;
 pub mod claude_parser;
+#[cfg(feature = "test-util")]
+pub mod test_util;
