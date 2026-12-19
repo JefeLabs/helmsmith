@@ -432,6 +432,115 @@ mod tests {
         assert_eq!(logged, 2);
     }
 
+    /// One repository error of every kind: each fixed one, every git error,
+    /// a duplicate path and a store failure, and a refusal of every code.
+    fn every_repository_error() -> Vec<RepositoryError> {
+        let fixed = [
+            RepositoryError::RepoNotFound,
+            RepositoryError::AgentNotFound,
+            RepositoryError::RepoInUse,
+            RepositoryError::RepoOverlaps,
+            RepositoryError::FeedbackIntentsOpen,
+            RepositoryError::Store(StoreError::DuplicateRepoPath),
+            RepositoryError::Store(StoreError::Corrupt("made up".to_owned())),
+        ];
+        let words = "names git.example.com/octo/alpha and /path/to/a";
+        let hosts = HostCode::ALL.map(|code| RepositoryError::Host(HostRefusal::new(code, words)));
+        let clones =
+            CloneCode::ALL.map(|code| RepositoryError::Clone(CloneRefusal::new(code, words)));
+        let sandboxes = SandboxCode::ALL.map(|code| {
+            RepositoryError::Sandbox(SandboxRefusal {
+                code,
+                sentence: words.to_owned(),
+            })
+        });
+        let gits = every_git_error().into_iter().map(RepositoryError::Git);
+        fixed
+            .into_iter()
+            .chain(hosts)
+            .chain(clones)
+            .chain(sandboxes)
+            .chain(gits)
+            .collect()
+    }
+
+    /// An answer as one line: its status, its code, its message and each
+    /// `request failed: ` line logged.
+    type Answered = ((StatusCode, String, String), Vec<String>);
+    fn answer_line(((status, code, message), logged): Answered) -> String {
+        let mut line = format!("{} {code} | {message}", status.as_u16());
+        for logged in logged {
+            line.push_str(" | logged: ");
+            line.push_str(&logged);
+        }
+        line
+    }
+
+    /// What the repositories' routes answer each of
+    /// [`every_repository_error`] with, in that order.
+    const REPOSITORY_ANSWERS: [&str; 51] = [
+        "404 repo_not_found | repo not found",
+        "404 agent_not_found | agent not found",
+        "409 repo_in_use | this repository is in use by an agent that is not closed or an intent that is not resolved",
+        "409 repo_overlaps | the folder overlaps another repository of this daemon, or the daemon's home",
+        "409 repo_has_feedback_intents | this repository has feedback intents that are not resolved",
+        "409 repo_exists | store: a repo with this path already exists",
+        "500 store_error | store: corrupt stored value: made up | logged: store: corrupt stored value: made up",
+        "409 no_branch | names git.example.com/octo/alpha and /path/to/a",
+        "409 idea_pull_request | names git.example.com/octo/alpha and /path/to/a",
+        "409 not_delivered | names git.example.com/octo/alpha and /path/to/a",
+        "409 no_remote | names git.example.com/octo/alpha and /path/to/a",
+        "409 remote_unreadable | names git.example.com/octo/alpha and /path/to/a",
+        "409 no_host_plugin | names git.example.com/octo/alpha and /path/to/a",
+        "409 host_plugin_off | names git.example.com/octo/alpha and /path/to/a",
+        "409 host_unavailable | names git.example.com/octo/alpha and /path/to/a",
+        "409 host_opens_no_pull_requests | names git.example.com/octo/alpha and /path/to/a",
+        "409 host_signed_out | names git.example.com/octo/alpha and /path/to/a",
+        "409 repository_not_listed | names git.example.com/octo/alpha and /path/to/a",
+        "409 pull_request_waiting | names git.example.com/octo/alpha and /path/to/a",
+        "400 invalid_pull_request | names git.example.com/octo/alpha and /path/to/a",
+        "400 clone_not_https | names git.example.com/octo/alpha and /path/to/a",
+        "400 invalid_clone_source | names git.example.com/octo/alpha and /path/to/a",
+        "409 clone_in_progress | names git.example.com/octo/alpha and /path/to/a",
+        "409 clone_hooks_would_run | names git.example.com/octo/alpha and /path/to/a",
+        "502 clone_refused | names git.example.com/octo/alpha and /path/to/a | logged: refused: clone_refused",
+        "502 clone_failed | names git.example.com/octo/alpha and /path/to/a | logged: refused: clone_failed",
+        "409 sandbox_unavailable | names git.example.com/octo/alpha and /path/to/a",
+        "400 sandbox_not_for_container | names git.example.com/octo/alpha and /path/to/a",
+        "409 sandbox_program_unsupported | names git.example.com/octo/alpha and /path/to/a",
+        "409 sandbox_program_unusable | names git.example.com/octo/alpha and /path/to/a",
+        "409 sandbox_sign_in_needs_variable | names git.example.com/octo/alpha and /path/to/a",
+        "409 sandbox_folder_refused | names git.example.com/octo/alpha and /path/to/a",
+        "502 sandbox_setup_failed | names git.example.com/octo/alpha and /path/to/a | logged: refused: sandbox_setup_failed",
+        "400 path_not_found | git: no directory at /path/to/a",
+        "400 not_a_git_repo | git: not a git repository",
+        "400 bare_repo | git: bare repositories are not supported",
+        "400 no_default_branch | git: could not determine the default branch",
+        "409 branch_exists | git: branch already exists: intent/a",
+        "500 git_error | git: no local branch of that name | logged: git failed: git_error",
+        "409 worktree_exists | git: the worktree folder /path/to/a is already in use",
+        "500 git_error | git: git command failed: made up | logged: git failed: git_error",
+        "500 git_error | git: git failed (exit status 1) | logged: git failed: git_error",
+        "500 git_error | git: a name passed to git must not start with - | logged: git failed: git_error",
+        "500 git_error | git: git did not finish in time | logged: git failed: git_error",
+        "400 git_not_installed | git: not installed (the git program could not be started)",
+        "400 git_identity_missing | git: no name and email to commit with: set user.name and user.email",
+        "409 folder_not_empty | git: a new repository needs an empty folder, and /path/to/a is not one",
+        "400 not_repo_root | git: the folder is inside a git repository, not its root",
+        "500 git_error | git: made up | logged: git failed: git_error",
+        "500 git_error | git: the commit's files are not all in the repository, and none may be fetched | logged: git failed: git_error",
+        "500 git_error | git: git could run a hook on the files of the checkout | logged: git failed: git_error",
+    ];
+
+    #[test]
+    fn a_repository_error_is_answered_as_before() {
+        let routes: Vec<String> = every_repository_error()
+            .into_iter()
+            .map(|error| answer_line(answered(ServiceError::from(error))))
+            .collect();
+        assert_eq!(routes, REPOSITORY_ANSWERS);
+    }
+
     /// How many variants `GitError` has; [`git_ordinal`] numbers them.
     const GIT_ERRORS: usize = 18;
 
