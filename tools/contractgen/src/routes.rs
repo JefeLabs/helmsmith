@@ -457,9 +457,46 @@ fn skip_attributes(bare: &[u8], mut at: usize) -> usize {
     }
 }
 
-/// Where the item that starts at `start` ends: after its first `;` outside
-/// brackets, or after the `}` that closes its first `{`.
+/// The words an item starts with (after its visibility): a module, a
+/// function, a `use`, a type, an impl and so on. Its braces are its own.
+const ITEM_KEYWORDS: [&str; 15] = [
+    "async",
+    "const",
+    "enum",
+    "extern",
+    "fn",
+    "impl",
+    "macro_rules",
+    "mod",
+    "static",
+    "struct",
+    "trait",
+    "type",
+    "union",
+    "unsafe",
+    "use",
+];
+
+/// Where what `#[cfg(test)]` stands on, from `start`, ends. An item ends
+/// after its first `;` outside brackets, or after the `}` that closes its
+/// first `{`. Anything else (a field, an argument, a statement, an arm)
+/// ends after a block it starts with, after its first `,` or `;` outside
+/// brackets, or before a closer it did not open: when unsure it takes
+/// less, so no code after it is lost.
 fn item_end(bare: &[u8], start: usize) -> usize {
+    let head = String::from_utf8_lossy(&bare[start..bare.len().min(start + 200)]);
+    let word: String = without_visibility(&head)
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    if ITEM_KEYWORDS.contains(&word.as_str()) {
+        whole_item_end(bare, start)
+    } else {
+        part_end(bare, start)
+    }
+}
+
+fn whole_item_end(bare: &[u8], start: usize) -> usize {
     let mut depth = 0usize;
     for (at, &byte) in bare.iter().enumerate().skip(start) {
         match byte {
@@ -475,19 +512,51 @@ fn item_end(bare: &[u8], start: usize) -> usize {
     bare.len()
 }
 
+fn part_end(bare: &[u8], start: usize) -> usize {
+    if bare.get(start) == Some(&b'{') {
+        return closing(bare, start + 1, b'{', b'}').map_or(bare.len(), |close| close + 1);
+    }
+    let mut depth = 0usize;
+    for (at, &byte) in bare.iter().enumerate().skip(start) {
+        match byte {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' if depth == 0 => return at,
+            b')' | b']' | b'}' => depth -= 1,
+            b',' | b';' if depth == 0 => return at + 1,
+            _ => {}
+        }
+    }
+    bare.len()
+}
+
+/// `text` from its first word on, past a visibility (`pub`, `pub(…)`).
+fn without_visibility(text: &str) -> &str {
+    let rest = text.trim_start();
+    let Some(after) = rest.strip_prefix("pub") else {
+        return rest;
+    };
+    if after.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+        // A name that starts with `pub`.
+        return rest;
+    }
+    let after = after.trim_start();
+    if after.starts_with('(') {
+        return after
+            .find(')')
+            .map_or(after, |close| after[close + 1..].trim_start());
+    }
+    after
+}
+
 /// The module's name when `item` is `mod <name>;` (after a visibility, if
 /// it has one): a module in a file of its own.
 fn module_file(item: &[u8]) -> Option<String> {
     let item = String::from_utf8_lossy(item);
-    let mut rest = item.trim();
-    if let Some(after) = rest.strip_prefix("pub") {
-        rest = after.trim_start();
-        if rest.starts_with('(') {
-            let close = rest.find(')')?;
-            rest = rest[close + 1..].trim_start();
-        }
-    }
-    let name = rest.strip_prefix("mod")?.strip_suffix(';')?.trim();
+    let name = without_visibility(&item)
+        .strip_prefix("mod")?
+        .trim_end()
+        .strip_suffix(';')?
+        .trim();
     let is_name = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
     is_name.then(|| name.to_owned())
 }
@@ -611,6 +680,59 @@ mod tests {
                 &[API]
             ),
             Ok(pairs(&[("/v1/real", "GET")]))
+        );
+    }
+
+    /// `#[cfg(test)]` on a field, an argument or a statement takes only
+    /// that: what follows it is still read.
+    #[test]
+    fn a_test_only_field_argument_or_statement_hides_nothing_after_it() {
+        let field = r#"
+            pub struct State {
+                #[cfg(test)]
+                fail: Arc<AtomicBool>,
+            }
+            pub fn field() -> Router { Router::new().route("/v1/field", get(x)) }
+        "#;
+        let made = r#"
+            pub fn made() -> State {
+                State {
+                    #[cfg(test)]
+                    fail: Arc::default(),
+                }
+            }
+            pub fn made_routes() -> Router { Router::new().route("/v1/made", get(x)) }
+        "#;
+        let argument = r#"
+            pub fn argument(state: S, #[cfg(test)] probe: P) -> Router {
+                Router::new().route("/v1/argument", get(x))
+            }
+        "#;
+        let statement = r#"
+            pub fn statement() -> Router {
+                #[cfg(test)]
+                { probe(); }
+                #[cfg(test)]
+                let _probe = probe();
+                Router::new().route("/v1/statement", get(x))
+            }
+        "#;
+        assert_eq!(
+            read(
+                &[
+                    ("crates/server/src/api/field.rs", field),
+                    ("crates/server/src/api/made.rs", made),
+                    ("crates/server/src/api/argument.rs", argument),
+                    ("crates/server/src/api/statement.rs", statement),
+                ],
+                &[API]
+            ),
+            Ok(pairs(&[
+                ("/v1/argument", "GET"),
+                ("/v1/field", "GET"),
+                ("/v1/made", "GET"),
+                ("/v1/statement", "GET"),
+            ]))
         );
     }
 
