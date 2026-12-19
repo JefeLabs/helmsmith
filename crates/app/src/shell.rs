@@ -838,6 +838,7 @@ impl Shell {
         };
         register_all(&mut registry, &services, parts, cx);
         services.install_runtime_info(registry.runtime_info_parts());
+        services.slots.install(registry.slot_fillers());
         let settings = cx.new(|cx| {
             SettingsPane::new(
                 services.clone(),

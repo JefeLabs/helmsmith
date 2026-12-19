@@ -38,7 +38,7 @@ use crate::model::{Action, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;
 use crate::plugins_model::lists_plugins;
 use crate::registry::{
-    ActionRoutes, EventBatch, EventRoutes, EventSubscriber, FeatureRoutes, RuntimeInfoPart,
+    ActionRoutes, EventBatch, EventRoutes, EventSubscriber, FeatureRoutes, RuntimeInfoPart, Slots,
 };
 use crate::theme_adapter::{apply_framework_theme, native_theme_for};
 use crate::tools_vm::{placement, Placement};
@@ -1766,6 +1766,9 @@ pub struct ShellServices {
     /// The features' parts of a runtime's info area, as registered; none
     /// until the shell installs them.
     pub(crate) runtime_info_parts: Rc<RefCell<Vec<RuntimeInfoPart>>>,
+    /// What the features put in each other's views' slots; none until the
+    /// shell installs them.
+    pub(crate) slots: Slots,
 }
 
 impl ShellServices {

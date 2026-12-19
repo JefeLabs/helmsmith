@@ -42,8 +42,17 @@ pub struct WatchId(pub &'static str);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SlotId(pub &'static str);
 
-/// The alerts view's buttons, sheets and follow-up lines for an alert.
+/// An open alert's buttons in the alerts view, after its Mute, in the same
+/// row that wraps.
 pub const ALERT_ACTIONS: SlotId = SlotId("alert_actions");
+/// An open alert's lines in the alerts view, under its facts and over the
+/// line that says it is muted.
+pub const ALERT_LINES: SlotId = SlotId("alert_lines");
+/// A monitor's buttons in the alerts view, after its `Turn on` or `Turn off`.
+pub const MONITOR_ACTIONS: SlotId = SlotId("monitor_actions");
+/// A monitor's lines in the alerts view, under its notes and over its
+/// buttons.
+pub const MONITOR_LINES: SlotId = SlotId("monitor_lines");
 /// A record pane's buttons and sheets.
 pub const RECORD_PANE_ACTIONS: SlotId = SlotId("record_pane_actions");
 /// A record pane's "Clone to …".
@@ -311,9 +320,57 @@ pub type OpenIntent = Box<dyn Fn(IntentId, &mut Window, &mut App)>;
 /// with the native theme when there is one.
 pub type AgentToolButtons = Box<dyn Fn(Option<&NativeTheme>, &App) -> Vec<AgentToolButton>>;
 
-/// What a feature puts in a slot for the place [`SlotContext`] describes, or
-/// `None` when it has nothing to add there.
-pub type SlotFiller = Box<dyn Fn(&SlotContext, &mut Window, &mut App) -> Option<AnyElement>>;
+/// What a feature puts in a slot for the place [`SlotContext`] describes:
+/// elements drawn side by side with what the slot's view draws there, in
+/// their order; none when it has nothing to add.
+pub type SlotFiller = Box<dyn Fn(&SlotContext, &mut Window, &mut App) -> Vec<AnyElement>>;
+
+/// Every slot's fillers, in registration order.
+pub type SlotFillers = HashMap<SlotId, Vec<Rc<SlotFiller>>>;
+
+/// The slots' fillers as the shell installs them in its services, for the
+/// views that offer slots to draw: none until [`Slots::install`].
+#[derive(Clone, Default)]
+pub struct Slots {
+    installed: Rc<RefCell<Option<Rc<SlotFillers>>>>,
+}
+
+impl Slots {
+    /// Installs `fillers`, what the features registered.
+    pub fn install(&self, fillers: SlotFillers) {
+        *self.installed.borrow_mut() = Some(Rc::new(fillers));
+    }
+
+    /// What the fillers of `slot` put there for `context`, in registration
+    /// order. Before the shell installs the slots it is a mistake, logged
+    /// as an error (and a failure in a debug build), and draws nothing.
+    pub fn render(
+        &self,
+        slot: SlotId,
+        context: &SlotContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        let Some(fillers) = self.installed.borrow().clone() else {
+            tracing::error!(
+                slot = slot.0,
+                "a slot was drawn before the shell installed the slots"
+            );
+            debug_assert!(
+                false,
+                "a slot was drawn before the shell installed the slots"
+            );
+            return Vec::new();
+        };
+        fillers
+            .get(&slot)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|filler| filler(context, window, cx))
+            .collect()
+    }
+}
 
 /// A feature that follows the daemon's events: `apply` is handed each event
 /// the shell takes, in the order they came, and takes in those of its kinds
@@ -461,6 +518,8 @@ impl FeatureRoutes {
 pub struct SlotContext {
     pub record: Option<RecordRef>,
     pub alert: Option<AlertId>,
+    /// A monitor's id.
+    pub monitor: Option<String>,
     pub intent: Option<IntentId>,
     pub agent: Option<AgentId>,
 }
@@ -561,7 +620,7 @@ pub struct Registry {
     right_tool_view: Option<RightToolView>,
     open_intent: Option<OpenIntent>,
     agent_tool_buttons: Option<AgentToolButtons>,
-    slots: HashMap<SlotId, Vec<SlotFiller>>,
+    slots: SlotFillers,
     events: Vec<Rc<EventSubscriber>>,
     actions: ActionRoutes,
     runtime_info: Vec<RuntimeInfoPart>,
@@ -738,7 +797,12 @@ impl Registry {
 
     /// Adds `filler` after the fillers of `slot` so far.
     pub fn fill_slot(&mut self, slot: SlotId, filler: SlotFiller) {
-        self.slots.entry(slot).or_default().push(filler);
+        self.slots.entry(slot).or_default().push(Rc::new(filler));
+    }
+
+    /// Every slot's fillers, for [`Slots::install`].
+    pub fn slot_fillers(&self) -> SlotFillers {
+        self.slots.clone()
     }
 
     /// Adds `subscriber` after those the daemon's events are handed to so
@@ -788,7 +852,7 @@ impl Registry {
 
     /// The fillers of `slot`, in registration order: none when no feature
     /// fills it.
-    pub fn slot(&self, slot: SlotId) -> &[SlotFiller] {
+    pub fn slot(&self, slot: SlotId) -> &[Rc<SlotFiller>] {
         self.slots.get(&slot).map_or(&[], Vec::as_slice)
     }
 
@@ -803,7 +867,7 @@ impl Registry {
     ) -> Vec<AnyElement> {
         self.slot(slot)
             .iter()
-            .filter_map(|filler| filler(context, window, cx))
+            .flat_map(|filler| filler(context, window, cx))
             .collect()
     }
 

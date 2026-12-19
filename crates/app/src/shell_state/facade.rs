@@ -35,6 +35,7 @@ use crate::link::{
 use crate::model::{Action, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;
 use crate::register::{chats_state, feature_states, FeatureStates};
+use crate::registry::Slots;
 use crate::tool_icons::IconCache;
 use crate::tools_vm::{placement, Placement};
 use crate::update::{UpdateState, Updater};
@@ -225,6 +226,7 @@ impl ShellState {
             event_routes: Rc::default(),
             held: Rc::default(),
             runtime_info_parts: Rc::default(),
+            slots: Slots::default(),
         };
 
         let _guard = FacadeGuard::enter(&hooks);

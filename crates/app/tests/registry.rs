@@ -17,7 +17,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::{div, AppContext as _, IntoElement as _, TestAppContext};
 use helmsmith_app::registry::{
     ActionRoute, EventBatch, EventSubscriber, FeatureAction, FeatureId, FeatureRoutes, PaneId,
-    RailEntry, Registry, SettingsEntry, SlotContext, SlotId, ALERT_ACTIONS, RECORD_PANE_ACTIONS,
+    RailEntry, Registry, SettingsEntry, SlotContext, SlotFiller, SlotId, Slots, ALERT_ACTIONS,
+    ALERT_LINES, MONITOR_ACTIONS, MONITOR_LINES, RECORD_PANE_ACTIONS,
 };
 use helmsmith_protocol::event::{Event, EventKind};
 
@@ -80,9 +81,9 @@ fn the_registry_keeps_entries_in_registration_order() {
 #[test]
 fn a_slot_keeps_its_fillers_in_registration_order() {
     let mut registry = Registry::default();
-    registry.fill_slot(ALERT_ACTIONS, Box::new(|_, _, _| None));
-    registry.fill_slot(RECORD_PANE_ACTIONS, Box::new(|_, _, _| None));
-    registry.fill_slot(ALERT_ACTIONS, Box::new(|_, _, _| None));
+    registry.fill_slot(ALERT_ACTIONS, Box::new(|_, _, _| Vec::new()));
+    registry.fill_slot(RECORD_PANE_ACTIONS, Box::new(|_, _, _| Vec::new()));
+    registry.fill_slot(ALERT_ACTIONS, Box::new(|_, _, _| Vec::new()));
 
     assert_eq!(registry.slot(ALERT_ACTIONS).len(), 2);
     assert_eq!(registry.slot(RECORD_PANE_ACTIONS).len(), 1);
@@ -95,9 +96,9 @@ fn a_slot_with_no_filler_renders_nothing(cx: &mut TestAppContext) {
     // Another slot's filler, and a filler with nothing to add here.
     registry.fill_slot(
         RECORD_PANE_ACTIONS,
-        Box::new(|_, _, _| Some(div().into_any_element())),
+        Box::new(|_, _, _| vec![div().into_any_element()]),
     );
-    registry.fill_slot(SlotId("nothing-to-add"), Box::new(|_, _, _| None));
+    registry.fill_slot(SlotId("nothing-to-add"), Box::new(|_, _, _| Vec::new()));
     let context = SlotContext::default();
 
     let window = cx.add_empty_window();
@@ -116,6 +117,75 @@ fn a_slot_with_no_filler_renders_nothing(cx: &mut TestAppContext) {
     });
 
     assert_eq!((alert, nothing, record), (0, 0, 1));
+}
+
+/// A filler that notes `name` each time it is asked and adds `n` elements.
+fn noting(called: &Rc<RefCell<Vec<&'static str>>>, name: &'static str, n: usize) -> SlotFiller {
+    let called = called.clone();
+    Box::new(move |_, _, _| {
+        called.borrow_mut().push(name);
+        (0..n).map(|_| div().into_any_element()).collect()
+    })
+}
+
+#[gpui_kit::test]
+fn a_slot_s_fillers_add_their_siblings_in_registration_order(cx: &mut TestAppContext) {
+    let called = Rc::new(RefCell::new(Vec::new()));
+    let mut registry = Registry::default();
+    registry.fill_slot(ALERT_ACTIONS, noting(&called, "first", 2));
+    registry.fill_slot(ALERT_ACTIONS, noting(&called, "second", 1));
+    let context = SlotContext::default();
+
+    let window = cx.add_empty_window();
+    let drawn = window.update(|window, cx| {
+        registry
+            .render_slot(ALERT_ACTIONS, &context, window, cx)
+            .len()
+    });
+
+    assert_eq!(drawn, 3);
+    assert_eq!(*called.borrow(), ["first", "second"]);
+}
+
+#[gpui_kit::test]
+fn installed_slots_draw_what_the_registry_was_filled_with(cx: &mut TestAppContext) {
+    let mut registry = Registry::default();
+    registry.fill_slot(
+        MONITOR_LINES,
+        Box::new(|context, _, _| {
+            (context.monitor.as_deref() == Some("m1"))
+                .then(|| div().into_any_element())
+                .into_iter()
+                .collect()
+        }),
+    );
+    let slots = Slots::default();
+    slots.install(registry.slot_fillers());
+    let of = |monitor: &str| SlotContext {
+        monitor: Some(monitor.to_owned()),
+        ..SlotContext::default()
+    };
+
+    let window = cx.add_empty_window();
+    let drawn = window.update(|window, cx| {
+        [
+            slots.render(MONITOR_LINES, &of("m1"), window, cx).len(),
+            slots.render(MONITOR_LINES, &of("m2"), window, cx).len(),
+            slots.render(ALERT_LINES, &of("m1"), window, cx).len(),
+        ]
+    });
+
+    assert_eq!(drawn, [1, 0, 0]);
+}
+
+#[gpui_kit::test]
+#[should_panic(expected = "a slot was drawn before the shell installed the slots")]
+fn a_slot_drawn_before_the_slots_are_installed_is_a_mistake(cx: &mut TestAppContext) {
+    let slots = Slots::default();
+    let window = cx.add_empty_window();
+    window.update(|window, cx| {
+        slots.render(MONITOR_ACTIONS, &SlotContext::default(), window, cx);
+    });
 }
 
 /// What a feature's route was given, in order.
