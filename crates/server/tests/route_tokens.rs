@@ -9,8 +9,9 @@
 //! would escape the token: after the token's layer in `routes()` (a merge
 //! too), in a route file's `routes()` beside a layer, a nest, a merge or a
 //! fallback of its own, in a `routes()` that is never merged, or anywhere
-//! else in the crate's code (a `.route(`, `.merge(`, `.nest(`, a fallback
-//! or another `Router::` call). A merge of a file with no `pub fn routes(`
+//! else in the crate's code or in that of a feature's crate holding a route
+//! file (a `.route(`, `.merge(`, `.nest(`, a fallback or another `Router::`
+//! call). A merge of a file with no `pub fn routes(`
 //! fails too. The router itself confirms the list: with the token, a
 //! method no route takes is answered 405 with an `Allow` header naming
 //! exactly the methods read for that path, which no handler runs to give.
@@ -330,6 +331,31 @@ const NOT_IN_A_ROUTE_FILE: [&str; 8] = [
     "layer",
 ];
 
+/// The route files `routes()` merges that a feature's crate holds: the
+/// module each is merged as, and the file's path from the repository's
+/// root. Any other is `src/api/<module>.rs` in this crate.
+const FEATURE_ROUTE_FILES: [(&str, &str); 0] = [];
+
+/// The source folders, from the repository's root, of the features'
+/// crates that hold route files: their code is read as this crate's is.
+const FEATURE_SOURCES: [&str; 0] = [];
+
+/// The route file `routes()` merges as `<module>::routes(..)`: its name as
+/// shown, and its path.
+fn route_file(module: &str) -> (String, PathBuf) {
+    match FEATURE_ROUTE_FILES.iter().find(|(name, _)| *name == module) {
+        Some((_, file)) => (
+            (*file).to_owned(),
+            helmsmith_test_support::repo_root().join(file),
+        ),
+        None => {
+            let file = format!("src/api/{module}.rs");
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(&file);
+            (file, path)
+        }
+    }
+}
+
 /// What the route file `.merge(<module>::routes(..))` names at `line` of
 /// `routes()` declares, added to `declared`. Its `pub fn routes(` starts
 /// from `Router::new()`, declares routes (each with its own layer at most)
@@ -354,8 +380,7 @@ fn merged(argument: &str, line: usize, declared: &mut Declared) {
         .unwrap_or_else(|| {
             panic!("src/api/mod.rs:{line}: a merge of `{argument}`: teach this test what it serves")
         });
-    let file = format!("src/api/{module}.rs");
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(&file);
+    let (file, path) = route_file(module);
     let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{file}: {e}"));
     let (code, _) = without_test_modules(&masked(&source));
     declared.merged.insert(path);
@@ -541,12 +566,29 @@ fn routes_are_added_only_in_routes_before_the_token_s_layer() {
     let declared = declared();
     assert!(!declared.routes.is_empty());
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    // Each source folder, by how its files are shown.
+    let mut roots = vec![(
+        "src".to_owned(),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+    )];
+    for folder in FEATURE_SOURCES {
+        roots.push((
+            folder.to_owned(),
+            helmsmith_test_support::repo_root().join(folder),
+        ));
+    }
     let mut files = Vec::new();
-    sources(&root, &mut files);
+    for (shown, root) in &roots {
+        let mut found = Vec::new();
+        sources(root, &mut found);
+        for file in found {
+            let name = file.strip_prefix(root).unwrap().display().to_string();
+            files.push((file, format!("{shown}/{name}")));
+        }
+    }
     let mut test_files = BTreeSet::new();
     let mut checked = Vec::new();
-    for file in &files {
+    for (file, shown) in &files {
         let source = std::fs::read_to_string(file).unwrap();
         let (mut code, modules) = without_test_modules(&masked(&source));
         // A test-only `mod name;` in a crate root or `x/mod.rs` lives beside
@@ -566,36 +608,34 @@ fn routes_are_added_only_in_routes_before_the_token_s_layer() {
         }
         let routed = file.ends_with("src/api/mod.rs") || declared.merged.contains(file);
         if routed {
-            let shown = file.strip_prefix(&root).unwrap().display().to_string();
-            let (from, to) = fn_body(&code, "routes", &format!("src/{shown}"));
+            let (from, to) = fn_body(&code, "routes", shown);
             code.replace_range(from..to, &" ".repeat(to - from));
         }
-        checked.push((file.clone(), code, routed));
+        checked.push((file.clone(), shown, code, routed));
     }
     let mut found = declared.misplaced;
-    for (file, code, routed) in &checked {
+    for (file, shown, code, routed) in &checked {
         if test_files
             .iter()
             .any(|test| file == test || file.starts_with(test))
         {
             continue;
         }
-        let shown = file.strip_prefix(&root).unwrap().display().to_string();
         if let Some(at) = code.find("fn routes(").filter(|_| !routed) {
             // Its routes would be served by nothing, or by a router that
             // never passes the token's layer.
             found.push(format!(
-                "src/{shown}:{}: `fn routes(` that routes() in src/api/mod.rs does not merge",
+                "{shown}:{}: `fn routes(` that routes() in src/api/mod.rs does not merge",
                 line_of(code, at)
             ));
         }
         for name in ROUTING_CALLS {
             for at in calls_of(code, 0, code.len(), name) {
-                found.push(format!("src/{shown}:{}: `.{name}(`", line_of(code, at)));
+                found.push(format!("{shown}:{}: `.{name}(`", line_of(code, at)));
             }
         }
         for (at, _) in code.match_indices("Router::") {
-            found.push(format!("src/{shown}:{}: `Router::`", line_of(code, at)));
+            found.push(format!("{shown}:{}: `Router::`", line_of(code, at)));
         }
     }
     assert!(
