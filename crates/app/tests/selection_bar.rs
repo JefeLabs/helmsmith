@@ -20,6 +20,7 @@ use std::rc::Rc;
 
 use chrono::DateTime;
 use common::action_runs::{batch_id, failed, in_batch, local_command, proposed, run_id};
+use common::panes::tool_view as shown_tool_view;
 use common::tools::{
     github_with_actions, item, needs_auth, page, with_state, work_status, FakeTools, RunCall,
 };
@@ -203,7 +204,7 @@ fn shown(
     with_window(cx, opened.window, |window, _| window.activate_window());
     let view = opened
         .shell
-        .read_with(cx, |shell, cx| shell.tool_view(tool, cx))
+        .read_with(cx, |shell, cx| shown_tool_view(shell, tool, cx))
         .expect("the tool's view is alive");
     (opened, view)
 }
@@ -330,7 +331,7 @@ fn marks_are_offered_only_where_an_action_takes_a_selection(cx: &mut TestAppCont
     // Space on the selected child row marks nothing.
     let view = opened
         .shell
-        .read_with(cx, |shell, cx| shell.tool_view("github:repos", cx))
+        .read_with(cx, |shell, cx| shown_tool_view(shell, "github:repos", cx))
         .expect("the tool's view is alive");
     click(cx, window, "table-cell-1:1");
     tab_to_table(cx, window, &view);

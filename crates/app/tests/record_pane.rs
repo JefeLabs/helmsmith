@@ -38,6 +38,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use common::intents::{intent, model_with};
+use common::panes::tool_view as shown_tool_view;
 use common::tools::{
     github_status, item, page, right_tool_status, with_state, FakeTools, ToolCall,
 };
@@ -189,7 +190,7 @@ fn open_tool(cx: &mut TestAppContext, opened: &Opened, id: &str) -> Entity<ToolV
     click(cx, opened.window, tool_button_id(id));
     opened
         .shell
-        .read_with(cx, |shell, cx| shell.tool_view(id, cx))
+        .read_with(cx, |shell, cx| shown_tool_view(shell, id, cx))
         .expect("the tool's view is alive")
 }
 

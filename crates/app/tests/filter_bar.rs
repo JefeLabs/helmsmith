@@ -20,6 +20,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use chrono::DateTime;
+use common::panes::tool_view as shown_tool_view;
 use common::tools::{github_status, item, page, FakeTools, ToolCall};
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
@@ -183,7 +184,7 @@ fn load(cx: &mut TestAppContext, opened: &Opened, plugins: Vec<PluginStatus>) {
 fn tool_view(cx: &mut TestAppContext, opened: &Opened, id: &str) -> Option<Entity<ToolView>> {
     opened
         .shell
-        .read_with(cx, |shell, cx| shell.tool_view(id, cx))
+        .read_with(cx, |shell, cx| shown_tool_view(shell, id, cx))
 }
 
 /// A connected shell with `status` loaded and the tool `id` open, its first

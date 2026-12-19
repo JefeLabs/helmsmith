@@ -26,6 +26,7 @@ use chrono::{DateTime, Utc};
 use common::feedback::{act, capture_now, FeedbackSetup};
 use common::feedback_submit::{outcome_with_issue, targets, FakeFeedback};
 use common::intents::{intent, model_with, FakeIntents, IntentCall};
+use common::panes::tool_view as shown_tool_view;
 use common::remote::{FakeRemote, READY_PATIENCE};
 use common::root::{
     engine_on, no_remote, offline_shells, offline_shells_asked, offline_shells_with_sign_ins,
@@ -1323,7 +1324,7 @@ fn open_issues(
     frame(cx, window);
     click(cx, window, tool_button_id("github:issues"));
     current_shell(cx, root)
-        .read_with(cx, |shell, cx| shell.tool_view("github:issues", cx))
+        .read_with(cx, |shell, cx| shown_tool_view(shell, "github:issues", cx))
         .expect("the Issues view")
 }
 

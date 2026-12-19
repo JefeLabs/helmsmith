@@ -37,6 +37,7 @@ use common::action_runs::{
     approved, at, batch_id, conflict_awaiting, event, failed, local_command, proposed, run_id,
     running,
 };
+use common::panes::tool_view as shown_tool_view;
 use common::tools::{item, page, work_status, FakeTools};
 use common::ui::{open_shell_options, scroll_changes_to_a_row};
 use gpui_kit::base::Root;
@@ -454,7 +455,7 @@ fn the_log_holds_nothing_of_a_run_but_its_ids_and_state(cx: &mut TestAppContext)
     tools.answer_items(Ok(page(efforts, None)));
     frame(cx, window);
     let table = shell
-        .read_with(cx, |shell, cx| shell.tool_view("work:efforts", cx))
+        .read_with(cx, |shell, cx| shown_tool_view(shell, "work:efforts", cx))
         .expect("the tool's view is alive")
         .read_with(cx, |view, _| view.table().clone());
     for row in 0..50 {

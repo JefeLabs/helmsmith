@@ -26,6 +26,7 @@ use common::monitors::{alert_id, FakeMonitors};
 use common::operations::{
     call, caps, issue_alert, issue_monitor, operation, preview, FakeOperations, OpCommand,
 };
+use common::panes::tool_view as shown_tool_view;
 use common::tools::{github_status, github_with_actions, item, page, FakeTools};
 use common::ui::{fake_connection, open_shell_options};
 use gpui_kit::base::Root;
@@ -321,7 +322,7 @@ fn shown_with(
     with_window(cx, opened.window, |window, _| window.activate_window());
     let view = opened
         .shell
-        .read_with(cx, |shell, cx| shell.tool_view(TOOL, cx))
+        .read_with(cx, |shell, cx| shown_tool_view(shell, TOOL, cx))
         .unwrap_or_else(|| panic!("the tool's view is not alive"));
     (opened, view)
 }

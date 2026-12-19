@@ -20,6 +20,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use common::panes::tool_view as shown_tool_view;
 use common::tools::{
     github_status, github_with_actions, item, page, right_tool_status, with_state, FakeTools,
     ToolCall,
@@ -170,7 +171,7 @@ fn event(cx: &mut TestAppContext, opened: &Opened, seq: u64, kind: EventKind) {
 fn tool_view(cx: &mut TestAppContext, opened: &Opened, id: &str) -> Option<Entity<ToolView>> {
     opened
         .shell
-        .read_with(cx, |shell, cx| shell.tool_view(id, cx))
+        .read_with(cx, |shell, cx| shown_tool_view(shell, id, cx))
 }
 
 /// Clicks the tool `id` on the rail; its view.
@@ -886,7 +887,7 @@ fn offline_a_table_asks_nothing_and_says_it_is_loading(cx: &mut TestAppContext) 
         Some("Loading…")
     );
     assert!(shell
-        .read_with(cx, |shell, cx| shell.tool_view("github:issues", cx))
+        .read_with(cx, |shell, cx| shown_tool_view(shell, "github:issues", cx))
         .is_some());
 }
 
@@ -1868,9 +1869,10 @@ fn a_role_given_keeps_the_chips_the_selection_and_the_marks(cx: &mut TestAppCont
         .role = Some("labels".into());
     dispatch(cx, &opened, fields_read(vec![read]));
     assert_eq!(
-        opened.shell.read_with(cx, |s, cx| s
-            .tool_view("github:issues", cx)
-            .map(|v| v.entity_id())),
+        opened
+            .shell
+            .read_with(cx, |s, cx| shown_tool_view(s, "github:issues", cx)
+                .map(|v| v.entity_id())),
         Some(view.entity_id())
     );
     assert_eq!(
@@ -1945,9 +1947,10 @@ fn a_chip_on_a_field_no_longer_filterable_goes(cx: &mut TestAppContext) {
         )]),
     );
     assert_eq!(
-        opened.shell.read_with(cx, |s, cx| s
-            .tool_view("github:issues", cx)
-            .map(|v| v.entity_id())),
+        opened
+            .shell
+            .read_with(cx, |s, cx| shown_tool_view(s, "github:issues", cx)
+                .map(|v| v.entity_id())),
         Some(view.entity_id()),
         "the same view"
     );

@@ -3,7 +3,7 @@
 //! here recovers its feature's view, and fails the test when the shell has
 //! no such pane.
 
-use gpui_kit::Entity;
+use gpui_kit::{App, Entity};
 use helmsmith_app::registry::WatchId;
 use helmsmith_app::shell::{Shell, AGENTS_PANE, ALERTS_WATCH, OPERATIONS_WATCH};
 use helmsmith_app::views::agents::AgentsPane;
@@ -11,6 +11,7 @@ use helmsmith_app::views::alerts_watch::AlertsWatch;
 use helmsmith_app::views::intents::IntentsPane;
 use helmsmith_app::views::operations_watch::OperationsWatch;
 use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::views::tool_view::ToolView;
 
 /// The view of `shell`'s pane `id`, as a `V`.
 fn pane<V: 'static>(shell: &Shell, id: helmsmith_app::registry::PaneId, what: &str) -> Entity<V> {
@@ -29,6 +30,16 @@ pub fn agents_pane(shell: &Shell) -> Entity<AgentsPane> {
 /// The Intents pane of the right dock.
 pub fn intents_pane(shell: &Shell) -> Entity<IntentsPane> {
     pane(shell, RailEntry::Intents.pane(), "intents")
+}
+
+/// The view of the tool `id`, in the bottom pane or the right dock, while
+/// the shell keeps one; a view the shell keeps that is not the plugins'
+/// tool view fails the test.
+pub fn tool_view(shell: &Shell, id: &str, cx: &App) -> Option<Entity<ToolView>> {
+    shell.tool_pane(id, cx).map(|view| {
+        view.downcast::<ToolView>()
+            .unwrap_or_else(|_| panic!("the tool's view is not the tool view"))
+    })
 }
 
 /// The entity of `shell`'s watch `id`, as a `W`.

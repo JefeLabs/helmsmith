@@ -19,6 +19,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use common::panes::tool_view as shown_tool_view;
 use common::tools::{
     auth_rejected, github_status, item, needs_auth, page, right_tool_status, with_state, FakeTools,
     ToolCall, AUTH_REJECTED_ERROR,
@@ -893,7 +894,7 @@ fn relist(cx: &mut TestAppContext, opened: &Opened, tools: Vec<ToolInfo>) {
 
 fn kept_view(cx: &mut TestAppContext, shell: &Entity<Shell>, id: &str) -> Option<EntityId> {
     shell.read_with(cx, |shell, cx| {
-        shell.tool_view(id, cx).map(|view| view.entity_id())
+        shown_tool_view(shell, id, cx).map(|view| view.entity_id())
     })
 }
 
