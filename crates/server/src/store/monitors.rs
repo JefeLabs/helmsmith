@@ -16,6 +16,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use helmsmith_protocol::ids::AlertId;
 use helmsmith_protocol::monitor::{Alert, AlertState, MonitorState, NewMonitor};
@@ -218,7 +219,9 @@ pub struct Purged {
     pub monitors: u64,
 }
 
-impl Store {
+/// The store's monitors, their state and their alerts.
+#[async_trait]
+pub trait MonitorRows {
     /// Stores a person's monitor.
     ///
     /// # Errors
@@ -226,7 +229,199 @@ impl Store {
     /// [`StoreError::Sqlx`] on a database failure (a monitor with this id is
     /// stored already, for one), [`StoreError::MonitorOverBound`], naming the
     /// member, for a value over its bound.
-    pub async fn insert_user_monitor(&self, m: &StoredMonitor) -> Result<(), StoreError> {
+    async fn insert_user_monitor(&self, m: &StoredMonitor) -> Result<(), StoreError>;
+
+    /// Replaces a person's monitor's spec and `updated_at`; `false` when no
+    /// such monitor.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::MonitorOverBound`],
+    /// naming the member, for a value over its bound.
+    async fn update_user_monitor(&self, m: &StoredMonitor) -> Result<bool, StoreError>;
+
+    /// The person's monitor stored as `id`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`]
+    /// for a row it cannot read.
+    async fn user_monitor(&self, id: &str) -> Result<Option<StoredMonitor>, StoreError>;
+
+    /// Every person's monitor, by `created_at`, then id. One whose row cannot
+    /// be read is left out and warned about by its id.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn user_monitors(&self) -> Result<Vec<StoredMonitor>, StoreError>;
+
+    /// Removes the monitor, its state row, its alerts and its follow-up in
+    /// one transaction. `false` when there is no such monitor (nothing is
+    /// then removed).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn delete_user_monitor(&self, id: &str) -> Result<bool, StoreError>;
+
+    /// What the daemon keeps of the monitor `id`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`]
+    /// for a row it cannot read.
+    async fn monitor_row(&self, id: &str) -> Result<Option<MonitorRow>, StoreError>;
+
+    /// Every monitor's row, by id. One that cannot be read is left out and
+    /// warned about by its id.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn monitor_rows(&self) -> Result<Vec<MonitorRow>, StoreError>;
+
+    /// An upsert of every column, `seen_at` included: the service sets
+    /// `row.seen_at = now` on every save (the store has no clock).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::MonitorOverBound`],
+    /// naming the member, for a value over its bound.
+    async fn save_monitor_row(&self, row: &MonitorRow) -> Result<(), StoreError>;
+
+    /// An upsert by `alert.id`. A second live alert (pending or open) for a
+    /// monitor and key is refused by the store's unique index: the error is
+    /// the database's.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure (a second live alert for
+    /// the monitor and key, for one), [`StoreError::MonitorOverBound`],
+    /// naming the member, for a value over its bound,
+    /// [`StoreError::AlertInconsistent`] when a `Recovered` alert is not in
+    /// state `Recovered` with a `recovered_at`, or a pending or open one is
+    /// not in state `Open` without one.
+    async fn save_alert(&self, a: &StoredAlert) -> Result<(), StoreError>;
+
+    /// The alert stored as `id`, pending, open or recovered.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`]
+    /// for a row it cannot read.
+    async fn alert(&self, id: AlertId) -> Result<Option<StoredAlert>, StoreError>;
+
+    /// The pending and open alerts of `monitor_id`, oldest condition first.
+    /// One whose row cannot be read is left out and warned about by its id.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn live_alerts(&self, monitor_id: &str) -> Result<Vec<StoredAlert>, StoreError>;
+
+    /// Open alerts only, over every monitor, for the engine's renotify. One
+    /// whose row cannot be read is left out and warned about by its id.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn open_alerts(&self) -> Result<Vec<StoredAlert>, StoreError>;
+
+    /// Newest first by (`opened_at`, id); pending alerts are never listed.
+    /// `limit` is clamped to 1 to 500. `before` names an alert: an id that
+    /// names none (or a pending one) lists nothing. An alert whose row cannot
+    /// be read is left out and warned about by its id, and the listing reads
+    /// on past it, in the same order, until the page holds `limit` alerts or
+    /// no rows are left, so a page is short only at the end. (A row whose
+    /// place, its `opened_at`, cannot be read ends the page, as the listing
+    /// cannot step past it.)
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn list_alerts(&self, q: &AlertsQuery<'_>) -> Result<Vec<Alert>, StoreError>;
+
+    /// Where the opened alert `id` stands in a listing: its `opened_at` and
+    /// id; `None` when there is no such alert or it was never opened.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn alert_place(&self, id: AlertId) -> Result<Option<(String, String)>, StoreError>;
+
+    /// Removes the alert stored as `id`, if any.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn delete_alert(&self, id: AlertId) -> Result<(), StoreError>;
+
+    /// Recovers every live alert of `monitor_id` at `at` (a pending one is
+    /// deleted); the recovered ones are returned. A live alert whose row
+    /// cannot be read is recovered by its columns, so it no longer holds its
+    /// record's place, and is not returned.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn recover_live_alerts(
+        &self,
+        monitor_id: &str,
+        at: DateTime<Utc>,
+    ) -> Result<Vec<Alert>, StoreError>;
+
+    /// Recovers, by its columns, every live alert of `monitor_id` whose row
+    /// cannot be read (phase `recovered`, `recovered_at` = `at`; its JSON is
+    /// not written), so it no longer holds its record's place; how many. Each
+    /// is warned about by its id. Nothing is written when every row reads.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn settle_unreadable_live_alerts(
+        &self,
+        monitor_id: &str,
+        at: DateTime<Utc>,
+    ) -> Result<u64, StoreError>;
+
+    /// In one transaction: first sets `seen_at = now` on the state row, and
+    /// `updated_at = now` on the follow-up, of every id in `known` that has
+    /// one; then removes recovered alerts recovered before `now - 30 days`,
+    /// then all but the newest 5,000 recovered alerts of each monitor, and
+    /// the state rows, alerts and follow-ups of monitors not in `known` whose
+    /// `seen_at` is before `now - 30 days`; then the follow-ups of monitors
+    /// not in `known` with no state row (a plugin's never turned on) whose
+    /// `updated_at` is before it. A person's monitor (a row in `monitors`) is
+    /// never purged, even one whose row cannot be read and so is not in
+    /// `known`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn purge_monitors(
+        &self,
+        now: DateTime<Utc>,
+        known: &[String],
+    ) -> Result<Purged, StoreError>;
+
+    /// What `read` makes of each row; a row it cannot read is left out and
+    /// warned about by its id (`kind` names what the row is, for the warning).
+    fn readable<T>(
+        &self,
+        rows: &[SqliteRow],
+        kind: &str,
+        read: impl Fn(&SqliteRow) -> Option<T>,
+    ) -> Vec<T>;
+
+    /// Warns that the row `id` cannot be read and is left out, naming it by
+    /// its id only, once while the store is open.
+    fn warn_unreadable(&self, kind: &str, id: &str);
+}
+
+#[async_trait]
+impl MonitorRows for Store {
+    async fn insert_user_monitor(&self, m: &StoredMonitor) -> Result<(), StoreError> {
         let spec_json = spec_json(&m.spec)?;
         sqlx::query(
             "INSERT INTO monitors (id, spec_json, created_at, updated_at) VALUES (?, ?, ?, ?)",
@@ -240,14 +435,7 @@ impl Store {
         Ok(())
     }
 
-    /// Replaces a person's monitor's spec and `updated_at`; `false` when no
-    /// such monitor.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::MonitorOverBound`],
-    /// naming the member, for a value over its bound.
-    pub async fn update_user_monitor(&self, m: &StoredMonitor) -> Result<bool, StoreError> {
+    async fn update_user_monitor(&self, m: &StoredMonitor) -> Result<bool, StoreError> {
         let spec_json = spec_json(&m.spec)?;
         let done = sqlx::query("UPDATE monitors SET spec_json = ?, updated_at = ? WHERE id = ?")
             .bind(spec_json)
@@ -258,13 +446,7 @@ impl Store {
         Ok(done.rows_affected() > 0)
     }
 
-    /// The person's monitor stored as `id`.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`]
-    /// for a row it cannot read.
-    pub async fn user_monitor(&self, id: &str) -> Result<Option<StoredMonitor>, StoreError> {
+    async fn user_monitor(&self, id: &str) -> Result<Option<StoredMonitor>, StoreError> {
         let row =
             sqlx::query("SELECT id, spec_json, created_at, updated_at FROM monitors WHERE id = ?")
                 .bind(id)
@@ -274,13 +456,7 @@ impl Store {
             .transpose()
     }
 
-    /// Every person's monitor, by `created_at`, then id. One whose row cannot
-    /// be read is left out and warned about by its id.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn user_monitors(&self) -> Result<Vec<StoredMonitor>, StoreError> {
+    async fn user_monitors(&self) -> Result<Vec<StoredMonitor>, StoreError> {
         let rows = sqlx::query(
             "SELECT id, spec_json, created_at, updated_at FROM monitors ORDER BY created_at, id",
         )
@@ -289,14 +465,7 @@ impl Store {
         Ok(self.readable(&rows, "monitor", monitor_of))
     }
 
-    /// Removes the monitor, its state row, its alerts and its follow-up in
-    /// one transaction. `false` when there is no such monitor (nothing is
-    /// then removed).
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn delete_user_monitor(&self, id: &str) -> Result<bool, StoreError> {
+    async fn delete_user_monitor(&self, id: &str) -> Result<bool, StoreError> {
         let mut tx = self.state.begin_write().await?;
         let done = sqlx::query("DELETE FROM monitors WHERE id = ?")
             .bind(id)
@@ -316,13 +485,7 @@ impl Store {
         Ok(true)
     }
 
-    /// What the daemon keeps of the monitor `id`.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`]
-    /// for a row it cannot read.
-    pub async fn monitor_row(&self, id: &str) -> Result<Option<MonitorRow>, StoreError> {
+    async fn monitor_row(&self, id: &str) -> Result<Option<MonitorRow>, StoreError> {
         let row = sqlx::query(select_row!("WHERE monitor_id = ?"))
             .bind(id)
             .fetch_optional(self.state.reader())
@@ -330,27 +493,14 @@ impl Store {
         row.map(|r| row_of(&r).ok_or_else(unreadable)).transpose()
     }
 
-    /// Every monitor's row, by id. One that cannot be read is left out and
-    /// warned about by its id.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn monitor_rows(&self) -> Result<Vec<MonitorRow>, StoreError> {
+    async fn monitor_rows(&self) -> Result<Vec<MonitorRow>, StoreError> {
         let rows = sqlx::query(select_row!("ORDER BY monitor_id"))
             .fetch_all(self.state.reader())
             .await?;
         Ok(self.readable(&rows, "monitor", row_of))
     }
 
-    /// An upsert of every column, `seen_at` included: the service sets
-    /// `row.seen_at = now` on every save (the store has no clock).
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::MonitorOverBound`],
-    /// naming the member, for a value over its bound.
-    pub async fn save_monitor_row(&self, row: &MonitorRow) -> Result<(), StoreError> {
+    async fn save_monitor_row(&self, row: &MonitorRow) -> Result<(), StoreError> {
         if notes_over_bound(&row.notes) {
             return Err(StoreError::MonitorOverBound("notes"));
         }
@@ -382,19 +532,7 @@ impl Store {
         Ok(())
     }
 
-    /// An upsert by `alert.id`. A second live alert (pending or open) for a
-    /// monitor and key is refused by the store's unique index: the error is
-    /// the database's.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure (a second live alert for
-    /// the monitor and key, for one), [`StoreError::MonitorOverBound`],
-    /// naming the member, for a value over its bound,
-    /// [`StoreError::AlertInconsistent`] when a `Recovered` alert is not in
-    /// state `Recovered` with a `recovered_at`, or a pending or open one is
-    /// not in state `Open` without one.
-    pub async fn save_alert(&self, a: &StoredAlert) -> Result<(), StoreError> {
+    async fn save_alert(&self, a: &StoredAlert) -> Result<(), StoreError> {
         if let Some(member) = alert_over_bound(&a.alert) {
             return Err(StoreError::MonitorOverBound(member));
         }
@@ -432,13 +570,7 @@ impl Store {
         Ok(())
     }
 
-    /// The alert stored as `id`, pending, open or recovered.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`]
-    /// for a row it cannot read.
-    pub async fn alert(&self, id: AlertId) -> Result<Option<StoredAlert>, StoreError> {
+    async fn alert(&self, id: AlertId) -> Result<Option<StoredAlert>, StoreError> {
         let row = sqlx::query(select_alert!("WHERE id = ?"))
             .bind(id.to_string())
             .fetch_optional(self.state.reader())
@@ -447,13 +579,7 @@ impl Store {
             .transpose()
     }
 
-    /// The pending and open alerts of `monitor_id`, oldest condition first.
-    /// One whose row cannot be read is left out and warned about by its id.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn live_alerts(&self, monitor_id: &str) -> Result<Vec<StoredAlert>, StoreError> {
+    async fn live_alerts(&self, monitor_id: &str) -> Result<Vec<StoredAlert>, StoreError> {
         let rows = sqlx::query(select_alert!(
             "WHERE monitor_id = ? AND phase IN ('pending', 'open') ORDER BY since, id"
         ))
@@ -463,32 +589,14 @@ impl Store {
         Ok(self.readable(&rows, "alert", stored_alert_of))
     }
 
-    /// Open alerts only, over every monitor, for the engine's renotify. One
-    /// whose row cannot be read is left out and warned about by its id.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn open_alerts(&self) -> Result<Vec<StoredAlert>, StoreError> {
+    async fn open_alerts(&self) -> Result<Vec<StoredAlert>, StoreError> {
         let rows = sqlx::query(select_alert!("WHERE phase = 'open' ORDER BY opened_at, id"))
             .fetch_all(self.state.reader())
             .await?;
         Ok(self.readable(&rows, "alert", stored_alert_of))
     }
 
-    /// Newest first by (`opened_at`, id); pending alerts are never listed.
-    /// `limit` is clamped to 1 to 500. `before` names an alert: an id that
-    /// names none (or a pending one) lists nothing. An alert whose row cannot
-    /// be read is left out and warned about by its id, and the listing reads
-    /// on past it, in the same order, until the page holds `limit` alerts or
-    /// no rows are left, so a page is short only at the end. (A row whose
-    /// place, its `opened_at`, cannot be read ends the page, as the listing
-    /// cannot step past it.)
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn list_alerts(&self, q: &AlertsQuery<'_>) -> Result<Vec<Alert>, StoreError> {
+    async fn list_alerts(&self, q: &AlertsQuery<'_>) -> Result<Vec<Alert>, StoreError> {
         let limit = q.limit.clamp(1, MAX_LIMIT) as usize;
         let mut after = match q.before {
             None => None,
@@ -522,8 +630,6 @@ impl Store {
         }
     }
 
-    /// Where the opened alert `id` stands in a listing: its `opened_at` and
-    /// id; `None` when there is no such alert or it was never opened.
     async fn alert_place(&self, id: AlertId) -> Result<Option<(String, String)>, StoreError> {
         let row =
             sqlx::query("SELECT opened_at, id FROM alerts WHERE id = ? AND opened_at IS NOT NULL")
@@ -533,12 +639,7 @@ impl Store {
         Ok(row.and_then(|r| Some((r.try_get("opened_at").ok()?, r.try_get("id").ok()?))))
     }
 
-    /// Removes the alert stored as `id`, if any.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn delete_alert(&self, id: AlertId) -> Result<(), StoreError> {
+    async fn delete_alert(&self, id: AlertId) -> Result<(), StoreError> {
         sqlx::query("DELETE FROM alerts WHERE id = ?")
             .bind(id.to_string())
             .execute(self.state.writer())
@@ -546,15 +647,7 @@ impl Store {
         Ok(())
     }
 
-    /// Recovers every live alert of `monitor_id` at `at` (a pending one is
-    /// deleted); the recovered ones are returned. A live alert whose row
-    /// cannot be read is recovered by its columns, so it no longer holds its
-    /// record's place, and is not returned.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn recover_live_alerts(
+    async fn recover_live_alerts(
         &self,
         monitor_id: &str,
         at: DateTime<Utc>,
@@ -608,15 +701,7 @@ impl Store {
         Ok(recovered)
     }
 
-    /// Recovers, by its columns, every live alert of `monitor_id` whose row
-    /// cannot be read (phase `recovered`, `recovered_at` = `at`; its JSON is
-    /// not written), so it no longer holds its record's place; how many. Each
-    /// is warned about by its id. Nothing is written when every row reads.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn settle_unreadable_live_alerts(
+    async fn settle_unreadable_live_alerts(
         &self,
         monitor_id: &str,
         at: DateTime<Utc>,
@@ -653,21 +738,7 @@ impl Store {
         Ok(settled)
     }
 
-    /// In one transaction: first sets `seen_at = now` on the state row, and
-    /// `updated_at = now` on the follow-up, of every id in `known` that has
-    /// one; then removes recovered alerts recovered before `now - 30 days`,
-    /// then all but the newest 5,000 recovered alerts of each monitor, and
-    /// the state rows, alerts and follow-ups of monitors not in `known` whose
-    /// `seen_at` is before `now - 30 days`; then the follow-ups of monitors
-    /// not in `known` with no state row (a plugin's never turned on) whose
-    /// `updated_at` is before it. A person's monitor (a row in `monitors`) is
-    /// never purged, even one whose row cannot be read and so is not in
-    /// `known`.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn purge_monitors(
+    async fn purge_monitors(
         &self,
         now: DateTime<Utc>,
         known: &[String],
@@ -739,8 +810,6 @@ impl Store {
         Ok(purged)
     }
 
-    /// What `read` makes of each row; a row it cannot read is left out and
-    /// warned about by its id (`kind` names what the row is, for the warning).
     fn readable<T>(
         &self,
         rows: &[SqliteRow],
@@ -758,8 +827,6 @@ impl Store {
             .collect()
     }
 
-    /// Warns that the row `id` cannot be read and is left out, naming it by
-    /// its id only, once while the store is open.
     fn warn_unreadable(&self, kind: &str, id: &str) {
         if !self
             .unreadable_monitors

@@ -22,6 +22,7 @@ use super::rules::{applies, takes_monitor_target};
 use super::OperationError;
 use crate::monitors::{compare, resolve, MonitorError, MonitorService, ShapeSort, WatchedFilter};
 use crate::plugins::{ItemsRequest, ManagerError, PluginManager};
+use crate::store::monitors::MonitorRows;
 use crate::store::plugins::{ItemsQuery, PluginRows};
 use crate::store::Store;
 

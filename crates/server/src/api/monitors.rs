@@ -15,7 +15,8 @@ use crate::monitors::{
     records_by_shape, MonitorError, MonitorService, ShapeError, ShapeSort, MAX_RECORDS_LIMIT,
 };
 use crate::plugins::{clean_message, PluginManager};
-use crate::store::{AlertsQuery, Store, StoreError};
+use crate::store::monitors::AlertsQuery;
+use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
 
 // ------------------------------------------------- monitors, alerts, records

@@ -29,7 +29,8 @@ use super::{
 };
 use crate::events::EventBus;
 use crate::plugins::WallClock;
-use crate::store::{AlertsQuery, MonitorRow, Phase, Store, StoreError, StoredMonitor};
+use crate::store::monitors::{AlertsQuery, MonitorRow, MonitorRows, Phase, StoredMonitor};
+use crate::store::{Store, StoreError};
 
 /// The most characters of a monitor's label.
 const MAX_LABEL_CHARS: usize = 128;

@@ -29,7 +29,8 @@ use helmsmith_server::plugins::{
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::store::{Store, StoreError, StoredMonitor};
+use helmsmith_server::store::monitors::{MonitorRows, StoredMonitor};
+use helmsmith_server::store::{Store, StoreError};
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;
 use monitors_support::{item, manifest, time};

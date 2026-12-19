@@ -32,8 +32,9 @@ use serde_json::{Number, Value};
 use super::{
     resolve, Resolved, WatchedFilter, MAX_EACH_ALERTS, NO_DATA_INTERVALS, NO_DATA_MIN_SECS,
 };
+use crate::store::monitors::{MonitorRows, Phase, StoredAlert};
 use crate::store::plugins::{ItemsQuery, PluginRows};
-use crate::store::{Phase, Store, StoreError, StoredAlert};
+use crate::store::{Store, StoreError};
 
 /// The most notes an evaluation keeps: seven, then `and <n> more`.
 const MAX_NOTES: usize = 8;
