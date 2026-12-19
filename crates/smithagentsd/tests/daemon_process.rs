@@ -5207,7 +5207,7 @@ fn every_test_has_sandbox_lookup_taken_away() {
 // environment is cleared. Each file that clears one is named here with, in a
 // word, how the four switches still reach a daemon it starts, so that the next
 // one is not missed.
-const KEPT: [(&str, &str); 9] = [
+const KEPT: [(&str, &str); 10] = [
     (
         "crates/server/src/hosts/git_clone_tests.rs",
         "a test's own git under a scratch HOME, no daemon of the build",
@@ -5243,6 +5243,10 @@ const KEPT: [(&str, &str); 9] = [
     (
         "tools/affected/tests/run_end_to_end.rs",
         "the check's binary, git and a stand-in cargo, no daemon",
+    ),
+    (
+        "tools/test-support/src/lib.rs",
+        "its own test binary with a recording cargo, no daemon",
     ),
 ];
 
