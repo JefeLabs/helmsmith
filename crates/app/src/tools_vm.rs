@@ -16,10 +16,13 @@
 //! and name to the first bound and cleans a message to 1 KiB; the app does
 //! not count on it.
 
+use std::collections::HashMap;
+
 use gpui_kit::ElementId;
 use helmsmith_protocol::plugin::{PluginState, ResourceStatus, ToolInfo};
 
-use crate::alert_marks::{alert_marks, level_token, AlertMark};
+use crate::alert_marks::alert_marks;
+use crate::desktop_model::rail::{level_token, AlertMark};
 use crate::monitors::MonitorsModel;
 use crate::plugins_model::PluginsModel;
 use crate::tool_icons::{IconCache, ToolIcon};
@@ -97,7 +100,19 @@ pub fn rail_tools_from_plugins(
     icons: &IconCache,
     shown: &[String],
 ) -> Vec<RailToolVm> {
-    let marks = alert_marks(plugins, monitors);
+    rail_tools(plugins, &alert_marks(plugins, monitors), icons, shown)
+}
+
+/// The tools of `plugins` in its order (the daemon's), each marked by its
+/// plugin's state and by `marks`, its open alerts by tool id; `shown` the
+/// ids whose pane is on screen. A tool listed twice gets one button, the
+/// first.
+pub fn rail_tools(
+    plugins: &PluginsModel,
+    marks: &HashMap<String, AlertMark>,
+    icons: &IconCache,
+    shown: &[String],
+) -> Vec<RailToolVm> {
     let mut seen = std::collections::HashSet::new();
     plugins
         .tools()

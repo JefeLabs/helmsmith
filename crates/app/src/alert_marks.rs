@@ -13,20 +13,14 @@
 
 use std::collections::HashMap;
 
-use helmsmith_protocol::monitor::{Alert, AlertLevel, Monitor, MonitorTarget};
+use helmsmith_protocol::monitor::{Alert, Monitor, MonitorTarget};
 use helmsmith_protocol::plugin::ToolInfo;
 
 use crate::alerts_vm::is_muted;
 pub use crate::alerts_vm::level_token;
+pub use crate::desktop_model::rail::AlertMark;
 use crate::monitors::MonitorsModel;
 use crate::plugins_model::PluginsModel;
-
-/// What a tool's open alerts come to: the worst level among them and how many.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AlertMark {
-    pub level: AlertLevel,
-    pub open: u32,
-}
 
 /// For each tool id the model lists, the worst open alert that is not muted
 /// and how many such alerts are about what the tool shows. A tool no alert is
