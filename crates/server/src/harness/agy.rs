@@ -29,6 +29,7 @@ use super::{
 };
 use crate::child_env::{agent_process_env, set_sandbox_env};
 use crate::paths::{ensure_private_real_dir, write_private_file, Paths};
+use crate::process;
 use crate::secrets::AgentEnv;
 
 /// What the runner's messages and log lines call agy.
@@ -284,7 +285,7 @@ impl AgyHarness {
         })?;
         let (env, on_key) = self.environment(&req.env, snapshot);
         let args = self.turn_args(&req, &log, on_key);
-        let mut cmd = run::command(&self.bin, args, &req.cwd);
+        let mut cmd = process::command(&self.bin, args, &req.cwd);
         // The process gets the very environment the key answer was read from.
         set_sandbox_env(&mut cmd, &env);
         let line = input_line(&req);
@@ -335,7 +336,7 @@ impl AgyHarness {
         })?;
         let (env, on_key) = self.environment(&req.env, snapshot);
         let args = self.structured_args(&req, &log, schema.path(), on_key);
-        let mut cmd = run::command(&self.bin, args, &req.cwd);
+        let mut cmd = process::command(&self.bin, args, &req.cwd);
         set_sandbox_env(&mut cmd, &env);
         let line = message_line(&req.prompt, req.system_prompt_append.as_deref());
         let child = run::spawn(cmd, &req.cwd, WORD).await?;

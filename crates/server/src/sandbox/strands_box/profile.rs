@@ -18,7 +18,7 @@ use tokio::io::AsyncReadExt;
 use super::check::private_folders;
 use super::env::{BoxConfig, BoxEnv};
 use super::runner::{call_box, BoxCall, BoxCallError, BoxOutput, BOX_CALL_FOR};
-use crate::sandbox::record::home_as_tilde;
+use crate::paths::home_as_tilde;
 use crate::sandbox::{could_not_set_up, SandboxCode, SandboxRefusal, SandboxedAgent};
 
 /// Said when the agent's folder is one box would refuse.

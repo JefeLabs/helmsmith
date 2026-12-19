@@ -179,7 +179,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ApiWs {
     }
 }
 
-pub(super) fn query<T: DeserializeOwned>(uri: &Uri) -> Result<T, ApiError> {
+pub(crate) fn query<T: DeserializeOwned>(uri: &Uri) -> Result<T, ApiError> {
     axum::extract::Query::<T>::try_from_uri(uri)
         .map(|q| q.0)
         .map_err(|e| ApiError::bad_request(e.to_string()))

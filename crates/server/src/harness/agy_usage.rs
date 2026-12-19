@@ -17,6 +17,7 @@ use super::agy_parser::refusal_of;
 use super::run::{self, Ended};
 use super::{HarnessError, PlanRunAnswer, Refusal};
 use crate::paths::ensure_private_real_dir;
+use crate::process;
 
 /// How long a plan run may take before it is killed.
 pub const PLAN_RUN_TIMEOUT: Duration = Duration::from_secs(15);
@@ -210,7 +211,7 @@ fn plan_command(
         log.to_string_lossy().into_owned(),
     ];
     line.extend_from_slice(args);
-    let mut cmd = run::command(file, line, &folders.plan);
+    let mut cmd = process::command(file, line, &folders.plan);
     let fixed: Vec<(&str, &str)> = fixed
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))

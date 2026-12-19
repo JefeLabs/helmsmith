@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 use std::io;
 use std::path::Path;
-use std::process::{ExitStatus, Stdio};
+use std::process::ExitStatus;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -254,22 +254,6 @@ fn spawn_stderr_tail(
 /// killed when the guard is dropped.
 async fn give_up(group: &GroupKiller, grace: Duration) {
     group.stop_after(grace).await;
-}
-
-/// `file` with `args` in `cwd`: its stdio piped, killed when dropped, and
-/// leading a process group of its own (so it can be stopped together with
-/// what it started, see [`GroupKiller`]). The caller gives it its
-/// environment.
-pub(crate) fn command(file: &Path, args: Vec<String>, cwd: &Path) -> Command {
-    let mut cmd = Command::new(file);
-    cmd.args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true);
-    cmd
 }
 
 /// Starts `cmd`, which runs in `cwd`. A spawn fails with the same "not
@@ -817,6 +801,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::process::command;
 
     /// Each line, then what the end gives: a parser of the test's own.
     struct Lines;

@@ -15,7 +15,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::ChildStdin;
 
 use crate::child_env::{set_sandbox_env, GroupKiller};
-use crate::harness::run::command;
+use crate::process::command;
 
 /// How much of sbx's stderr is kept; the rest is read and dropped.
 const STDERR_KEPT: u64 = 64 * 1024;

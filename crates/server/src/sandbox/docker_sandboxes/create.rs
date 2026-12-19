@@ -24,8 +24,8 @@ use super::runner::{
 use super::state::{self, AgentFile, OtherFile};
 use crate::engine::container::Identity;
 use crate::git::{HostGit, Unguarded};
+use crate::paths::home_as_tilde;
 use crate::repo_lock::RepoLocks;
-use crate::sandbox::record::home_as_tilde;
 use crate::sandbox::{
     inside_clone, OtherRepo, SandboxCode, SandboxRefusal, SandboxedAgent, SANDBOX_HOME,
 };

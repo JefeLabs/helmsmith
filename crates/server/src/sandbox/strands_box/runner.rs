@@ -13,7 +13,7 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::child_env::{set_sandbox_env, GroupKiller};
-use crate::harness::run::command;
+use crate::process::command;
 
 /// The time a box call other than a turn has.
 pub const BOX_CALL_FOR: Duration = Duration::from_secs(30);

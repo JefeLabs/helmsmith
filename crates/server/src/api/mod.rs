@@ -24,9 +24,7 @@ use axum::{Json, Router};
 use helmsmith_protocol::daemon::{EventsQuery, Health, HostInfo, IdentifyQuery, IdentifyResponse};
 use helmsmith_protocol::plugin::Catalog;
 use hmac::{Hmac, Mac};
-use serde::Deserialize;
 use sha2::Sha256;
-use subtle::ConstantTimeEq;
 use tokio::sync::broadcast::error::RecvError;
 use tower_http::compression::predicate::{NotForContentType, Predicate, SizeAbove};
 use tower_http::compression::CompressionLayer;
@@ -454,7 +452,6 @@ use secrets::*;
 #[allow(unused_imports)]
 use sign_ins::*;
 
-pub use auth::carries_token;
 #[allow(unused_imports)]
 pub(super) use error::*;
 #[cfg(test)]

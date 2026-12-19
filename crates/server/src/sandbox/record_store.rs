@@ -9,8 +9,9 @@ use helmsmith_protocol::sandbox::{record_unreadable, RecordState, RecordSummary,
 use serde_json::Value;
 use tokio::task::JoinHandle;
 
-use super::record::{home_as_tilde, KeptRecord, TurnNotes, MAX_RECORD_ENTRIES};
+use super::record::{KeptRecord, TurnNotes, MAX_RECORD_ENTRIES};
 use super::{RecordEntry, ToolRecord};
+use crate::paths::home_as_tilde;
 use crate::secrets::Masker;
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
