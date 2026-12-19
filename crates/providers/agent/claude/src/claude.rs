@@ -313,7 +313,8 @@ fn config_folder_of(cmd: &Command) -> Option<PathBuf> {
 /// The reader of `req`'s turn, whose command is `cmd`: it knows the turn's
 /// mode wherever the turn runs. On the host it also knows the configuration
 /// folder `cmd` gives the program ([`config_folder_of`]), and whether its
-/// links are made from the set's folder ([`super::TurnCopies::links_from_set`]);
+/// links are made from the set's folder
+/// ([`helmsmith_contracts::agent::TurnCopies::links_from_set`]);
 /// a container's or a sandbox's folder is its own, which the daemon does not
 /// know.
 fn reader_of(req: &TurnRequest, cmd: &Command) -> ClaudeLines {
