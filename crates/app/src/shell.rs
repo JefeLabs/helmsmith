@@ -108,7 +108,7 @@ use crate::tools_vm::{
 };
 use crate::update::{NoUpdater, Updater};
 use crate::view_models::{update_button, LeftPaneMode};
-use crate::views::bottom_pane::{bottom_pane, BottomPane, BottomPaneResize};
+use crate::views::bottom_pane::{bottom_pane, BottomPane, BottomPaneEvent, BottomPaneResize};
 use crate::views::center::{notify_tab_failure, CenterPanel};
 use crate::views::dock_skin::{unpainted_handle, ShellDockSkin, SurfaceOf};
 use crate::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEvent};
@@ -116,7 +116,7 @@ use crate::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RailTool
 use crate::views::settings::SettingsPane;
 use crate::views::status_bar::status_bar;
 use crate::views::title_bar::title_bar;
-use crate::views::tool_view::{ToolPanel, ToolView, ToolViewEvent};
+use crate::views::tool_view::ToolView;
 
 gpui_kit::actions!(
     smithagents_shell,
@@ -487,6 +487,8 @@ pub const ALERTS_PANE: PaneId = PaneId("alerts");
 pub const AGENTS_PANE: PaneId = PaneId("agents");
 /// The right dock's pane of the record a tool's table selected.
 pub const RECORD_PANE: PaneId = PaneId("record");
+/// The right dock's pane of a right-placed plugin tool.
+pub const TOOL_PANE: PaneId = PaneId("tool");
 /// The watch of the runs of plugins' actions.
 pub const RUNS_WATCH: WatchId = WatchId("runs");
 /// The watch of the daemon's monitors and open alerts.
@@ -522,8 +524,7 @@ pub struct Shell {
     /// intents, the agent's tools and the record.
     dock_panes: Vec<(PaneId, DockPane)>,
     /// The right dock's Tool panel, and its panel in the dock's group.
-    tool_panel: Entity<ToolPanel>,
-    tool_panel_id: PanelId,
+    tool_panel_id: Option<PanelId>,
     /// The record pane's panel in the dock's group.
     record_panel_id: Option<PanelId>,
     /// The bottom pane's tool views.
@@ -858,10 +859,12 @@ impl Shell {
                 cx,
             )
         });
-        let tool_panel = cx.new(|cx| ToolPanel::new(services.clone(), cx));
-        let tool_panel_id = PanelId::from(tool_panel.entity_id());
+        made_dock_pane(&registry, TOOL_PANE, &mut dock_panes, window, cx);
+        let tool_panel_id =
+            dock_pane_of(&dock_panes, TOOL_PANE).map(|pane| pane.panel.panel_id(cx));
         made_dock_pane(&registry, RECORD_PANE, &mut dock_panes, window, cx);
-        let bottom_pane = cx.new(|cx| BottomPane::new(services.clone(), cx));
+        let bottom_tool = registry.bottom_tool();
+        let bottom_pane = cx.new(|cx| BottomPane::new(services.clone(), bottom_tool, cx));
         let watches = registry.make_watches(cx);
         let mut bottom_views = Vec::new();
         for id in [CHANGES_PANE, ALERTS_PANE] {
@@ -906,6 +909,7 @@ impl Shell {
             .chain(AgentTool::ALL.map(|tool| RailEntry::Agent(tool).pane()))
             .filter_map(|id| dock_pane_of(&dock_panes, id).map(|pane| pane.panel.clone()))
             .collect::<Vec<_>>();
+        let tool_in_dock = dock_pane_of(&dock_panes, TOOL_PANE).map(|pane| pane.panel.clone());
         let record_in_dock = dock_pane_of(&dock_panes, RECORD_PANE).map(|pane| pane.panel.clone());
         dock.update(cx, |area, cx| {
             let center = DockLayout::tabs().panel_view(panel_handle(center.clone()), cx);
@@ -915,7 +919,9 @@ impl Shell {
             for panel in in_right_dock {
                 right = right.panel_view(panel, cx);
             }
-            right = right.panel_view(panel_handle(tool_panel.clone()), cx);
+            if let Some(panel) = tool_in_dock {
+                right = right.panel_view(panel, cx);
+            }
             if let Some(panel) = record_in_dock {
                 right = right.panel_view(panel, cx);
             }
@@ -1063,8 +1069,8 @@ impl Shell {
             cx.subscribe_in(
                 &bottom_pane,
                 window,
-                |this, _, event: &ToolViewEvent, window, cx| match event {
-                    ToolViewEvent::Close => this.close_bottom_pane(window, cx),
+                |this, _, event: &BottomPaneEvent, window, cx| match event {
+                    BottomPaneEvent::Close => this.close_bottom_pane(window, cx),
                 },
             ),
             // Toggles made by the dock skin itself; the shell's own entry
@@ -1147,7 +1153,6 @@ impl Shell {
             settings,
             workspace_card: None,
             dock_panes,
-            tool_panel,
             tool_panel_id,
             record_panel_id,
             bottom_pane,
@@ -1414,7 +1419,7 @@ impl Shell {
     fn right_pane_has_focus(&self, window: &Window, cx: &App) -> bool {
         let dock = self.dock.read(cx);
         let panels = self.right_panels.iter().map(|(_, panel)| *panel);
-        let others = std::iter::once(self.tool_panel_id).chain(self.record_panel_id);
+        let others = self.tool_panel_id.into_iter().chain(self.record_panel_id);
         panels.chain(others).any(|panel| {
             dock.panel(panel)
                 .is_some_and(|pane| pane.focus_handle(cx).contains_focused(window, cx))
@@ -1624,10 +1629,8 @@ impl Shell {
         let RightView::Tool(id) = self.services.chrome.read(cx).right_view(cx) else {
             return;
         };
-        if self.tool_panel.read(cx).existing(&id).is_none() {
-            let _ = self
-                .tool_panel
-                .update(cx, |panel, cx| panel.view(&id, window, cx));
+        if let Some(show) = self.registry.right_tool() {
+            show(&id, window, cx);
         }
     }
 
@@ -1649,11 +1652,21 @@ impl Shell {
         shown
     }
 
+    /// The view of the tool `id` this shell keeps, in the bottom pane or in
+    /// the right dock's tool pane.
+    pub fn tool_pane(&self, id: &str, cx: &App) -> Option<AnyView> {
+        self.bottom_pane.read(cx).existing(id).or_else(|| {
+            self.registry
+                .right_tool_view()
+                .and_then(|existing| existing(id, cx))
+        })
+    }
+
+    /// [`Shell::tool_pane`] as the plugins' view; kept only until the tests
+    /// take it through their own helper.
     pub fn tool_view(&self, id: &str, cx: &App) -> Option<Entity<ToolView>> {
-        self.bottom_pane
-            .read(cx)
-            .existing(id)
-            .or_else(|| self.tool_panel.read(cx).existing(id))
+        self.tool_pane(id, cx)
+            .and_then(|view| view.downcast::<ToolView>().ok())
     }
 
     fn show_bottom_tool(&mut self, id: &str, window: &mut Window, cx: &mut App) {
@@ -1674,7 +1687,9 @@ impl Shell {
         let view = self
             .bottom_pane
             .update(cx, |pane, cx| pane.view(id, window, cx));
-        view.read(cx).focus_handle(cx).focus(window, cx);
+        if let Some((_, focus)) = view {
+            focus.focus(window, cx);
+        }
         self.notify(cx);
     }
 
@@ -1715,9 +1730,12 @@ impl Shell {
         self.services.chrome.update(cx, |chrome, cx| {
             chrome.set_right_view(RightView::Tool(id.to_owned()), cx)
         });
-        self.tool_panel
-            .update(cx, |panel, cx| panel.view(id, window, cx));
-        let panel = self.tool_panel_id;
+        if let Some(show) = self.registry.right_tool() {
+            show(id, window, cx);
+        }
+        let Some(panel) = self.tool_panel_id else {
+            return;
+        };
         self.dock.update(cx, |area, cx| {
             area.select_panel(panel, window, cx);
             if !area.is_dock_open(DockPlacement::Right) {
@@ -1725,7 +1743,9 @@ impl Shell {
             }
         });
         self.refit_right_dock(window, cx);
-        self.tool_panel.read(cx).focus_handle(cx).focus(window, cx);
+        if let Some(tool) = dock_pane_of(&self.dock_panes, TOOL_PANE) {
+            tool.panel.focus_handle(cx).focus(window, cx);
+        }
     }
 
     fn show_record(&mut self, window: &mut Window, cx: &mut App) {
@@ -2114,6 +2134,8 @@ fn check_callbacks(registry: &Registry) {
             "agent tool buttons",
             registry.agent_tool_buttons().is_none(),
         ),
+        ("bottom tool", registry.bottom_tool().is_none()),
+        ("right tool", registry.right_tool().is_none()),
     ];
     for (callback, _) in missing.iter().filter(|(_, missing)| *missing) {
         tracing::error!(callback, "no callback registered");
@@ -2249,7 +2271,7 @@ impl Render for Shell {
                 .open
                 .then(|| self.shown_bottom_tool(cx))
                 .flatten()
-                .and_then(|id| self.bottom_pane.read(cx).existing(&id).map(Into::into))
+                .and_then(|id| self.bottom_pane.read(cx).existing(&id))
         };
         let rem = window.rem_size();
         let main_row =

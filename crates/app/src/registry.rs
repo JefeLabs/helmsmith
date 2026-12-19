@@ -169,6 +169,27 @@ pub struct BottomView {
     pub on_close: OnClose,
 }
 
+/// A plugin tool's view in the bottom pane: the view, the focus it takes,
+/// its asking to be closed, and whether it still shows its tool as the
+/// plugins list it (a view that does not is dropped).
+pub struct ToolPane {
+    pub view: AnyView,
+    pub focus: FocusHandle,
+    pub on_close: OnClose,
+    pub shows_its_tool: Box<dyn Fn(&App) -> bool>,
+}
+
+/// Makes the bottom pane's view of the tool of the id it is given.
+pub type ToolPaneFactory = Rc<dyn Fn(&str, &mut Window, &mut App) -> ToolPane>;
+
+/// Shows the tool of the id it is given in the right dock's tool pane,
+/// making its view the first time.
+pub type ShowRightTool = Box<dyn Fn(&str, &mut Window, &mut App)>;
+
+/// The right dock's tool pane's view of the tool of the id it is given, if
+/// it keeps one.
+pub type RightToolView = Box<dyn Fn(&str, &App) -> Option<AnyView>>;
+
 /// Makes a view the bottom pane shows; `None` when what it shows is
 /// missing (a mistake the shell reports).
 pub type BottomViewFactory = Box<dyn Fn(&mut Window, &mut App) -> Option<BottomView>>;
@@ -423,6 +444,9 @@ pub struct Registry {
     bottom_views: Vec<(PaneId, BottomViewFactory)>,
     watches: Vec<(WatchId, WatchFactory)>,
     news: Vec<(WatchId, NewsHook)>,
+    bottom_tool: Option<ToolPaneFactory>,
+    right_tool: Option<ShowRightTool>,
+    right_tool_view: Option<RightToolView>,
     open_intent: Option<OpenIntent>,
     agent_tool_buttons: Option<AgentToolButtons>,
     slots: HashMap<SlotId, Vec<SlotFiller>>,
@@ -510,6 +534,34 @@ impl Registry {
         for (_, news) in &self.news {
             news(window, cx);
         }
+    }
+
+    /// Makes `make` what makes the bottom pane's view of a tool.
+    pub fn on_bottom_tool(&mut self, make: ToolPaneFactory) {
+        self.bottom_tool = Some(make);
+    }
+
+    /// What makes the bottom pane's view of a tool, once registered.
+    pub fn bottom_tool(&self) -> Option<ToolPaneFactory> {
+        self.bottom_tool.clone()
+    }
+
+    /// Makes `show` what shows a tool in the right dock's tool pane, and
+    /// `view` what gives that pane's view of a tool.
+    pub fn on_right_tool(&mut self, show: ShowRightTool, view: RightToolView) {
+        self.right_tool = Some(show);
+        self.right_tool_view = Some(view);
+    }
+
+    /// What shows a tool in the right dock's tool pane, once registered.
+    pub fn right_tool(&self) -> Option<&ShowRightTool> {
+        self.right_tool.as_ref()
+    }
+
+    /// What gives the right dock's tool pane's view of a tool, once
+    /// registered.
+    pub fn right_tool_view(&self) -> Option<&RightToolView> {
+        self.right_tool_view.as_ref()
     }
 
     /// Makes `open` what opens an intent in the pane that shows intents.

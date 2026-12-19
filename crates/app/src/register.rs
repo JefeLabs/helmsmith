@@ -27,11 +27,11 @@ use crate::limits_vm::{runtime_info, RuntimeInfoVm};
 use crate::notifier::Notifier;
 use crate::registry::{
     given_lines, BottomView, DockPane, FeatureId, RailBadge, RailEntry, Read, Registry,
-    RuntimeInfoPart, SectionView, SettingsEntry,
+    RuntimeInfoPart, SectionView, SettingsEntry, ToolPane,
 };
 use crate::shell::{
     AGENTS_PANE, ALERTS_PANE, ALERTS_WATCH, CHANGES_PANE, HOSTS_WATCH, OPERATIONS_WATCH,
-    RECORD_PANE, RUNS_WATCH,
+    RECORD_PANE, RUNS_WATCH, TOOL_PANE,
 };
 use crate::shell_state::agents::event_subscriber as agents_events;
 use crate::shell_state::intents::event_subscriber as intents_events;
@@ -39,6 +39,7 @@ use crate::shell_state::plugins::{
     action_routes as plugins_action_routes, event_subscriber as plugins_events,
 };
 use crate::shell_state::ShellServices;
+use crate::tools_vm::{placement, Placement};
 use crate::view_models::SettingsSection;
 use crate::views::action_runs_watch::ActionRunsWatch;
 use crate::views::agent_tools::{
@@ -61,7 +62,7 @@ use crate::views::settings::{
     OperationsSection, ProgramsReads, RepositoriesReads, RepositoriesSection, SandboxGroup,
     SecretsSection, SignInsSection,
 };
-use crate::views::tool_view::ToolViewEvent;
+use crate::views::tool_view::{ToolPanel, ToolView, ToolViewEvent};
 use crate::{programs_vm, sign_ins_vm};
 
 /// What the shell gives the features besides its services: the Settings
@@ -148,6 +149,56 @@ pub fn register_all(
 /// already, then the runs', the alerts' and the hosts'), the order they are
 /// told the plugins' news in (the runs', then the operations'), and the
 /// bottom views two of them feed: Changes and Alerts.
+fn register_tools(registry: &mut Registry, services: &ShellServices) {
+    let panel: Rc<RefCell<Option<WeakEntity<ToolPanel>>>> = Rc::default();
+    let (s, made) = (services.clone(), panel.clone());
+    registry.dock_pane(
+        TOOL_PANE,
+        Box::new(move |_, cx| {
+            let pane = cx.new(|cx| ToolPanel::new(s.clone(), cx));
+            *made.borrow_mut() = Some(pane.downgrade());
+            DockPane::new(pane)
+        }),
+    );
+    let (shown, kept) = (panel.clone(), panel);
+    registry.on_right_tool(
+        Box::new(move |id, window, cx| {
+            let panel = shown.borrow().as_ref().and_then(WeakEntity::upgrade);
+            match panel {
+                Some(panel) => {
+                    panel.update(cx, |panel, cx| panel.view(id, window, cx));
+                }
+                None => tracing::error!("no tool pane to show a tool in"),
+            }
+        }),
+        Box::new(move |id, cx| {
+            let panel = kept.borrow().as_ref().and_then(WeakEntity::upgrade)?;
+            panel.read(cx).existing(id).map(Into::into)
+        }),
+    );
+    let s = services.clone();
+    registry.on_bottom_tool(Rc::new(move |id, window, cx| {
+        let view =
+            cx.new(|cx| ToolView::new(s.clone(), id.to_owned(), Placement::Bottom, window, cx));
+        let BottomView {
+            view: shown,
+            focus,
+            on_close,
+        } = bottom_view(view.clone(), cx);
+        let (plugins, id) = (s.plugins.clone(), id.to_owned());
+        ToolPane {
+            view: shown,
+            focus,
+            on_close,
+            shows_its_tool: Box::new(move |cx| {
+                plugins.read(cx).plugins().tool(&id).is_some_and(|tool| {
+                    placement(tool) == Placement::Bottom && view.read(cx).shows(tool, cx)
+                })
+            }),
+        }
+    }));
+}
+
 fn register_watches(
     registry: &mut Registry,
     services: &ShellServices,
@@ -295,6 +346,7 @@ fn register_panes(registry: &mut Registry, services: &ShellServices) {
         RightDockEntry::Agent(AgentTool::ChangedFiles).pane(),
         Box::new(move |_, cx| DockPane::new(cx.new(|cx| ChangedFilesPanel::new(s.clone(), cx)))),
     );
+    register_tools(registry, services);
     let s = services.clone();
     registry.on_agent_tool_buttons(Box::new(move |native, cx| {
         let accent =
