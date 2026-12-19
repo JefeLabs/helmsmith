@@ -1,9 +1,9 @@
-//! What the shell's model holds of the runs of plugins' actions: the runs
+//! What the plugins' feature holds of the runs of plugins' actions: the runs
 //! of the daemon the shell is connected to, which is the shown runtime's,
 //! as the listings read at connect, a command's answer and the daemon's
 //! `action_run_updated` events give them, and the news of the ones that
-//! ended or whose plan changed. GPUI-free; the
-//! [`ShellModel`](crate::model::ShellModel) drives it.
+//! ended or whose plan changed. GPUI-free; its own actions
+//! ([`ActionRunsAction`]) and the daemon's events drive it.
 //!
 //! Of two copies of a run the one with the later `updated_at` is kept,
 //! whatever order they arrive in; of two with the same `updated_at`, the

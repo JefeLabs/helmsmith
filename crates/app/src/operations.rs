@@ -1,9 +1,9 @@
-//! What the shell's model holds of the prompt-based operations of the daemon
-//! it is connected to, which is the shown runtime's: the operations, the
-//! monitors' follow-ups and the caps' defaults as a read gives them, the
-//! calls a connect's read and the events bring, and the news of the
-//! automatic calls that ended live. GPUI-free; the
-//! [`ShellModel`](crate::model::ShellModel) and the plugins domain each drive one.
+//! What the operations' feature holds of the prompt-based operations of the
+//! daemon the shell is connected to, which is the shown runtime's: the
+//! operations, the monitors' follow-ups and the caps' defaults as a read
+//! gives them, the calls a connect's read and the events bring, and the news
+//! of the automatic calls that ended live. GPUI-free; its own actions
+//! ([`OperationsAction`]) and the daemon's events drive it.
 //!
 //! A list whose read was refused or got no answer is unknown, never empty.
 //! An event marks the lists to be read again

@@ -1,9 +1,10 @@
-//! What the shell's model holds of the monitors and the open alerts of the
-//! daemon it is connected to, which is the shown runtime's: the lists read
-//! at connect (and again after a `monitor_updated`), what a command's answer
-//! says, and what the daemon's `alert_raised`, `alert_recovered` and
-//! `monitor_updated` events say, with the news of the alerts raised live.
-//! GPUI-free; the [`ShellModel`](crate::model::ShellModel) drives it.
+//! What the monitors' feature holds of the monitors and the open alerts of
+//! the daemon the shell is connected to, which is the shown runtime's: the
+//! lists read at connect (and again after a `monitor_updated`), what a
+//! command's answer says, and what the daemon's `alert_raised`,
+//! `alert_recovered` and `monitor_updated` events say, with the news of the
+//! alerts raised live. GPUI-free; its own actions ([`MonitorsAction`]) and
+//! the daemon's events drive it.
 //!
 //! No list is kept from events alone: `monitor_updated` carries no alerts, a
 //! delete is published as a turn off, and a turn off recovers its alerts

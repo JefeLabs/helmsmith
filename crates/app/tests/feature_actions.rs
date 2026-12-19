@@ -129,14 +129,16 @@ fn a_follow_ups_mark_tells_both_states_once_through_the_pump(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn a_mark_tells_the_plugins_domain_once_through_the_facade(cx: &mut TestAppContext) {
     let state = open_connected(cx);
-    assert!(handed(cx, &state, monitors_stale()).plugins);
+    // The facade is told as the link's pump tells it: a first mark changed
+    // the plugins domain.
+    assert_eq!(handed(cx, &state, monitors_stale()), BOTH);
     assert_eq!(
         handed(cx, &state, monitors_stale()),
         NEITHER,
         "already marked"
     );
     handed(cx, &state, operations_read_started(1));
-    assert!(handed(cx, &state, follow_ups_stale()).plugins);
+    assert_eq!(handed(cx, &state, follow_ups_stale()), BOTH);
     assert_eq!(
         handed(cx, &state, follow_ups_stale()),
         NEITHER,

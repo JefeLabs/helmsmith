@@ -1,8 +1,8 @@
-//! What the shell's model holds of the daemon's plugins: each plugin's
+//! What the plugins' feature holds of the daemon's plugins: each plugin's
 //! status and the tools, as the link loads them at connect and the daemon's
 //! events change them, and a data revision for each resource that tells an
-//! open table when to read its records again. GPUI-free; the
-//! [`ShellModel`](crate::model::ShellModel) drives it.
+//! open table when to read its records again. GPUI-free; its own actions
+//! ([`PluginsAction`]) and the daemon's events drive it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
