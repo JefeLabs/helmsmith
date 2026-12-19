@@ -27,6 +27,7 @@ use helmsmith_protocol::sign_ins::SignInsOverview;
 use helmsmith_theme::state::ThemeState;
 
 use crate::action_runs_vm::{changes_button_label, CHANGES_LABEL};
+use crate::alert_marks::alert_marks;
 use crate::alerts_vm::{alerts_button_label, level_token, open_not_muted, ALERTS_LABEL};
 use crate::desktop_model::rail::AgentTool;
 use crate::desktop_model::shell_model::ShellCore;
@@ -824,13 +825,19 @@ fn register_settings(
 }
 
 /// The rail's entries, top to bottom: Settings, Feedback and Intents in the
-/// right dock, then Changes and Alerts in the bottom pane.
+/// right dock, then Changes and Alerts in the bottom pane; and the marks the
+/// monitors' open alerts put on the plugins' tools.
 fn register_rail(registry: &mut Registry, services: &ShellServices) {
     registry.rail(right_dock_entry("shell", RightDockEntry::Settings));
     registry.rail(right_dock_entry("feedback", RightDockEntry::Feedback));
     registry.rail(right_dock_entry("intents", RightDockEntry::Intents));
     registry.rail(changes_entry(services));
     registry.rail(alerts_entry(services));
+    let plugins = services.plugins.clone();
+    registry.on_rail_marks(Box::new(move |cx| {
+        let state = plugins.read(cx);
+        alert_marks(state.plugins(), state.monitors())
+    }));
 }
 
 /// The rail entry of `feature` that shows `entry`'s pane in the right dock,

@@ -106,9 +106,7 @@ use crate::shell_state::{
 };
 use crate::tabs::{PlaceholderHost, DEFAULT_PAGE_ORIGIN};
 use crate::theme_adapter::{region_paint, OsAppearance, Region, SystemAppearanceSource};
-use crate::tools_vm::{
-    placement, rail_tools_from_plugins, tool_button_id, tool_dot_id, Placement, RailToolVm,
-};
+use crate::tools_vm::{placement, rail_tools, tool_button_id, tool_dot_id, Placement, RailToolVm};
 use crate::update::{NoUpdater, Updater};
 use crate::view_models::{update_button, LeftPaneMode};
 use crate::views::bottom_pane::{bottom_pane, BottomPane, BottomPaneEvent, BottomPaneResize};
@@ -2158,6 +2156,7 @@ fn check_callbacks(registry: &Registry) {
         ("bottom tool", registry.bottom_tool().is_none()),
         ("center tabs", registry.center_tabs_of().is_none()),
         ("right tool", registry.right_tool().is_none()),
+        ("rail marks", registry.rail_marks().is_none()),
     ];
     for (callback, _) in missing.iter().filter(|(_, missing)| *missing) {
         tracing::error!(callback, "no callback registered");
@@ -2286,17 +2285,17 @@ impl Render for Shell {
         let native = self.services.appearance.read(cx).shared_native_theme();
         let rail_active = self.rail_active(cx);
         let shown = self.shown_tools(cx);
+        let marks = self
+            .registry
+            .rail_marks()
+            .map(|marks| marks(cx))
+            .unwrap_or_default();
         let tools = {
             let plugins = self.services.plugins.read(cx);
-            rail_tools_from_plugins(
-                plugins.plugins(),
-                plugins.monitors(),
-                plugins.tool_icons(),
-                &shown,
-            )
-            .into_iter()
-            .map(rail_tool)
-            .collect::<Vec<_>>()
+            rail_tools(plugins.plugins(), &marks, plugins.tool_icons(), &shown)
+                .into_iter()
+                .map(rail_tool)
+                .collect::<Vec<_>>()
         };
         // Pure read: BottomPane views are materialized eagerly on show / plugin sync.
         let bottom_view: Option<AnyView> = if bottom.open && changes_shown {

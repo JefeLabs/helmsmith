@@ -21,6 +21,7 @@ use helmsmith_protocol::ids::{AgentId, AlertId, IntentId};
 use helmsmith_protocol::plugin::RecordRef;
 use helmsmith_theme::native::NativeTheme;
 
+use crate::desktop_model::rail::AlertMark;
 use crate::views::rail::AgentToolButton;
 pub use crate::views::tab_layout::TabKindInfo;
 
@@ -319,6 +320,9 @@ pub type OpenIntent = Box<dyn Fn(IntentId, &mut Window, &mut App)>;
 /// The rail's buttons of the active agent's tools, in their order, drawn
 /// with the native theme when there is one.
 pub type AgentToolButtons = Box<dyn Fn(Option<&NativeTheme>, &App) -> Vec<AgentToolButton>>;
+
+/// What the open alerts put on the rail's plugin tools, by tool id.
+pub type RailMarks = Box<dyn Fn(&App) -> HashMap<String, AlertMark>>;
 
 /// What a feature puts in a slot for the place [`SlotContext`] describes:
 /// elements drawn side by side with what the slot's view draws there, in
@@ -633,6 +637,7 @@ pub struct Registry {
     right_tool_view: Option<RightToolView>,
     open_intent: Option<OpenIntent>,
     agent_tool_buttons: Option<AgentToolButtons>,
+    rail_marks: Option<RailMarks>,
     slots: SlotFillers,
     events: Vec<Rc<EventSubscriber>>,
     actions: ActionRoutes,
@@ -806,6 +811,17 @@ impl Registry {
     /// registered.
     pub fn agent_tool_buttons(&self) -> Option<&AgentToolButtons> {
         self.agent_tool_buttons.as_ref()
+    }
+
+    /// Makes `marks` what gives the open alerts' marks on the rail's plugin
+    /// tools.
+    pub fn on_rail_marks(&mut self, marks: RailMarks) {
+        self.rail_marks = Some(marks);
+    }
+
+    /// What gives the rail's plugin tools their alert marks, once registered.
+    pub fn rail_marks(&self) -> Option<&RailMarks> {
+        self.rail_marks.as_ref()
     }
 
     /// Adds `filler` after the fillers of `slot` so far.

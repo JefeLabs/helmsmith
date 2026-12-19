@@ -1,5 +1,5 @@
 //! What the rail and a tool's pane say of the plugins' tools, from the
-//! plugins' model: the rail's entries ([`rail_tools_from_plugins`]), where a tool opens
+//! plugins' model: the rail's entries ([`rail_tools`]), where a tool opens
 //! ([`placement`]), the mark a plugin that is not ready puts on its tools
 //! ([`state_mark`]), the sentences its pane shows ([`plugin_state_text`],
 //! [`sync_error_text`]), and whether its plugin waits for a secret
@@ -21,9 +21,7 @@ use std::collections::HashMap;
 use gpui_kit::ElementId;
 use helmsmith_protocol::plugin::{PluginState, ResourceStatus, ToolInfo};
 
-use crate::alert_marks::alert_marks;
 use crate::desktop_model::rail::{level_token, AlertMark};
-use crate::monitors::MonitorsModel;
 use crate::plugins_model::PluginsModel;
 use crate::tool_icons::{IconCache, ToolIcon};
 
@@ -89,18 +87,6 @@ impl RailToolVm {
         }
         format!("{} ({facts})", self.label)
     }
-}
-
-/// The tools of `plugins` in its order (the daemon's), each marked by its
-/// plugin's state and the open alerts of `monitors`; `shown` the ids whose
-/// pane is on screen. A tool listed twice gets one button, the first.
-pub fn rail_tools_from_plugins(
-    plugins: &PluginsModel,
-    monitors: &MonitorsModel,
-    icons: &IconCache,
-    shown: &[String],
-) -> Vec<RailToolVm> {
-    rail_tools(plugins, &alert_marks(plugins, monitors), icons, shown)
 }
 
 /// The tools of `plugins` in its order (the daemon's), each marked by its
