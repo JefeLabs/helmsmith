@@ -2,7 +2,7 @@
 //! new agent gets a working copy of each repository, read as the daemon reads it, the line
 //! New agent's chooser ends with, and the intent editor's list of its other repositories.
 
-use helmsmith_app::working_copies_vm::{
+use helmsmith_agents_model::working_copies_vm::{
     also_works_in_rows, gets_a_set, meta_row_label, new_agents_get_a_set, still_chosen,
     with_toggled, AlsoWorksInRow, ALSO_WORKS_IN, NEW_AGENTS_GET_A_SET,
 };
