@@ -23,8 +23,7 @@ use helmsmith_protocol::secrets::PointerInput;
 use helmsmith_protocol::sign_ins::{SignInChoice, SignInsOverview};
 use tokio::sync::mpsc;
 
-pub(super) use super::send_read;
-use super::{logged_client_error, programs, DaemonLink, LinkError, LIMITS_READ_TIMEOUT};
+use super::{logged_client_error, programs, send_read, DaemonLink, LinkError, LIMITS_READ_TIMEOUT};
 use crate::model::Action;
 
 pub use crate::sign_ins_vm::AssignStep;

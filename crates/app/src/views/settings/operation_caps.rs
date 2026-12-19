@@ -153,7 +153,9 @@ pub(crate) struct OperationCapsGroup {
 }
 
 impl OperationCapsGroup {
-    /// Made in `SettingsPane::new` with the watch it was given and its window.
+    /// Made with Agent defaults when the app registers Settings' sections
+    /// ([`register_all`](crate::register::register_all)), with the watch of
+    /// the operations and its window.
     pub(crate) fn new(
         services: &ShellServices,
         watch: Entity<OperationsWatch>,

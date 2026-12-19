@@ -96,6 +96,14 @@ const CHANNEL_CAPACITY: usize = 256;
 /// each with this limit too.
 const LIMITS_READ_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// How long after a connect the limits status is first read again: a daemon
+/// that has just started has no CPU figure in its first sample, and has one
+/// in the next, 5 seconds later.
+const LIMITS_FIRST_READ: Duration = Duration::from_secs(5);
+
+/// How often the limits status is read again after that, while connected.
+const LIMITS_READ_EVERY: Duration = Duration::from_secs(15);
+
 /// Reads an overview after a change and sends it as `loaded` makes it, and
 /// marks the overview known (`known`) so the limits ticks stop rereading it.
 /// A read that fails or does not answer in time is logged once at debug, by
@@ -121,14 +129,6 @@ async fn send_read<T>(
         Err(_) => tracing::debug!("the {what} did not come in {limit:?} after a change"),
     }
 }
-
-/// How long after a connect the limits status is first read again: a daemon
-/// that has just started has no CPU figure in its first sample, and has one
-/// in the next, 5 seconds later.
-const LIMITS_FIRST_READ: Duration = Duration::from_secs(5);
-
-/// How often the limits status is read again after that, while connected.
-const LIMITS_READ_EVERY: Duration = Duration::from_secs(15);
 
 /// How long the events stream may bring no frame at all before its
 /// connection counts as dropped: the daemon pings each events socket every
@@ -3117,7 +3117,7 @@ mod tests {
         let known = Arc::new(AtomicBool::new(false));
         // An edit's read succeeds and sends the overview.
         let (tx, mut rx) = mpsc::channel(4);
-        sign_ins::send_read(
+        send_read(
             &tx,
             Duration::from_secs(10),
             "sign-ins overview",
