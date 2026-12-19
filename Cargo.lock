@@ -4004,6 +4004,7 @@ dependencies = [
  "helmsmith-center-host",
  "helmsmith-client",
  "helmsmith-desktop-model",
+ "helmsmith-limits-model",
  "helmsmith-protocol",
  "helmsmith-runtime-ssh",
  "helmsmith-secrets-model",
@@ -4189,6 +4190,15 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "helmsmith-limits-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
 ]
 
 [[package]]

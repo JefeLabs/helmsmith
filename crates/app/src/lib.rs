@@ -36,7 +36,6 @@ pub mod hosts_vm;
 pub mod intent_vm;
 pub mod isolation_vm;
 pub mod layout_store;
-pub mod limits_vm;
 pub mod link;
 pub mod model;
 pub mod monitor_form_vm;
@@ -71,6 +70,7 @@ pub mod working_copies_vm;
 
 pub use helmsmith_desktop_model as desktop_model;
 pub use helmsmith_desktop_model::{check_vm, install_vm, persistence, workspace_vm, workspaces};
+pub use helmsmith_limits_model::limits_vm;
 pub use helmsmith_secrets_model::secrets_vm;
 
 use std::cell::RefCell;

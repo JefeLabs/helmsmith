@@ -17,13 +17,13 @@ use helmsmith_protocol::limits::{
 };
 use helmsmith_protocol::program::{HoldReason, ProgramStatus, ProgramsStatus};
 
-use crate::desktop_model::connection::Connection;
-use crate::desktop_model::runtime_info::{GivenLines, RuntimeInfoLineVm};
-use crate::desktop_model::shell_model::ShellCore;
-use crate::desktop_model::times::age_text;
-use crate::desktop_model::words::capitalized;
+use helmsmith_desktop_model::connection::Connection;
+use helmsmith_desktop_model::runtime_info::{GivenLines, RuntimeInfoLineVm};
+use helmsmith_desktop_model::shell_model::ShellCore;
+use helmsmith_desktop_model::times::age_text;
+use helmsmith_desktop_model::words::capitalized;
 
-pub use crate::desktop_model::times::{at_text, moment_text, LocalZone};
+pub use helmsmith_desktop_model::times::{at_text, moment_text, LocalZone};
 
 // ---- Settings ----------------------------------------------------------------
 
@@ -584,7 +584,7 @@ pub const NO_READINGS_TEXT: &str = "No readings yet.";
 /// status, the sign-in overview or the programs status known. `given` are
 /// the lines the other features give it, read from the same `model` at the
 /// same `now` and in the same `zone`
-/// ([`given_lines`](crate::desktop_model::runtime_info::given_lines)).
+/// ([`given_lines`](helmsmith_desktop_model::runtime_info::given_lines)).
 ///
 /// The hold is, while an intent is Queued, first a program's sign-in hold
 /// (`given`'s: the first program of [`AgentProgram::ALL`] that is held for

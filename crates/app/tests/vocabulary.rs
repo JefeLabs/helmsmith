@@ -143,6 +143,7 @@ fn no_sentence_says_a_workspace_runs_somewhere() {
         "crates/client/src",
         "crates/clients/desktop/model/src",
         "crates/contracts/providers/src",
+        "crates/features/limits/model/src",
         "crates/features/secrets/model/src",
         "crates/host-desktop/src",
         "crates/providers/runtime/ssh/src",
