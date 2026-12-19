@@ -50,7 +50,7 @@ use helmsmith_server::harness::{
 };
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::limits::SystemClock;
-use helmsmith_server::paths::Paths;
+use helmsmith_server::paths::{Paths, UnitKey};
 use helmsmith_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
     WorktreeWork, DOCKER_SANDBOXES_PLUGIN_ID, STRANDS_BOX_PLUGIN_ID,
@@ -74,7 +74,6 @@ use helmsmith_server::service::{
     NOT_FOR_CONTAINER, SANDBOX_SET_COMMIT, SIGN_IN_NEEDS_VARIABLE,
 };
 use helmsmith_server::store::Store;
-use helmsmith_server::store::UnitKey;
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;
 use serde_json::json;

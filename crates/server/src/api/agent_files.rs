@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 use helmsmith_protocol::ids::RepoId;
 
 use crate::git::{ContentGit, CopyRecord, GitError};
-use crate::paths::repo_folder_name;
-use crate::store::{unit_of, CopyRow, UnitKey};
+use crate::paths::{repo_folder_name, UnitKey};
+use crate::store::{unit_of, CopyRow};
 
 /// An agent's folder's routes.
 pub fn routes(state: AgentRoutes) -> Router {

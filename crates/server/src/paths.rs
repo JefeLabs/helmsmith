@@ -4,9 +4,44 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use helmsmith_protocol::agent::Repo;
+use helmsmith_protocol::ids::{IntentId, WorkSessionId};
 
 use crate::harness::TurnSettingsFile;
-use crate::store::UnitKey;
+
+/// A unit of work: an intent, or a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UnitKey {
+    Intent(IntentId),
+    Session(WorkSessionId),
+}
+
+impl UnitKey {
+    /// `intent-<id>` or `session-<id>`, the id with hyphens: the unit's folder name.
+    #[must_use]
+    pub fn folder_name(&self) -> String {
+        match self {
+            UnitKey::Intent(id) => format!("intent-{id}"),
+            UnitKey::Session(id) => format!("session-{id}"),
+        }
+    }
+
+    /// The unit's `intent_id` and `work_session_id` columns in a row of
+    /// `working_copies`: its id in its own column, null in the other.
+    pub(crate) fn columns(self) -> (Option<String>, Option<String>) {
+        match self {
+            UnitKey::Intent(id) => (Some(id.to_string()), None),
+            UnitKey::Session(id) => (None, Some(id.to_string())),
+        }
+    }
+
+    /// The unit's id, as its own column of `working_copies` holds it.
+    pub(crate) fn id(self) -> String {
+        match self {
+            UnitKey::Intent(id) => id.to_string(),
+            UnitKey::Session(id) => id.to_string(),
+        }
+    }
+}
 
 /// A repository folder's last name, "repo" when its path has none.
 pub fn repo_folder_name(path: &Path) -> String {

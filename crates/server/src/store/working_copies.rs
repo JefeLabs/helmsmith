@@ -15,42 +15,7 @@ use super::agents::insert_agent_in;
 use super::repos::repo_from_row;
 use super::{corrupt, opt_ts, parse_id, parse_ts, ts, Store, StoreError};
 use crate::hosts::base_branch_of;
-use crate::paths::repo_folder_name;
-
-/// A unit of work: an intent, or a session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum UnitKey {
-    Intent(IntentId),
-    Session(WorkSessionId),
-}
-
-impl UnitKey {
-    /// `intent-<id>` or `session-<id>`, the id with hyphens: the unit's folder name.
-    #[must_use]
-    pub fn folder_name(&self) -> String {
-        match self {
-            UnitKey::Intent(id) => format!("intent-{id}"),
-            UnitKey::Session(id) => format!("session-{id}"),
-        }
-    }
-
-    /// The unit's `intent_id` and `work_session_id` columns in a row of
-    /// `working_copies`: its id in its own column, null in the other.
-    fn columns(self) -> (Option<String>, Option<String>) {
-        match self {
-            UnitKey::Intent(id) => (Some(id.to_string()), None),
-            UnitKey::Session(id) => (None, Some(id.to_string())),
-        }
-    }
-
-    /// The unit's id, as its own column of `working_copies` holds it.
-    fn id(self) -> String {
-        match self {
-            UnitKey::Intent(id) => id.to_string(),
-            UnitKey::Session(id) => id.to_string(),
-        }
-    }
-}
+use crate::paths::{repo_folder_name, UnitKey};
 
 /// A copy to be stored.
 #[derive(Debug, Clone, PartialEq, Eq)]

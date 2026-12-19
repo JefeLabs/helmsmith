@@ -10,7 +10,7 @@ use helmsmith_protocol::agent::{Agent, AgentCopy, AgentProgram};
 use helmsmith_server::copy_settings::LOCAL_SETTINGS;
 use helmsmith_server::git;
 use helmsmith_server::harness::TurnCopies;
-use helmsmith_server::store::UnitKey;
+use helmsmith_server::paths::UnitKey;
 
 use common::logs::logs;
 use common::scratch_git;

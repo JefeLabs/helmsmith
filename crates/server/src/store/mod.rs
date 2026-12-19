@@ -42,7 +42,7 @@ pub use repos::ReadableRepos;
 pub use sandbox_records::NewSandboxRecord;
 pub(crate) use settings::AGENT_DEFAULTS_KEY;
 pub(crate) use working_copies::unit_of;
-pub use working_copies::{CopyRow, NewCopy, UnitKey};
+pub use working_copies::{CopyRow, NewCopy};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -416,6 +416,8 @@ pub(super) mod tests {
     use helmsmith_protocol::limits::{Limits, TurnUsage};
     use helmsmith_protocol::palette::palette;
     use helmsmith_protocol::sandbox::{SandboxKind, SandboxSettings};
+
+    use crate::paths::UnitKey;
 
     pub(super) fn git(default_branch: &str) -> SourceControl {
         SourceControl::Git {

@@ -19,9 +19,10 @@ use super::set_brief::box_session_append;
 use super::sets::{copies_once_saved, members_of, new_row, CopyPlace, Held, Made, SetPlan};
 use super::{AgentService, CreateAgentOptions, ServiceError};
 use crate::git::{self, BoxLimits, HostGit};
+use crate::paths::UnitKey;
 use crate::sandbox::service::does_not_guard;
 use crate::sandbox::{could_not_set_up, grant_folder, CopyGrant, SandboxCode, SandboxRefusal};
-use crate::store::{NewCopy, UnitKey};
+use crate::store::NewCopy;
 use crate::working_copies::{
     boxed_branch_refused, copy_failed, ref_storage_refused, worktree_config_refused, SetCode,
     UnitKind,

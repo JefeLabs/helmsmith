@@ -19,12 +19,12 @@ use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::harness::HarnessEvent;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
-use helmsmith_server::paths::Paths;
+use helmsmith_server::paths::{Paths, UnitKey};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::service::{
     AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
 };
-use helmsmith_server::store::{NewCopy, Store, StoreError, UnitKey};
+use helmsmith_server::store::{NewCopy, Store, StoreError};
 use helmsmith_server::tasks::TaskScope;
 use tempfile::TempDir;
 use tokio::sync::broadcast;

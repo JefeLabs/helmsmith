@@ -45,7 +45,7 @@ use helmsmith_server::harness::{
 };
 use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig};
 use helmsmith_server::limits::{MachineProbe, ScriptedProbe};
-use helmsmith_server::paths::{repo_folder_name, Paths};
+use helmsmith_server::paths::{repo_folder_name, Paths, UnitKey};
 use helmsmith_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
     DOCKER_SANDBOXES_PLUGIN_ID,
@@ -89,7 +89,7 @@ use helmsmith_server::sandbox::{
 };
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
-use helmsmith_server::store::{NewCopy, Store, UnitKey};
+use helmsmith_server::store::{NewCopy, Store};
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::{claude_fixture, fake_claude, shell_script, FakeSbx, FakeSbxCall};
 use tokio::sync::broadcast;

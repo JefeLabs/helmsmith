@@ -8,7 +8,7 @@ use std::fmt;
 use axum::http::StatusCode;
 use helmsmith_protocol::intent::name_text;
 
-use crate::store::UnitKey;
+use crate::paths::UnitKey;
 
 /// The stable code of a set's refusal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

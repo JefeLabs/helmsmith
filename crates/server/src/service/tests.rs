@@ -25,8 +25,9 @@ use crate::harness::{
     HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest, STDERR_TAIL,
 };
 use crate::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
+use crate::paths::UnitKey;
 use crate::secrets::AgentEnvSource;
-use crate::store::{RunKind, RunUsageRow, UnitKey};
+use crate::store::{RunKind, RunUsageRow};
 use crate::test_log::Log;
 
 mod parts;
@@ -4547,7 +4548,7 @@ fn a_model_s_or_a_thinking_level_s_refusal_is_logged_by_its_code() {
 #[test]
 fn a_set_s_refusal_is_answered_and_logged_by_its_code() {
     use crate::working_copies::{
-        branch_taken, copy_failed, in_the_way, stopping, unusable, UnitKey, UnitKind, Unusable,
+        branch_taken, copy_failed, in_the_way, stopping, unusable, UnitKind, Unusable,
     };
     let unit = UnitKey::Intent(IntentId::new());
     for (refusal, status, code) in [

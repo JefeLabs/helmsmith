@@ -15,7 +15,8 @@ use helmsmith_protocol::intent::{
     Content, Intent, IntentKind, IntentState, IntentVersion, Phase, Seed, SeedSource, VersionAuthor,
 };
 use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
-use helmsmith_server::store::{CopyRow, NewCopy, Store, StoreError, UnitKey};
+use helmsmith_server::paths::UnitKey;
+use helmsmith_server::store::{CopyRow, NewCopy, Store, StoreError};
 
 /// The branch every copy of these tests is on, unless a test says otherwise.
 const BRANCH: &str = "agent/mercury-1a2b3c4d";

@@ -34,12 +34,12 @@ use helmsmith_server::intents::{
     CreateExtras, IntentError, IntentService, IntentServiceConfig, PolishRunner,
 };
 use helmsmith_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
-use helmsmith_server::paths::Paths;
+use helmsmith_server::paths::{Paths, UnitKey};
 use helmsmith_server::polish::MAX_SEED_BYTES;
 use helmsmith_server::programs::ProgramServiceHandle;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::store::{RunKind, Store, UnitKey};
+use helmsmith_server::store::{RunKind, Store};
 use helmsmith_server::tasks::TaskScope;
 use serde_json::{json, Value};
 use tempfile::TempDir;

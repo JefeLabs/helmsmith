@@ -14,7 +14,6 @@ use helmsmith_protocol::ids::{IntentId, RepoId};
 use helmsmith_protocol::intent::name_text;
 use helmsmith_protocol::sandbox::SandboxKind;
 
-pub use crate::store::UnitKey;
 pub use refusal::{
     boxed_branch_refused, boxed_unit_refused, branch_checked_out, branch_taken, copy_failed,
     in_the_way, ref_storage_refused, sandbox_copy_name_refused, sandbox_over_host_copies, stopping,
@@ -238,6 +237,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
+    use crate::paths::UnitKey;
 
     /// A repository with source control at the made-up `path`, added
     /// `minute` minutes into the day.

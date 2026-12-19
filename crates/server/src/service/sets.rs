@@ -19,8 +19,9 @@ use crate::copy_settings::{copy_local_settings, LocalCopy};
 use crate::git::HostGit;
 use crate::hosts::meta::{readable_meta_repo, ReadMeta};
 use crate::hosts::RepositoryError;
+use crate::paths::UnitKey;
 use crate::sandbox::grant_folder;
-use crate::store::{CopyRow, NewCopy, UnitKey};
+use crate::store::{CopyRow, NewCopy};
 use crate::working_copies::{
     boxed_branch_refused, boxed_unit_branch, boxed_unit_refused, branch_checked_out, branch_taken,
     copy_failed, copy_names, in_the_way, intent_members, session_members, stopping, unit_branch,
