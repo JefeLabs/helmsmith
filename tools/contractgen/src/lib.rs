@@ -72,10 +72,10 @@ mod routes;
 const WIRE_SCHEMA_REL: &str = "crates/protocol/wire-schema.json";
 const WIRE_TS_REL: &str = "web/src/generated/wire.ts";
 const WIRE_GOLDEN_REL: &str = "crates/server/tests/fixtures/wire_golden.json";
-/// The route folders: every route of the daemon's API is declared in a
-/// `.rs` file directly in one of them, or in one listed as a file of its
-/// own (a feature's `routes.rs`).
-const ROUTE_DIRS: [&str; 3] = [
+/// The route places: every route of the daemon's API is declared in a `.rs`
+/// file directly in one of these folders, or in one of these files (a
+/// feature's `routes.rs`). Each must exist.
+const ROUTE_PLACES: [&str; 3] = [
     "crates/server/src/api",
     "crates/features/plugins/service/src/routes",
     "crates/features/secrets/service/src/routes.rs",
@@ -377,7 +377,7 @@ fn searched_files(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         .canonicalize()
         .map_err(|e| format!("failed to read {}: {e}", root.display()))?;
     let packages = path_packages(&metadata, &root)?;
-    route_dirs_in_packages(&packages, &ROUTE_DIRS)?;
+    route_dirs_in_packages(&packages, &ROUTE_PLACES)?;
     let mut files = BTreeMap::new();
     for package in &packages {
         collect_rust_files(&root, package, &mut files)?;
@@ -486,7 +486,7 @@ fn collect_rust_files(
 }
 
 fn build_wire_schema(root: &Path) -> Result<String, String> {
-    let routes = routes::routes_of(&searched_files(root)?, &ROUTE_DIRS, &ALLOWED_ROUTE_CALLS)?;
+    let routes = routes::routes_of(&searched_files(root)?, &ROUTE_PLACES, &ALLOWED_ROUTE_CALLS)?;
     let schemas = collect_schemas()?;
 
     let doc = canonicalize(serde_json::json!({
@@ -1221,7 +1221,7 @@ mod tests {
             searched_tests.is_empty(),
             "a crate's integration tests are not searched: {searched_tests:?}"
         );
-        let routes = routes::routes_of(&files, &ROUTE_DIRS, &ALLOWED_ROUTE_CALLS).unwrap();
+        let routes = routes::routes_of(&files, &ROUTE_PLACES, &ALLOWED_ROUTE_CALLS).unwrap();
         assert!(
             routes
                 .iter()
@@ -1304,7 +1304,7 @@ mod tests {
         };
         // Each route place's package but the server's, empty: every route
         // place must lie in a searched package.
-        let features: Vec<&str> = ROUTE_DIRS
+        let features: Vec<&str> = ROUTE_PLACES
             .iter()
             .filter_map(|place| place.split_once("/src").map(|(package, _)| package))
             .filter(|package| *package != "crates/server")
@@ -1364,7 +1364,7 @@ mod tests {
             !paths.iter().any(|path| path.starts_with("other/x")),
             "{paths:?}"
         );
-        let error = routes::routes_of(&files, &ROUTE_DIRS, &[])
+        let error = routes::routes_of(&files, &ROUTE_PLACES, &[])
             .err()
             .unwrap_or_default();
         for refused in [

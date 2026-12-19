@@ -66,6 +66,20 @@ pub(crate) fn routes_of(
     let mut routes = Vec::new();
     let mut refused = BTreeSet::new();
     let mut allowed_and_found = BTreeSet::new();
+    // A place no searched file is, or lies directly in, would read as no
+    // routes at all.
+    for place in route_dirs.iter().map(Path::new) {
+        let found = files
+            .iter()
+            .any(|(path, _)| path == place || path.parent() == Some(place));
+        if !found {
+            refused.insert(format!(
+                "the route place {} does not exist or holds no .rs file: list only places \
+                 that hold the routes",
+                place.display()
+            ));
+        }
+    }
     for (path, code) in &codes {
         if code.whole_file_is_a_test || in_a_test_module(path, &for_tests) {
             continue;
@@ -1175,6 +1189,28 @@ mod tests {
             ),
             "{error}"
         );
+    }
+
+    /// A listed route place that does not exist is an error, never an empty
+    /// read: its routes would be missing from the wire's schema.
+    #[test]
+    fn a_route_place_that_does_not_exist_is_refused() {
+        let error = read(
+            &[("crates/server/src/api/one.rs", ONE)],
+            &[
+                API,
+                "crates/feature/src/routes.rs",
+                "crates/gone/src/routes",
+            ],
+        )
+        .err()
+        .unwrap_or_default();
+        for missing in ["crates/feature/src/routes.rs", "crates/gone/src/routes"] {
+            assert!(
+                error.contains(&format!("the route place {missing} does not exist")),
+                "{error}"
+            );
+        }
     }
 
     #[test]
