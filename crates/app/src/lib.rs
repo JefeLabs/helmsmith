@@ -54,7 +54,6 @@ pub mod record_vm;
 pub mod registry;
 pub mod remote_runner;
 pub mod sandbox_vm;
-pub mod secrets_vm;
 pub mod settings;
 pub mod sheet_vm;
 pub mod shell;
@@ -72,6 +71,7 @@ pub mod working_copies_vm;
 
 pub use helmsmith_desktop_model as desktop_model;
 pub use helmsmith_desktop_model::{check_vm, install_vm, persistence, workspace_vm, workspaces};
+pub use helmsmith_secrets_model::secrets_vm;
 
 use std::cell::RefCell;
 use std::ffi::OsString;

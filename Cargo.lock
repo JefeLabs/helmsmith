@@ -4006,6 +4006,7 @@ dependencies = [
  "helmsmith-desktop-model",
  "helmsmith-protocol",
  "helmsmith-runtime-ssh",
+ "helmsmith-secrets-model",
  "helmsmith-test-support",
  "helmsmith-theme",
  "image",
@@ -4384,6 +4385,15 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+]
+
+[[package]]
+name = "helmsmith-secrets-model"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-client",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
 ]
 
 [[package]]

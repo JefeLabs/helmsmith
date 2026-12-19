@@ -41,13 +41,13 @@ use helmsmith_protocol::secrets::{
     CLAUDE_CODE_SIGN_IN,
 };
 
-use crate::desktop_model::words::{
+use helmsmith_desktop_model::link_types::LinkError;
+use helmsmith_desktop_model::words::{
     git_hosts_line, shown_text, DAEMON_UNREACHABLE_TEXT, FILE_UNREADABLE_TEXT, LINK_STOPPED_TEXT,
     MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS, NOT_CONNECTED_TEXT,
 };
-use crate::link::LinkError;
 
-pub use crate::desktop_model::words::OPEN_SECRETS_LABEL;
+pub use helmsmith_desktop_model::words::OPEN_SECRETS_LABEL;
 
 // ---- Texts ------------------------------------------------------------------
 
