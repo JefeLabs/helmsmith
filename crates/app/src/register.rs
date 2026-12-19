@@ -9,7 +9,8 @@ use std::rc::Rc;
 use chrono::{DateTime, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    App, AppContext as _, Entity, EventEmitter, FocusHandle, Focusable, Render, WeakEntity, Window,
+    App, AppContext as _, Entity, EventEmitter, FocusHandle, Focusable, Render, Subscription,
+    WeakEntity, Window,
 };
 use helmsmith_protocol::agent::{Agent, Repo};
 use helmsmith_protocol::feedback::FeedbackSettings;
@@ -24,11 +25,13 @@ use crate::alerts_vm::{alerts_button_label, level_token, open_not_muted, ALERTS_
 use crate::desktop_model::rail::AgentTool;
 use crate::desktop_model::shell_model::ShellCore;
 use crate::desktop_model::times::LocalZone;
+use crate::feedback::state::{Feedback, FeedbackEvent, FeedbackOptions};
 use crate::limits_vm::{runtime_info, RuntimeInfoVm};
 use crate::notifier::Notifier;
 use crate::registry::{
-    given_lines, BottomView, CenterTabs, DockPane, FeatureId, RailBadge, RailEntry, Read, Registry,
-    RuntimeInfoPart, SectionView, SettingsEntry, TabKindInfo, TabPane, ToolPane,
+    given_lines, BottomView, CenterTabs, DockPane, FeatureId, MakeOverlay, Overlay, OwnButton,
+    RailBadge, RailEntry, Read, Registry, RuntimeInfoPart, SectionView, SettingsEntry, ShellHandle,
+    ShellRequest, TabKindInfo, TabPane, ToolPane,
 };
 use crate::shell::{
     AGENTS_PANE, ALERTS_PANE, ALERTS_WATCH, CHANGES_PANE, HOSTS_WATCH, OPERATIONS_WATCH,
@@ -57,6 +60,7 @@ use crate::views::alerts::AlertsView;
 use crate::views::alerts_watch::AlertsWatch;
 use crate::views::changes::ChangesView;
 use crate::views::chat_panel::{chat_agent_in, ChatPanel};
+use crate::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEvent};
 use crate::views::hosts_watch::HostsWatch;
 use crate::views::intents::{IntentsPane, Screen as IntentScreen};
 use crate::views::operations_watch::OperationsWatch;
@@ -78,6 +82,11 @@ use crate::{programs_vm, sign_ins_vm};
 pub struct ShellParts {
     pub focus: FocusHandle,
     pub notifier: Option<Rc<dyn Notifier>>,
+    /// What the features ask of the shell through.
+    pub shell: ShellHandle,
+    /// The feedback draft's store, capturer and hops; the defaults when
+    /// `None`.
+    pub feedback: Option<FeedbackOptions>,
 }
 
 /// What Settings' sections are made with besides the shell's services: the
@@ -218,7 +227,7 @@ pub fn register_actions(registry: &mut Registry, services: &ShellServices) {
 pub fn register_all(
     registry: &mut Registry,
     services: &ShellServices,
-    parts: &ShellParts,
+    parts: ShellParts,
     cx: &mut App,
 ) {
     let operations_watch = cx.new(|cx| OperationsWatch::new(services.clone(), cx));
@@ -233,6 +242,131 @@ pub fn register_all(
     }
     register_panes(registry, services);
     register_watches(registry, services, operations_watch, parts.notifier.clone());
+    register_feedback(registry, services, parts.shell, parts.feedback);
+}
+
+/// Feedback: its pane in the right dock (made with the draft it shows), the
+/// rail's hold button in place of the Feedback entry's plain one (a click
+/// toggles the pane, a hold captures), the annotator it covers the window
+/// with, and the thumbnails it lets go of when the shell leaves a window.
+fn register_feedback(
+    registry: &mut Registry,
+    services: &ShellServices,
+    shell: ShellHandle,
+    options: Option<FeedbackOptions>,
+) {
+    let draft: Rc<RefCell<Option<Entity<Feedback>>>> = Rc::default();
+    let options = RefCell::new(options);
+    let (s, made) = (services.clone(), draft.clone());
+    registry.dock_pane(
+        RightDockEntry::Feedback.pane(),
+        Box::new(move |window, cx| {
+            let options = options.borrow_mut().take().unwrap_or_default();
+            let feedback = cx.new(|cx| Feedback::new(options, cx));
+            *made.borrow_mut() = Some(feedback.clone());
+            DockPane::new(cx.new(|cx| FeedbackPane::new(s.clone(), feedback, window, cx)))
+        }),
+    );
+    let (s, shown) = (services.clone(), draft.clone());
+    registry.own_button(
+        RightDockEntry::Feedback.pane(),
+        Box::new(move |window, cx| {
+            let hold =
+                cx.new(|cx| HoldButton::new(s.chrome.clone(), s.appearance.clone(), window, cx));
+            let Some(feedback) = shown.borrow().clone() else {
+                tracing::error!("no feedback draft for the hold button");
+                return OwnButton::new(hold, Vec::new());
+            };
+            let subscriptions = vec![
+                hold_events(&hold, &feedback, shell.clone(), window, cx),
+                feedback_events(&feedback, &s, shell.clone(), window, cx),
+            ];
+            OwnButton::new(hold, subscriptions)
+        }),
+    );
+    registry.on_shut_down(Box::new(move |window, cx| {
+        let Some(feedback) = draft.borrow().clone() else {
+            return;
+        };
+        let images = feedback.update(cx, |feedback, _| feedback.take_images());
+        for image in images {
+            // `Some(window)`: the window being updated is skipped otherwise.
+            cx.drop_image(image, Some(window));
+        }
+    }));
+}
+
+/// The hold button's click (the Feedback pane toggled) and hold (a
+/// capture).
+fn hold_events(
+    hold: &Entity<HoldButton>,
+    feedback: &Entity<Feedback>,
+    shell: ShellHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> Subscription {
+    let feedback = feedback.clone();
+    window.subscribe(
+        hold,
+        cx,
+        move |_, event: &HoldEvent, window, cx| match event {
+            HoldEvent::Clicked => shell(
+                ShellRequest::Select(RightDockEntry::Feedback.pane()),
+                window,
+                cx,
+            ),
+            HoldEvent::Completed => {
+                tracing::debug!(source = "rail", "feedback capture");
+                feedback.update(cx, |feedback, cx| feedback.capture(window, cx));
+            }
+        },
+    )
+}
+
+/// What the feedback draft asks of the shell: its pane shown, and the
+/// annotator opened and closed.
+fn feedback_events(
+    feedback: &Entity<Feedback>,
+    services: &ShellServices,
+    shell: ShellHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> Subscription {
+    let (draft, appearance) = (feedback.clone(), services.appearance.clone());
+    window.subscribe(
+        feedback,
+        cx,
+        move |_, event: &FeedbackEvent, window, cx| match event {
+            FeedbackEvent::RevealPane => {
+                shell(
+                    ShellRequest::Show(RightDockEntry::Feedback.pane()),
+                    window,
+                    cx,
+                );
+            }
+            FeedbackEvent::OpenAnnotator(id) => {
+                let (draft, appearance, id) = (draft.clone(), appearance.clone(), id.clone());
+                let make: MakeOverlay = Box::new(move |window, cx| {
+                    let annotator = cx.new(|cx| Annotator::new(draft, appearance, id, window, cx));
+                    let focus = annotator.read(cx).focus_handle(cx);
+                    let released = annotator.clone();
+                    Overlay {
+                        view: annotator.into(),
+                        focus,
+                        release: Box::new(move |window, cx| {
+                            released.update(cx, |annotator, cx| annotator.release(window, cx));
+                        }),
+                    }
+                });
+                shell(ShellRequest::OpenOverlay(make), window, cx);
+            }
+            FeedbackEvent::CloseAnnotator => shell(
+                ShellRequest::CloseOverlayTo(RightDockEntry::Feedback.pane()),
+                window,
+                cx,
+            ),
+        },
+    )
 }
 
 /// The watches, in the order they are made (the operations' one, made

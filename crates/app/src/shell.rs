@@ -38,9 +38,10 @@
 //! State lives in a separate [`ShellState`] entity, which the panes observe,
 //! so no view holds a handle back to its owner.
 //!
-//! While a screenshot is annotated, the [`Annotator`] covers the whole
-//! window (title bar, panes, dock and rail) as the root's last child. When
-//! it closes, the Feedback pane is shown.
+//! While a screenshot is annotated, the annotator Feedback opens
+//! ([`ShellRequest::OpenOverlay`]) covers the whole window (title bar,
+//! panes, dock and rail) as the root's last child. When it closes, the
+//! Feedback pane is shown.
 //!
 //! The center tabs go to a [`CenterTabHost`] ([`ShellOptions::tab_host`],
 //! [`PlaceholderHost`] by default). In the app the root view owns the web
@@ -65,9 +66,9 @@ use gpui_kit::component::{h_flex, resize_handle, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, px, AnyEntity, AnyView, App, AppContext as _, Axis, Context, DragMoveEvent, Empty, Entity,
-    FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem,
-    MouseButton, ParentElement as _, Pixels, Render, Styled as _, Subscription, Task,
-    TestSupportExt as _, WeakEntity, WeakFocusHandle, Window,
+    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem, MouseButton,
+    ParentElement as _, Pixels, Render, Styled as _, Subscription, Task, TestSupportExt as _,
+    WeakEntity, WeakFocusHandle, Window,
 };
 use helmsmith_center_host::CenterTabHost;
 use helmsmith_theme::native::NativeTheme;
@@ -77,8 +78,7 @@ use crate::app_state::AppStateStore;
 use crate::appearance::AppearanceRuntime;
 use crate::desktop_model::rail::AgentTool;
 use crate::engine::{Engine, OcclusionGuard, OverlayLayer};
-use crate::feedback::draft::AttachmentId;
-use crate::feedback::state::{Feedback, FeedbackEvent, FeedbackOptions};
+use crate::feedback::state::FeedbackOptions;
 use crate::layout_store::{
     bottom_pane_extent, fitted_right_width, left_pane_extent, saved_bottom_pane, saved_dock,
     saved_left_pane, saved_window, status_bar_height, title_bar_height, with_bottom_pane,
@@ -95,7 +95,10 @@ use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
 use crate::register::{register_actions, register_all, register_center, ShellParts};
-use crate::registry::{BottomView, CloseBottom, DockPane, PaneId, Registry, WatchId};
+use crate::registry::{
+    BottomView, CloseBottom, DockPane, MakeOverlay, Overlay, OwnButton, PaneId, Registry,
+    ShellHandle, ShellRequest, WatchId,
+};
 use crate::settings::AppSettingsStore;
 use crate::shell_state::{
     ChromeEvent, Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource, PluginsEvent,
@@ -111,7 +114,6 @@ use crate::view_models::{update_button, LeftPaneMode};
 use crate::views::bottom_pane::{bottom_pane, BottomPane, BottomPaneEvent, BottomPaneResize};
 use crate::views::center::{notify_tab_failure, CenterPanel};
 use crate::views::dock_skin::{unpainted_handle, ShellDockSkin, SurfaceOf};
-use crate::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEvent};
 use crate::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RailTool, RAIL_WIDTH};
 use crate::views::settings::SettingsPane;
 use crate::views::status_bar::status_bar;
@@ -537,16 +539,13 @@ pub struct Shell {
     bottom_views: Vec<(PaneId, BottomView)>,
     /// This shell, for the saves a click asks for.
     this: WeakEntity<Shell>,
-    feedback: Entity<Feedback>,
-    /// The rail's Feedback button: a click toggles the pane, a hold
-    /// captures.
-    hold_button: Entity<HoldButton>,
-    /// The Feedback pane in the right dock.
-    feedback_pane: AnyView,
-    /// The overlay on the screenshot being annotated.
-    annotator: Option<Entity<Annotator>>,
+    /// What features draw in place of rail entries' plain buttons, by the
+    /// pane the entry opens: the Feedback entry's hold button.
+    own_buttons: Vec<(PaneId, OwnButton)>,
+    /// The view covering the window (a screenshot being annotated).
+    overlay: Option<Overlay>,
     engine: Option<Engine>,
-    annotator_occlusion: Option<OcclusionGuard>,
+    overlay_occlusion: Option<OcclusionGuard>,
     layout: Option<LayoutStore>,
     /// The right dock's width the user chose (a drag of its handle, or the
     /// saved layout).
@@ -826,17 +825,24 @@ impl Shell {
         register_center(&mut registry, &services);
         let center_tabs = registry.center_tabs_of();
         let center = cx.new(|cx| CenterPanel::new(services.clone(), center_tabs, window, cx));
-        let settings_parts = ShellParts {
-            focus: cx.focus_handle(),
+        let settings_focus = cx.focus_handle();
+        let this = cx.weak_entity();
+        let shell_handle: ShellHandle = Rc::new(move |request, window, cx| {
+            let _ = this.update(cx, |shell, cx| shell.request(request, window, cx));
+        });
+        let parts = ShellParts {
+            focus: settings_focus.clone(),
             notifier,
+            shell: shell_handle,
+            feedback,
         };
-        register_all(&mut registry, &services, &settings_parts, cx);
+        register_all(&mut registry, &services, parts, cx);
         services.install_runtime_info(registry.runtime_info_parts());
         let settings = cx.new(|cx| {
             SettingsPane::new(
                 services.clone(),
                 registry.settings_entries(),
-                settings_parts.focus,
+                settings_focus,
                 window,
                 cx,
             )
@@ -851,18 +857,21 @@ impl Shell {
             cx,
         );
         let left_pane = registry.pane_view(AGENTS_PANE).map(|make| make(window, cx));
-        let feedback = cx.new(|cx| Feedback::new(feedback.unwrap_or_default(), cx));
-        let feedback_pane =
-            cx.new(|cx| FeedbackPane::new(services.clone(), feedback.clone(), window, cx));
-        let feedback_view: AnyView = feedback_pane.clone().into();
-        let hold_button = cx.new(|cx| {
-            HoldButton::new(
-                services.chrome.clone(),
-                services.appearance.clone(),
-                window,
-                cx,
-            )
-        });
+        made_dock_pane(
+            &registry,
+            RailEntry::Feedback.pane(),
+            &mut dock_panes,
+            window,
+            cx,
+        );
+        let own_buttons = registry.make_own_buttons(window, cx);
+        if !own_buttons
+            .iter()
+            .any(|(pane, _)| *pane == RailEntry::Feedback.pane())
+        {
+            tracing::error!("no button of its own for the Feedback entry");
+            debug_assert!(false, "no button of its own for the Feedback entry");
+        }
         made_dock_pane(&registry, TOOL_PANE, &mut dock_panes, window, cx);
         let tool_panel_id =
             dock_pane_of(&dock_panes, TOOL_PANE).map(|pane| pane.panel.panel_id(cx));
@@ -892,14 +901,9 @@ impl Shell {
                 cx,
             );
         }
-        let mut right_panels = vec![
-            (RailEntry::Settings, PanelId::from(settings.entity_id())),
-            (
-                RailEntry::Feedback,
-                PanelId::from(feedback_pane.entity_id()),
-            ),
-        ];
-        let registered = std::iter::once(RailEntry::Intents)
+        let mut right_panels = vec![(RailEntry::Settings, PanelId::from(settings.entity_id()))];
+        let registered = [RailEntry::Feedback, RailEntry::Intents]
+            .into_iter()
             .chain(AgentTool::ALL.map(RailEntry::Agent))
             .filter_map(|entry| {
                 let pane = dock_pane_of(&dock_panes, entry.pane())?;
@@ -909,7 +913,8 @@ impl Shell {
         let record_panel_id =
             dock_pane_of(&dock_panes, RECORD_PANE).map(|pane| pane.panel.panel_id(cx));
         let shown = panel_of(&right_panels, services.chrome.read(cx).right_entry());
-        let in_right_dock = std::iter::once(RailEntry::Intents.pane())
+        let in_right_dock = [RailEntry::Feedback.pane(), RailEntry::Intents.pane()]
+            .into_iter()
             .chain(AgentTool::ALL.map(|tool| RailEntry::Agent(tool).pane()))
             .filter_map(|id| dock_pane_of(&dock_panes, id).map(|pane| pane.panel.clone()))
             .collect::<Vec<_>>();
@@ -917,9 +922,7 @@ impl Shell {
         let record_in_dock = dock_pane_of(&dock_panes, RECORD_PANE).map(|pane| pane.panel.clone());
         dock.update(cx, |area, cx| {
             let center = DockLayout::tabs().panel_view(panel_handle(center.clone()), cx);
-            let mut right = DockLayout::tabs()
-                .panel_view(panel_handle(settings.clone()), cx)
-                .panel_view(panel_handle(feedback_pane), cx);
+            let mut right = DockLayout::tabs().panel_view(panel_handle(settings.clone()), cx);
             for panel in in_right_dock {
                 right = right.panel_view(panel, cx);
             }
@@ -1032,43 +1035,6 @@ impl Shell {
                     }
                 },
             ),
-            cx.subscribe_in(&hold_button, window, |this, _, event: &HoldEvent, window, cx| {
-                match event {
-                    HoldEvent::Clicked => {
-                        tracing::debug!(source = "rail", entry = ?RailEntry::Feedback, "rail select");
-                        this.select_rail_entry(RailEntry::Feedback, window, cx);
-                    }
-                    HoldEvent::Completed => {
-                        tracing::debug!(source = "rail", "feedback capture");
-                        this.feedback
-                            .update(cx, |feedback, cx| feedback.capture(window, cx));
-                    }
-                }
-            }),
-            cx.subscribe_in(&feedback, window, |this, _, event: &FeedbackEvent, window, cx| {
-                match event {
-                    FeedbackEvent::RevealPane => {
-                        tracing::debug!(source = "feedback", "rail show");
-                        this.show_rail_entry(RailEntry::Feedback, window, cx);
-                        cx.notify();
-                    }
-                    FeedbackEvent::OpenAnnotator(id) => {
-                        this.open_annotator(id.clone(), window, cx)
-                    }
-                    FeedbackEvent::CloseAnnotator => {
-                        // What the pane gives the focus back to is where it
-                        // was before the annotator, not the shell, which only
-                        // holds it on the way.
-                        let before = this.focus_before_right.take();
-                        this.close_annotator(window, cx);
-                        // Back to the pane, where the screenshot's card is.
-                        tracing::debug!(source = "feedback", "rail show");
-                        this.show_rail_entry(RailEntry::Feedback, window, cx);
-                        this.focus_before_right = before;
-                        cx.notify();
-                    }
-                }
-            }),
             // A bottom tool's Close.
             cx.subscribe_in(
                 &bottom_pane,
@@ -1105,9 +1071,9 @@ impl Shell {
             // While the annotator covers the window, the focus goes back
             // to it: the shell under it handles none of its keys then.
             cx.on_focus_lost(window, |this, window, cx| {
-                if let Some(annotator) = &this.annotator {
+                if let Some(overlay) = &this.overlay {
                     tracing::debug!("focus lost; returning it to the annotator");
-                    annotator.read(cx).focus_handle(cx).focus(window, cx);
+                    overlay.focus.focus(window, cx);
                     return;
                 }
                 tracing::debug!("focus lost; returning it to the shell");
@@ -1163,12 +1129,10 @@ impl Shell {
             watches,
             bottom_views,
             this: cx.weak_entity(),
-            feedback,
-            hold_button,
-            feedback_pane: feedback_view,
-            annotator: None,
+            own_buttons,
+            overlay: None,
             engine,
-            annotator_occlusion: None,
+            overlay_occlusion: None,
             layout,
             preferred_right,
             applying_layout: false,
@@ -1209,9 +1173,6 @@ impl Shell {
         if id == RailEntry::Settings.pane() {
             return Some(self.settings.clone().into());
         }
-        if id == RailEntry::Feedback.pane() {
-            return Some(self.feedback_pane.clone());
-        }
         dock_pane_of(&self.dock_panes, id).map(|pane| pane.panel.view())
     }
 
@@ -1250,8 +1211,10 @@ impl Shell {
         let mut subs = self
             .settings
             .update(cx, |s, cx| s.observe_child_sections(on_notify.clone(), cx));
-        let f1 = on_notify.clone();
-        subs.push(cx.observe(&self.hold_button, move |_, _, _| f1()));
+        for (_, button) in &self.own_buttons {
+            let f1 = on_notify.clone();
+            subs.push(button.observe(f1, cx));
+        }
         if let Some(record) = dock_pane_of(&self.dock_panes, RECORD_PANE) {
             let f2 = on_notify.clone();
             subs.push(record.observe(f2, cx));
@@ -1273,61 +1236,83 @@ impl Shell {
         self.focus.focus(window, cx);
     }
 
-    /// The feedback draft and its capture sequence.
-    pub fn feedback(&self) -> &Entity<Feedback> {
-        &self.feedback
-    }
-
-    /// The rail's Feedback button.
     /// The view a feature draws in place of the plain rail button of the
     /// entry that opens the pane `id`, once made.
     pub fn own_button(&self, id: PaneId) -> Option<AnyView> {
-        (id == RailEntry::Feedback.pane()).then(|| self.hold_button.clone().into())
+        self.own_buttons
+            .iter()
+            .find(|(pane, _)| *pane == id)
+            .map(|(_, button)| button.view.clone())
     }
 
     /// The overlay covering the window, while one is open.
     pub fn overlay(&self) -> Option<AnyView> {
-        self.annotator.clone().map(Into::into)
+        self.overlay.as_ref().map(|overlay| overlay.view.clone())
     }
 
-    pub fn hold_button(&self) -> &Entity<HoldButton> {
-        &self.hold_button
+    /// Does what a feature asks of the shell.
+    fn request(&mut self, request: ShellRequest, window: &mut Window, cx: &mut Context<Self>) {
+        match request {
+            ShellRequest::Select(pane) => {
+                let Some(entry) = rail_entry_of(pane) else {
+                    return;
+                };
+                tracing::debug!(source = "rail", ?entry, "rail select");
+                self.select_rail_entry(entry, window, cx);
+            }
+            ShellRequest::Show(pane) => {
+                let Some(entry) = rail_entry_of(pane) else {
+                    return;
+                };
+                tracing::debug!(source = "feedback", "rail show");
+                self.show_rail_entry(entry, window, cx);
+                cx.notify();
+            }
+            ShellRequest::OpenOverlay(make) => self.open_overlay(make, window, cx),
+            ShellRequest::CloseOverlayTo(pane) => {
+                // What the pane gives the focus back to is where it was
+                // before the overlay, not the shell, which only holds it on
+                // the way.
+                let before = self.focus_before_right.take();
+                self.close_overlay(window, cx);
+                // Back to the pane, where the screenshot's card is.
+                tracing::debug!(source = "feedback", "rail show");
+                if let Some(entry) = rail_entry_of(pane) {
+                    self.show_rail_entry(entry, window, cx);
+                }
+                self.focus_before_right = before;
+                cx.notify();
+            }
+        }
     }
 
-    /// The annotator, while a screenshot is annotated.
-    pub fn annotator(&self) -> Option<&Entity<Annotator>> {
-        self.annotator.as_ref()
-    }
-
-    /// Covers the window with the annotator on screenshot `id`, focused. It
-    /// ends on the Feedback pane, so where the focus was, when that is
-    /// outside the right panes, is remembered as [`Shell::show_rail_entry`]
-    /// does: closing the pane afterwards gives it back.
-    fn open_annotator(&mut self, id: AttachmentId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.annotator.is_none() && !self.right_pane_has_focus(window, cx) {
+    /// Covers the window with the overlay `make` makes, focused. Where the
+    /// focus was, when that is outside the right panes, is remembered as
+    /// [`Shell::show_rail_entry`] does: the overlay ends on a right pane, and
+    /// closing that pane afterwards gives it back.
+    fn open_overlay(&mut self, make: MakeOverlay, window: &mut Window, cx: &mut Context<Self>) {
+        if self.overlay.is_none() && !self.right_pane_has_focus(window, cx) {
             self.focus_before_right = window.focused(cx).map(|focus| focus.downgrade());
         }
-        self.close_annotator(window, cx);
-        let feedback = self.feedback.clone();
-        let appearance = self.services.appearance.clone();
-        let annotator = cx.new(|cx| Annotator::new(feedback, appearance, id, window, cx));
-        annotator.read(cx).focus_handle(cx).focus(window, cx);
-        self.annotator = Some(annotator);
-        self.annotator_occlusion = self
+        self.close_overlay(window, cx);
+        let overlay = make(window, cx);
+        overlay.focus.focus(window, cx);
+        self.overlay = Some(overlay);
+        self.overlay_occlusion = self
             .engine
             .as_ref()
             .map(|engine| engine.occlude(OverlayLayer::Annotator));
         cx.notify();
     }
 
-    /// Takes the annotator away, its picture out of the window's atlas, and
-    /// gives the focus back to the shell.
-    fn close_annotator(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.annotator_occlusion = None;
-        let Some(annotator) = self.annotator.take() else {
+    /// Takes the overlay away, letting go of what it holds in the window,
+    /// and gives the focus back to the shell.
+    fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay_occlusion = None;
+        let Some(overlay) = self.overlay.take() else {
             return;
         };
-        annotator.update(cx, |annotator, cx| annotator.release(window, cx));
+        (overlay.release)(window, cx);
         self.focus.focus(window, cx);
         cx.notify();
     }
@@ -1343,7 +1328,7 @@ impl Shell {
     /// and the feedback draft's thumbnails. A window that closes takes them
     /// with it, so quitting and closing pass `None`.
     pub fn shut_down(&mut self, window: Option<&mut Window>, cx: &mut App) {
-        self.annotator_occlusion = None;
+        self.overlay_occlusion = None;
         self.center
             .update(cx, |center, cx| center.save_pending_layout(cx));
         self.pending_save = None;
@@ -1352,16 +1337,10 @@ impl Shell {
             .command_host
             .update(cx, |host, _| host.clear());
         if let Some(window) = window {
-            if let Some(annotator) = self.annotator.take() {
-                annotator.update(cx, |annotator, cx| annotator.release(window, cx));
+            if let Some(overlay) = self.overlay.take() {
+                (overlay.release)(window, cx);
             }
-            let images = self
-                .feedback
-                .update(cx, |feedback, _| feedback.take_images());
-            for image in images {
-                // `Some(window)`: the window being updated is skipped otherwise.
-                cx.drop_image(image, Some(window));
-            }
+            self.registry.shut_down(window, cx);
         }
         self.shut_down_tabs(cx);
         self.services
@@ -2164,6 +2143,20 @@ fn check_callbacks(registry: &Registry) {
     }
 }
 
+/// The right-dock rail entry that opens the pane `pane`; a pane no entry
+/// opens is a mistake, logged as an error.
+fn rail_entry_of(pane: PaneId) -> Option<RailEntry> {
+    let entry = RailEntry::ALL
+        .iter()
+        .copied()
+        .chain(AgentTool::ALL.map(RailEntry::Agent))
+        .find(|entry| entry.pane() == pane);
+    if entry.is_none() {
+        tracing::error!(pane = pane.0, "no rail entry opens this pane");
+    }
+    entry
+}
+
 /// The panel of `entry`'s pane in `panels`.
 fn panel_of(panels: &[(RailEntry, PanelId)], entry: RailEntry) -> Option<PanelId> {
     panels
@@ -2256,7 +2249,7 @@ impl Render for Shell {
             )
         };
         let has_active_tab = self.services.agents.read(cx).active_agent().is_some();
-        let annotating = self.annotator.is_some();
+        let annotating = self.overlay.is_some();
         let left_width = self.fitted_left_width(left_layout, window, cx);
         let native = self.services.appearance.read(cx).shared_native_theme();
         let rail_active = self.rail_active(cx);
@@ -2354,10 +2347,11 @@ impl Render for Shell {
                         }
                     },
                     on_open,
-                    own_buttons: vec![(
-                        RailEntry::Feedback.pane(),
-                        self.hold_button.clone().into_any_element(),
-                    )],
+                    own_buttons: self
+                        .own_buttons
+                        .iter()
+                        .map(|(pane, button)| (*pane, button.view.clone().into_any_element()))
+                        .collect(),
                 },
                 rail_active,
                 (on_select, on_close),
@@ -2409,8 +2403,8 @@ impl Render for Shell {
             .child(body)
             .child(status_bar(status_msg, native.as_deref(), cx))
             // Last, so it covers everything above.
-            .when_some(self.annotator.clone(), |this, annotator| {
-                this.child(div().absolute().inset_0().occlude().child(annotator))
+            .when_some(self.overlay(), |this, overlay| {
+                this.child(div().absolute().inset_0().occlude().child(overlay))
             })
     }
 }

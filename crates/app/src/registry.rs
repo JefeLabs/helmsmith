@@ -120,6 +120,67 @@ impl SectionView {
     }
 }
 
+/// A view covering the whole window, over the shell: what it draws, the
+/// focus it holds while open, and what it lets go of as it closes.
+pub struct Overlay {
+    pub view: AnyView,
+    pub focus: FocusHandle,
+    pub release: ShutDownHook,
+}
+
+/// Makes an [`Overlay`], when the shell opens it.
+pub type MakeOverlay = Box<dyn FnOnce(&mut Window, &mut App) -> Overlay>;
+
+/// What a feature asks of the shell it is registered with.
+pub enum ShellRequest {
+    /// The rail's click on the entry that opens the pane: shown, or closed
+    /// when it is on screen.
+    Select(PaneId),
+    /// Show the pane, never closing it.
+    Show(PaneId),
+    /// Cover the window with the overlay made then, in place of one open.
+    OpenOverlay(MakeOverlay),
+    /// Close the overlay and show the pane, the focus remembered from before
+    /// the overlay kept.
+    CloseOverlayTo(PaneId),
+}
+
+/// Hands a [`ShellRequest`] to the shell, while it exists.
+pub type ShellHandle = Rc<dyn Fn(ShellRequest, &mut Window, &mut App)>;
+
+/// What a feature draws in place of a rail entry's plain button, and a way
+/// to be told each time it is notified; it keeps `subscriptions` alive.
+pub struct OwnButton {
+    pub view: AnyView,
+    observe: Rc<Observer>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl OwnButton {
+    /// The button `entity`, keeping `subscriptions` for as long as it is.
+    pub fn new<V: Render>(entity: Entity<V>, subscriptions: Vec<Subscription>) -> Self {
+        let observed = entity.clone();
+        Self {
+            view: entity.into(),
+            observe: Rc::new(move |on_notify, cx| cx.observe(&observed, move |_, _| on_notify())),
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// Calls `on_notify` each time the button is notified, for as long as
+    /// the returned subscription is kept.
+    pub fn observe(&self, on_notify: impl Fn() + 'static, cx: &mut App) -> Subscription {
+        (self.observe)(Box::new(on_notify), cx)
+    }
+}
+
+/// Makes a rail entry's own button.
+pub type OwnButtonFactory = Box<dyn Fn(&mut Window, &mut App) -> OwnButton>;
+
+/// Lets go of what a feature keeps in a window the shell leaves while it
+/// stays open.
+pub type ShutDownHook = Box<dyn Fn(&mut Window, &mut App)>;
+
 /// A pane a dock shows: its panel, and a way to be told each time its view
 /// is notified, which its type would otherwise be needed for.
 #[derive(Clone)]
@@ -493,6 +554,8 @@ pub struct Registry {
     watches: Vec<(WatchId, WatchFactory)>,
     news: Vec<(WatchId, NewsHook)>,
     bottom_tool: Option<ToolPaneFactory>,
+    own_buttons: Vec<(PaneId, OwnButtonFactory)>,
+    shut_down: Vec<ShutDownHook>,
     center_tabs: Option<(TabKindInfo, CenterTabsFactory)>,
     right_tool: Option<ShowRightTool>,
     right_tool_view: Option<RightToolView>,
@@ -582,6 +645,33 @@ impl Registry {
     pub fn tell_news(&self, window: &mut Window, cx: &mut App) {
         for (_, news) in &self.news {
             news(window, cx);
+        }
+    }
+
+    /// Makes `button` what is drawn in place of the plain rail button of the
+    /// entry that opens the pane `id`.
+    pub fn own_button(&mut self, id: PaneId, button: OwnButtonFactory) {
+        self.own_buttons.push((id, button));
+    }
+
+    /// Makes the rail entries' own buttons, in registration order.
+    pub fn make_own_buttons(&self, window: &mut Window, cx: &mut App) -> Vec<(PaneId, OwnButton)> {
+        self.own_buttons
+            .iter()
+            .map(|(id, make)| (*id, make(window, cx)))
+            .collect()
+    }
+
+    /// Adds `hook` after those called when the shell leaves a window that
+    /// stays open.
+    pub fn on_shut_down(&mut self, hook: ShutDownHook) {
+        self.shut_down.push(hook);
+    }
+
+    /// Calls the shut-down hooks, in registration order.
+    pub fn shut_down(&self, window: &mut Window, cx: &mut App) {
+        for hook in &self.shut_down {
+            hook(window, cx);
         }
     }
 

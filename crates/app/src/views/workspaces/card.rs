@@ -758,7 +758,7 @@ impl Render for WorkspaceCard {
         // annotator, which covers the window.
         let (page_shown, annotating) = self.root.upgrade().map_or((false, false), |root| {
             let root = root.read(cx);
-            let annotating = root.shell().read(cx).annotator().is_some();
+            let annotating = root.shell().read(cx).overlay().is_some();
             (root.page_shown(), annotating)
         });
         let is_compact = mode == LeftPaneMode::Compact;

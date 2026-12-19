@@ -2503,7 +2503,7 @@ fn say_lasting(shell: &Entity<Shell>, text: String, cx: &mut App) {
 impl Render for AppRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::views::overlay::sync_dialog_occlusion(window, cx);
-        let annotating = self.shell.read(cx).annotator().is_some();
+        let annotating = self.shell.read(cx).overlay().is_some();
         div()
             .key_context(KEY_CONTEXT)
             // Not while a screenshot is annotated: the menu's "Workspaces…"
