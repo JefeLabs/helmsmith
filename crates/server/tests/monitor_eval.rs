@@ -13,6 +13,7 @@ use helmsmith_protocol::monitor::{
     MonitorState, MonitorTarget, Watched,
 };
 use helmsmith_server::monitors::{evaluate, is_stale, resolve, Change, Evaluation};
+use helmsmith_server::store::plugins::PluginRows;
 use helmsmith_server::store::{Phase, Store, StoreError, StoredAlert};
 use monitors_support::{item, manifest, time, watched, AT};
 use serde_json::{json, Value};

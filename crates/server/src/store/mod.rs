@@ -9,7 +9,7 @@ mod limits;
 mod messages;
 mod monitors;
 mod operations;
-mod plugins;
+pub mod plugins;
 mod program_holds;
 mod repos;
 mod sandbox_records;
@@ -37,7 +37,6 @@ pub use messages::{NewMessage, OpenPart};
 pub use monitors::{AlertsQuery, MonitorRow, Phase, Purged, StoredAlert, StoredMonitor};
 pub use operations::{AutomaticInFlight, SettledCalls, StoredOperation};
 pub(crate) use operations::{UNREADABLE_CALL, UNREADABLE_OPERATION};
-pub use plugins::{Applied, ItemsQuery, PluginConfig, SyncState};
 pub use repos::ReadableRepos;
 pub use sandbox_records::NewSandboxRecord;
 pub(crate) use settings::AGENT_DEFAULTS_KEY;
@@ -401,6 +400,7 @@ impl Store {
 #[cfg(test)]
 pub(super) mod tests {
     use super::intents::{origin_json, version_from_row};
+    use super::plugins::{ItemsQuery, PluginRows, SyncState};
     use super::repos::source_control_json;
     use super::*;
     use helmsmith_protocol::agent::{

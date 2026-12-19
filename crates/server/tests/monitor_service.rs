@@ -20,6 +20,7 @@ use helmsmith_protocol::monitor::{
 use helmsmith_server::events::EventBus;
 use helmsmith_server::monitors::{MonitorError, MonitorService, Sources};
 use helmsmith_server::plugins::WallClock;
+use helmsmith_server::store::plugins::PluginRows;
 use helmsmith_server::store::{
     AlertsQuery, MonitorRow, Phase, Store, StoreError, StoredAlert, StoredMonitor,
 };

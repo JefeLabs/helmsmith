@@ -15,6 +15,7 @@ use helmsmith_protocol::plugin::{
 
 use super::{commands, Inner, Live, Managed, Problem, ShownIcon, UNREADABLE_STATE};
 use crate::plugins::{settings, Origin};
+use crate::store::plugins::PluginRows;
 
 /// Text from a plugin, a guest or an error, made fit for an API response, an
 /// event or a log: one [`line`], each hidden character

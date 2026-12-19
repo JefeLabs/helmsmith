@@ -59,7 +59,10 @@ use helmsmith_server::plugins::{
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::store::{PlanToSend, PluginConfig, RunRecord, Store};
+use helmsmith_server::store::{
+    plugins::{PluginConfig, PluginRows},
+    PlanToSend, RunRecord, Store,
+};
 use helmsmith_server::tasks::TaskScope;
 use serde_json::{json, Value};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};

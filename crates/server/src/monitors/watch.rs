@@ -23,7 +23,8 @@ use serde_json::{json, Map, Value};
 use chrono::{DateTime, Utc};
 
 use super::MAX_RECORDS_LIMIT;
-use crate::store::{ItemsQuery, Store, StoreError};
+use crate::store::plugins::{ItemsQuery, PluginRows};
+use crate::store::{Store, StoreError};
 
 const UPDATED_AT: &str = "updated_at";
 

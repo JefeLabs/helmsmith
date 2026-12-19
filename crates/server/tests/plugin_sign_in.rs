@@ -16,7 +16,10 @@ use helmsmith_plugin_host::StaticSecrets;
 use helmsmith_protocol::plugin::PluginState;
 use helmsmith_server::events::EventBus;
 use helmsmith_server::plugins::{LoadedPlugin, ManagerConfig, Origin, PluginManager, PluginSignIn};
-use helmsmith_server::store::{PluginConfig, Store};
+use helmsmith_server::store::{
+    plugins::{PluginConfig, PluginRows},
+    Store,
+};
 use serde_json::json;
 use tempfile::TempDir;
 

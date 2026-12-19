@@ -74,7 +74,8 @@ use crate::api::http::ApiError;
 use crate::events::EventBus;
 use crate::record_links::{LinkKeys, MAX_WORKTREE_BYTES};
 use crate::sandbox::AdapterWords;
-use crate::store::{ItemsQuery, PluginConfig, Store, StoreError, SyncState};
+use crate::store::plugins::{ItemsQuery, PluginConfig, PluginRows, SyncState};
+use crate::store::{Store, StoreError};
 use vocabulary::Effective;
 
 /// How long `shutdown` waits for runs in flight.

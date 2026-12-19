@@ -39,6 +39,7 @@ use super::plan::{self, could_not_be_sent, Planned};
 use super::{end, hold_plan, step, within_bounds, ActionsState, NothingDone};
 use crate::plugins::manager::{clean_message, Inner, Managed, ManagerError, PluginBackend};
 use crate::plugins::settings;
+use crate::store::plugins::PluginRows;
 use crate::store::{PlanToSend, RunRecord, StoreError};
 
 /// An approved run that holds no plan of requests: none the daemon makes.
