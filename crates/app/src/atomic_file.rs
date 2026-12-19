@@ -7,7 +7,11 @@ use std::io::{self, Write as _};
 use std::path::Path;
 
 /// Creates `dir` and missing parents, setting mode `0o700` on Unix.
-pub(crate) fn create_private_dir(dir: &Path) -> io::Result<()> {
+///
+/// # Errors
+///
+/// The error of creating a folder that is not there.
+pub fn create_private_dir(dir: &Path) -> io::Result<()> {
     let mut builder = DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -19,7 +23,12 @@ pub(crate) fn create_private_dir(dir: &Path) -> io::Result<()> {
 }
 
 /// Creates a single directory `dir` (not recursive), setting mode `0o700` on Unix.
-pub(crate) fn create_private_dir_single(dir: &Path) -> io::Result<()> {
+///
+/// # Errors
+///
+/// The error of creating `dir`: among others, when it is already there or
+/// its parent is not.
+pub fn create_private_dir_single(dir: &Path) -> io::Result<()> {
     let mut builder = DirBuilder::new();
     #[cfg(unix)]
     {
@@ -30,8 +39,13 @@ pub(crate) fn create_private_dir_single(dir: &Path) -> io::Result<()> {
 }
 
 /// Opens `path` as a fresh file (`create_new`), mode `0o600` on Unix.
+///
+/// # Errors
+///
+/// The error of opening it: among others, when something is already at
+/// `path`.
 #[cfg(unix)]
-pub(crate) fn open_private_new(path: &Path) -> io::Result<fs::File> {
+pub fn open_private_new(path: &Path) -> io::Result<fs::File> {
     use std::os::unix::fs::OpenOptionsExt as _;
     OpenOptions::new()
         .write(true)
@@ -41,7 +55,11 @@ pub(crate) fn open_private_new(path: &Path) -> io::Result<fs::File> {
 }
 
 /// Opens `path` as a read/write lock file (creating it if absent), mode `0o600` on Unix.
-pub(crate) fn open_private_lock(path: &Path) -> io::Result<fs::File> {
+///
+/// # Errors
+///
+/// The error of opening or creating the file.
+pub fn open_private_lock(path: &Path) -> io::Result<fs::File> {
     let mut opts = OpenOptions::new();
     opts.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
@@ -57,7 +75,12 @@ pub(crate) fn open_private_lock(path: &Path) -> io::Result<fs::File> {
 /// the target. A missing `dir` is created with mode `0o700` on Unix (an
 /// existing one is left as it is). On failure the temp file is removed and
 /// the old file, if any, is untouched.
-pub(crate) fn write_private(dir: &Path, file_name: &str, bytes: &[u8]) -> io::Result<()> {
+///
+/// # Errors
+///
+/// The error of creating `dir`, the temp file, writing it, syncing it or
+/// putting it in place.
+pub fn write_private(dir: &Path, file_name: &str, bytes: &[u8]) -> io::Result<()> {
     if !dir.is_dir() {
         create_private_dir(dir)?;
     }

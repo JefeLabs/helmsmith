@@ -2,7 +2,7 @@
 //! features' own models: the agent list, open tabs, selection, the
 //! connection, the intents, the agent defaults, the limits status, the
 //! daemon's machine and the path to it, and the daemon's overviews.
-//! [`ShellModel`](crate::model::ShellModel) holds it and changes it.
+//! The shell's `ShellModel` holds it and changes it.
 
 use std::any::Any;
 use std::cmp::Reverse;
@@ -23,27 +23,30 @@ use helmsmith_runtime_ssh::PathInUse;
 use super::connection::Connection;
 
 /// The shell's state that view models read. Holds open agents only.
+///
+/// Its fields are public so that the shell's model can change them from
+/// any crate; view models read it through the getters.
 #[derive(Debug, Default)]
 pub struct ShellCore {
-    pub(crate) agents: Vec<Agent>,
-    pub(crate) repos: Vec<Repo>,
-    pub(crate) selected: Option<AgentId>,
-    pub(crate) tabs: Vec<AgentId>,
-    pub(crate) active_tab: Option<AgentId>,
-    pub(crate) connection: Connection,
-    pub(crate) last_seq: Option<u64>,
-    pub(crate) intents: Vec<Intent>,
+    pub agents: Vec<Agent>,
+    pub repos: Vec<Repo>,
+    pub selected: Option<AgentId>,
+    pub tabs: Vec<AgentId>,
+    pub active_tab: Option<AgentId>,
+    pub connection: Connection,
+    pub last_seq: Option<u64>,
+    pub intents: Vec<Intent>,
     /// An `IntentsLoaded` was applied.
-    pub(crate) intents_loaded: bool,
-    pub(crate) agent_defaults: Option<AgentDefaults>,
-    pub(crate) feedback_settings: Option<FeedbackSettings>,
-    pub(crate) limits: Option<LimitsStatus>,
-    pub(crate) daemon_host: Option<HostInfo>,
-    pub(crate) data_path: Option<PathInUse>,
-    pub(crate) secrets: Option<SecretsOverview>,
-    pub(crate) sign_ins: Option<SignInsOverview>,
-    pub(crate) repo_hosts: Option<Vec<RepoHost>>,
-    pub(crate) programs: Option<ProgramsStatus>,
+    pub intents_loaded: bool,
+    pub agent_defaults: Option<AgentDefaults>,
+    pub feedback_settings: Option<FeedbackSettings>,
+    pub limits: Option<LimitsStatus>,
+    pub daemon_host: Option<HostInfo>,
+    pub data_path: Option<PathInUse>,
+    pub secrets: Option<SecretsOverview>,
+    pub sign_ins: Option<SignInsOverview>,
+    pub repo_hosts: Option<Vec<RepoHost>>,
+    pub programs: Option<ProgramsStatus>,
 }
 
 impl ShellCore {
@@ -123,7 +126,7 @@ impl ShellCore {
 
     /// The daemon's limits status, once loaded; kept across a reconnect
     /// until the read at the next connect answers, and gone when that read
-    /// fails ([`Action::LimitsUnknown`](crate::model::Action::LimitsUnknown)).
+    /// fails (the shell's `Action::LimitsUnknown`).
     pub fn limits(&self) -> Option<&LimitsStatus> {
         self.limits.as_ref()
     }
@@ -143,20 +146,20 @@ impl ShellCore {
 
     /// The daemon's secrets overview, once loaded; kept across a reconnect
     /// until the read at the next connect answers, and gone when that read
-    /// fails ([`Action::SecretsUnknown`](crate::model::Action::SecretsUnknown)).
+    /// fails (the shell's `Action::SecretsUnknown`).
     pub fn secrets(&self) -> Option<&SecretsOverview> {
         self.secrets.as_ref()
     }
 
     /// The daemon's sign-ins overview, once loaded; kept across a reconnect
     /// until the read at the next connect answers, and gone when that read
-    /// fails ([`Action::SignInsUnknown`](crate::model::Action::SignInsUnknown)).
+    /// fails (the shell's `Action::SignInsUnknown`).
     pub fn sign_ins(&self) -> Option<&SignInsOverview> {
         self.sign_ins.as_ref()
     }
 
     /// Each repository's host, once read; gone when a read fails or is not answered in time
-    /// ([`Action::RepoHostsUnknown`](crate::model::Action::RepoHostsUnknown)). A dropped
+    /// (the shell's `Action::RepoHostsUnknown`). A dropped
     /// connection keeps them until the next read.
     pub fn repo_hosts(&self) -> Option<&[RepoHost]> {
         self.repo_hosts.as_deref()
@@ -164,7 +167,7 @@ impl ShellCore {
 
     /// The daemon's programs status, once loaded; kept across a reconnect
     /// until the read at the next connect answers, and gone when that read
-    /// fails ([`Action::ProgramsUnknown`](crate::model::Action::ProgramsUnknown)).
+    /// fails (the shell's `Action::ProgramsUnknown`).
     pub fn programs(&self) -> Option<&ProgramsStatus> {
         self.programs.as_ref()
     }

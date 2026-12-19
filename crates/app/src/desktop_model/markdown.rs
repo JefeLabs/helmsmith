@@ -11,7 +11,7 @@ const STRIPPED_CHARS: usize = 2_000;
 
 /// The heading text of `line` when it is a Markdown heading (one to six
 /// `#` and a space).
-pub(crate) fn heading_of(line: &str) -> Option<&str> {
+pub fn heading_of(line: &str) -> Option<&str> {
     let marks = line.chars().take_while(|c| *c == '#').count();
     if !(1..=6).contains(&marks) {
         return None;
@@ -48,7 +48,7 @@ fn without_links(text: &str) -> String {
 /// A line without its marks: no list or quote marker, links reduced to their
 /// text, no emphasis or code marks, trimmed. Only its first
 /// [`STRIPPED_CHARS`] characters are read.
-pub(crate) fn stripped(line: &str) -> String {
+pub fn stripped(line: &str) -> String {
     let line = match line.char_indices().nth(STRIPPED_CHARS) {
         Some((end, _)) => &line[..end],
         None => line,
@@ -75,7 +75,7 @@ pub(crate) fn stripped(line: &str) -> String {
 /// its fence lines left out, each other line without its marks
 /// ([`stripped`], a heading's text without its `#`), the empty ones left
 /// out, joined by one space.
-pub(crate) fn plain_text(markdown: &str) -> String {
+pub fn plain_text(markdown: &str) -> String {
     markdown
         .split('\n')
         .map(|line| line.strip_suffix('\r').unwrap_or(line))

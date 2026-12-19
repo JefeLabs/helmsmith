@@ -159,11 +159,11 @@ fn daemon_message_text(message: &str) -> String {
     }
 }
 
-pub(crate) fn one_line(text: &str) -> String {
+pub fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-pub(crate) fn capitalized(text: &str) -> String {
+pub fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
@@ -183,7 +183,7 @@ pub const MAX_SHOWN_MESSAGE_CHARS: usize = 1024;
 /// [`hidden`](helmsmith_protocol::text::hidden) character a space, the spaces
 /// of each run made one, trimmed, and cut to `max` characters, the last of
 /// them an ellipsis when cut. It reads no further into `text` than it keeps.
-pub(crate) fn shown_text(text: &str, max: usize) -> String {
+pub fn shown_text(text: &str, max: usize) -> String {
     text::line(text, max)
 }
 
@@ -222,7 +222,7 @@ pub fn intent_error_text(error: &LinkError) -> String {
 
 /// The daemon's message of `error` by [`intent_error_text`]'s rules, or our
 /// sentence for a failure that has none.
-pub(crate) fn daemon_text(error: &LinkError) -> String {
+pub fn daemon_text(error: &LinkError) -> String {
     match error {
         LinkError::NotConnected => NOT_CONNECTED_TEXT.to_owned(),
         LinkError::Stopped => "The daemon link has stopped".to_owned(),

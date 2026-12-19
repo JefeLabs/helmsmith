@@ -61,7 +61,7 @@ pub fn web_address(text: &str) -> Option<String> {
 /// Whether `url` is exactly `https://github.com/<owner>/<name>/<kind>/<number>`
 /// (`kind` is `issues` or `pull`), names of the characters GitHub allows, a
 /// number of 1 to 20 digits, nothing after it.
-pub(crate) fn is_github_address(url: &str, kind: &str) -> bool {
+pub fn is_github_address(url: &str, kind: &str) -> bool {
     let Some(path) = url.strip_prefix("https://github.com/") else {
         return false;
     };

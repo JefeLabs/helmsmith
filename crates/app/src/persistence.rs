@@ -58,7 +58,7 @@ struct PendingQueue {
     shutdown: bool,
 }
 
-/// Coalescing background writer owned by [`AppRoot`](crate::app_root::AppRoot).
+/// Coalescing background writer owned by the shell's `AppRoot`.
 ///
 /// - Writes to **different** files execute in FIFO arrival order.
 /// - Multiple writes to the **same** `(dir, file_name)` while queued coalesce

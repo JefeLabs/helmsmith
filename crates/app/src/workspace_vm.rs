@@ -1,5 +1,5 @@
 //! What the start page shows for the list of Workspaces
-//! ([`crate::views::workspaces`]): each Workspace with its menu
+//! (the shell's `views::workspaces`): each Workspace with its menu
 //! ([`workspace_menu`]) and one row per runtime, the runtime this version
 //! uses with a menu of its own ([`workspace_rows`]), the texts of its New,
 //! Rename and Edit forms and of the question before a remove
@@ -34,9 +34,9 @@ use helmsmith_runtime_ssh::{
 use crate::desktop_model::banners::{
     connection_banner, BannerSeverity, BannerVm, DotFill, DotStyle,
 };
+use crate::desktop_model::connection::Connection;
+use crate::desktop_model::link_types::LinkFailure;
 use crate::desktop_model::words::agent_initial;
-use crate::link::LinkFailure;
-use crate::model::Connection;
 use crate::workspaces::{
     workspace_folder, Kept, Place, PlaceRefused, RemoveRefused, Runtime, RuntimeEntry, RuntimeId,
     RuntimeRef, RuntimeShape, SignInFolders, SshRuntime, Workspace, WorkspaceId, WorkspaceList,
@@ -442,7 +442,7 @@ pub fn shown_name_or_id(name: &str, id: &WorkspaceId) -> String {
 /// variation selectors among them) ends a line too, and blank lines are
 /// left out. So no character that draws nothing makes two names differ that
 /// read the same, and a joined emoji is shown as its parts.
-pub(crate) fn clean_line(text: &str) -> String {
+pub fn clean_line(text: &str) -> String {
     text.split(text::hidden)
         .map(str::trim)
         .filter(|line| !line.is_empty())
@@ -1204,7 +1204,7 @@ pub struct CardVm {
     /// runtime's names say so.
     pub held: bool,
     /// A program of the runtime is held
-    /// ([`RuntimeInfoVm::programs`](crate::limits_vm::RuntimeInfoVm::programs)
+    /// (the limits model's `RuntimeInfoVm::programs`
     /// is not empty): the card carries the mark, and while the queue is not
     /// held the runtime's names say so ([`PROGRAM_HELD_TEXT`]).
     pub program_held: bool,
@@ -1379,7 +1379,7 @@ pub fn daemon_version_text() -> String {
 /// the link took at its last connect `path`
 /// ([`ShellCore::data_path`](crate::desktop_model::shell_model::ShellCore::data_path)), and
 /// whether its runtime's queue is `held`
-/// ([`RuntimeInfoVm::held`](crate::limits_vm::RuntimeInfoVm::held)).
+/// (the limits model's `RuntimeInfoVm::held`).
 ///
 /// The shown name and the default come from `shown`, the runtime the shell
 /// shows (a usable runtime of the Workspace; one the Workspace no longer

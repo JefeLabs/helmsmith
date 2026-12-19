@@ -111,7 +111,7 @@
 //!   is held, left where it is and never written over, and the list's
 //!   changes are not saved ([`WorkspacesStore::load`]).
 //! - Only one app process per app home changes the list (the one that holds
-//!   the app home's lock, [`crate::app_lock`]). Another reads it as always
+//!   the app home's lock, the shell's `app_lock`). Another reads it as always
 //!   but never writes it ([`WorkspacesStore::read_only`]).
 //! - Nothing in the file is a secret: no token, fingerprint, password or key.
 //!   A daemon on another machine has its token and its certificate's
@@ -1407,7 +1407,7 @@ impl WorkspacesStore {
     }
 
     /// A store for an app process that does not hold the app home's lock
-    /// ([`crate::app_lock`]): it reads the list as [`WorkspacesStore::new`]'s
+    /// (the shell's `app_lock`): it reads the list as [`WorkspacesStore::new`]'s
     /// does, but never writes anything, not even to set an unreadable file
     /// aside, and every load says [`LIST_READ_ONLY_TEXT`].
     pub fn read_only(app_home: &Path) -> Self {
@@ -1592,10 +1592,10 @@ impl WorkspacesStore {
     ///
     /// The checks between two calls narrow the window in which another
     /// writer could change a name; they do not close it. Since the app
-    /// home's lock ([`crate::app_lock`]), only the process that holds it sets
+    /// home's lock (the shell's `app_lock`), only the process that holds it sets
     /// the list aside or saves it, so a second writer exists only when the
     /// lock could not be taken at all
-    /// ([`AppLock::Unavailable`](crate::app_lock::AppLock::Unavailable)).
+    /// (`AppLock::Unavailable`).
     fn set_aside(&self, disk: &impl Disk) -> io::Result<()> {
         let path = self.path();
         let aside = self.app_home.join(SET_ASIDE_FILE);

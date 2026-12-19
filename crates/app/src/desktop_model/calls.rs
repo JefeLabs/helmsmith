@@ -53,7 +53,7 @@ pub fn records_text(
 }
 
 /// Whether `call` was started by an alert when it opened, not by a person.
-pub(crate) fn started_automatically(call: &OperationCall) -> bool {
+pub fn started_automatically(call: &OperationCall) -> bool {
     matches!(
         call.started_by,
         CallStarter::Alert {

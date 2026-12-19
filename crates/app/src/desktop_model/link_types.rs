@@ -35,7 +35,7 @@ impl LinkError {
 /// failed" for a transport failure; "the event stream failed"; "a file could
 /// not be opened". Never the daemon's message, which can name a variable or
 /// a reference, nor the request's address, which can hold a variable's name.
-pub(crate) fn logged_client_error(error: &ClientError) -> String {
+pub fn logged_client_error(error: &ClientError) -> String {
     match error {
         ClientError::Api { status, code, .. } => format!(
             "daemon answered {status} {}",
