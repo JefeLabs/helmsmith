@@ -933,7 +933,7 @@ impl<T: PartialEq> Menu<T> {
     }
 }
 
-/// [`model_menu`](crate::chat_vm::model_menu) of a program rather than an agent: what `model_menu(agent, …)` gives is
+/// The chat view model's `model_menu` of a program rather than an agent: what `model_menu(agent, …)` gives is
 /// `program_model_menu(agent.program, agent.model.as_deref(), …)`. `chosen` is the model stored.
 pub fn program_model_menu(
     program: AgentProgram,
@@ -977,7 +977,7 @@ fn model_item(option: &ModelOption) -> String {
     }
 }
 
-/// [`effort_menu`](crate::chat_vm::effort_menu) of a program rather than an agent: what `effort_menu(agent, …)` gives is
+/// The chat view model's `effort_menu` of a program rather than an agent: what `effort_menu(agent, …)` gives is
 /// `program_effort_menu(agent.program, agent.effort, …)`. `chosen` is the level stored.
 pub fn program_effort_menu(
     program: AgentProgram,
@@ -1007,7 +1007,7 @@ pub fn program_effort_menu(
 }
 
 /// A thinking level's item: "Low thinking", "Extra high thinking".
-pub(crate) fn effort_item(effort: Effort) -> String {
+pub fn effort_item(effort: Effort) -> String {
     format!("{} thinking", effort_label(effort))
 }
 
