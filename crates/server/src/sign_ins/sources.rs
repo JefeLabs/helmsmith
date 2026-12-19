@@ -34,9 +34,10 @@ use super::found::{expected_source, ExpectedSource};
 use super::record::{self, upgrade, SignInsRecord};
 use super::rows::{agents_row, ordered, plugin_row, provider_row, AgentsFacts, HoldView};
 use super::{Checked, DeclaredCheck, RowCheck, RowPlan, SignInError, SignInOptions, SignInSources};
+use crate::harness::PlanRunAnswer;
 use crate::plugins::{ManagerError, PluginManager};
 use crate::program_hold::{hold_sentence, HoldRecord};
-use crate::programs::{PlanRunAnswer, ProgramService, Unusable};
+use crate::programs::{ProgramService, Unusable};
 use crate::secrets::{
     AgentEnv, AgentEnvSource, EnvRefusal, GitCredential, HeldGit, SecretsService, SkipFn,
 };

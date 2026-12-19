@@ -38,7 +38,7 @@ use crate::engine::ContainerEngine;
 use crate::events::{EventBus, WeakEventBus};
 use crate::harness::agy::{credential_by_names, AgyCredential, AgyFolders};
 use crate::harness::agy_usage::{run_plan, PLAN_RUN_TIMEOUT};
-use crate::harness::{AgyKeyUse, ProgramBinding, ProgramRun, Refusal};
+use crate::harness::{AgyKeyUse, PlanRunAnswer, ProgramBinding, ProgramRun};
 use crate::limits::{LimitsMonitor, SystemClock, WallClock};
 use crate::plugins::{AgentProvider, CommandsChecked, PluginManager, NO_PROGRAM_LOOKUP};
 use crate::program_hold::{hold_sentence, Change, HoldRecord, HoldState, RunEnd};
@@ -148,30 +148,6 @@ pub enum MissingWhy {
     FlagFile { flag: String, path: PathBuf },
     /// Never looked up: the program guard, and no flag.
     Guarded { flag: &'static str },
-}
-
-/// What one plan run of a program said: window names, shares and times, no
-/// text of agy's.
-#[derive(Debug, Clone, PartialEq)]
-pub enum PlanRunAnswer {
-    /// Exit 0 with at least one line of `/usage`'s shape
-    /// ([`usage_lines`](crate::harness::agy_usage::usage_lines)): the
-    /// readings, in the order printed; empty when every such line gave none
-    /// (`disabled`).
-    Read(Vec<RateLimitReading>),
-    /// A non-zero exit with `gemini_dir` in its standard error: agy refuses
-    /// its own folder.
-    RefusesOwnFolder,
-    /// A non-zero exit whose standard error, else its output, holds agy's
-    /// own refusal of its sign-in (`refusal_of`). Not pinned: a refusal is
-    /// no model turn. Its text is never kept.
-    Refused(Refusal),
-    /// Anything else: nothing could be read. `pinned` when the run exited 0
-    /// with output and no line of `/usage`'s shape, or was killed at its
-    /// limit (either may have been a model turn): kept for that file and
-    /// version until the version changes, Check again, or the daemon starts
-    /// again. "Could not read", never "signed out".
-    Unknown { pinned: bool },
 }
 
 /// One plan run's answer and when it ended (the service's clock).

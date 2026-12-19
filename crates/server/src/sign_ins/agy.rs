@@ -15,8 +15,9 @@ use helmsmith_protocol::sign_ins::SignInState;
 use super::rows::not_assigned;
 use super::Checked;
 use crate::harness::agy::AgyCredential;
+use crate::harness::PlanRunAnswer;
 use crate::program_hold::hold_sentence;
-use crate::programs::{PlanRun, PlanRunAnswer, Unusable};
+use crate::programs::{PlanRun, Unusable};
 
 /// The row's sentence when a Gemini API key is in effect: nothing is run.
 pub const KEY_ASSIGNED: &str = "A Gemini API key is assigned, and agy's /usage does not check one. agy's turns say whether it works.";

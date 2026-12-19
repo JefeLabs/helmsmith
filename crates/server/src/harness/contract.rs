@@ -484,6 +484,29 @@ impl std::fmt::Debug for ProgramBinding {
     }
 }
 
+/// What one plan run of a program said: window names, shares and times, no
+/// text of agy's.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PlanRunAnswer {
+    /// Exit 0 with at least one line of `/usage`'s shape (agy's
+    /// `usage_lines`): the readings, in the order printed; empty when every
+    /// such line gave none (`disabled`).
+    Read(Vec<RateLimitReading>),
+    /// A non-zero exit with `gemini_dir` in its standard error: agy refuses
+    /// its own folder.
+    RefusesOwnFolder,
+    /// A non-zero exit whose standard error, else its output, holds agy's
+    /// own refusal of its sign-in (`refusal_of`). Not pinned: a refusal is
+    /// no model turn. Its text is never kept.
+    Refused(Refusal),
+    /// Anything else: nothing could be read. `pinned` when the run exited 0
+    /// with output and no line of `/usage`'s shape, or was killed at its
+    /// limit (either may have been a model turn): kept for that file and
+    /// version until the version changes, Check again, or the daemon starts
+    /// again. "Could not read", never "signed out".
+    Unknown { pinned: bool },
+}
+
 /// Model warnings already given, as hashes of `(what, model)`: at most 64,
 /// then emptied. One for each owner (a harness, an agent service, an intent
 /// service), so one daemon's warning never silences another's in the same
