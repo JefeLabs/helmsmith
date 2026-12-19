@@ -34,6 +34,7 @@ use crate::link::{
 };
 use crate::model::{Action, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;
+use crate::register::{chats_state, feature_states, FeatureStates};
 use crate::tool_icons::IconCache;
 use crate::tools_vm::{placement, Placement};
 use crate::update::{UpdateState, Updater};
@@ -45,17 +46,10 @@ use crate::views::rail::RailEntry;
 use crate::workspace_vm::THIS_COMPUTER_IN_SENTENCE;
 use crate::workspaces::BUILT_IN_NAME;
 
-use super::agents::WorkspaceAgentsState;
-use super::chats::ChatsState;
 use super::domains::{
     AppStateHolder, AppearanceState, ChromeState, ConnectionState, FacadeGuard, SharedHooks,
     ShellDispatcher, ShellServices, WorkspaceMeta,
 };
-use super::hosts::HostsState;
-use super::intents::IntentsState;
-use super::plugins::PluginsState;
-use super::secrets::SecretsState;
-use super::sign_ins::SignInsState;
 use super::{Clock, LinkFailureSource, RightView, SelectedRecord};
 
 /// What `ShellState` tells the shell (legacy event surface preserved for tests).
@@ -180,14 +174,14 @@ impl ShellState {
         let appearance_entity = cx.new(|cx| AppearanceState::new(appearance, hooks.clone(), cx));
         let theme_state = appearance_entity.read(cx).theme_state().clone();
         let native_theme = appearance_entity.read(cx).shared_native_theme();
-        let agents = cx.new(|_| {
-            WorkspaceAgentsState::new(theme_state.clone(), app_state_holder.clone(), hooks.clone())
-        });
-        let intents = cx.new(|_| IntentsState::new());
-        let plugins = cx.new(|_| PluginsState::new(hooks.clone()));
-        let secrets = cx.new(|_| SecretsState::new());
-        let sign_ins = cx.new(|_| SignInsState::new());
-        let hosts = cx.new(|_| HostsState::new());
+        let FeatureStates {
+            agents,
+            intents,
+            plugins,
+            secrets,
+            sign_ins,
+            hosts,
+        } = feature_states(theme_state.clone(), app_state_holder.clone(), &hooks, cx);
         let chrome =
             cx.new(|_| ChromeState::new(left_pane, app_state_holder.clone(), hooks.clone()));
         let command_host = cx.new(|_| ShellCommandHost::new());
@@ -211,7 +205,7 @@ impl ShellState {
         secrets.update(cx, |s, _| s.seed_from_model(&model));
         sign_ins.update(cx, |s, _| s.seed_from_model(&model));
         hosts.update(cx, |h, _| h.seed_from_model(&model));
-        let chats = cx.new(|cx| ChatsState::new(&connection, &agents, cx));
+        let chats = chats_state(&connection, &agents, cx);
 
         let services = ShellServices {
             meta,

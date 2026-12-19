@@ -17,6 +17,7 @@ use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::sign_ins::SignInsOverview;
+use helmsmith_theme::state::ThemeState;
 
 use crate::action_runs_vm::{changes_button_label, CHANGES_LABEL};
 use crate::alerts_vm::{alerts_button_label, level_token, open_not_muted, ALERTS_LABEL};
@@ -34,11 +35,15 @@ use crate::shell::{
     RECORD_PANE, RUNS_WATCH, TOOL_PANE,
 };
 use crate::shell_state::agents::event_subscriber as agents_events;
+use crate::shell_state::domains::{AppStateHolder, ConnectionState, SharedHooks};
 use crate::shell_state::intents::event_subscriber as intents_events;
 use crate::shell_state::plugins::{
     action_routes as plugins_action_routes, event_subscriber as plugins_events,
 };
-use crate::shell_state::ShellServices;
+use crate::shell_state::{
+    ChatsState, HostsState, IntentsState, PluginsState, SecretsState, ShellServices, SignInsState,
+    WorkspaceAgentsState,
+};
 use crate::tools_vm::{placement, Placement};
 use crate::view_models::SettingsSection;
 use crate::views::action_runs_watch::ActionRunsWatch;
@@ -101,6 +106,52 @@ pub fn init(cx: &mut App) {
     for (_, init) in FEATURE_INITS {
         init(cx);
     }
+}
+
+/// The features' states a shell's services hold, made by
+/// [`feature_states`]; the chats' one is made later, by [`chats_state`].
+pub struct FeatureStates {
+    pub agents: Entity<WorkspaceAgentsState>,
+    pub intents: Entity<IntentsState>,
+    pub plugins: Entity<PluginsState>,
+    pub secrets: Entity<SecretsState>,
+    pub sign_ins: Entity<SignInsState>,
+    pub hosts: Entity<HostsState>,
+}
+
+/// Makes the features' states of a shell's state, in today's order: the
+/// agents' (with the theme they draw tabs in, the app state they keep and
+/// the shell's hooks), the intents', the plugins', the secrets', the
+/// sign-ins' and the hosts'.
+pub(crate) fn feature_states(
+    theme_state: ThemeState,
+    app_state: Rc<RefCell<AppStateHolder>>,
+    hooks: &Rc<SharedHooks>,
+    cx: &mut App,
+) -> FeatureStates {
+    let agents = cx.new(|_| WorkspaceAgentsState::new(theme_state, app_state, hooks.clone()));
+    let intents = cx.new(|_| IntentsState::new());
+    let plugins = cx.new(|_| PluginsState::new(hooks.clone()));
+    let secrets = cx.new(|_| SecretsState::new());
+    let sign_ins = cx.new(|_| SignInsState::new());
+    let hosts = cx.new(|_| HostsState::new());
+    FeatureStates {
+        agents,
+        intents,
+        plugins,
+        secrets,
+        sign_ins,
+        hosts,
+    }
+}
+
+/// Makes the chats' state, which follows the connection and the agents.
+pub(crate) fn chats_state(
+    connection: &Entity<ConnectionState>,
+    agents: &Entity<WorkspaceAgentsState>,
+    cx: &mut App,
+) -> Entity<ChatsState> {
+    cx.new(|cx| ChatsState::new(connection, agents, cx))
 }
 
 /// Registers the center's tabs: an agent's chat, saved under its name and
