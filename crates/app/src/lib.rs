@@ -34,7 +34,6 @@ pub mod filters_vm;
 pub mod form_vm;
 pub mod hosts_vm;
 pub mod intent_vm;
-pub mod isolation_vm;
 pub mod layout_store;
 pub mod link;
 pub mod model;
@@ -49,10 +48,8 @@ pub mod plugins_model;
 pub mod programs_vm;
 pub mod pull_request_vm;
 pub mod record_actions_vm;
-pub mod record_vm;
 pub mod registry;
 pub mod remote_runner;
-pub mod sandbox_vm;
 pub mod settings;
 pub mod sheet_vm;
 pub mod shell;
@@ -70,6 +67,7 @@ pub mod working_copies_vm;
 
 pub use helmsmith_desktop_model as desktop_model;
 pub use helmsmith_desktop_model::{check_vm, install_vm, persistence, workspace_vm, workspaces};
+pub use helmsmith_isolation_model::{isolation_vm, record_vm, sandbox_vm};
 pub use helmsmith_limits_model::limits_vm;
 pub use helmsmith_secrets_model::secrets_vm;
 

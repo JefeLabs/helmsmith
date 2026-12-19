@@ -10,7 +10,7 @@ use helmsmith_protocol::agent::{Agent, Isolation};
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::program::{ContainerEngineStatus, EngineState, ImageState, ProgramsStatus};
 
-pub use crate::desktop_model::words::EngineMark;
+pub use helmsmith_desktop_model::words::EngineMark;
 
 /// The caption of the group.
 pub const ISOLATION_CAPTION: &str = "Isolation";
