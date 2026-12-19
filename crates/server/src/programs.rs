@@ -17,7 +17,10 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use helmsmith_plugin_host::{CommandState, OverrideTo};
 use helmsmith_plugin_protocol::{CommandDecl, PlanWindows};
-use helmsmith_protocol::agent::{AgentProgram, Effort, TurnMode};
+use helmsmith_protocol::agent::{
+    AgentProgram, ContainerCode, ContainerRefusal, Effort, TurnMode, BUILD_NEEDS_CONTAINERS,
+    IMAGE_BUILDING, REFUSES_FOR, USABLE_FOR,
+};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::limits::RateLimitReading;
@@ -41,19 +44,8 @@ use crate::plugins::{AgentProvider, CommandsChecked, PluginManager, NO_PROGRAM_L
 use crate::program_hold::{hold_sentence, Change, HoldRecord, HoldState, RunEnd};
 use crate::sandbox::SandboxService;
 use crate::secrets::SecretsService;
-use crate::service::{ContainerCode, ContainerRefusal, BUILD_NEEDS_CONTAINERS, IMAGE_BUILDING};
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
-
-/// An answer of a check is used for a program that is usable only while it is
-/// younger than this: one exactly this old is not used, and the program is
-/// checked again.
-pub const USABLE_FOR: Duration = Duration::from_secs(60);
-
-/// A program is refused only on an answer younger than this: one exactly this
-/// old is not enough to refuse on, and the program is checked again first, so
-/// a program installed by hand runs at the next message.
-pub const REFUSES_FOR: Duration = Duration::from_secs(10);
 
 /// A plan run's answer is used, for the same file and version, while it is
 /// younger than this by the service's clock: one exactly this old is not, and

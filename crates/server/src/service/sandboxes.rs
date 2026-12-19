@@ -9,8 +9,8 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use futures::FutureExt;
 use helmsmith_protocol::agent::{
-    next_agent_name, next_color, Agent, AgentProgram, AgentState, Isolation, Repo,
-    MAX_BRANCH_BYTES, PLANETS,
+    next_agent_name, next_color, Agent, AgentProgram, AgentState, ContainerCode, Isolation, Repo,
+    AFTER_TURN_WHEN_STOPPING, MAX_BRANCH_BYTES, PLANETS,
 };
 use helmsmith_protocol::ids::{AgentId, MessageId, RepoId, WorkSessionId, WorkingCopyId};
 use helmsmith_protocol::parts::NoticeSeverity;
@@ -18,7 +18,6 @@ use helmsmith_protocol::sandbox::{AgentSandbox, SandboxChoice, SandboxKind};
 
 use super::agents::{agent_branch, Placed};
 use super::containers::{refuse, Making, DAEMON_STOPPING};
-use super::ContainerCode;
 use super::{
     discard_unsaved, AgentService, CreateAgentOptions, FromCommit, Reservation, ServiceError, Slot,
 };
@@ -45,9 +44,6 @@ use crate::store::{unit_of, NewSandboxRecord};
 /// The refusal of a Strands Box set agent's turn when its working copies' rows cannot be
 /// read: its sandbox is limited to the copies the rows name, never to a copy's `.git` file.
 pub(super) const BOX_ROWS_UNREADABLE: &str = "This agent's working copies could not be read, so its sandbox could not be limited to them. Close it and start a new agent.";
-
-/// How long a turn's after-steps may run once the daemon has begun to stop.
-pub const AFTER_TURN_WHEN_STOPPING: Duration = Duration::from_secs(2);
 
 /// The least a clearing up again waits between its tries, whatever the tool
 /// asked for: a wait of zero beside a tool that holds an agent for long would

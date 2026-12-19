@@ -612,17 +612,16 @@ pub use crate::sandbox::{SandboxCode, SandboxRefusal};
 pub(crate) use agents::default_place;
 pub use containers::{
     clone_failed, delivery_failed, delivery_needs_token, env_collision, program_unsupported,
-    ContainerCode, ContainerRefusal, BUILD_NEEDS_CONTAINERS, DELIVERY_HOST_NOT_PLAIN, FROM_BRANCH,
-    IMAGE_BUILDING, NEEDS_CONTAINER, NEEDS_REMOTE, NOTHING_TO_DELIVER, NOT_IN_TIME,
-    REMOTE_NOT_HTTPS, SIGN_IN_NEEDS_TOKEN, UNDELIVERED_WORK, WORK_MISSING,
+    DELIVERY_HOST_NOT_PLAIN, FROM_BRANCH, NEEDS_CONTAINER, NEEDS_REMOTE, NOTHING_TO_DELIVER,
+    NOT_IN_TIME, REMOTE_NOT_HTTPS, SIGN_IN_NEEDS_TOKEN, UNDELIVERED_WORK, WORK_MISSING,
 };
 pub use error::ServiceError;
 pub(crate) use error::{refusal_sentence, PROGRAM_HELD_CLASS, PROGRAM_UNAVAILABLE_CLASS};
 use parts::TurnParts;
 use repos::discard_unsaved;
 pub use sandboxes::{
-    program_unsupported as sandbox_program_unsupported, sign_in_not_carried,
-    AFTER_TURN_WHEN_STOPPING, NOT_FOR_CONTAINER, SIGN_IN_NEEDS_VARIABLE,
+    program_unsupported as sandbox_program_unsupported, sign_in_not_carried, NOT_FOR_CONTAINER,
+    SIGN_IN_NEEDS_VARIABLE,
 };
 pub(crate) use sets::SetPlan;
 pub use sign_in_sessions::AgentServiceSessions;

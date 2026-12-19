@@ -485,7 +485,7 @@ impl AgentService {
         }
         if opts.isolation == Isolation::Container {
             return Err(super::containers::refuse(
-                super::ContainerCode::FromBranch,
+                helmsmith_protocol::agent::ContainerCode::FromBranch,
                 super::FROM_BRANCH,
             ));
         }

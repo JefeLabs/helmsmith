@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use helmsmith_protocol::agent::Isolation;
+use helmsmith_protocol::agent::{Isolation, REFUSES_FOR, USABLE_FOR};
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::program::{ContainerEngineStatus, EngineState, ImageState, ImageStatus};
 
@@ -28,7 +28,6 @@ use super::image::{
     DOCKERFILE,
 };
 use super::lookup::{EngineFile, EngineLookup};
-use crate::programs::{REFUSES_FOR, USABLE_FOR};
 use crate::store::{ContainerAgentIds, Store, StoreError};
 
 /// The container engine of this daemon: the answer of its last check, kept,

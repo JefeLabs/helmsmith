@@ -10,7 +10,8 @@ use axum::http::{header, Method, Request, StatusCode};
 use futures::StreamExt;
 use helmsmith_plugin_host::{CommandFinder, Secret, StaticSecrets};
 use helmsmith_protocol::agent::{
-    Agent, AgentProgram, ChatMessage, Repo, Role, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE,
+    Agent, AgentProgram, ChatMessage, Repo, Role, BUILD_NEEDS_CONTAINERS, IMAGE_BUILDING,
+    KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE,
 };
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::{AgentId, MessageId};
@@ -39,9 +40,7 @@ use helmsmith_server::programs::ProgramService;
 use helmsmith_server::queue::{Scheduler, SchedulerHandle};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, SecretsService};
-use helmsmith_server::service::{
-    AgentService, AgentServiceConfig, BUILD_NEEDS_CONTAINERS, IMAGE_BUILDING,
-};
+use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::{NewSandboxRecord, Store};
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::FakeDocker;

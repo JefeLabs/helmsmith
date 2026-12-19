@@ -1049,7 +1049,9 @@ pub(crate) async fn close_after_turn(
 /// refusal is an error, logged by its class.
 fn log_close_refused(id: AgentId, refused: &ServiceError) {
     match refused {
-        ServiceError::Container(r) if r.code == crate::service::ContainerCode::UndeliveredWork => {
+        ServiceError::Container(r)
+            if r.code == helmsmith_protocol::agent::ContainerCode::UndeliveredWork =>
+        {
             // The refusal also answers an engine that could not say; the log
             // says only what is known: the close was refused, and its code.
             tracing::warn!(agent_id = %id, code = r.code.code(), "the close of the agent of a failed start was refused; it stays open");

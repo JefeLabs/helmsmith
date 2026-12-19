@@ -1,9 +1,8 @@
 use helmsmith_protocol::agent::{
-    EFFORT_UNSUPPORTED, INVALID_MODEL, MODE_UNAVAILABLE, MODE_UNSUPPORTED,
+    ContainerRefusal, EFFORT_UNSUPPORTED, INVALID_MODEL, MODE_UNAVAILABLE, MODE_UNSUPPORTED,
 };
 use helmsmith_protocol::program::HoldReason;
 
-use super::containers::ContainerRefusal;
 use super::*;
 use crate::agent_files::FilesRefusal;
 use crate::api::http::ApiError;
@@ -175,6 +174,12 @@ pub(crate) fn refusal_sentence(program: AgentProgram, refused: NotAdmitted) -> S
     }
 }
 
+/// A refusal code's status number as the answer's status. No code gives a
+/// number that is not a status; one would be answered as 500.
+fn status_of(status: u16) -> StatusCode {
+    StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
 impl ServiceError {
     /// The error as the daemon's log gives it: its message, but for
     /// `AgentEnvUnresolved` only its class, `the agent's environment could
@@ -245,7 +250,7 @@ impl ServiceError {
             }
             Self::ProgramUnavailable(_) => (S::CONFLICT, "program_unavailable"),
             Self::ProgramHeld(_) => (S::CONFLICT, "program_held"),
-            Self::Container(r) => (r.code.status(), r.code.code()),
+            Self::Container(r) => (status_of(r.code.status()), r.code.code()),
             Self::Sandbox(r) => (r.code.status(), r.code.code()),
             Self::Host(r) => (r.code.status(), r.code.code()),
             Self::Clone(r) => (r.code.status(), r.code.code()),

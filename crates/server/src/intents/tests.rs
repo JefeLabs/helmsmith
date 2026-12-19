@@ -1,7 +1,8 @@
+use helmsmith_protocol::agent::{ContainerCode, ContainerRefusal};
+
 use super::execution::agent_start_error;
 use super::polish::PassFailure;
 use super::*;
-use crate::service::{ContainerCode, ContainerRefusal};
 use crate::working_copies::{stopping, unusable, UnitKind, Unusable};
 
 #[test]

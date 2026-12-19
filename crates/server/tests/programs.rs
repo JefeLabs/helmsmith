@@ -23,7 +23,9 @@ use helmsmith_plugin_host::{
 use helmsmith_plugin_protocol::{
     HostMode, Manifest, SyncPage, SyncRequest, EFFORT_WORDS, MODE_WORDS,
 };
-use helmsmith_protocol::agent::{AgentProgram, Effort, TurnMode, MODE_UNSUPPORTED};
+use helmsmith_protocol::agent::{
+    AgentProgram, Effort, TurnMode, MODE_UNSUPPORTED, REFUSES_FOR, USABLE_FOR,
+};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::limits::{PlanNote, PlanWindow};
@@ -52,7 +54,7 @@ use helmsmith_server::plugins::{
 use helmsmith_server::program_hold::{HoldRecord, RunEnd};
 use helmsmith_server::programs::{
     not_shown_to_polish, unknown_version_sentence, MissingWhy, PlanRunAnswer, ProgramService,
-    Unusable, REFUSES_FOR, USABLE_FOR,
+    Unusable,
 };
 use helmsmith_server::secrets::{AgentEnv, SecretsService};
 use helmsmith_server::sign_ins::agy::{

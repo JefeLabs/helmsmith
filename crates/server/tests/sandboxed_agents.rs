@@ -22,7 +22,7 @@ use helmsmith_plugin_host::{CommandFinder, CommandOverride, OverrideTo, Secret, 
 use helmsmith_plugin_protocol::Manifest;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role, TurnMode,
-    KEY_SOURCE_NOTICE,
+    KEY_SOURCE_NOTICE, USABLE_FOR,
 };
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::{AgentId, IntentId, ItemId, RepoId};
@@ -55,7 +55,7 @@ use helmsmith_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
     WorktreeWork, DOCKER_SANDBOXES_PLUGIN_ID, STRANDS_BOX_PLUGIN_ID,
 };
-use helmsmith_server::programs::{ProgramService, USABLE_FOR};
+use helmsmith_server::programs::ProgramService;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::sandbox::fake::{FakeCall, FakeSandbox};
 use helmsmith_server::sandbox::machine::Machine;

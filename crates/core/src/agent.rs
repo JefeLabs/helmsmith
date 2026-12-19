@@ -1,6 +1,7 @@
 //! Agent, repository and chat domain types, plus naming helpers.
 
 use std::collections::HashSet;
+use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -205,6 +206,135 @@ pub struct DeliverAnswer {
 /// The time the daemon gives the clone of a container agent's repository. The app waits
 /// a minute more for a create in a container.
 pub const CONTAINER_CLONE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+/// An answer of a check is used for a program that is usable only while it is
+/// younger than this: one exactly this old is not used, and the program is
+/// checked again.
+pub const USABLE_FOR: Duration = Duration::from_secs(60);
+
+/// A program is refused only on an answer younger than this: one exactly this
+/// old is not enough to refuse on, and the program is checked again first, so
+/// a program installed by hand runs at the next message.
+pub const REFUSES_FOR: Duration = Duration::from_secs(10);
+
+/// How long a turn's after-steps may run once the daemon has begun to stop.
+pub const AFTER_TURN_WHEN_STOPPING: Duration = Duration::from_secs(2);
+
+/// The stable code of a container refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainerCode {
+    Unavailable,
+    ImageMissing,
+    FromBranch,
+    ProgramUnsupported,
+    SignInNeedsToken,
+    EnvCollision,
+    WorkMissing,
+    CloneFailed,
+    NeedsRemote,
+    RemoteNotHttps,
+    UndeliveredWork,
+    NeedsContainer,
+    NothingToDeliver,
+    DeliveryCredentialMissing,
+    DeliveryFailed,
+    ImageBuilding,
+}
+
+impl ContainerCode {
+    /// Every code, in the order the design lists them.
+    pub const ALL: [ContainerCode; 16] = [
+        ContainerCode::Unavailable,
+        ContainerCode::ImageMissing,
+        ContainerCode::FromBranch,
+        ContainerCode::ProgramUnsupported,
+        ContainerCode::SignInNeedsToken,
+        ContainerCode::EnvCollision,
+        ContainerCode::WorkMissing,
+        ContainerCode::CloneFailed,
+        ContainerCode::NeedsRemote,
+        ContainerCode::RemoteNotHttps,
+        ContainerCode::UndeliveredWork,
+        ContainerCode::NeedsContainer,
+        ContainerCode::NothingToDeliver,
+        ContainerCode::DeliveryCredentialMissing,
+        ContainerCode::DeliveryFailed,
+        ContainerCode::ImageBuilding,
+    ];
+
+    /// The word the wire carries in an error body.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Unavailable => "container_unavailable",
+            Self::ImageMissing => "container_image_missing",
+            Self::FromBranch => "container_from_branch",
+            Self::ProgramUnsupported => "container_program_unsupported",
+            Self::SignInNeedsToken => "container_sign_in_needs_token",
+            Self::EnvCollision => "container_env_collision",
+            Self::WorkMissing => "container_work_missing",
+            Self::CloneFailed => "container_clone_failed",
+            Self::NeedsRemote => "needs_remote",
+            Self::RemoteNotHttps => "remote_not_https",
+            Self::UndeliveredWork => "undelivered_work",
+            Self::NeedsContainer => "needs_container",
+            Self::NothingToDeliver => "nothing_to_deliver",
+            Self::DeliveryCredentialMissing => "delivery_credential_missing",
+            Self::DeliveryFailed => "delivery_failed",
+            Self::ImageBuilding => "image_building",
+        }
+    }
+
+    /// The answer's HTTP status: 502 for a clone or a push that failed, else 409.
+    pub fn status(self) -> u16 {
+        match self {
+            Self::CloneFailed | Self::DeliveryFailed => 502,
+            Self::Unavailable
+            | Self::ImageMissing
+            | Self::FromBranch
+            | Self::ProgramUnsupported
+            | Self::SignInNeedsToken
+            | Self::EnvCollision
+            | Self::WorkMissing
+            | Self::NeedsRemote
+            | Self::RemoteNotHttps
+            | Self::UndeliveredWork
+            | Self::NeedsContainer
+            | Self::NothingToDeliver
+            | Self::DeliveryCredentialMissing
+            | Self::ImageBuilding => 409,
+        }
+    }
+}
+
+/// A refusal and its sentence. `Debug` prints the code only: a sentence may
+/// name a variable, an image or a file.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ContainerRefusal {
+    pub code: ContainerCode,
+    pub sentence: String,
+}
+
+impl ContainerRefusal {
+    pub fn new(code: ContainerCode, sentence: impl Into<String>) -> ContainerRefusal {
+        ContainerRefusal {
+            code,
+            sentence: sentence.into(),
+        }
+    }
+}
+
+impl fmt::Debug for ContainerRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("ContainerRefusal")
+            .field(&self.code.code())
+            .finish()
+    }
+}
+
+/// What the build of the agent image answers while another build runs.
+pub const IMAGE_BUILDING: &str = "The agent image is being built already.";
+/// What the build of the agent image answers while nothing wants the engine.
+pub const BUILD_NEEDS_CONTAINERS: &str = "Containers are not in use on this runtime. Choose Container under Isolation in Settings, then build the image.";
 
 impl Agent {
     /// Whether the agent works in its repository's own folder, on no branch.

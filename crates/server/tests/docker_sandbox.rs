@@ -21,6 +21,7 @@ use helmsmith_plugin_host::{
 use helmsmith_plugin_protocol::Manifest;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role, TurnMode,
+    AFTER_TURN_WHEN_STOPPING,
 };
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::feedback::FeedbackSettings;
@@ -86,9 +87,7 @@ use helmsmith_server::sandbox::{
     SandboxRun, SandboxTurnEnd, SandboxedAgent, ToolRecord, Undelivered, CANNOT_ASK,
 };
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
-use helmsmith_server::service::{
-    AgentService, AgentServiceConfig, ServiceError, AFTER_TURN_WHEN_STOPPING,
-};
+use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
 use helmsmith_server::sign_ins::turn::TurnSignal;
 use helmsmith_server::store::{NewCopy, Store, UnitKey};
 use helmsmith_server::tasks::TaskScope;

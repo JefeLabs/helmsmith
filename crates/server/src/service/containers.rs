@@ -3,14 +3,15 @@
 //! refusal is logged and printed by its code only. And how one is made: the
 //! checks in their order, the volumes, the clone, the folder and the row.
 
-use std::fmt;
 use std::path::PathBuf;
 use std::sync::PoisonError;
 use std::time::Duration;
 
-use axum::http::StatusCode;
 use helmsmith_plugin_protocol::is_host_name;
-use helmsmith_protocol::agent::{AgentProgram, DeliverAnswer, Delivery, CONTAINER_CLONE_TIMEOUT};
+use helmsmith_protocol::agent::{
+    AgentProgram, ContainerCode, ContainerRefusal, DeliverAnswer, Delivery,
+    CONTAINER_CLONE_TIMEOUT, USABLE_FOR,
+};
 use helmsmith_protocol::ids::WorkSessionId;
 use helmsmith_protocol::program::ImageState;
 
@@ -31,119 +32,8 @@ use crate::git::{CREDENTIAL_HELPER, TOKEN_VAR};
 use crate::harness::{ContainerRun, TurnPlace};
 use crate::hosts::fill_compare;
 use crate::paths::ensure_private_dir;
-use crate::programs::{ProgramBinding, USABLE_FOR};
+use crate::programs::ProgramBinding;
 use crate::secrets::{AgentEnvSource, GitCredential, HeldGit};
-
-/// The stable code of a container refusal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ContainerCode {
-    Unavailable,
-    ImageMissing,
-    FromBranch,
-    ProgramUnsupported,
-    SignInNeedsToken,
-    EnvCollision,
-    WorkMissing,
-    CloneFailed,
-    NeedsRemote,
-    RemoteNotHttps,
-    UndeliveredWork,
-    NeedsContainer,
-    NothingToDeliver,
-    DeliveryCredentialMissing,
-    DeliveryFailed,
-    ImageBuilding,
-}
-
-impl ContainerCode {
-    /// Every code, in the order the design lists them.
-    pub const ALL: [ContainerCode; 16] = [
-        ContainerCode::Unavailable,
-        ContainerCode::ImageMissing,
-        ContainerCode::FromBranch,
-        ContainerCode::ProgramUnsupported,
-        ContainerCode::SignInNeedsToken,
-        ContainerCode::EnvCollision,
-        ContainerCode::WorkMissing,
-        ContainerCode::CloneFailed,
-        ContainerCode::NeedsRemote,
-        ContainerCode::RemoteNotHttps,
-        ContainerCode::UndeliveredWork,
-        ContainerCode::NeedsContainer,
-        ContainerCode::NothingToDeliver,
-        ContainerCode::DeliveryCredentialMissing,
-        ContainerCode::DeliveryFailed,
-        ContainerCode::ImageBuilding,
-    ];
-
-    /// The word the wire carries in an error body.
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::Unavailable => "container_unavailable",
-            Self::ImageMissing => "container_image_missing",
-            Self::FromBranch => "container_from_branch",
-            Self::ProgramUnsupported => "container_program_unsupported",
-            Self::SignInNeedsToken => "container_sign_in_needs_token",
-            Self::EnvCollision => "container_env_collision",
-            Self::WorkMissing => "container_work_missing",
-            Self::CloneFailed => "container_clone_failed",
-            Self::NeedsRemote => "needs_remote",
-            Self::RemoteNotHttps => "remote_not_https",
-            Self::UndeliveredWork => "undelivered_work",
-            Self::NeedsContainer => "needs_container",
-            Self::NothingToDeliver => "nothing_to_deliver",
-            Self::DeliveryCredentialMissing => "delivery_credential_missing",
-            Self::DeliveryFailed => "delivery_failed",
-            Self::ImageBuilding => "image_building",
-        }
-    }
-
-    /// 502 for a clone or a push that failed, else 409.
-    pub fn status(self) -> StatusCode {
-        match self {
-            Self::CloneFailed | Self::DeliveryFailed => StatusCode::BAD_GATEWAY,
-            Self::Unavailable
-            | Self::ImageMissing
-            | Self::FromBranch
-            | Self::ProgramUnsupported
-            | Self::SignInNeedsToken
-            | Self::EnvCollision
-            | Self::WorkMissing
-            | Self::NeedsRemote
-            | Self::RemoteNotHttps
-            | Self::UndeliveredWork
-            | Self::NeedsContainer
-            | Self::NothingToDeliver
-            | Self::DeliveryCredentialMissing
-            | Self::ImageBuilding => StatusCode::CONFLICT,
-        }
-    }
-}
-
-/// A refusal and its sentence. `Debug` prints the code only: a sentence may
-/// name a variable, an image or a file.
-#[derive(Clone, PartialEq, Eq)]
-pub struct ContainerRefusal {
-    pub code: ContainerCode,
-    pub sentence: String,
-}
-
-impl ContainerRefusal {
-    pub fn new(code: ContainerCode, sentence: impl Into<String>) -> ContainerRefusal {
-        ContainerRefusal {
-            code,
-            sentence: sentence.into(),
-        }
-    }
-}
-
-impl fmt::Debug for ContainerRefusal {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("ContainerRefusal")
-            .field(&self.code.code())
-            .finish()
-    }
-}
 
 pub const FROM_BRANCH: &str =
     "A container starts from the remote's default branch, not from a branch of this computer.";
@@ -163,11 +53,6 @@ pub const DELIVERY_HOST_NOT_PLAIN: &str = "Delivering needs a token, and a plugi
 /// What a failed clone's sentence ends with when a token exists but was
 /// withheld because the remote is on another host.
 pub const HOST_HINT: &str = " [container_git]'s token is given only to its host (github.com unless the table names another).";
-
-/// What the build of the agent image answers while another build runs.
-pub const IMAGE_BUILDING: &str = "The agent image is being built already.";
-/// What the build of the agent image answers while nothing wants the engine.
-pub const BUILD_NEEDS_CONTAINERS: &str = "Containers are not in use on this runtime. Choose Container under Isolation in Settings, then build the image.";
 
 /// The line a clone or a push gives when it does not finish in its time.
 pub const NOT_IN_TIME: &str = "it did not finish in time";
@@ -1412,6 +1297,8 @@ fn last_line_masked(called: &Called, masker: Option<&Masker>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use axum::http::StatusCode;
+
     use super::*;
     use crate::service::ServiceError;
 
@@ -1451,6 +1338,7 @@ mod tests {
                 } else {
                     StatusCode::CONFLICT
                 }
+                .as_u16()
             );
         }
         let e = ServiceError::Container(ContainerRefusal::new(
