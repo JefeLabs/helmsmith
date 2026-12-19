@@ -21,9 +21,8 @@ use super::*;
 use crate::events::DeltaItem;
 use crate::harness::claude::ClaudeCodeHarness;
 use crate::harness::fake::FakeHarness;
-use crate::harness::run::STDERR_TAIL;
 use crate::harness::{
-    HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
+    HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest, STDERR_TAIL,
 };
 use crate::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use crate::secrets::AgentEnvSource;

@@ -119,8 +119,7 @@ use helmsmith_plugin_host::secret_contract::Secret;
 use serde_json::{Map, Value};
 
 use super::AgentEnv;
-use crate::harness::run::STDERR_TAIL;
-use crate::harness::{HarnessEvent, PartEvent, TodoChange};
+use crate::harness::{HarnessEvent, PartEvent, TodoChange, STDERR_TAIL};
 
 /// The shortest value masked, in bytes: a shorter one is too likely to be
 /// ordinary text.
@@ -1432,8 +1431,8 @@ mod tests {
     use serde_json::{json, Map, Value};
 
     use super::*;
-    use crate::harness::run::{keep_line, tail_of, STDERR_TAIL};
-    use crate::harness::HarnessEvent;
+    use crate::harness::run::{keep_line, tail_of};
+    use crate::harness::{HarnessEvent, STDERR_TAIL};
     use crate::secrets::AgentEnv;
 
     fn masker() -> Masker {

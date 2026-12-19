@@ -22,7 +22,7 @@ use super::{
     discard_unsaved, AgentService, CreateAgentOptions, FromCommit, Reservation, ServiceError, Slot,
 };
 use crate::git::{GitError, HostGit};
-use crate::harness::TurnPlace;
+use crate::harness::{sandbox_program_unsupported, TurnPlace};
 use crate::paths::ensure_private_dir;
 use crate::plugins::WorktreeWork;
 use crate::programs::Unusable;
@@ -128,16 +128,6 @@ fn sign_in_check(kind: SandboxKind, table: &RouteTable) -> Result<(), ServiceErr
         sign_in_not_carried(kind)
     };
     Err(refused(SandboxCode::SignInNeedsVariable, sentence))
-}
-
-/// `PROVIDER does not run PROGRAM here yet. Choose Claude Code, or no
-/// sandbox.`
-pub fn program_unsupported(kind: SandboxKind, program: AgentProgram) -> String {
-    format!(
-        "{} does not run {} here yet. Choose Claude Code, or no sandbox.",
-        kind.label(),
-        program.name()
-    )
 }
 
 /// The sandbox of a new agent: a named one for a container agent is
@@ -252,7 +242,7 @@ impl AgentService {
             return Err(refused(SandboxCode::Unavailable, sentence));
         }
         if !ready.provider.wraps.contains(&program) {
-            let sentence = program_unsupported(kind, program);
+            let sentence = sandbox_program_unsupported(kind, program);
             return Err(refused(SandboxCode::ProgramUnsupported, sentence));
         }
         let settings = self.inner.store.agent_defaults().await?.isolation.sandbox;
@@ -646,7 +636,7 @@ impl AgentService {
             return Err(refused(SandboxCode::Unavailable, sentence));
         }
         if !ready.provider.wraps.contains(&agent.program) {
-            let sentence = program_unsupported(kind, agent.program);
+            let sentence = sandbox_program_unsupported(kind, agent.program);
             return Err(refused(SandboxCode::ProgramUnsupported, sentence));
         }
         let settings = self.inner.store.agent_defaults().await?.isolation.sandbox;
@@ -1308,7 +1298,7 @@ mod tests {
     #[test]
     fn the_program_unsupported_sentence() {
         assert_eq!(
-            program_unsupported(SandboxKind::StrandsBox, AgentProgram::Agy),
+            sandbox_program_unsupported(SandboxKind::StrandsBox, AgentProgram::Agy),
             "Strands Box does not run agy here yet. Choose Claude Code, or no sandbox."
         );
     }

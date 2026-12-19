@@ -15,6 +15,7 @@ use futures::stream::BoxStream;
 use helmsmith_protocol::agent::{is_model_name, AgentProgram, Effort, TurnMode};
 use helmsmith_protocol::limits::{RateLimitReading, TurnUsage};
 use helmsmith_protocol::parts::{EntryStatus, PlanEntry, PlanPart, ResourceLink, ToolCall};
+use helmsmith_protocol::sandbox::SandboxKind;
 use helmsmith_protocol::secrets::SignInRules;
 
 use super::turn_settings;
@@ -526,4 +527,28 @@ pub(crate) fn read_model(model: Option<String>, what: &str, notes: &ModelNotes) 
         tracing::debug!("a model that is not a model name was left out of {what}'s request");
     }
     None
+}
+
+/// What a failure's message puts before the tail of the program's stderr;
+/// the masker looks for it with the mark of a cut after it (the runner's
+/// `tail_of`). A harness that puts a cut tail in a failure of its own uses
+/// these words and the mark too, or its cut is not known to the masker.
+pub(crate) const STDERR_TAIL: &str = "; stderr: ";
+
+/// The sentence for a program that does not run in a container.
+pub fn program_unsupported(program: AgentProgram) -> String {
+    format!(
+        "{} does not run in a container yet. Choose Claude Code, or a worktree.",
+        program.name()
+    )
+}
+
+/// `PROVIDER does not run PROGRAM here yet. Choose Claude Code, or no
+/// sandbox.`
+pub fn sandbox_program_unsupported(kind: SandboxKind, program: AgentProgram) -> String {
+    format!(
+        "{} does not run {} here yet. Choose Claude Code, or no sandbox.",
+        kind.label(),
+        program.name()
+    )
 }

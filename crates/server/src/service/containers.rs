@@ -29,7 +29,7 @@ use crate::engine::container::{
 };
 use crate::engine::{ContainerEngine, ReadyEngine};
 use crate::git::{CREDENTIAL_HELPER, TOKEN_VAR};
-use crate::harness::{ContainerRun, ProgramBinding, TurnPlace};
+use crate::harness::{program_unsupported, ContainerRun, ProgramBinding, TurnPlace};
 use crate::hosts::fill_compare;
 use crate::paths::ensure_private_dir;
 use crate::secrets::{AgentEnvSource, GitCredential, HeldGit};
@@ -58,14 +58,6 @@ pub const NOT_IN_TIME: &str = "it did not finish in time";
 
 /// The line a push gives when it exited 0 and printed no commit.
 const ANSWERED_NOTHING: &str = "it answered nothing";
-
-/// The sentence for a program that does not run in a container.
-pub fn program_unsupported(program: AgentProgram) -> String {
-    format!(
-        "{} does not run in a container yet. Choose Claude Code, or a worktree.",
-        program.name()
-    )
-}
 
 /// The sentence for a variable the container engine's command needs.
 pub fn env_collision(name: &str) -> String {

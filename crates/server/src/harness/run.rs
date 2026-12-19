@@ -20,7 +20,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_stream::wrappers::ReceiverStream;
 
-use super::{HarnessError, HarnessEvent};
+use super::{HarnessError, HarnessEvent, STDERR_TAIL};
 use crate::child_env::{GroupKiller, STOP_GRACE};
 use crate::sandbox::{StderrLine, StderrSorter};
 
@@ -32,11 +32,6 @@ pub(crate) const MAX_STRUCTURED_STDOUT_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_EVENT_LINE_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum bytes kept for a single line of a child's stderr (64 KiB).
 pub(crate) const MAX_STDERR_LINE_BYTES: usize = 64 * 1024;
-/// What a failure's message puts before the tail of the program's stderr;
-/// the masker looks for it with the mark of a cut after it ([`tail_of`]). A
-/// harness that puts a cut tail in a failure of its own uses these words and
-/// the mark too, or its cut is not known to the masker.
-pub(crate) const STDERR_TAIL: &str = "; stderr: ";
 /// How long to keep waiting for more output once the program has exited. A
 /// process it started may keep stdout or stderr open long after, so their end
 /// is not waited for. Output already in the pipe is still read after this.

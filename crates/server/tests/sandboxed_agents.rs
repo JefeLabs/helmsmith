@@ -45,8 +45,8 @@ use helmsmith_server::feedback::FeedbackService;
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::harness::programs::Programs;
 use helmsmith_server::harness::{
-    Harness, HarnessError, HarnessEvent, KeySource, Refusal, SignInReading, StructuredRequest,
-    StructuredResult, TurnCopies, TurnPlace, TurnRequest,
+    sandbox_program_unsupported, Harness, HarnessError, HarnessEvent, KeySource, Refusal,
+    SignInReading, StructuredRequest, StructuredResult, TurnCopies, TurnPlace, TurnRequest,
 };
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::limits::SystemClock;
@@ -70,8 +70,8 @@ use helmsmith_server::sandbox::{
 };
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, SecretsService};
 use helmsmith_server::service::{
-    sandbox_program_unsupported, sign_in_not_carried, AgentService, AgentServiceConfig,
-    CreateAgentOptions, ServiceError, NOT_FOR_CONTAINER, SIGN_IN_NEEDS_VARIABLE,
+    sign_in_not_carried, AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
+    NOT_FOR_CONTAINER, SIGN_IN_NEEDS_VARIABLE,
 };
 use helmsmith_server::sign_ins::turn::TurnSignal;
 use helmsmith_server::store::Store;

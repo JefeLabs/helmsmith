@@ -19,12 +19,12 @@ use tokio::process::{Child, Command};
 
 use super::claude_cards::{Cards, TurnFacts};
 use super::claude_parser::{parse_value, ParseError};
-use super::run::{self, RunParser, RunShape, STDERR_TAIL};
+use super::run::{self, RunParser, RunShape};
 use super::structured::parse_cli_result;
 use super::ContainerRun;
 use super::{
     names_of, Harness, HarnessError, HarnessEvent, ProgramBinding, ProgramRun, StructuredRequest,
-    StructuredResult, TurnPlace, TurnRequest,
+    StructuredResult, TurnPlace, TurnRequest, STDERR_TAIL,
 };
 use crate::child_env::{
     colliding_name, container_env, set_agent_env_from, set_engine_env_with, set_sandbox_env,
