@@ -1285,6 +1285,37 @@ mod tests {
         );
     }
 
+    /// An allowed item that holds no two-argument `.route(` (it moved, was
+    /// renamed or was removed) is refused, even when nothing else is.
+    #[test]
+    fn an_allowed_item_with_no_two_argument_route_is_refused() {
+        let feature = r#"
+            impl Dispatcher {
+                fn pick(&self) { self.inner.route(); }
+            }
+        "#;
+        let list = [
+            ("crates/server/src/api/one.rs", ONE),
+            ("crates/feature/src/pick.rs", feature),
+        ];
+        assert_eq!(read(&list, &[API]), Ok(pairs(&[("/v1/one", "GET")])));
+        for stale in [
+            ("crates/feature/src/pick.rs", "impl Dispatcher::fn pick"),
+            ("crates/feature/src/gone.rs", "fn gone"),
+        ] {
+            let error = read_allowing(&list, &[API], &[stale])
+                .err()
+                .unwrap_or_default();
+            assert!(
+                error.contains(&format!(
+                    "{}: {} is allowed a two-argument",
+                    stale.0, stale.1
+                )),
+                "{stale:?}: {error}"
+            );
+        }
+    }
+
     #[test]
     fn no_route_at_all_is_refused() {
         let error = read(&[("crates/server/src/api/a.rs", "pub fn f() {}")], &[API])
