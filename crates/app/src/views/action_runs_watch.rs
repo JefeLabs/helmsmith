@@ -120,7 +120,7 @@ pub struct ActionRunsWatch {
 
 impl ActionRunsWatch {
     /// Watches `services.connection`, and reads at once when it is connected.
-    pub(crate) fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
+    pub fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
         let connected = services.connection.read(cx).connection() == Connection::Connected;
         let subscriptions = vec![cx.subscribe(
             &services.connection,
@@ -205,7 +205,7 @@ impl ActionRunsWatch {
     /// its runs: that news waits. A run that ended well is told on its own
     /// only for the first [`MAX_DONE_NOTICES`] of its batch; the rest are one
     /// count. A notice that says to look first stays until it is closed.
-    pub(crate) fn tell_news(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn tell_news(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (last_serial, pushes) = {
             let plugins_state = self.services.plugins.read(cx);
             let runs = plugins_state.action_runs();

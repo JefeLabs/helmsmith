@@ -141,7 +141,7 @@ fn is_in_view(chrome: &ChromeState, cx: &App) -> bool {
         && chrome.settings_section_expanded(SettingsSection::AgentDefaults)
 }
 
-pub(crate) struct OperationCapsGroup {
+pub struct OperationCapsGroup {
     services: ShellServices,
     watch: Entity<OperationsWatch>,
     slot: CommandSlot<Out>,
@@ -154,9 +154,9 @@ pub(crate) struct OperationCapsGroup {
 
 impl OperationCapsGroup {
     /// Made with Agent defaults when the app registers Settings' sections
-    /// ([`register_all`](crate::register::register_all)), with the watch of
-    /// the operations and its window.
-    pub(crate) fn new(
+    /// ([`Features::all`](crate::registry::Features::all)), with the watch
+    /// of the operations and its window.
+    pub fn new(
         services: &ShellServices,
         watch: Entity<OperationsWatch>,
         window: &mut Window,

@@ -202,7 +202,7 @@ impl PluginsState {
 /// The routes of the features whose models `plugins` holds: the plugins, the
 /// runs of their actions, the monitors and the operations. Each applies its
 /// feature's actions to `plugins` while it exists.
-pub(crate) fn action_routes(plugins: &Entity<PluginsState>) -> Vec<(FeatureId, ActionRoute)> {
+pub fn action_routes(plugins: &Entity<PluginsState>) -> Vec<(FeatureId, ActionRoute)> {
     [
         plugins_model::FEATURE,
         action_runs::FEATURE,
@@ -226,7 +226,7 @@ pub(crate) fn action_routes(plugins: &Entity<PluginsState>) -> Vec<(FeatureId, A
 /// daemon's events: a plugin's update and a resource's sync, a run's update,
 /// an alert raised or recovered, a monitor's update, the operations' change
 /// and a call's update.
-pub(crate) fn event_subscriber(plugins: &Entity<PluginsState>) -> EventSubscriber {
+pub fn event_subscriber(plugins: &Entity<PluginsState>) -> EventSubscriber {
     let (apply, notify) = (plugins.downgrade(), plugins.downgrade());
     EventSubscriber {
         owner: plugins.entity_id(),

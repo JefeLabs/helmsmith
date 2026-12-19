@@ -143,13 +143,13 @@ struct AddCommand {
 /// What Source repositories reads of the runtime's state: its repositories,
 /// its feedback settings (which name META) and its agent defaults.
 #[derive(Clone)]
-pub(crate) struct RepositoriesReads {
+pub struct RepositoriesReads {
     pub repos: Read<[Repo]>,
     pub feedback: Read<FeedbackSettings>,
     pub defaults: Read<AgentDefaults>,
 }
 
-pub(crate) struct RepositoriesSection {
+pub struct RepositoriesSection {
     appearance: Entity<AppearanceState>,
     reads: RepositoriesReads,
     connection: Entity<ConnectionState>,
@@ -174,7 +174,7 @@ pub(crate) struct RepositoriesSection {
 }
 
 impl RepositoriesSection {
-    pub(crate) fn new(
+    pub fn new(
         services: &ShellServices,
         reads: RepositoriesReads,
         window: &mut Window,

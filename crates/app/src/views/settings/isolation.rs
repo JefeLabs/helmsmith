@@ -146,7 +146,7 @@ impl std::fmt::Debug for ProgramFailure {
 /// What the Isolation and Sandbox groups read of the runtime's state: its
 /// programs status, its agent defaults and its open agents.
 #[derive(Clone)]
-pub(crate) struct DefaultsReads {
+pub struct DefaultsReads {
     pub programs: Read<ProgramsStatus>,
     pub defaults: Read<AgentDefaults>,
     pub agents: Read<[Agent]>,
@@ -172,7 +172,7 @@ pub struct IsolationGroup {
 }
 
 impl IsolationGroup {
-    pub(crate) fn new(
+    pub fn new(
         services: &ShellServices,
         reads: DefaultsReads,
         coordinator: Entity<DefaultsCoordinator>,

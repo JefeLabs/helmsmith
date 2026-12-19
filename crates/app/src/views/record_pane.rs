@@ -262,7 +262,7 @@ struct Drawn {
 }
 
 /// The right dock's Record panel.
-pub(crate) struct RecordPanel {
+pub struct RecordPanel {
     services: ShellServices,
     focus: FocusHandle,
     scroll: ScrollHandle,
@@ -283,11 +283,7 @@ pub(crate) struct RecordPanel {
 }
 
 impl RecordPanel {
-    pub(crate) fn new(
-        services: ShellServices,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(services: ShellServices, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let starter = cx.new({
             let services = services.clone();
             |cx| ActionStarter::new(services, cx)

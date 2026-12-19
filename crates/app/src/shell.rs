@@ -204,10 +204,8 @@ pub(crate) const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
 ///   except over a sheet or a dialog (`cmd-+` first: the menu shows an
 ///   action's first binding);
 ///
-/// plus the agents pane's, the settings view's, the intents pane's and the
-/// feedback pane's own ([`crate::views::agents::init`],
-/// [`crate::views::settings::init`], [`crate::views::intents::init`],
-/// [`crate::views::feedback::init`]). (v1 is
+/// and the features' own come after, through [`Features::init`], which the
+/// app calls right after this. (v1 is
 /// macOS only. `KeyBinding::new` does not resolve the portable `secondary-`
 /// modifier and panics on it.) The menu bar ([`app_menus`]) shows these
 /// keys as its items' key equivalents.
@@ -273,7 +271,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(actual_size_key, ActualTextSize, None),
     ]);
     cx.on_action(quit);
-    crate::register::init(cx);
 }
 
 /// The macOS menu bar: the app menu ("Workspaces…", the start page, which
@@ -611,7 +608,11 @@ impl Shell {
             isolation_chosen,
             features,
         } = options;
-        let features = features.unwrap_or(crate::register::FEATURES);
+        let features = features.unwrap_or_else(|| {
+            tracing::error!("a shell was made with no features to register");
+            debug_assert!(false, "a shell was made with no features to register");
+            Features::NONE
+        });
         let link = link.and_then(|cfg| {
             DaemonLink::start(cfg)
                 .inspect_err(|err| tracing::warn!(kind = ?err.kind(), "cannot start daemon link"))

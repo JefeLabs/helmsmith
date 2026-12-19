@@ -56,7 +56,6 @@ pub mod programs_vm;
 pub mod pull_request_vm;
 pub mod record_actions_vm;
 pub mod record_vm;
-pub mod register;
 pub mod registry;
 pub mod remote_runner;
 pub mod sandbox_vm;
@@ -278,6 +277,7 @@ pub fn run(
                 Err(err) => tracing::warn!(kind = ?err.kind(), "cannot start persistence worker"),
             }
             shell::init(cx);
+            (features.init)(cx);
             app_root::init(cx);
             cx.set_menus(shell::app_menus());
             #[cfg(unix)]

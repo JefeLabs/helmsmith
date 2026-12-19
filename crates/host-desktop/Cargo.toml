@@ -16,6 +16,8 @@ name = "host-desktop"
 path = "src/main.rs"
 
 [dependencies]
+# The runtime info area's parts are read at one time (`register::runtime_info_of`).
+chrono.workspace = true
 gpui-kit.workspace = true
 helmsmith-app.workspace = true
 helmsmith-protocol.workspace = true

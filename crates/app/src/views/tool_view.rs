@@ -373,7 +373,7 @@ impl ToolView {
     /// Whether this view shows `tool` as the model now lists it: the same
     /// view of the same plugin. New fields do not make another view. A pane
     /// drops a view that does not.
-    pub(crate) fn shows(&self, tool: &ToolInfo, cx: &App) -> bool {
+    pub fn shows(&self, tool: &ToolInfo, cx: &App) -> bool {
         tool.id == self.tool_id && self.table.read(cx).delegate().built_for(tool)
     }
 
@@ -1285,10 +1285,10 @@ pub(crate) fn prune_views<V>(
 }
 
 /// The right dock's Tool panel: it shows the right-placed tool the state's
-/// [`ChromeState::right_view`] names, through a [`ToolView`] of its own for
+/// [`ChromeState::right_view`](crate::shell_state::ChromeState::right_view) names, through a [`ToolView`] of its own for
 /// each tool id it has shown and the model still lists. It is visible, and
 /// the rail's built-in panes are not, while the right view is a tool.
-pub(crate) struct ToolPanel {
+pub struct ToolPanel {
     services: ShellServices,
     views: HashMap<String, Entity<ToolView>>,
     focus: FocusHandle,
@@ -1296,7 +1296,7 @@ pub(crate) struct ToolPanel {
 }
 
 impl ToolPanel {
-    pub(crate) fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
+    pub fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
         let subscriptions = vec![
             cx.observe(&services.plugins, |panel, plugins, cx| {
                 prune_views(
@@ -1319,12 +1319,12 @@ impl ToolPanel {
     }
 
     /// The view of the tool `id`, if the panel keeps one.
-    pub(crate) fn existing(&self, id: &str) -> Option<Entity<ToolView>> {
+    pub fn existing(&self, id: &str) -> Option<Entity<ToolView>> {
         self.views.get(id).cloned()
     }
 
     /// The view of the tool `id`, made the first time it is shown.
-    pub(crate) fn view(
+    pub fn view(
         &mut self,
         id: &str,
         window: &mut Window,

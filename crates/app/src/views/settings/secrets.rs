@@ -278,7 +278,7 @@ impl SecretsSection {
     /// Takes its entities from `services`, and the sign-ins through
     /// `sign_ins`, which it reads only when Remove's question opens (it draws
     /// none of them).
-    pub(crate) fn new(
+    pub fn new(
         services: &ShellServices,
         sign_ins: Read<SignInsOverview>,
         fallback_focus: FocusHandle,

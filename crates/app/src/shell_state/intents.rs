@@ -183,7 +183,7 @@ impl IntentsState {
 
 /// The intents' subscriber to the daemon's events: an intent created or
 /// updated, and the limits' status.
-pub(crate) fn event_subscriber(intents: &Entity<IntentsState>) -> EventSubscriber {
+pub fn event_subscriber(intents: &Entity<IntentsState>) -> EventSubscriber {
     let (apply, notify) = (intents.downgrade(), intents.downgrade());
     EventSubscriber {
         owner: intents.entity_id(),

@@ -19,7 +19,7 @@ use crate::views::tool_view::NEW_OPERATION_ID;
 
 /// Fills the end of a tool view's toolbar with `New prompt-based
 /// operation…` for the view's resource.
-pub(crate) fn fill_tool_slot(registry: &mut Registry, services: &ShellServices) {
+pub fn fill_tool_slot(registry: &mut Registry, services: &ShellServices) {
     let s = services.clone();
     registry.fill_slot(
         TOOL_ACTIONS,

@@ -42,7 +42,7 @@ pub fn saved_agent(state: &PanelState) -> Option<AgentId> {
 
 /// The agent a chat's saved `info` names, `{"agent": "<uuid>"}`, whatever name the panel was
 /// saved under: for a caller that has told a chat by its name already.
-pub(crate) fn chat_agent_in(info: &PanelInfo) -> Option<AgentId> {
+pub fn chat_agent_in(info: &PanelInfo) -> Option<AgentId> {
     let PanelInfo::Panel(info) = info else {
         return None;
     };

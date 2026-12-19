@@ -34,7 +34,6 @@ use crate::link::{
 };
 use crate::model::{Action, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;
-use crate::register::{chats_state, feature_states, FeatureStates};
 use crate::registry::Slots;
 use crate::tool_icons::IconCache;
 use crate::tools_vm::{placement, Placement};
@@ -51,6 +50,7 @@ use super::domains::{
     AppStateHolder, AppearanceState, ChromeState, ConnectionState, FacadeGuard, SharedHooks,
     ShellDispatcher, ShellServices, WorkspaceMeta,
 };
+use super::features::{chats_state, feature_states, FeatureStates};
 use super::{Clock, LinkFailureSource, RightView, SelectedRecord};
 
 /// What `ShellState` tells the shell (legacy event surface preserved for tests).

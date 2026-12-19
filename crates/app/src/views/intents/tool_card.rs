@@ -28,7 +28,7 @@ use crate::views::agent_tools::{AGENT_INTENT_BODY_ID, AGENT_INTENT_OPEN_ID};
 const SCROLL_ID: &str = "agent-intent-scroll";
 
 /// Fills the agent's Intent tool's slot with the card of its intent.
-pub(crate) fn fill_tool_card_slot(registry: &mut Registry, services: &ShellServices) {
+pub fn fill_tool_card_slot(registry: &mut Registry, services: &ShellServices) {
     let s = services.clone();
     registry.fill_slot(
         AGENT_TOOLS_INTENT,

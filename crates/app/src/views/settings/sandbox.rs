@@ -191,7 +191,7 @@ pub struct SandboxGroup {
 impl SandboxGroup {
     /// The part, which reads the runtime's state through `reads`, and its
     /// sign-ins, for its secrets list, through `sign_ins`.
-    pub(crate) fn new(
+    pub fn new(
         services: &ShellServices,
         (reads, sign_ins): (DefaultsReads, Read<SignInsOverview>),
         coordinator: Entity<DefaultsCoordinator>,

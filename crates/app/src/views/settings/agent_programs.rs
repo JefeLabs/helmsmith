@@ -386,7 +386,7 @@ impl std::fmt::Debug for ProgramsLine {
 /// What the Agent programs group reads of the runtime's state: its programs
 /// status, its agent defaults, its limits status and its sign-ins.
 #[derive(Clone)]
-pub(crate) struct ProgramsReads {
+pub struct ProgramsReads {
     pub programs: Read<ProgramsStatus>,
     pub defaults: Read<AgentDefaults>,
     pub limits: Read<LimitsStatus>,
@@ -410,7 +410,7 @@ pub struct AgentProgramsGroup {
 impl AgentProgramsGroup {
     /// Made with Agent defaults, beside the Isolation group, on the
     /// coordinator every Agent defaults group writes the record through.
-    pub(crate) fn new(
+    pub fn new(
         services: &ShellServices,
         reads: ProgramsReads,
         coordinator: Entity<DefaultsCoordinator>,

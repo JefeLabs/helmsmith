@@ -154,7 +154,7 @@ pub struct OperationsWatch {
 impl OperationsWatch {
     /// Watches `services.connection`, `services.plugins` and the agent
     /// defaults, and reads at once when it is connected.
-    pub(crate) fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
+    pub fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
         let connected = services.connection.read(cx).connection() == Connection::Connected;
         let told = services.plugins.read(cx).operations().last_serial();
         let defaults = services.agents.read(cx).agent_defaults().cloned();
@@ -224,7 +224,7 @@ impl OperationsWatch {
     /// Follows the model's news: while the operations are not known, what is
     /// untold is dropped; untold news starts the one timer that tells it in
     /// `window` when [`TELL_WINDOW`] ends.
-    pub(crate) fn tell_news(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn tell_news(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (known, last) = {
             let operations = self.services.plugins.read(cx).operations();
             (operations.known(), operations.last_serial())

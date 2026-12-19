@@ -700,7 +700,7 @@ pub(crate) fn report_agents_center_bounds(
 
 /// The agents' subscriber to the daemon's events: an agent created, updated
 /// or closed, and a message an agent stored (passed on to the chats).
-pub(crate) fn event_subscriber(agents: &Entity<WorkspaceAgentsState>) -> EventSubscriber {
+pub fn event_subscriber(agents: &Entity<WorkspaceAgentsState>) -> EventSubscriber {
     let (apply, notify) = (agents.downgrade(), agents.downgrade());
     EventSubscriber {
         owner: agents.entity_id(),

@@ -36,7 +36,7 @@ use crate::views::record_pane::RECORD_OPERATIONS_ID;
 /// Fills the Record panel's slot with the row of the record's operations.
 /// The keeper of its buttons' focus handles is made here, before the panel,
 /// so it follows the plugins' state first.
-pub(crate) fn fill_record_slot(registry: &mut Registry, services: &ShellServices, cx: &mut App) {
+pub fn fill_record_slot(registry: &mut Registry, services: &ShellServices, cx: &mut App) {
     let kept = cx.new(|cx| RecordOperations::new(services.clone(), cx));
     let s = services.clone();
     registry.fill_slot(

@@ -205,7 +205,7 @@ pub struct AlertsView {
 }
 
 impl AlertsView {
-    pub(crate) fn new(
+    pub fn new(
         services: ShellServices,
         watch: Entity<AlertsWatch>,
         cx: &mut Context<Self>,

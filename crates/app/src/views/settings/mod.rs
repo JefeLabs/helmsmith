@@ -41,16 +41,16 @@ use crate::views::rail::RailEntry;
 
 use radio_group::Paint;
 
-pub(crate) use agent_defaults::{AgentDefaultsSection, DefaultsGroups};
-pub(crate) use agent_programs::{AgentProgramsGroup, ProgramsReads};
-pub(crate) use appearance::AppearanceSection;
-pub(crate) use isolation::DefaultsReads;
-pub(crate) use kit::DefaultsCoordinator;
-pub(crate) use limits::LimitsSection;
-pub(crate) use operation_caps::OperationCapsGroup;
-pub(crate) use operations::OperationsSection;
-pub(crate) use repositories::{RepositoriesReads, RepositoriesSection};
-pub(crate) use sign_ins::SignInsSection;
+pub use agent_defaults::{AgentDefaultsSection, DefaultsGroups};
+pub use agent_programs::{AgentProgramsGroup, ProgramsReads};
+pub use appearance::AppearanceSection;
+pub use isolation::DefaultsReads;
+pub use kit::DefaultsCoordinator;
+pub use limits::LimitsSection;
+pub use operation_caps::OperationCapsGroup;
+pub use operations::OperationsSection;
+pub use repositories::{RepositoriesReads, RepositoriesSection};
+pub use sign_ins::SignInsSection;
 
 pub use agent_defaults::{
     queue_limit_item_id, QUEUE_LIMIT_ERROR_ID, QUEUE_LIMIT_HELP, QUEUE_LIMIT_HELP_ID,

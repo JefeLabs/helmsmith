@@ -18,6 +18,7 @@ pub mod agents;
 pub mod chats;
 pub mod domains;
 pub mod facade;
+pub(crate) mod features;
 pub mod hosts;
 pub mod intents;
 pub mod plugins;

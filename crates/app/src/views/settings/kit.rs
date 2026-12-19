@@ -95,7 +95,7 @@ impl DefaultsControl {
 /// Shared coordinator ensuring at most one `set_agent_defaults` command is in
 /// flight across [`AgentDefaultsSection`](super::agent_defaults::AgentDefaultsSection)
 /// and [`super::limits::LimitsSection`].
-pub(crate) struct DefaultsCoordinator {
+pub struct DefaultsCoordinator {
     defaults: Read<AgentDefaults>,
     connection: Entity<ConnectionState>,
     slot: CommandSlot<DefaultsControl>,
@@ -105,7 +105,7 @@ pub(crate) struct DefaultsCoordinator {
 
 impl DefaultsCoordinator {
     /// Changes the runtime's agent defaults, which `defaults` reads.
-    pub(crate) fn new(
+    pub fn new(
         defaults: Read<AgentDefaults>,
         connection: Entity<ConnectionState>,
         cx: &mut Context<Self>,

@@ -153,12 +153,12 @@ pub fn active_tool_light(tool: AgentTool, services: &ShellServices, cx: &App) ->
 /// The active agent ([`WorkspaceAgentsState::active_agent`]) as the app holds it: `None`
 /// with no tab open or when that agent is gone. The rail's agent tools and their panels ask
 /// it and nothing else.
-pub(crate) fn active_agent_of(agents: &WorkspaceAgentsState) -> Option<&Agent> {
+pub fn active_agent_of(agents: &WorkspaceAgentsState) -> Option<&Agent> {
     agents.agent(agents.active_agent()?)
 }
 
 /// `agent`'s colour, as its tabs and its row's bar draw it; `None` without a native theme.
-pub(crate) fn agent_colour(agent: &Agent, native: Option<&NativeTheme>) -> Option<Hsla> {
+pub fn agent_colour(agent: &Agent, native: Option<&NativeTheme>) -> Option<Hsla> {
     native.map(|native| srgb_to_hsla(agent_accent(native, agent.color.h)))
 }
 

@@ -86,7 +86,7 @@ pub struct ChangesView {
 }
 
 impl ChangesView {
-    pub(crate) fn new(
+    pub fn new(
         services: ShellServices,
         watch: Entity<ActionRunsWatch>,
         cx: &mut Context<Self>,

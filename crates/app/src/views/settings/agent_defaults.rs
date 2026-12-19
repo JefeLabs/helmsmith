@@ -48,14 +48,14 @@ pub fn queue_limit_item_id(limit: Option<u32>) -> ElementId {
 
 /// The groups Agent defaults draws, each made with the section where it is registered and
 /// observed by the section.
-pub(crate) struct DefaultsGroups {
+pub struct DefaultsGroups {
     pub isolation: Entity<IsolationGroup>,
     pub sandbox: Entity<SandboxGroup>,
     pub caps: Entity<OperationCapsGroup>,
     pub programs: Entity<AgentProgramsGroup>,
 }
 
-pub(crate) struct AgentDefaultsSection {
+pub struct AgentDefaultsSection {
     appearance: Entity<AppearanceState>,
     agents: Entity<WorkspaceAgentsState>,
     coordinator: Entity<DefaultsCoordinator>,
@@ -64,7 +64,7 @@ pub(crate) struct AgentDefaultsSection {
 }
 
 impl AgentDefaultsSection {
-    pub(crate) fn new(
+    pub fn new(
         appearance: Entity<AppearanceState>,
         agents: Entity<WorkspaceAgentsState>,
         coordinator: Entity<DefaultsCoordinator>,

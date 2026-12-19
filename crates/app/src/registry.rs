@@ -194,6 +194,17 @@ pub struct Features {
     pub all: fn(&mut Registry, &ShellServices, ShellParts, &mut App),
 }
 
+impl Features {
+    /// Registers nothing: what a shell made with no features registers,
+    /// which is a mistake the shell reports.
+    pub const NONE: Features = Features {
+        init: |_| {},
+        actions: |_, _| {},
+        center: |_, _| {},
+        all: |_, _, _, _| {},
+    };
+}
+
 /// What a feature draws in place of a rail entry's plain button, and a way
 /// to be told each time it is notified; it keeps `subscriptions` alive.
 pub struct OwnButton {

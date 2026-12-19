@@ -51,7 +51,7 @@ pub struct HostsWatch {
 impl HostsWatch {
     /// Watches `services.connection` and `services.hosts`, and reads at once when it is
     /// connected.
-    pub(crate) fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
+    pub fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
         let connected = services.connection.read(cx).connection() == Connection::Connected;
         let subscriptions = vec![
             cx.subscribe(

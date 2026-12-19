@@ -5,10 +5,7 @@
 
 use gpui_kit::App;
 
-/// What the app registers with the shell.
-pub mod register {
-    pub use helmsmith_app::register::*;
-}
+pub mod register;
 
 pub use register::FEATURES;
 
@@ -16,6 +13,7 @@ pub use register::FEATURES;
 /// then each feature's.
 pub fn init(cx: &mut App) {
     helmsmith_app::shell::init(cx);
+    (FEATURES.init)(cx);
 }
 
 /// Sets the app up for the window's root, after [`init`]: its key bindings.

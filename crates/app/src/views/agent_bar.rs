@@ -221,7 +221,7 @@ impl AgentBar {
 
     /// Takes `shown`, the agent of each group's shown tab, and reads those not read since
     /// their last turn ended.
-    pub(crate) fn set_shown(&mut self, shown: Vec<AgentId>, cx: &mut Context<Self>) {
+    pub fn set_shown(&mut self, shown: Vec<AgentId>, cx: &mut Context<Self>) {
         if shown != self.shown {
             self.shown = shown;
             self.sync_records(cx);

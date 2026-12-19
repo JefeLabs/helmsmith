@@ -159,7 +159,7 @@ fn row_vm(operation: &PromptOperation, plugins: &PluginsModel) -> RowVm {
     }
 }
 
-pub(crate) struct OperationsSection {
+pub struct OperationsSection {
     services: ShellServices,
     watch: Entity<OperationsWatch>,
     /// The deletes out, by operation id.
@@ -170,7 +170,7 @@ pub(crate) struct OperationsSection {
 }
 
 impl OperationsSection {
-    pub(crate) fn new(
+    pub fn new(
         services: ShellServices,
         watch: Entity<OperationsWatch>,
         cx: &mut Context<Self>,

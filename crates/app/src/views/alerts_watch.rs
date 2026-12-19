@@ -107,7 +107,7 @@ impl AlertsWatch {
     /// once when it is connected. A raised alert is told to the status bar
     /// and, through `notifier` (none means [`NoNotifier`]), to the operating
     /// system.
-    pub(crate) fn new(
+    pub fn new(
         services: ShellServices,
         notifier: Option<Rc<dyn Notifier>>,
         cx: &mut Context<Self>,

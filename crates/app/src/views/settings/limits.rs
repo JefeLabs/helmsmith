@@ -61,7 +61,7 @@ fn limit_group_id(field: LimitField) -> ElementId {
     ElementId::Name(format!("{}-group", field.id()).into())
 }
 
-pub(crate) struct LimitsSection {
+pub struct LimitsSection {
     appearance: Entity<AppearanceState>,
     /// The runtime's limits status.
     status: Read<LimitsStatus>,
@@ -78,7 +78,7 @@ pub(crate) struct LimitsSection {
 }
 
 impl LimitsSection {
-    pub(crate) fn new(
+    pub fn new(
         appearance: Entity<AppearanceState>,
         (status, defaults): (Read<LimitsStatus>, Read<AgentDefaults>),
         connection: Entity<ConnectionState>,

@@ -50,7 +50,7 @@ use crate::views::call_sheet::CallRequest;
 /// in their order on screen: an alert's line and buttons, a monitor's lines
 /// and button. The keeper of the alerts' buttons' focus handles is made
 /// here, before the view, so it follows the plugins' state first.
-pub(crate) fn fill_alert_slots(registry: &mut Registry, services: &ShellServices, cx: &mut App) {
+pub fn fill_alert_slots(registry: &mut Registry, services: &ShellServices, cx: &mut App) {
     let kept = cx.new(|cx| AlertOperations::new(services.clone(), cx));
     let s = services.clone();
     registry.fill_slot(
