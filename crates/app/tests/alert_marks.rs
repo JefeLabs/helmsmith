@@ -13,7 +13,7 @@ use helmsmith_app::alert_marks::{alert_marks, level_token, AlertMark};
 use helmsmith_app::monitors::MonitorsModel;
 use helmsmith_app::plugins_model::{PluginsAction, PluginsModel};
 use helmsmith_app::tool_icons::IconCache;
-use helmsmith_app::tools_vm::{rail_tools_from_plugins, RailToolVm};
+use helmsmith_app::tools_vm::RailToolVm;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::monitor::{Alert, AlertLevel, AlertRecord, MonitorTarget};
 use helmsmith_protocol::plugin::{PluginState, PluginStatus};
@@ -36,7 +36,8 @@ fn github_plugins() -> PluginsModel {
 
 /// The rail's tools of `plugins`, marked by the open alerts of `monitors`.
 fn rail_tools(plugins: &PluginsModel, monitors: &MonitorsModel) -> Vec<RailToolVm> {
-    rail_tools_from_plugins(plugins, monitors, &IconCache::default(), &[])
+    let marks = alert_marks(plugins, monitors);
+    helmsmith_app::tools_vm::rail_tools(plugins, &marks, &IconCache::default(), &[])
 }
 
 /// An `each` alert of monitor `m1` whose record is of `resource` of `plugin`.

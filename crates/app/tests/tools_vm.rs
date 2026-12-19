@@ -6,14 +6,15 @@
 
 mod common;
 
+use std::collections::HashMap;
+
 use common::tools::{auth_rejected, github_status, needs_auth, right_tool_status, with_state};
 use gpui_kit::ElementId;
-use helmsmith_app::monitors::MonitorsModel;
 use helmsmith_app::plugins_model::{PluginsAction, PluginsModel};
 use helmsmith_app::tool_icons::{IconCache, ToolIcon};
 use helmsmith_app::tools_vm::{
-    placement, plugin_state_text, rail_tools_from_plugins, state_mark, sync_error_text,
-    tool_button_id, Placement, RailToolVm,
+    placement, plugin_state_text, state_mark, sync_error_text, tool_button_id, Placement,
+    RailToolVm,
 };
 use helmsmith_protocol::plugin::{PluginState, PluginStatus, ToolInfo};
 
@@ -32,7 +33,7 @@ fn loaded_with(status: PluginStatus) -> PluginsModel {
 /// The rail's tools of `plugins`, with no monitor's alerts; `shown` the ids
 /// whose pane is on screen.
 fn rail_tools(plugins: &PluginsModel, icons: &IconCache, shown: &[String]) -> Vec<RailToolVm> {
-    rail_tools_from_plugins(plugins, &MonitorsModel::default(), icons, shown)
+    helmsmith_app::tools_vm::rail_tools(plugins, &HashMap::new(), icons, shown)
 }
 
 /// The GitHub plugin's issues tool, placed at `placement`.
