@@ -64,7 +64,7 @@ use gpui_kit::component::dock::{
 use gpui_kit::component::{h_flex, resize_handle, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, AnyView, App, AppContext as _, Axis, Context, DragMoveEvent, Empty, Entity,
+    div, px, AnyEntity, AnyView, App, AppContext as _, Axis, Context, DragMoveEvent, Empty, Entity,
     FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem,
     MouseButton, ParentElement as _, Pixels, Render, Styled as _, Subscription, Task,
     TestSupportExt as _, WeakEntity, WeakFocusHandle, Window,
@@ -95,7 +95,7 @@ use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
 use crate::register::{register_actions, register_all, SettingsParts};
-use crate::registry::{DockPane, PaneId, Registry};
+use crate::registry::{DockPane, PaneId, Registry, WatchId};
 use crate::settings::AppSettingsStore;
 use crate::shell_state::{
     ChromeEvent, Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource, PluginsEvent,
@@ -493,6 +493,14 @@ pub const ALERTS_PANE: PaneId = PaneId("alerts");
 pub const AGENTS_PANE: PaneId = PaneId("agents");
 /// The right dock's pane of the record a tool's table selected.
 pub const RECORD_PANE: PaneId = PaneId("record");
+/// The watch of the runs of plugins' actions.
+pub const RUNS_WATCH: WatchId = WatchId("runs");
+/// The watch of the daemon's monitors and open alerts.
+pub const ALERTS_WATCH: WatchId = WatchId("alerts");
+/// The watch of each repository's host.
+pub const HOSTS_WATCH: WatchId = WatchId("hosts");
+/// The watch of the daemon's prompt-based operations.
+pub const OPERATIONS_WATCH: WatchId = WatchId("operations");
 
 /// The main window's shell, under its root view.
 pub struct Shell {
@@ -1227,6 +1235,17 @@ impl Shell {
             return Some(self.settings.clone().into());
         }
         dock_pane_of(&self.dock_panes, id).map(|pane| pane.panel.view())
+    }
+
+    /// The watch `id` this shell keeps, once made.
+    pub fn watch(&self, id: WatchId) -> Option<AnyEntity> {
+        match id {
+            RUNS_WATCH => Some(self.runs_watch.clone().into()),
+            ALERTS_WATCH => Some(self.alerts_watch.clone().into()),
+            HOSTS_WATCH => Some(self.hosts_watch.clone().into()),
+            OPERATIONS_WATCH => Some(self.operations_watch.clone().into()),
+            _ => None,
+        }
     }
 
     pub fn center_panel(&self) -> &Entity<CenterPanel> {

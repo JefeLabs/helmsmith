@@ -32,6 +32,11 @@ pub use crate::desktop_model::shell_model::{FeatureAction, FeatureId, FeatureMes
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PaneId(pub &'static str);
 
+/// A feature's watch (an entity that reads the daemon in the background),
+/// by the name it registers it under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WatchId(pub &'static str);
+
 /// A named place in a feature's view that a higher feature fills.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SlotId(pub &'static str);

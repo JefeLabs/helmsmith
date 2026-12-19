@@ -20,6 +20,7 @@ use std::time::Duration;
 use common::monitors::{
     alert, alert_id, event, loaded_action, monitor, recovered, FakeMonitors, MonitorCall,
 };
+use common::panes::alerts_watch;
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
@@ -101,13 +102,11 @@ fn model(cx: &mut TestAppContext, opened: &Opened) -> MonitorsModel {
 fn read_state(cx: &mut TestAppContext, opened: &Opened) -> AlertsRead {
     opened
         .shell
-        .read_with(cx, |shell, cx| shell.alerts_watch().read(cx).read().clone())
+        .read_with(cx, |shell, cx| alerts_watch(shell).read(cx).read().clone())
 }
 
 fn read_again(cx: &mut TestAppContext, opened: &Opened) {
-    let watch = opened
-        .shell
-        .read_with(cx, |shell, _| shell.alerts_watch().clone());
+    let watch = opened.shell.read_with(cx, |shell, _| alerts_watch(shell));
     watch.update(cx, |watch, cx| watch.read_again(cx));
     frame(cx, opened.window);
 }

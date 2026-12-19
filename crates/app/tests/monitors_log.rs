@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::monitors::{alert, alert_id, event, monitor, FakeMonitors, FakeNotifier};
+use common::panes::alerts_watch;
 use common::tools::github_status;
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
@@ -238,7 +239,7 @@ fn the_log_holds_counts_and_codes_and_nothing_a_monitor_said(cx: &mut TestAppCon
     // with a sentence that names a value.
     fake.answer_monitors(Err(FakeMonitors::api_error(500, "internal", NEVER[4])));
     fake.answer_open_alerts(Ok(vec![secret_alert(3)]));
-    let watch = shell.read_with(cx, |shell, _| shell.alerts_watch().clone());
+    let watch = shell.read_with(cx, |shell, _| alerts_watch(shell));
     watch.update(cx, |watch, cx| watch.read_again(cx));
     frame(cx, window);
 

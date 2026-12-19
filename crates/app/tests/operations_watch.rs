@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use common::monitors::event;
 use common::operations::{by_hand_on, call, caps, operation, FakeOperations, OpCommand};
+use common::panes::operations_watch;
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
@@ -98,14 +99,13 @@ fn model(cx: &mut TestAppContext, opened: &Opened) -> OperationsModel {
 
 fn read_state(cx: &mut TestAppContext, opened: &Opened) -> OperationsReadState {
     opened.shell.read_with(cx, |shell, cx| {
-        shell.operations_watch().read(cx).read().clone()
+        operations_watch(shell).read(cx).read().clone()
     })
 }
 
 fn caps_failure(cx: &mut TestAppContext, opened: &Opened) -> Option<String> {
     opened.shell.read_with(cx, |shell, cx| {
-        shell
-            .operations_watch()
+        operations_watch(shell)
             .read(cx)
             .caps_failure()
             .map(str::to_owned)
@@ -115,7 +115,7 @@ fn caps_failure(cx: &mut TestAppContext, opened: &Opened) -> Option<String> {
 fn read_again(cx: &mut TestAppContext, opened: &Opened) {
     let watch = opened
         .shell
-        .read_with(cx, |shell, _| shell.operations_watch().clone());
+        .read_with(cx, |shell, _| operations_watch(shell));
     watch.update(cx, |watch, cx| watch.read_again(cx));
     frame(cx, opened.window);
 }
@@ -344,7 +344,7 @@ fn try_again_does_nothing_with_no_commands(cx: &mut TestAppContext) {
         .apply(Action::ConnectionChanged(Connection::Connected));
     let (window, shell) = open_shell_options(cx, options, (1200., 800.));
     frame(cx, window);
-    let watch = shell.read_with(cx, |shell, _| shell.operations_watch().clone());
+    let watch = shell.read_with(cx, |shell, _| operations_watch(shell));
     let (changes, _changes) = told(cx, &shell);
     watch.update(cx, |watch, cx| watch.read_again(cx));
     frame(cx, window);
