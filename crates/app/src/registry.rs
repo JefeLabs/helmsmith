@@ -22,6 +22,9 @@ use helmsmith_protocol::plugin::RecordRef;
 use helmsmith_theme::native::NativeTheme;
 
 use crate::desktop_model::rail::AlertMark;
+use crate::feedback::state::FeedbackOptions;
+use crate::notifier::Notifier;
+use crate::shell_state::ShellServices;
 use crate::views::rail::AgentToolButton;
 pub use crate::views::tab_layout::TabKindInfo;
 
@@ -159,6 +162,37 @@ pub enum ShellRequest {
 
 /// Hands a [`ShellRequest`] to the shell, while it exists.
 pub type ShellHandle = Rc<dyn Fn(ShellRequest, &mut Window, &mut App)>;
+
+/// What the shell gives the features besides its services: the Settings
+/// pane's own focus, which the Secrets section gives back the focus to, and
+/// what the alerts' watch posts a notification through.
+pub struct ShellParts {
+    pub focus: FocusHandle,
+    pub notifier: Option<Rc<dyn Notifier>>,
+    /// What the features ask of the shell through.
+    pub shell: ShellHandle,
+    /// The feedback draft's store, capturer and hops; the defaults when
+    /// `None`.
+    pub feedback: Option<FeedbackOptions>,
+}
+
+/// What the app registers its features with: each feature's setup of the
+/// app, and what it adds to a shell at the three points of the shell's
+/// making. The app gives it; the shell names no feature.
+#[derive(Clone, Copy)]
+pub struct Features {
+    /// Each feature's key bindings and actions, set up after the shell's own.
+    pub init: fn(&mut App),
+    /// The routes of the features' actions and their subscribers to the
+    /// daemon's events, registered as soon as the shell's services exist,
+    /// before any view is made.
+    pub actions: fn(&mut Registry, &ShellServices),
+    /// The center's tabs, registered just before the shell makes its center.
+    pub center: fn(&mut Registry, &ShellServices),
+    /// Everything else, registered once the Settings pane's focus and the
+    /// shell's handle exist.
+    pub all: fn(&mut Registry, &ShellServices, ShellParts, &mut App),
+}
 
 /// What a feature draws in place of a rail entry's plain button, and a way
 /// to be told each time it is notified; it keeps `subscriptions` alive.

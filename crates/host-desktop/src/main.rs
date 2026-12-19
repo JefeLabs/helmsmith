@@ -38,7 +38,9 @@ fn main() {
     // The chat tabs' web engine, built once the GPUI app exists: a
     // placeholder that draws nothing and logs (at debug) until the real
     // engine lands.
-    if let Err(e) = helmsmith_app::run(app, |_| Box::new(PlaceholderHost)) {
+    if let Err(e) = helmsmith_app::run(app, helmsmith_desktop_app::FEATURES, |_| {
+        Box::new(PlaceholderHost)
+    }) {
         eprintln!("smithagents: {e}");
         std::process::exit(1);
     }

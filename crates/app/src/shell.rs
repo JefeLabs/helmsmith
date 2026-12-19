@@ -94,10 +94,9 @@ use crate::link::{
 use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
-use crate::register::{register_actions, register_all, register_center, ShellParts};
 use crate::registry::{
-    BottomView, CloseBottom, DockPane, MakeOverlay, Overlay, OwnButton, PaneId, Registry,
-    ShellHandle, ShellRequest, SlotFillers, WatchId,
+    BottomView, CloseBottom, DockPane, Features, MakeOverlay, Overlay, OwnButton, PaneId, Registry,
+    ShellHandle, ShellParts, ShellRequest, SlotFillers, WatchId,
 };
 use crate::settings::AppSettingsStore;
 use crate::shell_state::{
@@ -466,6 +465,8 @@ pub struct ShellOptions {
     /// root hands it in so that the isolation kept with this shell's runtime
     /// is forgotten ([`IsolationChosen`]). `None`: nothing is told.
     pub isolation_chosen: Option<IsolationChosen>,
+    /// What the app registers its features with ([`Features`]).
+    pub features: Option<Features>,
 }
 
 /// The drag payload of the left pane's resize handle; draws nothing.
@@ -608,7 +609,9 @@ impl Shell {
             persistence,
             engine,
             isolation_chosen,
+            features,
         } = options;
+        let features = features.unwrap_or(crate::register::FEATURES);
         let link = link.and_then(|cfg| {
             DaemonLink::start(cfg)
                 .inspect_err(|err| tracing::warn!(kind = ?err.kind(), "cannot start daemon link"))
@@ -665,7 +668,7 @@ impl Shell {
         // to the features' subscribers, from here on; what came before is
         // applied now, before any view is made.
         let mut registry = Registry::default();
-        register_actions(&mut registry, &services);
+        (features.actions)(&mut registry, &services);
         ShellDispatcher::install_routes(
             &services,
             registry.action_routes(),
@@ -823,7 +826,7 @@ impl Shell {
         if let Some(skin) = skin {
             skin.set_toggle_button_visible(false, cx);
         }
-        register_center(&mut registry, &services);
+        (features.center)(&mut registry, &services);
         let center_tabs = registry.center_tabs_of();
         let center = cx.new(|cx| CenterPanel::new(services.clone(), center_tabs, window, cx));
         let settings_focus = cx.focus_handle();
@@ -837,7 +840,7 @@ impl Shell {
             shell: shell_handle,
             feedback,
         };
-        register_all(&mut registry, &services, parts, cx);
+        (features.all)(&mut registry, &services, parts, cx);
         services.install_runtime_info(registry.runtime_info_parts());
         let slot_fillers = Rc::new(registry.slot_fillers());
         services.slots.install(&slot_fillers);

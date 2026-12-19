@@ -36,9 +36,9 @@ use crate::feedback::state::{Feedback, FeedbackEvent, FeedbackOptions};
 use crate::limits_vm::{runtime_info, RuntimeInfoVm};
 use crate::notifier::Notifier;
 use crate::registry::{
-    given_lines, BottomView, CenterTabs, DockPane, FeatureId, MakeOverlay, Overlay, OwnButton,
-    RailBadge, RailEntry, Read, Registry, RuntimeInfoPart, SectionView, SettingsEntry, ShellHandle,
-    ShellRequest, TabKindInfo, TabPane, ToolPane,
+    given_lines, BottomView, CenterTabs, DockPane, FeatureId, Features, MakeOverlay, Overlay,
+    OwnButton, RailBadge, RailEntry, Read, Registry, RuntimeInfoPart, SectionView, SettingsEntry,
+    ShellHandle, ShellParts, ShellRequest, TabKindInfo, TabPane, ToolPane,
 };
 use crate::shell::{
     AGENTS_PANE, ALERTS_PANE, ALERTS_WATCH, CHANGES_PANE, HOSTS_WATCH, OPERATIONS_WATCH,
@@ -87,18 +87,13 @@ use crate::views::settings::{
 use crate::views::tool_view::{ToolPanel, ToolView, ToolViewEvent};
 use crate::{programs_vm, sign_ins_vm};
 
-/// What the shell gives the features besides its services: the Settings
-/// pane's own focus, which the Secrets section gives back the focus to, and
-/// what the alerts' watch posts a notification through.
-pub struct ShellParts {
-    pub focus: FocusHandle,
-    pub notifier: Option<Rc<dyn Notifier>>,
-    /// What the features ask of the shell through.
-    pub shell: ShellHandle,
-    /// The feedback draft's store, capturer and hops; the defaults when
-    /// `None`.
-    pub feedback: Option<FeedbackOptions>,
-}
+/// What the app registers its features with, in today's order.
+pub const FEATURES: Features = Features {
+    init,
+    actions: register_actions,
+    center: register_center,
+    all: register_all,
+};
 
 /// What Settings' sections are made with besides the shell's services: the
 /// watch of the daemon's prompt-based operations, and the Settings pane's

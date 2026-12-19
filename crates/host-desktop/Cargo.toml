@@ -8,11 +8,15 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "host-desktop"
 path = "src/main.rs"
 
 [dependencies]
+gpui-kit.workspace = true
 helmsmith-app.workspace = true
 helmsmith-protocol.workspace = true
 tracing.workspace = true

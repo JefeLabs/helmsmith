@@ -1,0 +1,65 @@
+//! The app registers every feature with the shell in today's order: the
+//! rail's entries, then Settings' sections, as they were drawn before the
+//! shell knew no feature.
+//!
+//! Kit names are imported one by one: with `test-support` on, a glob import
+//! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
+
+mod common;
+
+use std::rc::Rc;
+
+use common::ui::open_shell;
+use gpui_kit::TestAppContext;
+use helmsmith_app::model::ShellModel;
+use helmsmith_app::registry::{Registry, ShellHandle, ShellParts};
+use helmsmith_desktop_app::register::register_all;
+
+/// The rail's entries, top to bottom, by the feature that registers each.
+const TODAY_RAIL_ORDER: [&str; 5] = ["shell", "feedback", "intents", "plugins", "monitors"];
+
+/// Settings' sections, top to bottom, by their ids.
+const TODAY_SETTINGS_ORDER: [&str; 7] = [
+    "appearance",
+    "agent_defaults",
+    "sign_ins",
+    "secrets",
+    "repositories",
+    "limits",
+    "prompt_operations",
+];
+
+#[gpui_kit::test]
+fn every_feature_registers_in_today_s_order(cx: &mut TestAppContext) {
+    // A shell gives the services registration needs. Registering again on
+    // them makes a second set of the features' keepers beside the shell's;
+    // only the new registry's entries are read.
+    let (window, shell) = open_shell(cx, ShellModel::default());
+    let services = shell.read_with(cx, |shell, _| shell.services().clone());
+    let (rail, settings) = window
+        .update(cx, |_, _, cx| {
+            let nothing: ShellHandle = Rc::new(|_, _, _| {});
+            let parts = ShellParts {
+                focus: cx.focus_handle(),
+                notifier: None,
+                shell: nothing,
+                feedback: None,
+            };
+            let mut registry = Registry::default();
+            register_all(&mut registry, &services, parts, cx);
+            let rail: Vec<&str> = registry
+                .rail_entries()
+                .iter()
+                .map(|entry| entry.feature.0)
+                .collect();
+            let settings: Vec<&str> = registry
+                .settings_entries()
+                .iter()
+                .map(|entry| entry.id)
+                .collect();
+            (rail, settings)
+        })
+        .unwrap_or_else(|e| panic!("the window is gone: {e}"));
+    assert_eq!(rail, TODAY_RAIL_ORDER);
+    assert_eq!(settings, TODAY_SETTINGS_ORDER);
+}

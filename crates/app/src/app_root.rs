@@ -113,6 +113,7 @@ use crate::engine::{Engine, OcclusionGuard, OverlayLayer};
 use crate::layout_store::TITLE_BAR_HEIGHT_REMS;
 use crate::link::LinkError;
 use crate::persistence::PersistenceWorker;
+use crate::registry::Features;
 use crate::remote_runner::RemoteRunner;
 use crate::shell::{ActualTextSize, LargerText, Shell, ShellOptions, SmallerText, TabHostFactory};
 use crate::shell_state::{ConnectionEvent, ConnectionState, WorkspaceAgentsState};
@@ -313,15 +314,26 @@ impl AppRoot {
     /// loads the list of Workspaces from the app home, then builds the shell
     /// from `options.shells` for the Workspace opened at launch, on the
     /// engine. A notice from loading the list goes to the shell's status
-    /// bar, and is kept for the start page.
-    pub fn new(options: AppRootOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// bar, and is kept for the start page. Every shell it builds registers
+    /// the app's `features`.
+    pub fn new(
+        options: AppRootOptions,
+        features: Features,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let AppRootOptions {
             app_home,
             tab_host,
-            mut shells,
+            shells: mut options_of,
             list_read_only,
             remote,
         } = options;
+        let mut shells: ShellFactory = Box::new(move |workspace, runtime, folder| {
+            let mut options = options_of(workspace, runtime, folder);
+            options.features = Some(features);
+            options
+        });
         let host = match tab_host {
             Some(factory) => factory(cx),
             None => Box::new(PlaceholderHost) as Box<dyn CenterTabHost>,

@@ -102,6 +102,7 @@ use crate::feedback::state::{native_file_picker, FeedbackOptions};
 use crate::layout_store::{restored_window_bounds, LayoutStore, MIN_WINDOW_SIZE};
 use crate::link::LinkConfig;
 use crate::persistence::PersistenceWorker;
+use crate::registry::Features;
 use crate::settings::AppSettingsStore;
 use crate::shell::{ShellOptions, TabHostFactory};
 use crate::tabs::{page_origin_from, PAGE_ORIGIN_ENV};
@@ -232,7 +233,8 @@ pub enum AppError {
 /// `app` says where the app keeps its files (the list of Workspaces, and
 /// each Workspace's folder, which is its daemon's home and holds its own app
 /// files) and how to start a daemon; the Workspace opened last opens.
-/// `tab_host` builds the web engine for the chat tabs
+/// `features` is what the app registers its features with, in every shell
+/// it opens ([`registry::Features`]). `tab_host` builds the web engine for the chat tabs
 /// ([`tabs::PlaceholderHost`] until a real one lands); it runs once the GPUI
 /// app exists, as the main window's root view is built, and the root owns
 /// the engine. The engine's [`CenterTabHost::shutdown`] runs once, when the
@@ -254,6 +256,7 @@ pub enum AppError {
 /// either way.
 pub fn run(
     app: AppConfig,
+    features: Features,
     tab_host: impl FnOnce(&mut App) -> Box<dyn CenterTabHost> + 'static,
 ) -> Result<(), AppError> {
     // Held to the end of `run`, which is the end of the process.
@@ -283,6 +286,7 @@ pub fn run(
             // frame (the Kit's forced light default never paints).
             if let Err(e) = open_main_window(
                 app,
+                features,
                 (list_read_only, lock),
                 daemons_dir_env,
                 Box::new(tab_host),
@@ -303,6 +307,7 @@ pub fn run(
 
 fn open_main_window(
     app: AppConfig,
+    features: Features,
     (list_read_only, lock): (bool, LockState),
     daemons_dir_env: Option<OsString>,
     tab_host: TabHostFactory,
@@ -356,6 +361,7 @@ fn open_main_window(
                     list_read_only,
                     remote,
                 },
+                features,
                 window,
                 cx,
             );

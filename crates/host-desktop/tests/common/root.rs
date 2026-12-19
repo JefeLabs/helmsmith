@@ -100,7 +100,7 @@ pub fn open_root_told(
         };
         let (window, root) = gpui_kit::open_window(window_options, cx, |window, cx| {
             cx.new(|cx| {
-                let mut root = AppRoot::new(options, window, cx);
+                let mut root = AppRoot::new(options, helmsmith_app::register::FEATURES, window, cx);
                 if let Some(lock) = lock {
                     root.lock_is(lock, cx);
                 }
