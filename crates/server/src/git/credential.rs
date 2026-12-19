@@ -6,11 +6,6 @@ use std::time::Duration;
 
 use crate::sandbox::CREDENTIAL_HELPER;
 
-/// The variable that carries a git token to git, by name: into a one-shot container, or to
-/// the daemon's own clone.
-pub const TOKEN_VAR: &str = "SMITHAGENTS_GIT_TOKEN";
-/// The variable that carries the user name given with it.
-pub const USER_VAR: &str = "SMITHAGENTS_GIT_USER";
 /// The time a clone has.
 pub const CLONE_TIMEOUT: Duration = Duration::from_secs(600);
 

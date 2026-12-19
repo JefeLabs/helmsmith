@@ -37,9 +37,6 @@ pub const PIDS_LIMIT: u32 = 512;
 pub const HOME_LABEL: &str = "smithagents.home";
 /// The label that names the agent.
 pub const AGENT_LABEL: &str = "smithagents.agent";
-/// The variable that keeps git from asking for a password; its value, `0`,
-/// is set on the command's environment.
-pub const NO_PROMPT_VAR: &str = "GIT_TERMINAL_PROMPT";
 /// The user a token is given with when `[container_git]` names none.
 pub const DEFAULT_GIT_USER: &str = "x-access-token";
 /// The one host a token is given to when `[container_git]` names none.

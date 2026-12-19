@@ -11,7 +11,7 @@ use helmsmith_protocol::text;
 use tokio::process::Command;
 use uuid::Uuid;
 
-use crate::child_env::git_env;
+use crate::child_env::{git_env, TOKEN_VAR};
 use crate::git::*;
 use crate::paths::ensure_private_real_dir;
 use crate::secrets::{AgentEnv, GitCredential, Masker};

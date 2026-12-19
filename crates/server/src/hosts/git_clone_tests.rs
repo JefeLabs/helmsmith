@@ -7,6 +7,7 @@ use helmsmith_plugin_host::Secret;
 use tokio::process::Command;
 
 use super::git_clone::*;
+use crate::child_env::{TOKEN_VAR, USER_VAR};
 use crate::git::*;
 use crate::secrets::GitCredential;
 

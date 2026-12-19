@@ -8,6 +8,7 @@
 //! The plugin host also installs mise when an install finds none.
 
 mod commands;
+pub mod env_lists;
 mod http;
 mod icon;
 mod linked;
@@ -25,6 +26,8 @@ pub use commands::{
     CommandRunError, CommandState, InstallError, Installed, MissingReason, OverrideTo,
     ProviderAnswer, MISE_INSTALL_URL,
 };
+pub use env_lists::NO_AUTO_INSTALL;
+pub use env_lists::PLATFORM_ENV_ALLOWLIST;
 pub use http::HttpPolicy;
 pub use linked::{LinkedRuntime, MAX_ABANDONED};
 pub use mise::{
@@ -35,9 +38,8 @@ pub use runtime::{CallError, LoadError, PluginRuntime};
 pub use secret_contract::{
     Secret, SecretError, SecretSource, Unresolved, NOTHING_CONFIGURED, NOT_RESOLVED,
 };
-pub use secrets::NO_AUTO_INSTALL;
+pub use secrets::BASE_ENV_ALLOWLIST;
 pub use secrets::{secret_from_argv, StaticSecrets};
-pub use secrets::{BASE_ENV_ALLOWLIST, PLATFORM_ENV_ALLOWLIST};
 pub use services::{
     CallCancel, CallHandle, CallPurpose, HostServices, PlannedTarget, SendHandle, ServicesError,
 };

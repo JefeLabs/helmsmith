@@ -1,4 +1,5 @@
 use super::*;
+use crate::child_env::{TOKEN_VAR, USER_VAR};
 
 /// The git program every command runs; see [`set_program`].
 static PROGRAM: OnceLock<PathBuf> = OnceLock::new();

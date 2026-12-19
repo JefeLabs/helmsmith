@@ -17,7 +17,9 @@ use helmsmith_protocol::program::ImageState;
 
 use super::agents::agent_branch;
 use super::*;
-use crate::child_env::{colliding_name, container_env, git_env, holds_sign_in, ContainerEnv};
+use crate::child_env::{
+    colliding_name, container_env, git_env, holds_sign_in, ContainerEnv, TOKEN_VAR,
+};
 use crate::engine::call::{
     call, CallFailed, Called, CALL_TIMEOUT, LINE_MAX, PUSH_TIMEOUT, STATUS_TIMEOUT,
 };
@@ -28,7 +30,6 @@ use crate::engine::container::{
     PUSH_SCRIPT, SETUP_SCRIPT, STATUS_SCRIPT,
 };
 use crate::engine::{ContainerEngine, ReadyEngine};
-use crate::git::TOKEN_VAR;
 use crate::harness::{program_unsupported, ContainerRun, ProgramBinding, TurnPlace};
 use crate::hosts::fill_compare;
 use crate::paths::ensure_private_dir;
