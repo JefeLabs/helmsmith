@@ -30,7 +30,11 @@ impl std::io::Write for ThreadLog {
         // would end the whole run.
         let _ = CAPTURING.try_with(|capturing| {
             if let Some(log) = &*capturing.borrow() {
-                log.0.lock().unwrap().extend_from_slice(bytes);
+                // Nothing under the lock can leave the bytes half written.
+                log.0
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .extend_from_slice(bytes);
             }
         });
         Ok(bytes.len())
@@ -64,8 +68,9 @@ impl Log {
                 .with_max_level(tracing::Level::INFO)
                 .with_writer(|| ThreadLog)
                 .finish();
-            tracing::subscriber::set_global_default(subscriber)
-                .expect("no other test of this binary sets a global subscriber");
+            tracing::subscriber::set_global_default(subscriber).unwrap_or_else(|e| {
+                panic!("no other test of this binary sets a global subscriber: {e}")
+            });
         });
         // Lines reached before the subscriber was set are asked about again.
         tracing::callsite::rebuild_interest_cache();
@@ -76,8 +81,8 @@ impl Log {
 
     /// The lines logged that contain `text`.
     pub fn lines(&self, text: &str) -> Vec<String> {
-        String::from_utf8(self.0.lock().unwrap().clone())
-            .unwrap()
+        // What `tracing` writes is UTF-8 text.
+        String::from_utf8_lossy(&self.0.lock().unwrap_or_else(|e| e.into_inner()))
             .lines()
             .filter(|line| line.contains(text))
             .map(str::to_owned)
