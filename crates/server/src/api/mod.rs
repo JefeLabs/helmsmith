@@ -25,7 +25,6 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
-use helmsmith_plugin_host::InstallError;
 use helmsmith_plugin_protocol::MAX_FILTER_BYTES;
 use helmsmith_protocol::action::{
     ActionBatch, ActionRun, ApproveBatch, RunFilter, RunState, StartRunsRequest,
@@ -69,9 +68,9 @@ use tower_http::compression::CompressionLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::events::{BusError, DeltaHub, DeltaItem, DeltaRx, EventBus, Subscription, TurnDelta};
-use crate::feedback::{upload, FeedbackError, FeedbackService};
+use crate::feedback::{upload, FeedbackService};
 use crate::git;
-use crate::intents::{AgentDefaultsRequest, IntentError, IntentService};
+use crate::intents::{AgentDefaultsRequest, IntentService};
 use crate::limits::LimitsMonitor;
 use crate::monitors::MonitorService;
 use crate::plugins::{clean_message, ItemsRequest, LoadedIcon, ManagerError, PluginManager};
@@ -493,7 +492,7 @@ mod error;
 mod events;
 mod feedback;
 mod hosts;
-mod http;
+pub(crate) mod http;
 mod intents;
 mod monitors;
 mod operations;

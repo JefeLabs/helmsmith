@@ -2,7 +2,9 @@ use super::*;
 
 use serde_json::json;
 
+use crate::feedback::FeedbackError;
 use crate::git::GitError;
+use crate::intents::IntentError;
 use crate::program_hold::hold_sentence;
 use helmsmith_protocol::intent::Phase;
 use helmsmith_protocol::program::HoldReason;

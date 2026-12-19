@@ -34,6 +34,7 @@ use self::issue::{
 };
 use self::repo::{find_committed, place_and_commit_tracked, FileSource, FolderFile};
 use self::upload::{Staged, StagingDir, UploadLimits};
+use crate::api::http::ApiError;
 use crate::git::{self, exit_status_text};
 use crate::intents::{CreateExtras, IntentError, IntentService};
 use crate::paths::{ensure_private_real_dir, Paths};
@@ -334,6 +335,25 @@ impl FeedbackError {
             Self::Intent(e) => e.status_and_code().0,
             Self::Step(_) => StatusCode::BAD_GATEWAY,
         }
+    }
+}
+
+impl From<FeedbackError> for ApiError {
+    fn from(e: FeedbackError) -> Self {
+        let status = e.status();
+        if status.is_server_error() {
+            // The system's own words (an `io_error`'s source) go to the log
+            // only: the answer is the fixed sentence. A wrapped intent error
+            // is logged as the intent service's own are.
+            match (&e, std::error::Error::source(&e)) {
+                (FeedbackError::Intent(inner), _) => {
+                    tracing::error!("request failed: {}", inner.logged());
+                }
+                (_, Some(source)) => tracing::error!("request failed: {e}: {source}"),
+                (_, None) => tracing::error!("request failed: {e}"),
+            }
+        }
+        Self::new(status, e.code().to_owned(), e.to_string())
     }
 }
 

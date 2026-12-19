@@ -29,14 +29,14 @@ pub(super) const MAX_LIST_LIMIT: u32 = 1000;
 /// JSON error `{ "error": <code>, "message": <text> }`.
 #[derive(Debug)]
 pub struct ApiError {
-    pub(super) status: StatusCode,
+    pub(crate) status: StatusCode,
     /// One of the daemon's own codes (a feedback step's is a `String`).
-    pub(super) code: Cow<'static, str>,
-    pub(super) message: String,
+    pub(crate) code: Cow<'static, str>,
+    pub(crate) message: String,
 }
 
 impl ApiError {
-    pub(super) fn new(
+    pub(crate) fn new(
         status: StatusCode,
         code: impl Into<Cow<'static, str>>,
         message: impl Into<String>,

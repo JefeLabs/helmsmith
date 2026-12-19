@@ -6,6 +6,7 @@ use helmsmith_protocol::program::HoldReason;
 use super::containers::ContainerRefusal;
 use super::*;
 use crate::agent_files::FilesRefusal;
+use crate::api::http::ApiError;
 use crate::hosts::{CloneRefusal, HostRefusal};
 use crate::program_hold::hold_sentence;
 use crate::programs::NotAdmitted;
@@ -280,5 +281,15 @@ impl ServiceError {
             Self::InvalidModel => (S::BAD_REQUEST, "invalid_model"),
             Self::EffortUnsupported => (S::BAD_REQUEST, "effort_unsupported"),
         }
+    }
+}
+
+impl From<ServiceError> for ApiError {
+    fn from(e: ServiceError) -> Self {
+        let (status, code) = e.status_and_code();
+        if status.is_server_error() {
+            tracing::error!("request failed: {}", e.logged());
+        }
+        Self::new(status, code, e.to_string())
     }
 }

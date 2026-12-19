@@ -225,6 +225,7 @@ fn checked_caps(caps: OperationCaps) -> Result<OperationCaps, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::intents::IntentError;
 
     /// The store's fixed sentence for a call it cannot read.
     const UNREADABLE_CALL: &str = "a stored operation call cannot be read";
