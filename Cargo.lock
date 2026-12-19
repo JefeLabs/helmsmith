@@ -4337,6 +4337,7 @@ dependencies = [
  "helmsmith-client",
  "helmsmith-desktop-model",
  "helmsmith-protocol",
+ "helmsmith-test-support",
  "serde_json",
  "uuid",
 ]

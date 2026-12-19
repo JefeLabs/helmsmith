@@ -15,3 +15,7 @@ helmsmith-protocol.workspace = true
 chrono.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+# The repository's folder, for the test that reads the guides.
+helmsmith-test-support.workspace = true
