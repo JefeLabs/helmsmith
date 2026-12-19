@@ -2550,3 +2550,189 @@ async fn a_source_that_panics_when_told_still_lets_the_turn_end_release_and_pers
     let sent = r.agents.send_message(agent.id, "again".into()).await;
     assert!(sent.is_ok(), "{sent:?}");
 }
+
+/// Claude Code's card events as the run watch reads them: a run whose first
+/// act makes no card still began. The helpers are copies of the Claude Code
+/// cards' own test helpers of the same names.
+mod claude_cards_runs {
+    use helmsmith_agent_run::run::RunParser;
+    use helmsmith_protocol::parts::ToolCall;
+    use helmsmith_server::harness::claude::ClaudeLines;
+    use helmsmith_server::harness::claude_cards::{Cards, TurnFacts};
+    use helmsmith_server::harness::{HarnessEvent, PartEvent, TodoChange};
+    use helmsmith_server::program_hold::RunEnd;
+    use serde_json::{json, Value};
+
+    /// The text of the fixture `name`.
+    fn fixture(name: &str) -> String {
+        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{name}: {e}"))
+    }
+
+    /// Every tool call of `events`, in order.
+    fn tool_calls(events: &[HarnessEvent]) -> impl Iterator<Item = &ToolCall> {
+        events.iter().filter_map(|e| match e {
+            HarnessEvent::Part(PartEvent::ToolCall(call)) => Some(call.as_ref()),
+            _ => None,
+        })
+    }
+
+    /// The part events of `lines`, through one [`Cards`] given `facts`.
+    fn cards_of_with_lines(lines: &[Value], facts: TurnFacts) -> Vec<HarnessEvent> {
+        let mut cards = Cards::new(facts);
+        lines.iter().flat_map(|line| cards.line(line)).collect()
+    }
+
+    /// A part event's part as JSON, every field as it would be stored;
+    /// `null` for an event that holds no words.
+    fn part_json(event: &HarnessEvent) -> Value {
+        let HarnessEvent::Part(part) = event else {
+            return Value::Null;
+        };
+        match part {
+            PartEvent::ToolCall(call) => serde_json::to_value(call),
+            PartEvent::Plan(plan) => serde_json::to_value(plan),
+            PartEvent::Artifact(link) => serde_json::to_value(link),
+            PartEvent::Todo(TodoChange::Replaced(entries) | TodoChange::Resync(entries)) => {
+                serde_json::to_value(entries)
+            }
+            PartEvent::Todo(TodoChange::Added {
+                task_id,
+                content,
+                active_form,
+            }) => Ok(json!([task_id, content, active_form])),
+            PartEvent::Todo(TodoChange::Status { task_id, .. }) => Ok(json!(task_id)),
+            PartEvent::ThoughtText { text } => Ok(json!(text)),
+            PartEvent::ThoughtStarted
+            | PartEvent::ThinkingTokens { .. }
+            | PartEvent::ThoughtEnded { .. } => Ok(Value::Null),
+        }
+        .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// An init line, written here in the recorded shape: the turn's folder
+    /// and its mode.
+    fn init_line(cwd: &str, mode: &str) -> Value {
+        json!({"type": "system", "subtype": "init", "cwd": cwd, "permissionMode": mode,
+            "session_id": "session-fx-99"})
+    }
+
+    /// An `assistant` line holding one call of `tool` with `input`.
+    fn call_line(id: &str, tool: &str, input: Value) -> Value {
+        json!({"type": "assistant", "parent_tool_use_id": null, "message": {"content": [
+            {"type": "tool_use", "id": id, "name": tool, "input": input},
+        ]}})
+    }
+
+    /// A `user` line holding the result of the call `id`, an error when
+    /// `failed`, with its `tool_use_result`.
+    fn result_line(id: &str, failed: bool, tool_use_result: Value) -> Value {
+        json!({"type": "user", "parent_tool_use_id": null, "message": {"content": [
+            {"type": "tool_result", "tool_use_id": id, "content": "Done", "is_error": failed},
+        ]}, "tool_use_result": tool_use_result})
+    }
+
+    /// A call's lines, written here in the recorded shapes: its start, its
+    /// input, and its result with `tool_use_result`.
+    fn call_lines(id: &str, tool: &str, input: Value, tool_use_result: Value) -> [Value; 3] {
+        [
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                "type": "content_block_start", "index": 0,
+                "content_block": {"type": "tool_use", "id": id, "name": tool, "input": {}}}}),
+            call_line(id, tool, input),
+            result_line(id, false, tool_use_result),
+        ]
+    }
+
+    /// The configuration folder the plan fixture names.
+    fn config() -> TurnFacts {
+        TurnFacts {
+            config_dir: Some("/config".into()),
+            ..TurnFacts::default()
+        }
+    }
+
+    /// The string at `key` of `v`.
+    fn str_at<'v>(v: &'v Value, key: &str) -> Option<&'v str> {
+        v.get(key).and_then(Value::as_str)
+    }
+
+    #[test]
+    fn unrecorded_a_plan_turn_whose_first_act_is_a_read_of_its_plan_file_began() {
+        // written here: a later Plan turn whose first act is a Read of its plan, then a failure
+        // that is no refusal and no limit: the Read makes no card, and still tells the run
+        // watch, through the turn's masking, that the program was at work
+        let read = call_lines(
+            "toolu_fx_107",
+            "Read",
+            json!({"file_path": "/config/plans/p.md"}),
+            json!({}),
+        );
+        let mut lines = vec![init_line("/work/app", "plan")];
+        lines.extend(read.into_iter().take(2));
+        let events = cards_of_with_lines(&lines, config());
+        assert!(tool_calls(&events).next().is_none(), "no card");
+        assert!(events.iter().all(|e| !format!("{e:?}").contains("/config")
+            && !format!("{:?}", part_json(e)).contains("/config")));
+        assert_eq!(
+            run_end_on_failure(events),
+            RunEnd::Answered,
+            "the run began"
+        );
+    }
+
+    #[test]
+    fn a_turn_whose_first_act_is_a_tool_search_began() {
+        // the to-do resume recording, through every line of the line reader up to the
+        // ToolSearch's result, which makes no part; then a failure written here that is no
+        // refusal and no limit: the program used a tool, so the run began
+        let mut reader = ClaudeLines::new(TurnFacts::default());
+        let mut events = Vec::new();
+        for (n, line) in fixture("claude_cards_todo_resume.jsonl")
+            .lines()
+            .enumerate()
+        {
+            events.extend(reader.line(line).unwrap_or_else(|e| panic!("{n}: {e}")));
+            let value: Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{n}: {e}"));
+            if str_at(&value, "type") == Some("user") {
+                break;
+            }
+        }
+        assert!(
+            !events.iter().any(|e| matches!(e, HarnessEvent::Part(_))),
+            "no part so far"
+        );
+        assert_eq!(
+            run_end_on_failure(events),
+            RunEnd::Answered,
+            "the run began"
+        );
+    }
+
+    /// How the program hold reads a run of `events` that then fails with no
+    /// refusal and no limit, the events passing through the turn's masking
+    /// as a turn's do.
+    fn run_end_on_failure(mut events: Vec<HarnessEvent>) -> RunEnd {
+        use futures::executor::block_on;
+        use futures::stream::{self, StreamExt};
+        use helmsmith_kernel::mask::{masked_events, Masker};
+        use helmsmith_plugin_host::Secret;
+        use helmsmith_server::program_hold::RunWatch;
+        use helmsmith_server::secrets::AgentEnv;
+        events.push(HarnessEvent::Failed {
+            message: "boom".into(),
+        });
+        let masker = Masker::new(&AgentEnv::new(vec![(
+            "API_KEY".into(),
+            Secret::new("s3cr3t-value-99"),
+        )]));
+        let masked: Vec<HarnessEvent> =
+            block_on(masked_events(stream::iter(events).boxed(), masker).collect());
+        let mut watch = RunWatch::default();
+        watch.streaming();
+        for event in &masked {
+            watch.see(event);
+        }
+        watch.failed()
+    }
+}

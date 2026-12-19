@@ -687,7 +687,6 @@ mod tests {
     use crate::harness::claude::ClaudeLines;
     use crate::harness::run::RunParser;
     use crate::harness::TodoChange;
-    use crate::program_hold::RunEnd;
 
     /// The text of the fixture `name`.
     fn fixture(name: &str) -> String {
@@ -1623,85 +1622,6 @@ mod tests {
             })
             .map(|call| call.status)
             .collect()
-    }
-
-    #[test]
-    fn unrecorded_a_plan_turn_whose_first_act_is_a_read_of_its_plan_file_began() {
-        // written here: a later Plan turn whose first act is a Read of its plan, then a failure
-        // that is no refusal and no limit: the Read makes no card, and still tells the run
-        // watch, through the turn's masking, that the program was at work
-        let read = call_lines(
-            "toolu_fx_107",
-            "Read",
-            json!({"file_path": "/config/plans/p.md"}),
-            json!({}),
-        );
-        let mut lines = vec![init_line("/work/app", "plan")];
-        lines.extend(read.into_iter().take(2));
-        let events = cards_of_with_lines(&lines, config());
-        assert!(tool_calls(&events).next().is_none(), "no card");
-        assert!(events.iter().all(|e| !format!("{e:?}").contains("/config")
-            && !format!("{:?}", part_json(e)).contains("/config")));
-        assert_eq!(
-            run_end_on_failure(events),
-            RunEnd::Answered,
-            "the run began"
-        );
-    }
-
-    #[test]
-    fn a_turn_whose_first_act_is_a_tool_search_began() {
-        // the to-do resume recording, through every line of the line reader up to the
-        // ToolSearch's result, which makes no part; then a failure written here that is no
-        // refusal and no limit: the program used a tool, so the run began
-        let mut reader = ClaudeLines::new(TurnFacts::default());
-        let mut events = Vec::new();
-        for (n, line) in fixture("claude_cards_todo_resume.jsonl")
-            .lines()
-            .enumerate()
-        {
-            events.extend(reader.line(line).unwrap_or_else(|e| panic!("{n}: {e}")));
-            let value: Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{n}: {e}"));
-            if str_at(&value, "type") == Some("user") {
-                break;
-            }
-        }
-        assert!(
-            !events.iter().any(|e| matches!(e, HarnessEvent::Part(_))),
-            "no part so far"
-        );
-        assert_eq!(
-            run_end_on_failure(events),
-            RunEnd::Answered,
-            "the run began"
-        );
-    }
-
-    /// How the program hold reads a run of `events` that then fails with no
-    /// refusal and no limit, the events passing through the turn's masking
-    /// as a turn's do.
-    fn run_end_on_failure(mut events: Vec<HarnessEvent>) -> RunEnd {
-        use futures::executor::block_on;
-        use futures::stream::{self, StreamExt};
-        use helmsmith_plugin_host::Secret;
-
-        use crate::program_hold::RunWatch;
-        use crate::secrets::{masked_events, AgentEnv, Masker};
-        events.push(HarnessEvent::Failed {
-            message: "boom".into(),
-        });
-        let masker = Masker::new(&AgentEnv::new(vec![(
-            "API_KEY".into(),
-            Secret::new("s3cr3t-value-99"),
-        )]));
-        let masked: Vec<HarnessEvent> =
-            block_on(masked_events(stream::iter(events).boxed(), masker).collect());
-        let mut watch = RunWatch::default();
-        watch.streaming();
-        for event in &masked {
-            watch.see(event);
-        }
-        watch.failed()
     }
 
     #[test]

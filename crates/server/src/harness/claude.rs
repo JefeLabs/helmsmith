@@ -61,12 +61,12 @@ const WORD: &str = "claude";
 /// Claude Code's lines, each parsed once: its events through
 /// [`parse_value`], then its part events through the turn's [`Cards`]. One
 /// per spawn; its end adds nothing.
-pub(super) struct ClaudeLines {
+pub struct ClaudeLines {
     cards: Cards,
 }
 
 impl ClaudeLines {
-    pub(super) fn new(facts: TurnFacts) -> ClaudeLines {
+    pub fn new(facts: TurnFacts) -> ClaudeLines {
         ClaudeLines {
             cards: Cards::new(facts),
         }
