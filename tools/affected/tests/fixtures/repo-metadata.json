@@ -140,6 +140,14 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-runtime-ssh",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/runtime/ssh"
         }
       ]
     },
@@ -165,12 +173,82 @@
           "path": "/path/to/repo/crates/protocol"
         },
         {
+          "name": "helmsmith-plugins-tool",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/tools/plugins"
+        },
+        {
+          "name": "helmsmith-runtime-ssh",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/runtime/ssh"
+        },
+        {
+          "name": "helmsmith-test-support",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/tools/test-support"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-plugins-tool",
+      "manifest_path": "/path/to/repo/tools/plugins/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-plugin-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/plugin-protocol"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-runtime-ssh",
+      "manifest_path": "/path/to/repo/crates/providers/runtime/ssh/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-contracts",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/providers"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
           "name": "helmsmith-ssh-options",
           "rename": null,
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/ssh-options"
+          "path": "/path/to/repo/crates/providers/runtime/ssh-options"
         },
         {
           "name": "helmsmith-plugin-host",
@@ -179,14 +257,6 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/plugin-host"
-        },
-        {
-          "name": "helmsmith-plugins-tool",
-          "rename": null,
-          "kind": "dev",
-          "features": [],
-          "uses_default_features": true,
-          "path": "/path/to/repo/tools/plugins"
         },
         {
           "name": "helmsmith-test-support",
@@ -200,7 +270,7 @@
     },
     {
       "name": "helmsmith-ssh-options",
-      "manifest_path": "/path/to/repo/crates/ssh-options/Cargo.toml",
+      "manifest_path": "/path/to/repo/crates/providers/runtime/ssh-options/Cargo.toml",
       "features": {},
       "dependencies": []
     },
@@ -281,21 +351,6 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/contracts/plugin-sdk"
-        }
-      ]
-    },
-    {
-      "name": "helmsmith-plugins-tool",
-      "manifest_path": "/path/to/repo/tools/plugins/Cargo.toml",
-      "features": {},
-      "dependencies": [
-        {
-          "name": "helmsmith-plugin-protocol",
-          "rename": null,
-          "kind": null,
-          "features": [],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/contracts/plugin-protocol"
         }
       ]
     },
@@ -447,7 +502,7 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/ssh-options"
+          "path": "/path/to/repo/crates/providers/runtime/ssh-options"
         }
       ]
     },
@@ -639,6 +694,14 @@
           "path": "/path/to/repo/crates/client"
         },
         {
+          "name": "helmsmith-runtime-ssh",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/runtime/ssh"
+        },
+        {
           "name": "helmsmith-test-support",
           "rename": null,
           "kind": "dev",
@@ -652,7 +715,9 @@
       "name": "helmsmith-app",
       "manifest_path": "/path/to/repo/crates/app/Cargo.toml",
       "features": {
-        "test-support": []
+        "test-support": [
+          "helmsmith-desktop-model/test-support"
+        ]
       },
       "dependencies": [
         {
@@ -680,12 +745,28 @@
           "path": "/path/to/repo/crates/client"
         },
         {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
           "name": "helmsmith-protocol",
           "rename": null,
           "kind": null,
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-runtime-ssh",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/runtime/ssh"
         },
         {
           "name": "helmsmith-theme",
@@ -741,6 +822,39 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/clients/desktop/theme"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-desktop-model",
+      "manifest_path": "/path/to/repo/crates/clients/desktop/model/Cargo.toml",
+      "features": {
+        "test-support": []
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-runtime-ssh",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/runtime/ssh"
         }
       ]
     },
@@ -806,6 +920,14 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/plugin-host"
+        },
+        {
+          "name": "helmsmith-runtime-ssh",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/runtime/ssh"
         },
         {
           "name": "helmsmith-test-support",
