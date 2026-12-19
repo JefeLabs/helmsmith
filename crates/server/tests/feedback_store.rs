@@ -28,8 +28,12 @@ use helmsmith_server::paths::Paths;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::{
-    action_runs::ActionRunRows, agents::AgentRows, intents::IntentRows, repos::RepoRows, Store,
-    StoreError, Submission,
+    action_runs::ActionRunRows,
+    agents::AgentRows,
+    feedback::{FeedbackRows, Submission},
+    intents::IntentRows,
+    repos::RepoRows,
+    Store, StoreError,
 };
 use helmsmith_server::tasks::TaskScope;
 use sqlx::sqlite::SqliteConnectOptions;

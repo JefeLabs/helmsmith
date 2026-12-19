@@ -43,9 +43,10 @@ use crate::plugins::{clean_message, PluginManager};
 use crate::polish::MAX_SEED_BYTES;
 use crate::repo_coord::RepoCoordinator;
 use crate::service::AgentService;
+use crate::store::feedback::{FeedbackRows, Submission};
 use crate::store::intents::IntentRows;
 use crate::store::repos::RepoRows;
-use crate::store::{Store, StoreError, Submission};
+use crate::store::{Store, StoreError};
 use crate::tasks::{DetachedError, TaskScope};
 
 /// The runtime's META repository as Feedback reads it: the stored setting

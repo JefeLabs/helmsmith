@@ -3,7 +3,7 @@
 
 pub mod action_runs;
 pub mod agents;
-mod feedback;
+pub mod feedback;
 pub mod intents;
 pub mod limits;
 pub mod messages;
@@ -28,7 +28,6 @@ use sqlx::sqlite::{
 };
 use sqlx::{Row, SqlitePool};
 
-pub use feedback::Submission;
 pub(crate) use settings::AGENT_DEFAULTS_KEY;
 
 #[derive(Debug, thiserror::Error)]
