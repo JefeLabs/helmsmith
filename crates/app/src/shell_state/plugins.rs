@@ -186,35 +186,28 @@ impl PluginsState {
             Action::FollowUpSet(follow_up) => self.operations.set_follow_up(follow_up),
             Action::FollowUpRemoved(monitor_id) => self.operations.remove_follow_up(&monitor_id),
             Action::OperationCapsSet(caps) => self.operations.set_caps(caps),
-            Action::Event(event) => match event.kind {
-                kind @ (EventKind::AlertRaised(_) | EventKind::AlertRecovered(_)) => {
-                    self.monitors.apply_event(&kind)
-                }
-                // A monitor's change also moves its follow-up: both are told.
-                kind @ EventKind::MonitorUpdated(_) => {
-                    let monitors = self.monitors.apply_event(&kind);
-                    let operations = self.operations.apply_event(&kind);
-                    monitors || operations
-                }
-                kind @ (EventKind::PromptOperationsUpdated {}
-                | EventKind::OperationCallUpdated(_)) => self.operations.apply_event(&kind),
-                EventKind::PluginUpdated(status) => {
-                    let moved = moves_operations(self.plugins.plugin(&status.id), &status);
-                    let applied = self.plugins.apply_update(status);
-                    let marked = moved && self.operations.mark_stale();
-                    applied || marked
-                }
-                EventKind::ResourceSynced {
-                    plugin_id,
-                    resource,
-                    deleted,
-                    ..
-                } => self.plugins.apply_synced(&plugin_id, &resource, deleted),
-                EventKind::ActionRunUpdated(run) => self.action_runs.upsert(vec![run]),
-                _ => false,
-            },
+            Action::Event(event) => self.apply_event(&event.kind),
             _ => false,
         }
+    }
+
+    /// Hands the daemon's event `kind` to each model this state holds;
+    /// whether any changed. A monitor's change also moves its follow-up, and
+    /// a plugin's update that may change the operations listed (judged
+    /// against the plugin's status before it) marks them to be read again.
+    pub(crate) fn apply_event(&mut self, kind: &EventKind) -> bool {
+        let moved = match kind {
+            EventKind::PluginUpdated(status) => {
+                moves_operations(self.plugins.plugin(&status.id), status)
+            }
+            _ => false,
+        };
+        let plugins = self.plugins.apply_event(kind);
+        let runs = self.action_runs.apply_event(kind);
+        let monitors = self.monitors.apply_event(kind);
+        let operations = self.operations.apply_event(kind);
+        let marked = moved && self.operations.mark_stale();
+        plugins || runs || monitors || operations || marked
     }
 
     /// Applies one of the actions of the plugins, the runs, the monitors or

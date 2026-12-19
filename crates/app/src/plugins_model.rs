@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::plugin::{PluginStatus, ResourceStatus, ToolInfo};
 
 use crate::desktop_model::shell_model::{FeatureAction, FeatureId};
@@ -149,6 +150,22 @@ impl PluginsModel {
             PluginsAction::Unknown => self.forget(),
             PluginsAction::ToolsLoaded(tools) => self.load_tools(tools),
             PluginsAction::FieldsRead(statuses) => self.take_fields(statuses),
+        }
+    }
+
+    /// Applies the daemon's event `kind` (`plugin_updated`,
+    /// `resource_synced`; any other changes nothing); returns whether
+    /// anything held changed.
+    pub fn apply_event(&mut self, kind: &EventKind) -> bool {
+        match kind {
+            EventKind::PluginUpdated(status) => self.apply_update(status.clone()),
+            EventKind::ResourceSynced {
+                plugin_id,
+                resource,
+                deleted,
+                ..
+            } => self.apply_synced(plugin_id, resource, *deleted),
+            _ => false,
         }
     }
 

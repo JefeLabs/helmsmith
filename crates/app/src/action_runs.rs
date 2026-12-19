@@ -12,6 +12,7 @@
 
 use chrono::{DateTime, Utc};
 use helmsmith_protocol::action::{ActionRun, RunState};
+use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
 use uuid::Uuid;
 
@@ -179,6 +180,15 @@ impl ActionRunsModel {
             ActionRunsAction::OlderLoaded { epoch, page } => self.load_older(epoch, page),
             ActionRunsAction::Upserted(runs) => self.upsert(runs),
             ActionRunsAction::Unknown => self.forget(),
+        }
+    }
+
+    /// Applies the daemon's event `kind` (`action_run_updated`; any other
+    /// changes nothing); returns whether anything held changed.
+    pub fn apply_event(&mut self, kind: &EventKind) -> bool {
+        match kind {
+            EventKind::ActionRunUpdated(run) => self.upsert(vec![run.clone()]),
+            _ => false,
         }
     }
 
