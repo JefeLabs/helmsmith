@@ -7,6 +7,8 @@ pub mod bound;
 #[cfg(test)]
 pub(crate) mod fixtures;
 pub mod fold;
+#[cfg(test)]
+mod mask_tests;
 
 use std::collections::BTreeMap;
 

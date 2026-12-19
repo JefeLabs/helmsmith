@@ -465,7 +465,7 @@ mod tests {
     use std::collections::HashMap;
     use std::ffi::{OsStr, OsString};
 
-    use helmsmith_plugin_host::Secret;
+    use helmsmith_contracts::secret::Secret;
     use helmsmith_protocol::secrets::{
         ProgramSignIn, SignInRule, CLAUDE_CODE_SIGN_IN, CLAUDE_CODE_SIGN_IN_VARIABLES,
     };

@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(test)]
 use std::time::Duration;
 
 thread_local! {
@@ -87,8 +88,10 @@ impl Log {
 /// Writes a line through [`ThreadLog`] when dropped, and sends whether the
 /// thread's capture was already torn down and whether the write went
 /// through without a panic.
+#[cfg(test)]
 struct WritesWhenDropped(std::sync::mpsc::Sender<(bool, bool)>);
 
+#[cfg(test)]
 impl Drop for WritesWhenDropped {
     fn drop(&mut self) {
         let capture_gone = CAPTURING.try_with(|_| ()).is_err();

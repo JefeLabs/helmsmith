@@ -797,6 +797,8 @@ pub(crate) async fn run_to_end(
 }
 
 #[cfg(test)]
+mod mask_tests;
+#[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 

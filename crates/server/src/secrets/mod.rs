@@ -35,7 +35,7 @@
 //! is new for its consumer, else at `debug`.
 
 mod file;
-mod mask;
+pub(crate) mod mask;
 mod pointer;
 mod provider;
 mod resolve;
