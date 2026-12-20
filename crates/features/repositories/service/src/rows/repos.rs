@@ -321,4 +321,52 @@ mod tests {
         assert!(log.lines("shop-private").is_empty());
         assert!(log.lines("jj").is_empty());
     }
+
+    /// While `spoiled`, the repositories' table is not there under its
+    /// name, so listing the repositories fails, as with a damaged database.
+    /// (A row that cannot be read fails no listing: [`RepoRows::readable_repos`]
+    /// reads past it.)
+    async fn spoil_repos(store: &Store, spoiled: bool) {
+        let sql = if spoiled {
+            "ALTER TABLE repos RENAME TO repos_spoiled"
+        } else {
+            "ALTER TABLE repos_spoiled RENAME TO repos"
+        };
+        sqlx::query(sql).execute(store.writer()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn repositories_that_cannot_be_listed_are_logged_once_and_once_when_they_can() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::open_in_memory().await.unwrap();
+        let clock = Arc::new(helmsmith_kernel::clock::FixedClock::new(
+            chrono::Utc::now(),
+            chrono::FixedOffset::west_opt(5 * 3600).unwrap(),
+        ));
+        // The limits monitor lists the repositories through this file's
+        // adapter, over the store.
+        let monitor = helmsmith_limits_service::LimitsMonitor::new(
+            store.clone(),
+            repo_folders(&store),
+            helmsmith_kernel::events::EventBus::new(256),
+            tmp.path().to_path_buf(),
+            Arc::new(helmsmith_kernel::probe::ScriptedProbe::plenty()),
+            clock,
+            None,
+        )
+        .with_disk_timeout(std::time::Duration::from_secs(120));
+        let (log, _logging) = helmsmith_kernel::test_log::Log::capture();
+        let not_read = || log.lines("the repositories' disks are not read").len();
+        let read_again = || log.lines("the repositories' disks are read again").len();
+        spoil_repos(&store, true).await;
+        for _ in 0..3 {
+            monitor.sample_now().await;
+        }
+        assert_eq!((not_read(), read_again()), (1, 0), "logged once");
+
+        spoil_repos(&store, false).await;
+        monitor.sample_now().await;
+        monitor.sample_now().await;
+        assert_eq!((not_read(), read_again()), (1, 1));
+    }
 }
