@@ -24,9 +24,9 @@ pub const CAPTURE_PICTURE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// macOS keeps reporting the permission as missing until the app restarts
 /// after it is granted, hence "quit and reopen" rather than "try again".
-pub const PERMISSION_TEXT: &str = "SmithAgents needs Screen Recording permission to capture its window. Allow it in System Settings → Privacy & Security → Screen Recording, then quit and reopen SmithAgents.";
+pub const PERMISSION_TEXT: &str = "Helmsmith needs Screen Recording permission to capture its window. Allow it in System Settings → Privacy & Security → Screen Recording, then quit and reopen Helmsmith.";
 pub const WINDOW_NOT_FOUND_TEXT: &str =
-    "Could not find the SmithAgents window to capture. Try again.";
+    "Could not find the Helmsmith window to capture. Try again.";
 pub const UNSUPPORTED_TEXT: &str =
     "Capturing the window is not supported on this system. You can still add files.";
 pub const DRAFT_FULL_TEXT: &str = "A draft holds at most 10 attachments. Remove one first.";

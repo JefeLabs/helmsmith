@@ -20,7 +20,7 @@ pub const ADDRESS_LABEL: &str = "Address";
 /// What the clone's address field says when it is empty.
 pub const ADDRESS_PLACEHOLDER: &str = "https://git.example.com/team/alpha.git";
 /// What is said under the clone's address field.
-pub const ADDRESS_HELP: &str = "The repository's https address. It is cloned into the folder above, which must be missing or empty and outside SmithAgents' own folder. A plugin that serves the host gives its sign-in; a public repository needs none.";
+pub const ADDRESS_HELP: &str = "The repository's https address. It is cloned into the folder above, which must be missing or empty and outside Helmsmith's own folder. A plugin that serves the host gives its sign-in; a public repository needs none.";
 /// The add form's button with the clone choice.
 pub const CLONE_LABEL: &str = "Clone";
 /// What the record's clone dialog says when the record no longer offers the clone the dialog

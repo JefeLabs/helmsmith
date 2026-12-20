@@ -940,19 +940,19 @@ fn resolve_login_path() -> String {
     let piped_input: Option<&[u8]> = match shell_name {
         "csh" | "tcsh" => {
             cmd.arg("-l").stdin(Stdio::piped());
-            Some(b"echo \"\"\nprintf \"smithagents_path=\"\nprintenv PATH\n")
+            Some(b"echo \"\"\nprintf \"helmsmith_path=\"\nprintenv PATH\n")
         }
         "fish" => {
             cmd.args([
                 "-l",
                 "-c",
-                "echo \"\"; printf \"smithagents_path=\"; printenv PATH",
+                "echo \"\"; printf \"helmsmith_path=\"; printenv PATH",
             ])
             .stdin(Stdio::null());
             None
         }
         _ => {
-            cmd.args(["-lc", "echo; printf \"smithagents_path=%s\\n\" \"$PATH\""])
+            cmd.args(["-lc", "echo; printf \"helmsmith_path=%s\\n\" \"$PATH\""])
                 .stdin(Stdio::null());
             None
         }
@@ -979,7 +979,7 @@ fn resolve_login_path() -> String {
     let text = String::from_utf8_lossy(&bytes);
     text.lines()
         .rev()
-        .find_map(|line| line.strip_prefix("smithagents_path="))
+        .find_map(|line| line.strip_prefix("helmsmith_path="))
         .map(str::trim_end)
         .filter(|p| !p.is_empty())
         .map_or(fallback, str::to_owned)
@@ -1301,7 +1301,7 @@ fn start_under_lock(home: &Path, listen: Option<SocketAddr>) -> StartResponse {
     start.response
 }
 
-/// Whether `dir` is a folder that is SmithAgents' own and holds the
+/// Whether `dir` is a folder that is Helmsmith's own and holds the
 /// daemon's program, under either name, as a plain file: a `bin` an
 /// activation set aside whole.
 fn holds_a_program(dir: &Path, mount_table: &Path) -> bool {
@@ -1747,7 +1747,7 @@ fn settle_unconfirmed_bin(home: &Path, mount_table: &Path) -> Result<(), String>
     let aside = home.join("bin.unconfirmed");
     if fs::symlink_metadata(&aside).is_ok() {
         if check_ours(&aside, mount_table) != OursCheck::Ours {
-            return Err("bin.unconfirmed holds something that is not SmithAgents' own".to_owned());
+            return Err("bin.unconfirmed holds something that is not Helmsmith's own".to_owned());
         }
         fs::remove_dir_all(&aside).map_err(|e| e.to_string())?;
     }
@@ -1768,7 +1768,7 @@ fn settle_unconfirmed_bin(home: &Path, mount_table: &Path) -> Result<(), String>
 /// it again), the program the swap set aside goes back to `bin`, and that
 /// daemon is started again, so the runtime keeps the daemon it had. `None`
 /// when nothing was rolled back. Each folder is moved only while it is
-/// SmithAgents' own and its place is free, and only when `bin.old` holds a
+/// Helmsmith's own and its place is free, and only when `bin.old` holds a
 /// program: never both programs in `bin`, and never neither.
 fn roll_back(home: &Path, listen: Option<SocketAddr>, mount_table: &Path) -> Option<StartResponse> {
     let bin = home.join("bin");

@@ -107,7 +107,7 @@ pub struct OpenPullRequest {
 pub const INVALID_CLONE_SOURCE: &str = "Give the https address of the repository to clone, with no user name, password or port in it, such as https://git.example.com/team/alpha.git.";
 /// `clone_not_https`'s sentence.
 pub const CLONE_NOT_HTTPS: &str =
-    "SmithAgents clones over HTTPS: give the repository's https address.";
+    "Helmsmith clones over HTTPS: give the repository's https address.";
 
 /// The repository a remote's URL names, as records name it: its host and
 /// path in lower case, without the scheme, a user or password, a port,

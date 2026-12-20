@@ -396,6 +396,20 @@ fn only_github_remotes_are_parsed() {
 const BASE: &str = "https://github.com/o/r/blob/0123abc/docs/issues/2026-11-26-fix-the-zoom/";
 
 #[test]
+fn a_new_issue_carries_the_helmsmith_marker() {
+    let a = [shot(&["c"])];
+    let n = names_for(&a, &[FileKind::Png]);
+    let md = render_issue(&seed_input(&a, &n));
+    let id = SubmissionId(uuid::Uuid::from_u128(0x1234));
+    let body = issue_body(&md, &[], BASE, Some(&marker(id)));
+    assert!(
+        body.contains(&format!("<!-- helmsmith-feedback:{id} -->")),
+        "{body}"
+    );
+    assert!(!body.contains("smithagents-feedback"), "{body}");
+}
+
+#[test]
 fn the_issue_body_links_to_the_commit() {
     let a = [shot(&["c"])];
     let n = names_for(&a, &[FileKind::Png]);
@@ -407,7 +421,7 @@ fn the_issue_body_links_to_the_commit() {
     let m = marker(id);
     assert_eq!(
         m,
-        "<!-- smithagents-feedback:00000000-0000-0000-0000-000000000000 -->"
+        "<!-- helmsmith-feedback:00000000-0000-0000-0000-000000000000 -->"
     );
     let files = vec![
         "screenshot-1.png".to_string(),
@@ -745,7 +759,7 @@ fn a_pull_request_body_is_the_issue_then_the_explainer() {
         body,
         "# X\n\nBody.\n\n---\n\n# Explainer\n\n![d](https://github.com/o/r/blob/abc123/docs/issues/2026-11-26-x/diagram-1.png?raw=true) and [other](elsewhere.png)\n"
     );
-    assert!(!body.contains("smithagents-feedback:"), "no marker");
+    assert!(!body.contains("helmsmith-feedback:"), "no marker");
     // Without an explainer, the issue alone.
     assert_eq!(
         pull_request_body(issue, None, &files, &base),

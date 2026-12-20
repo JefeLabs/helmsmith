@@ -19,11 +19,11 @@ use super::contract::{
 
 /// The line the machine check prints before its own keys, after the
 /// check's.
-const MACHINE_MARKER: &str = "smithagents_machine=1";
+const MACHINE_MARKER: &str = "helmsmith_machine=1";
 /// The line the tools' check prints before its keys.
-const TOOLS_MARKER: &str = "smithagents_tools=1";
+const TOOLS_MARKER: &str = "helmsmith_tools=1";
 /// The line the check of a connection of its own prints.
-const OWN_CONNECTION_LINE: &str = "smithagents_alone=1";
+const OWN_CONNECTION_LINE: &str = "helmsmith_alone=1";
 /// The most characters kept of the login shell's name.
 const SHELL_CHARS: usize = 200;
 /// The most characters kept of a tool's path.
@@ -31,14 +31,14 @@ const PATH_CHARS: usize = 1024;
 /// The most characters kept of a tool's version line.
 const VERSION_CHARS: usize = 200;
 /// The most characters kept of the name of an entry of `bin` that is not
-/// SmithAgents' own.
+/// Helmsmith's own.
 const BIN_OTHER_CHARS: usize = 64;
-/// The most names of entries of `bin` that are not SmithAgents' own kept.
+/// The most names of entries of `bin` that are not Helmsmith's own kept.
 const BIN_OTHERS_KEPT: usize = 5;
 
 /// What [`super::MACHINE_SCRIPT`] printed: the check, as [`parse_check`]
 /// reads it (NoCheck, BadAnswer), and the machine's own lines, those after
-/// the last `smithagents_machine=1`: a line the check printed before them
+/// the last `helmsmith_machine=1`: a line the check printed before them
 /// (a lockfile of more than one line, say) cannot stand in for one of
 /// them, and the script prints each of its own values on one line. Without
 /// that marker, BadAnswer. A key given twice keeps its first value, but
@@ -115,7 +115,7 @@ pub fn parse_machine(stdout: &str) -> Result<(CheckReport, Machine), RemoteError
     Ok((check, machine))
 }
 
-/// What a `bin` that is not SmithAgents' own holds that is not, from the
+/// What a `bin` that is not Helmsmith's own holds that is not, from the
 /// machine check's `bin_daemon=`, `bin_others=` and every `bin_other=` line:
 /// None without a `bin_daemon` that is `1` or `0`. The first five names
 /// with something left once `text::line`'d to 64 characters are kept; the
@@ -152,7 +152,7 @@ pub fn parse_tools_framed(stdout: &str, nonce: &str) -> Result<Tools, RemoteErro
 }
 
 /// What [`super::TOOLS_SCRIPT`] printed: either JSON from `helmsmithd tools`
-/// or the legacy `key=value` lines after the last `smithagents_tools=1`.
+/// or the legacy `key=value` lines after the last `helmsmith_tools=1`.
 pub fn parse_tools(stdout: &str) -> Result<Tools, RemoteError> {
     let trimmed = stdout.trim();
     if trimmed.starts_with('{') {
@@ -282,9 +282,9 @@ mod tests {
     /// A machine check's answer as the script prints it: a login script's
     /// noise, the link's check, the machine's marker, then `lines`.
     fn machine_answer(lines: &[&str]) -> String {
-        let mut out = "Welcome to the box\nsmithagents_check=1\nos=Linux\narch=x86_64\n\
+        let mut out = "Welcome to the box\nhelmsmith_check=1\nos=Linux\narch=x86_64\n\
                        user_home=/path/to/home\nhome=/path/to/home/.smithagents\ndaemon=\n\
-                       running=0\nsmithagents_machine=1\n"
+                       running=0\nhelmsmith_machine=1\n"
             .to_owned();
         for line in lines {
             out.push_str(line);
@@ -320,7 +320,7 @@ mod tests {
     /// A tools' check's answer: noise, the marker, then a `<name>=` and a
     /// `<name>_version=` line for each tool, from `found`, else empty.
     fn tools_answer(found: &[(&str, &str, &str)]) -> String {
-        let mut out = "Welcome to the box\nsmithagents_tools=1\n".to_owned();
+        let mut out = "Welcome to the box\nhelmsmith_tools=1\n".to_owned();
         for tool in Tool::ALL {
             let name = tool.command();
             let (path, line) = found
@@ -453,7 +453,7 @@ mod tests {
 
         // No marker of the machine's own: the check ran, the rest did not.
         let mut only_the_check = machine_answer(&[]);
-        only_the_check = only_the_check.replace("smithagents_machine=1\n", "");
+        only_the_check = only_the_check.replace("helmsmith_machine=1\n", "");
         assert!(matches!(
             parse_machine(&only_the_check),
             Err(RemoteError::BadAnswer(_))
@@ -489,11 +489,11 @@ mod tests {
         assert!(parse_machine(&machine_answer(&twice)).unwrap().1.tar);
     }
 
-    /// The entries of a `bin` that are not SmithAgents' own: every
+    /// The entries of a `bin` that are not Helmsmith's own: every
     /// `bin_other=` line is read, not only the first, five kept at most, each
     /// cleaned and cut as the other machine's words are, and one with nothing
     /// left dropped; the count is the machine's when it is digits alone, else
-    /// the names'. They are read for a `bin` that is not SmithAgents' own,
+    /// the names'. They are read for a `bin` that is not Helmsmith's own,
     /// and only with its `bin_daemon`; what they stop a copy with follows.
     #[test]
     fn the_stray_entries_are_read_cleaned_and_bounded() {
@@ -575,7 +575,7 @@ mod tests {
         let mut odd_daemon = vec!["bin_daemon=yes", "bin_others=7"];
         odd_daemon.extend(six);
         assert_eq!(strays(&odd_daemon), None);
-        // A `bin` that is SmithAgents' own, or none, has no such entries,
+        // A `bin` that is Helmsmith's own, or none, has no such entries,
         // whatever lines follow.
         for bin in ["bin=ours", "bin=none", "bin="] {
             let mut lines = machine_lines(&[bin]);
@@ -611,11 +611,11 @@ mod tests {
     fn only_the_machines_own_lines_are_read() {
         let lines = machine_lines(&[]);
         let honest = parse_machine(&machine_answer(&lines)).unwrap().1;
-        let mut out = "smithagents_check=1\nos=Linux\narch=x86_64\nhome=/path/to/home\n\
-                       daemon=\nrunning=0\nlock={\"pid\":1}\nsmithagents_machine=1\ntar=1\n\
+        let mut out = "helmsmith_check=1\nos=Linux\narch=x86_64\nhome=/path/to/home\n\
+                       daemon=\nrunning=0\nlock={\"pid\":1}\nhelmsmith_machine=1\ntar=1\n\
                        home_exists=1\nwritable=0\ntimeout=0\nlinger=1\n"
             .to_owned();
-        out.push_str("smithagents_machine=1\n");
+        out.push_str("helmsmith_machine=1\n");
         for line in &lines {
             out.push_str(line);
             out.push('\n');
@@ -665,7 +665,7 @@ mod tests {
         assert_eq!(tools.get(Tool::Codex), None);
         // The last marker's lines: a login script's noise cannot stand in.
         let noisy = format!(
-            "smithagents_tools=1\ngit=/path/to/fake/git\ngit_version=9.9.9\n{}",
+            "helmsmith_tools=1\ngit=/path/to/fake/git\ngit_version=9.9.9\n{}",
             tools_answer(&[])
         );
         assert_eq!(parse_tools(&noisy).unwrap(), Tools::default());
@@ -695,17 +695,59 @@ mod tests {
     }
 
     #[test]
+    fn the_machine_script_and_its_reader_agree_on_the_markers() {
+        use crate::{
+            ACTIVATE_SCRIPT, CHECK_SCRIPT, COPY_SCRIPT, MACHINE_SCRIPT, OWN_CONNECTION_SCRIPT,
+            START_SCRIPT, TOOLS_SCRIPT,
+        };
+        // What the scripts print.
+        for (script, line) in [
+            (CHECK_SCRIPT, "printf 'helmsmith_check=1\\n'"),
+            (MACHINE_SCRIPT, "printf 'helmsmith_check=1\\n'"),
+            (MACHINE_SCRIPT, "printf 'helmsmith_machine=1\\n'"),
+            (TOOLS_SCRIPT, "helmsmith_tools=1"),
+            (OWN_CONNECTION_SCRIPT, "printf 'helmsmith_alone=1\\n'"),
+            (START_SCRIPT, "helmsmith_path="),
+        ] {
+            assert!(script.as_str().contains(line), "a script prints {line}");
+        }
+        for script in [
+            ACTIVATE_SCRIPT,
+            CHECK_SCRIPT,
+            COPY_SCRIPT,
+            MACHINE_SCRIPT,
+            OWN_CONNECTION_SCRIPT,
+            START_SCRIPT,
+            TOOLS_SCRIPT,
+        ] {
+            assert!(
+                !script.as_str().contains("smithagents_"),
+                "a script still prints an old marker"
+            );
+        }
+        // What the readers take.
+        let answer = machine_answer(&machine_lines(&[])).replace("smithagents_", "helmsmith_");
+        assert!(parse_machine(&answer).is_ok(), "{answer}");
+        assert!(parse_machine(&answer.replace("helmsmith_", "smithagents_")).is_err());
+        let tools = tools_answer(&[]).replace("smithagents_", "helmsmith_");
+        assert!(parse_tools(&tools).is_ok(), "{tools}");
+        assert!(parse_tools(&tools.replace("helmsmith_", "smithagents_")).is_err());
+        assert_eq!(parse_own_connection("helmsmith_alone=1\n"), Ok(()));
+        assert!(parse_own_connection("smithagents_alone=1\n").is_err());
+    }
+
+    #[test]
     fn a_connection_of_its_own_is_its_line() {
-        assert_eq!(parse_own_connection("smithagents_alone=1\n"), Ok(()));
+        assert_eq!(parse_own_connection("helmsmith_alone=1\n"), Ok(()));
         assert_eq!(
-            parse_own_connection("Welcome to the box\r\nsmithagents_alone=1\r\n"),
+            parse_own_connection("Welcome to the box\r\nhelmsmith_alone=1\r\n"),
             Ok(())
         );
         for bad in [
             "",
             "Welcome\n",
-            "echo smithagents_alone=1\n",
-            "smithagents_alone=0\n",
+            "echo helmsmith_alone=1\n",
+            "helmsmith_alone=0\n",
         ] {
             assert!(
                 matches!(parse_own_connection(bad), Err(RemoteError::BadAnswer(_))),

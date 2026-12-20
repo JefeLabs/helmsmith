@@ -290,7 +290,7 @@ fn the_rows_say_which_workspace_is_open_and_which_cannot_be() {
                 "build box",
                 (false, None),
                 menu(true, Some(true), None),
-                kept(&newer, "Needs a newer SmithAgents"),
+                kept(&newer, "Needs a newer Helmsmith"),
                 NEWER_REMOVE_TEXT.to_owned()
             ),
             row(
@@ -319,7 +319,7 @@ fn the_rows_say_which_workspace_is_open_and_which_cannot_be() {
         ],
         [
             "Runtime: This computer",
-            "Needs a newer SmithAgents",
+            "Needs a newer Helmsmith",
             "Runtime: Laptop · This computer"
         ]
     );
@@ -350,12 +350,12 @@ fn the_page_says_what_a_workspace_is() {
     );
     assert_eq!(
         (OPEN_LABEL, BACK_TO_IT_LABEL, NEWER_KIND_TEXT),
-        ("Open", "Back to it", "Needs a newer SmithAgents")
+        ("Open", "Back to it", "Needs a newer Helmsmith")
     );
     assert_eq!(
         (UNREADABLE_TEXT, RUNTIMES_CAPTION),
         (
-            "This version of SmithAgents cannot read this runtime.",
+            "This version of Helmsmith cannot read this runtime.",
             "Runtimes"
         )
     );
@@ -823,10 +823,10 @@ fn a_workspace_is_listed_with_one_row_per_runtime() {
         [
             ("Laptop · This computer", None),
             ("build box · dev@build.example", None),
-            ("Runtime 3", Some("Needs a newer SmithAgents")),
+            ("Runtime 3", Some("Needs a newer Helmsmith")),
             (
                 "Runtime 4",
-                Some("This version of SmithAgents cannot read this runtime.")
+                Some("This version of Helmsmith cannot read this runtime.")
             ),
         ]
     );
@@ -1307,7 +1307,7 @@ fn the_card_says_each_state_of_the_connection() {
         vm.connection,
         [
             "Not connected",
-            "A different SmithAgents daemon version is running (0.0.9; this app needs 0.1.0). \
+            "A different Helmsmith daemon version is running (0.0.9; this app needs 0.1.0). \
              Quit it to continue."
         ]
     );
@@ -1426,7 +1426,7 @@ fn every_remote_failure_has_its_sentence() {
             "dev@build.example: Permission denied (publickey)."
         )),
         "SSH to dev@build.example failed: dev@build.example: Permission denied (publickey). \
-         SmithAgents uses your SSH keys and agent and never asks for a password. Check that \
+         Helmsmith uses your SSH keys and agent and never asks for a password. Check that \
          \"ssh dev@build.example\" works in a terminal without asking anything."
     );
     // A program that cannot be started is not a refused key: no hint.
@@ -1442,16 +1442,16 @@ fn every_remote_failure_has_its_sentence() {
     );
     assert_eq!(
         t(RemoteError::NoCheck),
-        "dev@build.example answered, but SmithAgents could not run its check there. It needs a \
+        "dev@build.example answered, but Helmsmith could not run its check there. It needs a \
          POSIX sh on that machine."
     );
     assert_eq!(
         t(RemoteError::NotInstalled),
-        "SmithAgents is not installed on build box."
+        "Helmsmith is not installed on build box."
     );
     assert_eq!(
         t(RemoteError::Unusable),
-        "The SmithAgents daemon on build box cannot be used by this app."
+        "The Helmsmith daemon on build box cannot be used by this app."
     );
     let v = |version: &str, protocol| DaemonVersion {
         version: version.into(),
@@ -1463,14 +1463,14 @@ fn every_remote_failure_has_its_sentence() {
             running: v("0.1.0", 2),
             needed: v("0.1.0", 3)
         }),
-        "build box runs an older SmithAgents daemon (0.1.0, protocol 2; this app needs 0.1.0, protocol 3)."
+        "build box runs an older Helmsmith daemon (0.1.0, protocol 2; this app needs 0.1.0, protocol 3)."
     );
     assert_eq!(
         t(RemoteError::Newer {
             running: v("0.1.0", 4),
             needed: v("0.1.0", 3)
         }),
-        "build box runs a newer SmithAgents daemon (0.1.0, protocol 4; this app has 0.1.0, protocol 3). Update this app to use it."
+        "build box runs a newer Helmsmith daemon (0.1.0, protocol 4; this app has 0.1.0, protocol 3). Update this app to use it."
     );
     // The daemon's log's last line on a second line; none, no second line.
     let did_not_start = |exit, log: &[&str]| RemoteError::DidNotStart {
@@ -1556,7 +1556,7 @@ fn every_remote_failure_has_its_sentence() {
         t(RemoteError::BadAnswer(
             "the start printed no exit code or no log".into()
         )),
-        "dev@build.example answered, but SmithAgents could not read the answer: the start \
+        "dev@build.example answered, but Helmsmith could not read the answer: the start \
          printed no exit code or no log"
     );
 }
@@ -1619,17 +1619,17 @@ fn every_install_stop_has_its_sentence() {
             "x86_64",
             Some("/path/to/daemons/linux-x86_64")
         )),
-        "There is no SmithAgents daemon for Linux x86_64 on this computer. Put helmsmithd for \
+        "There is no Helmsmith daemon for Linux x86_64 on this computer. Put helmsmithd for \
          that kind of machine in /path/to/daemons/linux-x86_64, then try again."
     );
     assert_eq!(
         t(no_bundle("Plan9", "x86_64", None)),
-        "There is no SmithAgents daemon for Plan9 x86_64, a kind of machine SmithAgents does not \
+        "There is no Helmsmith daemon for Plan9 x86_64, a kind of machine Helmsmith does not \
          know."
     );
     assert_eq!(
         t(RemoteError::NoTar),
-        "tar is not installed on build box. SmithAgents needs it to copy the daemon."
+        "tar is not installed on build box. Helmsmith needs it to copy the daemon."
     );
     assert_eq!(
         t(RemoteError::NoRoom {
@@ -1653,12 +1653,12 @@ fn every_install_stop_has_its_sentence() {
     );
     assert_eq!(
         t(RemoteError::ForeignBin),
-        "The daemon's folder on build box has a bin folder that is not SmithAgents' own, so the \
+        "The daemon's folder on build box has a bin folder that is not Helmsmith's own, so the \
          daemon cannot be put there. Choose another folder with Edit…."
     );
     assert_eq!(
         t(RemoteError::CannotTellMounts),
-        "SmithAgents cannot tell what is mounted in the daemon's folder on build box, so it does \
+        "Helmsmith cannot tell what is mounted in the daemon's folder on build box, so it does \
          not put a daemon there."
     );
     // The other machine's words for its kind, bounded and cleaned.
@@ -1667,8 +1667,8 @@ fn every_install_stop_has_its_sentence() {
     assert_eq!(
         text,
         format!(
-            "There is no SmithAgents daemon for os [31m {}\u{2026} arch next, a kind of machine \
-             SmithAgents does not know.",
+            "There is no Helmsmith daemon for os [31m {}\u{2026} arch next, a kind of machine \
+             Helmsmith does not know.",
             "x".repeat(23)
         )
     );
@@ -1713,7 +1713,7 @@ fn an_install_that_finds_a_daemon_running_says_how_to_replace_it() {
             "dev@build.example",
             &RemoteError::RunsWithoutProgram
         ),
-        "A SmithAgents daemon is running on build box, but its program there is missing or \
+        "A Helmsmith daemon is running on build box, but its program there is missing or \
          cannot be used. Reinstall daemon… replaces it, after asking."
     );
     assert_eq!(
@@ -1722,7 +1722,7 @@ fn an_install_that_finds_a_daemon_running_says_how_to_replace_it() {
     );
     assert_eq!(
         remote_failure_text("build box", "dev@build.example", &RemoteError::RunsThere),
-        "A SmithAgents daemon is running on build box now."
+        "A Helmsmith daemon is running on build box now."
     );
 }
 
@@ -1732,7 +1732,7 @@ fn an_install_that_finds_a_daemon_running_says_how_to_replace_it() {
 fn a_relay_that_cannot_open_here_is_said_of_this_computer() {
     assert_eq!(
         remote_failure_text("build box", "dev@build.example", &RemoteError::NoLocalRelay),
-        "SmithAgents could not open its local relay."
+        "Helmsmith could not open its local relay."
     );
 }
 
@@ -1746,52 +1746,52 @@ fn a_stray_entry_in_the_daemons_bin_is_named_and_left_for_the_owner() {
     assert_eq!(
         text(stray(&[".DS_Store"], 1)),
         "The daemon's bin folder on build box also holds \".DS_Store\", which is not \
-         SmithAgents' own. Remove it there, then try again."
+         Helmsmith's own. Remove it there, then try again."
     );
     assert_eq!(
         text(stray(&["a", "b"], 2)),
         "The daemon's bin folder on build box also holds \"a\" and \"b\", which are not \
-         SmithAgents' own. Remove them there, then try again."
+         Helmsmith's own. Remove them there, then try again."
     );
     assert_eq!(
         text(stray(&["a", "b", "c", "d", "e"], 7)),
         "The daemon's bin folder on build box also holds \"a\", \"b\", \"c\", \"d\", \"e\" and 2 \
-         more, which are not SmithAgents' own. Remove them there, then try again."
+         more, which are not Helmsmith's own. Remove them there, then try again."
     );
     assert_eq!(
         text(stray(&[], 1)),
-        "The daemon's bin folder on build box also holds 1 entry, which is not SmithAgents' own. \
+        "The daemon's bin folder on build box also holds 1 entry, which is not Helmsmith's own. \
          Remove it there, then try again."
     );
     assert_eq!(
         text(stray(&[], 2)),
-        "The daemon's bin folder on build box also holds 2 entries, which are not SmithAgents' \
+        "The daemon's bin folder on build box also holds 2 entries, which are not Helmsmith's \
          own. Remove them there, then try again."
     );
     // Three names: commas, and "and" before the last.
     assert_eq!(
         text(stray(&["a", "b", "c"], 3)),
         "The daemon's bin folder on build box also holds \"a\", \"b\" and \"c\", which are not \
-         SmithAgents' own. Remove them there, then try again."
+         Helmsmith's own. Remove them there, then try again."
     );
     // A count below the names (an error built by hand: the library's is
     // never) is the names': two names are never "it".
     assert_eq!(
         text(stray(&["a", "b"], 1)),
         "The daemon's bin folder on build box also holds \"a\" and \"b\", which are not \
-         SmithAgents' own. Remove them there, then try again."
+         Helmsmith's own. Remove them there, then try again."
     );
     // One name that holds a quote, a comma and a backslash never reads as
     // two: inside the quotes a `"` is `\"` and a backslash `\\`.
     assert_eq!(
         text(stray(&["a\", \"b"], 1)),
         "The daemon's bin folder on build box also holds \"a\\\", \\\"b\", which is not \
-         SmithAgents' own. Remove it there, then try again."
+         Helmsmith's own. Remove it there, then try again."
     );
     assert_eq!(
         text(stray(&["a\\\"b"], 1)),
         "The daemon's bin folder on build box also holds \"a\\\\\\\"b\", which is not \
-         SmithAgents' own. Remove it there, then try again."
+         Helmsmith's own. Remove it there, then try again."
     );
 }
 
@@ -2092,13 +2092,13 @@ fn the_form_has_the_designs_labels_and_texts() {
     assert_eq!(
         DESTINATION_HELP,
         "What you would type after \"ssh\": user@host, or a Host from your SSH config. \
-         SmithAgents uses your SSH keys and agent. It never asks for a password and stores none."
+         Helmsmith uses your SSH keys and agent. It never asks for a password and stores none."
     );
     assert_eq!(SSH_PORT_LABEL, "SSH port");
     assert_eq!(HOME_LABEL, "Folder on that machine");
     assert_eq!(
         HOME_HELP,
-        "SmithAgents keeps the daemon, its database and agent worktrees here."
+        "Helmsmith keeps the daemon, its database and agent worktrees here."
     );
     assert_eq!(CONNECTION_LABEL, "Connection");
     assert_eq!(
@@ -2185,7 +2185,7 @@ fn an_ssh_entry_this_version_cannot_read_has_its_own_line_rename_and_remove() {
     ]));
     assert_eq!(
         UNREADABLE_TEXT,
-        "This version of SmithAgents cannot read this runtime."
+        "This version of Helmsmith cannot read this runtime."
     );
     let rows = workspace_rows(&list, &WorkspaceId::local(), Path::new(HOME));
     assert_eq!(
@@ -2287,13 +2287,10 @@ fn the_card_says_how_a_runtime_on_another_machine_is_reached() {
         (
             Connection::Reconnecting,
             Some(LinkFailure::Stopped {
-                message: "SmithAgents is not installed on build box.".into(),
+                message: "Helmsmith is not installed on build box.".into(),
                 kind: LinkErrorKind::NotInstalled,
             }),
-            vec![
-                "Not connected",
-                "SmithAgents is not installed on build box.",
-            ],
+            vec!["Not connected", "Helmsmith is not installed on build box."],
         ),
     ] {
         let banner = connection_banner("dev@build.example", &connection, failure.as_ref());
@@ -2625,7 +2622,7 @@ fn the_card_says_the_workspace_and_its_runtime_apart() {
     // Under an error banner: "Not connected", then the banner's text, one
     // line each.
     let error = banner(
-        "SmithAgents is not installed on gpu box.",
+        "Helmsmith is not installed on gpu box.",
         BannerSeverity::Error,
     );
     let vm = card_vm(
@@ -2638,7 +2635,7 @@ fn the_card_says_the_workspace_and_its_runtime_apart() {
     );
     assert_eq!(
         vm.connection,
-        ["Not connected", "SmithAgents is not installed on gpu box."]
+        ["Not connected", "Helmsmith is not installed on gpu box."]
     );
     assert_eq!(vm.version, None);
     assert_eq!(vm.status, CardStatus::Failed);
@@ -3019,7 +3016,7 @@ fn every_runtime_has_a_row_found_by_its_id_and_a_menu() {
     assert_eq!(studio[1].menu, removable_menu(true, true));
     assert_eq!(studio[2].menu, removable_menu(false, false));
     assert!(studio[1].runtime.is_some() && studio[2].runtime.is_none());
-    assert_eq!(studio[2].note, Some("Needs a newer SmithAgents"));
+    assert_eq!(studio[2].note, Some("Needs a newer Helmsmith"));
 
     // After build box is removed from the list, the others keep their keys.
     let keys: Vec<String> = studio.iter().map(|row| row.key.clone()).collect();
@@ -3152,7 +3149,7 @@ fn a_runtimes_menu_offers_remove_by_the_designs_rules() {
         (menu(3, 0).remove, menu(3, 0).reason),
         (
             Some(false),
-            Some("The next runtime of this Workspace cannot take the first place in this version of SmithAgents. Remove that one first.")
+            Some("The next runtime of this Workspace cannot take the first place in this version of Helmsmith. Remove that one first.")
         )
     );
     assert_eq!(menu(3, 1).remove, Some(true));
@@ -3190,7 +3187,7 @@ fn the_question_before_a_runtime_is_removed_says_what_stays() {
     );
     assert_eq!(
         no_runtime_left_text("Lab"),
-        " Lab then has no runtime this version of SmithAgents can open."
+        " Lab then has no runtime this version of Helmsmith can open."
     );
     // The rows carry them: Laptop's text names Studio's folder; a runtime of
     // the built-in Workspace, the app home.
@@ -3225,7 +3222,7 @@ fn the_question_adds_a_sentence_when_the_runtime_is_the_last_one_this_version_ca
     let lab = &rows[1].runtimes[0];
     assert!(
         lab.remove_text
-            .ends_with(" Lab then has no runtime this version of SmithAgents can open."),
+            .ends_with(" Lab then has no runtime this version of Helmsmith can open."),
         "{}",
         lab.remove_text
     );
@@ -3422,9 +3419,9 @@ fn the_selector_is_a_line_for_one_usable_runtime_and_a_menu_for_several() {
         [
             ("Laptop", true, false),
             ("build box", true, true),
-            ("far · Needs a newer SmithAgents", false, false),
+            ("far · Needs a newer Helmsmith", false, false),
             (
-                "Runtime 4 · This version of SmithAgents cannot read this runtime.",
+                "Runtime 4 · This version of Helmsmith cannot read this runtime.",
                 false,
                 false
             ),

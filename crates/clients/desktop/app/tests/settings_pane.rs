@@ -433,6 +433,24 @@ fn the_pane_paints_card_and_shows_both_sections_expanded_with_labeled_controls(
 
 // ---- Appearance ------------------------------------------------------------
 
+/// The settings file keeps a theme by its own id. The theme set's name is
+/// read by no later build, so renaming it changes nothing a person saved.
+#[gpui_kit::test]
+fn the_settings_file_saves_the_theme_by_its_id_not_the_set_s_name(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (window, _, state) = Setup::new().home(home.path()).open(cx);
+    choose(cx, window, THEME_OPTIONS_ID, "Smith Light");
+    assert_eq!(theme(cx, &state), "smith-light");
+    let text = std::fs::read_to_string(home.path().join("app-settings.json"))
+        .unwrap_or_else(|e| panic!("the settings file: {e}"));
+    assert!(text.contains("\"smith-light\""), "{text}");
+    // Either name of the theme set, in any case.
+    let lower = text.to_lowercase();
+    for name in ["smithagents", "helmsmith"] {
+        assert!(!lower.contains(name), "{text}");
+    }
+}
+
 #[gpui_kit::test]
 fn choosing_the_light_theme_repaints_the_native_panes_and_saves_the_choice(
     cx: &mut TestAppContext,

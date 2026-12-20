@@ -809,8 +809,8 @@ fn a_whole_run_logs_nothing_the_machine_or_the_owner_said(cx: &mut TestAppContex
     // The capture saw the runner's thread and the link's, and the lines
     // this task changed.
     for (thread, what) in [
-        ("smithagents-remote", "the runner's"),
-        ("smithagents-link", "the link's"),
+        ("helmsmith-remote", "the runner's"),
+        ("helmsmith-link", "the link's"),
     ] {
         assert!(
             log.lines().any(|line| line.contains(thread)),

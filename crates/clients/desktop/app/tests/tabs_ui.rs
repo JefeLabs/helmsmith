@@ -272,7 +272,7 @@ fn double_clicking_an_agent_opens_its_chat_on_the_host(cx: &mut TestAppContext) 
             agent_id: mercury.id.to_string()
         }
     );
-    assert_eq!(boot.page_url(), "smithagents://app/index.html");
+    assert_eq!(boot.page_url(), "helmsmith://app/index.html");
     let current = theme(cx, &h);
     assert!(boot
         .host_script()

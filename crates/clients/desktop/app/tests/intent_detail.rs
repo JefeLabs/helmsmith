@@ -428,7 +428,7 @@ fn body_links_open_only_over_http(cx: &mut TestAppContext) {
     // first two opened.)
     let mut draft = intent("fix-zoom", IntentState::Draft, Phase::Review);
     draft.content.current_behavior =
-        "<p><a href=\"smithagents://x\">Open the app page</a></p>".into();
+        "<p><a href=\"helmsmith://x\">Open the app page</a></p>".into();
     let opened = open_detail(cx, &draft);
     let window = opened.window;
     let click_link = |cx: &mut TestAppContext| {

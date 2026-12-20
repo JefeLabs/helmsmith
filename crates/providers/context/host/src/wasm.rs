@@ -415,7 +415,7 @@ fn describe(err: &wasmtime::Error) -> String {
 /// async workers cannot hold it back.
 fn spawn_ticker(engine: EngineWeak) -> Result<(), LoadError> {
     std::thread::Builder::new()
-        .name("smithagents-wasm-epoch".into())
+        .name("helmsmith-wasm-epoch".into())
         .spawn(move || loop {
             std::thread::sleep(TICK);
             match engine.upgrade() {

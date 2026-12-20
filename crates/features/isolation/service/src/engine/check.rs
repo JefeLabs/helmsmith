@@ -16,16 +16,16 @@ use tokio::process::{Child, ChildStdout, Command};
 use super::lookup::{EngineFile, EngineLookup};
 use helmsmith_kernel::child_env::{set_engine_env_from, GroupKiller};
 
-/// The oldest engine SmithAgents runs: (major, minor).
+/// The oldest engine Helmsmith runs: (major, minor).
 pub const ENGINE_FLOOR: (u32, u32) = (20, 10);
 /// The longest one run of the engine gets.
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 /// The most of the engine's standard output a check reads.
 pub const OUTPUT_MAX: u64 = 4096;
-/// The image SmithAgents builds (`<n>` is 1 until a later Dockerfile raises it).
+/// The image Helmsmith builds (`<n>` is 1 until a later Dockerfile raises it).
 pub const BUILT_IMAGE: &str = "smithagents-agent:1";
 
-pub const NOT_INSTALLED: &str = "Docker is not installed. SmithAgents does not install it: get it from docker.com or your system's package manager, then press Check.";
+pub const NOT_INSTALLED: &str = "Docker is not installed. Helmsmith does not install it: get it from docker.com or your system's package manager, then press Check.";
 pub const NOT_RUNNING: &str = "Docker is installed but not running. Start it, then press Check.";
 pub const GUARDED: &str = "Containers do not run here: this daemon was started with HELMSMITH_NO_ENGINE_LOOKUP=1 and no --docker-bin (the repository sets that variable for everything cargo runs). Start it with HELMSMITH_NO_ENGINE_LOOKUP=0 to use containers.";
 
@@ -40,7 +40,7 @@ pub fn file_unusable(file: &Path) -> String {
 
 /// The sentence for an engine older than [`ENGINE_FLOOR`].
 pub fn too_old(version: EngineVersion) -> String {
-    format!("Docker {version} is older than SmithAgents needs (20.10 or later).")
+    format!("Docker {version} is older than Helmsmith needs (20.10 or later).")
 }
 
 /// The sentence for an image that is not on the runtime.
@@ -417,7 +417,7 @@ mod tests {
                 minor: 3,
                 patch: 0
             }),
-            "Docker 19.3.0 is older than SmithAgents needs (20.10 or later)."
+            "Docker 19.3.0 is older than Helmsmith needs (20.10 or later)."
         );
         assert_eq!(
             file_unusable(Path::new("/path/to/docker")),

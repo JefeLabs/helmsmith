@@ -330,7 +330,7 @@ impl fmt::Display for HomeRefused {
 
 impl std::error::Error for HomeRefused {}
 
-/// The SmithAgents home (the daemon's state root) from the environment:
+/// The Helmsmith home (the daemon's state root) from the environment:
 /// `SMITHAGENTS_HOME` when set and non-empty, else `~/.smithagents`. The one
 /// rule shared by the daemon and its clients.
 ///

@@ -1,4 +1,4 @@
-//! The image SmithAgents builds for agents that work in a container: the
+//! The image Helmsmith builds for agents that work in a container: the
 //! Dockerfile the daemon sends on the standard input of `docker build`, the
 //! build's limits and the sentences a build leaves behind.
 //!

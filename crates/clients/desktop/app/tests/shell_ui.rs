@@ -1632,7 +1632,7 @@ fn a_daemon_of_another_version_is_named_in_the_banner_and_the_status_bar(cx: &mu
         running: "0.0.9".into(),
         expected: "0.1.0".into(),
     };
-    let wording = "A different SmithAgents daemon version is running (0.0.9; this app needs \
+    let wording = "A different Helmsmith daemon version is running (0.0.9; this app needs \
                    0.1.0). Quit it to continue.";
     let (window, shell) = open_shell_options(
         cx,

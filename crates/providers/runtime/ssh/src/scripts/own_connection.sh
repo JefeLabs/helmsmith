@@ -4,5 +4,5 @@
 
 sn="$1"
 printf 'BEGIN %s\n' "$sn"
-printf 'smithagents_alone=1\n'
+printf 'helmsmith_alone=1\n'
 printf 'END %s\n' "$sn"

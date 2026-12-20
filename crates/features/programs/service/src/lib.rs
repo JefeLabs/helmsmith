@@ -97,12 +97,12 @@ pub fn not_shown_to_polish(program: AgentProgram) -> String {
     )
 }
 
-/// `PROGRAM did not say its version; SmithAgents runs it anyway.`: the one
+/// `PROGRAM did not say its version; Helmsmith runs it anyway.`: the one
 /// place the sentence is written. The warning logs it; a program's status
 /// gives it as its `message`.
 pub fn unknown_version_sentence(program: AgentProgram) -> String {
     format!(
-        "{} did not say its version; SmithAgents runs it anyway.",
+        "{} did not say its version; Helmsmith runs it anyway.",
         program.name()
     )
 }
@@ -203,10 +203,10 @@ impl Unusable {
                 ),
             },
             Unusable::TooOld { found, minimum, .. } => format!(
-                "{name} {found} is older than {minimum}, the oldest version SmithAgents works with. Update it on this runtime, then Check again in Settings, Agent defaults."
+                "{name} {found} is older than {minimum}, the oldest version Helmsmith works with. Update it on this runtime, then Check again in Settings, Agent defaults."
             ),
             Unusable::RefusesOwnFolder { .. } => format!(
-                "This {name} does not take --gemini_dir, which SmithAgents needs to run {name} in a folder of its own rather than in yours. Use a version of {name} that takes it on this runtime, then Check again in Settings, Agent defaults."
+                "This {name} does not take --gemini_dir, which Helmsmith needs to run {name} in a folder of its own rather than in yours. Use a version of {name} that takes it on this runtime, then Check again in Settings, Agent defaults."
             ),
         }
     }
@@ -770,7 +770,7 @@ impl ProgramService {
     /// whatever its age, so the check adds no run of its own; with none kept
     /// (the daemon's start, or the first check after agy is found at another
     /// file or version, however it was found: an install through
-    /// SmithAgents, or any other check of its commands, such as a message's,
+    /// Helmsmith, or any other check of its commands, such as a message's,
     /// a new agy agent's, an intent's or an operation's start, or a read of
     /// the plugin list), a new run, as `plan_run` makes one. `None` as
     /// `plan_run`.
@@ -1381,7 +1381,7 @@ impl ProgramService {
         status
     }
 
-    /// Starts the build of SmithAgents' agent image as a task of `tasks` and
+    /// Starts the build of Helmsmith's agent image as a task of `tasks` and
     /// answers at once with the status, the image `building`; the build's
     /// end is published as any change of the status is. `cwd` is the folder
     /// the engine runs in. The image built is always [`BUILT_IMAGE`], whatever

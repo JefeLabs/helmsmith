@@ -397,7 +397,7 @@ const LISTENS: &str = " The daemon listens on port 7443 on every address there a
 const KEEPS_RUNNING: &str = " The daemon keeps running after this app quits.";
 /// A Reinstall's text where the last check found no daemon there: it
 /// always copies, so it replaces any program file there.
-const REINSTALL_NOTHING_RUNS: &str = "SmithAgents puts its daemon in ~/.smithagents on \
+const REINSTALL_NOTHING_RUNS: &str = "Helmsmith puts its daemon in ~/.smithagents on \
                                       dev@build.example, in place of any that is there, and \
                                       starts it there.";
 
@@ -420,7 +420,7 @@ fn the_questions_read_as_the_designs_and_the_rulings_say() {
         confirm_texts(InstallKind::Install, "build box", &ssh, &none),
         (
             "Install the daemon on build box?".into(),
-            "SmithAgents puts its daemon in ~/.smithagents on dev@build.example, unless this \
+            "Helmsmith puts its daemon in ~/.smithagents on dev@build.example, unless this \
              app's is there already, and starts it there. The daemon listens on port 7443 on \
              every address there and keeps running after this app quits."
                 .into(),
@@ -456,7 +456,7 @@ fn the_questions_read_as_the_designs_and_the_rulings_say() {
     forward.data_path = DataPathChoice::PortForward;
     assert_eq!(
         confirm_texts(InstallKind::Install, "build box", &forward, &none).1,
-        "SmithAgents puts its daemon in ~/.smithagents on dev@build.example, unless this app's is \
+        "Helmsmith puts its daemon in ~/.smithagents on dev@build.example, unless this app's is \
          there already, and starts it there. The daemon keeps running after this app quits."
     );
     assert_eq!(
@@ -472,7 +472,7 @@ fn the_questions_read_as_the_designs_and_the_rulings_say() {
     at.https_port = 9443;
     assert_eq!(
         confirm_texts(InstallKind::Install, "build box", &at, &none).1,
-        "SmithAgents puts its daemon in ~/.smithagents on dev@build.example, unless this app's is \
+        "Helmsmith puts its daemon in ~/.smithagents on dev@build.example, unless this app's is \
          there already, and starts it there. The daemon listens on port 9443 at 192.0.2.10 there \
          and keeps running after this app quits."
     );
@@ -487,7 +487,7 @@ fn the_questions_read_as_the_designs_and_the_rulings_say() {
     every.home = helmsmith_runtime_ssh::RemoteHome::parse("/path/to/daemon").unwrap();
     assert_eq!(
         confirm_texts(InstallKind::Install, "build box", &every, &none).1,
-        "SmithAgents puts its daemon in /path/to/daemon on dev@build.example, unless this app's \
+        "Helmsmith puts its daemon in /path/to/daemon on dev@build.example, unless this app's \
          is there already, and starts it there. The daemon listens on port 7443 on every address \
          there and keeps running after this app quits."
     );
@@ -527,7 +527,7 @@ fn the_questions_read_as_the_designs_and_the_rulings_say() {
     folder.home = helmsmith_runtime_ssh::RemoteHome::parse("/path/to/daemon").unwrap();
     assert_eq!(
         confirm_texts(InstallKind::Reinstall, "build box", &folder, &none_there).1,
-        "SmithAgents puts its daemon in /path/to/daemon on dev@build.example, in place of any that \
+        "Helmsmith puts its daemon in /path/to/daemon on dev@build.example, in place of any that \
          is there, and starts it there. The daemon listens on port 7443 on every address there \
          and keeps running after this app quits."
     );
@@ -561,7 +561,7 @@ fn the_questions_read_as_the_designs_and_the_rulings_say() {
         confirm_texts(InstallKind::Upgrade, "build box", &ssh, &runs_now),
         (
             "Upgrade the daemon on build box?".into(),
-            "A SmithAgents daemon is running on build box now. The daemon there stops while it is \
+            "A Helmsmith daemon is running on build box now. The daemon there stops while it is \
              replaced. Agents working on build box are cut off mid-turn and show as dead until \
              they get their next message. The daemon listens on port 7443 on every address there \
              and keeps running after this app quits."
@@ -600,8 +600,7 @@ fn the_questions_read_as_the_designs_and_the_rulings_say() {
 fn no_question_says_less_than_the_run_can_do() {
     let mut forward = ssh();
     forward.data_path = DataPathChoice::PortForward;
-    let install =
-        "SmithAgents puts its daemon in ~/.smithagents on dev@build.example, unless this \
+    let install = "Helmsmith puts its daemon in ~/.smithagents on dev@build.example, unless this \
                    app's is there already, and starts it there.";
     let replaced = "The daemon there stops while it is replaced. Agents working on build box are \
                     cut off mid-turn and show as dead until they get their next message.";
@@ -722,7 +721,7 @@ fn a_failed_step_says_why_and_what_the_run_left() {
     let vm = at_the_copy(&closed, Install, RemoteError::NoTar);
     assert_eq!(
         vm.rows[2].state,
-        failed("tar is not installed on build box. SmithAgents needs it to copy the daemon.")
+        failed("tar is not installed on build box. Helmsmith needs it to copy the daemon.")
     );
     assert_eq!(vm.ending.as_deref(), Some(NOTHING_CHANGED));
     assert!(vm.try_again && vm.ended && !vm.cancel);
@@ -760,14 +759,13 @@ fn a_failed_step_says_why_and_what_the_run_left() {
 
     // The copy's own refusal, word for word: a part may be left there.
     let refused = RemoteError::CopyFailed {
-        last_line: "the folder bin there is not a SmithAgents daemon's, and was left as it is"
-            .into(),
+        last_line: "the folder bin there is not a Helmsmith daemon's, and was left as it is".into(),
     };
     let vm = at_the_copy(&closed, Upgrade, refused);
     assert_eq!(
         vm.rows[2].state,
         failed(
-            "Copying the daemon to build box failed: the folder bin there is not a SmithAgents \
+            "Copying the daemon to build box failed: the folder bin there is not a Helmsmith \
              daemon's, and was left as it is"
         )
     );
@@ -841,7 +839,7 @@ fn a_failed_step_says_why_and_what_the_run_left() {
     let vm = at_the_check(&closed, Upgrade, RemoteError::RunsThere);
     assert_eq!(
         vm.row_label(1, t),
-        "Check the machine: failed, A SmithAgents daemon is running on build box now."
+        "Check the machine: failed, A Helmsmith daemon is running on build box now."
     );
     assert_eq!(
         vm.ending.as_deref(),
@@ -918,7 +916,7 @@ fn a_failed_step_says_why_and_what_the_run_left() {
     assert_eq!(step_failure_text(&open, &stray), said(&stray));
     assert_eq!(
         said(&stray),
-        "The daemon's bin folder on build box also holds \".DS_Store\", which is not SmithAgents' \
+        "The daemon's bin folder on build box also holds \".DS_Store\", which is not Helmsmith's \
          own. Remove it there, then try again."
     );
     // A start that could not listen: the clause follows its sentence,
@@ -1073,8 +1071,7 @@ fn a_failed_start_says_what_the_run_left() {
         last_line: "the new daemon could not be put in place".into(),
     };
     let refused_before_its_stop = RemoteError::CopyFailed {
-        last_line: "the folder bin there is not a SmithAgents daemon's, and was left as it is"
-            .into(),
+        last_line: "the folder bin there is not a Helmsmith daemon's, and was left as it is".into(),
     };
     for (kind, daemon, ran) in [
         (Upgrade, DaemonFound::Found(older()), Ran::Answered),
@@ -1491,7 +1488,7 @@ fn the_held_banner_and_the_names_read_as_said() {
     assert_eq!(REINSTALL_LABEL, "Reinstall daemon…");
     assert_eq!(
         RUNS_ELSEWHERE_TEXT,
-        "SmithAgents is already open on this computer. Install, upgrade, reinstall and restart in \
+        "Helmsmith is already open on this computer. Install, upgrade, reinstall and restart in \
          the window opened first."
     );
     assert_eq!(SSH_STEP, "Connect over SSH");
@@ -1707,7 +1704,7 @@ fn the_log_says_how_much_it_shows() {
         LOG_NOTE_TEXT,
         "The daemon writes a secret's value it knows as [secret], except as the plugins guide's \
          \"What masking cannot do\" says, and its log can name a secret's variable or command. \
-         This view also hides runs of 64 or more hex digits, and SmithAgents keeps none of these \
+         This view also hides runs of 64 or more hex digits, and Helmsmith keeps none of these \
          lines."
     );
     assert_eq!(show_log_label(NAME), "Show daemon log of build box");

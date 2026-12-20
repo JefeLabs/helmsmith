@@ -2559,7 +2559,7 @@ async fn a_program_too_old_for_polish_says_to_update_it() {
     })]);
     let i = f.text_intent(&repo).await;
     let failed = f.wait(i.id, is_failed).await;
-    let sentence = "polish pass 1 could not run: Claude Code is older than this version of SmithAgents needs (2.1.259 or later) and must be updated";
+    let sentence = "polish pass 1 could not run: Claude Code is older than this version of Helmsmith needs (2.1.259 or later) and must be updated";
     assert_eq!(failure(&failed), (1, sentence.to_owned()));
     assert_user_readable(sentence);
     assert!(!sentence.contains("retry") && !sentence.contains("unknown option"));
@@ -2580,7 +2580,7 @@ async fn a_program_that_lacks_an_option_says_which() {
     })]);
     let i = f.text_intent(&repo).await;
     let failed = f.wait(i.id, is_failed).await;
-    let sentence = "polish pass 1 could not run: this version of Claude Code lacks an option SmithAgents needs (--permission-prompts)";
+    let sentence = "polish pass 1 could not run: this version of Claude Code lacks an option Helmsmith needs (--permission-prompts)";
     assert_eq!(failure(&failed), (1, sentence.to_owned()));
     assert_user_readable(sentence);
     assert!(!sentence.contains("retry") && !sentence.contains("update"));

@@ -1158,7 +1158,7 @@ async fn install_refusals_say_why() {
             .contains("https://mise.jdx.dev"),
         "{body}"
     );
-    assert_eq!(body["message"], format!("mise is not installed, and SmithAgents has no mise for this kind of machine ({} {}); install it from https://mise.jdx.dev, then try again", std::env::consts::OS, std::env::consts::ARCH));
+    assert_eq!(body["message"], format!("mise is not installed, and Helmsmith has no mise for this kind of machine ({} {}); install it from https://mise.jdx.dev, then try again", std::env::consts::OS, std::env::consts::ARCH));
     let (status, body) = fx.post(&install("hinted", "jq")).await;
     assert_error(status, &body, StatusCode::BAD_REQUEST, "no_installer");
     let (status, body) = fx.post(&install("third", "gh")).await;
@@ -1590,7 +1590,7 @@ async fn get_of_the_install_route_refuses_an_override_and_a_machine_without_mise
     let fx = command_app(dir.path()).await;
     let (status, body) = fx.get("/v1/plugins/needs-gh/commands/gh/install").await;
     assert_error(status, &body, StatusCode::CONFLICT, "mise_missing");
-    assert_eq!(body["message"], format!("mise is not installed, and SmithAgents has no mise for this kind of machine ({} {}); install it from https://mise.jdx.dev, then try again", std::env::consts::OS, std::env::consts::ARCH));
+    assert_eq!(body["message"], format!("mise is not installed, and Helmsmith has no mise for this kind of machine ({} {}); install it from https://mise.jdx.dev, then try again", std::env::consts::OS, std::env::consts::ARCH));
 
     // A flag gives the command's file.
     fake_mise(dir.path());

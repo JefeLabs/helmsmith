@@ -71,10 +71,10 @@ pub const BACK_TO_IT_LABEL: &str = "Back to it";
 /// grey placeholder of its Runtime name field.
 pub const THIS_COMPUTER: &str = "This computer";
 /// What is said of a runtime of a kind this version does not know.
-pub const NEWER_KIND_TEXT: &str = "Needs a newer SmithAgents";
+pub const NEWER_KIND_TEXT: &str = "Needs a newer Helmsmith";
 /// What is said of a runtime of a kind this version knows whose values, id,
 /// name or `connect` it cannot read.
-pub const UNREADABLE_TEXT: &str = "This version of SmithAgents cannot read this runtime.";
+pub const UNREADABLE_TEXT: &str = "This version of Helmsmith cannot read this runtime.";
 /// The caption over a Workspace's runtimes when it has two or more.
 pub const RUNTIMES_CAPTION: &str = "Runtimes";
 
@@ -114,13 +114,13 @@ pub const ANOTHER_MACHINE: &str = "Another machine, over SSH";
 pub const DESTINATION_LABEL: &str = "SSH destination";
 pub const DESTINATION_PLACEHOLDER: &str = "user@host";
 pub const DESTINATION_HELP: &str = "What you would type after \"ssh\": user@host, or a Host from \
-     your SSH config. SmithAgents uses your SSH keys and agent. It never asks for a password and \
+     your SSH config. Helmsmith uses your SSH keys and agent. It never asks for a password and \
      stores none.";
 /// The SSH port field; blank: SSH decides.
 pub const SSH_PORT_LABEL: &str = "SSH port";
 /// The field of the daemon's home on that machine, and the text under it.
 pub const HOME_LABEL: &str = "Folder on that machine";
-pub const HOME_HELP: &str = "SmithAgents keeps the daemon, its database and agent worktrees here.";
+pub const HOME_HELP: &str = "Helmsmith keeps the daemon, its database and agent worktrees here.";
 /// The choice of how the app reaches the daemon, its two choices and the
 /// text under each.
 pub const CONNECTION_LABEL: &str = "Connection";
@@ -204,7 +204,7 @@ pub const LAST_RUNTIME_TEXT: &str =
     "A Workspace has at least one runtime. Add another runtime first, or remove the Workspace.";
 /// Over a disabled `Remove…`: the first runtime, when the next cannot take
 /// the first place.
-pub const NEXT_CANNOT_STAND_FIRST_TEXT: &str = "The next runtime of this Workspace cannot take the first place in this version of SmithAgents. Remove that one first.";
+pub const NEXT_CANNOT_STAND_FIRST_TEXT: &str = "The next runtime of this Workspace cannot take the first place in this version of Helmsmith. Remove that one first.";
 
 /// The Edit form's title, `name` being the runtime's shown name.
 pub fn edit_title(name: &str) -> String {
@@ -322,7 +322,7 @@ pub fn remove_runtime_text(entry: &RuntimeEntry, folder: &Path) -> String {
 /// What follows [`remove_runtime_text`] when the runtime is the only one of
 /// its Workspace, shown as `workspace`, that this version can use.
 pub fn no_runtime_left_text(workspace: &str) -> String {
-    format!(" {workspace} then has no runtime this version of SmithAgents can open.")
+    format!(" {workspace} then has no runtime this version of Helmsmith can open.")
 }
 
 /// The question's text for a Workspace whose runtime is on another machine:
@@ -1636,7 +1636,7 @@ pub fn remote_failure_text(runtime: &str, destination: &str, error: &RemoteError
             }
             if error.permission_failure() {
                 text.push_str(&format!(
-                    " SmithAgents uses your SSH keys and agent and never asks for a password. \
+                    " Helmsmith uses your SSH keys and agent and never asks for a password. \
                      Check that \"ssh {destination}\" works in a terminal without asking anything."
                 ));
             }
@@ -1644,20 +1644,20 @@ pub fn remote_failure_text(runtime: &str, destination: &str, error: &RemoteError
         }
         RemoteError::SshTimedOut => format!("SSH to {destination} did not answer in time."),
         RemoteError::NoCheck => format!(
-            "{destination} answered, but SmithAgents could not run its check there. It needs a \
+            "{destination} answered, but Helmsmith could not run its check there. It needs a \
              POSIX sh on that machine."
         ),
-        RemoteError::NotInstalled => format!("SmithAgents is not installed on {runtime}."),
+        RemoteError::NotInstalled => format!("Helmsmith is not installed on {runtime}."),
         RemoteError::Unusable => {
-            format!("The SmithAgents daemon on {runtime} cannot be used by this app.")
+            format!("The Helmsmith daemon on {runtime} cannot be used by this app.")
         }
         RemoteError::Older { running, needed } => format!(
-            "{runtime} runs an older SmithAgents daemon ({}, protocol {}; this app needs {}, \
+            "{runtime} runs an older Helmsmith daemon ({}, protocol {}; this app needs {}, \
              protocol {}).",
             running.version, running.protocol, needed.version, needed.protocol
         ),
         RemoteError::Newer { running, needed } => format!(
-            "{runtime} runs a newer SmithAgents daemon ({}, protocol {}; this app has {}, \
+            "{runtime} runs a newer Helmsmith daemon ({}, protocol {}; this app has {}, \
              protocol {}). Update this app to use it.",
             running.version, running.protocol, needed.version, needed.protocol
         ),
@@ -1703,7 +1703,7 @@ pub fn remote_failure_text(runtime: &str, destination: &str, error: &RemoteError
             text
         }
         RemoteError::BadAnswer(what) => {
-            format!("{destination} answered, but SmithAgents could not read the answer: {what}")
+            format!("{destination} answered, but Helmsmith could not read the answer: {what}")
         }
         RemoteError::CopyFailed { last_line } => {
             format!("Copying the daemon to {runtime} failed: {last_line}")
@@ -1722,14 +1722,14 @@ pub fn remote_failure_text(runtime: &str, destination: &str, error: &RemoteError
         ),
         RemoteError::DidNotStop => format!("The daemon on {runtime} did not stop."),
         RemoteError::NoTar => {
-            format!("tar is not installed on {runtime}. SmithAgents needs it to copy the daemon.")
+            format!("tar is not installed on {runtime}. Helmsmith needs it to copy the daemon.")
         }
         RemoteError::NoBundle {
             os,
             arch,
             folder: Some(folder),
         } => format!(
-            "There is no SmithAgents daemon for {} on this computer. Put helmsmithd for that \
+            "There is no Helmsmith daemon for {} on this computer. Put helmsmithd for that \
              kind of machine in {}, then try again.",
             machine_kind_text(os, arch),
             folder.display()
@@ -1739,7 +1739,7 @@ pub fn remote_failure_text(runtime: &str, destination: &str, error: &RemoteError
             arch,
             folder: None,
         } => format!(
-            "There is no SmithAgents daemon for {}, a kind of machine SmithAgents does not know.",
+            "There is no Helmsmith daemon for {}, a kind of machine Helmsmith does not know.",
             machine_kind_text(os, arch)
         ),
         RemoteError::BadBundle { path, reason } => {
@@ -1760,7 +1760,7 @@ pub fn remote_failure_text(runtime: &str, destination: &str, error: &RemoteError
             size_text_rounded(*needed, Rounding::Up)
         ),
         RemoteError::ForeignBin => format!(
-            "The daemon's folder on {runtime} has a bin folder that is not SmithAgents' own, \
+            "The daemon's folder on {runtime} has a bin folder that is not Helmsmith's own, \
              so the daemon cannot be put there. Choose another folder with Edit…."
         ),
         // The names were cleaned and cut by the library. They read
@@ -1792,22 +1792,22 @@ pub fn remote_failure_text(runtime: &str, destination: &str, error: &RemoteError
             };
             format!(
                 "The daemon's bin folder on {runtime} also holds {entries}, which {verb} not \
-                 SmithAgents' own. Remove {pronoun} there, then try again."
+                 Helmsmith's own. Remove {pronoun} there, then try again."
             )
         }
         RemoteError::CannotTellMounts => format!(
-            "SmithAgents cannot tell what is mounted in the daemon's folder on {runtime}, so it \
+            "Helmsmith cannot tell what is mounted in the daemon's folder on {runtime}, so it \
              does not put a daemon there."
         ),
         RemoteError::RunsWithoutProgram => format!(
-            "A SmithAgents daemon is running on {runtime}, but its program there is missing or \
+            "A Helmsmith daemon is running on {runtime}, but its program there is missing or \
              cannot be used. Reinstall daemon… replaces it, after asking."
         ),
         RemoteError::DidNotAnswer => {
             format!("The daemon on {runtime} did not answer, so its version is not known.")
         }
-        RemoteError::NoLocalRelay => "SmithAgents could not open its local relay.".to_owned(),
-        RemoteError::RunsThere => format!("A SmithAgents daemon is running on {runtime} now."),
+        RemoteError::NoLocalRelay => "Helmsmith could not open its local relay.".to_owned(),
+        RemoteError::RunsThere => format!("A Helmsmith daemon is running on {runtime} now."),
         RemoteError::OperationInProgress => format!(
             "Another operation is already updating the daemon on {runtime}. Wait a moment and try again."
         ),

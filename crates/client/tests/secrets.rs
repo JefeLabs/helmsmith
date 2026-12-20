@@ -50,7 +50,7 @@ const FIXTURE: &str = "fixture-wasm";
 /// file or into a request.
 const FAKE: &str = "5ecret";
 /// The first line of a `secrets.toml` the daemon makes.
-const HEADER: &str = "# Where SmithAgents finds secrets. Pointers only: never put a value here.";
+const HEADER: &str = "# Where Helmsmith finds secrets. Pointers only: never put a value here.";
 /// A token pasted where a variable's name belongs: a name by the rule, and
 /// never a set variable.
 const PASTED_NAME: &str = "ghp_fake5ecret0000000000000000000000000000";

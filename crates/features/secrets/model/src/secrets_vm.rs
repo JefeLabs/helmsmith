@@ -52,7 +52,7 @@ pub use helmsmith_desktop_model::words::OPEN_SECRETS_LABEL;
 // ---- Texts ------------------------------------------------------------------
 
 /// The section's first line.
-pub const SECRETS_INTRO: &str = "SmithAgents keeps no secret. Each row is a pointer the daemon \
+pub const SECRETS_INTRO: &str = "Helmsmith keeps no secret. Each row is a pointer the daemon \
      follows when the secret is needed: a variable, a command, or a reference a provider \
      resolves.";
 /// The button that asks the daemon to check every secret.

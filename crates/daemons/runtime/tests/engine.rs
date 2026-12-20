@@ -229,9 +229,7 @@ async fn the_engine_s_answers_and_their_states() {
         ContainerEngineStatus {
             state: EngineState::TooOld,
             version: Some("19.3.12".into()),
-            sentence: Some(
-                "Docker 19.3.12 is older than SmithAgents needs (20.10 or later).".into()
-            ),
+            sentence: Some("Docker 19.3.12 is older than Helmsmith needs (20.10 or later).".into()),
             path,
             image: None,
         }

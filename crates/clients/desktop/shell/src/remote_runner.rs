@@ -46,7 +46,7 @@ impl RemoteRunner {
         let handle = tokio_runtime.handle().clone();
         let (stop, stopped) = oneshot::channel::<()>();
         let thread = std::thread::Builder::new()
-            .name("smithagents-remote".into())
+            .name("helmsmith-remote".into())
             .spawn(move || {
                 // Its works run while this waits: a stop sent or dropped
                 // ends it.

@@ -316,7 +316,7 @@ async fn a_script_runs_on_the_fake_remote_with_its_arguments_as_given() {
 
     // The one call made: the options, the destination, and the script and
     // its argument each in single quotes, after `sh -c` and `$0`.
-    let command = "sh -c 'printf \"%s|%s\" \"$HOME\" \"$1\"' smithagents 'a b $(touch pwned)'";
+    let command = "sh -c 'printf \"%s|%s\" \"$HOME\" \"$1\"' helmsmith 'a b $(touch pwned)'";
     let expected: Vec<String> = s
         .ssh
         .args(command)
@@ -764,7 +764,7 @@ async fn standard_input_reaches_the_remote_command_as_it_is_written() {
     expected.extend([
         "--".to_owned(),
         "dev@build.example".to_owned(),
-        "sh -c 'cat > got' smithagents".to_owned(),
+        "sh -c 'cat > got' helmsmith".to_owned(),
     ]);
     assert_eq!(s.fake.calls(), [expected]);
     // A plain run is not compressed.

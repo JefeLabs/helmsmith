@@ -1,4 +1,4 @@
-//! Packs SmithAgents plugins: builds each plugin crate and writes
+//! Packs Helmsmith plugins: builds each plugin crate and writes
 //! `<out>/<id>/plugin.toml` beside the entry file and the icon files the
 //! manifest names, the layout the daemon discovers.
 //!

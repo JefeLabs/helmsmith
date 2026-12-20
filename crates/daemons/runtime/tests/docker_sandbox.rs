@@ -1379,7 +1379,7 @@ async fn off_macos_or_with_no_home_a_worktree_agent_is_refused_at_the_making() {
     assert_eq!(refused.code, SandboxCode::SetupFailed);
     assert_eq!(
         refused.sentence,
-        set_up_refused_for("SmithAgents knows Docker Sandboxes' address only on macOS")
+        set_up_refused_for("Helmsmith knows Docker Sandboxes' address only on macOS")
     );
     // Nothing ran, and no file was left.
     assert!(t.sbx.calls().is_empty());
@@ -1398,7 +1398,7 @@ async fn off_macos_or_with_no_home_a_worktree_agent_is_refused_at_the_making() {
         .unwrap_or_else(|| panic!("a worktree agent was made with no home"));
     assert_eq!(
         refused.sentence,
-        set_up_refused_for("SmithAgents does not know this computer's home folder")
+        set_up_refused_for("Helmsmith does not know this computer's home folder")
     );
     assert!(t.sbx.calls().is_empty());
 }
@@ -1433,7 +1433,7 @@ async fn a_folder_that_is_not_text_is_refused_at_the_making_and_never_changed() 
     assert_eq!(refused.code, SandboxCode::SetupFailed);
     assert_eq!(
         refused.sentence,
-        set_up_refused_for("a path SmithAgents must give git is not valid text")
+        set_up_refused_for("a path Helmsmith must give git is not valid text")
     );
     assert!(t.sbx.calls().is_empty());
     assert!(state::read(&t.paths, agent.id).await.is_none());
@@ -1455,7 +1455,7 @@ async fn a_folder_that_is_not_text_is_refused_at_the_making_and_never_changed() 
         .unwrap_or_else(|| panic!("a repository that is not text was used"));
     assert_eq!(
         refused.sentence,
-        set_up_refused_for("a path SmithAgents must give git is not valid text")
+        set_up_refused_for("a path Helmsmith must give git is not valid text")
     );
     assert!(t.sbx.calls().is_empty());
 }
@@ -2983,7 +2983,7 @@ async fn a_held_repository_lock_skips_the_fetch_and_says_so() {
         &t.ended(),
     )
     .await;
-    assert!(steps.said.unwrap_or_default().ends_with("could not be copied to this computer: its repository was busy. SmithAgents tries again after the next turn and when the agent is closed."));
+    assert!(steps.said.unwrap_or_default().ends_with("could not be copied to this computer: its repository was busy. Helmsmith tries again after the next turn and when the agent is closed."));
     assert_eq!(steps.brought, None);
     assert!(
         !steps.cleaned,
@@ -3337,7 +3337,7 @@ async fn a_lost_file_s_branch_is_not_moved_and_said() {
     assert_eq!(
         steps.said.unwrap_or_default(),
         format!(
-            "SmithAgents cannot tell where it last left this computer's {BRANCH}, so the sandbox's commits were not put on it. They are under refs/sandboxes/{}/{BRANCH}.",
+            "Helmsmith cannot tell where it last left this computer's {BRANCH}, so the sandbox's commits were not put on it. They are under refs/sandboxes/{}/{BRANCH}.",
             state.name
         )
     );
@@ -3444,7 +3444,7 @@ fn said_line(steps: &AfterSteps) -> String {
     let said = steps.said.clone().unwrap_or_default();
     let line = said
         .split_once("could not be copied to this computer: ")
-        .and_then(|(_, rest)| rest.split_once(". SmithAgents tries again"))
+        .and_then(|(_, rest)| rest.split_once(". Helmsmith tries again"))
         .map(|(line, _)| line.to_owned());
     line.unwrap_or_else(|| panic!("not a failed copy: {said:?}"))
 }
@@ -3762,7 +3762,7 @@ async fn a_system_other_than_macos_gives_no_address_and_no_fetch() {
     .await;
     assert_eq!(
         steps.said.unwrap_or_default(),
-        "The sandbox's commits on agent/mercury-1a2b3c4d could not be copied to this computer: SmithAgents knows Docker Sandboxes' address only on macOS. SmithAgents tries again after the next turn and when the agent is closed."
+        "The sandbox's commits on agent/mercury-1a2b3c4d could not be copied to this computer: Helmsmith knows Docker Sandboxes' address only on macOS. Helmsmith tries again after the next turn and when the agent is closed."
     );
     assert!(t.sbx.calls_named("upload-pack").is_empty());
 }
@@ -5490,7 +5490,7 @@ async fn a_whole_agent_life_runs_only_the_calls_it_names() {
         .unwrap_or_else(|e| panic!("the program recorded nothing: {e}"));
     let id12 = &agent.id.0.simple().to_string()[..12];
     assert!(
-        inside.contains("ANTHROPIC_API_KEY=sk-ant-api03-smithagents-stand-in"),
+        inside.contains("ANTHROPIC_API_KEY=sk-ant-api03-helmsmith-stand-in"),
         "{inside}"
     );
     assert!(inside.contains(&format!("GH_TOKEN=sa-{id12}-")), "{inside}");
@@ -6752,7 +6752,7 @@ async fn another_repository_whose_last_fetch_is_not_known_keeps_its_commits_wait
     let name = file.name;
     assert!(
         said.contains(&format!(
-            "SmithAgents cannot tell where it last left this computer's {BRANCH} in shop-api, so the sandbox's commits were not put on it. They are under refs/sandboxes/{name}/{BRANCH} there."
+            "Helmsmith cannot tell where it last left this computer's {BRANCH} in shop-api, so the sandbox's commits were not put on it. They are under refs/sandboxes/{name}/{BRANCH} there."
         )),
         "{said}"
     );

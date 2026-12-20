@@ -10,8 +10,8 @@ use helmsmith_desktop_app::app::check_vm::{
     check_again_label, check_button_label, check_running_text, check_sections, check_title,
     check_warnings, elapsed_text, git_missing_text, line_label, machine_text,
     missing_programs_text, no_agent_program_text, own_connection_text, CheckLineVm, CheckSectionVm,
-    Severity, CHECK_AGAIN_LABEL, CHECK_LABEL, EDIT_ON_OPEN_TEXT, MACHINE_SECTION,
-    SMITHAGENTS_SECTION, SSH_SECTION, SSH_STEP, TOOLS_SECTION, UPGRADE_HINT,
+    Severity, CHECK_AGAIN_LABEL, CHECK_LABEL, EDIT_ON_OPEN_TEXT, HELMSMITH_SECTION,
+    MACHINE_SECTION, SSH_SECTION, SSH_STEP, TOOLS_SECTION, UPGRADE_HINT,
 };
 use helmsmith_desktop_app::app::workspace_vm::{machine_kind_text, remote_failure_text, size_text};
 use helmsmith_desktop_app::app::workspaces::{DataPathChoice, SshRuntime};
@@ -168,7 +168,7 @@ fn a_good_machine_reads_fine() {
             SSH_SECTION,
             MACHINE_SECTION,
             TOOLS_SECTION,
-            SMITHAGENTS_SECTION
+            HELMSMITH_SECTION
         ]
     );
     assert!(sections
@@ -199,10 +199,10 @@ fn a_good_machine_reads_fine() {
         ]
     );
     assert_eq!(
-        lines(&sections, SMITHAGENTS_SECTION),
+        lines(&sections, HELMSMITH_SECTION),
         [line(
             Severity::Fine,
-            "No SmithAgents daemon in ~/.smithagents yet; an install puts one there."
+            "No Helmsmith daemon in ~/.smithagents yet; an install puts one there."
         )]
     );
 }
@@ -226,7 +226,7 @@ fn what_stops_an_install_is_a_blocker_and_nothing_else_is() {
         folder: Some(none.roots.daemons_dir.join("linux-x86_64")),
     };
     assert_eq!(
-        find_line(&sections, MACHINE_SECTION, "There is no SmithAgents daemon"),
+        find_line(&sections, MACHINE_SECTION, "There is no Helmsmith daemon"),
         line(Severity::Blocker, &said(&no_bundle))
     );
     assert_eq!(
@@ -361,7 +361,7 @@ fn a_folder_that_is_not_smithagents_own_is_a_blocker_and_its_strays_are_named() 
     let with = bundles(true);
     let mut check = machine_check(DaemonFound::Missing, None);
     check.machine.bin = Some(BinFolder::NotOurs);
-    let foreign = "The daemon's folder on build box has a bin folder that is not SmithAgents' own, so the daemon cannot be put there. Choose another folder with Edit….";
+    let foreign = "The daemon's folder on build box has a bin folder that is not Helmsmith's own, so the daemon cannot be put there. Choose another folder with Edit….";
     let sections = sections_of(&check, false, &with);
     assert_eq!(
         find_line(&sections, MACHINE_SECTION, "bin folder"),
@@ -392,7 +392,7 @@ fn a_folder_that_is_not_smithagents_own_is_a_blocker_and_its_strays_are_named() 
         names: vec![".DS_Store".into()],
         count: 1,
     });
-    let stray = "The daemon's bin folder on build box also holds \".DS_Store\", which is not SmithAgents' own. Remove it there, then try again.";
+    let stray = "The daemon's bin folder on build box also holds \".DS_Store\", which is not Helmsmith's own. Remove it there, then try again.";
     for open in [false, true] {
         let sections = sections_of(&check, open, &with);
         assert_eq!(
@@ -431,7 +431,7 @@ fn a_folder_that_is_not_smithagents_own_is_a_blocker_and_its_strays_are_named() 
 #[test]
 fn what_is_mounted_in_the_folder_not_being_told_replaces_the_bin_row() {
     let with = bundles(true);
-    let mounts = "SmithAgents cannot tell what is mounted in the daemon's folder on build box, so it does not put a daemon there.";
+    let mounts = "Helmsmith cannot tell what is mounted in the daemon's folder on build box, so it does not put a daemon there.";
     // Nothing could tell, so the machine reads `bin` as not ours: the bin row would
     // give the wrong advice twice, and is not shown.
     let mut check = machine_check(DaemonFound::Missing, None);
@@ -528,8 +528,8 @@ fn the_folder_is_said_as_typed_and_as_read() {
         )
     );
     assert_eq!(
-        find_line(&say(&check), SMITHAGENTS_SECTION, "~/agents-home").text,
-        "No SmithAgents daemon in ~/agents-home yet; an install puts one there."
+        find_line(&say(&check), HELMSMITH_SECTION, "~/agents-home").text,
+        "No Helmsmith daemon in ~/agents-home yet; an install puts one there."
     );
     // No login shell: the clause is left out.
     check.machine.login_shell = None;
@@ -581,12 +581,12 @@ fn free_space_is_fine_from_one_gigabyte() {
 #[test]
 fn a_daemon_running_beside_a_missing_program_is_said_before_create() {
     let with = bundles(true);
-    let sentence = "A SmithAgents daemon is running on build box, but its program there is missing or cannot be used. Reinstall daemon… replaces it, after asking.";
+    let sentence = "A Helmsmith daemon is running on build box, but its program there is missing or cannot be used. Reinstall daemon… replaces it, after asking.";
     for daemon in [DaemonFound::Missing, DaemonFound::Unusable] {
         let check = machine_check(daemon.clone(), Some(info(None)));
         let sections = sections_of(&check, false, &with);
         assert_eq!(
-            lines(&sections, SMITHAGENTS_SECTION),
+            lines(&sections, HELMSMITH_SECTION),
             [line(Severity::Blocker, sentence)],
             "{daemon:?}"
         );
@@ -595,10 +595,10 @@ fn a_daemon_running_beside_a_missing_program_is_said_before_create() {
     // Nothing running: missing is Fine, unusable a Warning that points at Reinstall….
     let sections = sections_of(&machine_check(DaemonFound::Unusable, None), false, &with);
     assert_eq!(
-        lines(&sections, SMITHAGENTS_SECTION),
+        lines(&sections, HELMSMITH_SECTION),
         [line(
             Severity::Warning,
-            "The SmithAgents daemon on build box cannot be used by this app. Reinstall daemon… replaces it, after asking."
+            "The Helmsmith daemon on build box cannot be used by this app. Reinstall daemon… replaces it, after asking."
         )]
     );
 }
@@ -767,12 +767,12 @@ fn the_programs_lines_name_all_three() {
         find_line(&sections, TOOLS_SECTION, "Neither Claude Code nor agy"),
         line(
             Severity::Warning,
-            "Neither Claude Code nor agy is installed on build box, so agents cannot run there yet. Once the daemon runs, install Claude Code or agy from Settings, Agent defaults (with mise), or install one by hand there, and sign in there. SmithAgents never signs in for you."
+            "Neither Claude Code nor agy is installed on build box, so agents cannot run there yet. Once the daemon runs, install Claude Code or agy from Settings, Agent defaults (with mise), or install one by hand there, and sign in there. Helmsmith never signs in for you."
         )
     );
     assert_eq!(
         no_agent_program_text("build box"),
-        "Neither Claude Code nor agy is installed on build box, so agents cannot run there yet. Once the daemon runs, install Claude Code or agy from Settings, Agent defaults (with mise), or install one by hand there, and sign in there. SmithAgents never signs in for you."
+        "Neither Claude Code nor agy is installed on build box, so agents cannot run there yet. Once the daemon runs, install Claude Code or agy from Settings, Agent defaults (with mise), or install one by hand there, and sign in there. Helmsmith never signs in for you."
     );
     assert!(!has_line(&sections, TOOLS_SECTION, "Not found on"));
     // Claude Code only.
@@ -971,23 +971,23 @@ fn the_logout_lines_say_no_more_than_was_read() {
     };
     // Not set to end them: Fine.
     let fine = logout(Some(false), None, None, true, "linux");
-    assert_eq!(fine, [line(Severity::Fine, "This machine is not set to end users' processes at logout: the daemon started inside the SSH session keeps running after that session ends, unless that machine names your user in a list of users to end (\"KillOnlyUsers\"), which SmithAgents does not read.")]);
+    assert_eq!(fine, [line(Severity::Fine, "This machine is not set to end users' processes at logout: the daemon started inside the SSH session keeps running after that session ends, unless that machine names your user in a list of users to end (\"KillOnlyUsers\"), which Helmsmith does not read.")]);
     // Set to, lingering, the manager answers: Fine.
     let fine = logout(Some(true), Some(true), Some(true), true, "linux");
-    assert_eq!(fine, [line(Severity::Fine, "This machine is set to end users' processes at logout. Lingering is on, so SmithAgents starts the daemon outside the SSH session where \"systemd-run --user\" works there, and it keeps running after the session ends. SmithAgents does not read whether that setting leaves your user out.")]);
+    assert_eq!(fine, [line(Severity::Fine, "This machine is set to end users' processes at logout. Lingering is on, so Helmsmith starts the daemon outside the SSH session where \"systemd-run --user\" works there, and it keeps running after the session ends. Helmsmith does not read whether that setting leaves your user out.")]);
     // Set to, lingering, the manager does not answer: Warning.
     let warning = logout(Some(true), Some(true), Some(false), true, "linux");
-    assert_eq!(warning, [line(Severity::Warning, "This machine is set to end users' processes at logout, and your user's service manager does not answer over SSH there, so the daemon is started inside the SSH session and may stop when that session closes. The next connect starts it again. SmithAgents does not read whether that setting leaves your user out.")]);
+    assert_eq!(warning, [line(Severity::Warning, "This machine is set to end users' processes at logout, and your user's service manager does not answer over SSH there, so the daemon is started inside the SSH session and may stop when that session closes. The next connect starts it again. Helmsmith does not read whether that setting leaves your user out.")]);
     // Set to, lingering, whether the manager answers not read: nothing is said of it.
     assert_eq!(logout(Some(true), Some(true), None, true, "linux"), []);
     // Set to, the user does not linger, or that was not read: Warning with the way out.
     for lingers in [Some(false), None] {
         let warning = logout(Some(true), lingers, None, true, "linux");
-        assert_eq!(warning, [line(Severity::Warning, "This machine is set to end users' processes at logout, so the daemon may stop when the SSH session that started it closes; the next connect starts it again. To keep it running, run \"loginctl enable-linger\" there once, as that user: on most machines it needs no administrator; where it is refused, an administrator has to run it. From the next start, SmithAgents then starts the daemon outside the SSH session where \"systemd-run --user\" works there. SmithAgents never runs it and never changes that setting itself. SmithAgents does not read whether that setting leaves your user out.")]);
+        assert_eq!(warning, [line(Severity::Warning, "This machine is set to end users' processes at logout, so the daemon may stop when the SSH session that started it closes; the next connect starts it again. To keep it running, run \"loginctl enable-linger\" there once, as that user: on most machines it needs no administrator; where it is refused, an administrator has to run it. From the next start, Helmsmith then starts the daemon outside the SSH session where \"systemd-run --user\" works there. Helmsmith never runs it and never changes that setting itself. Helmsmith does not read whether that setting leaves your user out.")]);
         for needle in [
             "loginctl enable-linger",
             "on most machines it needs no administrator",
-            "SmithAgents does not read whether that setting leaves your user out.",
+            "Helmsmith does not read whether that setting leaves your user out.",
         ] {
             assert!(warning[0].text.contains(needle), "{needle}");
         }
@@ -998,7 +998,7 @@ fn the_logout_lines_say_no_more_than_was_read() {
     assert_eq!(logout(None, None, None, true, "linux"), []);
     // Linux without a usable timeout: the line that says it was not checked. macOS: none.
     let not_checked = logout(None, None, None, false, "linux");
-    assert_eq!(not_checked, [line(Severity::Fine, "Whether this machine ends a user's processes at logout was not checked: it has no \"timeout\" that takes \"-k\". Without one, SmithAgents starts the daemon inside the SSH session, so where the machine ends a user's processes at logout, the daemon stops when that session closes.")]);
+    assert_eq!(not_checked, [line(Severity::Fine, "Whether this machine ends a user's processes at logout was not checked: it has no \"timeout\" that takes \"-k\". Without one, Helmsmith starts the daemon inside the SSH session, so where the machine ends a user's processes at logout, the daemon stops when that session closes.")]);
     assert_eq!(logout(None, None, None, false, "macos"), []);
 }
 
@@ -1011,7 +1011,7 @@ fn the_port_is_this_runtimes_daemons_only_when_its_lockfile_says_so() {
             check.machine.port_listening = listening;
             let sections =
                 check_sections("build box", runtime, open, &Ok(check), &with.roots, &this());
-            lines(&sections, SMITHAGENTS_SECTION)
+            lines(&sections, HELMSMITH_SECTION)
                 .iter()
                 .filter(|l| l.text.contains("ort 7443"))
                 .cloned()
@@ -1072,7 +1072,7 @@ fn an_older_daemon_points_at_upgrade_on_its_row() {
         needed: this(),
     });
     assert_eq!(
-        lines(&sections, SMITHAGENTS_SECTION),
+        lines(&sections, HELMSMITH_SECTION),
         [line(
             Severity::Blocker,
             &format!("{sentence} An install stops here; Upgrade… on this runtime's row replaces it, after asking.")
@@ -1089,7 +1089,7 @@ fn an_older_daemon_points_at_upgrade_on_its_row() {
         &with,
     );
     assert_eq!(
-        lines(&sections, SMITHAGENTS_SECTION),
+        lines(&sections, HELMSMITH_SECTION),
         [line(
             Severity::Blocker,
             &said(&RemoteError::Newer {
@@ -1105,7 +1105,7 @@ fn an_older_daemon_points_at_upgrade_on_its_row() {
         &with,
     );
     assert_eq!(
-        lines(&sections, SMITHAGENTS_SECTION),
+        lines(&sections, HELMSMITH_SECTION),
         [line(
             Severity::Fine,
             "This app's daemon (0.2.0, protocol 2) is installed there."
@@ -1114,7 +1114,7 @@ fn an_older_daemon_points_at_upgrade_on_its_row() {
     let running = machine_check(DaemonFound::Found(this()), Some(info(None)));
     let sections = sections_of(&running, false, &with);
     assert_eq!(
-        lines(&sections, SMITHAGENTS_SECTION),
+        lines(&sections, HELMSMITH_SECTION),
         [line(
             Severity::Fine,
             "This app's daemon (0.2.0, protocol 2) is installed there, and running."
@@ -1165,7 +1165,7 @@ fn every_sentence_the_app_has_is_called_never_copied() {
         folder: Some(with.roots.daemons_dir.join("freebsd-riscv64")),
     };
     assert_eq!(
-        find_line(&sections, MACHINE_SECTION, "There is no SmithAgents daemon").text,
+        find_line(&sections, MACHINE_SECTION, "There is no Helmsmith daemon").text,
         said(&no_bundle)
     );
     assert_eq!(
@@ -1185,7 +1185,7 @@ fn what_the_machine_said_is_shown_clean() {
     let with = bundles(true);
     let machine_answer = |login: &str, other: Option<&str>| {
         let mut text = String::from(
-            "smithagents_check=1\nos=linux\narch=x86_64\nhome=/path/to/home/.smithagents\ndaemon=\nrunning=0\nsmithagents_machine=1\ntar=1\nhome_exists=1\ntimeout=1\n",
+            "helmsmith_check=1\nos=linux\narch=x86_64\nhome=/path/to/home/.smithagents\ndaemon=\nrunning=0\nhelmsmith_machine=1\ntar=1\nhome_exists=1\ntimeout=1\n",
         );
         text.push_str(&format!("login_shell={login}\n"));
         if let Some(name) = other {
@@ -1196,7 +1196,7 @@ fn what_the_machine_said_is_shown_clean() {
         text
     };
     let tools_answer = |git: &str| {
-        format!("smithagents_tools=1\ngit=/usr/bin/git\ngit_version={git}\nmise=\nclaude=\nagy=\ncodex=\n")
+        format!("helmsmith_tools=1\ngit=/usr/bin/git\ngit_version={git}\nmise=\nclaude=\nagy=\ncodex=\n")
     };
     // A hidden character and a line break in each text the other machine says.
     let dirty_shell = "/bin/ba\u{202e}sh\rrm -rf\u{2028}x";

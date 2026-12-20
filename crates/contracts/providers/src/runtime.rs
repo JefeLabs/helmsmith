@@ -456,8 +456,8 @@ pub struct Machine {
     /// Something listens on the daemon's HTTPS port (/proc/net/tcp and tcp6, state 0A); None
     /// where it cannot be read, or the runtime has no HTTPS.
     pub port_listening: Option<bool>,
-    /// What `bin` holds that is not SmithAgents' own, read when `bin` is a real folder there
-    /// that is not a link, can be listed and is not SmithAgents' own (`BinFolder::NotOurs`);
+    /// What `bin` holds that is not Helmsmith's own, read when `bin` is a real folder there
+    /// that is not a link, can be listed and is not Helmsmith's own (`BinFolder::NotOurs`);
     /// None otherwise, or when the answer had no such lines.
     pub bin_others: Option<BinOthers>,
     /// Whether what is mounted in the daemon's folder there can be told at all (`mounts=`): by
@@ -468,7 +468,7 @@ pub struct Machine {
 }
 
 impl Machine {
-    /// What a `bin` that is not SmithAgents' own stops a copy with: `StrayInBin` when it holds the
+    /// What a `bin` that is not Helmsmith's own stops a copy with: `StrayInBin` when it holds the
     /// daemon's program (decision 95: the owner removes the others there), else `ForeignBin`;
     /// None for any other `bin`.
     pub fn bin_refusal(&self) -> Option<RemoteError> {
@@ -485,14 +485,14 @@ impl Machine {
     }
 }
 
-/// The entries of a `bin` there that are not SmithAgents' own (`bin_daemon=`, `bin_others=` and
+/// The entries of a `bin` there that are not Helmsmith's own (`bin_daemon=`, `bin_others=` and
 /// `bin_other=`). Its `Debug` carries the other machine's names: it is for a test's failure,
 /// never for a log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BinOthers {
     /// `bin/helmsmithd` is a plain file there, not a link.
     pub has_daemon: bool,
-    /// Up to five entries that are not SmithAgents' own, in the order the shell listed them,
+    /// Up to five entries that are not Helmsmith's own, in the order the shell listed them,
     /// each `text::line(name, 64)`, those with nothing left dropped: the other machine's words,
     /// shown in a sentence only and never logged.
     pub names: Vec<String>,
@@ -506,7 +506,7 @@ pub struct BinOthers {
 pub enum BinFolder {
     /// Nothing is there (`bin=none`).
     Absent,
-    /// A folder that is SmithAgents' own (`bin=ours`): a real folder, not a link, that could be
+    /// A folder that is Helmsmith's own (`bin=ours`): a real folder, not a link, that could be
     /// listed and is empty or holds, hidden entries included, nothing but the daemon's program as
     /// a plain file that is not a link and the plugins' folder as a folder that is not a link,
     /// with nothing mounted at it or anywhere below it, as the first of these that can tell says:
@@ -748,24 +748,24 @@ pub enum RemoteError {
     /// Less free there, in bytes, than the bundle and 100 MB.
     #[error("not enough free space there ({free} bytes free, {needed} needed)")]
     NoRoom { free: u64, needed: u64 },
-    /// The daemon's folder there has a `bin` that is not SmithAgents' own
+    /// The daemon's folder there has a `bin` that is not Helmsmith's own
     /// ([`BinFolder::NotOurs`]: a folder holding other files, a
     /// link, a file, a folder with something mounted at it or below it),
     /// which a copy and an activation would replace: no install goes there.
     /// A real folder that could be listed, has nothing mounted in it and
     /// holds the daemon's program as a plain file is
     /// [`RemoteError::StrayInBin`] instead ([`Machine::bin_refusal`]).
-    #[error("the daemon's folder there has a bin folder that is not SmithAgents' own")]
+    #[error("the daemon's folder there has a bin folder that is not Helmsmith's own")]
     ForeignBin,
-    /// The daemon's own `bin` there also holds entries that are not SmithAgents' own: `names` (up to
+    /// The daemon's own `bin` there also holds entries that are not Helmsmith's own: `names` (up to
     /// five, cleaned and cut) of `count` in all. Nothing is removed for the owner (decision 95). Not
     /// retried; the `Display` names none of them.
-    #[error("the daemon's bin folder there holds entries that are not SmithAgents' own")]
+    #[error("the daemon's bin folder there holds entries that are not Helmsmith's own")]
     StrayInBin { names: Vec<String>, count: u64 },
     /// What is mounted in the daemon's folder there cannot be told: neither its mount table,
     /// nor `df`, nor `stat` there can say it (the machine check's `mounts=unknown`, read as
     /// [`Machine::mounts_known`]). The copy and the activation would then read every
-    /// folder they meet there as not SmithAgents' own, so no copy is sent. Not retried; the
+    /// folder they meet there as not Helmsmith's own, so no copy is sent. Not retried; the
     /// `Display` names no folder.
     #[error("what is mounted in the daemon's folder there cannot be told")]
     CannotTellMounts,

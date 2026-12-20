@@ -30,7 +30,7 @@ use helmsmith_kernel::paths::replace_private_file;
 
 /// The first line of a file the daemon makes.
 pub(crate) const HEADER: &str =
-    "# Where SmithAgents finds secrets. Pointers only: never put a value here.";
+    "# Where Helmsmith finds secrets. Pointers only: never put a value here.";
 
 const OTHERS_CAN_WRITE: &str = "it is writable by group or others";
 const CANNOT_BE_READ: &str = "it cannot be read";

@@ -1652,7 +1652,7 @@ fn the_card_draws_its_programs_note_above_its_warning(cx: &mut TestAppContext) {
         };
         assert_eq!(
             text_of(window, AGENT_CARD_NOTE_ID),
-            ["agy did not say its version; SmithAgents runs it anyway."]
+            ["agy did not say its version; Helmsmith runs it anyway."]
         );
         assert_eq!(
             text_of(window, AGENT_CARD_WARNING_ID),

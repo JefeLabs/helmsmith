@@ -55,7 +55,7 @@
   }
 
   try {
-    window.__smithagentsApplyTheme = apply;
+    window.__helmsmithApplyTheme = apply;
     apply(window.__SMITH_THEME__);
   } catch (e) {}
 })();

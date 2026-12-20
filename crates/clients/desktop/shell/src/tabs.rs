@@ -28,7 +28,7 @@ use crate::model::Effect;
 
 /// The product's page origin: the custom scheme that serves the built web
 /// page (`web/dist`).
-pub const DEFAULT_PAGE_ORIGIN: &str = "smithagents://app";
+pub const DEFAULT_PAGE_ORIGIN: &str = "helmsmith://app";
 
 /// Overrides the page origin in a debug build; in development the Vite dev
 /// server, `http://localhost:5173`. Its name from before the rename,

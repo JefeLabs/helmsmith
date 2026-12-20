@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin lets SmithAgents show records from another service, such as the
+A plugin lets Helmsmith show records from another service, such as the
 repositories, issues and pull requests of GitHub. The daemon (`smithagentsd`)
 runs plugins on a schedule, stores what they return, and serves it over its
 local API. This guide describes what is built today, how to write a plugin
@@ -719,7 +719,7 @@ listed meanwhile; a value of theirs that does not fit its new type reads as
 the item. The rebuild reads every stored item of the resource, so a very
 large store makes that start slower; a rebuild that fails is logged and
 tried again at the next start. A resource the manifest no longer declares
-is removed at the start, with its items. A build of SmithAgents from before
+is removed at the start, with its items. A build of Helmsmith from before
 this one does not open a database this one has opened, whatever it holds (the
 migration that stores
 [overrides](#overrides-of-the-vocabulary) is applied at the first start): it
@@ -3268,7 +3268,7 @@ resolved, that every address it has is public.
 ## Secrets
 
 A plugin declares the secrets it needs with `[[secrets]]`; the owner says
-where each one is found. SmithAgents keeps no secret. The daemon's secrets
+where each one is found. Helmsmith keeps no secret. The daemon's secrets
 service follows a **pointer** when a secret is needed: a variable's name, a
 command, or a reference a provider resolves. A value is never written to
 disk, put in the database or sent to the app; it is held only in the
@@ -3308,7 +3308,7 @@ plugin declares is listed as `unused`, below). The one other table,
 | `{ provider = "<plugin id>", reference = "<text>" }` | What a plugin that provides secrets answers for the reference. | The provider is a plugin id. The reference is 1 to 1024 characters, holds no control character and does not begin with `-`. |
 
 ```toml
-# Where SmithAgents finds secrets. Pointers only: never put a value here.
+# Where Helmsmith finds secrets. Pointers only: never put a value here.
 
 [github]                                   # a plugin's secrets, by key
 token = { command = ["/opt/homebrew/bin/gh", "auth", "token"] }
@@ -4210,7 +4210,7 @@ sends `secrets_updated`, which wakes the queue (above).
   whose settings have one signs in with what that helper prints; and the
   settings' `env` block sets variables inside Claude Code after the daemon
   built the process, the sign-in variables among them. (Both are how Claude
-  Code's documentation describes its settings; SmithAgents does not check
+  Code's documentation describes its settings; Helmsmith does not check
   either.)
 - Daemons on one computer are no wall between their agents (above): an
   agent can reach what another daemon's agents are given.
@@ -4479,7 +4479,7 @@ HTTPS through the host.
   answers one of three: `mise 2026.11.9 was written to ~/.local/bin but
   does not run on this runtime, so it was removed; nothing was installed`;
   `mise 2026.11.9 was written to ~/.local/bin, but the file there now is
-  not the one SmithAgents placed, so it was left as it is; nothing was
+  not the one Helmsmith placed, so it was left as it is; nothing was
   installed`; or `mise 2026.11.9 was written to ~/.local/bin but does not
   run on this runtime, and it could not be removed; remove
   ~/.local/bin/mise before installing again`. Then, for an `npm:` spec
@@ -4499,7 +4499,7 @@ HTTPS through the host.
   (measured on Alpine 3.24, aarch64, with mise 2026.11.9, without Python
   or a compiler). The order is always mise,
   Node.js, the command; mise and Node.js stay installed if a later step
-  fails. `mise_missing` answers only when no mise is found and SmithAgents
+  fails. `mise_missing` answers only when no mise is found and Helmsmith
   has no mise for this kind of machine, or on a daemon started with
   `SMITHAGENTS_NO_MISE_INSTALL` set to `1` (see **Lookup**), which neither
   looks mise up nor installs it: the variable can only take installing
@@ -5394,7 +5394,7 @@ resource is syncing now), `plugin_not_ready` (409, a sync of an enabled
 plugin that cannot run now: settings missing or invalid, `failed`,
 `load_failed`, or commands that need approval; the message says why),
 `install_in_progress` (409), `mise_missing` (409, no mise was found and
-SmithAgents has no mise for this kind of machine, the message naming the
+Helmsmith has no mise for this kind of machine, the message naming the
 kind of machine and mise's install page; or the daemon was started with
 `SMITHAGENTS_NO_MISE_INSTALL=1`, which neither looks mise up nor installs
 it, the message that switch's sentence under **Lookup** in
@@ -5474,11 +5474,11 @@ passes work on:
   set there does not apply to it (`SMITHAGENTS_POLISH_MODEL` sets the
   polish model). With Claude Code this needs version 2.1.259 or later; with
   an older one the pass fails and says so (`polish pass 1 could not run:
-  Claude Code is older than this version of SmithAgents needs (2.1.259 or
+  Claude Code is older than this version of Helmsmith needs (2.1.259 or
   later) and must be updated`). A version that refuses an option the pass
   needs and is not older than that, or whose version cannot be read, is
   told so, the option named (`polish pass 1 could not run: this version
-  of Claude Code lacks an option SmithAgents needs (--restricted)`).
+  of Claude Code lacks an option Helmsmith needs (--restricted)`).
 - What real runs of Claude Code 2.1.332 showed under that command line: a
   read outside the working folder is refused at once (a file outside it, a
   search of a folder outside it, and a plain file of the program's own

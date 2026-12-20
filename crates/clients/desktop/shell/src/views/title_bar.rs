@@ -26,7 +26,7 @@ use crate::theme_adapter::{part_paint, region_paint, Region};
 use crate::view_models::UpdateButtonVm;
 
 /// The main window's title.
-pub const WINDOW_TITLE: &str = "SmithAgents";
+pub const WINDOW_TITLE: &str = "Helmsmith";
 
 /// Element id of the title bar (set by `TitleBar` itself).
 pub const TITLE_BAR_ID: &str = "title-bar";

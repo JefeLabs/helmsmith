@@ -1,4 +1,4 @@
-//! An older SmithAgents and this one on one `app-workspaces.json`: the
+//! An older Helmsmith and this one on one `app-workspaces.json`: the
 //! older app's reader and writer, frozen in [`older_app`], read what this one
 //! writes and set nothing aside, and what they write back loses no runtime,
 //! name, id or kept item. Every test passes a scratch app home; none touches

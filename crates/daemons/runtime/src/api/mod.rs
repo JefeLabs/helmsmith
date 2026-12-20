@@ -350,7 +350,7 @@ pub(super) fn is_loopback_or_app_origin(origin: &HeaderValue, _parts: &Parts) ->
     let Ok(s) = origin.to_str() else {
         return false;
     };
-    if s == "smithagents://app" {
+    if s == "helmsmith://app" {
         return true;
     }
     let Some(rest) = s

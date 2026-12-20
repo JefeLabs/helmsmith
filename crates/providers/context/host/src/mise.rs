@@ -178,7 +178,7 @@ impl fmt::Display for MiseInstallError {
         match self {
             MiseInstallError::NoRelease => write!(
                 f,
-                "SmithAgents has no mise for this kind of machine ({} {})",
+                "Helmsmith has no mise for this kind of machine ({} {})",
                 std::env::consts::OS,
                 std::env::consts::ARCH
             ),
@@ -212,7 +212,7 @@ impl fmt::Display for MiseInstallError {
             ),
             MiseInstallError::Proof(Unproved::Replaced) => write!(
                 f,
-                "mise {v} was written to ~/.local/bin, but the file there now is not the one SmithAgents placed, so it was left as it is; nothing was installed"
+                "mise {v} was written to ~/.local/bin, but the file there now is not the one Helmsmith placed, so it was left as it is; nothing was installed"
             ),
             MiseInstallError::Proof(Unproved::NotRemoved) => write!(
                 f,

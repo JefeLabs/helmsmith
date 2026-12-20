@@ -648,7 +648,7 @@ pub struct IsolationSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ContainerSettings {
-    /// The image a container runs; `None`: the one SmithAgents builds.
+    /// The image a container runs; `None`: the one Helmsmith builds.
     #[serde(default)]
     pub image: Option<String>,
     /// Memory, in MB.

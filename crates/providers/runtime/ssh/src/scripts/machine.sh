@@ -124,8 +124,8 @@ check_mounts() {
             fi
         fi
     else
-        of="$({ df -P "$od" 2>/dev/null && echo smithagents_df=0; } | { read -r _; read -r x _ _ _ z y; read -r w; [ "$w" = smithagents_df=0 ] && [ "${z%?}"% = "$z" ] && printf '%s %s' "$x" "$y"; })"
-        og="$({ df -P "$od/.." 2>/dev/null && echo smithagents_df=0; } | { read -r _; read -r x _ _ _ z y; read -r w; [ "$w" = smithagents_df=0 ] && [ "${z%?}"% = "$z" ] && printf '%s %s' "$x" "$y"; })"
+        of="$({ df -P "$od" 2>/dev/null && echo helmsmith_df=0; } | { read -r _; read -r x _ _ _ z y; read -r w; [ "$w" = helmsmith_df=0 ] && [ "${z%?}"% = "$z" ] && printf '%s %s' "$x" "$y"; })"
+        og="$({ df -P "$od/.." 2>/dev/null && echo helmsmith_df=0; } | { read -r _; read -r x _ _ _ z y; read -r w; [ "$w" = helmsmith_df=0 ] && [ "${z%?}"% = "$z" ] && printf '%s %s' "$x" "$y"; })"
         if [ -n "$of" ] && [ -n "$og" ]; then
             ov=
             [ "$og" = "$of" ] || os=1
@@ -134,7 +134,7 @@ check_mounts() {
                     .|..) ;;
                     *)
                         if [ ! -h "$oe" ] && [ -d "$oe" ]; then
-                            og="$({ df -P "$oe" 2>/dev/null && echo smithagents_df=0; } | { read -r _; read -r x _ _ _ z y; read -r w; [ "$w" = smithagents_df=0 ] && [ "${z%?}"% = "$z" ] && printf '%s %s' "$x" "$y"; })"
+                            og="$({ df -P "$oe" 2>/dev/null && echo helmsmith_df=0; } | { read -r _; read -r x _ _ _ z y; read -r w; [ "$w" = helmsmith_df=0 ] && [ "${z%?}"% = "$z" ] && printf '%s %s' "$x" "$y"; })"
                             if [ -z "$og" ]; then
                                 ov=1
                             elif [ "$og" != "$of" ]; then
@@ -191,7 +191,7 @@ check_mounts() {
 }
 
 printf 'BEGIN %s\n' "$sn"
-printf 'smithagents_check=1\n'
+printf 'helmsmith_check=1\n'
 printf 'os=%s\n' "$(uname -s)"
 printf 'arch=%s\n' "$(uname -m)"
 printf 'user_home=%s\n' "$HOME"
@@ -228,7 +228,7 @@ if [ -z "$status_emitted" ]; then
     fi
 fi
 
-printf 'smithagents_machine=1\n'
+printf 'helmsmith_machine=1\n'
 s="${SHELL%%"$nl"*}"
 printf 'login_shell=%s\n' "$s"
 if command -v tar >/dev/null 2>&1; then
@@ -447,7 +447,7 @@ if [ -n "$d" ]; then
     if [ -n "$ot" ] && [ -e "$ot" ]; then
         check_mounts "$d"
     else
-        of="$({ df -P "$od" 2>/dev/null && echo smithagents_df=0; } | { read -r _; read -r x _ _ _ z y; read -r w; [ "$w" = smithagents_df=0 ] && [ "${z%?}"% = "$z" ] && printf '%s %s' "$x" "$y"; })"
+        of="$({ df -P "$od" 2>/dev/null && echo helmsmith_df=0; } | { read -r _; read -r x _ _ _ z y; read -r w; [ "$w" = helmsmith_df=0 ] && [ "${z%?}"% = "$z" ] && printf '%s %s' "$x" "$y"; })"
         if [ -n "$of" ]; then
             ov=
         else

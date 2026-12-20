@@ -520,7 +520,7 @@ async fn the_daemon_gets_the_login_shells_path_and_none_of_its_noise() {
     let shell = shell_script(
         &fake.scratch().join("profile-sh"),
         "echo \"Welcome to the box\"\n\
-         echo \"smithagents_path=/not/this/one\"\n\
+         echo \"helmsmith_path=/not/this/one\"\n\
          echo \"profile noise\" >&2\n\
          if [ \"$1\" = -lc ]; then shift; PATH=/path/to/profile/bin:/usr/bin:/bin; export PATH; \
          exec /bin/sh -c \"$@\"; fi\n\
@@ -737,7 +737,7 @@ async fn a_bundle_that_changes_while_it_is_sent_fails_the_copy() {
     assert!(pid_alive(info.pid));
     assert_eq!(read_lockfile(&home).unwrap(), Some(info.clone()));
 
-    // The next copy removes what was left (folders that are SmithAgents'
+    // The next copy removes what was left (folders that are Helmsmith's
     // own, as a copy cut short leaves them), and copies.
     let whole = fake.bundle_of_this_daemon();
     for left in ["bin.new/plugins/left", "bin.part/plugins/left"] {

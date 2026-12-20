@@ -74,7 +74,7 @@ nl="${nl#x}"
 nl="${nl%x}"
 
 printf 'BEGIN %s\n' "$sn"
-printf 'smithagents_check=1\n'
+printf 'helmsmith_check=1\n'
 printf 'os=%s\n' "$(uname -s)"
 printf 'arch=%s\n' "$(uname -m)"
 printf 'user_home=%s\n' "$HOME"

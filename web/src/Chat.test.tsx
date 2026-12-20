@@ -51,7 +51,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  delete (window as { __smithagentsOpenExternal?: unknown }).__smithagentsOpenExternal;
+  delete (window as { __helmsmithOpenExternal?: unknown }).__helmsmithOpenExternal;
 });
 
 describe("Chat", () => {
@@ -155,7 +155,7 @@ describe("Chat", () => {
 
   it("renders hostile markdown inertly and routes link clicks to the host", async () => {
     const hook = vi.fn();
-    (window as { __smithagentsOpenExternal?: (h: string) => void }).__smithagentsOpenExternal = hook;
+    (window as { __helmsmithOpenExternal?: (h: string) => void }).__helmsmithOpenExternal = hook;
     const md = "[x](https://example.com)\n\n<script>alert(1)</script>\n\n</script>\n\n[bad](javascript:alert(1))";
     const { container } = mount([{ id: "a", role: "assistant", parts: [{ type: "text", text: md }] }]);
     expect(container.querySelector("script")).toBeNull();
@@ -250,7 +250,7 @@ describe("scrolling", () => {
 describe("click policy", () => {
   it("ignores a non-http href and handles middle-click", () => {
     const hook = vi.fn();
-    window.__smithagentsOpenExternal = hook;
+    window.__helmsmithOpenExternal = hook;
     const { container } = mount([{ id: "a", role: "assistant", parts: [{ type: "text", text: "[x](https://example.com)" }] }]);
     const a = container.querySelector("a")!;
     a.setAttribute("href", "javascript:alert(1)");
@@ -265,7 +265,7 @@ describe("click policy", () => {
 describe("click policy (right button)", () => {
   it("right-click on a link prevents default but does not open it", () => {
     const hook = vi.fn();
-    window.__smithagentsOpenExternal = hook;
+    window.__helmsmithOpenExternal = hook;
     const { container } = mount([{ id: "a", role: "assistant", parts: [{ type: "text", text: "[x](https://example.com)" }] }]);
     const a = container.querySelector("a")!;
     expect(fireEvent(a, new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 2 }))).toBe(false);
@@ -494,7 +494,7 @@ describe("loadChatProps", () => {
 });
 
 describe("desktop host-pushed events and incremental sync", () => {
-  it("retires 2s polling when pushEvents is true and applies __smithagentsOnEvent", async () => {
+  it("retires 2s polling when pushEvents is true and applies __helmsmithOnEvent", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       const requestedUrls: string[] = [];
@@ -518,13 +518,13 @@ describe("desktop host-pushed events and incremental sync", () => {
       await vi.advanceTimersByTimeAsync(6500);
       expect(requestedUrls).toEqual([]);
 
-      window.__smithagentsOnEvent?.({
+      window.__helmsmithOnEvent?.({
         type: "message_appended",
         data: { id: "m6", agent_id: "ag1", seq: 6, role: "assistant", text: "pushed reply", created_at: "" },
       });
       await screen.findByText("pushed reply");
 
-      window.__smithagentsOnEvent?.({
+      window.__helmsmithOnEvent?.({
         type: "agent_updated",
         data: { ...agent, state: "idle" },
       });
@@ -540,7 +540,7 @@ describe("desktop host-pushed events and incremental sync", () => {
     const box = screen.getByRole("textbox") as HTMLTextAreaElement;
     expect(box.disabled).toBe(false);
 
-    window.__smithagentsOnEvent?.({
+    window.__helmsmithOnEvent?.({
       type: "agent_closed",
       data: { agent_id: "ag1" },
     });

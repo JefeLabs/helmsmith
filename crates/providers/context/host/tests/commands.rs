@@ -347,7 +347,7 @@ async fn without_mise_the_error_names_its_install_page() {
             install_url: "https://mise.jdx.dev".into()
         }
     );
-    assert_eq!(err.to_string(), format!("mise is not installed, and SmithAgents has no mise for this kind of machine ({} {}); see https://mise.jdx.dev", std::env::consts::OS, std::env::consts::ARCH));
+    assert_eq!(err.to_string(), format!("mise is not installed, and Helmsmith has no mise for this kind of machine ({} {}); see https://mise.jdx.dev", std::env::consts::OS, std::env::consts::ARCH));
     assert_eq!(MISE_INSTALL_URL, "https://mise.jdx.dev");
 }
 
@@ -2513,7 +2513,7 @@ async fn without_mise_and_without_a_release_for_this_machine_mise_is_missing() {
     assert_eq!(
         err.to_string(),
         format!(
-            "mise is not installed, and SmithAgents has no mise for this kind of machine ({} {}); see https://mise.jdx.dev",
+            "mise is not installed, and Helmsmith has no mise for this kind of machine ({} {}); see https://mise.jdx.dev",
             std::env::consts::OS,
             std::env::consts::ARCH
         )

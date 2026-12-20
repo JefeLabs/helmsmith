@@ -543,10 +543,10 @@ fn reflog_size(bare: &Path, branch: &str) -> usize {
     .count()
 }
 
-/// The `<!-- smithagents-feedback:<id> -->` marker of a request.
+/// The `<!-- helmsmith-feedback:<id> -->` marker of a request.
 fn marker_of(req: &Value) -> String {
     format!(
-        "<!-- smithagents-feedback:{} -->",
+        "<!-- helmsmith-feedback:{} -->",
         req["submission_id"].as_str().unwrap()
     )
 }

@@ -562,17 +562,10 @@ mod tests {
 
     #[test]
     fn the_destination_comes_after_the_options() {
-        let words = command_call(&[
-            "--",
-            "dev@build.example",
-            "sh",
-            "-c",
-            "'true'",
-            "smithagents",
-        ]);
+        let words = command_call(&["--", "dev@build.example", "sh", "-c", "'true'", "helmsmith"]);
         assert_eq!(
             read(&words).unwrap(),
-            run_on("dev@build.example", "sh -c 'true' smithagents")
+            run_on("dev@build.example", "sh -c 'true' helmsmith")
         );
         // A destination after "--" that looks like an option is still the
         // destination.
@@ -607,14 +600,11 @@ mod tests {
     #[test]
     fn a_forward_reads_its_socket_and_its_loopback_end() {
         assert_eq!(
-            read(&forward_call(
-                "/tmp/smithagents-0a1b/forward:127.0.0.1:7443"
-            ))
-            .unwrap(),
+            read(&forward_call("/tmp/helmsmith-0a1b/forward:127.0.0.1:7443")).unwrap(),
             Call {
                 destination: "dev@build.example".into(),
                 ask: Ask::Forward {
-                    socket: PathBuf::from("/tmp/smithagents-0a1b/forward"),
+                    socket: PathBuf::from("/tmp/helmsmith-0a1b/forward"),
                     remote: 7443
                 }
             }

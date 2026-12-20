@@ -1,4 +1,4 @@
-//! `helmsmithd`: the SmithAgents daemon.
+//! `helmsmithd`: the Helmsmith daemon.
 //!
 //! Startup: take the instance lock (exit 3 if another daemon holds it), bind
 //! the `--listen` address if one was given (exit 4 if it cannot be bound,

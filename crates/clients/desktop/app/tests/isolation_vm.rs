@@ -181,7 +181,7 @@ fn each_state_of_the_engine_is_its_sentence_with_its_mark() {
     for (state, sentence) in [
         (
             EngineState::NotInstalled,
-            "Docker is not installed. SmithAgents does not install it: get it from docker.com or your system's package manager, then press Check.",
+            "Docker is not installed. Helmsmith does not install it: get it from docker.com or your system's package manager, then press Check.",
         ),
         (
             EngineState::NotRunning,
@@ -189,7 +189,7 @@ fn each_state_of_the_engine_is_its_sentence_with_its_mark() {
         ),
         (
             EngineState::TooOld,
-            "Docker 19.3.0 is older than SmithAgents needs (20.10 or later).",
+            "Docker 19.3.0 is older than Helmsmith needs (20.10 or later).",
         ),
     ] {
         let status = engine(state, None, Some(sentence), None);

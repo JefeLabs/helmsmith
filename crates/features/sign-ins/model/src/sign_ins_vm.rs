@@ -939,7 +939,7 @@ fn sign_out_tail(program: Option<AgentProgram>, label: &str, no_env: bool) -> St
         Some(_) => THEN_CHECK_NOW.to_owned(),
         None => format!(
             "That signs out every program of yours that uses {label} there, not only \
-             SmithAgents. Then Check now."
+             Helmsmith. Then Check now."
         ),
     }
 }

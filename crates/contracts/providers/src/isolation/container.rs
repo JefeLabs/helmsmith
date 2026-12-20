@@ -42,9 +42,9 @@ pub const DEFAULT_GIT_USER: &str = "x-access-token";
 /// The one host a token is given to when `[container_git]` names none.
 pub const DEFAULT_GIT_HOST: &str = "github.com";
 /// The committer's name when the repository gives none.
-pub const DEFAULT_NAME: &str = "SmithAgents agent";
+pub const DEFAULT_NAME: &str = "Helmsmith agent";
 /// The committer's email when the repository gives none.
-pub const DEFAULT_EMAIL: &str = "agent@smithagents.invalid";
+pub const DEFAULT_EMAIL: &str = "agent@helmsmith.invalid";
 
 /// Clones the remote into the work folder and starts the agent's branch.
 /// Parameters: the helper (may be empty), the default branch, the remote,

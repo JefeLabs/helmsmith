@@ -78,19 +78,19 @@ resolve_login_path() {
         sh_base="${SHELL##*/}"
         case "$sh_base" in
             csh|tcsh)
-                p="$(printf 'echo ""\nprintf "smithagents_path="\nprintenv PATH\n' \
+                p="$(printf 'echo ""\nprintf "helmsmith_path="\nprintenv PATH\n' \
                     | run_bounded_5s "$SHELL" -l 2>/dev/null \
-                    | sed -n 's/^smithagents_path=//p' | tail -n 1)"
+                    | sed -n 's/^helmsmith_path=//p' | tail -n 1)"
                 ;;
             fish)
-                p="$(run_bounded_5s "$SHELL" -l -c 'echo ""; printf "smithagents_path="; printenv PATH' \
+                p="$(run_bounded_5s "$SHELL" -l -c 'echo ""; printf "helmsmith_path="; printenv PATH' \
                     </dev/null 2>/dev/null \
-                    | sed -n 's/^smithagents_path=//p' | tail -n 1)"
+                    | sed -n 's/^helmsmith_path=//p' | tail -n 1)"
                 ;;
             *)
-                p="$(run_bounded_5s "$SHELL" -lc 'echo; printf smithagents_path=; printenv PATH' \
+                p="$(run_bounded_5s "$SHELL" -lc 'echo; printf helmsmith_path=; printenv PATH' \
                     </dev/null 2>/dev/null \
-                    | sed -n 's/^smithagents_path=//p' | tail -n 1)"
+                    | sed -n 's/^helmsmith_path=//p' | tail -n 1)"
                 ;;
         esac
     fi
@@ -173,7 +173,7 @@ is_trusted_entry() {
 }
 
 printf 'BEGIN %s\n' "$sn"
-printf 'smithagents_tools=1\n'
+printf 'helmsmith_tools=1\n'
 
 for c in git mise claude agy codex; do
     s="$fp"
@@ -216,17 +216,17 @@ for c in git mise claude agy codex; do
             fi
             run_bounded_5s "$b" --version </dev/null 2>/dev/null
             x="$?"
-            printf '\nsmithagents_exit=%s\n' "$x"
+            printf '\nhelmsmith_exit=%s\n' "$x"
             printf '%4096s' ''
         } 2>/dev/null | dd bs=1 count=4096 2>/dev/null | {
             first=
             seen=
             while IFS= read -r line; do
-                if [ "${line#smithagents_exit=}" = "$line" ]; then
+                if [ "${line#helmsmith_exit=}" = "$line" ]; then
                     [ -n "$seen" ] || first="$line"
                     seen=1
                 else
-                    [ "$line" = "smithagents_exit=0" ] && printf '%s' "$first"
+                    [ "$line" = "helmsmith_exit=0" ] && printf '%s' "$first"
                     break
                 fi
             done

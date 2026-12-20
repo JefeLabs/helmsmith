@@ -559,7 +559,7 @@ fn only_an_absolute_web_address_opens() {
         "javascript:alert(1)",
         "file:///etc/hosts",
         "data:text/html,<b>hi</b>",
-        "smithagents://app/x",
+        "helmsmith://app/x",
         "mailto:octo@example.com",
         "/octo/alpha",
         "github.com/octo/alpha",

@@ -182,7 +182,7 @@ async fn a_version_that_is_not_one_reaches_no_sentence_and_no_log_line() {
         let failure = failure_once(&link, |f| matches!(f, LinkFailure::Stopped { .. })).await;
         assert_eq!(
             failure.message(),
-            "The SmithAgents daemon on build box cannot be used by this app."
+            "The Helmsmith daemon on build box cannot be used by this app."
         );
         hostile.push(version);
         drop(link);
@@ -263,7 +263,7 @@ async fn a_version_that_is_not_one_reaches_no_sentence_and_no_log_line() {
         assert_eq!(
             banner,
             format!(
-                "A different SmithAgents daemon version is running ({UNKNOWN_VERSION}; this \
+                "A different Helmsmith daemon version is running ({UNKNOWN_VERSION}; this \
                  app needs {VERSION}). Quit it to continue."
             )
         );

@@ -567,7 +567,7 @@ async fn the_programs_status_is_read_and_checked() {
         assert!(!claude.installable);
         assert_eq!(
             claude.message.as_deref(),
-            Some("Claude Code did not say its version; SmithAgents runs it anyway.")
+            Some("Claude Code did not say its version; Helmsmith runs it anyway.")
         );
         assert_eq!(checked.git.state, GitState::Ok);
         assert_eq!(checked.git.version.as_deref(), Some("2.47.1"));

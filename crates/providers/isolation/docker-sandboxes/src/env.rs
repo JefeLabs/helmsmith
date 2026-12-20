@@ -32,7 +32,7 @@ pub const REPO_WAIT_FOR: Duration = Duration::from_secs(60);
 pub const STOPPING_MARGIN: Duration = Duration::from_millis(200);
 
 /// The system the daemon runs on, as far as Docker Sandboxes' address is
-/// concerned: SmithAgents knows where sbx keeps its socket on macOS only.
+/// concerned: Helmsmith knows where sbx keeps its socket on macOS only.
 /// Given, not read at each use, so a test can name either.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum System {

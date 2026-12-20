@@ -795,7 +795,7 @@ fn a_folder_that_is_not_smithagents_own_is_said_before_create(cx: &mut TestAppCo
     click(cx, window, CHECK_BUTTON_ID);
     until_checked(cx, window);
     let blocker = "Blocker: The daemon's folder on build box has a bin folder that is not \
-                   SmithAgents' own, so the daemon cannot be put there. Choose another folder \
+                   Helmsmith's own, so the daemon cannot be put there. Choose another folder \
                    with Edit….";
     let lines = line_names(cx, window);
     assert!(lines.contains(&blocker.to_owned()), "{lines:?}");
@@ -858,10 +858,7 @@ fn the_check_is_reached_and_read_by_the_keyboard(cx: &mut TestAppContext) {
             .collect();
     })
     .unwrap();
-    assert_eq!(
-        headings,
-        ["SSH", "The machine", "Tools", "SmithAgents there"]
-    );
+    assert_eq!(headings, ["SSH", "The machine", "Tools", "Helmsmith there"]);
     click(cx, window, CANCEL_FORM_ID);
 
     // The runtime's menu: Enter on its button, Down to "Check the machine",
@@ -997,9 +994,9 @@ fn newer() -> DaemonVersion {
 const LISTENS: &str = " The daemon listens on port 7443 on every address there and keeps running \
                        after this app quits.";
 /// Install's text for Studio's runtime.
-const INSTALL: &str = "SmithAgents puts its daemon in ~/.smithagents on dev@build.example, unless \
+const INSTALL: &str = "Helmsmith puts its daemon in ~/.smithagents on dev@build.example, unless \
                        this app's is there already, and starts it there.";
-const RUNS_NOW: &str = "A SmithAgents daemon is running on build box now.";
+const RUNS_NOW: &str = "A Helmsmith daemon is running on build box now.";
 const NO_ANSWER: &str = "The daemon on build box did not answer, so its version is not known.";
 const NOTHING_CHANGED: &str = "Nothing was changed on build box.";
 const MACHINE: &str = "Check the machine: done, Linux x86_64 · git 2.43.0 · Claude Code 2.1.332";
@@ -1347,7 +1344,7 @@ fn an_upgrade_runs_its_steps_and_says_what_each_did(cx: &mut TestAppContext) {
     assert_eq!(
         question(cx, window).1,
         format!(
-            "SmithAgents puts its daemon in ~/.smithagents on dev@build.example, in place of any \
+            "Helmsmith puts its daemon in ~/.smithagents on dev@build.example, in place of any \
              that is there, and starts it there.{LISTENS}"
         )
     );
@@ -1589,7 +1586,7 @@ fn a_newer_running_daemon_is_refused_before_anything_stops(cx: &mut TestAppConte
         },
     );
     assert!(
-        newer_text.starts_with("build box runs a newer SmithAgents daemon (")
+        newer_text.starts_with("build box runs a newer Helmsmith daemon (")
             && newer_text.ends_with("Update this app to use it."),
         "{newer_text}"
     );
@@ -1689,7 +1686,7 @@ fn a_folder_that_is_not_smithagents_own_is_refused_before_a_byte_is_copied(
     let scripted = machine(Ok(not_ours.clone()));
     let (window, root) = open(cx, &home, machines_list(Value::Null), &scripted);
     let foreign = "Copy the daemon: failed, The daemon's folder on build box has a bin folder \
-                   that is not SmithAgents' own, so the daemon cannot be put there. Choose \
+                   that is not Helmsmith's own, so the daemon cannot be put there. Choose \
                    another folder with Edit….";
 
     choose(cx, window, &studio(), "Upgrade…");
@@ -1721,17 +1718,16 @@ fn a_folder_that_is_not_smithagents_own_is_refused_before_a_byte_is_copied(
     assert_eq!(
         row_names(cx, window)[2],
         "Copy the daemon: failed, The daemon's bin folder on build box also holds \
-         \".DS_Store\", which is not SmithAgents' own. Remove it there, then try again."
+         \".DS_Store\", which is not Helmsmith's own. Remove it there, then try again."
     );
     assert_eq!(label(cx, window, STEPS_ENDING_ID), NOTHING_CHANGED);
     assert_eq!(scripted.asked(), [Asked::CheckMachine; 2]);
 
-    // The check saw a folder of SmithAgents' own, and the copy refuses it
+    // The check saw a folder of Helmsmith's own, and the copy refuses it
     // by itself: its sentence, word for word, and nothing is put in place.
     scripted.answer_machine_checks(vec![Ok(machine_check(DaemonFound::Found(older()), None))]);
     scripted.answer_copies(vec![Err(RemoteError::CopyFailed {
-        last_line: "the folder bin there is not a SmithAgents daemon's, and was left as it is"
-            .into(),
+        last_line: "the folder bin there is not a Helmsmith daemon's, and was left as it is".into(),
     })]);
     click(cx, window, TRY_AGAIN_ID);
     confirm(cx, window);
@@ -1739,7 +1735,7 @@ fn a_folder_that_is_not_smithagents_own_is_refused_before_a_byte_is_copied(
     assert_eq!(
         row_names(cx, window)[2],
         "Copy the daemon: failed, Copying the daemon to build box failed: the folder bin there \
-         is not a SmithAgents daemon's, and was left as it is"
+         is not a Helmsmith daemon's, and was left as it is"
     );
     // A failed row of another step than the start offers no log.
     assert!(!drawn(cx, window, STEPS_LOG_ID));
@@ -2578,7 +2574,7 @@ fn the_banner_of_a_link_stopped_for_no_daemon_points_at_the_runtimes_row(cx: &mu
     allow_link_threads(cx);
     let (remote, _) = scripted_remote(&home, scripted.clone());
     let (mut offline, _) = offline_shells(&home, |_| vec![]);
-    const STOPPED: &str = "SmithAgents is not installed on build box.";
+    const STOPPED: &str = "Helmsmith is not installed on build box.";
     let shells: ShellFactory = Box::new(move |workspace, runtime, folder| ShellOptions {
         model: ShellModel::new(),
         link_failure: Some(Rc::new(|| {
@@ -2619,7 +2615,7 @@ fn a_window_that_could_not_lock_the_app_home_runs_no_steps(cx: &mut TestAppConte
     cx.run_until_parked();
     assert_eq!(
         UNLOCKED_TEXT,
-        "This window could not lock SmithAgents' folder on this computer, so it does not \
+        "This window could not lock Helmsmith's folder on this computer, so it does not \
          install, upgrade, reinstall or restart: another window could be changing the same \
          daemon."
     );
@@ -3153,7 +3149,7 @@ fn connect_follows_the_reopened_runtime(cx: &mut TestAppContext) {
     confirm(cx, window);
     until_ended(cx, window, &scripted, 8);
     until(cx, "the new link to stop", |cx| {
-        row_names(cx, window)[3] == "Connect: failed, SmithAgents is not installed on build box."
+        row_names(cx, window)[3] == "Connect: failed, Helmsmith is not installed on build box."
     });
 
     // A third, and another Workspace is opened while "Connect" runs: the
@@ -3427,7 +3423,7 @@ fn quitting_during_a_run_ends_its_ssh_and_activates_nothing(cx: &mut TestAppCont
 
 /// Install's question for the new Workspace "Studio", whose runtime "build
 /// box" is at dev@build.example: the module's sentence, written out.
-const INSTALL_QUESTION: &str = "SmithAgents puts its daemon in ~/.smithagents on \
+const INSTALL_QUESTION: &str = "Helmsmith puts its daemon in ~/.smithagents on \
                                 dev@build.example, unless this app's is there already, and \
                                 starts it there. The daemon listens on port 7443 on every address \
                                 there and keeps running after this app quits. This window's chat \
@@ -3798,7 +3794,7 @@ fn a_window_without_the_app_homes_lock_creates_and_asks_nothing(cx: &mut TestApp
     assert!(root.read_with(cx, |root, _| root.page_shown()));
     assert_eq!(
         label(cx, window, OPERATION_ERROR_ID),
-        "This window could not lock SmithAgents' folder on this computer, so it does not \
+        "This window could not lock Helmsmith's folder on this computer, so it does not \
          install, upgrade, reinstall or restart: another window could be changing the same \
          daemon."
     );
@@ -3880,7 +3876,7 @@ fn a_second_question_confirmed_under_a_closed_page_shows_the_page_on_its_steps(
 const LOG_NOTE: &str = "The daemon writes a secret's value it knows as [secret], except as the \
                         plugins guide's \"What masking cannot do\" says, and its log can name a \
                         secret's variable or command. This view also hides runs of 64 or more \
-                        hex digits, and SmithAgents keeps none of these lines.";
+                        hex digits, and Helmsmith keeps none of these lines.";
 
 /// A log of two lines, as the library hands it: one line it hid a run of
 /// hex digits in.

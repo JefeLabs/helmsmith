@@ -1316,7 +1316,7 @@ async fn a_pull_request_pushes_the_agents_branch_as_the_idea_branch() {
         "{body}"
     );
     assert!(!body.contains("@someone"), "{body}");
-    assert!(!body.contains("smithagents-feedback:"), "{body}");
+    assert!(!body.contains("helmsmith-feedback:"), "{body}");
 
     // The change was published.
     let published = fx.state.bus.subscribe(Some(seq)).unwrap().backlog;

@@ -33,7 +33,7 @@ use helmsmith_secrets_service::{
 use tempfile::TempDir;
 use tracing::Instrument;
 
-const HEADER: &str = "# Where SmithAgents finds secrets. Pointers only: never put a value here.";
+const HEADER: &str = "# Where Helmsmith finds secrets. Pointers only: never put a value here.";
 
 const GH_COMMAND: &str = "[[commands]]\nname = \"gh\"\nlabel = \"GitHub CLI\"\n";
 const GH_TOKEN: &str = "[[secrets]]\nkey = \"token\"\nlabel = \"GitHub sign-in\"\n\

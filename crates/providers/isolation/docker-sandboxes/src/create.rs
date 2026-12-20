@@ -629,7 +629,7 @@ pub async fn make_sandbox(
         return making.finish(making.run(None).await).await;
     };
     // A worktree agent's work comes back through sbx's address, which
-    // SmithAgents knows only on macOS and with a home folder: without it the
+    // Helmsmith knows only on macOS and with a home folder: without it the
     // agent could never deliver, so it is not made.
     let home = config.env.user_home();
     if upload_pack_command(config.system, file, &making.name, home).is_none() {

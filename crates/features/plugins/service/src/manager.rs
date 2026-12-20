@@ -521,7 +521,7 @@ pub(super) fn install_error(e: InstallError) -> ApiError {
             S::CONFLICT,
             "mise_missing",
             format!(
-                "mise is not installed, and SmithAgents has no mise for this kind of machine \
+                "mise is not installed, and Helmsmith has no mise for this kind of machine \
                  ({} {}); install it from {install_url}, then try again",
                 std::env::consts::OS,
                 std::env::consts::ARCH

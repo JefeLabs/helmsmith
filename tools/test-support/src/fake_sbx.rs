@@ -751,7 +751,7 @@ mod tests {
                 "-w",
                 folder.as_str(),
                 "-e",
-                "ANTHROPIC_API_KEY=sk-ant-api03-smithagents-stand-in",
+                "ANTHROPIC_API_KEY=sk-ant-api03-helmsmith-stand-in",
                 "-e",
                 "FAKE_CLAUDE_ARGS_FILE",
                 "-e",

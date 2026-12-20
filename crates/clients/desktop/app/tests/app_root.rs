@@ -2571,7 +2571,7 @@ fn a_newer_kind_is_listed_without_open_and_a_blank_name_shows_its_id(cx: &mut Te
 
     press(cx, window, "cmd-shift-o");
 
-    let newer_line = "Needs a newer SmithAgents";
+    let newer_line = "Needs a newer Helmsmith";
     assert_eq!(
         row_texts(cx, window, &WorkspaceId::parse(NEWER).unwrap()),
         ["build box", newer_line],
@@ -4042,7 +4042,7 @@ fn an_entry_of_a_newer_kind_can_be_renamed_and_removed(cx: &mut TestAppContext) 
     press(cx, window, "cmd-shift-o");
     assert_eq!(
         row_texts(cx, window, &newer),
-        ["build box", "Needs a newer SmithAgents"],
+        ["build box", "Needs a newer Helmsmith"],
         "no Open"
     );
     let key = row_keys_of(&root, cx, &home, &newer).remove(0);
@@ -6813,7 +6813,7 @@ fn the_card_follows_the_path_to_a_runtime_on_another_machine(cx: &mut TestAppCon
         ShellOptions {
             link_failure: Some(Rc::new(move || {
                 failing.get().then(|| LinkFailure::Stopped {
-                    message: "SmithAgents is not installed on build box.".into(),
+                    message: "Helmsmith is not installed on build box.".into(),
                     kind: LinkErrorKind::NotInstalled,
                 })
             })),
@@ -7015,7 +7015,7 @@ fn the_card_follows_the_path_to_a_runtime_on_another_machine(cx: &mut TestAppCon
         [
             LINE,
             "Not connected",
-            "SmithAgents is not installed on build box."
+            "Helmsmith is not installed on build box."
         ]
     );
 
@@ -7742,7 +7742,7 @@ fn the_open_popover_says_what_is_true_now(cx: &mut TestAppContext) {
         ShellOptions {
             link_failure: Some(Rc::new(move || {
                 failing.get().then(|| LinkFailure::Stopped {
-                    message: "SmithAgents is not installed on build box.".into(),
+                    message: "Helmsmith is not installed on build box.".into(),
                     kind: LinkErrorKind::NotInstalled,
                 })
             })),
@@ -7884,12 +7884,12 @@ fn the_open_popover_says_what_is_true_now(cx: &mut TestAppContext) {
         [
             LINE,
             "Not connected",
-            "SmithAgents is not installed on build box."
+            "Helmsmith is not installed on build box."
         ]
     );
     assert_eq!(
         description(cx).as_deref(),
-        Some("Not connected. SmithAgents is not installed on build box.")
+        Some("Not connected. Helmsmith is not installed on build box.")
     );
     assert!(line_has_focus(cx, window), "held open all along");
 
@@ -9022,7 +9022,7 @@ fn open_far_failing(
 fn a_runtime_renamed_while_its_link_fails_shows_its_new_name_where_it_is_a_label(
     cx: &mut TestAppContext,
 ) {
-    let not_installed = "SmithAgents is not installed on dev@build.example.";
+    let not_installed = "Helmsmith is not installed on dev@build.example.";
     let reconnecting = "Reconnecting to the daemon on dev@build.example…";
     // The link reconnects after a failure (a warning), or has stopped on
     // one (an error, the design's own case): the banner, the status bar and

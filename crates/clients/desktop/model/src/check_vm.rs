@@ -96,7 +96,7 @@ pub const SSH_STEP: &str = "Connect over SSH";
 pub const SSH_SECTION: &str = "SSH";
 pub const MACHINE_SECTION: &str = "The machine";
 pub const TOOLS_SECTION: &str = "Tools";
-pub const SMITHAGENTS_SECTION: &str = "SmithAgents there";
+pub const HELMSMITH_SECTION: &str = "Helmsmith there";
 pub const ONE_OPERATION_TEXT: &str = "Wait for the steps under way to end.";
 /// What a sentence that says "with Edit…" gains when the runtime is the one
 /// the shell shows (S28): how the runtime the app is connected to is
@@ -288,7 +288,7 @@ pub fn no_agent_program_text(name: &str) -> String {
     format!(
         "Neither Claude Code nor agy is installed on {name}, so agents cannot run there yet. Once the \
          daemon runs, install {installed} from Settings, Agent defaults (with mise), or install \
-         one by hand there, and sign in there. SmithAgents never signs in for you."
+         one by hand there, and sign in there. Helmsmith never signs in for you."
     )
 }
 
@@ -423,8 +423,8 @@ fn sections_of(
             lines: tools_lines(&lines),
         },
         CheckSectionVm {
-            title: SMITHAGENTS_SECTION,
-            lines: smithagents_lines(&lines, expected),
+            title: HELMSMITH_SECTION,
+            lines: helmsmith_lines(&lines, expected),
         },
     ]
 }
@@ -547,13 +547,13 @@ fn machine_lines(c: &Lines, bundles: &BundleRoots) -> Vec<CheckLineVm> {
 /// What the machine does with a user's processes at logout, as far as it was
 /// read: nothing is said of what was not.
 fn logout_line(machine: &Machine, os: &str) -> Option<CheckLineVm> {
-    const LEAVES_OUT: &str = "SmithAgents does not read whether that setting leaves your user out.";
+    const LEAVES_OUT: &str = "Helmsmith does not read whether that setting leaves your user out.";
     match machine.ends_processes_at_logout {
         Some(false) => Some(line(
             Severity::Fine,
             "This machine is not set to end users' processes at logout: the daemon started \
              inside the SSH session keeps running after that session ends, unless that machine \
-             names your user in a list of users to end (\"KillOnlyUsers\"), which SmithAgents \
+             names your user in a list of users to end (\"KillOnlyUsers\"), which Helmsmith \
              does not read."
                 .to_owned(),
         )),
@@ -562,7 +562,7 @@ fn logout_line(machine: &Machine, os: &str) -> Option<CheckLineVm> {
                 Severity::Fine,
                 format!(
                     "This machine is set to end users' processes at logout. Lingering is on, so \
-                     SmithAgents starts the daemon outside the SSH session where \"systemd-run \
+                     Helmsmith starts the daemon outside the SSH session where \"systemd-run \
                      --user\" works there, and it keeps running after the session ends. \
                      {LEAVES_OUT}"
                 ),
@@ -589,9 +589,9 @@ fn logout_line(machine: &Machine, os: &str) -> Option<CheckLineVm> {
                      stop when the SSH session that started it closes; the next connect starts \
                      it again. To keep it running, run \"loginctl enable-linger\" there once, as \
                      that user: on most machines it needs no administrator; where it is \
-                     refused, an administrator has to run it. From the next start, SmithAgents \
+                     refused, an administrator has to run it. From the next start, Helmsmith \
                      then starts the daemon outside the SSH session where \"systemd-run --user\" \
-                     works there. SmithAgents never runs it and never changes that setting \
+                     works there. Helmsmith never runs it and never changes that setting \
                      itself. {LEAVES_OUT}"
                 ),
             )),
@@ -599,7 +599,7 @@ fn logout_line(machine: &Machine, os: &str) -> Option<CheckLineVm> {
         None if os == "linux" && !machine.usable_timeout => Some(line(
             Severity::Fine,
             "Whether this machine ends a user's processes at logout was not checked: it has no \
-             \"timeout\" that takes \"-k\". Without one, SmithAgents starts the daemon inside \
+             \"timeout\" that takes \"-k\". Without one, Helmsmith starts the daemon inside \
              the SSH session, so where the machine ends a user's processes at logout, the \
              daemon stops when that session closes."
                 .to_owned(),
@@ -653,7 +653,7 @@ fn tools_lines(c: &Lines) -> Vec<CheckLineVm> {
     lines
 }
 
-fn smithagents_lines(c: &Lines, expected: &DaemonVersion) -> Vec<CheckLineVm> {
+fn helmsmith_lines(c: &Lines, expected: &DaemonVersion) -> Vec<CheckLineVm> {
     let report = &c.check.check;
     let running = report.running.as_ref();
     let mut lines = Vec::new();
@@ -667,7 +667,7 @@ fn smithagents_lines(c: &Lines, expected: &DaemonVersion) -> Vec<CheckLineVm> {
         DaemonFound::Missing => lines.push(line(
             Severity::Fine,
             format!(
-                "No SmithAgents daemon in {} yet; an install puts one there.",
+                "No Helmsmith daemon in {} yet; an install puts one there.",
                 c.ssh.home.as_str()
             ),
         )),

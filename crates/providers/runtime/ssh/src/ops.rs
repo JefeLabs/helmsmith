@@ -29,7 +29,7 @@ use super::ssh::{clean, ShellWord, Ssh};
 /// shims (`CommandFinder::default`), which the tools script is given as its two arguments.
 pub const FINDER_FIXED_DIRS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
 
-/// The mount table the scripts that test a folder there as SmithAgents' own read (MACHINE,
+/// The mount table the scripts that test a folder there as Helmsmith's own read (MACHINE,
 /// COPY and ACTIVATE take it as their last argument): the table of the shell `ssh` starts
 /// there, as the daemon there sees its folder.
 const MOUNT_TABLE: &str = "/proc/self/mountinfo";
@@ -636,9 +636,9 @@ pub fn parse_activate(stdout: &str, https_port: Option<u16>) -> Result<DaemonInf
 const NOT_OURS_FOLDERS: [&str; 4] = ["bin", "bin.new", "bin.old", "bin.part"];
 
 /// What a copy or an activation that refused to touch `folder` there (a
-/// `not_ours=` line: it is not SmithAgents' own, see [`COPY_SCRIPT`]) fails
+/// `not_ours=` line: it is not Helmsmith's own, see [`COPY_SCRIPT`]) fails
 /// with: CopyFailed with the line `the folder <folder> there is not a
-/// SmithAgents daemon's, and was left as it is`, which the app reads after
+/// Helmsmith daemon's, and was left as it is`, which the app reads after
 /// "Copying the daemon to <name> failed: ". A script cannot print it
 /// itself: a script holds no `'`. A name that is not one of
 /// [`NOT_OURS_FOLDERS`] is BadAnswer.
@@ -646,7 +646,7 @@ fn not_ours(folder: &str) -> RemoteError {
     match NOT_OURS_FOLDERS.iter().find(|name| **name == folder) {
         Some(name) => RemoteError::CopyFailed {
             last_line: format!(
-                "the folder {name} there is not a SmithAgents daemon's, and was left as it is"
+                "the folder {name} there is not a Helmsmith daemon's, and was left as it is"
             ),
         },
         None => RemoteError::BadAnswer("the folder left as it is has no known name".to_owned()),
@@ -1152,7 +1152,7 @@ mod tests {
         let folder = Path::new("/path/to/bundle");
         for name in ["bin", "bin.new", "bin.old", "bin.part"] {
             let line = format!(
-                "the folder {name} there is not a SmithAgents daemon's, and was left as it is"
+                "the folder {name} there is not a Helmsmith daemon's, and was left as it is"
             );
             let refused = RemoteError::CopyFailed { last_line: line };
             let copy = format!("Welcome\ncopied=0\nnot_ours={name}\n");

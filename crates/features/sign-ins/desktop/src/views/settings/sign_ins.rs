@@ -85,7 +85,7 @@ pub const ASSIGN_REMOTE_NOTE_ID: &str = "sign-ins-assign-remote-note";
 pub const ASSIGN_LABEL_HELP_ID: &str = "sign-ins-assign-label-help";
 pub const ASSIGN_FIELD_PROBLEM_ID: &str = "sign-ins-assign-field-problem";
 
-pub const SIGN_INS_INTRO: &str = "What this runtime's daemon is signed in to. SmithAgents keeps no credential: each sign-in is kept by the program it was made with, or found through a pointer in Secrets.";
+pub const SIGN_INS_INTRO: &str = "What this runtime's daemon is signed in to. Helmsmith keeps no credential: each sign-in is kept by the program it was made with, or found through a pointer in Secrets.";
 pub const CHECK_EVERY_LABEL: &str = "Check every";
 pub const INTERVAL_NOTE: &str =
     "Checks spend nothing: the daemon never runs an agent's turn to check.";

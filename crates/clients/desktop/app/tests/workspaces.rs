@@ -825,7 +825,7 @@ fn a_read_only_store_reads_the_whole_list_and_never_writes_it() {
     assert_eq!(notice.as_deref(), Some(LIST_READ_ONLY_TEXT));
     assert_eq!(
         LIST_READ_ONLY_TEXT,
-        "SmithAgents is already open on this computer. \
+        "Helmsmith is already open on this computer. \
          Changes to the list of Workspaces are not saved in this window."
     );
     assert!(store.is_read_only());
@@ -1424,7 +1424,7 @@ fn what_may_be_the_same_daemon_is_compared_loosely() {
         // A user name's case counts.
         ("Dev@build.example", None, "~/.smithagents"),
         // A folder's case counts, and `~/x` is not `/x`.
-        ("dev@build.example", None, "~/.SmithAgents"),
+        ("dev@build.example", None, "~/.Helmsmith"),
         ("dev@build.example", None, "/.smithagents"),
     ];
     for (destination, port, home) in other {

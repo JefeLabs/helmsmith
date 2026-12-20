@@ -1,6 +1,6 @@
 //! Background coalescing persistence worker for atomic file writes.
 //!
-//! Runs a single dedicated OS thread (`"smithagents-persist"`) so `write_all` +
+//! Runs a single dedicated OS thread (`"helmsmith-persist"`) so `write_all` +
 //! `sync_all` + atomic rename never blocks the GPUI main thread.
 //!
 //! With the `test-support` feature (tests only), a worker can be made
@@ -83,7 +83,7 @@ impl std::fmt::Debug for PersistenceWorker {
 }
 
 impl PersistenceWorker {
-    /// Starts the dedicated persistence thread (`"smithagents-persist"`).
+    /// Starts the dedicated persistence thread (`"helmsmith-persist"`).
     ///
     /// # Errors
     ///
@@ -92,7 +92,7 @@ impl PersistenceWorker {
         let queue = Arc::new((Mutex::new(PendingQueue::default()), Condvar::new()));
         let worker_queue = queue.clone();
         let thread = std::thread::Builder::new()
-            .name("smithagents-persist".into())
+            .name("helmsmith-persist".into())
             .spawn(move || worker_loop(&worker_queue))?;
         Ok(Self {
             queue,
@@ -247,7 +247,7 @@ impl PersistenceWorker {
         Either::Right(async move {
             let (done_tx, done_rx) = oneshot::channel::<bool>();
             let waiter = std::thread::Builder::new()
-                .name("smithagents-persist-flush".into())
+                .name("helmsmith-persist-flush".into())
                 .spawn(move || {
                     let deadline = Instant::now() + timeout;
                     let mut rx = rx;

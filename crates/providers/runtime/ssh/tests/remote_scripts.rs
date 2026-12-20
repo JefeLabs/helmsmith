@@ -1,6 +1,6 @@
 #![cfg(unix)]
 //! scratch folder. A login shell (`/bin/sh` unless a test names another)
-//! gets the exact remote command, `sh -c '<script>' smithagents <words>`,
+//! gets the exact remote command, `sh -c '<script>' helmsmith <words>`,
 //! with the environment cleared, then `HOME`, `SHELL` (a login shell that
 //! reads no profile), `PATH=<fake bin>:/usr/bin:/bin` and `LC_ALL=C`, as
 //! `fake-ssh` runs one. The `sh` on that `PATH` is the shell under test:
@@ -60,10 +60,7 @@ fn stdin_command(args: &[ShellWord]) -> String {
 }
 
 fn copy_command(args: &[ShellWord]) -> String {
-    let mut command = format!(
-        "sh -c {} smithagents",
-        quote(copy_unpack_command()).unwrap()
-    );
+    let mut command = format!("sh -c {} helmsmith", quote(copy_unpack_command()).unwrap());
     for arg in args {
         command.push(' ');
         command.push_str(&quote(arg.as_str()).unwrap());
@@ -1422,7 +1419,7 @@ const STAND_IN_LINE: &str = "helmsmithd 0.1.0 protocol 2";
 /// `<the folder above its own>/helmsmithd`, the daemon home's for
 /// `<home>/bin/helmsmithd`. Never `bin` itself: a `bin` holding
 /// anything but the daemon's program and its plugins is not
-/// SmithAgents' own, and no copy or activation touches it.
+/// Helmsmith's own, and no copy or activation touches it.
 const RECORDS: &str = "r=\"${0%/*/*}/helmsmithd\"";
 
 /// The first line of a fake `ps` that knows processes: `ps -p <pid> -o
@@ -2082,7 +2079,7 @@ fn the_daemon_gets_the_login_shells_path_and_nothing_else_it_prints() {
         for (login, expected) in [
             (
                 profile(
-                    "echo \"Welcome to the box\"\necho \"smithagents_path=/not/this/one\"\n\
+                    "echo \"Welcome to the box\"\necho \"helmsmith_path=/not/this/one\"\n\
                      echo \"noise\" >&2",
                 ),
                 profile_path.to_owned(),
@@ -2154,7 +2151,7 @@ fn the_daemon_is_started_outside_the_session_where_the_user_lingers() {
             );
             let systemd_run = m.path("bin").join("systemd-run");
             let login_probe = format!(
-                "-k 1 5 {} -lc echo; printf smithagents_path=; printenv PATH",
+                "-k 1 5 {} -lc echo; printf helmsmith_path=; printenv PATH",
                 m.path("login-sh").display()
             );
             assert_eq!(
@@ -2365,7 +2362,7 @@ fn a_question_that_hangs_or_no_usable_timeout_starts_the_daemon_as_before() {
                     assert!(took < limit, "{what}: {took:?}");
                     let check = "-k 1 3 true".to_owned();
                     let login_probe = format!(
-                        "-k 1 5 {} -lc echo; printf smithagents_path=; printenv PATH",
+                        "-k 1 5 {} -lc echo; printf helmsmith_path=; printenv PATH",
                         m.path("login-sh").display()
                     );
                     let question = format!("-k 1 3 busctl {}", m.linger_question());
@@ -2693,7 +2690,7 @@ fn mode(path: &Path) -> u32 {
 
 /// Marks the bundle in `folder` with `plugins/<name>`, so a test can
 /// tell which bundle is where: a file at its top level beside the
-/// daemon would make it a folder that is not SmithAgents' own.
+/// daemon would make it a folder that is not Helmsmith's own.
 fn mark(folder: &Path, name: &str) {
     std::fs::create_dir_all(folder.join("plugins")).unwrap();
     std::fs::write(folder.join("plugins").join(name), "").unwrap();
@@ -2737,7 +2734,7 @@ fn entries(stream: &[u8]) -> String {
 }
 
 /// `left/plugins/stuck/file`, in a folder no one may write in (0500),
-/// so that a copy cannot remove `left` (a folder that is SmithAgents'
+/// so that a copy cannot remove `left` (a folder that is Helmsmith's
 /// own, as an earlier copy leaves one), while `copy` runs: what it
 /// answered. The folder is made writable again before this returns,
 /// also when it panics, before the machine's scratch folder goes. None
@@ -3583,7 +3580,7 @@ fn contents(path: &Path) -> Vec<(PathBuf, String)> {
 fn left_as_it_is(folder: &str) -> RemoteError {
     RemoteError::CopyFailed {
         last_line: format!(
-            "the folder {folder} there is not a SmithAgents daemon's, and was left as it is"
+            "the folder {folder} there is not a Helmsmith daemon's, and was left as it is"
         ),
     }
 }
@@ -3599,7 +3596,7 @@ enum BinHolds {
     TheDaemonAndAnother,
     /// It is a link, to a folder holding the daemon's program.
     ALink,
-    /// Nothing: a folder that is SmithAgents' own.
+    /// Nothing: a folder that is Helmsmith's own.
     Nothing,
     /// `.hidden` alone (R4): a bin of hidden files is never read as empty.
     OnlyHidden,
@@ -3680,7 +3677,7 @@ impl BinHolds {
 const SIX_OTHERS: [&str; 6] = ["one", "two", "three", "four", "five", "six"];
 
 /// The error a copy stops at for a `bin` holding the daemon's program
-/// and `names` of `count` entries that are not SmithAgents' own.
+/// and `names` of `count` entries that are not Helmsmith's own.
 fn stray(names: &[&str], count: u64) -> RemoteError {
     RemoteError::StrayInBin {
         names: names.iter().map(|name| (*name).to_owned()).collect(),
@@ -3688,9 +3685,9 @@ fn stray(names: &[&str], count: u64) -> RemoteError {
     }
 }
 
-/// A `bin` in the daemon's folder that is not SmithAgents' own (the
+/// A `bin` in the daemon's folder that is not Helmsmith's own (the
 /// folder the owner chose keeps programs of their own in its `bin`, a
-/// hidden file is there, an entry has SmithAgents' name and another
+/// hidden file is there, an entry has Helmsmith's name and another
 /// kind, something is mounted in it, or the folder cannot be listed) is
 /// never touched (each script given the mount table, `$3` or `$4`, that
 /// a bound folder is listed in): the machine
@@ -3699,7 +3696,7 @@ fn stray(names: &[&str], count: u64) -> RemoteError {
 /// before it makes or removes anything, and an activation with a whole
 /// `bin.new` there refuses before it stops anything. Every file of that
 /// `bin` stays as it was, and the daemon that runs there runs on, with
-/// nothing started. An empty `bin` is SmithAgents' own (nothing is
+/// nothing started. An empty `bin` is Helmsmith's own (nothing is
 /// lost): installed over. So are the leftovers `bin.part`, `bin.new`
 /// and `bin.old`. Each shell on a thread of its own.
 #[test]
@@ -3858,7 +3855,7 @@ fn a_bin_that_holds(m: &Machine, holds: BinHolds) {
     let launched = m.launches(&home);
     let ours = holds == BinHolds::Nothing;
 
-    // What the machine check reads: what is not SmithAgents' own is
+    // What the machine check reads: what is not Helmsmith's own is
     // named only where `bin` is a real folder that could be listed.
     let (check, machine) = parse_machine(&m.run(MACHINE_SCRIPT, &[&typed, "", table])).unwrap();
     let reading = if ours {
@@ -4021,7 +4018,7 @@ fn a_bin_that_holds(m: &Machine, holds: BinHolds) {
     drop(child);
 }
 
-/// A leftover that is not SmithAgents' own: a `bin.part` or `bin.new`
+/// A leftover that is not Helmsmith's own: a `bin.part` or `bin.new`
 /// that is a link or holds a file of its own is not removed by a copy
 /// (nor is a copy sent where such a `bin.old` is, which the activation
 /// would refuse),
@@ -4122,7 +4119,7 @@ fn foreign_leftovers(m: &Machine) {
         assert_eq!(m.launches(&home), launched, "{what}");
         std::fs::remove_dir_all(left).unwrap();
     }
-    // No bin, and a bin.old that is not SmithAgents' own: it is not put
+    // No bin, and a bin.old that is not Helmsmith's own: it is not put
     // back in bin's place, and the activation refuses it.
     assert_eq!(m.run(STOP_SCRIPT, &[typed]), "stopped=1\n", "{shell}");
     std::fs::rename(&bin, &old).unwrap();
@@ -4439,7 +4436,7 @@ fn a_first_install_removes_no_bin_old_it_did_not_move() {
     }
 }
 
-/// The machine check names what a `bin` holds that is not SmithAgents'
+/// The machine check names what a `bin` holds that is not Helmsmith's
 /// own, after its last line until now (R6): whether the daemon's program
 /// is there, how many entries in all, and up to five names, one a line.
 /// A name that holds a line break is counted and not printed, whether
@@ -4582,7 +4579,7 @@ fn mount_table(at: &Path, points: &[String]) {
 }
 
 /// What is mounted at the daemon's `bin` or anywhere below it is never
-/// SmithAgents' own: the coordinator's real run had an upgrade remove a
+/// Helmsmith's own: the coordinator's real run had an upgrade remove a
 /// bound folder's files with `bin.old`. The machine check reads a `bin`
 /// holding the daemon's program and `plugins/x/`, given a stand-in mount
 /// table (its `$3`):
@@ -4757,7 +4754,7 @@ fn what_is_mounted_in_the_daemons_folder_is_never_ours() {
 /// A home with `bin` (the daemon's program and `plugins/`) and the
 /// leftovers a copy and an activation look at (`bin.part`, `bin.new`
 /// and `bin.old`, each holding the daemon's program), every one of
-/// them SmithAgents' own by kind; and the bundle's stream of
+/// them Helmsmith's own by kind; and the bundle's stream of
 /// [`Machine::bundle_stream`]. Each `<folder>/helmsmithd` is the
 /// shared stand-in, never started here.
 fn a_home_with_every_folder(m: &Machine, name: &str) -> (PathBuf, Vec<u8>) {
@@ -4777,7 +4774,7 @@ fn a_home_with_every_folder(m: &Machine, name: &str) -> (PathBuf, Vec<u8>) {
 /// never `df` or `stat`: one that is empty, one whose lines name only
 /// other trees (no `/` and nothing the folder lies in), one that cannot
 /// be read, and no backslash to write the path with (no `od` and no
-/// `awk`). Each reads not SmithAgents' own and `mounts=unknown`, and a
+/// `awk`). Each reads not Helmsmith's own and `mounts=unknown`, and a
 /// copy and an activation there change nothing. With `od` missing,
 /// `awk` gives the backslash: the table answers, both ways. A stand-in
 /// `df` that names one file system and mount point for every folder
@@ -5321,7 +5318,7 @@ fn machine_and_tools(shell: &'static str) {
     let mut bounded = vec![
         "-k 1 3 true".to_owned(),
         format!(
-            "-k 1 5 {} -lc echo; printf smithagents_path=; printenv PATH",
+            "-k 1 5 {} -lc echo; printf helmsmith_path=; printenv PATH",
             m.path("login-sh").display()
         ),
     ];
@@ -5331,7 +5328,7 @@ fn machine_and_tools(shell: &'static str) {
     assert_eq!(m.calls("timeout"), bounded, "{shell}");
     assert_eq!(
         unchanged(&|| m.run(OWN_CONNECTION_SCRIPT, &[])),
-        "smithagents_alone=1\n",
+        "helmsmith_alone=1\n",
         "{shell}"
     );
 
@@ -5790,13 +5787,13 @@ fn sentinel_framing_discards_motd_and_spoofed_headers() {
     let other_nonce = new_nonce();
     let raw = format!(
         "Welcome to remote host!\n\
-         smithagents_check=1\n\
+         helmsmith_check=1\n\
          os=Spoofed\n\
          BEGIN {other_nonce}\n\
          error=spoofed frame\n\
          END {other_nonce}\n\
          BEGIN {nonce}\n\
-         smithagents_check=1\n\
+         helmsmith_check=1\n\
          os=Linux\n\
          arch=x86_64\n\
          user_home=/home/test\n\
@@ -5812,7 +5809,7 @@ fn sentinel_framing_discards_motd_and_spoofed_headers() {
     assert_eq!(parsed.os, "linux");
     assert_eq!(parsed.arch, "x86_64");
 
-    let truncated = format!("BEGIN {nonce}\nsmithagents_check=1\n");
+    let truncated = format!("BEGIN {nonce}\nhelmsmith_check=1\n");
     assert!(extract_framed(&truncated, &nonce).is_err());
 }
 
@@ -5971,7 +5968,7 @@ fn each_version_is_bounded_by_timeout_else_perl_else_the_call() {
         let mut watched = vec![
             "-e exit 0".to_owned(),
             format!(
-                "-e {} 5 {} -lc echo; printf smithagents_path=; printenv PATH",
+                "-e {} 5 {} -lc echo; printf helmsmith_path=; printenv PATH",
                 PERL_WATCH,
                 m.path("login-sh").display()
             ),

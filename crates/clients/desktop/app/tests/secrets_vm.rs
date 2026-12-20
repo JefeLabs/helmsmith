@@ -51,7 +51,7 @@ fn the_section_s_texts_are_the_design_s_word_for_word() {
     for (text, design) in [
         (
             SECRETS_INTRO,
-            "SmithAgents keeps no secret. Each row is a pointer the daemon follows when the secret \
+            "Helmsmith keeps no secret. Each row is a pointer the daemon follows when the secret \
              is needed: a variable, a command, or a reference a provider resolves.",
         ),
         (CHECK_NOW_LABEL, "Check now"),

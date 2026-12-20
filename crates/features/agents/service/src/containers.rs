@@ -45,7 +45,7 @@ pub const FROM_BRANCH: &str =
 pub const NEEDS_REMOTE: &str = "A container delivers its work as a pull request, so the repository needs a remote. This one has none.";
 pub const REMOTE_NOT_HTTPS: &str = "A container pushes over HTTPS with a token. This repository's remote is not an https address; change the remote or use a worktree.";
 pub const SIGN_IN_NEEDS_TOKEN: &str = "Claude Code's sign-in on this runtime is kept in a folder or in the machine's own login, which a container cannot use. Give it a token: add CLAUDE_CODE_OAUTH_TOKEN to [agent_env] in secrets.toml (claude setup-token prints one).";
-pub const WORK_MISSING: &str = "The work of this agent's container is gone: its volume was removed outside SmithAgents. Close the agent.";
+pub const WORK_MISSING: &str = "The work of this agent's container is gone: its volume was removed outside Helmsmith. Close the agent.";
 pub const UNDELIVERED_WORK: &str = "This agent's container holds work that was not delivered. Deliver it first, or close it and discard the work.";
 pub const NEEDS_CONTAINER: &str = "Only an agent in a container delivers by a push.";
 pub const NOTHING_TO_DELIVER: &str = "This agent has no commits to deliver.";
@@ -1395,7 +1395,7 @@ mod tests {
         );
         assert_eq!(
             WORK_MISSING,
-            "The work of this agent's container is gone: its volume was removed outside SmithAgents. Close the agent."
+            "The work of this agent's container is gone: its volume was removed outside Helmsmith. Close the agent."
         );
         assert_eq!(
             UNDELIVERED_WORK,

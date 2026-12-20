@@ -1,6 +1,6 @@
 //! Command-line programs a built-in plugin depends on: finding them, checking
 //! their version, installing one through mise when the user asks (mise
-//! itself first, when none is found and SmithAgents has one for this kind
+//! itself first, when none is found and Helmsmith has one for this kind
 //! of machine), running one for the daemon's own code (with the secrets its
 //! declaration names), and running a secrets provider's.
 //!
@@ -28,7 +28,7 @@ use crate::secrets::{
 };
 
 /// Where mise's own installation is explained: the page `mise_missing`
-/// points to on a kind of machine SmithAgents has no mise for.
+/// points to on a kind of machine Helmsmith has no mise for.
 pub const MISE_INSTALL_URL: &str = "https://mise.jdx.dev";
 /// The longest `mise use` may run.
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -99,7 +99,7 @@ pub enum InstallError {
     /// No mise was found, and the installer has no release for this build's
     /// kind of machine.
     #[error(
-        "mise is not installed, and SmithAgents has no mise for this kind of machine ({} {}); see {install_url}",
+        "mise is not installed, and Helmsmith has no mise for this kind of machine ({} {}); see {install_url}",
         std::env::consts::OS,
         std::env::consts::ARCH
     )]
@@ -380,7 +380,7 @@ pub struct CommandFinder {
     overrides: BTreeMap<String, CommandOverride>,
     /// The commands found only through an override.
     never: BTreeSet<String>,
-    /// SmithAgents-private mise root (`<SMITHAGENTS_HOME>/mise`).
+    /// Helmsmith-private mise root (`<SMITHAGENTS_HOME>/mise`).
     mise_home: Option<PathBuf>,
     /// Never warns of a folder it skips (the warning names the folder).
     quiet: bool,
@@ -451,7 +451,7 @@ impl CommandFinder {
         self
     }
 
-    /// Configures a SmithAgents-private mise root at `<home>/mise` and adds
+    /// Configures a Helmsmith-private mise root at `<home>/mise` and adds
     /// `<home>/mise/data/shims` ahead of any user `shims` directory so `mise`
     /// installs never touch `~/.config/mise` or `~/.local/share/mise`.
     pub fn with_mise_home(mut self, home: PathBuf) -> CommandFinder {
@@ -472,7 +472,7 @@ impl CommandFinder {
         self
     }
 
-    /// The configured SmithAgents-private mise root (`<home>/mise`), if any.
+    /// The configured Helmsmith-private mise root (`<home>/mise`), if any.
     pub fn mise_home(&self) -> Option<&Path> {
         self.mise_home.as_deref()
     }

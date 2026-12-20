@@ -34,7 +34,7 @@
 /// hold: the one list that the bundle's reader ([`Bundle::read`] takes
 /// nothing else), the stream it is sent as ([`write_tar`]: every entry is
 /// one of them or under `plugins/`, which the copy counts) and the scripts'
-/// test of a folder that is SmithAgents' own (`ours!` in `scripts.rs`) all
+/// test of a folder that is Helmsmith's own (`ours!` in `scripts.rs`) all
 /// read.
 macro_rules! daemon_name {
     () => {

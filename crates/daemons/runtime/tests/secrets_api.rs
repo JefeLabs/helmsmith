@@ -81,7 +81,7 @@ const RESERVED_VARIABLE: &str =
 const TOO_MANY_VARIABLES: &str = "This daemon's agents are given at most 64 variables.";
 const NO_VARIABLE: &str = "no variable of that name";
 /// The first line of a `secrets.toml` the daemon makes.
-const HEADER: &str = "# Where SmithAgents finds secrets. Pointers only: never put a value here.";
+const HEADER: &str = "# Where Helmsmith finds secrets. Pointers only: never put a value here.";
 const BAD_REFERENCE: &str =
     "A reference is 1 to 1024 characters, holds no control character and does not begin with -.";
 const BAD_PROVIDER: &str = "A provider is named by its plugin id.";

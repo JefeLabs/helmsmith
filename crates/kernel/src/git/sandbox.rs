@@ -421,7 +421,7 @@ impl HostGit {
     /// Keeps `commit` (a full commit id) under
     /// `refs/sandboxes/<sandbox>/kept/<n>/<branch>`, `<n>` one more than the
     /// highest number kept for `branch` (1 for the first): `update-ref -m
-    /// "smithagents: a waiting commit kept" <ref> <commit> <the zero id>`,
+    /// "helmsmith: a waiting commit kept" <ref> <commit> <the zero id>`,
     /// which makes the ref only while there is none. Gives the ref.
     ///
     /// # Errors
@@ -463,7 +463,7 @@ impl HostGit {
         self.ran(&[
             "update-ref",
             "-m",
-            "smithagents: a waiting commit kept",
+            "helmsmith: a waiting commit kept",
             &reference,
             commit,
             &none,
@@ -658,7 +658,7 @@ impl HostGit {
     }
 
     /// Moves the local branch `branch` from `old` to `new`, both full commit
-    /// ids, and only while it is at `old`: `update-ref -m "smithagents: the
+    /// ids, and only while it is at `old`: `update-ref -m "helmsmith: the
     /// sandbox's commits" refs/heads/<branch> <new> <old>`. Not a
     /// fast-forward check: the old head stays in the branch's reflog.
     ///
@@ -676,7 +676,7 @@ impl HostGit {
         self.ran(&[
             "update-ref",
             "-m",
-            "smithagents: the sandbox's commits",
+            "helmsmith: the sandbox's commits",
             &reference,
             new,
             old,
@@ -2513,7 +2513,7 @@ mod tests {
             (
                 "update-ref",
                 format!(
-                    "[update-ref] [-m] [smithagents: the sandbox's commits] [refs/heads/main] [{head}] [{head}]"
+                    "[update-ref] [-m] [helmsmith: the sandbox's commits] [refs/heads/main] [{head}] [{head}]"
                 ),
             ),
             (

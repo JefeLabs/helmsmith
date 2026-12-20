@@ -60,13 +60,13 @@ pub const CLOSE_LABEL: &str = "Close";
 pub const CANCELLED_TEXT: &str = "Cancelled.";
 /// Over the run items of an app process that does not hold the app home's
 /// lock (S21).
-pub const RUNS_ELSEWHERE_TEXT: &str = "SmithAgents is already open on this computer. Install, \
+pub const RUNS_ELSEWHERE_TEXT: &str = "Helmsmith is already open on this computer. Install, \
                                        upgrade, reinstall and restart in the window opened first.";
 /// Over the run items of an app process that could not take the app home's
 /// lock for another reason than another process holding it (a file system
 /// without locks, a lock file that cannot be opened): it holds no lock
 /// either.
-pub const UNLOCKED_TEXT: &str = "This window could not lock SmithAgents' folder on this computer, \
+pub const UNLOCKED_TEXT: &str = "This window could not lock Helmsmith's folder on this computer, \
                                  so it does not install, upgrade, reinstall or restart: another \
                                  window could be changing the same daemon.";
 /// The Copy row's done text when this app's daemon was there already.
@@ -675,7 +675,7 @@ pub fn confirm_texts(
         InstallKind::Install => install_text(ssh),
         InstallKind::Upgrade if says_nothing_runs => install_text(ssh),
         InstallKind::Reinstall if says_nothing_runs => format!(
-            "SmithAgents puts its daemon in {} on {destination}, in place of any that is there, and \
+            "Helmsmith puts its daemon in {} on {destination}, in place of any that is there, and \
              starts it there.",
             ssh.home.as_str()
         ),
@@ -753,7 +753,7 @@ pub fn asked(kind: InstallKind, context: &QuestionContext) -> Asked {
 /// Install's own text: where the daemon is put, and that it starts there.
 fn install_text(ssh: &SshRuntime) -> String {
     format!(
-        "SmithAgents puts its daemon in {} on {}, unless this app's is there already, and starts \
+        "Helmsmith puts its daemon in {} on {}, unless this app's is there already, and starts \
          it there.",
         ssh.home.as_str(),
         ssh.destination.as_str()
@@ -818,7 +818,7 @@ pub const LOG_LABEL: &str = "Show daemon log";
 pub const LOG_NOTE_TEXT: &str = "The daemon writes a secret's value it knows as [secret], except \
                                  as the plugins guide's \"What masking cannot do\" says, and its \
                                  log can name a secret's variable or command. This view also \
-                                 hides runs of 64 or more hex digits, and SmithAgents keeps none \
+                                 hides runs of 64 or more hex digits, and Helmsmith keeps none \
                                  of these lines.";
 
 /// "Daemon log of build box".

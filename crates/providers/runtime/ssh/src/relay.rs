@@ -723,7 +723,7 @@ fn is_valid_loopback_host(raw: &str) -> bool {
 }
 
 fn is_loopback_or_app_origin(s: &str) -> bool {
-    if s == "smithagents://app" {
+    if s == "helmsmith://app" {
         return true;
     }
     let Some(rest) = s
@@ -1112,7 +1112,7 @@ mod tests {
     #[test]
     fn tcp_gate_allows_loopback_and_app_preflight_and_rejects_untrusted_origins() {
         for allowed in [
-            "smithagents://app",
+            "helmsmith://app",
             "http://localhost:5173",
             "https://127.0.0.1:4242",
             "http://[::1]:8080",
@@ -1159,7 +1159,7 @@ mod tests {
             TcpGate::CorsPreflightForbidden
         ));
 
-        let dup_origin = b"OPTIONS /v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: smithagents://app\r\nOrigin: https://evil.example\r\n\r\n";
+        let dup_origin = b"OPTIONS /v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: helmsmith://app\r\nOrigin: https://evil.example\r\n\r\n";
         assert!(matches!(
             classify_tcp_head(dup_origin, None),
             TcpGate::CorsPreflightForbidden

@@ -94,7 +94,7 @@ pub enum StepNote {
 /// where nothing can tell what is mounted (`CannotTellMounts`: the copy and
 /// the activation would refuse every folder there, the copy's own
 /// `bin.new` too, so it is said before 48 MB are copied), a `bin`
-/// in it that is not SmithAgents' own (`ForeignBin`, or `StrayInBin` naming
+/// in it that is not Helmsmith's own (`ForeignBin`, or `StrayInBin` naming
 /// what else it holds where it holds the daemon's program:
 /// [`super::Machine::bin_refusal`]; the copy and the activation would
 /// refuse it, so the run refuses before a byte is copied, and nothing is

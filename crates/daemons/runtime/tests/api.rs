@@ -3335,7 +3335,7 @@ async fn the_build_refuses_an_engine_that_is_not_ready_with_its_sentence() {
     let message = body["message"].as_str().unwrap_or_default().to_owned();
     assert_ne!(message, NOT_RUNNING, "the fallback sentence was shown");
     assert!(
-        message.contains("is older than SmithAgents needs (20.10 or later)."),
+        message.contains("is older than Helmsmith needs (20.10 or later)."),
         "{message}"
     );
     // The refusal leaves no build: the image is not `building`, and a second
@@ -6340,7 +6340,7 @@ async fn cors_allows_loopback_and_app_origins_and_excludes_evil_origin() {
         );
     }
 
-    for origin in ["smithagents://app", "http://localhost:5173"] {
+    for origin in ["helmsmith://app", "http://localhost:5173"] {
         let ok_req = Request::builder()
             .method(Method::GET)
             .uri("/v1/health")

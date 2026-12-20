@@ -2052,7 +2052,7 @@
             },
             "image": {
               "default": null,
-              "description": "The image a container runs; `None`: the one SmithAgents builds.",
+              "description": "The image a container runs; `None`: the one Helmsmith builds.",
               "type": [
                 "string",
                 "null"
@@ -4934,7 +4934,7 @@
         },
         "image": {
           "default": null,
-          "description": "The image a container runs; `None`: the one SmithAgents builds.",
+          "description": "The image a container runs; `None`: the one Helmsmith builds.",
           "type": [
             "string",
             "null"
@@ -16745,7 +16745,7 @@
             },
             "image": {
               "default": null,
-              "description": "The image a container runs; `None`: the one SmithAgents builds.",
+              "description": "The image a container runs; `None`: the one Helmsmith builds.",
               "type": [
                 "string",
                 "null"
@@ -20956,7 +20956,7 @@
             },
             {
               "const": "too_old",
-              "description": "Older than SmithAgents needs.",
+              "description": "Older than Helmsmith needs.",
               "type": "string"
             },
             {
@@ -22808,7 +22808,7 @@
         },
         {
           "const": "too_old",
-          "description": "Older than SmithAgents needs.",
+          "description": "Older than Helmsmith needs.",
           "type": "string"
         },
         {
@@ -22876,7 +22876,7 @@
             },
             {
               "const": "too_old",
-              "description": "Older than SmithAgents needs.",
+              "description": "Older than Helmsmith needs.",
               "type": "string"
             },
             {

@@ -1,4 +1,4 @@
-//! A temporary SmithAgents home that stops its daemon on drop, the stop
+//! A temporary Helmsmith home that stops its daemon on drop, the stop
 //! itself (which signals only a process that is that home's daemon), and a
 //! daemon started on this computer for a test.
 
@@ -24,7 +24,7 @@ const STOP_PATIENCE: Duration = Duration::from_secs(10);
 /// finished starting. Only an upper bound, for a busy machine.
 pub const READY_PATIENCE: Duration = Duration::from_secs(60);
 
-/// A unique temporary SmithAgents home. Dropping it, however the test ends,
+/// A unique temporary Helmsmith home. Dropping it, however the test ends,
 /// stops the daemon its lockfile names before the directory is deleted, one
 /// that is still starting (it holds the home's instance lock and has not
 /// yet written its lockfile) once it has, and then any other daemon of the

@@ -46,7 +46,7 @@ pub enum HostError {
     InvalidPort,
     #[error("serializing boot data failed: {0}")]
     Serialize(#[from] serde_json::Error),
-    #[error("page origin must be smithagents://app or http://localhost|127.0.0.1:<port>")]
+    #[error("page origin must be helmsmith://app or http://localhost|127.0.0.1:<port>")]
     InvalidOrigin,
     #[error("token and agent id must not be empty")]
     EmptyBootValue,
@@ -54,7 +54,7 @@ pub enum HostError {
     Engine(String),
 }
 
-/// Real-time daemon events delivered to an open chat tab (`window.__smithagentsOnEvent`).
+/// Real-time daemon events delivered to an open chat tab (`window.__helmsmithOnEvent`).
 // Made from one daemon event at a time, and the app's queue boxes it: the size
 // of `AgentUpdated` costs a copy per event.
 #[allow(clippy::large_enum_variant)]
@@ -208,7 +208,7 @@ impl PageBoot {
         &self.redacted_script
     }
 
-    /// Builds the Content-Security-Policy header value for `smithagents://app`.
+    /// Builds the Content-Security-Policy header value for `helmsmith://app`.
     /// Under `ipc_mode` (`window.__SMITH_BRIDGE__`), `connect-src 'none'`; under
     /// interim direct-HTTP mode, pinned strictly to `http://127.0.0.1:<daemon_port>`.
     pub fn content_security_policy(&self, script_sha256: &str, ipc_mode: bool) -> String {
@@ -264,7 +264,7 @@ fn script(theme: &str, base_url: &str, token: &str, agent_id: &str) -> Result<St
 }
 
 /// Validates a page origin and returns `scheme://host[:port]`. Only the product
-/// origin `smithagents://app` and the dev origins `http://localhost:<port>` and
+/// origin `helmsmith://app` and the dev origins `http://localhost:<port>` and
 /// `http://127.0.0.1:<port>` are accepted, with no credentials, query or fragment.
 /// [`page_boot`] applies the same check; a shell calls this to report a bad
 /// configured origin at startup rather than at the first open.
@@ -277,7 +277,7 @@ pub fn validated_origin(origin: &str) -> Result<String, HostError> {
         && matches!(u.path(), "" | "/");
     let ok = clean
         && match (u.scheme(), u.host_str(), u.port()) {
-            ("smithagents", Some("app"), None) => true,
+            ("helmsmith", Some("app"), None) => true,
             ("http", Some("localhost" | "127.0.0.1"), Some(p)) => p != 0,
             _ => false,
         };
@@ -291,7 +291,7 @@ pub fn validated_origin(origin: &str) -> Result<String, HostError> {
     })
 }
 
-/// Builds the boot data for one tab. `page_origin` must be `smithagents://app`
+/// Builds the boot data for one tab. `page_origin` must be `helmsmith://app`
 /// (product) or `http://localhost:<port>` / `http://127.0.0.1:<port>` (dev), else
 /// `InvalidOrigin`. Port 0 and an empty token or agent id are rejected. The
 /// returned script must be run through an embedder API at document start, because
@@ -325,20 +325,20 @@ pub fn page_boot(
 }
 
 /// Script for live theme pushes: updates `window.__SMITH_THEME__` and notifies the
-/// page if it registered `window.__smithagentsApplyTheme`.
+/// page if it registered `window.__helmsmithApplyTheme`.
 pub fn theme_update_script(state: &ThemeState) -> String {
     // ThemeState is plain strings and numbers; serialization cannot fail.
     let json = script_json(state).unwrap_or_else(|_| "null".into());
     format!(
-        "window.__SMITH_THEME__={json};if(window.__smithagentsApplyTheme){{window.__smithagentsApplyTheme(window.__SMITH_THEME__);}}"
+        "window.__SMITH_THEME__={json};if(window.__helmsmithApplyTheme){{window.__helmsmithApplyTheme(window.__SMITH_THEME__);}}"
     )
 }
 
 /// Script for pushing a daemon event to an open chat tab: notifies the page if
-/// it registered `window.__smithagentsOnEvent`.
+/// it registered `window.__helmsmithOnEvent`.
 pub fn event_push_script(event: &TabEvent) -> String {
     let json = script_json(event).unwrap_or_else(|_| "null".into());
-    format!("if(window.__smithagentsOnEvent){{window.__smithagentsOnEvent({json});}}")
+    format!("if(window.__helmsmithOnEvent){{window.__helmsmithOnEvent({json});}}")
 }
 
 /// True only for same-document navigation of the app page (query and fragment may

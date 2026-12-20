@@ -1268,7 +1268,7 @@ fn each_sign_out_says_what_it_ends() {
     );
     // A plugin's command, shown.
     let github = &sign_ins_overview().sign_ins[2];
-    let after = &["That signs out every program of yours that uses GitHub CLI there, not only SmithAgents. Then Check now."];
+    let after = &["That signs out every program of yours that uses GitHub CLI there, not only Helmsmith. Then Check now."];
     assert_eq!(
         sign_out_vm(github, &here),
         Some(SignOutVm::Steps(steps_vm(

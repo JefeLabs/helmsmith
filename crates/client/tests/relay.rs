@@ -412,7 +412,7 @@ async fn a_web_views_preflight_and_request_pass_through_the_relay_over_https() {
     let relay = Relay::start().await.unwrap();
     relay.set_token(Some(info.token.clone()));
     relay.set_upstream(Some(https_of(&info)));
-    let origin = "Origin: smithagents://app\r\n";
+    let origin = "Origin: helmsmith://app\r\n";
 
     let preflight = format!(
         "OPTIONS /v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\n{origin}\
@@ -423,7 +423,7 @@ async fn a_web_views_preflight_and_request_pass_through_the_relay_over_https() {
     let (status, headers, _) = read_response(&mut first).await;
     assert_eq!(status, 200, "{headers:?}");
     for wanted in [
-        "access-control-allow-origin: smithagents://app",
+        "access-control-allow-origin: helmsmith://app",
         "connection: close",
     ] {
         assert!(headers.iter().any(|h| h == wanted), "{wanted}: {headers:?}");
@@ -447,7 +447,7 @@ async fn a_web_views_preflight_and_request_pass_through_the_relay_over_https() {
     assert!(
         headers
             .iter()
-            .any(|h| h == "access-control-allow-origin: smithagents://app"),
+            .any(|h| h == "access-control-allow-origin: helmsmith://app"),
         "{headers:?}"
     );
     let health: serde_json::Value = serde_json::from_str(&body).unwrap();

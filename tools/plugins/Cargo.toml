@@ -12,7 +12,7 @@ workspace = true
 name = "helmsmith_plugins_tool"
 
 [[bin]]
-name = "smithagents-plugins"
+name = "helmsmith-plugins"
 path = "src/main.rs"
 
 [dependencies]

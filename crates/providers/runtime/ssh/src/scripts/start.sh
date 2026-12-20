@@ -178,19 +178,19 @@ p=
 if [ -n "$SHELL" ]; then
     case "${SHELL##*/}" in
         csh|tcsh)
-            p="$(printf 'echo ""\nprintf "smithagents_path="\nprintenv PATH\n' \
+            p="$(printf 'echo ""\nprintf "helmsmith_path="\nprintenv PATH\n' \
                 | run_login_probe "$SHELL" -l 2>/dev/null \
-                | sed -n 's/^smithagents_path=//p' | tail -n 1)"
+                | sed -n 's/^helmsmith_path=//p' | tail -n 1)"
             ;;
         fish)
-            p="$(run_login_probe "$SHELL" -l -c 'echo ""; printf "smithagents_path="; printenv PATH' \
+            p="$(run_login_probe "$SHELL" -l -c 'echo ""; printf "helmsmith_path="; printenv PATH' \
                 </dev/null 2>/dev/null \
-                | sed -n 's/^smithagents_path=//p' | tail -n 1)"
+                | sed -n 's/^helmsmith_path=//p' | tail -n 1)"
             ;;
         *)
-            p="$(run_login_probe "$SHELL" -lc 'echo; printf smithagents_path=; printenv PATH' \
+            p="$(run_login_probe "$SHELL" -lc 'echo; printf helmsmith_path=; printenv PATH' \
                 </dev/null 2>/dev/null \
-                | sed -n 's/^smithagents_path=//p' | tail -n 1)"
+                | sed -n 's/^helmsmith_path=//p' | tail -n 1)"
             ;;
     esac
 fi

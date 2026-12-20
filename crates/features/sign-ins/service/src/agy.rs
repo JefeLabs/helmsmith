@@ -103,7 +103,7 @@ mod tests {
 
     const GONE: &str = "the sign-in assigned to agy cannot be found in Secrets, so its agents wait. Check that the secrets file can be read, assign one again in Sign-ins, or choose the machine's own sign-in there.";
     const NOT_ASSIGNED: &str = "Not assigned: the agents use the agy sign-in of the machine the daemon runs on, which every daemon there without a sign-in of its own shares.";
-    const OWN_FOLDER: &str = "This agy does not take --gemini_dir, which SmithAgents needs to run agy in a folder of its own rather than in yours. Use a version of agy that takes it on this runtime, then Check again in Settings, Agent defaults.";
+    const OWN_FOLDER: &str = "This agy does not take --gemini_dir, which Helmsmith needs to run agy in a folder of its own rather than in yours. Use a version of agy that takes it on this runtime, then Check again in Settings, Agent defaults.";
 
     fn at() -> DateTime<Utc> {
         DateTime::parse_from_rfc3339("2026-12-13T10:00:00Z")

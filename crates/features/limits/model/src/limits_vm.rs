@@ -857,7 +857,7 @@ pub fn hold_reason(hold: &Hold, now: DateTime<Utc>, zone: &dyn LocalZone) -> Str
         } => {
             let place = match repo_id {
                 Some(_) => "where this repository is",
-                None => "where SmithAgents keeps its data",
+                None => "where Helmsmith keeps its data",
             };
             format!(
                 "Waiting: {} of disk space is free {place}. The limit is {}.",

@@ -50,7 +50,7 @@ for (const [input, want] of [[NaN, "1"], [Infinity, "1"], [99, "1.5"], [0.1, "0.
 // e
 r = run({ host: st({ theme: "smith-dark" }), media: "dark" });
 assert.equal(r.attrs["data-theme"], "smith-dark");
-r.window.__smithagentsApplyTheme(st({ theme: "smith-light", font: "mono", text_scale: 1.25 }));
+r.window.__helmsmithApplyTheme(st({ theme: "smith-light", font: "mono", text_scale: 1.25 }));
 assert.equal(r.attrs["data-theme"], "smith-light");
 assert.equal(r.attrs["data-font"], "mono");
 assert.equal(r.props["--text-scale"], "1.25");
@@ -59,10 +59,10 @@ assert.equal(r.style.colorScheme, "light");
 for (const bad of ["garbage", 42, null, [1]]) {
   r = run({ host: bad, media: "dark" });
   assert.equal(r.attrs["data-theme"], "smith-dark");
-  r.window.__smithagentsApplyTheme(bad);
+  r.window.__helmsmithApplyTheme(bad);
 }
 // g
 r = run({});
 assert.equal(r.attrs["data-theme"], "smith-dark");
-r.window.__smithagentsApplyTheme(undefined);
+r.window.__helmsmithApplyTheme(undefined);
 console.log("bootstrap checks passed");

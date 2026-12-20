@@ -432,7 +432,7 @@ run_claude() {
         case $value in
           ''|*/*) echo "fake-sbx: a value reached exec" >&2; exit 3 ;;
         esac
-        if [ "$value" != sk-ant-api03-smithagents-stand-in ] && [ ! -e "$dir/secrets/$name/custom/$value" ]; then
+        if [ "$value" != sk-ant-api03-helmsmith-stand-in ] && [ ! -e "$dir/secrets/$name/custom/$value" ]; then
           echo "fake-sbx: a value reached exec" >&2
           exit 3
         fi

@@ -338,9 +338,9 @@ fn a_refused_permission_shows_its_sentence_and_add_files_still_works(cx: &mut Te
     // Ruling: macOS reports the permission as missing until the app restarts.
     assert_eq!(
         PERMISSION_TEXT,
-        "SmithAgents needs Screen Recording permission to capture its window. Allow it in \
+        "Helmsmith needs Screen Recording permission to capture its window. Allow it in \
          System Settings → Privacy & Security → Screen Recording, then quit and reopen \
-         SmithAgents."
+         Helmsmith."
     );
     let setup = FeedbackSetup::new();
     setup.capturer.set(Err(CaptureError::PermissionDenied));

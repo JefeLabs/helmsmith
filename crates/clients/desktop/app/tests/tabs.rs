@@ -28,7 +28,7 @@ const PORT: u16 = 4123;
 const TOKEN: &str = "tok-SECRET-first-4123";
 const NEW_PORT: u16 = 4999;
 const NEW_TOKEN: &str = "tok-SECRET-second-4999";
-const ORIGIN: &str = "smithagents://app";
+const ORIGIN: &str = "helmsmith://app";
 
 fn manager() -> TabManager<RecordingHost> {
     TabManager::new(
@@ -109,7 +109,7 @@ fn opening_a_tab_opens_then_shows_it_with_the_current_theme_and_connection() {
     assert_eq!(calls[1], HostCall::Show(id));
     assert_eq!(m.shown(), Some(mercury.id));
 
-    assert_eq!(boot.page_url(), "smithagents://app/index.html");
+    assert_eq!(boot.page_url(), "helmsmith://app/index.html");
     assert!(!boot.page_url().contains(TOKEN));
     assert!(
         boot.host_script().contains(&json(&light)),
@@ -546,7 +546,7 @@ fn the_dev_origin_is_used_for_the_page_url() {
 
 #[test]
 fn a_debug_build_takes_the_page_origin_from_the_environment_value() {
-    assert_eq!(DEFAULT_PAGE_ORIGIN, "smithagents://app");
+    assert_eq!(DEFAULT_PAGE_ORIGIN, "helmsmith://app");
     let dev = |value| page_origin_from(value, true);
     assert_eq!(dev(None), DEFAULT_PAGE_ORIGIN);
     assert_eq!(dev(Some("")), DEFAULT_PAGE_ORIGIN);

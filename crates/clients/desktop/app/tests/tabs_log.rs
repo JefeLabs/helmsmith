@@ -26,7 +26,7 @@ const PORT: u16 = 4123;
 const TOKEN: &str = "tok-SECRET-first-4123";
 const NEW_PORT: u16 = 4999;
 const NEW_TOKEN: &str = "tok-SECRET-second-4999";
-const ORIGIN: &str = "smithagents://app";
+const ORIGIN: &str = "helmsmith://app";
 
 /// [`TOKEN`] as the manager takes it.
 static FIRST: std::sync::LazyLock<DaemonToken> = std::sync::LazyLock::new(|| TOKEN.into());
@@ -118,7 +118,7 @@ fn the_placeholder_host_logs_the_page_and_the_redacted_script_never_the_token() 
 
     let log = captured.text();
     assert!(
-        log.contains("smithagents://app/index.html"),
+        log.contains("helmsmith://app/index.html"),
         "the page url is logged:\n{log}"
     );
     assert!(log.contains("REDACTED"), "the redacted script is logged");

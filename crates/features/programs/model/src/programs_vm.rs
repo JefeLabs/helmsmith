@@ -56,7 +56,7 @@ pub const AGY_DEFAULT_MODEL: &str = "gemini-4-carbon-medium";
 pub const AGY_MODEL_NOTE: &str =
     "agy's model names carry their effort, as gemini-4-carbon-medium does.";
 /// The last of agy's lines in its block.
-pub const AGY_OWN_FOLDER_TEXT: &str = "SmithAgents runs agy in a folder of its own, so agents run by agy do not use your MCP servers, plugins or hooks.";
+pub const AGY_OWN_FOLDER_TEXT: &str = "Helmsmith runs agy in a folder of its own, so agents run by agy do not use your MCP servers, plugins or hooks.";
 /// The accessible label of New agent's chooser, the menu button beside it.
 pub const NEW_AGENT_PROGRAM_LABEL: &str = "Choose the program and repository for a new agent";
 /// The caption of an intent's Program menu.
@@ -152,13 +152,13 @@ pub fn status_line(entry: &ProgramStatus, place: &Where) -> Option<StatusLineVm>
         }),
         ProgramState::TooOld => match (&entry.version, &entry.minimum) {
             (Some(version), Some(minimum)) => Some(plain(format!(
-                "Version {version} is older than {minimum}, the oldest SmithAgents works with. Update it, then Check again."
+                "Version {version} is older than {minimum}, the oldest Helmsmith works with. Update it, then Check again."
             ))),
             _ => entry.message.clone().map(plain),
         },
         ProgramState::Unsupported => Some(plain(entry.message.clone().unwrap_or_else(|| {
             format!(
-                "This version of SmithAgents cannot run {} yet.",
+                "This version of Helmsmith cannot run {} yet.",
                 entry.name
             )
         }))),

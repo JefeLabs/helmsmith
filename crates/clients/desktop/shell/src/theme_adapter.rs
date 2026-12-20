@@ -346,7 +346,7 @@ pub fn theme_set_json(set: &ThemeSet) -> Result<String, serde_json::Error> {
         })
         .collect::<Result<Vec<_>, serde_json::Error>>()?;
     serde_json::to_string_pretty(&SetJson {
-        name: "SmithAgents",
+        name: "Helmsmith",
         themes,
     })
 }

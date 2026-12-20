@@ -197,7 +197,7 @@ impl FakeSsh {
 /// beside it that nothing makes, and its own arguments. The wrapper writes the
 /// arguments of each run but `--version` to `daemon.args` in the
 /// daemon home (beside `bin`, never in it: a `bin` holding anything but the
-/// daemon's program and its plugins is not SmithAgents' own, and no install
+/// daemon's program and its plugins is not Helmsmith's own, and no install
 /// touches it), one per line, its `PATH` to `daemon.path`, and a line
 /// to `daemon.launches`.
 ///
@@ -1153,7 +1153,7 @@ pub fn check_report(daemon: DaemonFound, running: Option<DaemonInfo>) -> CheckRe
 /// [`check_report`], which gives this computer's kind) with `daemon` in the
 /// home and `running` the lockfile of the one running there: tar, a home
 /// that is there and can be written, its `bin` none where no daemon is and
-/// SmithAgents' own where one is, what is mounted in the home known, 50 GB
+/// Helmsmith's own where one is, what is mounted in the home known, 50 GB
 /// free, a usable `timeout`, no reading of logind's, git and Claude Code
 /// found with their versions, the tools' call and the connection of its own
 /// fine.

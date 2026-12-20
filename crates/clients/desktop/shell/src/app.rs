@@ -170,7 +170,7 @@ pub fn init_root(features: Features, cx: &mut App) {
 /// app exists, as the main window's root view is built, and the root owns
 /// the engine. The engine's [`CenterTabHost::shutdown`] runs once, when the
 /// window closes or the app quits, after the shell has closed its tabs.
-/// Pages load from `smithagents://app`; a debug build loads them from
+/// Pages load from `helmsmith://app`; a debug build loads them from
 /// `HELMSMITH_WEB_ORIGIN` when set (the Vite dev server,
 /// `http://localhost:5173`).
 ///
@@ -333,13 +333,13 @@ fn quit_on_termination_signals(cx: &mut App) {
     let mut signals = match Signals::new([SIGTERM, SIGINT]) {
         Ok(signals) => signals,
         Err(e) => {
-            eprintln!("smithagents: cannot watch termination signals: {e}");
+            eprintln!("helmsmith: cannot watch termination signals: {e}");
             return;
         }
     };
     let (tx, rx) = oneshot::channel::<i32>();
     let watcher = std::thread::Builder::new()
-        .name("smithagents-signals".into())
+        .name("helmsmith-signals".into())
         .spawn(move || {
             let mut pending = signals.forever();
             if let Some(signal) = pending.next() {
@@ -348,17 +348,17 @@ fn quit_on_termination_signals(cx: &mut App) {
             }
             if let Some(signal) = pending.next() {
                 if let Err(e) = emulate_default_handler(signal) {
-                    eprintln!("smithagents: cannot terminate on signal {signal}: {e}");
+                    eprintln!("helmsmith: cannot terminate on signal {signal}: {e}");
                 }
             }
         });
     if let Err(e) = watcher {
-        eprintln!("smithagents: cannot start the signal watcher: {e}");
+        eprintln!("helmsmith: cannot start the signal watcher: {e}");
         return;
     }
     cx.spawn(async move |cx| {
         if let Ok(signal) = rx.await {
-            eprintln!("smithagents: received signal {signal}, quitting");
+            eprintln!("helmsmith: received signal {signal}, quitting");
             cx.update(shell::quit_app);
         }
     })

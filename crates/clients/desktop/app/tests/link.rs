@@ -1570,14 +1570,14 @@ async fn final_failures_stop_the_link_and_transient_ones_retry() {
         (
             Ok(check_report(DaemonFound::Missing, None)),
             None,
-            "SmithAgents is not installed on build box.".into(),
+            "Helmsmith is not installed on build box.".into(),
             LinkErrorKind::NotInstalled,
             vec![Asked::Check],
         ),
         (
             Ok(check_report(DaemonFound::Unusable, None)),
             None,
-            "The SmithAgents daemon on build box cannot be used by this app.".into(),
+            "The Helmsmith daemon on build box cannot be used by this app.".into(),
             LinkErrorKind::NotInstalled,
             vec![Asked::Check],
         ),
@@ -1585,7 +1585,7 @@ async fn final_failures_stop_the_link_and_transient_ones_retry() {
             Ok(check_report(DaemonFound::Found(older.clone()), None)),
             None,
             format!(
-                "build box runs an older SmithAgents daemon ({VERSION}, protocol {}; this app \
+                "build box runs an older Helmsmith daemon ({VERSION}, protocol {}; this app \
                  needs {VERSION}, protocol {PROTOCOL}).",
                 PROTOCOL - 1
             ),
@@ -1602,7 +1602,7 @@ async fn final_failures_stop_the_link_and_transient_ones_retry() {
         (
             Err(RemoteError::NoCheck),
             None,
-            "dev@build.example answered, but SmithAgents could not run its check there. It \
+            "dev@build.example answered, but Helmsmith could not run its check there. It \
              needs a POSIX sh on that machine."
                 .into(),
             LinkErrorKind::StartFailed,
@@ -2090,7 +2090,7 @@ async fn a_stopped_link_keeps_its_relay_port_and_holds_nothing_else() {
         assert_eq!(
             link.last_failure(),
             Some(LinkFailure::Stopped {
-                message: "SmithAgents is not installed on build box.".into(),
+                message: "Helmsmith is not installed on build box.".into(),
                 kind: LinkErrorKind::NotInstalled
             })
         );

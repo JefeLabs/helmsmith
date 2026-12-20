@@ -725,9 +725,9 @@ fn strip_front_matter(md: &str) -> &str {
     md
 }
 
-/// `<!-- smithagents-feedback:<uuid> -->`.
+/// `<!-- helmsmith-feedback:<uuid> -->`.
 pub fn marker(id: SubmissionId) -> String {
-    format!("<!-- smithagents-feedback:{id} -->")
+    format!("<!-- helmsmith-feedback:{id} -->")
 }
 
 /// The text under a "Not done" heading, cleaned, at most 500 characters.

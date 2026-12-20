@@ -11,7 +11,7 @@
 //! options before `--` (and not that one, which would clear its own `-L`);
 //! `ssh -G` has `-p` alone. The destination is a checked [`Destination`],
 //! which never starts with `-`, and is one argument after `--`. A remote
-//! command is `sh -c '<script>' smithagents <arguments>`: the script is a
+//! command is `sh -c '<script>' helmsmith <arguments>`: the script is a
 //! fixed text of this crate checked once ([`Script`]) and each argument one
 //! checked word ([`ShellWord`]) in single quotes, so the owner's login shell
 //! and then `sh` read no value as anything but itself.
@@ -176,10 +176,10 @@ pub(super) fn stdin_command(args: &[ShellWord]) -> String {
     command
 }
 
-/// `sh -c '<raw_script>' smithagents <args, each quoted>`.
+/// `sh -c '<raw_script>' helmsmith <args, each quoted>`.
 fn raw_command(raw_script: &str, args: &[ShellWord]) -> Result<String, InvalidRemote> {
     let script = ShellWord::new(raw_script)?;
-    let mut command = format!("sh -c {} smithagents", in_quotes(&script.0));
+    let mut command = format!("sh -c {} helmsmith", in_quotes(&script.0));
     for arg in args {
         command.push(' ');
         command.push_str(&in_quotes(&arg.0));
@@ -242,7 +242,7 @@ impl Ssh {
         args
     }
 
-    /// Runs `sh -c '<script>' smithagents <args quoted>` there, with the
+    /// Runs `sh -c '<script>' helmsmith <args quoted>` there, with the
     /// arguments of [`Ssh::args`] (the owner's forwardings cleared), giving
     /// up after `limit` (the call's process group is killed): SshTimedOut.
     /// Exit 255 or an end by a signal: SshFailed with stderr's last line; a
@@ -257,7 +257,7 @@ impl Ssh {
         args: &[ShellWord],
         limit: Duration,
     ) -> Result<SshOutput, RemoteError> {
-        let mut command = format!("sh -c {} smithagents", in_quotes(script.0));
+        let mut command = format!("sh -c {} helmsmith", in_quotes(script.0));
         for arg in args {
             command.push(' ');
             command.push_str(&in_quotes(&arg.0));
@@ -316,7 +316,7 @@ impl Ssh {
         args: &[ShellWord],
         limit: Duration,
     ) -> Result<SshOutput, RemoteError> {
-        let mut command = format!("sh -c {} smithagents", in_quotes(script.0));
+        let mut command = format!("sh -c {} helmsmith", in_quotes(script.0));
         for arg in args {
             command.push(' ');
             command.push_str(&in_quotes(&arg.0));
@@ -325,7 +325,7 @@ impl Ssh {
         self.call(args, limit).await?.output()
     }
 
-    /// Runs `sh -c '<raw_script>' smithagents <args quoted>` with `input` streamed over stdin.
+    /// Runs `sh -c '<raw_script>' helmsmith <args quoted>` with `input` streamed over stdin.
     pub async fn run_with_input_command(
         &self,
         raw_script: &str,
@@ -1428,7 +1428,7 @@ mod socket {
         }
     }
 
-    /// `smithagents-` and 16 hex digits that no other process can foresee
+    /// `helmsmith-` and 16 hex digits that no other process can foresee
     /// (the standard library's random hash keys).
     pub(super) fn fresh_name() -> String {
         use std::hash::{BuildHasher, Hasher};
@@ -1436,7 +1436,7 @@ mod socket {
         static MADE: AtomicU64 = AtomicU64::new(0);
         let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
         hasher.write_u64(MADE.fetch_add(1, Ordering::Relaxed));
-        format!("smithagents-{:016x}", hasher.finish())
+        format!("helmsmith-{:016x}", hasher.finish())
     }
 
     /// Whether ssh reads this socket path as it is, and the system can bind
@@ -1487,19 +1487,16 @@ mod tests {
             .collect();
         assert_eq!(
             raw_command("echo \"$1\"", &words).unwrap(),
-            "sh -c 'echo \"$1\"' smithagents 'a b' '$(x)' ''"
+            "sh -c 'echo \"$1\"' helmsmith 'a b' '$(x)' ''"
         );
-        assert_eq!(
-            raw_command("true", &[]).unwrap(),
-            "sh -c 'true' smithagents"
-        );
+        assert_eq!(raw_command("true", &[]).unwrap(), "sh -c 'true' helmsmith");
         assert_eq!(stdin_command(&words), "sh -s -- 'a b' '$(x)' ''");
         assert_eq!(stdin_command(&[]), "sh -s --");
         // A port is its digits.
         let ports = [ShellWord::from(7443u16), ShellWord::from(0u16)];
         assert_eq!(
             raw_command("echo \"$1\"", &ports).unwrap(),
-            "sh -c 'echo \"$1\"' smithagents '7443' '0'"
+            "sh -c 'echo \"$1\"' helmsmith '7443' '0'"
         );
         assert!(Script::new("echo 'x'").is_err() && Script::new("printf \"%s\\n\" x").is_err());
         assert!(raw_command("echo 'x'", &[]).is_err());
@@ -1621,7 +1618,7 @@ mod tests {
         use super::socket::socket_path_fits;
 
         assert!(socket_path_fits(Path::new(
-            "/tmp/smithagents-0123456789abcdef/forward"
+            "/tmp/helmsmith-0123456789abcdef/forward"
         )));
         // 100 bytes fit, 101 do not.
         let at_most = format!("/{}/forward", "a".repeat(91));
@@ -1648,10 +1645,7 @@ mod tests {
         use super::socket::{create_private_dir, fresh_name, SocketDir, NO_FOLDER};
 
         let name = fresh_name();
-        assert!(
-            name.starts_with("smithagents-") && name.len() == 28,
-            "{name}"
-        );
+        assert!(name.starts_with("helmsmith-") && name.len() == 26, "{name}");
         assert!(name
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));

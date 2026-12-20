@@ -92,7 +92,7 @@
 //!   not be lost for it. It is never connected or edited, and nothing of it
 //!   reaches `ssh`. A Workspace whose first runtime is kept is listed and
 //!   never opened; it may be renamed or removed. Nothing about a runtime
-//!   sets the file aside. An older SmithAgents that knows only `local` keeps
+//!   sets the file aside. An older Helmsmith that knows only `local` keeps
 //!   an `ssh` entry the same way.
 //! - A key this version does not know, at the top of the file, on an entry
 //!   or inside a runtime object it can use, is kept and written back in its
@@ -149,12 +149,12 @@ pub const LIST_SET_ASIDE_TEXT: &str =
     "The list of Workspaces could not be read. It was set aside as app-workspaces.json.unreadable.";
 /// The status bar's text, and the start page's notice, in an app process
 /// that does not hold the app home's lock.
-pub const LIST_READ_ONLY_TEXT: &str = "SmithAgents is already open on this computer. \
+pub const LIST_READ_ONLY_TEXT: &str = "Helmsmith is already open on this computer. \
      Changes to the list of Workspaces are not saved in this window.";
 /// What an Add says when the Workspace's `more_runtimes` holds a value this
 /// version cannot read: another version wrote it, and an Add would lose it.
 pub const MORE_RUNTIMES_UNREADABLE_TEXT: &str = "This Workspace's runtimes were saved by another \
-     version of SmithAgents that this one cannot read, so no runtime is added here.";
+     version of Helmsmith that this one cannot read, so no runtime is added here.";
 /// The longest name, in `char`s after trimming.
 pub const MAX_NAME_CHARS: usize = 60;
 /// The most runtimes a Workspace is given: a limit on adding. A file that
@@ -612,7 +612,7 @@ pub enum RuntimeEntry {
 
 /// A known runtime as its own `Debug` says it; a kept one by why it is kept
 /// and the id it took, never its name or a value it holds, which may be
-/// anything a newer SmithAgents or a hand wrote.
+/// anything a newer Helmsmith or a hand wrote.
 impl fmt::Debug for RuntimeEntry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -1565,7 +1565,7 @@ impl WorkspacesStore {
     pub fn writable(&self) -> io::Result<()> {
         if self.read_only {
             return Err(io::Error::other(
-                "another SmithAgents process holds the list of Workspaces",
+                "another Helmsmith process holds the list of Workspaces",
             ));
         }
         if self.held {

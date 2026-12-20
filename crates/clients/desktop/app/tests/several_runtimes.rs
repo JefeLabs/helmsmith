@@ -1220,7 +1220,7 @@ fn only_the_runtime_shown_is_told_to_show_another_before_its_ssh_fields_change(
 ) {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().to_owned();
-    // The machine's bin folder is not SmithAgents' own: a Blocker whose
+    // The machine's bin folder is not Helmsmith's own: a Blocker whose
     // sentence ends "Choose another folder with Edit…", in the check and in
     // the steps' "Copy the daemon" row; four answers in all.
     let scripted = ScriptedRemote::new(scripted_config(None, None));
@@ -1922,7 +1922,7 @@ fn a_runtime_this_version_cannot_use_has_remove_alone(cx: &mut TestAppContext) {
     ask_remove(cx, window, &lab(), &lab_key);
     let text = label(cx, window, REMOVE_DESCRIPTION_ID);
     assert!(
-        text.ends_with(" Lab then has no runtime this version of SmithAgents can open."),
+        text.ends_with(" Lab then has no runtime this version of Helmsmith can open."),
         "{text}"
     );
     click(cx, window, REMOVE_CONFIRM_ID);
@@ -2266,7 +2266,7 @@ fn an_add_over_runtimes_another_version_wrote_is_refused(cx: &mut TestAppContext
     );
     assert_eq!(
         MORE_RUNTIMES_UNREADABLE_TEXT,
-        "This Workspace's runtimes were saved by another version of SmithAgents \
+        "This Workspace's runtimes were saved by another version of Helmsmith \
          that this one cannot read, so no runtime is added here."
     );
     assert_eq!(fs::read(&list_file).unwrap(), written, "nothing is written");
@@ -2958,7 +2958,7 @@ fn the_runtime_selector_switches_the_runtime_shown(cx: &mut TestAppContext) {
         [
             item("Laptop", true),
             item("build box", false),
-            item("far · Needs a newer SmithAgents", false),
+            item("far · Needs a newer Helmsmith", false),
             item("Add runtime…", false),
             item("Runtimes…", false),
         ]

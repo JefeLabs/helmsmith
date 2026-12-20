@@ -423,7 +423,7 @@ mod tests {
       {"provider": "strands_box", "state": "ready", "version": "0.3.3", "path": "/path/to/box",
        "sentence": null, "warnings": []},
       {"provider": "docker_sandboxes", "state": "needs_policy", "version": "0.9.0", "path": "/path/to/sbx",
-       "sentence": "Docker Sandboxes needs a network preset before it runs without a terminal. SmithAgents does not set it, because it applies to all your sandboxes: in a terminal, run sbx policy init balanced (or allow-all, or deny-all), then press Check.",
+       "sentence": "Docker Sandboxes needs a network preset before it runs without a terminal. Helmsmith does not set it, because it applies to all your sandboxes: in a terminal, run sbx policy init balanced (or allow-all, or deny-all), then press Check.",
        "warnings": []}]}"#;
 
     /// The design's held Codex: failing, until a quarter of an hour on.

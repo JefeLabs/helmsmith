@@ -1,5 +1,5 @@
 //! Frozen: the reader and writer of `app-workspaces.json` as an older
-//! SmithAgents has them (commit 11c18e6). Never edit it to follow the app.
+//! Helmsmith has them (commit 11c18e6). Never edit it to follow the app.
 //! Its value checks are the client's as built (`Destination::parse`,
 //! `RemoteHome::parse`, `parse_address`), not frozen copies.
 //!
@@ -33,7 +33,7 @@ pub const LIST_SET_ASIDE_TEXT: &str =
     "The list of Workspaces could not be read. It was set aside as app-workspaces.json.unreadable.";
 /// The status bar's text, and the start page's notice, in an app process
 /// that does not hold the app home's lock.
-pub const LIST_READ_ONLY_TEXT: &str = "SmithAgents is already open on this computer. \
+pub const LIST_READ_ONLY_TEXT: &str = "Helmsmith is already open on this computer. \
      Changes to the list of Workspaces are not saved in this window.";
 /// The longest name, in `char`s after trimming.
 pub const MAX_NAME_CHARS: usize = 60;

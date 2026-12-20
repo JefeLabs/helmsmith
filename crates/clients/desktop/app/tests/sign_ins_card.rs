@@ -884,7 +884,7 @@ fn a_held_program_marks_the_runtime_until_its_hold_ends(cx: &mut TestAppContext)
         "{lines:?}"
     );
     assert_eq!(
-        at("Claude Code did not say its version; SmithAgents runs it anyway."),
+        at("Claude Code did not say its version; Helmsmith runs it anyway."),
         held_at.map(|n| n + 2),
         "{lines:?}"
     );

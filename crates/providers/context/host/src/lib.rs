@@ -1,4 +1,4 @@
-//! Hosts SmithAgents plugins.
+//! Hosts Helmsmith plugins.
 //!
 //! [`HostServices`] is the one place a plugin's network access and credentials
 //! pass through: every request is checked against [`HttpPolicy`], and secrets

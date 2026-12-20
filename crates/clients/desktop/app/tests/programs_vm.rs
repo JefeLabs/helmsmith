@@ -92,7 +92,7 @@ fn each_state_has_its_line() {
     );
     assert_eq!(
         line(&program_entry(AgentProgram::Agy, ProgramState::TooOld), &here()),
-        Some(("Version 0.1.0 is older than 1.5.18, the oldest SmithAgents works with. Update it, then Check again.".into(), false))
+        Some(("Version 0.1.0 is older than 1.5.18, the oldest Helmsmith works with. Update it, then Check again.".into(), false))
     );
     // Unsupported: the daemon's own sentence, whichever it is.
     let codex = program_entry(AgentProgram::Codex, ProgramState::Unsupported);
@@ -101,7 +101,7 @@ fn each_state_has_its_line() {
         Some(("This daemon cannot run Codex yet.".into(), false))
     );
     let refusing = ProgramStatus {
-        message: Some("This agy does not take --gemini_dir, which SmithAgents needs to run agy in a folder of its own rather than in yours. Use a version of agy that takes it on this runtime, then Check again in Settings, Agent defaults.".into()),
+        message: Some("This agy does not take --gemini_dir, which Helmsmith needs to run agy in a folder of its own rather than in yours. Use a version of agy that takes it on this runtime, then Check again in Settings, Agent defaults.".into()),
         ..program_entry(AgentProgram::Agy, ProgramState::Unsupported)
     };
     assert_eq!(
@@ -114,7 +114,7 @@ fn each_state_has_its_line() {
     };
     assert_eq!(
         line(&silent, &here()).map(|l| l.0).as_deref(),
-        Some("This version of SmithAgents cannot run Codex yet.")
+        Some("This version of Helmsmith cannot run Codex yet.")
     );
     assert_eq!(
         line(
@@ -416,7 +416,7 @@ fn the_menus_offer_usable_programs_and_show_the_rest_disabled() {
         program_notes(Some(&noted)),
         [(
             AgentProgram::Agy,
-            "agy did not say its version; SmithAgents runs it anyway.".to_owned()
+            "agy did not say its version; Helmsmith runs it anyway.".to_owned()
         )]
     );
     assert!(program_notes(None).is_empty());

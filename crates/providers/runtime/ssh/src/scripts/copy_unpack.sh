@@ -37,7 +37,7 @@
 #     tabs, line breaks and the escape escaped; o2 with # too), or, o3 and ou the walk over op, oy
 #     a mount point the table names. Without one: of and og a file system (df -P) or a device
 #     (stat), oe each entry of the folder.
-#   check_ours_cp <folder>    sets ok when the folder is SmithAgents own: the daemon program, a
+#   check_ours_cp <folder>    sets ok when the folder is Helmsmith own: the daemon program, a
 #     plugins folder and nothing else, with nothing mounted there (od the folder, on its entries
 #     counted, oa the line breaks in their names, oe each entry, ox set when it is not ours, ou a
 #     name or a count, and those of check_mounts_cp)
@@ -92,14 +92,14 @@ check_mounts_cp() {
       fi;
     fi;
   else
-    of="$({ df -P "$od" 2>/dev/null && echo smithagents_df=0; } | { read -r x; read -r x y y y z y; read -r w_df; [ "$w_df" = smithagents_df=0 ] && [ "${z%?}"% = "$z" ] && printf "%s %s" "$x" "$y"; })";
-    og="$({ df -P "$od/.." 2>/dev/null && echo smithagents_df=0; } | { read -r x; read -r x y y y z y; read -r w_df; [ "$w_df" = smithagents_df=0 ] && [ "${z%?}"% = "$z" ] && printf "%s %s" "$x" "$y"; })";
+    of="$({ df -P "$od" 2>/dev/null && echo helmsmith_df=0; } | { read -r x; read -r x y y y z y; read -r w_df; [ "$w_df" = helmsmith_df=0 ] && [ "${z%?}"% = "$z" ] && printf "%s %s" "$x" "$y"; })";
+    og="$({ df -P "$od/.." 2>/dev/null && echo helmsmith_df=0; } | { read -r x; read -r x y y y z y; read -r w_df; [ "$w_df" = helmsmith_df=0 ] && [ "${z%?}"% = "$z" ] && printf "%s %s" "$x" "$y"; })";
     if [ -n "$of" ] && [ -n "$og" ]; then
       ov=; if [ "$og" = "$of" ]; then :; else os=1; fi;
       for oe in "$od"/* "$od"/.*; do
         case "${oe##*/}" in .|..) ;; *)
           if [ -h "$oe" ]; then :; elif [ -d "$oe" ]; then
-            og="$({ df -P "$oe" 2>/dev/null && echo smithagents_df=0; } | { read -r x; read -r x y y y z y; read -r w_df; [ "$w_df" = smithagents_df=0 ] && [ "${z%?}"% = "$z" ] && printf "%s %s" "$x" "$y"; })";
+            og="$({ df -P "$oe" 2>/dev/null && echo helmsmith_df=0; } | { read -r x; read -r x y y y z y; read -r w_df; [ "$w_df" = helmsmith_df=0 ] && [ "${z%?}"% = "$z" ] && printf "%s %s" "$x" "$y"; })";
             if [ -z "$og" ]; then ov=1; elif [ "$og" = "$of" ]; then :; else os=1; fi;
           fi;;
         esac;

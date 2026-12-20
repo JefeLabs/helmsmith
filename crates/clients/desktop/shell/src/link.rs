@@ -499,11 +499,11 @@ pub fn logged_remote_error(error: &RemoteError) -> &'static str {
         RemoteError::NotWritable => "the daemon's folder there cannot be written",
         RemoteError::NoRoom { .. } => "not enough free space there",
         RemoteError::ForeignBin => {
-            "the daemon's folder there has a bin folder that is not SmithAgents' own"
+            "the daemon's folder there has a bin folder that is not Helmsmith's own"
         }
         // Neither the names nor the count: an entry's name is a person's file name.
         RemoteError::StrayInBin { .. } => {
-            "the daemon's bin folder there holds entries that are not SmithAgents' own"
+            "the daemon's bin folder there holds entries that are not Helmsmith's own"
         }
         RemoteError::CannotTellMounts => {
             "what is mounted in the daemon's folder there cannot be told"
@@ -639,7 +639,7 @@ impl DaemonLink {
         let thread = {
             let (shared, stop, tx) = (shared.clone(), stop.clone(), tx.clone());
             std::thread::Builder::new()
-                .name("smithagents-link".into())
+                .name("helmsmith-link".into())
                 .spawn(move || {
                     runtime.block_on(async {
                         tokio::select! {
@@ -693,7 +693,7 @@ impl DaemonLink {
             };
             let (tx, rx) = futures::channel::oneshot::channel::<()>();
             if std::thread::Builder::new()
-                .name("smithagents-link-reap".into())
+                .name("helmsmith-link-reap".into())
                 .spawn(move || {
                     let _ = thread.join();
                     let _ = tx.send(());
@@ -1026,7 +1026,7 @@ impl Source {
                 let connector = Connector::start(Arc::clone(remote), expected)
                     .await
                     .map_err(|e| LinkFailure::Stopped {
-                        message: format!("SmithAgents could not open its local relay: {e}"),
+                        message: format!("Helmsmith could not open its local relay: {e}"),
                         kind: LinkErrorKind::Other,
                     })?;
                 Ok(Source::Remote(Box::new(RemoteSource {

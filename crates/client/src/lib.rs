@@ -1,4 +1,4 @@
-//! Typed client for the SmithAgents daemon, and find-or-start.
+//! Typed client for the Helmsmith daemon, and find-or-start.
 //!
 //! [`ensure_daemon`] finds the daemon for a home directory through its
 //! lockfile, starting one when none is running, and returns a [`Client`] for it.

@@ -140,10 +140,10 @@ fn the_menu_bar_has_quit_view_and_window_entries(cx: &mut TestAppContext) {
         summary,
         [
             (
-                "SmithAgents".to_owned(),
+                "Helmsmith".to_owned(),
                 vec![
                     item("Workspaces…", &ShowWorkspaces),
-                    item("Quit SmithAgents", &Quit)
+                    item("Quit Helmsmith", &Quit)
                 ]
             ),
             (
@@ -230,6 +230,30 @@ fn quit_closes_the_window_saves_the_layout_and_shuts_the_host_down_once(cx: &mut
         .filter(|call| **call == HostCall::Shutdown)
         .count();
     assert_eq!(count, 1, "and only once");
+}
+
+/// The layout file holds the panels' own names and no name of the dock
+/// area, so renaming the area changes nothing a person saved.
+#[gpui_kit::test]
+fn the_layout_file_holds_no_dock_area_name(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let store = LayoutStore::new(home.path());
+    let opened = open(cx, &[], Some(store.clone()));
+    opened.state.update(cx, |state, cx| {
+        state.set_left_pane_mode(LeftPaneMode::Compact, cx)
+    });
+    cx.update(|cx| cx.dispatch_action(&Quit));
+    cx.run_until_parked();
+    let text = std::fs::read_to_string(home.path().join("app-layout.json"))
+        .unwrap_or_else(|e| panic!("the layout file: {e}"));
+    assert!(text.contains("panel_name"), "{text}");
+    // Either name in any case: the dock area's old and new ids among them.
+    let lower = text.to_lowercase();
+    for name in ["smithagents", "helmsmith"] {
+        assert!(!lower.contains(name), "{text}");
+    }
+    drop(opened);
+    cx.quit();
 }
 
 #[gpui_kit::test]

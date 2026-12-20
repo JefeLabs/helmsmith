@@ -1,13 +1,13 @@
 # Hosts
 
-A **host** is a service that keeps git repositories and their pull requests. SmithAgents reads a repository's host from its `origin`, finds the plugin that serves it, and uses that plugin for three things: opening a pull request from an agent's branch, cloning a hosted repository, and giving git the plugin's sign-in. The daemon and the app know none of this from the service itself: they read what plugins declare.
+A **host** is a service that keeps git repositories and their pull requests. Helmsmith reads a repository's host from its `origin`, finds the plugin that serves it, and uses that plugin for three things: opening a pull request from an agent's branch, cloning a hosted repository, and giving git the plugin's sign-in. The daemon and the app know none of this from the service itself: they read what plugins declare.
 
 Contents: [what a host is](#what-a-host-is), [what a host plugin declares](#what-a-host-plugin-declares), [which plugin holds a host](#which-plugin-holds-a-host), [a repository's host](#a-repositorys-host), [opening a pull request](#opening-a-pull-request), [cloning a hosted repository](#cloning-a-hosted-repository), [where the sign-in goes, and does not](#where-the-sign-in-goes-and-does-not), [delivering a container agent](#delivering-a-container-agent), [routes](#routes), [going back to an older version](#going-back-to-an-older-version), [not built yet](#not-built-yet), [manual check before release](#manual-check-before-release-for-testers).
 
 ## What a host is
 
 - A host is a service that keeps git repositories and their pull requests. A plugin that declares `[provides.host]` serves it, and its work lives in its plugin: the requests to the service, its sign-in, its idea of a pull request.
-- The daemon and the app read only what plugins declare, and name no service. A repository on a host no plugin serves still works as a git repository; it only has no pull request to open from SmithAgents and no sign-in to give git.
+- The daemon and the app read only what plugins declare, and name no service. A repository on a host no plugin serves still works as a git repository; it only has no pull request to open from Helmsmith and no sign-in to give git.
 - GitHub's built-in plugin is the host of `github.com` ([the GitHub plugin](plugins.md#the-github-plugin)).
 
 ## What a host plugin declares
@@ -64,7 +64,7 @@ Which plugin holds each host is decided once, when the daemon starts, whatever e
 
 (`<name>` is the holder's name.) Nothing is decided again when a plugin is turned on or off, and a built-in plugin's claim always wins over an installed one's.
 
-**The case written out.** GitHub is turned off, and an installed plugin names `github.com`. The installed plugin is still not honoured for `github.com`, which stays GitHub's, and GitHub is off. Every repository on `github.com` then reads `plugin_off` ([a repository's host](#a-repositorys-host)) with `GitHub serves github.com and is turned off. Turn on GitHub to open pull requests and clone with its sign-in.` `Open pull request…` is not offered; a clone of a `github.com` address uses this machine's own git setup, with no sign-in from SmithAgents; and `Deliver changes` is given a token only by `[container_git]` ([delivering a container agent](#delivering-a-container-agent)).
+**The case written out.** GitHub is turned off, and an installed plugin names `github.com`. The installed plugin is still not honoured for `github.com`, which stays GitHub's, and GitHub is off. Every repository on `github.com` then reads `plugin_off` ([a repository's host](#a-repositorys-host)) with `GitHub serves github.com and is turned off. Turn on GitHub to open pull requests and clone with its sign-in.` `Open pull request…` is not offered; a clone of a `github.com` address uses this machine's own git setup, with no sign-in from Helmsmith; and `Deliver changes` is given a token only by `[container_git]` ([delivering a container agent](#delivering-a-container-agent)).
 
 In Settings → Secrets, the row of a secret a host's `git` names also says which hosts git is given it for: `Also given to git for <hosts>.` (the hosts joined with `, `).
 
@@ -140,16 +140,16 @@ The start also runs the draft's checks again. The repository must be one the plu
 
 A clone is made on a runtime, by that runtime's daemon, into a folder of that runtime, and added to its Source repositories as an existing git repository.
 
-**From Settings.** The add form's fourth choice is `A clone of a hosted repository`. It asks for the folder and an `Address` (placeholder `https://git.example.com/team/alpha.git`), and says under it: `The repository's https address. It is cloned into the folder above, which must be missing or empty and outside SmithAgents' own folder. A plugin that serves the host gives its sign-in; a public repository needs none.` The button is `Clone`, and while it runs the form says `Cloning <identity>…`. The app waits 30 minutes or the command timeout, whichever is longer; the daemon gives the clone 10 minutes.
+**From Settings.** The add form's fourth choice is `A clone of a hosted repository`. It asks for the folder and an `Address` (placeholder `https://git.example.com/team/alpha.git`), and says under it: `The repository's https address. It is cloned into the folder above, which must be missing or empty and outside Helmsmith's own folder. A plugin that serves the host gives its sign-in; a public repository needs none.` The button is `Clone`, and while it runs the form says `Cloning <identity>…`. The app waits 30 minutes or the command timeout, whichever is longer; the daemon gives the clone 10 minutes.
 
-**From a repository's record.** A record of a repository in a host plugin's tools (the Repositories tool of GitHub, say) offers `Clone to <runtime>…` when its clone address is for its own repository and no repository of this runtime has its identity. The dialog is titled `Clone <identity>`, asks for `Folder on <runtime>` (`A folder that is missing or empty, outside SmithAgents' own folder. The repository is added to Source repositories.`) and has `Cancel` and `Clone`. The outcome is a notification, `Cloned <identity> into <path>.`, or one titled `Could not clone the repository`. The dialog has two sentences of its own:
+**From a repository's record.** A record of a repository in a host plugin's tools (the Repositories tool of GitHub, say) offers `Clone to <runtime>…` when its clone address is for its own repository and no repository of this runtime has its identity. The dialog is titled `Clone <identity>`, asks for `Folder on <runtime>` (`A folder that is missing or empty, outside Helmsmith's own folder. The repository is added to Source repositories.`) and has `Cancel` and `Clone`. The outcome is a notification, `Cloned <identity> into <path>.`, or one titled `Could not clone the repository`. The dialog has two sentences of its own:
 
 - `Nothing was cloned: this record no longer offers the same clone. Close this and try again once it does.` when `Clone` is pressed after the record, or the hosts, stopped offering the same clone.
 - `This box takes a folder on the runtime; the address comes from the record.` when an address is typed in its folder box.
 
 **The address.** It must be an https address of a repository: no user, password, port, query or fragment, and a host name in the address's own spelling. Two refusals, both 400:
 
-- `clone_not_https`: `SmithAgents clones over HTTPS: give the repository's https address.` (for an `http`, `ssh`, `git`, `git+ssh`, `ssh+git` or `file` address, or a scp-like one);
+- `clone_not_https`: `Helmsmith clones over HTTPS: give the repository's https address.` (for an `http`, `ssh`, `git`, `git+ssh`, `ssh+git` or `file` address, or a scp-like one);
 - `invalid_clone_source`: `Give the https address of the repository to clone, with no user name, password or port in it, such as https://git.example.com/team/alpha.git.`
 
 **The folder.** It must be missing (the daemon makes it, and the folders above it) or empty. A folder that already is a stored repository is `repo_exists`; a folder that is, holds or lies inside another repository of the daemon, or the daemon's own home, is `repo_overlaps`; a folder that holds something is `folder_not_empty`; and a clone already running in that folder, or one inside or around it, is `clone_in_progress`: `A clone into this folder, or one inside or around it, is already running.`
@@ -288,7 +288,7 @@ It answers the repository, as every add does. `clone_from` is taken only with th
 
 - Nothing new is stored, so there is no migration, and a state database that has run this version opens in an older one.
 - An older daemon loads an installed plugin's `[provides.host]` with a note and without the role, and a `clone_url` field as a role it does not know ([what a host plugin declares](#what-a-host-plugin-declares)). It has none of the routes above.
-- A repository cloned stays a plain git repository: its folder holds no credential and nothing of SmithAgents'.
+- A repository cloned stays a plain git repository: its folder holds no credential and nothing of Helmsmith's.
 
 ## Not built yet
 

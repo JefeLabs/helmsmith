@@ -783,7 +783,7 @@ fn a_refused_start_says_what_to_do() {
                 "the daemon could not make sure that no git hook would run on that branch's \
                  files, so nothing was checked out",
             ),
-            "SmithAgents could not make sure that none of your git hooks would run on the \
+            "Helmsmith could not make sure that none of your git hooks would run on the \
              branch's files, so nothing was checked out and no agent was started. If you check \
              the branch out yourself, your own git hooks run on its files.",
         ),
@@ -998,7 +998,7 @@ fn the_clone_s_texts_are_the_design_s() {
     );
     assert_eq!(
         CLONE_FOLDER_HELP,
-        "A folder that is missing or empty, outside SmithAgents' own folder. The repository is added to Source repositories."
+        "A folder that is missing or empty, outside Helmsmith's own folder. The repository is added to Source repositories."
     );
     assert_eq!(CLONE_FAILED_TITLE, "Could not clone the repository");
     let clone = HostAction::Clone {

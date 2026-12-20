@@ -305,7 +305,7 @@ async fn each_state_refuses_with_its_sentence() {
     // too old
     stand_in(bin.path(), "claude", "2.1.330 (Claude Code)");
     let old = refused(finder()).await;
-    assert_eq!(old.for_message(), "Claude Code 2.1.330 is older than 2.1.331, the oldest version SmithAgents works with. Update it on this runtime, then Check again in Settings, Agent defaults.");
+    assert_eq!(old.for_message(), "Claude Code 2.1.330 is older than 2.1.331, the oldest version Helmsmith works with. Update it on this runtime, then Check again in Settings, Agent defaults.");
     assert_eq!(old.for_polish(), old.for_message());
     // turned off
     stand_in(bin.path(), "claude", "2.1.332 (Claude Code)");
@@ -477,13 +477,13 @@ async fn a_version_that_cannot_be_read_runs_with_one_warning() {
     }
     assert_eq!(
         unknown_version_sentence(AgentProgram::ClaudeCode),
-        "Claude Code did not say its version; SmithAgents runs it anyway."
+        "Claude Code did not say its version; Helmsmith runs it anyway."
     );
     let own: Vec<String> = logs
         .text()
         .lines()
         .filter(|l| {
-            l.contains("Claude Code did not say its version; SmithAgents runs it anyway.")
+            l.contains("Claude Code did not say its version; Helmsmith runs it anyway.")
                 && l.contains("plugin=mute")
         })
         .map(str::to_owned)
@@ -1988,7 +1988,7 @@ async fn an_agy_runs_key_use_reaches_the_services_own_note() {
 // agy's plan run, in the program service
 
 /// agy's status while its plan run shows it refusing its own folder.
-const OWN_FOLDER: &str = "This agy does not take --gemini_dir, which SmithAgents needs to run agy in a folder of its own rather than in yours. Use a version of agy that takes it on this runtime, then Check again in Settings, Agent defaults.";
+const OWN_FOLDER: &str = "This agy does not take --gemini_dir, which Helmsmith needs to run agy in a folder of its own rather than in yours. Use a version of agy that takes it on this runtime, then Check again in Settings, Agent defaults.";
 
 /// A plan run's answer that is kept until Check again or a new version.
 const PINNED: PlanRunAnswer = PlanRunAnswer::Unknown { pinned: true };
@@ -3054,7 +3054,7 @@ impl PlanFx {
             .unwrap_or(0)
     }
 
-    /// Forgets the held answer of agy's commands, as an install through SmithAgents does.
+    /// Forgets the held answer of agy's commands, as an install through Helmsmith does.
     async fn forget_agys_commands(&self) {
         let id = self.service.status().await.programs[1]
             .plugin_id
@@ -3270,7 +3270,7 @@ async fn the_checks_nobody_asked_for_check_no_version_while_one_is_held() {
         (versions, runs),
         "neither --version nor /usage"
     );
-    // An install through SmithAgents forgets the held answer. One of the same
+    // An install through Helmsmith forgets the held answer. One of the same
     // file and version runs `--version` alone: the kept plan run is still agy's.
     fx.forget_agys_commands().await;
     assert_eq!(fx.check_agys_row().await.state, SignInState::SignedIn);

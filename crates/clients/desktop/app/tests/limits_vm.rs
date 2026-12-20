@@ -716,7 +716,7 @@ fn each_hold_has_its_sentence() {
         ),
         (
             disk_hold(None),
-            "Waiting: 8.2 GB of disk space is free where SmithAgents keeps its data. The limit \
+            "Waiting: 8.2 GB of disk space is free where Helmsmith keeps its data. The limit \
              is 10 GB.",
         ),
         (
@@ -971,7 +971,7 @@ fn the_runtime_info_lists_each_held_program_a_note_and_git() {
     assert_eq!(info.try_again, Some(TRY_AGAIN_IN_SETTINGS_TEXT));
     assert_eq!(
         info.notes,
-        ["Claude Code did not say its version; SmithAgents runs it anyway."]
+        ["Claude Code did not say its version; Helmsmith runs it anyway."]
     );
     assert_eq!(
         info.git,
@@ -1034,7 +1034,7 @@ fn the_runtime_infos_text_reads_every_line_in_the_popovers_order() {
             "Queue held: agy's runs fail before they begin",
             "agy is held: its last two runs failed before they began, until 2:40 PM.",
             TRY_AGAIN_IN_SETTINGS_TEXT,
-            "Claude Code did not say its version; SmithAgents runs it anyway.",
+            "Claude Code did not say its version; Helmsmith runs it anyway.",
             GIT_MISSING,
             "CPU 91%",
             "Memory 6.1 GB free",
@@ -1219,7 +1219,7 @@ fn a_crossed_limit_never_reads_as_met() {
         ),
         (
             &disk,
-            "Waiting: 9.9 GB of disk space is free where SmithAgents keeps its data. The limit \
+            "Waiting: 9.9 GB of disk space is free where Helmsmith keeps its data. The limit \
              is 10 GB.",
             "Queue held: 9.9 GB of disk space is free",
         ),

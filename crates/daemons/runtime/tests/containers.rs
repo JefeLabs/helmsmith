@@ -719,7 +719,7 @@ fn assert_cloned(cx: &Cx, agent: &Agent) {
         branch
     );
     // The repository's own identity, read from the clone's own configuration (the default
-    // identity is `SmithAgents agent`).
+    // identity is `Helmsmith agent`).
     assert_eq!(
         git_out(&work, &["config", "--local", "user.name"]),
         "Octo Repo"

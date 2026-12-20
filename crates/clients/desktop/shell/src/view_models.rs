@@ -291,12 +291,12 @@ pub const CLOSE_IN_PLACE_TEXT: &str =
 /// What it says of an agent in a container: its work is removed with the container.
 pub const CLOSE_CONTAINER_TEXT: &str = "Its chat tab closes and it leaves the list. Its container's work is removed after it is closed. Deliver it first if you want to keep it.";
 /// What it says of a Strands Box agent with a worktree.
-pub const CLOSE_BOX_WORKTREE_TEXT: &str = "Its chat tab closes and it leaves the list. Its worktree stays on disk. Its Strands Box profile is removed; SmithAgents keeps the records.";
+pub const CLOSE_BOX_WORKTREE_TEXT: &str = "Its chat tab closes and it leaves the list. Its worktree stays on disk. Its Strands Box profile is removed; Helmsmith keeps the records.";
 /// What it says of a Strands Box agent with a set, of one working copy or more: its copies
 /// stay, and its box can no longer write to them.
 pub const CLOSE_BOX_SET_TEXT: &str = "Its chat tab closes and it leaves the list. Its working copies stay on disk. Its Strands Box profile is removed, so the box can no longer write to them.";
 /// What it says of a Strands Box agent that works in place.
-pub const CLOSE_BOX_IN_PLACE_TEXT: &str = "Its chat tab closes and it leaves the list. The folder is not touched. Its Strands Box profile is removed; SmithAgents keeps the records.";
+pub const CLOSE_BOX_IN_PLACE_TEXT: &str = "Its chat tab closes and it leaves the list. The folder is not touched. Its Strands Box profile is removed; Helmsmith keeps the records.";
 /// What it says of a Docker Sandboxes agent on a branch: its sandbox goes, its branch stays.
 pub const CLOSE_SANDBOX_WORKTREE_TEXT: &str = "Its chat tab closes and it leaves the list. Its sandbox is removed, with any change it did not commit. Its branch stays on this computer.";
 /// What it says of a Docker Sandboxes agent with working copies of two or more repositories:

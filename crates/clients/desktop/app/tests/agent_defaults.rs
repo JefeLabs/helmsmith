@@ -1192,7 +1192,7 @@ fn isolated(isolation: Isolation) -> AgentDefaults {
 }
 
 /// The programs status with the engine in `state` (version 27.3.1 when ready),
-/// its `sentence`, and SmithAgents' image in `image`.
+/// its `sentence`, and Helmsmith's image in `image`.
 fn engine(state: EngineState, sentence: Option<&str>, image: Option<ImageState>) -> ProgramsStatus {
     let mut status = programs_status(state);
     status.container_engine.version = (state == EngineState::Ready).then(|| "27.3.1".to_owned());

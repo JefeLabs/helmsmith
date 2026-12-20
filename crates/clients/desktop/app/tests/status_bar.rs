@@ -327,7 +327,7 @@ fn a_finished_install_leaves_a_restart_chip_and_a_transient_message(cx: &mut Tes
     );
     assert_eq!(
         message(cx, window).as_deref(),
-        Some("Update v9.9.9 installed. Restart SmithAgents to finish.")
+        Some("Update v9.9.9 installed. Restart Helmsmith to finish.")
     );
     cx.update_window(window.into(), |_, window, _| {
         assert_eq!(chip_text(window), ["Restart to update"]);

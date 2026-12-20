@@ -1,13 +1,13 @@
 # Feedback
 
-The **Feedback** entry on the rail, just below Settings, collects pictures of the SmithAgents window and files, with your comments, into one draft. **Submit…** commits the draft to one of your repositories as an issue folder and turns it into an intent, a GitHub issue or an idea package. No screenshot or file leaves this machine before you submit; opening the Submit screen only asks `gh` whether it is signed in (`gh auth status`) and, for each repository whose `origin` is on GitHub, whether that repository is public (one `gh repo view` each). After Submit, the daemon pushes only for **A GitHub issue** and **Open pull request**, and an intent's agent may open a pull request of its own (see [what is published](#what-is-published)).
+The **Feedback** entry on the rail, just below Settings, collects pictures of the Helmsmith window and files, with your comments, into one draft. **Submit…** commits the draft to one of your repositories as an issue folder and turns it into an intent, a GitHub issue or an idea package. No screenshot or file leaves this machine before you submit; opening the Submit screen only asks `gh` whether it is signed in (`gh auth status`) and, for each repository whose `origin` is on GitHub, whether that repository is public (one `gh repo view` each). After Submit, the daemon pushes only for **A GitHub issue** and **Open pull request**, and an intent's agent may open a pull request of its own (see [what is published](#what-is-published)).
 
 Contents: [capturing](#capturing-the-window), [adding files](#adding-files), [the draft](#the-draft), [what submitting needs](#what-submitting-needs), [submitting](#submitting), [what is committed](#what-is-committed-and-where), [what is published](#what-is-published), [Retry and Start over](#retry-and-start-over), [idea packages](#idea-packages), [limits](#limits), [not built / known gaps](#not-built--known-gaps).
 
 ## Capturing the window
 
 - **Click** Feedback (or press ⌘⌥F) to open the Feedback pane; click again to close it.
-- **Hold** Feedback for 3 seconds, until its ring is full, to take a picture of the SmithAgents window. Letting go sooner counts as a click; moving off the button cancels. **Capture** in the pane takes a picture without the hold.
+- **Hold** Feedback for 3 seconds, until its ring is full, to take a picture of the Helmsmith window. Letting go sooner counts as a click; moving off the button cancels. **Capture** in the pane takes a picture without the hold.
 - The picture opens over the whole window. **Drag** a box over what you mean and type a comment: **Enter** saves it, **Shift-Enter** starts a new line, **Esc** drops the box (so does saving an empty comment).
 - Click a box's number to **edit** its comment: Enter saves, Esc keeps the old one, **Delete** removes the box and the later boxes are renumbered.
 - **Done** returns to the pane; **Discard** removes the screenshot (it asks first when it has boxes). Click a screenshot's card to annotate it again.
@@ -178,7 +178,7 @@ Files are recognised by their first bytes, not by their names: PNG, JPEG, GIF, W
 
 ## Screen Recording permission (macOS)
 
-The first capture asks macOS for Screen Recording permission. Allow SmithAgents in **System Settings → Privacy & Security → Screen Recording**, then quit and reopen SmithAgents: macOS reports the permission only after a restart. Without it, **Add files…** still works. Started from a terminal (`cargo run`), the app's permission is the terminal's: macOS asks for, and lists, the terminal app, not SmithAgents.
+The first capture asks macOS for Screen Recording permission. Allow Helmsmith in **System Settings → Privacy & Security → Screen Recording**, then quit and reopen Helmsmith: macOS reports the permission only after a restart. Without it, **Add files…** still works. Started from a terminal (`cargo run`), the app's permission is the terminal's: macOS asks for, and lists, the terminal app, not Helmsmith.
 
 ## Building on Linux
 
@@ -202,7 +202,7 @@ A Linux build of the workspace needs libclang and the PipeWire development packa
 
 ## Manual check before release (for testers)
 
-Real capture has never been run by the automated tests: they use a fake capturer, and no test opens the file dialog. Nor has a real `gh`, `agent-browser` or push to GitHub: the tests use fake commands and local repositories. After a build, run `SMITHAGENTS_NO_MISE_INSTALL=0 SMITHAGENTS_NO_PROGRAM_LOOKUP=0 cargo run -p helmsmith-desktop-app` with `SMITHAGENTS_HOME` set to a scratch directory (macOS then asks Screen Recording permission for the terminal, not SmithAgents). The repository sets `SMITHAGENTS_NO_PROGRAM_LOOKUP` to `1` for everything cargo runs, so that tests never run a real agent program, and also sets `SMITHAGENTS_NO_MISE_INSTALL` to `1`, so that no test installs or runs mise; this check wants the real ones. A daemon started with either at `1` says so when it is asked: an agent's turn fails with a sentence naming `SMITHAGENTS_NO_PROGRAM_LOOKUP`, and an install that needs mise answers with one naming `SMITHAGENTS_NO_MISE_INSTALL`. Then check:
+Real capture has never been run by the automated tests: they use a fake capturer, and no test opens the file dialog. Nor has a real `gh`, `agent-browser` or push to GitHub: the tests use fake commands and local repositories. After a build, run `SMITHAGENTS_NO_MISE_INSTALL=0 SMITHAGENTS_NO_PROGRAM_LOOKUP=0 cargo run -p helmsmith-desktop-app` with `SMITHAGENTS_HOME` set to a scratch directory (macOS then asks Screen Recording permission for the terminal, not Helmsmith). The repository sets `SMITHAGENTS_NO_PROGRAM_LOOKUP` to `1` for everything cargo runs, so that tests never run a real agent program, and also sets `SMITHAGENTS_NO_MISE_INSTALL` to `1`, so that no test installs or runs mise; this check wants the real ones. A daemon started with either at `1` says so when it is asked: an agent's turn fails with a sentence naming `SMITHAGENTS_NO_PROGRAM_LOOKUP`, and an install that needs mise answers with one naming `SMITHAGENTS_NO_MISE_INSTALL`. Then check:
 
 1. The first capture shows the system's permission prompt, and capture works after allowing it and reopening the app.
 2. A real capture of the app's own window works on the primary display and on a second display.

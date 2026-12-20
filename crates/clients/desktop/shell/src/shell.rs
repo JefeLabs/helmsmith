@@ -155,7 +155,7 @@ gpui_kit::actions!(
 );
 
 /// Key context of the shell, for its key bindings.
-pub const KEY_CONTEXT: &str = "SmithAgentsShell";
+pub const KEY_CONTEXT: &str = "HelmsmithShell";
 pub use crate::views::settings::SETTINGS_PANEL;
 /// The Feedback pane's persisted panel name. Never change it once shipped.
 pub const FEEDBACK_PANEL: &str = "Feedback";
@@ -181,7 +181,7 @@ pub const LEFT_PANE_ID: &str = "left-pane";
 /// Element id of the left pane's resize handle (expanded only).
 pub const LEFT_PANE_RESIZE_ID: &str = "left-pane-resize";
 
-const DOCK_AREA_ID: &str = "smithagents-shell";
+const DOCK_AREA_ID: &str = "helmsmith-shell";
 
 /// Registers the shell's key bindings and the app-wide [`Quit`]:
 /// - `cmd-q` quits (anywhere, also with no window focused);
@@ -268,7 +268,7 @@ pub fn init(cx: &mut App) {
 }
 
 /// The macOS menu bar: the app menu ("Workspaces…", the start page, which
-/// the root view handles; then "Quit SmithAgents"), View (the pane toggles,
+/// the root view handles; then "Quit Helmsmith"), View (the pane toggles,
 /// then, after a separator, the text size) and Window (Close Tab, enabled
 /// only while a tab is active: the shell handles [`CloseActiveTab`] only
 /// then). Set once with `App::set_menus`; each item shows its key binding.

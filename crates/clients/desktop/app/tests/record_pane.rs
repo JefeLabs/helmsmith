@@ -2821,7 +2821,7 @@ fn a_start_that_fails_or_gets_no_answer_says_what_to_do(cx: &mut TestAppContext)
         ),
         (
             "checkout_not_safe",
-            "SmithAgents could not make sure that none of your git hooks would run on the \
+            "Helmsmith could not make sure that none of your git hooks would run on the \
              branch's files, so nothing was checked out and no agent was started. If you check \
              the branch out yourself, your own git hooks run on its files.",
         ),

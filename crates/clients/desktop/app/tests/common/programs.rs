@@ -252,7 +252,7 @@ pub fn program_entry(program: AgentProgram, state: ProgramState) -> ProgramStatu
         ProgramState::UnknownVersion => {
             entry.path = found;
             entry.message = Some(format!(
-                "{name} did not say its version; SmithAgents runs it anyway."
+                "{name} did not say its version; Helmsmith runs it anyway."
             ));
         }
         ProgramState::TurnedOff => {
@@ -273,7 +273,7 @@ pub fn program_entry(program: AgentProgram, state: ProgramState) -> ProgramStatu
             let minimum = entry.minimum.clone().unwrap_or_default();
             entry.version = Some("0.1.0".into());
             entry.message = Some(format!(
-                "{name} 0.1.0 is older than {minimum}, the oldest version SmithAgents works with. Update it on this runtime, then Check again in Settings, Agent defaults."
+                "{name} 0.1.0 is older than {minimum}, the oldest version Helmsmith works with. Update it on this runtime, then Check again in Settings, Agent defaults."
             ));
         }
         ProgramState::SignedOut => {

@@ -49,19 +49,19 @@ pub const SAID_BROUGHT: &str = "Its branch {branch} is on this computer.";
 pub const SAID_LEFT: &str = "This computer's {branch} has changed or is checked out, so the sandbox's commits were not put on it. They are under refs/sandboxes/{name}/{branch}.";
 
 /// Said when the sandbox's commits could not be copied here.
-pub const SAID_NOT_COPIED: &str = "The sandbox's commits on {branch} could not be copied to this computer: {line}. SmithAgents tries again after the next turn and when the agent is closed.";
+pub const SAID_NOT_COPIED: &str = "The sandbox's commits on {branch} could not be copied to this computer: {line}. Helmsmith tries again after the next turn and when the agent is closed.";
 
 /// Said when the daemon does not know where it last left the branch.
-pub const SAID_CANNOT_TELL: &str = "SmithAgents cannot tell where it last left this computer's {branch}, so the sandbox's commits were not put on it. They are under refs/sandboxes/{name}/{branch}.";
+pub const SAID_CANNOT_TELL: &str = "Helmsmith cannot tell where it last left this computer's {branch}, so the sandbox's commits were not put on it. They are under refs/sandboxes/{name}/{branch}.";
 
 /// [`SAID_LEFT`] for another repository of the set, `{repo}` its copy's name.
 pub const SAID_LEFT_IN: &str = "This computer's {branch} in {repo} has changed or is checked out, so the sandbox's commits were not put on it. They are under refs/sandboxes/{name}/{branch} there.";
 
 /// [`SAID_NOT_COPIED`] for another repository of the set.
-pub const SAID_NOT_COPIED_IN: &str = "The sandbox's commits on {branch} in {repo} could not be copied to this computer: {line}. SmithAgents tries again after the next turn and when the agent is closed.";
+pub const SAID_NOT_COPIED_IN: &str = "The sandbox's commits on {branch} in {repo} could not be copied to this computer: {line}. Helmsmith tries again after the next turn and when the agent is closed.";
 
 /// [`SAID_CANNOT_TELL`] for another repository of the set.
-pub const SAID_CANNOT_TELL_IN: &str = "SmithAgents cannot tell where it last left this computer's {branch} in {repo}, so the sandbox's commits were not put on it. They are under refs/sandboxes/{name}/{branch} there.";
+pub const SAID_CANNOT_TELL_IN: &str = "Helmsmith cannot tell where it last left this computer's {branch} in {repo}, so the sandbox's commits were not put on it. They are under refs/sandboxes/{name}/{branch} there.";
 
 pub(super) const BUSY: &str = "its repository was busy";
 pub(super) const FETCH_FAILED: &str = "the fetch from the sandbox failed";
@@ -72,11 +72,11 @@ const ADDRESS_UNASKED: &str = "git could not ask for the sandbox's address";
 const BRANCH_UNREAD: &str = "git could not read this computer's branch";
 const FILE_NOT_WRITTEN: &str = "its file could not be written";
 const REWRITTEN: &str = "this repository's git configuration rewrites the sandbox's address";
-const ONLY_MACOS: &str = "SmithAgents knows Docker Sandboxes' address only on macOS";
-const NO_HOME: &str = "SmithAgents does not know this computer's home folder";
+const ONLY_MACOS: &str = "Helmsmith knows Docker Sandboxes' address only on macOS";
+const NO_HOME: &str = "Helmsmith does not know this computer's home folder";
 const NOT_STOPPED: &str = "its sandbox could not be stopped";
 const BRANCH_NOT_HERE: &str = "its branch is not on this computer";
-pub(super) const NOT_TEXT: &str = "a path SmithAgents must give git is not valid text";
+pub(super) const NOT_TEXT: &str = "a path Helmsmith must give git is not valid text";
 
 /// `template` with each `{key}` of `values` filled in one pass from the left,
 /// so a value that looks like a key is never filled again.
@@ -746,7 +746,7 @@ async fn read_record(file: &Path, config: &SbxConfig, state: &mut AgentFile) -> 
     record
 }
 
-/// The after-steps while the daemon stops: SmithAgents asks sbx to remove the
+/// The after-steps while the daemon stops: Helmsmith asks sbx to remove the
 /// key and the placeholders first, while the sandbox still runs, then the stop under
 /// `try_lock`; nothing more (no fetch, no record). What a bound cuts is the
 /// next start's sweep's.
@@ -1014,12 +1014,12 @@ mod tests {
         );
         assert_eq!(
             said_cannot_tell("agent/a", NAME),
-            "SmithAgents cannot tell where it last left this computer's agent/a, so the sandbox's commits were not put on it. They are under refs/sandboxes/sa-000000-000000000000/agent/a."
+            "Helmsmith cannot tell where it last left this computer's agent/a, so the sandbox's commits were not put on it. They are under refs/sandboxes/sa-000000-000000000000/agent/a."
         );
         // A branch that looks like a placeholder is never filled twice.
         assert_eq!(
             said_not_copied("{line}", "x"),
-            "The sandbox's commits on {line} could not be copied to this computer: x. SmithAgents tries again after the next turn and when the agent is closed."
+            "The sandbox's commits on {line} could not be copied to this computer: x. Helmsmith tries again after the next turn and when the agent is closed."
         );
     }
 
@@ -1031,16 +1031,16 @@ mod tests {
         );
         assert_eq!(
             said_in(SAID_NOT_COPIED_IN, "agent/a", "shop-api", NAME, "x"),
-            "The sandbox's commits on agent/a in shop-api could not be copied to this computer: x. SmithAgents tries again after the next turn and when the agent is closed."
+            "The sandbox's commits on agent/a in shop-api could not be copied to this computer: x. Helmsmith tries again after the next turn and when the agent is closed."
         );
         assert_eq!(
             said_in(SAID_CANNOT_TELL_IN, "agent/a", "shop-api", NAME, ""),
-            "SmithAgents cannot tell where it last left this computer's agent/a in shop-api, so the sandbox's commits were not put on it. They are under refs/sandboxes/sa-000000-000000000000/agent/a there."
+            "Helmsmith cannot tell where it last left this computer's agent/a in shop-api, so the sandbox's commits were not put on it. They are under refs/sandboxes/sa-000000-000000000000/agent/a there."
         );
         // A copy's name that looks like a placeholder is never filled again.
         assert_eq!(
             said_in(SAID_NOT_COPIED_IN, "agent/a", "{line}", NAME, "x"),
-            "The sandbox's commits on agent/a in {line} could not be copied to this computer: x. SmithAgents tries again after the next turn and when the agent is closed."
+            "The sandbox's commits on agent/a in {line} could not be copied to this computer: x. Helmsmith tries again after the next turn and when the agent is closed."
         );
     }
 }

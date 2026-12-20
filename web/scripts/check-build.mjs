@@ -13,7 +13,7 @@ assert.ok(cspAt > charsetAt, "CSP meta must follow charset");
 assert.ok(cspAt < firstScript, "CSP meta must precede the first script");
 const boot = /<script>([\s\S]*?)<\/script>/.exec(head.slice(firstScript));
 assert.ok(boot && head.slice(firstScript).startsWith("<script>"), "first script must be the attribute-less bootstrap");
-assert.ok(boot[1].includes("__smithagentsApplyTheme"), "bootstrap not inlined");
+assert.ok(boot[1].includes("__helmsmithApplyTheme"), "bootstrap not inlined");
 const hash = createHash("sha256").update(boot[1], "utf8").digest("base64");
 const csp = /http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(head)[1];
 assert.ok(csp.includes(`'sha256-${hash}'`), "CSP hash must equal sha256 of the bootstrap");

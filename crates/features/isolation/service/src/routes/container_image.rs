@@ -110,7 +110,7 @@ pub fn program_status<T: Clone>(programs: &Option<T>) -> Result<T, ApiError> {
 
 // -------------------------------------------------- the agent image's build
 
-/// Builds SmithAgents' agent image, always `smithagents-agent:1`, even when
+/// Builds Helmsmith's agent image, always `smithagents-agent:1`, even when
 /// an image of the owner's is named under Isolation: that image is never
 /// built here, and while this build runs the status's image is
 /// `smithagents-agent:1`, `building`, until the check after it.

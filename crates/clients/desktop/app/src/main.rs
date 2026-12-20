@@ -1,4 +1,4 @@
-//! SmithAgents desktop host: the macOS binary that runs the native shell.
+//! Helmsmith desktop host: the macOS binary that runs the native shell.
 
 use std::path::PathBuf;
 
@@ -21,7 +21,7 @@ fn main() {
     let app_home = match helmsmith_protocol::daemon::home_from_env() {
         Ok(home) => home,
         Err(refused) => {
-            eprintln!("smithagents: {refused}");
+            eprintln!("helmsmith: {refused}");
             std::process::exit(1);
         }
     };
@@ -54,7 +54,7 @@ fn main() {
     // placeholder that draws nothing and logs (at debug) until the real
     // engine lands.
     if let Err(e) = helmsmith_desktop_app::app::run(app, features, |_| Box::new(PlaceholderHost)) {
-        eprintln!("smithagents: {e}");
+        eprintln!("helmsmith: {e}");
         std::process::exit(1);
     }
 }
@@ -110,7 +110,7 @@ fn log_at(level: tracing::Level) {
         .with_max_level(level)
         .finish();
     if let Err(e) = tracing::subscriber::set_global_default(subscriber) {
-        eprintln!("smithagents: logging already initialized: {e}");
+        eprintln!("helmsmith: logging already initialized: {e}");
     }
 }
 

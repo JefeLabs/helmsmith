@@ -509,7 +509,7 @@ fn a_queued_card_of_a_warned_program_says_why_even_of_the_default() {
         warnings: vec![(
             AgentProgram::Codex,
             ProgramWarning::CannotRun,
-            "This version of SmithAgents cannot run Codex yet.".to_owned(),
+            "This version of Helmsmith cannot run Codex yet.".to_owned(),
         )],
         ..RowPrograms::default()
     };
@@ -611,7 +611,7 @@ fn a_sent_card_of_a_done_agent_whose_agy_cannot_run_says_why_first() {
         warnings: vec![(
             AgentProgram::Agy,
             ProgramWarning::CannotRun,
-            "This version of SmithAgents cannot run agy yet.".to_owned(),
+            "This version of Helmsmith cannot run agy yet.".to_owned(),
         )],
         ..RowPrograms::default()
     });
@@ -812,7 +812,7 @@ fn only_http_and_https_body_links_open() {
         ("http://example.com", true),
         ("HTTPS://EXAMPLE.COM", true),
         ("file:///etc/passwd", false),
-        ("smithagents://x", false),
+        ("helmsmith://x", false),
         ("javascript:alert(1)", false),
         ("mailto:a@example.com", false),
         ("docs/readme.md", false),

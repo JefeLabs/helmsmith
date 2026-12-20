@@ -291,7 +291,7 @@ pub fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// Replaces the file at `path` with `bytes` atomically, as
 /// [`write_private_file`] does, through a temporary file beside it whose
-/// name the owner's own files cannot have: `.<name>.<pid>-<n>.smithagents-tmp`,
+/// name the owner's own files cannot have: `.<name>.<pid>-<n>.helmsmith-tmp`,
 /// `n` counting this process's writes. It is created new: a file of that
 /// name already there is never opened, replaced or removed, and the next
 /// name is tried. A write that fails removes its own temporary file and
@@ -316,10 +316,7 @@ pub fn replace_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut last = io::Error::other("no temporary file could be made");
     for _ in 0..TRIES {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let tmp = path.with_file_name(format!(
-            ".{name}.{}-{n}.smithagents-tmp",
-            std::process::id()
-        ));
+        let tmp = path.with_file_name(format!(".{name}.{}-{n}.helmsmith-tmp", std::process::id()));
         match new_private_file(&tmp) {
             Ok(file) => return rename_over(file, &tmp, path, bytes),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => last = e,

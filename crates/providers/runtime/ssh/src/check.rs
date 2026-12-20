@@ -16,9 +16,9 @@ use super::contract::{CheckReport, DaemonFound, RemoteError};
 
 /// The line the check prints before its keys; every line before it (a
 /// login script's) is ignored.
-const MARKER: &str = "smithagents_check=1";
+const MARKER: &str = "helmsmith_check=1";
 
-/// Lines before `smithagents_check=1` are ignored; without it, NoCheck. Unknown keys are
+/// Lines before `helmsmith_check=1` are ignored; without it, NoCheck. Unknown keys are
 /// ignored. A `lock=` that is not a lockfile is BadAnswer.
 ///
 #[derive(serde::Deserialize)]
@@ -211,7 +211,7 @@ mod tests {
     /// one given for its key, or left out when that is `None`.
     fn answer(changes: &[(&str, Option<&str>)]) -> String {
         let lines = [
-            ("smithagents_check", "smithagents_check=1"),
+            ("helmsmith_check", "helmsmith_check=1"),
             ("os", "os=Linux"),
             ("arch", "arch=x86_64"),
             ("user_home", "user_home=/path/to/home"),
@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn noise_before_the_marker_is_ignored() {
-        let out = "Welcome to the box\nsmithagents_check=1\nos=Linux\narch=x86_64\nuser_home=/path/to/home\n\
+        let out = "Welcome to the box\nhelmsmith_check=1\nos=Linux\narch=x86_64\nuser_home=/path/to/home\n\
                    home=/path/to/home/.smithagents\ndaemon=helmsmithd 0.1.0 protocol 2\nrunning=0\nfuture=1\n";
         let r = parse_check(out).unwrap();
         assert_eq!((r.os.as_str(), r.arch.as_str()), ("linux", "x86_64"));
@@ -278,7 +278,7 @@ mod tests {
         assert_eq!(parse_check("").unwrap_err(), RemoteError::NoCheck);
         // The marker is a whole line of its own.
         assert_eq!(
-            parse_check("echo smithagents_check=1\nos=Linux\n").unwrap_err(),
+            parse_check("echo helmsmith_check=1\nos=Linux\n").unwrap_err(),
             RemoteError::NoCheck
         );
 

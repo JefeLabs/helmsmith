@@ -105,8 +105,8 @@ check_mounts() {
             fi
         fi
     else
-        of="$({ df -P "$od" 2>/dev/null && echo smithagents_df=0; } | { read -r _; read -r x _ _ _ z y; read -r w; [ "$w" = smithagents_df=0 ] && [ "${z%?}"% = "$z" ] && printf '%s %s' "$x" "$y"; })"
-        og="$({ df -P "$od/.." 2>/dev/null && echo smithagents_df=0; } | { read -r _; read -r x _ _ _ z y; read -r w; [ "$w" = smithagents_df=0 ] && [ "${z%?}"% = "$z" ] && printf '%s %s' "$x" "$y"; })"
+        of="$({ df -P "$od" 2>/dev/null && echo helmsmith_df=0; } | { read -r _; read -r x _ _ _ z y; read -r w; [ "$w" = helmsmith_df=0 ] && [ "${z%?}"% = "$z" ] && printf '%s %s' "$x" "$y"; })"
+        og="$({ df -P "$od/.." 2>/dev/null && echo helmsmith_df=0; } | { read -r _; read -r x _ _ _ z y; read -r w; [ "$w" = helmsmith_df=0 ] && [ "${z%?}"% = "$z" ] && printf '%s %s' "$x" "$y"; })"
         if [ -n "$of" ] && [ -n "$og" ]; then
             ov=
             [ "$og" = "$of" ] || os=1
@@ -115,7 +115,7 @@ check_mounts() {
                     .|..) ;;
                     *)
                         if [ ! -h "$oe" ] && [ -d "$oe" ]; then
-                            og="$({ df -P "$oe" 2>/dev/null && echo smithagents_df=0; } | { read -r _; read -r x _ _ _ z y; read -r w; [ "$w" = smithagents_df=0 ] && [ "${z%?}"% = "$z" ] && printf '%s %s' "$x" "$y"; })"
+                            og="$({ df -P "$oe" 2>/dev/null && echo helmsmith_df=0; } | { read -r _; read -r x _ _ _ z y; read -r w; [ "$w" = helmsmith_df=0 ] && [ "${z%?}"% = "$z" ] && printf '%s %s' "$x" "$y"; })"
                             if [ -z "$og" ]; then
                                 ov=1
                             elif [ "$og" != "$of" ]; then
@@ -440,17 +440,17 @@ p=
 if [ -n "$SHELL" ]; then
     case "${SHELL##*/}" in
         csh|tcsh)
-            p="$(printf 'echo ""\nprintf "smithagents_path="\nprintenv PATH\n' \
+            p="$(printf 'echo ""\nprintf "helmsmith_path="\nprintenv PATH\n' \
                 | if [ -n "$tu" ]; then "$tm" -k 1 5 "$SHELL" -l; else "$SHELL" -l; fi 2>/dev/null \
-                | sed -n 's/^smithagents_path=//p' | tail -n 1)"
+                | sed -n 's/^helmsmith_path=//p' | tail -n 1)"
             ;;
         fish)
-            p="$(if [ -n "$tu" ]; then "$tm" -k 1 5 "$SHELL" -l -c 'echo ""; printf "smithagents_path="; printenv PATH'; else "$SHELL" -l -c 'echo ""; printf "smithagents_path="; printenv PATH'; fi </dev/null 2>/dev/null \
-                | sed -n 's/^smithagents_path=//p' | tail -n 1)"
+            p="$(if [ -n "$tu" ]; then "$tm" -k 1 5 "$SHELL" -l -c 'echo ""; printf "helmsmith_path="; printenv PATH'; else "$SHELL" -l -c 'echo ""; printf "helmsmith_path="; printenv PATH'; fi </dev/null 2>/dev/null \
+                | sed -n 's/^helmsmith_path=//p' | tail -n 1)"
             ;;
         *)
-            p="$(if [ -n "$tu" ]; then "$tm" -k 1 5 "$SHELL" -lc 'echo; printf smithagents_path=; printenv PATH'; else "$SHELL" -lc 'echo; printf smithagents_path=; printenv PATH'; fi </dev/null 2>/dev/null \
-                | sed -n 's/^smithagents_path=//p' | tail -n 1)"
+            p="$(if [ -n "$tu" ]; then "$tm" -k 1 5 "$SHELL" -lc 'echo; printf helmsmith_path=; printenv PATH'; else "$SHELL" -lc 'echo; printf helmsmith_path=; printenv PATH'; fi </dev/null 2>/dev/null \
+                | sed -n 's/^helmsmith_path=//p' | tail -n 1)"
             ;;
     esac
 fi

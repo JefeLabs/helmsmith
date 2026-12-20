@@ -174,7 +174,7 @@ fn the_banner_names_the_daemon_on_the_runtime() {
     assert_eq!(
         banner_text("build box", &Connection::Reconnecting, Some(&mismatch)).as_deref(),
         Some(
-            "A different SmithAgents daemon version is running (0.0.9; this app needs \
+            "A different Helmsmith daemon version is running (0.0.9; this app needs \
              0.1.0). Quit it to continue."
         )
     );
@@ -225,12 +225,12 @@ fn until_the_banners_buttons_the_banner_points_at_the_row() {
     // The banner's text is as built, and the status bar never shows the
     // hint.
     let not_installed = LinkFailure::Stopped {
-        message: "SmithAgents is not installed on build box.".into(),
+        message: "Helmsmith is not installed on build box.".into(),
         kind: LinkErrorKind::NotInstalled,
     };
     let banner =
         connection_banner("build box", &Connection::Connecting, Some(&not_installed)).unwrap();
-    assert_eq!(banner.text, "SmithAgents is not installed on build box.");
+    assert_eq!(banner.text, "Helmsmith is not installed on build box.");
     assert_eq!(
         status_to_show(
             "build box",
@@ -239,7 +239,7 @@ fn until_the_banners_buttons_the_banner_points_at_the_row() {
             None
         ),
         Some(StatusMessage::error(
-            "SmithAgents is not installed on build box."
+            "Helmsmith is not installed on build box."
         ))
     );
 }
@@ -247,21 +247,21 @@ fn until_the_banners_buttons_the_banner_points_at_the_row() {
 #[test]
 fn a_stopped_link_is_an_error_banner_with_its_sentence() {
     let stopped = LinkFailure::Stopped {
-        message: "SmithAgents is not installed on build box.".into(),
+        message: "Helmsmith is not installed on build box.".into(),
         kind: LinkErrorKind::NotInstalled,
     };
     let banner = connection_banner("build box", &Connection::Connecting, Some(&stopped)).unwrap();
     assert_eq!(
         (banner.text.as_str(), banner.severity),
         (
-            "SmithAgents is not installed on build box.",
+            "Helmsmith is not installed on build box.",
             BannerSeverity::Error
         )
     );
     assert_eq!(stopped.kind(), LinkErrorKind::NotInstalled);
     assert_eq!(
         stopped.message(),
-        "SmithAgents is not installed on build box."
+        "Helmsmith is not installed on build box."
     );
     // Whatever the connection's state, while not connected; its first line is
     // the headline.
@@ -297,7 +297,7 @@ fn a_stopped_link_is_an_error_banner_with_its_sentence() {
     assert_eq!(
         status_to_show("build box", &Connection::Connecting, Some(&stopped), None),
         Some(StatusMessage::error(
-            "SmithAgents is not installed on build box."
+            "Helmsmith is not installed on build box."
         ))
     );
 }
@@ -327,7 +327,7 @@ fn a_protocol_mismatch_reads_as_a_version_mismatch_that_names_both_protocols() {
     let banner = connection_banner("Local", &Connection::Reconnecting, Some(&failure)).unwrap();
     assert_eq!(
         banner.text,
-        "A different SmithAgents daemon version is running (0.1.0, protocol 0; this app \
+        "A different Helmsmith daemon version is running (0.1.0, protocol 0; this app \
          needs 0.1.0, protocol 1). Quit it to continue."
     );
     assert_eq!(banner.severity, BannerSeverity::Error);
@@ -340,7 +340,7 @@ fn a_version_mismatch_names_both_versions_and_is_an_error_not_a_reconnect() {
         expected: "0.1.0".into(),
     };
     assert_eq!(failure.kind(), LinkErrorKind::VersionMismatch);
-    let wording = "A different SmithAgents daemon version is running (0.0.9; this app \
+    let wording = "A different Helmsmith daemon version is running (0.0.9; this app \
                    needs 0.1.0). Quit it to continue.";
     for connection in [Connection::Connecting, Connection::Reconnecting] {
         let banner = connection_banner("Local", &connection, Some(&failure)).unwrap();
@@ -891,7 +891,7 @@ fn a_rows_program_name_is_warned_muted_or_left_out() {
         default: Some(AgentProgram::Agy),
         notes: vec![(
             AgentProgram::Agy,
-            "agy did not say its version; SmithAgents runs it anyway.".into(),
+            "agy did not say its version; Helmsmith runs it anyway.".into(),
         )],
         ..RowPrograms::default()
     };
@@ -901,7 +901,7 @@ fn a_rows_program_name_is_warned_muted_or_left_out() {
     assert_eq!(noted.warning_kind_of(AgentProgram::Agy), None);
     assert_eq!(
         noted.note_of(AgentProgram::Agy),
-        Some("agy did not say its version; SmithAgents runs it anyway.")
+        Some("agy did not say its version; Helmsmith runs it anyway.")
     );
 }
 
@@ -1055,7 +1055,7 @@ fn a_warned_programs_label_says_it_is_held_or_cannot_run() {
     let noted = RowPrograms {
         notes: vec![(
             AgentProgram::Codex,
-            "Codex did not say its version; SmithAgents runs it anyway.".into(),
+            "Codex did not say its version; Helmsmith runs it anyway.".into(),
         )],
         ..RowPrograms::default()
     };
@@ -1525,7 +1525,7 @@ mod status_bar {
             assert_eq!(shown.kind, StatusKind::Error);
             assert_eq!(
                 shown.text,
-                "A different SmithAgents daemon version is running (0.0.9; this app needs \
+                "A different Helmsmith daemon version is running (0.0.9; this app needs \
                  0.1.0). Quit it to continue."
             );
         }
@@ -2196,7 +2196,7 @@ mod settings_pane {
             (
                 409,
                 "repo_overlaps",
-                "That folder overlaps another repository of this runtime, or SmithAgents' own folder.",
+                "That folder overlaps another repository of this runtime, or Helmsmith's own folder.",
             ),
             (
                 409,
@@ -2457,7 +2457,7 @@ fn a_tab_that_did_not_open_reads_as_a_sentence() {
         "Web engine error: the engine is down"
     );
     assert!(tab_error_text(&TabError::Host(HostError::InvalidOrigin))
-        .starts_with("Page origin must be smithagents://app"));
+        .starts_with("Page origin must be helmsmith://app"));
     // The status line keeps the error's own words after the title.
     assert_eq!(
         format!("{OPEN_CHAT_FAILED}: {}", TabError::NotConnected),
@@ -3097,13 +3097,13 @@ fn a_sandboxed_agent_s_mark_and_close_text() {
         ),
         ("Docker Sandboxes", "docker-sandboxes")
     );
-    assert_eq!(close_description(&boxed), "Its chat tab closes and it leaves the list. Its worktree stays on disk. Its Strands Box profile is removed; SmithAgents keeps the records.");
+    assert_eq!(close_description(&boxed), "Its chat tab closes and it leaves the list. Its worktree stays on disk. Its Strands Box profile is removed; Helmsmith keeps the records.");
     let boxed_here = Agent {
         isolation: Isolation::Folder,
         branch: None,
         ..boxed.clone()
     };
-    assert_eq!(close_description(&boxed_here), "Its chat tab closes and it leaves the list. The folder is not touched. Its Strands Box profile is removed; SmithAgents keeps the records.");
+    assert_eq!(close_description(&boxed_here), "Its chat tab closes and it leaves the list. The folder is not touched. Its Strands Box profile is removed; Helmsmith keeps the records.");
     let in_sbx = in_sandbox("Venus", SandboxKind::DockerSandboxes, AgentState::Idle);
     assert_eq!(close_description(&in_sbx), "Its chat tab closes and it leaves the list. Its sandbox is removed, with any change it did not commit. Its branch stays on this computer.");
     let in_sbx_here = Agent {

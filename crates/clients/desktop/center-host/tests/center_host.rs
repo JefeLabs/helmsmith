@@ -23,7 +23,7 @@ fn spec(agent: &str) -> TabSpec {
     }
 }
 
-const ORIGIN: &str = "smithagents://app";
+const ORIGIN: &str = "helmsmith://app";
 
 /// The rule from web/src/host.ts: /^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}$/ and port 1..65535.
 fn page_validator_accepts(base: &str) -> bool {
@@ -54,7 +54,7 @@ fn base_url_of(boot: &PageBoot) -> String {
 fn boot_contains_theme_json_and_keeps_token_out_of_url() {
     let t = theme();
     let b = page_boot(&spec("a1"), 4000, "sekrit-token", &t, ORIGIN).unwrap();
-    assert_eq!(b.page_url(), "smithagents://app/index.html");
+    assert_eq!(b.page_url(), "helmsmith://app/index.html");
     assert_eq!(b.daemon_port(), 4000);
     assert_eq!(b.agent_id(), "a1");
     assert_eq!(b.token().expose(), "sekrit-token");
@@ -165,40 +165,40 @@ fn hostile_values_round_trip_through_javascript() {
 
 #[test]
 fn navigation_policy() {
-    let page = "smithagents://app/index.html";
-    assert!(navigation_allowed(page, "smithagents://app/index.html"));
+    let page = "helmsmith://app/index.html";
+    assert!(navigation_allowed(page, "helmsmith://app/index.html"));
     assert!(navigation_allowed(
         page,
-        "smithagents://app/index.html?x=1#frag"
+        "helmsmith://app/index.html?x=1#frag"
     ));
     for bad in [
-        "smithagents://app/other.html",
-        "smithagents://app/",
-        "smithagents://evil/index.html",
-        "smithagents://app:99/index.html",
+        "helmsmith://app/other.html",
+        "helmsmith://app/",
+        "helmsmith://evil/index.html",
+        "helmsmith://app:99/index.html",
         "https://example.com",
         "https://app/index.html",
         "file:///etc/passwd",
         "javascript:alert(1)",
         "data:text/html,hi",
-        "blob:smithagents://app/uuid",
+        "blob:helmsmith://app/uuid",
         "about:blank",
         "//app/index.html",
         "/index.html",
         "index.html",
         "",
-        "smithagents://app\\@evil/index.html",
-        "smithagents://user@app/index.html",
-        "smithagents://APP/index.html",
-        "smithagents://app:80/index.html",
-        "smithagents://app/index%2ehtml",
+        "helmsmith://app\\@evil/index.html",
+        "helmsmith://user@app/index.html",
+        "helmsmith://APP/index.html",
+        "helmsmith://app:80/index.html",
+        "helmsmith://app/index%2ehtml",
         "about:srcdoc",
-        "blob:smithagents://app/x",
+        "blob:helmsmith://app/x",
     ] {
         assert!(!navigation_allowed(page, bad), "{bad}");
     }
-    assert!(navigation_allowed(page, "smithagents://app/./index.html"));
-    assert!(navigation_allowed(page, "smith\tagents://app/index.html"));
+    assert!(navigation_allowed(page, "helmsmith://app/./index.html"));
+    assert!(navigation_allowed(page, "helm\tsmith://app/index.html"));
     let dev = "http://localhost:5173/index.html";
     assert!(navigation_allowed(
         dev,
@@ -231,7 +231,7 @@ fn external_targets() {
         "file:///etc/passwd",
         "javascript:alert(1)",
         "data:text/html,x",
-        "smithagents://app/index.html",
+        "helmsmith://app/index.html",
         "https://user:pw@example.com/",
         "https://user@example.com/",
         "https://:pw@example.com/",
@@ -294,12 +294,12 @@ fn a_boxed_host_is_a_host_and_forwards_every_call() {
 #[test]
 fn validated_origin_normalizes_the_accepted_origins_and_rejects_the_rest() {
     assert_eq!(
-        validated_origin("smithagents://app").unwrap(),
-        "smithagents://app"
+        validated_origin("helmsmith://app").unwrap(),
+        "helmsmith://app"
     );
     assert_eq!(
-        validated_origin("smithagents://app/").unwrap(),
-        "smithagents://app"
+        validated_origin("helmsmith://app/").unwrap(),
+        "helmsmith://app"
     );
     assert_eq!(
         validated_origin("http://localhost:5173/").unwrap(),
@@ -364,15 +364,15 @@ fn page_origin_is_validated() {
     let t = theme();
     for bad in [
         "file:///etc",
-        "smithagents://app?token=x#",
-        "smithagents://app#",
+        "helmsmith://app?token=x#",
+        "helmsmith://app#",
         "javascript:alert(1)//",
         "",
         "https://localhost:5173",
         "http://evil.com:5173",
-        "smithagents://app/sub",
-        "smithagents://evil",
-        "smithagents://user@app",
+        "helmsmith://app/sub",
+        "helmsmith://evil",
+        "helmsmith://user@app",
         "http://localhost",
         "http://localhost:0",
         "http://localhost:5173/sub",
@@ -383,8 +383,8 @@ fn page_origin_is_validated() {
         assert!(matches!(r, Err(HostError::InvalidOrigin)), "{bad}");
     }
     for (ok, url) in [
-        ("smithagents://app", "smithagents://app/index.html"),
-        ("smithagents://app/", "smithagents://app/index.html"),
+        ("helmsmith://app", "helmsmith://app/index.html"),
+        ("helmsmith://app/", "helmsmith://app/index.html"),
         ("http://localhost:5173", "http://localhost:5173/index.html"),
         ("http://127.0.0.1:5173/", "http://127.0.0.1:5173/index.html"),
     ] {
@@ -425,7 +425,7 @@ fn theme_update_script_evaluates_with_and_without_hook() {
     std::fs::write(&path, &js).unwrap();
     let runner = r#"const fs=require("fs");const code=fs.readFileSync(process.argv[1],"utf8");
 const a={};new Function("window",code)(a);
-const b={__smithagentsApplyTheme(x){b.got=x;}};new Function("window",code)(b);
+const b={__helmsmithApplyTheme(x){b.got=x;}};new Function("window",code)(b);
 process.stdout.write(JSON.stringify({a:a.__SMITH_THEME__,got:b.got}));"#;
     let out = Command::new("node")
         .arg("-e")
@@ -485,7 +485,7 @@ fn event_push_script_evaluates_with_and_without_hook() {
     std::fs::write(&path, &js).unwrap();
     let runner = r#"const fs=require("fs");const code=fs.readFileSync(process.argv[1],"utf8");
 const a={};new Function("window",code)(a);
-const b={__smithagentsOnEvent(x){b.got=x;}};new Function("window",code)(b);
+const b={__helmsmithOnEvent(x){b.got=x;}};new Function("window",code)(b);
 process.stdout.write(JSON.stringify({got:b.got}));"#;
     let out = Command::new("node")
         .arg("-e")

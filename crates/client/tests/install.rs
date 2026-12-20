@@ -366,7 +366,7 @@ async fn an_install_on_an_older_daemon_asks_for_the_upgrade() {
 }
 
 /// Which script each call of `calls` ran: stdin scripts run
-/// `sh -s -- '<nonce>' ...`, `copy` runs `sh -c '...' smithagents ...`,
+/// `sh -s -- '<nonce>' ...`, `copy` runs `sh -c '...' helmsmith ...`,
 /// and a port-forward (`-N`) runs none (`"forward"`).
 fn scripts_run(calls: &[Vec<String>]) -> Vec<&'static str> {
     let mut seen_copy = false;
@@ -513,11 +513,11 @@ fn files_of(dir: &Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
     found
 }
 
-/// A `bin` in the chosen folder that is not SmithAgents' own (here it holds
+/// A `bin` in the chosen folder that is not Helmsmith's own (here it holds
 /// the daemon and a program of the owner's: an owner who put the daemon on
 /// their `PATH` by hand, in a folder they share): a reinstall stops before
 /// a byte is copied, that `bin` is as it was, and its daemon runs on. Taken
-/// away, the program leaves a folder that is SmithAgents' own, and the same
+/// away, the program leaves a folder that is Helmsmith's own, and the same
 /// reinstall goes through.
 #[tokio::test]
 async fn a_reinstall_never_touches_a_bin_that_is_not_smithagents_own() {
@@ -619,7 +619,7 @@ async fn install_stops_names_every_stop_in_order() {
     // Whether the home can be written, not read: nothing stops.
     roomless.machine.writable = None;
     assert_eq!(install_stops(&roomless, Install, &bundles, &this()), NONE);
-    // A `bin` that is SmithAgents' own, none, or one not read: nothing
+    // A `bin` that is Helmsmith's own, none, or one not read: nothing
     // stops. One that is not stops the copy, alone.
     for bin in [Some(BinFolder::Ours), Some(BinFolder::Absent), None] {
         roomless.machine.bin = bin;

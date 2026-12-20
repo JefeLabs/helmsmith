@@ -207,7 +207,7 @@ gpui_kit::actions!(
 );
 
 /// Key context of the root view, for its key bindings.
-pub const KEY_CONTEXT: &str = "SmithAgentsApp";
+pub const KEY_CONTEXT: &str = "HelmsmithApp";
 
 /// Why `local` is never removed: the row menu has no `Remove…` for it.
 const LOCAL_STAYS_TEXT: &str = "This Workspace is built in and cannot be removed.";

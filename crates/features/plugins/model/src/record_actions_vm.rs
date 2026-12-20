@@ -332,7 +332,7 @@ fn start_code_text(code: &str) -> Option<&'static str> {
         // Never a plain checkout without saying what it runs: the action
         // exists so that none of the owner's hooks runs on these files.
         "checkout_not_safe" => {
-            "SmithAgents could not make sure that none of your git hooks would run on the \
+            "Helmsmith could not make sure that none of your git hooks would run on the \
              branch's files, so nothing was checked out and no agent was started. If you check \
              the branch out yourself, your own git hooks run on its files."
         }
@@ -418,7 +418,7 @@ pub fn clone_folder_label(runtime: &str) -> String {
 }
 
 /// What is said under the clone's folder field.
-pub const CLONE_FOLDER_HELP: &str = "A folder that is missing or empty, outside SmithAgents' own folder. The repository is added to Source repositories.";
+pub const CLONE_FOLDER_HELP: &str = "A folder that is missing or empty, outside Helmsmith's own folder. The repository is added to Source repositories.";
 
 /// What the notification of a clone that finished says.
 #[must_use]

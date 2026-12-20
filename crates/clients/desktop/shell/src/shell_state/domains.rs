@@ -1514,7 +1514,7 @@ impl ChromeState {
                         };
                         chrome.set_status(
                             StatusMessage::info(format!(
-                                "Update v{version} installed. Restart SmithAgents to finish."
+                                "Update v{version} installed. Restart Helmsmith to finish."
                             )),
                             false,
                             cx,

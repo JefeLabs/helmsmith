@@ -35,7 +35,7 @@ const PLACEHOLDER_MAX: usize = 128;
 
 /// The key the program inside is given: shaped like one, never a secret. sbx's
 /// proxy swaps it for the real key on the way out.
-pub const SBX_KEY_STAND_IN: &str = "sk-ant-api03-smithagents-stand-in";
+pub const SBX_KEY_STAND_IN: &str = "sk-ant-api03-helmsmith-stand-in";
 
 /// The variable the program reads its key from.
 pub const KEY_VARIABLE: &str = "ANTHROPIC_API_KEY";
@@ -391,7 +391,7 @@ mod tests {
                 "-w",
                 "/path/to/alpha",
                 "-e",
-                "ANTHROPIC_API_KEY=sk-ant-api03-smithagents-stand-in",
+                "ANTHROPIC_API_KEY=sk-ant-api03-helmsmith-stand-in",
                 "-e",
                 "GH_TOKEN=sa-0123456789ab-0a1b2c",
                 "-e",

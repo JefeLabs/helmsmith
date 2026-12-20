@@ -1,4 +1,4 @@
-//! The guest and wire contract between the SmithAgents daemon and its plugins.
+//! The guest and wire contract between the Helmsmith daemon and its plugins.
 //!
 //! Plugins receive a [`SyncRequest`], reach the network only through
 //! [`HostApi::http`], and answer with a [`SyncPage`]. Everything that crosses a

@@ -27,7 +27,7 @@ use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
 
 const PORT: u16 = 4123;
 const TOKEN: &str = "tok-SECRET-first-4123";
-const ORIGIN: &str = "smithagents://app";
+const ORIGIN: &str = "helmsmith://app";
 
 /// [`TOKEN`] as the manager takes it.
 static FIRST: std::sync::LazyLock<DaemonToken> = std::sync::LazyLock::new(|| TOKEN.into());

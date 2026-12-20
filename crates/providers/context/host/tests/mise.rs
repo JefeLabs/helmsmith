@@ -851,7 +851,7 @@ async fn a_mise_replaced_before_its_proof_failed_is_left_and_not_called_removed(
     assert_eq!(err, MiseInstallError::Proof(Unproved::Replaced));
     assert_eq!(
         err.to_string(),
-        "mise 2026.11.9 was written to ~/.local/bin, but the file there now is not the one SmithAgents placed, so it was left as it is; nothing was installed"
+        "mise 2026.11.9 was written to ~/.local/bin, but the file there now is not the one Helmsmith placed, so it was left as it is; nothing was installed"
     );
     assert!(logs.text().contains("proof=replaced"), "{}", logs.text());
     assert_eq!(

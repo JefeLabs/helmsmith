@@ -245,7 +245,7 @@ async fn ready_uses_a_young_answer_and_refuses_on_a_very_young_one() {
         version: Some("0.3.1".to_owned()),
         warnings: Vec::new(),
     });
-    let sentence = "Strands Box 0.3.1 is older than SmithAgents needs (0.3.3 or later). Upgrade it in a terminal, then press Check.";
+    let sentence = "Strands Box 0.3.1 is older than Helmsmith needs (0.3.3 or later). Upgrade it in a terminal, then press Check.";
     let refused = match rig.service.ready(SandboxKind::StrandsBox).await {
         Ok(_) => panic!("a tool that is too old is not ready"),
         Err(refused) => refused,
@@ -409,22 +409,22 @@ async fn a_too_old_answer_keeps_its_state_with_what_is_known() {
         (
             None,
             Some("0.3.1"),
-            "Strands Box 0.3.1 is older than SmithAgents needs (0.3.3 or later). Upgrade it in a terminal, then press Check.",
+            "Strands Box 0.3.1 is older than Helmsmith needs (0.3.3 or later). Upgrade it in a terminal, then press Check.",
         ),
         (
             None,
             None,
-            "Strands Box is older than SmithAgents needs (0.3.3 or later). Upgrade it in a terminal, then press Check.",
+            "Strands Box is older than Helmsmith needs (0.3.3 or later). Upgrade it in a terminal, then press Check.",
         ),
         (
             Some(without_minimum.clone()),
             Some("0.3.1"),
-            "Strands Box 0.3.1 is older than SmithAgents needs. Upgrade it in a terminal, then press Check.",
+            "Strands Box 0.3.1 is older than Helmsmith needs. Upgrade it in a terminal, then press Check.",
         ),
         (
             Some(without_minimum),
             None,
-            "Strands Box is older than SmithAgents needs. Upgrade it in a terminal, then press Check.",
+            "Strands Box is older than Helmsmith needs. Upgrade it in a terminal, then press Check.",
         ),
     ];
     for (manifest, version, sentence) in cases {

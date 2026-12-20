@@ -640,12 +640,12 @@ impl PassFailure {
             }
             PassFailure::Harness(HarnessError::ProgramTooOld { program, needs, .. }) => format!(
                 "polish pass {pass} could not run: {program} is older than this version of \
-                 SmithAgents needs ({needs} or later) and must be updated"
+                 Helmsmith needs ({needs} or later) and must be updated"
             ),
             PassFailure::Harness(HarnessError::ProgramLacksOption { program, option }) => {
                 format!(
                     "polish pass {pass} could not run: this version of {program} lacks an \
-                     option SmithAgents needs ({option})"
+                     option Helmsmith needs ({option})"
                 )
             }
             PassFailure::Harness(HarnessError::ProgramUnavailable { sentence, .. }) => {
