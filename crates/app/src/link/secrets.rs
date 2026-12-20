@@ -233,6 +233,9 @@ pub(super) mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
+    use crate::link::test_support::{
+        link_to, overviews_known as known, stand_in, Answer, NO_ROUTE,
+    };
 
     /// Log lines written while a test runs.
     #[derive(Clone, Default)]
@@ -347,109 +350,10 @@ pub(super) mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
-    /// How the stand-in daemon answers one request.
-    #[derive(Clone, Copy)]
-    pub(in crate::link) enum Answer {
-        /// At once, with this status and JSON body.
-        Now(u16, &'static str),
-        /// Never: the connection is held until the client lets it go.
-        Never,
-    }
-
-    /// A stand-in daemon on a loopback port, answering each request as
-    /// `answer` says from its method and path. Returns a client of it, a
-    /// receiver told each time the client closes a connection whose request
-    /// was never answered, and the stand-in's task.
-    pub(in crate::link) async fn stand_in(
-        answer: fn(&str, &str) -> Answer,
-    ) -> (
-        Client,
-        mpsc::UnboundedReceiver<()>,
-        tokio::task::JoinHandle<()>,
-    ) {
-        use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken};
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let (closed_tx, closed) = mpsc::unbounded_channel();
-        let server = tokio::spawn(async move {
-            while let Ok((socket, _)) = listener.accept().await {
-                tokio::spawn(serve(socket, answer, closed_tx.clone()));
-            }
-        });
-        let info = DaemonInfo {
-            pid: 0,
-            port,
-            token: DaemonToken::new("a1-stand-in-token"),
-            version: "0.0.0".into(),
-            tls: None,
-        };
-        (Client::new(&info), closed, server)
-    }
-
-    /// Serves the requests of one connection, one after another.
-    async fn serve(
-        mut socket: tokio::net::TcpStream,
-        answer: fn(&str, &str) -> Answer,
-        closed: mpsc::UnboundedSender<()>,
-    ) {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-        let mut buffer = Vec::new();
-        let mut chunk = [0u8; 4096];
-        loop {
-            let head_end = loop {
-                if let Some(at) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
-                    break at + 4;
-                }
-                match socket.read(&mut chunk).await {
-                    Ok(0) | Err(_) => return,
-                    Ok(n) => buffer.extend_from_slice(&chunk[..n]),
-                }
-            };
-            let head = String::from_utf8_lossy(&buffer[..head_end]).into_owned();
-            let length = head
-                .lines()
-                .filter_map(|line| line.split_once(':'))
-                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-                .and_then(|(_, value)| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            while buffer.len() < head_end + length {
-                match socket.read(&mut chunk).await {
-                    Ok(0) | Err(_) => return,
-                    Ok(n) => buffer.extend_from_slice(&chunk[..n]),
-                }
-            }
-            buffer.drain(..head_end + length);
-            let mut words = head.split_whitespace();
-            let (method, path) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
-            match answer(method, path) {
-                Answer::Now(status, body) => {
-                    let response = format!(
-                        "HTTP/1.1 {status} Stand-in\r\ncontent-type: application/json\r\n\
-                         content-length: {}\r\n\r\n{body}",
-                        body.len()
-                    );
-                    if socket.write_all(response.as_bytes()).await.is_err() {
-                        return;
-                    }
-                }
-                Answer::Never => {
-                    while matches!(socket.read(&mut chunk).await, Ok(n) if n > 0) {}
-                    let _ = closed.send(());
-                    return;
-                }
-            }
-        }
-    }
-
     /// The variable `A1_STAND_IN` as a set answers it.
     pub(in crate::link) const STAND_IN_VARIABLE: &str = r#"{"name": "A1_STAND_IN",
         "origin": {"kind": "env", "name": "SMITHAGENTS_SECRET_A1_STAND_IN"},
         "state": "ok", "message": null, "checked_at": null, "warning": null}"#;
-
-    pub(in crate::link) const NO_ROUTE: &str =
-        r#"{"error": "not_found", "message": "no such route"}"#;
 
     fn stand_in_pointer() -> PointerInput {
         PointerInput::Env {
@@ -561,5 +465,66 @@ pub(super) mod tests {
                 "the log holds {held}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn each_command_store_marks_its_overview_known_only_when_it_answers() {
+        use crate::link::{SecretCommands as _, SignInCommands as _};
+        use helmsmith_protocol::secrets::PointerInput;
+
+        const SECRETS: &str = r#"{"file": {"state": "ok", "message": null},
+            "providers": [], "plugins": [], "agent_env": [], "unused": []}"#;
+        const SIGN_INS: &str = r#"{"interval_mins": 15, "sign_ins": []}"#;
+        let pointer = PointerInput::Env {
+            name: "SMITHAGENTS_SECRET_A2_STAND_IN".into(),
+        };
+
+        // A daemon that answers every call.
+        let (client, _closed, server) = stand_in(|method, path| match (method, path) {
+            ("GET", "/v1/secrets") | ("POST", "/v1/secrets/check") => Answer::Now(200, SECRETS),
+            ("GET", "/v1/sign-ins") => Answer::Now(200, SIGN_INS),
+            ("POST", "/v1/sign-ins/check") => Answer::Now(200, "{}"),
+            ("PUT", "/v1/secrets/agent-env/A2_STAND_IN") => Answer::Now(200, STAND_IN_VARIABLE),
+            _ => Answer::Now(404, NO_ROUTE),
+        })
+        .await;
+        let link = link_to(client.clone());
+        assert_eq!(known(&link), (false, false));
+        link.refresh_secrets().await.expect("the secrets answer");
+        assert_eq!(known(&link), (true, false), "refresh_secrets");
+        link.refresh_sign_ins().await.expect("the sign-ins answer");
+        assert_eq!(known(&link), (true, true), "refresh_sign_ins");
+        let checking = link_to(client.clone());
+        checking.check_secrets().await.expect("check_secrets");
+        assert_eq!(known(&checking), (true, false), "check_secrets");
+        let checking = link_to(client.clone());
+        checking.check_sign_ins(None).await.expect("check_sign_ins");
+        assert_eq!(known(&checking), (false, true), "check_sign_ins");
+        let edit = link_to(client.clone());
+        edit.set_agent_variable("A2_STAND_IN", pointer.clone())
+            .await
+            .expect("the edit answers");
+        assert_eq!(known(&edit), (true, false), "an edit's read marks it known");
+        server.abort();
+
+        // A daemon that refuses every call: nothing becomes known.
+        let (client, _closed, server) = stand_in(|_, _| {
+            Answer::Now(
+                500,
+                r#"{"error": "io_error", "message": "a2 made-up reason"}"#,
+            )
+        })
+        .await;
+        let link = link_to(client);
+        assert!(link.refresh_secrets().await.is_err());
+        assert!(link.check_secrets().await.is_err());
+        assert!(link.refresh_sign_ins().await.is_err());
+        assert!(link.check_sign_ins(None).await.is_err());
+        assert!(link
+            .set_agent_variable("A2_STAND_IN", pointer)
+            .await
+            .is_err());
+        assert_eq!(known(&link), (false, false), "a failure marks nothing");
+        server.abort();
     }
 }

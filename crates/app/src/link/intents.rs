@@ -120,3 +120,44 @@ impl IntentCommands for DaemonLink {
             .boxed_local()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::link::test_support::{
+        connected_link as link_and_actions, stand_in, Answer, NO_ROUTE,
+    };
+    use crate::model::Action;
+
+    /// An intent's program is put on the intent's own route, and the
+    /// daemon's answer reaches the model as `IntentUpserted`.
+    #[tokio::test]
+    async fn an_intents_program_is_put_on_its_route_and_its_answer_sent() {
+        const ID: &str = "4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13";
+        const INTENT: &str = r#"{"id": "4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13",
+            "repo_id": "2b7e9c41-5d3a-4f68-8a1c-7e4b0d9f2c35", "slug": "t", "state": "draft",
+            "phase": {"kind": "questions"}, "seed": {"source": "text", "text": "s"},
+            "content": {"title": "T", "kind": "task", "current_behavior": "", "questions": [],
+                "preconditions": [], "criteria": [], "stories": [], "depends_on": []},
+            "agent_id": null, "created_at": "2026-11-24T09:00:00Z",
+            "updated_at": "2026-11-24T09:00:00Z", "queued_at": null, "sent_at": null,
+            "resolved_at": null, "last_start_error": null, "program": "agy"}"#;
+        let (client, _closed, server) = stand_in(|method, path| match (method, path) {
+            ("PUT", "/v1/intents/4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13/program") => {
+                Answer::Now(200, INTENT)
+            }
+            _ => Answer::Now(404, NO_ROUTE),
+        })
+        .await;
+        let (link, mut rx) = link_and_actions(client);
+        let id: IntentId = ID.parse().unwrap();
+        let intent = link
+            .set_intent_program(id, Some(AgentProgram::Agy))
+            .await
+            .expect("the daemon's answer");
+        server.abort();
+
+        assert_eq!((intent.id, intent.program), (id, Some(AgentProgram::Agy)));
+        assert_eq!(rx.try_recv().ok(), Some(Action::IntentUpserted(intent)));
+    }
+}

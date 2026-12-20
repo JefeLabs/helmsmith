@@ -222,7 +222,7 @@ mod tests {
     use helmsmith_protocol::plugin::InstallItem;
 
     use super::*;
-    use crate::link::secrets::tests::{stand_in, Answer, NO_ROUTE};
+    use crate::link::test_support::{stand_in, Answer, NO_ROUTE};
 
     /// The route of agy's install.
     const INSTALL: &str = "/v1/plugins/agy/commands/agy/install";

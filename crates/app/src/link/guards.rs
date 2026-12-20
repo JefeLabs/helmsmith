@@ -1,0 +1,48 @@
+//! A guard over the features' link files, beside them: each reaches the
+//! daemon through the link's public runner only.
+
+/// The features' commands reach the daemon through the link's public
+/// runner only, never its private parts, so that each feature's file
+/// can leave the link's crate with its feature.
+#[test]
+fn the_features_commands_use_only_the_link_s_runner() {
+    let files: [(&str, &str); 14] = [
+        ("agent_tools", include_str!("agent_tools.rs")),
+        ("agents", include_str!("agents.rs")),
+        ("chat", include_str!("chat.rs")),
+        ("feedback", include_str!("feedback.rs")),
+        ("hosts", include_str!("hosts.rs")),
+        ("intents", include_str!("intents.rs")),
+        ("monitors", include_str!("monitors.rs")),
+        ("operations", include_str!("operations.rs")),
+        ("programs", include_str!("programs.rs")),
+        ("sandboxes", include_str!("sandboxes.rs")),
+        ("secrets", include_str!("secrets.rs")),
+        ("sign_ins", include_str!("sign_ins.rs")),
+        ("tools", include_str!("tools.rs")),
+        ("vocabulary", include_str!("vocabulary.rs")),
+    ];
+    let private = ["self.cmd", "Commander", "Live", "Shared", "lock(&"];
+    let mut found = Vec::new();
+    for (name, text) in files {
+        for (n, line) in text.lines().enumerate() {
+            let code = line.trim_start();
+            if code.starts_with("//") {
+                continue;
+            }
+            for word in private {
+                let named = code.match_indices(word).any(|(at, _)| {
+                    let before = code[..at].chars().next_back();
+                    let after = code[at + word.len()..].chars().next();
+                    let edge =
+                        |c: Option<char>| !c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+                    edge(before) && (word.ends_with('&') || edge(after))
+                });
+                if named {
+                    found.push(format!("link/{name}.rs:{}: {word}", n + 1));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{found:#?}");
+}

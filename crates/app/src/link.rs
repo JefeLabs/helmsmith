@@ -2159,58 +2159,178 @@ async fn send(tx: &mpsc::Sender<Action>, action: Action) -> Result<(), Exit> {
     tx.send(action).await.map_err(|_| Exit::ReceiverGone)
 }
 
+/// What tests of the link and of each feature's commands share: a stand-in
+/// daemon, and a link connected to it with no thread of its own.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use helmsmith_client::Client;
+    use tokio::runtime::Handle;
+    use tokio::sync::{mpsc, Notify};
+
+    use super::{lock, Action, DaemonLink, Endpoint, Known, Live, Runner, Shared};
+
+    /// How the stand-in daemon answers one request.
+    #[derive(Clone, Copy)]
+    pub enum Answer {
+        /// At once, with this status and JSON body.
+        Now(u16, &'static str),
+        /// Never: the connection is held until the client lets it go.
+        Never,
+    }
+
+    /// A stand-in daemon on a loopback port, answering each request as
+    /// `answer` says from its method and path. Returns a client of it, a
+    /// receiver told each time the client closes a connection whose request
+    /// was never answered, and the stand-in's task.
+    pub async fn stand_in(
+        answer: fn(&str, &str) -> Answer,
+    ) -> (
+        Client,
+        mpsc::UnboundedReceiver<()>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("the stand-in daemon could not listen: {e}"));
+        let port = listener
+            .local_addr()
+            .unwrap_or_else(|e| panic!("the stand-in daemon has no address: {e}"))
+            .port();
+        let (closed_tx, closed) = mpsc::unbounded_channel();
+        let server = tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                tokio::spawn(serve(socket, answer, closed_tx.clone()));
+            }
+        });
+        let info = DaemonInfo {
+            pid: 0,
+            port,
+            token: DaemonToken::new("a1-stand-in-token"),
+            version: "0.0.0".into(),
+            tls: None,
+        };
+        (Client::new(&info), closed, server)
+    }
+
+    /// Serves the requests of one connection, one after another.
+    async fn serve(
+        mut socket: tokio::net::TcpStream,
+        answer: fn(&str, &str) -> Answer,
+        closed: mpsc::UnboundedSender<()>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let mut buffer = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let head_end = loop {
+                if let Some(at) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break at + 4;
+                }
+                match socket.read(&mut chunk).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => buffer.extend_from_slice(&chunk[..n]),
+                }
+            };
+            let head = String::from_utf8_lossy(&buffer[..head_end]).into_owned();
+            let length = head
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            while buffer.len() < head_end + length {
+                match socket.read(&mut chunk).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => buffer.extend_from_slice(&chunk[..n]),
+                }
+            }
+            buffer.drain(..head_end + length);
+            let mut words = head.split_whitespace();
+            let (method, path) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+            match answer(method, path) {
+                Answer::Now(status, body) => {
+                    let response = format!(
+                        "HTTP/1.1 {status} Stand-in\r\ncontent-type: application/json\r\n\
+                         content-length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    if socket.write_all(response.as_bytes()).await.is_err() {
+                        return;
+                    }
+                }
+                Answer::Never => {
+                    while matches!(socket.read(&mut chunk).await, Ok(n) if n > 0) {}
+                    let _ = closed.send(());
+                    return;
+                }
+            }
+        }
+    }
+
+    pub const NO_ROUTE: &str = r#"{"error": "not_found", "message": "no such route"}"#;
+
+    /// A link connected to `client`, with every overview unknown, and what
+    /// it sends.
+    pub fn connected_link(client: Client) -> (DaemonLink, mpsc::Receiver<Action>) {
+        use helmsmith_protocol::daemon::DaemonToken;
+
+        let shared = Arc::new(Shared::default());
+        let (tx, rx) = mpsc::channel(16);
+        *lock(&shared.connected) = Some(Live {
+            client,
+            endpoint: Endpoint {
+                port: 1,
+                token: DaemonToken::new("a2-stand-in-token"),
+            },
+            lost: None,
+            secrets_known: Arc::new(AtomicBool::new(false)),
+            sign_ins_known: Arc::new(AtomicBool::new(false)),
+            programs_known: Arc::new(AtomicBool::new(false)),
+        });
+        let link = DaemonLink {
+            cmd: Runner {
+                shared: Arc::clone(&shared),
+                handle: Handle::current(),
+                tx,
+            },
+            shared,
+            reads_nothing_more: true,
+            stop: Arc::new(Notify::new()),
+            thread: Mutex::new(None),
+        };
+        (link, rx)
+    }
+
+    /// A link that is connected to `client`, with both overviews unknown.
+    pub fn link_to(client: Client) -> DaemonLink {
+        connected_link(client).0
+    }
+
+    /// Whether the secrets overview and the sign-ins overview are known to
+    /// the ticks of `link`'s connection.
+    pub fn overviews_known(link: &DaemonLink) -> (bool, bool) {
+        (
+            link.runner().known(Known::Secrets).load(Ordering::Acquire),
+            link.runner().known(Known::SignIns).load(Ordering::Acquire),
+        )
+    }
+}
+
+#[cfg(test)]
+mod guards;
+
 #[cfg(test)]
 mod tests {
     use futures::FutureExt as _;
     use helmsmith_protocol::program::ProgramsStatus;
 
     use super::*;
-
-    /// The features' commands reach the daemon through the link's public
-    /// runner only, never its private parts, so that each feature's file
-    /// can leave the link's crate with its feature.
-    #[test]
-    fn the_features_commands_use_only_the_link_s_runner() {
-        let files: [(&str, &str); 14] = [
-            ("agent_tools", include_str!("link/agent_tools.rs")),
-            ("agents", include_str!("link/agents.rs")),
-            ("chat", include_str!("link/chat.rs")),
-            ("feedback", include_str!("link/feedback.rs")),
-            ("hosts", include_str!("link/hosts.rs")),
-            ("intents", include_str!("link/intents.rs")),
-            ("monitors", include_str!("link/monitors.rs")),
-            ("operations", include_str!("link/operations.rs")),
-            ("programs", include_str!("link/programs.rs")),
-            ("sandboxes", include_str!("link/sandboxes.rs")),
-            ("secrets", include_str!("link/secrets.rs")),
-            ("sign_ins", include_str!("link/sign_ins.rs")),
-            ("tools", include_str!("link/tools.rs")),
-            ("vocabulary", include_str!("link/vocabulary.rs")),
-        ];
-        let private = ["self.cmd", "Commander", "Live", "Shared", "lock(&"];
-        let mut found = Vec::new();
-        for (name, text) in files {
-            for (n, line) in text.lines().enumerate() {
-                let code = line.trim_start();
-                if code.starts_with("//") {
-                    continue;
-                }
-                for word in private {
-                    let named = code.match_indices(word).any(|(at, _)| {
-                        let before = code[..at].chars().next_back();
-                        let after = code[at + word.len()..].chars().next();
-                        let edge =
-                            |c: Option<char>| !c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-                        edge(before) && (word.ends_with('&') || edge(after))
-                    });
-                    if named {
-                        found.push(format!("link/{name}.rs:{}: {word}", n + 1));
-                    }
-                }
-            }
-        }
-        assert!(found.is_empty(), "{found:#?}");
-    }
 
     use crate::plugins_model::PluginsAction;
 
@@ -3657,113 +3777,6 @@ mod tests {
         assert!(!Arc::ptr_eq(&programs.known, &sign_ins.known));
     }
 
-    /// A link that is connected to `client`, with both overviews unknown.
-    fn link_to(client: Client) -> DaemonLink {
-        link_and_actions(client).0
-    }
-
-    /// [`link_to`], and what the link sends.
-    fn link_and_actions(client: Client) -> (DaemonLink, mpsc::Receiver<Action>) {
-        use helmsmith_protocol::daemon::DaemonToken;
-
-        let shared = Arc::new(Shared::default());
-        let (tx, rx) = mpsc::channel(16);
-        *lock(&shared.connected) = Some(Live {
-            client,
-            endpoint: Endpoint {
-                port: 1,
-                token: DaemonToken::new("a2-stand-in-token"),
-            },
-            lost: None,
-            secrets_known: Arc::new(AtomicBool::new(false)),
-            sign_ins_known: Arc::new(AtomicBool::new(false)),
-            programs_known: Arc::new(AtomicBool::new(false)),
-        });
-        let link = DaemonLink {
-            cmd: Runner {
-                shared: Arc::clone(&shared),
-                handle: Handle::current(),
-                tx,
-            },
-            shared,
-            reads_nothing_more: true,
-            stop: Arc::new(Notify::new()),
-            thread: Mutex::new(None),
-        };
-        (link, rx)
-    }
-
-    /// Whether the secrets overview and the sign-ins overview are known to
-    /// the ticks of `link`'s connection.
-    fn known(link: &DaemonLink) -> (bool, bool) {
-        (
-            link.cmd.known(Known::Secrets).load(Ordering::Acquire),
-            link.cmd.known(Known::SignIns).load(Ordering::Acquire),
-        )
-    }
-
-    #[tokio::test]
-    async fn each_command_store_marks_its_overview_known_only_when_it_answers() {
-        use super::secrets::tests::{stand_in, Answer, NO_ROUTE, STAND_IN_VARIABLE};
-        use crate::link::{SecretCommands as _, SignInCommands as _};
-        use helmsmith_protocol::secrets::PointerInput;
-
-        const SECRETS: &str = r#"{"file": {"state": "ok", "message": null},
-            "providers": [], "plugins": [], "agent_env": [], "unused": []}"#;
-        const SIGN_INS: &str = r#"{"interval_mins": 15, "sign_ins": []}"#;
-        let pointer = PointerInput::Env {
-            name: "SMITHAGENTS_SECRET_A2_STAND_IN".into(),
-        };
-
-        // A daemon that answers every call.
-        let (client, _closed, server) = stand_in(|method, path| match (method, path) {
-            ("GET", "/v1/secrets") | ("POST", "/v1/secrets/check") => Answer::Now(200, SECRETS),
-            ("GET", "/v1/sign-ins") => Answer::Now(200, SIGN_INS),
-            ("POST", "/v1/sign-ins/check") => Answer::Now(200, "{}"),
-            ("PUT", "/v1/secrets/agent-env/A2_STAND_IN") => Answer::Now(200, STAND_IN_VARIABLE),
-            _ => Answer::Now(404, NO_ROUTE),
-        })
-        .await;
-        let link = link_to(client.clone());
-        assert_eq!(known(&link), (false, false));
-        link.refresh_secrets().await.expect("the secrets answer");
-        assert_eq!(known(&link), (true, false), "refresh_secrets");
-        link.refresh_sign_ins().await.expect("the sign-ins answer");
-        assert_eq!(known(&link), (true, true), "refresh_sign_ins");
-        let checking = link_to(client.clone());
-        checking.check_secrets().await.expect("check_secrets");
-        assert_eq!(known(&checking), (true, false), "check_secrets");
-        let checking = link_to(client.clone());
-        checking.check_sign_ins(None).await.expect("check_sign_ins");
-        assert_eq!(known(&checking), (false, true), "check_sign_ins");
-        let edit = link_to(client.clone());
-        edit.set_agent_variable("A2_STAND_IN", pointer.clone())
-            .await
-            .expect("the edit answers");
-        assert_eq!(known(&edit), (true, false), "an edit's read marks it known");
-        server.abort();
-
-        // A daemon that refuses every call: nothing becomes known.
-        let (client, _closed, server) = stand_in(|_, _| {
-            Answer::Now(
-                500,
-                r#"{"error": "io_error", "message": "a2 made-up reason"}"#,
-            )
-        })
-        .await;
-        let link = link_to(client);
-        assert!(link.refresh_secrets().await.is_err());
-        assert!(link.check_secrets().await.is_err());
-        assert!(link.refresh_sign_ins().await.is_err());
-        assert!(link.check_sign_ins(None).await.is_err());
-        assert!(link
-            .set_agent_variable("A2_STAND_IN", pointer)
-            .await
-            .is_err());
-        assert_eq!(known(&link), (false, false), "a failure marks nothing");
-        server.abort();
-    }
-
     /// A command that started on one connection and answers after the next
     /// connect marks only its own connection's overview known.
     #[tokio::test]
@@ -3826,39 +3839,5 @@ mod tests {
         connect(false, false, false);
         assert!(!cmd.known(Known::SignIns).load(Ordering::Acquire));
         assert!(!cmd.known(Known::Programs).load(Ordering::Acquire));
-    }
-
-    /// An intent's program is put on the intent's own route, and the
-    /// daemon's answer reaches the model as `IntentUpserted`.
-    #[tokio::test]
-    async fn an_intents_program_is_put_on_its_route_and_its_answer_sent() {
-        use super::secrets::tests::{stand_in, Answer, NO_ROUTE};
-
-        const ID: &str = "4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13";
-        const INTENT: &str = r#"{"id": "4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13",
-            "repo_id": "2b7e9c41-5d3a-4f68-8a1c-7e4b0d9f2c35", "slug": "t", "state": "draft",
-            "phase": {"kind": "questions"}, "seed": {"source": "text", "text": "s"},
-            "content": {"title": "T", "kind": "task", "current_behavior": "", "questions": [],
-                "preconditions": [], "criteria": [], "stories": [], "depends_on": []},
-            "agent_id": null, "created_at": "2026-11-24T09:00:00Z",
-            "updated_at": "2026-11-24T09:00:00Z", "queued_at": null, "sent_at": null,
-            "resolved_at": null, "last_start_error": null, "program": "agy"}"#;
-        let (client, _closed, server) = stand_in(|method, path| match (method, path) {
-            ("PUT", "/v1/intents/4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13/program") => {
-                Answer::Now(200, INTENT)
-            }
-            _ => Answer::Now(404, NO_ROUTE),
-        })
-        .await;
-        let (link, mut rx) = link_and_actions(client);
-        let id: IntentId = ID.parse().unwrap();
-        let intent = link
-            .set_intent_program(id, Some(AgentProgram::Agy))
-            .await
-            .expect("the daemon's answer");
-        server.abort();
-
-        assert_eq!((intent.id, intent.program), (id, Some(AgentProgram::Agy)));
-        assert_eq!(rx.try_recv().ok(), Some(Action::IntentUpserted(intent)));
     }
 }
