@@ -1,0 +1,20 @@
+//! The features' states a shell's services hold by key, beside the shell's
+//! own state (`helmsmith_desktop::shell_state`), named here as before.
+
+pub use helmsmith_desktop::shell_state::*;
+
+pub mod agents;
+pub mod chats;
+pub mod hosts;
+pub mod intents;
+pub mod plugins;
+pub mod secrets;
+pub mod sign_ins;
+
+pub use agents::{WorkspaceAgentsEvent, WorkspaceAgentsState};
+pub use chats::{ChatNotice, ChatsEvent, ChatsState};
+pub use hosts::{HostsEvent, HostsState};
+pub use intents::IntentsState;
+pub use plugins::{PluginsEvent, PluginsState};
+pub use secrets::SecretsState;
+pub use sign_ins::SignInsState;

@@ -16,6 +16,7 @@ workspace = true
 # on macOS). gpui-kit itself turns on the platform crate's `runtime_shaders`,
 # so no Xcode `metal` compiler is needed at build time.
 gpui-kit.workspace = true
+chrono.workspace = true
 futures.workspace = true
 helmsmith-center-host.workspace = true
 helmsmith-client.workspace = true
@@ -31,6 +32,11 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 url.workspace = true
+
+[features]
+# The link's test support (a stand-in daemon, a connected link), for the
+# tests of the features' commands.
+test-support = ["helmsmith-desktop-model/test-support"]
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

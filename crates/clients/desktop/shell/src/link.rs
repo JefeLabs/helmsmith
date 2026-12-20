@@ -41,39 +41,8 @@ use crate::model::{Action, Connection};
 use crate::shell_state::Given;
 use crate::workspace_vm::remote_failure_text;
 
-pub mod agent_tools;
-pub mod agents;
-pub mod chat;
-pub mod feedback;
-pub mod hosts;
-pub mod intents;
-pub mod monitors;
-pub mod operations;
-pub mod programs;
-pub mod sandboxes;
-pub mod secrets;
-pub mod sign_ins;
-pub mod tools;
-pub mod vocabulary;
-
 pub use crate::desktop_model::link_types::logged_client_error;
 pub use crate::desktop_model::link_types::{LinkError, LinkErrorKind, LinkFailure};
-pub use agent_tools::{AgentToolCommands, AgentToolCommandsOf};
-pub use agents::{AgentCommands, AgentCommandsOf, AgentLinkCommands};
-pub use chat::{ChatCommands, ChatCommandsOf, ReplyChunks};
-pub use feedback::{FeedbackCommands, FeedbackCommandsOf, FeedbackLinkCommands};
-pub use hosts::{HostCommands, HostCommandsOf};
-pub use intents::{IntentAnswer, IntentCommands, IntentCommandsOf, IntentLinkCommands};
-pub use monitors::{MonitorCommands, MonitorCommandsOf};
-pub use operations::{OperationCommands, OperationCommandsOf};
-pub use programs::{
-    InstallAnswerFuture, InstallPlanAnswer, ProgramAnswer, ProgramCommands, ProgramCommandsOf,
-};
-pub use sandboxes::{RecordAnswer, RecordsAnswer, SandboxCommands, SandboxCommandsOf};
-pub use secrets::{SecretAnswer, SecretCommands, SecretCommandsOf};
-pub use sign_ins::{AssignError, AssignStep, SignInAnswer, SignInCommands, SignInCommandsOf};
-pub use tools::{ToolCommands, ToolCommandsOf};
-pub use vocabulary::{VocabularyCommands, VocabularyCommandsOf, VocabularySaved};
 
 /// Actions buffered between the link and the UI.
 const CHANNEL_CAPACITY: usize = 256;
@@ -2063,9 +2032,6 @@ pub mod test_support {
         )
     }
 }
-
-#[cfg(test)]
-mod guards;
 
 #[cfg(test)]
 mod tests {

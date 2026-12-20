@@ -1,0 +1,39 @@
+//! Each feature's commands over the link, beside the link itself
+//! (`helmsmith_desktop::link`), named here as before.
+
+pub use helmsmith_desktop::link::*;
+
+pub mod agent_tools;
+pub mod agents;
+pub mod chat;
+pub mod feedback;
+pub mod hosts;
+pub mod intents;
+pub mod monitors;
+pub mod operations;
+pub mod programs;
+pub mod sandboxes;
+pub mod secrets;
+pub mod sign_ins;
+pub mod tools;
+pub mod vocabulary;
+
+#[cfg(test)]
+mod guards;
+
+pub use agent_tools::{AgentToolCommands, AgentToolCommandsOf};
+pub use agents::{AgentCommands, AgentCommandsOf, AgentLinkCommands};
+pub use chat::{ChatCommands, ChatCommandsOf, ReplyChunks};
+pub use feedback::{FeedbackCommands, FeedbackCommandsOf, FeedbackLinkCommands};
+pub use hosts::{HostCommands, HostCommandsOf};
+pub use intents::{IntentAnswer, IntentCommands, IntentCommandsOf, IntentLinkCommands};
+pub use monitors::{MonitorCommands, MonitorCommandsOf};
+pub use operations::{OperationCommands, OperationCommandsOf};
+pub use programs::{
+    InstallAnswerFuture, InstallPlanAnswer, ProgramAnswer, ProgramCommands, ProgramCommandsOf,
+};
+pub use sandboxes::{RecordAnswer, RecordsAnswer, SandboxCommands, SandboxCommandsOf};
+pub use secrets::{SecretAnswer, SecretCommands, SecretCommandsOf};
+pub use sign_ins::{AssignError, AssignStep, SignInAnswer, SignInCommands, SignInCommandsOf};
+pub use tools::{ToolCommands, ToolCommandsOf};
+pub use vocabulary::{VocabularyCommands, VocabularyCommandsOf, VocabularySaved};

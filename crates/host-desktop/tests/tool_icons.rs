@@ -222,19 +222,19 @@ fn names_one_of(line: &str, names: &[&str]) -> bool {
 
 /// The files this plan added or changed in the app that show what plugins
 /// supply: their tools, records and details.
-const PLAN_FILES: [&str; 11] = [
+const PLAN_FILES: [&str; 8] = [
     "link/tools.rs",
     "plugins_elements.rs",
     "shell.rs",
-    "tool_icons.rs",
-    "views/bottom_pane.rs",
     "views/filter_bar.rs",
-    "views/rail.rs",
     "views/record_pane.rs",
     "views/record_pane/actions.rs",
     "views/tool_table.rs",
     "views/tool_view.rs",
 ];
+
+/// The shell's files among them, in the shell's own crate.
+const PLAN_SHELL_FILES: [&str; 3] = ["tool_icons.rs", "views/bottom_pane.rs", "views/rail.rs"];
 
 /// The plugins model's files among them, in the model's own crate.
 const PLAN_MODEL_FILES: [&str; 6] = [
@@ -298,7 +298,7 @@ fn no_app_source_hands_bytes_to_the_svg_parser() {
     let mut sources = Vec::new();
     rust_sources(&src, &mut sources);
     assert!(
-        sources.contains(&src.join("tool_icons.rs")),
+        sources.contains(&src.join("lib.rs")),
         "the sources were not found under {}",
         src.display()
     );
@@ -361,12 +361,16 @@ fn what_plugins_supply_opens_one_link_and_draws_no_image() {
     // reaches the system only through the record pane's one opener, behind
     // `detail_link`, and nothing in these files draws an image or runs a
     // program. A change here is meant to be made on purpose.
-    for file in ["views/rail.rs", "shell.rs"] {
-        assert!(PLAN_FILES.contains(&file), "{file} is scanned");
-    }
+    assert!(
+        PLAN_SHELL_FILES.contains(&"views/rail.rs"),
+        "the rail is scanned"
+    );
+    assert!(PLAN_FILES.contains(&"shell.rs"), "shell.rs is scanned");
     let src = helmsmith_test_support::repo_root().join("crates/app/src");
+    let shell = helmsmith_test_support::repo_root().join("crates/clients/desktop/shell/src");
     let model = helmsmith_test_support::repo_root().join("crates/features/plugins/model/src");
     let scanned = (PLAN_FILES.iter().map(|file| (&src, *file)))
+        .chain(PLAN_SHELL_FILES.iter().map(|file| (&shell, *file)))
         .chain(PLAN_MODEL_FILES.iter().map(|file| (&model, *file)));
     let mut opens = Vec::new();
     let mut found = Vec::new();

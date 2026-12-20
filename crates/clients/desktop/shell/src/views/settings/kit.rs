@@ -28,7 +28,7 @@ use helmsmith_protocol::intent::AgentDefaults;
 
 use super::radio_group::Paint;
 use crate::desktop_model::link_types::LinkError;
-use crate::intent_vm::intent_error_text;
+use crate::desktop_model::words::intent_error_text;
 use crate::registry::Read;
 use crate::shell_state::{ConnectionEvent, ConnectionState};
 use crate::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};

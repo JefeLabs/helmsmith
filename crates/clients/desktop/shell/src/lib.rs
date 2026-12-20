@@ -6,18 +6,25 @@
 //! them (`crate::desktop_model`, `crate::workspaces`, ...).
 
 use helmsmith_desktop_model as desktop_model;
-use helmsmith_desktop_model::{atomic_file, persistence, workspaces};
+use helmsmith_desktop_model::{atomic_file, persistence, workspace_vm, workspaces};
 
 pub mod app_lock;
+pub mod app_state;
 pub mod appearance;
+pub mod assets;
 pub mod dot_shapes;
 pub mod engine;
+pub mod layout_store;
+pub mod link;
 pub mod model;
 pub mod notifier;
+pub mod registry;
 pub mod remote_runner;
 pub mod settings;
+pub mod shell_state;
 pub mod tabs;
 pub mod theme_adapter;
+pub mod tool_icons;
 pub mod update;
 pub mod view_models;
 pub mod views;

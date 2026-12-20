@@ -9,21 +9,16 @@
 //! [`AppConfig`], picks the engine and calls [`run`].
 
 pub mod app_root;
-pub mod app_state;
-pub mod assets;
 pub mod feedback;
-pub mod layout_store;
 pub mod link;
 pub mod plugins_elements;
-pub mod registry;
 pub mod shell;
 pub mod shell_state;
-pub mod tool_icons;
 pub mod views;
 
 pub use helmsmith_desktop::{
-    app_lock, appearance, dot_shapes, engine, model, notifier, remote_runner, settings, tabs,
-    theme_adapter, update, view_models,
+    app_lock, app_state, appearance, assets, dot_shapes, engine, layout_store, model, notifier,
+    registry, remote_runner, settings, tabs, theme_adapter, tool_icons, update, view_models,
 };
 
 pub use helmsmith_agents_model::{
@@ -62,7 +57,6 @@ use gpui_kit::{
 };
 use helmsmith_capture::XcapCapturer;
 use helmsmith_center_host::CenterTabHost;
-use helmsmith_desktop_model::atomic_file;
 use helmsmith_runtime_ssh::{BundleRoots, FindBundle, Remote, SshRemote};
 
 use crate::app_lock::{AppLock, LockState};

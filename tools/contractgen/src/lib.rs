@@ -336,7 +336,7 @@ const ALLOWED_ROUTE_CALLS: [(&str, &str); 1] = [
     // `services.feature_routes.route(action, cx)`: the app's own feature
     // routing, no daemon route.
     (
-        "crates/app/src/shell_state/domains.rs",
+        "crates/clients/desktop/shell/src/shell_state/domains.rs",
         "impl ShellDispatcher::fn dispatch_all",
     ),
 ];

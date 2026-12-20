@@ -3,14 +3,24 @@
 //! [`crate::theme_adapter`]; nothing here writes a literal color.
 
 pub mod banner;
+pub mod bottom_pane;
+pub mod center;
 pub mod command_slot;
 pub mod dock_skin;
+pub mod input_form;
 pub mod keys;
 pub mod model_text;
 pub mod overlay;
 pub mod question;
+pub mod rail;
+pub mod settings;
+pub mod sheet_menu;
+pub mod status_bar;
 pub mod status_dot;
 pub mod tab_layout;
+pub mod tab_strip;
+pub mod tabs_area;
+pub mod title_bar;
 
 use futures::future::{select, Either, LocalBoxFuture};
 use gpui_kit::component::WindowExt as _;

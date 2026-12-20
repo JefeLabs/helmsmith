@@ -1636,7 +1636,7 @@ fn only_the_call_sheet_starts_a_call() {
         (&src, "views/operations_watch.rs"),
         (&src, "views/settings/operation_caps.rs"),
         (&src, "views/settings/operations.rs"),
-        (&src, "views/sheet_menu.rs"),
+        (&shell, "views/sheet_menu.rs"),
         (&src, "views/tool_view.rs"),
     ] {
         let text = read(&dir.join(file)).to_lowercase();

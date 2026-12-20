@@ -58,7 +58,7 @@ signal-hook.workspace = true
 # no thread of its own, which a test runs on its own thread
 # (`PersistenceWorker::held`). Only this crate's dev-dependency on itself
 # turns it on; a plain build never does.
-test-support = ["helmsmith-desktop-model/test-support"]
+test-support = ["helmsmith-desktop/test-support", "helmsmith-desktop-model/test-support"]
 
 [dev-dependencies]
 # The crate's own test hooks (`test-support`), for the tests in `tests/`.

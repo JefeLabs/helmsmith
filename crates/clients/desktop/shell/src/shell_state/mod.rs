@@ -14,31 +14,17 @@ use helmsmith_protocol::plugin::ResourceItem;
 use crate::link::LinkFailure;
 use crate::views::rail::RailEntry;
 
-pub mod agents;
-pub mod chats;
 pub mod domains;
 pub mod facade;
-pub mod hosts;
-pub mod intents;
 pub mod parts;
-pub mod plugins;
-pub mod secrets;
-pub mod sign_ins;
 pub mod tabs;
 
-pub use agents::{WorkspaceAgentsEvent, WorkspaceAgentsState};
-pub use chats::{ChatNotice, ChatsEvent, ChatsState};
 pub use domains::{
     AppearanceEvent, AppearanceState, ChromeEvent, ChromeState, ConnectionEvent, ConnectionState,
     IsolationChosen, ShellDispatcher, ShellServices, WorkspaceMeta,
 };
 pub use facade::{ShellEvent, ShellState};
-pub use hosts::{HostsEvent, HostsState};
-pub use intents::IntentsState;
 pub use parts::{FeatureParts, Given};
-pub use plugins::{PluginsEvent, PluginsState};
-pub use secrets::SecretsState;
-pub use sign_ins::SignInsState;
 pub use tabs::report_center_bounds;
 pub use tabs::{TabAgents, TabsEvent, TabsState};
 

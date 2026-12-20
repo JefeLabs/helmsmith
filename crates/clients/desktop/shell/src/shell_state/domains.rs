@@ -25,10 +25,10 @@ use tokio::sync::mpsc;
 
 use crate::app_state::{AppState, AppStateKey, AppStateStore, APP_STATE_FILE_NAME};
 use crate::appearance::AppearanceRuntime;
+use crate::desktop_model::times::LocalZone;
 use crate::layout_store::{
     BottomPaneLayout, LeftPaneLayout, MAX_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WIDTH,
 };
-use crate::limits_vm::LocalZone;
 use crate::link::{CommandSource, DaemonLink, LinkFailure};
 use crate::model::{Action, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;

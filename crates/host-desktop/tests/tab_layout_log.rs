@@ -25,7 +25,7 @@ use helmsmith_test_support::log_capture;
 use serde_json::json;
 
 /// Where the tabs' area writes its lines.
-const TARGET: &str = "helmsmith_app::views::tabs_area";
+const TARGET: &str = "helmsmith_desktop::views::tabs_area";
 
 /// A saved tab: a panel named `name` whose state names `agent`.
 fn tab(name: &str, agent: &Agent) -> PanelState {
