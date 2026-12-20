@@ -32,7 +32,6 @@ pub use helmsmith_monitors_service as monitors;
 pub use helmsmith_operations_service as operations;
 pub use helmsmith_plugins_service as plugins;
 pub use helmsmith_plugins_service::record_links;
-pub use helmsmith_programs_service as programs;
 pub use helmsmith_repositories_service as repositories;
 pub use helmsmith_repositories_service::repo_coord;
 pub use helmsmith_secrets_service as secrets;

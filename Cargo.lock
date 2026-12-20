@@ -4706,6 +4706,7 @@ dependencies = [
  "helmsmith-isolation-docker-sandboxes",
  "helmsmith-isolation-strands-box",
  "helmsmith-plugin-host",
+ "helmsmith-programs-service",
  "helmsmith-protocol",
  "helmsmith-server",
  "helmsmith-test-support",

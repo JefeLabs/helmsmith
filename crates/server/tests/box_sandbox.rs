@@ -18,6 +18,7 @@ use helmsmith_plugin_host::{
     CommandFinder, CommandOverride, CommandState, OverrideTo, Secret, StaticSecrets,
 };
 use helmsmith_plugin_protocol::Manifest;
+use helmsmith_programs_service::ProgramService;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role,
 };
@@ -43,7 +44,6 @@ use helmsmith_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
     STRANDS_BOX_PLUGIN_ID,
 };
-use helmsmith_server::programs::ProgramService;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::sandbox::fake::FakeSandbox;
 use helmsmith_server::sandbox::machine::Machine;

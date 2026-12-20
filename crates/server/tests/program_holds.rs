@@ -26,6 +26,7 @@ use helmsmith_contracts::agent::{
     TurnEnded, TurnRefusal, TurnRequest, TurnSignal,
 };
 use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+use helmsmith_programs_service::{Admit, NotAdmitted, ProgramService, ProgramServiceHandle, Use};
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentPatch, AgentProgram, AgentState, Repo, Role,
 };
@@ -50,7 +51,6 @@ use helmsmith_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClo
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
 use helmsmith_server::program_hold::{hold_sentence, HoldRecord, RunEnd};
-use helmsmith_server::programs::{Admit, NotAdmitted, ProgramService, ProgramServiceHandle, Use};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::repositories::rows::repos::repo_folders;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource};
@@ -634,7 +634,7 @@ async fn a_hold_of_one_program_leaves_the_others_alone() {
     assert!(held.probing.is_empty());
 }
 
-fn probe(admitted: Result<Admit, NotAdmitted>) -> helmsmith_server::programs::ProbeClaim {
+fn probe(admitted: Result<Admit, NotAdmitted>) -> helmsmith_programs_service::ProbeClaim {
     match admitted {
         Ok(Admit::Probe(claim)) => claim,
         other => panic!("a probe's claim was expected, got {other:?}"),

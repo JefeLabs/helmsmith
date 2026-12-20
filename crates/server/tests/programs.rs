@@ -28,6 +28,9 @@ use helmsmith_plugin_host::{
 use helmsmith_plugin_protocol::{
     HostMode, Manifest, SyncPage, SyncRequest, EFFORT_WORDS, MODE_WORDS,
 };
+use helmsmith_programs_service::{
+    not_shown_to_polish, unknown_version_sentence, MissingWhy, ProgramService, Unusable,
+};
 use helmsmith_protocol::agent::{
     AgentProgram, Effort, TurnMode, MODE_UNSUPPORTED, REFUSES_FOR, USABLE_FOR,
 };
@@ -55,9 +58,6 @@ use helmsmith_server::plugins::{
     AGY_PLUGIN_ID,
 };
 use helmsmith_server::program_hold::{HoldRecord, RunEnd};
-use helmsmith_server::programs::{
-    not_shown_to_polish, unknown_version_sentence, MissingWhy, ProgramService, Unusable,
-};
 use helmsmith_server::repositories::rows::repos::repo_folders;
 use helmsmith_server::secrets::{AgentEnv, SecretsService};
 use helmsmith_server::sign_ins::agy::{

@@ -12,6 +12,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use helmsmith_contracts::agent::{Harness, TurnRefusal, TurnSignal};
 use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+use helmsmith_programs_service::ProgramService;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentPatch, AgentProgram, AgentState, Effort, Role, TurnMode,
     EFFORT_UNSUPPORTED, KEY_SOURCE_NOTICE, MODE_UNSUPPORTED, SETTINGS_KEY_NOTICE,
@@ -26,7 +27,6 @@ use helmsmith_server::harness::programs::Programs;
 use helmsmith_server::intents::rows::intents::repository_users;
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
-use helmsmith_server::programs::ProgramService;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};

@@ -13,6 +13,7 @@ use helmsmith_contracts::agent::{
     HarnessEvent, KeySource, PartEvent, Refusal, SignInReading, TodoChange,
 };
 use helmsmith_plugin_host::{CommandFinder, Secret, StaticSecrets};
+use helmsmith_programs_service::ProgramService;
 use helmsmith_protocol::agent::{
     Agent, AgentProgram, ChatMessage, Repo, Role, BUILD_NEEDS_CONTAINERS, IMAGE_BUILDING,
     KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE,
@@ -41,7 +42,6 @@ use helmsmith_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClo
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
 use helmsmith_server::program_hold::HoldRecord;
-use helmsmith_server::programs::ProgramService;
 use helmsmith_server::queue::{Scheduler, SchedulerHandle};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::repositories::rows::repos::repo_folders;

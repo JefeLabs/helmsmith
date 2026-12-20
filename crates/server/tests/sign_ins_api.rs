@@ -12,6 +12,7 @@ use axum::http::{header, Method, Request, StatusCode};
 use helmsmith_agent_run::fake::FakeHarness;
 use helmsmith_contracts::agent::HarnessEvent;
 use helmsmith_plugin_host::{CommandFinder, Secret, StaticSecrets};
+use helmsmith_programs_service::Unusable;
 use helmsmith_protocol::agent::{AddSourceControl, Agent, AgentProgram, Isolation};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{AgentId, RepoId};
@@ -27,7 +28,6 @@ use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::{ManagerConfig, PluginManager};
 use helmsmith_server::program_hold::HoldRecord;
-use helmsmith_server::programs::Unusable;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::{
     AgentEnv, AgentEnvSource, EnvRefusal, GitCredential, HeldGit, SecretsService, SkipFn,

@@ -20,6 +20,7 @@ helmsmith-contracts.workspace = true
 helmsmith-isolation-docker-sandboxes.workspace = true
 helmsmith-isolation-strands-box.workspace = true
 helmsmith-plugin-host.workspace = true
+helmsmith-programs-service.workspace = true
 helmsmith-protocol.workspace = true
 helmsmith-server.workspace = true
 serde.workspace = true

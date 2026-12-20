@@ -29,6 +29,7 @@ use helmsmith_isolation_docker_sandboxes::DockerSandboxes;
 use helmsmith_isolation_strands_box::env::BoxConfig;
 use helmsmith_isolation_strands_box::StrandsBox;
 use helmsmith_plugin_host::{CommandFinder, CommandOverride, MiseInstaller, WasmEngine};
+use helmsmith_programs_service::ProgramService;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion, TlsEndpoint, LISTEN_IN_USE};
 use helmsmith_protocol::sandbox::SandboxKind;
@@ -57,7 +58,6 @@ use helmsmith_server::plugins::{
     PluginManager, NO_PROGRAM_LOOKUP,
 };
 use helmsmith_server::plugins::{guard_mise_lookup, mise_install_taken_away, NO_MISE_INSTALL};
-use helmsmith_server::programs::ProgramService;
 use helmsmith_server::queue::Scheduler;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::repo_lock::RepoLocks;

@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{TimeDelta, Utc};
 use common::logs::logs;
+use helmsmith_programs_service::Use;
 use helmsmith_protocol::agent::{AgentProgram, Isolation};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::OperationCallId;
@@ -30,7 +31,6 @@ use helmsmith_server::agents::rows::agents::AgentRows;
 use helmsmith_server::limits::rows::limits::LimitRows;
 use helmsmith_server::operations::rows::operations::OperationRows;
 use helmsmith_server::operations::CallAnswer;
-use helmsmith_server::programs::Use;
 use helmsmith_server::store::Store;
 use operations_support::{
     dataset_op, ops_fixture_with_follow_ups, ops_fixture_with_follow_ups_and_programs,

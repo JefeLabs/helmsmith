@@ -30,6 +30,7 @@ use helmsmith_plugin_host::{
 use helmsmith_plugin_protocol::{
     HostApi, Item, Manifest, Plugin, PluginError, SyncPage, SyncRequest,
 };
+use helmsmith_programs_service::{ProgramService, ProgramServiceHandle};
 use helmsmith_protocol::agent::{Agent, AgentProgram, Isolation, Repo, SourceControl};
 use helmsmith_protocol::event::Event;
 use helmsmith_protocol::hosts::remote_identity;
@@ -67,7 +68,6 @@ use helmsmith_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
     DOCKER_SANDBOXES_PLUGIN_ID, STRANDS_BOX_PLUGIN_ID,
 };
-use helmsmith_server::programs::{ProgramService, ProgramServiceHandle};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::repositories::rows::repos::{repo_folders, RepoRows};
 use helmsmith_server::sandbox::fake::FakeSandbox;

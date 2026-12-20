@@ -18,6 +18,7 @@ use helmsmith_contracts::agent::{
     TurnRequest,
 };
 use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+use helmsmith_programs_service::{ProgramService, ProgramServiceHandle};
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, ChatMessage, Isolation, Repo, Role,
 };
@@ -45,7 +46,6 @@ use helmsmith_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClo
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
 use helmsmith_server::program_hold::RunEnd;
-use helmsmith_server::programs::{ProgramService, ProgramServiceHandle};
 use helmsmith_server::queue::{Scheduler, SchedulerHandle};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::repositories::rows::repos::repo_folders;

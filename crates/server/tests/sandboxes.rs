@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use helmsmith_plugin_host::{CommandFinder, CommandOverride, OverrideTo, StaticSecrets};
 use helmsmith_plugin_protocol::Manifest;
+use helmsmith_programs_service::ProgramService;
 use helmsmith_protocol::agent::{REFUSES_FOR, USABLE_FOR};
 use helmsmith_protocol::intent::{AgentDefaults, IsolationSettings};
 use helmsmith_protocol::sandbox::{
@@ -23,7 +24,6 @@ use helmsmith_server::events::EventBus;
 use helmsmith_server::plugins::{
     LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
 };
-use helmsmith_server::programs::ProgramService;
 use helmsmith_server::sandbox::fake::{FakeCall, FakeSandbox};
 use helmsmith_server::sandbox::machine::Machine;
 use helmsmith_server::sandbox::service::{

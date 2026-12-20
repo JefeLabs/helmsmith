@@ -15,7 +15,6 @@ use futures::stream::BoxStream;
 use helmsmith_protocol::agent::{AgentProgram, TurnMode, MODE_UNAVAILABLE, MODE_UNSUPPORTED};
 use helmsmith_protocol::sandbox::SandboxKind;
 
-use crate::programs::{not_shown_to_polish, polishes, ProgramService, Unusable};
 use crate::tasks::TaskScope;
 use helmsmith_agent_agy::agy::{place_refusal, AgyHarness};
 use helmsmith_agent_claude::claude::ClaudeCodeHarness;
@@ -23,6 +22,7 @@ use helmsmith_contracts::agent::{
     read_model, Harness, HarnessError, HarnessEvent, ModelNotes, ProgramRun, StructuredRequest,
     StructuredResult, TurnPlace, TurnRequest,
 };
+use helmsmith_programs_service::{not_shown_to_polish, polishes, ProgramService, Unusable};
 
 /// The daemon's harness: each request to the adapter of its `program`, which
 /// runs the file `runnable` names.
@@ -227,7 +227,7 @@ impl Harness for Programs {
 
 /// Whether the arms of `run_turn` and `run_structured` run `program`. No
 /// wildcard: a program added to the enum is decided here, and a test holds
-/// this equal to [`can_run`](crate::programs::can_run).
+/// this equal to [`can_run`](helmsmith_programs_service::can_run).
 fn has_adapter(program: AgentProgram) -> bool {
     match program {
         AgentProgram::ClaudeCode | AgentProgram::Agy => true,
@@ -377,7 +377,7 @@ mod tests {
         for program in AgentProgram::ALL {
             assert_eq!(
                 has_adapter(program),
-                crate::programs::can_run(program),
+                helmsmith_programs_service::can_run(program),
                 "{program:?}: `can_run` and the adapter arms must name the same programs"
             );
         }

@@ -17,12 +17,12 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use helmsmith_plugin_host::CommandRunError;
+use helmsmith_programs_service::ProgramService;
 use helmsmith_protocol::sign_ins::SignInState;
 use helmsmith_server::agents::rows::agents::sign_in_agents;
 use helmsmith_server::events::EventBus;
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::{ManagerConfig, ManagerError, Origin, PluginManager};
-use helmsmith_server::programs::ProgramService;
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::sign_ins::declared::{check_secrets, declared_outcome, run_declared};
 use helmsmith_server::sign_ins::sources::DaemonSources;

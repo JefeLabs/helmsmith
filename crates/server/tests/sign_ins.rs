@@ -28,6 +28,7 @@ use helmsmith_agent_claude::claude_parser::parse_events;
 use helmsmith_agent_run::fake::FakeHarness;
 use helmsmith_contracts::agent::{HarnessEvent, SignInReading};
 use helmsmith_plugin_host::{CommandOverride, OverrideTo, Secret};
+use helmsmith_programs_service::ProgramService;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo,
 };
@@ -49,7 +50,6 @@ use helmsmith_server::limits::SystemClock;
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, Origin, PluginManager};
 use helmsmith_server::program_hold::hold_sentence;
-use helmsmith_server::programs::ProgramService;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::repositories::rows::repos::RepoRows;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, EnvRefusal, SecretsService};

@@ -39,7 +39,6 @@ use crate::intents::IntentService;
 use crate::limits::LimitsMonitor;
 use crate::monitors::MonitorService;
 use crate::plugins::PluginManager;
-use crate::programs::ProgramService;
 use crate::record_link_sources::StoreLinkSources;
 use crate::secrets::SecretsService;
 use crate::service::{AgentService, AgentServiceSessions};
@@ -47,6 +46,7 @@ use crate::sign_ins::SignInService;
 use crate::store::Store;
 use crate::tasks::TaskScope;
 use crate::ui_stream::STREAM_HEADER;
+use helmsmith_programs_service::ProgramService;
 
 pub(super) const COMPRESSION_MIN_BYTES: u64 = 1024;
 pub(super) const WS_MAX_MESSAGE_BYTES: usize = 64 * 1024;

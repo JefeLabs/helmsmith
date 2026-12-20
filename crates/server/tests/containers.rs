@@ -18,6 +18,7 @@ use async_trait::async_trait;
 use chrono::{TimeDelta, Utc};
 use helmsmith_contracts::agent::{Harness, TurnSignal};
 use helmsmith_plugin_host::{CommandFinder, Secret, StaticSecrets};
+use helmsmith_programs_service::{ProgramService, Use};
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, DeliverAnswer, Isolation, Repo, Role,
     TurnMode, INVALID_ISOLATION, KEY_SOURCE_NOTICE,
@@ -47,7 +48,6 @@ use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
 use helmsmith_server::paths::{Paths, UnitKey};
 use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
-use helmsmith_server::programs::{ProgramService, Use};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::repositories::rows::repos::RepoRows;
 use helmsmith_server::sandbox::CREDENTIAL_HELPER;

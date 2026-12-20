@@ -12,6 +12,7 @@ use helmsmith_agent_run::fake::FakeHarness;
 use helmsmith_contracts::agent::{
     Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
 };
+use helmsmith_programs_service::ProgramServiceHandle;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, Effort, Isolation, Repo, Role, SourceControl,
 };
@@ -40,7 +41,6 @@ use helmsmith_server::limits::rows::limits::{LimitRows, RunKind};
 use helmsmith_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use helmsmith_server::paths::{Paths, UnitKey};
 use helmsmith_server::polish::MAX_SEED_BYTES;
-use helmsmith_server::programs::ProgramServiceHandle;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::repositories::rows::repos::{repo_folders, RepoRows};
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
@@ -5987,10 +5987,10 @@ mod program {
 
     use axum::http::StatusCode;
     use helmsmith_plugin_host::{CommandFinder, Secret, StaticSecrets};
+    use helmsmith_programs_service::ProgramService;
     use helmsmith_protocol::program::HoldReason;
     use helmsmith_server::intents::AgentDefaultsRequest;
     use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
-    use helmsmith_server::programs::ProgramService;
     use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, EnvRefusal, SecretsService, SkipFn};
 
     use super::*;
