@@ -42,10 +42,9 @@ use crate::workspace_vm::THIS_COMPUTER_IN_SENTENCE;
 use crate::workspaces::BUILT_IN_NAME;
 
 use super::domains::{
-    AppStateHolder, AppearanceState, ChromeState, ConnectionState, FacadeGuard, SharedHooks,
-    ShellDispatcher, ShellServices, WorkspaceMeta,
+    AppStateHolder, AppearanceState, ChromeState, ConnectionState, FacadeGuard, RecordSelection,
+    SharedHooks, ShellDispatcher, ShellServices, WorkspaceMeta,
 };
-use super::features::FeatureStates;
 use super::parts::FeatureParts;
 use super::parts::Given;
 use super::tabs::TabsState;
@@ -188,14 +187,11 @@ impl ShellState {
             },
             cx,
         );
-        let FeatureStates { intents, plugins } = FeatureStates::of(&parts);
 
         let services = ShellServices {
             meta,
             connection: connection.clone(),
             appearance: appearance_entity,
-            intents_state: intents,
-            plugins_state: plugins,
             chrome,
             tabs,
             command_host,
@@ -513,9 +509,9 @@ impl ShellState {
         }
         let _guard = FacadeGuard::enter(&self.services.hooks);
         self.selected_record = Some(record.clone());
-        self.services
-            .plugins_state
-            .update(cx, |plugins, cx| plugins.select_record(record, cx));
+        if let Some(selection) = self.record_selection() {
+            selection.select(record, cx);
+        }
         cx.emit(ShellEvent::ShowRecord);
         cx.notify();
     }
@@ -528,9 +524,9 @@ impl ShellState {
         cx: &mut Context<Self>,
     ) {
         let _guard = FacadeGuard::enter(&self.services.hooks);
-        self.services.plugins_state.update(cx, |plugins, cx| {
-            plugins.refresh_selected(plugin_id, resource, item, cx);
-        });
+        if let Some(selection) = self.record_selection() {
+            selection.refresh(plugin_id, resource, item, cx);
+        }
         if let Some(held) = self.selected_record.as_mut() {
             let same =
                 held.plugin_id == plugin_id && held.resource == resource && held.item.id == item.id;
@@ -539,6 +535,12 @@ impl ShellState {
                 cx.notify();
             }
         }
+    }
+
+    /// The record selection the plugins provide, which the facade keeps in
+    /// step with its own.
+    fn record_selection(&self) -> Option<Rc<dyn RecordSelection>> {
+        self.services.expect_part::<Rc<dyn RecordSelection>>()
     }
 
     fn record_tool_listed(&self, record: &SelectedRecord, cx: &App) -> bool {
@@ -596,8 +598,10 @@ impl ShellState {
         let link_error = conn.link_error().cloned();
         let polling = conn.is_polling_link_error();
         let status = self.services.chrome.read(cx).status().cloned();
-        let plugins = self.services.plugins_state.read(cx);
-        let record_cleared = self.selected_record.is_some() && plugins.selected_record().is_none();
+        let record_cleared = self.selected_record.is_some()
+            && !self
+                .record_selection()
+                .is_some_and(|selection| selection.selected(cx));
         for copy in copies {
             self.model.apply(copy);
         }

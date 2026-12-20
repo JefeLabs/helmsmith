@@ -221,7 +221,7 @@ pub trait IntentsOf {
 
 impl IntentsOf for ShellServices {
     fn intents(&self) -> Entity<IntentsState> {
-        self.intents_state.clone()
+        self.state::<IntentsState>()
     }
 }
 

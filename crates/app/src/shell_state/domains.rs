@@ -16,6 +16,7 @@ use chrono::{DateTime, FixedOffset};
 use gpui_kit::{App, Context, Entity, EventEmitter, Pixels, Task, WeakEntity};
 use helmsmith_protocol::daemon::{DaemonToken, HostInfo};
 use helmsmith_protocol::ids::IntentId;
+use helmsmith_protocol::plugin::ResourceItem;
 use helmsmith_runtime_ssh::PathInUse;
 use helmsmith_theme::native::NativeTheme;
 use helmsmith_theme::state::{AppearanceSettings, ThemeState};
@@ -50,9 +51,7 @@ use crate::workspace_vm::{
 use crate::workspaces::{Place, Runtime, RuntimeId, RuntimeShape, Workspace, BUILT_IN_NAME};
 
 use super::facade::ShellState;
-use super::intents::IntentsState;
 use super::parts::{FeatureParts, Given};
-use super::plugins::PluginsState;
 use super::tabs::TabsState;
 use super::{
     Clock, ConnectionInfoSource, LinkFailureSource, RightView, SelectedRecord, ShellEvent,
@@ -960,6 +959,17 @@ pub struct ChromeState {
     compat: Option<WeakEntity<ShellState>>,
 }
 
+/// The record selection of the feature whose records the right dock shows,
+/// as the shell's facade keeps it in step: a part that feature provides.
+pub trait RecordSelection {
+    /// Selects `record`, if its tool is listed.
+    fn select(&self, record: SelectedRecord, cx: &mut App);
+    /// Gives the selected record `item`, if it is that record, read again.
+    fn refresh(&self, plugin_id: &str, resource: &str, item: &ResourceItem, cx: &mut App);
+    /// Whether a record is selected.
+    fn selected(&self, cx: &App) -> bool;
+}
+
 /// What the right dock reads of the feature whose tools and records it
 /// shows: none until that feature gives them.
 pub trait RightDockReads {
@@ -1522,10 +1532,6 @@ pub struct ShellServices {
     pub meta: Entity<WorkspaceMeta>,
     pub connection: Entity<ConnectionState>,
     pub appearance: Entity<AppearanceState>,
-    /// [`IntentsOf`](super::intents::IntentsOf).
-    pub(crate) intents_state: Entity<IntentsState>,
-    /// [`PluginsOf`](super::plugins::PluginsOf).
-    pub(crate) plugins_state: Entity<PluginsState>,
     pub chrome: Entity<ChromeState>,
     /// The center's tabs and the selection, the shell's own.
     pub tabs: Entity<TabsState>,

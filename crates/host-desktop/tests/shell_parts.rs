@@ -1,8 +1,8 @@
 //! What the app's features provide a shell, as the composition root wires
 //! them: every feature state's accessor and every command accessor
 //! resolves, on the connection and on the test facade, and the isolation
-//! push is provided; a closed shell lets go of the states the parts store
-//! and the shell's tabs hold.
+//! push and the record selection are provided; a closed shell lets go of
+//! the states the parts store and the shell's tabs hold.
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import
 //! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
@@ -37,6 +37,7 @@ use helmsmith_app::link::{
     VocabularyCommandsOf,
 };
 use helmsmith_app::model::ShellModel;
+use helmsmith_app::shell_state::domains::RecordSelection;
 use helmsmith_app::shell_state::PushIsolation;
 use helmsmith_desktop_app::accessors::{
     AgentsOf, ChatsOf, HostsOf, IntentsOf, PluginsOf, SecretsOf, SignInsOf,
@@ -128,6 +129,10 @@ fn every_state_the_shell_is_made_with_is_provided(cx: &mut TestAppContext) {
         services.part::<PushIsolation>().is_some(),
         "the isolation push is provided"
     );
+    assert!(
+        services.part::<Rc<dyn RecordSelection>>().is_some(),
+        "the record selection is provided"
+    );
 }
 
 #[gpui_kit::test]
@@ -173,6 +178,13 @@ fn a_closed_shell_lets_go_of_its_parts_and_its_tabs(cx: &mut TestAppContext) {
             services.tabs.downgrade(),
         )
     });
+    let (intents, plugins) = shell.read_with(cx, |shell, _| {
+        let services = shell.services();
+        (
+            services.intents().downgrade(),
+            services.plugins().downgrade(),
+        )
+    });
     drop(shell);
 
     cx.update_window(window.into(), |_, window, _| window.remove_window())
@@ -183,4 +195,6 @@ fn a_closed_shell_lets_go_of_its_parts_and_its_tabs(cx: &mut TestAppContext) {
     assert!(chats.upgrade().is_none(), "the chats' state is kept");
     assert!(hosts.upgrade().is_none(), "the hosts' state is kept");
     assert!(tabs.upgrade().is_none(), "the shell's tabs are kept");
+    assert!(intents.upgrade().is_none(), "the intents' state is kept");
+    assert!(plugins.upgrade().is_none(), "the plugins' state is kept");
 }

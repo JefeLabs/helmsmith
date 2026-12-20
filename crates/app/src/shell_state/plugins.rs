@@ -18,7 +18,7 @@ use crate::shell::Shell;
 use crate::tool_icons::IconCache;
 use crate::tools_vm::{placement, Placement};
 
-use super::domains::{ChromeState, RightDockReads, SharedHooks};
+use super::domains::{ChromeState, RecordSelection, RightDockReads, SharedHooks};
 use super::facade::ShellState;
 use super::{SelectedRecord, ShellServices, StateParts};
 
@@ -290,7 +290,7 @@ pub trait PluginsOf {
 
 impl PluginsOf for ShellServices {
     fn plugins(&self) -> Entity<PluginsState> {
-        self.plugins_state.clone()
+        self.state::<PluginsState>()
     }
 }
 
@@ -313,6 +313,31 @@ pub fn shell_watch() -> ViewWatch<Shell> {
             ),
         ]
     })
+}
+
+/// The plugins' record selection, as the shell's facade keeps it in step.
+struct PluginsRecordSelection(WeakEntity<PluginsState>);
+
+impl RecordSelection for PluginsRecordSelection {
+    fn select(&self, record: SelectedRecord, cx: &mut App) {
+        if let Some(plugins) = self.0.upgrade() {
+            plugins.update(cx, |plugins, cx| plugins.select_record(record, cx));
+        }
+    }
+
+    fn refresh(&self, plugin_id: &str, resource: &str, item: &ResourceItem, cx: &mut App) {
+        if let Some(plugins) = self.0.upgrade() {
+            plugins.update(cx, |plugins, cx| {
+                plugins.refresh_selected(plugin_id, resource, item, cx);
+            });
+        }
+    }
+
+    fn selected(&self, cx: &App) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|plugins| plugins.read(cx).selected_record().is_some())
+    }
 }
 
 /// The plugins' hook around each batch: at its end, the record of a tool no
@@ -375,5 +400,7 @@ pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
     plugins.update(cx, |plugins, cx| {
         plugins.wire(parts.chrome.downgrade(), parts.compat.clone(), cx);
     });
+    let selection: Rc<dyn RecordSelection> = Rc::new(PluginsRecordSelection(plugins.downgrade()));
+    parts.parts.provide(selection);
     parts.parts.provide(plugins);
 }
