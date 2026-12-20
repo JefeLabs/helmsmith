@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use helmsmith_app::shell_state::{FeatureParts, Given};
+use helmsmith_desktop_app::app::shell_state::{FeatureParts, Given};
 
 #[derive(Clone, Debug, PartialEq)]
 struct Count(u32);

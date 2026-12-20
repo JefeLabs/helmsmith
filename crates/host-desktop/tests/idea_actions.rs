@@ -20,22 +20,22 @@ use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{ElementSnapshot, TestWindowExt as _};
 use gpui_kit::{AppContext as _, ElementId, Entity, Role, TestAppContext, WindowHandle};
-use helmsmith_app::feedback::state::SUBMIT_TIMEOUT;
-use helmsmith_app::feedback::text::{IMPLEMENT_DESCRIPTION, PR_DESCRIPTION};
-use helmsmith_app::model::Action;
-use helmsmith_app::shell::Shell;
-use helmsmith_app::shell_state::ShellState;
-use helmsmith_app::shell_state::DEFAULT_COMMAND_TIMEOUT;
-use helmsmith_app::views::feedback::idea_actions::{
+use helmsmith_desktop_app::app::feedback::state::SUBMIT_TIMEOUT;
+use helmsmith_desktop_app::app::feedback::text::{IMPLEMENT_DESCRIPTION, PR_DESCRIPTION};
+use helmsmith_desktop_app::app::model::Action;
+use helmsmith_desktop_app::app::shell::Shell;
+use helmsmith_desktop_app::app::shell_state::ShellState;
+use helmsmith_desktop_app::app::shell_state::DEFAULT_COMMAND_TIMEOUT;
+use helmsmith_desktop_app::app::views::feedback::idea_actions::{
     IMPLEMENT_CANCEL_ID, IMPLEMENT_CONFIRM_ID, IMPLEMENT_DESCRIPTION_ID, IMPLEMENT_ID,
     IMPLEMENT_TITLE_ID, OPEN_PR_CANCEL_ID, OPEN_PR_CONFIRM_ID, OPEN_PR_DESCRIPTION_ID, OPEN_PR_ID,
     OPEN_PR_TITLE_ID, PR_COPY_ID, PR_URL_ID,
 };
-use helmsmith_app::views::intents::{
+use helmsmith_desktop_app::app::views::intents::{
     intent_card_id, Busy, IntentsPane, Screen, DETAIL_BACK_ID, INTENT_ERROR_ID, NOT_DONE_ID,
     OPEN_CHAT_ID, RESOLVE_ID,
 };
-use helmsmith_app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::views::rail::RailEntry;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, AgentState};
 use helmsmith_protocol::ids::IntentId;

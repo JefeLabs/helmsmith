@@ -9,11 +9,11 @@ mod common;
 
 use common::monitors::{alert, monitor};
 use common::tools::{github_status, needs_auth, with_state};
-use helmsmith_app::alert_marks::{alert_marks, level_token, AlertMark};
-use helmsmith_app::monitors::MonitorsModel;
-use helmsmith_app::plugins_elements::RailToolVm;
-use helmsmith_app::plugins_model::{PluginsAction, PluginsModel};
-use helmsmith_app::tool_icons::IconCache;
+use helmsmith_desktop_app::app::alert_marks::{alert_marks, level_token, AlertMark};
+use helmsmith_desktop_app::app::monitors::MonitorsModel;
+use helmsmith_desktop_app::app::plugins_elements::RailToolVm;
+use helmsmith_desktop_app::app::plugins_model::{PluginsAction, PluginsModel};
+use helmsmith_desktop_app::app::tool_icons::IconCache;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::monitor::{Alert, AlertLevel, AlertRecord, MonitorTarget};
 use helmsmith_protocol::plugin::{PluginState, PluginStatus};
@@ -37,7 +37,12 @@ fn github_plugins() -> PluginsModel {
 /// The rail's tools of `plugins`, marked by the open alerts of `monitors`.
 fn rail_tools(plugins: &PluginsModel, monitors: &MonitorsModel) -> Vec<RailToolVm> {
     let marks = alert_marks(plugins, monitors);
-    helmsmith_app::plugins_elements::rail_tools(plugins, &marks, &IconCache::default(), &[])
+    helmsmith_desktop_app::app::plugins_elements::rail_tools(
+        plugins,
+        &marks,
+        &IconCache::default(),
+        &[],
+    )
 }
 
 /// An `each` alert of monitor `m1` whose record is of `resource` of `plugin`.

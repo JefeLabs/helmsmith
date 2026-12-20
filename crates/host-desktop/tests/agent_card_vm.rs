@@ -8,8 +8,8 @@ mod common;
 
 use common::intents::intent;
 use common::ui::agent;
-use helmsmith_app::agent_card_vm::{agent_card, AgentCardVm};
-use helmsmith_app::chat_vm::header_detail;
+use helmsmith_desktop_app::app::agent_card_vm::{agent_card, AgentCardVm};
+use helmsmith_desktop_app::app::chat_vm::header_detail;
 use helmsmith_protocol::agent::{AgentProgram, AgentState, Effort, Isolation};
 use helmsmith_protocol::intent::{AgentDefaults, Intent, IntentState, Phase, ProgramDefaults};
 

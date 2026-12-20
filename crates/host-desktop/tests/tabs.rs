@@ -8,13 +8,15 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use common::ui::{agent, theme_state};
-use helmsmith_app::model::Effect;
-use helmsmith_app::tabs::{page_origin_from, TabError, TabManager, DEFAULT_PAGE_ORIGIN};
-use helmsmith_app::view_models::tab_error_text;
 use helmsmith_center_host::{
     CenterTabHost, ExternalUrl, HostCall, HostError, PageBoot, PixelRect, RecordingHost, TabId,
     TabKind, TabSpec,
 };
+use helmsmith_desktop_app::app::model::Effect;
+use helmsmith_desktop_app::app::tabs::{
+    page_origin_from, TabError, TabManager, DEFAULT_PAGE_ORIGIN,
+};
+use helmsmith_desktop_app::app::view_models::tab_error_text;
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::daemon::DaemonToken;
 use helmsmith_protocol::ids::AgentId;

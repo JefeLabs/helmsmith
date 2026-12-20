@@ -13,9 +13,9 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use common::ui::{agent, theme_state};
-use helmsmith_app::model::Effect;
-use helmsmith_app::tabs::{PlaceholderHost, TabManager};
 use helmsmith_center_host::PixelRect;
+use helmsmith_desktop_app::app::model::Effect;
+use helmsmith_desktop_app::app::tabs::{PlaceholderHost, TabManager};
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::daemon::DaemonToken;
 use helmsmith_protocol::ids::AgentId;

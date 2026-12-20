@@ -17,10 +17,10 @@ mod common;
 
 use common::root::{engine_on, no_remote, offline_shells, open_root, NoWindowHost};
 use gpui_kit::TestAppContext;
-use helmsmith_app::app_root::AppRootOptions;
-use helmsmith_app::layout_store::LayoutStore;
-use helmsmith_app::shell::Quit;
-use helmsmith_app::view_models::LeftPaneMode;
+use helmsmith_desktop_app::app::app_root::AppRootOptions;
+use helmsmith_desktop_app::app::layout_store::LayoutStore;
+use helmsmith_desktop_app::app::shell::Quit;
+use helmsmith_desktop_app::app::view_models::LeftPaneMode;
 use helmsmith_test_support::log_capture;
 
 #[gpui_kit::test]

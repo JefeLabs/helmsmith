@@ -36,27 +36,27 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     point, px, App, Background, Entity, Subscription, TestAppContext, Window, WindowHandle,
 };
-use helmsmith_app::agent_rows_vm::state_dot;
-use helmsmith_app::chat_vm::{status_sentence, WORKING};
-use helmsmith_app::link::LinkError;
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::Shell;
-use helmsmith_app::shell_state::{ChatsEvent, ChatsState};
-use helmsmith_app::tabs::SharedHost;
-use helmsmith_app::theme_adapter::srgb_to_hsla;
-use helmsmith_app::view_models::{DotFill, StateKind};
-use helmsmith_app::views::center::EMPTY_HINT_ID;
-use helmsmith_app::views::chat::{
+use helmsmith_center_host::{CenterTabHost, RecordingHost};
+use helmsmith_client::ReplyChunk;
+use helmsmith_desktop_app::accessors::ChatsOf;
+use helmsmith_desktop_app::app::agent_rows_vm::state_dot;
+use helmsmith_desktop_app::app::chat_vm::{status_sentence, WORKING};
+use helmsmith_desktop_app::app::link::LinkError;
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::shell::Shell;
+use helmsmith_desktop_app::app::shell_state::{ChatsEvent, ChatsState};
+use helmsmith_desktop_app::app::tabs::SharedHost;
+use helmsmith_desktop_app::app::theme_adapter::srgb_to_hsla;
+use helmsmith_desktop_app::app::view_models::{DotFill, StateKind};
+use helmsmith_desktop_app::app::views::center::EMPTY_HINT_ID;
+use helmsmith_desktop_app::app::views::chat::{
     message_row_id, mode_mark_id, notice_mark_id, notice_text_id, ChatView, CHAT_DETAIL_ID,
     CHAT_EMPTY_FIRST_ID, CHAT_EMPTY_SECOND_ID, CHAT_ID, CHAT_LIVE_ID, CHAT_RING_ID, CHAT_STATUS_ID,
     CHAT_TITLE_ID, CHAT_WORKING_ID, COMPOSER_EFFORT_ID, COMPOSER_MODEL_ID,
 };
-use helmsmith_app::views::chat_panel::chat_content_id;
-use helmsmith_app::views::status_dot::dot_look_id;
-use helmsmith_app::workspaces::RuntimeShape;
-use helmsmith_center_host::{CenterTabHost, RecordingHost};
-use helmsmith_client::ReplyChunk;
-use helmsmith_desktop_app::accessors::ChatsOf;
+use helmsmith_desktop_app::app::views::chat_panel::chat_content_id;
+use helmsmith_desktop_app::app::views::status_dot::dot_look_id;
+use helmsmith_desktop_app::app::workspaces::RuntimeShape;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     Agent, AgentProgram, AgentState, ChatMessage, Effort, Role, TurnMode, KEY_SOURCE_NOTICE,

@@ -4,7 +4,9 @@
 mod common;
 
 use common::hosts::{ready_host, repo_host, FakeHosts};
-use helmsmith_app::hosts_vm::{clone_error_text, cloning_text, git_hosts_line, repo_host_line};
+use helmsmith_desktop_app::app::hosts_vm::{
+    clone_error_text, cloning_text, git_hosts_line, repo_host_line,
+};
 use helmsmith_protocol::hosts::RepoHostState;
 use helmsmith_protocol::ids::RepoId;
 

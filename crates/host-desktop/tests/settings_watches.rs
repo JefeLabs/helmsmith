@@ -14,14 +14,14 @@ use std::rc::Rc;
 use common::panes::operations_watch;
 use common::ui::open_shell;
 use gpui_kit::{AppContext as _, Entity, Subscription, TestAppContext};
-use helmsmith_app::model::ShellModel;
-use helmsmith_app::registry::{Call, Read};
-use helmsmith_app::shell_state::ShellServices;
-use helmsmith_app::views::settings::{
+use helmsmith_desktop_app::accessors::{AgentsOf, IntentsOf, SignInsOf};
+use helmsmith_desktop_app::app::model::ShellModel;
+use helmsmith_desktop_app::app::registry::{Call, Read};
+use helmsmith_desktop_app::app::shell_state::ShellServices;
+use helmsmith_desktop_app::app::views::settings::{
     AgentDefaultsSection, AgentProgramsGroup, DefaultsCoordinator, ProgramsReads,
     RepositoriesReads, RepositoriesSection, SandboxRoutes,
 };
-use helmsmith_desktop_app::accessors::{AgentsOf, IntentsOf, SignInsOf};
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::limits::LimitsStatus;
 

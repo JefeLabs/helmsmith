@@ -3,7 +3,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::AssetSource as _;
-use helmsmith_app::assets::{catalog_icon_path, AppAssets, GENERIC_TOOL_ICON};
+use helmsmith_desktop_app::app::assets::{catalog_icon_path, AppAssets, GENERIC_TOOL_ICON};
 
 #[test]
 fn the_app_source_serves_the_whole_catalog() {

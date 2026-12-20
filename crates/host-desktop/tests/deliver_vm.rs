@@ -4,7 +4,7 @@
 mod common;
 
 use common::ui::agent;
-use helmsmith_app::deliver_vm::{
+use helmsmith_desktop_app::app::deliver_vm::{
     can_deliver, compare_page, delivered_text, delivery_vm, DeliveryVm,
 };
 use helmsmith_protocol::agent::{Agent, AgentState, DeliverAnswer, Delivery, Isolation};

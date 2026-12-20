@@ -31,21 +31,21 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     point, px, AppContext as _, ElementId, Entity, Focusable as _, TestAppContext, WindowHandle,
 };
-use helmsmith_app::link::LinkError;
-use helmsmith_app::link::ToolCommandsOf;
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::plugins_elements::tool_button_id;
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::Shell;
-use helmsmith_app::shell_state::{Clock, ShellState};
-use helmsmith_app::table_vm::{cell, columns, Cell};
-use helmsmith_app::tools_vm::plugin_state_text;
-use helmsmith_app::views::filter_bar::{filter_chip_id, SORT_BUTTON_ID};
-use helmsmith_app::views::tool_table::{
+use helmsmith_client::PluginItemsParams;
+use helmsmith_desktop_app::app::link::LinkError;
+use helmsmith_desktop_app::app::link::ToolCommandsOf;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::plugins_elements::tool_button_id;
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell::Shell;
+use helmsmith_desktop_app::app::shell_state::{Clock, ShellState};
+use helmsmith_desktop_app::app::table_vm::{cell, columns, Cell};
+use helmsmith_desktop_app::app::tools_vm::plugin_state_text;
+use helmsmith_desktop_app::app::views::filter_bar::{filter_chip_id, SORT_BUTTON_ID};
+use helmsmith_desktop_app::app::views::tool_table::{
     disclosure_id, mark_id, TOOL_FIGURE_ID, TOOL_NOTE_ID, TOOL_TABLE_ID, TOOL_TRY_AGAIN_ID,
 };
-use helmsmith_app::views::tool_view::{ToolView, TOOL_STATE_ID};
-use helmsmith_client::PluginItemsParams;
+use helmsmith_desktop_app::app::views::tool_view::{ToolView, TOOL_STATE_ID};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::plugin::{PluginState, PluginStatus, ResourceItem};
@@ -986,7 +986,10 @@ fn a_held_first_read_and_a_moved_revision_make_one_read_on_reconnecting(cx: &mut
 /// tool commands gone, so that what it asks next is held.
 fn repos_without_commands(
     cx: &mut TestAppContext,
-) -> (Opened, Entity<helmsmith_app::shell_state::ConnectionState>) {
+) -> (
+    Opened,
+    Entity<helmsmith_desktop_app::app::shell_state::ConnectionState>,
+) {
     let (opened, _view) = github_tool(cx, "github:repos");
     opened
         .tools

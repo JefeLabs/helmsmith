@@ -30,41 +30,47 @@ use gpui_kit::{
     point, px, size, AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext,
     WindowHandle,
 };
-use helmsmith_app::agent_rows_vm::AgentMark;
-use helmsmith_app::agent_tools_vm::{AgentTool, CHANGES_CUT, COPY_TIMED_OUT, NO_CHANGES};
-use helmsmith_app::layout_store::{
+use helmsmith_center_host::PixelRect;
+use helmsmith_desktop_app::app::agent_rows_vm::AgentMark;
+use helmsmith_desktop_app::app::agent_tools_vm::{
+    AgentTool, CHANGES_CUT, COPY_TIMED_OUT, NO_CHANGES,
+};
+use helmsmith_desktop_app::app::layout_store::{
     status_bar_height, title_bar_height, DEFAULT_RIGHT_DOCK_SIZE, MIN_DOCK_SIZE,
 };
-use helmsmith_app::link::{AgentCommands, LinkError};
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::{CHANGED_FILES_PANEL, LEFT_PANE_ID, SETTINGS_PANEL};
-use helmsmith_app::shell_state::ShellState;
-use helmsmith_app::update::{UpdateState, Updater};
-use helmsmith_app::view_models::{
+use helmsmith_desktop_app::app::link::{AgentCommands, LinkError};
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::shell::{CHANGED_FILES_PANEL, LEFT_PANE_ID, SETTINGS_PANEL};
+use helmsmith_desktop_app::app::shell_state::ShellState;
+use helmsmith_desktop_app::app::update::{UpdateState, Updater};
+use helmsmith_desktop_app::app::view_models::{
     center_rect, DotFill, LeftPaneMode, StatusMessage, MAKING_COPIES_TEXT, NEED_REPO_TEXT,
     NOT_CONNECTED_TEXT,
 };
-use helmsmith_app::views::agent_tools::{CHANGED_FILES_COPY_ID, CHANGED_FILES_COPY_NOTE_ID};
-use helmsmith_app::views::agents::{
+use helmsmith_desktop_app::app::views::agent_tools::{
+    CHANGED_FILES_COPY_ID, CHANGED_FILES_COPY_NOTE_ID,
+};
+use helmsmith_desktop_app::app::views::agents::{
     agent_mark_id, agent_marker_id, agent_name_id, agent_program_id, agent_row_id, AGENT_CARD_ID,
     LEFT_PANE_CONTENT_ID, NEW_AGENT_ID, NEW_AGENT_NOTE_ID, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
-use helmsmith_app::views::chat_panel::chat_content_id;
-use helmsmith_app::views::intents::{
+use helmsmith_desktop_app::app::views::chat_panel::chat_content_id;
+use helmsmith_desktop_app::app::views::intents::{
     also_works_in_item_id, intent_card_id, CARD_META_ID, CREATE_SCREEN_ID, DETAIL_SCROLL_ID,
     INTENTS_NEW_ID, INTENT_LIST_ID,
 };
-use helmsmith_app::views::rail::RailEntry;
-use helmsmith_app::views::settings::{
+use helmsmith_desktop_app::app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::views::settings::{
     picture_half_id, picture_part_id, repo_meta_copy_id, PicturePart, THEME_OPTIONS_ID,
 };
-use helmsmith_app::views::status_bar::{STATUS_BAR_ID, STATUS_TEXT_ID, STATUS_VERSION_ID};
-use helmsmith_app::views::status_dot::dot_look_id;
-use helmsmith_app::views::tab_strip::{tab_id, tab_title_id};
-use helmsmith_app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID, UPDATE_CHIP_ID};
-use helmsmith_app::working_copies_vm::{meta_row_label, META_HOLDS_A_COPY};
-use helmsmith_app::workspaces::RuntimeShape;
-use helmsmith_center_host::PixelRect;
+use helmsmith_desktop_app::app::views::status_bar::{
+    STATUS_BAR_ID, STATUS_TEXT_ID, STATUS_VERSION_ID,
+};
+use helmsmith_desktop_app::app::views::status_dot::dot_look_id;
+use helmsmith_desktop_app::app::views::tab_strip::{tab_id, tab_title_id};
+use helmsmith_desktop_app::app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID, UPDATE_CHIP_ID};
+use helmsmith_desktop_app::app::working_copies_vm::{meta_row_label, META_HOLDS_A_COPY};
+use helmsmith_desktop_app::app::workspaces::RuntimeShape;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentCopy, AgentProgram, DeliverAnswer, Isolation, Repo,

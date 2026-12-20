@@ -15,13 +15,13 @@ use common::programs::{entry_of, programs_with_models};
 use common::ui::agent;
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::{AppContext as _, TestAppContext};
-use helmsmith_app::chat_vm::{
+use helmsmith_desktop_app::app::chat_vm::{
     effort_label, effort_menu, empty_lines, given_back, header_detail, mine_markdown, mode_label,
     mode_meaning, model_menu, offered_modes, opening_mode, placeholder, program_effort_menu,
     program_model_menu, send_allowed, status_sentence, ChatItem, Menu, Settled, Transcript, LOST,
     NO_ANSWER, SEND_LABEL, STILL_WORKING, WORKING,
 };
-use helmsmith_app::programs_vm::ProgramWarning;
+use helmsmith_desktop_app::app::programs_vm::ProgramWarning;
 use helmsmith_protocol::agent::{
     Agent, AgentProgram, AgentState, ChatMessage, Effort, Isolation, Role, TurnMode,
     KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE,

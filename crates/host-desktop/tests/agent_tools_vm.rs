@@ -9,14 +9,14 @@ use std::collections::{HashMap, HashSet};
 use chrono::Utc;
 use common::intents::intent;
 use common::ui::agent;
-use helmsmith_app::agent_tools_vm::{
+use helmsmith_desktop_app::app::agent_tools_vm::{
     against_line, change_counts, change_mark, changed_files_title, changes_count, changes_view,
     child_path, copy_folder_names, copy_heading, copy_note, is_copy_folder, tool_light, tree_lines,
     turn_ended, AgentTool, ChangesView, FolderRead, ReadCue, ReadWatch, Seen, ToolLight,
     ToolSubject, TreeLine, COPY_FOLDER, COPY_GONE, COPY_TIMED_OUT, COPY_UNREADABLE, NO_AGENT,
     NO_CHANGES, NO_INTENT, NO_SOURCE_CONTROL, READ_FAILED, UNAVAILABLE,
 };
-use helmsmith_app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::views::rail::RailEntry;
 use helmsmith_protocol::agent::{Agent, AgentCopy, AgentState, Isolation, Repo, SourceControl};
 use helmsmith_protocol::agent_files::{
     AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, EntryKind, FolderEntry,

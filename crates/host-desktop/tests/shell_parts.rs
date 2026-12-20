@@ -33,26 +33,26 @@ use common::vocabulary::FakeVocabulary;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use gpui_kit::{AppContext as _, TestAppContext};
-use helmsmith_app::link::CommandSource;
-use helmsmith_app::link::{
+use helmsmith_desktop_app::accessors::{
+    AgentsOf, ChatsOf, HostsOf, IntentsOf, MonitorsIn, OperationsIn, PluginsOf, SecretsOf,
+    SignInsOf,
+};
+use helmsmith_desktop_app::app::link::CommandSource;
+use helmsmith_desktop_app::app::link::{
     AgentCommands, AgentCommandsOf, AgentToolCommandsOf, ChatCommandsOf, FeedbackCommandsOf,
     HostCommandsOf, IntentCommandsOf, LinkError, MonitorCommandsOf, OperationCommandsOf,
     ProgramCommandsOf, SandboxCommandsOf, SecretCommandsOf, SignInCommandsOf, ToolCommandsOf,
     VocabularyCommandsOf,
 };
-use helmsmith_app::model::ShellModel;
-use helmsmith_app::shell_state::agents::AgentViewReads;
-use helmsmith_app::shell_state::domains::RecordSelection;
-use helmsmith_app::shell_state::PushIsolation;
-use helmsmith_app::views::input_form::RecordChoices;
-use helmsmith_app::views::intents::parts::IntentsPaneParts;
-use helmsmith_app::views::pull_request_form::PullRequestReads;
-use helmsmith_app::views::record_pane::parts::RecordPaneParts;
-use helmsmith_app::views::tool_view::parts::ToolViewParts;
-use helmsmith_desktop_app::accessors::{
-    AgentsOf, ChatsOf, HostsOf, IntentsOf, MonitorsIn, OperationsIn, PluginsOf, SecretsOf,
-    SignInsOf,
-};
+use helmsmith_desktop_app::app::model::ShellModel;
+use helmsmith_desktop_app::app::shell_state::agents::AgentViewReads;
+use helmsmith_desktop_app::app::shell_state::domains::RecordSelection;
+use helmsmith_desktop_app::app::shell_state::PushIsolation;
+use helmsmith_desktop_app::app::views::input_form::RecordChoices;
+use helmsmith_desktop_app::app::views::intents::parts::IntentsPaneParts;
+use helmsmith_desktop_app::app::views::pull_request_form::PullRequestReads;
+use helmsmith_desktop_app::app::views::record_pane::parts::RecordPaneParts;
+use helmsmith_desktop_app::app::views::tool_view::parts::ToolViewParts;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, DeliverAnswer, Isolation, Repo,

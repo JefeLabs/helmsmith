@@ -2,8 +2,8 @@
 //! drawn in: each shape's outline, its ring's hole, the outline's height and
 //! Split's band.
 
-use helmsmith_app::dot_shapes::{band, extent, hole, outline};
-use helmsmith_app::workspaces::RuntimeShape;
+use helmsmith_desktop_app::app::dot_shapes::{band, extent, hole, outline};
+use helmsmith_desktop_app::app::workspaces::RuntimeShape;
 
 /// The dot's box, in px.
 const D: f32 = 8.;

@@ -55,13 +55,13 @@ use common::root::offline_shells;
 use common::ui::allow_link_threads;
 use gpui_kit::base::Root;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle};
-use helmsmith_app::app_lock::AppLock;
-use helmsmith_app::app_root::{AppRoot, RemoteFactory, RemoteOptions, ShellFactory};
-use helmsmith_app::link::LinkConfig;
-use helmsmith_app::model::{Connection, ShellModel};
-use helmsmith_app::shell::ShellOptions;
-use helmsmith_app::view_models::StatusMessage;
-use helmsmith_app::views::workspaces::{
+use helmsmith_desktop_app::app::app_lock::AppLock;
+use helmsmith_desktop_app::app::app_root::{AppRoot, RemoteFactory, RemoteOptions, ShellFactory};
+use helmsmith_desktop_app::app::link::LinkConfig;
+use helmsmith_desktop_app::app::model::{Connection, ShellModel};
+use helmsmith_desktop_app::app::shell::ShellOptions;
+use helmsmith_desktop_app::app::view_models::StatusMessage;
+use helmsmith_desktop_app::app::views::workspaces::{
     check_line_id, log_line_id, step_row_id, ADDRESS_INPUT_ID, CANCEL_COPY_ID, CHECK_BUTTON_ID,
     CHECK_RUNNING_ID, CREATE_ID, DAEMON_QUESTION_CANCEL_ID, DAEMON_QUESTION_CONFIRM_ID,
     DAEMON_QUESTION_TEXT_ID, DAEMON_QUESTION_TITLE_ID, DESTINATION_INPUT_ID, HOME_INPUT_ID,
@@ -69,8 +69,8 @@ use helmsmith_app::views::workspaces::{
     NEW_WORKSPACE_ID, PANEL_CLOSE_ID, RUNTIME_NAME_INPUT_ID, STEPS_ENDING_ID, STEPS_ID,
     STEPS_LOG_ID, STEPS_TITLE_ID, WHERE_SSH_ID,
 };
-use helmsmith_app::workspace_vm::runtime_in_sentence;
-use helmsmith_app::workspaces::{Place, SshRuntime, WorkspaceId};
+use helmsmith_desktop_app::app::workspace_vm::runtime_in_sentence;
+use helmsmith_desktop_app::app::workspaces::{Place, SshRuntime, WorkspaceId};
 use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo, DaemonToken, DaemonVersion};
 use helmsmith_runtime_ssh::{
     BinFolder, BinOthers, BundleRoots, DaemonFound, DaemonLog, ForwardReason, MachineCheck,

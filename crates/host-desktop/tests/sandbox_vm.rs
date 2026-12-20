@@ -8,8 +8,8 @@ use common::sandboxes::{
 use common::secrets::{env, variable};
 use common::sign_ins::claude_row;
 use common::ui::agent;
-use helmsmith_app::isolation_vm::EngineMark;
-use helmsmith_app::sandbox_vm::*;
+use helmsmith_desktop_app::app::isolation_vm::EngineMark;
+use helmsmith_desktop_app::app::sandbox_vm::*;
 use helmsmith_protocol::agent::{Agent, AgentProgram, Isolation};
 use helmsmith_protocol::sandbox::{
     not_installed, AgentSandbox, BoxPolicy, RouteHeader, RouteKind, SandboxKind, SandboxState,

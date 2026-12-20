@@ -17,11 +17,11 @@ use common::steps::with_window;
 use common::ui::{agent, fake_connection, open_shell_options};
 use gpui_kit::base::Root;
 use gpui_kit::{AppContext as _, Entity, Subscription, TestAppContext, WindowHandle};
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::shell::Shell;
-use helmsmith_app::views::agent_bar::AgentBar;
-use helmsmith_app::views::chat_panel::ChatPanel;
 use helmsmith_desktop_app::accessors::AgentsOf;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::shell::Shell;
+use helmsmith_desktop_app::app::views::agent_bar::AgentBar;
+use helmsmith_desktop_app::app::views::chat_panel::ChatPanel;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::Agent;
 

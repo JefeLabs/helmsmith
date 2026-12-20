@@ -10,7 +10,7 @@ mod older_app;
 use std::fs;
 use std::path::Path;
 
-use helmsmith_app::workspaces::{
+use helmsmith_desktop_app::app::workspaces::{
     Place, RemoveRefused, RuntimeEntry, RuntimeId, RuntimeRef, SshRuntime, Workspace, WorkspaceId,
     WorkspaceList, WorkspacesStore, WORKSPACES_FILE,
 };

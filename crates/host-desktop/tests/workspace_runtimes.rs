@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use helmsmith_app::workspaces::{
+use helmsmith_desktop_app::app::workspaces::{
     next_shape, AddRefused, Kept, Place, PlaceRefused, RemoveRefused, RuntimeEntry, RuntimeId,
     RuntimeRef, RuntimeShape, SshRuntime, WorkspaceId, WorkspaceList, WorkspacesStore,
     WORKSPACES_FILE,

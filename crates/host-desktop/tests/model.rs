@@ -5,7 +5,7 @@
 mod sign_ins_fixture;
 
 use chrono::{DateTime, Utc};
-use helmsmith_app::model::{Action, Connection, Effect, ShellModel};
+use helmsmith_desktop_app::app::model::{Action, Connection, Effect, ShellModel};
 use helmsmith_protocol::agent::{
     Agent, AgentProgram, AgentState, Effort, Isolation, Repo, SourceControl,
 };

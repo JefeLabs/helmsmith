@@ -16,15 +16,15 @@ pub mod register;
 /// one trait each, wherever each feature keeps its own: what the whole-app
 /// tests import.
 pub mod accessors {
-    pub use helmsmith_app::shell_state::agents::AgentsOf;
-    pub use helmsmith_app::shell_state::chats::ChatsOf;
-    pub use helmsmith_app::shell_state::hosts::HostsOf;
-    pub use helmsmith_app::shell_state::intents::IntentsOf;
-    pub use helmsmith_app::shell_state::monitors::MonitorsIn;
-    pub use helmsmith_app::shell_state::operations::OperationsIn;
-    pub use helmsmith_app::shell_state::plugins::PluginsOf;
-    pub use helmsmith_app::shell_state::secrets::SecretsOf;
-    pub use helmsmith_app::shell_state::sign_ins::SignInsOf;
+    pub use crate::app::shell_state::agents::AgentsOf;
+    pub use crate::app::shell_state::chats::ChatsOf;
+    pub use crate::app::shell_state::hosts::HostsOf;
+    pub use crate::app::shell_state::intents::IntentsOf;
+    pub use crate::app::shell_state::monitors::MonitorsIn;
+    pub use crate::app::shell_state::operations::OperationsIn;
+    pub use crate::app::shell_state::plugins::PluginsOf;
+    pub use crate::app::shell_state::secrets::SecretsOf;
+    pub use crate::app::shell_state::sign_ins::SignInsOf;
 }
 
 pub use options::ShellOptions;
@@ -33,11 +33,11 @@ pub use register::{connect_reads, FEATURES};
 /// Sets the app up for a shell: the shell's own key bindings and actions,
 /// then each feature's.
 pub fn init(cx: &mut App) {
-    helmsmith_app::init(FEATURES, cx);
+    crate::app::init(FEATURES, cx);
 }
 
 /// Sets the app up for the window's root, after [`init`]: its key bindings,
 /// then its start page's.
 pub fn init_root(cx: &mut App) {
-    helmsmith_app::init_root(FEATURES, cx);
+    crate::app::init_root(FEATURES, cx);
 }

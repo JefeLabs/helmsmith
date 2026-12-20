@@ -7,7 +7,9 @@
 //! gives: `tracing` keeps whether a statement is enabled in one cache for
 //! the whole process.
 
-use helmsmith_app::workspaces::{save_for_switch, WorkspaceList, WorkspacesStore, WORKSPACES_FILE};
+use helmsmith_desktop_app::app::workspaces::{
+    save_for_switch, WorkspaceList, WorkspacesStore, WORKSPACES_FILE,
+};
 use helmsmith_test_support::log_capture;
 
 const MARKER: &str = "marker-text-from-the-file";

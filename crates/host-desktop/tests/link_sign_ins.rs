@@ -16,11 +16,11 @@ use common::sign_ins::{sign_ins_overview, FakeSignIns, SignInCall, SignInReply};
 use common::ui::open_shell_options;
 use common::{fake_claude, TestHome};
 use futures::executor::block_on;
-use helmsmith_app::link::SignInCommandsOf;
-use helmsmith_app::link::{
+use helmsmith_client::SpawnOptions;
+use helmsmith_desktop_app::app::link::SignInCommandsOf;
+use helmsmith_desktop_app::app::link::{
     AssignError, AssignStep, DaemonLink, LinkConfig, LinkError, SignInCommands,
 };
-use helmsmith_client::SpawnOptions;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::sign_ins::SignInChoice;

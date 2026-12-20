@@ -4,8 +4,8 @@
 use gpui_kit::base::{test_support, Root};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext, WindowHandle};
-use helmsmith_app::model::Action;
-use helmsmith_app::shell_state::ShellState;
+use helmsmith_desktop_app::app::model::Action;
+use helmsmith_desktop_app::app::shell_state::ShellState;
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::AgentId;
 

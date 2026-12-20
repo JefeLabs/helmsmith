@@ -30,16 +30,16 @@ use gpui_kit::{
     point, px, AppContext as _, ElementId, Entity, MouseButton, Pixels, Point, Role,
     TestAppContext, WindowHandle,
 };
-use helmsmith_app::feedback::draft::{AttachmentId, Draft};
-use helmsmith_app::feedback::render::{decode, BOX_RGB};
-use helmsmith_app::feedback::state::Feedback;
-use helmsmith_app::feedback::text::{EMPTY_TEXT, UNSUPPORTED_TEXT};
-use helmsmith_app::shell::{Shell, ShellOptions};
-use helmsmith_app::views::feedback::{
+use helmsmith_desktop_app::app::feedback::draft::{AttachmentId, Draft};
+use helmsmith_desktop_app::app::feedback::render::{decode, BOX_RGB};
+use helmsmith_desktop_app::app::feedback::state::Feedback;
+use helmsmith_desktop_app::app::feedback::text::{EMPTY_TEXT, UNSUPPORTED_TEXT};
+use helmsmith_desktop_app::app::shell::{Shell, ShellOptions};
+use helmsmith_desktop_app::app::views::feedback::{
     badge_id, card_id, ANNOTATOR_DONE_ID, ANNOTATOR_ID, DISCARD_CONFIRM_ID, FEEDBACK_ADD_FILES_ID,
     FEEDBACK_DISCARD_ID, FEEDBACK_EMPTY_ID, FEEDBACK_LIST_ID, FEEDBACK_NOTICES_ID, HOLD_RING_ID,
 };
-use helmsmith_app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::views::rail::RailEntry;
 
 const SCREENSHOT_CARD: &str = "Screenshot 1 · 2 comments";
 

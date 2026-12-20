@@ -7,8 +7,8 @@
 //! `start_page_log.rs` gives: `tracing` keeps whether a statement is enabled
 //! in one cache for the whole process.
 
-use helmsmith_app::layout_store::{LayoutStore, LAYOUT_FILE_NAME};
-use helmsmith_app::settings::AppSettingsStore;
+use helmsmith_desktop_app::app::layout_store::{LayoutStore, LAYOUT_FILE_NAME};
+use helmsmith_desktop_app::app::settings::AppSettingsStore;
 use helmsmith_test_support::log_capture;
 
 #[test]

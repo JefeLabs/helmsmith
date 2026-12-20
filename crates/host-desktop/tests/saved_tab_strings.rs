@@ -15,9 +15,9 @@ use std::time::Duration;
 use common::steps::frame;
 use common::ui::{agent, fake_connection, open_shell_options};
 use gpui_kit::TestAppContext;
-use helmsmith_app::app_state::AppStateStore;
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::ShellOptions;
+use helmsmith_desktop_app::app::app_state::AppStateStore;
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::shell::ShellOptions;
 use serde_json::{json, Value};
 
 /// How long the shell waits after a change before it writes the layout.

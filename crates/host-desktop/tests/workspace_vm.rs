@@ -11,17 +11,17 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use helmsmith_app::link::{LinkErrorKind, LinkFailure};
-use helmsmith_app::model::Connection;
-use helmsmith_app::view_models::{
+use helmsmith_desktop_app::app::link::{LinkErrorKind, LinkFailure};
+use helmsmith_desktop_app::app::model::Connection;
+use helmsmith_desktop_app::app::view_models::{
     connection_banner, BannerSeverity, BannerVm, DotFill, NOT_CONNECTED_TEXT,
 };
-use helmsmith_app::views::settings::REPO_PATH_LABEL;
-use helmsmith_app::workspace_vm::{
+use helmsmith_desktop_app::app::views::settings::REPO_PATH_LABEL;
+use helmsmith_desktop_app::app::workspace_vm::{
     add_runtime_title, place_refused_text, FormField, ADD_RUNTIME_BUTTON, ADD_RUNTIME_ITEM,
     FIRST_RUNTIME_CAPTION, MAX_RUNTIMES_TEXT, MORE_RUNTIMES_LATER_TEXT, THIS_COMPUTER_TAKEN_TEXT,
 };
-use helmsmith_app::workspace_vm::{
+use helmsmith_desktop_app::app::workspace_vm::{
     back_label, card_choices, card_dot, card_status, card_status_text, card_vm as card_vm_at,
     edit_title, entry_shown_name, folder_failed_text, kept_shown_name, name_to_store,
     no_runtime_left_text, other_shown_names, remote_failure_text, remove_folders_text,
@@ -44,17 +44,17 @@ use helmsmith_app::workspace_vm::{
     RUNTIMES_ITEM, RUNTIME_LABEL, RUNTIME_NAME_LABEL, SAVE_LABEL, SHOW_ANOTHER_FIRST,
     SSH_PORT_LABEL, THIS_COMPUTER, THIS_COMPUTER_IN_SENTENCE, UNREADABLE_TEXT, WORKSPACES_ITEM,
 };
-use helmsmith_app::workspace_vm::{
+use helmsmith_desktop_app::app::workspace_vm::{
     card_with_sign_ins, runtime_shape, runtime_spoken, with_held_program,
 };
-use helmsmith_app::workspace_vm::{
+use helmsmith_desktop_app::app::workspace_vm::{
     connected_text, daemon_version_text, CardVm, CARD_NOT_CONNECTED_TEXT, CONNECTED_TEXT,
     CONNECTING_TEXT, FORWARD_CONNECTED_TEXT, RECONNECTING_TEXT,
 };
-use helmsmith_app::workspace_vm::{
+use helmsmith_desktop_app::app::workspace_vm::{
     forward_reason_text, isolation_push, machine_kind_text, repo_path_label, size_text,
 };
-use helmsmith_app::workspaces::{
+use helmsmith_desktop_app::app::workspaces::{
     workspace_folder, Place, PlaceRefused, Runtime, RuntimeEntry, RuntimeId, RuntimeRef,
     RuntimeShape, SignInFolders, SshRuntime, Workspace, WorkspaceId, WorkspaceList,
     WorkspacesStore, MAX_RUNTIMES, WORKSPACES_FILE,

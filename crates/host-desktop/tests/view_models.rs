@@ -3,18 +3,20 @@ mod common;
 use chrono::{DateTime, Duration, Utc};
 use common::intents::intent;
 use common::sandboxes::{in_sandbox, sandbox_default, tool_status};
-use helmsmith_app::agent_rows_vm::{
+use helmsmith_center_host::HostError;
+use helmsmith_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
+use helmsmith_desktop_app::app::agent_rows_vm::{
     agent_dot, agent_marks, agent_rows, agent_rows_from, agent_rows_with, isolation_offer,
     new_agent_click, new_agent_entries, new_agent_entries_with, new_agent_plan,
     new_agent_plan_offering, new_agent_plan_with, new_agent_repo, repo_choices, sandbox_offer,
     state_dot, state_kind, state_label, state_token, AgentMark, NewAgentClick, NewAgentPlan,
 };
-use helmsmith_app::link::{LinkError, LinkErrorKind, LinkFailure};
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::programs_vm::{ProgramWarning, RowProgramVm, RowPrograms};
-use helmsmith_app::record_vm::place_line;
-use helmsmith_app::tabs::TabError;
-use helmsmith_app::view_models::{
+use helmsmith_desktop_app::app::link::{LinkError, LinkErrorKind, LinkFailure};
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::programs_vm::{ProgramWarning, RowProgramVm, RowPrograms};
+use helmsmith_desktop_app::app::record_vm::place_line;
+use helmsmith_desktop_app::app::tabs::TabError;
+use helmsmith_desktop_app::app::view_models::{
     agent_initial, banner_text, center_rect, close_description, command_error_text,
     connection_banner, create_wait, create_wait_placed, discard_title, is_undelivered_work,
     new_set_copies, repo_title, status_to_show, tab_error_text, tab_title, BannerSeverity, DotFill,
@@ -24,10 +26,10 @@ use helmsmith_app::view_models::{
     DAEMON_SILENT_TEXT, MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED,
     SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
 };
-use helmsmith_app::working_copies_vm::{gets_a_set, new_agents_get_a_set, META_HOLDS_A_COPY};
-use helmsmith_app::workspaces::RuntimeShape::{Circle, Triangle};
-use helmsmith_center_host::HostError;
-use helmsmith_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
+use helmsmith_desktop_app::app::working_copies_vm::{
+    gets_a_set, new_agents_get_a_set, META_HOLDS_A_COPY,
+};
+use helmsmith_desktop_app::app::workspaces::RuntimeShape::{Circle, Triangle};
 use helmsmith_protocol::agent::{
     Agent, AgentCopy, AgentProgram, AgentState, Isolation, Repo, SourceControl,
     CONTAINER_CLONE_TIMEOUT, MAX_SET_COPIES,
@@ -1419,9 +1421,9 @@ fn command_errors_read_as_the_daemons_message() {
 // ---- Status bar --------------------------------------------------------------
 
 mod status_bar {
-    use helmsmith_app::model::Connection;
-    use helmsmith_app::update::UpdateState;
-    use helmsmith_app::view_models::{
+    use helmsmith_desktop_app::app::model::Connection;
+    use helmsmith_desktop_app::app::update::UpdateState;
+    use helmsmith_desktop_app::app::view_models::{
         repository_added_text, status_to_show, update_button, version_text, StatusKind,
         StatusMessage, UpdateButtonVm,
     };
@@ -1513,7 +1515,7 @@ mod status_bar {
 
     #[test]
     fn a_version_mismatch_is_an_error_in_the_status_bar() {
-        let failure = helmsmith_app::link::LinkFailure::VersionMismatch {
+        let failure = helmsmith_desktop_app::app::link::LinkFailure::VersionMismatch {
             running: "0.0.9".into(),
             expected: "0.1.0".into(),
         };
@@ -1597,8 +1599,9 @@ mod settings_pane {
 
     use crate::common::hosts::{git_repo, ready_host};
     use chrono::{DateTime, Utc};
-    use helmsmith_app::link::LinkError;
-    use helmsmith_app::view_models::{
+    use helmsmith_client::ClientError;
+    use helmsmith_desktop_app::app::link::LinkError;
+    use helmsmith_desktop_app::app::view_models::{
         built_in_themes, default_text_scale, font_options, missing_picture_colours, nearest_step,
         repo_error_text, repo_matches_sent_path, repo_rows, stepped_text_scale, text_scale_label,
         text_scale_steps, text_size_presets, theme_gallery, validate_repo_path_input_in, CardKind,
@@ -1606,7 +1609,6 @@ mod settings_pane {
         ABSOLUTE_PATH_TEXT, CLONE_UNSUPPORTED_TEXT, DAEMON_UNREACHABLE_TEXT, ENTER_A_PATH_TEXT,
         NOT_CONNECTED_TEXT, REPO_ADD_FAILED_TEXT, SYSTEM_THEME_LABEL, TEXT_SIZE_PRESETS,
     };
-    use helmsmith_client::ClientError;
     use helmsmith_protocol::agent::{Repo, SourceControl};
     use helmsmith_protocol::ids::RepoId;
     use helmsmith_theme::regions::RegionColors;

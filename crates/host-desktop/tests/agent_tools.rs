@@ -30,36 +30,40 @@ use gpui_kit::{
     Entity, Hsla, IntoElement, Pixels, Point, Render, Role, ScaledPixels, TestAppContext, Window,
     WindowBounds, WindowHandle, WindowOptions,
 };
-use helmsmith_app::agent_tools_vm::{
+use helmsmith_desktop_app::accessors::AgentsOf;
+use helmsmith_desktop_app::accessors::IntentsOf;
+use helmsmith_desktop_app::app::agent_tools_vm::{
     AgentTool, ToolLight, CHANGES_CUT, COPY_FOLDER, COPY_GONE, COPY_TIMED_OUT, COPY_UNREADABLE,
     FOLDER_CUT, NO_AGENT, NO_CHANGES, NO_INTENT, NO_SOURCE_CONTROL, OPEN_IN_INTENTS, READ_FAILED,
     REFRESH, UNAVAILABLE,
 };
-use helmsmith_app::app_state::{AppState, AppStateStore};
-use helmsmith_app::intent_vm::{intent_state_label, kind_label};
-use helmsmith_app::layout_store::MIN_WINDOW_SIZE;
-use helmsmith_app::link::AgentToolCommandsOf;
-use helmsmith_app::link::LinkError;
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::plugins_elements::tool_button_id;
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::{Shell, AGENT_INTENT_PANEL, CHANGED_FILES_PANEL, FILES_PANEL};
-use helmsmith_app::shell_state::{ShellServices, ShellState};
-use helmsmith_app::theme_adapter::{agent_accent, srgb_to_hsla};
-use helmsmith_app::views::agent_tools::{
+use helmsmith_desktop_app::app::app_state::{AppState, AppStateStore};
+use helmsmith_desktop_app::app::intent_vm::{intent_state_label, kind_label};
+use helmsmith_desktop_app::app::layout_store::MIN_WINDOW_SIZE;
+use helmsmith_desktop_app::app::link::AgentToolCommandsOf;
+use helmsmith_desktop_app::app::link::LinkError;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::plugins_elements::tool_button_id;
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell::{
+    Shell, AGENT_INTENT_PANEL, CHANGED_FILES_PANEL, FILES_PANEL,
+};
+use helmsmith_desktop_app::app::shell_state::{ShellServices, ShellState};
+use helmsmith_desktop_app::app::theme_adapter::{agent_accent, srgb_to_hsla};
+use helmsmith_desktop_app::app::views::agent_tools::{
     tool_shown, ChangedFilesPanel, FilesPanel, IntentToolPanel, AGENT_INTENT_BAR_ID,
     AGENT_INTENT_BODY_ID, AGENT_INTENT_OPEN_ID, AGENT_INTENT_SENTENCE_ID, CHANGED_FILES_BAR_ID,
     CHANGED_FILES_COPY_ID, CHANGED_FILES_COPY_NOTE_ID, CHANGED_FILES_REFRESH_ID,
     CHANGED_FILES_SENTENCE_ID, CHANGED_FILES_TITLE_ID, FILES_BAR_ID, FILES_REFRESH_ID,
     FILES_SENTENCE_ID, FILES_TITLE_ID,
 };
-use helmsmith_app::views::chat_panel::chat_content_id;
-use helmsmith_app::views::intents::{
+use helmsmith_desktop_app::app::views::chat_panel::chat_content_id;
+use helmsmith_desktop_app::app::views::intents::{
     Screen, DETAIL_KIND_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID,
 };
-use helmsmith_app::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RAIL_TOOLS_ID};
-use helmsmith_desktop_app::accessors::AgentsOf;
-use helmsmith_desktop_app::accessors::IntentsOf;
+use helmsmith_desktop_app::app::views::rail::{
+    rail, AgentToolButton, RailEntries, RailEntry, RAIL_TOOLS_ID,
+};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, AgentCopy, AgentState, Isolation, Repo, SourceControl};
 use helmsmith_protocol::agent_files::{

@@ -13,12 +13,12 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{App, AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use helmsmith_app::app_root::Features;
-use helmsmith_app::registry::{PluginTools, Registry, ShellParts, ToolPlace};
-use helmsmith_app::shell::Shell;
-use helmsmith_app::shell_state::ShellServices;
-use helmsmith_app::tool_icons::ToolIcon;
-use helmsmith_app::views::rail::RailTool;
+use helmsmith_desktop_app::app::app_root::Features;
+use helmsmith_desktop_app::app::registry::{PluginTools, Registry, ShellParts, ToolPlace};
+use helmsmith_desktop_app::app::shell::Shell;
+use helmsmith_desktop_app::app::shell_state::ShellServices;
+use helmsmith_desktop_app::app::tool_icons::ToolIcon;
+use helmsmith_desktop_app::app::views::rail::RailTool;
 use helmsmith_desktop_app::{ShellOptions, FEATURES};
 
 /// The stand-in tool's full id; no plugin lists it.

@@ -7,9 +7,9 @@ mod common;
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use common::intents::{intent, model_with};
 use common::programs::{git_missing, held, program_entry, status_of, GIT_MISSING};
-use helmsmith_app::limits_vm::*;
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::programs_vm::{GitLineVm, TRY_AGAIN_IN_SETTINGS_TEXT};
+use helmsmith_desktop_app::app::limits_vm::*;
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::programs_vm::{GitLineVm, TRY_AGAIN_IN_SETTINGS_TEXT};
 // What a runtime's popover says, with the features' parts as the shell
 // registers them: the limits' own `runtime_info` takes those lines given.
 use helmsmith_desktop_app::register::runtime_info_of as runtime_info;

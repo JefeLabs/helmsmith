@@ -18,9 +18,12 @@ use common::intents::intent;
 use common::tools::{github_status, item};
 use common::ui::agent;
 use gpui_kit::ElementId;
-use helmsmith_app::link::LinkError;
-use helmsmith_app::plugins_elements::{host_action_id, open_agent_entry_id, open_intent_entry_id};
-use helmsmith_app::record_actions_vm::{
+use helmsmith_client::ClientError;
+use helmsmith_desktop_app::app::link::LinkError;
+use helmsmith_desktop_app::app::plugins_elements::{
+    host_action_id, open_agent_entry_id, open_intent_entry_id,
+};
+use helmsmith_desktop_app::app::record_actions_vm::{
     agent_entry_text, clone_folder_label, clone_label, clone_title, cloned_text,
     create_intent_question, host_actions, intent_entry_text, link_actions, link_basis,
     start_agent_error_text, start_agent_question, start_place, ticket_repo, HostAction, StartPlace,
@@ -30,8 +33,7 @@ use helmsmith_app::record_actions_vm::{
     OPEN_AGENT_LABEL, OPEN_INTENT_LABEL, START_AGENT_CONFIRM_LABEL, START_AGENT_LABEL,
     START_AGENT_SILENT_TEXT, START_AGENT_TITLE, START_FAILED_TITLE,
 };
-use helmsmith_app::tools_vm::MAX_SHOWN_LABEL_CHARS;
-use helmsmith_client::ClientError;
+use helmsmith_desktop_app::app::tools_vm::MAX_SHOWN_LABEL_CHARS;
 use helmsmith_protocol::agent::{AgentState, Repo, SourceControl};
 use helmsmith_protocol::hosts::{RepoHost, RepoHostState};
 use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};

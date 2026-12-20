@@ -28,25 +28,27 @@ use gpui_kit::{
     px, AppContext as _, ElementId, Entity, InputEvent as _, Modifiers, MouseButton,
     MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext, WindowHandle,
 };
-use helmsmith_app::layout_store::BottomPaneLayout;
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::monitor_form_vm::{
+use helmsmith_desktop_app::accessors::{MonitorsIn, PluginsOf};
+use helmsmith_desktop_app::app::layout_store::BottomPaneLayout;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::monitor_form_vm::{
     draft_from_filter, MonitorDraft, CREATE_SILENT_TEXT, MESSAGE_HELP, SPAN_PROBLEM, WAIT_HELP,
 };
-use helmsmith_app::monitors::MonitorsAction;
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell_state::{ShellServices, ShellState};
-use helmsmith_app::view_models::NOT_CONNECTED_TEXT;
-use helmsmith_app::views::alerts::monitor_edit_id;
-use helmsmith_app::views::alerts_watch::REREAD_GAP;
-use helmsmith_app::views::input_form::{form_control_id, form_help_id, form_problem_id};
-use helmsmith_app::views::monitor_sheet::{
+use helmsmith_desktop_app::app::monitors::MonitorsAction;
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell_state::{ShellServices, ShellState};
+use helmsmith_desktop_app::app::view_models::NOT_CONNECTED_TEXT;
+use helmsmith_desktop_app::app::views::alerts::monitor_edit_id;
+use helmsmith_desktop_app::app::views::alerts_watch::REREAD_GAP;
+use helmsmith_desktop_app::app::views::input_form::{
+    form_control_id, form_help_id, form_problem_id,
+};
+use helmsmith_desktop_app::app::views::monitor_sheet::{
     self, monitor_sheet_kind_choice_id, MONITOR_SHEET_CANCEL_ID, MONITOR_SHEET_CONTEXT_ID,
     MONITOR_SHEET_ID, MONITOR_SHEET_KIND_ID, MONITOR_SHEET_NOTE_ID, MONITOR_SHEET_SAVE_ID,
     MONITOR_SHEET_TITLE_ID,
 };
-use helmsmith_app::views::rail::RAIL_ALERTS_ID;
-use helmsmith_desktop_app::accessors::{MonitorsIn, PluginsOf};
+use helmsmith_desktop_app::app::views::rail::RAIL_ALERTS_ID;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::monitor::{
     AlertLevel, Compare, Monitor, MonitorKind, MonitorOrigin, MonitorTarget,

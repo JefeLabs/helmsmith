@@ -52,33 +52,35 @@ use gpui_kit::{
     AppContext as _, ElementId, Entity, Focusable as _, InputEvent as _, Modifiers, MouseButton,
     MouseDownEvent, MouseUpEvent, Role, Subscription, TestAppContext, WindowHandle,
 };
-use helmsmith_app::layout_store::{saved_dock, LayoutStore};
-use helmsmith_app::link::LinkError;
-use helmsmith_app::link::ToolCommandsOf;
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::plugins_elements::{host_action_id, tool_button_id};
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::record_actions_vm::{
+use helmsmith_client::LONG_OP_TOTAL_TIMEOUT;
+use helmsmith_desktop_app::accessors::{AgentsOf, HostsOf, IntentsOf};
+use helmsmith_desktop_app::app::layout_store::{saved_dock, LayoutStore};
+use helmsmith_desktop_app::app::link::LinkError;
+use helmsmith_desktop_app::app::link::ToolCommandsOf;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::plugins_elements::{host_action_id, tool_button_id};
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::record_actions_vm::{
     HostAction, AGENT_STARTED_TEXT, CREATE_INTENT_LABEL, CREATE_INTENT_SILENT_TEXT,
     INTENT_CREATED_TEXT, START_AGENT_LABEL, START_AGENT_SILENT_TEXT,
 };
-use helmsmith_app::shell::{Shell, RECORD_PANEL};
-use helmsmith_app::shell_state::{Clock, RightView, SelectedRecord, ShellState};
-use helmsmith_app::view_models::{CONTAINER_COMMAND_TIMEOUT, NOT_CONNECTED_TEXT, SET_COPY_TIMEOUT};
-use helmsmith_app::views::intents::DETAIL_TITLE_ID;
-use helmsmith_app::views::rail::RailEntry;
-use helmsmith_app::views::record_pane::{
+use helmsmith_desktop_app::app::shell::{Shell, RECORD_PANEL};
+use helmsmith_desktop_app::app::shell_state::{Clock, RightView, SelectedRecord, ShellState};
+use helmsmith_desktop_app::app::view_models::{
+    CONTAINER_COMMAND_TIMEOUT, NOT_CONNECTED_TEXT, SET_COPY_TIMEOUT,
+};
+use helmsmith_desktop_app::app::views::intents::DETAIL_TITLE_ID;
+use helmsmith_desktop_app::app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::views::record_pane::{
     record_field_id, record_link_id, CREATE_INTENT_CANCEL_ID, CREATE_INTENT_CONFIRM_ID,
     CREATE_INTENT_DESCRIPTION_ID, CREATE_INTENT_TITLE_ID, MATCH_REST, RECORD_ACTIONS_ID,
     RECORD_NOTICE_ID, RECORD_OTHER_ID, RECORD_OTHER_TEXT_ID, RECORD_PANE_ID, RECORD_TITLE_ID,
     START_AGENT_CANCEL_ID, START_AGENT_CONFIRM_ID, START_AGENT_DESCRIPTION_ID,
     START_AGENT_TITLE_ID,
 };
-use helmsmith_app::views::settings::SETTINGS_TITLE_ID;
-use helmsmith_app::views::tool_table::disclosure_id;
-use helmsmith_app::views::tool_view::{ToolView, TOOL_TITLE_ID};
-use helmsmith_client::LONG_OP_TOTAL_TIMEOUT;
-use helmsmith_desktop_app::accessors::{AgentsOf, HostsOf, IntentsOf};
+use helmsmith_desktop_app::app::views::settings::SETTINGS_TITLE_ID;
+use helmsmith_desktop_app::app::views::tool_table::disclosure_id;
+use helmsmith_desktop_app::app::views::tool_view::{ToolView, TOOL_TITLE_ID};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, Isolation, Repo, RepoMatch, SourceControl};
 use helmsmith_protocol::event::{Event, EventKind};

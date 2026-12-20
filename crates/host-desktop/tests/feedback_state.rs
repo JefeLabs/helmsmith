@@ -17,18 +17,20 @@ use common::panes::feedback as feedback_of;
 use common::ui::open_shell_options;
 use futures::FutureExt as _;
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
-use helmsmith_app::feedback::annotation::{Annotation, FracRect};
-use helmsmith_app::feedback::draft::{AttachmentId, AttachmentKind, Draft};
-use helmsmith_app::feedback::files::Refusal;
-use helmsmith_app::feedback::render::{decode, BOX_RGB};
-use helmsmith_app::feedback::state::{Feedback, FeedbackEvent, FeedbackOptions, IDEA_SAVE_DELAY};
-use helmsmith_app::feedback::text::{
+use helmsmith_capture::{CaptureError, FakeCapturer, Screenshot};
+use helmsmith_desktop_app::app::feedback::annotation::{Annotation, FracRect};
+use helmsmith_desktop_app::app::feedback::draft::{AttachmentId, AttachmentKind, Draft};
+use helmsmith_desktop_app::app::feedback::files::Refusal;
+use helmsmith_desktop_app::app::feedback::render::{decode, BOX_RGB};
+use helmsmith_desktop_app::app::feedback::state::{
+    Feedback, FeedbackEvent, FeedbackOptions, IDEA_SAVE_DELAY,
+};
+use helmsmith_desktop_app::app::feedback::text::{
     capture_failed_text, more_files_text, more_notices_text, save_failed_text,
     CAPTURE_FRAMES_MISSED, CAPTURE_PICTURE_TIMEOUT, CAPTURE_TOO_SLOW, DRAFT_FULL_TEXT,
     DRAFT_NOT_SET_ASIDE, MAX_COMMENT_CHARS, MAX_IMAGE_BYTES, MAX_TOTAL_BYTES, PERMISSION_TEXT,
     UNSUPPORTED_TEXT, WINDOW_NOT_FOUND_TEXT,
 };
-use helmsmith_capture::{CaptureError, FakeCapturer, Screenshot};
 use helmsmith_desktop_app::ShellOptions;
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -1149,7 +1151,7 @@ fn removing_the_last_attachment_keeps_a_typed_main_idea(cx: &mut TestAppContext)
     };
     saved
         .attachments
-        .push(helmsmith_app::feedback::draft::Attachment {
+        .push(helmsmith_desktop_app::app::feedback::draft::Attachment {
             id: AttachmentId::new(),
             kind: AttachmentKind::Image,
             original_name: "a.png".to_string(),

@@ -10,11 +10,11 @@ use std::fs::{self, File};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
-use helmsmith_app::check_vm::{
+use helmsmith_desktop_app::app::check_vm::{
     check_warnings, git_missing_text, machine_text, no_agent_program_text, CHECK_LABEL,
     EDIT_ON_OPEN_TEXT, SSH_STEP, UPGRADE_HINT,
 };
-use helmsmith_app::install_vm::{
+use helmsmith_desktop_app::app::install_vm::{
     asked, cancel_copy_label, close_label, confirm_texts, connect_step_text, copy_progress_text,
     held_text, install_sign_in_note, step_failure_text, steps_title, steps_vm, try_again_label,
     ConnectState, QuestionContext, StepRowVm, StepState, StepsContext, StepsVm,
@@ -22,12 +22,12 @@ use helmsmith_app::install_vm::{
     NOT_FOLLOWED_RUNTIME_TEXT, NOT_FOLLOWED_TEXT, REINSTALL_LABEL, RESTART_LABEL,
     RUNS_ELSEWHERE_TEXT, START_STEP, TRY_AGAIN_LABEL, UPGRADE_LABEL,
 };
-use helmsmith_app::install_vm::{
+use helmsmith_desktop_app::app::install_vm::{
     daemon_log_caption, daemon_log_title, log_no_answer_text, log_reading_text, show_log_label,
     LOG_LABEL, LOG_NOTE_TEXT,
 };
-use helmsmith_app::workspace_vm::{remote_failure_text, size_text, CONNECTED_TEXT};
-use helmsmith_app::workspaces::{DataPathChoice, SshRuntime};
+use helmsmith_desktop_app::app::workspace_vm::{remote_failure_text, size_text, CONNECTED_TEXT};
+use helmsmith_desktop_app::app::workspaces::{DataPathChoice, SshRuntime};
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
 use helmsmith_protocol::text;
 use helmsmith_runtime_ssh::{

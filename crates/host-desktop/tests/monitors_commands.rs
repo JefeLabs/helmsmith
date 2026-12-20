@@ -14,10 +14,10 @@ use std::rc::Rc;
 use common::monitors::{alert, alert_id, monitor, FakeMonitors, MonitorCall};
 use common::ui::open_shell_options;
 use futures::executor::block_on;
-use helmsmith_app::link::MonitorCommandsOf;
-use helmsmith_app::link::{LinkError, MonitorCommands};
-use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_client::ClientError;
+use helmsmith_desktop_app::app::link::MonitorCommandsOf;
+use helmsmith_desktop_app::app::link::{LinkError, MonitorCommands};
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::monitor::Monitor;
 

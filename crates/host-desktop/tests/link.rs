@@ -16,16 +16,16 @@ use common::remote::{
     FakeRemote, Forwards, ScriptedRemote, Switch, READY_PATIENCE,
 };
 use common::{daemon_bin, fake_claude, init_repo, KillPidFile, TestHome};
-use helmsmith_app::link::AgentLinkCommands as _;
-use helmsmith_app::link::FeedbackLinkCommands as _;
-use helmsmith_app::link::{
+use helmsmith_client::{Client, ClientError, SpawnOptions};
+use helmsmith_desktop_app::app::link::AgentLinkCommands as _;
+use helmsmith_desktop_app::app::link::FeedbackLinkCommands as _;
+use helmsmith_desktop_app::app::link::{
     DaemonLink, DaemonPlace, IntentCommands, LinkConfig, LinkError, LinkErrorKind, LinkFailure,
     SecretCommands,
 };
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::view_models::{banner_text, repo_error_text};
-use helmsmith_client::{Client, ClientError, SpawnOptions};
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::view_models::{banner_text, repo_error_text};
 use helmsmith_protocol::agent::{AddSourceControl, AgentState, Isolation, Repo};
 use helmsmith_protocol::daemon::{
     lockfile_path, read_lockfile, DaemonInfo, DaemonVersion, HostInfo, TlsEndpoint,
@@ -471,7 +471,7 @@ async fn another_client_s_vocabulary_change_brings_the_plugin_s_fields_again() {
 
 #[tokio::test]
 async fn a_save_of_this_app_brings_its_fields_through_the_plugin_event() {
-    use helmsmith_app::link::{VocabularyCommands, VocabularySaved};
+    use helmsmith_desktop_app::app::link::{VocabularyCommands, VocabularySaved};
     use helmsmith_protocol::overrides::VocabularyOverrides;
 
     // The app's own save reads no status: the fields come because the daemon
@@ -2467,7 +2467,7 @@ async fn a_link_dropped_during_a_connect_leaves_nothing_behind() {
 
 #[tokio::test]
 async fn the_run_commands_reach_the_daemons_routes() {
-    use helmsmith_app::link::ToolCommands;
+    use helmsmith_desktop_app::app::link::ToolCommands;
     use helmsmith_protocol::action::{RunApproval, RunFilter, StartRunsRequest};
     use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
 
@@ -2548,7 +2548,7 @@ async fn the_run_commands_reach_the_daemons_routes() {
 
 #[tokio::test]
 async fn the_vocabulary_and_link_commands_reach_the_daemons_routes() {
-    use helmsmith_app::link::{ToolCommands, VocabularyCommands, VocabularySaved};
+    use helmsmith_desktop_app::app::link::{ToolCommands, VocabularyCommands, VocabularySaved};
     use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
 
     let home = TestHome::new();
@@ -2621,7 +2621,7 @@ async fn the_vocabulary_and_link_commands_reach_the_daemons_routes() {
 
 #[tokio::test]
 async fn a_save_over_a_set_changed_meanwhile_sends_nothing() {
-    use helmsmith_app::link::{VocabularyCommands, VocabularySaved};
+    use helmsmith_desktop_app::app::link::{VocabularyCommands, VocabularySaved};
     use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
 
     let home = TestHome::new();

@@ -28,22 +28,22 @@ use common::ui::{
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use helmsmith_app::action_runs::ActionRunsAction;
-use helmsmith_app::action_runs_vm::{NO_RUNS_TEXT, RUNS_UNREAD_TEXT};
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::plugins_elements::tool_button_id;
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::Shell;
-use helmsmith_app::shell_state::{Clock, ShellState};
-use helmsmith_app::table_vm::LOADING_TEXT;
-use helmsmith_app::view_models::NOT_CONNECTED_TEXT;
-use helmsmith_app::views::changes::{
+use helmsmith_desktop_app::app::action_runs::ActionRunsAction;
+use helmsmith_desktop_app::app::action_runs_vm::{NO_RUNS_TEXT, RUNS_UNREAD_TEXT};
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::plugins_elements::tool_button_id;
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell::Shell;
+use helmsmith_desktop_app::app::shell_state::{Clock, ShellState};
+use helmsmith_desktop_app::app::table_vm::LOADING_TEXT;
+use helmsmith_desktop_app::app::view_models::NOT_CONNECTED_TEXT;
+use helmsmith_desktop_app::app::views::changes::{
     changes_open_id, changes_review_all_id, changes_row_id, CHANGES_CLOSE_ID, CHANGES_NOTE_ID,
     CHANGES_OF_ID, CHANGES_OLDER_ID, CHANGES_TITLE_ID, CHANGES_TRY_AGAIN_ID, CHANGES_VIEW_ID,
 };
-use helmsmith_app::views::rail::RAIL_CHANGES_ID;
-use helmsmith_app::views::run_sheet::RUN_SHEET_TITLE_ID;
-use helmsmith_app::views::tool_table::TOOL_TABLE_ID;
+use helmsmith_desktop_app::app::views::rail::RAIL_CHANGES_ID;
+use helmsmith_desktop_app::app::views::run_sheet::RUN_SHEET_TITLE_ID;
+use helmsmith_desktop_app::app::views::tool_table::TOOL_TABLE_ID;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::action::{ActionRun, RunFilter};
 
@@ -323,7 +323,7 @@ fn a_read_that_gets_no_answer_says_so(cx: &mut TestAppContext) {
         text(cx, opened.window, CHANGES_NOTE_ID),
         Some(format!(
             "{RUNS_UNREAD_TEXT}{}",
-            helmsmith_app::view_models::DAEMON_SILENT_TEXT
+            helmsmith_desktop_app::app::view_models::DAEMON_SILENT_TEXT
         ))
     );
     assert!(drawn(cx, opened.window, CHANGES_TRY_AGAIN_ID));

@@ -11,10 +11,10 @@ use std::rc::Rc;
 
 use common::ui::open_shell;
 use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
-use helmsmith_app::model::ShellModel;
-use helmsmith_app::registry::{Registry, ShellHandle, ShellParts};
-use helmsmith_app::shell::{Shell, ShellOptions};
-use helmsmith_app::shell_state::Given;
+use helmsmith_desktop_app::app::model::ShellModel;
+use helmsmith_desktop_app::app::registry::{Registry, ShellHandle, ShellParts};
+use helmsmith_desktop_app::app::shell::{Shell, ShellOptions};
+use helmsmith_desktop_app::app::shell_state::Given;
 use helmsmith_desktop_app::register::register_all;
 
 /// The rail's entries, top to bottom, by the feature that registers each.

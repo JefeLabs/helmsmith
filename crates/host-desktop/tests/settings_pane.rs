@@ -33,21 +33,22 @@ use gpui_kit::{
     point, px, AppContext as _, Background, Bounds, Entity, Hsla, Keystroke, Pixels, Point, Quad,
     Role, TestAppContext, WindowHandle,
 };
-use helmsmith_app::app_state::AppStateStore;
-use helmsmith_app::link::{AgentCommands, LinkError};
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::settings::AppSettingsStore;
-use helmsmith_app::shell::{Shell, LEFT_PANE_ID, SETTINGS_PANEL};
-use helmsmith_app::shell_state::{ShellEvent, ShellState};
-use helmsmith_app::theme_adapter::{part_color, region_colors, srgb_to_hsla, Region};
-use helmsmith_app::view_models::{
+use helmsmith_client::ClientError;
+use helmsmith_desktop_app::app::app_state::AppStateStore;
+use helmsmith_desktop_app::app::link::{AgentCommands, LinkError};
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::settings::AppSettingsStore;
+use helmsmith_desktop_app::app::shell::{Shell, LEFT_PANE_ID, SETTINGS_PANEL};
+use helmsmith_desktop_app::app::shell_state::{ShellEvent, ShellState};
+use helmsmith_desktop_app::app::theme_adapter::{part_color, region_colors, srgb_to_hsla, Region};
+use helmsmith_desktop_app::app::view_models::{
     SettingsSection, StatusKind, ABSOLUTE_PATH_TEXT, CLONE_UNSUPPORTED_TEXT, DAEMON_SILENT_TEXT,
     NO_REPOS_TEXT,
 };
-use helmsmith_app::views::agents::NEW_AGENT_NOTE_ID;
-use helmsmith_app::views::rail::{RailEntry, RAIL_ID};
-use helmsmith_app::views::settings::REPO_PATH_LABEL_ID;
-use helmsmith_app::views::settings::{
+use helmsmith_desktop_app::app::views::agents::NEW_AGENT_NOTE_ID;
+use helmsmith_desktop_app::app::views::rail::{RailEntry, RAIL_ID};
+use helmsmith_desktop_app::app::views::settings::REPO_PATH_LABEL_ID;
+use helmsmith_desktop_app::app::views::settings::{
     picture_half_id, picture_part_id, repo_host_id, repo_row_id, repo_source_control_id,
     repo_switch_error_id, repo_switch_id, section_header_id, section_id, theme_card_id,
     PicturePart, ADD_CHOICES_ID, ADD_CHOICES_LABEL, ADD_REPO_ID, BROWSE_REPO_ID, FONT_LABEL,
@@ -57,7 +58,6 @@ use helmsmith_app::views::settings::{
     THEME_OPTIONS_ID, THEME_SYSTEM_LINE_ID, TURN_OFF_CANCEL_ID, TURN_OFF_CONFIRM_ID,
     TURN_OFF_DESCRIPTION_ID, TURN_OFF_TITLE_ID,
 };
-use helmsmith_client::ClientError;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, DeliverAnswer, Isolation, Repo, SourceControl,

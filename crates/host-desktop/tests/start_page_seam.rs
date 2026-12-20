@@ -15,8 +15,12 @@ use gpui_kit::base::Root;
 use gpui_kit::{
     Action, AppContext as _, Entity, Focusable as _, Keystroke, TestAppContext, WindowHandle,
 };
-use helmsmith_app::app_root::{AppRoot, AppRootOptions, CloseWorkspaces, ShowWorkspaces};
-use helmsmith_app::views::workspaces::{CloseForm, PageEvent, FORM_KEY_CONTEXT, KEY_CONTEXT};
+use helmsmith_desktop_app::app::app_root::{
+    AppRoot, AppRootOptions, CloseWorkspaces, ShowWorkspaces,
+};
+use helmsmith_desktop_app::app::views::workspaces::{
+    CloseForm, PageEvent, FORM_KEY_CONTEXT, KEY_CONTEXT,
+};
 
 /// The root's key, as `app_root::init` binds it on this platform.
 const SHOW_WORKSPACES: &str = if cfg!(target_os = "macos") {

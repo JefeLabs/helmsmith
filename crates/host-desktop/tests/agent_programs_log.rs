@@ -22,13 +22,13 @@ use common::sign_ins::{FakeSignIns, SignInCall, SignInReply};
 use common::steps::{click, frame};
 use common::ui::open_shell_options;
 use gpui_kit::TestAppContext;
-use helmsmith_app::app_state::AppStateStore;
-use helmsmith_app::model::Action;
-use helmsmith_app::shell::Shell;
-use helmsmith_app::views::settings::{
+use helmsmith_desktop_app::app::app_state::AppStateStore;
+use helmsmith_desktop_app::app::model::Action;
+use helmsmith_desktop_app::app::shell::Shell;
+use helmsmith_desktop_app::app::views::settings::{
     model_item_id, program_part_id, ProgramPart, INSTALL_CONFIRM_ID, PROGRAMS_CHECK_ID,
 };
-use helmsmith_app::workspaces::{Place, Runtime, SshRuntime, Workspace, WorkspaceId};
+use helmsmith_desktop_app::app::workspaces::{Place, Runtime, SshRuntime, Workspace, WorkspaceId};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::intent::AgentDefaults;

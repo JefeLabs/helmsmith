@@ -20,16 +20,16 @@ use common::operations::{
 use common::tools::github_status;
 use common::ui::open_shell_options;
 use gpui_kit::{Entity, TestAppContext};
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::monitors::MonitorsAction;
-use helmsmith_app::operations::{
+use helmsmith_desktop_app::accessors::{MonitorsIn, OperationsIn, PluginsOf};
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::monitors::MonitorsAction;
+use helmsmith_desktop_app::app::operations::{
     moves_operations, OperationsAction, OperationsModel, OperationsRead, MAX_CALLS_HELD,
     MAX_CALL_NEWS,
 };
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::ShellOptions;
-use helmsmith_app::shell_state::ShellState;
-use helmsmith_desktop_app::accessors::{MonitorsIn, OperationsIn, PluginsOf};
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell::ShellOptions;
+use helmsmith_desktop_app::app::shell_state::ShellState;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::plugin::PluginState;

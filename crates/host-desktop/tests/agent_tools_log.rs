@@ -19,10 +19,10 @@ use common::intents::model_with;
 use common::steps::{click, frame};
 use common::ui::{agent, fake_connection, open_shell_options};
 use gpui_kit::TestAppContext;
-use helmsmith_app::agent_tools_vm::AgentTool;
-use helmsmith_app::model::Action;
-use helmsmith_app::views::agent_tools::CHANGED_FILES_REFRESH_ID;
-use helmsmith_app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::agent_tools_vm::AgentTool;
+use helmsmith_desktop_app::app::model::Action;
+use helmsmith_desktop_app::app::views::agent_tools::CHANGED_FILES_REFRESH_ID;
+use helmsmith_desktop_app::app::views::rail::RailEntry;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, AgentCopy, Repo, SourceControl};
 use helmsmith_protocol::agent_files::{

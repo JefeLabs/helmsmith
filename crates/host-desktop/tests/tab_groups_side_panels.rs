@@ -26,14 +26,14 @@ use gpui_kit::{
     px, AppContext as _, Background, Bounds, Entity, Pixels, Point, TestAppContext, Window,
     WindowHandle,
 };
-use helmsmith_app::layout_store::LayoutStore;
-use helmsmith_app::model::Action;
-use helmsmith_app::shell::{ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL};
-use helmsmith_app::views::bottom_pane::BOTTOM_PANE_ID;
-use helmsmith_app::views::center::TABS_AREA_ID;
-use helmsmith_app::views::chat_panel::{chat_panel_id, ChatPanel};
-use helmsmith_app::views::rail::{RAIL_CHANGES_ID, RAIL_ID};
-use helmsmith_app::views::tab_strip::{
+use helmsmith_desktop_app::app::layout_store::LayoutStore;
+use helmsmith_desktop_app::app::model::Action;
+use helmsmith_desktop_app::app::shell::{ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL};
+use helmsmith_desktop_app::app::views::bottom_pane::BOTTOM_PANE_ID;
+use helmsmith_desktop_app::app::views::center::TABS_AREA_ID;
+use helmsmith_desktop_app::app::views::chat_panel::{chat_panel_id, ChatPanel};
+use helmsmith_desktop_app::app::views::rail::{RAIL_CHANGES_ID, RAIL_ID};
+use helmsmith_desktop_app::app::views::tab_strip::{
     group_strip_id, split_button_id, tab_title_id, DROP_INDICATOR_ID,
 };
 use helmsmith_protocol::agent::Agent;

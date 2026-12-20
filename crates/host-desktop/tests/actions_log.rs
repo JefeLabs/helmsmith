@@ -44,28 +44,30 @@ use gpui_kit::base::Root;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use helmsmith_app::action_runs::ActionRunsAction;
-use helmsmith_app::link::LinkError;
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::plugins_elements::tool_button_id;
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::sheet_vm::SheetRuns;
-use helmsmith_app::shell_state::{Clock, SelectedRecord, ShellState};
-use helmsmith_app::views::action_start::{
+use helmsmith_client::ClientError;
+use helmsmith_desktop_app::app::action_runs::ActionRunsAction;
+use helmsmith_desktop_app::app::link::LinkError;
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::plugins_elements::tool_button_id;
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::sheet_vm::SheetRuns;
+use helmsmith_desktop_app::app::shell_state::{Clock, SelectedRecord, ShellState};
+use helmsmith_desktop_app::app::views::action_start::{
     ACTION_FORM_CANCEL_ID, ACTION_FORM_SUBMIT_ID, LOCAL_QUESTION_CANCEL_ID, LOCAL_QUESTION_RUN_ID,
 };
-use helmsmith_app::views::changes::{changes_open_id, CHANGES_OLDER_ID, CHANGES_TRY_AGAIN_ID};
-use helmsmith_app::views::input_form::form_control_id;
-use helmsmith_app::views::rail::RAIL_CHANGES_ID;
-use helmsmith_app::views::record_pane::record_action_id;
-use helmsmith_app::views::run_sheet::{
+use helmsmith_desktop_app::app::views::changes::{
+    changes_open_id, CHANGES_OLDER_ID, CHANGES_TRY_AGAIN_ID,
+};
+use helmsmith_desktop_app::app::views::input_form::form_control_id;
+use helmsmith_desktop_app::app::views::rail::RAIL_CHANGES_ID;
+use helmsmith_desktop_app::app::views::record_pane::record_action_id;
+use helmsmith_desktop_app::app::views::run_sheet::{
     self, RUN_SHEET_APPROVE_ID, RUN_SHEET_CANCEL_RUN_ID, RUN_SHEET_SHOW_NEW_ID,
 };
-use helmsmith_app::views::tool_table::mark_id;
-use helmsmith_app::views::tool_view::{
+use helmsmith_desktop_app::app::views::tool_table::mark_id;
+use helmsmith_desktop_app::app::views::tool_view::{
     selection_action_id, tool_action_id, TOOL_SELECTION_CLEAR_ID,
 };
-use helmsmith_client::ClientError;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::action::{ActionBatch, ActionRun, InputInfo, RequestBody, RunPlan};
 use serde_json::json;

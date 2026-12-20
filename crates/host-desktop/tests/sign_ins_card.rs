@@ -29,21 +29,21 @@ use gpui_kit::{
     point, px, size, AppContext as _, ElementId, Entity, InputEvent as _, Modifiers, MouseButton,
     MouseDownEvent, MouseUpEvent, TestAppContext, WindowHandle,
 };
-use helmsmith_app::app_root::{AppRoot, ShellFactory};
-use helmsmith_app::feedback::draft::DraftStore;
-use helmsmith_app::limits_vm::NO_READINGS_TEXT;
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::programs_vm::TRY_AGAIN_IN_SETTINGS_TEXT;
-use helmsmith_app::sign_ins_vm::{ASSIGN_GOES_ON_TEXT, SIGN_INS_NOT_SAID_TEXT};
-use helmsmith_app::view_models::{LeftPaneMode, SettingsSection, NOT_CONNECTED_TEXT};
-use helmsmith_app::views::intents::{intent_card_id, QUEUED_REASON_ID};
-use helmsmith_app::views::rail::RailEntry;
-use helmsmith_app::views::settings::{section_header_id, section_id};
-use helmsmith_app::views::sign_ins::{
+use helmsmith_desktop_app::app::app_root::{AppRoot, ShellFactory};
+use helmsmith_desktop_app::app::feedback::draft::DraftStore;
+use helmsmith_desktop_app::app::limits_vm::NO_READINGS_TEXT;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::programs_vm::TRY_AGAIN_IN_SETTINGS_TEXT;
+use helmsmith_desktop_app::app::sign_ins_vm::{ASSIGN_GOES_ON_TEXT, SIGN_INS_NOT_SAID_TEXT};
+use helmsmith_desktop_app::app::view_models::{LeftPaneMode, SettingsSection, NOT_CONNECTED_TEXT};
+use helmsmith_desktop_app::app::views::intents::{intent_card_id, QUEUED_REASON_ID};
+use helmsmith_desktop_app::app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::views::settings::{section_header_id, section_id};
+use helmsmith_desktop_app::app::views::sign_ins::{
     assign_open_id, keep_it_id, renew_id, sign_in_row_id, sign_out_cancel_id, sign_out_open_id,
     sign_out_question_id, SignInPlace,
 };
-use helmsmith_app::views::workspaces::{
+use helmsmith_desktop_app::app::views::workspaces::{
     CARD_ID, CARD_MARKER_ID, CARD_RUNTIME_ID, CARD_RUNTIME_MARKER_ID, CARD_RUNTIME_MARK_ID,
     CARD_SIGN_INS_ID, RUNTIME_INFO_ID, SIGN_INS_POPOVER_CHECK_ALL_ID, SIGN_INS_POPOVER_ERROR_ID,
     SIGN_INS_POPOVER_ID, SIGN_INS_POPOVER_RUNTIME_ID, SIGN_INS_POPOVER_SETTINGS_ID,

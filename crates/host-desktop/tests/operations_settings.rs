@@ -26,25 +26,25 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, Pixels, TestAppContext, WindowHandle};
-use helmsmith_app::link::OperationCommands;
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::operations::OperationsModel;
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::Shell;
-use helmsmith_app::shell_state::ShellState;
-use helmsmith_app::table_vm::LOADING_TEXT;
-use helmsmith_app::view_models::{SettingsSection, NOT_CONNECTED_TEXT};
-use helmsmith_app::views::input_form::form_control_id;
-use helmsmith_app::views::operation_sheet::{
+use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
+use helmsmith_desktop_app::app::link::OperationCommands;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::operations::OperationsModel;
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell::Shell;
+use helmsmith_desktop_app::app::shell_state::ShellState;
+use helmsmith_desktop_app::app::table_vm::LOADING_TEXT;
+use helmsmith_desktop_app::app::view_models::{SettingsSection, NOT_CONNECTED_TEXT};
+use helmsmith_desktop_app::app::views::input_form::form_control_id;
+use helmsmith_desktop_app::app::views::operation_sheet::{
     OPERATION_SHEET_ID, OPERATION_SHEET_TITLE_ID, OP_SAVE_ID,
 };
-use helmsmith_app::views::rail::RailEntry;
-use helmsmith_app::views::settings::{
+use helmsmith_desktop_app::app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::views::settings::{
     operation_delete_id, operation_edit_id, operation_failure_id, operation_row_id, section_id,
     OPERATIONS_LINE_ID, OPERATIONS_NOTE_ID, OPERATIONS_TRY_AGAIN_ID, OPERATION_DELETE_CANCEL_ID,
     OPERATION_DELETE_CONFIRM_ID, OPERATION_DELETE_TEXT_ID, OPERATION_DELETE_TITLE_ID,
 };
-use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::prompt_operation::{OperationScope, PromptOperation};
 

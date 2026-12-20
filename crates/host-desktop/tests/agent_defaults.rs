@@ -20,16 +20,21 @@ use gpui_kit::base::Root;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{App, AppContext as _, ElementId, Entity, Role, TestAppContext, WindowHandle};
-use helmsmith_app::isolation_vm::{
+use helmsmith_desktop_app::accessors::IntentsOf;
+use helmsmith_desktop_app::app::isolation_vm::{
     BUILD_CONFIRM_TEXT, CONTAINER_LABEL, DELIVERY_NOTE, ENGINE_NOT_CHECKED_TEXT,
     ENGINE_NOT_WANTED_TEXT, ISOLATION_HELP, WORKTREE_LABEL,
 };
-use helmsmith_app::limits_vm::{LimitField, BUDGETS_HELP, LIMITS_HELP, PLAN_NOTE_CHECK_LABEL};
-use helmsmith_app::link::ProgramCommands;
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::shell_state::{IsolationChosen, ShellState};
-use helmsmith_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
-use helmsmith_app::views::settings::{
+use helmsmith_desktop_app::app::limits_vm::{
+    LimitField, BUDGETS_HELP, LIMITS_HELP, PLAN_NOTE_CHECK_LABEL,
+};
+use helmsmith_desktop_app::app::link::ProgramCommands;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::shell_state::{IsolationChosen, ShellState};
+use helmsmith_desktop_app::app::view_models::{
+    SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
+};
+use helmsmith_desktop_app::app::views::settings::{
     cpus_item_id, isolation_option_id, limit_error_id, limit_item_id, memory_item_id,
     queue_limit_item_id, section_header_id, section_id, BUDGETS_HELP_ID, BUILD_DESCRIPTION_ID,
     BUILD_IMAGE_ID, CANCEL_BUILD_ID, CONFIRM_BUILD_ID, CPUS_ID, DELIVERY_NOTE_ID, ENGINE_CHECK_ID,
@@ -38,7 +43,6 @@ use helmsmith_app::views::settings::{
     MEMORY_ID, OWN_IMAGE_ERROR_ID, OWN_IMAGE_ID, OWN_IMAGE_SAVE_ID, QUEUE_LIMIT_ERROR_ID,
     QUEUE_LIMIT_HELP, QUEUE_LIMIT_HELP_ID, QUEUE_LIMIT_ID, QUEUE_LIMIT_LABEL, QUEUE_LIMIT_LABEL_ID,
 };
-use helmsmith_desktop_app::accessors::IntentsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{AgentProgram, Isolation};
 use helmsmith_protocol::intent::{AgentDefaults, IntentState, Phase};
@@ -158,7 +162,9 @@ fn open_given(
             model,
             intent_commands: Some(fake.clone()),
             program_commands,
-            app_state: Some(helmsmith_app::app_state::AppStateStore::new(home.path())),
+            app_state: Some(helmsmith_desktop_app::app::app_state::AppStateStore::new(
+                home.path(),
+            )),
             clock: Some(fixed_clock(now)),
             ..Default::default()
         },
@@ -1232,7 +1238,9 @@ fn open_isolation_with(
             intent_commands: Some(fake.clone()),
             program_commands: Some(fake_programs.clone()),
             isolation_chosen,
-            app_state: Some(helmsmith_app::app_state::AppStateStore::new(home.path())),
+            app_state: Some(helmsmith_desktop_app::app::app_state::AppStateStore::new(
+                home.path(),
+            )),
             clock: Some(fixed_clock(NOW)),
             ..Default::default()
         },

@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use chrono::{DateTime, TimeDelta, Utc};
 use futures::channel::oneshot;
 use futures::FutureExt as _;
-use helmsmith_app::link::{LinkError, RecordAnswer, RecordsAnswer, SandboxCommands};
+use helmsmith_desktop_app::app::link::{LinkError, RecordAnswer, RecordsAnswer, SandboxCommands};
 use helmsmith_protocol::agent::{Agent, AgentState};
 use helmsmith_protocol::ids::{AgentId, MessageId};
 use helmsmith_protocol::intent::AgentDefaults;

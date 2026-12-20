@@ -36,18 +36,18 @@ use gpui_kit::{
     Pixels, Point, Render, Role, Styled as _, Subscription, TestAppContext, Window, WindowBounds,
     WindowHandle, WindowOptions,
 };
-use helmsmith_app::chat_vm::{status_sentence, LOST, STILL_WORKING};
-use helmsmith_app::link::LinkError;
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::Shell;
-use helmsmith_app::tabs::SharedHost;
-use helmsmith_app::views::chat::{
-    CHAT_DETAIL_ID, CHAT_NOTICE_LINE_ID, CHAT_STATUS_ID, COMPOSER_EFFORT_ID, COMPOSER_INPUT_ID,
-    COMPOSER_MODEL_ID, COMPOSER_MODE_ID, COMPOSER_PROGRAM_ID, SEND_ID,
-};
 use helmsmith_center_host::{CenterTabHost, RecordingHost};
 use helmsmith_client::{ClientError, ReplyChunk};
 use helmsmith_desktop_app::accessors::ChatsOf;
+use helmsmith_desktop_app::app::chat_vm::{status_sentence, LOST, STILL_WORKING};
+use helmsmith_desktop_app::app::link::LinkError;
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::shell::Shell;
+use helmsmith_desktop_app::app::tabs::SharedHost;
+use helmsmith_desktop_app::app::views::chat::{
+    CHAT_DETAIL_ID, CHAT_NOTICE_LINE_ID, CHAT_STATUS_ID, COMPOSER_EFFORT_ID, COMPOSER_INPUT_ID,
+    COMPOSER_MODEL_ID, COMPOSER_MODE_ID, COMPOSER_PROGRAM_ID, SEND_ID,
+};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     Agent, AgentPatch, AgentProgram, AgentState, Effort, Role as MessageRole, TurnMode,

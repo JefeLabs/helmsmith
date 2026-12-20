@@ -30,28 +30,32 @@ use common::ui::{
 use gpui_kit::base::Root;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{px, AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use helmsmith_app::alerts_vm::{CAP_TEXT, NO_ALERTS_TEXT, NO_MONITORS_TEXT, UNREAD_TEXT};
-use helmsmith_app::layout_store::BottomPaneLayout;
-use helmsmith_app::link::LinkError;
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::monitors::MonitorsAction;
-use helmsmith_app::operations::{OperationsAction, OperationsRead};
-use helmsmith_app::plugins_elements::{tool_button_id, tool_dot_id};
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::Shell;
-use helmsmith_app::shell_state::{Clock, ShellState};
-use helmsmith_app::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
-use helmsmith_app::view_models::NOT_CONNECTED_TEXT;
-use helmsmith_app::views::alerts::{
+use helmsmith_desktop_app::app::alerts_vm::{
+    CAP_TEXT, NO_ALERTS_TEXT, NO_MONITORS_TEXT, UNREAD_TEXT,
+};
+use helmsmith_desktop_app::app::layout_store::BottomPaneLayout;
+use helmsmith_desktop_app::app::link::LinkError;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::monitors::MonitorsAction;
+use helmsmith_desktop_app::app::operations::{OperationsAction, OperationsRead};
+use helmsmith_desktop_app::app::plugins_elements::{tool_button_id, tool_dot_id};
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell::Shell;
+use helmsmith_desktop_app::app::shell_state::{Clock, ShellState};
+use helmsmith_desktop_app::app::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
+use helmsmith_desktop_app::app::view_models::NOT_CONNECTED_TEXT;
+use helmsmith_desktop_app::app::views::alerts::{
     alert_level_dot_id, alert_mute_line_id, alert_operation_line_id, alert_row_id,
     monitor_enable_id, monitor_failure_id, monitor_follow_up_line_id, monitor_on_alert_id,
     monitor_row_id, monitor_state_dot_id, ALERTS_CLOSE_ID, ALERTS_NOTE_ID, ALERTS_OF_ID,
     ALERTS_RECOVERED_ID, ALERTS_RECOVERED_NOTE_ID, ALERTS_TITLE_ID, ALERTS_TRY_AGAIN_ID,
     ALERTS_VIEW_ID,
 };
-use helmsmith_app::views::changes::CHANGES_VIEW_ID;
-use helmsmith_app::views::rail::{RAIL_ALERTS_DOT_ID, RAIL_ALERTS_ID, RAIL_CHANGES_ID};
-use helmsmith_app::views::tool_table::TOOL_TABLE_ID;
+use helmsmith_desktop_app::app::views::changes::CHANGES_VIEW_ID;
+use helmsmith_desktop_app::app::views::rail::{
+    RAIL_ALERTS_DOT_ID, RAIL_ALERTS_ID, RAIL_CHANGES_ID,
+};
+use helmsmith_desktop_app::app::views::tool_table::TOOL_TABLE_ID;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::monitor::{

@@ -29,22 +29,22 @@ use gpui_kit::{
     px, AppContext as _, Background, Context, ElementId, Entity, Role, TestAppContext, Window,
     WindowHandle,
 };
-use helmsmith_app::intent_vm::IntentFilterChoice;
-use helmsmith_app::link::{IntentAnswer, IntentCommands as _};
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::Shell;
-use helmsmith_app::shell_state::{Clock, ShellState};
-use helmsmith_app::theme_adapter::{agent_accent, srgb_to_hsla};
-use helmsmith_app::view_models::{DotFill, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
-use helmsmith_app::views::intents::{
+use helmsmith_desktop_app::app::intent_vm::IntentFilterChoice;
+use helmsmith_desktop_app::app::link::{IntentAnswer, IntentCommands as _};
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::shell::Shell;
+use helmsmith_desktop_app::app::shell_state::{Clock, ShellState};
+use helmsmith_desktop_app::app::theme_adapter::{agent_accent, srgb_to_hsla};
+use helmsmith_desktop_app::app::view_models::{DotFill, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use helmsmith_desktop_app::app::views::intents::{
     filter_item_id, intent_card_id, Busy, IntentsPane, Screen, CARD_ACCENT_ID, CARD_DOT_ID,
     CARD_HEADING_ID, CARD_LINE_ID, CARD_META_ID, CARD_SLUG_ID, CARD_TITLE_ID, CREATE_CLOSE_ID,
     DETAIL_BACK_ID, INTENTS_EMPTY_ID, INTENTS_FILTER_ID, INTENTS_NEW_ID, INTENT_ERROR_ID,
     INTENT_LIST_ID, QUEUED_REASON_ID,
 };
-use helmsmith_app::views::rail::RailEntry;
-use helmsmith_app::views::status_dot::dot_look_id;
-use helmsmith_app::workspaces::RuntimeShape;
+use helmsmith_desktop_app::app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::views::status_dot::dot_look_id;
+use helmsmith_desktop_app::app::workspaces::RuntimeShape;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::event::{Event, EventKind};

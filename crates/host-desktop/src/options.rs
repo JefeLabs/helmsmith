@@ -9,29 +9,29 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use helmsmith_app::app_root::Features;
-use helmsmith_app::app_state::AppStateStore;
-use helmsmith_app::engine::Engine;
-use helmsmith_app::feedback::state::FeedbackOptions;
-use helmsmith_app::layout_store::LayoutStore;
-use helmsmith_app::link::{
+use crate::app::app_root::Features;
+use crate::app::app_state::AppStateStore;
+use crate::app::engine::Engine;
+use crate::app::feedback::state::FeedbackOptions;
+use crate::app::layout_store::LayoutStore;
+use crate::app::link::{
     AgentCommands, AgentToolCommands, ChatCommands, FeedbackCommands, HostCommands, IntentCommands,
     LinkConfig, MonitorCommands, OperationCommands, ProgramCommands, SandboxCommands,
     SecretCommands, SignInCommands, ToolCommands, VocabularyCommands,
 };
-use helmsmith_app::model::{Action, ShellModel};
-use helmsmith_app::notifier::Notifier;
-use helmsmith_app::persistence::PersistenceWorker;
-use helmsmith_app::settings::AppSettingsStore;
-use helmsmith_app::shell::TabHostFactory;
-use helmsmith_app::shell_state::{
+use crate::app::model::{Action, ShellModel};
+use crate::app::notifier::Notifier;
+use crate::app::persistence::PersistenceWorker;
+use crate::app::settings::AppSettingsStore;
+use crate::app::shell::TabHostFactory;
+use crate::app::shell_state::{
     Clock, ConnectionInfoSource, Given, IsolationChosen, LinkFailureSource,
 };
-use helmsmith_app::theme_adapter::SystemAppearanceSource;
-use helmsmith_app::update::Updater;
+use crate::app::theme_adapter::SystemAppearanceSource;
+use crate::app::update::Updater;
 use helmsmith_theme::tokens::ThemeSet;
 
-/// How a test builds a [`Shell`](helmsmith_app::shell::Shell): the shell's
+/// How a test builds a [`Shell`](crate::app::shell::Shell): the shell's
 /// own options, each under its own name, and the commands that stand in
 /// for the daemon link's, each feature's under its own name. The default
 /// is an empty, offline shell. Each field is the shell's option of the same
@@ -81,7 +81,7 @@ pub struct ShellOptions {
     pub features: Option<Features>,
 }
 
-impl From<ShellOptions> for helmsmith_app::shell::ShellOptions {
+impl From<ShellOptions> for crate::app::shell::ShellOptions {
     fn from(options: ShellOptions) -> Self {
         // Every field named, so that a field added to one struct and not the
         // other does not build.

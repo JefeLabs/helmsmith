@@ -10,16 +10,16 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use common::remote::{FakeRemote, READY_PATIENCE};
-use helmsmith_app::feedback::state::FeedbackOptions;
-use helmsmith_app::link::{DaemonLink, DaemonPlace};
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::workspaces::{
+use helmsmith_desktop_app::app::feedback::state::FeedbackOptions;
+use helmsmith_desktop_app::app::link::{DaemonLink, DaemonPlace};
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::workspaces::{
     make_workspace_folder, save_for_switch, sign_in_folders, workspace_folder, DataPathChoice,
     Kept, LoadedList, Place, Runtime, RuntimeEntry, RuntimeId, SignInFolders, SshRuntime,
     Workspace, WorkspaceId, WorkspaceList, WorkspacesStore, BUILT_IN_NAME, LIST_READ_ONLY_TEXT,
     LIST_SET_ASIDE_TEXT, SET_ASIDE_FILE, WORKSPACES_FILE,
 };
-use helmsmith_app::{shell_options, AppConfig};
+use helmsmith_desktop_app::app::{shell_options, AppConfig};
 use helmsmith_protocol::agent::Isolation;
 use helmsmith_protocol::daemon::read_lockfile;
 use helmsmith_runtime_ssh::{Destination, HttpsListen, RemoteHome};

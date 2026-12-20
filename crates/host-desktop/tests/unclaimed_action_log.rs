@@ -12,10 +12,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use common::sandbox_part::secrets_of;
 use common::ui::open_shell_options;
 use gpui_kit::TestAppContext;
-use helmsmith_app::app_root::Features;
-use helmsmith_app::model::Action;
-use helmsmith_app::shell_state::ShellDispatcher;
 use helmsmith_desktop_app::accessors::SecretsOf;
+use helmsmith_desktop_app::app::app_root::Features;
+use helmsmith_desktop_app::app::model::Action;
+use helmsmith_desktop_app::app::shell_state::ShellDispatcher;
 use helmsmith_desktop_app::{ShellOptions, FEATURES};
 
 #[derive(Clone, Default)]

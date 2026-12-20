@@ -22,9 +22,9 @@ use gpui_kit::component::dock::{
 };
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Context, Entity, TestAppContext, Window};
-use helmsmith_app::model::Action;
-use helmsmith_app::views::agent_bar::AgentBar;
-use helmsmith_app::views::chat_panel::{chat_panel_id, saved_agent, ChatPanel};
+use helmsmith_desktop_app::app::model::Action;
+use helmsmith_desktop_app::app::views::agent_bar::AgentBar;
+use helmsmith_desktop_app::app::views::chat_panel::{chat_panel_id, saved_agent, ChatPanel};
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::AgentId;

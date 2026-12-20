@@ -5,11 +5,11 @@
 mod common;
 
 use common::operations::{automatic, by_hand_on, call, caps, follow_up, loaded_with, operation};
-use helmsmith_app::on_alert_vm::{
+use helmsmith_desktop_app::app::on_alert_vm::{
     alert_line, change, follow_up_lines, operation_items, removed_text, saved_text, sheet_title,
     unread_text, OnAlertChange, UNLISTED_TEXT,
 };
-use helmsmith_app::operations::OperationsRead;
+use helmsmith_desktop_app::app::operations::OperationsRead;
 use helmsmith_protocol::ids::IntentId;
 use helmsmith_protocol::prompt_operation::{
     CallState, CapSetting, OnAlert, OperationOutcome, OperationScope, PromptOperation,

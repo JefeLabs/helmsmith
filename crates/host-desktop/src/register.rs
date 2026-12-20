@@ -28,94 +28,94 @@ use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::sign_ins::SignInsOverview;
 
-use helmsmith_app::action_runs_vm::{changes_button_label, CHANGES_LABEL};
-use helmsmith_app::alert_marks::alert_marks;
-use helmsmith_app::alerts_vm::{alerts_button_label, level_token, open_not_muted, ALERTS_LABEL};
-use helmsmith_app::app_root::Features;
-use helmsmith_app::app_root::RootPersistence;
-use helmsmith_app::desktop_model::rail::{AgentTool, AlertMark};
-use helmsmith_app::desktop_model::shell_model::ShellCore;
-use helmsmith_app::desktop_model::times::LocalZone;
-use helmsmith_app::feedback::state::{Feedback, FeedbackEvent, FeedbackOptions};
-use helmsmith_app::limits_vm::{runtime_info, RuntimeInfoVm};
-use helmsmith_app::link::intents::agent_defaults_writer;
-use helmsmith_app::link::{
+use crate::app::action_runs_vm::{changes_button_label, CHANGES_LABEL};
+use crate::app::alert_marks::alert_marks;
+use crate::app::alerts_vm::{alerts_button_label, level_token, open_not_muted, ALERTS_LABEL};
+use crate::app::app_root::Features;
+use crate::app::app_root::RootPersistence;
+use crate::app::desktop_model::rail::{AgentTool, AlertMark};
+use crate::app::desktop_model::shell_model::ShellCore;
+use crate::app::desktop_model::times::LocalZone;
+use crate::app::feedback::state::{Feedback, FeedbackEvent, FeedbackOptions};
+use crate::app::limits_vm::{runtime_info, RuntimeInfoVm};
+use crate::app::link::intents::agent_defaults_writer;
+use crate::app::link::{
     AgentCommandsOf, ConnectReads, FeedbackCommandsOf, Known, ProgramCommandsOf, SignInCommandsOf,
 };
-use helmsmith_app::notifier::Notifier;
-use helmsmith_app::plugins_elements::{rail_tool, rail_tools, tool_place};
-use helmsmith_app::registry::{
+use crate::app::notifier::Notifier;
+use crate::app::plugins_elements::{rail_tool, rail_tools, tool_place};
+use crate::app::registry::{
     given_lines, BottomView, Call, CenterTabs, DockPane, FeatureId, MakeOverlay, Overlay,
     OwnButton, PluginTools, RailBadge, RailEntry, Read, Registry, RuntimeInfoPart, SectionView,
     SettingsEntry, ShellHandle, ShellParts, ShellRequest, TabKindInfo, TabPane, ToolPane,
 };
-use helmsmith_app::shell::{
+use crate::app::shell::{
     Shell, AGENTS_PANE, ALERTS_PANE, ALERTS_WATCH, CHANGES_PANE, HOSTS_WATCH, OPERATIONS_WATCH,
     RECORD_PANE, RUNS_WATCH, TOOL_PANE,
 };
-use helmsmith_app::shell_state::agents::{
+use crate::app::shell_state::agents::{
     action_taker as agents_actions, center_watch as agents_center_watch,
     event_subscriber as agents_events, shell_watch as agents_shell_watch, AgentViewReads,
 };
-use helmsmith_app::shell_state::hosts::{
+use crate::app::shell_state::hosts::{
     action_taker as hosts_actions, batch_hook as hosts_batch, HostsOf,
 };
-use helmsmith_app::shell_state::intents::{
+use crate::app::shell_state::intents::{
     action_taker as intents_actions, event_subscriber as intents_events,
     shell_watch as intents_shell_watch,
 };
-use helmsmith_app::shell_state::monitors::action_route as monitors_action_route;
-use helmsmith_app::shell_state::monitors::MonitorsIn;
-use helmsmith_app::shell_state::operations::action_route as operations_action_route;
-use helmsmith_app::shell_state::operations::OperationsIn;
-use helmsmith_app::shell_state::plugins::{
+use crate::app::shell_state::monitors::action_route as monitors_action_route;
+use crate::app::shell_state::monitors::MonitorsIn;
+use crate::app::shell_state::operations::action_route as operations_action_route;
+use crate::app::shell_state::operations::OperationsIn;
+use crate::app::shell_state::plugins::{
     action_routes as plugins_action_routes, batch_hook as plugins_batch,
     event_subscriber as plugins_events, shell_watch as plugins_shell_watch,
 };
-use helmsmith_app::shell_state::secrets::{action_taker as secrets_actions, SecretsOf};
-use helmsmith_app::shell_state::sign_ins::action_taker as sign_ins_actions;
-use helmsmith_app::shell_state::{
+use crate::app::shell_state::secrets::{action_taker as secrets_actions, SecretsOf};
+use crate::app::shell_state::sign_ins::action_taker as sign_ins_actions;
+use crate::app::shell_state::{
     Given, IntentsState, ShellServices, StateParts, WorkspaceAgentsState,
 };
-use helmsmith_app::tools_vm::{placement, Placement};
-use helmsmith_app::view_models::SettingsSection;
-use helmsmith_app::views::action_runs_watch::ActionRunsWatch;
-use helmsmith_app::views::agent_bar::AgentBar;
-use helmsmith_app::views::agent_tools::{
+use crate::app::tools_vm::{placement, Placement};
+use crate::app::view_models::SettingsSection;
+use crate::app::views::action_runs_watch::ActionRunsWatch;
+use crate::app::views::agent_bar::AgentBar;
+use crate::app::views::agent_tools::{
     active_agent_of, active_tool_light, agent_colour, ChangedFilesPanel, FilesPanel,
     IntentToolPanel,
 };
-use helmsmith_app::views::agents::{AgentsPane, AgentsPaneReads};
-use helmsmith_app::views::alerts::AlertsView;
-use helmsmith_app::views::alerts_watch::AlertsWatch;
-use helmsmith_app::views::center::CenterPanel;
-use helmsmith_app::views::changes::ChangesView;
-use helmsmith_app::views::chat_panel::{chat_agent_in, ChatPanel};
-use helmsmith_app::views::feedback::idea_actions::fill_intents_pane as fill_idea_actions;
-use helmsmith_app::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEvent};
-use helmsmith_app::views::hosts_watch::HostsWatch;
-use helmsmith_app::views::intents::tool_card::fill_tool_card_slot;
-use helmsmith_app::views::intents::{IntentsPane, Screen as IntentScreen};
-use helmsmith_app::views::monitor_sheet::from_filter::fill_tool_view as fill_monitors_tool_view;
-use helmsmith_app::views::operation_buttons::alerts::fill_alert_slots;
-use helmsmith_app::views::operation_buttons::record::fill_record_slot;
-use helmsmith_app::views::operation_buttons::tool::{
+use crate::app::views::agents::{AgentsPane, AgentsPaneReads};
+use crate::app::views::alerts::AlertsView;
+use crate::app::views::alerts_watch::AlertsWatch;
+use crate::app::views::center::CenterPanel;
+use crate::app::views::changes::ChangesView;
+use crate::app::views::chat_panel::{chat_agent_in, ChatPanel};
+use crate::app::views::feedback::idea_actions::fill_intents_pane as fill_idea_actions;
+use crate::app::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEvent};
+use crate::app::views::hosts_watch::HostsWatch;
+use crate::app::views::intents::tool_card::fill_tool_card_slot;
+use crate::app::views::intents::{IntentsPane, Screen as IntentScreen};
+use crate::app::views::monitor_sheet::from_filter::fill_tool_view as fill_monitors_tool_view;
+use crate::app::views::operation_buttons::alerts::fill_alert_slots;
+use crate::app::views::operation_buttons::record::fill_record_slot;
+use crate::app::views::operation_buttons::tool::{
     fill_tool_slot, fill_tool_view as fill_operations_tool_view,
 };
-use helmsmith_app::views::operations_watch::OperationsWatch;
-use helmsmith_app::views::pull_request_form::PullRequestReads;
-use helmsmith_app::views::rail::AgentToolButton;
-use helmsmith_app::views::rail::RailEntry as RightDockEntry;
-use helmsmith_app::views::record_clone::fill_record_pane as fill_record_clone;
-use helmsmith_app::views::record_pane::{RecordPaneReads, RecordPanel};
-use helmsmith_app::views::settings::{
+use crate::app::views::operations_watch::OperationsWatch;
+use crate::app::views::pull_request_form::PullRequestReads;
+use crate::app::views::rail::AgentToolButton;
+use crate::app::views::rail::RailEntry as RightDockEntry;
+use crate::app::views::record_clone::fill_record_pane as fill_record_clone;
+use crate::app::views::record_pane::{RecordPaneReads, RecordPanel};
+use crate::app::views::settings::{
     AgentDefaultsSection, AgentProgramsGroup, AppearanceSection, DefaultsCoordinator,
     DefaultsGroup, DefaultsGroups, DefaultsReads, IsolationGroup, LimitsSection,
     OperationCapsGroup, OperationsSection, ProgramsReads, RepositoriesReads, RepositoriesSection,
     SandboxGroup, SecretsSection, SignInsSection,
 };
-use helmsmith_app::views::tool_view::{ToolPanel, ToolView, ToolViewEvent};
-use helmsmith_app::{programs_vm, sign_ins_vm};
+use crate::app::views::tool_view::{ToolPanel, ToolView, ToolViewEvent};
+use crate::app::{programs_vm, sign_ins_vm};
 
 /// What the app registers its features with, in today's order.
 pub const FEATURES: Features = Features {
@@ -124,11 +124,11 @@ pub const FEATURES: Features = Features {
     actions: register_actions,
     center: register_center,
     all: register_all,
-    start_page_init: helmsmith_app::views::workspaces::init,
-    start_page: helmsmith_app::views::workspaces::start_page,
-    workspace_card: helmsmith_app::views::workspaces::workspace_card,
+    start_page_init: crate::app::views::workspaces::init,
+    start_page: crate::app::views::workspaces::start_page,
+    workspace_card: crate::app::views::workspaces::workspace_card,
     connect_reads,
-    given: helmsmith_app::feedback::state::shell_given,
+    given: crate::app::feedback::state::shell_given,
     // The platform's capturer and file dialog are given by `main` alone
     // (`with_platform`), so no shell a test opens with these features gets
     // them.
@@ -140,25 +140,16 @@ pub const FEATURES: Features = Features {
 /// and programs' overviews.
 pub fn connect_reads() -> ConnectReads {
     ConnectReads::default()
-        .with_plugins(helmsmith_app::link::tools::connect_reads())
-        .with_overview(
-            Known::Secrets,
-            helmsmith_app::link::secrets::connect_reads(),
-        )
-        .with_overview(
-            Known::SignIns,
-            helmsmith_app::link::sign_ins::connect_reads(),
-        )
-        .with_overview(
-            Known::Programs,
-            helmsmith_app::link::programs::connect_reads(),
-        )
+        .with_plugins(crate::app::link::tools::connect_reads())
+        .with_overview(Known::Secrets, crate::app::link::secrets::connect_reads())
+        .with_overview(Known::SignIns, crate::app::link::sign_ins::connect_reads())
+        .with_overview(Known::Programs, crate::app::link::programs::connect_reads())
 }
-use helmsmith_app::shell_state::agents::AgentsOf;
-use helmsmith_app::shell_state::chats::ChatsOf;
-use helmsmith_app::shell_state::intents::IntentsOf;
-use helmsmith_app::shell_state::plugins::PluginsOf;
-use helmsmith_app::shell_state::sign_ins::SignInsOf;
+use crate::app::shell_state::agents::AgentsOf;
+use crate::app::shell_state::chats::ChatsOf;
+use crate::app::shell_state::intents::IntentsOf;
+use crate::app::shell_state::plugins::PluginsOf;
+use crate::app::shell_state::sign_ins::SignInsOf;
 
 /// What Settings' sections are made with besides the shell's services: the
 /// watch of the daemon's prompt-based operations, and the Settings pane's
@@ -174,10 +165,10 @@ pub type FeatureInit = fn(&mut App);
 /// Each feature's own setup of the app, by the feature's name, in the order
 /// [`init`] runs them.
 pub const FEATURE_INITS: [(&str, FeatureInit); 4] = [
-    ("agents", helmsmith_app::views::agents::init),
-    ("settings", helmsmith_app::views::settings::init),
-    ("intents", helmsmith_app::views::intents::init),
-    ("feedback", helmsmith_app::views::feedback::init),
+    ("agents", crate::app::views::agents::init),
+    ("settings", crate::app::views::settings::init),
+    ("intents", crate::app::views::intents::init),
+    ("feedback", crate::app::views::feedback::init),
 ];
 
 /// Sets the app up for the features, each in turn: the shell's own
@@ -233,17 +224,17 @@ pub fn register_center(registry: &mut Registry, services: &ShellServices) {
 /// hosts', then the chats', which follow the agents. What a feature's views
 /// read of a higher feature's state is provided once that state is.
 pub fn states(parts: &StateParts<'_>, cx: &mut App) {
-    helmsmith_app::shell_state::agents::provide(parts, cx);
+    crate::app::shell_state::agents::provide(parts, cx);
     provide_pull_request_reads(parts, cx);
-    helmsmith_app::shell_state::intents::provide(parts, cx);
+    crate::app::shell_state::intents::provide(parts, cx);
     provide_agent_view_reads(parts, cx);
-    helmsmith_app::shell_state::plugins::provide(parts, cx);
-    helmsmith_app::shell_state::monitors::host(parts, cx);
-    helmsmith_app::shell_state::operations::host(parts, cx);
-    helmsmith_app::shell_state::secrets::provide(parts, cx);
-    helmsmith_app::shell_state::sign_ins::provide(parts, cx);
-    helmsmith_app::shell_state::hosts::provide(parts, cx);
-    helmsmith_app::shell_state::chats::provide(parts, cx);
+    crate::app::shell_state::plugins::provide(parts, cx);
+    crate::app::shell_state::monitors::host(parts, cx);
+    crate::app::shell_state::operations::host(parts, cx);
+    crate::app::shell_state::secrets::provide(parts, cx);
+    crate::app::shell_state::sign_ins::provide(parts, cx);
+    crate::app::shell_state::hosts::provide(parts, cx);
+    crate::app::shell_state::chats::provide(parts, cx);
 }
 
 /// What a pull request's form reads of the agents' state: the open agents.

@@ -12,7 +12,9 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use helmsmith_app::workspaces::{WorkspacesStore, LIST_SET_ASIDE_TEXT, WORKSPACES_FILE};
+use helmsmith_desktop_app::app::workspaces::{
+    WorkspacesStore, LIST_SET_ASIDE_TEXT, WORKSPACES_FILE,
+};
 use serde_json::{json, Value};
 
 const A: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";

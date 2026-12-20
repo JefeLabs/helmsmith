@@ -13,16 +13,16 @@ use common::operations::{
     automatic, call, container_defaults, plugins_with_github, preview, repo_at, repo_id,
     with_mixed_resources, with_records,
 };
-use helmsmith_app::agent_card_vm::{operation_detail, OPERATION_LABEL};
-use helmsmith_app::call_vm::{
+use helmsmith_client::LONG_OP_TOTAL_TIMEOUT;
+use helmsmith_desktop_app::app::agent_card_vm::{operation_detail, OPERATION_LABEL};
+use helmsmith_desktop_app::app::call_vm::{
     automatic_notice, left_out_line, message_hidden, message_lines, more_runs_text,
     preview_failed_text, records_line, records_text, repository_line, start_failed_title,
     start_silent_text, start_text, start_wait, CallNotice, CallNoticeKind, MAX_RUN_NOTICES,
     MORE_RUNS_TITLE, NO_REASON_TEXT,
 };
-use helmsmith_app::plugins_model::PluginsModel;
-use helmsmith_app::view_models::CONTAINER_COMMAND_TIMEOUT;
-use helmsmith_client::LONG_OP_TOTAL_TIMEOUT;
+use helmsmith_desktop_app::app::plugins_model::PluginsModel;
+use helmsmith_desktop_app::app::view_models::CONTAINER_COMMAND_TIMEOUT;
 use helmsmith_protocol::agent::MAX_SET_COPIES;
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::prompt_operation::{

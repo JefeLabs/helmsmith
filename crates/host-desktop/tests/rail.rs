@@ -13,14 +13,14 @@ use gpui_kit::base::Root;
 use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, ElementId, Entity, Pixels, Role, TestAppContext, WindowHandle};
-use helmsmith_app::app_state::AppStateStore;
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::{Shell, ShellOptions};
-use helmsmith_app::view_models::SettingsSection;
-use helmsmith_app::views::agents::agent_row_id;
-use helmsmith_app::views::intents::INTENTS_TITLE_ID;
-use helmsmith_app::views::rail::{RailEntry, RAIL_ALERTS_ID, RAIL_CHANGES_ID};
-use helmsmith_app::views::settings::{REPO_PATH_INPUT_ID, SETTINGS_TITLE_ID};
+use helmsmith_desktop_app::app::app_state::AppStateStore;
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::shell::{Shell, ShellOptions};
+use helmsmith_desktop_app::app::view_models::SettingsSection;
+use helmsmith_desktop_app::app::views::agents::agent_row_id;
+use helmsmith_desktop_app::app::views::intents::INTENTS_TITLE_ID;
+use helmsmith_desktop_app::app::views::rail::{RailEntry, RAIL_ALERTS_ID, RAIL_CHANGES_ID};
+use helmsmith_desktop_app::app::views::settings::{REPO_PATH_INPUT_ID, SETTINGS_TITLE_ID};
 use helmsmith_protocol::ids::AgentId;
 
 fn frame(cx: &mut TestAppContext, window: WindowHandle<Root>) {

@@ -7,7 +7,7 @@ mod common;
 
 use chrono::{DateTime, Utc};
 use common::tools::{github_status, github_tools, right_tool_status};
-use helmsmith_app::plugins_model::{PluginsAction, PluginsModel};
+use helmsmith_desktop_app::app::plugins_model::{PluginsAction, PluginsModel};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::plugin::{PluginState, PluginStatus, ResourceStatus};
 

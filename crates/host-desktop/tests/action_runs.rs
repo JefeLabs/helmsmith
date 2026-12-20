@@ -11,7 +11,9 @@ use common::action_runs::{
     approved, at, batch_id, conflict_awaiting, digest, done, failed, local_command, proposed,
     refused, run_id, running, updated,
 };
-use helmsmith_app::action_runs::{ActionRunsAction, ActionRunsModel, NewsKind, RunNews, MAX_NEWS};
+use helmsmith_desktop_app::app::action_runs::{
+    ActionRunsAction, ActionRunsModel, NewsKind, RunNews, MAX_NEWS,
+};
 use helmsmith_protocol::action::ActionRun;
 use helmsmith_protocol::ids::ActionRunId;
 

@@ -34,28 +34,30 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{px, size, AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::monitors::MonitorsAction;
-use helmsmith_app::operation_form_vm::draft_from_table;
-use helmsmith_app::operations::OperationsAction;
-use helmsmith_app::operations_vm::{records_target, CalledOn};
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::Shell;
-use helmsmith_app::views::alerts_watch::{REREAD_GAP, TELL_WINDOW};
-use helmsmith_app::views::call_sheet::{self, CallRequest, CALL_SHEET_ID, CALL_START_ID};
-use helmsmith_app::views::input_form::form_control_id;
-use helmsmith_app::views::on_alert_sheet::{
+use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::monitors::MonitorsAction;
+use helmsmith_desktop_app::app::operation_form_vm::draft_from_table;
+use helmsmith_desktop_app::app::operations::OperationsAction;
+use helmsmith_desktop_app::app::operations_vm::{records_target, CalledOn};
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell::Shell;
+use helmsmith_desktop_app::app::views::alerts_watch::{REREAD_GAP, TELL_WINDOW};
+use helmsmith_desktop_app::app::views::call_sheet::{
+    self, CallRequest, CALL_SHEET_ID, CALL_START_ID,
+};
+use helmsmith_desktop_app::app::views::input_form::form_control_id;
+use helmsmith_desktop_app::app::views::on_alert_sheet::{
     self, on_alert_choice_id, ON_ALERT_OPERATION_ID, ON_ALERT_RUN_CAP_ID, ON_ALERT_SAID_ID,
     ON_ALERT_SAVE_ID, ON_ALERT_SHEET_ID,
 };
-use helmsmith_app::views::operation_sheet::{
+use helmsmith_desktop_app::app::views::operation_sheet::{
     self, OPERATION_SHEET_ID, OP_CANCEL_ID, OP_SAID_ID, OP_SAVE_ID,
 };
-use helmsmith_app::views::rail::RailEntry;
-use helmsmith_app::views::settings::{
+use helmsmith_desktop_app::app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::views::settings::{
     operation_delete_id, operation_failure_id, OPERATION_DELETE_CONFIRM_ID,
 };
-use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::AgentId;

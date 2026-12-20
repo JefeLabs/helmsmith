@@ -23,27 +23,29 @@ use gpui_kit::{
     point, px, size, AppContext as _, Background, Bounds, Entity, MouseButton, Pixels, Point, Role,
     TestAppContext, WindowHandle,
 };
-use helmsmith_app::layout_store::{
+use helmsmith_center_host::PixelRect;
+use helmsmith_desktop_app::app::layout_store::{
     saved_dock, saved_left_pane, status_bar_height, with_left_pane, LayoutStore, LeftPaneLayout,
     COMPACT_LEFT_PANE_WIDTH, DEFAULT_LEFT_PANE_WIDTH, LAYOUT_VERSION, MIN_CENTER_WIDTH,
     MIN_LEFT_PANE_WIDTH,
 };
-use helmsmith_app::link::{LinkConfig, LinkFailure};
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::{
+use helmsmith_desktop_app::app::link::{LinkConfig, LinkFailure};
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::shell::{
     Shell, ShellOptions, LEFT_PANE_ID, LEFT_PANE_RESIZE_ID, SETTINGS_PANEL,
 };
-use helmsmith_app::shell_state::ShellState;
-use helmsmith_app::theme_adapter::{srgb_to_hsla, Region};
-use helmsmith_app::view_models::{LeftPaneMode, StatusKind};
-use helmsmith_app::views::agents::{EXPANDED_TITLE_ID, LEFT_PANE_CONTENT_ID, NEW_AGENT_ID};
-use helmsmith_app::views::banner::BANNER_ID;
-use helmsmith_app::views::center::{CENTER_PANEL_ID, EMPTY_HINT_ID};
-use helmsmith_app::views::rail::{RailEntry, RAIL_ID, RAIL_WIDTH};
-use helmsmith_app::views::status_bar::STATUS_BAR_ID;
-use helmsmith_app::views::tab_strip::{close_button_id, tab_id, TOGGLE_AGENTS_ID};
-use helmsmith_app::views::title_bar::TITLE_BAR_ID;
-use helmsmith_center_host::PixelRect;
+use helmsmith_desktop_app::app::shell_state::ShellState;
+use helmsmith_desktop_app::app::theme_adapter::{srgb_to_hsla, Region};
+use helmsmith_desktop_app::app::view_models::{LeftPaneMode, StatusKind};
+use helmsmith_desktop_app::app::views::agents::{
+    EXPANDED_TITLE_ID, LEFT_PANE_CONTENT_ID, NEW_AGENT_ID,
+};
+use helmsmith_desktop_app::app::views::banner::BANNER_ID;
+use helmsmith_desktop_app::app::views::center::{CENTER_PANEL_ID, EMPTY_HINT_ID};
+use helmsmith_desktop_app::app::views::rail::{RailEntry, RAIL_ID, RAIL_WIDTH};
+use helmsmith_desktop_app::app::views::status_bar::STATUS_BAR_ID;
+use helmsmith_desktop_app::app::views::tab_strip::{close_button_id, tab_id, TOGGLE_AGENTS_ID};
+use helmsmith_desktop_app::app::views::title_bar::TITLE_BAR_ID;
 use helmsmith_protocol::agent::{Agent, AgentState};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_theme::regions::Part;

@@ -14,13 +14,13 @@ use std::sync::Arc;
 use futures::FutureExt as _;
 use gpui_kit::base::Root;
 use gpui_kit::{App, AppContext as _, Entity, TestAppContext, Window, WindowHandle};
-use helmsmith_app::feedback::draft::DraftStore;
-use helmsmith_app::feedback::render::encode_png;
-use helmsmith_app::feedback::state::{
+use helmsmith_capture::{test_pattern, FakeCapturer};
+use helmsmith_desktop_app::app::feedback::draft::DraftStore;
+use helmsmith_desktop_app::app::feedback::render::encode_png;
+use helmsmith_desktop_app::app::feedback::state::{
     Feedback, FeedbackEvent, FeedbackOptions, FilePicker, FrameHop,
 };
-use helmsmith_app::shell::Shell;
-use helmsmith_capture::{test_pattern, FakeCapturer};
+use helmsmith_desktop_app::app::shell::Shell;
 use helmsmith_desktop_app::ShellOptions;
 
 use super::panes::feedback as feedback_of;

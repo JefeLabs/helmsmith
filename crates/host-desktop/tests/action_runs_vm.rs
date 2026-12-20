@@ -9,14 +9,14 @@ use common::action_runs::{
     local_command, proposed, refused, run_id, running, updated, RUN_TIME,
 };
 use common::tools::github_status;
-use helmsmith_app::action_runs::{ActionRunsAction, ActionRunsModel, NewsKind};
-use helmsmith_app::action_runs_vm::{
+use helmsmith_desktop_app::app::action_runs::{ActionRunsAction, ActionRunsModel, NewsKind};
+use helmsmith_desktop_app::app::action_runs_vm::{
     action_label, changes_button_label, changes_of_text, handed_over_text, notice, record_text,
     run_notice, run_rows_for, said, says, RunNotice, RunRowVm, RunStatus, DETAILS_LABEL,
     NO_RUNS_TEXT, PLUGIN_TEXT, RESOURCE_TEXT, REVIEW_LABEL, RUNS_UNREAD_TEXT, SENTENCE_BREAK,
     SHOW_OLDER_LABEL,
 };
-use helmsmith_app::plugins_model::{PluginsAction, PluginsModel};
+use helmsmith_desktop_app::app::plugins_model::{PluginsAction, PluginsModel};
 use helmsmith_protocol::action::ActionRun;
 
 fn run_time() -> DateTime<Utc> {
@@ -490,7 +490,7 @@ fn the_changes_button_counts_what_awaits_and_changes_names_the_runtimes_daemon()
 
 #[test]
 fn the_labels_and_texts_of_the_list_are_the_designs() {
-    use helmsmith_app::action_runs_vm::{review_all_label, CHANGES_LABEL};
+    use helmsmith_desktop_app::app::action_runs_vm::{review_all_label, CHANGES_LABEL};
     assert_eq!(CHANGES_LABEL, "Changes");
     assert_eq!(review_all_label(2), "Review all 2…");
     assert_eq!(SHOW_OLDER_LABEL, "Show older");

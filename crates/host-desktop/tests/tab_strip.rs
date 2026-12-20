@@ -21,9 +21,9 @@ use gpui_kit::{
     point, px, AppContext as _, Background, Bounds, ElementId, Hsla, MouseButton, Pixels, Role,
     TestAppContext,
 };
-use helmsmith_app::theme_adapter::{agent_accent, srgb_to_hsla};
-use helmsmith_app::views::chat_panel::chat_panel_id;
-use helmsmith_app::views::tab_strip::{
+use helmsmith_desktop_app::app::theme_adapter::{agent_accent, srgb_to_hsla};
+use helmsmith_desktop_app::app::views::chat_panel::chat_panel_id;
+use helmsmith_desktop_app::app::views::tab_strip::{
     close_button_id, group_strip_id, list_button_id, split_button_id, strip_end_id, tab_accent_id,
     tab_id, tab_title_id, ALL_TABS, DROP_INDICATOR_ID, SPLIT_DISABLED, SPLIT_RIGHT,
     TAB_ACCENT_FADED, TAB_ACCENT_HEIGHT, TOGGLE_AGENTS_ID,

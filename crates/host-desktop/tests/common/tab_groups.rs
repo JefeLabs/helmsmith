@@ -17,13 +17,15 @@ use gpui_kit::{
     point, px, size, App, AppContext as _, Axis, Bounds, Context, ElementId, Entity, MouseButton,
     Pixels, Point, TestAppContext, Window, WindowBounds, WindowHandle, WindowOptions,
 };
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::{Shell, ShellOptions};
-use helmsmith_app::shell_state::ShellState;
-use helmsmith_app::views::agent_bar::AgentBar;
-use helmsmith_app::views::chat_panel::ChatPanel;
-use helmsmith_app::views::tab_strip::{AgentOf, TabStrip, TabStripActions, TabsAreaSkin};
 use helmsmith_center_host::PixelRect;
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::shell::{Shell, ShellOptions};
+use helmsmith_desktop_app::app::shell_state::ShellState;
+use helmsmith_desktop_app::app::views::agent_bar::AgentBar;
+use helmsmith_desktop_app::app::views::chat_panel::ChatPanel;
+use helmsmith_desktop_app::app::views::tab_strip::{
+    AgentOf, TabStrip, TabStripActions, TabsAreaSkin,
+};
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::ids::AgentId;
 

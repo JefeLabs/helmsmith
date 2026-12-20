@@ -22,16 +22,16 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::monitor_form_vm::NO_CONDITION_TEXT;
-use helmsmith_app::plugins_elements::tool_button_id;
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell_state::ShellState;
-use helmsmith_app::views::filter_bar::{filter_chip_id, filter_item_id};
-use helmsmith_app::views::monitor_sheet::{
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::monitor_form_vm::NO_CONDITION_TEXT;
+use helmsmith_desktop_app::app::plugins_elements::tool_button_id;
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell_state::ShellState;
+use helmsmith_desktop_app::app::views::filter_bar::{filter_chip_id, filter_item_id};
+use helmsmith_desktop_app::app::views::monitor_sheet::{
     MONITOR_SHEET_CONTEXT_ID, MONITOR_SHEET_NOTE_ID, MONITOR_SHEET_SAVE_ID, MONITOR_SHEET_TITLE_ID,
 };
-use helmsmith_app::views::tool_view::{SAVE_AS_MONITOR_ID, TOOL_ACTIONS_ID};
+use helmsmith_desktop_app::app::views::tool_view::{SAVE_AS_MONITOR_ID, TOOL_ACTIONS_ID};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::monitor::MonitorTarget;
 use helmsmith_protocol::plugin::PluginStatus;

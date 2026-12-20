@@ -21,8 +21,8 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, TestAppContext, WindowHandle};
-use helmsmith_app::model::Action;
-use helmsmith_app::views::settings::{
+use helmsmith_desktop_app::app::model::Action;
+use helmsmith_desktop_app::app::views::settings::{
     isolation_option_id, BUILD_IMAGE_ID, CONFIRM_BUILD_ID, ENGINE_CHECK_ID, OWN_IMAGE_ID,
     OWN_IMAGE_SAVE_ID,
 };
@@ -127,7 +127,9 @@ fn the_isolation_group_logs_the_control_and_never_the_image(cx: &mut TestAppCont
             model,
             intent_commands: Some(intents.clone()),
             program_commands: Some(programs.clone()),
-            app_state: Some(helmsmith_app::app_state::AppStateStore::new(home.path())),
+            app_state: Some(helmsmith_desktop_app::app::app_state::AppStateStore::new(
+                home.path(),
+            )),
             clock: Some(fixed_clock("2026-11-28T10:04:05-05:00")),
             ..Default::default()
         },

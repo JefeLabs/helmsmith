@@ -12,13 +12,13 @@ use std::rc::Rc;
 
 use common::root::NoWindowHost;
 use common::ui::{agent, theme_state};
-use helmsmith_app::engine::{Engine, OverlayLayer, ShellTabs};
-use helmsmith_app::model::Effect;
-use helmsmith_app::tabs::{SharedHost, TabManager};
 use helmsmith_center_host::{
     page_boot, CenterTabHost, ExternalUrl, HostCall, HostError, PageBoot, PixelRect, RecordingHost,
     TabEvent, TabId, TabKind, TabSpec,
 };
+use helmsmith_desktop_app::app::engine::{Engine, OverlayLayer, ShellTabs};
+use helmsmith_desktop_app::app::model::Effect;
+use helmsmith_desktop_app::app::tabs::{SharedHost, TabManager};
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::daemon::DaemonToken;
 use helmsmith_theme::state::ThemeState;
@@ -527,7 +527,7 @@ struct ReentrantHost {
     inner: RecordingHost,
     engine: Option<Engine>,
     tabs: RefCell<Option<ShellTabs>>,
-    held_guard: RefCell<Option<helmsmith_app::engine::OcclusionGuard>>,
+    held_guard: RefCell<Option<helmsmith_desktop_app::app::engine::OcclusionGuard>>,
     observed_hidden: RefCell<Vec<bool>>,
     reentered: bool,
 }

@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use helmsmith_app::link::{HostCommands, LinkError};
 use helmsmith_client::ClientError;
+use helmsmith_desktop_app::app::link::{HostCommands, LinkError};
 use helmsmith_protocol::action::ActionBatch;
 use helmsmith_protocol::agent::{Repo, SourceControl};
 use helmsmith_protocol::hosts::{

@@ -23,18 +23,18 @@ use gpui_kit::test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     point, px, AppContext as _, ElementId, Entity, Hsla, Role, TestAppContext, WindowHandle,
 };
-use helmsmith_app::intent_vm::SectionKind;
-use helmsmith_app::model::Action;
-use helmsmith_app::shell::{Shell, INTENTS_PANEL};
-use helmsmith_app::shell_state::ShellState;
-use helmsmith_app::theme_adapter::srgb_to_hsla;
-use helmsmith_app::views::intents::{
+use helmsmith_desktop_app::app::intent_vm::SectionKind;
+use helmsmith_desktop_app::app::model::Action;
+use helmsmith_desktop_app::app::shell::{Shell, INTENTS_PANEL};
+use helmsmith_desktop_app::app::shell_state::ShellState;
+use helmsmith_desktop_app::app::theme_adapter::srgb_to_hsla;
+use helmsmith_desktop_app::app::views::intents::{
     intent_card_id, item_card_id, item_confirm_id, item_edit_id, item_input_id, item_skip_id,
     question_card_id, question_option_id, question_skip_id, section_counter_id, section_header_id,
     section_status_id, skipped_line_id, Busy, IntentsPane, Screen, CARD_SLUG_ID, DETAIL_BACK_ID,
     INTENT_ERROR_ID, ITEM_FIXED_ID, ITEM_TEXT_ID, POLISHING_ID, QUESTION_ANSWER_ID,
 };
-use helmsmith_app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::views::rail::RailEntry;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::ids::{IntentId, ItemId};
 use helmsmith_protocol::intent::{

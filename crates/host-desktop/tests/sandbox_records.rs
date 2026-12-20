@@ -27,30 +27,30 @@ use gpui_kit::{
     point, px, AppContext as _, Axis, Bounds, ElementId, Entity, Hsla, Pixels, Role, ScrollDelta,
     TestAppContext, WindowHandle,
 };
-use helmsmith_app::app_state::AppStateStore;
-use helmsmith_app::link::LinkError;
-use helmsmith_app::link::SandboxCommandsOf;
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::record_vm::{
+use helmsmith_client::ClientError;
+use helmsmith_desktop_app::app::app_state::AppStateStore;
+use helmsmith_desktop_app::app::link::LinkError;
+use helmsmith_desktop_app::app::link::SandboxCommandsOf;
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::record_vm::{
     BLOCKED_TEXT, COLUMNS, ENTRIES_LABEL, NO_RECORDS_TEXT, SHEET_TITLE, TRUNCATED_TEXT,
 };
-use helmsmith_app::sandbox_vm::records_text;
-use helmsmith_app::shell_state::{ShellState, DEFAULT_COMMAND_TIMEOUT};
-use helmsmith_app::theme_adapter::srgb_to_hsla;
-use helmsmith_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
-use helmsmith_app::views::agent_bar::{
+use helmsmith_desktop_app::app::sandbox_vm::records_text;
+use helmsmith_desktop_app::app::shell_state::{ShellState, DEFAULT_COMMAND_TIMEOUT};
+use helmsmith_desktop_app::app::theme_adapter::srgb_to_hsla;
+use helmsmith_desktop_app::app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use helmsmith_desktop_app::app::views::agent_bar::{
     agent_bar_unplaced_id, AGENT_BAR_HELD_BACK_ID, AGENT_BAR_PLACE_ID, AGENT_BAR_RECORDS_ID,
     AGENT_BAR_RECORD_LINE_ID, AGENT_BAR_RECORD_SAID_ID,
 };
-use helmsmith_app::views::chat_panel::chat_panel_id;
-use helmsmith_app::views::record_sheet::{
+use helmsmith_desktop_app::app::views::chat_panel::chat_panel_id;
+use helmsmith_desktop_app::app::views::record_sheet::{
     entry_builds, record_blocked_copy_id, record_blocked_id, record_entry_id, record_row_id,
     record_unplaced_id, DENIED_ONLY_ID, RECORD_SHEET_CLOSE_ID, RECORD_SHEET_EMPTY_ID,
     RECORD_SHEET_ENTRIES_ID, RECORD_SHEET_ERROR_ID, RECORD_SHEET_HELD_BACK_ID, RECORD_SHEET_ID,
     RECORD_SHEET_NOTE_ID, RECORD_SHEET_OFFLINE_ID, RECORD_SHEET_RECORDS_ID, RECORD_SHEET_SAID_ID,
     RECORD_SHEET_TITLE_ID, RECORD_SHEET_TRUNCATED_ID,
 };
-use helmsmith_client::ClientError;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, AgentState, Repo};
 use helmsmith_protocol::event::{Event, EventKind};

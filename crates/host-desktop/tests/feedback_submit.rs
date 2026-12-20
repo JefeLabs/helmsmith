@@ -27,22 +27,23 @@ use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, ElementId, Entity, Role, TestAppContext, WindowHandle};
-use helmsmith_app::app_state::AppStateStore;
-use helmsmith_app::feedback::annotation::{Annotation, FracRect};
-use helmsmith_app::feedback::draft::AttachmentId;
-use helmsmith_app::feedback::state::{Feedback, SentTo, SUBMIT_TIMEOUT};
-use helmsmith_app::feedback::text::{
+use helmsmith_client::ClientError;
+use helmsmith_desktop_app::app::app_state::AppStateStore;
+use helmsmith_desktop_app::app::feedback::annotation::{Annotation, FracRect};
+use helmsmith_desktop_app::app::feedback::draft::AttachmentId;
+use helmsmith_desktop_app::app::feedback::state::{Feedback, SentTo, SUBMIT_TIMEOUT};
+use helmsmith_desktop_app::app::feedback::text::{
     DISCARD_PENDING_TEXT, DRAFT_BUSY_TEXT, DRAFT_NOT_READY_TEXT, EMPTY_TEXT,
     INTENT_MAYBE_PUBLIC_WARNING, INTENT_PUBLIC_WARNING, MAYBE_PUBLIC_WARNING,
     MAY_HAVE_BEEN_SENT_TEXT, NOTHING_CREATED_TEXT, PUBLIC_WARNING, REPO_GONE_TEXT,
     START_OVER_RISK_TEXT, START_OVER_TOOLTIP, SUBMISSION_LOCKED_TEXT, SUBMISSION_NOT_SAVED_TEXT,
 };
-use helmsmith_app::link::LinkError;
-use helmsmith_app::model::Action;
-use helmsmith_app::shell::Shell;
-use helmsmith_app::shell_state::ShellState;
-use helmsmith_app::view_models::{DAEMON_UNREACHABLE_TEXT, NOT_CONNECTED_TEXT};
-use helmsmith_app::views::feedback::{
+use helmsmith_desktop_app::app::link::LinkError;
+use helmsmith_desktop_app::app::model::Action;
+use helmsmith_desktop_app::app::shell::Shell;
+use helmsmith_desktop_app::app::shell_state::ShellState;
+use helmsmith_desktop_app::app::view_models::{DAEMON_UNREACHABLE_TEXT, NOT_CONNECTED_TEXT};
+use helmsmith_desktop_app::app::views::feedback::{
     card_id, card_remove_id, submit_kind_id, submit_repo_item_id, FeedbackPane, FeedbackScreen,
     DISCARD_CONFIRM_ID, FEEDBACK_ADD_FILES_ID, FEEDBACK_CAPTURE_ID, FEEDBACK_DISCARD_ID,
     FEEDBACK_RESULT_ID, FEEDBACK_SUBMIT_ID, IDEA_CHECK_ID, IDEA_DEMO_HELP_ID, IDEA_DEMO_ID,
@@ -52,9 +53,8 @@ use helmsmith_app::views::feedback::{
     SUBMIT_IDEA_ID, SUBMIT_IDEA_LABEL_ID, SUBMIT_REPO_ID, SUBMIT_RETRY_ID, SUBMIT_START_OVER_ID,
     SUBMIT_SUMMARY_ID,
 };
-use helmsmith_app::views::intents::{IntentsPane, Screen};
-use helmsmith_app::views::rail::RailEntry;
-use helmsmith_client::ClientError;
+use helmsmith_desktop_app::app::views::intents::{IntentsPane, Screen};
+use helmsmith_desktop_app::app::views::rail::RailEntry;
 use helmsmith_protocol::agent::{Repo, SourceControl};
 use helmsmith_protocol::feedback::{
     AttachmentKind, CommandReadiness, FeedbackFailure, FeedbackKind, FeedbackSettings,

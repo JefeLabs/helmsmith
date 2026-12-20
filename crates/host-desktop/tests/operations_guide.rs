@@ -13,23 +13,25 @@
 
 use std::path::PathBuf;
 
-use helmsmith_app::actions_vm::{
+use helmsmith_desktop_app::app::actions_vm::{
     selection_count_text, CLEAR_LABEL, MAX_SELECTION, SELECTION_FULL_TEXT,
 };
-use helmsmith_app::agent_card_vm;
-use helmsmith_app::call_vm::{MAX_RUN_NOTICES, START_LABEL};
-use helmsmith_app::on_alert_vm::{
+use helmsmith_desktop_app::app::agent_card_vm;
+use helmsmith_desktop_app::app::call_vm::{MAX_RUN_NOTICES, START_LABEL};
+use helmsmith_desktop_app::app::on_alert_vm::{
     PLUGINS_UNREAD_TEXT, RUN_CAP_LABEL, SAVE_LABEL, WHEN_IT_ALERTS_LABEL,
 };
-use helmsmith_app::operation_form_vm::{
+use helmsmith_desktop_app::app::operation_form_vm::{
     caps_unread_text, form_fields, APPLIES_TO_LABEL, CHOOSE_PROGRAM_TEXT, INSERT_LABEL,
     MODEL_LABEL, OUTCOME_LABEL, PROGRAM_LABEL, RECORD_CAP_LABEL, REPOSITORY_LABEL, SCOPE_LABEL,
     THINKING_LABEL,
 };
-use helmsmith_app::operations_vm::{MAX_BUTTONS, MORE_OPERATIONS_LABEL, NEW_OPERATION_LABEL};
-use helmsmith_app::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
-use helmsmith_app::view_models::{SettingsSection, NOT_CONNECTED_TEXT};
-use helmsmith_app::views::settings::{
+use helmsmith_desktop_app::app::operations_vm::{
+    MAX_BUTTONS, MORE_OPERATIONS_LABEL, NEW_OPERATION_LABEL,
+};
+use helmsmith_desktop_app::app::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
+use helmsmith_desktop_app::app::view_models::{SettingsSection, NOT_CONNECTED_TEXT};
+use helmsmith_desktop_app::app::views::settings::{
     OPERATION_DELETE_LABEL, OPERATION_EDIT_LABEL, QUEUE_LIMIT_LABEL, UNAVAILABLE_LABEL,
 };
 

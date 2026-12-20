@@ -6,8 +6,8 @@ use std::collections::HashMap;
 
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use helmsmith_app::link::{AgentToolCommands, LinkError};
 use helmsmith_client::ClientError;
+use helmsmith_desktop_app::app::link::{AgentToolCommands, LinkError};
 use helmsmith_protocol::agent_files::{AgentChanges, CopyChanges, CopyState, FolderListing};
 use helmsmith_protocol::ids::{AgentId, RepoId};
 

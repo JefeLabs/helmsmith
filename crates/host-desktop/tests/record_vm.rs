@@ -8,8 +8,8 @@ mod common;
 
 use chrono::FixedOffset;
 use common::sandboxes::{box_row, docker_row, row};
-use helmsmith_app::record_vm::*;
-use helmsmith_app::sandbox_vm::records_text;
+use helmsmith_desktop_app::app::record_vm::*;
+use helmsmith_desktop_app::app::sandbox_vm::records_text;
 use helmsmith_protocol::sandbox::{record_unreadable, RecordState, SandboxKind};
 use serde_json::json;
 

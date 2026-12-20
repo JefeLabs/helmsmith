@@ -13,8 +13,8 @@ use chrono::Utc;
 use futures::channel::{mpsc, oneshot};
 use futures::future::LocalBoxFuture;
 use futures::{FutureExt as _, StreamExt as _};
-use helmsmith_app::link::{ChatCommands, LinkError, ReplyChunks};
 use helmsmith_client::{ClientError, ReplyChunk, MAX_ANSWER_BYTES};
+use helmsmith_desktop_app::app::link::{ChatCommands, LinkError, ReplyChunks};
 use helmsmith_protocol::agent::{Agent, AgentPatch, ChatMessage, Role, TurnMode};
 use helmsmith_protocol::ids::{AgentId, MessageId};
 use helmsmith_protocol::parts::{

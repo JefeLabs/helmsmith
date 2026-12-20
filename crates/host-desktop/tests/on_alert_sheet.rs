@@ -37,36 +37,38 @@ use gpui_kit::{
     MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Role, TestAppContext,
     WindowHandle,
 };
-use helmsmith_app::layout_store::{
+use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
+use helmsmith_desktop_app::app::layout_store::{
     BottomPaneLayout, MAX_LEFT_PANE_WIDTH, MIN_CENTER_WIDTH, MIN_WINDOW_SIZE,
 };
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::monitors::MonitorsAction;
-use helmsmith_app::on_alert_vm::{
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::monitors::MonitorsAction;
+use helmsmith_desktop_app::app::on_alert_vm::{
     removed_text, saved_text, unread_text, CONTAINER_TEXT, ON_ALERT_SILENT_TEXT, ON_ALERT_TEXT,
     PLUGINS_UNREAD_TEXT, UNLISTED_TEXT,
 };
-use helmsmith_app::operation_form_vm::ceiling_text;
-use helmsmith_app::operations::{OperationsAction, OperationsModel, OperationsRead};
-use helmsmith_app::operations_vm::OPERATIONS_UNREAD_TEXT;
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::sheet_vm::CLOSE_LABEL;
-use helmsmith_app::shell::Shell;
-use helmsmith_app::shell_state::{ShellServices, ShellState};
-use helmsmith_app::table_vm::LOADING_TEXT;
-use helmsmith_app::view_models::{LeftPaneMode, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
-use helmsmith_app::views::alerts::{
+use helmsmith_desktop_app::app::operation_form_vm::ceiling_text;
+use helmsmith_desktop_app::app::operations::{OperationsAction, OperationsModel, OperationsRead};
+use helmsmith_desktop_app::app::operations_vm::OPERATIONS_UNREAD_TEXT;
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::sheet_vm::CLOSE_LABEL;
+use helmsmith_desktop_app::app::shell::Shell;
+use helmsmith_desktop_app::app::shell_state::{ShellServices, ShellState};
+use helmsmith_desktop_app::app::table_vm::LOADING_TEXT;
+use helmsmith_desktop_app::app::view_models::{
+    LeftPaneMode, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
+};
+use helmsmith_desktop_app::app::views::alerts::{
     monitor_delete_id, monitor_edit_id, monitor_enable_id, monitor_follow_up_line_id,
     monitor_mute_id, monitor_on_alert_id, monitor_row_id,
 };
-use helmsmith_app::views::alerts_watch::REREAD_GAP;
-use helmsmith_app::views::on_alert_sheet::{
+use helmsmith_desktop_app::app::views::alerts_watch::REREAD_GAP;
+use helmsmith_desktop_app::app::views::on_alert_sheet::{
     on_alert_choice_id, ON_ALERT_CANCEL_ID, ON_ALERT_CEILING_ID, ON_ALERT_CONTAINER_ID,
     ON_ALERT_OPERATION_ID, ON_ALERT_RUN_CAP_ID, ON_ALERT_SAID_ID, ON_ALERT_SAVE_ID,
     ON_ALERT_SHEET_ID, ON_ALERT_TEXT_ID, ON_ALERT_TITLE_ID, ON_ALERT_TRY_AGAIN_ID,
 };
-use helmsmith_app::views::rail::{RailEntry, RAIL_ALERTS_ID};
-use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
+use helmsmith_desktop_app::app::views::rail::{RailEntry, RAIL_ALERTS_ID};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::monitor::{Monitor, MonitorKind, MonitorOrigin};

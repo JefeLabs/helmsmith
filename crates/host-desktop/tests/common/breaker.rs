@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use helmsmith_app::link::LinkConfig;
+use helmsmith_desktop_app::app::link::LinkConfig;
 use helmsmith_protocol::daemon::{lockfile_path, DaemonInfo};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};

@@ -19,22 +19,24 @@ use gpui_kit::{
     px, size, App, AppContext as _, Bounds, Entity, Point, TestAppContext, WindowBounds,
     WindowHandle, WindowOptions,
 };
-use helmsmith_app::app_lock::LockState;
-use helmsmith_app::app_root::{
-    AppRoot, AppRootOptions, RemoteFactory, RemoteOptions, ShellFactory,
-};
-use helmsmith_app::app_state::AppStateStore;
-use helmsmith_app::feedback::draft::DraftStore;
-use helmsmith_app::feedback::state::FeedbackOptions;
-use helmsmith_app::layout_store::LayoutStore;
-use helmsmith_app::link::LinkConfig;
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::TabHostFactory;
-use helmsmith_app::tabs::SharedHost;
-use helmsmith_app::workspace_vm::runtime_in_sentence;
-use helmsmith_app::workspaces::{Place, Runtime, RuntimeId, SshRuntime, Workspace, WorkspaceId};
 use helmsmith_center_host::{
     CenterTabHost, ExternalUrl, HostError, PageBoot, PixelRect, RecordingHost, TabId, TabSpec,
+};
+use helmsmith_desktop_app::app::app_lock::LockState;
+use helmsmith_desktop_app::app::app_root::{
+    AppRoot, AppRootOptions, RemoteFactory, RemoteOptions, ShellFactory,
+};
+use helmsmith_desktop_app::app::app_state::AppStateStore;
+use helmsmith_desktop_app::app::feedback::draft::DraftStore;
+use helmsmith_desktop_app::app::feedback::state::FeedbackOptions;
+use helmsmith_desktop_app::app::layout_store::LayoutStore;
+use helmsmith_desktop_app::app::link::LinkConfig;
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::shell::TabHostFactory;
+use helmsmith_desktop_app::app::tabs::SharedHost;
+use helmsmith_desktop_app::app::workspace_vm::runtime_in_sentence;
+use helmsmith_desktop_app::app::workspaces::{
+    Place, Runtime, RuntimeId, SshRuntime, Workspace, WorkspaceId,
 };
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::Agent;

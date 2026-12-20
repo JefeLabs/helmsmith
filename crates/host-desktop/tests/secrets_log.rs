@@ -38,23 +38,23 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use helmsmith_app::app_state::AppStateStore;
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::plugins_elements::tool_button_id;
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::secrets_vm::RowTarget;
-use helmsmith_app::shell_state::ShellState;
-use helmsmith_app::view_models::SettingsSection;
-use helmsmith_app::views::intents::{
+use helmsmith_desktop_app::app::app_state::AppStateStore;
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::plugins_elements::tool_button_id;
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::secrets_vm::RowTarget;
+use helmsmith_desktop_app::app::shell_state::ShellState;
+use helmsmith_desktop_app::app::view_models::SettingsSection;
+use helmsmith_desktop_app::app::views::intents::{
     intent_card_id, DETAIL_BACK_ID, POLISH_SECRETS_ID, SEND_ID, START_ERROR_SECRETS_ID,
 };
-use helmsmith_app::views::rail::RailEntry;
-use helmsmith_app::views::settings::{
+use helmsmith_desktop_app::app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::views::settings::{
     secret_change_id, secret_remove_id, section_header_id, ADD_VARIABLE_ID, POINTS_TO_ID,
     SECRETS_CHECK_ID, SECRET_CANCEL_ID, SECRET_FIELD_INPUT_ID, SECRET_NAME_INPUT_ID,
     SECRET_NAME_PROBLEM_ID, SECRET_REMOVE_CANCEL_ID, SECRET_REMOVE_CONFIRM_ID, SECRET_SAVE_ID,
 };
-use helmsmith_app::views::tool_view::TOOL_SECRETS_ID;
+use helmsmith_desktop_app::app::views::tool_view::TOOL_SECRETS_ID;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::intent::{IntentState, Phase};
 use helmsmith_protocol::plugin::PluginState;

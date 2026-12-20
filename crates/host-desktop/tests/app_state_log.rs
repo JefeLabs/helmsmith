@@ -7,8 +7,8 @@
 //! of this binary that runs the same code without a subscriber could switch
 //! a line off while this one listens.
 
-use helmsmith_app::app_state::AppStateStore;
-use helmsmith_app::workspaces::{RuntimeId, WorkspaceId};
+use helmsmith_desktop_app::app::app_state::AppStateStore;
+use helmsmith_desktop_app::app::workspaces::{RuntimeId, WorkspaceId};
 use helmsmith_test_support::log_capture;
 use serde_json::json;
 

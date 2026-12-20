@@ -23,12 +23,12 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, TestAppContext, WindowHandle};
-use helmsmith_app::link::ToolCommandsOf;
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::plugins_elements::tool_button_id;
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::ShellOptions;
-use helmsmith_app::views::tool_table::TOOL_TRY_AGAIN_ID;
+use helmsmith_desktop_app::app::link::ToolCommandsOf;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::plugins_elements::tool_button_id;
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell::ShellOptions;
+use helmsmith_desktop_app::app::views::tool_table::TOOL_TRY_AGAIN_ID;
 use helmsmith_protocol::plugin::ItemsPage;
 use serde_json::json;
 

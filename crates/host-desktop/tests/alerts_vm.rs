@@ -8,14 +8,14 @@ mod common;
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use common::monitors::{alert, monitor};
 use common::tools::github_status;
-use helmsmith_app::alerts_vm::{
+use helmsmith_desktop_app::app::alerts_vm::{
     alert_rows, alerts_button_label, alerts_of_text, level_token, monitor_rows, open_not_muted,
     CAP_TEXT, NO_ALERTS_TEXT, UNREAD_TEXT,
 };
-use helmsmith_app::monitors::{MonitorsAction, MonitorsModel};
-use helmsmith_app::plugins_model::{PluginsAction, PluginsModel};
-use helmsmith_app::table_vm::{tone_token, Cell};
-use helmsmith_app::tools_vm::{MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
+use helmsmith_desktop_app::app::monitors::{MonitorsAction, MonitorsModel};
+use helmsmith_desktop_app::app::plugins_model::{PluginsAction, PluginsModel};
+use helmsmith_desktop_app::app::table_vm::{tone_token, Cell};
+use helmsmith_desktop_app::app::tools_vm::{MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 use helmsmith_protocol::monitor::{
     Alert, AlertLevel, AlertRecord, Monitor, MonitorOrigin, MonitorState, MonitorTarget,
 };

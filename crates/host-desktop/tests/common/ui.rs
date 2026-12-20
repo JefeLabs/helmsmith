@@ -15,14 +15,14 @@ use gpui_kit::{
     Role, ScaledPixels, Subscription, TestAppContext, Window, WindowBounds, WindowHandle,
     WindowOptions,
 };
-use helmsmith_app::model::ShellModel;
-use helmsmith_app::shell::{Shell, ShellOptions};
-use helmsmith_app::shell_state::{ConnectionInfoSource, ShellState};
-use helmsmith_app::theme_adapter::{
+use helmsmith_desktop_app::app::model::ShellModel;
+use helmsmith_desktop_app::app::shell::{Shell, ShellOptions};
+use helmsmith_desktop_app::app::shell_state::{ConnectionInfoSource, ShellState};
+use helmsmith_desktop_app::app::theme_adapter::{
     srgb_to_hsla, AppearanceListener, Region, SystemAppearanceSource,
 };
-use helmsmith_app::views::settings::TEXT_SIZE_ID;
-use helmsmith_app::workspaces::{
+use helmsmith_desktop_app::app::views::settings::TEXT_SIZE_ID;
+use helmsmith_desktop_app::app::workspaces::{
     RuntimeId, WorkspaceId, WorkspaceList, WorkspacesStore, WORKSPACES_FILE,
 };
 use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, Isolation};

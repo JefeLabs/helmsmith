@@ -32,16 +32,17 @@ use gpui_kit::{
     AppContext as _, ElementId, Entity, InputEvent as _, Modifiers, MouseButton, MouseDownEvent,
     MouseUpEvent, TestAppContext, WindowHandle,
 };
-use helmsmith_app::action_runs::ActionRunsAction;
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::sheet_vm::{
+use helmsmith_desktop_app::accessors::PluginsOf;
+use helmsmith_desktop_app::app::action_runs::ActionRunsAction;
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::sheet_vm::{
     SheetRuns, APPROVAL_SILENT_TEXT, CANCEL_SILENT_TEXT, GONE_TEXT, HIDDEN_COMMAND_TEXT,
     HIDDEN_REQUEST_TEXT, NOTHING_SENT_TEXT, NOT_AS_SENT_TEXT, NOT_WHOLE_TEXT, PLAN_CHANGED_TEXT,
     UNSURE_TEXT,
 };
-use helmsmith_app::shell_state::{Clock, ShellState};
-use helmsmith_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
-use helmsmith_app::views::run_sheet::{
+use helmsmith_desktop_app::app::shell_state::{Clock, ShellState};
+use helmsmith_desktop_app::app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use helmsmith_desktop_app::app::views::run_sheet::{
     self, sheet_body_id, sheet_command_id, sheet_credential_id, sheet_cut_id, sheet_digest_id,
     sheet_header_id, sheet_hidden_id, sheet_history_id, sheet_link_id, sheet_request_id,
     sheet_run_id, sheet_says_id, sheet_summary_id, RUN_SHEET_APPROVE_ID, RUN_SHEET_CANCEL_RUN_ID,
@@ -49,7 +50,6 @@ use helmsmith_app::views::run_sheet::{
     RUN_SHEET_OFFLINE_ID, RUN_SHEET_ON_ID, RUN_SHEET_SAID_ID, RUN_SHEET_SHOW_NEW_ID,
     RUN_SHEET_TITLE_ID, RUN_SHEET_UNSURE_ID,
 };
-use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::action::{ActionRun, RequestBody, RunApproval, RunPlan};
 

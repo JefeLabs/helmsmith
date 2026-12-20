@@ -13,7 +13,9 @@ use chrono::{DateTime, Duration, Utc};
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use helmsmith_app::link::{AssignError, AssignStep, LinkError, SignInAnswer, SignInCommands};
+use helmsmith_desktop_app::app::link::{
+    AssignError, AssignStep, LinkError, SignInAnswer, SignInCommands,
+};
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::sign_ins::{

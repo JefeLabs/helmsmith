@@ -14,10 +14,10 @@ use common::panes::{annotator, feedback};
 use common::steps::frame;
 use common::ui::open_shell_options;
 use gpui_kit::{AppContext as _, Focusable as _, TestAppContext};
-use helmsmith_app::engine::Engine;
-use helmsmith_app::tabs::SharedHost;
-use helmsmith_app::views::rail::RailEntry;
 use helmsmith_center_host::RecordingHost;
+use helmsmith_desktop_app::app::engine::Engine;
+use helmsmith_desktop_app::app::tabs::SharedHost;
+use helmsmith_desktop_app::app::views::rail::RailEntry;
 
 #[gpui_kit::test]
 fn the_annotator_hides_the_engine_only_while_it_is_open(cx: &mut TestAppContext) {

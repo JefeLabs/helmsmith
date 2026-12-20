@@ -23,9 +23,11 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{TestAppContext, WindowHandle};
-use helmsmith_app::hosts_vm::{ADDRESS_HELP, ADDRESS_PLACEHOLDER, CLONE_CHOICE_LABEL, CLONE_LABEL};
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::views::settings::{
+use helmsmith_desktop_app::app::hosts_vm::{
+    ADDRESS_HELP, ADDRESS_PLACEHOLDER, CLONE_CHOICE_LABEL, CLONE_LABEL,
+};
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::views::settings::{
     ADDRESS_HELP_ID, ADDRESS_INPUT_ID, ADD_CHOICES_ID, ADD_REPO_ID, REPO_PATH_ERROR_ID,
     REPO_PATH_INPUT_ID,
 };

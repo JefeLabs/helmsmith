@@ -10,7 +10,7 @@
 use std::fs;
 use std::sync::{Arc, Mutex};
 
-use helmsmith_app::workspaces::{WorkspaceId, WorkspacesStore, WORKSPACES_FILE};
+use helmsmith_desktop_app::app::workspaces::{WorkspaceId, WorkspacesStore, WORKSPACES_FILE};
 use serde_json::{json, Value};
 
 /// Studio's id.

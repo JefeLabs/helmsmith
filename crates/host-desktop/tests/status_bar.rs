@@ -19,23 +19,23 @@ use futures::FutureExt as _;
 use gpui_kit::base::{test_support, Root};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{point, px, AppContext as _, ElementId, Entity, Role, TestAppContext, WindowHandle};
-use helmsmith_app::layout_store::{status_bar_height, MIN_WINDOW_SIZE};
-use helmsmith_app::link::{AgentCommands, LinkError};
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::{Shell, LEFT_PANE_ID};
-use helmsmith_app::shell_state::ShellState;
-use helmsmith_app::theme_adapter::{srgb_to_hsla, Region};
-use helmsmith_app::update::{UpdateState, Updater};
-use helmsmith_app::view_models::{StatusKind, StatusMessage};
-use helmsmith_app::views::rail::RAIL_ID;
-use helmsmith_app::views::status_bar::{
+use helmsmith_center_host::PixelRect;
+use helmsmith_desktop_app::app::layout_store::{status_bar_height, MIN_WINDOW_SIZE};
+use helmsmith_desktop_app::app::link::{AgentCommands, LinkError};
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::shell::{Shell, LEFT_PANE_ID};
+use helmsmith_desktop_app::app::shell_state::ShellState;
+use helmsmith_desktop_app::app::theme_adapter::{srgb_to_hsla, Region};
+use helmsmith_desktop_app::app::update::{UpdateState, Updater};
+use helmsmith_desktop_app::app::view_models::{StatusKind, StatusMessage};
+use helmsmith_desktop_app::app::views::rail::RAIL_ID;
+use helmsmith_desktop_app::app::views::status_bar::{
     STATUS_BAR_ID, STATUS_BAR_LABEL, STATUS_ERROR_DOT_ID, STATUS_MESSAGE_ID, STATUS_RIGHT_ID,
     STATUS_TEXT_ID, STATUS_VERSION_ID,
 };
-use helmsmith_app::views::title_bar::{
+use helmsmith_desktop_app::app::views::title_bar::{
     TITLE_BAR_ID, TITLE_TEXT_ID, UPDATE_CHIP_ID, UPDATE_CHIP_MARGIN, UPDATE_CHIP_PARTS,
 };
-use helmsmith_center_host::PixelRect;
 use helmsmith_desktop_app::register::runtime_info_of;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
@@ -528,7 +528,11 @@ fn creating_an_agent_sets_the_created_status(cx: &mut TestAppContext) {
     let (window, shell) = open_shell_options(cx, options, (1200., 800.));
     cx.run_until_parked();
     let _ = shell;
-    click(cx, window, helmsmith_app::views::agents::NEW_AGENT_ID);
+    click(
+        cx,
+        window,
+        helmsmith_desktop_app::app::views::agents::NEW_AGENT_ID,
+    );
     assert_eq!(
         message(cx, window).as_deref(),
         Some("Agent Mercury created")
@@ -720,7 +724,7 @@ fn at_the_minimum_window_size_the_title_and_the_widest_chip_do_not_collide(
     cx: &mut TestAppContext,
 ) {
     // The main window cannot be made smaller than this.
-    let min = helmsmith_app::main_window_options(None, None)
+    let min = helmsmith_desktop_app::app::main_window_options(None, None)
         .window_min_size
         .expect("the main window has a minimum size");
     assert_eq!(min, MIN_WINDOW_SIZE);

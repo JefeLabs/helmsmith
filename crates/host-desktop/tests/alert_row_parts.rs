@@ -29,18 +29,20 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     px, AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext, WindowHandle,
 };
-use helmsmith_app::layout_store::BottomPaneLayout;
-use helmsmith_app::link::LinkError;
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell_state::{ShellServices, ShellState};
-use helmsmith_app::views::alerts::{
+use helmsmith_desktop_app::app::layout_store::BottomPaneLayout;
+use helmsmith_desktop_app::app::link::LinkError;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell_state::{ShellServices, ShellState};
+use helmsmith_desktop_app::app::views::alerts::{
     alert_mute_id, alert_mute_line_id, alert_operation_line_id, alert_row_id, monitor_delete_id,
     monitor_edit_id, monitor_enable_id, monitor_follow_up_line_id, monitor_mute_id,
     monitor_on_alert_id,
 };
-use helmsmith_app::views::operation_buttons::{more_operations_id, operation_button_id, Place};
-use helmsmith_app::views::rail::RAIL_ALERTS_ID;
+use helmsmith_desktop_app::app::views::operation_buttons::{
+    more_operations_id, operation_button_id, Place,
+};
+use helmsmith_desktop_app::app::views::rail::RAIL_ALERTS_ID;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::monitor::{Alert, Monitor, MonitorKind};
 use helmsmith_protocol::prompt_operation::{

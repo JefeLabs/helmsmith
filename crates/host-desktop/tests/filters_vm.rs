@@ -9,7 +9,7 @@
 mod common;
 
 use common::tools::github_status;
-use helmsmith_app::filters_vm::{
+use helmsmith_desktop_app::app::filters_vm::{
     chip_text, chips, condition_json, condition_of, differs_from_preset, editor_for, newer_text,
     older_text, preset_of, refused_change, typed_contains, typed_range, value_choices,
     with_condition, Condition, Editor, Typed, BOUNDS_CROSSED_TEXT, BOUND_TOO_LONG_TEXT,

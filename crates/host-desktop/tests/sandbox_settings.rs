@@ -28,14 +28,14 @@ use common::sign_ins::claude_row;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{ElementId, Pixels, TestAppContext, WindowHandle};
-use helmsmith_app::model::Action;
-use helmsmith_app::sandbox_vm::{
+use helmsmith_desktop_app::app::model::Action;
+use helmsmith_desktop_app::app::sandbox_vm::{
     install_url, policy_help, records_text, HeaderChoice, WayChoice, CONTAINER_NOTE, DOCKER_NOTE,
     NOT_TRIED_HOST_TEXT, NOT_TRIED_KEY_TEXT, NO_SANDBOX_LABEL, SANDBOX_HELP, WAY_HELD_BACK,
     WAY_NOT_CARRIED, WAY_SIGN_IN,
 };
-use helmsmith_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
-use helmsmith_app::views::settings::{
+use helmsmith_desktop_app::app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use helmsmith_desktop_app::app::views::settings::{
     box_policy_option_id, box_tool_id, edit_route_id, header_option_id, sandbox_option_id,
     secret_note_id, secret_way_id, tool_check_id, tool_error_id, tool_install_id, tool_line_id,
     tool_records_id, tool_warning_id, unplaced_line_id, way_option_id, BOX_POLICY_ERROR_ID,

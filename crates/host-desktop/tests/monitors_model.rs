@@ -6,7 +6,7 @@
 mod common;
 
 use common::monitors::{alert, alert_id, loaded_with, monitor, recovered};
-use helmsmith_app::monitors::{MonitorsAction, MonitorsModel, MAX_OPEN_ALERTS};
+use helmsmith_desktop_app::app::monitors::{MonitorsAction, MonitorsModel, MAX_OPEN_ALERTS};
 use helmsmith_protocol::event::EventKind;
 
 #[test]

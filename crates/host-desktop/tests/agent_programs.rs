@@ -27,22 +27,22 @@ use gpui_kit::base::Root;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{ElementId, Entity, Pixels, TestAppContext, WindowHandle};
-use helmsmith_app::app_state::AppStateStore;
-use helmsmith_app::model::Action;
-use helmsmith_app::programs_vm::{
+use helmsmith_client::LONG_OP_TOTAL_TIMEOUT;
+use helmsmith_desktop_app::app::app_state::AppStateStore;
+use helmsmith_desktop_app::app::model::Action;
+use helmsmith_desktop_app::app::programs_vm::{
     AGY_DEFAULT_NOTE, AGY_MODEL_NOTE, AGY_OWN_FOLDER_TEXT, CHECKING_LABEL, CHECK_AGAIN_LABEL,
     INSTALLING_LABEL, INSTALL_LABEL, PROGRAM_HELP,
 };
-use helmsmith_app::shell_state::ShellState;
-use helmsmith_app::sign_ins_vm::AGY_FAQ_TEXT;
-use helmsmith_app::view_models::DAEMON_SILENT_TEXT;
-use helmsmith_app::views::settings::{
+use helmsmith_desktop_app::app::shell_state::ShellState;
+use helmsmith_desktop_app::app::sign_ins_vm::AGY_FAQ_TEXT;
+use helmsmith_desktop_app::app::view_models::DAEMON_SILENT_TEXT;
+use helmsmith_desktop_app::app::views::settings::{
     effort_item_id, model_item_id, program_item_id, program_part_id, ProgramPart,
     AGENT_PROGRAMS_GROUP_ID, AGY_DEFAULT_NOTE_ID, INSTALL_CANCEL_ID, INSTALL_CONFIRM_ID,
     INSTALL_QUESTION_ID, PROGRAMS_CHECK_ERROR_ID, PROGRAMS_CHECK_ID, PROGRAMS_GIT_ID,
     PROGRAM_HELP_ID, PROGRAM_MENU_ID,
 };
-use helmsmith_client::LONG_OP_TOTAL_TIMEOUT;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{AgentProgram, Effort};
 use helmsmith_protocol::intent::{AgentDefaults, IntentState, Phase};

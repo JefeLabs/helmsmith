@@ -4,7 +4,7 @@
 //! run. Every value is made up.
 
 use chrono::{DateTime, TimeDelta, Utc};
-use helmsmith_app::model::Action;
+use helmsmith_desktop_app::app::model::Action;
 use helmsmith_protocol::action::{
     ActionRun, Actor, Credential, PlannedRequest, RequestBody, RunOutcome, RunPlan, RunState,
     RunStep, RunTarget, StepKind,

@@ -28,17 +28,17 @@ use futures::future::LocalBoxFuture;
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::base::Root;
 use gpui_kit::{Entity, Subscription, TestAppContext, WindowHandle};
-use helmsmith_app::chat_vm::{ChatItem, Transcript, GO_AHEAD_TEXT};
-use helmsmith_app::link::{AgentCommands, LinkError, ReplyChunks};
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::Shell;
-use helmsmith_app::shell_state::{ChatNotice, ChatsEvent, ChatsState};
-use helmsmith_app::tabs::SharedHost;
-use helmsmith_app::views::chat::COMPOSER_INPUT_ID;
 use helmsmith_center_host::{CenterTabHost, RecordingHost};
 use helmsmith_client::{ClientError, ReplyChunk};
 use helmsmith_desktop_app::accessors::AgentsOf;
 use helmsmith_desktop_app::accessors::ChatsOf;
+use helmsmith_desktop_app::app::chat_vm::{ChatItem, Transcript, GO_AHEAD_TEXT};
+use helmsmith_desktop_app::app::link::{AgentCommands, LinkError, ReplyChunks};
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::shell::Shell;
+use helmsmith_desktop_app::app::shell_state::{ChatNotice, ChatsEvent, ChatsState};
+use helmsmith_desktop_app::app::tabs::SharedHost;
+use helmsmith_desktop_app::app::views::chat::COMPOSER_INPUT_ID;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentPatch, AgentProgram, AgentState, ChatMessage, DeliverAnswer,

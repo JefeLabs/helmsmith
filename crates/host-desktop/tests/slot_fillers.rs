@@ -9,12 +9,12 @@ mod common;
 
 use common::ui::open_shell;
 use gpui_kit::{AppContext as _, TestAppContext};
-use helmsmith_app::model::ShellModel;
-use helmsmith_app::registry::{
+use helmsmith_desktop_app::accessors::PluginsOf;
+use helmsmith_desktop_app::app::model::ShellModel;
+use helmsmith_desktop_app::app::registry::{
     AGENT_TOOLS_INTENT, ALERT_ACTIONS, ALERT_LINES, MONITOR_ACTIONS, MONITOR_LINES,
     RECORD_PANE_ACTIONS, TOOL_ACTIONS,
 };
-use helmsmith_desktop_app::accessors::PluginsOf;
 
 #[gpui_kit::test]
 fn operations_fills_the_alerts_view_s_four_slots(cx: &mut TestAppContext) {

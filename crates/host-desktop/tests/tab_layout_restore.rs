@@ -19,11 +19,11 @@ use gpui_kit::base::Placement;
 use gpui_kit::component::dock::{DockPlacement, PaneRef, PanelInfo, PanelState};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{px, AppContext as _, Axis, Bounds, Pixels, TestAppContext};
-use helmsmith_app::app_state::AppStateStore;
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::ShellOptions;
-use helmsmith_app::views::center::TABS_AREA_ID;
-use helmsmith_app::views::chat_panel::chat_panel_id;
+use helmsmith_desktop_app::app::app_state::AppStateStore;
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::shell::ShellOptions;
+use helmsmith_desktop_app::app::views::center::TABS_AREA_ID;
+use helmsmith_desktop_app::app::views::chat_panel::chat_panel_id;
 use helmsmith_protocol::agent::Agent;
 use serde_json::{json, Value};
 

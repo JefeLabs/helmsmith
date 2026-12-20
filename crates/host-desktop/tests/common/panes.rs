@@ -4,24 +4,30 @@
 //! no such pane.
 
 use gpui_kit::{App, Entity};
-use helmsmith_app::feedback::state::Feedback;
-use helmsmith_app::registry::WatchId;
-use helmsmith_app::shell::{Shell, AGENTS_PANE, ALERTS_WATCH, OPERATIONS_WATCH, RECORD_PANE};
-use helmsmith_app::views::agents::AgentsPane;
-use helmsmith_app::views::alerts_watch::AlertsWatch;
-use helmsmith_app::views::center::CenterPanel;
-use helmsmith_app::views::chat::ChatView;
-use helmsmith_app::views::chat_panel::ChatPanel;
-use helmsmith_app::views::feedback::{Annotator, FeedbackPane, HoldButton};
-use helmsmith_app::views::intents::IntentsPane;
-use helmsmith_app::views::operations_watch::OperationsWatch;
-use helmsmith_app::views::rail::RailEntry;
-use helmsmith_app::views::record_pane::RecordPanel;
-use helmsmith_app::views::tool_view::ToolView;
+use helmsmith_desktop_app::app::feedback::state::Feedback;
+use helmsmith_desktop_app::app::registry::WatchId;
+use helmsmith_desktop_app::app::shell::{
+    Shell, AGENTS_PANE, ALERTS_WATCH, OPERATIONS_WATCH, RECORD_PANE,
+};
+use helmsmith_desktop_app::app::views::agents::AgentsPane;
+use helmsmith_desktop_app::app::views::alerts_watch::AlertsWatch;
+use helmsmith_desktop_app::app::views::center::CenterPanel;
+use helmsmith_desktop_app::app::views::chat::ChatView;
+use helmsmith_desktop_app::app::views::chat_panel::ChatPanel;
+use helmsmith_desktop_app::app::views::feedback::{Annotator, FeedbackPane, HoldButton};
+use helmsmith_desktop_app::app::views::intents::IntentsPane;
+use helmsmith_desktop_app::app::views::operations_watch::OperationsWatch;
+use helmsmith_desktop_app::app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::views::record_pane::RecordPanel;
+use helmsmith_desktop_app::app::views::tool_view::ToolView;
 use helmsmith_protocol::ids::AgentId;
 
 /// The view of `shell`'s pane `id`, as a `V`.
-fn pane<V: 'static>(shell: &Shell, id: helmsmith_app::registry::PaneId, what: &str) -> Entity<V> {
+fn pane<V: 'static>(
+    shell: &Shell,
+    id: helmsmith_desktop_app::app::registry::PaneId,
+    what: &str,
+) -> Entity<V> {
     shell
         .pane(id)
         .unwrap_or_else(|| panic!("the shell has no {what} pane"))

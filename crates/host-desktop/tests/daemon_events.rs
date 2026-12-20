@@ -15,10 +15,10 @@ use chrono::Utc;
 use common::intents::intent;
 use common::ui::{agent, open_shell_options};
 use gpui_kit::{Entity, Subscription, TestAppContext};
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::shell::ShellOptions;
-use helmsmith_app::shell_state::{ShellDispatcher, ShellServices, ShellState};
 use helmsmith_desktop_app::accessors::*;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::shell::ShellOptions;
+use helmsmith_desktop_app::app::shell_state::{ShellDispatcher, ShellServices, ShellState};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::intent::{IntentState, Phase};
 

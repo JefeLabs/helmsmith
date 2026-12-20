@@ -15,9 +15,9 @@ use std::path::{Path, PathBuf};
 use common::ui::{open_shell_options, FakeAppearance};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{Entity, TestAppContext};
-use helmsmith_app::model::ShellModel;
-use helmsmith_app::shell::{Shell, ShellOptions};
-use helmsmith_app::theme_adapter::{
+use helmsmith_desktop_app::app::model::ShellModel;
+use helmsmith_desktop_app::app::shell::{Shell, ShellOptions};
+use helmsmith_desktop_app::app::theme_adapter::{
     part_paint, region_colors, region_token_paint, region_token_part, srgb_to_hsla, Region,
 };
 use helmsmith_theme::color::Srgb;

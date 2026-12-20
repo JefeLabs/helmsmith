@@ -29,20 +29,20 @@ use gpui_kit::{
     AppContext as _, ElementId, Entity, InputEvent as _, Modifiers, MouseButton, MouseDownEvent,
     MouseUpEvent, Pixels, Point, TestAppContext, WindowHandle,
 };
-use helmsmith_app::action_runs::ActionRunsAction;
-use helmsmith_app::actions_vm::START_SILENT_TEXT;
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::plugins_elements::tool_button_id;
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell_state::{Clock, ShellState};
-use helmsmith_app::views::action_start::{
+use helmsmith_desktop_app::app::action_runs::ActionRunsAction;
+use helmsmith_desktop_app::app::actions_vm::START_SILENT_TEXT;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::plugins_elements::tool_button_id;
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell_state::{Clock, ShellState};
+use helmsmith_desktop_app::app::views::action_start::{
     ACTION_FORM_CANCEL_ID, ACTION_FORM_ID, ACTION_FORM_NOTE_ID, ACTION_FORM_SAID_ID,
     ACTION_FORM_SUBMIT_ID, ACTION_FORM_SUBTITLE_ID, ACTION_FORM_TITLE_ID, ACTION_NOTICE_ID,
     LOCAL_QUESTION_TITLE_ID,
 };
-use helmsmith_app::views::input_form::{form_control_id, form_problem_id};
-use helmsmith_app::views::record_pane::record_action_id;
-use helmsmith_app::views::run_sheet::RUN_SHEET_ID;
+use helmsmith_desktop_app::app::views::input_form::{form_control_id, form_problem_id};
+use helmsmith_desktop_app::app::views::record_pane::record_action_id;
+use helmsmith_desktop_app::app::views::run_sheet::RUN_SHEET_ID;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::action::{ActionBatch, StartRunsRequest};
 use helmsmith_protocol::plugin::{PluginStatus, ResourceItem};

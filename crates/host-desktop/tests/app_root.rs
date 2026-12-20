@@ -50,53 +50,60 @@ use gpui_kit::{
     Keystroke, MouseButton, Pixels, PlatformInput, RenderImage, Role, ScrollDelta, TestAppContext,
     VisualTestContext, WindowHandle,
 };
-use helmsmith_app::app_root::{AppRoot, AppRootOptions, ShellFactory, ShowWorkspaces};
-use helmsmith_app::app_state::AppStateStore;
-use helmsmith_app::feedback::draft::DraftStore;
-use helmsmith_app::layout_store::{saved_left_pane, LayoutStore, MIN_WINDOW_SIZE};
-use helmsmith_app::limits_vm::NO_READINGS_TEXT;
-use helmsmith_app::link::{
+use helmsmith_center_host::{CenterTabHost, HostCall, PixelRect, RecordingHost, TabId};
+use helmsmith_desktop_app::accessors::PluginsOf;
+use helmsmith_desktop_app::accessors::SignInsOf;
+use helmsmith_desktop_app::app::app_root::{AppRoot, AppRootOptions, ShellFactory, ShowWorkspaces};
+use helmsmith_desktop_app::app::app_state::AppStateStore;
+use helmsmith_desktop_app::app::feedback::draft::DraftStore;
+use helmsmith_desktop_app::app::layout_store::{saved_left_pane, LayoutStore, MIN_WINDOW_SIZE};
+use helmsmith_desktop_app::app::limits_vm::NO_READINGS_TEXT;
+use helmsmith_desktop_app::app::link::{
     AssignError, DaemonPlace, LinkConfig, LinkError, LinkErrorKind, LinkFailure,
 };
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::plugins_elements::tool_button_id;
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::secrets_vm::{RowTarget, NOT_SAID_YET_TEXT};
-use helmsmith_app::shell::{Quit, Shell, ShellOptions, ToggleAgentsPane, LEFT_PANE_ID};
-use helmsmith_app::shell_state::{RightView, ShellState};
-use helmsmith_app::tabs::SharedHost;
-use helmsmith_app::view_models::LeftPaneMode;
-use helmsmith_app::views::agents::{
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::plugins_elements::tool_button_id;
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::secrets_vm::{RowTarget, NOT_SAID_YET_TEXT};
+use helmsmith_desktop_app::app::shell::{
+    Quit, Shell, ShellOptions, ToggleAgentsPane, LEFT_PANE_ID,
+};
+use helmsmith_desktop_app::app::shell_state::{RightView, ShellState};
+use helmsmith_desktop_app::app::tabs::SharedHost;
+use helmsmith_desktop_app::app::view_models::LeftPaneMode;
+use helmsmith_desktop_app::app::views::agents::{
     agent_row_id, CONFIRM_CLOSE_ID, EXPANDED_TITLE_ID, NOTICE_ID as AGENTS_NOTICE_ID,
 };
-use helmsmith_app::views::banner::BANNER_ID;
-use helmsmith_app::views::bottom_pane::BOTTOM_PANE_ID;
-use helmsmith_app::views::center::CHAT_NOTICE_ID;
-use helmsmith_app::views::feedback::{FEEDBACK_SUBMIT_ID, SUBMIT_CONFIRM_ID, SUBMIT_IDEA_ID};
-use helmsmith_app::views::intents::{CREATE_INPUT_ID, INTENTS_NEW_ID};
-use helmsmith_app::views::rail::RailEntry;
-use helmsmith_app::views::record_pane::{record_field_id, RECORD_TITLE_ID};
-use helmsmith_app::views::settings::{
+use helmsmith_desktop_app::app::views::banner::BANNER_ID;
+use helmsmith_desktop_app::app::views::bottom_pane::BOTTOM_PANE_ID;
+use helmsmith_desktop_app::app::views::center::CHAT_NOTICE_ID;
+use helmsmith_desktop_app::app::views::feedback::{
+    FEEDBACK_SUBMIT_ID, SUBMIT_CONFIRM_ID, SUBMIT_IDEA_ID,
+};
+use helmsmith_desktop_app::app::views::intents::{CREATE_INPUT_ID, INTENTS_NEW_ID};
+use helmsmith_desktop_app::app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::views::record_pane::{record_field_id, RECORD_TITLE_ID};
+use helmsmith_desktop_app::app::views::settings::{
     secret_row_id, AGENT_ENV_GROUP_ID, ASSIGN_ERROR_ID, ASSIGN_FORM_ID, ASSIGN_HALF_DONE_ID,
     ASSIGN_SAVE_ID, SECRETS_UNKNOWN_ID,
 };
-use helmsmith_app::views::sign_ins::{
+use helmsmith_desktop_app::app::views::sign_ins::{
     assign_open_id, sign_in_check_id, sign_in_row_error_id, SignInPlace,
 };
-use helmsmith_app::views::status_bar::{STATUS_BAR_ID, STATUS_MESSAGE_ID};
-use helmsmith_app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID};
-use helmsmith_app::views::tool_table::TOOL_TABLE_ID;
-use helmsmith_app::views::tool_view::{ToolView, TOOL_TITLE_ID};
-use helmsmith_app::views::workspaces::CHECK_BUTTON_ID;
-use helmsmith_app::views::workspaces::DAEMON_QUESTION_CANCEL_ID;
-use helmsmith_app::views::workspaces::{
+use helmsmith_desktop_app::app::views::status_bar::{STATUS_BAR_ID, STATUS_MESSAGE_ID};
+use helmsmith_desktop_app::app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID};
+use helmsmith_desktop_app::app::views::tool_table::TOOL_TABLE_ID;
+use helmsmith_desktop_app::app::views::tool_view::{ToolView, TOOL_TITLE_ID};
+use helmsmith_desktop_app::app::views::workspaces::CHECK_BUTTON_ID;
+use helmsmith_desktop_app::app::views::workspaces::DAEMON_QUESTION_CANCEL_ID;
+use helmsmith_desktop_app::app::views::workspaces::{
     form_isolation_id, FORM_ISOLATION_CONTAINER_ID, FORM_ISOLATION_ID, FORM_ISOLATION_WORKTREE_ID,
 };
-use helmsmith_app::views::workspaces::{
+use helmsmith_desktop_app::app::views::workspaces::{
     runtime_menu_id, runtime_row_id, PageEvent, ROW_NOTE_ID, RUNTIMES_CAPTION_ID,
     RUNTIME_NAME_ERROR_ID, RUNTIME_NAME_INPUT_ID,
 };
-use helmsmith_app::views::workspaces::{
+use helmsmith_desktop_app::app::views::workspaces::{
     workspace_choice_id, workspace_menu_id, workspace_open_id, workspace_row_id, BACK_ID,
     CANCEL_FORM_ID, CARD_DOT_ID, CARD_ID, CREATE_ID, FORM_ERROR_ID, FORM_ID, FORM_TITLE_ID,
     HEADING_ID, INTRO_ID, NAME_ERROR_ID, NAME_INPUT_ID, NEW_WORKSPACE_ID, NEW_WORKSPACE_ITEM_ID,
@@ -104,36 +111,33 @@ use helmsmith_app::views::workspaces::{
     REMOVE_ERROR_ID, REMOVE_TITLE_ID, ROW_LINE_ID, ROW_NAME_ID, SAVE_ID, WHERE_ID,
     WORKSPACES_ITEM_ID,
 };
-use helmsmith_app::views::workspaces::{
+use helmsmith_desktop_app::app::views::workspaces::{
     ADDRESS_ERROR_ID, ADDRESS_INPUT_ID, CONNECTION_FORWARD_ID, CONNECTION_HTTPS_ID, CONNECTION_ID,
     DESTINATION_ERROR_ID, DESTINATION_HELP_ID, DESTINATION_INPUT_ID, FORWARD_HELP_ID,
     HOME_ERROR_ID, HOME_HELP_ID, HOME_INPUT_ID, HTTPS_HELP_ID, HTTPS_PORT_ERROR_ID,
     HTTPS_PORT_INPUT_ID, LISTEN_ERROR_ID, LISTEN_INPUT_ID, SSH_FIELDS_ID, SSH_FIELDS_REASON_ID,
     SSH_PORT_ERROR_ID, SSH_PORT_INPUT_ID, WHERE_LOCAL_ID, WHERE_SSH_ID,
 };
-use helmsmith_app::views::workspaces::{
+use helmsmith_desktop_app::app::views::workspaces::{
     CARD_MARKER_ID, CARD_NAME_ID, CARD_RUNTIME_ID, CARD_RUNTIME_MARK_ID, CARD_SIGN_INS_ID,
     RUNTIME_INFO_ID,
 };
-use helmsmith_app::workspace_vm::{
+use helmsmith_desktop_app::app::workspace_vm::{
     isolation_push, remove_folders_text, workspace_rows, ANOTHER_MACHINE, RENAME_LABEL,
 };
-use helmsmith_app::workspace_vm::{
+use helmsmith_desktop_app::app::workspace_vm::{
     ADDRESS_INVALID, DESTINATION_HELP, DESTINATION_INVALID, DESTINATION_REQUIRED, EDIT_LABEL,
     FORWARD_CHOICE, FORWARD_HELP, HOME_CHARACTERS_INVALID, HOME_HELP, HOME_INVALID, HTTPS_CHOICE,
     HTTPS_HELP, LAST_RUNTIME_TEXT, LISTEN_INVALID, NAME_TOO_LONG, NEWER_KIND_TEXT,
     OPEN_ANOTHER_FIRST, PAGE_INTRO, PORT_INVALID, REMOVE_LABEL, SHOW_ANOTHER_FIRST,
     UNREADABLE_TEXT,
 };
-use helmsmith_app::workspaces::{
+use helmsmith_desktop_app::app::workspaces::{
     workspace_folder, DataPathChoice, Place, SignInFolders, SshRuntime, Workspace, WorkspaceId,
     LIST_READ_ONLY_TEXT, LIST_SET_ASIDE_TEXT, SET_ASIDE_FILE, WORKSPACES_FILE,
 };
-use helmsmith_app::workspaces::{RuntimeId, WorkspacesStore};
-use helmsmith_app::{shell_options, AppConfig};
-use helmsmith_center_host::{CenterTabHost, HostCall, PixelRect, RecordingHost, TabId};
-use helmsmith_desktop_app::accessors::PluginsOf;
-use helmsmith_desktop_app::accessors::SignInsOf;
+use helmsmith_desktop_app::app::workspaces::{RuntimeId, WorkspacesStore};
+use helmsmith_desktop_app::app::{shell_options, AppConfig};
 use helmsmith_desktop_app::register::runtime_info_of;
 use helmsmith_desktop_app::ShellOptions as TestOptions;
 use helmsmith_protocol::agent::{Agent, Isolation, Repo, SourceControl};

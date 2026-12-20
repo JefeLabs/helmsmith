@@ -20,12 +20,6 @@ use common::sign_ins::one_row;
 use common::tools::{github_status, github_tools, item};
 use common::ui::{agent, fake_connection, open_shell_options};
 use gpui_kit::{Entity, Subscription, TestAppContext};
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::ShellOptions;
-use helmsmith_app::shell_state::{
-    HostsEvent, SelectedRecord, ShellDispatcher, ShellServices, ShellState,
-};
 use helmsmith_desktop_app::accessors::AgentsOf;
 use helmsmith_desktop_app::accessors::ChatsOf;
 use helmsmith_desktop_app::accessors::HostsOf;
@@ -33,6 +27,12 @@ use helmsmith_desktop_app::accessors::IntentsOf;
 use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::accessors::SecretsOf;
 use helmsmith_desktop_app::accessors::SignInsOf;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell::ShellOptions;
+use helmsmith_desktop_app::app::shell_state::{
+    HostsEvent, SelectedRecord, ShellDispatcher, ShellServices, ShellState,
+};
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::{AgentId, RepoId};

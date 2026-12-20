@@ -39,30 +39,30 @@ use gpui_kit::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, TestAppContext,
     WindowHandle,
 };
-use helmsmith_app::call_vm::{
+use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
+use helmsmith_desktop_app::app::call_vm::{
     preview_failed_text, start_silent_text, start_text, FILE_TEXT, HIDDEN_MESSAGE_TEXT,
     OPERATION_CHANGED_TEXT, OPERATION_GONE_TEXT, READ_AGAIN_TEXT,
 };
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::operations::{OperationsAction, OperationsRead};
-use helmsmith_app::operations_vm::{records_target, CalledOn};
-use helmsmith_app::record_actions_vm::{
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::operations::{OperationsAction, OperationsRead};
+use helmsmith_desktop_app::app::operations_vm::{records_target, CalledOn};
+use helmsmith_desktop_app::app::record_actions_vm::{
     AGENT_STARTED_TEXT, AGENT_STARTED_TITLE, INTENT_CREATED_TEXT, INTENT_CREATED_TITLE,
 };
-use helmsmith_app::sheet_vm::CLOSE_LABEL;
-use helmsmith_app::shell_state::{ChromeEvent, ShellServices, ShellState};
-use helmsmith_app::table_vm::LOADING_TEXT;
-use helmsmith_app::view_models::{
+use helmsmith_desktop_app::app::sheet_vm::CLOSE_LABEL;
+use helmsmith_desktop_app::app::shell_state::{ChromeEvent, ShellServices, ShellState};
+use helmsmith_desktop_app::app::table_vm::LOADING_TEXT;
+use helmsmith_desktop_app::app::view_models::{
     CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT, SET_COPY_TIMEOUT,
 };
-use helmsmith_app::views::alerts_watch::REREAD_GAP;
-use helmsmith_app::views::call_sheet::{
+use helmsmith_desktop_app::app::views::alerts_watch::REREAD_GAP;
+use helmsmith_desktop_app::app::views::call_sheet::{
     self, message_line_id, CallRequest, CALL_CANCEL_ID, CALL_FILE_ID, CALL_HIDDEN_ID,
     CALL_LEFT_OUT_ID, CALL_MESSAGE_ID, CALL_NOTICE_ID, CALL_NOTICE_TITLE_ID, CALL_ON_ID,
     CALL_READ_AGAIN_ID, CALL_RECORDS_ID, CALL_REPOSITORY_ID, CALL_SAID_ID, CALL_SHEET_ID,
     CALL_SHEET_TITLE_ID, CALL_START_ID, CALL_START_TEXT_ID, CALL_TRY_AGAIN_ID,
 };
-use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{AgentId, IntentId};

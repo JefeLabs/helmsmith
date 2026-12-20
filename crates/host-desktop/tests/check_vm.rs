@@ -6,15 +6,15 @@
 use std::fs::{self, File};
 use std::time::{Duration, Instant};
 
-use helmsmith_app::check_vm::{
+use helmsmith_desktop_app::app::check_vm::{
     check_again_label, check_button_label, check_running_text, check_sections, check_title,
     check_warnings, elapsed_text, git_missing_text, line_label, machine_text,
     missing_programs_text, no_agent_program_text, own_connection_text, CheckLineVm, CheckSectionVm,
     Severity, CHECK_AGAIN_LABEL, CHECK_LABEL, EDIT_ON_OPEN_TEXT, MACHINE_SECTION,
     SMITHAGENTS_SECTION, SSH_SECTION, SSH_STEP, TOOLS_SECTION, UPGRADE_HINT,
 };
-use helmsmith_app::workspace_vm::{machine_kind_text, remote_failure_text, size_text};
-use helmsmith_app::workspaces::{DataPathChoice, SshRuntime};
+use helmsmith_desktop_app::app::workspace_vm::{machine_kind_text, remote_failure_text, size_text};
+use helmsmith_desktop_app::app::workspaces::{DataPathChoice, SshRuntime};
 use helmsmith_protocol::daemon::{
     DaemonInfo, DaemonToken, DaemonVersion, Fingerprint, TlsEndpoint,
 };

@@ -9,8 +9,8 @@ use common::action_runs::{
     approved, batch_id, cancelled, conflict_awaiting, digest, done, failed, in_batch,
     local_command, proposed, request, run_id, running, updated,
 };
-use helmsmith_app::action_runs::{ActionRunsAction, ActionRunsModel};
-use helmsmith_app::sheet_vm::{
+use helmsmith_desktop_app::app::action_runs::{ActionRunsAction, ActionRunsModel};
+use helmsmith_desktop_app::app::sheet_vm::{
     approve_label, cancel_label, digest_text, history_lines, note_text, on_text, outcome_link,
     plan_vm, sheet_title, Decision, SheetRuns, Shown, APPROVAL_SILENT_TEXT, CANCEL_SILENT_TEXT,
     CLOSE_LABEL, COMMAND_LABEL, DETAILS_LABEL, FOLDER_LABEL, GONE_TEXT, HIDDEN_COMMAND_TEXT,

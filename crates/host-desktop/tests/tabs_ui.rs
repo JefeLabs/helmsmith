@@ -21,23 +21,23 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestQueryExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, Role, TestAppContext, WindowHandle};
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::{Shell, ShellOptions};
-use helmsmith_app::shell_state::{ConnectionInfoSource, ShellState};
-use helmsmith_app::tabs::SharedHost;
-use helmsmith_app::view_models::{StatusKind, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED};
-use helmsmith_app::views::agents::agent_row_id;
-use helmsmith_app::views::center::CENTER_PANEL_ID;
-use helmsmith_app::views::center::{CHAT_NOTICE_ID, EMPTY_HINT_ID, TABS_AREA_ID};
-use helmsmith_app::views::settings::THEME_OPTIONS_ID;
-use helmsmith_app::views::tab_strip::{
-    close_button_id, tab_id, tab_title_id, TAB_MAX_WIDTH, TOGGLE_AGENTS_ID,
-};
 use helmsmith_center_host::{
     CenterTabHost, ExternalUrl, HostCall, HostError, PageBoot, PixelRect, RecordingHost, TabId,
     TabKind, TabSpec,
 };
 use helmsmith_desktop_app::accessors::AgentsOf;
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::shell::{Shell, ShellOptions};
+use helmsmith_desktop_app::app::shell_state::{ConnectionInfoSource, ShellState};
+use helmsmith_desktop_app::app::tabs::SharedHost;
+use helmsmith_desktop_app::app::view_models::{StatusKind, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED};
+use helmsmith_desktop_app::app::views::agents::agent_row_id;
+use helmsmith_desktop_app::app::views::center::CENTER_PANEL_ID;
+use helmsmith_desktop_app::app::views::center::{CHAT_NOTICE_ID, EMPTY_HINT_ID, TABS_AREA_ID};
+use helmsmith_desktop_app::app::views::settings::THEME_OPTIONS_ID;
+use helmsmith_desktop_app::app::views::tab_strip::{
+    close_button_id, tab_id, tab_title_id, TAB_MAX_WIDTH, TOGGLE_AGENTS_ID,
+};
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::daemon::DaemonToken;
 use helmsmith_protocol::event::{Event, EventKind};

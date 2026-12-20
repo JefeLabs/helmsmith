@@ -17,10 +17,10 @@ use common::tools::{github_status, FakeTools};
 use common::ui::open_shell_options;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, TestAppContext};
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::plugins_elements::tool_button_id;
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell_state::Clock;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::plugins_elements::tool_button_id;
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell_state::Clock;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_test_support::log_capture;
 

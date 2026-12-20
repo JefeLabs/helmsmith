@@ -35,35 +35,37 @@ use gpui_kit::{
     px, AppContext as _, Bounds, ElementId, Entity, InputEvent as _, Modifiers, MouseButton,
     MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext, WindowHandle,
 };
-use helmsmith_app::actions_vm::SELECTION_FULL_TEXT;
-use helmsmith_app::layout_store::BottomPaneLayout;
-use helmsmith_app::link::LinkError;
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::operations::{OperationsAction, OperationsRead};
-use helmsmith_app::plugins_elements::tool_button_id;
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::Shell;
-use helmsmith_app::shell_state::{SelectedRecord, ShellServices, ShellState};
-use helmsmith_app::views::action_start::ACTION_NOTICE_ID;
-use helmsmith_app::views::alerts::alert_mute_id;
-use helmsmith_app::views::call_sheet::{CALL_CANCEL_ID, CALL_ON_ID, CALL_SHEET_ID, CALL_START_ID};
-use helmsmith_app::views::filter_bar::{filter_chip_id, filter_item_id};
-use helmsmith_app::views::operation_buttons::{
+use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
+use helmsmith_desktop_app::app::actions_vm::SELECTION_FULL_TEXT;
+use helmsmith_desktop_app::app::layout_store::BottomPaneLayout;
+use helmsmith_desktop_app::app::link::LinkError;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::operations::{OperationsAction, OperationsRead};
+use helmsmith_desktop_app::app::plugins_elements::tool_button_id;
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell::Shell;
+use helmsmith_desktop_app::app::shell_state::{SelectedRecord, ShellServices, ShellState};
+use helmsmith_desktop_app::app::views::action_start::ACTION_NOTICE_ID;
+use helmsmith_desktop_app::app::views::alerts::alert_mute_id;
+use helmsmith_desktop_app::app::views::call_sheet::{
+    CALL_CANCEL_ID, CALL_ON_ID, CALL_SHEET_ID, CALL_START_ID,
+};
+use helmsmith_desktop_app::app::views::filter_bar::{filter_chip_id, filter_item_id};
+use helmsmith_desktop_app::app::views::operation_buttons::{
     more_operation_entry_id, more_operations_id, operation_button_id, Place,
 };
-use helmsmith_app::views::operation_sheet::{
+use helmsmith_desktop_app::app::views::operation_sheet::{
     OPERATION_SHEET_ID, OPERATION_SHEET_TITLE_ID, OP_APPLIES_TO_ID,
 };
-use helmsmith_app::views::rail::RAIL_ALERTS_ID;
-use helmsmith_app::views::record_pane::{
+use helmsmith_desktop_app::app::views::rail::RAIL_ALERTS_ID;
+use helmsmith_desktop_app::app::views::record_pane::{
     record_action_id, RECORD_OPERATIONS_ID, RECORD_PLUGIN_ACTIONS_ID,
 };
-use helmsmith_app::views::tool_table::{mark_id, MarkOutcome};
-use helmsmith_app::views::tool_view::{
+use helmsmith_desktop_app::app::views::tool_table::{mark_id, MarkOutcome};
+use helmsmith_desktop_app::app::views::tool_view::{
     selection_action_id, tool_action_id, ToolView, NEW_OPERATION_ID, SAVE_AS_MONITOR_ID,
     TOOL_ACTIONS_ID, TOOL_SELECTION_CLEAR_ID, TOOL_SELECTION_COUNT_ID, TOOL_SELECTION_ID,
 };
-use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::monitor::{Alert, Monitor, MonitorKind};
 use helmsmith_protocol::plugin::{PluginStatus, ResourceItem};

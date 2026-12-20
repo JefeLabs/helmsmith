@@ -23,11 +23,11 @@ use common::remote::local_daemon;
 use common::ui::{allow_link_threads, open_shell_options};
 use common::{daemon_bin, fake_claude, TestHome};
 use gpui_kit::TestAppContext;
-use helmsmith_app::link::ConnectReads;
-use helmsmith_app::link::{DaemonLink, LinkConfig};
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_client::{Client, SpawnOptions};
+use helmsmith_desktop_app::app::link::ConnectReads;
+use helmsmith_desktop_app::app::link::{DaemonLink, LinkConfig};
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
 use helmsmith_desktop_app::{ShellOptions, FEATURES};
 use tokio::sync::mpsc::Receiver;
 
@@ -285,7 +285,10 @@ async fn a_failed_programs_read_sends_them_unknown_and_a_tick_reads_them() {
 /// Whether the link of a shell opened with `features` on a config with no
 /// reads (its daemon missing: it never connects) reads what the features
 /// give.
-fn shell_link_reads(cx: &mut TestAppContext, features: helmsmith_app::app_root::Features) -> bool {
+fn shell_link_reads(
+    cx: &mut TestAppContext,
+    features: helmsmith_desktop_app::app::app_root::Features,
+) -> bool {
     let home = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch home: {e}"));
     let missing = home.path().join("bin").join("smithagentsd");
     let mut cfg = LinkConfig::new(
@@ -315,7 +318,7 @@ fn shell_link_reads(cx: &mut TestAppContext, features: helmsmith_app::app_root::
 fn a_shell_gives_its_link_the_features_reads_when_its_config_has_none(cx: &mut TestAppContext) {
     allow_link_threads(cx);
     assert!(shell_link_reads(cx, FEATURES), "the app's features' reads");
-    let no_reads = helmsmith_app::app_root::Features {
+    let no_reads = helmsmith_desktop_app::app::app_root::Features {
         connect_reads: ConnectReads::default,
         ..FEATURES
     };

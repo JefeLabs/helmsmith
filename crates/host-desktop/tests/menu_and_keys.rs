@@ -16,18 +16,18 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     Action, App, AppContext as _, Entity, Keystroke, OwnedMenuItem, TestAppContext, WindowHandle,
 };
-use helmsmith_app::app_root::ShowWorkspaces;
-use helmsmith_app::layout_store::{saved_left_pane, LayoutStore};
-use helmsmith_app::model::{Action as ModelAction, Connection, ShellModel};
-use helmsmith_app::shell::{
+use helmsmith_center_host::{CenterTabHost, HostCall, RecordingHost};
+use helmsmith_desktop_app::app::app_root::ShowWorkspaces;
+use helmsmith_desktop_app::app::layout_store::{saved_left_pane, LayoutStore};
+use helmsmith_desktop_app::app::model::{Action as ModelAction, Connection, ShellModel};
+use helmsmith_desktop_app::app::shell::{
     app_menus, ActualTextSize, CloseActiveTab, LargerText, NextTab, PreviousTab, Quit,
     ShellOptions, SmallerText, ToggleAgentsPane, ToggleFeedbackPane, ToggleIntentsPane,
     ToggleSettingsPane,
 };
-use helmsmith_app::shell_state::ShellState;
-use helmsmith_app::tabs::SharedHost;
-use helmsmith_app::view_models::LeftPaneMode;
-use helmsmith_center_host::{CenterTabHost, HostCall, RecordingHost};
+use helmsmith_desktop_app::app::shell_state::ShellState;
+use helmsmith_desktop_app::app::tabs::SharedHost;
+use helmsmith_desktop_app::app::view_models::LeftPaneMode;
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::ids::AgentId;
 
@@ -292,8 +292,8 @@ fn cmd_w_closes_the_active_tab_and_ctrl_tab_cycles_with_wrap(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn quit_leaves_the_daemon_running(cx: &mut TestAppContext) {
-    use helmsmith_app::link::LinkConfig;
     use helmsmith_client::SpawnOptions;
+    use helmsmith_desktop_app::app::link::LinkConfig;
     use helmsmith_protocol::daemon::read_lockfile;
     use rustix::process::{test_kill_process, Pid};
     use std::time::{Duration, Instant};

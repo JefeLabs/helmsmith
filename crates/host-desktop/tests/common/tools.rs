@@ -13,8 +13,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use helmsmith_app::link::{IntentAnswer, LinkError, ToolCommands};
 use helmsmith_client::{ClientError, PluginItemsParams};
+use helmsmith_desktop_app::app::link::{IntentAnswer, LinkError, ToolCommands};
 use helmsmith_protocol::action::{
     ActionBatch, ActionInfo, ActionRun, AppliesToInfo, InputInfo, RunApproval, RunFilter,
     StartRunsRequest,

@@ -7,7 +7,7 @@ use chrono::Utc;
 use common::hosts::{pull_request_draft, ready_host};
 use common::intents::intent;
 use common::ui::agent;
-use helmsmith_app::pull_request_vm::{
+use helmsmith_desktop_app::app::pull_request_vm::{
     delivered_note, first_line_for, form_fields, form_first_line, open_request,
     pull_request_offered,
 };

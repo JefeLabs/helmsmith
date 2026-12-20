@@ -29,25 +29,29 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Bounds, ElementId, Entity, Pixels, Role, TestAppContext, WindowHandle,
 };
-use helmsmith_app::link::OperationCommands;
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::operation_form_vm::{
+use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
+use helmsmith_desktop_app::app::link::OperationCommands;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::operation_form_vm::{
     ceiling_text, RECORD_CAP_DEFAULT_HELP, RUN_CAP_DEFAULT_HELP,
 };
-use helmsmith_app::operations::OperationsAction;
-use helmsmith_app::operations_vm::{records_target, CalledOn};
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell_state::{ChromeState, PluginsState, ShellServices, ShellState};
-use helmsmith_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
-use helmsmith_app::views::alerts_watch::REREAD_GAP;
-use helmsmith_app::views::call_sheet::{self, CallRequest, CALL_START_ID};
-use helmsmith_app::views::rail::RailEntry;
-use helmsmith_app::views::settings::{
+use helmsmith_desktop_app::app::operations::OperationsAction;
+use helmsmith_desktop_app::app::operations_vm::{records_target, CalledOn};
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell_state::{
+    ChromeState, PluginsState, ShellServices, ShellState,
+};
+use helmsmith_desktop_app::app::view_models::{
+    SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
+};
+use helmsmith_desktop_app::app::views::alerts_watch::REREAD_GAP;
+use helmsmith_desktop_app::app::views::call_sheet::{self, CallRequest, CALL_START_ID};
+use helmsmith_desktop_app::app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::views::settings::{
     cap_default_item_id, CAPS_CEILING_ID, CAPS_ERROR_ID, CAPS_NOTE_ID, CAPS_TRY_AGAIN_ID,
     ISOLATION_GROUP_ID, OPERATION_CAPS_GROUP_ID, QUEUE_LIMIT_HELP_ID, RECORD_CAP_DEFAULT_HELP_ID,
     RECORD_CAP_DEFAULT_ID, RUN_CAP_DEFAULT_HELP_ID, RUN_CAP_DEFAULT_ID,
 };
-use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::prompt_operation::OperationScope;
 

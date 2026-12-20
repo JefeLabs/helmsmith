@@ -23,16 +23,16 @@ use common::operations::{automatic, call, loaded};
 use common::tools::github_status;
 use common::ui::{agent, open_shell_options};
 use gpui_kit::{Entity, Subscription, TestAppContext};
-use helmsmith_app::action_runs::ActionRunsAction;
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::monitors::MonitorsAction;
-use helmsmith_app::operations::OperationsAction;
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::ShellOptions;
-use helmsmith_app::shell_state::{
+use helmsmith_desktop_app::accessors::*;
+use helmsmith_desktop_app::app::action_runs::ActionRunsAction;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::monitors::MonitorsAction;
+use helmsmith_desktop_app::app::operations::OperationsAction;
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell::ShellOptions;
+use helmsmith_desktop_app::app::shell_state::{
     HostsEvent, ShellDispatcher, ShellServices, ShellState, WorkspaceAgentsEvent,
 };
-use helmsmith_desktop_app::accessors::*;
 use helmsmith_protocol::agent::{Agent, Role};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::intent::{Intent, IntentState, Phase};

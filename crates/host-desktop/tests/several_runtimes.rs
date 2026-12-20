@@ -41,25 +41,27 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Background, ElementId, Entity, Role, TestAppContext, WindowHandle,
 };
-use helmsmith_app::app_root::AppRoot;
-use helmsmith_app::app_state::AppStateStore;
-use helmsmith_app::check_vm::ONE_OPERATION_TEXT;
-use helmsmith_app::install_vm::NOT_FOLLOWED_RUNTIME_TEXT;
-use helmsmith_app::link::AssignError;
-use helmsmith_app::model::Action;
-use helmsmith_app::theme_adapter::{region_token_paint, Region};
-use helmsmith_app::view_models::DotFill;
-use helmsmith_app::view_models::LeftPaneMode;
-use helmsmith_app::views::agents::agent_row_id;
-use helmsmith_app::views::intents::{intent_card_id, QUEUED_REASON_ID};
-use helmsmith_app::views::rail::RailEntry;
-use helmsmith_app::views::settings::{
+use helmsmith_center_host::{HostCall, RecordingHost};
+use helmsmith_desktop_app::accessors::SignInsOf;
+use helmsmith_desktop_app::app::app_root::AppRoot;
+use helmsmith_desktop_app::app::app_state::AppStateStore;
+use helmsmith_desktop_app::app::check_vm::ONE_OPERATION_TEXT;
+use helmsmith_desktop_app::app::install_vm::NOT_FOLLOWED_RUNTIME_TEXT;
+use helmsmith_desktop_app::app::link::AssignError;
+use helmsmith_desktop_app::app::model::Action;
+use helmsmith_desktop_app::app::theme_adapter::{region_token_paint, Region};
+use helmsmith_desktop_app::app::view_models::DotFill;
+use helmsmith_desktop_app::app::view_models::LeftPaneMode;
+use helmsmith_desktop_app::app::views::agents::agent_row_id;
+use helmsmith_desktop_app::app::views::intents::{intent_card_id, QUEUED_REASON_ID};
+use helmsmith_desktop_app::app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::views::settings::{
     ASSIGN_ERROR_ID, ASSIGN_FORM_ID, ASSIGN_HALF_DONE_ID, ASSIGN_SAVE_ID,
 };
-use helmsmith_app::views::sign_ins::assign_open_id;
-use helmsmith_app::views::status_bar::STATUS_BAR_ID;
-use helmsmith_app::views::status_dot::dot_look_id;
-use helmsmith_app::views::workspaces::{
+use helmsmith_desktop_app::app::views::sign_ins::assign_open_id;
+use helmsmith_desktop_app::app::views::status_bar::STATUS_BAR_ID;
+use helmsmith_desktop_app::app::views::status_dot::dot_look_id;
+use helmsmith_desktop_app::app::views::workspaces::{
     check_line_id, runtime_choice_id, runtime_menu_id, runtime_row_id, step_row_id,
     workspace_choice_id, workspace_menu_id, workspace_open_id, PageEvent, ADD_RUNTIME_ID,
     ADD_RUNTIME_ITEM_ID, BACK_ID, CANCEL_FORM_ID, CARD_ID, CARD_MARKER_ID, CARD_RUNTIME_ID,
@@ -74,17 +76,15 @@ use helmsmith_app::views::workspaces::{
     SSH_FIELDS_ID, SSH_FIELDS_REASON_ID, SSH_PORT_INPUT_ID, STEPS_ID, STEPS_TITLE_ID, WHERE_ID,
     WHERE_LOCAL_ID, WHERE_LOCAL_REASON_ID, WHERE_SSH_ID,
 };
-use helmsmith_app::views::workspaces::{runtime_choice_dot_id, CARD_DOT_ID};
-use helmsmith_app::workspace_vm::{
+use helmsmith_desktop_app::app::views::workspaces::{runtime_choice_dot_id, CARD_DOT_ID};
+use helmsmith_desktop_app::app::workspace_vm::{
     card_choices, daemon_version_text, remove_folders_text, workspace_rows, LAST_RUNTIME_TEXT,
     SHOW_ANOTHER_FIRST,
 };
-use helmsmith_app::workspaces::{
+use helmsmith_desktop_app::app::workspaces::{
     workspace_folder, Place, RuntimeId, RuntimeRef, RuntimeShape, SignInFolders, SshRuntime,
     WorkspaceId, LIST_READ_ONLY_TEXT, MORE_RUNTIMES_UNREADABLE_TEXT,
 };
-use helmsmith_center_host::{HostCall, RecordingHost};
-use helmsmith_desktop_app::accessors::SignInsOf;
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
 use helmsmith_protocol::intent::{IntentState, Phase};

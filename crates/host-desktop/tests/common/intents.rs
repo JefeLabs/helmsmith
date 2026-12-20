@@ -14,10 +14,10 @@ use futures::FutureExt as _;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{TestAppContext, WindowHandle};
-use helmsmith_app::link::{IntentAnswer, IntentCommands, LinkError};
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell_state::Clock;
-use helmsmith_app::views::intents::also_works_in_item_id;
+use helmsmith_desktop_app::app::link::{IntentAnswer, IntentCommands, LinkError};
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::shell_state::Clock;
+use helmsmith_desktop_app::app::views::intents::also_works_in_item_id;
 
 use super::steps::with_window;
 use helmsmith_client::ClientError;

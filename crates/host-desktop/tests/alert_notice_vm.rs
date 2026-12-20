@@ -8,7 +8,7 @@
 mod common;
 
 use common::monitors::{alert, monitor};
-use helmsmith_app::alert_notice_vm::{
+use helmsmith_desktop_app::app::alert_notice_vm::{
     notice_of, os_notices, status_line, MAX_OS_NOTICES, MORE_TITLE, OS_NOTICE_BODY_CHARS,
 };
 use helmsmith_protocol::monitor::{Alert, AlertLevel, AlertRecord, Monitor};

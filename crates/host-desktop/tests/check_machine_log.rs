@@ -18,11 +18,11 @@ use common::remote::{scripted_config, Asked, ScriptedRemote};
 use common::root::{offline_shells, scripted_remote};
 use common::ui::allow_link_threads;
 use gpui_kit::TestAppContext;
-use helmsmith_app::views::workspaces::{
+use helmsmith_desktop_app::app::views::workspaces::{
     check_line_id, CHECK_AGAIN_ID, CHECK_BUTTON_ID, CHECK_RUNNING_ID, DESTINATION_INPUT_ID,
     HOME_INPUT_ID, NEW_WORKSPACE_ID, RUNTIME_NAME_INPUT_ID, WHERE_SSH_ID,
 };
-use helmsmith_app::workspaces::WorkspaceId;
+use helmsmith_desktop_app::app::workspaces::WorkspaceId;
 use helmsmith_runtime_ssh::{DaemonFound, RemoteError};
 use helmsmith_test_support::{log_capture, machine_check};
 use serde_json::json;

@@ -27,14 +27,16 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     px, AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext, WindowHandle,
 };
-use helmsmith_app::layout_store::BottomPaneLayout;
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell_state::{ShellServices, ShellState};
-use helmsmith_app::views::alerts::{alert_mute_id, alert_row_id};
-use helmsmith_app::views::call_sheet::{CALL_ON_ID, CALL_SHEET_ID};
-use helmsmith_app::views::operation_buttons::{more_operations_id, operation_button_id, Place};
-use helmsmith_app::views::rail::RAIL_ALERTS_ID;
+use helmsmith_desktop_app::app::layout_store::BottomPaneLayout;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell_state::{ShellServices, ShellState};
+use helmsmith_desktop_app::app::views::alerts::{alert_mute_id, alert_row_id};
+use helmsmith_desktop_app::app::views::call_sheet::{CALL_ON_ID, CALL_SHEET_ID};
+use helmsmith_desktop_app::app::views::operation_buttons::{
+    more_operations_id, operation_button_id, Place,
+};
+use helmsmith_desktop_app::app::views::rail::RAIL_ALERTS_ID;
 use helmsmith_protocol::monitor::MonitorKind;
 use helmsmith_protocol::prompt_operation::{CallTarget, OperationScope, PromptOperation};
 

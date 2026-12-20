@@ -11,7 +11,7 @@ mod common;
 
 use common::tools::github_status;
 use common::vocabulary::host_vocabulary;
-use helmsmith_app::fields_vm::{
+use helmsmith_desktop_app::app::fields_vm::{
     add_field_form, entry_rows, field_rows, fields_context, fields_title, not_rebuilt_text,
     replaces_text, saved_text, status_field, value_rows, values_caption, CategoryCell, EntryId,
     FieldRowVm, FieldsDraft, RoleCell, ADDED_MARK, ADD_BUTTON_LABEL, ADD_CAPTION, ADD_KEY,
@@ -19,8 +19,8 @@ use helmsmith_app::fields_vm::{
     KEY_TAKEN_TEXT, LABEL_LONG_TEXT, LABEL_REQUIRED_TEXT, ROLE_TAKEN_TEXT, ROLE_TYPE_TEXT,
     TYPE_REQUIRED_TEXT,
 };
-use helmsmith_app::form_vm::{FieldKind, FormField};
-use helmsmith_app::tools_vm::MAX_SHOWN_LABEL_CHARS;
+use helmsmith_desktop_app::app::form_vm::{FieldKind, FormField};
+use helmsmith_desktop_app::app::tools_vm::MAX_SHOWN_LABEL_CHARS;
 use helmsmith_protocol::overrides::VocabularyOverrides;
 use helmsmith_protocol::plugin::FieldInfo;
 use serde_json::json;
@@ -389,7 +389,7 @@ fn an_add_with_no_label_or_no_type_is_refused_by_the_draft_itself() {
     let vocabulary = host_vocabulary();
     let mut draft = FieldsDraft::new(VocabularyOverrides::default());
     let shown = field_rows(&issue_fields(), "issue", &draft, &vocabulary);
-    let said = |p: &[helmsmith_app::form_vm::Problem]| {
+    let said = |p: &[helmsmith_desktop_app::app::form_vm::Problem]| {
         p.iter()
             .map(|p| (p.key.clone(), p.text.clone()))
             .collect::<Vec<_>>()

@@ -13,11 +13,11 @@ use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use gpui_kit::App;
-use helmsmith_app::link::{LinkError, MonitorCommands};
-use helmsmith_app::model::Action;
-use helmsmith_app::monitors::{MonitorsAction, MonitorsModel};
-use helmsmith_app::notifier::{Notifier, OsNotice};
 use helmsmith_client::ClientError;
+use helmsmith_desktop_app::app::link::{LinkError, MonitorCommands};
+use helmsmith_desktop_app::app::model::Action;
+use helmsmith_desktop_app::app::monitors::{MonitorsAction, MonitorsModel};
+use helmsmith_desktop_app::app::notifier::{Notifier, OsNotice};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::AlertId;
 use helmsmith_protocol::monitor::{

@@ -9,7 +9,9 @@ mod common;
 
 use common::ui::open_shell_options;
 use gpui_kit::TestAppContext;
-use helmsmith_app::shell::{ShellOptions, ALERTS_WATCH, HOSTS_WATCH, OPERATIONS_WATCH, RUNS_WATCH};
+use helmsmith_desktop_app::app::shell::{
+    ShellOptions, ALERTS_WATCH, HOSTS_WATCH, OPERATIONS_WATCH, RUNS_WATCH,
+};
 
 #[gpui_kit::test]
 fn the_watches_are_made_and_told_the_news_in_today_s_order(cx: &mut TestAppContext) {

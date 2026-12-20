@@ -22,9 +22,9 @@ use common::intents::{intent, FakeIntents};
 use common::sandbox_part::{click, dispatch, open_with, secrets_of, type_into, Setup};
 use common::sandboxes::{sandbox_default, tool_status, with_tools};
 use gpui_kit::TestAppContext;
-use helmsmith_app::model::Action;
-use helmsmith_app::sandbox_vm::{HeaderChoice, WayChoice};
-use helmsmith_app::views::settings::{
+use helmsmith_desktop_app::app::model::Action;
+use helmsmith_desktop_app::app::sandbox_vm::{HeaderChoice, WayChoice};
+use helmsmith_desktop_app::app::views::settings::{
     box_policy_option_id, box_tool_id, edit_route_id, header_option_id, sandbox_option_id,
     tool_check_id, way_option_id, ROUTE_HEADER_NAME_ID, ROUTE_HOSTS_ID, ROUTE_SAVE_ID,
 };

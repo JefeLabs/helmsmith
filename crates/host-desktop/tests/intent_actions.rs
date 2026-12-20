@@ -23,21 +23,23 @@ use gpui_kit::test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     px, AppContext as _, ElementId, Entity, Focusable as _, Role, TestAppContext, WindowHandle,
 };
-use helmsmith_app::intent_vm::start_error_text;
-use helmsmith_app::model::{Action, ShellModel};
-use helmsmith_app::secrets_vm::OPEN_SECRETS_LABEL;
-use helmsmith_app::shell::{Shell, INTENTS_PANEL, SETTINGS_PANEL};
-use helmsmith_app::shell_state::{RightView, ShellState};
-use helmsmith_app::view_models::SettingsSection;
-use helmsmith_app::views::feedback::idea_actions::{IMPLEMENT_ID, OPEN_PR_ID, PR_URL_ID};
-use helmsmith_app::views::intents::{
+use helmsmith_desktop_app::app::intent_vm::start_error_text;
+use helmsmith_desktop_app::app::model::{Action, ShellModel};
+use helmsmith_desktop_app::app::secrets_vm::OPEN_SECRETS_LABEL;
+use helmsmith_desktop_app::app::shell::{Shell, INTENTS_PANEL, SETTINGS_PANEL};
+use helmsmith_desktop_app::app::shell_state::{RightView, ShellState};
+use helmsmith_desktop_app::app::view_models::SettingsSection;
+use helmsmith_desktop_app::app::views::feedback::idea_actions::{
+    IMPLEMENT_ID, OPEN_PR_ID, PR_URL_ID,
+};
+use helmsmith_desktop_app::app::views::intents::{
     intent_card_id, intent_program_item_id, item_confirm_id, Busy, IntentsPane, Screen,
     DETAIL_BACK_ID, DETAIL_STATE_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID, INTENT_ERROR_ID,
     INTENT_PROGRAM_ID, OPEN_CHAT_ID, QUEUED_REASON_ID, RESOLVE_CANCEL_ID, RESOLVE_CONFIRM_ID,
     RESOLVE_DESCRIPTION, RESOLVE_DESCRIPTION_ID, RESOLVE_ID, RESOLVE_TITLE_ID, SEND_ID,
     START_ERROR_ID, START_ERROR_SECRETS_ID,
 };
-use helmsmith_app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::views::rail::RailEntry;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, AgentProgram, Repo, SourceControl};
 use helmsmith_protocol::ids::IntentId;

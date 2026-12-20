@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use helmsmith_app::link::{LinkError, VocabularyCommands, VocabularySaved};
+use helmsmith_desktop_app::app::link::{LinkError, VocabularyCommands, VocabularySaved};
 use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
 use helmsmith_protocol::plugin::{RoleInfo, ShapeInfo, Vocabulary};
 

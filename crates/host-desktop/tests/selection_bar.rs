@@ -31,22 +31,22 @@ use gpui_kit::{
     AppContext as _, ElementId, Entity, Focusable as _, InputEvent as _, Modifiers, MouseButton,
     MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext, WindowHandle,
 };
-use helmsmith_app::action_runs::ActionRunsAction;
-use helmsmith_app::actions_vm::SELECTION_FULL_TEXT;
-use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::plugins_elements::tool_button_id;
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::Shell;
-use helmsmith_app::shell_state::{Clock, RightView, ShellState};
-use helmsmith_app::views::action_runs_watch::run_notice_id;
-use helmsmith_app::views::action_start::{
+use helmsmith_desktop_app::app::action_runs::ActionRunsAction;
+use helmsmith_desktop_app::app::actions_vm::SELECTION_FULL_TEXT;
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::plugins_elements::tool_button_id;
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::shell::Shell;
+use helmsmith_desktop_app::app::shell_state::{Clock, RightView, ShellState};
+use helmsmith_desktop_app::app::views::action_runs_watch::run_notice_id;
+use helmsmith_desktop_app::app::views::action_start::{
     ACTION_FORM_CANCEL_ID, ACTION_FORM_ID, ACTION_FORM_SUBMIT_ID, ACTION_FORM_SUBTITLE_ID,
     ACTION_NOTICE_ID, LOCAL_QUESTION_CANCEL_ID, LOCAL_QUESTION_RUN_ID, LOCAL_QUESTION_TEXT_ID,
 };
-use helmsmith_app::views::filter_bar::{filter_chip_id, filter_item_id};
-use helmsmith_app::views::run_sheet::{RUN_SHEET_ID, RUN_SHEET_TITLE_ID};
-use helmsmith_app::views::tool_table::{disclosure_id, mark_id};
-use helmsmith_app::views::tool_view::{
+use helmsmith_desktop_app::app::views::filter_bar::{filter_chip_id, filter_item_id};
+use helmsmith_desktop_app::app::views::run_sheet::{RUN_SHEET_ID, RUN_SHEET_TITLE_ID};
+use helmsmith_desktop_app::app::views::tool_table::{disclosure_id, mark_id};
+use helmsmith_desktop_app::app::views::tool_view::{
     selection_action_id, tool_action_id, ToolView, TOOL_ACTIONS_ID, TOOL_SELECTION_CLEAR_ID,
     TOOL_SELECTION_COUNT_ID, TOOL_SELECTION_ID,
 };

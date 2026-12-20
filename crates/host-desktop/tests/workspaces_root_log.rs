@@ -21,14 +21,14 @@ use common::root::{no_remote, offline_shells, open_root_sized, recording_engine}
 use gpui_kit::base::Root;
 use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, ElementId, Entity, MouseButton, TestAppContext, WindowHandle};
-use helmsmith_app::app_root::{AppRoot, AppRootOptions};
-use helmsmith_app::views::workspaces::{
+use helmsmith_desktop_app::app::app_root::{AppRoot, AppRootOptions};
+use helmsmith_desktop_app::app::views::workspaces::{
     runtime_menu_id, workspace_menu_id, workspace_open_id, CREATE_ID, DAEMON_QUESTION_CANCEL_ID,
     DESTINATION_INPUT_ID, FORM_ID, HOME_INPUT_ID, NAME_INPUT_ID, NEW_WORKSPACE_ID,
     RUNTIME_NAME_INPUT_ID, SAVE_ID, WHERE_SSH_ID,
 };
-use helmsmith_app::workspace_vm::{EDIT_LABEL, RENAME_LABEL};
-use helmsmith_app::workspaces::{WorkspaceId, WORKSPACES_FILE};
+use helmsmith_desktop_app::app::workspace_vm::{EDIT_LABEL, RENAME_LABEL};
+use helmsmith_desktop_app::app::workspaces::{WorkspaceId, WORKSPACES_FILE};
 use serde_json::Value;
 
 /// What the owner types, each with a word no log line has otherwise.

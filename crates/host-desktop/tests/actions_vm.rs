@@ -6,8 +6,8 @@ mod common;
 
 use common::action_runs::{approved, proposed, running};
 use common::tools::{github_with_actions, needs_auth, with_state, work_status};
-use helmsmith_app::action_runs::{ActionRunsAction, ActionRunsModel};
-use helmsmith_app::actions_vm::{
+use helmsmith_desktop_app::app::action_runs::{ActionRunsAction, ActionRunsModel};
+use helmsmith_desktop_app::app::actions_vm::{
     button_label, form_subtitle, in_progress_text, is_remote, local_question, local_question_title,
     local_runs_text, open_runs, record_actions, records_text, selection_actions,
     selection_count_text, start_failed_title, start_request, started_text, toolbar_actions, Offer,

@@ -8,25 +8,27 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use common::feedback_submit::{outcome_with_intent, outcome_with_issue};
 use common::intents::{intent, FakeIntents};
-use helmsmith_app::feedback::draft::{Attachment, AttachmentId, AttachmentKind, Draft};
-use helmsmith_app::feedback::submit_vm::{
+use helmsmith_client::{ClientError, FeedbackFile};
+use helmsmith_desktop_app::app::feedback::draft::{
+    Attachment, AttachmentId, AttachmentKind, Draft,
+};
+use helmsmith_desktop_app::app::feedback::submit_vm::{
     asks_to_acknowledge, attachments_phrase, can_confirm, confirm_label, demo_help, failure_text,
     feedback_repos, first_send_failure, issue_reason, maybe_public_warning, not_recorded_text,
     public_warning, repo_line_text, result_text, send_failure, starting_repo, submit_error_text,
     summary, upload_problem, SendFailure, IDEA_START, KINDS,
 };
-use helmsmith_app::feedback::text::{
+use helmsmith_desktop_app::app::feedback::text::{
     DEMO_HELP, DEMO_MISSING_REASON, DRAFT_FULL_TEXT, GH_MISSING_REASON, GH_SIGNED_OUT_REASON,
     IDEA_DEMO_LABEL, IDEA_DIAGRAMS_LABEL, IDEA_EXPLAINER_LABEL, IDEA_LABEL, IDEA_NEEDS_PART,
     INTENT_MAYBE_PUBLIC_WARNING, INTENT_PUBLIC_WARNING, LINK_STOPPED_TEXT, MAYBE_PUBLIC_WARNING,
     NEEDS_SOURCE_CONTROL_TEXT, NOTHING_CREATED_TEXT, NO_REMOTE_REASON, PUBLIC_WARNING,
     REPO_GONE_TEXT, START_OVER_RISK_TEXT, START_OVER_TOOLTIP,
 };
-use helmsmith_app::link::LinkError;
-use helmsmith_app::view_models::{
+use helmsmith_desktop_app::app::link::LinkError;
+use helmsmith_desktop_app::app::view_models::{
     DAEMON_UNREACHABLE_TEXT, FILE_UNREADABLE_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
 };
-use helmsmith_client::{ClientError, FeedbackFile};
 use helmsmith_protocol::agent::{Repo, SourceControl};
 use helmsmith_protocol::feedback::{
     AttachmentKind as WireKind, CommandReadiness, FeedbackAttachment, FeedbackBox, FeedbackFailure,
@@ -917,7 +919,7 @@ fn the_fixed_sentences_of_this_round() {
     // (A send while another is under way cannot be started from the
     // screen, whose buttons wait: only its sentence is checked.)
     assert_eq!(
-        helmsmith_app::feedback::text::SUBMIT_BUSY_TEXT,
+        helmsmith_desktop_app::app::feedback::text::SUBMIT_BUSY_TEXT,
         "A submission is already under way."
     );
     assert_eq!(LINK_STOPPED_TEXT, "The daemon link has stopped");

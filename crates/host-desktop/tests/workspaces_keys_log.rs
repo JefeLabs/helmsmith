@@ -11,7 +11,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use helmsmith_app::workspaces::{
+use helmsmith_desktop_app::app::workspaces::{
     save_for_switch, WorkspaceId, WorkspacesStore, LIST_SET_ASIDE_TEXT, WORKSPACES_FILE,
 };
 use serde_json::{json, Value};

@@ -2,10 +2,10 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use helmsmith_app::app_state::{AppState, AppStateKey, AppStateStore};
-use helmsmith_app::view_models::SettingsSection;
-use helmsmith_app::views::rail::RailEntry;
-use helmsmith_app::workspaces::{RuntimeId, WorkspaceId};
+use helmsmith_desktop_app::app::app_state::{AppState, AppStateKey, AppStateStore};
+use helmsmith_desktop_app::app::view_models::SettingsSection;
+use helmsmith_desktop_app::app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::workspaces::{RuntimeId, WorkspaceId};
 use helmsmith_protocol::ids::{AgentId, RepoId};
 use serde_json::{json, Value};
 

@@ -10,8 +10,8 @@ use std::collections::VecDeque;
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use helmsmith_app::link::{FeedbackCommands, IntentAnswer, LinkError};
 use helmsmith_client::FeedbackFile;
+use helmsmith_desktop_app::app::link::{FeedbackCommands, IntentAnswer, LinkError};
 use helmsmith_protocol::feedback::{
     CommandReadiness, FeedbackOrigin, FeedbackOutcome, FeedbackRequest, FeedbackSettings,
     FeedbackTarget, FeedbackTargets, IdeaPackage, SubmissionId,

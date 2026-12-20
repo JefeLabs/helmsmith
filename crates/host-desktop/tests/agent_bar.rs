@@ -24,30 +24,30 @@ use futures::FutureExt as _;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use helmsmith_app::agent_rows_vm::AgentMark;
-use helmsmith_app::deliver_vm::{
+use helmsmith_client::ClientError;
+use helmsmith_desktop_app::accessors::HostsOf;
+use helmsmith_desktop_app::app::agent_rows_vm::AgentMark;
+use helmsmith_desktop_app::app::deliver_vm::{
     DELIVERING_LABEL, DELIVER_FAILED, DELIVER_LABEL, UNCOMMITTED_TEXT,
 };
-use helmsmith_app::link::{AgentCommands, LinkError};
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::pull_request_vm::{
+use helmsmith_desktop_app::app::link::{AgentCommands, LinkError};
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::pull_request_vm::{
     form_first_line, OPEN_PULL_REQUEST_LABEL, PULL_REQUEST_FAILED,
 };
-use helmsmith_app::shell_state::ShellState;
-use helmsmith_app::view_models::{
+use helmsmith_desktop_app::app::shell_state::ShellState;
+use helmsmith_desktop_app::app::view_models::{
     StatusKind, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
 };
-use helmsmith_app::views::agent_bar::{
+use helmsmith_desktop_app::app::views::agent_bar::{
     agent_bar_mark_id, AGENT_BAR_ID, DELIVERED_LINE_ID, DELIVER_ID, OPEN_COMPARE_ID,
     OPEN_PULL_REQUEST_ID, UNCOMMITTED_LINE_ID,
 };
-use helmsmith_app::views::agents::NOTICE_ID;
-use helmsmith_app::views::chat_panel::{chat_content_id, chat_panel_id};
-use helmsmith_app::views::pull_request_form::{
+use helmsmith_desktop_app::app::views::agents::NOTICE_ID;
+use helmsmith_desktop_app::app::views::chat_panel::{chat_content_id, chat_panel_id};
+use helmsmith_desktop_app::app::views::pull_request_form::{
     PULL_REQUEST_CANCEL_ID, PULL_REQUEST_FIRST_LINE_ID, PULL_REQUEST_FORM_ID,
 };
-use helmsmith_client::ClientError;
-use helmsmith_desktop_app::accessors::HostsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, DeliverAnswer, Delivery, Isolation, Repo,

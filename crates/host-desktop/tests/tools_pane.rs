@@ -35,26 +35,26 @@ use gpui_kit::{
     point, px, AppContext as _, ElementId, Entity, EntityId, MouseButton, Pixels, Point, Role,
     TestAppContext, WindowHandle,
 };
-use helmsmith_app::app_state::AppStateStore;
-use helmsmith_app::layout_store::{
+use helmsmith_desktop_app::accessors::PluginsOf;
+use helmsmith_desktop_app::app::app_state::AppStateStore;
+use helmsmith_desktop_app::app::layout_store::{
     saved_bottom_pane, BottomPaneLayout, LayoutStore, DEFAULT_BOTTOM_PANE_HEIGHT,
     MIN_BOTTOM_PANE_HEIGHT, MIN_CENTER_HEIGHT,
 };
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::plugins_elements::tool_button_id;
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::secrets_vm::OPEN_SECRETS_LABEL;
-use helmsmith_app::shell::{Shell, LEFT_PANE_ID, SETTINGS_PANEL, TOOL_PANEL};
-use helmsmith_app::shell_state::{RightView, ShellState};
-use helmsmith_app::tools_vm::{plugin_state_text, waits_for_a_secret};
-use helmsmith_app::view_models::SettingsSection;
-use helmsmith_app::views::bottom_pane::{BOTTOM_PANE_ID, BOTTOM_PANE_RESIZE_ID};
-use helmsmith_app::views::rail::{RailEntry, RAIL_ID};
-use helmsmith_app::views::settings::SETTINGS_TITLE_ID;
-use helmsmith_app::views::tool_view::{
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::plugins_elements::tool_button_id;
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::secrets_vm::OPEN_SECRETS_LABEL;
+use helmsmith_desktop_app::app::shell::{Shell, LEFT_PANE_ID, SETTINGS_PANEL, TOOL_PANEL};
+use helmsmith_desktop_app::app::shell_state::{RightView, ShellState};
+use helmsmith_desktop_app::app::tools_vm::{plugin_state_text, waits_for_a_secret};
+use helmsmith_desktop_app::app::view_models::SettingsSection;
+use helmsmith_desktop_app::app::views::bottom_pane::{BOTTOM_PANE_ID, BOTTOM_PANE_RESIZE_ID};
+use helmsmith_desktop_app::app::views::rail::{RailEntry, RAIL_ID};
+use helmsmith_desktop_app::app::views::settings::SETTINGS_TITLE_ID;
+use helmsmith_desktop_app::app::views::tool_view::{
     TOOL_CLOSE_ID, TOOL_SECRETS_ID, TOOL_STATE_ID, TOOL_SYNC_ERROR_ID, TOOL_TITLE_ID, TOOL_VIEW_ID,
 };
-use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::plugin::{PluginState, PluginStatus, ToolInfo};

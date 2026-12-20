@@ -2,9 +2,9 @@
 
 use std::path::PathBuf;
 
-use helmsmith_app::app_root::Features;
-use helmsmith_app::tabs::PlaceholderHost;
-use helmsmith_app::AppConfig;
+use helmsmith_desktop_app::app::app_root::Features;
+use helmsmith_desktop_app::app::tabs::PlaceholderHost;
+use helmsmith_desktop_app::app::AppConfig;
 
 /// The daemon's executable. It sits next to this one: in a dev build both
 /// land in `target/<profile>/`. `cargo run -p helmsmith-desktop-app` does not build
@@ -42,10 +42,10 @@ fn main() {
     // The real screen capturer and file dialog: given here and nowhere
     // else, so no test's shell has them.
     let features = Features {
-        with_platform: helmsmith_app::feedback::state::with_platform,
+        with_platform: helmsmith_desktop_app::app::feedback::state::with_platform,
         ..helmsmith_desktop_app::FEATURES
     };
-    if let Err(e) = helmsmith_app::run(app, features, |_| Box::new(PlaceholderHost)) {
+    if let Err(e) = helmsmith_desktop_app::app::run(app, features, |_| Box::new(PlaceholderHost)) {
         eprintln!("smithagents: {e}");
         std::process::exit(1);
     }

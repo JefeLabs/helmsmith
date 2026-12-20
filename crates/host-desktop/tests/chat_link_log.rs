@@ -18,9 +18,9 @@ use std::time::Duration;
 
 use common::{daemon_bin, fake_claude, init_repo, TestHome};
 use futures::StreamExt as _;
-use helmsmith_app::link::{ChatCommands, DaemonLink, LinkConfig, LinkError};
-use helmsmith_app::model::{Action, Connection};
 use helmsmith_client::{Client, ReplyChunk, SpawnOptions};
+use helmsmith_desktop_app::app::link::{ChatCommands, DaemonLink, LinkConfig, LinkError};
+use helmsmith_desktop_app::app::model::{Action, Connection};
 use helmsmith_protocol::agent::{AddSourceControl, TurnMode};
 use helmsmith_protocol::daemon::read_lockfile;
 

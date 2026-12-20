@@ -22,14 +22,14 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     point, px, AppContext as _, Background, ElementId, Hsla, Pixels, Point, TestAppContext,
 };
-use helmsmith_app::app_state::AppStateStore;
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::ShellOptions;
-use helmsmith_app::theme_adapter::srgb_to_hsla;
-use helmsmith_app::view_models::LeftPaneMode;
-use helmsmith_app::views::agents::{agent_marker_id, agent_row_id, AGENT_LIST_ID};
-use helmsmith_app::workspaces::{RuntimeId, WorkspaceId};
 use helmsmith_desktop_app::accessors::AgentsOf;
+use helmsmith_desktop_app::app::app_state::AppStateStore;
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::shell::ShellOptions;
+use helmsmith_desktop_app::app::theme_adapter::srgb_to_hsla;
+use helmsmith_desktop_app::app::view_models::LeftPaneMode;
+use helmsmith_desktop_app::app::views::agents::{agent_marker_id, agent_row_id, AGENT_LIST_ID};
+use helmsmith_desktop_app::app::workspaces::{RuntimeId, WorkspaceId};
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_theme::regions::Part;

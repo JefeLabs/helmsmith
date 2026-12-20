@@ -12,13 +12,13 @@ use common::operations::{
     plugin_operation, plugins_with, plugins_with_github, shape_operation,
 };
 use common::tools::{github_status, github_tools};
-use helmsmith_app::operations_vm::{
+use helmsmith_desktop_app::app::operations_vm::{
     alert_operations, applies, applies_to_text, button_label, dataset_target, follow_up_operations,
     on_text, operation_name, outcome_text, placed, records_target, resource_operations, scope_text,
     CalledOn, MAX_BUTTONS, MORE_OPERATIONS_LABEL, NEW_OPERATION_LABEL,
 };
-use helmsmith_app::plugins_model::PluginsModel;
-use helmsmith_app::table_vm::{Fetch, TableModel};
+use helmsmith_desktop_app::app::plugins_model::PluginsModel;
+use helmsmith_desktop_app::app::table_vm::{Fetch, TableModel};
 use helmsmith_protocol::monitor::{Monitor, MonitorKind, MonitorTarget};
 use helmsmith_protocol::plugin::SortInfo;
 use helmsmith_protocol::prompt_operation::{

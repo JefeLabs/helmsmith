@@ -22,9 +22,9 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, ElementId, Entity, TestAppContext, VisualTestContext, WindowHandle,
 };
-use helmsmith_app::app_root::{AppRoot, AppRootOptions};
-use helmsmith_app::shell::ToggleAgentsPane;
-use helmsmith_app::views::title_bar::TITLE_TEXT_ID;
+use helmsmith_desktop_app::app::app_root::{AppRoot, AppRootOptions};
+use helmsmith_desktop_app::app::shell::ToggleAgentsPane;
+use helmsmith_desktop_app::app::views::title_bar::TITLE_TEXT_ID;
 
 /// What the guard logs when it gives the focus back to the page.
 const GUARD: &str = "the shell took the focus under the start page";

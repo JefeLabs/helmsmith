@@ -5,7 +5,7 @@
 mod common;
 
 use common::tools::{item, page};
-use helmsmith_app::form_vm::{
+use helmsmith_desktop_app::app::form_vm::{
     action_fields, empty_entry, form_values, record_choices, Choice, Entry, FieldKind, FormField,
     Problem, CHOICES_CUT_TEXT, RECORD_CHOICES_LIMIT,
 };

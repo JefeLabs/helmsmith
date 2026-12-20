@@ -29,23 +29,23 @@ use common::ui::{agent, allow_link_threads};
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle};
-use helmsmith_app::app_root::{AppRoot, ShellFactory};
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::persistence::{PersistenceWorker, QueuedFile};
-use helmsmith_app::view_models::DotFill;
-use helmsmith_app::views::agents::{agent_row_id, STATUS_DOT_ID};
-use helmsmith_app::views::rail::RailEntry;
-use helmsmith_app::views::status_dot::dot_look_id;
-use helmsmith_app::views::workspaces::{
+use helmsmith_desktop_app::app::app_root::{AppRoot, ShellFactory};
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::persistence::{PersistenceWorker, QueuedFile};
+use helmsmith_desktop_app::app::view_models::DotFill;
+use helmsmith_desktop_app::app::views::agents::{agent_row_id, STATUS_DOT_ID};
+use helmsmith_desktop_app::app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::views::status_dot::dot_look_id;
+use helmsmith_desktop_app::app::views::workspaces::{
     runtime_row_id, workspace_menu_id, PageEvent, ADD_RUNTIME_ID, DAEMON_QUESTION_CANCEL_ID,
     DAEMON_QUESTION_TITLE_ID, DESTINATION_INPUT_ID, FORM_ERROR_ID, FORM_ID, FORM_TITLE_ID,
     NAME_INPUT_ID, REMOVE_CONFIRM_ID, REMOVE_ERROR_ID, RUNTIME_NAME_INPUT_ID, SAVE_ID,
 };
-use helmsmith_app::workspaces::{
+use helmsmith_desktop_app::app::workspaces::{
     workspace_folder, Place, RuntimeId, RuntimeShape, SshRuntime, WorkspaceId, WorkspacesStore,
     LIST_READ_ONLY_TEXT, MORE_RUNTIMES_UNREADABLE_TEXT, WORKSPACES_FILE,
 };
-use helmsmith_app::AppPersistence;
+use helmsmith_desktop_app::app::AppPersistence;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_runtime_ssh::Destination;

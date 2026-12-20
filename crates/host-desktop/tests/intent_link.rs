@@ -18,16 +18,16 @@ use std::time::Duration;
 
 use chrono::Utc;
 use common::{daemon_bin, fake_claude, init_repo, TestHome};
-use helmsmith_app::intent_vm::{
+use helmsmith_client::SpawnOptions;
+use helmsmith_desktop_app::app::intent_vm::{
     answer_text, body_preview, intent_cards, intent_state_label, kind_label, section_vm,
     BodyPreview, IntentFilterChoice, SectionKind, SectionVm,
 };
-use helmsmith_app::link::AgentLinkCommands as _;
-use helmsmith_app::link::IntentLinkCommands as _;
-use helmsmith_app::link::{DaemonLink, LinkConfig};
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_client::SpawnOptions;
+use helmsmith_desktop_app::app::link::AgentLinkCommands as _;
+use helmsmith_desktop_app::app::link::IntentLinkCommands as _;
+use helmsmith_desktop_app::app::link::{DaemonLink, LinkConfig};
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
 use helmsmith_protocol::agent::AddSourceControl;
 use helmsmith_protocol::ids::IntentId;
 use helmsmith_protocol::intent::{

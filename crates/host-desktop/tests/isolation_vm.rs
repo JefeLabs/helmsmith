@@ -4,7 +4,7 @@ mod common;
 
 use common::programs::programs_status;
 use common::ui::agent;
-use helmsmith_app::isolation_vm::*;
+use helmsmith_desktop_app::app::isolation_vm::*;
 use helmsmith_protocol::agent::{Agent, Isolation};
 use helmsmith_protocol::intent::{AgentDefaults, ContainerSettings, IsolationSettings};
 use helmsmith_protocol::program::{

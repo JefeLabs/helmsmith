@@ -16,8 +16,8 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{div, AppContext as _, IntoElement as _, TestAppContext};
-use helmsmith_app::desktop_model::rail::AlertMark;
-use helmsmith_app::registry::{
+use helmsmith_desktop_app::app::desktop_model::rail::AlertMark;
+use helmsmith_desktop_app::app::registry::{
     ActionRoute, EventBatch, EventSubscriber, FeatureAction, FeatureId, FeatureRoutes, PaneId,
     RailEntry, Registry, SettingsEntry, SlotContext, SlotFiller, SlotId, Slots, ALERT_ACTIONS,
     ALERT_LINES, MONITOR_ACTIONS, MONITOR_LINES, RECORD_PANE_ACTIONS,

@@ -28,12 +28,12 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{px, AppContext as _, Bounds, ElementId, Entity, Pixels, Role, TestAppContext};
 use gpui_kit::{Background, WindowHandle};
-use helmsmith_app::app_state::AppStateStore;
-use helmsmith_app::layout_store::{saved_dock, LayoutStore};
-use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::plugins_elements::tool_button_id;
-use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::secrets_vm::{
+use helmsmith_desktop_app::app::app_state::AppStateStore;
+use helmsmith_desktop_app::app::layout_store::{saved_dock, LayoutStore};
+use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::plugins_elements::tool_button_id;
+use helmsmith_desktop_app::app::plugins_model::PluginsAction;
+use helmsmith_desktop_app::app::secrets_vm::{
     kept_sign_in_remove_text, origin_text, sign_in_line, RowTarget, AGENT_ENV_HELP, CHANGE_LABEL,
     CHECK_GOES_ON_TEXT, COMMAND_BY_HAND_NOTE, CONTAINER_GIT_CAPTION, CONTAINER_GIT_HELP,
     FIELD_NOTE, FILE_STOPS_AGENTS, FILE_UNUSABLE_TAIL, INHERITED_NOT_MASKED, NOT_SAID_YET_TEXT,
@@ -41,11 +41,13 @@ use helmsmith_app::secrets_vm::{
     REMOVE_COMMAND_TEXT, REMOVE_LABEL, REMOVE_SIGN_IN_TEXT, SECRETS_INTRO,
     VARIABLES_UNREADABLE_TEXT,
 };
-use helmsmith_app::shell::{Shell, SETTINGS_PANEL};
-use helmsmith_app::shell_state::ShellState;
-use helmsmith_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
-use helmsmith_app::views::rail::RailEntry;
-use helmsmith_app::views::settings::{
+use helmsmith_desktop_app::app::shell::{Shell, SETTINGS_PANEL};
+use helmsmith_desktop_app::app::shell_state::ShellState;
+use helmsmith_desktop_app::app::view_models::{
+    SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
+};
+use helmsmith_desktop_app::app::views::rail::RailEntry;
+use helmsmith_desktop_app::app::views::settings::{
     plugin_group_id, provider_line_id, secret_change_id, secret_git_line_id, secret_message_id,
     secret_origin_id, secret_remove_id, secret_row_error_id, secret_row_id, secret_state_id,
     secret_state_mark_id, secret_warning_id, secret_warning_mark_id, section_header_id, section_id,
@@ -61,7 +63,7 @@ use helmsmith_app::views::settings::{
     SECRET_REMOVE_TEXT_ID, SECRET_REMOVE_TITLE_ID, SECRET_SAVE_ID, SETTINGS_SCROLL_ID,
     UNUSED_LINE_ID,
 };
-use helmsmith_app::views::tool_view::TOOL_SECRETS_ID;
+use helmsmith_desktop_app::app::views::tool_view::TOOL_SECRETS_ID;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::secrets::{
     PointerInput, SecretOrigin, SecretState, SecretStatus, SecretsOverview,

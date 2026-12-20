@@ -14,7 +14,7 @@ use chrono::{DateTime, Utc};
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use helmsmith_app::link::{
+use helmsmith_desktop_app::app::link::{
     InstallAnswerFuture, InstallPlanAnswer, LinkError, ProgramAnswer, ProgramCommands,
 };
 use helmsmith_protocol::agent::{AgentProgram, Effort, TurnMode};

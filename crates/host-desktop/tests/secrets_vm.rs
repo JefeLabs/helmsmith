@@ -13,9 +13,9 @@ use common::secrets::{
     plugin_command, prov, unusable_overview, variable, warned_overview, DAEMON_WARNING,
     FILE_SENTENCE,
 };
-use helmsmith_app::link::LinkError;
-use helmsmith_app::secrets_vm::*;
 use helmsmith_client::ClientError;
+use helmsmith_desktop_app::app::link::LinkError;
+use helmsmith_desktop_app::app::secrets_vm::*;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::secrets::{
     FileState, PointerInput, SecretOrigin, SecretState, UnusedEntry,
