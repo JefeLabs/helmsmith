@@ -4016,6 +4016,7 @@ dependencies = [
  "helmsmith-capture",
  "helmsmith-center-host",
  "helmsmith-client",
+ "helmsmith-desktop",
  "helmsmith-desktop-model",
  "helmsmith-feedback-model",
  "helmsmith-intents-model",
@@ -4125,6 +4126,28 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "helmsmith-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-center-host",
+ "helmsmith-client",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+ "helmsmith-runtime-ssh",
+ "helmsmith-theme",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]

@@ -32,7 +32,7 @@ impl Global for WindowOverlays {}
 
 /// Registers `engine` for `window` so dialogs and menus opened inside that
 /// window acquire [`OcclusionGuard`]s automatically.
-pub(crate) fn register_window_engine(window: &Window, engine: &Engine, cx: &mut App) {
+pub fn register_window_engine(window: &Window, engine: &Engine, cx: &mut App) {
     let handle = window.window_handle();
     if !cx.has_global::<WindowOverlays>() {
         cx.set_global(WindowOverlays::default());
@@ -51,7 +51,7 @@ pub(crate) fn register_window_engine(window: &Window, engine: &Engine, cx: &mut 
 
 /// Unregisters `window_handle` when the root/window closes, releasing any
 /// remaining dialog or menu guards.
-pub(crate) fn unregister_window_engine(window_handle: AnyWindowHandle, cx: &mut App) {
+pub fn unregister_window_engine(window_handle: AnyWindowHandle, cx: &mut App) {
     if !cx.has_global::<WindowOverlays>() {
         return;
     }
@@ -69,7 +69,7 @@ fn engine_for(window: &Window, cx: &App) -> Option<Engine> {
 /// Keeps the window's `OverlayLayer::Dialog` guard in sync with
 /// `window.has_active_dialog(cx)` so Escape/backdrop dismissal or
 /// `close_dialog` always releases occlusion.
-pub(crate) fn sync_dialog_occlusion(window: &mut Window, cx: &mut App) {
+pub fn sync_dialog_occlusion(window: &mut Window, cx: &mut App) {
     let active = window.has_active_dialog(cx);
     let handle = window.window_handle();
     if !cx.has_global::<WindowOverlays>() {
@@ -88,7 +88,7 @@ pub(crate) fn sync_dialog_occlusion(window: &mut Window, cx: &mut App) {
 }
 
 /// Opens a modal [`Dialog`] while holding an [`OverlayLayer::Dialog`] occlusion guard.
-pub(crate) fn open_dialog<F>(window: &mut Window, cx: &mut App, build: F)
+pub fn open_dialog<F>(window: &mut Window, cx: &mut App, build: F)
 where
     F: Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
 {
@@ -106,7 +106,7 @@ where
 }
 
 /// Opens a modal [`AlertDialog`] while holding an [`OverlayLayer::Dialog`] occlusion guard.
-pub(crate) fn open_alert_dialog<F>(window: &mut Window, cx: &mut App, build: F)
+pub fn open_alert_dialog<F>(window: &mut Window, cx: &mut App, build: F)
 where
     F: Fn(AlertDialog, &mut Window, &mut App) -> AlertDialog + 'static,
 {
@@ -124,7 +124,7 @@ where
 }
 
 /// Updates the window's [`OverlayLayer::Menu`] occlusion guard for a dropdown menu.
-pub(crate) fn set_menu_occluded(open: bool, window: &Window, cx: &mut App) {
+pub fn set_menu_occluded(open: bool, window: &Window, cx: &mut App) {
     let handle = window.window_handle();
     if !cx.has_global::<WindowOverlays>() {
         return;
@@ -143,7 +143,7 @@ pub(crate) fn set_menu_occluded(open: bool, window: &Window, cx: &mut App) {
 
 /// Builds a dropdown menu on `trigger` that acquires [`OverlayLayer::Menu`]
 /// occlusion while open.
-pub(crate) fn dropdown_menu<T: DropdownMenu>(
+pub fn dropdown_menu<T: DropdownMenu>(
     trigger: T,
     f: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
 ) -> impl IntoElement {
@@ -154,7 +154,7 @@ pub(crate) fn dropdown_menu<T: DropdownMenu>(
 
 /// Builds an anchored dropdown menu on `trigger` that acquires
 /// [`OverlayLayer::Menu`] occlusion while open.
-pub(crate) fn dropdown_menu_with_anchor<T: DropdownMenu>(
+pub fn dropdown_menu_with_anchor<T: DropdownMenu>(
     trigger: T,
     anchor: impl Into<Anchor>,
     f: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
@@ -166,7 +166,7 @@ pub(crate) fn dropdown_menu_with_anchor<T: DropdownMenu>(
 
 /// Acquires an [`OverlayLayer::Menu`] occlusion guard for the lifetime of an
 /// open [`PopupMenu`] (such as a right-click context menu), releasing on dismiss.
-pub(crate) fn occlude_popup_menu(window: &Window, cx: &mut Context<PopupMenu>) {
+pub fn occlude_popup_menu(window: &Window, cx: &mut Context<PopupMenu>) {
     let Some(engine) = engine_for(window, cx) else {
         return;
     };

@@ -28,8 +28,8 @@ pub use crate::desktop_model::words::{
     OLDER_HINT, REPO_ADD_FAILED_TEXT,
 };
 
+use crate::desktop_model::link_types::{LinkError, LinkFailure};
 use crate::desktop_model::words::{repo_host_line, UNNAMED_AGENT_TEXT};
-use crate::link::{LinkError, LinkFailure};
 use crate::model::Connection;
 use crate::tabs::TabError;
 use crate::update::UpdateState;

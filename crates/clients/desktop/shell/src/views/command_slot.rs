@@ -12,7 +12,7 @@ use futures::channel::oneshot;
 use futures::future::{select, Either, LocalBoxFuture};
 use gpui_kit::{Context, Task, WeakEntity, Window};
 
-use crate::link::LinkError;
+use crate::desktop_model::link_types::LinkError;
 use crate::views::answered;
 
 /// Result of racing an in-flight daemon command against the shell's timeout

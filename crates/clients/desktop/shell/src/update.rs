@@ -1,10 +1,10 @@
 //! The update seam: what the update chip in the title bar talks to.
 //!
 //! [`Updater`] is the app's only view of updating itself, mirroring the
-//! [`AgentCommands`](crate::link::AgentCommands) seam: object-safe, futures
+//! `AgentCommands` seam: object-safe, futures
 //! that are `'static` and need not be `Send` (the shell awaits them on
 //! GPUI's foreground executor), so tests inject a fake through
-//! [`ShellOptions`](crate::shell::ShellOptions).
+//! `ShellOptions`.
 //!
 //! There is no real updater yet. A real one needs a release channel to ask
 //! for the newest version, an app bundle to replace, and signature

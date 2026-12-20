@@ -8,30 +8,23 @@
 //! on that engine. `host-desktop` stays a thin `main` that builds the
 //! [`AppConfig`], picks the engine and calls [`run`].
 
-pub mod app_lock;
 pub mod app_root;
 pub mod app_state;
-pub mod appearance;
 pub mod assets;
-pub mod dot_shapes;
-pub mod engine;
 pub mod feedback;
 pub mod layout_store;
 pub mod link;
-pub mod model;
-pub mod notifier;
 pub mod plugins_elements;
 pub mod registry;
-pub mod remote_runner;
-pub mod settings;
 pub mod shell;
 pub mod shell_state;
-pub mod tabs;
-pub mod theme_adapter;
 pub mod tool_icons;
-pub mod update;
-pub mod view_models;
 pub mod views;
+
+pub use helmsmith_desktop::{
+    app_lock, appearance, dot_shapes, engine, model, notifier, remote_runner, settings, tabs,
+    theme_adapter, update, view_models,
+};
 
 pub use helmsmith_agents_model::{
     agent_card_vm, agent_rows_vm, agent_tools_vm, chat_vm, working_copies_vm,

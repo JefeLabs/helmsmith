@@ -1,15 +1,13 @@
 //! One app process per app home may change the list of Workspaces.
 //!
 //! Every open, switch and create saves the whole list, so two app processes
-//! on one app home would each write over what the other added. [`run`]
+//! on one app home would each write over what the other added. `run`
 //! therefore takes `<app home>/app.lock` ([`AppLock::take`]) before the list
 //! is read, and holds it until the process ends. A second process on the
 //! same home still opens, reads and shows the list and switches Workspaces,
 //! but saves nothing to it
 //! ([`WorkspacesStore::read_only`](crate::workspaces::WorkspacesStore::read_only)).
 //! The daemon's own lock file is another one.
-//!
-//! [`run`]: crate::run
 
 use std::fs::{File, TryLockError};
 use std::io;
@@ -33,7 +31,7 @@ pub enum AppLock {
 
 /// What an [`AppLock`] is, without its file: what `run` tells the window's
 /// root once, as it builds it
-/// ([`AppRoot::lock_is`](crate::app_root::AppRoot::lock_is)). A root that
+/// (`AppRoot::lock_is`). A root that
 /// was never told holds no lock as far as it knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LockState {
@@ -102,7 +100,7 @@ impl AppLock {
     /// process holding it: this process holds no lock, and nothing tells
     /// whether another one works on the same app home. It still saves the
     /// list, as before there was a lock, but changes no daemon on another
-    /// machine ([`AppRoot::lock_is`](crate::app_root::AppRoot::lock_is)).
+    /// machine (`AppRoot::lock_is`).
     pub fn unavailable(&self) -> bool {
         matches!(self, Self::Unavailable)
     }

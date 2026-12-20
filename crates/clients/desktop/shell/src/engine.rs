@@ -2,7 +2,7 @@
 //! like [`crate::tabs`], so it is tested against a
 //! [`RecordingHost`](helmsmith_center_host::RecordingHost).
 //!
-//! The [`AppRoot`](crate::app_root::AppRoot) builds the [`Engine`] once,
+//! The window's root (`AppRoot`) builds the [`Engine`] once,
 //! attaches it to the window once and shuts it down once, when the window
 //! closes or the app quits. A shell reaches it through its own
 //! [`ShellTabs`], which the shell's [`TabManager`](crate::tabs::TabManager)

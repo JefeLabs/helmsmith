@@ -1,0 +1,37 @@
+[package]
+name = "helmsmith-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The desktop app's shell. It names no feature: no feature's model or
+# desktop crate is in its tree, only the desktop model, the theme, the
+# center's tab host, the client and the SSH provider.
+[dependencies]
+# Default features: `component` (gpui-component), `assets`, and `x11` (a no-op
+# on macOS). gpui-kit itself turns on the platform crate's `runtime_shaders`,
+# so no Xcode `metal` compiler is needed at build time.
+gpui-kit.workspace = true
+futures.workspace = true
+helmsmith-center-host.workspace = true
+helmsmith-client.workspace = true
+helmsmith-desktop-model.workspace = true
+helmsmith-protocol.workspace = true
+helmsmith-runtime-ssh.workspace = true
+helmsmith-theme.workspace = true
+# The window handle the center tab host attaches to (`engine`, `tabs`).
+raw-window-handle.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

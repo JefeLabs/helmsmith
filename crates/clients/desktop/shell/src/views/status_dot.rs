@@ -38,7 +38,7 @@ const REACH: f32 = 0.7;
 /// - Half: the ring above the box's centre and the filled outline below it;
 /// - Split: the filled outline but for its band, across the middle of its
 ///   height.
-pub(crate) fn status_dot(style: DotStyle, shape: RuntimeShape, size: f32, color: Hsla) -> Div {
+pub fn status_dot(style: DotStyle, shape: RuntimeShape, size: f32, color: Hsla) -> Div {
     let look = if shape == RuntimeShape::Circle {
         circle(style.fill, size, color)
     } else {

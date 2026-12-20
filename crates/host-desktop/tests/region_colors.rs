@@ -561,18 +561,36 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// The `src` folders whose views are read: the app's (with `shell.rs`)
+/// and the shell's.
+fn view_roots() -> [PathBuf; 2] {
+    let root = helmsmith_test_support::repo_root();
+    [
+        root.join("crates/app/src"),
+        root.join("crates/clients/desktop/shell/src"),
+    ]
+}
+
 #[test]
 fn views_read_colours_through_their_region() {
-    let src = helmsmith_test_support::repo_root().join("crates/app/src");
-    let mut files = rust_files(&src.join("views"));
-    files.push(src.join("shell.rs"));
+    // The app's views and the shell's, each named from its own `src`.
+    let roots = view_roots();
+    let mut files: Vec<(&PathBuf, PathBuf)> = Vec::new();
+    for src in &roots {
+        files.extend(
+            rust_files(&src.join("views"))
+                .into_iter()
+                .map(|path| (src, path)),
+        );
+    }
+    files.push((&roots[0], roots[0].join("shell.rs")));
     assert!(files.len() > 50, "the views are found: {}", files.len());
     let mut found = Vec::new();
     let mut outside = Vec::new();
-    for path in &files {
+    for (src, path) in &files {
         let text = std::fs::read_to_string(path).unwrap();
         let text = product_code(&text);
-        let file = path.strip_prefix(&src).unwrap().to_string_lossy();
+        let file = path.strip_prefix(src).unwrap().to_string_lossy();
         for token in REGION_TOKENS {
             assert!(!text.contains(token), "{file} names {token}");
         }
@@ -598,7 +616,12 @@ fn views_read_colours_through_their_region() {
     let named: Vec<&str> = OUTSIDE_REGIONS.iter().map(|(name, _)| *name).collect();
     assert_eq!(outside.len(), named.len(), "every file named is found");
     for (file, read, times, _) in READS_OUTSIDE_REGIONS {
-        let text = std::fs::read_to_string(src.join(file)).unwrap();
+        let path = roots
+            .iter()
+            .map(|src| src.join(file))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| panic!("{file} is found"));
+        let text = std::fs::read_to_string(path).unwrap();
         let count = reads_past_the_mapping(product_code(&text))
             .get(*read)
             .copied();

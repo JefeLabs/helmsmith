@@ -267,13 +267,13 @@ pub fn region_paint(native: Option<&NativeTheme>, region: Region, cx: &App) -> (
         })
 }
 
-/// Applies `state` to gpui-component's theme ([`apply_theme_state`]) and
+/// Applies `state` to gpui-component's theme (`apply_theme_state`) and
 /// returns the native theme the views must paint with
 /// ([`native_theme_for`]), its side panes' text quieted to `side_pane_text`.
 /// The toolkit's theme never takes that level: its colors come from the
 /// themes as they are. Only the shell state calls it, and it records the
 /// native theme in the same update, so the two copies never disagree.
-pub(crate) fn apply_framework_theme(
+pub fn apply_framework_theme(
     set: &ThemeSet,
     state: &ThemeState,
     side_pane_text: SidePaneText,

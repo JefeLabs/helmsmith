@@ -9,7 +9,7 @@ use gpui_kit::{
     App, ClickEvent, ImageCacheError, ImageSource, MouseButton, SharedString, SharedUri, Window,
 };
 
-use crate::intent_vm::body_link_opens;
+use crate::desktop_model::links::body_link_opens;
 
 /// A click on a link in model output (Markdown or HTML, text or linked
 /// image: the view hands every one here instead of opening it). It opens the
@@ -17,7 +17,7 @@ use crate::intent_vm::body_link_opens;
 /// itself opens on: a left or middle click, a keyboard click, a tap that is
 /// not a long press. Any other link does nothing; the log names its scheme
 /// only.
-pub(crate) fn open_body_link(url: &SharedString, event: &ClickEvent, _: &mut Window, cx: &mut App) {
+pub fn open_body_link(url: &SharedString, event: &ClickEvent, _: &mut Window, cx: &mut App) {
     if !opens_a_link(event) {
         return;
     }
@@ -34,7 +34,7 @@ pub(crate) fn open_body_link(url: &SharedString, event: &ClickEvent, _: &mut Win
 
 /// Whether `event` is a press a link opens on: a left or middle click, a
 /// keyboard click, a tap that is not a long press.
-pub(crate) fn opens_a_link(event: &ClickEvent) -> bool {
+pub fn opens_a_link(event: &ClickEvent) -> bool {
     match event {
         ClickEvent::Mouse(click) => {
             matches!(click.up.button, MouseButton::Left | MouseButton::Middle)
@@ -48,7 +48,7 @@ pub(crate) fn opens_a_link(event: &ClickEvent) -> bool {
 /// the image draws nothing. The Markdown view would otherwise fetch each
 /// image's URL (Markdown `![…](…)` and HTML `<img>` alike) through the app's
 /// HTTP client.
-pub(crate) fn no_image(_: &SharedUri) -> ImageSource {
+pub fn no_image(_: &SharedUri) -> ImageSource {
     ImageSource::Custom(Arc::new(|_, _| {
         Some(Err(ImageCacheError::Asset(
             "model output loads no images".into(),

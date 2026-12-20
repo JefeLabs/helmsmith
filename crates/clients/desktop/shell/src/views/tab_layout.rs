@@ -18,7 +18,7 @@ const SIZES_SLACK: Pixels = px(1.);
 
 /// A kind of tab the app can make again from what it saved: the keys of its table of builders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TabKind {
+pub enum TabKind {
     Chat,
 }
 
@@ -37,7 +37,7 @@ fn tab_kind(info: &TabKindInfo, panel_name: &str) -> Option<TabKind> {
 
 /// A saved arrangement, pruned to what can come back.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum SavedNode {
+pub enum SavedNode {
     /// Groups side by side or stacked, with their saved sizes when each of them had one.
     Split {
         axis: Axis,
@@ -56,7 +56,7 @@ pub(crate) enum SavedNode {
 /// with no tab goes, as does a split left with none, and a split left with one is that one. A
 /// group shows its saved tab when it is kept, else the nearest kept tab before it, else its
 /// first.
-pub(crate) fn prune_saved_in(
+pub fn prune_saved_in(
     kind: &TabKindInfo,
     state: &PanelState,
     present: &dyn Fn(AgentId) -> bool,
@@ -147,9 +147,9 @@ fn kept_tab(
     seen.insert(agent).then_some((kind, agent))
 }
 
-/// The layout for the area of `node`, each tab's panel made by `make`: [`fitted`] to `extent`,
+/// The layout for the area of `node`, each tab's panel made by `make`: `fitted` to `extent`,
 /// so a split keeps its sizes only while they fit its room.
-pub(crate) fn layout_of(
+pub fn layout_of(
     node: &SavedNode,
     extent: Size<Pixels>,
     make: &mut dyn FnMut(TabKind, AgentId) -> Arc<dyn BasePanelView>,
@@ -240,7 +240,7 @@ fn fitting_sizes(sizes: Option<&[Pixels]>, room: Pixels) -> Option<&[Pixels]> {
 
 /// The agents of `node`'s tabs as its strips show them, depth first: the order to open them
 /// in, so the model's list of open tabs is in the order they are drawn.
-pub(crate) fn saved_tabs(node: &SavedNode) -> Vec<AgentId> {
+pub fn saved_tabs(node: &SavedNode) -> Vec<AgentId> {
     let mut groups = Vec::new();
     groups_of(node, &mut groups);
     groups
@@ -250,7 +250,7 @@ pub(crate) fn saved_tabs(node: &SavedNode) -> Vec<AgentId> {
 }
 
 /// The agent of the tab the first group of `node` shows, depth first: the active one.
-pub(crate) fn first_shown(node: &SavedNode) -> Option<AgentId> {
+pub fn first_shown(node: &SavedNode) -> Option<AgentId> {
     let mut groups = Vec::new();
     groups_of(node, &mut groups);
     let (tabs, shown) = groups.first()?;
@@ -270,14 +270,14 @@ fn groups_of<'a>(node: &'a SavedNode, out: &mut Vec<(&'a [(TabKind, AgentId)], u
 }
 
 /// The number of groups of `node`.
-pub(crate) fn group_count(node: &SavedNode) -> usize {
+pub fn group_count(node: &SavedNode) -> usize {
     let mut groups = Vec::new();
     groups_of(node, &mut groups);
     groups.len()
 }
 
 /// The number of tabs `state` saved, whatever their kind.
-pub(crate) fn saved_tab_count(state: &PanelState) -> usize {
+pub fn saved_tab_count(state: &PanelState) -> usize {
     match state.info {
         PanelInfo::Panel(_) => 1,
         PanelInfo::Stack { .. } | PanelInfo::Tabs { .. } => {
@@ -288,7 +288,7 @@ pub(crate) fn saved_tab_count(state: &PanelState) -> usize {
 
 /// One group of tabs: the node the area knows it by, its tabs in order and the tab it shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct GroupTabs {
+pub struct GroupTabs {
     pub(crate) node: u64,
     pub(crate) tabs: Vec<AgentId>,
     pub(crate) shown: Option<AgentId>,
@@ -296,24 +296,24 @@ pub(crate) struct GroupTabs {
 
 impl GroupTabs {
     /// The node the area knows the group by.
-    pub(crate) fn node(&self) -> u64 {
+    pub fn node(&self) -> u64 {
         self.node
     }
 
     /// The group's tabs, in order.
-    pub(crate) fn tabs(&self) -> &[AgentId] {
+    pub fn tabs(&self) -> &[AgentId] {
         &self.tabs
     }
 
     /// The tab the group shows.
-    pub(crate) fn shown(&self) -> Option<AgentId> {
+    pub fn shown(&self) -> Option<AgentId> {
         self.shown
     }
 }
 
 /// The groups of `tree`, depth first (the left-most first), each panel named by the agent
 /// `agent_of` gives it. A panel with no agent is left out.
-pub(crate) fn arrangement_of(
+pub fn arrangement_of(
     tree: &PaneTree,
     agent_of: &dyn Fn(PanelId) -> Option<AgentId>,
 ) -> Vec<GroupTabs> {
@@ -332,11 +332,7 @@ pub(crate) fn arrangement_of(
 
 /// The tab shown in place of `left` once it has left `tabs` (a group's tabs, in order): the
 /// nearest tab before it that is `still` there, or `None` when no tab before it is.
-pub(crate) fn nearest_before(
-    tabs: &[AgentId],
-    left: AgentId,
-    still: &[AgentId],
-) -> Option<AgentId> {
+pub fn nearest_before(tabs: &[AgentId], left: AgentId, still: &[AgentId]) -> Option<AgentId> {
     let at = tabs.iter().position(|tab| *tab == left)?;
     tabs[..at]
         .iter()
@@ -348,7 +344,7 @@ pub(crate) fn nearest_before(
 /// What a drop settles: the tab its source group shows in place of the dropped one, when the
 /// app must choose it, and the agent made active.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct DropSettle {
+pub struct DropSettle {
     pub(crate) show: Option<AgentId>,
     pub(crate) active: AgentId,
 }
@@ -356,12 +352,12 @@ pub(crate) struct DropSettle {
 impl DropSettle {
     /// The tab the source group shows in place of the dropped one, when the app must choose
     /// it.
-    pub(crate) fn shown_in_source(&self) -> Option<AgentId> {
+    pub fn shown_in_source(&self) -> Option<AgentId> {
         self.show
     }
 
     /// The agent made active.
-    pub(crate) fn active(&self) -> AgentId {
+    pub fn active(&self) -> AgentId {
         self.active
     }
 }
@@ -371,7 +367,7 @@ impl DropSettle {
 /// the active one; and when it was the tab its group showed, and the group's other tabs are
 /// still together in one group without it, that group shows the nearest of them before it (else
 /// its first), unless it shows that tab already.
-pub(crate) fn settle_drop(
+pub fn settle_drop(
     before: &[GroupTabs],
     after: &[GroupTabs],
     moved: AgentId,

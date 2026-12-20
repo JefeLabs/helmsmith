@@ -3,7 +3,7 @@
 //! store they are saved to.
 //!
 //! Pure (no GPUI): the shell state owns one and applies what it resolves
-//! ([`crate::shell_state::ShellState::set_appearance`]).
+//! (`ShellState::set_appearance`).
 
 use std::io;
 use std::sync::Arc;

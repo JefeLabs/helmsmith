@@ -108,11 +108,11 @@ fn no_notifier_is_the_default_and_the_platform_one_is_built_in_one_place() {
     );
     for (path, text) in sources {
         let name = path.display();
-        let in_notifier = path == Path::new("app/src/notifier.rs");
+        let in_notifier = path == Path::new("clients/desktop/shell/src/notifier.rs");
         let in_lib = path == Path::new("app/src/lib.rs");
         assert!(
             in_notifier || !text.contains(SYSTEM_CALL),
-            "{name} makes the system call: only the app's notifier.rs may"
+            "{name} makes the system call: only the shell's notifier.rs may"
         );
         if in_notifier {
             continue;

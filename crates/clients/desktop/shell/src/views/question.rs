@@ -34,7 +34,7 @@ use crate::views::overlay;
 const CANCEL_LABEL: &str = "Cancel";
 
 /// What a question says, with the element ids of its parts.
-pub(crate) struct Question {
+pub struct Question {
     pub(crate) title_id: &'static str,
     pub(crate) title: SharedString,
     pub(crate) description_id: &'static str,
@@ -89,7 +89,7 @@ impl Question {
 /// Asks `question`: its title and text as `Label`s, `Cancel` (focused, and
 /// what Enter does) and its confirm button, a primary one, the only way to
 /// `go_ahead`. Either button closes the question.
-pub(crate) fn ask(
+pub fn ask(
     question: Question,
     go_ahead: impl Fn(&mut Window, &mut App) + 'static,
     window: &mut Window,
