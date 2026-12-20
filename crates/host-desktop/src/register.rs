@@ -263,7 +263,6 @@ fn provide_agent_view_reads(parts: &StateParts<'_>, cx: &mut App) {
                 .is_some_and(|intents| intents.read(cx).intents_loaded())
         }),
         programs: Read::new(&intents, |intents| intents.programs(), cx),
-        limits: Read::new(&intents, |intents| intents.limits(), cx),
     });
 }
 

@@ -12,7 +12,6 @@ use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, ChatMessage, Re
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
 use helmsmith_protocol::intent::{AgentDefaults, Intent};
-use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
 
 use crate::agent_tools_vm::turn_ended;
@@ -354,15 +353,13 @@ impl AgentsOf for ShellServices {
 }
 
 /// What the agents' views read of the other features' states: the intents and
-/// whether they are loaded, the runtime's programs status and its limits
-/// status. The composition root provides it as a part of the shell's
+/// whether they are loaded, and the runtime's programs status. The composition root provides it as a part of the shell's
 /// services ([`view_reads`]), so the views keep their constructors.
 #[derive(Clone)]
 pub struct AgentViewReads {
     pub intents: Read<[Intent]>,
     pub intents_loaded: IntentsLoaded,
     pub programs: Read<ProgramsStatus>,
-    pub limits: Read<LimitsStatus>,
 }
 
 /// Whether the intents are loaded, as the app holds them now.

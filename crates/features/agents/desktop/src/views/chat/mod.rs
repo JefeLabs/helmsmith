@@ -280,7 +280,9 @@ fn warning_of(services: &ShellServices, agent: &Agent, cx: &App) -> Option<Progr
     let now = ProgramsNow::new(
         reads.as_ref().and_then(|reads| reads.programs.get(cx)),
         services.agents().read(cx).agent_defaults(),
-        reads.as_ref().and_then(|reads| reads.limits.get(cx)),
+        // The limits change only a hold's sentence, never the warning's
+        // kind, which is all the chat reads.
+        None,
     );
     row_programs(services.meta.read(cx), now, services.connection.read(cx))
         .warning_kind_of(agent.program)
@@ -338,7 +340,7 @@ fn status_line(state: AgentState, own_turn: bool) -> Option<&'static str> {
 }
 
 impl ChatView {
-    /// The programs status or the limits changed: the header, its dot, the
+    /// The programs status changed: the header, its dot, the
     /// modes and the dropdowns are read again, and the chat is told when
     /// any of them changed.
     fn status_changed(&mut self, cx: &mut Context<Self>) {
@@ -416,8 +418,7 @@ impl ChatView {
         // and the dropdowns' first items; the programs status the chat is
         // given, the header's dot (a hold blocks an idle or done agent), its
         // detail's words (a held program reads so in any state) and the
-        // modes, models and thinking levels offered. The limits it is given
-        // are read from the same state, so one read's changes are both's.
+        // modes, models and thinking levels offered.
         if let Some(reads) = view_reads(&services) {
             subscriptions.push(reads.programs.observe(cx, Self::status_changed));
         }
