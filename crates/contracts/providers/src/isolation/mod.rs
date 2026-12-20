@@ -365,7 +365,7 @@ pub struct SandboxStop {
     pub grace: Duration,
 }
 
-/// How the turn ended, for `after_turn`. Named apart from `service::TurnEnd`, which `service/turn.rs` also uses.
+/// How the turn ended, for `after_turn`. Named apart from the agent service's `TurnEnd`, which its `turn.rs` also uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SandboxTurnEnd {
     /// The turn completed.

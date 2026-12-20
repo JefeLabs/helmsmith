@@ -1,8 +1,8 @@
 //! Migration 0023's tables through the store: a person's prompt-based
 //! operations, the operation a monitor runs when it alerts and each call of an
 //! operation; with them, an agent's own model and thinking level (migration
-//! 0022's) and the caps' defaults (`store/operations.rs`, `store/agents.rs`,
-//! `store/settings.rs`).
+//! 0022's) and the caps' defaults (`store/operations.rs`, the agents' rows'
+//! `agents.rs`, `store/settings.rs`).
 
 use chrono::{DateTime, TimeDelta, Utc};
 use helmsmith_protocol::agent::{
