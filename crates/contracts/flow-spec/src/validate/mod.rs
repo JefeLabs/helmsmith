@@ -4,9 +4,9 @@
 //!
 //! Three refusals at load are Helmsmith's own, where flow-spec takes the
 //! flow:
-//! - **A flow of more than [`MAX_STEPS`] steps,** refused after the checks
-//!   of its `nodes` and `edges` arrays and before any check of a step,
-//!   with a sentence of Helmsmith's.
+//! - **A flow of more than [`MAX_STEPS`] steps or [`MAX_CONNECTIONS`]
+//!   edges,** refused after the checks of its `nodes` and `edges` arrays
+//!   and before any check of a step, with a sentence of Helmsmith's.
 //! - **A `\u{…}` escape in a literal pattern,** refused with flow-spec's
 //!   invalid-pattern sentence and a detail of Helmsmith's (see
 //!   [`crate::js`]).
@@ -37,6 +37,10 @@ use crate::schema::Where;
 /// The most steps a flow may have, its trigger counted. flow-spec has no
 /// bound; this one keeps every pass over a flow small.
 pub const MAX_STEPS: usize = 1000;
+
+/// The most edges a flow may have. flow-spec has no bound; this one
+/// keeps every pass over a flow's edges small.
+pub const MAX_CONNECTIONS: usize = 10_000;
 
 /// The caller's choices for validation.
 #[derive(Debug, Clone, Default)]
@@ -125,6 +129,13 @@ fn flow_at(
             "This flow has {} steps; Helmsmith runs flows of at most {} steps.",
             grouped(nodes.len()),
             grouped(MAX_STEPS)
+        )));
+    }
+    if edges.len() > MAX_CONNECTIONS {
+        return Err(at.key("edges").error_colon(&format!(
+            "This flow has {} connections; Helmsmith runs flows of at most {} connections.",
+            grouped(edges.len()),
+            grouped(MAX_CONNECTIONS)
         )));
     }
     let facts = nodes::node_pass(nodes, at, opts)?;

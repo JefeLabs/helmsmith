@@ -1,6 +1,6 @@
 mod common;
 
-use common::{agent_flow, chain, demo, with};
+use common::{agent_flow, chain, demo, wide, with};
 use helmsmith_flow_spec::validate::{validate_catalog, validate_flow, ValidateOptions};
 use serde_json::json;
 
@@ -269,4 +269,28 @@ fn a_flow_at_the_step_limit_validates() {
             Ok(vec![])
         );
     }
+}
+
+#[test]
+fn a_flow_over_the_connection_limit_is_refused_with_its_sentence() {
+    // A flow's edges are bounded too, so no file can stall the checks.
+    for (n, written) in [(10_001, "10,001"), (11_175, "11,175")] {
+        let e = validate_flow(&wide(n), "fixture", &ValidateOptions::default()).unwrap_err();
+        assert_eq!(e.path, "flows[0].edges", "{n}");
+        assert_eq!(
+            e.message,
+            format!(
+                "fixture: flows[0].edges: This flow has {written} connections; Helmsmith runs \
+                flows of at most 10,000 connections."
+            )
+        );
+    }
+}
+
+#[test]
+fn a_flow_at_the_connection_limit_validates() {
+    assert_eq!(
+        validate_flow(&wide(10_000), "fixture", &ValidateOptions::default()),
+        Ok(vec![])
+    );
 }

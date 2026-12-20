@@ -178,3 +178,17 @@ pub fn chain(n: usize, join: Option<&str>) -> Value {
         .collect();
     json!({"id": "long", "nodes": nodes, "edges": edges})
 }
+
+/// A flow of 150 steps with `n` sequence edges, each from a step to a
+/// later one: s0 to every other step first, then s1 to every later one,
+/// and so on (at most 11,175).
+pub fn wide(n: usize) -> Value {
+    let mut flow = chain(150, None);
+    let edges: Vec<Value> = (0..150)
+        .flat_map(|i| ((i + 1)..150).map(move |j| (i, j)))
+        .take(n)
+        .map(|(i, j)| json!({"from": format!("s{i}"), "to": format!("s{j}"), "type": "sequence"}))
+        .collect();
+    flow["edges"] = Value::Array(edges);
+    flow
+}
