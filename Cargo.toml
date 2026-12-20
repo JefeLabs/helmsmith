@@ -53,6 +53,7 @@ members = [
     "crates/features/secrets/model",
     "crates/features/secrets/desktop",
     "crates/features/sign-ins/model",
+    "crates/features/sign-ins/desktop",
     "crates/host-desktop",
     "crates/providers/runtime/ssh",
     "crates/providers/runtime/ssh-options",
@@ -212,6 +213,7 @@ helmsmith-runtime-ssh = { path = "crates/providers/runtime/ssh" }
 helmsmith-secrets-model = { path = "crates/features/secrets/model" }
 helmsmith-secrets-desktop = { path = "crates/features/secrets/desktop" }
 helmsmith-sign-ins-model = { path = "crates/features/sign-ins/model" }
+helmsmith-sign-ins-desktop = { path = "crates/features/sign-ins/desktop" }
 helmsmith-ssh-options = { path = "crates/providers/runtime/ssh-options" }
 helmsmith-theme = { path = "crates/clients/desktop/theme" }
 

@@ -12,10 +12,10 @@ pub mod intents;
 pub mod monitors;
 pub mod operations;
 pub use helmsmith_isolation_desktop::link::sandboxes;
+pub use helmsmith_plugins_desktop::link::{tools, vocabulary};
 pub use helmsmith_programs_desktop::link::programs;
 pub use helmsmith_secrets_desktop::link::secrets;
-pub mod sign_ins;
-pub use helmsmith_plugins_desktop::link::{tools, vocabulary};
+pub use helmsmith_sign_ins_desktop::link::sign_ins;
 
 #[cfg(test)]
 mod guards;

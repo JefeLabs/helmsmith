@@ -40,6 +40,7 @@ helmsmith-runtime-ssh.workspace = true
 helmsmith-secrets-model.workspace = true
 helmsmith-secrets-desktop.workspace = true
 helmsmith-sign-ins-model.workspace = true
+helmsmith-sign-ins-desktop.workspace = true
 # Feedback: the annotated screenshot is drawn and encoded with `image`; `Screenshot` comes from the capture crate.
 image.workspace = true
 helmsmith-capture.workspace = true
@@ -66,6 +67,7 @@ test-support = [
     "helmsmith-isolation-desktop/test-support",
     "helmsmith-limits-desktop/test-support",
     "helmsmith-secrets-desktop/test-support",
+    "helmsmith-sign-ins-desktop/test-support",
 ]
 
 [dev-dependencies]

@@ -23,7 +23,7 @@ pub use helmsmith_isolation_desktop::views::record_sheet;
 pub(crate) use helmsmith_programs_desktop::views::row_programs;
 pub use helmsmith_repositories_desktop::views::{pull_request_form, record_clone};
 pub mod settings;
-pub mod sign_ins;
+pub use helmsmith_sign_ins_desktop::views::sign_ins;
 pub mod workspaces;
 
 // The plugins' views, named here as before.

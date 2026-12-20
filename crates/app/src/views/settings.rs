@@ -13,8 +13,7 @@ use helmsmith_isolation_desktop::views::settings::sandbox;
 use helmsmith_isolation_desktop::views::settings::sandbox_routes;
 use helmsmith_repositories_desktop::views::settings::repositories;
 use helmsmith_secrets_desktop::views::settings::secrets;
-mod sign_in_assign;
-mod sign_ins;
+use helmsmith_sign_ins_desktop::views::settings::sign_ins;
 
 pub use agent_defaults::{
     queue_limit_item_id, QUEUE_LIMIT_ERROR_ID, QUEUE_LIMIT_HELP, QUEUE_LIMIT_HELP_ID,

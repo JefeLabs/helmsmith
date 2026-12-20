@@ -11,7 +11,7 @@ pub mod monitors;
 pub mod operations;
 pub use helmsmith_plugins_desktop::shell_state::plugins;
 pub use helmsmith_secrets_desktop::shell_state::secrets;
-pub mod sign_ins;
+pub use helmsmith_sign_ins_desktop::shell_state::sign_ins;
 
 pub use agents::{WorkspaceAgentsEvent, WorkspaceAgentsState};
 pub use chats::{ChatNotice, ChatsEvent, ChatsState};

@@ -30,7 +30,10 @@ fn the_features_commands_use_only_the_link_s_runner() {
             "secrets",
             include_str!("../../../features/secrets/desktop/src/link/secrets.rs"),
         ),
-        ("sign_ins", include_str!("sign_ins.rs")),
+        (
+            "sign_ins",
+            include_str!("../../../features/sign-ins/desktop/src/link/sign_ins.rs"),
+        ),
         (
             "tools",
             include_str!("../../../features/plugins/desktop/src/link/tools.rs"),

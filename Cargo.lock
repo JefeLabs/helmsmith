@@ -4036,6 +4036,7 @@ dependencies = [
  "helmsmith-runtime-ssh",
  "helmsmith-secrets-desktop",
  "helmsmith-secrets-model",
+ "helmsmith-sign-ins-desktop",
  "helmsmith-sign-ins-model",
  "helmsmith-test-support",
  "helmsmith-theme",
@@ -4713,6 +4714,29 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "zstd",
+]
+
+[[package]]
+name = "helmsmith-sign-ins-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-programs-desktop",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "helmsmith-secrets-desktop",
+ "helmsmith-secrets-model",
+ "helmsmith-sign-ins-desktop",
+ "helmsmith-sign-ins-model",
+ "helmsmith-theme",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
