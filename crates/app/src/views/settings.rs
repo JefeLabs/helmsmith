@@ -6,7 +6,7 @@ pub use helmsmith_desktop::views::settings::*;
 mod agent_defaults;
 mod agent_programs;
 mod isolation;
-mod limits;
+use helmsmith_limits_desktop::views::settings::limits;
 mod operation_caps;
 mod operations;
 mod repositories;

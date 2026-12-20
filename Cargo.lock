@@ -4021,6 +4021,7 @@ dependencies = [
  "helmsmith-feedback-model",
  "helmsmith-intents-model",
  "helmsmith-isolation-model",
+ "helmsmith-limits-desktop",
  "helmsmith-limits-model",
  "helmsmith-monitors-model",
  "helmsmith-operations-model",
@@ -4277,6 +4278,20 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "helmsmith-limits-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "gpui-kit",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-limits-desktop",
+ "helmsmith-limits-model",
+ "helmsmith-protocol",
+ "tracing",
 ]
 
 [[package]]
