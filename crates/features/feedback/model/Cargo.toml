@@ -24,3 +24,7 @@ serde_json.workspace = true
 uuid.workspace = true
 # What the draft store could not do.
 tracing.workspace = true
+
+[dev-dependencies]
+# The draft store's tests write into a temporary home.
+tempfile.workspace = true

@@ -1,13 +1,13 @@
 use std::fs;
 use std::path::Path;
 
-use helmsmith_app::feedback::annotation::{Annotation, FracRect};
-use helmsmith_app::feedback::draft::{
+use helmsmith_feedback_model::annotation::{Annotation, FracRect};
+use helmsmith_feedback_model::draft::{
     annotated_name, thumb_name, upload_bytes, Attachment, AttachmentId, AttachmentKind, Draft,
     DraftStore,
 };
-use helmsmith_app::feedback::files::{FileKind, Usage};
-use helmsmith_app::feedback::text::{
+use helmsmith_feedback_model::files::{FileKind, Usage};
+use helmsmith_feedback_model::text::{
     removed_attachments_text, save_failed_text, BROKEN_DRAFT_TEXT, DRAFT_FOLDER_NOT_A_FOLDER,
     DRAFT_NOT_SET_ASIDE, MAX_TOTAL_BYTES,
 };
