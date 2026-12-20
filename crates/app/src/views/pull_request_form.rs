@@ -30,6 +30,7 @@ use gpui_kit::{
     Window,
 };
 use helmsmith_protocol::action::ActionBatch;
+use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::hosts::PullRequestDraft;
 use helmsmith_protocol::ids::AgentId;
 
@@ -38,8 +39,8 @@ use crate::actions_vm::{FORM_CANCEL_LABEL, REVIEW_PLAN_LABEL, START_SILENT_TEXT}
 use crate::link::hosts::HostCommandsOf;
 use crate::model::{Action, Connection};
 use crate::pull_request_vm::{first_line_for, form_entries, form_fields, open_request, FORM_TITLE};
+use crate::registry::Read;
 use crate::sheet_vm::SheetRuns;
-use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::theme_adapter::token_paint;
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
@@ -60,6 +61,14 @@ pub const PULL_REQUEST_SUBMIT_ID: &str = "pull-request-submit";
 
 /// How wide the form is.
 const FORM_WIDTH: f32 = 520.;
+
+/// What the form reads of the agents' state: the open agents, whose last
+/// delivery the form names. The composition root provides it as a part of
+/// the shell's services, so [`open`] keeps its arguments.
+#[derive(Clone)]
+pub struct PullRequestReads {
+    pub agents: Read<[Agent]>,
+}
 
 /// Opens the form for `draft` in a dialog. Its `Review plan…` sends the request (the shell's
 /// command timeout); an answer closes it, puts the run in the model and opens its sheet.
@@ -135,10 +144,12 @@ impl PullRequestForm {
         ];
         // What the agent was last delivered as, when it was: the form says it opens from that.
         let delivery = services
-            .agents()
-            .read(cx)
-            .agent(draft.agent_id)
-            .and_then(|agent| agent.delivery.clone());
+            .expect_part::<PullRequestReads>()
+            .and_then(|reads| {
+                let agents = reads.agents.get(cx)?;
+                let agent = agents.iter().find(|agent| agent.id == draft.agent_id)?;
+                agent.delivery.clone()
+            });
         Self {
             first_line: first_line_for(draft, delivery.as_ref()).into(),
             services,

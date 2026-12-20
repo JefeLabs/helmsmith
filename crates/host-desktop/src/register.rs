@@ -70,7 +70,9 @@ use helmsmith_app::shell_state::plugins::{
 };
 use helmsmith_app::shell_state::secrets::{action_taker as secrets_actions, SecretsOf};
 use helmsmith_app::shell_state::sign_ins::action_taker as sign_ins_actions;
-use helmsmith_app::shell_state::{Given, IntentsState, ShellServices, StateParts};
+use helmsmith_app::shell_state::{
+    Given, IntentsState, ShellServices, StateParts, WorkspaceAgentsState,
+};
 use helmsmith_app::tools_vm::{placement, Placement};
 use helmsmith_app::view_models::SettingsSection;
 use helmsmith_app::views::action_runs_watch::ActionRunsWatch;
@@ -96,6 +98,7 @@ use helmsmith_app::views::operation_buttons::tool::{
     fill_tool_slot, fill_tool_view as fill_operations_tool_view,
 };
 use helmsmith_app::views::operations_watch::OperationsWatch;
+use helmsmith_app::views::pull_request_form::PullRequestReads;
 use helmsmith_app::views::rail::AgentToolButton;
 use helmsmith_app::views::rail::RailEntry as RightDockEntry;
 use helmsmith_app::views::record_clone::fill_record_pane as fill_record_clone;
@@ -222,10 +225,11 @@ pub fn register_center(registry: &mut Registry, services: &ShellServices) {
 
 /// Makes each feature's state of a shell's state, in today's order: the
 /// agents', the intents', the plugins', the secrets', the sign-ins', the
-/// hosts', then the chats', which follow the agents. What the agents' views
-/// read of the intents' state is provided once that state is.
+/// hosts', then the chats', which follow the agents. What a feature's views
+/// read of a higher feature's state is provided once that state is.
 pub fn states(parts: &StateParts<'_>, cx: &mut App) {
     helmsmith_app::shell_state::agents::provide(parts, cx);
+    provide_pull_request_reads(parts, cx);
     helmsmith_app::shell_state::intents::provide(parts, cx);
     provide_agent_view_reads(parts, cx);
     helmsmith_app::shell_state::plugins::provide(parts, cx);
@@ -235,6 +239,16 @@ pub fn states(parts: &StateParts<'_>, cx: &mut App) {
     helmsmith_app::shell_state::sign_ins::provide(parts, cx);
     helmsmith_app::shell_state::hosts::provide(parts, cx);
     helmsmith_app::shell_state::chats::provide(parts, cx);
+}
+
+/// What a pull request's form reads of the agents' state: the open agents.
+fn provide_pull_request_reads(parts: &StateParts<'_>, cx: &mut App) {
+    let Some(agents) = parts.parts().expect::<Entity<WorkspaceAgentsState>>() else {
+        return;
+    };
+    parts.parts().provide(PullRequestReads {
+        agents: Read::new(&agents, |agents| Some(agents.open_agents()), cx),
+    });
 }
 
 /// What the agents' views (the bar, the agent's tools and the chat) read of

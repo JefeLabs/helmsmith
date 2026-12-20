@@ -2,8 +2,8 @@
 //! them: every feature state's accessor and every command accessor
 //! resolves, on the connection and on the test facade, and the isolation
 //! push, the record selection, the record fields' choices, the tool views'
-//! parts, the Record panel's parts and the agents' views' reads are
-//! provided; a closed shell lets go
+//! parts, the Record panel's parts, the agents' views' reads and a pull
+//! request form's reads are provided; a closed shell lets go
 //! of the states the parts store and the shell's tabs hold, and of the
 //! views' parts.
 //!
@@ -44,6 +44,7 @@ use helmsmith_app::shell_state::agents::AgentViewReads;
 use helmsmith_app::shell_state::domains::RecordSelection;
 use helmsmith_app::shell_state::PushIsolation;
 use helmsmith_app::views::input_form::RecordChoices;
+use helmsmith_app::views::pull_request_form::PullRequestReads;
 use helmsmith_app::views::record_pane::parts::RecordPaneParts;
 use helmsmith_app::views::tool_view::parts::ToolViewParts;
 use helmsmith_desktop_app::accessors::{
@@ -155,6 +156,10 @@ fn every_state_the_shell_is_made_with_is_provided(cx: &mut TestAppContext) {
     assert!(
         services.part::<AgentViewReads>().is_some(),
         "the agents' views' reads are provided"
+    );
+    assert!(
+        services.part::<PullRequestReads>().is_some(),
+        "a pull request form's reads are provided"
     );
 }
 
