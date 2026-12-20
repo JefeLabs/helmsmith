@@ -29,11 +29,9 @@ pub mod number {
     /// # Errors
     ///
     /// The serializer's own error.
-    #[allow(clippy::trivially_copy_pass_by_ref)]
     pub fn serialize<S: Serializer>(n: &f64, s: S) -> Result<S::Ok, S::Error> {
         let n = *n;
         if n.is_finite() && n.fract() == 0.0 && n.abs() < LIMIT {
-            #[allow(clippy::cast_possible_truncation)]
             s.serialize_i64(n as i64)
         } else {
             s.serialize_f64(n)
@@ -45,7 +43,6 @@ pub mod number {
     /// # Errors
     ///
     /// The serializer's own error.
-    #[allow(clippy::ref_option)]
     pub fn serialize_option<S: Serializer>(n: &Option<f64>, s: S) -> Result<S::Ok, S::Error> {
         match n {
             Some(n) => serialize(n, s),

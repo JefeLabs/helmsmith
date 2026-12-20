@@ -12,6 +12,8 @@
 //! object quoted inside a message lists its keys sorted.
 
 pub mod error;
+pub mod expression;
+pub mod js;
 pub mod shape;
 pub mod types;
 

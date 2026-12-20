@@ -132,3 +132,31 @@ pub fn agent_flow(agent: Value) -> Value {
         json!({"id": "a", "kind": "agent", "config": {"agent": agent}}),
     )
 }
+
+/// A `jsonpath` expression.
+pub fn path(p: &str) -> helmsmith_flow_spec::Expression {
+    helmsmith_flow_spec::Expression::Jsonpath { path: p.to_owned() }
+}
+
+/// A `literal` expression.
+pub fn lit(value: Value) -> helmsmith_flow_spec::Expression {
+    helmsmith_flow_spec::Expression::Literal { value }
+}
+
+/// A `compare` expression.
+pub fn cmp(
+    lhs: helmsmith_flow_spec::Expression,
+    op: helmsmith_flow_spec::CompareOp,
+    rhs: helmsmith_flow_spec::Expression,
+) -> helmsmith_flow_spec::Expression {
+    helmsmith_flow_spec::Expression::Compare {
+        lhs: Box::new(lhs),
+        op,
+        rhs: Box::new(rhs),
+    }
+}
+
+/// An `array` constructor.
+pub fn arr(items: Vec<helmsmith_flow_spec::Expression>) -> helmsmith_flow_spec::Expression {
+    helmsmith_flow_spec::Expression::Array { items }
+}
