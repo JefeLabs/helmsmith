@@ -24,7 +24,10 @@ fn the_features_commands_use_only_the_link_s_runner() {
             "hosts",
             include_str!("../../../features/repositories/desktop/src/link/hosts.rs"),
         ),
-        ("intents", include_str!("intents.rs")),
+        (
+            "intents",
+            include_str!("../../../features/intents/desktop/src/link/intents.rs"),
+        ),
         (
             "monitors",
             include_str!("../../../features/monitors/desktop/src/link/monitors.rs"),

@@ -4,9 +4,9 @@
 pub use helmsmith_desktop::shell_state::*;
 
 pub use helmsmith_agents_desktop::shell_state::{agents, chats};
-pub use helmsmith_repositories_desktop::shell_state::hosts;
-pub mod intents;
+pub use helmsmith_intents_desktop::shell_state::intents;
 pub use helmsmith_monitors_desktop::shell_state::monitors;
+pub use helmsmith_repositories_desktop::shell_state::hosts;
 pub mod operations;
 pub use helmsmith_plugins_desktop::shell_state::plugins;
 pub use helmsmith_secrets_desktop::shell_state::secrets;

@@ -5,9 +5,9 @@ pub use helmsmith_desktop::link::*;
 
 pub use helmsmith_agents_desktop::link::{agent_tools, agents, chat};
 pub mod feedback;
-pub use helmsmith_repositories_desktop::link::hosts;
-pub mod intents;
+pub use helmsmith_intents_desktop::link::intents;
 pub use helmsmith_monitors_desktop::link::monitors;
+pub use helmsmith_repositories_desktop::link::hosts;
 pub mod operations;
 pub use helmsmith_isolation_desktop::link::sandboxes;
 pub use helmsmith_plugins_desktop::link::{tools, vocabulary};
