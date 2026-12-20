@@ -78,6 +78,15 @@ pub enum EnsureError {
         running: u32,
         expected: u32,
     },
+    /// A daemon of the old name (`smithagentsd`) on this home was asked to
+    /// stop and still held the home at the deadline, so this build's could
+    /// not start. It is never killed: the person quits it. No path is
+    /// named.
+    #[error(
+        "An older daemon (smithagentsd) on this home did not stop, so helmsmithd could not \
+         start. Quit it and try again."
+    )]
+    OldDaemonDidNotStop,
     /// No daemon answered before the deadline. `log` is where the output of
     /// a daemon started for this home goes.
     #[error("helmsmithd did not become ready in time; see {}", log.display())]
@@ -209,7 +218,8 @@ async fn probe_instance_lock(home: &Path) -> Result<LockProbe, EnsureError> {
 /// process + challenge identity checks. One that runs the daemon's program
 /// under its old name ([`OLD_DAEMON_PROGRAM`]) is stopped instead, once it
 /// proved the token ([`stop_old_daemon`]): `None`, so this build's is
-/// started.
+/// started, or [`EnsureError::OldDaemonDidNotStop`] when it still holds the
+/// home at `deadline`.
 async fn connect_existing(
     home: &Path,
     expected: &str,
@@ -265,7 +275,8 @@ fn program_name(pid: u32) -> Option<String> {
 /// Stops the old daemon `pid`, which proved it holds the home's token: a
 /// SIGTERM, which it answers by stopping in order, then a wait until the
 /// home's instance lock is free, or `deadline`. Never a SIGKILL: one that
-/// does not stop is left, and the start that follows says so.
+/// still holds the home at `deadline` is left, and
+/// [`EnsureError::OldDaemonDidNotStop`] says so.
 async fn stop_old_daemon(home: &Path, pid: u32, deadline: Instant) -> Result<(), EnsureError> {
     tracing::info!(
         pid,
@@ -284,7 +295,10 @@ async fn stop_old_daemon(home: &Path, pid: u32, deadline: Instant) -> Result<(),
         }
         tokio::time::sleep(POLL).await;
     }
-    Ok(())
+    if probe_instance_lock(home).await? == LockProbe::Free {
+        return Ok(());
+    }
+    Err(EnsureError::OldDaemonDidNotStop)
 }
 
 /// Reads the lockfile on a blocking thread; `None` when absent or unparseable JSON.
@@ -664,6 +678,51 @@ async fn wait_until_ready(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An old daemon that ignores SIGTERM, here a process of the test's own
+    /// that ignores it while the test holds the home's instance lock: the
+    /// stop ends at its deadline and says so, naming no path.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_old_daemon_that_does_not_stop_is_said_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let lock = instance_lock_path(&home);
+        fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        let held = File::create(&lock).unwrap();
+        fs2::FileExt::try_lock_exclusive(&held).unwrap();
+        let mut deaf = std::process::Command::new("/bin/sh")
+            .args(["-c", "trap '' TERM; echo ready; exec sleep 30"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Ignoring SIGTERM from here on.
+        let mut ready = String::new();
+        io::BufRead::read_line(
+            &mut io::BufReader::new(deaf.stdout.take().unwrap()),
+            &mut ready,
+        )
+        .unwrap();
+        assert_eq!(ready, "ready\n");
+
+        let deadline = Instant::now() + Duration::from_millis(600);
+        let stopped = stop_old_daemon(&home, deaf.id(), deadline).await;
+        let ignored_term = deaf.try_wait().unwrap().is_none();
+        let _ = deaf.kill();
+        let _ = deaf.wait();
+
+        assert!(ignored_term, "the stand-in did not ignore SIGTERM");
+        let Err(err) = stopped else {
+            panic!("the stop answered Ok while the home was still held");
+        };
+        assert!(matches!(err, EnsureError::OldDaemonDidNotStop), "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            "An older daemon (smithagentsd) on this home did not stop, so helmsmithd could \
+             not start. Quit it and try again."
+        );
+    }
 
     #[test]
     fn a_folder_that_cannot_be_created_is_named() {
