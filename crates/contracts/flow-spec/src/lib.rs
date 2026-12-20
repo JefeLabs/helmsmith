@@ -15,6 +15,8 @@ pub mod check;
 pub mod error;
 pub mod expression;
 pub mod js;
+pub mod output;
+pub mod run;
 pub mod schema;
 pub mod shape;
 pub mod types;
