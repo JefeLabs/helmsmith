@@ -41,7 +41,7 @@ use helmsmith_server::programs::ProgramServiceHandle;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::agents::AgentRows;
-use helmsmith_server::store::intents::IntentRows;
+use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::repos::{repo_folders, RepoRows};
 use helmsmith_server::store::Store;
@@ -225,7 +225,7 @@ async fn build(real_runner: bool, file_db: bool) -> Fx {
         home: tmp.path().join("home"),
     };
     paths.ensure_dirs().unwrap();
-    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store));
     let h = Arc::new(TestHarness::new());
     let probe = ScriptedProbe::starved();
     let clock = Arc::new(FixedClock::new(
@@ -5173,7 +5173,11 @@ mod agent_env {
             paths: paths.clone(),
             quiet_after: Duration::from_secs(3600),
             tasks: tasks.clone(),
-            repo_coord: RepoCoordinator::new(store.clone(), paths.clone()),
+            repo_coord: RepoCoordinator::new(
+                store.clone(),
+                paths.clone(),
+                repository_users(&store),
+            ),
             limits: None,
             programs: None,
             agent_env: Some(source.clone()),
@@ -6049,7 +6053,11 @@ mod program {
             paths: f.paths.clone(),
             quiet_after: Duration::from_secs(3600),
             tasks: f.tasks.clone(),
-            repo_coord: RepoCoordinator::new(f.store.clone(), f.paths.clone()),
+            repo_coord: RepoCoordinator::new(
+                f.store.clone(),
+                f.paths.clone(),
+                repository_users(&f.store),
+            ),
             limits: Some(f.limits.clone()),
             programs: Some(service),
             agent_env,

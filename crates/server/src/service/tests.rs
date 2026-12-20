@@ -31,6 +31,7 @@ use crate::secrets::AgentEnvSource;
 use crate::store::agents::{
     refuse_new_agents, set_setting_forgetting_sessions, write_agent_unreadable, AgentRows,
 };
+use crate::store::intents::repository_users;
 use crate::store::intents::IntentRows;
 use crate::store::messages::MessageRows;
 use crate::store::repos::{repo_folders, write_repo_unreadable, RepoRows};
@@ -156,7 +157,7 @@ async fn fixture_with(harness: FakeHarness, quiet_after: Duration) -> Fx {
     let paths = Paths {
         home: tmp.path().join("home"),
     };
-    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store));
     let clock = Arc::new(FixedClock::new(
         t("2026-11-28T15:04:05Z"),
         FixedOffset::west_opt(5 * 3600).unwrap(),

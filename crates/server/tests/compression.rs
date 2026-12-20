@@ -34,6 +34,7 @@ use helmsmith_server::plugins::{ManagerConfig, PluginManager};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;
@@ -57,7 +58,7 @@ async fn build_state(tmp: &TempDir, harness: FakeHarness) -> AppState {
         home: tmp.path().join("home"),
     };
     paths.ensure_dirs().unwrap();
-    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store));
     let service = AgentService::new(AgentServiceConfig {
         store: store.clone(),
         bus: bus.clone(),

@@ -39,6 +39,7 @@ use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::feedback::{FeedbackRows, Submission};
+use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;
@@ -145,7 +146,7 @@ async fn fixture_with(opts: Opts) -> Fx {
     let harness = FakeHarness::scripted(vec![]);
     let deltas = DeltaHub::new();
     let tasks = TaskScope::new();
-    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store));
     let (kicker, sched_rx) = Scheduler::channel();
     let service = AgentService::new(AgentServiceConfig {
         store: store.clone(),

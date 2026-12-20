@@ -1,19 +1,24 @@
 //! Intent and intent-version persistence, projections, and keyset pagination.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use helmsmith_protocol::ids::{IntentId, RepoId};
+use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
 use helmsmith_protocol::intent::{Intent, IntentFilter, IntentOrigin, IntentVersion};
 use helmsmith_protocol::plugin::RecordRef;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 
+use super::agents::AgentRows;
+use super::working_copies::WorkingCopyRows;
 use super::{
     corrupt, enum_from_str, enum_to_str, opt_ts, parse_id, parse_ts, ts, Store, StoreError,
     WarnedOnce,
 };
+use crate::repo_coord::RepositoryUsers;
 
 /// How many intents with an unreadable origin a store remembers having
 /// warned about: past that, an intent it does not hold is warned about at
@@ -675,6 +680,38 @@ impl IntentRows for Store {
         query.push_bind(i64::from(limit));
         let found: Vec<String> = query.build_query_scalar().fetch_all(self.reader()).await?;
         Ok(found.iter().filter_map(|id| id.parse().ok()).collect())
+    }
+}
+
+/// The agents and intents of `store` as the repositories read them: each
+/// read is the store's own of the same name.
+pub fn repository_users(store: &Store) -> Arc<dyn RepositoryUsers> {
+    Arc::new(StoreRepositoryUsers(store.clone()))
+}
+
+/// The store, read as the repositories' [`RepositoryUsers`].
+struct StoreRepositoryUsers(Store);
+
+#[async_trait]
+impl RepositoryUsers for StoreRepositoryUsers {
+    async fn get_agent(&self, id: AgentId) -> Result<Option<Agent>, StoreError> {
+        AgentRows::get_agent(&self.0, id).await
+    }
+
+    async fn list_agents(&self, include_closed: bool) -> Result<Vec<Agent>, StoreError> {
+        AgentRows::list_agents(&self.0, include_closed).await
+    }
+
+    async fn get_intent(&self, id: IntentId) -> Result<Option<Intent>, StoreError> {
+        IntentRows::get_intent(&self.0, id).await
+    }
+
+    async fn repo_in_use(&self, repo_id: RepoId) -> Result<bool, StoreError> {
+        WorkingCopyRows::repo_in_use(&self.0, repo_id).await
+    }
+
+    async fn has_open_feedback_intent_in_repo(&self, repo_id: RepoId) -> Result<bool, StoreError> {
+        IntentRows::has_open_feedback_intent_in_repo(&self.0, repo_id).await
     }
 }
 

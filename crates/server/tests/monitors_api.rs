@@ -29,6 +29,7 @@ use helmsmith_server::plugins::{
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::monitors::{MonitorRows, StoredMonitor};
 use helmsmith_server::store::{Store, StoreError};
 use helmsmith_server::tasks::TaskScope;
@@ -227,7 +228,7 @@ async fn fixture_over(store: Store, monitors: bool) -> Fx {
     paths
         .ensure_dirs()
         .unwrap_or_else(|e| panic!("no home: {e}"));
-    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store));
     let (service, intents) = agent_services(&store, &bus, &deltas, &tasks, &paths, &repo_coord);
     let plugins = PluginManager::start(
         store.clone(),

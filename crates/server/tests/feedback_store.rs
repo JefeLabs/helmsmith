@@ -31,7 +31,7 @@ use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::{
     agents::AgentRows,
     feedback::{FeedbackRows, Submission},
-    intents::IntentRows,
+    intents::{repository_users, IntentRows},
     repos::RepoRows,
     Store, StoreError,
 };
@@ -293,7 +293,7 @@ fn intent_service(store: &Store, dir: &Path) -> IntentService {
         paths: paths.clone(),
         quiet_after: Duration::from_secs(3600),
         tasks: tasks.clone(),
-        repo_coord: RepoCoordinator::new(store.clone(), paths.clone()),
+        repo_coord: RepoCoordinator::new(store.clone(), paths.clone(), repository_users(store)),
         limits: None,
         programs: None,
         agent_env: None,

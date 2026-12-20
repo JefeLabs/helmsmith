@@ -48,7 +48,7 @@ use helmsmith_server::sandbox::{SandboxAdapters, SANDBOX_STOP_GRACE};
 use helmsmith_server::secrets::{AgentEnvSource, GitCredential};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
 use helmsmith_server::store::agents::{isolation_agents, AgentRows};
-use helmsmith_server::store::intents::IntentRows;
+use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::working_copies::WorkingCopyRows;
 use helmsmith_server::store::Store;
@@ -1637,7 +1637,11 @@ impl Bx {
             paths: paths.clone(),
             quiet_after: Duration::from_secs(3600),
             tasks: tasks.clone(),
-            repo_coord: RepoCoordinator::new(store.clone(), paths.clone()),
+            repo_coord: RepoCoordinator::new(
+                store.clone(),
+                paths.clone(),
+                repository_users(&store),
+            ),
             limits: None,
             programs: Some(programs),
             agent_env: Some(Arc::new(BxEnv(values_of(&mark)))),

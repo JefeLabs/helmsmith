@@ -28,11 +28,10 @@ use tokio::time::Instant;
 
 use crate::git;
 use crate::plugins::{HostHolder, ManagerError, PluginManager};
+use crate::repo_coord::RepositoryUsers;
 use crate::repo_identity::{
     read_identity, IdentityRead, ALL_REMOTES_TIMEOUT, READS_AT_ONCE, REMOTE_READ_TIMEOUT,
 };
-use crate::store::agents::AgentRows;
-use crate::store::intents::IntentRows;
 use crate::store::repos::RepoRows;
 use crate::store::{Store, StoreError};
 
@@ -478,11 +477,12 @@ pub(crate) fn base_branch_of(intent_base: Option<&str>, repo: &Repo) -> String {
 /// the first refusal, or the store's.
 pub async fn check_pull_request(
     store: &Store,
+    users: &dyn RepositoryUsers,
     plugins: &PluginManager,
     sign_ins: &[SignIn],
     agent: AgentId,
 ) -> Result<PullRequestChecked, RepositoryError> {
-    let agent = store
+    let agent = users
         .get_agent(agent)
         .await?
         .ok_or(RepositoryError::AgentNotFound)?;
@@ -491,7 +491,7 @@ pub async fn check_pull_request(
     };
     // An intent the store no longer has reads as no intent.
     let intent = match agent.intent_id {
-        Some(id) => store.get_intent(id).await?,
+        Some(id) => users.get_intent(id).await?,
         None => None,
     };
     let idea = intent
@@ -837,6 +837,67 @@ mod tests {
         )
         .await
         .unwrap()
+    }
+
+    /// The agent a test gives, read in place of the store's agents and
+    /// intents.
+    struct Users(Option<helmsmith_protocol::agent::Agent>);
+
+    #[async_trait::async_trait]
+    impl RepositoryUsers for Users {
+        async fn get_agent(
+            &self,
+            _: AgentId,
+        ) -> Result<Option<helmsmith_protocol::agent::Agent>, StoreError> {
+            Ok(self.0.clone())
+        }
+
+        async fn list_agents(
+            &self,
+            _: bool,
+        ) -> Result<Vec<helmsmith_protocol::agent::Agent>, StoreError> {
+            Ok(self.0.iter().cloned().collect())
+        }
+
+        async fn get_intent(
+            &self,
+            _: helmsmith_protocol::ids::IntentId,
+        ) -> Result<Option<Intent>, StoreError> {
+            Ok(None)
+        }
+
+        async fn repo_in_use(&self, _: RepoId) -> Result<bool, StoreError> {
+            Ok(false)
+        }
+
+        async fn has_open_feedback_intent_in_repo(&self, _: RepoId) -> Result<bool, StoreError> {
+            Ok(false)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_s_agent_is_read_from_the_users_given() {
+        let scratch = TempDir::new().unwrap();
+        let store = Store::open_in_memory().await.unwrap();
+        let manager = manager(scratch.path()).await;
+        let agent = helmsmith_protocol::agent::Agent {
+            branch: None,
+            ..crate::store::fixtures::agent(RepoId::new(), "amber")
+        };
+        // The store holds no agent: only the users given do.
+        let given = Users(Some(agent.clone()));
+        let refused = check_pull_request(&store, &given, &manager, &[], agent.id).await;
+        assert!(
+            matches!(&refused, Err(RepositoryError::Host(r)) if r.code == HostCode::NoBranch),
+            "{:?}",
+            refused.err()
+        );
+        let missing = check_pull_request(&store, &Users(None), &manager, &[], agent.id).await;
+        assert!(
+            matches!(missing, Err(RepositoryError::AgentNotFound)),
+            "{:?}",
+            missing.err()
+        );
     }
 
     /// Runs git in `dir` with a fixed identity, panicking on failure.

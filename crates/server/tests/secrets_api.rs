@@ -43,6 +43,7 @@ use helmsmith_server::plugins::{LoadedPlugin, ManagerConfig, Origin, PluginManag
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::{AgentEnvSource, SecretsService};
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;
@@ -288,7 +289,7 @@ async fn fixture_with_harness(make: fn() -> Vec<LoadedPlugin>, harness: FakeHarn
     let (bin, scratch) = (dir("bin"), dir("scratch"));
     let deltas = DeltaHub::new();
     let tasks = TaskScope::new();
-    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store));
     let commands = CommandFinder::new(vec![bin.clone()]);
     let (plugins, secrets) = PluginManager::start_with_secrets(
         store.clone(),

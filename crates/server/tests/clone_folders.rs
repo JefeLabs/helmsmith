@@ -19,6 +19,7 @@ use helmsmith_server::paths::Paths;
 use helmsmith_server::repo_coord::{CloneFailure, RepoCoordinator};
 use helmsmith_server::service::ServiceError;
 use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::Store;
 
@@ -39,7 +40,11 @@ impl Fx {
         let store = Store::open_in_memory()
             .await
             .unwrap_or_else(|e| panic!("no store: {e}"));
-        let coord = RepoCoordinator::new(store.clone(), Paths { home: home.clone() });
+        let coord = RepoCoordinator::new(
+            store.clone(),
+            Paths { home: home.clone() },
+            repository_users(&store),
+        );
         Fx {
             w,
             store,

@@ -43,6 +43,7 @@ use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, SecretsService};
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::agents::{isolation_agents, AgentRows};
+use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::repos::repo_folders;
 use helmsmith_server::store::sandbox_records::{NewSandboxRecord, SandboxRecordRows};
@@ -169,7 +170,7 @@ async fn fixture_with(harness: FakeHarness, bus_capacity: usize, setup: Setup) -
         home: tmp.path().join("home"),
     };
     paths.ensure_dirs().unwrap();
-    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store));
     let (kicker, sched_rx) = Scheduler::channel();
     let probe = ScriptedProbe::default();
     let clock = Arc::new(FixedClock::new(

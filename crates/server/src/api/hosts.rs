@@ -63,7 +63,8 @@ pub(super) async fn agent_pull_request_draft(
 ) -> Result<Json<helmsmith_protocol::hosts::PullRequestDraft>, ApiError> {
     let id = agent_id(&raw)?;
     let rows = (s.sign_in_rows)().await;
-    let checked = crate::hosts::check_pull_request(&s.store, &s.plugins, &rows, id).await?;
+    let users = s.repo_coord.users();
+    let checked = crate::hosts::check_pull_request(&s.store, users, &s.plugins, &rows, id).await?;
     Ok(Json(checked.draft))
 }
 
@@ -79,10 +80,12 @@ pub(super) async fn open_agent_pull_request(
     let id = agent_id(&raw)?;
     let req = crate::hosts::read_open_request(&body).map_err(|r| refused(id, None, r))?;
     let rows = (s.sign_in_rows)().await;
-    let checked = match crate::hosts::check_pull_request(&s.store, &s.plugins, &rows, id).await {
-        Err(RepositoryError::Host(refusal)) => return Err(refused(id, None, refusal)),
-        checked => checked?,
-    };
+    let users = s.repo_coord.users();
+    let checked =
+        match crate::hosts::check_pull_request(&s.store, users, &s.plugins, &rows, id).await {
+            Err(RepositoryError::Host(refusal)) => return Err(refused(id, None, refusal)),
+            checked => checked?,
+        };
     let plugin = checked.draft.plugin_id.as_str();
     let request = match crate::hosts::start_request(&checked, &req).await {
         Err(RepositoryError::Host(refusal)) => return Err(refused(id, Some(plugin), refusal)),

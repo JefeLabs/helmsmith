@@ -38,7 +38,7 @@ use helmsmith_server::sign_ins::{
     Checked, RowPlan, SignInError, SignInOptions, SignInService, SignInSources,
 };
 use helmsmith_server::store::agents::{set_setting_forgetting_sessions, AgentRows};
-use helmsmith_server::store::intents::IntentRows;
+use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::{Store, StoreError};
 use helmsmith_server::tasks::TaskScope;
@@ -371,7 +371,8 @@ impl Fx {
         let bus = EventBus::new(64);
         let deltas = DeltaHub::new();
         let tasks = TaskScope::new();
-        let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+        let repo_coord =
+            RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store));
         let fake = Arc::new(FakeSources::new(store.clone(), paths.home.clone()));
         let sign_ins = SignInService::new(fake.clone(), &bus, tasks.child_token());
         let source: Arc<dyn AgentEnvSource> = Arc::new(sign_ins.clone());

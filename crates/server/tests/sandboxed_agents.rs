@@ -74,7 +74,7 @@ use helmsmith_server::service::{
     NOT_FOR_CONTAINER, SANDBOX_SET_COMMIT, SIGN_IN_NEEDS_VARIABLE,
 };
 use helmsmith_server::store::agents::{isolation_agents, AgentRows};
-use helmsmith_server::store::intents::IntentRows;
+use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::sandbox_records::SandboxRecordRows;
@@ -396,7 +396,8 @@ impl Sx {
             vars: Mutex::new(setup.env),
             noted: Mutex::new(0),
         });
-        let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+        let repo_coord =
+            RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store));
         let svc = AgentService::new(AgentServiceConfig {
             store: store.clone(),
             bus: bus.clone(),
@@ -3084,7 +3085,11 @@ fn app_state(sx: &Sx) -> AppState {
         sx.store.clone(),
         sx.intents.clone(),
         sx.svc.clone(),
-        RepoCoordinator::new(sx.store.clone(), sx.paths.clone()),
+        RepoCoordinator::new(
+            sx.store.clone(),
+            sx.paths.clone(),
+            repository_users(&sx.store),
+        ),
         sx.plugins.clone(),
         sx.paths.clone(),
         tasks.clone(),

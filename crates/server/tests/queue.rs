@@ -51,7 +51,7 @@ use helmsmith_server::service::{
 };
 use helmsmith_server::sign_ins::assignment::{digest, under, Origin};
 use helmsmith_server::store::agents::AgentRows;
-use helmsmith_server::store::intents::IntentRows;
+use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::repos::repo_folders;
 use helmsmith_server::store::Store;
@@ -241,7 +241,7 @@ async fn fx_build(quiet_after: Duration, programs: Option<ProgramService>) -> Fx
     };
     paths.ensure_dirs().unwrap();
     let h = Arc::new(GateHarness::new());
-    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store));
     let (kicker, sched_rx) = Scheduler::channel();
     let probe = ScriptedProbe::starved();
     let clock = Arc::new(FixedClock::new(
@@ -377,7 +377,11 @@ async fn programs_fx_with(
         Some(kicker.as_kick()),
     )
     .with_agy_key_use(base.agy_key.clone());
-    let repo_coord = RepoCoordinator::new(base.store.clone(), base.paths.clone());
+    let repo_coord = RepoCoordinator::new(
+        base.store.clone(),
+        base.paths.clone(),
+        repository_users(&base.store),
+    );
     let agents = AgentService::new(AgentServiceConfig {
         store: base.store.clone(),
         bus: base.bus.clone(),
@@ -3019,7 +3023,11 @@ async fn restart_starts_an_intent_whose_dependency_resolved_while_down() {
         paths: f.paths.clone(),
         quiet_after: NEVER_QUIET,
         tasks: f.tasks.clone(),
-        repo_coord: RepoCoordinator::new(f.store.clone(), f.paths.clone()),
+        repo_coord: RepoCoordinator::new(
+            f.store.clone(),
+            f.paths.clone(),
+            repository_users(&f.store),
+        ),
         limits: Some(limits),
         programs: None,
         agent_env: None,

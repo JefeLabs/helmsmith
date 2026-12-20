@@ -25,7 +25,7 @@ use helmsmith_server::service::{
     AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
 };
 use helmsmith_server::store::agents::AgentRows;
-use helmsmith_server::store::intents::IntentRows;
+use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::working_copies::{NewCopy, WorkingCopyRows};
 use helmsmith_server::store::{Store, StoreError};
@@ -71,7 +71,7 @@ async fn fx_with(turns: Vec<Vec<HarnessEvent>>) -> Fx {
     paths
         .ensure_dirs()
         .unwrap_or_else(|e| panic!("no home folders: {e:?}"));
-    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store));
     let harness = Arc::new(FakeHarness::scripted(turns));
     let agents = AgentService::new(AgentServiceConfig {
         store: store.clone(),

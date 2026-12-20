@@ -63,6 +63,7 @@ use helmsmith_server::plugins::{
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use serde_json::{json, Value};
@@ -4908,7 +4909,7 @@ fn api_on(store: &Store, bus: &EventBus, manager: &PluginManager) -> Api {
     paths.ensure_dirs().unwrap();
     let deltas = DeltaHub::new();
     let tasks = TaskScope::new();
-    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone(), repository_users(store));
     let harness = FakeHarness::scripted(vec![]);
     let service = AgentService::new(AgentServiceConfig {
         store: store.clone(),

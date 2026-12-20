@@ -38,7 +38,7 @@ use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::{
     agents::AgentRows,
-    intents::IntentRows,
+    intents::{repository_users, IntentRows},
     repos::{repo_folders, RepoRows},
     Store,
 };
@@ -624,7 +624,7 @@ async fn keyset_pagination_for_agents_and_intents_handles_ties_and_http_routes()
         home: tmp.path().join("home"),
     };
     paths.ensure_dirs().unwrap();
-    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store));
     let (kicker, sched_rx) = Scheduler::channel();
     let harness = FakeHarness::scripted(vec![]);
     let service = AgentService::new(AgentServiceConfig {

@@ -59,6 +59,7 @@ use helmsmith_server::sign_ins::{
     SignInSources,
 };
 use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
@@ -940,7 +941,8 @@ impl Fx {
         };
         let (bus, store) = (self.bus.clone(), self.store.clone());
         let (deltas, tasks) = (DeltaHub::new(), TaskScope::new());
-        let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+        let repo_coord =
+            RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store));
         let harness = FakeHarness::scripted(vec![]);
         let service = AgentService::new(AgentServiceConfig {
             store: store.clone(),
@@ -1833,7 +1835,7 @@ impl Fx {
             paths: paths.clone(),
             quiet_after: Duration::from_secs(3600),
             tasks,
-            repo_coord: RepoCoordinator::new(store, paths),
+            repo_coord: RepoCoordinator::new(store, paths, repository_users(&self.store)),
             limits: None,
             programs: Some(self.programs.clone()),
             agent_env: Some(source),

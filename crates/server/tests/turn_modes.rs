@@ -28,6 +28,7 @@ use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
 use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
@@ -141,7 +142,7 @@ async fn fixture_with(stderr: Option<&str>, agent_env: Option<Arc<dyn AgentEnvSo
         paths: paths.clone(),
         quiet_after: Duration::from_secs(3600),
         tasks,
-        repo_coord: RepoCoordinator::new(store.clone(), paths),
+        repo_coord: RepoCoordinator::new(store.clone(), paths, repository_users(&store)),
         limits: None,
         programs: Some(programs.clone()),
         agent_env,

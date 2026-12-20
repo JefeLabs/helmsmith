@@ -235,7 +235,7 @@ impl AgentService {
                     .ok_or(ServiceError::RepoNotFound)?;
                 if !repo.is_plain() {
                     crate::repo_coord::refuse_repo_under_folder_agents(
-                        store,
+                        self.inner.repo_coord.users(),
                         Some(repo.id),
                         &repo.path,
                         crate::repo_coord::GIT_FOLDER_OPEN,

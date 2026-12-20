@@ -52,7 +52,7 @@ use helmsmith_server::service::{
     DELIVERY_HOST_NOT_PLAIN, UNDELIVERED_WORK, WORK_MISSING,
 };
 use helmsmith_server::store::agents::{isolation_agents, AgentRows};
-use helmsmith_server::store::intents::IntentRows;
+use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::working_copies::{NewCopy, WorkingCopyRows};
@@ -359,7 +359,7 @@ async fn fixture(with_claude: bool) -> Cx {
         paths: paths.clone(),
         quiet_after: Duration::from_secs(3600),
         tasks: tasks.clone(),
-        repo_coord: RepoCoordinator::new(store.clone(), paths.clone()),
+        repo_coord: RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store)),
         limits: None,
         programs: Some(programs.clone()),
         agent_env: Some(Arc::new(env.clone())),

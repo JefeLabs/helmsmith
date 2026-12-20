@@ -27,7 +27,7 @@ use helmsmith_server::paths::{Paths, UnitKey};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::agents::AgentRows;
-use helmsmith_server::store::intents::IntentRows;
+use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::working_copies::{CopyRow, WorkingCopyRows};
 use helmsmith_server::store::Store;
@@ -150,7 +150,11 @@ impl SetFx {
             paths: paths.clone(),
             quiet_after: Duration::from_secs(3600),
             tasks: tasks.clone(),
-            repo_coord: RepoCoordinator::new(store.clone(), paths.clone()),
+            repo_coord: RepoCoordinator::new(
+                store.clone(),
+                paths.clone(),
+                repository_users(&store),
+            ),
             limits: None,
             programs: None,
             agent_env: None,

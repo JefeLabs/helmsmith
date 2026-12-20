@@ -427,7 +427,7 @@ impl AgentService {
                     refuse_folder_over_registered(store, &repo.path).await?;
                 } else {
                     refuse_repo_under_folder_agents(
-                        store,
+                        self.inner.repo_coord.users(),
                         Some(repo.id),
                         &repo.path,
                         GIT_FOLDER_OPEN,

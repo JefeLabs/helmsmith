@@ -72,6 +72,7 @@ use helmsmith_server::sandbox::SandboxAdapters;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, SecretsService};
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::agents::isolation_agents;
+use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::monitors::{AlertsQuery, MonitorRows, StoredMonitor};
 use helmsmith_server::store::operations::OperationRows;
 use helmsmith_server::store::repos::{repo_folders, RepoRows};
@@ -905,7 +906,7 @@ fn agent_services(
     connected: Connected,
 ) -> (AgentService, IntentService, RepoCoordinator) {
     let (programs, agent_env, limits) = connected;
-    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone(), repository_users(store));
     let service = AgentService::new(AgentServiceConfig {
         store: store.clone(),
         bus: bus.clone(),

@@ -34,6 +34,7 @@ use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::{Origin, PluginManager};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::service::ServiceError;
+use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::Store;
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -323,7 +324,11 @@ impl Cloning {
         w.remote("trunk");
         let fx = Fx::start(role.map_or_else(Vec::new, holder)).await;
         let home = w.path("daemon/home");
-        let coord = RepoCoordinator::new(fx.store.clone(), Paths { home });
+        let coord = RepoCoordinator::new(
+            fx.store.clone(),
+            Paths { home },
+            repository_users(&fx.store),
+        );
         Cloning {
             fx,
             w,

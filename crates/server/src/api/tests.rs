@@ -1482,6 +1482,7 @@ mod every_route {
     use crate::plugins::ManagerConfig;
     use crate::repo_coord::RepoCoordinator;
     use crate::service::AgentServiceConfig;
+    use crate::store::intents::repository_users;
 
     const TOKEN: &str = "every-route-token";
     /// The most one request is given: an upper bound for a busy machine.
@@ -1619,7 +1620,8 @@ mod every_route {
             home: tmp.join("home"),
         };
         paths.ensure_dirs().unwrap();
-        let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+        let repo_coord =
+            RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store));
         let harness = FakeHarness::scripted(vec![]);
         let service = AgentService::new(AgentServiceConfig {
             store: store.clone(),

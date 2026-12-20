@@ -8,9 +8,11 @@ use std::future::Future;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
+use async_trait::async_trait;
 use chrono::Utc;
-use helmsmith_protocol::agent::{AddSourceControl, Repo, SourceControl};
-use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::agent::{AddSourceControl, Agent, Repo, SourceControl};
+use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
+use helmsmith_protocol::intent::Intent;
 
 use crate::git::{self, GitError, CLONE_TIMEOUT};
 use crate::hosts::git_clone::{self, CloneError, CloneFolder};
@@ -20,17 +22,59 @@ use crate::hosts::{
 use crate::paths::Paths;
 use crate::repo_lock::{RepoGuard, RepoLocks};
 use crate::secrets::GitCredential;
-use crate::store::agents::AgentRows;
-use crate::store::intents::IntentRows;
 use crate::store::repos::RepoRows;
-use crate::store::working_copies::WorkingCopyRows;
 use crate::store::{Store, StoreError};
+
+/// The agents' and intents' rows the repositories read: an agent and an
+/// intent by id, the agents, and whether a repository is in use or has
+/// feedback intents that are not resolved. The runtime gives them from the
+/// store.
+#[async_trait]
+pub trait RepositoryUsers: Send + Sync {
+    /// The agent of `id`, when it is stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn get_agent(&self, id: AgentId) -> Result<Option<Agent>, StoreError>;
+
+    /// The agents, the closed ones too when `include_closed`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn list_agents(&self, include_closed: bool) -> Result<Vec<Agent>, StoreError>;
+
+    /// The intent of `id`, when it is stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn get_intent(&self, id: IntentId) -> Result<Option<Intent>, StoreError>;
+
+    /// Whether an agent that is not closed is of the repository, or works in
+    /// a copy of it, or an intent that is not resolved names it among its
+    /// other repositories.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn repo_in_use(&self, repo_id: RepoId) -> Result<bool, StoreError>;
+
+    /// Whether an intent Feedback made for the repository is not resolved.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn has_open_feedback_intent_in_repo(&self, repo_id: RepoId) -> Result<bool, StoreError>;
+}
 
 /// Lock order: a repository's git lock (`git_locks`), then `repos_lock`, then
 /// `create_lock`. No git lock is taken while either of the two is held.
 struct Inner {
     store: Store,
     paths: Paths,
+    users: Arc<dyn RepositoryUsers>,
     /// One lock per repository (see [`RepoLocks`]), held by every writer of a
     /// repository's own git folder that can run long: a worktree's creation
     /// and its take-back, and a Docker Sandboxes agent's sandbox calls. Taken
@@ -92,17 +136,26 @@ pub struct RepoCoordinator {
 }
 
 impl RepoCoordinator {
-    pub fn new(store: Store, paths: Paths) -> Self {
+    /// The coordinator over `store`, whose agents and intents are read from
+    /// `users`.
+    pub fn new(store: Store, paths: Paths, users: Arc<dyn RepositoryUsers>) -> Self {
         Self {
             inner: Arc::new(Inner {
                 store,
                 paths,
+                users,
                 git_locks: RepoLocks::new(),
                 repos_lock: tokio::sync::Mutex::new(()),
                 create_lock: tokio::sync::Mutex::new(()),
                 cloning: std::sync::Mutex::new(Vec::new()),
             }),
         }
+    }
+
+    /// The agents and intents the repositories read.
+    #[must_use]
+    pub fn users(&self) -> &dyn RepositoryUsers {
+        &*self.inner.users
     }
 
     /// The per-repository locks, for a writer that holds one for a call.
@@ -189,7 +242,7 @@ impl RepoCoordinator {
         let _no_new_agent = self.inner.create_lock.lock().await;
         if choice == AddSourceControl::Git {
             refuse_repo_under_folder_agents(
-                &self.inner.store,
+                self.users(),
                 None,
                 &path,
                 GIT_FOLDER_OPEN_ADDING,
@@ -221,7 +274,7 @@ impl RepoCoordinator {
             return Ok(repo);
         }
         self.refuse_in_flight(&canonical(&repo.path).await)?;
-        if store.repo_in_use(id).await? {
+        if self.users().repo_in_use(id).await? {
             return Err(RepositoryError::RepoInUse);
         }
         let source_control = if on {
@@ -231,7 +284,7 @@ impl RepoCoordinator {
                 return Err(GitError::NotRepoRoot.into());
             }
             refuse_repo_under_folder_agents(
-                store,
+                self.users(),
                 Some(id),
                 &repo.path,
                 GIT_FOLDER_OPEN_SWITCHING,
@@ -241,7 +294,7 @@ impl RepoCoordinator {
             Some(git_of(info.default_branch))
         } else {
             self.refuse_overlap(&repo.path, true, Some(id)).await?;
-            if store.has_open_feedback_intent_in_repo(id).await? {
+            if self.users().has_open_feedback_intent_in_repo(id).await? {
                 return Err(RepositoryError::FeedbackIntentsOpen);
             }
             None
@@ -352,7 +405,7 @@ impl RepoCoordinator {
         // folder agent being saved meets either the check or the new row.
         let _no_new_agent = self.inner.create_lock.lock().await;
         refuse_repo_under_folder_agents(
-            &self.inner.store,
+            self.users(),
             None,
             &info.root,
             GIT_FOLDER_OPEN_ADDING,
@@ -787,13 +840,13 @@ pub(crate) async fn refuse_folder_over_registered(
 /// with one, a repository git cannot read refuses. The caller holds the
 /// creation lock.
 pub(crate) async fn refuse_repo_under_folder_agents(
-    store: &Store,
+    users: &dyn RepositoryUsers,
     repo_id: Option<RepoId>,
     repo_path: &Path,
     sentence: &str,
     unreadable: &str,
 ) -> Result<(), RepositoryError> {
-    let open = open_sandboxed_folder_agents(store).await?;
+    let open = open_sandboxed_folder_agents(users).await?;
     if open.is_empty() {
         return Ok(());
     }
@@ -827,10 +880,10 @@ pub(crate) async fn refuse_repo_under_folder_agents(
 
 /// The open agents in a sandbox that work in a folder, with their folders.
 async fn open_sandboxed_folder_agents(
-    store: &Store,
+    users: &dyn RepositoryUsers,
 ) -> Result<Vec<(helmsmith_protocol::ids::AgentId, PathBuf)>, RepositoryError> {
     let mut open = Vec::new();
-    for agent in store.list_agents(false).await? {
+    for agent in users.list_agents(false).await? {
         if agent.sandbox.is_some()
             && agent.isolation == helmsmith_protocol::agent::Isolation::Folder
         {

@@ -324,13 +324,13 @@ impl AgentService {
         primary: RepoId,
         repos: Vec<Repo>,
     ) -> Result<Vec<Repo>, ServiceError> {
-        let store = &self.inner.store;
+        let users = self.inner.repo_coord.users();
         self.inner
             .repo_coord
             .with_create_lock(|| async move {
                 let mut kept = Vec::with_capacity(repos.len());
                 for repo in repos {
-                    if repo.id != primary && under_folder_agents(store, &repo).await? {
+                    if repo.id != primary && under_folder_agents(users, &repo).await? {
                         LeftOut::FolderAgent.log(repo.id);
                         continue;
                     }
@@ -548,7 +548,7 @@ impl AgentService {
                 return Err(refused);
             }
             crate::repo_coord::refuse_repo_under_folder_agents(
-                store,
+                self.inner.repo_coord.users(),
                 Some(member.id),
                 &member.path,
                 crate::repo_coord::GIT_FOLDER_OPEN,
@@ -1089,11 +1089,11 @@ impl AgentService {
         meta: Repo,
         plan_git: PlanGit,
     ) -> Result<Option<Repo>, ServiceError> {
-        let store = &self.inner.store;
+        let users = self.inner.repo_coord.users();
         let held = self
             .inner
             .repo_coord
-            .with_create_lock(|| under_folder_agents(store, &meta))
+            .with_create_lock(|| under_folder_agents(users, &meta))
             .await?;
         let left_out = if held {
             Some(LeftOut::FolderAgent)
@@ -1456,9 +1456,12 @@ impl LeftOut {
 /// Whether the sandboxed folder agents' test refuses `repo`: an open one
 /// holds one of its git folders, or it could not be checked against one.
 /// The caller holds the creation lock, as the test asks.
-async fn under_folder_agents(store: &Store, repo: &Repo) -> Result<bool, ServiceError> {
+async fn under_folder_agents(
+    users: &dyn crate::repo_coord::RepositoryUsers,
+    repo: &Repo,
+) -> Result<bool, ServiceError> {
     let tested = crate::repo_coord::refuse_repo_under_folder_agents(
-        store,
+        users,
         Some(repo.id),
         &repo.path,
         crate::repo_coord::GIT_FOLDER_OPEN,

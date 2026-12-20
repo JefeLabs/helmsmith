@@ -69,6 +69,7 @@ use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::sign_ins::sources::DaemonSources;
 use helmsmith_server::sign_ins::{SignInService, SignInServiceHandle};
 use helmsmith_server::store::agents::{isolation_agents, AgentRows};
+use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::repos::repo_folders;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
@@ -399,7 +400,7 @@ async fn run(
     spawn_pruning(store.clone(), &tasks);
     let bus = EventBus::new(EVENT_BUFFER);
     let deltas = DeltaHub::new();
-    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store));
     // A clone a stopped daemon left mid-way leaves only its empty template folders.
     repo_coord.remove_clone_templates().await;
     let (kicker, sched_rx) = Scheduler::channel();

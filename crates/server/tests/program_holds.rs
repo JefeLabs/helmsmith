@@ -54,7 +54,7 @@ use helmsmith_server::service::{
     AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
 };
 use helmsmith_server::store::agents::AgentRows;
-use helmsmith_server::store::intents::IntentRows;
+use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::repos::repo_folders;
 use helmsmith_server::store::Store;
@@ -1245,7 +1245,7 @@ async fn runs_built(
         paths: paths.clone(),
         quiet_after: Duration::from_secs(3600),
         tasks: tasks.clone(),
-        repo_coord: RepoCoordinator::new(store.clone(), paths.clone()),
+        repo_coord: RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store)),
         limits,
         programs: Some(fx.service.clone()),
         agent_env,

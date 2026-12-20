@@ -90,7 +90,7 @@ use helmsmith_server::sandbox::{
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
 use helmsmith_server::store::agents::{isolation_agents, AgentRows};
-use helmsmith_server::store::intents::IntentRows;
+use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::sandbox_records::SandboxRecordRows;
 use helmsmith_server::store::working_copies::{NewCopy, WorkingCopyRows};
@@ -4951,7 +4951,8 @@ impl Dx {
             .await
             .unwrap_or_else(|e| panic!("no store: {e}"));
         let (bus, tasks) = (EventBus::new(256), TaskScope::new());
-        let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
+        let repo_coord =
+            RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store));
         // What a person's daemon would hold, secrets and a socket among it.
         let snapshot = [
             ("PATH", "/usr/bin:/bin"),

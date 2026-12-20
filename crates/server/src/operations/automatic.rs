@@ -781,6 +781,7 @@ mod tests {
     use crate::repo_coord::RepoCoordinator;
     use crate::service::{AgentService, AgentServiceConfig};
     use crate::store::agents::AgentRows;
+    use crate::store::intents::repository_users;
     use crate::store::Store;
 
     const UNRECORDED: &str = "the operation's run ended without recording its outcome";
@@ -807,7 +808,11 @@ mod tests {
             paths: paths.clone(),
             quiet_after: Duration::from_secs(60),
             tasks: tasks.clone(),
-            repo_coord: RepoCoordinator::new(store.clone(), paths.clone()),
+            repo_coord: RepoCoordinator::new(
+                store.clone(),
+                paths.clone(),
+                repository_users(&store),
+            ),
             limits: None,
             programs: None,
             agent_env: None,
