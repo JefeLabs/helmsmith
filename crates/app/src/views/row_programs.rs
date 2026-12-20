@@ -15,17 +15,33 @@ use crate::shell_state::{ConnectionState, WorkspaceMeta};
 /// programs status, its agent defaults and its limits status, each `None`
 /// until read.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct ProgramsNow<'a> {
-    pub status: Option<&'a ProgramsStatus>,
-    pub defaults: Option<&'a AgentDefaults>,
-    pub limits: Option<&'a LimitsStatus>,
+pub struct ProgramsNow<'a> {
+    status: Option<&'a ProgramsStatus>,
+    defaults: Option<&'a AgentDefaults>,
+    limits: Option<&'a LimitsStatus>,
+}
+
+impl<'a> ProgramsNow<'a> {
+    /// The programs status, the agent defaults and the limits status, as
+    /// read now.
+    pub fn new(
+        status: Option<&'a ProgramsStatus>,
+        defaults: Option<&'a AgentDefaults>,
+        limits: Option<&'a LimitsStatus>,
+    ) -> Self {
+        Self {
+            status,
+            defaults,
+            limits,
+        }
+    }
 }
 
 /// What the rows and the cards know of the programs now: the runtime's
 /// default program once its agent defaults are read, and each program's
 /// warning ([`program_warnings`], a hold's time read against the
 /// connection's clock) and note ([`program_notes`]).
-pub(crate) fn row_programs(
+pub fn row_programs(
     meta: &WorkspaceMeta,
     now: ProgramsNow<'_>,
     connection: &ConnectionState,

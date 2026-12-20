@@ -59,11 +59,11 @@ impl IntentsPane {
             let agents = agents_state.agents();
             let conn = self.services.connection.read(cx);
             let meta = self.services.meta.read(cx);
-            let now = ProgramsNow {
-                status: intents_state.programs(),
-                defaults: agents_state.agent_defaults(),
-                limits: intents_state.limits(),
-            };
+            let now = ProgramsNow::new(
+                intents_state.programs(),
+                agents_state.agent_defaults(),
+                intents_state.limits(),
+            );
             (
                 intent_cards_for(
                     &intents,

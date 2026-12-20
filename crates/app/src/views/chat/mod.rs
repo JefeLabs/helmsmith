@@ -278,11 +278,11 @@ fn dot_of(services: &ShellServices, agent: AgentId, cx: &App) -> DotStyle {
 /// ([`row_programs`]); `None` while it is fine.
 fn warning_of(services: &ShellServices, agent: &Agent, cx: &App) -> Option<ProgramWarning> {
     let intents = services.intents().read(cx);
-    let now = ProgramsNow {
-        status: intents.programs(),
-        defaults: services.agents().read(cx).agent_defaults(),
-        limits: intents.limits(),
-    };
+    let now = ProgramsNow::new(
+        intents.programs(),
+        services.agents().read(cx).agent_defaults(),
+        intents.limits(),
+    );
     row_programs(services.meta.read(cx), now, services.connection.read(cx))
         .warning_kind_of(agent.program)
 }

@@ -382,11 +382,11 @@ impl AgentsPaneReads {
     /// The programs status, agent defaults and limits status the rows' and
     /// the cards' programs read, with `agents`' defaults.
     fn programs_now<'a>(&self, agents: &'a WorkspaceAgentsState, cx: &'a App) -> ProgramsNow<'a> {
-        ProgramsNow {
-            status: self.programs.get(cx),
-            defaults: agents.agent_defaults(),
-            limits: self.limits.get(cx),
-        }
+        ProgramsNow::new(
+            self.programs.get(cx),
+            agents.agent_defaults(),
+            self.limits.get(cx),
+        )
     }
 
     /// The intent `id`, as the app holds it now.

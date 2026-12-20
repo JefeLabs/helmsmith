@@ -333,11 +333,11 @@ impl IntentsPane {
                 let agents_state = self.services.agents().read(cx);
                 let conn = self.services.connection.read(cx);
                 // The warnings the card's dot reads, so the two agree.
-                let now = ProgramsNow {
-                    status: intents_state.programs(),
-                    defaults: agents_state.agent_defaults(),
-                    limits: intents_state.limits(),
-                };
+                let now = ProgramsNow::new(
+                    intents_state.programs(),
+                    agents_state.agent_defaults(),
+                    intents_state.limits(),
+                );
                 let programs = row_programs(self.services.meta.read(cx), now, conn);
                 let holds = Holds {
                     limits: intents_state.limits(),
