@@ -1,4 +1,7 @@
-//! SmithAgents native app shell, built on GPUI through `gpui-kit`.
+//! The app's parts, as the whole-app tests and this crate name them: the
+//! shell's modules (`helmsmith-desktop`), the desktop model's, and each
+//! feature's model and desktop part, with the features' views, states and
+//! links beside the shell's ([`views`], [`shell_state`], [`link`]).
 //!
 //! [`run`] opens the main window: under the Kit's `Root`, the window's root
 //! view ([`app_root::AppRoot`]), which owns the web engine
