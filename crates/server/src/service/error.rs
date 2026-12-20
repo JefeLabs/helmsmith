@@ -395,8 +395,9 @@ mod tests {
     }
 
     /// The answer `error` is given as (status, code, message) and the
-    /// `request failed: ` lines it logs, each from that text on, so that the
-    /// module that logs it does not count.
+    /// `request failed: ` lines it logs at the `ERROR` level, each from that
+    /// text on, so that the module that logs it does not count but its level
+    /// does: a line logged at another level is not kept.
     fn answered(error: impl Into<ApiError>) -> ((StatusCode, String, String), Vec<String>) {
         let (log, capturing) = crate::test_log::Log::capture();
         let answer: ApiError = error.into();
@@ -405,6 +406,7 @@ mod tests {
             .lines("request failed: ")
             .iter()
             .filter_map(|line| line.split_once("request failed: "))
+            .filter(|(before, _)| before.contains("ERROR"))
             .map(|(_, logged)| logged.to_owned())
             .collect();
         (
