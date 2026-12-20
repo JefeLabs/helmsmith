@@ -2,12 +2,9 @@
 //! store, which this module re-exports under the paths the daemon's code
 //! names it by.
 
-pub mod agents;
 pub mod feedback;
 pub mod intents;
-pub mod messages;
 pub mod operations;
-pub mod working_copies;
 
 pub use helmsmith_kernel::store::*;
 

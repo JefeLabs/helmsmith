@@ -21,6 +21,7 @@ use helmsmith_protocol::intent::{
 };
 use helmsmith_protocol::palette::palette;
 use helmsmith_protocol::plugin::RecordRef;
+use helmsmith_server::agents::rows::agents::AgentRows;
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
@@ -30,7 +31,6 @@ use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::repositories::rows::repos::RepoRows;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::{
-    agents::AgentRows,
     feedback::{FeedbackRows, Submission},
     intents::{repository_users, IntentRows},
     Store, StoreError,

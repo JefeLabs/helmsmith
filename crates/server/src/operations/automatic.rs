@@ -773,6 +773,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::agents::rows::agents::AgentRows;
     use crate::events::{DeltaHub, EventBus};
     use crate::harness::fake::FakeHarness;
     use crate::intents::{CreateExtras, IntentService, IntentServiceConfig};
@@ -780,7 +781,6 @@ mod tests {
     use crate::plugins::{ManagerConfig, PluginManager};
     use crate::repo_coord::RepoCoordinator;
     use crate::service::{AgentService, AgentServiceConfig};
-    use crate::store::agents::AgentRows;
     use crate::store::intents::repository_users;
     use crate::store::Store;
 

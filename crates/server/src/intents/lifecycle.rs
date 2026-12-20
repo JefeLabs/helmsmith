@@ -1,8 +1,8 @@
 use super::*;
+use crate::agents::rows::agents::AgentRows;
+use crate::agents::rows::messages::MessageRows;
 use crate::sandbox::settings::unplaced_refusal;
-use crate::store::agents::AgentRows;
 use crate::store::intents::IntentRows;
-use crate::store::messages::MessageRows;
 
 impl IntentService {
     pub async fn get(&self, id: IntentId) -> Result<Intent, IntentError> {

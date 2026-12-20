@@ -18,6 +18,7 @@ use helmsmith_protocol::intent::{AgentDefaults, IsolationSettings};
 use helmsmith_protocol::sandbox::{
     self, SandboxKind, SandboxSettings, SandboxState, SandboxStatus,
 };
+use helmsmith_server::agents::rows::agents::isolation_agents;
 use helmsmith_server::events::EventBus;
 use helmsmith_server::plugins::{
     LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
@@ -29,7 +30,6 @@ use helmsmith_server::sandbox::service::{
     does_not_guard, not_provided, turned_off, SandboxConfig, SandboxService,
 };
 use helmsmith_server::sandbox::{SandboxAdapters, SandboxCode, ToolAnswer};
-use helmsmith_server::store::agents::isolation_agents;
 use helmsmith_server::store::Store;
 use tempfile::TempDir;
 

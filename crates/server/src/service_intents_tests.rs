@@ -20,6 +20,8 @@ use helmsmith_protocol::intent::{Intent, IntentState, IntentVersion, VersionAuth
 use helmsmith_protocol::sandbox::SandboxKind;
 use tokio::sync::Notify;
 
+use crate::agents::rows::agents::AgentRows;
+use crate::agents::rows::working_copies::WorkingCopyRows;
 use crate::harness::fake::FakeHarness;
 use crate::harness::{
     Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
@@ -28,9 +30,7 @@ use crate::intents::{IntentService, IntentServiceConfig};
 use crate::repositories::rows::repos::RepoRows;
 use crate::service::fixtures::*;
 use crate::service::{AgentService, CreateAgentOptions, ServiceError, Slot};
-use crate::store::agents::AgentRows;
 use crate::store::intents::{repository_users, IntentRows};
-use crate::store::working_copies::WorkingCopyRows;
 use crate::store::Store;
 
 async fn fixture(turns: Vec<Vec<HarnessEvent>>) -> Fx {
@@ -259,7 +259,7 @@ async fn a_live_copy_left_in_a_sandbox_is_answered_and_never_named_in_the_brief(
         has_set: true,
         ..agent_with_no_set(&fx.repo, fx.tmp.path().join("sandboxed"))
     };
-    let left = crate::store::working_copies::NewCopy {
+    let left = crate::agents::rows::working_copies::NewCopy {
         id: helmsmith_protocol::ids::WorkingCopyId::new(),
         repo_id: other.id,
         name: "other-repo".into(),
@@ -642,8 +642,8 @@ mod parts {
     use helmsmith_protocol::parts::PartKind;
 
     use super::*;
+    use crate::agents::rows::messages::MessageRows;
     use crate::service::fixtures::parts::*;
-    use crate::store::messages::MessageRows;
 
     #[tokio::test]
     async fn parts_are_absent_from_polish_s_seed_and_the_intents_reads() {

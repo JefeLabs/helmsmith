@@ -12,6 +12,7 @@ use std::time::Duration;
 use helmsmith_plugin_host::{CommandFinder, CommandOverride, OverrideTo, StaticSecrets};
 use helmsmith_plugin_protocol::Manifest;
 use helmsmith_protocol::sandbox::{SandboxKind, SandboxState};
+use helmsmith_server::agents::rows::agents::isolation_agents;
 use helmsmith_server::events::EventBus;
 use helmsmith_server::plugins::{
     LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
@@ -20,7 +21,6 @@ use helmsmith_server::sandbox::fake::FakeSandbox;
 use helmsmith_server::sandbox::machine::Machine;
 use helmsmith_server::sandbox::service::{SandboxConfig, SandboxService};
 use helmsmith_server::sandbox::{SandboxAdapters, ToolAnswer};
-use helmsmith_server::store::agents::isolation_agents;
 use helmsmith_server::store::Store;
 use tempfile::TempDir;
 

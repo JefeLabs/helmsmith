@@ -6,12 +6,12 @@ use chrono::Utc;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 
-use super::agents::{seeded, AgentRows, AgentTurnSettings};
 use super::fixtures::{agent, expected_copies, intent, repo, t, version};
 use super::intents::{origin_json, version_from_row, IntentRows};
-use super::messages::MessageRows;
-use super::working_copies::WorkingCopyRows;
 use super::*;
+use crate::agents::rows::agents::{seeded, AgentRows, AgentTurnSettings};
+use crate::agents::rows::messages::MessageRows;
+use crate::agents::rows::working_copies::WorkingCopyRows;
 use crate::limits::rows::limits::{LimitRows, RunKind};
 use crate::limits::rows::program_holds::ProgramHoldRows;
 use crate::plugins::rows::plugins::{ItemsQuery, PluginRows, SyncState};
@@ -1506,10 +1506,10 @@ mod repos {
     use helmsmith_protocol::agent::Repo;
     use helmsmith_protocol::intent::IntentState;
 
-    use super::super::agents::AgentRows;
     use super::super::fixtures::{agent, git, intent, repo, version};
     use super::super::intents::IntentRows;
     use super::super::Store;
+    use crate::agents::rows::agents::AgentRows;
     use crate::repositories::rows::repos::RepoRows;
 
     #[tokio::test]
@@ -1583,8 +1583,8 @@ mod sandbox_records {
     use helmsmith_protocol::sandbox::{RecordState, RecordSummary, SandboxKind};
     use serde_json::json;
 
-    use super::super::agents::AgentRows;
     use super::super::Store;
+    use crate::agents::rows::agents::AgentRows;
     use crate::isolation::rows::sandbox_records::{NewSandboxRecord, SandboxRecordRows};
     use crate::sandbox::record_store::fixtures::agent_row;
     use crate::sandbox::record_store::{prune, RECORD_RETENTION};
@@ -1638,9 +1638,9 @@ mod sandbox_records {
 
 /// The agents' rows, read beside the intents they work on.
 mod agents {
-    use super::super::agents::{store_with_repo, AgentRows};
     use super::super::fixtures::{agent, expected_copies, intent, version};
     use super::super::intents::IntentRows;
+    use crate::agents::rows::agents::{store_with_repo, AgentRows};
 
     #[tokio::test]
     async fn agent_intent_id_and_prompt_append_round_trip() {

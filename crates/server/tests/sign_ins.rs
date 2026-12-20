@@ -35,6 +35,7 @@ use helmsmith_protocol::program::HoldReason;
 use helmsmith_protocol::sign_ins::{
     SignIn, SignInAgentsRequest, SignInChoice, SignInKind, SignInState, TurnFound,
 };
+use helmsmith_server::agents::rows::agents::{sign_in_agents, AgentRows};
 use helmsmith_server::api::{router, AppState};
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
@@ -60,7 +61,6 @@ use helmsmith_server::sign_ins::{
     AgentSessions, AgentsBusy, QuietAgents, RowPlan, SignInError, SignInOptions, SignInService,
     SignInSources,
 };
-use helmsmith_server::store::agents::{sign_in_agents, AgentRows};
 use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::{Store, StoreError};
 use helmsmith_server::tasks::TaskScope;

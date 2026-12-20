@@ -41,6 +41,7 @@ use helmsmith_protocol::prompt_operation::{
     OperationTarget, PromptOperation,
 };
 use helmsmith_protocol::sandbox::{SandboxKind, SandboxSettings};
+use helmsmith_server::agents::rows::agents::isolation_agents;
 use helmsmith_server::api::{router, AppState};
 use helmsmith_server::engine::check::BUILT_IMAGE;
 use helmsmith_server::engine::lookup::EngineLookup;
@@ -73,7 +74,6 @@ use helmsmith_server::sandbox::service::{SandboxConfig, SandboxService};
 use helmsmith_server::sandbox::SandboxAdapters;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, SecretsService};
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::store::agents::isolation_agents;
 use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::operations::OperationRows;
 use helmsmith_server::store::Store;

@@ -32,6 +32,8 @@ use helmsmith_protocol::limits::{PlanStatus, RateLimitReading};
 use helmsmith_protocol::program::{
     HoldReason, ProgramHold, ProgramState, ProgramStatus, ProgramsStatus,
 };
+use helmsmith_server::agents::rows::agents::AgentRows;
+use helmsmith_server::agents::rows::messages::MessageRows;
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::harness::agy::AgyFolders;
 use helmsmith_server::harness::claude_parser::parse_events;
@@ -54,9 +56,7 @@ use helmsmith_server::secrets::{AgentEnv, AgentEnvSource};
 use helmsmith_server::service::{
     AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
 };
-use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::intents::{repository_users, IntentRows};
-use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use tempfile::TempDir;

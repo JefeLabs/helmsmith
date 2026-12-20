@@ -35,6 +35,7 @@ use helmsmith_protocol::program::{
 };
 use helmsmith_protocol::secrets::{PointerInput, CLAUDE_CODE_SIGN_IN_VARIABLES};
 use helmsmith_protocol::sign_ins::{SignIn, SignInChoice, SignInState};
+use helmsmith_server::agents::rows::agents::{isolation_agents, sign_in_agents};
 use helmsmith_server::engine::call::remove_one;
 use helmsmith_server::engine::container::{InFlight, Labels, Limits};
 use helmsmith_server::engine::lookup::EngineLookup;
@@ -67,7 +68,6 @@ use helmsmith_server::sign_ins::record::SignInsRecord;
 use helmsmith_server::sign_ins::schedule::RECENT;
 use helmsmith_server::sign_ins::sources::DaemonSources;
 use helmsmith_server::sign_ins::{Checked, SignInOptions, SignInService, SignInSources};
-use helmsmith_server::store::agents::{isolation_agents, sign_in_agents};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::{agy_fixture, fake_agy, shell_script, FakeDocker};

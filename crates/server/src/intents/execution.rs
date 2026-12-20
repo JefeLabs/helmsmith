@@ -1,11 +1,11 @@
 use super::polish::folder_names;
 use super::*;
+use crate::agents::rows::agents::AgentRows;
+use crate::agents::rows::working_copies::WorkingCopyRows;
 use crate::hosts::meta::{readable_meta_repo, ReadMeta};
 use crate::repositories::rows::repos::{ReadableRepos, RepoRows};
 use crate::service::{could_not_start, named_repo_of_start, set_start_error, SetPlan, StartGate};
-use crate::store::agents::AgentRows;
 use crate::store::intents::IntentRows;
-use crate::store::working_copies::WorkingCopyRows;
 use crate::working_copies::{gets_set, unit_branch};
 
 impl IntentService {

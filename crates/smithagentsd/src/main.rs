@@ -30,6 +30,7 @@ use helmsmith_plugin_host::{CommandFinder, CommandOverride, MiseInstaller, WasmE
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion, TlsEndpoint, LISTEN_IN_USE};
 use helmsmith_protocol::sandbox::SandboxKind;
+use helmsmith_server::agents::rows::agents::{isolation_agents, sign_in_agents, AgentRows};
 use helmsmith_server::api::{https_router, router, AppState};
 use helmsmith_server::engine::lookup::{engine_dirs, EngineLookup, DOCKER, DOCKER_BIN_FLAG};
 use helmsmith_server::engine::{sweep_at_start, ContainerEngine, NO_ENGINE_LOOKUP};
@@ -69,7 +70,6 @@ use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::sign_ins::sources::DaemonSources;
 use helmsmith_server::sign_ins::{SignInService, SignInServiceHandle};
-use helmsmith_server::store::agents::{isolation_agents, sign_in_agents, AgentRows};
 use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;

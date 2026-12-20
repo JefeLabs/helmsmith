@@ -18,6 +18,8 @@ use helmsmith_protocol::agent::{
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::program::HoldReason;
+use helmsmith_server::agents::rows::agents::AgentRows;
+use helmsmith_server::agents::rows::messages::MessageRows;
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::harness::programs::Programs;
 use helmsmith_server::harness::{Harness, TurnRefusal, TurnSignal};
@@ -27,9 +29,7 @@ use helmsmith_server::programs::ProgramService;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
-use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::intents::repository_users;
-use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use tempfile::TempDir;

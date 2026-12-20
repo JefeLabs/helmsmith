@@ -16,10 +16,12 @@ use helmsmith_protocol::prompt_operation::{
     OperationCall, OperationCallsQuery, OperationCaps, OperationOutcome, OperationScope,
     OperationTarget,
 };
-use helmsmith_server::repositories::rows::repos::RepoRows;
-use helmsmith_server::store::{
+use helmsmith_server::agents::rows::{
     agents::{AgentRows, AgentTurnSettings},
     messages::MessageRows,
+};
+use helmsmith_server::repositories::rows::repos::RepoRows;
+use helmsmith_server::store::{
     operations::{AutomaticInFlight, OperationRows, SettledCalls},
     Store, StoreError,
 };

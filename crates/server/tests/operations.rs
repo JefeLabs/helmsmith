@@ -27,6 +27,7 @@ use helmsmith_protocol::prompt_operation::{
     OperationCallRequest, OperationCallsQuery, OperationOutcome, OperationTarget,
     PromptOperationOrigin,
 };
+use helmsmith_server::agents::rows::agents::AgentRows;
 use helmsmith_server::intents::PolishRunner;
 use helmsmith_server::monitors::rows::monitors::AlertsQuery;
 use helmsmith_server::operations::{
@@ -35,7 +36,6 @@ use helmsmith_server::operations::{
 };
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::rows::plugins::PluginRows;
-use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::operations::OperationRows;
 use helmsmith_server::store::{Store, StoreError};
 use operations_support::{

@@ -24,6 +24,8 @@ use helmsmith_protocol::limits::{
     DiskReading, Hold, Limits, MemoryReading, PlanStatus, RateLimitReading, TurnUsage, GIB,
 };
 use helmsmith_protocol::plugin::RecordRef;
+use helmsmith_server::agents::rows::agents::AgentRows;
+use helmsmith_server::agents::rows::messages::MessageRows;
 use helmsmith_server::brief::{compose, Place, PLAIN_SYSTEM_APPEND};
 use helmsmith_server::events::{DeltaHub, EventBus, Subscription};
 use helmsmith_server::harness::fake::FakeHarness;
@@ -41,9 +43,7 @@ use helmsmith_server::programs::ProgramServiceHandle;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::repositories::rows::repos::{repo_folders, RepoRows};
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::intents::{repository_users, IntentRows};
-use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use serde_json::{json, Value};

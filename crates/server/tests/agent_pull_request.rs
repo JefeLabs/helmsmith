@@ -19,13 +19,13 @@ use helmsmith_protocol::intent::{Intent, IntentOrigin, Item, ItemStatus};
 use helmsmith_protocol::plugin::{PluginState, PluginStatus, RecordRef};
 use helmsmith_protocol::sandbox::{AgentSandbox, SandboxKind};
 use helmsmith_protocol::sign_ins::{SignIn, SignInState};
+use helmsmith_server::agents::rows::agents::AgentRows;
 use helmsmith_server::events::EventBus;
 use helmsmith_server::hosts::{
     check_pull_request, PullRequestChecked, HIDDEN_IN_PULL_REQUEST, INVALID_PULL_REQUEST,
 };
 use helmsmith_server::plugins::{Origin, PluginManager};
 use helmsmith_server::service::ServiceError;
-use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::Store;
 use serde_json::json;

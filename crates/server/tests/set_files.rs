@@ -15,10 +15,10 @@ use chrono::Utc;
 use helmsmith_protocol::agent::{Agent, Isolation, Repo};
 use helmsmith_protocol::ids::{AgentId, WorkSessionId, WorkingCopyId};
 use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
+use helmsmith_server::agents::rows::agents::AgentRows;
+use helmsmith_server::agents::rows::working_copies::{NewCopy, WorkingCopyRows};
 use helmsmith_server::copy_settings::{copy_local_settings, LocalCopy};
 use helmsmith_server::git::with_git_timeout;
-use helmsmith_server::store::agents::AgentRows;
-use helmsmith_server::store::working_copies::{NewCopy, WorkingCopyRows};
 use serde_json::json;
 
 use common::agent_files::{changes, files, mkdir, names, paths as paths_of, refusal, write, World};

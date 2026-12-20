@@ -58,6 +58,9 @@ use helmsmith_protocol::sandbox::{
     AgentSandbox, RouteHeader, RouteKind, SandboxChoice, SandboxKind, SandboxSettings,
     SandboxState, SecretRoute,
 };
+use helmsmith_server::agents::rows::agents::{isolation_agents, AgentRows};
+use helmsmith_server::agents::rows::messages::MessageRows;
+use helmsmith_server::agents::rows::working_copies::{NewCopy, WorkingCopyRows};
 use helmsmith_server::brief::{compose, Place};
 use helmsmith_server::engine::container::{DEFAULT_EMAIL, DEFAULT_NAME};
 use helmsmith_server::events::{DeltaHub, EventBus};
@@ -90,10 +93,7 @@ use helmsmith_server::sandbox::{
 };
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
-use helmsmith_server::store::agents::{isolation_agents, AgentRows};
 use helmsmith_server::store::intents::{repository_users, IntentRows};
-use helmsmith_server::store::messages::MessageRows;
-use helmsmith_server::store::working_copies::{NewCopy, WorkingCopyRows};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::{claude_fixture, fake_claude, shell_script, FakeSbx, FakeSbxCall};

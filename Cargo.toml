@@ -23,6 +23,7 @@ members = [
     "tools/themegen",
 
     # daemon track
+    "crates/features/agents/service",
     "crates/features/isolation/service",
     "crates/features/limits/service",
     "crates/features/monitors/service",
@@ -176,6 +177,7 @@ helmsmith-test-support = { path = "tools/test-support" }
 
 # daemon track
 helmsmith-agent-agy = { path = "crates/providers/agent/agy" }
+helmsmith-agents-service = { path = "crates/features/agents/service" }
 helmsmith-agent-claude = { path = "crates/providers/agent/claude" }
 helmsmith-agent-run = { path = "crates/providers/agent/run" }
 helmsmith-isolation-docker-sandboxes = { path = "crates/providers/isolation/docker-sandboxes" }

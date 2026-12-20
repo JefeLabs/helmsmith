@@ -28,6 +28,9 @@ use helmsmith_protocol::sandbox::{
     AgentSandbox, BoxPolicy, RouteHeader, RouteKind, SandboxChoice, SandboxKind, SandboxSettings,
     SandboxState, SecretRoute,
 };
+use helmsmith_server::agents::rows::agents::{isolation_agents, AgentRows};
+use helmsmith_server::agents::rows::messages::MessageRows;
+use helmsmith_server::agents::rows::working_copies::WorkingCopyRows;
 use helmsmith_server::copy_settings::LOCAL_SETTINGS;
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::harness::claude::ClaudeCodeHarness;
@@ -47,10 +50,7 @@ use helmsmith_server::sandbox::service::{SandboxConfig, SandboxService};
 use helmsmith_server::sandbox::{SandboxAdapters, SANDBOX_STOP_GRACE};
 use helmsmith_server::secrets::{AgentEnvSource, GitCredential};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
-use helmsmith_server::store::agents::{isolation_agents, AgentRows};
 use helmsmith_server::store::intents::{repository_users, IntentRows};
-use helmsmith_server::store::messages::MessageRows;
-use helmsmith_server::store::working_copies::WorkingCopyRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use semver::Version;

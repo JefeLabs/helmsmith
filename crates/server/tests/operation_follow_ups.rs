@@ -26,10 +26,10 @@ use helmsmith_protocol::prompt_operation::{
     CallStarter, CallState, CapSetting, NewPromptOperation, OnAlert, OperationOutcome,
 };
 use helmsmith_protocol::sandbox::SandboxKind;
+use helmsmith_server::agents::rows::agents::AgentRows;
 use helmsmith_server::limits::rows::limits::LimitRows;
 use helmsmith_server::operations::CallAnswer;
 use helmsmith_server::programs::Use;
-use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::operations::OperationRows;
 use helmsmith_server::store::Store;
 use operations_support::{

@@ -15,6 +15,8 @@ use helmsmith_protocol::agent::{
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::{AgentId, IntentId, RepoId, WorkSessionId, WorkingCopyId};
 use helmsmith_protocol::intent::{CreateIntentRequest, Intent, SeedInput};
+use helmsmith_server::agents::rows::agents::AgentRows;
+use helmsmith_server::agents::rows::working_copies::{NewCopy, WorkingCopyRows};
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::harness::HarnessEvent;
@@ -25,9 +27,7 @@ use helmsmith_server::repositories::rows::repos::RepoRows;
 use helmsmith_server::service::{
     AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
 };
-use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::intents::{repository_users, IntentRows};
-use helmsmith_server::store::working_copies::{NewCopy, WorkingCopyRows};
 use helmsmith_server::store::{Store, StoreError};
 use helmsmith_server::tasks::TaskScope;
 use tempfile::TempDir;

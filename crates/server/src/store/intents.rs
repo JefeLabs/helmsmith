@@ -12,13 +12,13 @@ use helmsmith_protocol::plugin::RecordRef;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 
-use super::agents::AgentRows;
-use super::working_copies::WorkingCopyRows;
 use super::{
     corrupt, enum_from_str, enum_to_str, opt_ts, parse_id, parse_ts, ts, Store, StoreError,
     WarnedOnce,
 };
-use crate::api::agent_files::AgentIntents;
+use crate::agents::routes::agent_files::AgentIntents;
+use crate::agents::rows::agents::AgentRows;
+use crate::agents::rows::working_copies::WorkingCopyRows;
 use crate::repo_coord::RepositoryUsers;
 
 /// How many intents with an unreadable origin a store remembers having
@@ -738,9 +738,9 @@ mod tests {
     use helmsmith_protocol::feedback::FeedbackOrigin;
     use helmsmith_protocol::intent::{IntentFilter, IntentOrigin, IntentState, Phase};
 
-    use super::super::agents::store_with_repo;
     use super::super::fixtures::{intent, repo, version};
     use super::*;
+    use crate::agents::rows::agents::store_with_repo;
     use crate::repositories::rows::repos::RepoRows;
 
     #[tokio::test]

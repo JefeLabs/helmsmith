@@ -29,6 +29,8 @@ use helmsmith_protocol::limits::{
 };
 use helmsmith_protocol::program::{HoldReason, ProgramHold};
 use helmsmith_protocol::sign_ins::SignInChoice;
+use helmsmith_server::agents::rows::agents::AgentRows;
+use helmsmith_server::agents::rows::messages::MessageRows;
 use helmsmith_server::brief::{compose, DepSummary, Place, OUTSIDE_TICKET_MARK};
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::harness::{
@@ -51,9 +53,7 @@ use helmsmith_server::service::{
     AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError, SetBrief,
 };
 use helmsmith_server::sign_ins::assignment::{digest, under, Origin};
-use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::intents::{repository_users, IntentRows};
-use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use sqlx::sqlite::SqliteConnectOptions;

@@ -15,6 +15,8 @@ use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{AgentId, RepoId};
 use helmsmith_protocol::program::HoldReason;
 use helmsmith_protocol::sign_ins::{SignIn, SignInChoice, SignInState};
+use helmsmith_server::agents::rows::agents::{set_setting_forgetting_sessions, AgentRows};
+use helmsmith_server::agents::rows::messages::MessageRows;
 use helmsmith_server::api::{router, AppState};
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
@@ -37,9 +39,7 @@ use helmsmith_server::sign_ins::rows::{agents_row, AgentsFacts};
 use helmsmith_server::sign_ins::{
     Checked, RowPlan, SignInError, SignInOptions, SignInService, SignInSources,
 };
-use helmsmith_server::store::agents::{set_setting_forgetting_sessions, AgentRows};
 use helmsmith_server::store::intents::{repository_users, IntentRows};
-use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::{Store, StoreError};
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;

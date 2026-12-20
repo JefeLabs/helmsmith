@@ -1,25 +1,18 @@
-pub mod agent_files;
 pub mod api;
 pub mod brief;
-pub mod copy_settings;
 pub mod feedback;
 pub mod harness;
 pub mod intents;
 pub mod operations;
-pub mod parts;
 pub mod polish;
 pub mod queue;
 pub mod record_intent;
 pub mod record_link_sources;
-pub mod service;
 #[cfg(all(test, feature = "test-util"))]
 mod service_intents_tests;
 pub mod store;
-pub mod ui_stream;
-pub mod working_copies;
 
 // The kernel's modules, under the paths the daemon's code names them by.
-use helmsmith_kernel::child_env;
 pub use helmsmith_kernel::events;
 pub use helmsmith_kernel::git;
 pub use helmsmith_kernel::lifecycle;
@@ -32,6 +25,9 @@ use helmsmith_kernel::test_log;
 pub use helmsmith_kernel::tls;
 
 // The features' crates, under the paths the daemon's code names them by.
+pub use helmsmith_agents_service as agents;
+pub use helmsmith_agents_service as service;
+pub use helmsmith_agents_service::{agent_files, copy_settings, parts, ui_stream, working_copies};
 pub use helmsmith_isolation_service as isolation;
 pub use helmsmith_isolation_service::{engine, sandbox};
 pub use helmsmith_limits_service as limits;

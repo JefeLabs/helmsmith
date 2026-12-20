@@ -15,14 +15,13 @@ use helmsmith_protocol::intent::{
     Content, Intent, IntentKind, IntentState, IntentVersion, Phase, Seed, SeedSource, VersionAuthor,
 };
 use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
+use helmsmith_server::agents::rows::{
+    agents::AgentRows,
+    working_copies::{CopyRow, NewCopy, WorkingCopyRows},
+};
 use helmsmith_server::paths::UnitKey;
 use helmsmith_server::repositories::rows::repos::RepoRows;
-use helmsmith_server::store::{
-    agents::AgentRows,
-    intents::IntentRows,
-    working_copies::{CopyRow, NewCopy, WorkingCopyRows},
-    Store, StoreError,
-};
+use helmsmith_server::store::{intents::IntentRows, Store, StoreError};
 
 /// The branch every copy of these tests is on, unless a test says otherwise.
 const BRANCH: &str = "agent/mercury-1a2b3c4d";

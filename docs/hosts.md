@@ -221,7 +221,7 @@ A container agent holds no push token; `Deliver changes` has the daemon push in 
 
 The same source serves the container's clone when the agent is made.
 
-**The refusals of `Deliver changes`** when there is no token (all in `crates/server/src/service/containers.rs`; `HOST_HINT` is not re-exported from `service`, so this guide names the file):
+**The refusals of `Deliver changes`** when there is no token (all in `crates/features/agents/service/src/containers.rs`; `HOST_HINT` is not re-exported from the agents' service, so this guide names the file):
 
 - `delivery_needs_token`: `Delivering needs a token for <host>.` when the plugin that holds the host is turned on and gives git its sign-in, followed by ` Sign in to <plugin> on this runtime, or add [container_git] with a token to secrets.toml.` and, when the plugin says why it gave none, a space, its words and a full stop. When no plugin gives git its sign-in, the sentence is `Delivering needs a token for <host>: add [container_git] with a token to secrets.toml.`
 - `DELIVERY_HOST_NOT_PLAIN`: `Delivering needs a token, and a plugin's sign-in is given only to a full host name such as git.example.com, with no port.` It is the answer for a remote whose host is not a full host name (a port, no dot, a `.` or `-` at either end, or a character other than a-z, 0-9, `.` and `-`) when `[container_git]` gives no token for it. A `[container_git]` whose `host` names that very host, `gitserver` say, gives its token there; a remote with a port is always refused, since `[container_git]` cannot name a port.

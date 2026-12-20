@@ -30,6 +30,7 @@ use tower_http::compression::predicate::{NotForContentType, Predicate, SizeAbove
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
+use crate::agents::rows::agents::isolation_agents;
 use crate::events::{BusError, DeltaHub, EventBus, Subscription};
 use crate::feedback::FeedbackService;
 use crate::git;
@@ -42,7 +43,6 @@ use crate::record_link_sources::StoreLinkSources;
 use crate::secrets::SecretsService;
 use crate::service::{AgentService, AgentServiceSessions};
 use crate::sign_ins::SignInService;
-use crate::store::agents::isolation_agents;
 use crate::store::intents::agent_intents;
 use crate::store::Store;
 use crate::tasks::TaskScope;
@@ -397,8 +397,6 @@ pub(super) async fn map_method_not_allowed(req: Request<Body>, next: Next) -> Re
     out
 }
 
-pub(crate) mod agent_files;
-mod agents;
 mod auth;
 mod connection;
 #[cfg(test)]
@@ -409,6 +407,7 @@ mod gathered;
 pub(crate) use helmsmith_kernel::http;
 mod intents;
 mod operations;
+use helmsmith_agents_service::routes::{agent_files, agents};
 use helmsmith_isolation_service::routes::{container_image, sandbox_records};
 use helmsmith_monitors_service::routes::monitors;
 use helmsmith_plugins_service::routes::{actions, plugins};

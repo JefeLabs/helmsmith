@@ -25,6 +25,7 @@ use helmsmith_protocol::intent::{
 };
 use helmsmith_protocol::palette::palette;
 use helmsmith_protocol::sign_ins::{SignIn, SignInKind, SignInState};
+use helmsmith_server::agents::rows::agents::AgentRows;
 use helmsmith_server::api::{router, AppState};
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
@@ -38,7 +39,6 @@ use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::repositories::rows::repos::RepoRows;
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;

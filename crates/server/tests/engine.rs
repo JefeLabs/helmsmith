@@ -8,6 +8,7 @@ use helmsmith_protocol::ids::{AgentId, RepoId};
 use helmsmith_protocol::intent::{AgentDefaults, ContainerSettings, IsolationSettings};
 use helmsmith_protocol::palette::palette;
 use helmsmith_protocol::program::{ContainerEngineStatus, EngineState, ImageState, ImageStatus};
+use helmsmith_server::agents::rows::agents::{isolation_agents, AgentRows};
 use helmsmith_server::engine::call::{
     call, call_with_input, remove_one, CallFailed, Input, CALL_TIMEOUT,
 };
@@ -25,7 +26,6 @@ use helmsmith_server::engine::{
     Swept,
 };
 use helmsmith_server::repositories::rows::repos::RepoRows;
-use helmsmith_server::store::agents::{isolation_agents, AgentRows};
 use helmsmith_server::store::{Store, StoreError};
 use helmsmith_test_support::FakeDocker;
 use std::collections::BTreeSet;

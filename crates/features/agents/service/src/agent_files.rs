@@ -1,0 +1,910 @@
+//! One folder of an agent's folder, read for `GET /v1/agents/{id}/files`, and what each of
+//! its working copies changes, for `GET /v1/agents/{id}/changes`. A path is relative to the
+//! agent's folder (or a copy's) and never leaves it; a link is listed and never followed.
+//! The folder itself is found by its path, so a folder that is itself a link is followed to
+//! its target (git runs there too); below it, nothing is followed. It is opened once, and
+//! everything in it is read through that handle, one folder at a time and never through a
+//! link, so a folder inside it that the agent swaps for a link meanwhile is never read.
+//! Nothing here logs a path, a name, a branch or what a folder holds: they are the person's
+//! own. A copy git could not read is logged by the error's kind and the agent's id alone.
+
+use std::fmt;
+use std::io;
+use std::os::fd::OwnedFd;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use helmsmith_protocol::agent::{Agent, Repo};
+use helmsmith_protocol::agent_files::{
+    AgentChanges, ChangeStatus, ChangedFile, ChangesListing, CopyChanges, CopyState, EntryKind,
+    FolderEntry, FolderListing, MAX_CHANGED_FILES, MAX_FOLDER_ENTRIES,
+};
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
+use rustix::io::Errno;
+use tokio::io::AsyncReadExt;
+
+use crate::ServiceError;
+use helmsmith_kernel::git::{self, ContentGit, GitError};
+
+/// Why the agent's folder is not read: answered with its code, and logged by it alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilesRefusal {
+    /// The path is not relative, plain and inside the agent's folder, or names no folder
+    /// there that the daemon may read (HTTP 400).
+    InvalidPath,
+    /// The agent is in a container or a sandbox (HTTP 409).
+    Unavailable,
+    /// The read did not finish in its time (HTTP 504).
+    TimedOut,
+}
+
+impl FilesRefusal {
+    /// The stable code the refusal is answered and logged with.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::InvalidPath => "invalid_path",
+            Self::Unavailable => "agent_files_unavailable",
+            Self::TimedOut => "agent_files_timeout",
+        }
+    }
+}
+
+impl fmt::Display for FilesRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::InvalidPath => {
+                "a path is relative to the agent's folder, separated by /, and stays inside it"
+            }
+            Self::Unavailable => {
+                "the daemon does not read the folder of an agent in a container or a sandbox"
+            }
+            Self::TimedOut => "reading the agent's folder took too long",
+        })
+    }
+}
+
+/// The most bytes of one untracked file read to count its lines: past it, no counts.
+const FILE_READ_MAX: u64 = 16 * 1024 * 1024;
+
+/// The most bytes of all the untracked files of one answer read to count their lines: a
+/// file past it has no counts.
+const ANSWER_READ_MAX: u64 = 64 * 1024 * 1024;
+
+/// The folder `path` names in the agent's folder, its entries sorted and cut at
+/// [`MAX_FOLDER_ENTRIES`]. Git's own folder is left out at every level, and what git ignores
+/// there when [`reads_ignores`] says git is read (a plain folder runs no git), its content
+/// treated as `content`, that of the copy the path's first part names, says. A guarded folder
+/// whose git fails (one that cannot be guarded included) is not read:
+/// `agent_files_unavailable`.
+pub(crate) async fn list_folder_of(
+    agent: &Agent,
+    repo: &Repo,
+    path: &str,
+    content: &ContentGit,
+) -> Result<FolderListing, ServiceError> {
+    let segments = segments(path)?;
+    let folder = open_folder(&agent.worktree_path, &segments).await?;
+    let handle = Arc::clone(&folder.handle);
+    let mut entries = blocking(move || read_entries(&handle))
+        .await?
+        .map_err(refused)?;
+    if reads_ignores(agent, repo, &segments) {
+        let names: Vec<String> = entries.iter().map(|entry| entry.name.clone()).collect();
+        let top = repository_top(agent, &folder.root, &segments);
+        let ignored = git::ignored_names(&folder.path, &top, &names, content)
+            .await
+            .map_err(|e| match (content, e) {
+                (ContentGit::Guarded(_), GitError::Failed { .. }) => {
+                    ServiceError::AgentFiles(FilesRefusal::Unavailable)
+                }
+                (_, e) => git_refused(e),
+            })?;
+        entries.retain(|entry| !ignored.contains(&entry.name));
+    }
+    let mut listing = sorted_and_cut(entries);
+    let (handle, kept) = (
+        Arc::clone(&folder.handle),
+        std::mem::take(&mut listing.entries),
+    );
+    listing.entries = blocking(move || with_sizes(&handle, kept)).await?;
+    Ok(listing)
+}
+
+/// Whether git's ignores are read in the folder `segments` names. For an agent with working
+/// copies, only in a copy's folder or below it (the path's first part is a copy's name): the
+/// folder that holds the copies, and anything the agent left beside them, runs no git. For
+/// any other agent, when its repository is under source control.
+fn reads_ignores(agent: &Agent, repo: &Repo, segments: &[&str]) -> bool {
+    if !agent.has_set {
+        return !repo.is_plain();
+    }
+    segments
+        .first()
+        .is_some_and(|first| agent.working_copies.iter().any(|copy| copy.name == *first))
+}
+
+/// The folder whose repository git reads for the folder `segments` names, which git never
+/// looks above: for an agent with working copies, the copy the first segment names; for any
+/// other, the agent's folder. `root` is the agent's folder, canonical.
+fn repository_top(agent: &Agent, root: &Path, segments: &[&str]) -> PathBuf {
+    match segments.first() {
+        Some(copy) if agent.has_set => root.join(copy),
+        _ => root.to_path_buf(),
+    }
+}
+
+/// The most time one copy's changes may take: under the client's 30-second read, so the
+/// others are still answered.
+pub(crate) const COPY_READ_TIME: Duration = Duration::from_secs(20);
+
+/// One copy to read: its name, repository, folder, base, whether it has source control, and
+/// how its git is run.
+pub(crate) struct CopyToRead {
+    pub name: String,
+    pub repo_id: RepoId,
+    pub folder: PathBuf,
+    /// For a copy of a set, the agent's folder: the copy is opened from it by `name`, so a
+    /// link in the copy's place is never read through. `None` for an agent's own folder,
+    /// opened where it is found (a repository registered through a link included).
+    pub within: Option<PathBuf>,
+    pub base: Option<String>,
+    pub git: bool,
+    /// How the daemon's git treats the copy ([`ContentGit`]).
+    pub content: ContentGit,
+}
+
+impl CopyToRead {
+    /// The folder the copy is opened from, and the names to walk from it to the copy.
+    fn opened_as(&self) -> (&Path, Vec<&str>) {
+        match &self.within {
+            Some(agent_folder) => (agent_folder, vec![self.name.as_str()]),
+            None => (&self.folder, Vec::new()),
+        }
+    }
+}
+
+/// Each copy's changes of `agent`, all read at once in this task, each within
+/// `min(local_timeout(), COPY_READ_TIME)`, in the given order. A copy without source control
+/// answers `git: false` and runs nothing; one whose folder is not a folder answers `gone` and
+/// runs no git; one whose read runs past its time answers `timed_out`, with no files; one
+/// whose read fails otherwise answers as [`state_after`] says (a guarded copy that cannot be
+/// guarded is `unreadable`). The untracked files of all the copies are read from
+/// [`ANSWER_READ_MAX`], shared evenly. Each copy's git is run as its `content` says.
+pub(crate) async fn changes_of(
+    agent: AgentId,
+    copies: Vec<CopyToRead>,
+) -> Result<AgentChanges, ServiceError> {
+    let shares = u64::try_from(copies.len()).unwrap_or(u64::MAX).max(1);
+    let read_max = ANSWER_READ_MAX / shares;
+    let time = git::local_timeout().min(COPY_READ_TIME);
+    // In this task, not spawned: each read keeps the task's git and its time.
+    let reads = copies
+        .into_iter()
+        .map(|copy| copy_changes(agent, copy, read_max, time));
+    let copies = futures::future::join_all(reads)
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(AgentChanges { copies })
+}
+
+/// One copy's changes, as [`changes_of`] reads it: its untracked files from at most
+/// `read_max` bytes, and within `time` (its guard's git included), its git run as its
+/// `content` says.
+async fn copy_changes(
+    agent: AgentId,
+    copy: CopyToRead,
+    read_max: u64,
+    time: Duration,
+) -> Result<CopyChanges, ServiceError> {
+    let (listing, state) = if !copy.git {
+        (ChangesListing::plain(), CopyState::Read)
+    } else if !is_folder(&copy.folder).await {
+        (unread(&copy), CopyState::Gone)
+    } else {
+        let base = copy.base.as_deref().unwrap_or_default();
+        let (from, segments) = copy.opened_as();
+        let read = list_changes_in(from, &segments, base, read_max, &copy.content);
+        match tokio::time::timeout(time, read).await {
+            Ok(Ok(listing)) => (listing, CopyState::Read),
+            Ok(Err(ServiceError::Git(GitError::TimedOut))) | Err(_) => {
+                (unread(&copy), CopyState::TimedOut)
+            }
+            Ok(Err(e)) => (unread(&copy), state_after(agent, &copy.folder, e).await?),
+        }
+    };
+    Ok(CopyChanges {
+        name: copy.name,
+        repo_id: copy.repo_id,
+        git: listing.git,
+        base: listing.base,
+        files: listing.files,
+        truncated: listing.truncated,
+        state,
+    })
+}
+
+/// The state of a copy of `agent` in `folder` whose read failed with `e` (not its time): one
+/// copy's trouble is its own, and the others are still answered. In this order: `gone` when
+/// its place is no longer a folder; `unreadable` when it is there but git could not read it
+/// as a working copy, logged by the error's kind and the agent's id alone; and any other
+/// error (git not installed, or a fault of the daemon or the machine) fails the whole answer.
+/// Of what [`list_changes_in`] answers with the folder still there, `Git(Failed)` and
+/// `invalid_path` (git that could not start there, or a folder that cannot be listed) are
+/// `unreadable`, and `Git(NotInstalled)`, `Git(UnsafeArgument)` and any other `Git(Io)` fail
+/// the answer.
+async fn state_after(
+    agent: AgentId,
+    folder: &Path,
+    e: ServiceError,
+) -> Result<CopyState, ServiceError> {
+    if !is_folder(folder).await {
+        return Ok(CopyState::Gone);
+    }
+    let Some(kind) = unreadable_kind(&e) else {
+        return Err(e);
+    };
+    tracing::warn!(agent_id = %agent, "copy unreadable: {kind}");
+    Ok(CopyState::Unreadable)
+}
+
+/// The kind of `e` when it says that git could not read a copy that is there as a working
+/// copy; `None` for any other error. Named here, never formatted from `e`: a path and git's
+/// words are the person's own.
+fn unreadable_kind(e: &ServiceError) -> Option<&'static str> {
+    let ServiceError::Git(e) = e else {
+        return match e {
+            // git could not start in the copy's folder, as if it were gone, or the folder
+            // cannot be listed; and it is there.
+            ServiceError::AgentFiles(FilesRefusal::InvalidPath) => Some("InvalidPath"),
+            _ => None,
+        };
+    };
+    Some(match e {
+        GitError::NotAGitRepo => "NotAGitRepo",
+        GitError::NotRepoRoot => "NotRepoRoot",
+        GitError::BareRepo => "BareRepo",
+        GitError::PathNotFound(_) => "PathNotFound",
+        GitError::NoDefaultBranch => "NoDefaultBranch",
+        GitError::Command { .. } => "Command",
+        GitError::Failed { .. } => "Failed",
+        _ => return None,
+    })
+}
+
+/// Whether `folder` is a folder now, a link to one included, as [`open_folder`] follows it.
+async fn is_folder(folder: &Path) -> bool {
+    tokio::fs::metadata(folder)
+        .await
+        .is_ok_and(|meta| meta.is_dir())
+}
+
+/// The answer of a copy under source control that was not read: no files.
+fn unread(copy: &CopyToRead) -> ChangesListing {
+    ChangesListing {
+        git: true,
+        base: copy.base.clone(),
+        files: Vec::new(),
+        truncated: false,
+    }
+}
+
+/// What the copy in the folder `segments` names in `root` (`root` itself with none) changes
+/// since its branch left `base`, against the folder as it is now: the committed, uncommitted
+/// and untracked files (not those git ignores), by path in byte order, cut at
+/// [`MAX_CHANGED_FILES`]. When `base` does not resolve there, or shares no commit with the
+/// folder's `HEAD`, they are counted from `HEAD`, and `base` is still named. Only the
+/// untracked files kept after the cut are read, to count their lines: at most
+/// [`FILE_READ_MAX`] bytes of one and `read_max` of all. Only for a copy under source control.
+/// Its content is treated as `content` says ([`ContentGit`]).
+pub(crate) async fn list_changes_in(
+    root: &Path,
+    segments: &[&str],
+    base: &str,
+    read_max: u64,
+    content: &ContentGit,
+) -> Result<ChangesListing, ServiceError> {
+    // The folder is opened before git runs there: one that is gone, a file in its place, or
+    // a link where a segment names it, is refused first.
+    let folder = open_folder(root, segments).await?;
+    let start = git::start_of(&folder.path, base, content)
+        .await
+        .map_err(git_refused)?;
+    let mut changes: Vec<Change> = git::tracked_changes(&folder.path, &start, content)
+        .await
+        .map_err(git_refused)?
+        .into_iter()
+        .map(Change::Tracked)
+        .collect();
+    changes.extend(
+        git::untracked_paths(&folder.path, content)
+            .await
+            .map_err(git_refused)?
+            .into_iter()
+            .map(Change::untracked),
+    );
+    changes.sort_by(|a, b| a.path().cmp(b.path()));
+    let truncated = changes.len() > MAX_CHANGED_FILES;
+    changes.truncate(MAX_CHANGED_FILES);
+    let mut left = read_max;
+    let mut files = Vec::with_capacity(changes.len());
+    for change in changes {
+        files.push(match change {
+            Change::Tracked(file) => file,
+            Change::Untracked(path) => {
+                let (adds, read) = adds_of(&folder.handle, &path, left.min(FILE_READ_MAX)).await;
+                left = left.saturating_sub(read);
+                added_as(path, adds)
+            }
+            Change::Repository(path) => added(path, None),
+        });
+    }
+    Ok(ChangesListing {
+        git: true,
+        base: Some(base.to_owned()),
+        files,
+        truncated,
+    })
+}
+
+/// A change before the untracked files are read.
+enum Change {
+    Tracked(ChangedFile),
+    /// An untracked file, its lines not yet counted.
+    Untracked(String),
+    /// A repository of its own inside the agent's folder, which git lists as `sub/`.
+    Repository(String),
+}
+
+impl Change {
+    fn untracked(path: String) -> Change {
+        match path.strip_suffix('/') {
+            Some(folder) => Change::Repository(folder.to_owned()),
+            None => Change::Untracked(path),
+        }
+    }
+
+    fn path(&self) -> &str {
+        match self {
+            Change::Tracked(file) => &file.path,
+            Change::Untracked(path) | Change::Repository(path) => path,
+        }
+    }
+}
+
+/// Where a file whose first bytes hold a NUL is binary.
+const BINARY_PROBE: u64 = 8 * 1024;
+
+/// What an untracked file adds.
+enum Adds {
+    Lines(u64),
+    Binary,
+    /// Not counted: it went away meanwhile, cannot be opened, is not a file, or is longer
+    /// than may be read.
+    Uncounted,
+}
+
+/// An untracked file as found through the agent's folder's handle.
+enum Found {
+    /// A link: one line (where it points), never opened.
+    Link,
+    /// A file, opened, and its length.
+    File(std::fs::File, u64),
+    /// Gone, not a file, or not reached without passing a link.
+    Other,
+}
+
+/// What the untracked file at `path` adds, and how many of its bytes were read to say so:
+/// at most `limit`.
+async fn adds_of(root: &Arc<OwnedFd>, path: &str, limit: u64) -> (Adds, u64) {
+    let (root, at) = (Arc::clone(root), path.to_owned());
+    match blocking(move || open_untracked(&root, &at)).await {
+        Ok(Found::Link) => (Adds::Lines(1), 0),
+        Ok(Found::File(file, size)) => lines_of(tokio::fs::File::from_std(file), size, limit).await,
+        Ok(Found::Other) | Err(_) => (Adds::Uncounted, 0),
+    }
+}
+
+/// Opens `path` in `root`: each folder on the way from the one before it, never through a
+/// link; the file itself without following a link, without waiting (a pipe in its place
+/// answers at once) and never as a controlling terminal, then checked through its own
+/// handle to be a file.
+fn open_untracked(root: &OwnedFd, path: &str) -> Found {
+    let mut parts: Vec<&str> = path.split('/').collect();
+    let Some(name) = parts.pop() else {
+        return Found::Other;
+    };
+    if parts
+        .iter()
+        .chain([&name])
+        .any(|part| matches!(*part, "" | "." | ".."))
+    {
+        return Found::Other;
+    }
+    let mut walked: Option<OwnedFd> = None;
+    for part in parts {
+        let from = walked.as_ref().unwrap_or(root);
+        match rustix::fs::openat(from, part, folder_flags(), Mode::empty()) {
+            Ok(folder) => walked = Some(folder),
+            Err(_) => return Found::Other,
+        }
+    }
+    let folder = walked.as_ref().unwrap_or(root);
+    match rustix::fs::statat(folder, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::Symlink => {
+            return Found::Link;
+        }
+        Ok(_) => {}
+        Err(_) => return Found::Other,
+    }
+    let flags =
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let Ok(file) = rustix::fs::openat(folder, name, flags, Mode::empty()) else {
+        return Found::Other;
+    };
+    match rustix::fs::fstat(&file) {
+        Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile => {
+            Found::File(file.into(), u64::try_from(stat.st_size).unwrap_or(0))
+        }
+        _ => Found::Other,
+    }
+}
+
+/// An added file: `lines` added and none removed, or no counts.
+fn added(path: String, lines: Option<u64>) -> ChangedFile {
+    ChangedFile {
+        path,
+        status: ChangeStatus::Added,
+        from: None,
+        added: lines,
+        removed: lines.map(|_| 0),
+        binary: false,
+    }
+}
+
+/// An untracked file added, as `adds` says.
+fn added_as(path: String, adds: Adds) -> ChangedFile {
+    match adds {
+        Adds::Lines(lines) => added(path, Some(lines)),
+        Adds::Binary => ChangedFile {
+            binary: true,
+            ..added(path, None)
+        },
+        Adds::Uncounted => added(path, None),
+    }
+}
+
+/// The lines of `file`, `size` bytes long (a last one without its newline counts), read a
+/// piece at a time, never whole, and at most `limit` of its bytes; with how many were read.
+/// [`Adds::Binary`] when its first [`BINARY_PROBE`] bytes hold a NUL, also for a file longer
+/// than `limit` as far as `limit` reaches; any other file longer than `limit`, or that grows
+/// past it while read, is [`Adds::Uncounted`].
+async fn lines_of(file: tokio::fs::File, size: u64, limit: u64) -> (Adds, u64) {
+    let over = size > limit;
+    let mut file = file.take(if over {
+        limit.min(BINARY_PROBE)
+    } else {
+        limit.saturating_add(1)
+    });
+    let mut buf = vec![0u8; 64 * 1024];
+    let (mut seen, mut lines, mut last) = (0u64, 0u64, None);
+    loop {
+        let Ok(n) = file.read(&mut buf).await else {
+            return (Adds::Uncounted, seen);
+        };
+        let Some(piece) = buf.get(..n).filter(|piece| !piece.is_empty()) else {
+            break;
+        };
+        let probed = usize::try_from(BINARY_PROBE.saturating_sub(seen))
+            .unwrap_or(usize::MAX)
+            .min(n);
+        seen = seen.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+        if piece[..probed].contains(&0) {
+            return (Adds::Binary, seen);
+        }
+        let newlines = piece.iter().filter(|b| **b == b'\n').count();
+        lines = lines.saturating_add(u64::try_from(newlines).unwrap_or(u64::MAX));
+        last = piece.last().copied();
+    }
+    if over || seen > limit {
+        return (Adds::Uncounted, seen);
+    }
+    let lines = lines.saturating_add(u64::from(last.is_some_and(|b| b != b'\n')));
+    (Adds::Lines(lines), seen)
+}
+
+fn invalid_path() -> ServiceError {
+    ServiceError::AgentFiles(FilesRefusal::InvalidPath)
+}
+
+/// A git error of the agent's folder as the routes answer it: git that could not start
+/// because the folder went away after it was opened (the agent removed it meanwhile) is a
+/// path that is not there; any other error is git's.
+fn git_refused(e: GitError) -> ServiceError {
+    match e {
+        GitError::Io(io) if io.kind() == io::ErrorKind::NotFound => invalid_path(),
+        e => ServiceError::Git(e),
+    }
+}
+
+/// Whether `name` is git's own folder (or a worktree's `.git` file), in any case: `.GIT`
+/// names the same folder on a disk that does not tell cases apart.
+fn is_git(name: &str) -> bool {
+    name.eq_ignore_ascii_case(".git")
+}
+
+/// The segments of `path`; none for the empty path, the agent's folder itself. Refused: a NUL
+/// or a backslash anywhere, and an empty segment (an absolute path, `a//b`, a trailing `/`)
+/// or one that is `.`, `..` or git's own folder.
+fn segments(path: &str) -> Result<Vec<&str>, ServiceError> {
+    if path.is_empty() {
+        return Ok(Vec::new());
+    }
+    if path.contains(['\0', '\\']) {
+        return Err(invalid_path());
+    }
+    let segments: Vec<&str> = path.split('/').collect();
+    if segments
+        .iter()
+        .any(|segment| matches!(*segment, "" | "." | "..") || is_git(segment))
+    {
+        return Err(invalid_path());
+    }
+    Ok(segments)
+}
+
+/// A folder of the agent's folder, opened. What it holds is read through `handle` alone;
+/// `path` is where it was found, for git's working folder, and `root` the agent's folder it
+/// was opened from, both canonical.
+struct Opened {
+    path: PathBuf,
+    root: PathBuf,
+    handle: Arc<OwnedFd>,
+}
+
+/// The folder `segments` names in `agent_folder`, opened from the agent's folder one segment
+/// at a time, each a folder of the one before and never a link. Its canonical path must be
+/// inside the agent's folder as well (both sides canonical: a temporary folder can sit behind
+/// a link). An agent's folder that is gone or is a file now, or a segment that names nothing,
+/// a file or a link, is refused as the path.
+async fn open_folder(agent_folder: &Path, segments: &[&str]) -> Result<Opened, ServiceError> {
+    let root = tokio::fs::canonicalize(agent_folder)
+        .await
+        .map_err(not_a_folder)?;
+    let (from, walk): (PathBuf, Vec<String>) = (
+        root.clone(),
+        segments
+            .iter()
+            .map(|segment| (*segment).to_owned())
+            .collect(),
+    );
+    let handle = blocking(move || walk_from(&from, &walk))
+        .await?
+        .map_err(refused)?;
+    let mut path = root.clone();
+    path.extend(segments);
+    let target = tokio::fs::canonicalize(&path).await.map_err(not_a_folder)?;
+    if !target.starts_with(&root) {
+        return Err(invalid_path());
+    }
+    Ok(Opened {
+        path: target,
+        root,
+        handle: Arc::new(handle),
+    })
+}
+
+/// How a folder is opened here: never through a link, never waiting, and never handed to a
+/// program the daemon starts.
+fn folder_flags() -> OFlags {
+    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC
+}
+
+/// Opens `root`, then each of `segments` from the folder before it.
+fn walk_from(root: &Path, segments: &[String]) -> Result<OwnedFd, Errno> {
+    let mut at = rustix::fs::open(root, folder_flags(), Mode::empty())?;
+    for segment in segments {
+        at = rustix::fs::openat(&at, segment.as_str(), folder_flags(), Mode::empty())?;
+    }
+    Ok(at)
+}
+
+/// Runs `work` on the blocking pool, as `tokio::fs` runs each of its calls. No git runs in
+/// it, and nothing in it waits on another process: each open in this module is
+/// non-blocking.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ServiceError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| ServiceError::Git(GitError::Io(io::Error::other(e))))
+}
+
+/// A path that names nothing, passes through a file, or is swapped for a link and back while
+/// it is resolved (the link, read as one, is a folder again: `EINVAL`), is refused as the
+/// path; any other failure is the system's.
+fn not_a_folder(e: io::Error) -> ServiceError {
+    match e.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory | io::ErrorKind::InvalidInput => {
+            invalid_path()
+        }
+        _ => ServiceError::Git(GitError::Io(e)),
+    }
+}
+
+/// [`not_a_folder`] for an open from a handle, where a link is refused as well, and a folder
+/// that may be passed through but not read (its mode lets the daemon search it, not list it):
+/// that path, too, names no folder the daemon can list.
+fn refused(e: Errno) -> ServiceError {
+    match e {
+        Errno::NOENT | Errno::NOTDIR | Errno::LOOP | Errno::ACCESS => invalid_path(),
+        e => ServiceError::Git(GitError::Io(io::Error::from(e))),
+    }
+}
+
+/// The entries of `folder`, unsorted and without sizes. Left out: git's own folder, a name
+/// that is not UTF-8, an entry that is neither a file, a folder nor a link (a socket, a
+/// pipe), and one that went away while it was read.
+fn read_entries(folder: &OwnedFd) -> Result<Vec<FolderEntry>, Errno> {
+    let mut dir = Dir::read_from(folder)?;
+    let mut entries = Vec::new();
+    while let Some(entry) = dir.read() {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().to_str() else {
+            continue;
+        };
+        if matches!(name, "." | "..") || is_git(name) {
+            continue;
+        }
+        // A disk that does not say an entry's kind as it lists it is asked for it.
+        let file_type = match entry.file_type() {
+            FileType::Unknown => {
+                match rustix::fs::statat(folder, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW) {
+                    Ok(stat) => FileType::from_raw_mode(stat.st_mode),
+                    Err(_) => continue,
+                }
+            }
+            known => known,
+        };
+        let kind = match file_type {
+            FileType::Symlink => EntryKind::Link,
+            FileType::Directory => EntryKind::Folder,
+            FileType::RegularFile => EntryKind::File,
+            _ => continue,
+        };
+        entries.push(FolderEntry {
+            name: name.to_owned(),
+            kind,
+            size: None,
+        });
+    }
+    Ok(entries)
+}
+
+/// The entries of `folder` kept after the cut, each file with its size: only theirs are
+/// read, however many the folder holds. A file that went away since its folder was read, or
+/// is no longer a file, is left out; a link is never followed.
+fn with_sizes(folder: &OwnedFd, entries: Vec<FolderEntry>) -> Vec<FolderEntry> {
+    let mut sized = Vec::with_capacity(entries.len());
+    for mut entry in entries {
+        if entry.kind == EntryKind::File {
+            match rustix::fs::statat(folder, entry.name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile => {
+                    entry.size = Some(u64::try_from(stat.st_size).unwrap_or(0));
+                }
+                _ => continue,
+            }
+        }
+        sized.push(entry);
+    }
+    sized
+}
+
+/// Folders first, then files and links together; each by its name in lower case, then
+/// exactly. Cut at [`MAX_FOLDER_ENTRIES`].
+fn sorted_and_cut(mut entries: Vec<FolderEntry>) -> FolderListing {
+    entries.sort_by_cached_key(|entry| {
+        (
+            entry.kind != EntryKind::Folder,
+            entry.name.to_lowercase(),
+            entry.name.clone(),
+        )
+    });
+    let truncated = entries.len() > MAX_FOLDER_ENTRIES;
+    entries.truncate(MAX_FOLDER_ENTRIES);
+    FolderListing { entries, truncated }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(name: &str, kind: EntryKind) -> FolderEntry {
+        FolderEntry {
+            name: name.into(),
+            kind,
+            size: None,
+        }
+    }
+
+    #[test]
+    fn folders_come_first_then_names_in_lower_case_then_exactly() {
+        let listing = sorted_and_cut(vec![
+            entry("b.txt", EntryKind::File),
+            entry("a.txt", EntryKind::File),
+            entry("l.txt", EntryKind::Link),
+            entry("src", EntryKind::Folder),
+            entry("A.txt", EntryKind::File),
+            entry("Docs", EntryKind::Folder),
+        ]);
+        let names: Vec<&str> = listing.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["Docs", "src", "A.txt", "a.txt", "b.txt", "l.txt"]);
+        assert!(!listing.truncated);
+    }
+
+    #[test]
+    fn an_empty_segment_is_refused_and_the_empty_path_is_the_folder_itself() {
+        // Opening an empty name fails too, so only this test shows the rule refusing them.
+        for path in ["src//y", "/etc", "src/"] {
+            assert!(
+                matches!(
+                    segments(path),
+                    Err(ServiceError::AgentFiles(FilesRefusal::InvalidPath))
+                ),
+                "{path} was not refused"
+            );
+        }
+        assert!(matches!(segments(""), Ok(found) if found.is_empty()));
+    }
+
+    #[test]
+    fn a_link_read_as_a_folder_while_the_path_is_resolved_is_refused_as_the_path() {
+        // What resolving answers when a folder on the way is a link for a moment.
+        assert!(matches!(
+            not_a_folder(io::Error::from(Errno::INVAL)),
+            ServiceError::AgentFiles(FilesRefusal::InvalidPath)
+        ));
+    }
+
+    /// A made-up mark, in git's words and a path: never in the log.
+    const MARK: &str = "zq7-marked-copy";
+
+    fn scratch() -> tempfile::TempDir {
+        tempfile::TempDir::new().unwrap_or_else(|e| panic!("no scratch folder: {e}"))
+    }
+
+    /// The errors of a copy that is there but that git could not read as a working copy.
+    fn copy_s_own(place: &Path) -> Vec<ServiceError> {
+        [
+            GitError::NotAGitRepo,
+            GitError::NotRepoRoot,
+            GitError::BareRepo,
+            GitError::PathNotFound(place.join(MARK)),
+            GitError::NoDefaultBranch,
+            GitError::Command {
+                stderr: format!("fatal: {MARK}"),
+            },
+            GitError::Failed { status: Some(128) },
+        ]
+        .into_iter()
+        .map(ServiceError::Git)
+        .chain([invalid_path()])
+        .collect()
+    }
+
+    /// The daemon's or the machine's faults: never one copy's.
+    fn not_the_copy_s() -> Vec<ServiceError> {
+        vec![
+            ServiceError::Git(GitError::NotInstalled),
+            ServiceError::Git(GitError::UnsafeArgument),
+            ServiceError::Git(GitError::Io(io::Error::other(MARK))),
+            ServiceError::Git(GitError::BranchMissing),
+            ServiceError::AgentFiles(FilesRefusal::Unavailable),
+            ServiceError::AgentNotFound,
+        ]
+    }
+
+    #[tokio::test]
+    async fn one_copy_s_trouble_is_its_state_and_the_daemon_s_refuses_the_answer() {
+        let place = scratch();
+        let (there, gone) = (place.path(), place.path().join("gone"));
+        let agent = AgentId::new();
+        for e in copy_s_own(there) {
+            let code = e.status_and_code().1;
+            let state = state_after(agent, there, e).await;
+            assert!(
+                matches!(state, Ok(CopyState::Unreadable)),
+                "{code}: {:?}",
+                state.map_err(|e| e.status_and_code())
+            );
+        }
+        for e in not_the_copy_s() {
+            let code = e.status_and_code();
+            let state = state_after(agent, there, e).await;
+            assert!(
+                matches!(&state, Err(e) if e.status_and_code() == code),
+                "{code:?}: {:?}",
+                state.map_err(|e| e.status_and_code())
+            );
+        }
+        // A place that is no longer a folder is gone, whatever the error.
+        for e in copy_s_own(there).into_iter().chain(not_the_copy_s()) {
+            let code = e.status_and_code();
+            let state = state_after(agent, &gone, e).await;
+            assert!(
+                matches!(state, Ok(CopyState::Gone)),
+                "{code:?}: {:?}",
+                state.map_err(|e| e.status_and_code())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_copy_git_cannot_read_is_logged_by_the_error_s_kind_alone() {
+        let (log, _capturing) = helmsmith_kernel::test_log::Log::capture();
+        let place = scratch();
+        let agent = AgentId::new();
+        for e in copy_s_own(place.path()) {
+            let _ = state_after(agent, place.path(), e).await;
+        }
+        for kind in [
+            "NotAGitRepo",
+            "NotRepoRoot",
+            "BareRepo",
+            "PathNotFound",
+            "NoDefaultBranch",
+            "Command",
+            "Failed",
+            "InvalidPath",
+        ] {
+            let lines = log.lines(&format!("copy unreadable: {kind}"));
+            assert_eq!(lines.len(), 1, "{kind}: {lines:?}");
+            assert!(lines[0].contains(&agent.to_string()), "{lines:?}");
+        }
+        assert!(
+            log.lines(MARK).is_empty(),
+            "the log holds a path or git's words"
+        );
+        assert!(
+            log.lines(&place.path().to_string_lossy()).is_empty(),
+            "the log holds the copy's folder"
+        );
+        assert!(
+            log.lines("exit status").is_empty(),
+            "the log holds an error's text"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_copy_whose_git_runs_past_git_s_own_time_is_timed_out_not_the_whole_answer() {
+        let place = scratch();
+        let folder = place.path().join("shop-web");
+        std::fs::create_dir(&folder).unwrap_or_else(|e| panic!("no folder: {e}"));
+        // A git that answers nothing for 5 s: past git's own time below, within the copy's.
+        let slow = helmsmith_test_support::shell_script(&place.path().join("git"), "sleep 5");
+        let copy = CopyToRead {
+            name: "shop-web".into(),
+            repo_id: RepoId::new(),
+            folder,
+            within: None,
+            base: Some("main".into()),
+            git: true,
+            content: ContentGit::Trusted,
+        };
+
+        let read = git::with_git_program(
+            slow,
+            git::with_git_timeout(
+                Duration::from_millis(300),
+                copy_changes(AgentId::new(), copy, 1024, Duration::from_secs(30)),
+            ),
+        )
+        .await;
+
+        let read = read.unwrap_or_else(|e| panic!("the whole answer failed: {e:?}"));
+        assert_eq!(read.state, CopyState::TimedOut);
+        assert!(read.files.is_empty());
+    }
+}

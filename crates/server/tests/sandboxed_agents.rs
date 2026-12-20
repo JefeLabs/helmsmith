@@ -37,6 +37,8 @@ use helmsmith_protocol::sandbox::{
     self, AgentSandbox, BoxPolicy, BoxSettings, RecordState, RouteHeader, RouteKind, SandboxChoice,
     SandboxKind, SandboxSettings, SandboxState, SecretRoute, Unplaced, UnplacedRoute,
 };
+use helmsmith_server::agents::rows::agents::{isolation_agents, AgentRows};
+use helmsmith_server::agents::rows::messages::MessageRows;
 use helmsmith_server::api::{router, AppState};
 use helmsmith_server::engine::check::NOT_INSTALLED;
 use helmsmith_server::events::{DeltaHub, EventBus};
@@ -75,9 +77,7 @@ use helmsmith_server::service::{
     sign_in_not_carried, AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
     NOT_FOR_CONTAINER, SANDBOX_SET_COMMIT, SIGN_IN_NEEDS_VARIABLE,
 };
-use helmsmith_server::store::agents::{isolation_agents, AgentRows};
 use helmsmith_server::store::intents::{repository_users, IntentRows};
-use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;

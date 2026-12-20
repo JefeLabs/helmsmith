@@ -29,6 +29,9 @@ use helmsmith_protocol::intent::{
 };
 use helmsmith_protocol::program::{EngineState, HoldReason};
 use helmsmith_protocol::sandbox::SandboxKind;
+use helmsmith_server::agents::rows::agents::{isolation_agents, AgentRows};
+use helmsmith_server::agents::rows::messages::MessageRows;
+use helmsmith_server::agents::rows::working_copies::{NewCopy, WorkingCopyRows};
 use helmsmith_server::brief::CONTAINER_SYSTEM_APPEND;
 use helmsmith_server::engine::check::{image_missing, NOT_RUNNING};
 use helmsmith_server::engine::container::{
@@ -52,10 +55,7 @@ use helmsmith_server::service::{
     env_collision, AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
     DELIVERY_HOST_NOT_PLAIN, UNDELIVERED_WORK, WORK_MISSING,
 };
-use helmsmith_server::store::agents::{isolation_agents, AgentRows};
 use helmsmith_server::store::intents::{repository_users, IntentRows};
-use helmsmith_server::store::messages::MessageRows;
-use helmsmith_server::store::working_copies::{NewCopy, WorkingCopyRows};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::{FakeDocker, FakeDockerCall};
