@@ -36,15 +36,15 @@ fn main() {
         // `ssh`, found on PATH: the only place it is named.
         ssh_program: "ssh".into(),
     };
-    // The chat tabs' web engine, built once the GPUI app exists: a
-    // placeholder that draws nothing and logs (at debug) until the real
-    // engine lands.
     // The real screen capturer and file dialog: given here and nowhere
     // else, so no test's shell has them.
     let features = Features {
         with_platform: helmsmith_desktop_app::app::feedback::state::with_platform,
         ..helmsmith_desktop_app::FEATURES
     };
+    // The chat tabs' web engine, built once the GPUI app exists: a
+    // placeholder that draws nothing and logs (at debug) until the real
+    // engine lands.
     if let Err(e) = helmsmith_desktop_app::app::run(app, features, |_| Box::new(PlaceholderHost)) {
         eprintln!("smithagents: {e}");
         std::process::exit(1);

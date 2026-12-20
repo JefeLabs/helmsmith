@@ -735,13 +735,13 @@ impl DaemonLink {
         lock(&self.thread).as_ref().is_none_or(|t| t.is_finished())
     }
 
-    /// Port and token of the connected daemon, for the web tabs: for a
-    /// daemon on another machine, the relay's port on this computer.
     /// What a feature's commands run through to reach the daemon.
     pub fn runner(&self) -> Runner {
         self.cmd.clone()
     }
 
+    /// Port and token of the connected daemon, for the web tabs: for a
+    /// daemon on another machine, the relay's port on this computer.
     pub fn connection_info(&self) -> Option<(u16, DaemonToken)> {
         lock(&self.shared.connected)
             .as_ref()
