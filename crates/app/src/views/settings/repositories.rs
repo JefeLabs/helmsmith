@@ -36,8 +36,6 @@ use crate::hosts_vm::{
     clone_error_text, clone_wait, cloning_text, new_agents_get_a_set, ADDRESS_HELP, ADDRESS_LABEL,
     ADDRESS_PLACEHOLDER, CLONE_LABEL, META_HOLDS_A_COPY,
 };
-use crate::link::agents::AgentCommandsOf;
-use crate::link::feedback::FeedbackCommandsOf;
 use crate::link::hosts::HostCommandsOf;
 use crate::link::LinkError;
 use crate::registry::{Call, Read};
@@ -292,17 +290,13 @@ impl RepositoriesSection {
             tracing::debug!("a meta repository change is already in flight");
             return;
         }
-        let (command, timeout) = {
-            let conn = self.connection.read(cx);
-            (
-                conn.feedback_commands().map(|commands| {
-                    commands.set_feedback_settings(FeedbackSettings {
-                        meta_repo_id: Some(id),
-                    })
-                }),
-                conn.command_timeout(),
-            )
-        };
+        let command = self.reads.set_feedback_settings.send(
+            FeedbackSettings {
+                meta_repo_id: Some(id),
+            },
+            cx,
+        );
+        let timeout = self.connection.read(cx).command_timeout();
         let Some(command) = command else {
             self.meta_error = Some(NOT_CONNECTED_TEXT.to_owned());
             cx.notify();
@@ -404,14 +398,8 @@ impl RepositoriesSection {
         if self.switch_slot.is_busy() {
             return;
         }
-        let (command, timeout) = {
-            let conn = self.connection.read(cx);
-            (
-                conn.agent_commands()
-                    .map(|commands| commands.set_source_control(id, on)),
-                conn.command_timeout(),
-            )
-        };
+        let command = self.reads.set_source_control.send((id, on), cx);
+        let timeout = self.connection.read(cx).command_timeout();
         let Some(command) = command else {
             self.switch_error = Some((id, NOT_CONNECTED_TEXT.to_owned()));
             cx.notify();
@@ -535,11 +523,13 @@ impl RepositoriesSection {
         let conn = self.connection.read(cx);
         let timeout = conn.command_timeout();
         if choice != AddSourceControl::Clone {
-            let commands = conn
-                .agent_commands()
+            let future = self
+                .reads
+                .add_repo
+                .send((path.to_owned(), choice), cx)
                 .ok_or_else(|| NOT_CONNECTED_TEXT.to_owned())?;
             return Ok(AddCommand {
-                future: commands.add_repo(path, choice),
+                future,
                 wait: timeout,
                 cloning: None,
             });
