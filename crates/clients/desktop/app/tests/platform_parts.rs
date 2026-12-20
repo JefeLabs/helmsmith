@@ -43,6 +43,29 @@ fn source_files(dir: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
+/// Every crate's folder under `dir`, at any depth: a folder that holds a
+/// `Cargo.toml`, whose own folders are not searched further. Build output
+/// and hidden folders are left out.
+fn crate_dirs(dir: &Path, found: &mut Vec<PathBuf>) {
+    if dir.join("Cargo.toml").is_file() {
+        found.push(dir.to_path_buf());
+        return;
+    }
+    let entries =
+        std::fs::read_dir(dir).unwrap_or_else(|e| panic!("could not read {}: {e}", dir.display()));
+    for entry in entries {
+        let path = entry
+            .unwrap_or_else(|e| panic!("an entry of {}: {e}", dir.display()))
+            .path();
+        let skipped = path
+            .file_name()
+            .is_some_and(|name| name == "target" || name.to_string_lossy().starts_with('.'));
+        if path.is_dir() && !skipped {
+            crate_dirs(&path, found);
+        }
+    }
+}
+
 /// The `#[cfg(test)]` modules of the source file `file`: the text of each
 /// written inline (from its attribute to its closing brace), and the files
 /// of those kept in a file of their own (`mod tests;`).
@@ -164,34 +187,31 @@ fn no_test_module_in_a_crate_s_sources_names_what_makes_the_platform_s_parts() {
 #[test]
 fn no_test_names_what_makes_the_platform_s_parts() {
     let root = helmsmith_test_support::repo_root();
+    // Every crate's tests, its crate found by its `Cargo.toml` under
+    // `crates` and `tools`, at any depth.
+    let mut crates = Vec::new();
+    for folder in ["crates", "tools"] {
+        crate_dirs(&root.join(folder), &mut crates);
+    }
     let mut files = Vec::new();
-    // Every crate's tests, found by listing, and the desktop host's binary.
-    for crates in [
-        "crates",
-        "crates/clients/desktop",
-        "crates/features",
-        "tools",
-    ] {
-        let Ok(entries) = std::fs::read_dir(root.join(crates)) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let tests = entry.path().join("tests");
-            if tests.is_dir() {
-                rust_files(&tests, &mut files);
-            }
-            for part in ["model", "desktop"] {
-                let tests = entry.path().join(part).join("tests");
-                if tests.is_dir() {
-                    rust_files(&tests, &mut files);
-                }
-            }
+    for krate in &crates {
+        let tests = krate.join("tests");
+        if tests.is_dir() {
+            rust_files(&tests, &mut files);
         }
     }
     let this = root.join("crates/clients/desktop/app/tests/platform_parts.rs");
+    let nested = root.join("crates/providers/runtime/ssh/tests/remote_scripts.rs");
+    // When this was written there were 48 crates, whose tests were 423 files.
+    println!("{} crates, {} test files", crates.len(), files.len());
     assert!(
-        files.contains(&this) && files.len() > 150,
-        "the tests were found: {}",
+        files.contains(&this) && files.contains(&nested),
+        "the tests of the app and of a crate two folders down were not found"
+    );
+    assert!(
+        crates.len() >= 40 && files.len() > 350,
+        "the tests were found: {} crates, {} files",
+        crates.len(),
         files.len()
     );
     // The capture crate's own manual check makes a capturer; it is ignored

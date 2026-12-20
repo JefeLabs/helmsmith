@@ -94,6 +94,13 @@ fn function_text<'a>(source: &'a str, start: &str) -> &'a str {
 #[test]
 fn no_notifier_is_the_default_and_the_platform_one_is_built_in_one_place() {
     let sources = sources();
+    // When this was written it read 1,011 files.
+    println!("the notifier guard reads {} files", sources.len());
+    assert!(
+        sources.len() > 800,
+        "the scan found {} files, not more than 800",
+        sources.len()
+    );
     assert!(
         sources
             .iter()

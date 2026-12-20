@@ -1554,34 +1554,41 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// The `src` folder of each feature's desktop crate, found by listing
-/// `crates/features`, so a crate added or moved later is read too.
-fn feature_desktop_sources() -> Vec<PathBuf> {
-    let features = helmsmith_test_support::repo_root().join("crates/features");
-    let mut desktops: Vec<PathBuf> = std::fs::read_dir(&features)
-        .unwrap_or_else(|e| panic!("{}: {e}", features.display()))
+/// The text of the file at `path`; a file that is not there fails.
+fn read_text(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The `src` folder of each crate `part` names under every folder of
+/// `parent` (from the repository's folder), found by listing, so a crate
+/// added or moved later is read too; at least `fewest` of them.
+fn listed_sources(parent: &str, part: &str, fewest: usize) -> Vec<PathBuf> {
+    let folder = helmsmith_test_support::repo_root().join(parent);
+    let mut found: Vec<PathBuf> = std::fs::read_dir(&folder)
+        .unwrap_or_else(|e| panic!("{parent}: {e}"))
         .map(|entry| {
             entry
-                .unwrap_or_else(|e| panic!("an entry of {}: {e}", features.display()))
+                .unwrap_or_else(|e| panic!("an entry of {parent}: {e}"))
                 .path()
-                .join("desktop/src")
+                .join(part)
         })
         .filter(|src| src.is_dir())
         .collect();
-    desktops.sort();
-    assert!(!desktops.is_empty(), "no feature's desktop crate was found");
-    desktops
+    found.sort();
+    assert!(
+        found.len() >= fewest,
+        "{} crates were found under {parent}, fewer than {fewest}",
+        found.len()
+    );
+    found
 }
 
 #[test]
 fn only_the_call_sheet_starts_a_call() {
     let src = helmsmith_test_support::repo_root().join("crates/features/operations/desktop/src");
-    let read = |path: &Path| {
-        std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-    };
     let mut starters: Vec<String> = rust_files(&src)
         .into_iter()
-        .filter(|path| read(path).contains("start_call("))
+        .filter(|path| read_text(path).contains("start_call("))
         .filter_map(|path| {
             path.strip_prefix(&src)
                 .ok()
@@ -1590,68 +1597,53 @@ fn only_the_call_sheet_starts_a_call() {
         .collect();
     starters.sort();
     assert_eq!(starters, ["link/operations.rs", "views/call_sheet.rs"]);
-    // The shell, whose views the features' views are drawn in, starts no
-    // call.
-    let shell = helmsmith_test_support::repo_root().join("crates/clients/desktop/shell/src");
-    let shell_files = rust_files(&shell);
-    assert!(
-        shell_files.contains(&shell.join("lib.rs")),
-        "the shell's sources were not found under {}",
-        shell.display()
-    );
-    let shell_starters: Vec<String> = shell_files
-        .into_iter()
-        .filter(|path| read(path).contains("start_call("))
-        .filter_map(|path| {
-            path.strip_prefix(&shell)
-                .ok()
-                .map(|rel| rel.to_string_lossy().replace('\\', "/"))
-        })
+    // The desktop client's crates, found by listing `crates/clients/desktop`,
+    // start no call: the shell, whose views the features' views are drawn
+    // in, and the app, which builds every view, among them.
+    let root = helmsmith_test_support::repo_root();
+    let shell = root.join("crates/clients/desktop/shell/src");
+    let app = root.join("crates/clients/desktop/app/src");
+    let client_files: Vec<PathBuf> = listed_sources("crates/clients/desktop", "src", 6)
+        .iter()
+        .flat_map(|src| rust_files(src))
         .collect();
-    assert_eq!(
-        shell_starters,
-        Vec::<String>::new(),
-        "the shell starts a call"
-    );
-    // The desktop host, which builds every view, starts no call either.
-    let host = helmsmith_test_support::repo_root().join("crates/clients/desktop/app/src");
-    let host_files = rust_files(&host);
     assert!(
-        host_files.contains(&host.join("register.rs")),
-        "the desktop host's sources were not found under {}",
-        host.display()
-    );
-    let host_starters: Vec<String> = host_files
-        .into_iter()
-        .filter(|path| read(path).contains("start_call("))
-        .filter_map(|path| {
-            path.strip_prefix(&host)
-                .ok()
-                .map(|rel| rel.to_string_lossy().replace('\\', "/"))
-        })
-        .collect();
-    assert_eq!(
-        host_starters,
-        Vec::<String>::new(),
-        "the desktop host starts a call"
+        client_files.contains(&shell.join("lib.rs"))
+            && client_files.contains(&app.join("register.rs")),
+        "the shell's and the app's sources were not found under crates/clients/desktop"
     );
     // Each other feature's desktop crate, found by listing `crates/features`,
     // starts no call: the operations' own is read above.
-    let feature_starters: Vec<PathBuf> = feature_desktop_sources()
+    let feature_files: Vec<PathBuf> = listed_sources("crates/features", "desktop/src", 13)
         .iter()
         .filter(|dir| **dir != src)
         .flat_map(|src| rust_files(src))
-        .filter(|path| read(path).contains("start_call("))
+        .collect();
+    // When this was written it read 208 files besides the operations' own.
+    let read = client_files.len() + feature_files.len();
+    println!("the call guard read {read} files");
+    assert!(read > 150, "{read} files were read, not more than 150");
+    let starters: Vec<String> = client_files
+        .iter()
+        .chain(&feature_files)
+        .filter(|path| read_text(path).contains("start_call("))
+        .map(|path| {
+            path.strip_prefix(root)
+                .unwrap_or(path)
+                .display()
+                .to_string()
+        })
         .collect();
     assert_eq!(
-        feature_starters,
-        Vec::<PathBuf>::new(),
-        "a feature's desktop crate starts a call"
+        starters,
+        Vec::<String>::new(),
+        "a desktop client's or another feature's crate starts a call"
     );
     // The files of prompt-based operations name no approval.
     let plugins = helmsmith_test_support::repo_root().join("crates/features/plugins/desktop/src");
     let monitors = helmsmith_test_support::repo_root().join("crates/features/monitors/desktop/src");
     let model = helmsmith_test_support::repo_root().join("crates/features/operations/model/src");
+    let mut lines = 0usize;
     for (dir, file) in [
         (&model, "call_vm.rs"),
         (&src, "link/operations.rs"),
@@ -1673,7 +1665,14 @@ fn only_the_call_sheet_starts_a_call() {
         (&shell, "views/sheet_menu.rs"),
         (&plugins, "views/tool_view.rs"),
     ] {
-        let text = read(&dir.join(file)).to_lowercase();
+        let text = read_text(&dir.join(file)).to_lowercase();
         assert!(!text.contains("approve"), "{file} names an approval");
+        lines += text.lines().count();
     }
+    println!("the approval guard read {lines} lines");
+    // When this was written the files held 9,285 lines.
+    assert!(
+        lines > 5_000,
+        "the named files hold {lines} lines, not more than 5000"
+    );
 }

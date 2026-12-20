@@ -580,9 +580,9 @@ fn view_roots() -> Vec<PathBuf> {
         .collect();
     desktops.sort();
     assert!(
-        !desktops.is_empty(),
-        "no feature's desktop crate under {}",
-        features.display()
+        desktops.len() >= 13,
+        "{} features' desktop crates were found, fewer than 13",
+        desktops.len()
     );
     roots.extend(desktops);
     roots
@@ -601,7 +601,9 @@ fn views_read_colours_through_their_region() {
         );
     }
     files.push((&roots[0], roots[0].join("shell.rs")));
-    assert!(files.len() > 50, "the views are found: {}", files.len());
+    // When this was written it read 110 files.
+    println!("the region guard reads {} files", files.len());
+    assert!(files.len() > 100, "the views are found: {}", files.len());
     let mut found = Vec::new();
     let mut outside = Vec::new();
     for (src, path) in &files {
@@ -779,7 +781,14 @@ fn every_label_in_the_chat_is_given_its_region_s_colour() {
     let chat =
         helmsmith_test_support::repo_root().join("crates/features/agents/desktop/src/views/chat");
     let mut bare = Vec::new();
-    for path in rust_files(&chat) {
+    let files = rust_files(&chat);
+    // When this was written the chat's views were four files.
+    assert!(
+        files.len() >= 4,
+        "the chat's views are found: {}",
+        files.len()
+    );
+    for path in files {
         let Ok(file) = path.strip_prefix(&chat) else {
             panic!("{} is under the chat's views", path.display());
         };
