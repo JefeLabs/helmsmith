@@ -5,6 +5,7 @@ use helmsmith_protocol::hosts::RepoHost;
 use helmsmith_protocol::ids::RepoId;
 
 use crate::model::{Action, ShellModel};
+use crate::registry::ActionTaker;
 
 use super::ShellServices;
 
@@ -67,5 +68,27 @@ pub trait HostsOf {
 impl HostsOf for ShellServices {
     fn hosts(&self) -> Entity<HostsState> {
         self.hosts_state.clone()
+    }
+}
+
+/// The repositories' taker of the shell's own actions: the hosts loaded, or
+/// unknown.
+pub fn action_taker(state: &Entity<HostsState>) -> ActionTaker {
+    let (take, notify) = (state.downgrade(), state.downgrade());
+    ActionTaker {
+        owner: state.entity_id(),
+        owns: |action| {
+            matches!(
+                action,
+                Action::RepoHostsLoaded(_) | Action::RepoHostsUnknown
+            )
+        },
+        take: Box::new(move |action, cx| {
+            take.update(cx, |hosts, _| hosts.apply_action(action))
+                .unwrap_or(false)
+        }),
+        notify: Box::new(move |cx| {
+            let _ = notify.update(cx, |_, cx| cx.notify());
+        }),
     }
 }

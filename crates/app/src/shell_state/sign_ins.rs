@@ -4,6 +4,7 @@ use gpui_kit::Entity;
 use helmsmith_protocol::sign_ins::SignInsOverview;
 
 use crate::model::{Action, ShellModel};
+use crate::registry::ActionTaker;
 
 use super::ShellServices;
 
@@ -51,5 +52,22 @@ pub trait SignInsOf {
 impl SignInsOf for ShellServices {
     fn sign_ins(&self) -> Entity<SignInsState> {
         self.sign_ins_state.clone()
+    }
+}
+
+/// The sign-ins' taker of the shell's own actions: the overview loaded, or
+/// unknown.
+pub fn action_taker(state: &Entity<SignInsState>) -> ActionTaker {
+    let (take, notify) = (state.downgrade(), state.downgrade());
+    ActionTaker {
+        owner: state.entity_id(),
+        owns: |action| matches!(action, Action::SignInsLoaded(_) | Action::SignInsUnknown),
+        take: Box::new(move |action, cx| {
+            take.update(cx, |sign_ins, _| sign_ins.apply_action(action))
+                .unwrap_or(false)
+        }),
+        notify: Box::new(move |cx| {
+            let _ = notify.update(cx, |_, cx| cx.notify());
+        }),
     }
 }

@@ -38,7 +38,8 @@ use crate::model::{Action, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;
 use crate::plugins_model::lists_plugins;
 use crate::registry::{
-    ActionRoutes, EventBatch, EventRoutes, EventSubscriber, FeatureRoutes, RuntimeInfoPart, Slots,
+    ActionRoutes, ActionTaker, EventBatch, EventRoutes, EventSubscriber, FeatureRoutes,
+    RuntimeInfoPart, Slots,
 };
 use crate::theme_adapter::{apply_framework_theme, native_theme_for};
 use crate::tools_vm::{placement, Placement};
@@ -1803,15 +1804,18 @@ pub(crate) type HeldBatch = (Vec<Action>, Option<WeakEntity<ShellState>>);
 pub struct ShellDispatcher;
 
 impl ShellDispatcher {
-    /// Installs the features' action `routes` and the `subscribers` to the
-    /// daemon's events, then dispatches the batches held until now, whole
-    /// and in the order they came.
+    /// Installs the features' action `routes`, the `subscribers` to the
+    /// daemon's events and the `takers` of the shell's own actions, then
+    /// dispatches the batches held until now, whole and in the order they
+    /// came.
     pub fn install_routes(
         services: &ShellServices,
         routes: ActionRoutes,
         subscribers: Vec<Rc<EventSubscriber>>,
+        takers: Vec<Rc<ActionTaker>>,
         cx: &mut App,
     ) {
+        services.event_routes.install_takers(takers);
         services.event_routes.install(subscribers);
         // Nothing is routed before this: every batch was held whole.
         services.feature_routes.install(routes);
@@ -1843,15 +1847,12 @@ impl ShellDispatcher {
             return false;
         };
         let mut events = EventBatch::new(&subscribers);
+        let takers = services.event_routes.takers();
+        let mut taken_changed = vec![false; takers.len()];
         let was_connected = services.connection.read(cx).connection() == Connection::Connected;
         let mut conn_changed = false;
         let mut became_connected = false;
-        let mut agents_changed = false;
-        let mut intents_changed = false;
         let mut plugins_changed = false;
-        let mut secrets_changed = false;
-        let mut sign_ins_changed = false;
-        let mut hosts_changed = false;
         let mut hosts_read_wanted = false;
         let mut added_statuses: Vec<String> = Vec::new();
         let compat_actions = compat.is_some().then(|| actions.clone());
@@ -1928,60 +1929,6 @@ impl ShellDispatcher {
                         conn_changed = true;
                     }
                 }
-                Action::Snapshot { .. }
-                | Action::AgentAnswered(_)
-                | Action::SelectAgent(_)
-                | Action::OpenTab(_)
-                | Action::CloseTab(_)
-                | Action::RevertOpen { .. }
-                | Action::RepoAdded(_)
-                | Action::RepoUpdated(_)
-                | Action::AgentDefaultsLoaded(_) => {
-                    if services
-                        .agents_state
-                        .update(cx, |a, cx| a.apply_action(action, cx))
-                    {
-                        agents_changed = true;
-                    }
-                }
-                Action::IntentsLoaded(_)
-                | Action::IntentUpserted(_)
-                | Action::FeedbackSettingsLoaded(_)
-                | Action::LimitsLoaded(_)
-                | Action::LimitsUnknown
-                | Action::ProgramsLoaded(_)
-                | Action::ProgramsUnknown => {
-                    if services
-                        .intents_state
-                        .update(cx, |i, _| i.apply_action(action))
-                    {
-                        intents_changed = true;
-                    }
-                }
-                Action::SecretsLoaded(_) | Action::SecretsUnknown => {
-                    if services
-                        .secrets_state
-                        .update(cx, |s, _| s.apply_action(action))
-                    {
-                        secrets_changed = true;
-                    }
-                }
-                Action::SignInsLoaded(_) | Action::SignInsUnknown => {
-                    if services
-                        .sign_ins_state
-                        .update(cx, |s, _| s.apply_action(action))
-                    {
-                        sign_ins_changed = true;
-                    }
-                }
-                Action::RepoHostsLoaded(_) | Action::RepoHostsUnknown => {
-                    if services
-                        .hosts_state
-                        .update(cx, |h, _| h.apply_action(action))
-                    {
-                        hosts_changed = true;
-                    }
-                }
                 // Every feature routed today keeps its model in the plugins
                 // domain, which is told once for the lot.
                 Action::Feature(action) => {
@@ -1990,6 +1937,15 @@ impl ShellDispatcher {
                     }
                 }
                 Action::Event(_) => {}
+                // Every other action is a feature's: the first taker whose
+                // own it is takes it in.
+                other => {
+                    let owner = takers.iter().position(|taker| (taker.owns)(&other));
+                    match owner {
+                        Some(at) => taken_changed[at] |= (takers[at].take)(other, cx),
+                        None => tracing::error!(kind = other.kind(), "an action no feature takes"),
+                    }
+                }
             }
         }
 
@@ -2027,25 +1983,20 @@ impl ShellDispatcher {
         }
         // A state the other actions changed is told in its subscriber's place,
         // so each is told once, in the order the features registered:
-        // agents, intents, plugins. One no subscriber follows is told here.
-        if agents_changed && !events.mark(services.agents_state.entity_id()) {
-            services.agents_state.update(cx, |_, cx| cx.notify());
-        }
-        if intents_changed && !events.mark(services.intents_state.entity_id()) {
-            services.intents_state.update(cx, |_, cx| cx.notify());
+        // agents, intents, plugins. One no subscriber follows (secrets,
+        // sign-ins, hosts) is told after them, in the takers' order.
+        let mut unmarked = Vec::new();
+        for (taker, changed) in takers.iter().zip(&taken_changed) {
+            if *changed && !events.mark(taker.owner) {
+                unmarked.push(taker);
+            }
         }
         if (plugins_changed || record_cleared) && !events.mark(services.plugins_state.entity_id()) {
             services.plugins_state.update(cx, |_, cx| cx.notify());
         }
         let events_changed = events.finish(cx);
-        if secrets_changed {
-            services.secrets_state.update(cx, |_, cx| cx.notify());
-        }
-        if sign_ins_changed {
-            services.sign_ins_state.update(cx, |_, cx| cx.notify());
-        }
-        if hosts_changed {
-            services.hosts_state.update(cx, |_, cx| cx.notify());
+        for taker in unmarked {
+            (taker.notify)(cx);
         }
         if hosts_read_wanted {
             // Asks the hosts watch; no view observes this.
@@ -2057,12 +2008,8 @@ impl ShellDispatcher {
         let any_changed = conn_changed
             || link_changed
             || events_changed
-            || agents_changed
-            || intents_changed
+            || taken_changed.contains(&true)
             || plugins_changed
-            || secrets_changed
-            || sign_ins_changed
-            || hosts_changed
             || record_cleared;
         if !services.hooks.in_facade() {
             if let (Some(compat), Some(mut compat_actions)) = (compat, compat_actions) {

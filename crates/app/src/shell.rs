@@ -675,6 +675,7 @@ impl Shell {
             &services,
             registry.action_routes(),
             registry.event_subscribers().to_vec(),
+            registry.action_takers().to_vec(),
             cx,
         );
         services.meta.update(cx, |meta, cx| {

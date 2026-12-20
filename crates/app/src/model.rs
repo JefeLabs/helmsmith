@@ -132,6 +132,39 @@ impl Action {
     pub fn feature(action: impl Into<FeatureAction>) -> Self {
         Self::Feature(action.into())
     }
+
+    /// The action's kind, its variant's name: all a log line may say of it.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Snapshot { .. } => "Snapshot",
+            Self::Event(_) => "Event",
+            Self::AgentAnswered(_) => "AgentAnswered",
+            Self::ConnectionChanged(_) => "ConnectionChanged",
+            Self::SelectAgent(_) => "SelectAgent",
+            Self::OpenTab(_) => "OpenTab",
+            Self::CloseTab(_) => "CloseTab",
+            Self::RevertOpen { .. } => "RevertOpen",
+            Self::RepoAdded(_) => "RepoAdded",
+            Self::RepoUpdated(_) => "RepoUpdated",
+            Self::IntentsLoaded(_) => "IntentsLoaded",
+            Self::IntentUpserted(_) => "IntentUpserted",
+            Self::AgentDefaultsLoaded(_) => "AgentDefaultsLoaded",
+            Self::FeedbackSettingsLoaded(_) => "FeedbackSettingsLoaded",
+            Self::LimitsLoaded(_) => "LimitsLoaded",
+            Self::LimitsUnknown => "LimitsUnknown",
+            Self::DaemonHostLoaded(_) => "DaemonHostLoaded",
+            Self::DataPathChanged(_) => "DataPathChanged",
+            Self::SecretsLoaded(_) => "SecretsLoaded",
+            Self::SecretsUnknown => "SecretsUnknown",
+            Self::SignInsLoaded(_) => "SignInsLoaded",
+            Self::SignInsUnknown => "SignInsUnknown",
+            Self::RepoHostsLoaded(_) => "RepoHostsLoaded",
+            Self::RepoHostsUnknown => "RepoHostsUnknown",
+            Self::ProgramsLoaded(_) => "ProgramsLoaded",
+            Self::ProgramsUnknown => "ProgramsUnknown",
+            Self::Feature(_) => "Feature",
+        }
+    }
 }
 
 /// The shell's state: the part view models read ([`ShellCore`], which it

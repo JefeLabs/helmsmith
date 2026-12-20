@@ -43,11 +43,18 @@ use helmsmith_app::shell::{
     AGENTS_PANE, ALERTS_PANE, ALERTS_WATCH, CHANGES_PANE, HOSTS_WATCH, OPERATIONS_WATCH,
     RECORD_PANE, RUNS_WATCH, TOOL_PANE,
 };
-use helmsmith_app::shell_state::agents::event_subscriber as agents_events;
-use helmsmith_app::shell_state::intents::event_subscriber as intents_events;
+use helmsmith_app::shell_state::agents::{
+    action_taker as agents_actions, event_subscriber as agents_events,
+};
+use helmsmith_app::shell_state::hosts::{action_taker as hosts_actions, HostsOf};
+use helmsmith_app::shell_state::intents::{
+    action_taker as intents_actions, event_subscriber as intents_events,
+};
 use helmsmith_app::shell_state::plugins::{
     action_routes as plugins_action_routes, event_subscriber as plugins_events,
 };
+use helmsmith_app::shell_state::secrets::{action_taker as secrets_actions, SecretsOf};
+use helmsmith_app::shell_state::sign_ins::action_taker as sign_ins_actions;
 use helmsmith_app::shell_state::ShellServices;
 use helmsmith_app::tools_vm::{placement, Placement};
 use helmsmith_app::view_models::SettingsSection;
@@ -163,14 +170,16 @@ pub fn register_center(registry: &mut Registry, services: &ShellServices) {
     );
 }
 
-/// Registers the route of each feature's actions and each feature's
-/// subscriber to the daemon's events. The shell installs them as soon as its
-/// services exist, before [`register_all`] and before any view is made, so it
-/// is kept apart from the rest.
+/// Registers the route of each feature's actions, each feature's
+/// subscriber to the daemon's events and each feature's taker of the shell's
+/// own actions. The shell installs them as soon as its services exist,
+/// before [`register_all`] and before any view is made, so it is kept apart
+/// from the rest.
 ///
 /// The subscribers are told of a batch's changes in this order, which is the
 /// order the shell told the agents', the intents' and the plugins' states in
-/// before they subscribed.
+/// before they subscribed; the secrets', the sign-ins' and the hosts' states,
+/// which follow no event, are told after them, in the takers' order.
 pub fn register_actions(registry: &mut Registry, services: &ShellServices) {
     for (feature, route) in plugins_action_routes(&services.plugins()) {
         registry.on_action(feature, route);
@@ -178,6 +187,11 @@ pub fn register_actions(registry: &mut Registry, services: &ShellServices) {
     registry.on_event(agents_events(&services.agents()));
     registry.on_event(intents_events(&services.intents()));
     registry.on_event(plugins_events(&services.plugins()));
+    registry.on_shell_actions(agents_actions(&services.agents()));
+    registry.on_shell_actions(intents_actions(&services.intents()));
+    registry.on_shell_actions(secrets_actions(&services.secrets()));
+    registry.on_shell_actions(sign_ins_actions(&services.sign_ins()));
+    registry.on_shell_actions(hosts_actions(&services.hosts()));
 }
 
 /// Registers everything else the app's features add to the shell built on

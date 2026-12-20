@@ -18,7 +18,7 @@ use raw_window_handle::HasWindowHandle;
 use crate::agent_tools_vm::turn_ended;
 use crate::app_state::AppStateKey;
 use crate::model::{Action, Effect, ShellModel};
-use crate::registry::EventSubscriber;
+use crate::registry::{ActionTaker, EventSubscriber};
 use crate::tabs::{PlaceholderHost, TabError, TabManager, DEFAULT_PAGE_ORIGIN};
 use crate::view_models::{tab_error_text, StatusMessage, OPEN_CHAT_FAILED};
 
@@ -756,5 +756,36 @@ pub trait AgentsOf {
 impl AgentsOf for ShellServices {
     fn agents(&self) -> Entity<WorkspaceAgentsState> {
         self.agents_state.clone()
+    }
+}
+
+/// The agents' taker of the shell's own actions: a snapshot, an agent
+/// answered, the selection and the tabs, a repository added or updated, and
+/// the agent defaults.
+pub fn action_taker(state: &Entity<WorkspaceAgentsState>) -> ActionTaker {
+    let (take, notify) = (state.downgrade(), state.downgrade());
+    ActionTaker {
+        owner: state.entity_id(),
+        owns: |action| {
+            matches!(
+                action,
+                Action::Snapshot { .. }
+                    | Action::AgentAnswered(_)
+                    | Action::SelectAgent(_)
+                    | Action::OpenTab(_)
+                    | Action::CloseTab(_)
+                    | Action::RevertOpen { .. }
+                    | Action::RepoAdded(_)
+                    | Action::RepoUpdated(_)
+                    | Action::AgentDefaultsLoaded(_)
+            )
+        },
+        take: Box::new(move |action, cx| {
+            take.update(cx, |agents, cx| agents.apply_action(action, cx))
+                .unwrap_or(false)
+        }),
+        notify: Box::new(move |cx| {
+            let _ = notify.update(cx, |_, cx| cx.notify());
+        }),
     }
 }

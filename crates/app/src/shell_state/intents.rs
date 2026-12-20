@@ -14,7 +14,7 @@ use helmsmith_protocol::sign_ins::SignInsOverview;
 use crate::desktop_model::runtime_info::{given_lines, RuntimeInfoPart};
 use crate::limits_vm::{runtime_info, RuntimeInfoVm};
 use crate::model::{Action, ShellModel};
-use crate::registry::EventSubscriber;
+use crate::registry::{ActionTaker, EventSubscriber};
 
 use super::domains::ConnectionState;
 use super::ShellServices;
@@ -216,5 +216,33 @@ pub trait IntentsOf {
 impl IntentsOf for ShellServices {
     fn intents(&self) -> Entity<IntentsState> {
         self.intents_state.clone()
+    }
+}
+
+/// The intents' taker of the shell's own actions: the intents loaded or
+/// upserted, the feedback settings, the limits and the programs status.
+pub fn action_taker(state: &Entity<IntentsState>) -> ActionTaker {
+    let (take, notify) = (state.downgrade(), state.downgrade());
+    ActionTaker {
+        owner: state.entity_id(),
+        owns: |action| {
+            matches!(
+                action,
+                Action::IntentsLoaded(_)
+                    | Action::IntentUpserted(_)
+                    | Action::FeedbackSettingsLoaded(_)
+                    | Action::LimitsLoaded(_)
+                    | Action::LimitsUnknown
+                    | Action::ProgramsLoaded(_)
+                    | Action::ProgramsUnknown
+            )
+        },
+        take: Box::new(move |action, cx| {
+            take.update(cx, |intents, _| intents.apply_action(action))
+                .unwrap_or(false)
+        }),
+        notify: Box::new(move |cx| {
+            let _ = notify.update(cx, |_, cx| cx.notify());
+        }),
     }
 }

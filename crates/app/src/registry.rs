@@ -24,6 +24,7 @@ use helmsmith_theme::native::NativeTheme;
 use crate::app_root::start_page::{MakeStartPage, MakeWorkspaceCard};
 use crate::desktop_model::rail::AlertMark;
 use crate::feedback::state::FeedbackOptions;
+use crate::model::Action;
 use crate::notifier::Notifier;
 use crate::shell_state::ShellServices;
 use crate::views::rail::AgentToolButton;
@@ -526,17 +527,45 @@ impl<'a> EventBatch<'a> {
     }
 }
 
-/// The subscribers the shell hands the daemon's events to: none until the
-/// shell installs the registered ones.
+/// A feature whose state the shell's own actions change (a snapshot, a
+/// list loaded, an overview read): `owns` says whether an action is the
+/// feature's; `take` takes in one that is, without telling anyone, and says
+/// whether the feature's state changed; `notify` tells those who watch that
+/// state, the entity `owner`, once at the end of a batch that changed it,
+/// unless an event subscriber of the same owner is told in its place.
+pub struct ActionTaker {
+    pub owner: EntityId,
+    pub owns: fn(&Action) -> bool,
+    pub take: ActionTake,
+    pub notify: Box<dyn Fn(&mut App)>,
+}
+
+/// Takes in one of the feature's own actions; whether its state changed.
+pub type ActionTake = Box<dyn Fn(Action, &mut App) -> bool>;
+
+/// The subscribers the shell hands the daemon's events to, and the takers
+/// of its own actions: none until the shell installs the registered ones.
 #[derive(Default)]
 pub struct EventRoutes {
     subscribers: RefCell<Option<Vec<Rc<EventSubscriber>>>>,
+    takers: RefCell<Vec<Rc<ActionTaker>>>,
 }
 
 impl EventRoutes {
     /// Installs `subscribers`, in place of any installed before.
     pub fn install(&self, subscribers: Vec<Rc<EventSubscriber>>) {
         *self.subscribers.borrow_mut() = Some(subscribers);
+    }
+
+    /// Installs `takers`, in place of any installed before.
+    pub fn install_takers(&self, takers: Vec<Rc<ActionTaker>>) {
+        *self.takers.borrow_mut() = takers;
+    }
+
+    /// The installed takers of the shell's own actions, in registration
+    /// order.
+    pub fn takers(&self) -> Vec<Rc<ActionTaker>> {
+        self.takers.borrow().clone()
     }
 
     /// The installed subscribers, in registration order; `None` before
@@ -714,6 +743,7 @@ pub struct Registry {
     rail_marks: Option<RailMarks>,
     slots: SlotFillers,
     events: Vec<Rc<EventSubscriber>>,
+    takers: Vec<Rc<ActionTaker>>,
     actions: ActionRoutes,
     runtime_info: Vec<RuntimeInfoPart>,
     start_page: Option<PaneFactory>,
@@ -914,6 +944,12 @@ impl Registry {
         self.events.push(Rc::new(subscriber));
     }
 
+    /// Registers `taker` as a taker of the shell's own actions, after those
+    /// registered before.
+    pub fn on_shell_actions(&mut self, taker: ActionTaker) {
+        self.takers.push(Rc::new(taker));
+    }
+
     /// Makes `route` the one the actions of `feature` are handed to. Each
     /// feature registers one route: a second is a mistake, logged as an
     /// error (and a failure in a debug build), and replaces the first.
@@ -994,6 +1030,11 @@ impl Registry {
     /// [`EventBatch::new`] and [`EventRoutes::install`].
     pub fn event_subscribers(&self) -> &[Rc<EventSubscriber>] {
         &self.events
+    }
+
+    /// The takers of the shell's own actions, in registration order.
+    pub fn action_takers(&self) -> &[Rc<ActionTaker>] {
+        &self.takers
     }
 
     /// The runtime info area's parts, in registration order; their lines are

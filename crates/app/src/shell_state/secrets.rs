@@ -4,6 +4,7 @@ use gpui_kit::Entity;
 use helmsmith_protocol::secrets::SecretsOverview;
 
 use crate::model::{Action, ShellModel};
+use crate::registry::ActionTaker;
 
 use super::ShellServices;
 
@@ -51,5 +52,22 @@ pub trait SecretsOf {
 impl SecretsOf for ShellServices {
     fn secrets(&self) -> Entity<SecretsState> {
         self.secrets_state.clone()
+    }
+}
+
+/// The secrets' taker of the shell's own actions: the overview loaded, or
+/// unknown.
+pub fn action_taker(state: &Entity<SecretsState>) -> ActionTaker {
+    let (take, notify) = (state.downgrade(), state.downgrade());
+    ActionTaker {
+        owner: state.entity_id(),
+        owns: |action| matches!(action, Action::SecretsLoaded(_) | Action::SecretsUnknown),
+        take: Box::new(move |action, cx| {
+            take.update(cx, |secrets, _| secrets.apply_action(action))
+                .unwrap_or(false)
+        }),
+        notify: Box::new(move |cx| {
+            let _ = notify.update(cx, |_, cx| cx.notify());
+        }),
     }
 }
