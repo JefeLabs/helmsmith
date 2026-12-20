@@ -566,7 +566,7 @@ impl ToolTable {
     }
 
     /// The filter the table lists under.
-    pub(crate) fn filter(&self) -> &Map<String, Value> {
+    pub fn filter(&self) -> &Map<String, Value> {
         &self.model.query().filter
     }
 
@@ -576,7 +576,7 @@ impl ToolTable {
     }
 
     /// The sort the table lists in now.
-    pub(crate) fn query_sort(&self) -> &SortInfo {
+    pub fn query_sort(&self) -> &SortInfo {
         &self.model.query().sort
     }
 
@@ -617,7 +617,7 @@ impl ToolTable {
 
     /// The tool's view and its resource's fields, as the table was built
     /// from them; and the plugin's id.
-    pub(crate) fn view(&self) -> &ViewInfo {
+    pub fn view(&self) -> &ViewInfo {
         &self.view
     }
 
@@ -625,7 +625,7 @@ impl ToolTable {
         &self.fields
     }
 
-    pub(crate) fn plugin(&self) -> &str {
+    pub fn plugin(&self) -> &str {
         &self.plugin
     }
 
@@ -707,7 +707,7 @@ impl ToolTable {
     }
 
     /// Unmarks every record.
-    pub(crate) fn clear_marks(&mut self, cx: &mut Context<TableState<Self>>) {
+    pub fn clear_marks(&mut self, cx: &mut Context<TableState<Self>>) {
         if !self.marks.is_empty() {
             self.marks.clear();
             cx.notify();
