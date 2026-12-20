@@ -58,7 +58,7 @@ use helmsmith_app::shell_state::plugins::{
 };
 use helmsmith_app::shell_state::secrets::{action_taker as secrets_actions, SecretsOf};
 use helmsmith_app::shell_state::sign_ins::action_taker as sign_ins_actions;
-use helmsmith_app::shell_state::ShellServices;
+use helmsmith_app::shell_state::{ShellServices, StateParts};
 use helmsmith_app::tools_vm::{placement, Placement};
 use helmsmith_app::view_models::SettingsSection;
 use helmsmith_app::views::action_runs_watch::ActionRunsWatch;
@@ -95,6 +95,7 @@ use helmsmith_app::{programs_vm, sign_ins_vm};
 /// What the app registers its features with, in today's order.
 pub const FEATURES: Features = Features {
     init,
+    states,
     actions: register_actions,
     center: register_center,
     all: register_all,
@@ -171,6 +172,19 @@ pub fn register_center(registry: &mut Registry, services: &ShellServices) {
             }
         }),
     );
+}
+
+/// Makes each feature's state of a shell's state, in today's order: the
+/// agents', the intents', the plugins', the secrets', the sign-ins', the
+/// hosts', then the chats', which follow the agents.
+pub fn states(parts: &StateParts<'_>, cx: &mut App) {
+    helmsmith_app::shell_state::agents::provide(parts, cx);
+    helmsmith_app::shell_state::intents::provide(parts, cx);
+    helmsmith_app::shell_state::plugins::provide(parts, cx);
+    helmsmith_app::shell_state::secrets::provide(parts, cx);
+    helmsmith_app::shell_state::sign_ins::provide(parts, cx);
+    helmsmith_app::shell_state::hosts::provide(parts, cx);
+    helmsmith_app::shell_state::chats::provide(parts, cx);
 }
 
 /// Registers the route of each feature's actions, each feature's

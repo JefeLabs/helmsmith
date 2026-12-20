@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::{Entity, EventEmitter};
+use gpui_kit::{App, AppContext as _, Entity, EventEmitter};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::hosts::RepoHost;
 use helmsmith_protocol::ids::RepoId;
@@ -13,7 +13,7 @@ use crate::plugins_model::lists_plugins;
 use crate::registry::{ActionTaker, BatchHook, Settled};
 
 use super::plugins::PluginsState;
-use super::ShellServices;
+use super::{ShellServices, StateParts};
 
 /// What a repository's host depends on may have changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,4 +138,12 @@ pub fn batch_hook(hosts: &Entity<HostsState>, plugins: &Entity<PluginsState>) ->
             }
         }),
     }
+}
+
+/// Makes the hosts' state of a shell's state, seeds it from the model and
+/// provides it.
+pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
+    let hosts = cx.new(|_| HostsState::new());
+    hosts.update(cx, |hosts, _| hosts.seed_from_model(parts.model));
+    parts.parts.provide(hosts);
 }

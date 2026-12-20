@@ -83,3 +83,24 @@ pub struct SelectedRecord {
     pub resource: String,
     pub item: ResourceItem,
 }
+
+/// What a feature makes its state with, as the shell's state is made: the
+/// shell's own states it wires to, the model it starts from, and the parts
+/// store it provides its state in.
+pub struct StateParts<'a> {
+    pub(crate) model: &'a crate::model::ShellModel,
+    pub(crate) connection: gpui_kit::Entity<ConnectionState>,
+    pub(crate) chrome: gpui_kit::Entity<ChromeState>,
+    pub(crate) tabs: gpui_kit::Entity<TabsState>,
+    pub(crate) appearance: gpui_kit::Entity<AppearanceState>,
+    pub(crate) app_state: Rc<std::cell::RefCell<domains::AppStateHolder>>,
+    pub(crate) hooks: Rc<domains::SharedHooks>,
+    pub(crate) theme_state: helmsmith_theme::state::ThemeState,
+    pub(crate) compat: gpui_kit::WeakEntity<ShellState>,
+    pub(crate) parts: Rc<FeatureParts>,
+}
+
+/// Makes the features' states of a shell's state ([`StateParts`]), each
+/// provided in the parts store: what the app's features give the shell
+/// ([`Features::states`](crate::registry::Features)).
+pub type MakeStates = fn(&StateParts<'_>, &mut App);

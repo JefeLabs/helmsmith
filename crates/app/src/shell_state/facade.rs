@@ -45,10 +45,12 @@ use super::domains::{
     AppStateHolder, AppearanceState, ChromeState, ConnectionState, FacadeGuard, SharedHooks,
     ShellDispatcher, ShellServices, WorkspaceMeta,
 };
-use super::features::{chats_state, feature_states, FeatureStates};
+use super::features::FeatureStates;
+use super::parts::FeatureParts;
 use super::parts::Given;
 use super::tabs::TabsState;
 use super::{Clock, LinkFailureSource, RightView, SelectedRecord};
+use super::{MakeStates, StateParts};
 
 /// What `ShellState` tells the shell (legacy event surface preserved for tests).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,29 +113,6 @@ impl CommandSource for ShellState {
 
 #[allow(dead_code)]
 impl ShellState {
-    #[allow(dead_code)]
-    pub(crate) fn new(
-        model: ShellModel,
-        appearance: AppearanceRuntime,
-        link: Option<(DaemonLink, mpsc::Receiver<Action>)>,
-        left_pane: LeftPaneLayout,
-        given: Given,
-        app_state_store: Option<AppStateStore>,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        Self::new_with_persistence(
-            model,
-            Vec::new(),
-            appearance,
-            link,
-            left_pane,
-            given,
-            app_state_store,
-            None,
-            cx,
-        )
-    }
-
     /// The state of a shell that starts from `model`, then from `actions`:
     /// they are held, whole, until the shell installs its routes and its
     /// subscribers ([`ShellDispatcher::install_routes`]).
@@ -147,6 +126,7 @@ impl ShellState {
         given: Given,
         app_state_store: Option<AppStateStore>,
         persistence: Option<Arc<PersistenceWorker>>,
+        states: MakeStates,
         cx: &mut Context<Self>,
     ) -> Self {
         let compat = cx.weak_entity();
@@ -176,6 +156,32 @@ impl ShellState {
         let appearance_entity = cx.new(|cx| AppearanceState::new(appearance, hooks.clone(), cx));
         let theme_state = appearance_entity.read(cx).theme_state().clone();
         let native_theme = appearance_entity.read(cx).shared_native_theme();
+        let chrome =
+            cx.new(|_| ChromeState::new(left_pane, app_state_holder.clone(), hooks.clone()));
+        let command_host = cx.new(|_| ShellCommandHost::new());
+        let tabs = cx.new(|_| TabsState::new(app_state_holder.clone()));
+        chrome.update(cx, |c, _| {
+            c.wire(connection.downgrade(), compat.clone());
+        });
+        connection.update(cx, |conn, _| conn.seed_from_model(&model));
+
+        // The features make their states, as the app's features say.
+        let parts = Rc::new(FeatureParts::default());
+        states(
+            &StateParts {
+                model: &model,
+                connection: connection.clone(),
+                chrome: chrome.clone(),
+                tabs: tabs.clone(),
+                appearance: appearance_entity.clone(),
+                app_state: app_state_holder.clone(),
+                hooks: hooks.clone(),
+                theme_state: theme_state.clone(),
+                compat: compat.clone(),
+                parts: parts.clone(),
+            },
+            cx,
+        );
         let FeatureStates {
             agents,
             intents,
@@ -183,40 +189,8 @@ impl ShellState {
             secrets,
             sign_ins,
             hosts,
-        } = feature_states(theme_state.clone(), app_state_holder.clone(), &hooks, cx);
-        let chrome =
-            cx.new(|_| ChromeState::new(left_pane, app_state_holder.clone(), hooks.clone()));
-        let command_host = cx.new(|_| ShellCommandHost::new());
-
-        appearance_entity.update(cx, |a, _| {
-            a.wire(chrome.downgrade(), agents.downgrade(), compat.clone());
-        });
-        let tabs = cx.new(|_| TabsState::new(app_state_holder.clone()));
-        agents.update(cx, |a, _| {
-            a.wire(
-                connection.downgrade(),
-                chrome.downgrade(),
-                compat.clone(),
-                tabs.downgrade(),
-            );
-        });
-        plugins.update(cx, |p, cx| {
-            p.wire(chrome.downgrade(), compat.clone(), cx);
-        });
-        chrome.update(cx, |c, _| {
-            c.wire(connection.downgrade(), compat.clone());
-        });
-
-        connection.update(cx, |conn, _| conn.seed_from_model(&model));
-        agents.update(cx, |a, cx| {
-            a.seed_from_model(&model);
-            a.send_tabs_copy(cx);
-        });
-        intents.update(cx, |i, _| i.seed_from_model(&model));
-        secrets.update(cx, |s, _| s.seed_from_model(&model));
-        sign_ins.update(cx, |s, _| s.seed_from_model(&model));
-        hosts.update(cx, |h, _| h.seed_from_model(&model));
-        let chats = chats_state(&connection, &agents, cx);
+            chats,
+        } = FeatureStates::of(&parts);
 
         let services = ShellServices {
             meta,

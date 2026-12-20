@@ -679,6 +679,7 @@ impl Shell {
                 given,
                 app_state,
                 persistence.clone(),
+                features.states,
                 cx,
             )
         });

@@ -1,12 +1,12 @@
 //! The daemon's sign-ins overview: [`SignInsState`].
 
-use gpui_kit::Entity;
+use gpui_kit::{App, AppContext as _, Entity};
 use helmsmith_protocol::sign_ins::SignInsOverview;
 
 use crate::model::{Action, ShellModel};
 use crate::registry::ActionTaker;
 
-use super::ShellServices;
+use super::{ShellServices, StateParts};
 
 /// Owned ONLY by [`SignInsState`]: the daemon's sign-ins overview, which the
 /// sign-ins views of this shell's runtime observe. A twin of
@@ -70,4 +70,12 @@ pub fn action_taker(state: &Entity<SignInsState>) -> ActionTaker {
             let _ = notify.update(cx, |_, cx| cx.notify());
         }),
     }
+}
+
+/// Makes the sign-ins' state of a shell's state, seeds it from the model
+/// and provides it.
+pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
+    let sign_ins = cx.new(|_| SignInsState::new());
+    sign_ins.update(cx, |sign_ins, _| sign_ins.seed_from_model(parts.model));
+    parts.parts.provide(sign_ins);
 }

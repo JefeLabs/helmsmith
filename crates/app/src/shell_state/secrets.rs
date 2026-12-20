@@ -1,12 +1,12 @@
 //! The daemon's secrets overview: [`SecretsState`].
 
-use gpui_kit::Entity;
+use gpui_kit::{App, AppContext as _, Entity};
 use helmsmith_protocol::secrets::SecretsOverview;
 
 use crate::model::{Action, ShellModel};
 use crate::registry::ActionTaker;
 
-use super::ShellServices;
+use super::{ShellServices, StateParts};
 
 /// Owned ONLY by [`SecretsState`] and observed by these Settings views:
 /// [`SecretsSection`](crate::views::settings::secrets::SecretsSection),
@@ -70,4 +70,12 @@ pub fn action_taker(state: &Entity<SecretsState>) -> ActionTaker {
             let _ = notify.update(cx, |_, cx| cx.notify());
         }),
     }
+}
+
+/// Makes the secrets' state of a shell's state, seeds it from the model and
+/// provides it.
+pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
+    let secrets = cx.new(|_| SecretsState::new());
+    secrets.update(cx, |secrets, _| secrets.seed_from_model(parts.model));
+    parts.parts.provide(secrets);
 }

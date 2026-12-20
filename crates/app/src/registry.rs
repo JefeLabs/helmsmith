@@ -26,7 +26,7 @@ use crate::desktop_model::rail::AlertMark;
 use crate::feedback::state::FeedbackOptions;
 use crate::model::Action;
 use crate::notifier::Notifier;
-use crate::shell_state::ShellServices;
+use crate::shell_state::{MakeStates, ShellServices};
 use crate::views::rail::AgentToolButton;
 pub use crate::views::tab_layout::TabKindInfo;
 
@@ -185,6 +185,9 @@ pub struct ShellParts {
 pub struct Features {
     /// Each feature's key bindings and actions, set up after the shell's own.
     pub init: fn(&mut App),
+    /// Each feature's state, made as the shell's state is, before any action
+    /// is applied.
+    pub states: MakeStates,
     /// The routes of the features' actions and their subscribers to the
     /// daemon's events, registered as soon as the shell's services exist,
     /// before any view is made.
@@ -208,6 +211,7 @@ impl Features {
     /// it: it has no start page.
     pub const NONE: Features = Features {
         init: |_| {},
+        states: |_, _| {},
         actions: |_, _| {},
         center: |_, _| {},
         all: |_, _, _, _| {},

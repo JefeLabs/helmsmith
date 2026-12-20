@@ -30,7 +30,9 @@ use std::collections::HashMap;
 
 use futures::future::LocalBoxFuture;
 use futures::{FutureExt as _, StreamExt as _};
-use gpui_kit::{App, Context, Entity, EventEmitter, Subscription, Task, WeakEntity};
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, EventEmitter, Subscription, Task, WeakEntity,
+};
 use helmsmith_client::{ClientError, ReplyChunk};
 use helmsmith_protocol::agent::{
     Agent, AgentPatch, AgentState, ChatMessage, Effort, Role, TurnMode,
@@ -39,7 +41,7 @@ use helmsmith_protocol::ids::AgentId;
 
 use super::agents::{WorkspaceAgentsEvent, WorkspaceAgentsState};
 use super::domains::{ConnectionEvent, ConnectionState};
-use super::ShellServices;
+use super::{ShellServices, StateParts};
 use crate::chat_vm::{
     given_back, opening_mode, send_allowed, Settled, Transcript, GO_AHEAD_TEXT, LOST, NO_ANSWER,
     STILL_WORKING,
@@ -1304,4 +1306,14 @@ impl ChatsOf for ShellServices {
     fn chats(&self) -> Entity<ChatsState> {
         self.chats_state.clone()
     }
+}
+
+/// Makes the chats' state of a shell's state, which follows the connection
+/// and the agents (provided before it), and provides it.
+pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
+    let Some(agents) = parts.parts.expect::<Entity<WorkspaceAgentsState>>() else {
+        return;
+    };
+    let chats = cx.new(|cx| ChatsState::new(&parts.connection, &agents, cx));
+    parts.parts.provide(chats);
 }

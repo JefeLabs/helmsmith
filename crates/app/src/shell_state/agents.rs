@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
-use gpui_kit::{App, Context, Entity, EventEmitter, WeakEntity};
+use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, WeakEntity};
 use helmsmith_center_host::{validated_origin, CenterTabHost, PixelRect, TabEvent, TabId};
 use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, ChatMessage, Repo};
 use helmsmith_protocol::daemon::DaemonToken;
@@ -25,7 +25,7 @@ use crate::view_models::{tab_error_text, StatusMessage, OPEN_CHAT_FAILED};
 use super::domains::{AppStateHolder, ChromeState, ConnectionState, SharedHooks};
 use super::facade::ShellState;
 use super::tabs::{TabsCopy, TabsState};
-use super::{CenterBoundsListener, ShellEvent, ShellServices};
+use super::{CenterBoundsListener, ShellEvent, ShellServices, StateParts};
 
 #[derive(Debug, Clone, Copy)]
 struct PendingOpen {
@@ -788,4 +788,35 @@ pub fn action_taker(state: &Entity<WorkspaceAgentsState>) -> ActionTaker {
             let _ = notify.update(cx, |_, cx| cx.notify());
         }),
     }
+}
+
+/// Makes the agents' state of a shell's state, wires it to the shell's own
+/// (and the appearance to it, for the tabs' theme), seeds it from the model
+/// and provides it.
+pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
+    let agents = cx.new(|_| {
+        WorkspaceAgentsState::new(
+            parts.theme_state.clone(),
+            parts.app_state.clone(),
+            parts.hooks.clone(),
+        )
+    });
+    parts.appearance.update(cx, |appearance, _| {
+        appearance.wire(
+            parts.chrome.downgrade(),
+            agents.downgrade(),
+            parts.compat.clone(),
+        );
+    });
+    agents.update(cx, |agents, cx| {
+        agents.wire(
+            parts.connection.downgrade(),
+            parts.chrome.downgrade(),
+            parts.compat.clone(),
+            parts.tabs.downgrade(),
+        );
+        agents.seed_from_model(parts.model);
+        agents.send_tabs_copy(cx);
+    });
+    parts.parts.provide(agents);
 }

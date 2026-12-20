@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{App, Context, Entity, EventEmitter, WeakEntity};
+use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, WeakEntity};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::plugin::{PluginState, ResourceItem};
 
@@ -17,7 +17,7 @@ use crate::tools_vm::{placement, Placement};
 
 use super::domains::{ChromeState, RightDockReads, SharedHooks};
 use super::facade::ShellState;
-use super::{SelectedRecord, ShellServices};
+use super::{SelectedRecord, ShellServices, StateParts};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginsEvent {
@@ -342,4 +342,14 @@ impl RightDockReads for PluginsRightReads {
                 .is_some_and(|tool| placement(tool) == Placement::Right)
         })
     }
+}
+
+/// Makes the plugins' state of a shell's state, wires it to the chrome (and
+/// the test facade) and provides it.
+pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
+    let plugins = cx.new(|_| PluginsState::new(parts.hooks.clone()));
+    plugins.update(cx, |plugins, cx| {
+        plugins.wire(parts.chrome.downgrade(), parts.compat.clone(), cx);
+    });
+    parts.parts.provide(plugins);
 }

@@ -2,7 +2,7 @@
 //! status: [`IntentsState`].
 
 use chrono::Utc;
-use gpui_kit::Entity;
+use gpui_kit::{App, AppContext as _, Entity};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::feedback::FeedbackSettings;
 use helmsmith_protocol::ids::IntentId;
@@ -17,7 +17,7 @@ use crate::model::{Action, ShellModel};
 use crate::registry::{ActionTaker, EventSubscriber};
 
 use super::domains::ConnectionState;
-use super::ShellServices;
+use super::{ShellServices, StateParts};
 
 #[derive(Default)]
 pub struct IntentsState {
@@ -245,4 +245,12 @@ pub fn action_taker(state: &Entity<IntentsState>) -> ActionTaker {
             let _ = notify.update(cx, |_, cx| cx.notify());
         }),
     }
+}
+
+/// Makes the intents' state of a shell's state, seeds it from the model and
+/// provides it.
+pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
+    let intents = cx.new(|_| IntentsState::new());
+    intents.update(cx, |intents, _| intents.seed_from_model(parts.model));
+    parts.parts.provide(intents);
 }
