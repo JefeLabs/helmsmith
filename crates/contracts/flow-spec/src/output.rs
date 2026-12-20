@@ -11,11 +11,9 @@
 
 use serde_json::Value;
 
+use crate::run_table::NotRunId;
 use crate::schema::schema_violations;
 use crate::types::FlowOutputContract;
-
-/// The sentence for a flow that makes new work.
-pub(crate) const FLOW_MAKES_WORK: &str = "A flow that makes new work is not run by Helmsmith yet.";
 
 /// The flow's output value: the text itself for `agent-text` (or no
 /// contract), the parsed JSON for `structured` once it meets its schema.
@@ -47,6 +45,6 @@ pub fn parse_flow_output(
                 ))
             }
         }
-        Some(_) => Err(FLOW_MAKES_WORK.to_owned()),
+        Some(_) => Err(NotRunId::FlowMakesWork.sentence().to_owned()),
     }
 }
