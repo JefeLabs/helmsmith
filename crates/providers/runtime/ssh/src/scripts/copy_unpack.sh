@@ -1,5 +1,5 @@
 #!/bin/sh
-# Unpack a bundle tar stream into <home>/bin.part and invoke smithagentsd verify-copy.
+# Unpack a bundle tar stream into <home>/bin.part and invoke helmsmithd verify-copy.
 # Must remain single-quote-safe (no single quote, backslash, or exclamation mark)
 # because stdin carries the tar stream and ssh runs this via sh -c.
 # Args: $1 = sentinel nonce, $2 = daemon home, $3 = expected version line, $4 = entries, $5 = mount table
@@ -7,7 +7,7 @@
 # value has a name of two or three letters; this table says what each holds.
 #   sn       the sentinel nonce ($1): every answer is framed by BEGIN and END with it
 #   h        the daemon home ($2), a leading ~/ expanded against HOME
-#   v        the version line this app needs ($3), as smithagentsd --version prints it
+#   v        the version line this app needs ($3), as helmsmithd --version prints it
 #   w        how many entries the stream holds ($4, digits alone)
 #   ot       the mount table to read ($5), empty or missing where there is none
 #   q, t     a word read for digits alone: q what is left of it, t set while all were digits
@@ -25,7 +25,7 @@
 #   lw       the step at which the lock was first seen, in a row, with no number in its pid
 #   c        how many entries were unpacked into bin.part
 #   tm       a timeout that works there, or empty
-#   g        the first line bin.part/smithagentsd --version printed
+#   g        the first line bin.part/helmsmithd --version printed
 #   vc       what verify-copy printed
 # Functions:
 #   fail_cp <line>    prints copied=0 and failed=<line>, framed, and ends the run
@@ -142,7 +142,7 @@ check_ours_cp() {
         ox=1;
         case "${oe##*/}" in
           .|..) ox= ;;
-          smithagentsd) on=$((on + 1)); if [ -h "$oe" ]; then :; elif [ -f "$oe" ]; then ox=; fi;;
+          helmsmithd|smithagentsd) on=$((on + 1)); if [ -h "$oe" ]; then :; elif [ -f "$oe" ]; then ox=; fi;;
           plugins) on=$((on + 1)); if [ -h "$oe" ]; then :; elif [ -d "$oe" ]; then ox=; fi;;
           *)
             if [ -e "$oe" ] || [ -h "$oe" ]; then
@@ -221,12 +221,12 @@ fi;
 tm="$(command -v timeout)";
 if [ -n "$tm" ] && "$tm" -k 1 3 true </dev/null >/dev/null 2>&1; then set -- "$tm" -k 1 5; else set --; fi;
 g=;
-if [ -f "$k/smithagentsd" ]; then
-  g="$("$@" "$k/smithagentsd" --version </dev/null 2>/dev/null | dd ibs=1 count=4096 2>/dev/null | head -n 1)";
+if [ -f "$k/helmsmithd" ]; then
+  g="$("$@" "$k/helmsmithd" --version </dev/null 2>/dev/null | dd ibs=1 count=4096 2>/dev/null | head -n 1)";
 fi;
 if [ -n "$v" ] && [ "$g" = "$v" ]; then
-  if "$k/smithagentsd" --help </dev/null 2>/dev/null | grep -q "verify-copy"; then
-    vc="$("$k/smithagentsd" verify-copy --home "$h" --version "$v" --entries "$w" --mount-table "$ot" --lock-held --sentinel "$sn" </dev/null 2>/dev/null)";
+  if "$k/helmsmithd" --help </dev/null 2>/dev/null | grep -q "verify-copy"; then
+    vc="$("$k/helmsmithd" verify-copy --home "$h" --version "$v" --entries "$w" --mount-table "$ot" --lock-held --sentinel "$sn" </dev/null 2>/dev/null)";
     case "$vc" in *"BEGIN $sn"*"END $sn"*) printf "%s" "$vc"; echo; exit 0;; esac;
     # It said it checks its own copy and gave no framed answer (killed, crashed): not installed.
     # Only a daemon that never says so falls back to the move below, as older builds do.

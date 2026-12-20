@@ -95,7 +95,7 @@ pub const DAEMON_BUILD: [&str; 6] = [
     "-p",
     "helmsmith-runtime",
     "--bin",
-    "smithagentsd",
+    "helmsmithd",
 ];
 
 /// The cargo build [`fake_ssh_bin`] runs at the root when
@@ -160,7 +160,7 @@ fn cargo() -> OsString {
     std::env::var_os("CARGO").unwrap_or_else(|| env!("CARGO").into())
 }
 
-/// Builds `smithagentsd` once per test process ([`DAEMON_BUILD`]), or takes
+/// Builds `helmsmithd` once per test process ([`DAEMON_BUILD`]), or takes
 /// it from [`PREBUILT_BINS_VAR`]'s folder, runs it once ([`warm_daemon`]),
 /// and returns its path.
 ///
@@ -172,7 +172,7 @@ fn cargo() -> OsString {
 /// `SMITHAGENTS_NO_MISE_INSTALL` is exactly `1` in the test process
 /// ([`mise_install_left_on`]): the daemon inherits it, and without it could
 /// install mise into this computer's home. The server's own tests start
-/// theirs from `CARGO_BIN_EXE_smithagentsd` (`daemon_process.rs`,
+/// theirs from `CARGO_BIN_EXE_helmsmithd` (`daemon_process.rs`,
 /// `plugin_e2e.rs`), where the presence test of `daemon_process.rs` holds
 /// the variable instead.
 ///
@@ -187,7 +187,7 @@ pub fn daemon_bin() -> &'static Path {
     BIN.get_or_init(|| {
         let prebuilt = std::env::var_os(PREBUILT_BINS_VAR);
         let bin = helper_bin(
-            "smithagentsd",
+            "helmsmithd",
             prebuilt.as_deref(),
             &cargo(),
             &DAEMON_BUILD,
@@ -672,25 +672,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let bins = dir.path().join("bins");
         fs::create_dir_all(&bins).unwrap_or_else(|e| panic!("{e}"));
-        fs::write(bins.join("smithagentsd"), "").unwrap_or_else(|e| panic!("{e}"));
+        fs::write(bins.join("helmsmithd"), "").unwrap_or_else(|e| panic!("{e}"));
         // A cargo that fails: had it run, the helper would have panicked.
         let cargo = stand_in_cargo(dir.path(), true);
         let bin = helper_bin(
-            "smithagentsd",
+            "helmsmithd",
             Some(bins.as_os_str()),
             cargo.as_os_str(),
             &DAEMON_BUILD,
             dir.path(),
             &dir.path().join("target"),
         );
-        assert_eq!(bin, bins.join("smithagentsd"));
+        assert_eq!(bin, bins.join("helmsmithd"));
         assert!(calls(dir.path()).is_empty(), "{:?}", calls(dir.path()));
     }
 
     #[test]
     fn a_daemon_with_packed_plugins_beside_it_is_refused() {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-        let bin = dir.path().join("smithagentsd");
+        let bin = dir.path().join("helmsmithd");
         fs::write(&bin, "").unwrap_or_else(|e| panic!("{e}"));
         let plugins = dir.path().join("plugins");
         fs::create_dir(&plugins).unwrap_or_else(|e| panic!("{e}"));
@@ -720,9 +720,9 @@ mod tests {
         let (built, linked) = (dir.path().join("built"), dir.path().join("linked"));
         fs::create_dir(&built).unwrap_or_else(|e| panic!("{e}"));
         fs::create_dir(&linked).unwrap_or_else(|e| panic!("{e}"));
-        fs::write(built.join("smithagentsd"), "").unwrap_or_else(|e| panic!("{e}"));
-        let bin = linked.join("smithagentsd");
-        std::os::unix::fs::symlink(built.join("smithagentsd"), &bin)
+        fs::write(built.join("helmsmithd"), "").unwrap_or_else(|e| panic!("{e}"));
+        let bin = linked.join("helmsmithd");
+        std::os::unix::fs::symlink(built.join("helmsmithd"), &bin)
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(packed_plugins_beside(&bin), None, "nothing beside either");
         fs::create_dir(built.join("plugins")).unwrap_or_else(|e| panic!("{e}"));
@@ -749,7 +749,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let closed = dir.path().join("closed");
         fs::create_dir(&closed).unwrap_or_else(|e| panic!("{e}"));
-        let bin = closed.join("smithagentsd");
+        let bin = closed.join("helmsmithd");
         fs::write(&bin, "").unwrap_or_else(|e| panic!("{e}"));
         let mode = |m| fs::Permissions::from_mode(m);
         fs::set_permissions(&closed, mode(0o000)).unwrap_or_else(|e| panic!("{e}"));
@@ -764,7 +764,7 @@ mod tests {
     #[test]
     fn a_daemon_without_plugins_beside_it_is_taken() {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-        let bin = dir.path().join("smithagentsd");
+        let bin = dir.path().join("helmsmithd");
         fs::write(&bin, "").unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(packed_plugins_beside(&bin), None);
     }
@@ -808,19 +808,19 @@ mod tests {
         let cargo = stand_in_cargo(dir.path(), false);
         let target = dir.path().join("target");
         let bin = helper_bin(
-            "smithagentsd",
+            "helmsmithd",
             None,
             cargo.as_os_str(),
             &DAEMON_BUILD,
             dir.path(),
             &target,
         );
-        assert_eq!(bin, target.join("debug/smithagentsd"));
+        assert_eq!(bin, target.join("debug/helmsmithd"));
         let root = fs::canonicalize(dir.path()).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             calls(dir.path()),
             [format!(
-                "build --quiet -p helmsmith-runtime --bin smithagentsd|{}",
+                "build --quiet -p helmsmith-runtime --bin helmsmithd|{}",
                 root.display()
             )]
         );
@@ -900,7 +900,7 @@ mod tests {
             return;
         };
         let bin = match helper.to_str() {
-            Some("smithagentsd") => daemon_bin(),
+            Some("helmsmithd") => daemon_bin(),
             Some("fake-ssh") => fake_ssh_bin(),
             other => panic!("no helper named {other:?}"),
         };
@@ -978,7 +978,7 @@ mod tests {
     fn each_helper_reads_the_variable_and_builds_only_its_own_build() {
         let root = fs::canonicalize(repo_root()).unwrap_or_else(|e| panic!("{e}"));
         for (helper, build) in [
-            ("smithagentsd", &DAEMON_BUILD[..]),
+            ("helmsmithd", &DAEMON_BUILD[..]),
             ("fake-ssh", &FAKE_SSH_BUILD[..]),
         ] {
             // With the variable: the folder's file, and no cargo.

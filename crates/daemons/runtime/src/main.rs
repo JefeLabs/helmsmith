@@ -1,4 +1,4 @@
-//! `smithagentsd`: the SmithAgents daemon.
+//! `helmsmithd`: the SmithAgents daemon.
 //!
 //! Startup: take the instance lock (exit 3 if another daemon holds it), bind
 //! the `--listen` address if one was given (exit 4 if it cannot be bound,
@@ -81,7 +81,7 @@ use tokio::net::TcpListener;
 
 mod remote_ops;
 
-const USAGE: &str = "usage: smithagentsd [--home <dir>] [--claude-bin <path>] [--agy-bin <path>] \
+const USAGE: &str = "usage: helmsmithd [--home <dir>] [--claude-bin <path>] [--agy-bin <path>] \
                      [--codex-bin <path>] [--work-bin <path>] [--git-bin <path>] [--docker-bin <path>] \
                      [--box-bin <path>] [--sbx-bin <path>] [--idle-timeout-secs <n>] [--no-idle-exit] [--listen <ip>:<port>] [--version]\n\
                      remote subcommands: status, stop, log, tools, start, activate, verify-copy";
@@ -270,7 +270,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Err(msg) => {
-            eprintln!("smithagentsd: {msg}\n{USAGE}");
+            eprintln!("helmsmithd: {msg}\n{USAGE}");
             return ExitCode::from(EXIT_USAGE);
         }
     };
@@ -289,11 +289,11 @@ fn main() -> ExitCode {
     let paths = match resolve_paths(opts.home.clone()) {
         Ok(paths) => paths,
         Err(HomeError::Refused(refused)) => {
-            eprintln!("smithagentsd: {refused}");
+            eprintln!("helmsmithd: {refused}");
             return ExitCode::FAILURE;
         }
         Err(HomeError::Io(e)) => {
-            eprintln!("smithagentsd: could not resolve the home directory: {e}");
+            eprintln!("helmsmithd: could not resolve the home directory: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -302,13 +302,13 @@ fn main() -> ExitCode {
         Ok(lock) => lock,
         Err(LockError::AlreadyRunning) => {
             eprintln!(
-                "smithagentsd: another daemon is already running for {}",
+                "helmsmithd: another daemon is already running for {}",
                 paths.home.display()
             );
             return ExitCode::from(EXIT_ALREADY_RUNNING);
         }
         Err(e) => {
-            eprintln!("smithagentsd: {e}");
+            eprintln!("helmsmithd: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -328,7 +328,7 @@ fn main() -> ExitCode {
                 } else {
                     String::new()
                 };
-                eprintln!("smithagentsd: could not listen on {address}: {in_use}{e}");
+                eprintln!("helmsmithd: could not listen on {address}: {in_use}{e}");
                 return ExitCode::from(EXIT_CANNOT_LISTEN);
             }
         },
@@ -336,7 +336,7 @@ fn main() -> ExitCode {
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(rt) => rt,
         Err(e) => {
-            eprintln!("smithagentsd: could not start the async runtime: {e}");
+            eprintln!("helmsmithd: could not start the async runtime: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -346,7 +346,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            tracing::error!("smithagentsd stopped: {e}");
+            tracing::error!("helmsmithd stopped: {e}");
             ExitCode::FAILURE
         }
     }

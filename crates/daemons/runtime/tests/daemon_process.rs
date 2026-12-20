@@ -1,4 +1,4 @@
-//! Runs the real `smithagentsd` binary against a temporary home.
+//! Runs the real `helmsmithd` binary against a temporary home.
 
 use std::ffi::OsStr;
 use std::fs::File;
@@ -53,7 +53,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-const DAEMON: &str = env!("CARGO_BIN_EXE_smithagentsd");
+const DAEMON: &str = env!("CARGO_BIN_EXE_helmsmithd");
 
 /// `crates/daemons/runtime/tests/<path>` as text, worked out once into `cell`.
 fn server_test_file(cell: &'static OnceLock<String>, path: &str) -> &'static str {
@@ -89,7 +89,7 @@ struct Daemon {
 }
 
 impl Daemon {
-    /// Starts `smithagentsd --home <home> --claude-bin <fake-claude> <extra>`,
+    /// Starts `helmsmithd --home <home> --claude-bin <fake-claude> <extra>`,
     /// logging to `<dir>/<name>.log`. `SMITHAGENTS_HOME` is set to `env_home`
     /// when given and removed otherwise.
     fn spawn(dir: &Path, name: &str, home: &Path, extra: &[&str], env_home: Option<&Path>) -> Self {
@@ -1189,7 +1189,7 @@ async fn a_busy_listen_address_exits_4() {
     // daemon's own word, not by the system's sentence after it.
     assert!(
         log.starts_with(&format!(
-            "smithagentsd: could not listen on {address}: {LISTEN_IN_USE}: "
+            "helmsmithd: could not listen on {address}: {LISTEN_IN_USE}: "
         )),
         "log:\n{log}"
     );
@@ -4463,7 +4463,7 @@ async fn the_first_pass_starts_a_queued_intent_under_the_assigned_sign_in() {
 
 #[cfg(unix)]
 impl Daemon {
-    /// Starts `smithagentsd --home <home> --claude-bin <fake-claude> <extra>`
+    /// Starts `helmsmithd --home <home> --claude-bin <fake-claude> <extra>`
     /// with `env` as its whole environment, and the four switches, logging to
     /// `<dir>/<name>.log`.
     fn spawn_in_env(
@@ -5137,7 +5137,7 @@ async fn under_the_guard_a_daemon_given_no_claude_bin_runs_no_claude_for_a_turn(
     assert_eq!(said.len(), 1, "once, at the start:\n{log}");
     assert!(
         said[0].contains(
-            "INFO smithagentsd: SMITHAGENTS_NO_PROGRAM_LOOKUP is 1: claude, agy and codex are \
+            "INFO helmsmithd: SMITHAGENTS_NO_PROGRAM_LOOKUP is 1: claude, agy and codex are \
              found only where --claude-bin, --agy-bin and --codex-bin give them, and with no \
              --claude-bin agents do not run"
         ),
@@ -5498,7 +5498,7 @@ async fn under_the_switch_an_install_runs_no_mise_and_installs_none() {
     assert_eq!(said.len(), 1, "once, at the start:\n{log}");
     assert!(
         said[0].contains(
-            "INFO smithagentsd: SMITHAGENTS_NO_MISE_INSTALL is 1: mise is neither looked up nor \
+            "INFO helmsmithd: SMITHAGENTS_NO_MISE_INSTALL is 1: mise is neither looked up nor \
              installed"
         ),
         "{log}"
@@ -5833,7 +5833,7 @@ async fn the_service_sets_a_hold_in_the_store_the_daemon_keeps() {
 
 // ------------------------------- the sign-in assignment on real daemons
 //
-// Each daemon below is a real `smithagentsd` over a home of its own, with
+// Each daemon below is a real `helmsmithd` over a home of its own, with
 // fake-claude as its `--claude-bin`, no agy and no Codex, and the guard
 // variables `spawn_in_env` sets; its environment is built whole. What
 // `claude auth status` answers is a file the test writes (`<name>-status`),

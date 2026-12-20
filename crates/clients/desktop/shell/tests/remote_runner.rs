@@ -70,11 +70,11 @@ fn dropping_the_runner_ends_what_runs() {
     assert_eq!(block_on(answer), None);
 }
 
-/// A bundle in `scratch`: a stand-in `smithagentsd` and an empty `plugins/`.
+/// A bundle in `scratch`: a stand-in `helmsmithd` and an empty `plugins/`.
 fn bundle_in(scratch: &Path) -> Bundle {
     let folder = scratch.join("linux-x86_64");
     fs::create_dir_all(folder.join("plugins")).unwrap();
-    fs::write(folder.join("smithagentsd"), b"stub").unwrap();
+    fs::write(folder.join("helmsmithd"), b"stub").unwrap();
     Bundle::read(&folder).unwrap()
 }
 
@@ -396,15 +396,15 @@ fn the_bundles_name_the_folder_the_daemon_is_in() {
     let dir = tempfile::tempdir().unwrap();
     let scratch = dir.path();
     fs::create_dir_all(scratch.join("real")).unwrap();
-    fs::write(scratch.join("real/smithagentsd"), b"stub").unwrap();
+    fs::write(scratch.join("real/helmsmithd"), b"stub").unwrap();
     fs::create_dir_all(scratch.join("bin")).unwrap();
     std::os::unix::fs::symlink(
-        scratch.join("real/smithagentsd"),
-        scratch.join("bin/smithagentsd"),
+        scratch.join("real/helmsmithd"),
+        scratch.join("bin/helmsmithd"),
     )
     .unwrap();
 
-    let app = app_with_daemon_bin(scratch, scratch.join("bin/smithagentsd"));
+    let app = app_with_daemon_bin(scratch, scratch.join("bin/helmsmithd"));
     let options = remote_options(&app, None);
     assert_eq!(
         options.bundles.own.unwrap().folder,
@@ -419,7 +419,7 @@ fn the_bundles_name_the_folder_the_daemon_is_in() {
     );
 
     // A daemon that is not there: its folder as given.
-    let missing = app_with_daemon_bin(scratch, scratch.join("missing/smithagentsd"));
+    let missing = app_with_daemon_bin(scratch, scratch.join("missing/helmsmithd"));
     assert_eq!(
         remote_options(&missing, None).bundles.own.unwrap().folder,
         scratch.join("missing")

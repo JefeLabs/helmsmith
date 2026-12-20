@@ -1,4 +1,4 @@
-//! Plugins through the client, against the real `smithagentsd`: a packed
+//! Plugins through the client, against the real `helmsmithd`: a packed
 //! WebAssembly fixture installed in the home's `plugins/` directory is listed,
 //! enabled, synced and read back, with what it declares: a tool, icon files
 //! and a typed field.

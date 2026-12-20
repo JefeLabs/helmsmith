@@ -1,4 +1,4 @@
-//! Submit through the link against the real `smithagentsd`: the intent a
+//! Submit through the link against the real `helmsmithd`: the intent a
 //! submission creates is in the app's model when the answer arrives (the
 //! link hands it to the UI as `Action::IntentUpserted` before answering).
 //! No window is opened.

@@ -1182,7 +1182,7 @@ async fn a_health_version_that_is_not_a_version_reaches_no_error() {
         mebibyte.as_str(),
         "0.0.1\u{1b}[31m",
         "0.0.1\u{202E}",
-        "0.0.1\nsmithagentsd 9.9.9 protocol 99",
+        "0.0.1\nhelmsmithd 9.9.9 protocol 99",
     ];
     for (n, version) in hostile.into_iter().enumerate() {
         server.healthy(

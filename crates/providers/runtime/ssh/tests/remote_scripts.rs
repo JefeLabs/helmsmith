@@ -192,7 +192,7 @@ impl Machine {
     /// This test's process is the daemon of `home`, as macOS's `ps`
     /// would say it.
     fn this_process_is_the_daemon_of(&self, home: &Path) {
-        let started_as = home.join("bin").join("smithagentsd");
+        let started_as = home.join("bin").join("helmsmithd");
         self.ps_says(std::process::id(), started_as.to_str().unwrap(), Ps::MacOs);
     }
 
@@ -834,28 +834,28 @@ impl Machine {
         std::fs::read_to_string(self.path("systemd-run.pid")).ok()
     }
 
-    /// `<home>/bin/smithagentsd` is a script of `body`.
+    /// `<home>/bin/helmsmithd` is a script of `body`.
     fn program(&self, home: &Path, body: &str) {
         let bin = home.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let wrapped = format!("if [ \"$1\" = --help ]; then exit 0; fi\n{body}");
-        script(&bin.join("smithagentsd"), &wrapped);
+        script(&bin.join("helmsmithd"), &wrapped);
     }
 
     /// A stand-in daemon in `home`: it says its version; started, it
-    /// writes its arguments to `smithagentsd.args` in the folder above
+    /// writes its arguments to `helmsmithd.args` in the folder above
     /// its own (the home, never `bin`: see [`RECORDS`]), one per line,
-    /// its `PATH` to `smithagentsd.path`, its own pid to
-    /// `smithagentsd.pid` (its lockfile names this test's process, so
+    /// its `PATH` to `helmsmithd.path`, its own pid to
+    /// `helmsmithd.pid` (its lockfile names this test's process, so
     /// the lockfile says nothing of who launched it) and a line to
-    /// `smithagentsd.launches`, then a lockfile naming this test's
+    /// `helmsmithd.launches`, then a lockfile naming this test's
     /// process, and stays while `hold` is there.
     fn stand_in(&self, home: &Path) {
         self.program(
             home,
             &format!(
                 "if [ \"$1\" = --help ]; then exit 0; fi\n\
-                 if [ \"$1\" = --version ]; then echo \"smithagentsd 0.1.0 protocol 2\"; exit 0; fi\n\
+                 if [ \"$1\" = --version ]; then echo \"helmsmithd 0.1.0 protocol 2\"; exit 0; fi\n\
                  {RECORDS}\n\
                  printf \"%s\\n\" \"$@\" > \"$r.args\"\n\
                  printf \"%s\" \"$PATH\" > \"$r.path\"\n\
@@ -894,7 +894,7 @@ impl Machine {
 
     /// The machine's one stand-in daemon of its own (see
     /// [`Machine::own_stand_in_at`]) in `<home>/bin`, saying this
-    /// build's line of the tests (`smithagentsd 0.1.0 protocol 2`), and
+    /// build's line of the tests (`helmsmithd 0.1.0 protocol 2`), and
     /// what SIGTERM does to it from now on.
     fn own_stand_in(&self, home: &Path, term: OnTerm) {
         self.on_term(term);
@@ -913,20 +913,20 @@ impl Machine {
         std::fs::write(self.path("on-term"), word).unwrap();
     }
 
-    /// `<folder>/smithagentsd` is the machine's one stand-in daemon of
+    /// `<folder>/helmsmithd` is the machine's one stand-in daemon of
     /// its own, a hard link to a file written and run once (see
     /// [`warm`]): macOS looks at each new file the first time it runs,
     /// for a tenth of a second or more, and longer while other tests
     /// do the same, but not at another link to one it looked at.
     fn place_stand_in(&self, folder: &Path) {
-        let source = self.path("stand-in").join("smithagentsd");
+        let source = self.path("stand-in").join("helmsmithd");
         if !source.exists() {
             std::fs::create_dir_all(source.parent().unwrap()).unwrap();
             self.own_stand_in_at(source.parent().unwrap(), STAND_IN_LINE);
             warm(&source);
         }
         std::fs::create_dir_all(folder).unwrap();
-        let placed = folder.join("smithagentsd");
+        let placed = folder.join("helmsmithd");
         let _ = std::fs::remove_file(&placed);
         std::fs::hard_link(&source, &placed).unwrap();
     }
@@ -951,7 +951,7 @@ impl Machine {
         let lockfile = lockfile_of(0).replace("\"pid\":0,", "\"pid\":%s,");
         let daemons = quoted(self.path("daemons"));
         script(
-            &folder.join("smithagentsd"),
+            &folder.join("helmsmithd"),
             &format!(
                 "if [ \"$1\" = --help ]; then exit 0; fi\n\
                  if [ \"$1\" = --version ]; then {version}; fi\n\
@@ -982,7 +982,7 @@ impl Machine {
     /// has ended it, it is in state `Z` until then, which `kill -0`
     /// still finds: a daemon that ended where nothing reaps it.
     fn own_child(&self, home: &Path) -> Reaped {
-        self.own_child_of(&home.join("bin").join("smithagentsd"), home)
+        self.own_child_of(&home.join("bin").join("helmsmithd"), home)
     }
 
     /// [`Machine::own_child`] of the stand-in `program`, which may be
@@ -1093,14 +1093,14 @@ impl Machine {
         self.stream_of(&folder)
     }
 
-    /// [`Machine::bundle_stream`] with a `smithagentsd` whose
+    /// [`Machine::bundle_stream`] with a `helmsmithd` whose
     /// `--version` never ends (SIGTERM ends it), having written its pid
     /// to `hung.pid`.
     fn hanging_bundle_stream(&self, name: &str) -> Vec<u8> {
         let folder = self.path(name);
         std::fs::create_dir_all(&folder).unwrap();
         script(
-            &folder.join("smithagentsd"),
+            &folder.join("helmsmithd"),
             &format!(
                 "printf \"%s\" \"$$\" > {}\nexec /bin/sleep 30",
                 quoted(self.path("hung.pid"))
@@ -1109,7 +1109,7 @@ impl Machine {
         self.stream_of(&folder)
     }
 
-    /// The tar stream of `folder`, its `smithagentsd` there already,
+    /// The tar stream of `folder`, its `helmsmithd` there already,
     /// with `plugins/a/` of `lib.so` (0755) and `plugin.toml` (0644).
     fn stream_of(&self, folder: &Path) -> Vec<u8> {
         let plugin = folder.join("plugins").join("a");
@@ -1143,22 +1143,22 @@ impl Machine {
     /// How many times a stand-in in `home`'s `bin` was started, those
     /// `bin` held before an activation included ([`RECORDS`]).
     fn launches(&self, home: &Path) -> usize {
-        std::fs::read_to_string(home.join("smithagentsd.launches"))
+        std::fs::read_to_string(home.join("helmsmithd.launches"))
             .map_or(0, |text| text.lines().count())
     }
 
     fn started_args(&self, home: &Path) -> Vec<String> {
-        let args = std::fs::read_to_string(home.join("smithagentsd.args"));
+        let args = std::fs::read_to_string(home.join("helmsmithd.args"));
         args.unwrap().lines().map(str::to_owned).collect()
     }
 
     fn started_path(&self, home: &Path) -> String {
-        std::fs::read_to_string(home.join("smithagentsd.path")).unwrap()
+        std::fs::read_to_string(home.join("helmsmithd.path")).unwrap()
     }
 
     /// The pid of the stand-in daemon last started in `home`.
     fn started_pid(&self, home: &Path) -> String {
-        std::fs::read_to_string(home.join("smithagentsd.pid")).unwrap()
+        std::fs::read_to_string(home.join("helmsmithd.pid")).unwrap()
     }
 
     fn lockfile(&self, home: &Path, text: &str) {
@@ -1359,7 +1359,7 @@ impl Machine {
         use std::io::Write;
         self.warm_bin(&["sh", "ps", "timeout", "busctl", "systemd-run"]);
         warm(&self.path("login-sh"));
-        let daemon = self.daemon_home().join("bin").join("smithagentsd");
+        let daemon = self.daemon_home().join("bin").join("helmsmithd");
         if daemon.exists() {
             warm(&daemon);
         }
@@ -1416,14 +1416,14 @@ impl Drop for Machine {
 }
 
 /// The version line the tests' stand-in daemons say.
-const STAND_IN_LINE: &str = "smithagentsd 0.1.0 protocol 2";
+const STAND_IN_LINE: &str = "helmsmithd 0.1.0 protocol 2";
 
 /// How a stand-in daemon names its records: `r` is
-/// `<the folder above its own>/smithagentsd`, the daemon home's for
-/// `<home>/bin/smithagentsd`. Never `bin` itself: a `bin` holding
+/// `<the folder above its own>/helmsmithd`, the daemon home's for
+/// `<home>/bin/helmsmithd`. Never `bin` itself: a `bin` holding
 /// anything but the daemon's program and its plugins is not
 /// SmithAgents' own, and no copy or activation touches it.
-const RECORDS: &str = "r=\"${0%/*/*}/smithagentsd\"";
+const RECORDS: &str = "r=\"${0%/*/*}/helmsmithd\"";
 
 /// The first line of a fake `ps` that knows processes: `ps -p <pid> -o
 /// stat=` is answered by this machine's own `ps`, so a process of a
@@ -1631,9 +1631,12 @@ fn a_daemon_is_known_by_its_name_on_macos_and_on_linux() {
                 (parse_check(&out).unwrap().running, out)
             };
             for started_as in [
-                "/path/to/home/.smithagents/bin/smithagentsd",
-                "/path with spaces/bin/smithagentsd",
+                "/path/to/home/.smithagents/bin/helmsmithd",
+                "/path with spaces/bin/helmsmithd",
                 // Started by its name, found on PATH.
+                "helmsmithd",
+                // A daemon installed before the rename.
+                "/path/to/home/.smithagents/bin/smithagentsd",
                 "smithagentsd",
             ] {
                 let (found, out) = running(started_as);
@@ -1647,8 +1650,11 @@ fn a_daemon_is_known_by_its_name_on_macos_and_on_linux() {
             for started_as in [
                 "/bin/sleep",
                 "sleep",
-                "/path/to/not-smithagentsd",
-                "/path/to/smithagentsd.old",
+                "/path/to/not-helmsmithd",
+                "/path/to/helmsmithd.old",
+                // Linux cuts these to `helmsmithd-v2-n` and `helmsmithdaemon`.
+                "/path/to/helmsmithd-v2-nightly",
+                "/path/to/helmsmithdaemon",
                 // Linux cuts these to `smithagentsd-v2` and `smithagentsdaem`.
                 "/path/to/smithagentsd-v2-nightly",
                 "/path/to/smithagentsdaemon",
@@ -1731,19 +1737,19 @@ fn the_version_is_one_line_or_the_daemon_is_unusable() {
             (parse_check(&out).unwrap().daemon, line)
         };
         assert_eq!(daemon(&m), (DaemonFound::Missing, "daemon=".to_owned()));
-        m.program(&home, "echo \"smithagentsd 0.1.0 protocol 2\"");
+        m.program(&home, "echo \"helmsmithd 0.1.0 protocol 2\"");
         assert!(matches!(daemon(&m).0, DaemonFound::Found(_)), "{shell}");
         for body in [
             // Fails, with and without the line.
-            "echo \"smithagentsd 0.1.0 protocol 2\"; exit 1",
+            "echo \"helmsmithd 0.1.0 protocol 2\"; exit 1",
             "exit 1",
             // Prints nothing.
             "exit 0",
             // Prints more than the version line, before or after it.
-            "echo \"Welcome\"; echo \"smithagentsd 0.1.0 protocol 2\"",
-            "echo \"smithagentsd 0.1.0 protocol 2\"; echo \"running=1\"",
+            "echo \"Welcome\"; echo \"helmsmithd 0.1.0 protocol 2\"",
+            "echo \"helmsmithd 0.1.0 protocol 2\"; echo \"running=1\"",
             // An older daemon prints its usage.
-            "echo \"usage: smithagentsd [--home <dir>]\"",
+            "echo \"usage: helmsmithd [--home <dir>]\"",
             // A file that prints a mebibyte: only a few KiB are read.
             "head -c 1048576 /dev/zero | tr \"\\0\" x",
             "head -c 1048576 /dev/zero | tr \"\\0\" x; exit 1",
@@ -1751,11 +1757,11 @@ fn the_version_is_one_line_or_the_daemon_is_unusable() {
             // escape or a direction character, or is too long: a
             // version is 1 to 64 of 0-9 A-Z a-z . + -, nothing else is
             // shown or logged.
-            "printf \"smithagentsd \"; head -c 1048576 /dev/zero | tr \"\\0\" 1; \
+            "printf \"helmsmithd \"; head -c 1048576 /dev/zero | tr \"\\0\" 1; \
              echo \" protocol 5\"",
-            "printf \"smithagentsd 0.1.0\\033[31m protocol 5\\n\"",
-            "printf \"smithagentsd 0.1.0\\342\\200\\256 protocol 5\\n\"",
-            "echo \"smithagentsd 0.1.0+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+            "printf \"helmsmithd 0.1.0\\033[31m protocol 5\\n\"",
+            "printf \"helmsmithd 0.1.0\\342\\200\\256 protocol 5\\n\"",
+            "echo \"helmsmithd 0.1.0+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
              protocol 5\"",
         ] {
             m.program(&home, body);
@@ -1766,7 +1772,7 @@ fn the_version_is_one_line_or_the_daemon_is_unusable() {
         // It is asked with --version alone.
         m.program(
             &home,
-            "if [ \"$*\" = --version ]; then echo \"smithagentsd 0.1.0 protocol 2\"; fi",
+            "if [ \"$*\" = --version ]; then echo \"helmsmithd 0.1.0 protocol 2\"; fi",
         );
         assert!(matches!(daemon(&m).0, DaemonFound::Found(_)), "{shell}");
     }
@@ -1906,7 +1912,7 @@ fn a_daemon_that_ends_says_how_with_its_log() {
         assert_eq!(log.last().map(String::as_str), Some("boom"), "{shell}");
         // A program that cannot be run there: nohup says why.
         std::fs::set_permissions(
-            home.join("bin").join("smithagentsd"),
+            home.join("bin").join("helmsmithd"),
             std::fs::Permissions::from_mode(0o644),
         )
         .unwrap();
@@ -1916,7 +1922,7 @@ fn a_daemon_that_ends_says_how_with_its_log() {
             log.last().is_some_and(|l| l.contains("nohup")),
             "{shell}: {log:?}"
         );
-        std::fs::remove_file(home.join("bin").join("smithagentsd")).unwrap();
+        std::fs::remove_file(home.join("bin").join("helmsmithd")).unwrap();
         let (exit, log) = ended(&m);
         assert_eq!(exit, Some(127), "{shell}: {log:?}");
         assert!(
@@ -2140,7 +2146,7 @@ fn the_daemon_is_started_outside_the_session_where_the_user_lingers() {
                 [
                     "--user --scope --quiet -- true".to_owned(),
                     format!(
-                        "--user --scope --quiet -- nohup {home_text}/bin/smithagentsd \
+                        "--user --scope --quiet -- nohup {home_text}/bin/helmsmithd \
                          --home {home_text} --no-idle-exit{more}"
                     ),
                 ],
@@ -2503,7 +2509,7 @@ fn the_scope_launch_arrives_whole_through_every_login_shell() {
 /// starting after the wait, never a false "did not start".
 #[test]
 fn a_shell_whose_jobs_gives_no_plain_pid_still_starts_the_daemon() {
-    for jobs in ["[1]  + 4242 running    nohup /path/to/smithagentsd\n", ""] {
+    for jobs in ["[1]  + 4242 running    nohup /path/to/helmsmithd\n", ""] {
         let m = Machine::new("/bin/sh");
         m.jobs_prints(jobs);
         let home = m.daemon_home();
@@ -2595,8 +2601,11 @@ fn a_name_is_read_from_proc_where_there_is_one() {
         std::fs::create_dir_all(comm.parent().unwrap()).unwrap();
         m.lockfile(&home, &lockfile_of(pid));
         for (name, running) in [
+            ("helmsmithd\n", true),
+            // A daemon installed before the rename.
             ("smithagentsd\n", true),
             // Linux keeps 15 characters of a name.
+            ("helmsmithdaemon\n", false),
             ("smithagentsdaem\n", false),
             ("sleep\n", false),
             ("", false),
@@ -2609,12 +2618,12 @@ fn a_name_is_read_from_proc_where_there_is_one() {
         // Its state, the third word of its stat: one that ended and was
         // not reaped (Z) is no daemon, whatever its name says; one whose
         // state cannot be read is known by its name.
-        std::fs::write(&comm, "smithagentsd\n").unwrap();
+        std::fs::write(&comm, "helmsmithd\n").unwrap();
         for (state, running) in [
-            (format!("{pid} (smithagentsd) S 1 1 1 0 -1"), true),
-            (format!("{pid} (smithagentsd) R 1 1 1 0 -1"), true),
-            (format!("{pid} (smithagentsd) Z 1 1 1 0 -1"), false),
-            (format!("{pid} (smithagentsd) Z"), false),
+            (format!("{pid} (helmsmithd) S 1 1 1 0 -1"), true),
+            (format!("{pid} (helmsmithd) R 1 1 1 0 -1"), true),
+            (format!("{pid} (helmsmithd) Z 1 1 1 0 -1"), false),
+            (format!("{pid} (helmsmithd) Z"), false),
             (String::new(), true),
         ] {
             std::fs::write(&stat, &state).unwrap();
@@ -2629,7 +2638,7 @@ fn a_name_is_read_from_proc_where_there_is_one() {
         assert_eq!(parse_check(&out).unwrap().running, None, "{shell}");
 
         // The start finds the daemon it started the same way.
-        std::fs::write(&comm, "smithagentsd\n").unwrap();
+        std::fs::write(&comm, "helmsmithd\n").unwrap();
         std::fs::remove_file(home.join("run").join("daemon.json")).unwrap();
         m.stand_in(&home);
         let out = m.run_text(&start, &["~/.smithagents", ""]);
@@ -2781,7 +2790,7 @@ fn copies(m: &Machine) {
     assert_eq!(mode(&home), 0o700, "{shell}");
     assert_eq!(mode(&new), 0o700, "{shell}");
     for (file, expected) in [
-        ("smithagentsd", 0o700),
+        ("helmsmithd", 0o700),
         ("plugins", 0o700),
         ("plugins/a", 0o700),
         ("plugins/a/lib.so", 0o700),
@@ -2795,10 +2804,10 @@ fn copies(m: &Machine) {
     m.own_stand_in(&home, OnTerm::Ends);
     m.start("~/copies", "");
     let pid = m.started_pid(&home);
-    let old = std::fs::read(home.join("bin").join("smithagentsd")).unwrap();
+    let old = std::fs::read(home.join("bin").join("helmsmithd")).unwrap();
     let untouched = |what: &str| {
         assert_eq!(
-            std::fs::read(home.join("bin").join("smithagentsd")).unwrap(),
+            std::fs::read(home.join("bin").join("helmsmithd")).unwrap(),
             old,
             "{shell} {what}"
         );
@@ -2828,7 +2837,7 @@ fn copies(m: &Machine) {
     // Cut inside an entry, tar fails: its first line, the reason, not
     // the trailer after it ("Error exit delayed from previous errors",
     // "Exiting with failure status").
-    // (bsdtar's reason here names the entry: "smithagentsd: Truncated
+    // (bsdtar's reason here names the entry: "helmsmithd: Truncated
     // tar archive".)
     let out = copy(&["~/copies", STAND_IN_LINE, &all], &good[..512 + 10]);
     assert!(
@@ -2870,7 +2879,7 @@ fn copies(m: &Machine) {
                 assert_eq!(names, expected, "{shell} {left:?}: {dir:?}");
             }
             assert_eq!(
-                std::fs::read(home.join("bin").join("smithagentsd")).unwrap(),
+                std::fs::read(home.join("bin").join("helmsmithd")).unwrap(),
                 old,
                 "{shell}"
             );
@@ -2906,10 +2915,10 @@ fn copies(m: &Machine) {
     untouched("a stream that is not one");
 
     // Another build: removed there, and what it printed is said.
-    let other = m.bundle_stream("other", "smithagentsd 0.1.0 protocol 99");
+    let other = m.bundle_stream("other", "helmsmithd 0.1.0 protocol 99");
     let out = copy(&["~/copies", STAND_IN_LINE, &entries(&other)], &other);
     assert_eq!(
-        out, "copied=0\ngot=smithagentsd 0.1.0 protocol 99\n",
+        out, "copied=0\ngot=helmsmithd 0.1.0 protocol 99\n",
         "{shell}"
     );
     untouched("another build");
@@ -3490,7 +3499,7 @@ fn a_copied_daemon_whose_version_never_ends_is_cut_by_the_machines_timeout() {
                     m.calls("timeout"),
                     [
                         "-k 1 3 true".to_owned(),
-                        format!("-k 1 5 {}/smithagentsd --version", part.display())
+                        format!("-k 1 5 {}/helmsmithd --version", part.display())
                     ],
                     "{shell}"
                 );
@@ -3529,7 +3538,7 @@ fn activate_launches_through_the_scope_where_the_user_lingers() {
                 assert_eq!(
                     m.calls("systemd-run").last(),
                     Some(&format!(
-                        "--user --scope --quiet -- nohup {h}/bin/smithagentsd --home {h} \
+                        "--user --scope --quiet -- nohup {h}/bin/helmsmithd --home {h} \
                          --no-idle-exit --listen 127.0.0.1:0"
                     )),
                     "{shell}"
@@ -3598,9 +3607,9 @@ enum BinHolds {
     TheDaemonPluginsAndHidden,
     /// A file named `plugins`, and nothing else (R3).
     AFileNamedPlugins,
-    /// A folder named `smithagentsd`, holding the daemon's program (R3).
+    /// A folder named `helmsmithd`, holding the daemon's program (R3).
     AFolderNamedTheDaemon,
-    /// A link named `smithagentsd`, to the daemon's program elsewhere (R3).
+    /// A link named `helmsmithd`, to the daemon's program elsewhere (R3).
     ALinkNamedTheDaemon,
     /// The daemon's program, and a link named `plugins` to a folder elsewhere (R3, R6).
     ALinkNamedPlugins,
@@ -3639,7 +3648,7 @@ impl BinHolds {
         BinHolds::PluginsBoundThere,
     ];
 
-    /// `bin/smithagentsd` runs the daemon's program (itself, or a link
+    /// `bin/helmsmithd` runs the daemon's program (itself, or a link
     /// to it): the daemon of this home is started from there.
     fn runs_the_daemon(self) -> bool {
         matches!(
@@ -3754,11 +3763,11 @@ fn a_bin_that_holds(m: &Machine, holds: BinHolds) {
             std::fs::create_dir(&bin).unwrap();
             std::fs::write(bin.join("plugins"), "the owner's\n").unwrap();
         }
-        BinHolds::AFolderNamedTheDaemon => m.place_stand_in(&bin.join("smithagentsd")),
+        BinHolds::AFolderNamedTheDaemon => m.place_stand_in(&bin.join("helmsmithd")),
         BinHolds::ALinkNamedTheDaemon => {
             m.place_stand_in(&elsewhere);
             std::fs::create_dir(&bin).unwrap();
-            std::os::unix::fs::symlink(elsewhere.join("smithagentsd"), bin.join("smithagentsd"))
+            std::os::unix::fs::symlink(elsewhere.join("helmsmithd"), bin.join("helmsmithd"))
                 .unwrap();
         }
         BinHolds::ALinkNamedPlugins => {
@@ -3830,7 +3839,7 @@ fn a_bin_that_holds(m: &Machine, holds: BinHolds) {
         None
     } else {
         m.place_stand_in(&elsewhere);
-        Some(m.own_child_of(&elsewhere.join("smithagentsd"), &home))
+        Some(m.own_child_of(&elsewhere.join("helmsmithd"), &home))
     };
     let lock = std::fs::read_to_string(home.join("run").join("daemon.json")).unwrap();
     let pid = serde_json::from_str::<DaemonInfo>(&lock)
@@ -3962,7 +3971,7 @@ fn a_bin_that_holds(m: &Machine, holds: BinHolds) {
         );
         assert!(!running(&pid) && running(&started), "{what}");
         assert!(
-            bin.join("smithagentsd").exists() && marked(&bin, "a"),
+            bin.join("helmsmithd").exists() && marked(&bin, "a"),
             "{what}"
         );
         assert_eq!(m.run(STOP_SCRIPT, &[&typed]), "stopped=1\n", "{what}");
@@ -4221,7 +4230,7 @@ fn a_copy_whose_daemon_said_it_checks_and_then_gave_no_answer_installs_nothing()
             let folder = m.path("checking-bundle");
             std::fs::create_dir_all(&folder).unwrap();
             script(
-                &folder.join("smithagentsd"),
+                &folder.join("helmsmithd"),
                 &format!(
                     "case \"$1\" in --help) echo \"verify-copy\";; \
                      --version) printf \"%s\\n\" {};; verify-copy) {then};; esac",
@@ -4283,10 +4292,7 @@ fn the_copy_tightens_its_own_folder_and_refuses_another_accounts() {
         std::fs::remove_file(m.path("bin").join("id")).unwrap();
         assert_eq!(copy(), "copied=1\n", "{shell}");
         assert_eq!(mode(&home), 0o700, "{shell}");
-        assert!(
-            home.join("bin.new").join("smithagentsd").exists(),
-            "{shell}"
-        );
+        assert!(home.join("bin.new").join("helmsmithd").exists(), "{shell}");
     }
 }
 
@@ -4395,10 +4401,7 @@ fn a_first_install_removes_no_bin_old_it_did_not_move() {
             "{shell}"
         );
         assert!(old.join("owners-file").exists(), "{shell}");
-        assert!(
-            bin.join("smithagentsd").is_file() && !new.exists(),
-            "{shell}"
-        );
+        assert!(bin.join("helmsmithd").is_file() && !new.exists(), "{shell}");
 
         // With a bin there before: bin.old is the one this run
         // moved, and is removed.
@@ -4432,7 +4435,7 @@ fn a_first_install_removes_no_bin_old_it_did_not_move() {
             "{shell}: {out}"
         );
         assert!(old.join("owners-file").exists() && !bin.exists(), "{shell}");
-        assert!(new.join("smithagentsd").is_file(), "{shell}");
+        assert!(new.join("helmsmithd").is_file(), "{shell}");
     }
 }
 
@@ -4755,7 +4758,7 @@ fn what_is_mounted_in_the_daemons_folder_is_never_ours() {
 /// leftovers a copy and an activation look at (`bin.part`, `bin.new`
 /// and `bin.old`, each holding the daemon's program), every one of
 /// them SmithAgents' own by kind; and the bundle's stream of
-/// [`Machine::bundle_stream`]. Each `<folder>/smithagentsd` is the
+/// [`Machine::bundle_stream`]. Each `<folder>/helmsmithd` is the
 /// shared stand-in, never started here.
 fn a_home_with_every_folder(m: &Machine, name: &str) -> (PathBuf, Vec<u8>) {
     let home = m.home().join(name);

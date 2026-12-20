@@ -1,4 +1,4 @@
-//! The link's chat commands against the real `smithagentsd`, with
+//! The link's chat commands against the real `helmsmithd`, with
 //! `crates/daemons/runtime/tests/bin/fake-claude` standing in for `claude`: a message
 //! sent and its reply streamed, a message's mode, a second message during a
 //! turn, a reply stream dropped before it ends, and the agent's model chosen.

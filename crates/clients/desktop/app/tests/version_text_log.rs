@@ -151,30 +151,30 @@ async fn a_version_that_is_not_one_reaches_no_sentence_and_no_log_line() {
     std::fs::create_dir_all(&bin).unwrap();
     for (body, version) in [
         (
-            "printf \"smithagentsd 0.1.0\\033[31m protocol 5\\n\"".to_owned(),
+            "printf \"helmsmithd 0.1.0\\033[31m protocol 5\\n\"".to_owned(),
             "0.1.0\u{1b}[31m".to_owned(),
         ),
         (
-            "printf \"smithagentsd 0.1.0\\342\\200\\256 protocol 5\\n\"".to_owned(),
+            "printf \"helmsmithd 0.1.0\\342\\200\\256 protocol 5\\n\"".to_owned(),
             "0.1.0\u{202E}".to_owned(),
         ),
         (
-            format!("echo \"smithagentsd {too_long} protocol 5\""),
+            format!("echo \"helmsmithd {too_long} protocol 5\""),
             too_long.clone(),
         ),
         (
-            "printf \"smithagentsd \"; head -c 1048576 /dev/zero | tr \"\\0\" 1; \
+            "printf \"helmsmithd \"; head -c 1048576 /dev/zero | tr \"\\0\" 1; \
              echo \" protocol 5\""
                 .to_owned(),
             // What the check keeps of it: its first 4 KiB.
             "1".repeat(4000),
         ),
         (
-            "printf \"smithagentsd 9.9.9-hostile\\nsmithagentsd 9.9.9 protocol 99\\n\"".to_owned(),
-            "9.9.9-hostile\nsmithagentsd 9.9.9 protocol 99".to_owned(),
+            "printf \"helmsmithd 9.9.9-hostile\\nhelmsmithd 9.9.9 protocol 99\\n\"".to_owned(),
+            "9.9.9-hostile\nhelmsmithd 9.9.9 protocol 99".to_owned(),
         ),
     ] {
-        shell_script(&bin.join("smithagentsd"), &body);
+        shell_script(&bin.join("helmsmithd"), &body);
         let remote: Arc<dyn Remote> = Arc::new(SshRemote::new(fake.config(None)));
         let config = LinkConfig::remote(remote, "build box".into(), VERSION.into())
             .with_reads(helmsmith_desktop_app::connect_reads());
@@ -194,7 +194,7 @@ async fn a_version_that_is_not_one_reaches_no_sentence_and_no_log_line() {
         mebibyte.as_str(),
         "9.9.9-hostile\u{1b}[31m",
         "9.9.9-hostile\u{202E}",
-        "9.9.9-hostile\nsmithagentsd 9.9.9 protocol 99",
+        "9.9.9-hostile\nhelmsmithd 9.9.9 protocol 99",
     ] {
         let port = health_says(version, 4242).await;
         let remote = ScriptedRemote::new(scripted_config(None, Some("127.0.0.1")));
@@ -221,7 +221,7 @@ async fn a_version_that_is_not_one_reaches_no_sentence_and_no_log_line() {
     // and asked again as one of another version is.
     for version in [
         mebibyte.as_str(),
-        "9.9.9-hostile\u{1b}[31m\u{202E}\nsmithagentsd 9.9.9 protocol 99",
+        "9.9.9-hostile\u{1b}[31m\u{202E}\nhelmsmithd 9.9.9 protocol 99",
     ] {
         let home = TestHome::new();
         let port = health_says(version, std::process::id()).await;

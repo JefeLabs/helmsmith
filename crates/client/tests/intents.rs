@@ -1,4 +1,4 @@
-//! The intent and settings API through the real `smithagentsd`, with
+//! The intent and settings API through the real `helmsmithd`, with
 //! `crates/daemons/runtime/tests/bin/fake-claude` standing in for `claude`.
 //!
 //! Pass 1 and pass 2 of the polish return different structured results from

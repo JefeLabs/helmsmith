@@ -1,7 +1,7 @@
 //! What the app logs of a chat sent through the link: nothing a person wrote
 //! or an agent said, and never the daemon's token. A message is sent, its
 //! reply read to its end and the stored messages read, against the real
-//! `smithagentsd` with `fake-claude` standing in for `claude`; the sent text
+//! `helmsmithd` with `fake-claude` standing in for `claude`; the sent text
 //! and the reply's text are canaries.
 //!
 //! A test binary of its own, with one test: `tracing` keeps, for each log

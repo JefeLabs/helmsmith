@@ -1,4 +1,4 @@
-//! Nothing the desktop client's crates (the app and its binary `host-desktop`
+//! Nothing the desktop client's crates (the app and its binary `helmsmith`
 //! among them), each feature's model and desktop part, the client, the SSH
 //! runtime or a guide says has a Workspace run somewhere (the design's D3).
 //! `docs/superpowers/` is history and is not read.

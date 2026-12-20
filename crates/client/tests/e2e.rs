@@ -1,4 +1,4 @@
-//! End to end: the real `smithagentsd`, found or started through
+//! End to end: the real `helmsmithd`, found or started through
 //! `ensure_daemon_with`, running turns with `crates/daemons/runtime/tests/bin/fake-claude`
 //! standing in for `claude`.
 //!

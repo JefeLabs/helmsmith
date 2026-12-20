@@ -258,7 +258,7 @@ fn open(cx: &mut TestAppContext, home: &Path, agents: Vec<Agent>) -> Opened {
 fn missing_daemon_shells(home: &Path) -> ShellFactory {
     let app = AppConfig {
         app_home: home.to_owned(),
-        daemon_bin: home.join("bin").join("smithagentsd"),
+        daemon_bin: home.join("bin").join("helmsmithd"),
         version: helmsmith_protocol::VERSION.to_owned(),
         ssh_program: home.join("bin").join("no-ssh"),
     };
@@ -514,7 +514,7 @@ fn an_engine_that_cannot_attach_is_said_in_the_status_bar(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn shutting_a_shell_down_stops_its_link_and_does_it_once(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
-    let missing = home.path().join("bin").join("smithagentsd");
+    let missing = home.path().join("bin").join("helmsmithd");
     let mut link = LinkConfig::new(
         home.path().join("home"),
         missing,
@@ -585,7 +585,7 @@ fn the_app_opens_the_workspace_it_had_open_last(cx: &mut TestAppContext) {
         cx.run_until_parked();
         let label = banner_text(cx, window);
         if label.starts_with("Reconnecting to the daemon on this computer…\ncould not start ") {
-            assert!(label.contains("smithagentsd"), "{label}");
+            assert!(label.contains("helmsmithd"), "{label}");
             break;
         }
         assert!(Instant::now() < deadline, "the banner reads {label:?}");
@@ -6016,7 +6016,7 @@ fn reopening_a_stopped_workspace_drops_its_old_link_first(cx: &mut TestAppContex
     let near = WorkspaceId::parse(NEAR).unwrap();
     let app = AppConfig {
         app_home: home.clone(),
-        daemon_bin: home.join("bin").join("smithagentsd"),
+        daemon_bin: home.join("bin").join("helmsmithd"),
         version: helmsmith_protocol::VERSION.to_owned(),
         ssh_program: fake.ssh().program().to_owned(),
     };
@@ -6218,7 +6218,7 @@ fn ssh_entries_this_version_cannot_read_are_kept_and_never_reach_ssh(cx: &mut Te
 
     let app = AppConfig {
         app_home: home.clone(),
-        daemon_bin: home.join("bin").join("smithagentsd"),
+        daemon_bin: home.join("bin").join("helmsmithd"),
         version: helmsmith_protocol::VERSION.to_owned(),
         ssh_program: fake.ssh().program().to_owned(),
     };

@@ -83,7 +83,7 @@ fn random_hex(len: usize) -> io::Result<String> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum LockError {
-    #[error("another smithagentsd is already running for this home")]
+    #[error("another helmsmithd is already running for this home")]
     AlreadyRunning,
     #[error("could not take the instance lock: {0}")]
     Io(#[from] io::Error),
@@ -223,7 +223,7 @@ impl<F: Fn() -> usize> IdleMonitor<F> {
 pub const PANIC_MESSAGE_WITHHELD: &str = "(message withheld)";
 
 /// Writes the daemon's one line for a panic to `out`:
-/// `smithagentsd: a thread panicked at FILE:LINE:COLUMN: MESSAGE`.
+/// `helmsmithd: a thread panicked at FILE:LINE:COLUMN: MESSAGE`.
 ///
 /// The place is always given. The message is given only when it is a text
 /// fixed when the daemon was built (a string literal: `panic!("…")` with
@@ -249,8 +249,8 @@ pub fn write_panic_line(
     // Made whole first: one write, so the line is not interleaved with
     // another thread's.
     let line = match info.location() {
-        Some(at) => format!("smithagentsd: a thread panicked at {at}: {message}\n"),
-        None => format!("smithagentsd: a thread panicked: {message}\n"),
+        Some(at) => format!("helmsmithd: a thread panicked at {at}: {message}\n"),
+        None => format!("helmsmithd: a thread panicked: {message}\n"),
     };
     out.write_all(line.as_bytes())
 }

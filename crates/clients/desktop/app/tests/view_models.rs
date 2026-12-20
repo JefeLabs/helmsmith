@@ -116,10 +116,10 @@ fn the_error_goes_on_a_second_line() {
         banner_text(
             "Local",
             &Connection::Reconnecting,
-            Some(&failed("could not start /x/smithagentsd: not found"))
+            Some(&failed("could not start /x/helmsmithd: not found"))
         )
         .as_deref(),
-        Some("Reconnecting to the daemon on Local…\ncould not start /x/smithagentsd: not found")
+        Some("Reconnecting to the daemon on Local…\ncould not start /x/helmsmithd: not found")
     );
     assert_eq!(
         banner_text("Local", &Connection::Connecting, Some(&failed("refused"))).as_deref(),

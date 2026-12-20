@@ -1,6 +1,6 @@
 //! A command plugin through the real daemon: the packed workbrokr manifest
 //! (host `command`, no code), a stand-in `work` that prints the plan's
-//! example pages, and a copy of this build's `smithagentsd` started with
+//! example pages, and a copy of this build's `helmsmithd` started with
 //! every stand-in flag. No real `work` runs: `--work-bin` names the
 //! stand-in, or a file that does not exist.
 

@@ -8,6 +8,10 @@
 //! attempt without creating the file), checks PID ownership/liveness, and
 //! verifies identity via `GET /v1/identify?nonce=<32-hex>` before ever sending
 //! `Authorization: Bearer <token>`.
+//!
+//! A daemon installed before the rename (`smithagentsd`) still running on the
+//! home is stopped once it proves the token, and this build's started in its
+//! place: never two daemons on one home.
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
@@ -18,7 +22,8 @@ use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use helmsmith_protocol::daemon::{
-    lockfile_path, read_lockfile, DaemonInfo, DaemonVersion, IdentifyResponse,
+    is_daemon_program, lockfile_path, read_lockfile, DaemonInfo, DaemonVersion, IdentifyResponse,
+    OLD_DAEMON_PROGRAM,
 };
 use hmac::{Hmac, Mac};
 use rand::rngs::SysRng;
@@ -39,7 +44,7 @@ const HEALTH_TIMEOUT: Duration = Duration::from_secs(1);
 /// After losing the instance lock, how long to wait for the winner's lockfile
 /// before starting over.
 const LOSER_SETTLE: Duration = Duration::from_secs(1);
-/// `smithagentsd` exit code when another daemon holds the instance lock.
+/// `helmsmithd` exit code when another daemon holds the instance lock.
 const EXIT_ALREADY_RUNNING: i32 = 3;
 /// Local `daemon.log` rotation threshold (10 MiB, matching remote `START_SCRIPT`).
 const MAX_LOG_BYTES: u64 = 10 * 1024 * 1024;
@@ -60,13 +65,13 @@ pub enum EnsureError {
     /// asks the user before restarting it. A daemon whose health says a
     /// version that is not one ([`DaemonVersion::is_version`]) is one of
     /// [`UNKNOWN_VERSION`]: nothing of its text is kept.
-    #[error("smithagentsd {running} is running, but {expected} is expected")]
+    #[error("helmsmithd {running} is running, but {expected} is expected")]
     VersionMismatch { running: String, expected: String },
     /// A daemon of the expected version is running, built from code that
     /// speaks another wire protocol (`helmsmith_protocol::PROTOCOL`). It is
     /// left alone, like one of another version.
     #[error(
-        "smithagentsd {version} is running with protocol {running}, but protocol {expected} is expected"
+        "helmsmithd {version} is running with protocol {running}, but protocol {expected} is expected"
     )]
     ProtocolMismatch {
         version: String,
@@ -75,7 +80,7 @@ pub enum EnsureError {
     },
     /// No daemon answered before the deadline. `log` is where the output of
     /// a daemon started for this home goes.
-    #[error("smithagentsd did not become ready in time; see {}", log.display())]
+    #[error("helmsmithd did not become ready in time; see {}", log.display())]
     StartTimeout { log: PathBuf },
     /// A file, a folder or the daemon binary could not be used. `what` is
     /// what was tried, as the message starts ("could not read"), and `path`
@@ -141,7 +146,7 @@ pub async fn ensure_daemon_with(
     let deadline = Instant::now() + START_DEADLINE;
     let log = log_path(home);
     loop {
-        if let Some(client) = connect_existing(home, expected_version, &http).await? {
+        if let Some(client) = connect_existing(home, expected_version, &http, deadline).await? {
             return Ok(client);
         }
         let child = spawn_daemon(home, daemon_bin, options, &log).await?;
@@ -201,11 +206,15 @@ async fn probe_instance_lock(home: &Path) -> Result<LockProbe, EnsureError> {
 }
 
 /// The daemon the lockfile names, if `daemon.lock` is held and it passes
-/// process + challenge identity checks.
+/// process + challenge identity checks. One that runs the daemon's program
+/// under its old name ([`OLD_DAEMON_PROGRAM`]) is stopped instead, once it
+/// proved the token ([`stop_old_daemon`]): `None`, so this build's is
+/// started.
 async fn connect_existing(
     home: &Path,
     expected: &str,
     http: &reqwest::Client,
+    deadline: Instant,
 ) -> Result<Option<Client>, EnsureError> {
     if probe_instance_lock(home).await? == LockProbe::Free {
         return Ok(None);
@@ -213,7 +222,69 @@ async fn connect_existing(
     let Some(info) = lockfile_async(home).await? else {
         return Ok(None);
     };
+    if runs_the_old_program(info.pid).await {
+        if daemon_process_alive(info.pid).await && verify_identity(&info, http).await {
+            stop_old_daemon(home, info.pid, deadline).await?;
+        }
+        return Ok(None);
+    }
     connect(&info, expected, http).await
+}
+
+/// Whether `pid` runs the daemon's program under its name from before the
+/// rename ([`OLD_DAEMON_PROGRAM`]), as the system names the process.
+async fn runs_the_old_program(pid: u32) -> bool {
+    tokio::task::spawn_blocking(move || {
+        program_name(pid).is_some_and(|name| {
+            is_daemon_program(&name) && Path::new(&name).ends_with(OLD_DAEMON_PROGRAM)
+        })
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// The program `pid` runs: `/proc/<pid>/comm` on Linux (its file name),
+/// `ps -o comm=` elsewhere (its path). `None` when it cannot be read.
+fn program_name(pid: u32) -> Option<String> {
+    if cfg!(target_os = "linux") {
+        let comm = fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+        return Some(comm.trim_end_matches(['\n', '\r']).to_owned());
+    }
+    let out = std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "comm="])
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// Stops the old daemon `pid`, which proved it holds the home's token: a
+/// SIGTERM, which it answers by stopping in order, then a wait until the
+/// home's instance lock is free, or `deadline`. Never a SIGKILL: one that
+/// does not stop is left, and the start that follows says so.
+async fn stop_old_daemon(home: &Path, pid: u32, deadline: Instant) -> Result<(), EnsureError> {
+    tracing::info!(
+        pid,
+        "a daemon of the old name ({OLD_DAEMON_PROGRAM}) runs on this home; stopping it"
+    );
+    #[cfg(unix)]
+    if let Some(pid) = i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+    }
+    while Instant::now() < deadline {
+        if probe_instance_lock(home).await? == LockProbe::Free {
+            return Ok(());
+        }
+        tokio::time::sleep(POLL).await;
+    }
+    Ok(())
 }
 
 /// Reads the lockfile on a blocking thread; `None` when absent or unparseable JSON.
@@ -432,7 +503,7 @@ fn platform_process_matches(pid: u32) -> bool {
     let Ok(comm) = fs::read_to_string(&comm_path) else {
         return false;
     };
-    comm.trim_end_matches(['\n', '\r']) == "smithagentsd"
+    is_daemon_program(comm.trim_end_matches(['\n', '\r']))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -629,7 +700,7 @@ mod tests {
             parse_proc_stat_state("1234 (weird (comm) name) S 1 2 3"),
             Some('S')
         );
-        assert_eq!(parse_proc_stat_state("1234 (smithagentsd) Z 1"), Some('Z'));
+        assert_eq!(parse_proc_stat_state("1234 (helmsmithd) Z 1"), Some('Z'));
         assert_eq!(parse_proc_stat_state("malformed"), None);
     }
 }

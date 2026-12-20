@@ -51,14 +51,14 @@ pub struct HelperBuild {
 /// `tests/run.rs` holds these to test-support's own.
 pub const HELPER_BUILDS: [HelperBuild; 2] = [
     HelperBuild {
-        bin: "smithagentsd",
+        bin: "helmsmithd",
         args: &[
             "build",
             "--quiet",
             "-p",
             "helmsmith-runtime",
             "--bin",
-            "smithagentsd",
+            "helmsmithd",
         ],
     },
     HelperBuild {

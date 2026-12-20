@@ -9,7 +9,7 @@ use helmsmith_desktop_app::app::AppConfig;
 /// The daemon's executable. It sits next to this one: in a dev build both
 /// land in `target/<profile>/`. `cargo run -p helmsmith-desktop-app` does not build
 /// it; when it is missing the shell's banner shows the start error.
-const DAEMON_BIN: &str = "smithagentsd";
+const DAEMON_BIN: &str = helmsmith_protocol::daemon::DAEMON_PROGRAM;
 
 fn main() {
     init_logging();

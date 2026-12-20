@@ -174,7 +174,7 @@ pub type FrameHop = Rc<dyn Fn(&mut Window, Box<dyn FnOnce(&mut Window, &mut App)
 /// [`with_platform`], which only the app's `main` gives a shell.
 ///
 /// Crate-private, and `with_platform` is named by `main` alone (a guard in
-/// host-desktop's tests holds it), so no test can open the dialog: tests pass
+/// helmsmith's tests holds it), so no test can open the dialog: tests pass
 /// their own [`FilePicker`]. The dialog has no type filter;
 /// [`Feedback::add_files`] checks each file.
 pub(crate) fn native_file_picker() -> FilePicker {

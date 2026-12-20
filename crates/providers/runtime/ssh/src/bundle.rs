@@ -1,7 +1,7 @@
 //! The daemon's bundle: what the app copies to another machine to install
 //! its daemon there.
 //!
-//! A bundle is a folder on this computer holding a `smithagentsd` and its
+//! A bundle is a folder on this computer holding a `helmsmithd` and its
 //! `plugins/` for one kind of machine; [`FindBundle::find`] says which
 //! folder. [`ReadBundle::read`] lists it and refuses anything that is not plainly
 //! a file or a folder with a name of plain text. [`write_tar`] writes it as a
@@ -50,7 +50,7 @@ const BLOCK: u64 = 512;
 /// The two zero blocks that end a tar stream.
 const END: [u8; 1024] = [0; 1024];
 
-/// The mode of `smithagentsd` and of every folder, as sent.
+/// The mode of `helmsmithd` and of every folder, as sent.
 const OWNER_ALL: u32 = 0o700;
 /// The mode of a file under `plugins/` with no execute bit, as sent.
 const OWNER_READ_WRITE: u32 = 0o600;
@@ -61,11 +61,11 @@ pub trait FindBundle: Sized {
     /// non-empty `daemons_dir_env` (SMITHAGENTS_DAEMONS_DIR, read by the caller), else <app home>/daemons.
     fn for_app(app_home: &Path, daemon_bin: &Path, daemons_dir_env: Option<OsString>) -> Self;
 
-    /// The own folder when os-arch is this machine's and it holds a smithagentsd, else
+    /// The own folder when os-arch is this machine's and it holds a helmsmithd, else
     /// <daemons_dir>/<os>-<arch>/ when it holds one, else NoBundle naming that folder. An os or
     /// an arch that is not 1 to 32 of a-z 0-9 _ names no folder: NoBundle { folder: None }.
     ///
-    /// A folder holds a smithagentsd when anything of that name is there:
+    /// A folder holds a helmsmithd when anything of that name is there:
     /// what it is, [`ReadBundle::read`] says (a link there is refused, not
     /// passed over).
     ///
@@ -77,10 +77,10 @@ pub trait FindBundle: Sized {
 
 /// How the app reads a bundle's folder.
 pub trait ReadBundle: Sized {
-    /// The bundle in `folder`: its smithagentsd and its plugins/, read with symlink_metadata.
+    /// The bundle in `folder`: its helmsmithd and its plugins/, read with symlink_metadata.
     ///
     /// Nothing else in `folder` is taken (the app's own folder holds the app
-    /// too). A bundle without `plugins/` is its smithagentsd alone. A link, a
+    /// too). A bundle without `plugins/` is its helmsmithd alone. A link, a
     /// pipe, a socket or a device is [`BundleError::NotAFile`]; a name that
     /// is not plain text is [`BundleError::BadName`], one that ustar cannot
     /// hold [`BundleError::TooLong`], and a folder of either is not walked
@@ -144,7 +144,7 @@ fn plain_kind(word: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
-/// Whether anything is named `smithagentsd` in `folder`. A folder that
+/// Whether anything is named `helmsmithd` in `folder`. A folder that
 /// cannot be looked in (not a missing one) counts, so that the read says why.
 fn holds_daemon(folder: &Path) -> bool {
     match fs::symlink_metadata(folder.join(DAEMON)) {
@@ -200,7 +200,7 @@ impl ReadBundle for Bundle {
 /// is done with them.
 #[derive(Debug, thiserror::Error)]
 pub enum BundleError {
-    /// No smithagentsd for that kind of machine; where it would go, when its names can name a folder.
+    /// No helmsmithd for that kind of machine; where it would go, when its names can name a folder.
     #[error("there is no daemon for that kind of machine")]
     NoBundle { folder: Option<PathBuf> },
     /// In the bundle `folder`, `file` (relative to it) is a symbolic link, or neither a regular
@@ -404,7 +404,7 @@ fn executable(_meta: &fs::Metadata) -> bool {
     false
 }
 
-/// The bundle's tar stream (ustar): smithagentsd 0700; a file under plugins/ 0700 when it has
+/// The bundle's tar stream (ustar): helmsmithd 0700; a file under plugins/ 0700 when it has
 /// an execute bit in the bundle, else 0600; folders 0700; owner and group 0, times 0, no names
 /// but the bundle's own; written as it goes.
 ///

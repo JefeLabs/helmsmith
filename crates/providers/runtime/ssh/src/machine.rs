@@ -143,7 +143,7 @@ fn bin_others(keys: &Keys) -> Option<BinOthers> {
     })
 }
 
-/// Extract sentinel-framed output of `tools_bootstrap.sh` / `smithagentsd tools` and parse it.
+/// Extract sentinel-framed output of `tools_bootstrap.sh` / `helmsmithd tools` and parse it.
 pub fn parse_tools_framed(stdout: &str, nonce: &str) -> Result<Tools, RemoteError> {
     let framed = super::scripts::extract_framed(stdout, nonce)
         .map_err(|e| RemoteError::BadAnswer(e.to_owned()))?
@@ -151,7 +151,7 @@ pub fn parse_tools_framed(stdout: &str, nonce: &str) -> Result<Tools, RemoteErro
     parse_tools(&framed)
 }
 
-/// What [`super::TOOLS_SCRIPT`] printed: either JSON from `smithagentsd tools`
+/// What [`super::TOOLS_SCRIPT`] printed: either JSON from `helmsmithd tools`
 /// or the legacy `key=value` lines after the last `smithagents_tools=1`.
 pub fn parse_tools(stdout: &str) -> Result<Tools, RemoteError> {
     let trimmed = stdout.trim();

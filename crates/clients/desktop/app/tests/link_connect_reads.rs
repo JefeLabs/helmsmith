@@ -1,5 +1,5 @@
 //! What a link reads at connect, besides what the connect needs, against the
-//! real `smithagentsd`: the limits status, the plugins and their tools, and
+//! real `helmsmithd`: the limits status, the plugins and their tools, and
 //! the secrets', sign-ins' and programs' overviews. Each is sent in its
 //! place in the connect's order; one that fails sends its "unknown" action
 //! in that place, the link still connects, and the read is made again on a
@@ -290,7 +290,7 @@ fn shell_link_reads(
     features: helmsmith_desktop_app::app::app_root::Features,
 ) -> bool {
     let home = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch home: {e}"));
-    let missing = home.path().join("bin").join("smithagentsd");
+    let missing = home.path().join("bin").join("helmsmithd");
     let mut cfg = LinkConfig::new(
         home.path().join("home"),
         missing,

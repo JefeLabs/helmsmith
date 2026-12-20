@@ -106,7 +106,7 @@ fn built_in_named(name: &str) -> Workspace {
 fn app_config(home: &Path) -> AppConfig {
     AppConfig {
         app_home: home.to_owned(),
-        daemon_bin: "/path/to/smithagentsd".into(),
+        daemon_bin: "/path/to/helmsmithd".into(),
         version: "0.1.0".into(),
         ssh_program: "/path/to/fake-ssh".into(),
     }
@@ -587,7 +587,7 @@ fn a_workspace_keeps_its_daemon_and_its_app_files_in_its_folder() {
     let DaemonPlace::Local { daemon_bin, .. } = &link.daemon else {
         panic!("not a local daemon: {:?}", link.daemon);
     };
-    assert_eq!(daemon_bin, Path::new("/path/to/smithagentsd"));
+    assert_eq!(daemon_bin, Path::new("/path/to/helmsmithd"));
     assert_eq!(link.version, "0.1.0");
     assert_eq!(
         options.app_state.as_ref().unwrap().path(),

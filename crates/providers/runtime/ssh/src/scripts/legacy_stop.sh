@@ -1,5 +1,5 @@
 #!/bin/sh
-# Stop a running daemon for <home>, delegating to `smithagentsd stop` when supported.
+# Stop a running daemon for <home>, delegating to `helmsmithd stop` when supported.
 # Args: $1 = sentinel nonce, $2 = daemon home (as typed, ~/... allowed)
 
 sn="$1"
@@ -26,7 +26,10 @@ case "$h" in
     *) fail_stop "the folder is not an absolute path there" ;;
 esac
 
-b="$h/bin/smithagentsd"
+b="$h/bin/helmsmithd"
+if [ ! -e "$b" ] && [ ! -h "$b" ] && { [ -e "$h/bin/smithagentsd" ] || [ -h "$h/bin/smithagentsd" ]; }; then
+    b="$h/bin/smithagentsd"
+fi
 if [ -x "$b" ] && "$b" --help </dev/null 2>/dev/null | grep -q 'verify-copy'; then
     exec "$b" stop --home "$h" --sentinel "$sn"
 fi
@@ -63,7 +66,7 @@ check_pid_named() {
             esac
         fi
         case "$c" in
-            smithagentsd|*/smithagentsd) r=1 ;;
+            helmsmithd|*/helmsmithd|smithagentsd|*/smithagentsd) r=1 ;;
         esac
     fi
 }

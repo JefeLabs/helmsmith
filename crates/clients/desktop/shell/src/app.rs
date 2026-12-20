@@ -35,7 +35,7 @@ use crate::{app_root, shell};
 /// of machine (`<os>-<arch>/` in it), in place of `<app home>/daemons`.
 pub const DAEMONS_DIR_ENV: &str = "SMITHAGENTS_DAEMONS_DIR";
 
-/// What the app runs with. `host-desktop` builds it from the process's
+/// What the app runs with. `helmsmith` builds it from the process's
 /// environment; tests pass their own.
 #[derive(Debug, Clone)]
 pub struct AppConfig {
@@ -51,7 +51,7 @@ pub struct AppConfig {
     /// The daemon version this app expects.
     pub version: String,
     /// The `ssh` program a runtime on another machine is reached with.
-    /// `host-desktop` names the system's `ssh`; tests name `fake-ssh`.
+    /// `helmsmith` names the system's `ssh`; tests name `fake-ssh`.
     pub ssh_program: PathBuf,
 }
 

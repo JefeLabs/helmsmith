@@ -252,7 +252,8 @@ pub struct RemoteConfig {
     pub https_address: Option<String>,
 }
 
-/// What is in the daemon home's `bin/smithagentsd`.
+/// What is in the daemon home's `bin/helmsmithd` (or, from before the
+/// rename, `bin/helmsmithd`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DaemonFound {
     /// Nothing there.
@@ -275,7 +276,7 @@ pub struct CheckReport {
     /// The daemon home, `~/` expanded there.
     pub home: String,
     pub daemon: DaemonFound,
-    /// The running daemon's lockfile; only when its pid is alive and named smithagentsd.
+    /// The running daemon's lockfile; only when its pid is alive and runs the daemon's program.
     pub running: Option<DaemonInfo>,
 }
 
@@ -363,7 +364,7 @@ impl fmt::Debug for Forward {
     }
 }
 
-/// The app's own daemon: this machine's kind and the folder its smithagentsd is in.
+/// The app's own daemon: this machine's kind and the folder its helmsmithd is in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnDaemon {
     pub os: String,
@@ -382,12 +383,12 @@ pub struct BundleRoots {
 /// A file or a folder of a bundle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BundleFile {
-    /// Relative to the bundle's folder: `smithagentsd`, `plugins`, `plugins/...`.
+    /// Relative to the bundle's folder: `helmsmithd`, `plugins`, `plugins/...`.
     pub path: PathBuf,
     pub dir: bool,
     /// The file's length; 0 for a folder.
     pub size: u64,
-    /// As sent: 0700 for smithagentsd and every folder; a file under
+    /// As sent: 0700 for helmsmithd and every folder; a file under
     /// `plugins/` 0700 when it has an execute bit in the bundle, else 0600.
     pub mode: u32,
 }
@@ -396,7 +397,7 @@ pub struct BundleFile {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bundle {
     pub folder: PathBuf,
-    /// smithagentsd, then `plugins/` walked in name order, each folder before
+    /// helmsmithd, then `plugins/` walked in name order, each folder before
     /// what it holds.
     pub files: Vec<BundleFile>,
     /// The files' total length.
@@ -489,7 +490,7 @@ impl Machine {
 /// never for a log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BinOthers {
-    /// `bin/smithagentsd` is a plain file there, not a link.
+    /// `bin/helmsmithd` is a plain file there, not a link.
     pub has_daemon: bool,
     /// Up to five entries that are not SmithAgents' own, in the order the shell listed them,
     /// each `text::line(name, 64)`, those with nothing left dropped: the other machine's words,

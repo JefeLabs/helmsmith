@@ -63,7 +63,7 @@ check_running_legacy() {
                 esac
             fi
             case "$c" in
-                smithagentsd|*/smithagentsd) r=1 ;;
+                helmsmithd|*/helmsmithd|smithagentsd|*/smithagentsd) r=1 ;;
             esac
         fi
     fi
@@ -80,7 +80,10 @@ printf 'arch=%s\n' "$(uname -m)"
 printf 'user_home=%s\n' "$HOME"
 printf 'home=%s\n' "$h"
 
-b="$h/bin/smithagentsd"
+b="$h/bin/helmsmithd"
+if [ ! -e "$b" ] && [ ! -h "$b" ] && { [ -e "$h/bin/smithagentsd" ] || [ -h "$h/bin/smithagentsd" ]; }; then
+    b="$h/bin/smithagentsd"
+fi
 v=
 if [ -e "$b" ]; then
     v="$({ "$b" --version </dev/null 2>/dev/null || echo unusable; } | dd ibs=1 count=4096 2>/dev/null)"

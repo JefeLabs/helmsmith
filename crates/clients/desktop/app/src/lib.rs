@@ -1,6 +1,6 @@
 //! The desktop app's composition root: what it registers with the shell,
 //! feature by feature ([`register`], [`FEATURES`]), and the app's setup
-//! ([`init`], [`init_root`]), which the `host-desktop` binary runs and the
+//! ([`init`], [`init_root`]), which the `helmsmith` binary runs and the
 //! whole-app tests use; and the options those tests build a shell with
 //! ([`ShellOptions`]).
 

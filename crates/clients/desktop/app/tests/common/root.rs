@@ -430,14 +430,14 @@ pub fn scripted_remote(
     (options, asked)
 }
 
-/// <scratch>/daemons with a `linux-x86_64` bundle: a stand-in `smithagentsd`
+/// <scratch>/daemons with a `linux-x86_64` bundle: a stand-in `helmsmithd`
 /// of 4 bytes and an empty `plugins/` (what `machine_check` reports needs
 /// it).
 pub fn daemons_with_bundle(scratch: &Path) -> BundleRoots {
     let daemons_dir = scratch.join("daemons");
     let bundle = daemons_dir.join("linux-x86_64");
     fs::create_dir_all(bundle.join("plugins")).unwrap();
-    fs::write(bundle.join("smithagentsd"), b"stub").unwrap();
+    fs::write(bundle.join("helmsmithd"), b"stub").unwrap();
     BundleRoots {
         own: None,
         daemons_dir,

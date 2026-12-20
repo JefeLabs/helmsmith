@@ -1,5 +1,5 @@
 //! A daemon's monitors, alerts and records by shape through the client,
-//! against the real `smithagentsd` started as the tree's helpers start one:
+//! against the real `helmsmithd` started as the tree's helpers start one:
 //! a packed WebAssembly fixture, installed under a manifest of this test's
 //! that declares one monitor over its resource `items`, and a person's own
 //! monitor made, read, muted, changed and deleted; the refusals a client

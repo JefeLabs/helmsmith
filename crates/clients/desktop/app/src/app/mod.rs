@@ -8,7 +8,7 @@
 //! ([`engine::Engine`]) and the list of Workspaces ([`workspaces`]), and holds
 //! the docked [`shell::Shell`] of the open Workspace, connected to its daemon
 //! through a [`link::DaemonLink`], with its chat tabs ([`tabs::TabManager`])
-//! on that engine. `host-desktop` stays a thin `main` that builds the
+//! on that engine. `helmsmith` stays a thin `main` that builds the
 //! [`AppConfig`], picks the engine and calls [`run`].
 
 pub use helmsmith_feedback_desktop::feedback;

@@ -36,7 +36,7 @@ pub struct CopiedDaemon {
 }
 
 impl CopiedDaemon {
-    /// Copies the daemon binary to `<tmp>/smithagentsd`, writes each
+    /// Copies the daemon binary to `<tmp>/helmsmithd`, writes each
     /// `(id, plugin.toml text)` of `plugin_manifests` to
     /// `<tmp>/plugins/<id>/plugin.toml` (the folder `0755`, the file `0644`:
     /// the built-in root and what is in it must be owned by this user and not
@@ -46,7 +46,7 @@ impl CopiedDaemon {
     pub async fn start(plugin_manifests: &[(&str, &str)], work: Option<&Path>) -> CopiedDaemon {
         let tmp = tempfile::tempdir().unwrap();
         chmod(tmp.path(), 0o755);
-        let bin = tmp.path().join("smithagentsd");
+        let bin = tmp.path().join("helmsmithd");
         fs::copy(helmsmith_test_support::daemon_bin(), &bin).unwrap();
         chmod(&bin, 0o755);
         let root = tmp.path().join("plugins");

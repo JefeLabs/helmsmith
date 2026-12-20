@@ -1,5 +1,5 @@
 #!/bin/sh
-# Read the tail of <home>/run/daemon.log, delegating to `smithagentsd log` when supported.
+# Read the tail of <home>/run/daemon.log, delegating to `helmsmithd log` when supported.
 # Args: $1 = sentinel nonce, $2 = daemon home (as typed, ~/... allowed)
 
 sn="$1"
@@ -26,7 +26,10 @@ case "$h" in
     *) fail_log "the folder is not an absolute path there" ;;
 esac
 
-b="$h/bin/smithagentsd"
+b="$h/bin/helmsmithd"
+if [ ! -e "$b" ] && [ ! -h "$b" ] && { [ -e "$h/bin/smithagentsd" ] || [ -h "$h/bin/smithagentsd" ]; }; then
+    b="$h/bin/smithagentsd"
+fi
 if [ -x "$b" ] && "$b" --help </dev/null 2>/dev/null | grep -q 'verify-copy'; then
     exec "$b" log --home "$h" --sentinel "$sn"
 fi

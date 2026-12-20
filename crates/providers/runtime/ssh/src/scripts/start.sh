@@ -1,5 +1,5 @@
 #!/bin/sh
-# Start the daemon for <home>, delegating to `smithagentsd start` when supported.
+# Start the daemon for <home>, delegating to `helmsmithd start` when supported.
 # Args: $1 = sentinel nonce, $2 = daemon home (as typed, ~/... allowed), $3 = listen addr (or empty)
 
 sn="$1"
@@ -27,7 +27,10 @@ case "$h" in
     *) fail_start "the folder is not an absolute path there" ;;
 esac
 
-b="$h/bin/smithagentsd"
+b="$h/bin/helmsmithd"
+if [ ! -e "$b" ] && [ ! -h "$b" ] && { [ -e "$h/bin/smithagentsd" ] || [ -h "$h/bin/smithagentsd" ]; }; then
+    b="$h/bin/smithagentsd"
+fi
 if [ -x "$b" ] && "$b" --help </dev/null 2>/dev/null | grep -q 'verify-copy'; then
     if [ -n "$a" ]; then
         exec "$b" start --home "$h" --listen "$a" --sentinel "$sn"
@@ -73,7 +76,7 @@ check_running_legacy() {
                 esac
             fi
             case "$c" in
-                smithagentsd|*/smithagentsd) r=1 ;;
+                helmsmithd|*/helmsmithd|smithagentsd|*/smithagentsd) r=1 ;;
             esac
         fi
     fi

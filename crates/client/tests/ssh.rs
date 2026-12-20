@@ -907,7 +907,7 @@ async fn an_input_that_fails_fails_the_call_whatever_the_remote_answers() {
     // there, after the daemon's 300 KiB were sent.
     let folder = s.scratch.path().join("bundle");
     std::fs::create_dir_all(folder.join("plugins")).unwrap();
-    std::fs::write(folder.join("smithagentsd"), vec![b'x'; 300 * 1024]).unwrap();
+    std::fs::write(folder.join("helmsmithd"), vec![b'x'; 300 * 1024]).unwrap();
     std::fs::write(folder.join("plugins").join("big.bin"), [0u8; 1024]).unwrap();
     let bundle = Bundle::read(&folder).unwrap();
     std::fs::write(folder.join("plugins").join("big.bin"), [0u8; 2048]).unwrap();

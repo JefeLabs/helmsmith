@@ -216,7 +216,7 @@ mod tests {
             ("arch", "arch=x86_64"),
             ("user_home", "user_home=/path/to/home"),
             ("home", "home=/path/to/home/.smithagents"),
-            ("daemon", "daemon=smithagentsd 0.1.0 protocol 2"),
+            ("daemon", "daemon=helmsmithd 0.1.0 protocol 2"),
             ("running", "running=0"),
         ];
         let mut out = String::new();
@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn noise_before_the_marker_is_ignored() {
         let out = "Welcome to the box\nsmithagents_check=1\nos=Linux\narch=x86_64\nuser_home=/path/to/home\n\
-                   home=/path/to/home/.smithagents\ndaemon=smithagentsd 0.1.0 protocol 2\nrunning=0\nfuture=1\n";
+                   home=/path/to/home/.smithagents\ndaemon=helmsmithd 0.1.0 protocol 2\nrunning=0\nfuture=1\n";
         let r = parse_check(out).unwrap();
         assert_eq!((r.os.as_str(), r.arch.as_str()), ("linux", "x86_64"));
         assert_eq!(
@@ -290,7 +290,7 @@ mod tests {
             "daemon=unusable\nrunning=1\n{long}\n{}",
             answer(&[(
                 "daemon",
-                Some("daemon=smithagentsd 0.1.0 protocol 2\nLast login: never\n=\nclaude=/path/to/claude")
+                Some("daemon=helmsmithd 0.1.0 protocol 2\nLast login: never\n=\nclaude=/path/to/claude")
             )])
         );
         assert_eq!(parse_check(&noisy).unwrap(), r);
@@ -308,6 +308,15 @@ mod tests {
         assert_eq!(found("daemon="), DaemonFound::Missing);
         assert_eq!(found("daemon=unusable"), DaemonFound::Unusable);
         assert_eq!(
+            found("daemon=helmsmithd 0.3.0-beta.1 protocol 9"),
+            DaemonFound::Found(DaemonVersion {
+                version: "0.3.0-beta.1".into(),
+                protocol: 9,
+                schema_hash: None,
+            })
+        );
+        // A daemon installed before the rename: found, with its version.
+        assert_eq!(
             found("daemon=smithagentsd 0.3.0-beta.1 protocol 9"),
             DaemonFound::Found(DaemonVersion {
                 version: "0.3.0-beta.1".into(),
@@ -317,10 +326,10 @@ mod tests {
         );
         // A line that is not the version line: a daemon this app cannot use.
         for line in [
-            "daemon=usage: smithagentsd [--home <dir>]",
-            "daemon=smithagentsd 0.1.0",
-            "daemon=smithagentsd 0.1.0 protocol 2 more",
-            "daemon= smithagentsd 0.1.0 protocol 2",
+            "daemon=usage: helmsmithd [--home <dir>]",
+            "daemon=helmsmithd 0.1.0",
+            "daemon=helmsmithd 0.1.0 protocol 2 more",
+            "daemon= helmsmithd 0.1.0 protocol 2",
         ] {
             assert_eq!(found(line), DaemonFound::Unusable, "{line}");
         }
@@ -333,7 +342,7 @@ mod tests {
             "0.1.0\u{202E}",
             &"9".repeat(65),
         ] {
-            let line = format!("daemon=smithagentsd {version} protocol 2");
+            let line = format!("daemon=helmsmithd {version} protocol 2");
             assert_eq!(found(&line), DaemonFound::Unusable, "{version:?}");
         }
     }
@@ -419,7 +428,7 @@ mod tests {
         let r = parse_check(&answer(&[
             (
                 "daemon",
-                Some("daemon=smithagentsd 0.1.0 protocol 2\ndaemon=unusable"),
+                Some("daemon=helmsmithd 0.1.0 protocol 2\ndaemon=unusable"),
             ),
             ("running", Some("running=0\nrunning=1")),
             ("lock", Some(&lock)),

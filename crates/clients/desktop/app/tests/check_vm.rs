@@ -79,7 +79,7 @@ fn bundles(with_bundle: bool) -> Bundles {
     if with_bundle {
         let folder = daemons_dir.join("linux-x86_64");
         fs::create_dir_all(folder.join("plugins")).unwrap();
-        File::create(folder.join("smithagentsd"))
+        File::create(folder.join("helmsmithd"))
             .unwrap()
             .set_len(48_000_000)
             .unwrap();

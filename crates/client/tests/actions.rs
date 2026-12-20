@@ -1,4 +1,4 @@
-//! A plugin's actions through the client, against the real `smithagentsd`
+//! A plugin's actions through the client, against the real `helmsmithd`
 //! started as the tree's helpers start one: a packed WebAssembly fixture,
 //! installed under a manifest of this test's that declares two actions, has
 //! a run proposed, approved and stopped at its missing secret, before any

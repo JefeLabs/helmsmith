@@ -160,10 +160,29 @@ impl From<&str> for DaemonToken {
     }
 }
 
-/// The version and protocol a daemon build says with `smithagentsd
-/// --version`: one line, `smithagentsd <version> protocol <n>`. A client
+/// The daemon's program: the file it is installed as, the first word of
+/// its version line, and the name a process of it runs under.
+pub const DAEMON_PROGRAM: &str = "helmsmithd";
+
+/// The daemon's program before the rename. Still read for one transition,
+/// so an old daemon running on a home, locally or on another machine, is
+/// recognised and stopped, and its version line read.
+pub const OLD_DAEMON_PROGRAM: &str = "smithagentsd";
+
+/// Whether `name`, a program's name or path, names the daemon's program,
+/// by its file name: [`DAEMON_PROGRAM`] or [`OLD_DAEMON_PROGRAM`].
+pub fn is_daemon_program(name: &str) -> bool {
+    Path::new(name)
+        .file_name()
+        .and_then(|file| file.to_str())
+        .is_some_and(|file| file == DAEMON_PROGRAM || file == OLD_DAEMON_PROGRAM)
+}
+
+/// The version and protocol a daemon build says with `helmsmithd
+/// --version`: one line, `helmsmithd <version> protocol <n>`. A client
 /// reads it before it reaches the daemon at all, to know whether that build
-/// is one it can use.
+/// is one it can use. A daemon from before the rename says `smithagentsd`
+/// first, and its line reads the same.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DaemonVersion {
     pub version: String,
@@ -181,30 +200,38 @@ impl DaemonVersion {
         }
     }
 
-    /// `smithagentsd <version> protocol <n> schema <hash>` (or without `schema <hash>`
+    /// `helmsmithd <version> protocol <n> schema <hash>` (or without `schema <hash>`
     /// when `schema_hash` is `None`).
     pub fn line(&self) -> String {
         match &self.schema_hash {
             Some(hash) => format!(
-                "smithagentsd {} protocol {} schema {}",
+                "{DAEMON_PROGRAM} {} protocol {} schema {}",
                 self.version, self.protocol, hash
             ),
-            None => format!("smithagentsd {} protocol {}", self.version, self.protocol),
+            None => format!(
+                "{DAEMON_PROGRAM} {} protocol {}",
+                self.version, self.protocol
+            ),
         }
     }
 
     /// The line `--version` prints, with or without its line break, else
     /// `None`: a daemon from before `--version` prints its usage instead.
+    /// Its first word is [`DAEMON_PROGRAM`] or [`OLD_DAEMON_PROGRAM`]: the
+    /// program's name alone, never a path.
     /// A version that is not one ([`DaemonVersion::is_version`]) is `None`
     /// too.
     pub fn parse_line(text: &str) -> Option<Self> {
         let line = text.trim_end_matches(['\n', '\r']);
         let mut words = line.split(' ');
-        let (Some("smithagentsd"), Some(version), Some("protocol"), Some(protocol)) =
+        let (Some(program), Some(version), Some("protocol"), Some(protocol)) =
             (words.next(), words.next(), words.next(), words.next())
         else {
             return None;
         };
+        if program != DAEMON_PROGRAM && program != OLD_DAEMON_PROGRAM {
+            return None;
+        }
         if !Self::is_version(version) || !protocol.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
@@ -248,7 +275,7 @@ impl DaemonVersion {
 pub const MAX_VERSION_CHARS: usize = 64;
 
 /// What the daemon's line says, before the system's own reason, when its
-/// `--listen` address is already in use: `smithagentsd: could not listen on
+/// `--listen` address is already in use: `helmsmithd: could not listen on
 /// <ip>:<port>: address in use: <reason>`. The daemon exits 4 whenever that
 /// address cannot be bound; a client tells "in use" from any other reason by
 /// this word, never by the system's sentence after it.
@@ -436,9 +463,9 @@ mod tests {
             protocol: 2,
             schema_hash: None,
         };
-        assert_eq!(v.line(), "smithagentsd 0.1.0 protocol 2");
+        assert_eq!(v.line(), "helmsmithd 0.1.0 protocol 2");
         assert_eq!(
-            DaemonVersion::parse_line("smithagentsd 0.1.0 protocol 2\n"),
+            DaemonVersion::parse_line("helmsmithd 0.1.0 protocol 2\n"),
             Some(v.clone())
         );
         assert_eq!(DaemonVersion::parse_line(&v.line()), Some(v));
@@ -450,7 +477,7 @@ mod tests {
         };
         assert_eq!(
             with_schema.line(),
-            "smithagentsd 0.1.0 protocol 9 schema 0123456789abcdef"
+            "helmsmithd 0.1.0 protocol 9 schema 0123456789abcdef"
         );
         assert_eq!(
             DaemonVersion::parse_line(&with_schema.line()),
@@ -459,17 +486,17 @@ mod tests {
 
         for bad in [
             "",
-            "smithagentsd 0.1.0",
-            "smithagentsd  protocol 2",
+            "helmsmithd 0.1.0",
+            "helmsmithd  protocol 2",
             "other 0.1.0 protocol 2",
-            "smithagentsd 0.1.0 protocol x",
-            "smithagentsd 0.1.0 protocol +2",
-            "smithagentsd 0.1.0 protocol 2 more",
-            "smithagentsd 0.1.0 protocol 2 schema",
-            "smithagentsd 0.1.0 protocol 2 schema bad_hash",
-            "smithagentsd 0.1.0 protocol 2 schema abc extra",
-            "smithagentsd 0.1.0 protocol 2\nmore",
-            "usage: smithagentsd [--home <dir>]",
+            "helmsmithd 0.1.0 protocol x",
+            "helmsmithd 0.1.0 protocol +2",
+            "helmsmithd 0.1.0 protocol 2 more",
+            "helmsmithd 0.1.0 protocol 2 schema",
+            "helmsmithd 0.1.0 protocol 2 schema bad_hash",
+            "helmsmithd 0.1.0 protocol 2 schema abc extra",
+            "helmsmithd 0.1.0 protocol 2\nmore",
+            "usage: helmsmithd [--home <dir>]",
         ] {
             assert_eq!(DaemonVersion::parse_line(bad), None, "{bad:?}");
         }
@@ -489,7 +516,7 @@ mod tests {
         ] {
             assert!(DaemonVersion::is_version(good), "{good:?}");
             assert_eq!(
-                DaemonVersion::parse_line(&format!("smithagentsd {good} protocol 5")),
+                DaemonVersion::parse_line(&format!("helmsmithd {good} protocol 5")),
                 Some(DaemonVersion {
                     version: good.to_owned(),
                     protocol: 5,
@@ -514,11 +541,69 @@ mod tests {
         ] {
             assert!(!DaemonVersion::is_version(bad), "{bad:?}");
             assert_eq!(
-                DaemonVersion::parse_line(&format!("smithagentsd {bad} protocol 5")),
+                DaemonVersion::parse_line(&format!("helmsmithd {bad} protocol 5")),
                 None,
                 "{bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_version_line_names_helmsmithd() {
+        assert!(DaemonVersion::this_build()
+            .line()
+            .starts_with("helmsmithd "));
+    }
+
+    /// An old daemon's line still parses, so a check of a runtime whose
+    /// daemon was installed before the rename reads it as a daemon of its
+    /// version (older), never as no daemon.
+    #[test]
+    fn an_old_daemon_s_line_still_parses() {
+        assert_eq!(
+            DaemonVersion::parse_line("smithagentsd 0.1.0 protocol 24 schema abc"),
+            Some(DaemonVersion {
+                version: "0.1.0".into(),
+                protocol: 24,
+                schema_hash: Some("abc".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn a_line_of_another_program_does_not_parse() {
+        for other in [
+            "otherd 0.1.0 protocol 24",
+            "helmsmith 0.1.0 protocol 24",
+            "smithagents 0.1.0 protocol 24",
+            "/bin/helmsmithd 0.1.0 protocol 24",
+        ] {
+            assert_eq!(DaemonVersion::parse_line(other), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn the_daemon_program_is_known_by_either_name() {
+        for name in [
+            "helmsmithd",
+            "smithagentsd",
+            "/x/bin/helmsmithd",
+            "/x/bin/smithagentsd",
+        ] {
+            assert!(is_daemon_program(name), "{name:?}");
+        }
+        for name in [
+            "helmsmithd-x",
+            "smithagents",
+            "helmsmith",
+            "",
+            "/x/helmsmithd/other",
+            "/x/bin/",
+        ] {
+            assert!(!is_daemon_program(name), "{name:?}");
+        }
+        assert_eq!(DAEMON_PROGRAM, "helmsmithd");
+        assert_eq!(OLD_DAEMON_PROGRAM, "smithagentsd");
     }
 
     #[test]

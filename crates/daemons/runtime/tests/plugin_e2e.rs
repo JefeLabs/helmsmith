@@ -1,6 +1,6 @@
 //! Plugins end to end.
 //!
-//! (a) Through the real `smithagentsd` binary: packed native plugins beside a
+//! (a) Through the real `helmsmithd` binary: packed native plugins beside a
 //! copy of the daemon are discovered as built-ins, one of them syncs and then
 //! panics, and the daemon keeps answering.
 //! (b) In process: the GitHub plugin against a fake server on loopback that
@@ -96,14 +96,14 @@ struct Daemon {
 }
 
 impl Daemon {
-    /// Copies the daemon binary to `<tmp>/smithagentsd` and the packed
+    /// Copies the daemon binary to `<tmp>/helmsmithd` and the packed
     /// plugins `ids` to `<tmp>/plugins/<id>`, all with explicit modes (the
     /// built-in root and what is in it must be owned by this user and not
     /// writable by others), and starts it with `env` and a home of its own.
     async fn start(ids: &[&str], env: &[(&str, &str)]) -> Daemon {
         let tmp = tempfile::tempdir().unwrap();
         chmod(tmp.path(), 0o755);
-        let bin = tmp.path().join("smithagentsd");
+        let bin = tmp.path().join("helmsmithd");
         fs::copy(helmsmith_test_support::daemon_bin(), &bin).unwrap();
         chmod(&bin, 0o755);
         let root = tmp.path().join("plugins");

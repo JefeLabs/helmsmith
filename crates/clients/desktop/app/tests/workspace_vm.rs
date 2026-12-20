@@ -1495,7 +1495,7 @@ fn every_remote_failure_has_its_sentence() {
     );
     // Exit 4 for another reason: the port from the daemon's own line, which
     // follows on a second line.
-    let cannot = "smithagentsd: could not listen on 192.0.2.1:7443: Cannot assign requested address (os error 49)";
+    let cannot = "helmsmithd: could not listen on 192.0.2.1:7443: Cannot assign requested address (os error 49)";
     assert_eq!(
         t(did_not_start(Some(4), &["earlier", cannot])),
         format!(
@@ -1503,13 +1503,28 @@ fn every_remote_failure_has_its_sentence() {
              for this runtime.\n{cannot}"
         )
     );
-    let cannot_v6 = "smithagentsd: could not listen on [::]:8443: Permission denied (os error 13)";
+    let cannot_v6 = "helmsmithd: could not listen on [::]:8443: Permission denied (os error 13)";
     assert_eq!(
         t(did_not_start(Some(4), &[cannot_v6])),
         format!(
             "The daemon on build box could not listen on port 8443. Choose another HTTPS port \
              for this runtime.\n{cannot_v6}"
         )
+    );
+    // A daemon installed before the rename says its line under its old name.
+    let cannot_old = "helmsmithd: could not listen on 192.0.2.1:9443: Cannot assign requested address (os error 49)";
+    assert_eq!(
+        t(did_not_start(Some(4), &[cannot_old])),
+        format!(
+            "The daemon on build box could not listen on port 9443. Choose another HTTPS port \
+             for this runtime.\n{cannot_old}"
+        )
+    );
+    let cannot_other =
+        "otherd: could not listen on 192.0.2.1:9443: Cannot assign requested address (os error 49)";
+    assert_eq!(
+        t(did_not_start(Some(4), &[cannot_other])),
+        format!("The daemon did not start on build box.\n{cannot_other}")
     );
     // Exit 4 without the daemon's line: it did not start.
     assert_eq!(
@@ -1573,16 +1588,16 @@ fn every_copy_failure_has_its_sentence() {
             needed: needed.clone()
         }),
         "The daemon in /path/to/daemons/linux-x86_64 is not a program that machine can run; \
-         this app needs smithagentsd 0.1.0 protocol 5."
+         this app needs helmsmithd 0.1.0 protocol 5."
     );
     assert_eq!(
         t(RemoteError::WrongBundle {
             folder: "/path/to/daemons/linux-x86_64".into(),
-            got: Some("smithagentsd 0.1.0 protocol 99".into()),
+            got: Some("helmsmithd 0.1.0 protocol 99".into()),
             needed
         }),
-        "The daemon in /path/to/daemons/linux-x86_64 is smithagentsd 0.1.0 protocol 99; this \
-         app needs smithagentsd 0.1.0 protocol 5."
+        "The daemon in /path/to/daemons/linux-x86_64 is helmsmithd 0.1.0 protocol 99; this \
+         app needs helmsmithd 0.1.0 protocol 5."
     );
     assert_eq!(
         t(RemoteError::DidNotStop),
@@ -1604,7 +1619,7 @@ fn every_install_stop_has_its_sentence() {
             "x86_64",
             Some("/path/to/daemons/linux-x86_64")
         )),
-        "There is no SmithAgents daemon for Linux x86_64 on this computer. Put smithagentsd for \
+        "There is no SmithAgents daemon for Linux x86_64 on this computer. Put helmsmithd for \
          that kind of machine in /path/to/daemons/linux-x86_64, then try again."
     );
     assert_eq!(
@@ -2634,7 +2649,7 @@ fn the_card_says_the_workspace_and_its_runtime_apart() {
         "Workspace build box, Runtime: gpu box, not connected"
     );
     let two_lines = banner(
-        "The daemon did not start on gpu box.\nsmithagentsd: no room left",
+        "The daemon did not start on gpu box.\nhelmsmithd: no room left",
         BannerSeverity::Error,
     );
     assert_eq!(
@@ -2650,7 +2665,7 @@ fn the_card_says_the_workspace_and_its_runtime_apart() {
         [
             "Not connected",
             "The daemon did not start on gpu box.",
-            "smithagentsd: no room left"
+            "helmsmithd: no room left"
         ]
     );
 

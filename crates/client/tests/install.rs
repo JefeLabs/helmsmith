@@ -75,7 +75,7 @@ fn info(pid: u32) -> DaemonInfo {
 }
 
 /// Where bundles are looked for: `<scratch>/daemons`, holding, when `bytes`
-/// is given, `linux-x86_64/smithagentsd` of that many bytes (the kind of
+/// is given, `linux-x86_64/helmsmithd` of that many bytes (the kind of
 /// machine [`machine_check`] describes) and nothing else.
 fn daemons(bytes: Option<u64>) -> (tempfile::TempDir, BundleRoots) {
     let scratch = tempfile::tempdir().unwrap();
@@ -84,7 +84,7 @@ fn daemons(bytes: Option<u64>) -> (tempfile::TempDir, BundleRoots) {
     if let Some(bytes) = bytes {
         let kind = daemons_dir.join("linux-x86_64");
         std::fs::create_dir(&kind).unwrap();
-        std::fs::File::create(kind.join("smithagentsd"))
+        std::fs::File::create(kind.join("helmsmithd"))
             .unwrap()
             .set_len(bytes)
             .unwrap();
@@ -461,9 +461,9 @@ async fn an_upgrade_whose_copy_fails_leaves_the_old_daemon_running() {
     let home = fake.daemon_home();
     let remote = SshRemote::new(fake.config(None));
     let running = start_patiently(&remote, &fake, &home).await;
-    let program = home.join("bin").join("smithagentsd");
+    let program = home.join("bin").join("helmsmithd");
     let before = std::fs::read(&program).unwrap();
-    let bundles = daemons_holding(&fake, fake.bundle_script("smithagentsd 0.1.0 protocol 99"));
+    let bundles = daemons_holding(&fake, fake.bundle_script("helmsmithd 0.1.0 protocol 99"));
     let folder = bundles.daemons_dir.join(format!(
         "{}-{}",
         std::env::consts::OS,
@@ -477,7 +477,7 @@ async fn an_upgrade_whose_copy_fails_leaves_the_old_daemon_running() {
             Copy,
             RemoteError::WrongBundle {
                 folder,
-                got: Some("smithagentsd 0.1.0 protocol 99".into()),
+                got: Some("helmsmithd 0.1.0 protocol 99".into()),
                 needed: this(),
             }
         ))
@@ -1677,7 +1677,7 @@ async fn an_install_over_ssh_works_end_to_end() {
         scripts_run(&fake.ssh().calls()),
         ["machine", "tools", "own connection", "copy", "activate"]
     );
-    assert!(home.join("bin").join("smithagentsd").is_file());
+    assert!(home.join("bin").join("helmsmithd").is_file());
     assert!(home.join("bin/plugins/fixture/lib.so").is_file());
     assert!(home.join("bin/plugins/fixture/plugin.toml").is_file());
     assert!(!home.join("bin.new").exists());

@@ -1,4 +1,4 @@
-//! End to end, Claude Code's recorded card turns: the real `smithagentsd`,
+//! End to end, Claude Code's recorded card turns: the real `helmsmithd`,
 //! found or started through `ensure_daemon_with`, with
 //! `crates/daemons/runtime/tests/bin/fake-claude` replaying each scrubbed fixture of
 //! `crates/daemons/runtime/tests/fixtures/` as a Claude Code the daemon has read at

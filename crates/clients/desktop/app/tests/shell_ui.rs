@@ -798,7 +798,7 @@ fn a_compact_left_pane_and_a_wide_right_dock_keep_the_center_wide_enough(cx: &mu
 fn the_link_error_is_polled_only_while_disconnected(cx: &mut TestAppContext) {
     allow_link_threads(cx);
     let home = tempfile::tempdir().unwrap();
-    let missing = home.path().join("bin").join("smithagentsd");
+    let missing = home.path().join("bin").join("helmsmithd");
     let mut link = LinkConfig::new(
         home.path().join("home"),
         missing,
@@ -845,7 +845,7 @@ fn the_link_error_is_polled_only_while_disconnected(cx: &mut TestAppContext) {
             label.starts_with("Reconnecting to the daemon on this computer…\ncould not start "),
             "{label}"
         );
-        assert!(label.contains("smithagentsd"), "{label}");
+        assert!(label.contains("helmsmithd"), "{label}");
     })
     .unwrap();
 }

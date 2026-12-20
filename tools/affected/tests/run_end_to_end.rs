@@ -435,7 +435,7 @@ fn a_run_after_a_one_crate_change_runs_the_planned_commands_with_cargo() {
             METADATA,
             "fmt --all --check",
             "test --workspace --no-run --message-format=json-render-diagnostics",
-            "build --quiet -p helmsmith-runtime --bin smithagentsd",
+            "build --quiet -p helmsmith-runtime --bin helmsmithd",
             "build --quiet -p fake-ssh --bin fake-ssh",
             "test --workspace --doc",
             clippy.as_str(),
@@ -693,7 +693,7 @@ fn the_helpers_binaries_are_copied_for_the_tests_and_each_test_is_given_their_fo
     let shop = Shop::new("shop-model", 0, COUNTS);
     let bins = shop.repo.join("target/affected-bins");
     // An earlier run's folder, and a folder no run makes.
-    write(&bins.join("1-2/smithagentsd"), "old\n");
+    write(&bins.join("1-2/helmsmithd"), "old\n");
     write(&bins.join("keep/note"), "kept\n");
     let (stdout, out) = shop.affected("run", &[OsStr::new("--jobs"), OsStr::new("2")]);
     assert_eq!(out.status.code(), Some(0), "{}", said(&stdout, &out));
@@ -704,7 +704,7 @@ fn the_helpers_binaries_are_copied_for_the_tests_and_each_test_is_given_their_fo
     assert_ne!(folders[0], "1-2");
     let run = bins.join(&folders[0]);
     // A copy of each binary the build made, which the build folder keeps.
-    for name in ["smithagentsd", "fake-ssh"] {
+    for name in ["helmsmithd", "fake-ssh"] {
         assert_eq!(read(&run.join(name)), format!("built {name}\n"));
         assert!(shop.repo.join("target/debug").join(name).is_file());
         assert!(
@@ -744,7 +744,7 @@ fn a_helper_binary_the_build_did_not_make_fails_the_run_and_no_test_builds_it() 
     let (stdout, out) = shop.affected("run", &[]);
     assert_eq!(out.status.code(), Some(1), "{}", said(&stdout, &out));
     assert!(
-        stdout.contains("smithagentsd not copied for the tests to "),
+        stdout.contains("helmsmithd not copied for the tests to "),
         "{stdout}"
     );
     // The tests were still given the folder, so a helper there fails

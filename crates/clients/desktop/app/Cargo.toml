@@ -12,7 +12,7 @@ workspace = true
 path = "src/lib.rs"
 
 [[bin]]
-name = "host-desktop"
+name = "helmsmith"
 path = "src/main.rs"
 
 [dependencies]

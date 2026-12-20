@@ -112,7 +112,7 @@ impl LinkFailure {
     pub fn message(&self) -> String {
         match self {
             LinkFailure::VersionMismatch { running, expected } => {
-                format!("smithagentsd {running} is running, but {expected} is expected")
+                format!("helmsmithd {running} is running, but {expected} is expected")
             }
             LinkFailure::Other { message, .. } | LinkFailure::Stopped { message, .. } => {
                 message.clone()

@@ -122,14 +122,14 @@ fn steps_with(tests: TestSelection) -> Vec<Step> {
         // The binaries test-support's helpers give the tests, built and
         // copied here first.
         Step::Helper(HelperBuild {
-            bin: "smithagentsd",
+            bin: "helmsmithd",
             args: &[
                 "build",
                 "--quiet",
                 "-p",
                 "helmsmith-runtime",
                 "--bin",
-                "smithagentsd",
+                "helmsmithd",
             ],
         }),
         Step::Helper(HelperBuild {
@@ -241,7 +241,7 @@ fn a_plan_is_printed_one_step_a_line() {
     );
     assert_eq!(
         printed[2],
-        "cargo build --quiet -p helmsmith-runtime --bin smithagentsd"
+        "cargo build --quiet -p helmsmith-runtime --bin helmsmithd"
     );
     assert_eq!(printed[3], "cargo build --quiet -p fake-ssh --bin fake-ssh");
     assert_eq!(
@@ -267,7 +267,7 @@ fn the_helpers_builds_are_test_support_s_own_word_for_word() {
     assert_eq!(
         ours,
         [
-            ("smithagentsd", &DAEMON_BUILD[..]),
+            ("helmsmithd", &DAEMON_BUILD[..]),
             ("fake-ssh", &FAKE_SSH_BUILD[..])
         ]
     );

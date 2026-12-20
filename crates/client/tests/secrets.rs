@@ -1,4 +1,4 @@
-//! Secrets through the client, against the real `smithagentsd`: the four
+//! Secrets through the client, against the real `helmsmithd`: the four
 //! calls on the installed wasm fixture's `token`, the three on a variable of
 //! the agent's environment, the process-level proof that no secret's value
 //! (nor a variable's name) reaches the daemon's log, an answer or an event,

@@ -105,7 +105,7 @@ fn no_notifier_is_the_default_and_the_platform_one_is_built_in_one_place() {
         sources
             .iter()
             .any(|(path, _)| path == Path::new("clients/desktop/app/src/app/mod.rs")),
-        "the scan did not find the app's parts (host-desktop's app module)"
+        "the scan did not find the app's parts (helmsmith's app module)"
     );
     assert!(
         sources

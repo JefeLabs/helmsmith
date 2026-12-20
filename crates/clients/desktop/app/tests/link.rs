@@ -1,4 +1,4 @@
-//! `DaemonLink` against the real `smithagentsd`: on this computer, and on
+//! `DaemonLink` against the real `helmsmithd`: on this computer, and on
 //! another machine through a scripted `Remote` (for its failures, and with a
 //! daemon the test starts on this computer behind a scripted forward) or
 //! through `fake-ssh` with the daemon put by hand on a fake remote. The real
@@ -1534,7 +1534,7 @@ fn a_link_config_shows_where_the_daemon_is_and_no_more() {
 
     let mut local = LinkConfig::new(
         "/path/to/home".into(),
-        "/path/to/smithagentsd".into(),
+        "/path/to/helmsmithd".into(),
         VERSION.into(),
     )
     .with_reads(helmsmith_desktop_app::connect_reads());
@@ -1547,7 +1547,7 @@ fn a_link_config_shows_where_the_daemon_is_and_no_more() {
     let DaemonPlace::Local { daemon_bin, .. } = &local.daemon else {
         panic!("not a local daemon: {:?}", local.daemon);
     };
-    assert_eq!(daemon_bin, std::path::Path::new("/path/to/smithagentsd"));
+    assert_eq!(daemon_bin, std::path::Path::new("/path/to/helmsmithd"));
 }
 
 #[tokio::test]
@@ -2007,7 +2007,7 @@ async fn a_daemon_still_starting_shows_the_first_answers_log_line() {
         still(&["migrating the store"]),
         still(&[
             "migrating the store",
-            "smithagentsd: another daemon is already running for /path/to/home/.smithagents",
+            "helmsmithd: another daemon is already running for /path/to/home/.smithagents",
         ]),
     ]);
     let mut cfg = scripted_link(&remote);

@@ -38,7 +38,7 @@
 /// read.
 macro_rules! daemon_name {
     () => {
-        "smithagentsd"
+        "helmsmithd"
     };
 }
 

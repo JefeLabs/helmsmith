@@ -1,7 +1,7 @@
 //! Why the daemon does not start its logging with `init()`, and the guard of
 //! the test that says so.
 //!
-//! `logging_does_not_forward_the_log_crate` (in src/bin/smithagentsd.rs) can fail
+//! `logging_does_not_forward_the_log_crate` (in src/bin/helmsmithd.rs) can fail
 //! only in a build where tracing-subscriber's `tracing-log` feature is on,
 //! which this crate's dev-dependency arranges. If that line is ever dropped,
 //! that test passes whatever the code does, and this one fails: it shows that

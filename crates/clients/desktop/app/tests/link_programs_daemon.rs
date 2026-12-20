@@ -1,4 +1,4 @@
-//! The link's programs status against the real `smithagentsd`, which runs
+//! The link's programs status against the real `helmsmithd`, which runs
 //! the fake container engine (`--docker-bin`; the real `docker` is never
 //! run): each program command reaches its own route, a `programs_updated`
 //! after the connect is read again, and the flag the connect leaves decides
@@ -362,7 +362,7 @@ async fn try_again_marks_the_programs_status_known() {
 
 #[tokio::test]
 async fn a_flagged_command_is_refused_before_anything_is_installed() {
-    // Each flag is a command override (`smithagentsd`'s `program_finder`), so
+    // Each flag is a command override (`helmsmithd`'s `program_finder`), so
     // the GET and the POST both refuse before mise is looked for
     // (`CommandFinder::install_plan`, `install_all`).
     let home = TestHome::new();

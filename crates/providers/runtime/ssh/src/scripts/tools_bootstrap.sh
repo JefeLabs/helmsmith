@@ -22,9 +22,13 @@ if [ -n "$h_arg" ]; then
         /*) ;;
         *) h_arg= ;;
     esac
-    if [ -n "$h_arg" ] && [ -x "$h_arg/bin/smithagentsd" ]; then
-        if "$h_arg/bin/smithagentsd" --help </dev/null 2>/dev/null | grep -q 'verify-copy'; then
-            exec "$h_arg/bin/smithagentsd" tools --fixed-dir "$fixed0" --fixed-dir "$fixed1" --sentinel "$sn"
+    b="$h_arg/bin/helmsmithd"
+    if [ ! -e "$b" ] && [ ! -h "$b" ]; then
+        b="$h_arg/bin/smithagentsd"
+    fi
+    if [ -n "$h_arg" ] && [ -x "$b" ]; then
+        if "$b" --help </dev/null 2>/dev/null | grep -q 'verify-copy'; then
+            exec "$b" tools --fixed-dir "$fixed0" --fixed-dir "$fixed1" --sentinel "$sn"
         fi
     fi
 fi

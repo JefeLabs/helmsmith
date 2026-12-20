@@ -1,4 +1,4 @@
-//! Remote SSH control plane subcommands for `smithagentsd`.
+//! Remote SSH control plane subcommands for `helmsmithd`.
 //!
 //! Each subcommand replaces brittle POSIX shell logic with safe Rust and emits
 //! single-line JSON (optionally framed with `BEGIN <nonce>` / `END <nonce>`
@@ -13,7 +13,10 @@ use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 use helmsmith_plugin_host::CommandFinder;
-use helmsmith_protocol::daemon::{lockfile_path, read_lockfile, DaemonInfo, DaemonVersion};
+use helmsmith_protocol::daemon::{
+    is_daemon_program, lockfile_path, read_lockfile, DaemonInfo, DaemonVersion, DAEMON_PROGRAM,
+    OLD_DAEMON_PROGRAM,
+};
 use helmsmith_runtime::paths::Paths;
 use serde::Serialize;
 
@@ -96,11 +99,11 @@ fn run_subcommand(subcmd: &str, args: &[OsString]) -> ExitCode {
     match res {
         Ok(code) => code,
         Err(CliError::Usage(msg)) => {
-            eprintln!("smithagentsd {subcmd}: {msg}");
+            eprintln!("{DAEMON_PROGRAM} {subcmd}: {msg}");
             ExitCode::from(EXIT_USAGE)
         }
         Err(CliError::Fatal(msg)) => {
-            eprintln!("smithagentsd {subcmd}: {msg}");
+            eprintln!("{DAEMON_PROGRAM} {subcmd}: {msg}");
             ExitCode::FAILURE
         }
     }
@@ -737,7 +740,7 @@ fn probe_running_daemon(home: &Path) -> Option<DaemonInfo> {
             }
         }
     }
-    is_smithagentsd_pid(info.pid).then_some(info)
+    is_daemon_pid(info.pid).then_some(info)
 }
 
 #[cfg(unix)]
@@ -756,7 +759,10 @@ fn is_pid_alive(_pid: u32) -> bool {
     false
 }
 
-fn is_smithagentsd_pid(pid: u32) -> bool {
+/// Whether `pid` is a live process of the daemon's program, under either
+/// name ([`is_daemon_program`]): one installed before the rename is still
+/// recognised, so it is stopped like this build's.
+fn is_daemon_pid(pid: u32) -> bool {
     if pid <= 1 || !is_pid_alive(pid) {
         return false;
     }
@@ -770,7 +776,7 @@ fn is_smithagentsd_pid(pid: u32) -> bool {
             }
         }
         if let Ok(comm) = fs::read_to_string(&proc_comm) {
-            return comm.trim_end_matches(['\n', '\r']) == "smithagentsd";
+            return is_daemon_program(comm.trim_end_matches(['\n', '\r']));
         }
         return false;
     }
@@ -800,7 +806,7 @@ fn is_smithagentsd_pid(pid: u32) -> bool {
     }
     let comm = String::from_utf8_lossy(&comm_out.stdout);
     let comm = comm.trim();
-    comm == "smithagentsd" || comm.ends_with("/smithagentsd")
+    is_daemon_program(comm)
 }
 
 #[cfg(unix)]
@@ -825,13 +831,13 @@ fn stop_running_daemon(home: &Path) -> bool {
     send_signal(pid, rustix::process::Signal::TERM);
 
     let term_deadline = Instant::now() + STOP_TERM_WAIT;
-    while is_smithagentsd_pid(pid) {
+    while is_daemon_pid(pid) {
         if Instant::now() >= term_deadline {
             break;
         }
         std::thread::sleep(POLL_STEP);
     }
-    if !is_smithagentsd_pid(pid) {
+    if !is_daemon_pid(pid) {
         return true;
     }
 
@@ -839,7 +845,7 @@ fn stop_running_daemon(home: &Path) -> bool {
     send_signal(pid, rustix::process::Signal::KILL);
 
     let kill_deadline = Instant::now() + STOP_KILL_WAIT;
-    while is_smithagentsd_pid(pid) {
+    while is_daemon_pid(pid) {
         if Instant::now() >= kill_deadline {
             return false;
         }
@@ -1175,6 +1181,18 @@ fn open_daemon_log(
     Ok((log_file, log_err))
 }
 
+/// The daemon's program in `bin`: `helmsmithd` when anything has that name,
+/// else `smithagentsd` when anything has that one (a daemon installed
+/// before the rename, or put back by an activation whose new daemon did not
+/// start), else `helmsmithd`. The scripts choose the same way.
+fn installed_program(bin: &Path) -> PathBuf {
+    let there = |name: &str| fs::symlink_metadata(bin.join(name)).is_ok();
+    if !there(DAEMON_PROGRAM) && there(OLD_DAEMON_PROGRAM) {
+        return bin.join(OLD_DAEMON_PROGRAM);
+    }
+    bin.join(DAEMON_PROGRAM)
+}
+
 fn spawn_daemon_child(
     home: &Path,
     listen: Option<SocketAddr>,
@@ -1182,7 +1200,7 @@ fn spawn_daemon_child(
     log_file: fs::File,
     log_err: fs::File,
 ) -> Result<Child, io::Error> {
-    let daemon_bin = home.join("bin").join("smithagentsd");
+    let daemon_bin = installed_program(&home.join("bin"));
     let mut daemon_args: Vec<OsString> = vec![
         "--home".into(),
         home.as_os_str().to_owned(),
@@ -1215,41 +1233,65 @@ fn spawn_daemon_child(
     cmd.spawn()
 }
 
-fn wait_for_daemon_start(home: &Path, log_path: &Path, mut child: Option<Child>) -> StartResponse {
+/// How a start ended: its answer, and whether the daemon it started exited
+/// without another daemon holding the home (it did not start, and never
+/// will), as against one still starting when the wait ran out.
+struct StartOutcome {
+    response: StartResponse,
+    exited: bool,
+}
+
+fn wait_for_daemon_start(home: &Path, log_path: &Path, mut child: Option<Child>) -> StartOutcome {
     let deadline = Instant::now() + START_WAIT;
     loop {
         if let Some(info) = probe_running_daemon(home) {
-            return StartResponse {
-                started: Some(true),
-                lock: Some(info),
-                exit: None,
-                log: None,
-                operation_in_progress: None,
+            return StartOutcome {
+                response: StartResponse {
+                    started: Some(true),
+                    lock: Some(info),
+                    exit: None,
+                    log: None,
+                    operation_in_progress: None,
+                },
+                exited: false,
             };
         }
         if let Some(c) = child.as_mut() {
             if let Ok(Some(status)) = c.try_wait() {
                 child = None;
                 if status.code() != Some(EXIT_ALREADY_RUNNING) {
-                    return start_failed(status.code(), read_start_failure_log(log_path));
+                    return StartOutcome {
+                        response: start_failed(status.code(), read_start_failure_log(log_path)),
+                        exited: true,
+                    };
                 }
             }
         }
         if Instant::now() >= deadline {
-            return start_failed(None, read_start_failure_log(log_path));
+            return StartOutcome {
+                response: start_failed(None, read_start_failure_log(log_path)),
+                exited: false,
+            };
         }
         std::thread::sleep(POLL_STEP);
     }
 }
 
 fn start_under_lock(home: &Path, listen: Option<SocketAddr>) -> StartResponse {
+    start_daemon_under_lock(home, listen).response
+}
+
+fn start_daemon_under_lock(home: &Path, listen: Option<SocketAddr>) -> StartOutcome {
     if let Some(info) = probe_running_daemon(home) {
-        return StartResponse {
-            started: Some(true),
-            lock: Some(info),
-            exit: None,
-            log: None,
-            operation_in_progress: None,
+        return StartOutcome {
+            response: StartResponse {
+                started: Some(true),
+                lock: Some(info),
+                exit: None,
+                log: None,
+                operation_in_progress: None,
+            },
+            exited: false,
         };
     }
     let run_dir = Paths {
@@ -1259,15 +1301,23 @@ fn start_under_lock(home: &Path, listen: Option<SocketAddr>) -> StartResponse {
     let log_path = run_dir.join("daemon.log");
     let (log_file, log_err) = match open_daemon_log(&run_dir, &log_path) {
         Ok(files) => files,
-        Err(resp) => return *resp,
+        Err(resp) => {
+            return StartOutcome {
+                response: *resp,
+                exited: true,
+            }
+        }
     };
     let login_path = resolve_login_path();
     let child = match spawn_daemon_child(home, listen, &login_path, log_file, log_err) {
         Ok(c) => c,
         Err(e) => {
             let mut log = read_start_failure_log(&log_path);
-            log.push(format!("spawn smithagentsd: {e}"));
-            return start_failed(Some(127), log);
+            log.push(format!("spawn {DAEMON_PROGRAM}: {e}"));
+            return StartOutcome {
+                response: start_failed(Some(127), log),
+                exited: true,
+            };
         }
     };
     wait_for_daemon_start(home, &log_path, Some(child))
@@ -1353,7 +1403,7 @@ fn check_ours(dir: &Path, mount_table: &Path) -> OursCheck {
         };
         let name = entry.file_name();
         match name.to_str() {
-            Some("smithagentsd") => {
+            Some(DAEMON_PROGRAM | OLD_DAEMON_PROGRAM) => {
                 if emeta.file_type().is_symlink() || !emeta.file_type().is_file() {
                     return OursCheck::NotOurs;
                 }
@@ -1484,7 +1534,7 @@ fn activate_precheck(home: &Path, mount_table: &Path) -> Option<ActivateResponse
     {
         let _ = fs::rename(&old, &bin);
     }
-    let has_new_daemon = fs::symlink_metadata(new.join("smithagentsd"))
+    let has_new_daemon = fs::symlink_metadata(new.join(DAEMON_PROGRAM))
         .is_ok_and(|m| !m.file_type().is_symlink() && m.file_type().is_file());
     if !has_new_daemon {
         return Some(ActivateResponse {
@@ -1602,11 +1652,19 @@ fn activate_under_lock(
         };
     }
 
-    if moved_old && check_ours(&old, mount_table) == OursCheck::Ours {
-        let _ = fs::remove_dir_all(&old);
+    // The program the swap set aside stays in `bin.old` until the new
+    // daemon answers: removed then, or put back if the new one exited.
+    let start = start_daemon_under_lock(home, listen);
+    if moved_old {
+        if start.response.started == Some(true) {
+            if check_ours(&old, mount_table) == OursCheck::Ours {
+                let _ = fs::remove_dir_all(&old);
+            }
+        } else if start.exited {
+            roll_back(home, listen, mount_table);
+        }
     }
-
-    let start_resp = start_under_lock(home, listen);
+    let start_resp = start.response;
     ActivateResponse {
         stopped: Some(true),
         moved: Some(true),
@@ -1618,6 +1676,31 @@ fn activate_under_lock(
         log: start_resp.log,
         operation_in_progress: None,
     }
+}
+
+/// After an activation whose new daemon exited without answering: the copy
+/// goes back to `bin.new` (another activation may try it again), the
+/// program the swap set aside goes back to `bin`, and that daemon is
+/// started again, so the runtime keeps the daemon it had. The activation
+/// still answers with the new daemon's failure. Each folder is moved only
+/// while it is SmithAgents' own and its place is free.
+fn roll_back(home: &Path, listen: Option<SocketAddr>, mount_table: &Path) {
+    let bin = home.join("bin");
+    let old = home.join("bin.old");
+    let new = home.join("bin.new");
+    if fs::symlink_metadata(&new).is_ok()
+        || check_ours(&bin, mount_table) != OursCheck::Ours
+        || check_ours(&old, mount_table) != OursCheck::Ours
+        || fs::rename(&bin, &new).is_err()
+    {
+        return;
+    }
+    if fs::rename(&old, &bin).is_err() {
+        // The copy goes back where it was, so `bin` is never left empty.
+        let _ = fs::rename(&new, &bin);
+        return;
+    }
+    let _ = start_under_lock(home, listen);
 }
 
 fn verify_copy_under_lock(
@@ -1672,7 +1755,7 @@ fn verify_copy_under_lock(
         };
     }
 
-    let daemon = part.join("smithagentsd");
+    let daemon = part.join(DAEMON_PROGRAM);
     let valid_file = fs::symlink_metadata(&daemon)
         .is_ok_and(|m| !m.file_type().is_symlink() && m.file_type().is_file());
     let actual_line = if valid_file {

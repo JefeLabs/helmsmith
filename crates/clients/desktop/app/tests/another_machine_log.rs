@@ -736,7 +736,7 @@ fn a_whole_run_logs_nothing_the_machine_or_the_owner_said(cx: &mut TestAppContex
     };
     let stand_in = bundles.daemons_dir.join("loggedos-loggedarch");
     fs::create_dir_all(stand_in.join("plugins")).unwrap();
-    fs::write(stand_in.join("smithagentsd"), b"stub").unwrap();
+    fs::write(stand_in.join("helmsmithd"), b"stub").unwrap();
 
     let scripted = ScriptedRemote::new(scripted_config(None, None));
     let link_remote = ScriptedRemote::new(scripted_config(None, None));

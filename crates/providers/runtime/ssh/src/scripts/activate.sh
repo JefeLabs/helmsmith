@@ -1,6 +1,6 @@
 #!/bin/sh
 # Activate a staged copy (<home>/bin.new -> <home>/bin) and start the daemon,
-# delegating to `<home>/bin.new/smithagentsd activate` when supported.
+# delegating to `<home>/bin.new/helmsmithd activate` when supported.
 # Args: $1 = sentinel nonce, $2 = daemon home, $3 = listen addr (or empty), $4 = mount table
 
 sn="$1"
@@ -29,7 +29,7 @@ case "$h" in
     *) fail_activate "the folder is not an absolute path there" ;;
 esac
 
-new_bin="$h/bin.new/smithagentsd"
+new_bin="$h/bin.new/helmsmithd"
 if [ -x "$new_bin" ] && "$new_bin" --help </dev/null 2>/dev/null | grep -q 'verify-copy'; then
     if [ -n "$a" ]; then
         exec "$new_bin" activate --home "$h" --listen "$a" --mount-table "$ot" --sentinel "$sn"
@@ -184,7 +184,7 @@ is_ours() {
                 ox=1
                 case "${oe##*/}" in
                     .|..) ox= ;;
-                    smithagentsd)
+                    helmsmithd|smithagentsd)
                         on=$((on + 1))
                         if [ ! -h "$oe" ] && [ -f "$oe" ]; then
                             ox=
@@ -239,7 +239,7 @@ if [ ! -e "$b" ] && [ ! -h "$b" ] && { [ -e "$o" ] || [ -h "$o" ]; }; then
     fi
 fi
 
-if [ ! -f "$n/smithagentsd" ]; then
+if [ ! -f "$n/helmsmithd" ]; then
     printf 'BEGIN %s\nmoved=0\nfailed=nothing was copied there\nEND %s\n' "$sn" "$sn"
     exit 0
 fi
@@ -320,7 +320,7 @@ check_pid_named() {
             esac
         fi
         case "$c" in
-            smithagentsd|*/smithagentsd) r=1 ;;
+            helmsmithd|*/helmsmithd|smithagentsd|*/smithagentsd) r=1 ;;
         esac
     fi
 }
@@ -479,9 +479,9 @@ if [ "$lg" = 1 ]; then
 fi
 if [ -n "$sr" ] && [ -n "$tu" ] && "$tm" -k 1 3 "$sr" --user --scope --quiet -- true </dev/null >/dev/null 2>&1; then
     PATH="$p" "$sr" --user --scope --quiet -- \
-        nohup "$b/smithagentsd" --home "$h" --no-idle-exit "$@" </dev/null >>"$g" 2>&1 &
+        nohup "$b/helmsmithd" --home "$h" --no-idle-exit "$@" </dev/null >>"$g" 2>&1 &
 else
-    PATH="$p" nohup "$b/smithagentsd" --home "$h" --no-idle-exit "$@" </dev/null >>"$g" 2>&1 &
+    PATH="$p" nohup "$b/helmsmithd" --home "$h" --no-idle-exit "$@" </dev/null >>"$g" 2>&1 &
 fi
 k="$!"
 only_digits "$k" || k=

@@ -2105,7 +2105,7 @@ mod tests {
 
         let local = LinkConfig::new(
             "/path/to/home".into(),
-            "/path/to/smithagentsd".into(),
+            "/path/to/helmsmithd".into(),
             "0.1.0".into(),
         );
         assert_eq!(local.steady, Duration::ZERO);

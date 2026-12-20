@@ -97,7 +97,7 @@ fn bundles() -> Bundles {
     let daemons_dir = scratch.path().join("daemons");
     let folder = daemons_dir.join("linux-x86_64");
     fs::create_dir_all(folder.join("plugins")).unwrap();
-    File::create(folder.join("smithagentsd"))
+    File::create(folder.join("helmsmithd"))
         .unwrap()
         .set_len(48_000_000)
         .unwrap();
@@ -742,7 +742,7 @@ fn a_failed_step_says_why_and_what_the_run_left() {
         },
         RemoteError::BadBundle {
             path: with.roots.daemons_dir.join("linux-x86_64"),
-            reason: "smithagentsd: could not be read".into(),
+            reason: "helmsmithd: could not be read".into(),
         },
         RemoteError::NoRoom {
             free: 50_000_000,
@@ -925,13 +925,13 @@ fn a_failed_step_says_why_and_what_the_run_left() {
     // before the daemon's line.
     let could_not_listen = RemoteError::DidNotStart {
         exit: Some(4),
-        log: vec!["smithagentsd: could not listen on 0.0.0.0:7443: Address already in use".into()],
+        log: vec!["helmsmithd: could not listen on 0.0.0.0:7443: Address already in use".into()],
     };
     assert_eq!(
         step_failure_text(&open, &could_not_listen),
         "The daemon on build box could not listen on port 7443. Choose another HTTPS port for \
          this runtime. To change its SSH fields, show another runtime of this Workspace first, \
-         or open another Workspace.\nsmithagentsd: \
+         or open another Workspace.\nhelmsmithd: \
          could not listen on 0.0.0.0:7443: Address already in use"
     );
     assert_eq!(

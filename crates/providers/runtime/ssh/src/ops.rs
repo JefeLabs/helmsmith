@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
-use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion, LISTEN_IN_USE};
+use helmsmith_protocol::daemon::{
+    DaemonInfo, DaemonVersion, DAEMON_PROGRAM, LISTEN_IN_USE, OLD_DAEMON_PROGRAM,
+};
 use helmsmith_protocol::text;
 
 use super::bundle::write_tar;
@@ -140,7 +142,7 @@ const HIDDEN_HEX_RUN: usize = 64;
 /// What such a run is shown as.
 const HIDDEN: &str = "[hidden]";
 /// How the daemon's line for a `--listen` address it cannot bind begins.
-const CANNOT_LISTEN: &str = "smithagentsd: could not listen on ";
+const CANNOT_LISTEN: &str = ": could not listen on ";
 
 /// A [`Remote`] reached with `ssh`, as its configuration says.
 #[derive(Debug)]
@@ -685,7 +687,7 @@ pub fn parse_stop(stdout: &str) -> Result<(), RemoteError> {
 }
 
 /// What [`LOG_SCRIPT`] printed, after any login script's noise: either JSON
-/// from `smithagentsd log` or `log_bytes=` / `log_begin=1`.
+/// from `helmsmithd log` or `log_bytes=` / `log_begin=1`.
 pub fn parse_log(stdout: &str) -> Result<DaemonLog, RemoteError> {
     let trimmed = stdout.trim();
     if trimmed.starts_with('{') {
@@ -869,10 +871,13 @@ pub fn parse_start(stdout: &str, https_port: Option<u16>) -> Result<DaemonInfo, 
 }
 
 /// Whether `line` is the daemon's for a `--listen` address in use:
-/// `smithagentsd: could not listen on <ip>:<port>: address in use: ...`.
+/// `helmsmithd: could not listen on <ip>:<port>: address in use: ...`, or
+/// `smithagentsd: ...` from a daemon installed before the rename.
 /// An address has no `": "` in it, IPv6 ones in brackets included.
 fn in_use(line: &str) -> bool {
-    line.strip_prefix(CANNOT_LISTEN)
+    [DAEMON_PROGRAM, OLD_DAEMON_PROGRAM]
+        .iter()
+        .find_map(|program| line.strip_prefix(program)?.strip_prefix(CANNOT_LISTEN))
         .and_then(|rest| rest.split_once(": "))
         .is_some_and(|(_, reason)| {
             reason
@@ -1026,10 +1031,10 @@ mod tests {
             })
         );
         assert_eq!(
-            copy("copied=0\ngot=smithagentsd 0.1.0 protocol 99\n"),
+            copy("copied=0\ngot=helmsmithd 0.1.0 protocol 99\n"),
             Err(RemoteError::WrongBundle {
                 folder: folder.to_path_buf(),
-                got: Some("smithagentsd 0.1.0 protocol 99".into()),
+                got: Some("helmsmithd 0.1.0 protocol 99".into()),
                 needed: needed.clone()
             })
         );
@@ -1109,7 +1114,7 @@ mod tests {
             parse_activate(
                 &format!(
                     "stopped=1\nmoved=1\nstarted=0\nexit=4\nlog_begin=1\n\
-                     smithagentsd: could not listen on 0.0.0.0:7443: {LISTEN_IN_USE}: in use\n"
+                     helmsmithd: could not listen on 0.0.0.0:7443: {LISTEN_IN_USE}: in use\n"
                 ),
                 Some(7443)
             ),
@@ -1246,12 +1251,38 @@ mod tests {
         }
     }
 
+    /// A daemon installed before the rename says its line under its old
+    /// name: a port it found in use is still read as one.
+    #[test]
+    fn a_port_in_use_is_read_from_either_name_of_the_daemon() {
+        for program in ["helmsmithd", "smithagentsd"] {
+            let line = format!(
+                "{program}: could not listen on 0.0.0.0:7443: {LISTEN_IN_USE}: Address already in use (os error 98)"
+            );
+            assert_eq!(
+                parse_start(&not_started("4", &[&line]), Some(7443)).unwrap_err(),
+                RemoteError::PortInUse { port: 7443 },
+                "{line}"
+            );
+        }
+        let other = format!(
+            "otherd: could not listen on 0.0.0.0:7443: {LISTEN_IN_USE}: Address already in use (os error 98)"
+        );
+        assert!(
+            matches!(
+                parse_start(&not_started("4", &[&other]), Some(7443)),
+                Err(RemoteError::DidNotStart { .. })
+            ),
+            "{other}"
+        );
+    }
+
     #[test]
     fn exit_4_is_a_port_in_use_only_when_the_daemon_says_so() {
         let in_use =
-            format!("smithagentsd: could not listen on 0.0.0.0:7443: {LISTEN_IN_USE}: Address already in use (os error 98)");
+            format!("helmsmithd: could not listen on 0.0.0.0:7443: {LISTEN_IN_USE}: Address already in use (os error 98)");
         let in_use_v6 = format!(
-            "smithagentsd: could not listen on [::]:7443: {LISTEN_IN_USE}: Address already in use (os error 48)"
+            "helmsmithd: could not listen on [::]:7443: {LISTEN_IN_USE}: Address already in use (os error 48)"
         );
         for line in [&in_use, &in_use_v6] {
             assert_eq!(
@@ -1260,7 +1291,7 @@ mod tests {
                 "{line}"
             );
         }
-        let other = "smithagentsd: could not listen on 192.0.2.1:7443: Cannot assign requested address (os error 49)";
+        let other = "helmsmithd: could not listen on 192.0.2.1:7443: Cannot assign requested address (os error 49)";
         for (out, https) in [
             // Any other reason to fail to listen.
             (not_started("4", &[other]), Some(7443)),
@@ -1270,7 +1301,7 @@ mod tests {
             (
                 not_started(
                     "4",
-                    &["smithagentsd: could not listen on 0.0.0.0:7443: Address already in use (os error 98)"],
+                    &["helmsmithd: could not listen on 0.0.0.0:7443: Address already in use (os error 98)"],
                 ),
                 Some(7443),
             ),

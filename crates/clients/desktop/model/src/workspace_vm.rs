@@ -24,6 +24,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use helmsmith_protocol::agent::Isolation;
+use helmsmith_protocol::daemon::{DAEMON_PROGRAM, OLD_DAEMON_PROGRAM};
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::text;
 use helmsmith_runtime_ssh::{
@@ -1611,9 +1612,11 @@ pub fn card_choices(list: &WorkspaceList, open: &WorkspaceId) -> Vec<CardChoiceV
 
 // ---- A runtime on another machine ---------------------------------------------
 
-/// How the daemon's line begins when it cannot listen on its `--listen`
-/// address: `smithagentsd: could not listen on <ip>:<port>: <reason>`.
-const CANNOT_LISTEN: &str = "smithagentsd: could not listen on ";
+/// How the daemon's line goes on, after its program's name, when it cannot
+/// listen on its `--listen` address: `helmsmithd: could not listen on
+/// <ip>:<port>: <reason>`, or `smithagentsd: …` from a daemon installed
+/// before the rename.
+const CANNOT_LISTEN: &str = ": could not listen on ";
 
 /// The sentence for `error` on the way to the daemon on the runtime named
 /// `runtime` (its name in a sentence at the link's start) at `destination`;
@@ -1710,7 +1713,7 @@ pub fn remote_failure_text(runtime: &str, destination: &str, error: &RemoteError
             got,
             needed,
         } => format!(
-            "The daemon in {} is {}; this app needs smithagentsd {} protocol {}.",
+            "The daemon in {} is {}; this app needs helmsmithd {} protocol {}.",
             folder.display(),
             got.as_deref()
                 .unwrap_or("not a program that machine can run"),
@@ -1726,7 +1729,7 @@ pub fn remote_failure_text(runtime: &str, destination: &str, error: &RemoteError
             arch,
             folder: Some(folder),
         } => format!(
-            "There is no SmithAgents daemon for {} on this computer. Put smithagentsd for that \
+            "There is no SmithAgents daemon for {} on this computer. Put helmsmithd for that \
              kind of machine in {}, then try again.",
             machine_kind_text(os, arch),
             folder.display()
@@ -1877,7 +1880,10 @@ fn size_text_rounded(bytes: u64, rounding: Rounding) -> String {
 /// The port of the daemon's own line for a `--listen` address it could not
 /// bind; `None` for any other line.
 fn cannot_listen_on(line: &str) -> Option<u16> {
-    let (address, _reason) = line.strip_prefix(CANNOT_LISTEN)?.split_once(": ")?;
+    let (address, _reason) = [DAEMON_PROGRAM, OLD_DAEMON_PROGRAM]
+        .iter()
+        .find_map(|program| line.strip_prefix(program)?.strip_prefix(CANNOT_LISTEN))?
+        .split_once(": ")?;
     address
         .parse::<SocketAddr>()
         .ok()

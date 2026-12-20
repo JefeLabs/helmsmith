@@ -1,4 +1,4 @@
-//! The sign-ins calls against the real `smithagentsd`. The daemon runs only
+//! The sign-ins calls against the real `helmsmithd`. The daemon runs only
 //! `fake-claude`, through a wrapper the test writes in its own 0700 folder, and
 //! neither agy nor Codex (`no_agy_or_codex`); never a real `claude`. The
 //! wrapper exports the three files `fake-claude`'s `auth` branch reads and

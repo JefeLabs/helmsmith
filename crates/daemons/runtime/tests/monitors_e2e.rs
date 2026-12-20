@@ -1,4 +1,4 @@
-//! A monitor through a real daemon: a copy of this build's `smithagentsd`
+//! A monitor through a real daemon: a copy of this build's `helmsmithd`
 //! over a temporary home with the packed workbrokr manifest and a stand-in
 //! `work` that prints the pages a test writes. An alert is opened and
 //! recovered by the daemon alone, with no client open while the evaluation

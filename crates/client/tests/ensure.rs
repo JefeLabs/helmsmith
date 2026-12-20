@@ -1,4 +1,4 @@
-//! `ensure_daemon` and the typed client against the real `smithagentsd`, plus
+//! `ensure_daemon` and the typed client against the real `helmsmithd`, plus
 //! error and event-stream handling against stub servers.
 
 mod common;
@@ -149,6 +149,68 @@ async fn ensure_starts_daemon_when_none_running() {
             "daemon log:\n{}",
             home.log()
         );
+    })
+    .await;
+}
+
+/// The program a live process runs, as `ps` names it: its path, or on
+/// Linux the file name.
+fn program_of(pid: u32) -> String {
+    let out = std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "comm="])
+        .env("LC_ALL", "C")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap_or_else(|e| panic!("could not run ps: {e}"));
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// A daemon installed before the rename (`smithagentsd`) still running on
+/// the home is recognised by its program's name and stopped, and the built
+/// `helmsmithd` is started in its place: never two daemons on one home.
+/// The old daemon is the built daemon under the name `smithagentsd`, in a
+/// folder of its own with no `plugins` beside it, started on the scratch
+/// home as the built one is.
+#[tokio::test]
+async fn an_old_daemon_on_the_home_is_recognised_and_stopped() {
+    let home = TestHome::new();
+    bounded(async {
+        let folder = home.scratch().join("old");
+        std::fs::create_dir(&folder).unwrap();
+        let old_bin = folder.join("smithagentsd");
+        // A second name for the built file, which ran already: a fresh copy
+        // would be looked at by macOS at its first run, for seconds.
+        if std::fs::hard_link(daemon_bin(), &old_bin).is_err() {
+            std::fs::copy(daemon_bin(), &old_bin).unwrap();
+            common::chmod(&old_bin, 0o755);
+        }
+        let old = ensure_ready(&home, &old_bin, &SpawnOptions::default())
+            .await
+            .health()
+            .await
+            .unwrap();
+        assert!(
+            program_of(old.pid).ends_with("smithagentsd"),
+            "{}",
+            program_of(old.pid)
+        );
+
+        let new = ready(&home, &SpawnOptions::default())
+            .await
+            .health()
+            .await
+            .unwrap();
+        assert_ne!(new.pid, old.pid, "the old daemon was kept");
+        common::wait_until_ended(old.pid, PATIENCE)
+            .unwrap_or_else(|e| panic!("the old daemon did not end: {e}"));
+        assert!(
+            program_of(new.pid).ends_with("helmsmithd"),
+            "{}",
+            program_of(new.pid)
+        );
+        let info = read_lockfile(home.path()).unwrap().unwrap();
+        assert_eq!(info.pid, new.pid, "one daemon answers on the home");
+        assert!(common::pid_alive(new.pid));
     })
     .await;
 }
@@ -313,7 +375,7 @@ fn script_starts_line(file: &std::path::Path) -> String {
 #[tokio::test]
 async fn ensure_deletes_only_a_stale_lockfile() {
     // `ensure` never unlinks `daemon.json` directly: instance ownership is
-    // determined by `<home>/run/daemon.lock` (owned by `smithagentsd`). A
+    // determined by `<home>/run/daemon.lock` (owned by `helmsmithd`). A
     // stale `daemon.json` without an active lock is ignored and not probed.
     let home = TestHome::new();
     bounded(async {
@@ -630,7 +692,7 @@ async fn ensure_gives_up_at_its_deadline_when_every_start_loses() {
         assert_eq!(
             err.to_string(),
             format!(
-                "smithagentsd did not become ready in time; see {}",
+                "helmsmithd did not become ready in time; see {}",
                 log.display()
             )
         );
@@ -904,7 +966,7 @@ async fn a_daemon_of_the_same_version_speaking_another_protocol_is_a_mismatch() 
             assert_eq!(
                 err.to_string(),
                 format!(
-                    "smithagentsd {VERSION} is running with protocol {running}, \
+                    "helmsmithd {VERSION} is running with protocol {running}, \
                      but protocol {PROTOCOL} is expected"
                 )
             );
@@ -977,7 +1039,7 @@ async fn a_version_that_is_not_one_is_an_unknown_version() {
         mebibyte.as_str(),
         "0.0.1\u{1b}[31m",
         "0.0.1\u{202E}",
-        "0.0.1\nsmithagentsd 9.9.9 protocol 99",
+        "0.0.1\nhelmsmithd 9.9.9 protocol 99",
     ] {
         let home = TestHome::new();
         bounded(async {

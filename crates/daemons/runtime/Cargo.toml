@@ -9,7 +9,7 @@ publish.workspace = true
 workspace = true
 
 [[bin]]
-name = "smithagentsd"
+name = "helmsmithd"
 path = "src/main.rs"
 
 [dependencies]
@@ -70,7 +70,7 @@ test-util = ["helmsmith-agent-run/test-util", "helmsmith-agents-service/test-uti
 # `required-features`): a plain `cargo test` then builds and runs them all
 # instead of silently skipping them.
 #
-# A side effect to know about: the `smithagentsd` that a test run of this
+# A side effect to know about: the `helmsmithd` that a test run of this
 # crate leaves in `target/<profile>/` is built with the hooks too, because
 # the binary shares this package's features. The hooks do nothing unless a
 # test sets them, and `cargo build` puts the plain daemon back.

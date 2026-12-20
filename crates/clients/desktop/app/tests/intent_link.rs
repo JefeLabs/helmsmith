@@ -1,4 +1,4 @@
-//! The intent flow against the real `smithagentsd`, with
+//! The intent flow against the real `helmsmithd`, with
 //! `crates/daemons/runtime/tests/bin/fake-claude` standing in for `claude`: create,
 //! questions, review, Complete, Send, Sent, Resolved. Every action the link
 //! sends is applied to a `ShellModel`, and the assertions read what the

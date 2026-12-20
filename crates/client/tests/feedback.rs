@@ -1,4 +1,4 @@
-//! Feedback through the client, against the real `smithagentsd`: a
+//! Feedback through the client, against the real `helmsmithd`: a
 //! submission becomes an intent whose agent has the files, or a GitHub issue
 //! whose failed push is retried, or an idea whose draft pull request and
 //! implementation intent follow; work on the default branch that `origin`

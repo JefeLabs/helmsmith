@@ -40,7 +40,7 @@ fn a_panic_s_line_has_its_place_and_a_literal_message_and_never_a_formatted_one(
         (lines[0], formatted_at, PANIC_MESSAGE_WITHHELD),
         (lines[1], literal_at, LITERAL),
     ] {
-        let place = format!("smithagentsd: a thread panicked at {}:{at}:", file!());
+        let place = format!("helmsmithd: a thread panicked at {}:{at}:", file!());
         let rest = line
             .strip_prefix(&place)
             .unwrap_or_else(|| panic!("{line:?} does not begin with {place:?}"));

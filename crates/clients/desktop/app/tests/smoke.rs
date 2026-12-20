@@ -3,7 +3,7 @@
 //! Building and opening a window is not a test (it needs a desktop session).
 //! Instead this checks, from `cargo metadata` alone, that the workspace
 //! resolves exactly one GPUI core (`gpui-pre`, the snapshot `gpui-kit`
-//! pins), that the `helmsmith-desktop-app` package has the `host-desktop`
+//! pins), that the `helmsmith-desktop-app` package has the `helmsmith`
 //! binary target, and that the client layer stays usable from an app that
 //! is not this one.
 
@@ -82,7 +82,7 @@ fn gpui_kit_stays_on_the_upstream_engine() {
 }
 
 #[test]
-fn host_desktop_binary_target_exists() {
+fn the_app_binary_target_is_helmsmith() {
     let meta = metadata();
     let host = packages(&meta)
         .iter()
@@ -93,14 +93,14 @@ fn host_desktop_binary_target_exists() {
         .expect("targets array")
         .iter()
         .any(|t| {
-            t["name"] == "host-desktop"
+            t["name"] == "helmsmith"
                 && t["kind"]
                     .as_array()
                     .is_some_and(|k| k.iter().any(|k| k == "bin"))
         });
     assert!(
         has_bin,
-        "helmsmith-desktop-app has no binary target named host-desktop"
+        "helmsmith-desktop-app has no binary target named helmsmith"
     );
 }
 
