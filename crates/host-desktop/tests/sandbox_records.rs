@@ -2692,9 +2692,11 @@ fn a_failed_record_read_is_retried_when_the_selection_changes(cx: &mut TestAppCo
         state.dispatch(Action::SelectAgent(venus.id), cx)
     });
     cx.run_until_parked();
-    assert_eq!(
-        fake.calls.borrow().len(),
-        2,
-        "the failed read was made again"
+    let calls = fake.calls.borrow();
+    assert_eq!(calls.len(), 2, "the failed read was made again");
+    assert!(
+        matches!(calls[1], SandboxCall::Records { agent, .. } if agent == mercury.id),
+        "the read made again is the failed one, of the active tab's agent: {:?}",
+        calls[1]
     );
 }
