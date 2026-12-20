@@ -2,6 +2,8 @@
 //! provider's work lives in its plugin. The daemon's and the app's
 //! `no_provider_names` tests each pass their own side's files.
 
+use std::path::Path;
+
 use crate::repo_root;
 
 /// Checks that none of `files` (paths from the repository's folder) names a
@@ -30,7 +32,16 @@ pub fn no_provider_named_in(files: &[&str]) {
 ///
 /// If a file is not there, or the total is not more than `floor`.
 pub fn lines_over(files: &[&str], floor: usize) -> usize {
-    let root = repo_root();
+    lines_over_in(repo_root(), files, floor)
+}
+
+/// [`lines_over`] with `files` read from `root`: the one reader of a guard's
+/// line floor, which its own tests point at a scratch folder.
+///
+/// # Panics
+///
+/// If a file is not there, or the total is not more than `floor`.
+pub fn lines_over_in(root: &Path, files: &[&str], floor: usize) -> usize {
     let mut lines = 0;
     for file in files {
         let text = std::fs::read_to_string(root.join(file))
