@@ -81,7 +81,8 @@ pub struct RecordPaneHost {
 }
 
 impl RecordPaneHost {
-    pub(super) fn new(pane: WeakEntity<RecordPanel>) -> Self {
+    /// The handle on `pane`, which the pane makes its parts with.
+    pub fn new(pane: WeakEntity<RecordPanel>) -> Self {
         Self { pane }
     }
 
