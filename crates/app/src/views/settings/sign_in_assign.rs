@@ -49,6 +49,7 @@ use crate::secrets_vm::{
     VARIABLE_NAME_PLACEHOLDER,
 };
 use crate::shell_state::secrets::SecretsOf;
+use crate::shell_state::sign_ins::SignInsOf;
 use crate::shell_state::{
     AppearanceState, ConnectionEvent, ConnectionState, SecretsState, ShellServices, SignInsState,
     WorkspaceMeta,
@@ -127,7 +128,7 @@ impl FormStart {
     /// The start of the form `kind` of the row `id`; none when the row is
     /// gone, has no program, or does not offer it.
     pub(super) fn of(services: &ShellServices, id: &str, kind: FormKind, cx: &App) -> Option<Self> {
-        let overview = services.sign_ins.read(cx).sign_ins()?;
+        let overview = services.sign_ins().read(cx).sign_ins()?;
         let row = row_of(overview, id).filter(|row| kind.offered_on(row))?;
         let choice = assign_start(row)?;
         let program = row.program?;
@@ -275,7 +276,7 @@ impl AssignForm {
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.meta, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
-            cx.observe_in(&services.sign_ins, window, |this, _, _, cx| {
+            cx.observe_in(&services.sign_ins(), window, |this, _, _, cx| {
                 this.overview_changed(cx)
             }),
             cx.observe_in(&services.secrets(), window, |this, _, window, cx| {
@@ -298,7 +299,7 @@ impl AssignForm {
             kind,
             program,
             appearance: services.appearance.clone(),
-            sign_ins: services.sign_ins.clone(),
+            sign_ins: services.sign_ins().clone(),
             secrets: services.secrets().clone(),
             connection: services.connection.clone(),
             meta: services.meta.clone(),

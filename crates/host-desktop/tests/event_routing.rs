@@ -261,7 +261,7 @@ fn told_by(
         ("meta", counted(cx, &s.meta)),
         ("plugins", counted(cx, &s.plugins)),
         ("secrets", counted(cx, &s.secrets())),
-        ("sign_ins", counted(cx, &s.sign_ins)),
+        ("sign_ins", counted(cx, &s.sign_ins())),
     ];
     let (wanted, _wanted) = reads_wanted(cx, &s);
     let passed = Rc::new(Cell::new(0));

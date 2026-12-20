@@ -1751,7 +1751,8 @@ pub struct ShellServices {
     pub plugins: Entity<PluginsState>,
     /// [`SecretsOf`](super::secrets::SecretsOf).
     pub(crate) secrets_state: Entity<SecretsState>,
-    pub sign_ins: Entity<SignInsState>,
+    /// [`SignInsOf`](super::sign_ins::SignInsOf).
+    pub(crate) sign_ins_state: Entity<SignInsState>,
     /// The repositories' hosts ([`HostsOf`](super::hosts::HostsOf)).
     pub(crate) hosts_state: Entity<HostsState>,
     pub chats: Entity<ChatsState>,
@@ -1956,7 +1957,10 @@ impl ShellDispatcher {
                     }
                 }
                 Action::SignInsLoaded(_) | Action::SignInsUnknown => {
-                    if services.sign_ins.update(cx, |s, _| s.apply_action(action)) {
+                    if services
+                        .sign_ins_state
+                        .update(cx, |s, _| s.apply_action(action))
+                    {
                         sign_ins_changed = true;
                     }
                 }
@@ -2028,7 +2032,7 @@ impl ShellDispatcher {
             services.secrets_state.update(cx, |_, cx| cx.notify());
         }
         if sign_ins_changed {
-            services.sign_ins.update(cx, |_, cx| cx.notify());
+            services.sign_ins_state.update(cx, |_, cx| cx.notify());
         }
         if hosts_changed {
             services.hosts_state.update(cx, |_, cx| cx.notify());

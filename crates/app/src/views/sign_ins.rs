@@ -45,6 +45,7 @@ use crate::programs_vm::{agy_on_own_sign_in, agy_shared_text};
 use crate::secrets_vm::{
     secret_error_text, StateTone, CHECKING_LABEL, CHECK_NOW_LABEL, OPEN_SECRETS_LABEL,
 };
+use crate::shell_state::sign_ins::SignInsOf;
 use crate::shell_state::{
     AppearanceState, ChromeState, ConnectionEvent, ConnectionState, ShellServices, SignInsState,
     WorkspaceMeta,
@@ -548,9 +549,9 @@ fn probe_holds(overview: &SignInsOverview, program: AgentProgram, probe: &Probe)
 
 impl SignInRows {
     pub fn new(place: SignInPlace, services: ShellServices, cx: &mut Context<Self>) -> Self {
+        let sign_ins = services.sign_ins();
         let ShellServices {
             appearance,
-            sign_ins,
             connection,
             meta,
             chrome,

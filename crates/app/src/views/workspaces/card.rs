@@ -152,6 +152,7 @@ use crate::engine::{OcclusionGuard, OverlayLayer};
 use crate::limits_vm::{RuntimeInfoVm, NO_READINGS_TEXT};
 use crate::model::Connection;
 use crate::registry::RuntimeInfoPart;
+use crate::shell_state::sign_ins::SignInsOf;
 use crate::shell_state::{
     AppearanceState, ChromeState, ConnectionState, IntentsState, ShellServices, SignInsState,
     WorkspaceAgentsState, WorkspaceMeta,
@@ -399,7 +400,7 @@ impl WorkspaceCard {
             // The runtime's default program, which the card names.
             cx.observe(&services.agents, |_, _, cx| cx.notify()),
             cx.observe(&services.chrome, |_, _, cx| cx.notify()),
-            cx.observe(&services.sign_ins, |_, _, cx| cx.notify()),
+            cx.observe(&services.sign_ins(), |_, _, cx| cx.notify()),
             escape,
         ];
         let button_bounds: Rc<Cell<Bounds<Pixels>>> = Rc::default();
@@ -417,7 +418,7 @@ impl WorkspaceCard {
             intents: services.intents.downgrade(),
             agents: services.agents.downgrade(),
             chrome: services.chrome.downgrade(),
-            sign_ins: services.sign_ins.downgrade(),
+            sign_ins: services.sign_ins().downgrade(),
             runtime_info_parts: services.runtime_info_parts.clone(),
             info_focus: cx.focus_handle().tab_stop(true),
             workspace_focus: cx.focus_handle().tab_stop(true),

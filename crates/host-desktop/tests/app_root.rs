@@ -132,6 +132,7 @@ use helmsmith_app::workspaces::{
 use helmsmith_app::workspaces::{RuntimeId, WorkspacesStore};
 use helmsmith_app::{shell_options, AppConfig};
 use helmsmith_center_host::{CenterTabHost, HostCall, PixelRect, RecordingHost, TabId};
+use helmsmith_desktop_app::accessors::SignInsOf;
 use helmsmith_desktop_app::register::runtime_info_of;
 use helmsmith_desktop_app::ShellOptions as TestOptions;
 use helmsmith_protocol::agent::{Agent, Isolation, Repo, SourceControl};
@@ -1010,7 +1011,7 @@ fn a_switch_drops_the_sign_ins_of_the_workspace_it_leaves(cx: &mut TestAppContex
     assert!(
         left.read_with(cx, |shell, cx| shell
             .services()
-            .sign_ins
+            .sign_ins()
             .read(cx)
             .sign_ins()
             .is_some()),
@@ -1024,7 +1025,7 @@ fn a_switch_drops_the_sign_ins_of_the_workspace_it_leaves(cx: &mut TestAppContex
     assert!(
         opened.read_with(cx, |shell, cx| shell
             .services()
-            .sign_ins
+            .sign_ins()
             .read(cx)
             .sign_ins()
             .is_none()),
@@ -1081,7 +1082,7 @@ fn a_check_answered_after_a_switch_changes_nothing(cx: &mut TestAppContext) {
     assert!(
         current_shell(cx, &root).read_with(cx, |shell, cx| shell
             .services()
-            .sign_ins
+            .sign_ins()
             .read(cx)
             .sign_ins()
             .is_none()),

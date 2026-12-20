@@ -1,8 +1,11 @@
 //! The daemon's sign-ins overview: [`SignInsState`].
 
+use gpui_kit::Entity;
 use helmsmith_protocol::sign_ins::SignInsOverview;
 
 use crate::model::{Action, ShellModel};
+
+use super::ShellServices;
 
 /// Owned ONLY by [`SignInsState`]: the daemon's sign-ins overview, which the
 /// sign-ins views of this shell's runtime observe. A twin of
@@ -36,5 +39,17 @@ impl SignInsState {
             Action::SignInsUnknown => self.sign_ins.take().is_some(),
             _ => false,
         }
+    }
+}
+
+/// The sign-ins overview as a shell's services hold it.
+pub trait SignInsOf {
+    /// The state.
+    fn sign_ins(&self) -> Entity<SignInsState>;
+}
+
+impl SignInsOf for ShellServices {
+    fn sign_ins(&self) -> Entity<SignInsState> {
+        self.sign_ins_state.clone()
     }
 }

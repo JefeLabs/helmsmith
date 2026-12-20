@@ -1275,6 +1275,7 @@ mod watch_tests {
 
     use super::{AgentProgramsGroup, ProgramsReads};
     use crate::registry::Read;
+    use crate::shell_state::sign_ins::SignInsOf;
     use crate::views::settings::test_support::{notifications, services};
     use crate::views::settings::DefaultsCoordinator;
 
@@ -1292,7 +1293,7 @@ mod watch_tests {
                 programs: Read::new(&services.intents, |intents| intents.programs(), cx),
                 defaults: Read::new(&services.agents, |agents| agents.agent_defaults(), cx),
                 limits: Read::new(&limits, |own| own.0.as_ref(), cx),
-                sign_ins: Read::new(&services.sign_ins, |sign_ins| sign_ins.sign_ins(), cx),
+                sign_ins: Read::new(&services.sign_ins(), |sign_ins| sign_ins.sign_ins(), cx),
             };
             let defaults = reads.defaults.clone();
             let connection = services.connection.clone();

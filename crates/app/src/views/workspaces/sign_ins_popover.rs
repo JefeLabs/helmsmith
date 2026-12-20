@@ -27,6 +27,7 @@ use gpui_kit::{
 use super::card::WorkspaceCard;
 use crate::model::Connection;
 use crate::secrets_vm::CHECKING_LABEL;
+use crate::shell_state::sign_ins::SignInsOf;
 use crate::shell_state::{
     AppearanceState, ChromeState, ConnectionEvent, ConnectionState, ShellServices, SignInsState,
     WorkspaceMeta,
@@ -92,9 +93,9 @@ impl SignInsPopover {
             let services = services.clone();
             cx.new(|cx| SignInRows::new(SignInPlace::Popover, services, cx))
         };
+        let sign_ins = services.sign_ins();
         let ShellServices {
             appearance,
-            sign_ins,
             connection,
             meta,
             chrome,

@@ -24,6 +24,7 @@ use super::sign_in_assign::{AssignForm, AssignFormEvent, FormKind, FormStart};
 use crate::model::Connection;
 use crate::secrets_vm::CHECKING_LABEL;
 use crate::shell_state::secrets::SecretsOf;
+use crate::shell_state::sign_ins::SignInsOf;
 use crate::shell_state::{
     AppearanceState, ChromeState, ConnectionEvent, ConnectionState, RightView, ShellServices,
     SignInsState, WorkspaceMeta,
@@ -162,7 +163,7 @@ impl SignInsSection {
         };
         let (appearance, sign_ins, chrome, connection, meta) = (
             services.appearance.clone(),
-            services.sign_ins.clone(),
+            services.sign_ins().clone(),
             services.chrome.clone(),
             services.connection.clone(),
             services.meta.clone(),

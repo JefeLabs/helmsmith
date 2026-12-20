@@ -36,6 +36,7 @@ use helmsmith_app::sheet_vm::SheetRuns;
 use helmsmith_app::shell_state::ShellDispatcher;
 use helmsmith_app::views::command_slot::{CommandOutcome, CommandSlot};
 use helmsmith_app::views::run_sheet::{self, RUN_SHEET_APPROVE_ID, RUN_SHEET_ID};
+use helmsmith_desktop_app::accessors::SignInsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, Repo};
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
@@ -191,7 +192,7 @@ fn sign_ins_state_update_wakes_only_sign_ins_not_agents_or_intents(cx: &mut Test
             intents_pane(shell),
         )
     });
-    let sign_ins_state = services.sign_ins.clone();
+    let sign_ins_state = services.sign_ins().clone();
 
     let agents_wakes = Rc::new(Cell::new(0usize));
     let intents_wakes = Rc::new(Cell::new(0usize));

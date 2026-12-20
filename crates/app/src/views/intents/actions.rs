@@ -341,7 +341,7 @@ impl IntentsPane {
                 let programs = row_programs(self.services.meta.read(cx), now, conn);
                 let holds = Holds {
                     limits: intents_state.limits(),
-                    sign_ins: self.services.sign_ins.read(cx).sign_ins(),
+                    sign_ins: self.services.sign_ins().read(cx).sign_ins(),
                     programs: intents_state.programs(),
                     default_program: agents_state.default_program(),
                     warnings: &programs.warnings,
@@ -828,6 +828,7 @@ const IMPLEMENT_CONFIRMATION: Confirmation = Confirmation {
     confirm_id: IMPLEMENT_CONFIRM_ID,
     confirm: IMPLEMENT_CONFIRM_LABEL,
 };
+use crate::shell_state::sign_ins::SignInsOf;
 
 /// Asks first ([`question::ask`], which holds the question's rules):
 /// `what`'s title and text, with Cancel (focused, and what Enter does) and

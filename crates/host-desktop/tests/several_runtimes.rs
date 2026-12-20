@@ -84,6 +84,7 @@ use helmsmith_app::workspaces::{
     WorkspaceId, LIST_READ_ONLY_TEXT, MORE_RUNTIMES_UNREADABLE_TEXT,
 };
 use helmsmith_center_host::{HostCall, RecordingHost};
+use helmsmith_desktop_app::accessors::SignInsOf;
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
 use helmsmith_protocol::intent::{IntentState, Phase};
@@ -315,7 +316,7 @@ fn a_runtime_switch_drops_the_sign_ins_of_the_runtime_it_leaves(cx: &mut TestApp
     assert!(
         current_shell(cx, &root).read_with(cx, |shell, cx| shell
             .services()
-            .sign_ins
+            .sign_ins()
             .read(cx)
             .sign_ins()
             .is_some()),
@@ -333,7 +334,7 @@ fn a_runtime_switch_drops_the_sign_ins_of_the_runtime_it_leaves(cx: &mut TestApp
     assert!(
         current_shell(cx, &root).read_with(cx, |shell, cx| shell
             .services()
-            .sign_ins
+            .sign_ins()
             .read(cx)
             .sign_ins()
             .is_none()),

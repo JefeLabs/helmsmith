@@ -86,6 +86,7 @@ use crate::intent_vm::{
 };
 use crate::link::{IntentAnswer, IntentCommands, LinkError};
 use crate::shell::INTENTS_PANEL;
+use crate::shell_state::sign_ins::SignInsOf;
 use crate::shell_state::{ConnectionEvent, RightView, ShellServices};
 use crate::sign_ins_vm::sign_in_holds;
 use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
@@ -245,7 +246,7 @@ pub struct IntentsPane {
 impl IntentsPane {
     pub fn new(services: ShellServices, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
-        let held_now = sign_in_holds(services.sign_ins.read(cx).sign_ins());
+        let held_now = sign_in_holds(services.sign_ins().read(cx).sign_ins());
         let text_box = create::new_text_box(window, cx);
         let title_input = detail::new_title_input(window, cx);
         let item_input = sections::new_item_input(window, cx);
@@ -256,7 +257,7 @@ impl IntentsPane {
             cx.observe(&services.agents, |_, _, cx| cx.notify()),
             // Only a change of which programs are held for their sign-in
             // is the pane's: the rest of the overview is not.
-            cx.observe(&services.sign_ins, |this, state, cx| {
+            cx.observe(&services.sign_ins(), |this, state, cx| {
                 let holds = sign_in_holds(state.read(cx).sign_ins());
                 if holds != this.sign_in_holds {
                     this.sign_in_holds = holds;

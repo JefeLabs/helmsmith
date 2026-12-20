@@ -92,6 +92,7 @@ pub const FEATURES: Features = Features {
     start_page: helmsmith_app::views::workspaces::start_page,
     workspace_card: helmsmith_app::views::workspaces::workspace_card,
 };
+use helmsmith_app::shell_state::sign_ins::SignInsOf;
 
 /// What Settings' sections are made with besides the shell's services: the
 /// watch of the daemon's prompt-based operations, and the Settings pane's
@@ -678,7 +679,7 @@ impl Reads {
             programs: Read::new(&services.intents, |intents| intents.programs(), cx),
             defaults: Read::new(&services.agents, |agents| agents.agent_defaults(), cx),
             limits: Read::new(&services.intents, |intents| intents.limits(), cx),
-            sign_ins: Read::new(&services.sign_ins, |sign_ins| sign_ins.sign_ins(), cx),
+            sign_ins: Read::new(&services.sign_ins(), |sign_ins| sign_ins.sign_ins(), cx),
             agents: Read::new(&services.agents, |agents| Some(agents.open_agents()), cx),
             repos: Read::new(&services.agents, |agents| Some(agents.repos()), cx),
             feedback: Read::new(&services.intents, |intents| intents.feedback_settings(), cx),
