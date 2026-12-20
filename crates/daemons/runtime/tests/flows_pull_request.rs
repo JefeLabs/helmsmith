@@ -190,13 +190,17 @@ async fn open_pull_request_pushes_the_flow_branch_and_opens_a_draft() {
     // What the press logs names no token and no path.
     let lines = floored(log.lines(""));
     assert!(
-        lines.iter().any(|l| l.contains("a flow's branch was pushed")),
+        lines
+            .iter()
+            .any(|l| l.contains("a flow's branch was pushed")),
         "{lines:?}"
     );
     let home = std::env::var("HOME").must();
     let kept_out = [TOKEN, pr.meta.dir.path().to_str().must(), home.as_str()];
     assert!(
-        lines.iter().all(|l| kept_out.iter().all(|s| !l.contains(s))),
+        lines
+            .iter()
+            .all(|l| kept_out.iter().all(|s| !l.contains(s))),
         "{lines:?}"
     );
 }
