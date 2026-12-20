@@ -13,7 +13,9 @@
 //! one ended.
 
 use std::fmt::Debug;
+use std::rc::Rc;
 
+use futures::future::LocalBoxFuture;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
@@ -25,8 +27,8 @@ use gpui_kit::{
 use helmsmith_protocol::intent::AgentDefaults;
 
 use super::radio_group::Paint;
+use crate::desktop_model::link_types::LinkError;
 use crate::intent_vm::intent_error_text;
-use crate::link::IntentCommandsOf;
 use crate::registry::Read;
 use crate::shell_state::{ConnectionEvent, ConnectionState};
 use crate::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
@@ -79,12 +81,24 @@ impl Debug for DefaultsControl {
     }
 }
 
+/// Sends `defaults` as the runtime's agent defaults over `connection`, and
+/// answers with the defaults the daemon stored: the command of the feature
+/// that owns them. `None` while there is no command to send it with.
+pub type WriteDefaults = Rc<
+    dyn Fn(
+        &ConnectionState,
+        AgentDefaults,
+    ) -> Option<LocalBoxFuture<'static, Result<AgentDefaults, LinkError>>>,
+>;
+
 /// Shared coordinator ensuring at most one `set_agent_defaults` command is in
 /// flight across [`AgentDefaultsSection`](super::agent_defaults::AgentDefaultsSection)
 /// and [`super::limits::LimitsSection`].
 pub struct DefaultsCoordinator {
     defaults: Read<AgentDefaults>,
     connection: Entity<ConnectionState>,
+    /// What sends the defaults; given by [`writing_with`](Self::writing_with).
+    write: Option<WriteDefaults>,
     slot: CommandSlot<DefaultsControl>,
     error: Option<(DefaultsControl, String)>,
     _subscriptions: Vec<Subscription>,
@@ -105,10 +119,32 @@ impl DefaultsCoordinator {
         Self {
             defaults,
             connection,
+            write: None,
             slot: CommandSlot::new(),
             error: None,
             _subscriptions: vec![sub],
         }
+    }
+
+    /// The same coordinator, sending the defaults with `write`.
+    #[must_use]
+    pub fn writing_with(mut self, write: WriteDefaults) -> Self {
+        self.write = Some(write);
+        self
+    }
+
+    /// The command that sends `defaults`, if there is one to send it with.
+    fn write_command(
+        &self,
+        defaults: AgentDefaults,
+        cx: &App,
+    ) -> Option<LocalBoxFuture<'static, Result<AgentDefaults, LinkError>>> {
+        let Some(write) = &self.write else {
+            tracing::error!("the agent defaults were changed with nothing to send them");
+            debug_assert!(false, "a defaults coordinator was made with no writer");
+            return None;
+        };
+        write(self.connection.read(cx), defaults)
     }
 
     pub(super) fn busy(&self) -> Option<DefaultsControl> {
@@ -145,14 +181,8 @@ impl DefaultsCoordinator {
             image = defaults.isolation.container.image.is_some(),
             "setting the agent defaults"
         );
-        let (command, timeout) = {
-            let conn = self.connection.read(cx);
-            (
-                conn.intent_commands()
-                    .map(|commands| commands.set_agent_defaults(defaults)),
-                conn.command_timeout(),
-            )
-        };
+        let command = self.write_command(defaults, cx);
+        let timeout = self.connection.read(cx).command_timeout();
         let Some(command) = command else {
             self.error = Some((control, NOT_CONNECTED_TEXT.to_owned()));
             cx.notify();

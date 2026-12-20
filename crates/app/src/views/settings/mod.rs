@@ -45,7 +45,7 @@ pub use agent_defaults::{AgentDefaultsSection, DefaultsGroups};
 pub use agent_programs::{AgentProgramsGroup, ProgramsReads};
 pub use appearance::AppearanceSection;
 pub use isolation::DefaultsReads;
-pub use kit::DefaultsCoordinator;
+pub use kit::{DefaultsCoordinator, WriteDefaults};
 pub use limits::LimitsSection;
 pub use operation_caps::OperationCapsGroup;
 pub use operations::OperationsSection;

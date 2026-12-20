@@ -12,6 +12,8 @@ use helmsmith_protocol::intent::{
 use std::rc::Rc;
 
 use super::{CommandSource, DaemonLink, LinkError};
+use crate::shell_state::ConnectionState;
+use crate::views::settings::WriteDefaults;
 
 /// The daemon's answer to an intent command: the intent as it now is.
 pub type IntentAnswer = LocalBoxFuture<'static, Result<Intent, LinkError>>;
@@ -61,6 +63,16 @@ pub trait IntentCommandsOf: CommandSource {
 }
 
 impl<T: CommandSource + ?Sized> IntentCommandsOf for T {}
+
+/// What Settings' defaults coordinator sends the runtime's agent defaults
+/// with: the intents' `set_agent_defaults`, over the connection it is given.
+pub fn agent_defaults_writer() -> WriteDefaults {
+    Rc::new(|connection: &ConnectionState, defaults| {
+        connection
+            .intent_commands()
+            .map(|commands| commands.set_agent_defaults(defaults))
+    })
+}
 
 impl IntentCommands for DaemonLink {
     fn create_intent(&self, req: CreateIntentRequest) -> IntentAnswer {

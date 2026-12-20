@@ -36,6 +36,7 @@ use helmsmith_app::desktop_model::shell_model::ShellCore;
 use helmsmith_app::desktop_model::times::LocalZone;
 use helmsmith_app::feedback::state::{Feedback, FeedbackEvent, FeedbackOptions};
 use helmsmith_app::limits_vm::{runtime_info, RuntimeInfoVm};
+use helmsmith_app::link::intents::agent_defaults_writer;
 use helmsmith_app::notifier::Notifier;
 use helmsmith_app::plugins_elements::{rail_tool, rail_tools, tool_place};
 use helmsmith_app::registry::{
@@ -777,6 +778,7 @@ fn register_settings(
     let reads = Reads::new(services, cx);
     let coordinator = cx.new(|cx| {
         DefaultsCoordinator::new(reads.defaults.clone(), services.connection.clone(), cx)
+            .writing_with(agent_defaults_writer())
     });
     let s = services.clone();
     registry.settings_section(settings_entry(SettingsSection::Appearance, move |_, cx| {
