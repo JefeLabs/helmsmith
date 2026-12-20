@@ -8,15 +8,16 @@ use common::intents::{intent, item, model_with, question, FakeIntents};
 use common::programs::{probing, program_entry, status_of};
 use common::sign_ins::{agy_row, held as sign_in_held};
 use common::ui::agent;
+use helmsmith_app::agent_rows_vm::state_dot;
 use helmsmith_app::intent_vm::*;
 use helmsmith_app::link::LinkError;
 use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_app::programs_vm::program_warnings;
+use helmsmith_app::programs_vm::{ProgramWarning, RowPrograms};
 use helmsmith_app::secrets_vm::{sends_to_secrets, OPEN_SECRETS_LABEL, SEE_SECRETS};
 use helmsmith_app::sign_ins_vm::Where;
 use helmsmith_app::view_models::{
-    state_dot, DotFill, DotStyle, ProgramWarning, RowPrograms, StateKind, DAEMON_UNREACHABLE_TEXT,
-    NOT_CONNECTED_TEXT,
+    DotFill, DotStyle, StateKind, DAEMON_UNREACHABLE_TEXT, NOT_CONNECTED_TEXT,
 };
 use helmsmith_app::workspaces::RuntimeShape::{Circle, Triangle};
 use helmsmith_protocol::agent::{AgentProgram, AgentState, Repo, SourceControl};

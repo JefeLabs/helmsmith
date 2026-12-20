@@ -61,11 +61,13 @@ use helmsmith_theme::regions::Part;
 
 use self::composer::{BottomRow, OnMode, OnPatch};
 use self::transcript::{kept_state, new_state, replies_after, row_text, rows, Row, RowParts};
+use crate::agent_rows_vm::{agent_dot, state_dot, state_kind};
 use crate::chat_vm::{
     effort_menu, given_back, header_detail, mine_markdown, model_menu, offered_modes, placeholder,
     status_sentence, Menu, Transcript,
 };
 use crate::model::Action;
+use crate::programs_vm::ProgramWarning;
 use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::chats::ChatsOf;
 use crate::shell_state::intents::IntentsOf;
@@ -73,7 +75,7 @@ use crate::shell_state::{ChatNotice, ChatsEvent, ShellDispatcher, ShellServices}
 use crate::theme_adapter::{
     agent_accent, part_paint, region_paint, region_token_paint, srgb_to_hsla, Region,
 };
-use crate::view_models::{agent_dot, state_dot, state_kind, DotStyle, ProgramWarning, StateKind};
+use crate::view_models::{DotStyle, StateKind};
 use crate::views::row_programs::{row_programs, ProgramsNow};
 
 /// Element id of the chat's root.

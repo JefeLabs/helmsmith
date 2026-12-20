@@ -21,7 +21,7 @@ use helmsmith_app::chat_vm::{
     program_model_menu, send_allowed, status_sentence, ChatItem, Menu, Settled, Transcript, LOST,
     NO_ANSWER, SEND_LABEL, STILL_WORKING, WORKING,
 };
-use helmsmith_app::view_models::ProgramWarning;
+use helmsmith_app::programs_vm::ProgramWarning;
 use helmsmith_protocol::agent::{
     Agent, AgentProgram, AgentState, ChatMessage, Effort, Isolation, Role, TurnMode,
     KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE,

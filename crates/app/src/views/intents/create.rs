@@ -37,12 +37,11 @@ use helmsmith_protocol::ids::RepoId;
 use helmsmith_protocol::intent::{CreateIntentRequest, Intent, IntentKind, SeedInput};
 
 use super::{Busy, IntentsPane, Paint, Screen};
+use crate::agent_rows_vm::{repo_choices, RepoChoiceVm};
 use crate::intent_vm::{default_repo, KindChoice, KIND_CHOICES};
 use crate::link::intents::IntentCommandsOf;
 use crate::shell_state::agents::AgentsOf;
-use crate::view_models::{
-    repo_choices, RepoChoiceVm, SettingsSection, NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
-};
+use crate::view_models::{SettingsSection, NEED_REPO_TEXT, NOT_CONNECTED_TEXT};
 use crate::views::pane_heading;
 use crate::working_copies_vm::{still_chosen, with_toggled};
 

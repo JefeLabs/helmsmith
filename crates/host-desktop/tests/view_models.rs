@@ -3,23 +3,25 @@ mod common;
 use chrono::{DateTime, Duration, Utc};
 use common::intents::intent;
 use common::sandboxes::{in_sandbox, sandbox_default, tool_status};
+use helmsmith_app::agent_rows_vm::{
+    agent_dot, agent_marks, agent_rows, agent_rows_from, agent_rows_with, isolation_offer,
+    new_agent_click, new_agent_entries, new_agent_entries_with, new_agent_plan,
+    new_agent_plan_offering, new_agent_plan_with, new_agent_repo, repo_choices, sandbox_offer,
+    state_dot, state_kind, state_label, state_token, AgentMark, NewAgentClick, NewAgentPlan,
+};
 use helmsmith_app::link::{LinkError, LinkErrorKind, LinkFailure};
 use helmsmith_app::model::{Action, Connection, ShellModel};
+use helmsmith_app::programs_vm::{ProgramWarning, RowProgramVm, RowPrograms};
 use helmsmith_app::record_vm::place_line;
 use helmsmith_app::tabs::TabError;
 use helmsmith_app::view_models::{
-    agent_dot, agent_initial, agent_marks, agent_rows, agent_rows_from, agent_rows_with,
-    banner_text, center_rect, close_description, command_error_text, connection_banner,
-    create_wait, create_wait_placed, discard_title, is_undelivered_work, isolation_offer,
-    new_agent_click, new_agent_entries, new_agent_entries_with, new_agent_plan,
-    new_agent_plan_offering, new_agent_plan_with, new_agent_repo, new_set_copies, repo_choices,
-    repo_title, sandbox_offer, state_dot, state_kind, state_label, state_token, status_to_show,
-    tab_error_text, tab_title, AgentMark, BannerSeverity, DotFill, DotStyle, LeftPaneMode,
-    NewAgentClick, NewAgentPlan, ProgramWarning, RowProgramVm, RowPrograms, StateKind,
-    StatusMessage, CLOSE_AND_DISCARD_LABEL, CLOSE_BOX_SET_TEXT, CLOSE_BOX_WORKTREE_TEXT,
-    CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT, CLOSE_SANDBOX_SET_TEXT, CLOSE_SANDBOX_WORKTREE_TEXT,
-    CLOSE_SET_TEXT, CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT,
-    MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED,
+    agent_initial, banner_text, center_rect, close_description, command_error_text,
+    connection_banner, create_wait, create_wait_placed, discard_title, is_undelivered_work,
+    new_set_copies, repo_title, status_to_show, tab_error_text, tab_title, BannerSeverity, DotFill,
+    DotStyle, LeftPaneMode, StateKind, StatusMessage, CLOSE_AND_DISCARD_LABEL, CLOSE_BOX_SET_TEXT,
+    CLOSE_BOX_WORKTREE_TEXT, CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT, CLOSE_SANDBOX_SET_TEXT,
+    CLOSE_SANDBOX_WORKTREE_TEXT, CLOSE_SET_TEXT, CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT,
+    DAEMON_SILENT_TEXT, MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED,
     SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
 };
 use helmsmith_app::working_copies_vm::{gets_a_set, new_agents_get_a_set, META_HOLDS_A_COPY};

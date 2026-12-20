@@ -68,6 +68,7 @@ use helmsmith_protocol::ids::RepoId;
 
 use super::card::cards;
 use super::{confirm, Confirmation, FeedbackPane, FeedbackScreen, Paint};
+use crate::agent_rows_vm::RepoChoiceVm;
 use crate::feedback::state::{Pending, SentTo, SUBMIT_TIMEOUT};
 use crate::feedback::submit_vm::{
     asks_to_acknowledge, can_confirm, confirm_label, failure_text, feedback_repos,
@@ -85,9 +86,7 @@ use crate::feedback::text::{
 use crate::intent_vm::kind_label;
 use crate::link::LinkError;
 use crate::shell_state::RightView;
-use crate::view_models::{
-    repo_title, RepoChoiceVm, SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
-};
+use crate::view_models::{repo_title, SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 use crate::views::rail::RailEntry;
 

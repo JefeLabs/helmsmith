@@ -38,6 +38,7 @@ use gpui_kit::{
     point, px, AppContext as _, Background, Bounds, ElementId, Entity, Hsla, MouseButton, Pixels,
     Quad, Role, ScrollDelta, TestAppContext, WindowHandle,
 };
+use helmsmith_app::agent_rows_vm::AgentMark;
 use helmsmith_app::app_state::{AppState, AppStateKey, AppStateStore};
 use helmsmith_app::layout_store::{COMPACT_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WIDTH};
 use helmsmith_app::link::{AgentCommands, LinkError};
@@ -49,7 +50,7 @@ use helmsmith_app::shell::LEFT_PANE_ID;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::theme_adapter::{agent_accent, part_color, srgb_to_hsla, Region};
 use helmsmith_app::view_models::{
-    AgentMark, DotFill, LeftPaneMode, StatusKind, CLOSE_CONTAINER_TEXT, CONTAINER_COMMAND_TIMEOUT,
+    DotFill, LeftPaneMode, StatusKind, CLOSE_CONTAINER_TEXT, CONTAINER_COMMAND_TIMEOUT,
     DAEMON_SILENT_TEXT, MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
     SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
 };

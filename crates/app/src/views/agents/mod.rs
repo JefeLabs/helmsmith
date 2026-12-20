@@ -32,7 +32,7 @@
 //! agents, the intents, the programs status and the runtime shown.
 //!
 //! The status dot's fill is a second cue next to its color
-//! ([`agent_dot`](crate::view_models::agent_dot)): idle is a clear ring,
+//! ([`agent_dot`](crate::agent_rows_vm::agent_dot)): idle is a clear ring,
 //! working a solid green dot, quiet the working dot dimmed, done a yellow dot
 //! solid below its centre with the ring above it, and stopped unexpectedly a
 //! red dot cut across by an unpainted band. An idle or done agent whose
@@ -61,10 +61,10 @@
 //! focused row's or marker's agent one place, and the focus stays on it.
 //!
 //! New agent makes an agent in one click with the runtime's defaults
-//! ([`new_agent_click`](crate::view_models::new_agent_click)): it sends the
+//! ([`new_agent_click`](crate::agent_rows_vm::new_agent_click)): it sends the
 //! repository alone, the one last chosen in its menu on this runtime, else
 //! the oldest with source control, else the oldest
-//! ([`new_agent_repo`](crate::view_models::new_agent_repo)), so the runtime's
+//! ([`new_agent_repo`](crate::agent_rows_vm::new_agent_repo)), so the runtime's
 //! default program, isolation and sandbox apply. Beside it (under it when
 //! compact) its caret, a menu button named `Choose the program and repository
 //! for a new agent`, is the chooser: it lists the programs, `New agent with
@@ -132,6 +132,10 @@ use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_theme::native::NativeTheme;
 
 use crate::agent_card_vm::{agent_card, operation_detail, AgentCardVm};
+use crate::agent_rows_vm::{
+    agent_rows_with, new_agent_entries_with, new_agent_plan_with, AgentMark, AgentRowVm,
+    NewAgentClick, NewAgentEntryVm, NewAgentPlan,
+};
 use crate::link::LinkError;
 use crate::model::Action;
 use crate::registry::Read;
@@ -144,10 +148,8 @@ use crate::shell_state::{
 use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{
-    agent_rows_with, close_description, command_error_text, new_agent_entries_with,
-    new_agent_plan_with, AgentMark, AgentRowVm, DotStyle, LeftPaneMode, NewAgentClick,
-    NewAgentEntryVm, NewAgentPlan, StatusMessage, MAKING_COPIES_TEXT, NEED_REPO_TEXT,
-    NOT_CONNECTED_TEXT,
+    close_description, command_error_text, DotStyle, LeftPaneMode, StatusMessage,
+    MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
 };
 use crate::views::command_slot::{CommandMap, CommandSlot};
 use crate::views::row_programs::{row_programs, ProgramsNow};
@@ -1266,7 +1268,7 @@ fn agent_card_view(card: AgentCardVm, warn: Hsla, cx: &App) -> impl IntoElement 
 }
 
 /// A row's line 1: its status dot ([`AgentRowVm::dot`], from
-/// [`agent_dot`](crate::view_models::agent_dot), in [`AgentRowVm::shape`]),
+/// [`agent_dot`](crate::agent_rows_vm::agent_dot), in [`AgentRowVm::shape`]),
 /// its name in `name_color`, its program's words when the row draws them
 /// ([`AgentRowVm::program`], in its token, the name followed by why while it
 /// is warned of), then its marks. It is built once its own width is known,
@@ -1338,7 +1340,7 @@ impl Paint {
     }
 
     /// A row's status dot: its fill
-    /// ([`agent_dot`](crate::view_models::agent_dot)) and its token's color,
+    /// ([`agent_dot`](crate::agent_rows_vm::agent_dot)) and its token's color,
     /// read in the pane ([`region_token_paint`]: an idle dot's
     /// `muted-foreground` is the pane's muted text).
     fn dot(&self, row: &AgentRowVm, cx: &App) -> (DotStyle, Hsla) {

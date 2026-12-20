@@ -44,6 +44,8 @@ pub fn repo_title(path: &Path) -> String {
 pub const NOT_CONNECTED_TEXT: &str = "Not connected to the daemon";
 /// What a failed command says when the daemon link has stopped.
 pub const LINK_STOPPED_TEXT: &str = "The daemon link has stopped";
+/// What a blank agent name reads as in labels and questions.
+pub const UNNAMED_AGENT_TEXT: &str = "Unnamed agent";
 /// What the New agent button says when there is no repository.
 pub const NEED_REPO_TEXT: &str = "Add a source repository first";
 

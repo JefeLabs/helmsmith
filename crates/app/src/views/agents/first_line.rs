@@ -32,7 +32,8 @@ use gpui_kit::{
 use helmsmith_protocol::ids::AgentId;
 
 use super::{agent_mark_id, agent_name_id, agent_program_id, Paint, ROW_DOT, STATUS_DOT_ID};
-use crate::view_models::{AgentMark, AgentRowVm, DotStyle};
+use crate::agent_rows_vm::{AgentMark, AgentRowVm};
+use crate::view_models::DotStyle;
 use crate::views::status_dot::status_dot;
 use crate::workspaces::RuntimeShape;
 

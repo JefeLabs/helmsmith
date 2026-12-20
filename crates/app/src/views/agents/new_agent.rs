@@ -33,6 +33,9 @@ use super::{
     program_repo_choice_id, AgentsPane, AwaitedAgent, Paint, NEW_AGENT_ID, NEW_AGENT_LABEL,
     NEW_AGENT_PROGRAM_ID, NEW_AGENT_SET_NOTE_ID,
 };
+use crate::agent_rows_vm::{
+    isolation_offer, new_agent_click, sandbox_offer, NewAgentClick, NewAgentEntryVm,
+};
 use crate::link::agents::AgentCommandsOf;
 use crate::model::{Action, Connection};
 use crate::programs_vm::{
@@ -41,8 +44,7 @@ use crate::programs_vm::{
 use crate::shell_state::agents::AgentsOf;
 use crate::sign_ins_vm::where_of;
 use crate::view_models::{
-    create_wait_placed, isolation_offer, new_agent_click, new_set_copies, sandbox_offer,
-    NewAgentClick, NewAgentEntryVm, SettingsSection, StatusMessage, DAEMON_SILENT_TEXT,
+    create_wait_placed, new_set_copies, SettingsSection, StatusMessage, DAEMON_SILENT_TEXT,
     MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
 };
 use crate::views::command_slot::CommandOutcome;

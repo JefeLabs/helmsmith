@@ -23,6 +23,7 @@ use futures::FutureExt as _;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
+use helmsmith_app::agent_rows_vm::AgentMark;
 use helmsmith_app::deliver_vm::{
     DELIVERING_LABEL, DELIVER_FAILED, DELIVER_LABEL, UNCOMMITTED_TEXT,
 };
@@ -33,7 +34,7 @@ use helmsmith_app::pull_request_vm::{
 };
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::view_models::{
-    AgentMark, StatusKind, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
+    StatusKind, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
 };
 use helmsmith_app::views::agent_bar::{
     agent_bar_mark_id, AGENT_BAR_ID, DELIVERED_LINE_ID, DELIVER_ID, OPEN_COMPARE_ID,

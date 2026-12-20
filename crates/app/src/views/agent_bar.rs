@@ -44,6 +44,7 @@ use helmsmith_protocol::hosts::PullRequestDraft;
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::sandbox::SandboxRecordRow;
 
+use crate::agent_rows_vm::{agent_marks, AgentMark};
 use crate::deliver_vm::{
     can_deliver, delivery_vm, DeliveryVm, DELIVERING_LABEL, DELIVER_FAILED, DELIVER_LABEL,
     OPEN_COMPARE_LABEL, UNCOMMITTED_TEXT,
@@ -59,9 +60,7 @@ use crate::shell_state::hosts::HostsOf;
 use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::{ConnectionEvent, ShellServices, WorkspaceAgentsEvent};
 use crate::theme_adapter::{region_token_paint, Region};
-use crate::view_models::{
-    agent_marks, AgentMark, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
-};
+use crate::view_models::{CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use crate::views::agents::{notify_link_error_in_one_line, notify_unreachable};
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 use crate::views::{pull_request_form, record_sheet};

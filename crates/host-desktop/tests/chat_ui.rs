@@ -36,6 +36,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     point, px, App, Background, Entity, Subscription, TestAppContext, Window, WindowHandle,
 };
+use helmsmith_app::agent_rows_vm::state_dot;
 use helmsmith_app::chat_vm::{status_sentence, WORKING};
 use helmsmith_app::link::LinkError;
 use helmsmith_app::model::{Action, Connection, ShellModel};
@@ -43,7 +44,7 @@ use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::{ChatsEvent, ChatsState};
 use helmsmith_app::tabs::SharedHost;
 use helmsmith_app::theme_adapter::srgb_to_hsla;
-use helmsmith_app::view_models::{state_dot, DotFill, StateKind};
+use helmsmith_app::view_models::{DotFill, StateKind};
 use helmsmith_app::views::center::EMPTY_HINT_ID;
 use helmsmith_app::views::chat::{
     message_row_id, mode_mark_id, notice_mark_id, notice_text_id, ChatView, CHAT_DETAIL_ID,

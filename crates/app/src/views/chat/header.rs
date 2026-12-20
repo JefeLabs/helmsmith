@@ -23,7 +23,7 @@ const DOT: f32 = 8.;
 
 /// The header for `agent`; `detail` is its program, with why while it is
 /// held or cannot run, and defaults ([`crate::chat_vm::header_detail`]), and
-/// `dot` its status dot ([`crate::view_models::agent_dot`]), drawn in
+/// `dot` its status dot ([`crate::agent_rows_vm::agent_dot`]), drawn in
 /// `shape` and painted in `paint.dot`.
 pub(super) fn header(
     agent: &Agent,

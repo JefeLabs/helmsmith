@@ -10,9 +10,9 @@ use common::programs::{
     git_missing, held, limits_with_window, probing, program_entry, status_of, GIT_MISSING,
 };
 use common::sign_ins::agy_row;
+use helmsmith_app::programs_vm::ProgramWarning;
 use helmsmith_app::programs_vm::*;
 use helmsmith_app::sign_ins_vm::{Where, AGY_FAQ_TEXT};
-use helmsmith_app::view_models::ProgramWarning;
 use helmsmith_protocol::agent::{AgentProgram, Effort};
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::plugin::{InstallItem, InstallPlan};

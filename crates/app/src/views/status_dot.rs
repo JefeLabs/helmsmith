@@ -20,8 +20,8 @@ const DIMMED: f32 = 0.5;
 /// mask this wide never cuts a shape's overhang.
 const REACH: f32 = 0.7;
 
-/// A status dot of `size` px in `style`
-/// ([`state_dot`](crate::view_models::state_dot)) and `shape`, painted in
+/// A status dot of `size` px in `style` (an agent state's dot, made by the
+/// agents' model) and `shape`, painted in
 /// `color` and dimmed at half opacity. Its one child fills the box and draws
 /// the fill. The circle is drawn with quads:
 /// - Solid: a disc;

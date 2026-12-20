@@ -7,9 +7,9 @@ use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
 
+use crate::programs_vm::RowPrograms;
 use crate::programs_vm::{program_notes, program_warnings, where_of};
 use crate::shell_state::{ConnectionState, WorkspaceMeta};
-use crate::view_models::RowPrograms;
 
 /// What the runtime's daemon has said of its programs, as read now: its
 /// programs status, its agent defaults and its limits status, each `None`

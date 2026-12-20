@@ -30,6 +30,7 @@ use gpui_kit::{
     point, px, size, AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext,
     WindowHandle,
 };
+use helmsmith_app::agent_rows_vm::AgentMark;
 use helmsmith_app::agent_tools_vm::{AgentTool, CHANGES_CUT, COPY_TIMED_OUT, NO_CHANGES};
 use helmsmith_app::layout_store::{
     status_bar_height, title_bar_height, DEFAULT_RIGHT_DOCK_SIZE, MIN_DOCK_SIZE,
@@ -40,8 +41,8 @@ use helmsmith_app::shell::{CHANGED_FILES_PANEL, LEFT_PANE_ID, SETTINGS_PANEL};
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::update::{UpdateState, Updater};
 use helmsmith_app::view_models::{
-    center_rect, AgentMark, DotFill, LeftPaneMode, StatusMessage, MAKING_COPIES_TEXT,
-    NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
+    center_rect, DotFill, LeftPaneMode, StatusMessage, MAKING_COPIES_TEXT, NEED_REPO_TEXT,
+    NOT_CONNECTED_TEXT,
 };
 use helmsmith_app::views::agent_tools::{CHANGED_FILES_COPY_ID, CHANGED_FILES_COPY_NOTE_ID};
 use helmsmith_app::views::agents::{

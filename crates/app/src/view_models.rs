@@ -6,23 +6,16 @@ use std::time::Duration;
 
 use helmsmith_center_host::PixelRect;
 use helmsmith_client::ClientError;
-use helmsmith_protocol::agent::{
-    AddSourceControl, Agent, AgentProgram, Isolation, Repo, MAX_SET_COPIES,
-};
+use helmsmith_protocol::agent::{AddSourceControl, Agent, Isolation, Repo, MAX_SET_COPIES};
 use helmsmith_protocol::feedback::{effective_meta_repo, FeedbackSettings};
 use helmsmith_protocol::hosts::RepoHost;
-use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
+use helmsmith_protocol::ids::RepoId;
 use helmsmith_protocol::intent::AgentDefaults;
-use helmsmith_protocol::program::{ContainerEngineStatus, EngineState};
-use helmsmith_protocol::sandbox::{SandboxChoice, SandboxKind, SandboxState, SandboxStatus};
+use helmsmith_protocol::sandbox::SandboxKind;
 use helmsmith_theme::regions::RegionColors;
 use helmsmith_theme::state::{SidePaneText, ThemeChoice};
 use helmsmith_theme::tokens::{Appearance, SystemPair, TextScale, ThemeSet};
 
-pub use crate::agent_rows_vm::{
-    agent_dot, program_text, state_dot, state_kind, state_label, warning_kind_in, AgentMark,
-    AgentRowVm, NewAgentClick, NewAgentEntryVm, NewAgentPlan, RepoChoiceVm,
-};
 pub use crate::desktop_model::banners::{
     connection_banner, BannerSeverity, BannerVm, DotFill, DotStyle, StateKind, SPLIT_BAND,
 };
@@ -35,14 +28,11 @@ pub use crate::desktop_model::words::{
     OLDER_HINT, REPO_ADD_FAILED_TEXT,
 };
 
-pub use crate::programs_vm::{ProgramWarning, RowProgramVm, RowPrograms};
-
-use crate::desktop_model::words::repo_host_line;
+use crate::desktop_model::words::{repo_host_line, UNNAMED_AGENT_TEXT};
 use crate::link::{LinkError, LinkFailure};
-use crate::model::{Connection, ShellCore};
+use crate::model::Connection;
 use crate::tabs::TabError;
 use crate::update::UpdateState;
-use crate::workspaces::RuntimeShape;
 
 /// The text of [`connection_banner`].
 pub fn banner_text(
@@ -220,255 +210,6 @@ impl LeftPaneMode {
 
 // ---- Agents pane -------------------------------------------------------------
 
-/// The theme token a state's status dot paints with ([`state_dot`]).
-pub fn state_token(kind: StateKind) -> &'static str {
-    state_dot(kind).token
-}
-
-/// The token line 1 draws a warned program's name in.
-const PROGRAM_WARN_TOKEN: &str = "status-warn";
-/// The token line 1 draws the name of a program other than the default in.
-const PROGRAM_MUTED_TOKEN: &str = "muted-foreground";
-
-/// How line 1 draws `program`'s name: in [`PROGRAM_WARN_TOKEN`], with why in
-/// words ([`RowProgramVm::text`]), while `programs` warns of it, whether or
-/// not it is the default; else in
-/// [`PROGRAM_MUTED_TOKEN`] while the defaults are read and name another
-/// program; else not at all.
-fn row_program(program: AgentProgram, programs: &RowPrograms) -> Option<RowProgramVm> {
-    let warning = programs.warning_kind_of(program);
-    let token = if warning.is_some() {
-        PROGRAM_WARN_TOKEN
-    } else if programs.default.is_some_and(|default| default != program) {
-        PROGRAM_MUTED_TOKEN
-    } else {
-        return None;
-    };
-    Some(RowProgramVm {
-        name: program.name(),
-        token,
-        warning,
-    })
-}
-
-/// The marks of `agent`: `Container` for a container agent, else its sandbox's tool, else
-/// none.
-pub fn agent_marks(agent: &Agent) -> Vec<AgentMark> {
-    if agent.isolation == Isolation::Container {
-        return vec![AgentMark::Container];
-    }
-    match agent.sandbox.map(|sandbox| sandbox.provider) {
-        Some(SandboxKind::StrandsBox) => vec![AgentMark::StrandsBox],
-        Some(SandboxKind::DockerSandboxes) => vec![AgentMark::DockerSandboxes],
-        None => Vec::new(),
-    }
-}
-
-/// Every open agent in the shell's order (oldest first), each with its
-/// intent's title from the shell's intents: of the shell's state, the
-/// agents, the selection, the tabs and the intents.
-pub fn agent_rows(model: &ShellCore) -> Vec<AgentRowVm> {
-    agent_rows_from(model.agents(), model.selected(), model.tabs(), |id| {
-        model.intent(id).map(|intent| intent.content.title.clone())
-    })
-}
-
-/// Every open agent in `agents`'s order. `intent_title` gives the title of
-/// the intent an agent was started for, `None` when the app does not have
-/// that intent; it is asked only for an agent with an intent. Nothing is
-/// known of the programs: line 1 draws no program's name. Every dot is the
-/// circle, and no label names a runtime.
-pub fn agent_rows_from<'a>(
-    agents: impl IntoIterator<Item = &'a Agent>,
-    selected: Option<AgentId>,
-    tabs: &[AgentId],
-    intent_title: impl Fn(IntentId) -> Option<String>,
-) -> Vec<AgentRowVm> {
-    agent_rows_with(
-        agents,
-        selected,
-        tabs,
-        intent_title,
-        &RowPrograms::default(),
-        RuntimeShape::Circle,
-        None,
-    )
-}
-
-/// [`agent_rows_from`], each row with what `programs` says of its agent's
-/// program: its name on line 1 ([`AgentRowVm::program`]), and whether its
-/// label says it is held or cannot run; each dot drawn in `shape`; and each
-/// label naming `runtime`, when given, after the state.
-pub fn agent_rows_with<'a>(
-    agents: impl IntoIterator<Item = &'a Agent>,
-    selected: Option<AgentId>,
-    tabs: &[AgentId],
-    intent_title: impl Fn(IntentId) -> Option<String>,
-    programs: &RowPrograms,
-    shape: RuntimeShape,
-    runtime: Option<&str>,
-) -> Vec<AgentRowVm> {
-    agents
-        .into_iter()
-        .map(|agent| {
-            let kind = state_kind(agent.state);
-            let marks = agent_marks(agent);
-            // The names' cleaning, not this module's own `one_line`: a hidden
-            // character ends a line too, so nothing in the title reorders the row.
-            let title = agent
-                .intent_id
-                .and_then(&intent_title)
-                .map(|title| crate::workspace_vm::clean_line(&title))
-                .filter(|title| !title.is_empty());
-            AgentRowVm {
-                id: agent.id,
-                name: agent.name.clone(),
-                initial: agent_initial(&agent.name),
-                state_label: state_label(kind),
-                state_kind: kind,
-                dot: agent_dot(kind, programs.warning_kind_of(agent.program)),
-                shape,
-                accent_hue: agent.color.h,
-                selected: selected == Some(agent.id),
-                has_open_tab: tabs.contains(&agent.id),
-                a11y_label: agent_label(
-                    &agent.name,
-                    agent.program,
-                    programs.warning_kind_of(agent.program),
-                    kind,
-                    runtime,
-                    &marks,
-                    title.as_deref(),
-                ),
-                marks,
-                intent_title: title,
-                program: row_program(agent.program, programs),
-            }
-        })
-        .collect()
-}
-
-/// What a blank name reads as in labels.
-const UNNAMED: &str = "Unnamed agent";
-
-/// "<name>, <program>, <state label>", then ", on <runtime>" when `runtime`
-/// is given, then ", <mark>" for each mark, then ", <title>" when there is an
-/// intent title. A warned program reads "<program> is held" or "<program>
-/// cannot run" ([`ProgramWarning::words`]), never its warning's sentence.
-fn agent_label(
-    name: &str,
-    program: AgentProgram,
-    warning: Option<ProgramWarning>,
-    kind: StateKind,
-    runtime: Option<&str>,
-    marks: &[AgentMark],
-    title: Option<&str>,
-) -> String {
-    let name = if name.trim().is_empty() {
-        UNNAMED
-    } else {
-        name
-    };
-    let mut label = format!("{name}, {}", program.name());
-    if let Some(warning) = warning {
-        label.push(' ');
-        label.push_str(warning.words());
-    }
-    label.push_str(", ");
-    label.push_str(state_label(kind));
-    if let Some(runtime) = runtime {
-        label.push_str(", on ");
-        label.push_str(runtime);
-    }
-    for mark in marks {
-        label.push_str(", ");
-        label.push_str(mark.label());
-    }
-    if let Some(title) = title {
-        label.push_str(", ");
-        label.push_str(title);
-    }
-    label
-}
-
-/// Decides what New agent's chooser lists. With several repositories the
-/// first is [`new_agent_repo`]'s: `last_used` while it still exists, else the
-/// oldest with source control, else the oldest (by `created_at`; on a tie, the
-/// earlier in `repos`).
-pub fn new_agent_plan(repos: &[Repo], last_used: Option<RepoId>) -> NewAgentPlan {
-    new_agent_plan_offering(repos, last_used, None)
-}
-
-/// [`new_agent_plan`], where one repository with source control and an `offer` is
-/// listed in the chooser: it has two entries.
-pub fn new_agent_plan_offering(
-    repos: &[Repo],
-    last_used: Option<RepoId>,
-    offer: Option<Isolation>,
-) -> NewAgentPlan {
-    new_agent_plan_with(repos, last_used, offer, &[])
-}
-
-/// [`new_agent_plan_offering`], where one repository is also listed in the chooser when a
-/// sandbox is offered (`sandboxes`): it has an entry for each. With several repositories the
-/// chooser lists [`new_agent_repo`]'s first, then the rest newest first, so its first entry is
-/// what New agent's own click makes.
-pub fn new_agent_plan_with(
-    repos: &[Repo],
-    last_used: Option<RepoId>,
-    offer: Option<Isolation>,
-    sandboxes: &[SandboxChoice],
-) -> NewAgentPlan {
-    match repos {
-        [] => NewAgentPlan::NeedRepo,
-        [only] if !sandboxes.is_empty() || (offer.is_some() && only.source_control.is_some()) => {
-            NewAgentPlan::Pick {
-                repos: vec![only.id],
-            }
-        }
-        [only] => NewAgentPlan::Create(only.id),
-        _ => {
-            let mut sorted: Vec<&Repo> = repos.iter().collect();
-            // Reversed, then a stable sort: a tie keeps the later one first.
-            sorted.reverse();
-            sorted.sort_by_key(|repo| std::cmp::Reverse(repo.created_at));
-            // Never the newest here: with repositories, `new_agent_repo` has one.
-            let first = new_agent_repo(repos, last_used).unwrap_or(sorted[0].id);
-            let mut order = vec![first];
-            order.extend(sorted.iter().map(|repo| repo.id).filter(|id| *id != first));
-            NewAgentPlan::Pick { repos: order }
-        }
-    }
-}
-
-/// The repository New agent makes its agent in: `last_chosen` while it is one of `repos`, else the
-/// oldest with source control (by `created_at`; on a tie, the earlier in `repos`), else the
-/// oldest. `None` without a repository.
-pub fn new_agent_repo(repos: &[Repo], last_chosen: Option<RepoId>) -> Option<RepoId> {
-    if let Some(id) = last_chosen.filter(|id| repos.iter().any(|repo| repo.id == *id)) {
-        return Some(id);
-    }
-    // `min_by_key` keeps the first of a tie.
-    repos
-        .iter()
-        .filter(|repo| !repo.is_plain())
-        .min_by_key(|repo| repo.created_at)
-        .or_else(|| repos.iter().min_by_key(|repo| repo.created_at))
-        .map(|repo| repo.id)
-}
-
-/// Not `connected` first, then no repository; else [`NewAgentClick::Create`] in [`new_agent_repo`].
-pub fn new_agent_click(
-    connected: bool,
-    repos: &[Repo],
-    last_chosen: Option<RepoId>,
-) -> NewAgentClick {
-    if !connected {
-        return NewAgentClick::NotConnected;
-    }
-    new_agent_repo(repos, last_chosen).map_or(NewAgentClick::NeedRepo, NewAgentClick::Create)
-}
-
 /// How many working copies a new agent's set is made of, as far as the app can tell: the
 /// repositories of `repos` with source control, at least 1 and at most [`MAX_SET_COPIES`].
 pub fn new_set_copies(repos: &[Repo]) -> usize {
@@ -477,157 +218,6 @@ pub fn new_set_copies(repos: &[Repo]) -> usize {
         .filter(|repo| !repo.is_plain())
         .count()
         .clamp(1, MAX_SET_COPIES)
-}
-
-/// The New intent screen's repository entries, in `order`'s order, `preselected` marked. Ids
-/// not in `repos` are skipped.
-pub fn repo_choices(repos: &[Repo], order: &[RepoId], preselected: RepoId) -> Vec<RepoChoiceVm> {
-    in_order(repos, order)
-        .map(|repo| RepoChoiceVm {
-            id: repo.id,
-            title: repo_title(&repo.path),
-            path: repo.path.display().to_string(),
-            preselected: repo.id == preselected,
-        })
-        .collect()
-}
-
-/// The repositories of `repos` that `order` names, in `order`'s order; ids not in `repos` are
-/// skipped.
-fn in_order<'a>(repos: &'a [Repo], order: &'a [RepoId]) -> impl Iterator<Item = &'a Repo> + 'a {
-    order
-        .iter()
-        .filter_map(|id| repos.iter().find(|repo| repo.id == *id))
-}
-
-/// The isolation New agent offers beside the runtime's default for a repository with source
-/// control: `Worktree` under a `container` default; `Container` when a container agent is open
-/// (`container_agent_open`) and the engine is not `unknown`. Any stored default but `Container`
-/// (`Worktree`, and `Folder` too) is the worktree side.
-pub fn isolation_offer(
-    defaults: Option<&AgentDefaults>,
-    engine: Option<&ContainerEngineStatus>,
-    container_agent_open: bool,
-) -> Option<Isolation> {
-    let stored = defaults.map_or(Isolation::Worktree, |d| d.isolation.default);
-    match stored {
-        Isolation::Container => Some(Isolation::Worktree),
-        // The engine is wanted here only while a container agent is open: a
-        // status held after that is stale, whatever state it holds.
-        _ => engine
-            .filter(|engine| container_agent_open && engine.state != EngineState::Unknown)
-            .map(|_| Isolation::Container),
-    }
-}
-
-/// The sandboxes New agent offers beside the default's own entry: none under a `container`
-/// default; each tool that is not the default and whose held status is `Ready` (a tool not
-/// checked since the daemon last started is `unknown`: the daemon checks only a tool that is
-/// wanted, and holds its answer in memory); and "without a sandbox" when the default has a
-/// tool. Defaults not yet loaded (`None`) read as no default sandbox and no `container`
-/// default, as `isolation_offer` reads them.
-pub fn sandbox_offer(
-    defaults: Option<&AgentDefaults>,
-    sandboxes: &[SandboxStatus],
-) -> Vec<SandboxChoice> {
-    let (isolation, default) = defaults.map_or((Isolation::Worktree, None), |d| {
-        (d.isolation.default, d.isolation.sandbox.default)
-    });
-    if isolation == Isolation::Container {
-        return Vec::new();
-    }
-    let ready = |kind: SandboxKind| {
-        sandboxes
-            .iter()
-            .any(|status| status.provider == kind && status.state == SandboxState::Ready)
-    };
-    let mut offer: Vec<SandboxChoice> = SandboxKind::ALL
-        .into_iter()
-        .filter(|kind| default != Some(*kind) && ready(*kind))
-        .map(choice_of)
-        .collect();
-    if default.is_some() {
-        offer.push(SandboxChoice::None);
-    }
-    offer
-}
-
-/// The choice that asks for `kind`.
-fn choice_of(kind: SandboxKind) -> SandboxChoice {
-    match kind {
-        SandboxKind::StrandsBox => SandboxChoice::StrandsBox,
-        SandboxKind::DockerSandboxes => SandboxChoice::DockerSandboxes,
-    }
-}
-
-/// The tool `choice` asks for; `None` for no sandbox.
-fn chosen_kind(choice: SandboxChoice) -> Option<SandboxKind> {
-    match choice {
-        SandboxChoice::StrandsBox => Some(SandboxKind::StrandsBox),
-        SandboxChoice::DockerSandboxes => Some(SandboxKind::DockerSandboxes),
-        SandboxChoice::None => None,
-    }
-}
-
-/// New agent's chooser's repository entries for a [`NewAgentPlan::Pick`], in its order, each
-/// repository with source control followed by its second entry when `offer` is `Some`.
-pub fn new_agent_entries(
-    repos: &[Repo],
-    order: &[RepoId],
-    offer: Option<Isolation>,
-) -> Vec<NewAgentEntryVm> {
-    new_agent_entries_with(repos, order, offer, &[])
-}
-
-/// [`new_agent_entries`], each repository's own entries followed by one for each of
-/// `sandboxes` ([`sandbox_offer`]): `<title> in <tool>`, or `<title> without a sandbox`,
-/// each sending the runtime's default isolation.
-pub fn new_agent_entries_with(
-    repos: &[Repo],
-    order: &[RepoId],
-    offer: Option<Isolation>,
-    sandboxes: &[SandboxChoice],
-) -> Vec<NewAgentEntryVm> {
-    let mut entries = Vec::new();
-    for repo in in_order(repos, order) {
-        let title = repo_title(&repo.path);
-        let path = repo.path.display().to_string();
-        let other = offer.filter(|_| repo.source_control.is_some());
-        entries.push(NewAgentEntryVm {
-            repo: repo.id,
-            title: title.clone(),
-            path: path.clone(),
-            isolation: None,
-            sandbox: None,
-        });
-        if let Some(isolation) = other {
-            let place = match isolation {
-                Isolation::Container => "a container",
-                _ => "a worktree",
-            };
-            entries.push(NewAgentEntryVm {
-                repo: repo.id,
-                title: format!("{title} in {place}"),
-                path: path.clone(),
-                isolation: Some(isolation),
-                sandbox: None,
-            });
-        }
-        for &sandbox in sandboxes {
-            let title = match chosen_kind(sandbox) {
-                Some(kind) => format!("{title} in {}", kind.label()),
-                None => format!("{title} without a sandbox"),
-            };
-            entries.push(NewAgentEntryVm {
-                repo: repo.id,
-                title,
-                path: path.clone(),
-                isolation: None,
-                sandbox: Some(sandbox),
-            });
-        }
-    }
-    entries
 }
 
 /// How long a create of a chat agent with no sandbox chosen (the runtime's default applies) is
@@ -748,7 +338,7 @@ pub fn close_description(agent: &Agent) -> &'static str {
 pub fn discard_title(name: Option<&str>) -> String {
     let name = name
         .filter(|name| !name.trim().is_empty())
-        .unwrap_or(UNNAMED);
+        .unwrap_or(UNNAMED_AGENT_TEXT);
     format!("Discard the work of {name}?")
 }
 
