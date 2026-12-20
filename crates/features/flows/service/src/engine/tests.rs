@@ -1,0 +1,789 @@
+//! The engine in memory: a [`Sim`] applies events to a run and keeps every
+//! action asked for, with no store, no lock and no runner.
+
+use chrono::{DateTime, Utc};
+use helmsmith_flow_spec::check::check_flow;
+use helmsmith_flow_spec::run::ExitKind;
+use helmsmith_protocol::flow::FlowNotRun;
+use helmsmith_protocol::flow_run::{RunState, StepState};
+use helmsmith_protocol::ids::FlowRunId;
+use serde_json::{json, Map, Value};
+
+use super::run::step_states;
+use super::testing::*;
+use super::*;
+
+struct Sim {
+    run: Run,
+    actions: Vec<Action>,
+    now: DateTime<Utc>,
+}
+
+fn ctx(now: DateTime<Utc>) -> Ctx {
+    Ctx {
+        now,
+        agents_at_once: 16,
+    }
+}
+
+impl Sim {
+    fn begin(flow: Value) -> Sim {
+        Sim::begin_with(flow, |_| {})
+    }
+
+    fn begin_with(flow: Value, change: impl FnOnce(&mut NewRun)) -> Sim {
+        let mut new = new_run(flow);
+        change(&mut new);
+        let now = t("2026-12-29T10:00:00Z");
+        let mut run = first_run(FlowRunId::new(), &new, now);
+        let actions = apply(&mut run, Event::Ready, &ctx(now));
+        Sim { run, actions, now }
+    }
+
+    fn exit(&mut self, step: &str, attempt: u32, exit: StepExit) -> Vec<Action> {
+        let actions = apply(
+            &mut self.run,
+            Event::Exit {
+                step: step.into(),
+                attempt,
+                event: StepEvent::Exited(exit),
+            },
+            &ctx(self.now),
+        );
+        self.actions.extend(actions.iter().cloned());
+        actions
+    }
+
+    /// Every start asked for: step, attempt, input and reason.
+    fn started(&self) -> Vec<(String, u32, String, StartReason)> {
+        self.actions
+            .iter()
+            .filter_map(|a| match a {
+                Action::Start(s) => Some((
+                    s.step.id.clone(),
+                    s.attempt,
+                    s.input.clone(),
+                    s.reason.clone(),
+                )),
+                Action::Stop { .. } => None,
+            })
+            .collect()
+    }
+
+    fn started_steps(&self) -> Vec<String> {
+        self.started().into_iter().map(|s| s.0).collect()
+    }
+
+    fn states(&self) -> Vec<(String, StepState, u32)> {
+        step_states(&self.run)
+    }
+
+    fn nodes(&self) -> &Map<String, Value> {
+        &self.run.state.nodes
+    }
+
+    fn row(&self, step: &str, attempt: u32) -> &crate::rows::runs::StepRow {
+        self.run.row_of(step, attempt).unwrap()
+    }
+}
+
+fn s(step: &str, state: StepState, attempt: u32) -> (String, StepState, u32) {
+    (step.into(), state, attempt)
+}
+
+#[test]
+fn the_trigger_is_done_at_the_start_and_its_output_reaches_the_first_step() {
+    let sim = Sim::begin(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]));
+    assert_eq!(
+        sim.states(),
+        [s("t", StepState::Done, 1), s("a", StepState::Running, 1)]
+    );
+    assert_eq!(
+        (sim.run.row.state, sim.run.row.executions),
+        (RunState::Running, 2)
+    );
+    let started = sim.started();
+    assert_eq!(
+        (started[0].0.as_str(), started[0].1, started[0].2.as_str()),
+        ("a", 1, "Do the thing.")
+    );
+    assert!(matches!(started[0].3, StartReason::First));
+    assert_eq!(sim.nodes()["t"], json!("Do the thing."));
+    assert_eq!(sim.row("a", 1).input_text.as_deref(), Some("Do the thing."));
+}
+
+#[test]
+fn every_sequence_edge_fires_and_a_true_conditional_suppresses_them() {
+    let fan = Sim::begin(flow(
+        vec![trigger("t"), agent("a"), agent("b")],
+        vec![seq("t", "a"), seq("t", "b")],
+    ));
+    assert_eq!(fan.started_steps(), ["a", "b"]);
+    let picked = Sim::begin(flow(
+        vec![trigger("t"), agent("a"), agent("b"), agent("c")],
+        vec![
+            cond(
+                "t",
+                "a",
+                cmp(
+                    path("$.input.intent.title"),
+                    "startsWith",
+                    lit(json!("Show")),
+                ),
+            ),
+            seq("t", "b"),
+            seq("t", "c"),
+        ],
+    ));
+    assert_eq!(picked.started_steps(), ["a"]);
+    assert_eq!(
+        picked.states()[2..],
+        [s("b", StepState::Waiting, 0), s("c", StepState::Waiting, 0)]
+    );
+}
+
+#[test]
+fn a_gate_s_reject_goes_back_while_its_attempts_last_then_fails_the_run() {
+    let a = with_output(agent("a"), json!({"kind": "json"}));
+    let mut sim = Sim::begin(flow(
+        vec![
+            trigger("t"),
+            a,
+            gate("g", &[(path("$.nodes.a.ok"), "review not ok")]),
+        ],
+        vec![
+            seq("t", "a"),
+            seq("a", "g"),
+            reject("g", "a", Some(2), None),
+        ],
+    ));
+    for attempt in 1..=2 {
+        sim.exit("a", attempt, ok("{\"ok\": false}"));
+    }
+    let started = sim.started();
+    assert_eq!(started.len(), 2);
+    let StartReason::SentBack { payload } = &started[1].3 else {
+        panic!("not sent back")
+    };
+    assert_eq!(
+        (payload.reason.as_str(), payload.attempt),
+        ("review not ok", 1.0)
+    );
+    assert_eq!(sim.run.row.state, RunState::Failed);
+    assert_eq!(
+        sim.run.row.failure.as_deref(),
+        Some("g turned the work down 2 times, the most the flow allows.")
+    );
+    // The routed reject's row is done with the reason; the last one failed.
+    assert_eq!(
+        (
+            sim.row("g", 1).state,
+            sim.row("g", 1).output_text.as_deref()
+        ),
+        (StepState::Done, Some("review not ok"))
+    );
+    let last = sim.row("g", 2);
+    assert_eq!(
+        (
+            last.state,
+            last.error_name.as_deref(),
+            last.error_message.as_deref()
+        ),
+        (StepState::Failed, None, Some("review not ok"))
+    );
+}
+
+#[test]
+fn a_reject_escalates_when_the_flow_says_so() {
+    let mut sim = Sim::begin(flow(
+        vec![
+            trigger("t"),
+            agent("a"),
+            gate("g", &[(lit(json!(false)), "no")]),
+            agent("fix"),
+        ],
+        vec![
+            seq("t", "a"),
+            seq("a", "g"),
+            reject(
+                "g",
+                "a",
+                Some(2),
+                Some(json!({"kind": "escalate", "to": "fix"})),
+            ),
+        ],
+    ));
+    sim.exit("a", 1, ok("one"));
+    sim.exit("a", 2, ok("two"));
+    assert_eq!(sim.started_steps(), ["a", "a", "fix"]);
+    assert_eq!(
+        (sim.run.row.state, sim.run.row.failure.as_deref()),
+        (RunState::Running, None)
+    );
+}
+
+#[test]
+fn a_reject_exit_without_a_reject_edge_falls_through_as_flow_spec_routes_it() {
+    let mut sim = Sim::begin(flow(
+        vec![
+            trigger("t"),
+            agent("a"),
+            gate("g", &[(lit(json!(false)), "not yet")]),
+            agent("b"),
+        ],
+        vec![seq("t", "a"), seq("a", "g"), seq("g", "b")],
+    ));
+    sim.exit("a", 1, ok("made"));
+    assert_eq!(sim.started_steps(), ["a", "b"]);
+    let last = sim.run.state.last_exit.clone().unwrap();
+    assert_eq!((last.node_id.as_str(), last.kind), ("g", ExitKind::Reject));
+    assert_eq!(
+        sim.run.state.rejection_payload.as_ref().unwrap().reason,
+        "not yet"
+    );
+}
+
+#[test]
+fn a_last_gate_that_rejects_ends_its_branch() {
+    let mut text_flow = flow(
+        vec![
+            trigger("t"),
+            agent("a"),
+            gate("g", &[(lit(json!(false)), "no")]),
+        ],
+        vec![seq("t", "a"), seq("a", "g")],
+    );
+    text_flow["output"] = json!({"kind": "agent-text"});
+    let mut sim = Sim::begin(text_flow);
+    sim.exit("a", 1, ok("made"));
+    assert_eq!(sim.run.row.state, RunState::Done);
+    assert_eq!(sim.run.row.output_json.as_deref(), Some("\"made\""));
+    assert!(sim.run.steps.iter().all(|r| r.state != StepState::Failed));
+}
+
+#[test]
+fn an_error_goes_to_the_edge_that_names_it_then_the_catch_all() {
+    let edges = || {
+        vec![
+            seq("t", "a"),
+            error_edge("a", "b", &["Timeout"]),
+            error_edge("a", "c", &[]),
+        ]
+    };
+    let nodes = || {
+        vec![
+            trigger("t"),
+            with_output(agent("a"), json!({"kind": "json"})),
+            agent("b"),
+            agent("c"),
+        ]
+    };
+    let mut named = Sim::begin(flow(nodes(), edges()));
+    named.exit("a", 1, err("Timeout"));
+    assert_eq!(named.started_steps(), ["a", "b"]);
+    let mut caught = Sim::begin(flow(nodes(), edges()));
+    caught.exit("a", 1, ok("not json"));
+    assert_eq!(caught.started_steps(), ["a", "c"]);
+    assert_eq!(
+        caught.row("a", 1).error_name.as_deref(),
+        Some("OutputParseError")
+    );
+}
+
+#[test]
+fn an_error_no_edge_takes_fails_the_run_and_holds_new_starts() {
+    let mut sim = Sim::begin(flow(
+        vec![trigger("t"), agent("a"), agent("b"), agent("c"), agent("d")],
+        vec![seq("t", "a"), seq("t", "b"), seq("b", "c"), seq("c", "d")],
+    ));
+    sim.exit("a", 1, err("Boom"));
+    assert_eq!(sim.run.row.state, RunState::Running);
+    let failure = "a ended with Boom, and the flow has no path for it.";
+    assert_eq!(sim.run.row.failure.as_deref(), Some(failure));
+    sim.exit("b", 1, ok("from b"));
+    assert_eq!(sim.started_steps(), ["a", "b"]);
+    assert_eq!(
+        sim.run
+            .book
+            .held
+            .iter()
+            .map(|h| (h.step.as_str(), h.input.as_str()))
+            .collect::<Vec<_>>(),
+        [("c", "from b")]
+    );
+    assert_eq!(sim.run.row.state, RunState::Failed);
+    assert_eq!(sim.run.row.failure.as_deref(), Some(failure));
+    assert_eq!(
+        sim.states()[3..],
+        [
+            s("c", StepState::Waiting, 0),
+            s("d", StepState::NotReached, 0)
+        ]
+    );
+}
+
+#[test]
+fn a_fallback_edge_fires_when_no_other_edge_does() {
+    let mut sim = Sim::begin(flow(
+        vec![trigger("t"), agent("a"), agent("b")],
+        vec![seq("t", "a"), fallback("a", "b")],
+    ));
+    sim.exit("a", 1, ok("made"));
+    assert_eq!(sim.started_steps(), ["a", "b"]);
+    assert_eq!(sim.started()[1].2, "made");
+}
+
+#[test]
+fn joins_count_success_exits_of_their_forward_sources() {
+    // After each source's exit (a, b, then c): whether `j` has started.
+    let table = [
+        (json!("all"), [false, false, true]),
+        (json!("any"), [true, true, true]),
+        (json!({"nOfM": 2}), [false, true, true]),
+        (json!({"nOfM": 5}), [false, false, true]),
+    ];
+    for (join, want) in table {
+        let mut sim = Sim::begin(flow(
+            vec![
+                trigger("t"),
+                agent("a"),
+                agent("b"),
+                agent("c"),
+                with(agent("j"), "joinStrategy", join.clone()),
+            ],
+            vec![
+                seq("t", "a"),
+                seq("t", "b"),
+                seq("t", "c"),
+                seq("a", "j"),
+                seq("b", "j"),
+                seq("c", "j"),
+            ],
+        ));
+        let mut got = Vec::new();
+        for source in ["a", "b", "c"] {
+            sim.exit(source, 1, ok(source));
+            got.push(sim.started_steps().contains(&"j".to_owned()));
+        }
+        assert_eq!(got, want, "{join}");
+        let joins = sim.started_steps().iter().filter(|s| *s == "j").count();
+        assert_eq!(joins, 1, "{join} starts once");
+    }
+}
+
+#[test]
+fn a_step_without_a_join_runs_once_per_arrival() {
+    let mut sim = Sim::begin(flow(
+        vec![trigger("t"), agent("a"), agent("b"), agent("c")],
+        vec![seq("t", "a"), seq("t", "b"), seq("a", "c"), seq("b", "c")],
+    ));
+    sim.exit("a", 1, ok("from a"));
+    assert_eq!(sim.started_steps(), ["a", "b", "c"]);
+    sim.exit("b", 1, ok("from b"));
+    assert_eq!(sim.started_steps(), ["a", "b", "c"]);
+    sim.exit("c", 1, ok("one"));
+    let started = sim.started();
+    assert_eq!((started[3].0.as_str(), started[3].1), ("c", 2));
+    assert!(matches!(started[3].3, StartReason::First));
+    assert_eq!(sim.run.row.executions, 5);
+}
+
+#[test]
+fn a_waiting_arrival_keeps_the_input_of_its_arrival() {
+    let mut sim = Sim::begin(flow(
+        vec![
+            trigger("t"),
+            agent("a"),
+            agent("b"),
+            agent("c"),
+            transform("x", lit(json!("later"))),
+        ],
+        vec![
+            seq("t", "a"),
+            seq("t", "b"),
+            seq("a", "c"),
+            seq("b", "c"),
+            seq("b", "x"),
+        ],
+    ));
+    sim.exit("a", 1, ok("from a"));
+    assert_eq!(sim.started()[2].2, "from a");
+    sim.exit("b", 1, ok("from b"));
+    assert_eq!(sim.run.state.output, "later");
+    sim.exit("c", 1, ok("c's own"));
+    let second = &sim.started()[3];
+    assert_eq!(
+        (second.0.as_str(), second.1, second.2.as_str()),
+        ("c", 2, "from b")
+    );
+    assert_eq!(sim.row("c", 2).input_text.as_deref(), Some("from b"));
+}
+
+#[test]
+fn json_output_is_parsed_and_checked_against_its_schema() {
+    let a = || {
+        with_output(
+            agent("a"),
+            json!({"kind": "json", "schema": {"type": "object", "required": ["ok"]}}),
+        )
+    };
+    let begin = || {
+        Sim::begin(flow(
+            vec![trigger("t"), a(), agent("b")],
+            vec![seq("t", "a"), seq("a", "b"), error_edge("a", "b", &[])],
+        ))
+    };
+    let mut not_json = begin();
+    not_json.exit("a", 1, ok("not json"));
+    let row = not_json.row("a", 1);
+    assert_eq!(row.error_name.as_deref(), Some("OutputParseError"));
+    assert!(
+        row.error_message
+            .as_deref()
+            .unwrap()
+            .starts_with("a's output is not JSON: "),
+        "{row:?}"
+    );
+    assert!(!not_json.nodes().contains_key("a"));
+    let mut breaks_schema = begin();
+    breaks_schema.exit("a", 1, ok("{}"));
+    let row = breaks_schema.row("a", 1);
+    assert_eq!(row.error_name.as_deref(), Some("OutputSchemaViolation"));
+    assert!(row
+        .error_message
+        .as_deref()
+        .unwrap()
+        .starts_with("a's output does not match its schema: "));
+    assert!(!breaks_schema.nodes().contains_key("a"));
+    let mut fits = begin();
+    fits.exit("a", 1, ok("{\"ok\": true}"));
+    assert_eq!(fits.nodes()["a"], json!({"ok": true}));
+    assert_eq!(
+        fits.row("a", 1).output_json.as_deref(),
+        Some("{\"ok\": true}")
+    );
+}
+
+#[test]
+fn a_transform_writes_its_value_and_an_undefined_one_as_text() {
+    let run = |expression: Value| {
+        Sim::begin(flow(
+            vec![trigger("t"), transform("x", expression), agent("a")],
+            vec![seq("t", "x"), seq("x", "a")],
+        ))
+    };
+    let object = run(path("$.input.intent"));
+    assert_eq!(
+        object.started()[0].2,
+        "{\"title\":\"Show applicants' hometowns\"}"
+    );
+    let undefined = run(path("$.missing"));
+    assert_eq!(undefined.started()[0].2, "undefined");
+    assert_eq!(undefined.nodes()["x"], json!("undefined"));
+}
+
+#[test]
+fn an_engine_step_s_row_keeps_its_preview_only() {
+    let long = "é".repeat(2_001);
+    let sim = Sim::begin(flow(
+        vec![trigger("t"), transform("x", lit(json!(long))), agent("a")],
+        vec![seq("t", "x"), seq("x", "a")],
+    ));
+    let row = sim.row("x", 1);
+    let kept = row.output_text.as_deref().unwrap();
+    assert_eq!((kept.chars().count(), kept.len()), (2_000, 4_000));
+    assert!(kept.chars().all(|c| c == 'é'));
+    assert_eq!(row.output_json, None);
+    assert_eq!(sim.nodes()["x"], json!(long));
+    let short = "b".repeat(1_999);
+    assert_eq!(preview(&short), short);
+}
+
+#[test]
+fn an_input_mapping_makes_the_step_s_input() {
+    let sim = Sim::begin(flow(
+        vec![
+            trigger("t"),
+            with(agent("a"), "input", path("$.input.intent.title")),
+            with(
+                agent("b"),
+                "input",
+                json!({"task": path("$.input.intent.title"), "review": path("$.nodes.t")}),
+            ),
+        ],
+        vec![seq("t", "a"), seq("t", "b")],
+    ));
+    let inputs: Vec<String> = sim.started().into_iter().map(|s| s.2).collect();
+    assert_eq!(
+        inputs,
+        [
+            "Show applicants' hometowns",
+            "{\"review\":\"Do the thing.\",\"task\":\"Show applicants' hometowns\"}"
+        ]
+    );
+}
+
+#[test]
+fn the_last_exit_applied_sets_the_output() {
+    let mut sim = Sim::begin(flow(
+        vec![trigger("t"), agent("a"), agent("b")],
+        vec![seq("t", "a"), seq("t", "b")],
+    ));
+    sim.exit("b", 1, ok("from b"));
+    sim.exit("a", 1, ok("from a"));
+    assert_eq!(sim.run.state.output, "from a");
+    assert_eq!(sim.run.row.output_json.as_deref(), Some("\"from a\""));
+}
+
+#[test]
+fn the_run_ends_done_with_its_output_contract() {
+    let ended = |output: Value, text: &str| {
+        let mut with_contract = flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]);
+        with_contract["output"] = output;
+        let mut sim = Sim::begin(with_contract);
+        sim.exit("a", 1, ok(text));
+        (
+            sim.run.row.state,
+            sim.run.row.output_json,
+            sim.run.row.failure,
+        )
+    };
+    assert_eq!(
+        ended(json!({"kind": "agent-text"}), "made"),
+        (RunState::Done, Some("\"made\"".to_owned()), None)
+    );
+    let structured =
+        json!({"kind": "structured", "schema": {"type": "object", "required": ["ok"]}});
+    assert_eq!(
+        ended(structured.clone(), "{\"ok\": true}"),
+        (RunState::Done, Some("{\"ok\":true}".to_owned()), None)
+    );
+    let (state, output, failure) = ended(structured, "not json");
+    assert_eq!((state, output), (RunState::Failed, None));
+    assert!(failure.unwrap().starts_with(
+        "The flow's output does not match its contract: flow declares output.kind \
+         'structured' but the terminal output is not valid JSON: "
+    ));
+}
+
+#[test]
+fn a_branch_ending_at_a_fail_terminal_fails_the_run_after_the_others() {
+    let mut sim = Sim::begin(flow(
+        vec![
+            trigger("t"),
+            agent("a"),
+            with(
+                transform("f", lit(json!("stop"))),
+                "terminal",
+                json!("fail"),
+            ),
+            agent("b"),
+        ],
+        vec![seq("t", "a"), seq("a", "f"), seq("t", "b")],
+    ));
+    sim.exit("a", 1, ok("made"));
+    assert_eq!(sim.run.row.state, RunState::Running);
+    assert_eq!(sim.row("b", 1).state, StepState::Running);
+    sim.exit("b", 1, ok("from b"));
+    assert_eq!(
+        (
+            sim.run.row.state,
+            sim.run.row.failure.as_deref(),
+            sim.run.row.output_json.as_deref()
+        ),
+        (
+            RunState::Failed,
+            Some("The flow ended at f, which ends the run as failed."),
+            None
+        )
+    );
+}
+
+#[test]
+fn steps_never_reached_are_not_reached_when_the_run_ends() {
+    let mut sim = Sim::begin(flow(
+        vec![trigger("t"), agent("a"), agent("b"), agent("c")],
+        vec![
+            seq("t", "a"),
+            cond("a", "b", lit(json!(false))),
+            seq("b", "c"),
+        ],
+    ));
+    sim.exit("a", 1, ok("made"));
+    assert_eq!(sim.run.row.state, RunState::Done);
+    assert_eq!(
+        sim.states(),
+        [
+            s("t", StepState::Done, 1),
+            s("a", StepState::Done, 1),
+            s("b", StepState::NotReached, 0),
+            s("c", StepState::NotReached, 0)
+        ]
+    );
+}
+
+#[test]
+fn a_js_expression_fails_the_run_with_its_code() {
+    let sim = Sim::begin(flow(
+        vec![trigger("t"), agent("a")],
+        vec![cond("t", "a", js("true"))],
+    ));
+    assert_eq!(
+        (sim.run.row.state, sim.run.row.failure.as_deref()),
+        (
+            RunState::Failed,
+            Some("The run stopped on an error in Helmsmith: expression_js.")
+        )
+    );
+    assert!(sim.started().is_empty());
+}
+
+#[test]
+fn an_exit_for_a_step_the_flow_lacks_changes_nothing() {
+    let mut sim = Sim::begin(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]));
+    let (row, steps, state) = (
+        sim.run.row.clone(),
+        sim.run.steps.clone(),
+        sim.run.state.clone(),
+    );
+    assert!(sim.exit("zz", 1, ok("made")).is_empty());
+    assert!(sim.exit("a", 9, ok("made")).is_empty());
+    assert_eq!(
+        (&sim.run.row, &sim.run.steps, &sim.run.state),
+        (&row, &steps, &state)
+    );
+}
+
+/// A runner that runs every step.
+struct RunsAll;
+
+#[async_trait::async_trait]
+impl StepRunner for RunsAll {
+    fn runs(&self, _step: &helmsmith_flow_spec::TaskStep) -> Result<(), NotBuilt> {
+        Ok(())
+    }
+    async fn start(&self, _start: StepStart) -> Result<(), Refused> {
+        Ok(())
+    }
+    async fn stop(&self, _run: FlowRunId, _step: &str, _attempt: u32) {}
+    async fn status(&self, _run: FlowRunId, _step: &str, _attempt: u32) -> AttemptStatus {
+        AttemptStatus::Running
+    }
+    async fn act(
+        &self,
+        _run: FlowRunId,
+        _step: &str,
+        _attempt: u32,
+        _action: StepAction,
+    ) -> Result<(), Refused> {
+        Ok(())
+    }
+}
+
+fn not_run(step: &str, message: &str) -> FlowNotRun {
+    FlowNotRun {
+        id: "not-built-yet".into(),
+        step: Some(step.into()),
+        message: message.into(),
+    }
+}
+
+#[test]
+fn not_built_lists_what_this_build_does_not_run() {
+    let approval =
+        json!({"approval": {"assigneeRole": "lead", "slaMs": 60000, "concurrency": "pessimistic"}});
+    let value = flow(
+        vec![
+            trigger("t"),
+            agent("a"),
+            publish("p"),
+            with(gate("g", &[(lit(json!(true)), "fine")]), "tags", approval),
+        ],
+        vec![seq("t", "a"), seq("a", "p"), seq("p", "g")],
+    );
+    let checked = check_flow(&value, "demo.flow.json").unwrap();
+    assert_eq!(
+        not_built(checked.flow(), &NotBuiltYet),
+        [
+            not_run("a", "Agent steps are not run by this Helmsmith yet."),
+            not_run("p", "Publish steps are not run by this Helmsmith yet."),
+            not_run("g", "Approvals are not run by this Helmsmith yet."),
+        ]
+    );
+    assert_eq!(
+        not_built(checked.flow(), &RunsAll),
+        [not_run("g", "Approvals are not run by this Helmsmith yet.")]
+    );
+}
+
+#[test]
+fn numbers_outside_their_range_are_refused_and_never_panic() {
+    let value = flow(
+        vec![
+            trigger("t"),
+            with_policy(agent("a"), json!({"timeout": 1e300})),
+            with_policy(agent("b"), json!({"retry": {"maxAttempts": 2.5}})),
+            with_policy(
+                agent("c"),
+                json!({"retry": {"maxAttempts": 2, "backoff": {"kind": "exponential", "baseMs": -5, "multiplier": 1e300}}}),
+            ),
+            gate("g", &[(lit(json!(true)), "fine")]),
+        ],
+        vec![
+            seq("t", "a"),
+            seq("a", "b"),
+            seq("b", "c"),
+            seq("c", "g"),
+            reject("g", "c", Some(1_000_000_000), None),
+        ],
+    );
+    let checked = check_flow(&value, "demo.flow.json").unwrap();
+    let lines = check_numbers(checked.flow());
+    let steps: Vec<Option<&str>> = lines.iter().map(|l| l.step.as_deref()).collect();
+    assert_eq!(
+        steps,
+        [Some("a"), Some("b"), Some("c"), Some("c"), Some("g")]
+    );
+    assert_eq!(
+        lines[0],
+        FlowNotRun {
+            id: "number-out-of-range".into(),
+            step: Some("a".into()),
+            message: "a's timeout must be a whole number from 1 to 2,592,000,000, not 1e+300."
+                .into()
+        }
+    );
+    assert_eq!(
+        lines[1].message,
+        "b's retry.maxAttempts must be a whole number from 1 to 1,000, not 2.5."
+    );
+    assert_eq!(
+        lines[2].message,
+        "c's backoff.baseMs must be a whole number from 0 to 2,592,000,000, not -5."
+    );
+    assert_eq!(
+        lines[3].message,
+        "c's backoff.multiplier must be a finite number from 1 to 100, not 1e+300."
+    );
+    assert_eq!(
+        lines[4].message,
+        "g's reject edge's maxAttempts must be a whole number from 1 to 1,000, not 1000000000."
+    );
+    let at_bounds = flow(
+        vec![
+            trigger("t"),
+            with_policy(
+                agent("a"),
+                json!({"timeout": 2_592_000_000_u64, "retry": {"maxAttempts": 1000,
+                    "backoff": {"kind": "exponential", "baseMs": 2_592_000_000_u64,
+                        "multiplier": 100, "maxMs": 2_592_000_000_u64}}}),
+            ),
+            with(agent("j"), "joinStrategy", json!({"nOfM": 1000})),
+        ],
+        vec![seq("t", "a"), seq("a", "j")],
+    );
+    let checked = check_flow(&at_bounds, "demo.flow.json").unwrap();
+    assert!(check_numbers(checked.flow()).is_empty());
+    let sim = Sim::begin(at_bounds);
+    assert_eq!(sim.started_steps(), ["a"]);
+}

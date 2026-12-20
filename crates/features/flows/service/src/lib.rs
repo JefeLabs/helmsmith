@@ -8,6 +8,9 @@
 
 mod assess;
 mod changes;
+// Nothing drives a run yet outside the engine's own tests.
+#[allow(dead_code)]
+pub mod engine;
 pub mod error;
 mod fetch;
 pub mod id;

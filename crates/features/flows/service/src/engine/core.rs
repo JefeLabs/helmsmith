@@ -1,0 +1,1005 @@
+//! The engine's work on one event: arrivals at steps (joins, side
+//! effects, inputs), their execution (the engine's own steps run at once,
+//! the runner's are asked for), exits recorded and routed, failures that
+//! hold new starts, and the run's end. Everything stored is measured as it
+//! is written (see [`super::size`]).
+
+use std::collections::VecDeque;
+
+use chrono::{DateTime, Utc};
+use helmsmith_flow_spec::expression::{eval_expression, JsNotRun};
+use helmsmith_flow_spec::js::js_stringify;
+use helmsmith_flow_spec::run::{ExitKind, FlowRunState, NodeExit};
+use helmsmith_flow_spec::{
+    Edge, Effect, Expression, JoinStrategy, StepConfig, StepKind, TaskStep, Terminal,
+};
+use helmsmith_protocol::flow_run::{RunState, StepState};
+use helmsmith_protocol::ids::FlowRunId;
+use serde_json::Value;
+
+use super::end::ending;
+use super::node_io::{self, Checked};
+use super::router::{self, Route};
+use super::run::{Arrival, Book, Run, StoredStateRef, STATE_VERSION};
+use super::size::{json_len, preview, row_texts, stored_size, TOO_LARGE};
+use super::steps::{self, with_state_value};
+use super::{
+    Action, Ctx, EngineError, Event, NewRun, StartReason, StepEvent, StepExit, StepStart,
+    MAX_EXECUTIONS, MAX_STORED_BYTES,
+};
+use crate::rows::runs::{NeedsYouRow, RunRow, StepRow};
+
+/// The sentence of a run that made its 200 executions.
+pub(crate) const TOO_MANY_STEPS: &str = "This run stopped after 200 steps.";
+
+/// Why the work of an event stopped short: an error inside the engine, or
+/// a failure of the run with its sentence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Halt {
+    Engine(EngineError),
+    Failure(String),
+}
+
+impl From<JsNotRun> for Halt {
+    fn from(_: JsNotRun) -> Self {
+        Halt::Engine(EngineError::ExpressionJs)
+    }
+}
+
+type Done = Result<(), Halt>;
+
+/// What a write adds to what is stored, and what it takes off.
+#[derive(Debug, Clone, Copy, Default)]
+struct Delta {
+    add: usize,
+    remove: usize,
+}
+
+impl std::ops::Add for Delta {
+    type Output = Delta;
+
+    fn add(self, other: Delta) -> Delta {
+        Delta {
+            add: self.add.saturating_add(other.add),
+            remove: self.remove.saturating_add(other.remove),
+        }
+    }
+}
+
+/// A member of the state written: its value, its key and 2 bytes added,
+/// the value it replaces taken off (never the key, so it can only
+/// overcount).
+fn member(key: usize, new: usize, old: usize) -> Delta {
+    Delta {
+        add: new.saturating_add(key).saturating_add(2),
+        remove: old,
+    }
+}
+
+/// A row written in place of `old` (none for a new row).
+fn row_delta(old: Option<&StepRow>, new: &StepRow) -> Delta {
+    Delta {
+        add: row_texts(new),
+        remove: old.map_or(0, row_texts),
+    }
+}
+
+/// The state's JSON, as `flow_run_state.state_json` holds it.
+pub(crate) fn state_json(state: &FlowRunState, book: &Book) -> String {
+    serde_json::to_string(&StoredStateRef {
+        v: STATE_VERSION,
+        flow: state,
+        book,
+    })
+    .unwrap_or_default()
+}
+
+/// The engine at work on one run.
+pub(super) struct Engine<'a> {
+    run: &'a mut Run,
+    now: DateTime<Utc>,
+    actions: Vec<Action>,
+    /// Whether anything of the run changed.
+    dirty: bool,
+    /// Arrivals routed and not yet looked at, in order.
+    pending: VecDeque<(String, StartReason)>,
+}
+
+impl<'a> Engine<'a> {
+    pub(super) fn new(run: &'a mut Run, ctx: &Ctx) -> Self {
+        Engine {
+            run,
+            now: ctx.now,
+            actions: Vec::new(),
+            dirty: false,
+            pending: VecDeque::new(),
+        }
+    }
+
+    pub(super) fn apply(mut self, event: Event) -> Vec<Action> {
+        self.run.changed.clear();
+        if self.run.ended() {
+            return Vec::new();
+        }
+        match event {
+            Event::Exit {
+                step,
+                attempt,
+                event,
+            } => {
+                if !self.run.is_live_attempt(&step, attempt) {
+                    return Vec::new();
+                }
+                let done = self.on_event(&step, attempt, event);
+                self.settle(done, &step);
+            }
+            Event::Refused {
+                step,
+                attempt,
+                message,
+            } => {
+                if !self.run.is_live_attempt(&step, attempt) {
+                    return Vec::new();
+                }
+                let exit = StepExit::Error {
+                    name: "StartRefused".to_owned(),
+                    message: Some(message),
+                };
+                let done = self.on_exit(&step, attempt, exit);
+                self.settle(done, &step);
+            }
+            Event::Ready => {}
+        }
+        self.drain();
+        self.finish();
+        self.actions
+    }
+
+    // ---- the run's rows and size
+
+    fn node(&self, id: &str) -> Result<TaskStep, Halt> {
+        self.run
+            .node(id)
+            .cloned()
+            .ok_or_else(|| Halt::Engine(EngineError::UnknownStep(id.to_owned())))
+    }
+
+    fn row(&self, step: &str, attempt: u32) -> Option<&StepRow> {
+        self.run.row_of(step, attempt)
+    }
+
+    /// A new attempt row of `step`, in `state`, with nothing else.
+    fn new_row(&self, step: &str, attempt: u32, state: StepState) -> StepRow {
+        StepRow {
+            run_id: self.run.row.id,
+            step_id: step.to_owned(),
+            attempt,
+            state,
+            intent_id: None,
+            agent_id: None,
+            error_name: None,
+            error_message: None,
+            output_text: None,
+            output_json: None,
+            started_at: None,
+            ended_at: None,
+            deadline_at: None,
+            retry_at: None,
+            needs_you: None,
+            note: None,
+            input_text: None,
+            stop_owed: false,
+            version: self.run.row.version,
+        }
+    }
+
+    /// `row` written in place of its attempt's row, or added.
+    fn put_row(&mut self, row: StepRow) {
+        self.run.changed.insert((row.step_id.clone(), row.attempt));
+        match self
+            .run
+            .steps
+            .iter_mut()
+            .find(|r| r.step_id == row.step_id && r.attempt == row.attempt)
+        {
+            Some(slot) => *slot = row,
+            None => self.run.steps.push(row),
+        }
+        self.dirty = true;
+    }
+
+    /// Takes `delta` into the running size, or fails when it would take
+    /// what is stored past its cap (nothing is written then).
+    fn grow(&mut self, delta: Delta) -> Done {
+        let next = self
+            .run
+            .stored_bytes
+            .saturating_add(delta.add)
+            .saturating_sub(delta.remove);
+        if delta.add > delta.remove && next > MAX_STORED_BYTES {
+            return Err(Halt::Failure(TOO_LARGE.to_owned()));
+        }
+        self.run.stored_bytes = next;
+        Ok(())
+    }
+
+    /// Takes `delta` into the running size whatever it comes to: for the
+    /// writes a failure itself makes.
+    fn force_grow(&mut self, delta: Delta) {
+        self.run.stored_bytes = self
+            .run
+            .stored_bytes
+            .saturating_add(delta.add)
+            .saturating_sub(delta.remove);
+    }
+
+    /// A counter of the book written: its key, its new number, its old.
+    fn counter(key: &str, old: Option<u32>, new: u32) -> Delta {
+        member(
+            json_len(key),
+            json_len(&new),
+            old.map_or(0, |o| json_len(&o)),
+        )
+    }
+
+    fn output_delta(&self, text: &str) -> Delta {
+        member(
+            json_len("output"),
+            json_len(text),
+            json_len(&self.run.state.output),
+        )
+    }
+
+    fn last_exit_delta(&self, exit: &NodeExit) -> Delta {
+        member(
+            json_len("lastExit"),
+            json_len(exit),
+            json_len(&self.run.state.last_exit),
+        )
+    }
+
+    fn node_delta(&self, id: &str, value: &Value) -> Delta {
+        member(
+            json_len(id),
+            json_len(value),
+            self.run.state.nodes.get(id).map_or(0, json_len),
+        )
+    }
+
+    fn completion_delta(&self, id: &str) -> Delta {
+        let old = self.run.book.completions.get(id).copied();
+        Self::counter(id, old, old.unwrap_or(0).saturating_add(1))
+    }
+
+    fn add_completion(&mut self, node: &TaskStep) {
+        let count = self
+            .run
+            .book
+            .completions
+            .entry(node.id.clone())
+            .or_insert(0);
+        *count = count.saturating_add(1);
+        if node.terminal == Some(Terminal::Fail) && self.run.book.terminal_failed.is_none() {
+            self.force_grow(member(0, json_len(&node.id), 4));
+            self.run.book.terminal_failed = Some(node.id.clone());
+        }
+        self.dirty = true;
+    }
+
+    fn success_exit(id: &str) -> NodeExit {
+        NodeExit {
+            node_id: id.to_owned(),
+            kind: ExitKind::Success,
+            error_name: None,
+            error_message: None,
+        }
+    }
+
+    // ---- events
+
+    fn on_event(&mut self, step: &str, attempt: u32, event: StepEvent) -> Done {
+        match event {
+            StepEvent::Exited(exit) => self.on_exit(step, attempt, exit),
+            StepEvent::NeedsYou { reason, message } => {
+                let Some(old) = self.row(step, attempt).cloned() else {
+                    return Ok(());
+                };
+                let mut row = old.clone();
+                row.state = StepState::NeedsYou;
+                row.needs_you = Some(NeedsYouRow {
+                    reason,
+                    message,
+                    since: self.now,
+                });
+                self.grow(row_delta(Some(&old), &row))?;
+                self.put_row(row);
+                Ok(())
+            }
+            StepEvent::Resumed => {
+                let Some(old) = self.row(step, attempt).cloned() else {
+                    return Ok(());
+                };
+                if old.state != StepState::NeedsYou {
+                    return Ok(());
+                }
+                let mut row = old;
+                row.state = StepState::Running;
+                row.needs_you = None;
+                self.put_row(row);
+                Ok(())
+            }
+        }
+    }
+
+    /// A runner step's attempt ended.
+    fn on_exit(&mut self, step: &str, attempt: u32, exit: StepExit) -> Done {
+        let node = self.node(step)?;
+        match exit {
+            StepExit::Success { output } => self.output_of(&node, attempt, output, false)?,
+            StepExit::Error { name, message } => self.error_of(&node, attempt, name, message)?,
+        }
+        self.route(&node)
+    }
+
+    /// A success exit's output, checked by the step's output contract and
+    /// recorded, or the error it is. The engine's own steps keep only the
+    /// preview in their row.
+    fn output_of(&mut self, node: &TaskStep, attempt: u32, text: String, own: bool) -> Done {
+        match node_io::check(node, &text) {
+            Checked::Ok { value, json } => {
+                self.record_success(node, attempt, text, value, json, own)
+            }
+            Checked::Err { name, message } => {
+                self.error_of(node, attempt, name.to_owned(), Some(message))
+            }
+        }
+    }
+
+    /// The attempt ended `failed`, with nothing of it written.
+    fn fail_row(&mut self, step: &str, attempt: u32) {
+        if let Some(mut row) = self.row(step, attempt).cloned() {
+            row.state = StepState::Failed;
+            row.ended_at = Some(self.now);
+            self.put_row(row);
+        }
+    }
+
+    fn record_success(
+        &mut self,
+        node: &TaskStep,
+        attempt: u32,
+        text: String,
+        value: Value,
+        json: bool,
+        own: bool,
+    ) -> Done {
+        let id = node.id.as_str();
+        let old = self.row(id, attempt).cloned();
+        let mut row = old
+            .clone()
+            .unwrap_or_else(|| self.new_row(id, attempt, StepState::Done));
+        row.state = StepState::Done;
+        row.ended_at = Some(self.now);
+        if own {
+            row.output_text = Some(preview(&text).to_owned());
+        } else if json {
+            row.output_json = Some(text.clone());
+        } else {
+            row.output_text = Some(text.clone());
+        }
+        let exit = Self::success_exit(id);
+        let delta = row_delta(old.as_ref(), &row)
+            + self.node_delta(id, &value)
+            + self.output_delta(&text)
+            + self.last_exit_delta(&exit)
+            + self.completion_delta(id);
+        if let Err(halt) = self.grow(delta) {
+            self.fail_row(id, attempt);
+            return Err(halt);
+        }
+        self.put_row(row);
+        self.run.state.nodes.insert(id.to_owned(), value);
+        self.run.state.output = text;
+        self.run.state.last_exit = Some(exit);
+        self.add_completion(node);
+        Ok(())
+    }
+
+    fn error_of(
+        &mut self,
+        node: &TaskStep,
+        attempt: u32,
+        name: String,
+        message: Option<String>,
+    ) -> Done {
+        let id = node.id.as_str();
+        let old = self.row(id, attempt).cloned();
+        let mut row = old
+            .clone()
+            .unwrap_or_else(|| self.new_row(id, attempt, StepState::Failed));
+        row.state = StepState::Failed;
+        row.ended_at = Some(self.now);
+        row.error_name = Some(name.clone());
+        row.error_message.clone_from(&message);
+        let exit = NodeExit {
+            node_id: id.to_owned(),
+            kind: ExitKind::Error,
+            error_name: Some(name),
+            error_message: message,
+        };
+        let delta = row_delta(old.as_ref(), &row) + self.last_exit_delta(&exit);
+        if let Err(halt) = self.grow(delta) {
+            self.fail_row(id, attempt);
+            return Err(halt);
+        }
+        self.put_row(row);
+        self.run.state.last_exit = Some(exit);
+        self.dirty = true;
+        Ok(())
+    }
+
+    // ---- routing
+
+    /// Routes the exit `$.lastExit` holds, of `node`.
+    fn route(&mut self, node: &TaskStep) -> Done {
+        let Some(exit) = self.run.state.last_exit.clone() else {
+            return Ok(());
+        };
+        let id = node.id.as_str();
+        let attempts = self.run.state.attempts.get(id).copied().unwrap_or(0.0);
+        let on_error = node.policy.as_ref().and_then(|p| p.on_error);
+        let Run { flow, state, .. } = &mut *self.run;
+        let mut holds = |condition: &Expression| {
+            with_state_value(state, |value| eval_expression(condition, value))
+        };
+        let route = router::route(id, &flow.edges, &exit, attempts, on_error, &mut holds)?;
+        match route {
+            Route::To(targets) => {
+                for to in targets {
+                    self.pending.push_back((to, StartReason::First));
+                }
+                Ok(())
+            }
+            Route::SentBack(to) => {
+                let payload = self.run.state.rejection_payload.clone();
+                let reason = match payload {
+                    Some(payload) => StartReason::SentBack { payload },
+                    None => StartReason::First,
+                };
+                self.pending.push_back((to, reason));
+                Ok(())
+            }
+            Route::Escalate(to) => {
+                self.pending.push_back((to, StartReason::First));
+                Ok(())
+            }
+            Route::End => Ok(()),
+            Route::RejectLimit => {
+                self.reject_past_limit(node);
+                // The counts are whole numbers.
+                let n = attempts.max(0.0) as u64;
+                Err(Halt::Failure(format!(
+                    "{id} turned the work down {n} times, the most the flow allows."
+                )))
+            }
+            Route::Unhandled => {
+                let name = exit.error_name.as_deref().unwrap_or("an error");
+                Err(Halt::Failure(format!(
+                    "{id} ended with {name}, and the flow has no path for it."
+                )))
+            }
+        }
+    }
+
+    /// A gate's last attempt, whose reject could not be routed: `failed`,
+    /// with the reason as its error message and no error name.
+    fn reject_past_limit(&mut self, node: &TaskStep) {
+        let Some(mut row) = self.run.last_attempt(&node.id).cloned() else {
+            return;
+        };
+        let reason = self
+            .run
+            .state
+            .rejection_payload
+            .as_ref()
+            .map(|p| p.reason.clone());
+        row.state = StepState::Failed;
+        row.output_text = None;
+        row.error_message = reason;
+        self.force_grow(row_delta(self.run.last_attempt(&node.id), &row));
+        self.put_row(row);
+    }
+
+    // ---- failure
+
+    fn settle(&mut self, done: Done, step: &str) {
+        if let Err(halt) = done {
+            self.halt(halt, step);
+        }
+    }
+
+    fn halt(&mut self, halt: Halt, step: &str) {
+        let sentence = match halt {
+            Halt::Engine(e) => e.failure(),
+            Halt::Failure(sentence) => sentence,
+        };
+        self.fail(step, sentence);
+    }
+
+    /// The run fails with `sentence` (the first failure's stays): nothing
+    /// new starts; what is ready, and each retry that waits, is held.
+    fn fail(&mut self, step: &str, sentence: String) {
+        if self.run.row.failure.is_none() {
+            self.run.row.failure = Some(sentence);
+            self.force_grow(member(json_len("failed_step"), json_len(step), 0));
+            self.run.book.failed_step = Some(step.to_owned());
+        }
+        while let Some(arrival) = self.run.book.ready.pop_front() {
+            self.run.book.held.push(arrival);
+        }
+        let waiting: Vec<StepRow> = self
+            .run
+            .steps
+            .iter()
+            .filter(|r| r.state == StepState::Waiting && r.retry_at.is_some())
+            .cloned()
+            .collect();
+        for mut row in waiting {
+            let after = self
+                .run
+                .row_of(&row.step_id, row.attempt.saturating_sub(1))
+                .and_then(|r| r.error_name.clone())
+                .unwrap_or_default();
+            let arrival = Arrival {
+                step: row.step_id.clone(),
+                input: String::new(),
+                reason: StartReason::Retry { after },
+                attempt: Some(row.attempt),
+            };
+            self.force_grow(Delta {
+                add: json_len(&arrival).saturating_add(1),
+                remove: 0,
+            });
+            self.run.book.held.push(arrival);
+            row.retry_at = None;
+            self.put_row(row);
+        }
+        self.dirty = true;
+    }
+
+    // ---- arrivals and execution
+
+    /// Looks at every arrival routed so far: joins, side effects, inputs.
+    fn take_pending(&mut self) {
+        while let Some((step, reason)) = self.pending.pop_front() {
+            let done = self.arrive(&step, reason);
+            self.settle(done, &step);
+        }
+    }
+
+    /// Runs what is ready, in order, until nothing more can start.
+    fn drain(&mut self) {
+        loop {
+            self.take_pending();
+            if self.run.row.failure.is_some() {
+                break;
+            }
+            let Some(at) = (0..self.run.book.ready.len()).find(|&i| self.can_start(i)) else {
+                break;
+            };
+            let Some(arrival) = self.run.book.ready.remove(at) else {
+                break;
+            };
+            self.force_grow(Delta {
+                add: 0,
+                remove: json_len(&arrival),
+            });
+            self.dirty = true;
+            let step = arrival.step.clone();
+            let done = self.execute(arrival);
+            self.settle(done, &step);
+        }
+    }
+
+    /// Whether the ready arrival `at` can start now.
+    fn can_start(&self, at: usize) -> bool {
+        let Some(arrival) = self.run.book.ready.get(at) else {
+            return false;
+        };
+        !self.busy(&arrival.step, arrival.attempt)
+    }
+
+    /// Whether an attempt of `step` other than `except` runs, waits on the
+    /// person, or waits to be tried again.
+    fn busy(&self, step: &str, except: Option<u32>) -> bool {
+        self.run.steps.iter().any(|r| {
+            r.step_id == step
+                && Some(r.attempt) != except
+                && (matches!(r.state, StepState::Running | StepState::NeedsYou)
+                    || (r.state == StepState::Waiting && r.retry_at.is_some()))
+        })
+    }
+
+    /// An arrival at `step`: its join, its side effect, its input, then
+    /// queued (or held while the run has failed).
+    fn arrive(&mut self, step: &str, reason: StartReason) -> Done {
+        let node = self.node(step)?;
+        if let Some(join) = node.join_strategy {
+            if self.run.book.joined.contains(step) || !self.join_met(step, join) {
+                return Ok(());
+            }
+            self.grow(Delta {
+                add: json_len(step).saturating_add(1),
+                remove: 0,
+            })?;
+            self.run.book.joined.insert(step.to_owned());
+            self.dirty = true;
+        }
+        if node.effect == Some(Effect::SideEffecting) {
+            if let Some(prior) = self.run.state.nodes.get(step).cloned() {
+                return self.reuse(&node, &prior);
+            }
+        }
+        let input = match &node.input {
+            Some(mapping) => {
+                with_state_value(&mut self.run.state, |value| steps::input(mapping, value))?
+            }
+            None => self.run.state.output.clone(),
+        };
+        self.queue(Arrival {
+            step: step.to_owned(),
+            input,
+            reason,
+            attempt: None,
+        })
+    }
+
+    /// Whether `step`'s join is met: `all`, `any` or `nOfM` (at most the
+    /// source count) of its forward sources have completed.
+    fn join_met(&self, step: &str, join: JoinStrategy) -> bool {
+        let mut sources: Vec<&str> = Vec::new();
+        for edge in &self.run.flow.edges {
+            if let Edge::Sequence { from, to } | Edge::Conditional { from, to, .. } = edge {
+                if to == step && !sources.contains(&from.as_str()) {
+                    sources.push(from);
+                }
+            }
+        }
+        let required = match join {
+            JoinStrategy::All => sources.len(),
+            JoinStrategy::Any => 1,
+            // The number is checked: a whole number from 1 to 1,000.
+            JoinStrategy::NOfM { n_of_m } => (n_of_m.max(0.0) as usize).min(sources.len()),
+        };
+        let arrived = sources
+            .iter()
+            .filter(|s| self.run.book.completions.get(**s).copied().unwrap_or(0) > 0)
+            .count();
+        arrived >= required
+    }
+
+    /// A side-effecting step that already succeeded: it is not run again;
+    /// its output is used again and routed, with no execution and no
+    /// completion.
+    fn reuse(&mut self, node: &TaskStep, prior: &Value) -> Done {
+        let text = match prior {
+            Value::String(s) => s.clone(),
+            other => js_stringify(Some(other)),
+        };
+        let exit = Self::success_exit(&node.id);
+        self.grow(self.output_delta(&text) + self.last_exit_delta(&exit))?;
+        self.run.state.output = text;
+        self.run.state.last_exit = Some(exit);
+        self.dirty = true;
+        self.route(node)
+    }
+
+    /// Queues an arrival, or holds it while the run has failed.
+    fn queue(&mut self, arrival: Arrival) -> Done {
+        self.grow(Delta {
+            add: json_len(&arrival).saturating_add(1),
+            remove: 0,
+        })?;
+        if self.run.row.failure.is_some() {
+            self.run.book.held.push(arrival);
+        } else {
+            self.run.book.ready.push_back(arrival);
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Holds an arrival that could not start.
+    fn hold(&mut self, arrival: Arrival) {
+        self.force_grow(Delta {
+            add: json_len(&arrival).saturating_add(1),
+            remove: 0,
+        });
+        self.run.book.held.push(arrival);
+        self.dirty = true;
+    }
+
+    /// One execution of an arrival's step: the engine's own steps run at
+    /// once, the runner's are asked for.
+    fn execute(&mut self, arrival: Arrival) -> Done {
+        if self.run.row.executions >= MAX_EXECUTIONS {
+            self.hold(arrival);
+            return Err(Halt::Failure(TOO_MANY_STEPS.to_owned()));
+        }
+        let node = self.node(&arrival.step)?;
+        let attempt = arrival.attempt.unwrap_or_else(|| {
+            self.run
+                .last_attempt(&node.id)
+                .map_or(1, |r| r.attempt.saturating_add(1))
+        });
+        let old_tries = self.run.book.tries.get(&node.id).copied();
+        let tries = match arrival.reason {
+            StartReason::Retry { .. } => old_tries.unwrap_or(0).saturating_add(1),
+            StartReason::First | StartReason::SentBack { .. } | StartReason::Again => 1,
+        };
+        self.grow(Self::counter(&node.id, old_tries, tries))?;
+        self.run.book.tries.insert(node.id.clone(), tries);
+        self.run.row.executions = self.run.row.executions.saturating_add(1);
+        self.dirty = true;
+        match &node.config {
+            StepConfig::Gate(gate) => self.run_gate(&node, attempt, &gate.assertions),
+            StepConfig::Transform(transform) => {
+                let expression = transform.expression.clone();
+                self.run_transform(&node, attempt, &expression)
+            }
+            StepConfig::Trigger(_) => self.run_gate(&node, attempt, &[]),
+            StepConfig::Agent(_)
+            | StepConfig::Tool(_)
+            | StepConfig::Script(_)
+            | StepConfig::Subflow(_)
+            | StepConfig::Publish(_) => self.start(&node, attempt, arrival),
+        }
+    }
+
+    /// A gate runs: it passes when every assertion holds, else it rejects.
+    fn run_gate(
+        &mut self,
+        node: &TaskStep,
+        attempt: u32,
+        assertions: &[helmsmith_flow_spec::Assertion],
+    ) -> Done {
+        let id = node.id.as_str();
+        let attempts = self.run.state.attempts.get(id).copied().unwrap_or(0.0);
+        let verdict = with_state_value(&mut self.run.state, |value| {
+            steps::gate(assertions, attempts, value)
+        })?;
+        let mut row = self.new_row(id, attempt, StepState::Done);
+        row.started_at = Some(self.now);
+        row.ended_at = Some(self.now);
+        match verdict {
+            None => {
+                let exit = Self::success_exit(id);
+                self.grow(self.last_exit_delta(&exit) + self.completion_delta(id))?;
+                self.put_row(row);
+                self.run.state.last_exit = Some(exit);
+                self.add_completion(node);
+            }
+            Some(payload) => {
+                row.output_text = Some(preview(&payload.reason).to_owned());
+                let exit = NodeExit {
+                    node_id: id.to_owned(),
+                    kind: ExitKind::Reject,
+                    error_name: None,
+                    error_message: None,
+                };
+                let delta = row_delta(None, &row)
+                    + self.last_exit_delta(&exit)
+                    + member(
+                        json_len(id),
+                        json_len(&payload.attempt),
+                        json_len(&attempts),
+                    )
+                    + member(
+                        json_len("rejectionPayload"),
+                        json_len(&payload),
+                        json_len(&self.run.state.rejection_payload),
+                    );
+                self.grow(delta)?;
+                self.put_row(row);
+                self.run
+                    .state
+                    .attempts
+                    .insert(id.to_owned(), payload.attempt);
+                self.run.state.rejection_payload = Some(payload);
+                self.run.state.last_exit = Some(exit);
+            }
+        }
+        self.route(node)
+    }
+
+    /// A transform runs: its expression's value is its output.
+    fn run_transform(&mut self, node: &TaskStep, attempt: u32, expression: &Expression) -> Done {
+        let text = with_state_value(&mut self.run.state, |value| {
+            steps::transform(expression, value)
+        })?;
+        let mut row = self.new_row(&node.id, attempt, StepState::Running);
+        row.started_at = Some(self.now);
+        self.put_row(row);
+        self.output_of(node, attempt, text, true)?;
+        self.route(node)
+    }
+
+    /// A runner's step starts: its attempt row `running`, with the input
+    /// it starts with, and the start asked for.
+    fn start(&mut self, node: &TaskStep, attempt: u32, arrival: Arrival) -> Done {
+        let id = node.id.as_str();
+        let old = self.row(id, attempt).cloned();
+        let input = match (&old, arrival.attempt) {
+            (Some(row), Some(_)) => row.input_text.clone().unwrap_or_default(),
+            _ => arrival.input,
+        };
+        let mut row = old
+            .clone()
+            .unwrap_or_else(|| self.new_row(id, attempt, StepState::Running));
+        row.state = StepState::Running;
+        row.started_at = Some(self.now);
+        row.retry_at = None;
+        row.note = None;
+        row.input_text = Some(input.clone());
+        self.grow(row_delta(old.as_ref(), &row))?;
+        self.put_row(row);
+        self.actions.push(Action::Start(Box::new(StepStart {
+            run_id: self.run.row.id,
+            intent_id: self.run.row.intent_id,
+            flow_id: self.run.row.flow_id.clone(),
+            step: node.clone(),
+            attempt,
+            input,
+            reason: arrival.reason,
+        })));
+        Ok(())
+    }
+
+    // ---- the run's end
+
+    /// Ends the run when nothing runs, nothing is ready and no retry waits;
+    /// else sets it `needs_you` or `running`. Then, when anything changed,
+    /// the run's version rises by one and every row written takes it.
+    fn finish(&mut self) {
+        if !self.run.ended() {
+            let retry_waits = self
+                .run
+                .steps
+                .iter()
+                .any(|r| r.state == StepState::Waiting && r.retry_at.is_some());
+            if !self.run.anything_live() && self.run.book.ready.is_empty() && !retry_waits {
+                let (state, failure, output) = ending(self.run);
+                self.run.row.state = state;
+                self.run.row.failure = failure;
+                self.run.row.output_json = output;
+                self.run.row.ended_at = Some(self.now);
+                self.dirty = true;
+            } else {
+                let needs_you = self
+                    .run
+                    .steps
+                    .iter()
+                    .any(|r| r.state == StepState::NeedsYou);
+                let state = if needs_you {
+                    RunState::NeedsYou
+                } else {
+                    RunState::Running
+                };
+                if self.run.row.state != state {
+                    self.run.row.state = state;
+                    self.dirty = true;
+                }
+            }
+        }
+        if self.dirty {
+            self.run.row.version = self.run.row.version.saturating_add(1);
+            let version = self.run.row.version;
+            for row in &mut self.run.steps {
+                if self
+                    .run
+                    .changed
+                    .contains(&(row.step_id.clone(), row.attempt))
+                {
+                    row.version = version;
+                }
+            }
+        }
+    }
+}
+
+/// The run's first rows: the trigger done, and its routes' arrivals
+/// queued. The run is at version 1, every row with it.
+pub(super) fn first_run(id: FlowRunId, new: &NewRun, now: DateTime<Utc>) -> Run {
+    let flow = new.flow.flow().clone();
+    let trigger = flow
+        .nodes
+        .iter()
+        .find(|n| n.kind() == StepKind::Trigger)
+        .cloned();
+    let mut state = FlowRunState::new(id.to_string(), new.input.clone());
+    let row = RunRow {
+        id,
+        intent_id: new.intent_id,
+        goal_id: new.goal_id.clone(),
+        flow_id: new.flow_id.clone(),
+        revision: new.revision.clone(),
+        flow_json: serde_json::to_string(&flow).unwrap_or_default(),
+        state: RunState::Running,
+        executions: 0,
+        started_at: now,
+        ended_at: None,
+        output_json: None,
+        failure: None,
+        version: 0,
+    };
+    let mut run = Run {
+        row,
+        flow,
+        steps: Vec::new(),
+        state: FlowRunState::new(id.to_string(), Value::Null),
+        book: Book::default(),
+        changed: Default::default(),
+        stored_bytes: 0,
+    };
+    let ctx = Ctx {
+        now,
+        agents_at_once: u32::MAX,
+    };
+    let Some(trigger) = trigger else {
+        run.state = state;
+        let mut engine = Engine::new(&mut run, &ctx);
+        engine.halt(Halt::Engine(EngineError::UnknownStep(String::new())), "");
+        engine.finish();
+        return run;
+    };
+    let output = new.trigger_output.clone();
+    state.output.clone_from(&output);
+    state
+        .nodes
+        .insert(trigger.id.clone(), Value::String(output.clone()));
+    state.last_exit = Some(Engine::success_exit(&trigger.id));
+    run.state = state;
+    run.book.completions.insert(trigger.id.clone(), 1);
+    run.book.tries.insert(trigger.id.clone(), 1);
+    run.row.executions = 1;
+    let mut trigger_row = StepRow {
+        run_id: id,
+        step_id: trigger.id.clone(),
+        attempt: 1,
+        state: StepState::Done,
+        intent_id: None,
+        agent_id: None,
+        error_name: None,
+        error_message: None,
+        output_text: Some(preview(&output).to_owned()),
+        output_json: None,
+        started_at: Some(now),
+        ended_at: Some(now),
+        deadline_at: None,
+        retry_at: None,
+        needs_you: None,
+        note: None,
+        input_text: None,
+        stop_owed: false,
+        version: 0,
+    };
+    trigger_row.version = 0;
+    run.steps.push(trigger_row);
+    run.stored_bytes = stored_size(&state_json(&run.state, &run.book), &run.steps);
+    let mut engine = Engine::new(&mut run, &ctx);
+    let done = engine.route(&trigger);
+    engine.settle(done, &trigger.id);
+    engine.take_pending();
+    engine.finish();
+    // The first write: version 1, every row written.
+    run.row.version = 1;
+    run.changed = run
+        .steps
+        .iter()
+        .map(|r| (r.step_id.clone(), r.attempt))
+        .collect();
+    for row in &mut run.steps {
+        row.version = 1;
+    }
+    run
+}
