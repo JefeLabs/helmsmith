@@ -4,16 +4,16 @@ use std::ops::Deref;
 use std::path::PathBuf;
 
 use chrono::{DateTime, TimeDelta, Utc};
+use helmsmith_intents_service::rows::intents::IntentRows;
+use helmsmith_kernel::store::{Store, StoreError};
 use helmsmith_plugin_protocol::{
     Filter, Item, Manifest, ResourceDecl, SortDecl, SortDir, SyncPage,
 };
-use helmsmith_protocol::plugin::ItemsPage;
-use helmsmith_server::intents::rows::intents::IntentRows;
-use helmsmith_server::plugins::rows::plugins::{
+use helmsmith_plugins_service::rows::plugins::{
     Applied, ItemsQuery, PluginConfig, PluginRows, SyncState,
 };
-use helmsmith_server::repositories::rows::repos::RepoRows;
-use helmsmith_server::store::{Store, StoreError};
+use helmsmith_protocol::plugin::ItemsPage;
+use helmsmith_repositories_service::rows::repos::RepoRows;
 use serde_json::{json, Value};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 use sqlx::{ConnectOptions, Connection};
@@ -27,7 +27,7 @@ fn time(s: &str) -> DateTime<Utc> {
 /// indexed.
 fn typed_manifest() -> Manifest {
     Manifest::parse(include_str!(
-        "../../contracts/plugin-protocol/tests/fixtures/typed.toml"
+        "../../../../contracts/plugin-protocol/tests/fixtures/typed.toml"
     ))
     .unwrap()
 }
@@ -1535,7 +1535,7 @@ async fn migrating_from_a_database_at_0002_keeps_existing_rows() {
             .create_if_missing(true)
             .foreign_keys(true);
         let pool = sqlx::SqlitePool::connect_with(opts).await.unwrap();
-        let mut m = sqlx::migrate!("../kernel/migrations");
+        let mut m = sqlx::migrate!("../../../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -3104,7 +3104,7 @@ async fn upgrading_pre_split_database_drops_legacy_cache_tables_and_keeps_durabl
             .create_if_missing(true)
             .foreign_keys(true);
         let pool = sqlx::SqlitePool::connect_with(opts).await.unwrap();
-        let mut m = sqlx::migrate!("../kernel/migrations");
+        let mut m = sqlx::migrate!("../../../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
