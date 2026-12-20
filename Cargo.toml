@@ -4,6 +4,7 @@
 # changes on the two sides merge without a conflict. Each block stays sorted.
 members = [
     # shared
+    "crates/contracts/flow-spec",
     "crates/contracts/plugin-protocol",
     "crates/contracts/plugin-sdk",
     "crates/contracts/providers",

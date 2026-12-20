@@ -906,6 +906,10 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
             "crates/providers/context/host/src/commands.rs",
             "crates/providers/context/host/src/commands.rs",
         ),
+        (
+            "platform/harness/flow-spec/schema/**",
+            "platform/harness/flow-spec/schema/flow-spec.schema.json",
+        ),
         ("plugins/*/plugin.toml", "plugins/github/plugin.toml"),
         ("plugins/**/*.svg", "plugins/github/icons/issues.svg"),
         ("web/src/generated/wire.ts", "web/src/generated/wire.ts"),

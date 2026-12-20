@@ -31,6 +31,7 @@ extra-edges = [
     ["affected", "affected"],
     ["contractgen", "contractgen"],
     ["fake-ssh", "helmsmith-client"],
+    ["helmsmith-flow-spec", "helmsmith-flow-spec"],
     ["helmsmith-plugin-fixture-wasm", "helmsmith-plugin-host"],
     ["helmsmith-plugin-fixture-wasm", "helmsmith-plugins-tool"],
     ["helmsmith-plugin-fixture-wasm", "helmsmith-runtime"],
@@ -63,6 +64,7 @@ extra-edges = [
 "design/tokens/**" = ["helmsmith-protocol", "helmsmith-theme", "themegen"]
 "docs/*.md" = ["helmsmith-app"]
 "docs/plugins.md" = ["helmsmith-plugin-protocol"]
+"platform/harness/flow-spec/schema/**" = ["helmsmith-flow-spec"]
 "plugins/**/*.rs" = ["contractgen"]
 "plugins/**/*.svg" = ["helmsmith-plugin-host"]
 "plugins/**/Cargo.toml" = ["contractgen"]
