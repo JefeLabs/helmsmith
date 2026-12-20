@@ -240,3 +240,47 @@ where
         outcome.intent.clone().map(Action::IntentUpserted)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::link::test_support::{
+        connected_link as link_and_actions, stand_in, Answer, NO_ROUTE,
+    };
+
+    /// An idea intent's "Open pull request" and "Create implementation
+    /// intent": the daemon's answer, the intent, reaches the model as
+    /// `IntentUpserted` too, as every intent command's does.
+    #[tokio::test]
+    async fn an_idea_s_intent_commands_send_their_answer_as_an_upsert() {
+        const ID: &str = "4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13";
+        const INTENT: &str = r#"{"id": "4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13",
+            "repo_id": "2b7e9c41-5d3a-4f68-8a1c-7e4b0d9f2c35", "slug": "t", "state": "draft",
+            "phase": {"kind": "questions"}, "seed": {"source": "text", "text": "s"},
+            "content": {"title": "T", "kind": "task", "current_behavior": "", "questions": [],
+                "preconditions": [], "criteria": [], "stories": [], "depends_on": []},
+            "agent_id": null, "created_at": "2026-11-24T09:00:00Z",
+            "updated_at": "2026-11-24T09:00:00Z", "queued_at": null, "sent_at": null,
+            "resolved_at": null, "last_start_error": null, "program": null}"#;
+        let (client, _closed, server) = stand_in(|method, path| match (method, path) {
+            ("POST", "/v1/intents/4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13/pull-request")
+            | ("POST", "/v1/intents/4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13/implementation") => {
+                Answer::Now(200, INTENT)
+            }
+            _ => Answer::Now(404, NO_ROUTE),
+        })
+        .await;
+        let (link, mut rx) = link_and_actions(client);
+        let id: IntentId = ID.parse().unwrap();
+
+        let opened = FeedbackLinkCommands::open_pull_request(&link, id, true)
+            .await
+            .expect("the daemon's answer to the pull request");
+        assert_eq!(rx.try_recv().ok(), Some(Action::IntentUpserted(opened)));
+        let made = FeedbackLinkCommands::create_implementation_intent(&link, id, true)
+            .await
+            .expect("the daemon's answer to the implementation intent");
+        assert_eq!(rx.try_recv().ok(), Some(Action::IntentUpserted(made)));
+        server.abort();
+    }
+}
