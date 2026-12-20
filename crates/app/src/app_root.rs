@@ -120,7 +120,7 @@ use crate::persistence::PersistenceWorker;
 use crate::registry::{Registry, ShellParts};
 use crate::remote_runner::RemoteRunner;
 use crate::shell::{ActualTextSize, LargerText, Shell, ShellOptions, SmallerText, TabHostFactory};
-use crate::shell_state::{ConnectionEvent, MakeStates, PushIsolation, ShellServices};
+use crate::shell_state::{ConnectionEvent, Given, MakeStates, PushIsolation, ShellServices};
 use crate::tabs::PlaceholderHost;
 use crate::view_models::StatusMessage;
 use crate::workspace_vm::{
@@ -168,6 +168,12 @@ pub struct Features {
     /// What each feature's link reads besides what the connect needs, given
     /// to a shell's link whose config has none.
     pub connect_reads: fn() -> ConnectReads,
+    /// What the features give the shell of the runtime whose folder on this
+    /// computer is the one passed (feedback's draft store, in that folder).
+    pub given: fn(&Path) -> Given,
+    /// What the app itself adds to a shell's `Given`, and a test never
+    /// does: the screen capturer and the system's file dialog.
+    pub with_platform: fn(&mut Given),
 }
 
 impl Features {
@@ -184,6 +190,8 @@ impl Features {
         start_page: |_, _| panic!("a root was made with no start page"),
         workspace_card: |_, _, _, _, _| panic!("a root was made with no Workspace card"),
         connect_reads: ConnectReads::default,
+        given: |_| Given::default(),
+        with_platform: |_| {},
     };
 }
 

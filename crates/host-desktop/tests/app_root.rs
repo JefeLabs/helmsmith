@@ -259,7 +259,13 @@ fn missing_daemon_shells(home: &Path) -> ShellFactory {
         ssh_program: home.join("bin").join("no-ssh"),
     };
     Box::new(move |workspace, runtime, folder| {
-        let mut options = shell_options(&app, workspace, runtime, folder);
+        let mut options = shell_options(
+            &app,
+            helmsmith_desktop_app::FEATURES,
+            workspace,
+            runtime,
+            folder,
+        );
         let link = options.link.as_mut().expect("a Workspace has a link");
         // One failed start, then a long wait: the test never sees a retry.
         link.backoff_min = Duration::from_secs(3600);
@@ -6033,7 +6039,13 @@ fn reopening_a_stopped_workspace_drops_its_old_link_first(cx: &mut TestAppContex
                 .get()
                 .map(|port| std::net::TcpListener::bind(("127.0.0.1", port)).is_ok());
             seen.borrow_mut().push((alive(&built), free));
-            let mut options = shell_options(&app, workspace, runtime, folder);
+            let mut options = shell_options(
+                &app,
+                helmsmith_desktop_app::FEATURES,
+                workspace,
+                runtime,
+                folder,
+            );
             let link = options.link.as_ref().expect("a link");
             let DaemonPlace::Remote { remote, .. } = &link.daemon else {
                 panic!("not a remote link: {:?}", link.daemon);
@@ -6211,7 +6223,13 @@ fn ssh_entries_this_version_cannot_read_are_kept_and_never_reach_ssh(cx: &mut Te
         Place::ThisComputer => offline(workspace, runtime, folder),
         Place::Ssh(_) => ShellOptions {
             system_appearance: Some(FakeAppearance::new(Appearance::Dark)),
-            ..shell_options(&app, workspace, runtime, folder)
+            ..shell_options(
+                &app,
+                helmsmith_desktop_app::FEATURES,
+                workspace,
+                runtime,
+                folder,
+            )
         },
     });
     let (tab_host, _, _) = recording_engine();

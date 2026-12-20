@@ -55,7 +55,6 @@ use gpui_kit::{
     px, size, App, AppContext as _, Bounds, DisplayId, QuitMode, TitlebarOptions, WindowBounds,
     WindowOptions,
 };
-use helmsmith_capture::XcapCapturer;
 use helmsmith_center_host::CenterTabHost;
 use helmsmith_runtime_ssh::{BundleRoots, FindBundle, Remote, SshRemote};
 
@@ -64,14 +63,11 @@ use crate::app_root::Features;
 use crate::app_root::{AppRoot, AppRootOptions, RemoteOptions, ShellFactory};
 use crate::app_state::AppStateStore;
 use crate::assets::AppAssets;
-use crate::feedback::draft::DraftStore;
-use crate::feedback::state::{native_file_picker, FeedbackOptions};
 use crate::layout_store::{restored_window_bounds, LayoutStore, MIN_WINDOW_SIZE};
 use crate::link::LinkConfig;
 use crate::persistence::PersistenceWorker;
 use crate::settings::AppSettingsStore;
 use crate::shell::{ShellOptions, TabHostFactory};
-use crate::shell_state::Given;
 use crate::tabs::{page_origin_from, PAGE_ORIGIN_ENV};
 use crate::workspace_vm::runtime_in_sentence;
 use crate::workspaces::{Place, Runtime, SshRuntime, Workspace};
@@ -124,6 +120,7 @@ pub struct AppConfig {
 /// several Workspaces.
 pub fn shell_options(
     app: &AppConfig,
+    features: Features,
     workspace: &Workspace,
     runtime: &Runtime,
     folder: &Path,
@@ -149,10 +146,7 @@ pub fn shell_options(
             &workspace.id,
             &runtime.id,
         )),
-        given: Given::default().with(FeedbackOptions {
-            store: Some(DraftStore::new(folder)),
-            ..Default::default()
-        }),
+        given: (features.given)(folder),
         ..Default::default()
     }
 }
@@ -319,18 +313,11 @@ fn open_main_window(
     let options = main_window_options(Some(window_bounds), display_id);
     let remote = remote_options(&app, daemons_dir_env);
     let shells: ShellFactory = Box::new(move |workspace, runtime, folder| {
-        let mut options = shell_options(&app, workspace, runtime, folder);
+        let mut options = shell_options(&app, features, workspace, runtime, folder);
         options.page_origin = Some(page_origin.clone());
         // The only place the real capturer and the system's file dialog are
         // made: tests bring fakes.
-        if let Some(feedback) = options.given.get::<FeedbackOptions>() {
-            let feedback = FeedbackOptions {
-                capturer: Some(Arc::new(XcapCapturer::new())),
-                picker: Some(native_file_picker()),
-                ..feedback.clone()
-            };
-            options.given.set(feedback);
-        }
+        (features.with_platform)(&mut options.given);
         // Also the only place the operating system's notifications are made.
         options.notifier = Some(Rc::new(crate::notifier::PlatformNotifier));
         options

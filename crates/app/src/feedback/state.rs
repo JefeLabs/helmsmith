@@ -167,7 +167,8 @@ pub type FilePicker =
 /// Runs the callback at the start of the next frame (research B3). The default is `window.on_next_frame`.
 pub type FrameHop = Rc<dyn Fn(&mut Window, Box<dyn FnOnce(&mut Window, &mut App)>)>;
 
-/// The system's open-file dialog: files only, several, prompt "Add" (research B5). Used only by lib.rs.
+/// The system's open-file dialog: files only, several, prompt "Add" (research B5). Used only by
+/// [`with_platform`](super::with_platform).
 ///
 /// Crate-private, so no test can open the dialog: tests pass their own
 /// [`FilePicker`]. The dialog has no type filter; [`Feedback::add_files`]

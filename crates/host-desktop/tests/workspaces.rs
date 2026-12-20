@@ -215,6 +215,7 @@ fn a_new_home_names_the_built_in_workspace_main_and_an_old_one_keeps_its_name() 
     );
     let _options = shell_options(
         &app_config(&home),
+        helmsmith_desktop_app::FEATURES,
         &opened,
         opened.first_usable().unwrap(),
         &workspace_folder(&home, &opened.id),
@@ -574,7 +575,13 @@ fn a_workspace_keeps_its_daemon_and_its_app_files_in_its_folder() {
         Runtime::first_of(&studio_id, Place::ThisComputer),
     );
     let folder = workspace_folder(&home, &studio.id);
-    let options = shell_options(&app, &studio, studio.first_usable().unwrap(), &folder);
+    let options = shell_options(
+        &app,
+        helmsmith_desktop_app::FEATURES,
+        &studio,
+        studio.first_usable().unwrap(),
+        &folder,
+    );
     let link = options.link.as_ref().unwrap();
     assert_eq!(link.home(), Some(folder.as_path()));
     let DaemonPlace::Local { daemon_bin, .. } = &link.daemon else {
@@ -615,6 +622,7 @@ fn local_keeps_every_path_the_app_used_before_there_were_several() {
     let local = Workspace::local();
     let options = shell_options(
         &app,
+        helmsmith_desktop_app::FEATURES,
         &local,
         local.first_usable().unwrap(),
         &workspace_folder(&home, &WorkspaceId::local()),
@@ -1222,7 +1230,13 @@ fn a_workspace_whose_runtime_is_another_machine_gets_a_remote_link_and_keeps_its
         Runtime::first_of(&far, Place::Ssh(ssh.clone())),
     );
     let folder = workspace_folder(&home, &workspace.id);
-    let options = shell_options(&app, &workspace, workspace.first_usable().unwrap(), &folder);
+    let options = shell_options(
+        &app,
+        helmsmith_desktop_app::FEATURES,
+        &workspace,
+        workspace.first_usable().unwrap(),
+        &folder,
+    );
     let link = options.link.as_ref().expect("a link");
     assert_eq!(link.home(), None, "no daemon home on this computer");
     assert_eq!(link.version, "0.1.0");
@@ -1495,7 +1509,13 @@ async fn the_token_and_the_fingerprint_are_never_in_the_list() {
     assert_eq!(save_for_switch(&store, &list, None), None);
     let workspace = list.workspace(&id).unwrap().clone();
     let folder = workspace_folder(&home, &id);
-    let options = shell_options(&app, &workspace, workspace.first_usable().unwrap(), &folder);
+    let options = shell_options(
+        &app,
+        helmsmith_desktop_app::FEATURES,
+        &workspace,
+        workspace.first_usable().unwrap(),
+        &folder,
+    );
     let link = options
         .link
         .expect("a link")
