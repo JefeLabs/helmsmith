@@ -37,6 +37,7 @@ use helmsmith_center_host::{
     CenterTabHost, ExternalUrl, HostCall, HostError, PageBoot, PixelRect, RecordingHost, TabId,
     TabKind, TabSpec,
 };
+use helmsmith_desktop_app::accessors::AgentsOf;
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::daemon::DaemonToken;
 use helmsmith_protocol::event::{Event, EventKind};
@@ -1118,4 +1119,36 @@ fn a_close_after_a_move_shows_the_tab_before_in_its_group(cx: &mut TestAppContex
         h.state.read_with(cx, |state, _| state.model().active_tab()),
         Some(mercury.id)
     );
+}
+
+/// A reconnect to a new daemon re-opens the tabs with new ids, and the
+/// banner it shows and takes away moves the center: the agents' state is
+/// told of none of it. Its watchers that follow the tabs do not run on a
+/// reconnect or a resize.
+#[gpui_kit::test]
+fn a_reconnect_and_a_resize_tell_the_agents_state_nothing(cx: &mut TestAppContext) {
+    let mercury = agent("Mercury");
+    let h = open(cx, connected(vec![mercury.clone()]));
+    dispatch(cx, &h, Action::OpenTab(mercury.id));
+    let (old_id, old_rect) = (last_opened_id(&h, &mercury), center_rect(cx, &h));
+    let agents = h.shell.read_with(cx, |shell, _| shell.services().agents());
+    let told = Rc::new(std::cell::Cell::new(0_u32));
+    let _told = {
+        let told = told.clone();
+        cx.update(|cx| cx.observe(&agents, move |_, _| told.set(told.get() + 1)))
+    };
+
+    h.set_conn(None);
+    dispatch(cx, &h, Action::ConnectionChanged(Connection::Reconnecting));
+    let lost_rect = center_rect(cx, &h);
+    h.set_conn(Some((NEW_PORT, NEW_TOKEN)));
+    dispatch(cx, &h, Action::ConnectionChanged(Connection::Connected));
+
+    assert_ne!(
+        last_opened_id(&h, &mercury),
+        old_id,
+        "the tab was re-opened"
+    );
+    assert_ne!(lost_rect, old_rect, "the banner moved the center");
+    assert_eq!(told.get(), 0, "the agents' state was told");
 }

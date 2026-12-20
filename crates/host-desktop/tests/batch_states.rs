@@ -344,3 +344,19 @@ fn a_batch_of_the_agents_alone_tells_the_agents_state(cx: &mut TestAppContext) {
         "an agent renamed"
     );
 }
+
+/// An open of the tab already active changes nothing the tabs hold, but is
+/// told as a change, as today: the agents' state, which decides the tabs,
+/// and the facade (the shell's tabs hold a copy that did not change).
+#[gpui_kit::test]
+fn an_open_of_the_active_tab_is_told_as_a_change(cx: &mut TestAppContext) {
+    let ada = agent("Ada");
+    let state = open(cx, &[&ada], true);
+    let s = services(cx, &state);
+    batch(cx, &s, vec![Action::OpenTab(ada.id)]);
+    assert_eq!(
+        told_by(cx, &state, vec![Action::OpenTab(ada.id)]),
+        ["agents", "facade"],
+        "the active tab opened again"
+    );
+}
