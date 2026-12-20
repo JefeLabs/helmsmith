@@ -1,9 +1,10 @@
 //! What the app's features provide a shell, as the composition root wires
 //! them: every feature state's accessor and every command accessor
 //! resolves, on the connection and on the test facade, and the isolation
-//! push, the record selection, the record fields' choices and the tool
-//! views' parts are provided; a closed shell lets go of the states the parts
-//! store and the shell's tabs hold, and of the tool views' parts.
+//! push, the record selection, the record fields' choices, the tool views'
+//! parts and the Record panel's parts are provided; a closed shell lets go
+//! of the states the parts store and the shell's tabs hold, and of the
+//! views' parts.
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import
 //! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
@@ -41,6 +42,7 @@ use helmsmith_app::model::ShellModel;
 use helmsmith_app::shell_state::domains::RecordSelection;
 use helmsmith_app::shell_state::PushIsolation;
 use helmsmith_app::views::input_form::RecordChoices;
+use helmsmith_app::views::record_pane::parts::RecordPaneParts;
 use helmsmith_app::views::tool_view::parts::ToolViewParts;
 use helmsmith_desktop_app::accessors::{
     AgentsOf, ChatsOf, HostsOf, IntentsOf, PluginsOf, SecretsOf, SignInsOf,
@@ -144,6 +146,10 @@ fn every_state_the_shell_is_made_with_is_provided(cx: &mut TestAppContext) {
         services.part::<Rc<ToolViewParts>>().is_some(),
         "the tool views' parts are provided"
     );
+    assert!(
+        services.part::<Rc<RecordPaneParts>>().is_some(),
+        "the Record panel's parts are provided"
+    );
 }
 
 #[gpui_kit::test]
@@ -196,11 +202,16 @@ fn a_closed_shell_lets_go_of_its_parts_and_its_tabs(cx: &mut TestAppContext) {
             services.plugins().downgrade(),
         )
     });
-    let tool_view_parts = shell.read_with(cx, |shell, _| {
-        shell
-            .services()
-            .part::<Rc<ToolViewParts>>()
-            .map(|parts| Rc::downgrade(&parts))
+    let (tool_view_parts, record_pane_parts) = shell.read_with(cx, |shell, _| {
+        let services = shell.services();
+        (
+            services
+                .part::<Rc<ToolViewParts>>()
+                .map(|parts| Rc::downgrade(&parts)),
+            services
+                .part::<Rc<RecordPaneParts>>()
+                .map(|parts| Rc::downgrade(&parts)),
+        )
     });
     drop(shell);
 
@@ -217,5 +228,9 @@ fn a_closed_shell_lets_go_of_its_parts_and_its_tabs(cx: &mut TestAppContext) {
     assert!(
         tool_view_parts.is_some_and(|parts| parts.upgrade().is_none()),
         "the tool views' parts are kept"
+    );
+    assert!(
+        record_pane_parts.is_some_and(|parts| parts.upgrade().is_none()),
+        "the Record panel's parts are kept"
     );
 }

@@ -19,6 +19,7 @@ use crate::shell::Shell;
 use crate::tool_icons::IconCache;
 use crate::tools_vm::{placement, Placement};
 use crate::views::input_form::RecordChoices;
+use crate::views::record_pane::parts::RecordPaneParts;
 use crate::views::tool_view::parts::ToolViewParts;
 
 use super::domains::{ChromeState, RecordSelection, RightDockReads, SharedHooks};
@@ -424,7 +425,8 @@ impl RightDockReads for PluginsRightReads {
 
 /// Makes the plugins' state of a shell's state, wires it to the chrome (and
 /// the test facade) and provides it, with what other features add to the
-/// tool views ([`ToolViewParts`]).
+/// tool views ([`ToolViewParts`]) and to the Record panel
+/// ([`RecordPaneParts`]).
 pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
     let plugins = cx.new(|_| PluginsState::new(parts.hooks().clone()));
     plugins.update(cx, |plugins, cx| {
@@ -435,5 +437,6 @@ pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
     let choices: Rc<dyn RecordChoices> = Rc::new(ToolsRecordChoices);
     parts.parts().provide(choices);
     parts.parts().provide(Rc::new(ToolViewParts::default()));
+    parts.parts().provide(Rc::new(RecordPaneParts::default()));
     parts.parts().provide(plugins);
 }

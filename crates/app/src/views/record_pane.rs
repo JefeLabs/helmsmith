@@ -119,6 +119,7 @@
 mod actions;
 mod clone;
 mod links;
+pub mod parts;
 mod plugin_actions;
 
 pub use self::clone::{
@@ -241,14 +242,15 @@ fn opens_a_link(event: &ClickEvent) -> bool {
 
 /// A record by what makes it the same record.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct RecordKey {
+pub struct RecordKey {
     plugin: String,
     resource: String,
     id: String,
 }
 
 impl RecordKey {
-    fn of(record: &SelectedRecord) -> Self {
+    /// The key of `record`.
+    pub fn of(record: &SelectedRecord) -> Self {
         Self {
             plugin: record.plugin_id.clone(),
             resource: record.resource.clone(),

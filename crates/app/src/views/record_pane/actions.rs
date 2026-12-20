@@ -57,6 +57,9 @@ pub(super) enum Command {
     CreateIntent,
     StartAgent,
     Clone,
+    /// A part's command ([`super::parts::RecordPaneHost::run`]), by the
+    /// part's name.
+    Part(&'static str),
 }
 
 /// A start the selected record offers: the record, and its repository and
