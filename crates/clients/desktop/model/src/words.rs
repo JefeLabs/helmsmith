@@ -94,9 +94,9 @@ pub fn repo_error_text(error: &LinkError) -> String {
 
 /// Our sentence for a daemon error code an add, a switch of source control
 /// or a choice of the meta repository can answer with. The codes and the
-/// messages they replace are the daemon's (`crates/server/src/api.rs`,
-/// `service.rs`, `git.rs`, `store.rs`); the daemon's own sentence is never
-/// shown for these:
+/// messages they replace are the daemon's (its repository routes and
+/// service, and the kernel's git and store); the daemon's own sentence is
+/// never shown for these:
 ///
 /// | code | daemon message, or what it answers |
 /// |---|---|
