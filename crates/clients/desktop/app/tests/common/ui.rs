@@ -360,7 +360,7 @@ const BUILD_BOX_ID: &str = "0d3f8a52-9a4e-4f1b-8c2d-5e6f7a8b9c0e";
 pub fn studio_of_two() -> (WorkspaceList, WorkspaceId, RuntimeId, RuntimeId) {
     let home = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch app home: {e}"));
     let build_box = json!({"id": BUILD_BOX_ID, "name": "build box", "kind": "ssh",
-        "destination": "build@box.example", "port": null, "home": "~/.smithagents",
+        "destination": "build@box.example", "port": null, "home": "~/.helmsmith/runtime",
         "data_path": "auto", "https_port": 7443, "https_listen": "0.0.0.0",
         "https_address": null});
     let file = json!({"version": 1, "last_opened": null, "workspaces": [

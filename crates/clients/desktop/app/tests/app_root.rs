@@ -5489,7 +5489,7 @@ fn a_new_workspace_whose_runtime_is_another_machine_is_saved_then_opened(cx: &mu
     );
     assert_eq!(label(cx, window, DESTINATION_HELP_ID), DESTINATION_HELP);
     assert_eq!(field(cx, window, SSH_PORT_INPUT_ID).0, "");
-    assert_eq!(field(cx, window, HOME_INPUT_ID).0, "~/.smithagents");
+    assert_eq!(field(cx, window, HOME_INPUT_ID).0, "~/.helmsmith/runtime");
     assert_eq!(label(cx, window, HOME_HELP_ID), HOME_HELP);
     assert_eq!(chosen(cx, window, CONNECTION_ID), HTTPS_CHOICE);
     assert_eq!(label(cx, window, HTTPS_HELP_ID), HTTPS_HELP);
@@ -5539,7 +5539,7 @@ fn a_new_workspace_whose_runtime_is_another_machine_is_saved_then_opened(cx: &mu
         json["workspaces"][1],
         json!({"id": id.as_str(), "name": "build box",
             "runtime": {"kind": "ssh", "destination": "dev@build.example", "port": null,
-                        "home": "~/.smithagents", "data_path": "auto", "https_port": 7443,
+                        "home": "~/.helmsmith/runtime", "data_path": "auto", "https_port": 7443,
                         "https_listen": "0.0.0.0", "https_address": null}})
     );
     assert_eq!(json["last_opened"], id.as_str());

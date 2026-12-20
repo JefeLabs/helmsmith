@@ -50,7 +50,7 @@ const COPY_LEFT: &str = "Nothing was stopped or replaced on build box. A part of
 const NOT_KNOWN: &str = "What runs on build box now is not known. Check the machine, on this \
                          runtime's row, says what is there.";
 
-/// dev@build.example's defaults: ~/.smithagents, HTTPS on port 7443 at
+/// dev@build.example's defaults: ~/.helmsmith/runtime, HTTPS on port 7443 at
 /// 0.0.0.0.
 fn ssh() -> SshRuntime {
     SshRuntime::new(Destination::parse("dev@build.example").unwrap())
@@ -397,7 +397,7 @@ const LISTENS: &str = " The daemon listens on port 7443 on every address there a
 const KEEPS_RUNNING: &str = " The daemon keeps running after this app quits.";
 /// A Reinstall's text where the last check found no daemon there: it
 /// always copies, so it replaces any program file there.
-const REINSTALL_NOTHING_RUNS: &str = "Helmsmith puts its daemon in ~/.smithagents on \
+const REINSTALL_NOTHING_RUNS: &str = "Helmsmith puts its daemon in ~/.helmsmith/runtime on \
                                       dev@build.example, in place of any that is there, and \
                                       starts it there.";
 
@@ -420,7 +420,7 @@ fn the_questions_read_as_the_designs_and_the_rulings_say() {
         confirm_texts(InstallKind::Install, "build box", &ssh, &none),
         (
             "Install the daemon on build box?".into(),
-            "Helmsmith puts its daemon in ~/.smithagents on dev@build.example, unless this \
+            "Helmsmith puts its daemon in ~/.helmsmith/runtime on dev@build.example, unless this \
              app's is there already, and starts it there. The daemon listens on port 7443 on \
              every address there and keeps running after this app quits."
                 .into(),
@@ -456,7 +456,7 @@ fn the_questions_read_as_the_designs_and_the_rulings_say() {
     forward.data_path = DataPathChoice::PortForward;
     assert_eq!(
         confirm_texts(InstallKind::Install, "build box", &forward, &none).1,
-        "Helmsmith puts its daemon in ~/.smithagents on dev@build.example, unless this app's is \
+        "Helmsmith puts its daemon in ~/.helmsmith/runtime on dev@build.example, unless this app's is \
          there already, and starts it there. The daemon keeps running after this app quits."
     );
     assert_eq!(
@@ -472,7 +472,7 @@ fn the_questions_read_as_the_designs_and_the_rulings_say() {
     at.https_port = 9443;
     assert_eq!(
         confirm_texts(InstallKind::Install, "build box", &at, &none).1,
-        "Helmsmith puts its daemon in ~/.smithagents on dev@build.example, unless this app's is \
+        "Helmsmith puts its daemon in ~/.helmsmith/runtime on dev@build.example, unless this app's is \
          there already, and starts it there. The daemon listens on port 9443 at 192.0.2.10 there \
          and keeps running after this app quits."
     );
@@ -600,7 +600,8 @@ fn the_questions_read_as_the_designs_and_the_rulings_say() {
 fn no_question_says_less_than_the_run_can_do() {
     let mut forward = ssh();
     forward.data_path = DataPathChoice::PortForward;
-    let install = "Helmsmith puts its daemon in ~/.smithagents on dev@build.example, unless this \
+    let install =
+        "Helmsmith puts its daemon in ~/.helmsmith/runtime on dev@build.example, unless this \
                    app's is there already, and starts it there.";
     let replaced = "The daemon there stops while it is replaced. Agents working on build box are \
                     cut off mid-turn and show as dead until they get their next message.";
@@ -689,7 +690,7 @@ fn no_question_says_less_than_the_run_can_do() {
                             } else {
                                 assert!(
                                     rest.contains(
-                                        "puts its daemon in ~/.smithagents on dev@build.example"
+                                        "puts its daemon in ~/.helmsmith/runtime on dev@build.example"
                                     ),
                                     "{what}"
                                 );

@@ -29,8 +29,10 @@ plugins = "run -p helmsmith-plugins-tool --"
 # one, and the app run with `cargo run` says `guarded` for each tool until
 # the variable is `0`.
 # HELMSMITH_NO_REAL_HOME, set here too, keeps every program cargo runs from
-# opening the default home (`~/.smithagents`): such a daemon or app starts
-# only with `--home` or `SMITHAGENTS_HOME`, and stops with a sentence naming
+# opening a default home (`~/.helmsmith/runtime`, or an old `~/.smithagents`
+# not yet moved): such a daemon or app starts
+# only with `--home` or `HELMSMITH_RUNTIME_HOME` (or the old `SMITHAGENTS_HOME`),
+# and stops with a sentence naming
 # this variable otherwise. It is never set to `0` for a feature branch.
 # The guards' names from before the rename (`SMITHAGENTS_NO_*`) are not
 # read: an old name still set in a shell, even to `0`, leaves the guard on.

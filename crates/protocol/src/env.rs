@@ -74,6 +74,13 @@ pub fn secret_variable(plugin: &str, key: &str) -> (String, String) {
     )
 }
 
+/// The daemon's home, set by a person or a script: the runtime's home,
+/// read alone and never derived from `HELMSMITH_HOME`, which belongs to other
+/// tools.
+pub const RUNTIME_HOME: &str = "HELMSMITH_RUNTIME_HOME";
+/// [`RUNTIME_HOME`]'s name before the rename; still read when it is unset.
+pub const OLD_HOME: &str = "SMITHAGENTS_HOME";
+
 /// The app's log level (`error` to `trace`).
 pub const LOG: &str = "HELMSMITH_LOG";
 /// [`LOG`]'s name before the rename; still read.

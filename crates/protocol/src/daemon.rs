@@ -323,48 +323,147 @@ impl fmt::Display for HomeRefused {
         write!(
             f,
             "this build may not open the default home; start it with --home or \
-             SMITHAGENTS_HOME ({NO_REAL_HOME} is set)"
+             {} ({NO_REAL_HOME} is set)",
+            crate::env::RUNTIME_HOME
         )
     }
 }
 
 impl std::error::Error for HomeRefused {}
 
-/// The Helmsmith home (the daemon's state root) from the environment:
-/// `SMITHAGENTS_HOME` when set and non-empty, else `~/.smithagents`. The one
+/// The home's folder under the user's home before the rename. It is kept as
+/// the home until it is moved.
+pub const OLD_HOME_FOLDER: &str = ".smithagents";
+/// The folder under the user's home that holds the new home. It also holds
+/// other tools' files: the daemon keeps only [`RUNTIME_FOLDER`] there.
+pub const HELMSMITH_FOLDER: &str = ".helmsmith";
+/// The new home's folder inside [`HELMSMITH_FOLDER`].
+pub const RUNTIME_FOLDER: &str = "runtime";
+/// The marker a move writes into an old home: it was moved, so it is no
+/// longer a home.
+pub const MOVED_TO: &str = "moved-to";
+/// The marker a move writes into a new home: where it came from.
+pub const MOVED_FROM: &str = "moved-from";
+
+/// What the home is resolved from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HomeInputs {
+    /// `HELMSMITH_RUNTIME_HOME` or `--home`, when set and not empty.
+    pub given: Option<OsString>,
+    /// `SMITHAGENTS_HOME`, when set and not empty: read when `given` is not.
+    pub old_given: Option<OsString>,
+    /// The user's home folder, when known.
+    pub user_home: Option<PathBuf>,
+    /// [`NO_REAL_HOME`] is on: neither default home is opened.
+    pub no_real_home: bool,
+}
+
+impl HomeInputs {
+    /// Whether the home comes from the old variable: the caller logs its name
+    /// once ([`crate::env::old_name_read`]), never its value.
+    #[must_use]
+    pub fn reads_the_old_variable(&self) -> bool {
+        self.given.is_none() && self.old_given.is_some()
+    }
+}
+
+/// Where a resolved home came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomeKind {
+    /// Given by `--home` or a variable.
+    Given,
+    /// The new default, `~/.helmsmith/runtime`.
+    New,
+    /// The old default, `~/.smithagents`, not yet moved.
+    OldNotMoved,
+}
+
+/// A resolved home.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Home {
+    pub path: PathBuf,
+    pub kind: HomeKind,
+}
+
+/// The home from `inputs`, `exists` telling which folders and markers are
+/// there. The rule is keyed on the markers, never on a folder merely
+/// existing:
+/// - `given` wins, then `old_given`;
+/// - with `no_real_home`, both defaults are refused, and nothing is looked at;
+/// - an old home (`~/.smithagents`) with no [`MOVED_TO`] is the home, whether
+///   or not the new one exists;
+/// - otherwise the new home (`~/.helmsmith/runtime`), made if missing.
+///
+/// A copy a move is still making (`runtime.moving-<time>`) is never a
+/// candidate. A relative path stands for the user's home when it is not
+/// known.
+///
+/// # Errors
+///
+/// [`HomeRefused`] when the home would be a default one and `no_real_home`
+/// is set.
+pub fn resolve_home(
+    inputs: &HomeInputs,
+    exists: &dyn Fn(&Path) -> bool,
+) -> Result<Home, HomeRefused> {
+    if let Some(dir) = inputs.given.as_ref().or(inputs.old_given.as_ref()) {
+        return Ok(Home {
+            path: PathBuf::from(dir),
+            kind: HomeKind::Given,
+        });
+    }
+    if inputs.no_real_home {
+        return Err(HomeRefused);
+    }
+    let user = inputs.user_home.clone().unwrap_or_default();
+    let old = user.join(OLD_HOME_FOLDER);
+    if exists(&old) && !exists(&old.join(MOVED_TO)) {
+        return Ok(Home {
+            path: old,
+            kind: HomeKind::OldNotMoved,
+        });
+    }
+    Ok(Home {
+        path: user.join(HELMSMITH_FOLDER).join(RUNTIME_FOLDER),
+        kind: HomeKind::New,
+    })
+}
+
+/// The resolver's inputs from `var`, an environment read by name, and the
+/// user's home: [`crate::env::RUNTIME_HOME`], then
+/// [`crate::env::OLD_HOME`], each empty value counted as unset, and the
+/// guard [`NO_REAL_HOME`]. `HELMSMITH_HOME` is never read: it is other
+/// tools' variable.
+pub fn home_inputs_from(
+    var: &dyn Fn(&str) -> Option<OsString>,
+    user_home: Option<PathBuf>,
+) -> HomeInputs {
+    let set = |name: &str| var(name).filter(|value| !value.is_empty());
+    HomeInputs {
+        given: set(crate::env::RUNTIME_HOME),
+        old_given: set(crate::env::OLD_HOME),
+        user_home,
+        no_real_home: crate::env::guard_is_on(
+            crate::env::guard_value(NO_REAL_HOME, var).as_deref(),
+        ),
+    }
+}
+
+/// [`home_inputs_from`] this process's environment and the user's home.
+pub fn home_inputs_from_env() -> HomeInputs {
+    home_inputs_from(&|name| std::env::var_os(name), std::env::home_dir())
+}
+
+/// The home (the daemon's state root) from this process's environment and
+/// what is on disk: [`resolve_home`] of [`home_inputs_from_env`]. The one
 /// rule shared by the daemon and its clients.
 ///
 /// # Errors
 ///
-/// [`HomeRefused`] when the home would be the default one and
+/// [`HomeRefused`] when the home would be a default one and
 /// [`NO_REAL_HOME`] is `1`.
-pub fn home_from_env() -> Result<PathBuf, HomeRefused> {
-    let no_real_home = crate::env::guard_is_on(crate::env::read_guard(NO_REAL_HOME).as_deref());
-    resolve_home(
-        std::env::var_os("SMITHAGENTS_HOME"),
-        std::env::home_dir(),
-        no_real_home,
-    )
-}
-
-/// [`home_from_env`] with its inputs given: `override_home` when non-empty,
-/// else `user_home/.smithagents` (a relative `.smithagents` when no user home
-/// is known).
-///
-/// # Errors
-///
-/// [`HomeRefused`] when `override_home` is unset or empty and
-/// `no_real_home` is true: the default home is never opened then.
-pub fn resolve_home(
-    override_home: Option<OsString>,
-    user_home: Option<PathBuf>,
-    no_real_home: bool,
-) -> Result<PathBuf, HomeRefused> {
-    match override_home {
-        Some(dir) if !dir.is_empty() => Ok(PathBuf::from(dir)),
-        _ if no_real_home => Err(HomeRefused),
-        _ => Ok(user_home.unwrap_or_default().join(".smithagents")),
-    }
+pub fn home_from_env() -> Result<Home, HomeRefused> {
+    resolve_home(&home_inputs_from_env(), &|path| path.exists())
 }
 
 /// Location of the daemon lockfile: `<home>/run/daemon.json`.
@@ -782,63 +881,183 @@ mod tests {
         assert!(!pretty.contains("s3cr3t-t0ken-value"), "{pretty}");
     }
 
+    /// The resolver's inputs with only the user's home and the guard off.
+    fn defaults(user: &str) -> HomeInputs {
+        HomeInputs {
+            given: None,
+            old_given: None,
+            user_home: Some(PathBuf::from(user)),
+            no_real_home: false,
+        }
+    }
+
+    /// An `exists` that answers true for exactly `paths`.
+    fn only(paths: &[&str]) -> impl Fn(&Path) -> bool {
+        let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+        move |path: &Path| paths.iter().any(|p| p == path)
+    }
+
+    fn home(path: &str, kind: HomeKind) -> Result<Home, HomeRefused> {
+        Ok(Home {
+            path: PathBuf::from(path),
+            kind,
+        })
+    }
+
     #[test]
-    fn home_resolution() {
-        let user = Some(PathBuf::from("/users/me"));
+    fn an_old_home_with_no_new_one_is_used_as_it_is() {
         assert_eq!(
-            resolve_home(None, user.clone(), false),
-            Ok(PathBuf::from("/users/me/.smithagents"))
-        );
-        assert_eq!(
-            resolve_home(Some("".into()), user.clone(), false),
-            Ok(PathBuf::from("/users/me/.smithagents")),
-            "an empty override is ignored"
-        );
-        assert_eq!(
-            resolve_home(Some("/state".into()), user, false),
-            Ok(PathBuf::from("/state"))
-        );
-        assert_eq!(
-            resolve_home(None, None, false),
-            Ok(PathBuf::from(".smithagents"))
+            resolve_home(&defaults("/u"), &only(&["/u/.smithagents"])),
+            home("/u/.smithagents", HomeKind::OldNotMoved)
         );
     }
 
     #[test]
-    fn the_default_home_is_refused_when_no_real_home_is_set() {
+    fn an_old_home_wins_over_a_new_folder_when_it_holds_no_marker() {
         assert_eq!(
-            resolve_home(None, Some("/u".into()), true),
-            Err(HomeRefused)
+            resolve_home(
+                &defaults("/u"),
+                &only(&["/u/.smithagents", "/u/.helmsmith/runtime"])
+            ),
+            home("/u/.smithagents", HomeKind::OldNotMoved)
         );
-        // An empty override is no override: still the default home.
+    }
+
+    #[test]
+    fn a_moved_old_home_is_not_used() {
         assert_eq!(
-            resolve_home(Some("".into()), Some("/u".into()), true),
-            Err(HomeRefused)
+            resolve_home(
+                &defaults("/u"),
+                &only(&[
+                    "/u/.smithagents",
+                    "/u/.smithagents/moved-to",
+                    "/u/.helmsmith/runtime"
+                ])
+            ),
+            home("/u/.helmsmith/runtime", HomeKind::New)
         );
-        assert_eq!(resolve_home(None, None, true), Err(HomeRefused));
+    }
+
+    #[test]
+    fn a_staging_copy_is_never_a_home() {
+        assert_eq!(
+            resolve_home(
+                &defaults("/u"),
+                &only(&[
+                    "/u/.smithagents",
+                    "/u/.helmsmith/runtime.moving-20261218T000000Z"
+                ])
+            ),
+            home("/u/.smithagents", HomeKind::OldNotMoved)
+        );
+    }
+
+    #[test]
+    fn with_no_old_home_the_new_one_is_used() {
+        assert_eq!(
+            resolve_home(&defaults("/u"), &only(&[])),
+            home("/u/.helmsmith/runtime", HomeKind::New)
+        );
+        assert_eq!(
+            resolve_home(&defaults("/u"), &only(&["/u/.helmsmith/runtime"])),
+            home("/u/.helmsmith/runtime", HomeKind::New)
+        );
+        // No user home known: the same rule, relative.
+        let nobody = HomeInputs {
+            user_home: None,
+            ..defaults("/u")
+        };
+        assert_eq!(
+            resolve_home(&nobody, &only(&[])),
+            home(".helmsmith/runtime", HomeKind::New)
+        );
+    }
+
+    #[test]
+    fn a_given_home_wins_then_the_old_variable() {
+        let both = HomeInputs {
+            given: Some("/given".into()),
+            old_given: Some("/old-given".into()),
+            ..defaults("/u")
+        };
+        let everything = only(&["/u/.smithagents"]);
+        assert_eq!(
+            resolve_home(&both, &everything),
+            home("/given", HomeKind::Given)
+        );
+        let old = HomeInputs {
+            given: None,
+            ..both.clone()
+        };
+        assert_eq!(
+            resolve_home(&old, &everything),
+            home("/old-given", HomeKind::Given)
+        );
+        // Given either way, the guard does not refuse it.
+        let guarded = HomeInputs {
+            no_real_home: true,
+            ..old
+        };
+        assert_eq!(
+            resolve_home(&guarded, &everything),
+            home("/old-given", HomeKind::Given)
+        );
+    }
+
+    #[test]
+    fn helmsmith_home_is_never_read() {
+        let inputs = home_inputs_from(
+            &|k| (k == "HELMSMITH_HOME").then(|| "/t".into()),
+            Some("/u".into()),
+        );
+        assert_eq!(inputs.given, None);
+        assert_eq!(inputs.old_given, None);
+        assert!(!inputs.no_real_home);
+    }
+
+    #[test]
+    fn the_inputs_are_read_by_name_and_an_empty_value_is_unset() {
+        let vars = |k: &str| match k {
+            "HELMSMITH_RUNTIME_HOME" => Some("/new".into()),
+            "SMITHAGENTS_HOME" => Some("/old".into()),
+            "HELMSMITH_NO_REAL_HOME" => Some("1".into()),
+            _ => None,
+        };
+        let inputs = home_inputs_from(&vars, Some("/u".into()));
+        assert_eq!(inputs.given, Some("/new".into()));
+        assert_eq!(inputs.old_given, Some("/old".into()));
+        assert_eq!(inputs.user_home, Some(PathBuf::from("/u")));
+        assert!(inputs.no_real_home);
+        let empty = home_inputs_from(&|_| Some("".into()), None);
+        assert_eq!((empty.given, empty.old_given), (None, None));
+        assert!(!empty.no_real_home);
+    }
+
+    #[test]
+    fn the_guard_refuses_both_defaults() {
+        let asked = std::cell::Cell::new(0);
+        let exists = |_: &Path| {
+            asked.set(asked.get() + 1);
+            true
+        };
+        let guarded = HomeInputs {
+            no_real_home: true,
+            ..defaults("/u")
+        };
+        assert_eq!(resolve_home(&guarded, &exists), Err(HomeRefused));
+        let nobody = HomeInputs {
+            user_home: None,
+            ..guarded.clone()
+        };
+        assert_eq!(resolve_home(&nobody, &exists), Err(HomeRefused));
+        assert_eq!(asked.get(), 0, "no default folder is even looked at");
         let sentence = HomeRefused.to_string();
         assert_eq!(
             sentence,
             "this build may not open the default home; start it with --home or \
-             SMITHAGENTS_HOME (HELMSMITH_NO_REAL_HOME is set)"
+             HELMSMITH_RUNTIME_HOME (HELMSMITH_NO_REAL_HOME is set)"
         );
         assert!(sentence.contains(NO_REAL_HOME));
-    }
-
-    #[test]
-    fn a_given_home_is_used_even_when_no_real_home_is_set() {
-        assert_eq!(
-            resolve_home(Some("/x".into()), Some("/u".into()), true),
-            Ok(PathBuf::from("/x"))
-        );
-    }
-
-    #[test]
-    fn the_default_home_is_used_when_the_guard_is_off() {
-        assert_eq!(
-            resolve_home(None, Some("/u".into()), false),
-            Ok(PathBuf::from("/u/.smithagents"))
-        );
     }
 
     #[test]

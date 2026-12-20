@@ -18,8 +18,13 @@ fn main() {
     // runtime.
     // Under `HELMSMITH_NO_REAL_HOME` (every program cargo runs) the default
     // home is refused: the app stops with the refusal's sentence.
-    let app_home = match helmsmith_protocol::daemon::home_from_env() {
-        Ok(home) => home,
+    let inputs = helmsmith_protocol::daemon::home_inputs_from_env();
+    if inputs.reads_the_old_variable() {
+        use helmsmith_protocol::env::{old_name_read, OLD_HOME, RUNTIME_HOME};
+        tracing::info!("{}", old_name_read(OLD_HOME, RUNTIME_HOME));
+    }
+    let app_home = match helmsmith_protocol::daemon::resolve_home(&inputs, &|path| path.exists()) {
+        Ok(home) => home.path,
         Err(refused) => {
             eprintln!("helmsmith: {refused}");
             std::process::exit(1);

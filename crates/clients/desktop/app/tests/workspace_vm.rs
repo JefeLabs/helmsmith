@@ -960,7 +960,7 @@ fn the_remove_question_names_each_runtime_when_there_are_several() {
         {"id": "local", "name": "Main", "runtime": {"kind": "local"}},
         {"id": STUDIO, "name": "Studio", "runtime": {"kind": "local", "name": "Laptop"},
             "more_runtimes": [{"id": ORBITAL_RUNTIME, "kind": "ssh", "name": "build box",
-                "destination": "dev@build.example", "port": null, "home": "~/.smithagents",
+                "destination": "dev@build.example", "port": null, "home": "~/.helmsmith/runtime",
                 "data_path": "auto", "https_port": 7443, "https_listen": "0.0.0.0",
                 "https_address": null}]},
         {"id": ANNEX, "name": "Annex", "runtime": gpu,
@@ -978,7 +978,7 @@ fn the_remove_question_names_each_runtime_when_there_are_several() {
         format!(
             "Laptop: Its folder, {}, stays on disk with its intents and chats. Work it has queued \
              keeps running until it is done.\nbuild box: The daemon and everything in \
-             ~/.smithagents on dev@build.example stay as they are. The daemon keeps running there \
+             ~/.helmsmith/runtime on dev@build.example stay as they are. The daemon keeps running there \
              until you stop it. If its agents have a sign-in folder of their own on \
              dev@build.example, it stays signed in there. Its agy-home and logs/agy folders, if \
              it has them, stay there too.",
@@ -987,7 +987,7 @@ fn the_remove_question_names_each_runtime_when_there_are_several() {
     );
     assert_eq!(
         remove_text(annex, home),
-        "dev@gpu.example: The daemon and everything in ~/.smithagents on dev@gpu.example stay \
+        "dev@gpu.example: The daemon and everything in ~/.helmsmith/runtime on dev@gpu.example stay \
          as they are. The daemon keeps running there until you stop it. If its agents have a \
          sign-in folder of their own on dev@gpu.example, it stays signed in there. Its agy-home \
          and logs/agy folders, if it has them, stay there too.\nRuntime 2: Nothing on disk is \
@@ -997,7 +997,7 @@ fn the_remove_question_names_each_runtime_when_there_are_several() {
     assert_eq!(remove_text(local, home), remove_local_text(home));
     assert_eq!(
         remove_text(lab, home),
-        "The daemon and everything in ~/.smithagents on dev@build.example stay as they are. The \
+        "The daemon and everything in ~/.helmsmith/runtime on dev@build.example stay as they are. The \
          daemon keeps running there until you stop it. If its agents have a sign-in folder of \
          their own on dev@build.example, it stays signed in there. Its agy-home and logs/agy \
          folders, if it has them, stay there too."
@@ -1073,7 +1073,7 @@ fn the_remove_question_says_what_stays_signed_in() {
     // A runtime on another machine says it stays signed in there.
     assert_eq!(
         remove_ssh_text(&build_example()),
-        "The daemon and everything in ~/.smithagents on dev@build.example stay as they are. \
+        "The daemon and everything in ~/.helmsmith/runtime on dev@build.example stay as they are. \
          The daemon keeps running there until you stop it. If its agents have a sign-in folder \
          of their own on dev@build.example, it stays signed in there. Its agy-home and \
          logs/agy folders, if it has them, stay there too."
@@ -2023,8 +2023,8 @@ fn the_ssh_fields_refuse_with_the_designs_sentences() {
         Err(HOME_TOO_LONG)
     );
     assert_eq!(
-        validate_remote_home(" ~/.smithagents "),
-        Ok(RemoteHome::parse("~/.smithagents").unwrap())
+        validate_remote_home(" ~/.helmsmith/runtime "),
+        Ok(RemoteHome::parse("~/.helmsmith/runtime").unwrap())
     );
     assert_eq!(
         validate_remote_home("/path/to/a folder"),
@@ -2071,7 +2071,7 @@ fn the_ssh_fields_refuse_with_the_designs_sentences() {
     let ssh = build_example();
     assert_eq!(
         remove_ssh_text(&ssh),
-        "The daemon and everything in ~/.smithagents on dev@build.example stay as they are. \
+        "The daemon and everything in ~/.helmsmith/runtime on dev@build.example stay as they are. \
          The daemon keeps running there until you stop it. If its agents have a sign-in folder \
          of their own on dev@build.example, it stays signed in there. Its agy-home and \
          logs/agy folders, if it has them, stay there too."
@@ -2128,7 +2128,7 @@ fn a_runtime_on_another_machine_is_listed_by_its_destination() {
     let list = list_of(json!([
         {"id": "local", "name": "Local", "runtime": {"kind": "local"}},
         {"id": STUDIO, "name": "build box", "runtime": {"kind": "ssh",
-            "destination": "dev@build.example", "port": null, "home": "~/.smithagents",
+            "destination": "dev@build.example", "port": null, "home": "~/.helmsmith/runtime",
             "data_path": "auto", "https_port": 7443, "https_listen": "0.0.0.0",
             "https_address": null}},
     ]));
@@ -2178,7 +2178,7 @@ fn an_ssh_entry_this_version_cannot_read_has_its_own_line_rename_and_remove() {
     let list = list_of(json!([
         {"id": "local", "name": "Local", "runtime": {"kind": "local"}},
         {"id": STUDIO, "name": "build box", "runtime": {"kind": "ssh",
-            "destination": "dev@build.example", "port": 0, "home": "~/.smithagents",
+            "destination": "dev@build.example", "port": 0, "home": "~/.helmsmith/runtime",
             "data_path": "auto", "https_port": 7443, "https_listen": "0.0.0.0",
             "https_address": null}},
         {"id": NEWER, "name": "far", "runtime": {"kind": "orbital"}},
@@ -2895,7 +2895,7 @@ fn the_card_says_the_runtime_shown_not_the_first() {
 /// makes it.
 fn ssh_runtime(destination: &str) -> Value {
     json!({"kind": "ssh", "destination": destination, "port": null,
-        "home": "~/.smithagents", "data_path": "auto", "https_port": 7443,
+        "home": "~/.helmsmith/runtime", "data_path": "auto", "https_port": 7443,
         "https_listen": "0.0.0.0", "https_address": null})
 }
 
@@ -2950,14 +2950,14 @@ const R2: &str = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 /// identical ssh items whose id cannot be used, so that they took none.
 fn studio_with_kept_twins() -> WorkspaceList {
     let twin = json!({"id": 7, "kind": "ssh", "destination": "dev@gpu.example",
-        "port": null, "home": "~/.smithagents", "data_path": "auto",
+        "port": null, "home": "~/.helmsmith/runtime", "data_path": "auto",
         "https_port": 7443, "https_listen": "0.0.0.0", "https_address": null});
     list_of(json!([
         {"id": "local", "name": "Main", "runtime": {"kind": "local"}},
         {"id": STUDIO, "name": "Studio", "runtime": {"kind": "local", "name": "Laptop"},
          "more_runtimes": [
             {"id": R1, "kind": "ssh", "name": "build box", "destination": "dev@build.example",
-             "port": null, "home": "~/.smithagents", "data_path": "auto",
+             "port": null, "home": "~/.helmsmith/runtime", "data_path": "auto",
              "https_port": 7443, "https_listen": "0.0.0.0", "https_address": null},
             {"id": R2, "kind": "orbital", "name": "far"},
             twin.clone(),
@@ -3175,7 +3175,7 @@ fn the_question_before_a_runtime_is_removed_says_what_stays() {
     );
     assert_eq!(
         remove_runtime_text(build_box, folder),
-        "The daemon and everything in ~/.smithagents on dev@build.example stay as they are. \
+        "The daemon and everything in ~/.helmsmith/runtime on dev@build.example stay as they are. \
          The daemon keeps running there until you stop it. If its agents have a sign-in folder \
          of their own on dev@build.example, it stays signed in there. Its agy-home and \
          logs/agy folders, if it has them, stay there too. \
@@ -3244,7 +3244,7 @@ fn each_refusal_of_a_place_has_the_designs_sentence_and_its_field() {
         {"id": STUDIO, "name": "Studio", "runtime": {"kind": "local", "name": "Laptop"},
          "more_runtimes": [
             {"id": R1, "kind": "ssh", "name": "build box", "destination": "dev@build.example",
-             "port": null, "home": "~/.smithagents", "data_path": "auto",
+             "port": null, "home": "~/.helmsmith/runtime", "data_path": "auto",
              "https_port": 7443, "https_listen": "0.0.0.0", "https_address": null}]},
         {"id": BLANK, "name": "Lab", "runtime": ssh_runtime("dev@gpu.example")},
     ]));
@@ -3279,7 +3279,7 @@ fn each_refusal_of_a_place_has_the_designs_sentence_and_its_field() {
         text(taken, &build_example),
         (
             FormField::Home,
-            "~/.smithagents on dev@build.example is already the runtime build box of Studio. \
+            "~/.helmsmith/runtime on dev@build.example is already the runtime build box of Studio. \
              A daemon belongs to one Workspace: choose another folder on that machine."
                 .into()
         )
@@ -3294,7 +3294,7 @@ fn each_refusal_of_a_place_has_the_designs_sentence_and_its_field() {
     };
     assert_eq!(
         text(taken, &gpu).1,
-        "~/.smithagents on dev@gpu.example is already the runtime dev@gpu.example of Lab. \
+        "~/.helmsmith/runtime on dev@gpu.example is already the runtime dev@gpu.example of Lab. \
          A daemon belongs to one Workspace: choose another folder on that machine."
     );
     assert_eq!(add_runtime_title("Studio"), "Add a runtime to Studio");

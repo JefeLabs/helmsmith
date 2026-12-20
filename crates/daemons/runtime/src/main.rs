@@ -107,7 +107,9 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Debug, PartialEq)]
 struct Options {
-    /// `None` means `SMITHAGENTS_HOME`, else `~/.smithagents`.
+    /// `None` means the home from the environment and what is on disk
+    /// (`HELMSMITH_RUNTIME_HOME`, `SMITHAGENTS_HOME`, an old home not yet
+    /// moved, else `~/.helmsmith/runtime`).
     home: Option<PathBuf>,
     claude_bin: PathBuf,
     /// `--agy-bin`: what the command `agy` is, as `--claude-bin` is for
@@ -223,7 +225,9 @@ fn flag_value(args: &mut impl Iterator<Item = OsString>, flag: &str) -> Result<O
     }
 }
 
-/// `--home` when given, else `SMITHAGENTS_HOME` or `~/.smithagents`, made
+/// `--home` when given, else the home from the environment and what is on
+/// disk ([`Paths::from_env`]: `HELMSMITH_RUNTIME_HOME`, `SMITHAGENTS_HOME`,
+/// an old `~/.smithagents` not yet moved, else `~/.helmsmith/runtime`), made
 /// absolute so stored worktree paths do not depend on the working directory.
 ///
 /// A home whose path is not UTF-8 is refused: the worktrees under it are

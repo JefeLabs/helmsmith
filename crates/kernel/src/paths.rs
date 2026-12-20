@@ -50,34 +50,41 @@ pub fn repo_folder_name(path: &Path) -> String {
     )
 }
 
-/// The state root (`~/.smithagents` unless `SMITHAGENTS_HOME` is set) and
-/// everything placed under it.
+/// The state root (the home: `--home`, `HELMSMITH_RUNTIME_HOME`, an old home
+/// not yet moved, else `~/.helmsmith/runtime`) and everything placed under it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
     pub home: PathBuf,
 }
 
 impl Paths {
-    /// `SMITHAGENTS_HOME` when set and non-empty, else `~/.smithagents`
-    /// (relative `.smithagents` if no home directory can be found). The rule
-    /// lives in `helmsmith_protocol::daemon` so clients resolve the same home.
+    /// The home from the environment and what is on disk
+    /// ([`helmsmith_protocol::daemon::resolve_home`], so clients resolve the
+    /// same home). Reading `SMITHAGENTS_HOME` is logged once, by name.
     ///
     /// # Errors
     ///
     /// [`HomeRefused`](helmsmith_protocol::daemon::HomeRefused) when the
-    /// home would be the default one and `HELMSMITH_NO_REAL_HOME` is `1`.
+    /// home would be a default one and `HELMSMITH_NO_REAL_HOME` is `1`.
     pub fn from_env() -> Result<Paths, helmsmith_protocol::daemon::HomeRefused> {
-        Ok(Paths {
-            home: helmsmith_protocol::daemon::home_from_env()?,
-        })
+        use helmsmith_protocol::daemon::{home_inputs_from_env, resolve_home};
+        use helmsmith_protocol::env::{old_name_read, OLD_HOME, RUNTIME_HOME};
+        let inputs = home_inputs_from_env();
+        if inputs.reads_the_old_variable() {
+            tracing::info!("{}", old_name_read(OLD_HOME, RUNTIME_HOME));
+        }
+        let home = resolve_home(&inputs, &|path| path.exists())?;
+        Ok(Paths { home: home.path })
     }
 
-    #[cfg(test)]
-    fn from_parts(override_home: Option<std::ffi::OsString>, user_home: Option<PathBuf>) -> Paths {
-        let home = helmsmith_protocol::daemon::resolve_home(override_home, user_home, false);
-        Paths {
-            home: home.unwrap_or_else(|refused| panic!("{refused}")),
-        }
+    /// `moved-to` in this home: written by a move into the old home it left.
+    pub fn moved_to_path(&self) -> PathBuf {
+        self.home.join(helmsmith_protocol::daemon::MOVED_TO)
+    }
+
+    /// `moved-from` in this home: written by a move into the new home it made.
+    pub fn moved_from_path(&self) -> PathBuf {
+        self.home.join(helmsmith_protocol::daemon::MOVED_FROM)
     }
 
     /// Holds the lockfile and instance lock; created with mode 0700 by the daemon.
@@ -452,16 +459,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn layout_and_home_resolution() {
-        let user = Some(PathBuf::from("/users/me"));
-        let default = Paths::from_parts(None, user.clone());
-        assert_eq!(default.home, PathBuf::from("/users/me/.smithagents"));
-        assert_eq!(
-            Paths::from_parts(Some("".into()), user.clone()).home,
-            default.home
-        );
-        let custom = Paths::from_parts(Some("/state".into()), user);
-        assert_eq!(custom.home, PathBuf::from("/state"));
+    fn layout_and_markers() {
+        let custom = Paths {
+            home: PathBuf::from("/state"),
+        };
+        assert_eq!(custom.moved_to_path(), PathBuf::from("/state/moved-to"));
+        assert_eq!(custom.moved_from_path(), PathBuf::from("/state/moved-from"));
         assert_eq!(custom.run_dir(), PathBuf::from("/state/run"));
         assert_eq!(custom.db_path(), PathBuf::from("/state/smithagents.db"));
         assert_eq!(

@@ -12,9 +12,9 @@ use std::path::Path;
 
 use helmsmith_desktop_app::app::workspaces::{
     Place, RemoveRefused, RuntimeEntry, RuntimeId, RuntimeRef, SshRuntime, Workspace, WorkspaceId,
-    WorkspaceList, WorkspacesStore, WORKSPACES_FILE,
+    WorkspaceList, WorkspacesStore, DEFAULT_REMOTE_HOME, WORKSPACES_FILE,
 };
-use helmsmith_runtime_ssh::Destination;
+use helmsmith_runtime_ssh::{Destination, RemoteHome};
 use serde_json::{json, Value};
 
 /// Studio's id.
@@ -65,6 +65,17 @@ fn edited_ssh() -> older_app::Runtime {
         https_port: 8443,
         ..older_app::SshRuntime::new(build_example())
     })
+}
+
+/// [`edited_ssh`] as this version reads it: the older app's form keeps the
+/// home it had before the rename.
+fn older_edit() -> SshRuntime {
+    SshRuntime {
+        https_port: 8443,
+        home: RemoteHome::parse(older_app::DEFAULT_REMOTE_HOME)
+            .unwrap_or_else(|e| panic!("the older home: {e}")),
+        ..SshRuntime::new(build_example())
+    }
 }
 
 fn read_json(path: &Path) -> Value {
@@ -153,6 +164,53 @@ fn kept_items(file: &Value) -> Vec<String> {
         }
     }
     items
+}
+
+/// A runtime saved before the rename keeps the home it was saved with: that
+/// folder is the person's setting, on another machine.
+#[test]
+fn a_saved_remote_runtime_keeps_its_home() {
+    let saved = json!({"version": 1, "last_opened": BUILD_BOX,
+        "workspaces": [
+            {"id": "local", "name": "Local", "runtime": {"kind": "local"}},
+            {"id": BUILD_BOX, "name": "build box", "runtime": ssh_json()}]});
+    assert_eq!(saved["workspaces"][1]["runtime"]["home"], "~/.smithagents");
+    let older = older_app::write(&older_app::read(saved.to_string().as_bytes()).unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(WORKSPACES_FILE);
+    fs::write(&path, &older).unwrap();
+    let mut store = WorkspacesStore::new(dir.path());
+    let loaded = store.load();
+    assert_eq!(loaded.notice, None);
+    let homes: Vec<String> = loaded
+        .list
+        .workspaces()
+        .iter()
+        .flat_map(|workspace| workspace.runtimes().to_vec())
+        .filter_map(|entry| match entry {
+            RuntimeEntry::Known(runtime) => match runtime.place {
+                Place::Ssh(ssh) => Some(ssh.home.as_str().to_owned()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(homes, ["~/.smithagents"]);
+    store.save(&loaded.list).unwrap();
+    assert_eq!(
+        read_json(&path)["workspaces"][1]["runtime"]["home"],
+        "~/.smithagents"
+    );
+}
+
+/// A runtime added now defaults to the new home.
+#[test]
+fn a_new_remote_runtime_defaults_to_the_new_home() {
+    assert_eq!(DEFAULT_REMOTE_HOME, "~/.helmsmith/runtime");
+    assert_eq!(
+        SshRuntime::new(build_example()).home.as_str(),
+        "~/.helmsmith/runtime"
+    );
 }
 
 #[test]
@@ -317,10 +375,7 @@ fn an_older_app_reads_what_this_one_writes_and_keeps_every_runtime() {
             &id(BUILD_BOX),
             &RuntimeId::of_workspace(&id(BUILD_BOX)),
             None,
-            Place::Ssh(SshRuntime {
-                https_port: 8443,
-                ..SshRuntime::new(build_example())
-            }),
+            Place::Ssh(older_edit()),
         ));
         assert_eq!(
             runtimes_of(&again.list),
@@ -480,10 +535,7 @@ fn an_older_app_keeps_the_shapes_this_version_writes_first() {
             &id(BUILD_BOX),
             &RuntimeId::of_workspace(&id(BUILD_BOX)),
             far_name,
-            Place::Ssh(SshRuntime {
-                https_port: 8443,
-                ..SshRuntime::new(build_example())
-            }),
+            Place::Ssh(older_edit()),
         ));
         assert_eq!(
             runtimes_of(&again.list),
@@ -554,10 +606,7 @@ fn older_app_edits_and_removes(written: &[u8], list: &WorkspaceList, case: &str)
             &id(BUILD_BOX),
             &RuntimeId::of_workspace(&id(BUILD_BOX)),
             far_name,
-            Place::Ssh(SshRuntime {
-                https_port: 8443,
-                ..SshRuntime::new(build_example())
-            }),
+            Place::Ssh(older_edit()),
         ),
         "{case}"
     );

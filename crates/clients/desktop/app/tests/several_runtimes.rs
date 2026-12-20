@@ -125,7 +125,7 @@ fn build_box() -> RuntimeId {
 /// Build box, as the file has it.
 fn build_box_runtime(id: &str) -> Value {
     json!({"id": id, "kind": "ssh", "name": "build box", "destination": "dev@build.example",
-        "port": null, "home": "~/.smithagents", "data_path": "auto", "https_port": 7443,
+        "port": null, "home": "~/.helmsmith/runtime", "data_path": "auto", "https_port": 7443,
         "https_listen": "0.0.0.0", "https_address": null})
 }
 
@@ -734,7 +734,7 @@ fn a_switch_of_the_runtime_shown_ends_the_connect_row_as_a_switch_of_workspaces_
         {"id": "local", "name": "Main", "runtime": {"kind": "local"}},
         {"id": STUDIO, "name": "Studio", "runtime": {
             "kind": "ssh", "name": "build box", "destination": "dev@build.example",
-            "port": null, "home": "~/.smithagents", "data_path": "auto",
+            "port": null, "home": "~/.helmsmith/runtime", "data_path": "auto",
             "https_port": 7443, "https_listen": "0.0.0.0", "https_address": null},
             "more_runtimes": [{"id": LAPTOP_RUNTIME, "kind": "local", "name": "Laptop"}]},
     ]});
@@ -803,7 +803,7 @@ const TABS_CLOSE: &str = " This window's chat tabs of Studio close, and this app
 /// has them.
 fn spare_box() -> Value {
     json!({"kind": "ssh", "name": "spare box", "destination": "dev@build.example",
-        "port": null, "home": "~/.smithagents", "data_path": "auto", "https_port": 7443,
+        "port": null, "home": "~/.helmsmith/runtime", "data_path": "auto", "https_port": 7443,
         "https_listen": "0.0.0.0", "https_address": null})
 }
 
@@ -959,7 +959,7 @@ fn a_run_on_a_runtime_that_is_not_shown_holds_nothing_and_reopens_nothing(cx: &m
         {"id": "local", "name": "Main", "runtime": {"kind": "local"}},
         {"id": STUDIO, "name": "Studio", "runtime": {
             "kind": "ssh", "name": "build box", "destination": "dev@build.example",
-            "port": null, "home": "~/.smithagents", "data_path": "auto",
+            "port": null, "home": "~/.helmsmith/runtime", "data_path": "auto",
             "https_port": 7443, "https_listen": "0.0.0.0", "https_address": null},
             "more_runtimes": [{"id": LAPTOP_RUNTIME, "kind": "local", "name": "Laptop"}]},
     ]});
@@ -1296,7 +1296,7 @@ fn an_edit_that_leaves_a_shared_name_as_it_was_is_saved(cx: &mut TestAppContext)
     // on SSH port 2222, as a hand wrote the list. Both read as the
     // destination.
     let lab_first = json!({"kind": "ssh", "destination": "dev@build.example",
-        "port": null, "home": "~/.smithagents", "data_path": "auto",
+        "port": null, "home": "~/.helmsmith/runtime", "data_path": "auto",
         "https_port": 7443, "https_listen": "0.0.0.0", "https_address": null});
     let mut lab_second = lab_first.clone();
     lab_second["id"] = json!(GPU_RUNTIME);
@@ -1445,7 +1445,7 @@ fn removing_a_runtime_asks_first_and_takes_it_out_of_the_list_only(cx: &mut Test
         "Remove build box from Studio?"
     );
     assert!(label(cx, window, REMOVE_DESCRIPTION_ID).starts_with(
-        "The daemon and everything in ~/.smithagents on dev@build.example stay as they are."
+        "The daemon and everything in ~/.helmsmith/runtime on dev@build.example stay as they are."
     ));
     assert!(has_focus(cx, window, REMOVE_CANCEL_ID));
     let before = read_json(&list_file);
@@ -1983,7 +1983,7 @@ fn annex() -> WorkspaceId {
 /// A first runtime on another machine, as a file holds one that took no id.
 fn first_ssh(name: Option<&str>, destination: &str) -> Value {
     let mut runtime = json!({"kind": "ssh", "destination": destination,
-        "port": null, "home": "~/.smithagents", "data_path": "auto", "https_port": 7443,
+        "port": null, "home": "~/.helmsmith/runtime", "data_path": "auto", "https_port": 7443,
         "https_listen": "0.0.0.0", "https_address": null});
     if let Some(name) = name {
         runtime["name"] = json!(name);
@@ -2353,8 +2353,8 @@ fn this_computer_is_offered_once_per_workspace(cx: &mut TestAppContext) {
 fn a_machine_and_a_daemon_are_each_one_runtime(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().to_owned();
-    // Studio has build box (dev@build.example, ~/.smithagents); Lab has gpu
-    // box (dev@gpu.example, ~/.smithagents).
+    // Studio has build box (dev@build.example, ~/.helmsmith/runtime); Lab has gpu
+    // box (dev@gpu.example, ~/.helmsmith/runtime).
     let list = json!({"version": 1, "last_opened": STUDIO, "workspaces": [
         {"id": "local", "name": "Main", "runtime": {"kind": "local"}},
         {"id": STUDIO, "name": "Studio", "runtime": {"kind": "local", "name": "Laptop"},
@@ -2365,7 +2365,7 @@ fn a_machine_and_a_daemon_are_each_one_runtime(cx: &mut TestAppContext) {
     let (window, root) = open_page(cx, &home, list, &scripted);
     let list_file = home.join("app-workspaces.json");
     let written = fs::read(&list_file).unwrap();
-    let taken = "~/.smithagents on dev@gpu.example is already the runtime gpu box of Lab. \
+    let taken = "~/.helmsmith/runtime on dev@gpu.example is already the runtime gpu box of Lab. \
                  A daemon belongs to one Workspace: choose another folder on that machine.";
 
     // The machine build box is on, in another folder: refused under the
@@ -2390,7 +2390,7 @@ fn a_machine_and_a_daemon_are_each_one_runtime(cx: &mut TestAppContext) {
         !drawn(cx, window, DESTINATION_ERROR_ID),
         "it goes once its field changes"
     );
-    fill(cx, window, HOME_INPUT_ID, "~/.smithagents");
+    fill(cx, window, HOME_INPUT_ID, "~/.helmsmith/runtime");
     click(cx, window, ADD_RUNTIME_ID);
     assert_eq!(label(cx, window, HOME_ERROR_ID), taken);
     assert_eq!(
@@ -2439,7 +2439,7 @@ fn a_machine_and_a_daemon_are_each_one_runtime(cx: &mut TestAppContext) {
     click(cx, window, SAVE_ID);
     assert_eq!(
         label(cx, window, HOME_ERROR_ID),
-        "~/.smithagents on dev@build.example is already the runtime build box of Studio. \
+        "~/.helmsmith/runtime on dev@build.example is already the runtime build box of Studio. \
          A daemon belongs to one Workspace: choose another folder on that machine."
     );
     assert_eq!(

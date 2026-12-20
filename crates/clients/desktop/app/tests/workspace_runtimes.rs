@@ -39,7 +39,7 @@ fn new_id() -> String {
 /// An `ssh` runtime object with the form's defaults.
 fn ssh_json() -> Value {
     json!({"kind": "ssh", "destination": "dev@build.example", "port": null,
-           "home": "~/.smithagents", "data_path": "auto", "https_port": 7443,
+           "home": "~/.helmsmith/runtime", "data_path": "auto", "https_port": 7443,
            "https_listen": "0.0.0.0", "https_address": null})
 }
 

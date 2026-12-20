@@ -193,7 +193,7 @@ fn a_good_machine_reads_fine() {
         [
             "Linux x86_64. This app has a daemon for it.",
             "A POSIX sh runs there; your login shell is /bin/bash.",
-            "~/.smithagents can be written.",
+            "~/.helmsmith/runtime can be written.",
             "50 GB free there.",
             "tar is there.",
         ]
@@ -202,7 +202,7 @@ fn a_good_machine_reads_fine() {
         lines(&sections, HELMSMITH_SECTION),
         [line(
             Severity::Fine,
-            "No Helmsmith daemon in ~/.smithagents yet; an install puts one there."
+            "No Helmsmith daemon in ~/.helmsmith/runtime yet; an install puts one there."
         )]
     );
 }

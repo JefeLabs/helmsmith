@@ -39,7 +39,7 @@ pub const DAEMONS_DIR_ENV: &str = "HELMSMITH_DAEMONS_DIR";
 /// environment; tests pass their own.
 #[derive(Debug, Clone)]
 pub struct AppConfig {
-    /// Where the app keeps its files (`SMITHAGENTS_HOME` or `~/.smithagents`,
+    /// Where the app keeps its files (the home the daemon resolves too,
     /// made absolute): the list of Workspaces, the files every Workspace
     /// shares, and every Workspace's folder
     /// ([`workspace_folder`](crate::workspaces::workspace_folder)). It is the

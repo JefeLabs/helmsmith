@@ -161,7 +161,9 @@ pub const MAX_NAME_CHARS: usize = 60;
 /// holds more is read whole.
 pub const MAX_RUNTIMES: usize = 16;
 /// Where the daemon of a new runtime on another machine keeps its home there.
-pub const DEFAULT_REMOTE_HOME: &str = "~/.smithagents";
+/// A runtime saved before keeps the home it was saved with (the file always
+/// holds one).
+pub const DEFAULT_REMOTE_HOME: &str = "~/.helmsmith/runtime";
 /// The port of a new runtime's HTTPS listener on the other machine.
 pub const DEFAULT_HTTPS_PORT: u16 = 7443;
 /// The address a new runtime's HTTPS listener binds on the other machine.
@@ -390,7 +392,7 @@ impl fmt::Debug for SshRuntime {
 }
 
 impl SshRuntime {
-    /// Defaults of the form: home ~/.smithagents, Auto, 7443, 0.0.0.0, no address.
+    /// Defaults of the form: home ~/.helmsmith/runtime, Auto, 7443, 0.0.0.0, no address.
     pub fn new(destination: Destination) -> Self {
         #[allow(clippy::expect_used)]
         let home = RemoteHome::parse(DEFAULT_REMOTE_HOME).expect("the default home is valid");

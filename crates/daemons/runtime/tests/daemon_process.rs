@@ -90,8 +90,9 @@ struct Daemon {
 
 impl Daemon {
     /// Starts `helmsmithd --home <home> --claude-bin <fake-claude> <extra>`,
-    /// logging to `<dir>/<name>.log`. `SMITHAGENTS_HOME` is set to `env_home`
-    /// when given and removed otherwise.
+    /// logging to `<dir>/<name>.log`. `HELMSMITH_RUNTIME_HOME` is set to
+    /// `env_home` when given and removed otherwise; `SMITHAGENTS_HOME` is
+    /// always removed.
     fn spawn(dir: &Path, name: &str, home: &Path, extra: &[&str], env_home: Option<&Path>) -> Self {
         Self::spawn_with_env(dir, name, home, extra, env_home, &[])
     }
@@ -122,9 +123,10 @@ impl Daemon {
         // it would make agy run on a key and publish one more event at the
         // start. A pair of `env` below that names one comes later and wins.
         drop_shell_keys(&mut cmd);
+        cmd.env_remove("SMITHAGENTS_HOME");
         match env_home {
-            Some(dir) => cmd.env("SMITHAGENTS_HOME", dir),
-            None => cmd.env_remove("SMITHAGENTS_HOME"),
+            Some(dir) => cmd.env("HELMSMITH_RUNTIME_HOME", dir),
+            None => cmd.env_remove("HELMSMITH_RUNTIME_HOME"),
         };
         for (name, value) in env {
             match value {
@@ -463,7 +465,10 @@ async fn daemon_writes_lockfile_and_serves_health() {
     assert_ne!(info.port, 0);
     assert_eq!(info.token.expose().len(), 64);
     assert!(info.token.expose().chars().all(|c| c.is_ascii_hexdigit()));
-    assert!(!env_home.exists(), "--home must win over SMITHAGENTS_HOME");
+    assert!(
+        !env_home.exists(),
+        "--home must win over HELMSMITH_RUNTIME_HOME"
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -563,6 +568,7 @@ async fn a_secrets_toml_that_cannot_be_used_is_not_read_at_start_and_the_overvie
         .stdout(out)
         .stderr(err)
         .env_remove("SMITHAGENTS_HOME")
+        .env_remove("HELMSMITH_RUNTIME_HOME")
         .env("PATH", OsStr::new(&path));
     let mut daemon = Daemon {
         child: cmd.spawn().unwrap(),
@@ -746,6 +752,7 @@ async fn version_prints_the_version_line_and_starts_nothing() {
         .arg(&home)
         .arg("--version")
         .env_remove("SMITHAGENTS_HOME")
+        .env_remove("HELMSMITH_RUNTIME_HOME")
         .stdin(Stdio::null())
         .kill_on_drop(true);
     let out = tokio::time::timeout(PATIENCE, cmd.output())
@@ -769,7 +776,8 @@ async fn version_prints_the_version_line_and_starts_nothing() {
 
 /// The positive control of the real-home guard: `.cargo/config.toml` sets
 /// `HELMSMITH_NO_REAL_HOME` for every program cargo runs, so a daemon given
-/// no home (no `--home`, no `SMITHAGENTS_HOME`) stops with the refusal's
+/// no home (no `--home`, no `HELMSMITH_RUNTIME_HOME`, no `SMITHAGENTS_HOME`)
+/// stops with the refusal's
 /// sentence and opens nothing. Its `HOME` is a scratch folder, so a broken
 /// guard would open a scratch home, never the real one.
 #[tokio::test]
@@ -796,6 +804,7 @@ async fn a_daemon_started_with_no_home_under_cargo_is_refused() {
         // Were the guard broken, the scratch daemon would end by itself.
         .args(["--idle-timeout-secs", "2"])
         .env_remove("SMITHAGENTS_HOME")
+        .env_remove("HELMSMITH_RUNTIME_HOME")
         .env("HOME", &user_home)
         .stdin(Stdio::null())
         .stdout(out)
@@ -811,15 +820,106 @@ async fn a_daemon_started_with_no_home_under_cargo_is_refused() {
         "{status:?}; log:\n{text}"
     );
     assert!(text.contains("HELMSMITH_NO_REAL_HOME"), "log:\n{text}");
-    for path in [tmp.path().to_str().unwrap(), ".smithagents"] {
+    for path in [tmp.path().to_str().unwrap(), ".smithagents", ".helmsmith"] {
         assert!(
             !text.contains(path),
             "the refusal names no path; log:\n{text}"
         );
     }
+    for folder in [".smithagents", ".helmsmith"] {
+        assert!(
+            !user_home.join(folder).exists(),
+            "a home was made in the scratch HOME"
+        );
+    }
+}
+
+/// A daemon that resolves its own home: no `--home`, its environment
+/// cleared and holding only `HOME=<user_home>` (a scratch folder),
+/// `HELMSMITH_NO_REAL_HOME=0`, the other guards on and a PATH of system
+/// folders, and every program flag given a file that is not there (claude
+/// the fake). The guard is off only in this helper, and only with the
+/// scratch `HOME`, so the one home this daemon can reach is under it.
+fn daemon_resolving_its_home(tmp: &Path, user_home: &Path, name: &str) -> Daemon {
+    assert!(
+        user_home.starts_with(tmp),
+        "the user's home is a scratch folder"
+    );
+    let log = tmp.join(format!("{name}.log"));
+    let out = File::create(&log).unwrap_or_else(|e| panic!("could not make the log: {e}"));
+    let err = out
+        .try_clone()
+        .unwrap_or_else(|e| panic!("could not share the log: {e}"));
+    let mut cmd = Command::new(DAEMON);
+    cmd.env_clear()
+        .env("HOME", user_home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("HELMSMITH_NO_REAL_HOME", "0")
+        .env("HELMSMITH_NO_PROGRAM_LOOKUP", "1")
+        .env("HELMSMITH_NO_MISE_INSTALL", "1")
+        .env("HELMSMITH_NO_ENGINE_LOOKUP", "1")
+        .env("HELMSMITH_NO_SANDBOX_LOOKUP", "1")
+        .args(["--claude-bin", fake_claude()]);
+    for (flag, file) in [
+        ("--agy-bin", "no-agy"),
+        ("--codex-bin", "no-codex"),
+        ("--work-bin", "no-work"),
+        ("--docker-bin", "no-docker"),
+        ("--box-bin", "no-box"),
+        ("--sbx-bin", "no-sbx"),
+    ] {
+        cmd.arg(flag).arg(tmp.join(file));
+    }
+    cmd.args(["--idle-timeout-secs", "30"])
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err);
+    Daemon {
+        child: cmd
+            .spawn()
+            .unwrap_or_else(|e| panic!("could not start the daemon: {e}")),
+        log,
+    }
+}
+
+/// A person who has only the old home keeps working on it: the renamed
+/// daemon opens `~/.smithagents`, made by an earlier start, and makes
+/// nothing under `~/.helmsmith`. The `HOME` is a scratch folder.
+#[tokio::test]
+async fn a_daemon_on_an_old_home_writes_nothing_under_the_new_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let user_home = tmp.path().join("user-home");
+    let old = user_home.join(".smithagents");
+    {
+        let mut first = Daemon::spawn(tmp.path(), "first", &old, &[], None);
+        first.wait_for_lockfile(&old).await;
+    }
+    assert!(old.join("smithagents.db").exists(), "a home was made");
+    let mut daemon = daemon_resolving_its_home(tmp.path(), &user_home, "resolved");
+    let info = daemon.wait_for_lockfile(&old).await;
+    let token = Some(info.token.expose());
+    assert_eq!(http_get(info.port, "/v1/health", token).await.0, 200);
+    assert!(
+        !user_home.join(".helmsmith").exists(),
+        "something was made under the new home's folder"
+    );
+}
+
+/// With no old home, the daemon makes and opens the new one, and nothing
+/// under `~/.smithagents`. The `HOME` is a scratch folder.
+#[tokio::test]
+async fn with_no_old_home_a_daemon_opens_the_new_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let user_home = tmp.path().join("user-home");
+    std::fs::create_dir(&user_home).unwrap();
+    let new = user_home.join(".helmsmith").join("runtime");
+    let mut daemon = daemon_resolving_its_home(tmp.path(), &user_home, "resolved");
+    let info = daemon.wait_for_lockfile(&new).await;
+    let token = Some(info.token.expose());
+    assert_eq!(http_get(info.port, "/v1/health", token).await.0, 200);
     assert!(
         !user_home.join(".smithagents").exists(),
-        "a home was made in the scratch HOME"
+        "an old home was made"
     );
 }
 
@@ -1485,6 +1585,7 @@ async fn a_running_submission_keeps_an_idle_daemon_up() {
             .args(["--claude-bin", fake_claude(), "--idle-timeout-secs", "3"])
             .env("PATH", path)
             .env_remove("SMITHAGENTS_HOME")
+            .env_remove("HELMSMITH_RUNTIME_HOME")
             .stdin(Stdio::null())
             .stdout(out.try_clone().unwrap())
             .stderr(out)
@@ -4998,6 +5099,7 @@ async fn the_program_flags_give_the_agent_providers_their_files() {
         .stdout(out)
         .stderr(err)
         .env_remove("SMITHAGENTS_HOME")
+        .env_remove("HELMSMITH_RUNTIME_HOME")
         // The daemon starts without it, so what the stand-in sees is the
         // manifest's, never the shell's that runs the tests.
         .env_remove("AGY_CLI_DISABLE_AUTO_UPDATE");
@@ -5100,6 +5202,7 @@ async fn under_the_guard_a_daemon_given_no_claude_bin_runs_no_claude_for_a_turn(
         .stdout(out)
         .stderr(err)
         .env_remove("SMITHAGENTS_HOME")
+        .env_remove("HELMSMITH_RUNTIME_HOME")
         .env(NO_PROGRAM_LOOKUP, "1")
         .env("HELMSMITH_NO_ENGINE_LOOKUP", "1")
         .env("HELMSMITH_NO_SANDBOX_LOOKUP", "1")
@@ -5244,6 +5347,7 @@ async fn a_guarded_daemon_without_a_claude_flag_checks_nothing_and_still_exits_i
             .args(helmsmith_test_support::no_agy_or_codex(tmp.path()))
             .args(["--idle-timeout-secs", "3"])
             .env_remove("SMITHAGENTS_HOME")
+            .env_remove("HELMSMITH_RUNTIME_HOME")
             .env(NO_PROGRAM_LOOKUP, "1")
             .env("HELMSMITH_NO_ENGINE_LOOKUP", "1")
             .env("HELMSMITH_NO_SANDBOX_LOOKUP", "1")

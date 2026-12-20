@@ -919,7 +919,7 @@ fn something_that_is_not_a_folder_is_never_taken_for_one() {
 /// An `ssh` runtime in the design's shape, with the form's defaults.
 fn ssh_runtime_json() -> Value {
     json!({"kind": "ssh", "destination": "dev@build.example", "port": null,
-           "home": "~/.smithagents", "data_path": "auto", "https_port": 7443,
+           "home": "~/.helmsmith/runtime", "data_path": "auto", "https_port": 7443,
            "https_listen": "0.0.0.0", "https_address": null})
 }
 
@@ -934,7 +934,7 @@ fn a_runtime_on_another_machine_round_trips_in_the_designs_shape() {
         SshRuntime {
             destination: build_example(),
             port: None,
-            home: RemoteHome::parse("~/.smithagents").unwrap(),
+            home: RemoteHome::parse("~/.helmsmith/runtime").unwrap(),
             data_path: DataPathChoice::Auto,
             https_port: 7443,
             https_listen: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
@@ -1250,7 +1250,10 @@ fn a_workspace_whose_runtime_is_another_machine_gets_a_remote_link_and_keeps_its
     assert_eq!(config.ssh_program, PathBuf::from("/path/to/fake-ssh"));
     assert_eq!(config.destination, build_example());
     assert_eq!(config.ssh_port, Some(2222));
-    assert_eq!(config.home, RemoteHome::parse("~/.smithagents").unwrap());
+    assert_eq!(
+        config.home,
+        RemoteHome::parse("~/.helmsmith/runtime").unwrap()
+    );
     assert_eq!(
         config.https,
         Some(HttpsListen {
@@ -1489,10 +1492,13 @@ async fn the_token_and_the_fingerprint_are_never_in_the_list() {
         ssh_program: fake.ssh().program().to_owned(),
         ..app_config(&home)
     };
+    // The fake remote's daemon is in ~/.smithagents: a runtime saved before
+    // the rename, which keeps its home.
     let ssh = SshRuntime {
         https_port: 0,
         https_listen: IpAddr::V4(Ipv4Addr::LOCALHOST),
         https_address: Some("127.0.0.1".into()),
+        home: RemoteHome::parse("~/.smithagents").unwrap(),
         ..SshRuntime::new(build_example())
     };
     let store = WorkspacesStore::new(&home);

@@ -8,7 +8,7 @@
 //! operations on its own runner, whose results each test waits for with
 //! `until`. Every test passes a scratch app home; none touches the real one.
 //!
-//! Studio's runtime is "build box" at dev@build.example, ~/.smithagents:
+//! Studio's runtime is "build box" at dev@build.example, ~/.helmsmith/runtime:
 //! the Workspace and its runtime have different names, so a sentence that
 //! names the wrong one fails.
 //!
@@ -180,7 +180,7 @@ fn studio_list(last_opened: Value) -> Value {
             {"id": "local", "name": "Local", "runtime": {"kind": "local"}},
             {"id": STUDIO, "name": "Studio", "runtime": {
                 "kind": "ssh", "name": "build box", "destination": "dev@build.example",
-                "port": null, "home": "~/.smithagents", "data_path": "auto",
+                "port": null, "home": "~/.helmsmith/runtime", "data_path": "auto",
                 "https_port": 7443, "https_listen": "0.0.0.0", "https_address": null}}]})
 }
 
@@ -939,7 +939,7 @@ fn far() -> WorkspaceId {
     WorkspaceId::parse(FAR).unwrap()
 }
 
-/// local, Studio ("build box" at dev@build.example, ~/.smithagents), Lab
+/// local, Studio ("build box" at dev@build.example, ~/.helmsmith/runtime), Lab
 /// ("spare box", the same machine and folder typed another way: the host in
 /// another case with a dot after it, the SSH port 22, a `/` after the
 /// folder) and Far ("far box", another machine); `last_opened` as given.
@@ -958,7 +958,7 @@ fn machines_list(last_opened: Value) -> Value {
         "spare box",
         "dev@Build.example.",
         json!(22),
-        "~/.smithagents/",
+        "~/.helmsmith/runtime/",
     ));
     workspaces.push(ssh(
         FAR,
@@ -966,7 +966,7 @@ fn machines_list(last_opened: Value) -> Value {
         "far box",
         "dev@far.example",
         Value::Null,
-        "~/.smithagents",
+        "~/.helmsmith/runtime",
     ));
     list
 }
@@ -994,7 +994,8 @@ fn newer() -> DaemonVersion {
 const LISTENS: &str = " The daemon listens on port 7443 on every address there and keeps running \
                        after this app quits.";
 /// Install's text for Studio's runtime.
-const INSTALL: &str = "Helmsmith puts its daemon in ~/.smithagents on dev@build.example, unless \
+const INSTALL: &str =
+    "Helmsmith puts its daemon in ~/.helmsmith/runtime on dev@build.example, unless \
                        this app's is there already, and starts it there.";
 const RUNS_NOW: &str = "A Helmsmith daemon is running on build box now.";
 const NO_ANSWER: &str = "The daemon on build box did not answer, so its version is not known.";
@@ -1344,7 +1345,7 @@ fn an_upgrade_runs_its_steps_and_says_what_each_did(cx: &mut TestAppContext) {
     assert_eq!(
         question(cx, window).1,
         format!(
-            "Helmsmith puts its daemon in ~/.smithagents on dev@build.example, in place of any \
+            "Helmsmith puts its daemon in ~/.helmsmith/runtime on dev@build.example, in place of any \
              that is there, and starts it there.{LISTENS}"
         )
     );
@@ -3423,7 +3424,7 @@ fn quitting_during_a_run_ends_its_ssh_and_activates_nothing(cx: &mut TestAppCont
 
 /// Install's question for the new Workspace "Studio", whose runtime "build
 /// box" is at dev@build.example: the module's sentence, written out.
-const INSTALL_QUESTION: &str = "Helmsmith puts its daemon in ~/.smithagents on \
+const INSTALL_QUESTION: &str = "Helmsmith puts its daemon in ~/.helmsmith/runtime on \
                                 dev@build.example, unless this app's is there already, and \
                                 starts it there. The daemon listens on port 7443 on every address \
                                 there and keeps running after this app quits. This window's chat \
