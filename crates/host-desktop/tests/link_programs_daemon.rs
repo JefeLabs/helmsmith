@@ -16,6 +16,8 @@ use std::time::Duration;
 use common::breaker::{config_through, Breaker};
 use common::remote::local_daemon;
 use common::{daemon_bin, fake_claude, init_repo, TestHome};
+use helmsmith_app::link::AgentLinkCommands as _;
+use helmsmith_app::link::IntentLinkCommands as _;
 use helmsmith_app::link::{DaemonLink, LinkConfig, LinkError, ProgramCommands, SignInCommands};
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_client::{ClientError, SpawnOptions};

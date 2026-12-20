@@ -20,6 +20,8 @@ use std::time::Duration;
 
 use common::feedback::png;
 use common::{daemon_bin, fake_claude, git, init_repo, TestHome};
+use helmsmith_app::link::AgentLinkCommands as _;
+use helmsmith_app::link::FeedbackLinkCommands as _;
 use helmsmith_app::link::{DaemonLink, LinkConfig};
 use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_client::{FeedbackFile, SpawnOptions};

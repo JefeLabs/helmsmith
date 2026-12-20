@@ -2,8 +2,11 @@
 //! intent made, changed, answered, reviewed, sent or resolved, its program,
 //! and the agent defaults.
 
+use std::future::Future;
+
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
+use helmsmith_client::{Client, ClientError};
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::ids::{IntentId, ItemId, QuestionId};
 use helmsmith_protocol::intent::{
@@ -11,7 +14,8 @@ use helmsmith_protocol::intent::{
 };
 use std::rc::Rc;
 
-use super::{CommandSource, DaemonLink, LinkError};
+use super::{CommandSource, DaemonLink, LinkError, Runner};
+use crate::model::Action;
 use crate::shell_state::ConnectionState;
 use crate::views::settings::WriteDefaults;
 
@@ -76,11 +80,11 @@ pub fn agent_defaults_writer() -> WriteDefaults {
 
 impl IntentCommands for DaemonLink {
     fn create_intent(&self, req: CreateIntentRequest) -> IntentAnswer {
-        DaemonLink::create_intent(self, req).boxed_local()
+        IntentLinkCommands::create_intent(self, req).boxed_local()
     }
 
     fn update_intent(&self, id: IntentId, patch: Patch) -> IntentAnswer {
-        DaemonLink::update_intent(self, id, patch).boxed_local()
+        IntentLinkCommands::update_intent(self, id, patch).boxed_local()
     }
 
     fn answer_question(
@@ -89,36 +93,197 @@ impl IntentCommands for DaemonLink {
         question: QuestionId,
         answer: AnswerInput,
     ) -> IntentAnswer {
-        DaemonLink::answer_question(self, id, question, answer).boxed_local()
+        IntentLinkCommands::answer_question(self, id, question, answer).boxed_local()
     }
 
     fn retry_polish(&self, id: IntentId) -> IntentAnswer {
-        DaemonLink::retry_polish(self, id).boxed_local()
+        IntentLinkCommands::retry_polish(self, id).boxed_local()
     }
 
     fn review_item(&self, id: IntentId, item: ItemId, action: ReviewAction) -> IntentAnswer {
-        DaemonLink::review_item(self, id, item, action).boxed_local()
+        IntentLinkCommands::review_item(self, id, item, action).boxed_local()
     }
 
     fn send_intent(&self, id: IntentId) -> IntentAnswer {
-        DaemonLink::send_intent(self, id).boxed_local()
+        IntentLinkCommands::send_intent(self, id).boxed_local()
     }
 
     fn resolve_intent(&self, id: IntentId) -> IntentAnswer {
-        DaemonLink::resolve_intent(self, id).boxed_local()
+        IntentLinkCommands::resolve_intent(self, id).boxed_local()
     }
 
     fn set_agent_defaults(
         &self,
         defaults: AgentDefaults,
     ) -> LocalBoxFuture<'static, Result<AgentDefaults, LinkError>> {
-        DaemonLink::set_agent_defaults(self, defaults).boxed_local()
+        IntentLinkCommands::set_agent_defaults(self, defaults).boxed_local()
     }
 
     fn set_intent_program(&self, id: IntentId, program: Option<AgentProgram>) -> IntentAnswer {
-        self.intent_command(move |c| async move { c.set_intent_program(id, program).await })
-            .boxed_local()
+        intent_command(self.runner(), move |c| async move {
+            c.set_intent_program(id, program).await
+        })
+        .boxed_local()
     }
+}
+
+/// The intents' commands on a real link, as `Send` futures that hold no borrow of it: what
+/// the trait impls above box, and what tests call on a link.
+pub trait IntentLinkCommands {
+    fn create_intent(
+        &self,
+        req: CreateIntentRequest,
+    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static;
+
+    fn update_intent(
+        &self,
+        id: IntentId,
+        patch: Patch,
+    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static;
+
+    fn answer_question(
+        &self,
+        id: IntentId,
+        question: QuestionId,
+        answer: AnswerInput,
+    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static;
+
+    fn retry_polish(
+        &self,
+        id: IntentId,
+    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static;
+
+    /// Accepts, edits (which also accepts) or drops one item.
+    fn review_item(
+        &self,
+        id: IntentId,
+        item: ItemId,
+        action: ReviewAction,
+    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static;
+
+    fn send_intent(
+        &self,
+        id: IntentId,
+    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static;
+
+    fn resolve_intent(
+        &self,
+        id: IntentId,
+    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static;
+
+    /// Stores the defaults and tells the UI with `Action::AgentDefaultsLoaded`
+    /// (settings have no event), sent from the link's runtime like
+    /// [`AgentLinkCommands::add_repo`](super::AgentLinkCommands::add_repo)'s.
+    fn set_agent_defaults(
+        &self,
+        defaults: AgentDefaults,
+    ) -> impl Future<Output = Result<AgentDefaults, LinkError>> + Send + 'static;
+}
+
+impl IntentLinkCommands for DaemonLink {
+    fn create_intent(
+        &self,
+        req: CreateIntentRequest,
+    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static {
+        intent_command(
+            self.runner(),
+            move |c| async move { c.create_intent(req).await },
+        )
+    }
+
+    fn update_intent(
+        &self,
+        id: IntentId,
+        patch: Patch,
+    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static {
+        intent_command(self.runner(), move |c| async move {
+            c.update_intent(id, patch).await
+        })
+    }
+
+    fn answer_question(
+        &self,
+        id: IntentId,
+        question: QuestionId,
+        answer: AnswerInput,
+    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static {
+        intent_command(self.runner(), move |c| async move {
+            c.answer_question(id, question, answer).await
+        })
+    }
+
+    fn retry_polish(
+        &self,
+        id: IntentId,
+    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static {
+        intent_command(
+            self.runner(),
+            move |c| async move { c.retry_polish(id).await },
+        )
+    }
+
+    fn review_item(
+        &self,
+        id: IntentId,
+        item: ItemId,
+        action: ReviewAction,
+    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static {
+        intent_command(self.runner(), move |c| async move {
+            match action {
+                ReviewAction::Accept => c.accept_item(id, item).await,
+                ReviewAction::Edit(text) => c.edit_item(id, item, &text).await,
+                ReviewAction::Drop => c.drop_item(id, item).await,
+            }
+        })
+    }
+
+    fn send_intent(
+        &self,
+        id: IntentId,
+    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static {
+        intent_command(
+            self.runner(),
+            move |c| async move { c.send_intent(id).await },
+        )
+    }
+
+    fn resolve_intent(
+        &self,
+        id: IntentId,
+    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static {
+        intent_command(
+            self.runner(),
+            move |c| async move { c.resolve_intent(id).await },
+        )
+    }
+
+    fn set_agent_defaults(
+        &self,
+        defaults: AgentDefaults,
+    ) -> impl Future<Output = Result<AgentDefaults, LinkError>> + Send + 'static {
+        self.runner().run(move |c, tx| async move {
+            let stored = c.set_agent_defaults(defaults).await?;
+            let _ = tx.send(Action::AgentDefaultsLoaded(stored.clone())).await;
+            Ok(stored)
+        })
+    }
+}
+
+/// Runs one intent command and hands its answer to the UI as
+/// `Action::IntentUpserted` too, from the link's runtime, so the model has it
+/// even when the caller drops the future (the event of the same change may
+/// come before or after it; the model keeps the later copy).
+fn intent_command<F, Fut>(
+    runner: Runner,
+    command: F,
+) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static
+where
+    F: FnOnce(Client) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<Intent, ClientError>> + Send + 'static,
+{
+    runner.run_then(command, |intent| {
+        Some(Action::IntentUpserted(intent.clone()))
+    })
 }
 
 #[cfg(test)]

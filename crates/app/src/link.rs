@@ -26,23 +26,12 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use futures::{Stream, StreamExt};
 use helmsmith_client::{
-    ensure_daemon_with, Client, ClientError, EnsureError, EventStreamError, FeedbackFile,
-    SpawnOptions,
-};
-use helmsmith_protocol::agent::{
-    AddSourceControl, Agent, AgentProgram, CreateAgentRequest, DeliverAnswer, Isolation, Repo,
+    ensure_daemon_with, Client, ClientError, EnsureError, EventStreamError, SpawnOptions,
 };
 use helmsmith_protocol::daemon::{read_lockfile, DaemonToken, DaemonVersion};
 use helmsmith_protocol::event::{Event, EventKind};
-use helmsmith_protocol::feedback::{
-    FeedbackOutcome, FeedbackRequest, FeedbackSettings, FeedbackTargets, SubmissionId,
-};
-use helmsmith_protocol::ids::{AgentId, IntentId, ItemId, QuestionId, RepoId};
-use helmsmith_protocol::intent::{
-    AgentDefaults, AnswerInput, CreateIntentRequest, Intent, IntentFilter, Patch, ReviewAction,
-};
+use helmsmith_protocol::intent::IntentFilter;
 use helmsmith_protocol::limits::LimitsStatus;
-use helmsmith_protocol::sandbox::SandboxChoice;
 use helmsmith_runtime_ssh::{Connector, PathInUse, Remote, RemoteError, SshFailure};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, Notify};
@@ -70,11 +59,11 @@ pub mod vocabulary;
 pub use crate::desktop_model::link_types::logged_client_error;
 pub use crate::desktop_model::link_types::{LinkError, LinkErrorKind, LinkFailure};
 pub use agent_tools::{AgentToolCommands, AgentToolCommandsOf};
-pub use agents::{AgentCommands, AgentCommandsOf};
+pub use agents::{AgentCommands, AgentCommandsOf, AgentLinkCommands};
 pub use chat::{ChatCommands, ChatCommandsOf, ReplyChunks};
-pub use feedback::{FeedbackCommands, FeedbackCommandsOf};
+pub use feedback::{FeedbackCommands, FeedbackCommandsOf, FeedbackLinkCommands};
 pub use hosts::{HostCommands, HostCommandsOf};
-pub use intents::{IntentAnswer, IntentCommands, IntentCommandsOf};
+pub use intents::{IntentAnswer, IntentCommands, IntentCommandsOf, IntentLinkCommands};
 pub use monitors::{MonitorCommands, MonitorCommandsOf};
 pub use operations::{OperationCommands, OperationCommandsOf};
 pub use programs::{
@@ -771,306 +760,6 @@ impl DaemonLink {
             .as_ref()
             .map(|live| (live.endpoint.port, live.endpoint.token.clone()))
     }
-
-    /// The commands return `'static` futures, so a UI executor can hold them
-    /// without borrowing the link.
-    pub fn create_agent(
-        &self,
-        repo_id: RepoId,
-    ) -> impl Future<Output = Result<Agent, LinkError>> + Send + 'static {
-        self.create_agent_isolated(repo_id, None)
-    }
-
-    /// [`DaemonLink::create_agent`] with the isolation the agent is to have;
-    /// `None` leaves it to the daemon's default.
-    pub fn create_agent_isolated(
-        &self,
-        repo_id: RepoId,
-        isolation: Option<Isolation>,
-    ) -> impl Future<Output = Result<Agent, LinkError>> + Send + 'static {
-        self.create_agent_placed(repo_id, isolation, None, None)
-    }
-
-    /// [`DaemonLink::create_agent_isolated`] with the sandbox the agent is to
-    /// be made in and the program it is to run under; `None` leaves each to
-    /// the daemon's default.
-    pub fn create_agent_placed(
-        &self,
-        repo_id: RepoId,
-        isolation: Option<Isolation>,
-        sandbox: Option<SandboxChoice>,
-        program: Option<AgentProgram>,
-    ) -> impl Future<Output = Result<Agent, LinkError>> + Send + 'static {
-        self.cmd.clone().run(move |c, _| async move {
-            Ok(c.create_agent_with(&CreateAgentRequest {
-                repo_id,
-                base: None,
-                program,
-                isolation,
-                sandbox,
-            })
-            .await?)
-        })
-    }
-
-    /// Adds the repo, with the source control `choice` says, and tells the
-    /// UI with `Action::RepoAdded` (repos have no event). The action is sent
-    /// from the link's runtime, so it is not lost when the caller drops the
-    /// future.
-    pub fn add_repo(
-        &self,
-        path: &Path,
-        choice: AddSourceControl,
-    ) -> impl Future<Output = Result<Repo, LinkError>> + Send + 'static {
-        let path = path.to_owned();
-        self.cmd.clone().run(move |c, tx| async move {
-            let repo = c.add_repo(&path, choice).await?;
-            let _ = tx.send(Action::RepoAdded(repo.clone())).await;
-            Ok(repo)
-        })
-    }
-
-    /// Turns repository `id`'s source control on (git) or off, and tells the
-    /// UI with `Action::RepoUpdated`, sent from the link's runtime like
-    /// [`DaemonLink::add_repo`]'s. Then it reads the feedback settings again
-    /// and sends them as `Action::FeedbackSettingsLoaded`: turning it off for
-    /// the meta repository clears that choice, and neither the answer nor an
-    /// event says so. The switch stands when that read fails.
-    pub fn set_source_control(
-        &self,
-        id: RepoId,
-        on: bool,
-    ) -> impl Future<Output = Result<Repo, LinkError>> + Send + 'static {
-        self.cmd.clone().run(move |c, tx| async move {
-            let repo = c.set_source_control(id, on).await?;
-            let _ = tx.send(Action::RepoUpdated(repo.clone())).await;
-            match c.feedback_settings().await {
-                Ok(settings) => {
-                    let _ = tx.send(Action::FeedbackSettingsLoaded(settings)).await;
-                }
-                Err(e) => tracing::warn!(
-                    repo = %id,
-                    error = %logged_client_error(&e),
-                    "cannot read the feedback settings after a source control switch"
-                ),
-            }
-            Ok(repo)
-        })
-    }
-
-    pub fn close_agent(
-        &self,
-        id: AgentId,
-    ) -> impl Future<Output = Result<(), LinkError>> + Send + 'static {
-        self.cmd
-            .clone()
-            .run(move |c, _| async move { Ok(c.close_agent(id).await?) })
-    }
-
-    /// Closes `id`, discarding a container agent's work that was not delivered.
-    pub fn close_agent_discarding(
-        &self,
-        id: AgentId,
-    ) -> impl Future<Output = Result<(), LinkError>> + Send + 'static {
-        self.cmd
-            .clone()
-            .run(move |c, _| async move { Ok(c.close_agent_discarding(id).await?) })
-    }
-
-    /// Pushes a container agent's branch (`POST /v1/agents/{id}/deliver`).
-    pub fn deliver_agent(
-        &self,
-        id: AgentId,
-    ) -> impl Future<Output = Result<DeliverAnswer, LinkError>> + Send + 'static {
-        self.cmd
-            .clone()
-            .run(move |c, _| async move { Ok(c.deliver_agent(id).await?) })
-    }
-
-    pub fn create_intent(
-        &self,
-        req: CreateIntentRequest,
-    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static {
-        self.intent_command(move |c| async move { c.create_intent(req).await })
-    }
-
-    pub fn update_intent(
-        &self,
-        id: IntentId,
-        patch: Patch,
-    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static {
-        self.intent_command(move |c| async move { c.update_intent(id, patch).await })
-    }
-
-    pub fn answer_question(
-        &self,
-        id: IntentId,
-        question: QuestionId,
-        answer: AnswerInput,
-    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static {
-        self.intent_command(move |c| async move { c.answer_question(id, question, answer).await })
-    }
-
-    pub fn retry_polish(
-        &self,
-        id: IntentId,
-    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static {
-        self.intent_command(move |c| async move { c.retry_polish(id).await })
-    }
-
-    /// Accepts, edits (which also accepts) or drops one item.
-    pub fn review_item(
-        &self,
-        id: IntentId,
-        item: ItemId,
-        action: ReviewAction,
-    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static {
-        self.intent_command(move |c| async move {
-            match action {
-                ReviewAction::Accept => c.accept_item(id, item).await,
-                ReviewAction::Edit(text) => c.edit_item(id, item, &text).await,
-                ReviewAction::Drop => c.drop_item(id, item).await,
-            }
-        })
-    }
-
-    pub fn send_intent(
-        &self,
-        id: IntentId,
-    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static {
-        self.intent_command(move |c| async move { c.send_intent(id).await })
-    }
-
-    pub fn resolve_intent(
-        &self,
-        id: IntentId,
-    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static {
-        self.intent_command(move |c| async move { c.resolve_intent(id).await })
-    }
-
-    /// Stores the defaults and tells the UI with `Action::AgentDefaultsLoaded`
-    /// (settings have no event), sent from the link's runtime like
-    /// [`DaemonLink::add_repo`]'s.
-    pub fn set_agent_defaults(
-        &self,
-        defaults: AgentDefaults,
-    ) -> impl Future<Output = Result<AgentDefaults, LinkError>> + Send + 'static {
-        self.cmd.clone().run(move |c, tx| async move {
-            let stored = c.set_agent_defaults(defaults).await?;
-            let _ = tx.send(Action::AgentDefaultsLoaded(stored.clone())).await;
-            Ok(stored)
-        })
-    }
-
-    /// Stores the feedback settings and tells the UI with
-    /// `Action::FeedbackSettingsLoaded`, like [`DaemonLink::set_agent_defaults`].
-    pub fn set_feedback_settings(
-        &self,
-        settings: FeedbackSettings,
-    ) -> impl Future<Output = Result<FeedbackSettings, LinkError>> + Send + 'static {
-        self.cmd.clone().run(move |c, tx| async move {
-            let stored = c.set_feedback_settings(&settings).await?;
-            let _ = tx
-                .send(Action::FeedbackSettingsLoaded(stored.clone()))
-                .await;
-            Ok(stored)
-        })
-    }
-
-    /// The repositories Submit can choose from and the commands' readiness.
-    pub fn feedback_targets(
-        &self,
-    ) -> impl Future<Output = Result<FeedbackTargets, LinkError>> + Send + 'static {
-        self.cmd
-            .clone()
-            .run(move |c, _| async move { Ok(c.feedback_targets().await?) })
-    }
-
-    /// Sends a submission; an intent it created reaches the UI as
-    /// `Action::IntentUpserted` before the answer does, from the link's
-    /// runtime like [`DaemonLink::add_repo`]'s.
-    pub fn submit_feedback(
-        &self,
-        request: FeedbackRequest,
-        files: Vec<FeedbackFile>,
-    ) -> impl Future<Output = Result<FeedbackOutcome, LinkError>> + Send + 'static {
-        self.feedback_command(move |c| async move { c.submit_feedback(&request, &files).await })
-    }
-
-    /// Runs the steps of a recorded submission that did not succeed; answered
-    /// as [`DaemonLink::submit_feedback`] is.
-    pub fn retry_feedback(
-        &self,
-        id: SubmissionId,
-    ) -> impl Future<Output = Result<FeedbackOutcome, LinkError>> + Send + 'static {
-        self.feedback_command(move |c| async move { c.retry_feedback(id).await })
-    }
-
-    /// An idea intent's "Open pull request" (`public_acknowledged`: the user
-    /// confirmed that a public repository shows the screenshots to anyone);
-    /// the answer reaches the UI as `Action::IntentUpserted` too, as for
-    /// every intent command.
-    pub fn open_pull_request(
-        &self,
-        id: IntentId,
-        public_acknowledged: bool,
-    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static {
-        self.intent_command(
-            move |c| async move { c.open_pull_request(id, public_acknowledged).await },
-        )
-    }
-
-    /// An idea intent's "Create implementation intent" (`public_acknowledged`
-    /// as for [`Self::open_pull_request`]); the new intent reaches the UI as
-    /// `Action::IntentUpserted` too.
-    pub fn create_implementation_intent(
-        &self,
-        id: IntentId,
-        public_acknowledged: bool,
-    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static {
-        self.intent_command(move |c| async move {
-            c.create_implementation_intent(id, public_acknowledged)
-                .await
-        })
-    }
-
-    /// Runs one submission or retry; an intent in its outcome reaches the UI
-    /// as `Action::IntentUpserted` first.
-    fn feedback_command<F, Fut>(
-        &self,
-        command: F,
-    ) -> impl Future<Output = Result<FeedbackOutcome, LinkError>> + Send + 'static
-    where
-        F: FnOnce(Client) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<FeedbackOutcome, ClientError>> + Send + 'static,
-    {
-        self.cmd.clone().run(move |c, tx| async move {
-            let outcome = command(c).await?;
-            if let Some(intent) = &outcome.intent {
-                let _ = tx.send(Action::IntentUpserted(intent.clone())).await;
-            }
-            Ok(outcome)
-        })
-    }
-
-    /// Runs one intent command and hands its answer to the UI as
-    /// `Action::IntentUpserted` too, from the link's runtime, so the model
-    /// has it even when the caller drops the future (the event of the same
-    /// change may come before or after it; the model keeps the later copy).
-    fn intent_command<F, Fut>(
-        &self,
-        command: F,
-    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static
-    where
-        F: FnOnce(Client) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<Intent, ClientError>> + Send + 'static,
-    {
-        self.cmd.clone().run(move |c, tx| async move {
-            let intent = command(c).await?;
-            let _ = tx.send(Action::IntentUpserted(intent.clone())).await;
-            Ok(intent)
-        })
-    }
 }
 
 /// What gives a feature's commands to the views that send them: the
@@ -1147,6 +836,32 @@ impl Runner {
             answer
         });
         task.await.map_err(|_| LinkError::Stopped)?
+    }
+
+    /// Runs `command` as [`run`](Self::run) does, then sends the UI what
+    /// `then` makes of its answer, from the link's runtime, so the UI has it
+    /// even when the caller drops the future.
+    ///
+    /// # Errors
+    /// What [`run`](Self::run) answers.
+    pub async fn run_then<T, F, Fut>(
+        self,
+        command: F,
+        then: fn(&T) -> Option<Action>,
+    ) -> Result<T, LinkError>
+    where
+        T: Send + 'static,
+        F: FnOnce(Client) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<T, ClientError>> + Send + 'static,
+    {
+        self.run(move |c, tx| async move {
+            let answer = command(c).await?;
+            if let Some(action) = then(&answer) {
+                let _ = tx.send(action).await;
+            }
+            Ok(answer)
+        })
+        .await
     }
 
     /// Spawns what `f` makes, from the connection's client and the
@@ -2332,6 +2047,7 @@ mod tests {
 
     use super::*;
     use crate::desktop_model::shell_model::{FeatureAction, FeatureId};
+    use helmsmith_protocol::ids::AgentId;
     use helmsmith_protocol::plugin::{PluginStatus, ToolInfo};
 
     /// A stand-in feature's message, for what the plugins' reads send: the

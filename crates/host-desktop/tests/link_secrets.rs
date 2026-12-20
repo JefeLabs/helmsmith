@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::remote::{https_on, FakeRemote, READY_PATIENCE};
+use helmsmith_app::link::AgentLinkCommands as _;
 use helmsmith_app::link::{DaemonLink, LinkConfig, LinkFailure};
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_protocol::agent::AddSourceControl;

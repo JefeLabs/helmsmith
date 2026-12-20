@@ -72,7 +72,7 @@ pub trait ToolCommands {
     /// Makes an intent from the ticket record `request` names (the daemon
     /// reads the seed from the record it stores). The link upserts the
     /// answer into the model, as for every intent command
-    /// (`DaemonLink::intent_command`); a fake leaves that to the test.
+    /// (`Runner::run_then`); a fake leaves that to the test.
     fn record_intent(&self, request: RecordIntentRequest) -> IntentAnswer;
     /// Which source repository of the Workspace `repository` (a record's
     /// repository identity) is, and whether it has the local branch
@@ -226,7 +226,11 @@ impl ToolCommands for DaemonLink {
     }
 
     fn record_intent(&self, request: RecordIntentRequest) -> IntentAnswer {
-        self.intent_command(move |c| async move { c.create_intent_from_record(&request).await })
+        self.runner()
+            .run_then(
+                move |c| async move { c.create_intent_from_record(&request).await },
+                |intent| Some(Action::IntentUpserted(intent.clone())),
+            )
             .boxed_local()
     }
 

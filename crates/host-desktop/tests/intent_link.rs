@@ -22,6 +22,8 @@ use helmsmith_app::intent_vm::{
     answer_text, body_preview, intent_cards, intent_state_label, kind_label, section_vm,
     BodyPreview, IntentFilterChoice, SectionKind, SectionVm,
 };
+use helmsmith_app::link::AgentLinkCommands as _;
+use helmsmith_app::link::IntentLinkCommands as _;
 use helmsmith_app::link::{DaemonLink, LinkConfig};
 use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_app::plugins_model::PluginsAction;

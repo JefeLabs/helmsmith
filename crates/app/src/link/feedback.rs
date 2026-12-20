@@ -3,16 +3,20 @@
 //! submission and its retry, and an idea's pull request and implementation
 //! intent.
 
+use std::future::Future;
+
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use helmsmith_client::FeedbackFile;
+use helmsmith_client::{Client, ClientError, FeedbackFile};
 use helmsmith_protocol::feedback::{
     FeedbackOutcome, FeedbackRequest, FeedbackSettings, FeedbackTargets, SubmissionId,
 };
 use helmsmith_protocol::ids::IntentId;
+use helmsmith_protocol::intent::Intent;
 use std::rc::Rc;
 
-use super::{CommandSource, DaemonLink, IntentAnswer, LinkError};
+use super::{CommandSource, DaemonLink, IntentAnswer, LinkError, Runner};
+use crate::model::Action;
 
 /// The commands the Feedback tool, Settings → Source repositories and an idea
 /// intent's detail send to the daemon. [`DaemonLink`] is the production
@@ -71,11 +75,11 @@ impl FeedbackCommands for DaemonLink {
         &self,
         settings: FeedbackSettings,
     ) -> LocalBoxFuture<'static, Result<FeedbackSettings, LinkError>> {
-        DaemonLink::set_feedback_settings(self, settings).boxed_local()
+        FeedbackLinkCommands::set_feedback_settings(self, settings).boxed_local()
     }
 
     fn feedback_targets(&self) -> LocalBoxFuture<'static, Result<FeedbackTargets, LinkError>> {
-        DaemonLink::feedback_targets(self).boxed_local()
+        FeedbackLinkCommands::feedback_targets(self).boxed_local()
     }
 
     fn submit_feedback(
@@ -83,18 +87,18 @@ impl FeedbackCommands for DaemonLink {
         request: FeedbackRequest,
         files: Vec<FeedbackFile>,
     ) -> LocalBoxFuture<'static, Result<FeedbackOutcome, LinkError>> {
-        DaemonLink::submit_feedback(self, request, files).boxed_local()
+        FeedbackLinkCommands::submit_feedback(self, request, files).boxed_local()
     }
 
     fn retry_feedback(
         &self,
         id: SubmissionId,
     ) -> LocalBoxFuture<'static, Result<FeedbackOutcome, LinkError>> {
-        DaemonLink::retry_feedback(self, id).boxed_local()
+        FeedbackLinkCommands::retry_feedback(self, id).boxed_local()
     }
 
     fn open_pull_request(&self, id: IntentId, public_acknowledged: bool) -> IntentAnswer {
-        DaemonLink::open_pull_request(self, id, public_acknowledged).boxed_local()
+        FeedbackLinkCommands::open_pull_request(self, id, public_acknowledged).boxed_local()
     }
 
     fn create_implementation_intent(
@@ -102,6 +106,151 @@ impl FeedbackCommands for DaemonLink {
         id: IntentId,
         public_acknowledged: bool,
     ) -> IntentAnswer {
-        DaemonLink::create_implementation_intent(self, id, public_acknowledged).boxed_local()
+        FeedbackLinkCommands::create_implementation_intent(self, id, public_acknowledged)
+            .boxed_local()
     }
+}
+
+/// Feedback's commands on a real link, as `Send` futures that hold no borrow of it: what
+/// the trait impls above box, and what tests call on a link.
+pub trait FeedbackLinkCommands {
+    /// Stores the feedback settings and tells the UI with
+    /// `Action::FeedbackSettingsLoaded`, like [`IntentLinkCommands::set_agent_defaults`](super::IntentLinkCommands::set_agent_defaults).
+    fn set_feedback_settings(
+        &self,
+        settings: FeedbackSettings,
+    ) -> impl Future<Output = Result<FeedbackSettings, LinkError>> + Send + 'static;
+
+    /// The repositories Submit can choose from and the commands' readiness.
+    fn feedback_targets(
+        &self,
+    ) -> impl Future<Output = Result<FeedbackTargets, LinkError>> + Send + 'static;
+
+    /// Sends a submission; an intent it created reaches the UI as
+    /// `Action::IntentUpserted` before the answer does, from the link's
+    /// runtime like [`AgentLinkCommands::add_repo`](super::AgentLinkCommands::add_repo)'s.
+    fn submit_feedback(
+        &self,
+        request: FeedbackRequest,
+        files: Vec<FeedbackFile>,
+    ) -> impl Future<Output = Result<FeedbackOutcome, LinkError>> + Send + 'static;
+
+    /// Runs the steps of a recorded submission that did not succeed; answered
+    /// as [`FeedbackLinkCommands::submit_feedback`] is.
+    fn retry_feedback(
+        &self,
+        id: SubmissionId,
+    ) -> impl Future<Output = Result<FeedbackOutcome, LinkError>> + Send + 'static;
+
+    /// An idea intent's "Open pull request" (`public_acknowledged`: the user
+    /// confirmed that a public repository shows the screenshots to anyone);
+    /// the answer reaches the UI as `Action::IntentUpserted` too, as for
+    /// every intent command.
+    fn open_pull_request(
+        &self,
+        id: IntentId,
+        public_acknowledged: bool,
+    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static;
+
+    /// An idea intent's "Create implementation intent" (`public_acknowledged`
+    /// as for [`FeedbackLinkCommands::open_pull_request`]); the new intent reaches the UI as
+    /// `Action::IntentUpserted` too.
+    fn create_implementation_intent(
+        &self,
+        id: IntentId,
+        public_acknowledged: bool,
+    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static;
+}
+
+impl FeedbackLinkCommands for DaemonLink {
+    fn set_feedback_settings(
+        &self,
+        settings: FeedbackSettings,
+    ) -> impl Future<Output = Result<FeedbackSettings, LinkError>> + Send + 'static {
+        self.runner().run(move |c, tx| async move {
+            let stored = c.set_feedback_settings(&settings).await?;
+            let _ = tx
+                .send(Action::FeedbackSettingsLoaded(stored.clone()))
+                .await;
+            Ok(stored)
+        })
+    }
+
+    fn feedback_targets(
+        &self,
+    ) -> impl Future<Output = Result<FeedbackTargets, LinkError>> + Send + 'static {
+        self.runner()
+            .run(move |c, _| async move { Ok(c.feedback_targets().await?) })
+    }
+
+    fn submit_feedback(
+        &self,
+        request: FeedbackRequest,
+        files: Vec<FeedbackFile>,
+    ) -> impl Future<Output = Result<FeedbackOutcome, LinkError>> + Send + 'static {
+        feedback_command(self.runner(), move |c| async move {
+            c.submit_feedback(&request, &files).await
+        })
+    }
+
+    fn retry_feedback(
+        &self,
+        id: SubmissionId,
+    ) -> impl Future<Output = Result<FeedbackOutcome, LinkError>> + Send + 'static {
+        feedback_command(
+            self.runner(),
+            move |c| async move { c.retry_feedback(id).await },
+        )
+    }
+
+    fn open_pull_request(
+        &self,
+        id: IntentId,
+        public_acknowledged: bool,
+    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static {
+        intent_command(self.runner(), move |c| async move {
+            c.open_pull_request(id, public_acknowledged).await
+        })
+    }
+
+    fn create_implementation_intent(
+        &self,
+        id: IntentId,
+        public_acknowledged: bool,
+    ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static {
+        intent_command(self.runner(), move |c| async move {
+            c.create_implementation_intent(id, public_acknowledged)
+                .await
+        })
+    }
+}
+
+/// Runs one submission or retry; an intent in its outcome reaches the UI as
+/// `Action::IntentUpserted` first.
+fn feedback_command<F, Fut>(
+    runner: Runner,
+    command: F,
+) -> impl Future<Output = Result<FeedbackOutcome, LinkError>> + Send + 'static
+where
+    F: FnOnce(Client) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<FeedbackOutcome, ClientError>> + Send + 'static,
+{
+    runner.run_then(command, |outcome| {
+        outcome.intent.clone().map(Action::IntentUpserted)
+    })
+}
+
+/// An idea intent's command: its answer reaches the UI as
+/// `Action::IntentUpserted` too, as for every intent command.
+fn intent_command<F, Fut>(
+    runner: Runner,
+    command: F,
+) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static
+where
+    F: FnOnce(Client) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<Intent, ClientError>> + Send + 'static,
+{
+    runner.run_then(command, |intent| {
+        Some(Action::IntentUpserted(intent.clone()))
+    })
 }

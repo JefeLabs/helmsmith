@@ -16,6 +16,8 @@ use common::remote::{
     FakeRemote, Forwards, ScriptedRemote, Switch, READY_PATIENCE,
 };
 use common::{daemon_bin, fake_claude, init_repo, KillPidFile, TestHome};
+use helmsmith_app::link::AgentLinkCommands as _;
+use helmsmith_app::link::FeedbackLinkCommands as _;
 use helmsmith_app::link::{
     DaemonLink, DaemonPlace, IntentCommands, LinkConfig, LinkError, LinkErrorKind, LinkFailure,
     SecretCommands,
