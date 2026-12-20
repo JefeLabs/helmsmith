@@ -23,6 +23,7 @@ members = [
     "tools/themegen",
 
     # daemon track
+    "crates/daemons/runtime",
     "crates/features/agents/service",
     "crates/features/feedback/service",
     "crates/features/intents/service",
@@ -42,7 +43,6 @@ members = [
     "crates/providers/isolation/docker-sandboxes",
     "crates/providers/isolation/strands-box",
     "crates/server",
-    "crates/smithagentsd",
 
     # desktop track
     "crates/app",

@@ -779,7 +779,7 @@ const NOT_READS: [(&str, &str, &str); 12] = [
         "a repository's name in a copy test's scratch folder",
     ),
     (
-        "crates/smithagentsd/tests/daemon_process.rs",
+        "crates/daemons/runtime/tests/daemon_process.rs",
         "tools/affected/tests/run_end_to_end.rs",
         "named by the cleared-environment scan, which every check runs (always)",
     ),

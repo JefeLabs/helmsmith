@@ -5221,7 +5221,7 @@ const KEPT: [(&str, &str); 10] = [
         "a test's own git under a scratch HOME, no daemon of the build",
     ),
     (
-        "crates/smithagentsd/tests/daemon_process.rs",
+        "crates/daemons/runtime/tests/daemon_process.rs",
         "spawn_in_env sets them",
     ),
     (

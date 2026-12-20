@@ -13,7 +13,7 @@
 //! integration tests are a third user, of [`daemon_bin`], [`warm`], [`repo_root`],
 //! [`no_program_looked_up`], [`no_mise_installed`], [`no_provider_named_in`],
 //! [`FakeDocker`], [`FakeBox`] and [`FakeSbx`] alone;
-//! the daemon's process tests (`crates/smithagentsd/tests`) use
+//! the daemon's process tests (`crates/daemons/runtime/tests`) use
 //! [`FakeDocker`] and [`repo_root`] too.
 
 mod daemon;
