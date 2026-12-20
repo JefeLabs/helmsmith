@@ -1311,7 +1311,7 @@ pub trait ChatsOf {
 
 impl ChatsOf for ShellServices {
     fn chats(&self) -> Entity<ChatsState> {
-        self.chats_state.clone()
+        self.state::<ChatsState>()
     }
 }
 

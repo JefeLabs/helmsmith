@@ -188,27 +188,14 @@ impl ShellState {
             },
             cx,
         );
-        let FeatureStates {
-            agents,
-            intents,
-            plugins,
-            secrets,
-            sign_ins,
-            hosts,
-            chats,
-        } = FeatureStates::of(&parts);
+        let FeatureStates { intents, plugins } = FeatureStates::of(&parts);
 
         let services = ShellServices {
             meta,
             connection: connection.clone(),
             appearance: appearance_entity,
-            agents_state: agents,
             intents_state: intents,
             plugins_state: plugins,
-            secrets_state: secrets,
-            sign_ins_state: sign_ins,
-            hosts_state: hosts,
-            chats_state: chats,
             chrome,
             tabs,
             command_host,

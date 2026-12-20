@@ -73,7 +73,7 @@ pub trait HostsOf {
 
 impl HostsOf for ShellServices {
     fn hosts(&self) -> Entity<HostsState> {
-        self.hosts_state.clone()
+        self.state::<HostsState>()
     }
 }
 

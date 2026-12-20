@@ -49,15 +49,10 @@ use crate::workspace_vm::{
 };
 use crate::workspaces::{Place, Runtime, RuntimeId, RuntimeShape, Workspace, BUILT_IN_NAME};
 
-use super::agents::WorkspaceAgentsState;
-use super::chats::ChatsState;
 use super::facade::ShellState;
-use super::hosts::HostsState;
 use super::intents::IntentsState;
 use super::parts::{FeatureParts, Given};
 use super::plugins::PluginsState;
-use super::secrets::SecretsState;
-use super::sign_ins::SignInsState;
 use super::tabs::TabsState;
 use super::{
     Clock, ConnectionInfoSource, LinkFailureSource, RightView, SelectedRecord, ShellEvent,
@@ -1527,20 +1522,10 @@ pub struct ShellServices {
     pub meta: Entity<WorkspaceMeta>,
     pub connection: Entity<ConnectionState>,
     pub appearance: Entity<AppearanceState>,
-    /// [`AgentsOf`](super::agents::AgentsOf).
-    pub(crate) agents_state: Entity<WorkspaceAgentsState>,
     /// [`IntentsOf`](super::intents::IntentsOf).
     pub(crate) intents_state: Entity<IntentsState>,
     /// [`PluginsOf`](super::plugins::PluginsOf).
     pub(crate) plugins_state: Entity<PluginsState>,
-    /// [`SecretsOf`](super::secrets::SecretsOf).
-    pub(crate) secrets_state: Entity<SecretsState>,
-    /// [`SignInsOf`](super::sign_ins::SignInsOf).
-    pub(crate) sign_ins_state: Entity<SignInsState>,
-    /// The repositories' hosts ([`HostsOf`](super::hosts::HostsOf)).
-    pub(crate) hosts_state: Entity<HostsState>,
-    /// [`ChatsOf`](super::chats::ChatsOf).
-    pub(crate) chats_state: Entity<ChatsState>,
     pub chrome: Entity<ChromeState>,
     /// The center's tabs and the selection, the shell's own.
     pub tabs: Entity<TabsState>,
@@ -1567,6 +1552,19 @@ impl ShellServices {
     /// The part of type `T` a feature provided, if one did.
     pub fn part<T: Clone + 'static>(&self) -> Option<T> {
         self.parts.get::<T>()
+    }
+
+    /// The state of type `T` a feature provided, for its accessor. The
+    /// app's features provide each state the shell is made with; one missing
+    /// is the mistake [`FeatureParts::expect`] reports, then a panic naming
+    /// it.
+    pub fn state<T: 'static>(&self) -> Entity<T> {
+        self.parts.expect::<Entity<T>>().unwrap_or_else(|| {
+            panic!(
+                "a shell was made with no {} state",
+                std::any::type_name::<T>()
+            )
+        })
     }
 
     /// Installs `parts` as the features' parts of a runtime's info area.

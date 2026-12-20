@@ -78,7 +78,6 @@ use crate::app_state::AppStateStore;
 use crate::appearance::AppearanceRuntime;
 use crate::desktop_model::rail::AgentTool;
 use crate::engine::{Engine, OcclusionGuard, OverlayLayer};
-use crate::feedback::state::FeedbackOptions;
 use crate::layout_store::{
     bottom_pane_extent, fitted_right_width, left_pane_extent, saved_bottom_pane, saved_dock,
     saved_left_pane, saved_window, status_bar_height, title_bar_height, with_bottom_pane,
@@ -86,11 +85,7 @@ use crate::layout_store::{
     SavedWindow, DEFAULT_RIGHT_DOCK_SIZE, LAYOUT_FILE_NAME, LAYOUT_VERSION, MIN_BOTTOM_PANE_HEIGHT,
     MIN_DOCK_SIZE, WINDOW_FILE_NAME,
 };
-use crate::link::{
-    AgentCommands, AgentToolCommands, ChatCommands, DaemonLink, FeedbackCommands, HostCommands,
-    IntentCommands, LinkConfig, MonitorCommands, OperationCommands, ProgramCommands,
-    SandboxCommands, SecretCommands, SignInCommands, ToolCommands, VocabularyCommands,
-};
+use crate::link::{DaemonLink, LinkConfig};
 use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
@@ -100,6 +95,7 @@ use crate::registry::{
     ShellHandle, ShellParts, ShellRequest, SlotFillers, WatchId,
 };
 use crate::settings::AppSettingsStore;
+use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::Given;
 use crate::shell_state::{
     ChromeEvent, Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource, PluginsEvent,
@@ -347,10 +343,6 @@ pub struct ShellOptions {
     /// The design tokens the themes come from; `None` is the embedded set
     /// ([`ThemeSet::embedded`]). Tests pass a set with distinct tokens.
     pub theme_set: Option<&'static ThemeSet>,
-    /// Replaces the daemon link for the views' commands (create and close an
-    /// agent, add a repository), so headless tests need no daemon; `None`
-    /// sends them through the link.
-    pub commands: Option<Rc<dyn AgentCommands>>,
     /// Where the app remembers small state such as the last repository
     /// chosen (`app-state.json`); `None` keeps it in memory only.
     pub app_state: Option<AppStateStore>,
@@ -383,56 +375,6 @@ pub struct ShellOptions {
     /// bar's wording); `None` asks the daemon link. Headless tests inject a
     /// fake.
     pub link_failure: Option<LinkFailureSource>,
-    /// Replaces the daemon link for the intent commands (the Intents pane,
-    /// Settings → Agent defaults), so headless tests need no daemon; `None`
-    /// sends them through the link.
-    pub intent_commands: Option<Rc<dyn IntentCommands>>,
-    /// Replaces the daemon link for the feedback commands (the Feedback
-    /// pane's Submit, Settings → Source repositories); `None` sends them
-    /// through the link.
-    pub feedback_commands: Option<Rc<dyn FeedbackCommands>>,
-    /// Replaces the daemon link for the tools' commands (a page of records,
-    /// a filter's values, an icon file); `None` sends them through the link.
-    pub tool_commands: Option<Rc<dyn ToolCommands>>,
-    /// Replaces the daemon link for the Secrets section's commands (the
-    /// overview read again, Check now, a pointer set or removed); `None`
-    /// sends them through the link.
-    pub secret_commands: Option<Rc<dyn SecretCommands>>,
-    /// Replaces the daemon link for the Sign-ins popover's and section's
-    /// commands (the overview read again, a check, the interval, a sign-out,
-    /// Try again, an assignment); `None` sends them through the link.
-    pub sign_in_commands: Option<Rc<dyn SignInCommands>>,
-    /// Replaces the daemon link for what Settings asks of the daemon's
-    /// programs (a check, the agent image's build, and a program's install:
-    /// what it would install, then the install); `None` sends them through
-    /// the link.
-    pub program_commands: Option<Rc<dyn ProgramCommands>>,
-    /// Replaces the daemon link for the Alerts entry's commands (the monitors
-    /// and alerts read, a monitor made, edited, deleted, turned on or off, a
-    /// mute); `None` sends them through the link.
-    pub monitor_commands: Option<Rc<dyn MonitorCommands>>,
-    /// Replaces the daemon link for the commands about prompt-based
-    /// operations (the lists read, an operation saved or deleted, a call's
-    /// preview and start, the caps set, a monitor's operation set or taken
-    /// off); `None` sends them through the link.
-    pub operation_commands: Option<Rc<dyn OperationCommands>>,
-    /// Replaces the daemon link for what the fields sheet asks of a plugin's
-    /// vocabulary (its overrides read, saved, and the daemon's words); `None`
-    /// sends them through the link.
-    pub vocabulary_commands: Option<Rc<dyn VocabularyCommands>>,
-    /// Replaces the daemon link for a chat's commands (an agent's messages
-    /// read, a message sent and its reply streamed); `None` sends them
-    /// through the link.
-    pub chat_commands: Option<Rc<dyn ChatCommands>>,
-    /// Replaces the daemon link for the reads of an agent's folder (one folder of it, and
-    /// what its branch changes); `None` sends them through the link.
-    pub agent_tool_commands: Option<Rc<dyn AgentToolCommands>>,
-    /// Replaces the daemon link for the commands of a repository's host (the hosts read, a
-    /// clone, and a pull request's draft and start); `None` sends them through the link.
-    pub host_commands: Option<Rc<dyn HostCommands>>,
-    /// Replaces the daemon link for the reads of an agent's sandbox records (the bar's line
-    /// and the record sheet); `None` sends them through the link.
-    pub sandbox_commands: Option<Rc<dyn SandboxCommands>>,
     /// Where a raised alert is also told outside the app; `None` tells no
     /// one (the status bar still says it). Only the production notifier of
     /// the shell factory reaches the operating system; tests bring a fake.
@@ -440,9 +382,6 @@ pub struct ShellOptions {
     /// The clock the views read ([`ShellState::now`]); `None` is the local
     /// clock. Headless tests inject a fixed one.
     pub clock: Option<Clock>,
-    /// The feedback draft's directory, capturer, file picker and frame hop;
-    /// `None` is [`FeedbackOptions::default`], which reaches none of them.
-    pub feedback: Option<FeedbackOptions>,
     /// The open Workspace's name; `None` is
     /// [`BUILT_IN_NAME`](crate::workspaces::BUILT_IN_NAME).
     pub workspace_name: Option<String>,
@@ -466,6 +405,10 @@ pub struct ShellOptions {
     pub isolation_chosen: Option<IsolationChosen>,
     /// What the app registers its features with ([`Features`]).
     pub features: Option<Features>,
+    /// What the shell is given for its features, by type: the commands that
+    /// stand in for the daemon link's (tests bring fakes), and the feedback
+    /// draft's directory, capturer, file picker and frame hop.
+    pub given: Given,
 }
 
 /// The drag payload of the left pane's resize handle; draws nothing.
@@ -577,7 +520,6 @@ impl Shell {
             settings,
             system_appearance,
             theme_set,
-            commands,
             app_state,
             command_timeout,
             updater,
@@ -586,22 +528,8 @@ impl Shell {
             page_origin,
             connection_info,
             link_failure,
-            intent_commands,
-            feedback_commands,
-            tool_commands,
-            secret_commands,
-            sign_in_commands,
-            program_commands,
-            monitor_commands,
-            operation_commands,
-            vocabulary_commands,
-            chat_commands,
-            agent_tool_commands,
-            host_commands,
-            sandbox_commands,
             notifier,
             clock,
-            feedback,
             workspace_name,
             workspace_is_remote,
             runtime_name,
@@ -609,6 +537,7 @@ impl Shell {
             engine,
             isolation_chosen,
             features,
+            given,
         } = options;
         let features = features.unwrap_or_else(|| {
             tracing::error!("a shell was made with no features to register");
@@ -653,22 +582,6 @@ impl Shell {
             system_appearance.current(cx),
         )
         .with_persistence(persistence.clone());
-        // What the shell is given: each command override set, by its type.
-        let mut given = Given::default();
-        give(&mut given, commands);
-        give(&mut given, intent_commands);
-        give(&mut given, feedback_commands);
-        give(&mut given, tool_commands);
-        give(&mut given, secret_commands);
-        give(&mut given, sign_in_commands);
-        give(&mut given, program_commands);
-        give(&mut given, monitor_commands);
-        give(&mut given, operation_commands);
-        give(&mut given, vocabulary_commands);
-        give(&mut given, chat_commands);
-        give(&mut given, agent_tool_commands);
-        give(&mut given, host_commands);
-        give(&mut given, sandbox_commands);
         let state = cx.new(|cx| {
             ShellState::new_with_persistence(
                 model,
@@ -676,7 +589,7 @@ impl Shell {
                 appearance,
                 link,
                 left,
-                given,
+                given.clone(),
                 app_state,
                 persistence.clone(),
                 features.states,
@@ -777,7 +690,7 @@ impl Shell {
             focus: settings_focus.clone(),
             notifier,
             shell: shell_handle,
-            feedback,
+            given: given.clone(),
         };
         (features.all)(&mut registry, &services, parts, cx);
         services.install_runtime_info(registry.runtime_info_parts());
@@ -886,7 +799,7 @@ impl Shell {
         let mut subscriptions = vec![
             follow_os,
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
-            cx.observe(&services.agents_state, |_, _, cx| cx.notify()),
+            cx.observe(&services.agents(), |_, _, cx| cx.notify()),
             // The rail's agent tools follow the active agent.
             cx.observe(&services.tabs, |_, _, cx| cx.notify()),
             // The Intent tool on the rail follows the intents list.
@@ -2378,12 +2291,5 @@ impl Render for Shell {
             .when_some(self.overlay(), |this, overlay| {
                 this.child(div().absolute().inset_0().occlude().child(overlay))
             })
-    }
-}
-
-/// Sets `part` in `given`, when there is one.
-fn give<T: 'static>(given: &mut Given, part: Option<T>) {
-    if let Some(part) = part {
-        given.set(part);
     }
 }

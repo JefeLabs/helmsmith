@@ -51,7 +51,7 @@ pub trait SecretsOf {
 
 impl SecretsOf for ShellServices {
     fn secrets(&self) -> Entity<SecretsState> {
-        self.secrets_state.clone()
+        self.state::<SecretsState>()
     }
 }
 

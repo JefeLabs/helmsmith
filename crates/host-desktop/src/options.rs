@@ -2,7 +2,8 @@
 //! shell's own options have, with the commands each feature is given in
 //! place of the daemon link's named one by one, as the tests write them.
 //! The app's composition root turns them into the shell's options
-//! ([`From`]), so that the shell names no feature's commands.
+//! ([`From`]): the commands and the feedback's options go into what the
+//! shell is given, by their types, so that the shell names no feature's.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -23,7 +24,9 @@ use helmsmith_app::persistence::PersistenceWorker;
 use helmsmith_app::registry::Features;
 use helmsmith_app::settings::AppSettingsStore;
 use helmsmith_app::shell::TabHostFactory;
-use helmsmith_app::shell_state::{Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource};
+use helmsmith_app::shell_state::{
+    Clock, ConnectionInfoSource, Given, IsolationChosen, LinkFailureSource,
+};
 use helmsmith_app::theme_adapter::SystemAppearanceSource;
 use helmsmith_app::update::Updater;
 use helmsmith_theme::tokens::ThemeSet;
@@ -123,6 +126,23 @@ impl From<ShellOptions> for helmsmith_app::shell::ShellOptions {
             isolation_chosen,
             features,
         } = options;
+        // The commands and the feedback's options are given by their types.
+        let mut given = Given::default();
+        give(&mut given, commands);
+        give(&mut given, intent_commands);
+        give(&mut given, feedback_commands);
+        give(&mut given, tool_commands);
+        give(&mut given, secret_commands);
+        give(&mut given, sign_in_commands);
+        give(&mut given, program_commands);
+        give(&mut given, monitor_commands);
+        give(&mut given, operation_commands);
+        give(&mut given, vocabulary_commands);
+        give(&mut given, chat_commands);
+        give(&mut given, agent_tool_commands);
+        give(&mut given, host_commands);
+        give(&mut given, sandbox_commands);
+        give(&mut given, feedback);
         Self {
             model,
             actions,
@@ -131,7 +151,6 @@ impl From<ShellOptions> for helmsmith_app::shell::ShellOptions {
             settings,
             system_appearance,
             theme_set,
-            commands,
             app_state,
             command_timeout,
             updater,
@@ -140,22 +159,8 @@ impl From<ShellOptions> for helmsmith_app::shell::ShellOptions {
             page_origin,
             connection_info,
             link_failure,
-            intent_commands,
-            feedback_commands,
-            tool_commands,
-            secret_commands,
-            sign_in_commands,
-            program_commands,
-            monitor_commands,
-            operation_commands,
-            vocabulary_commands,
-            chat_commands,
-            agent_tool_commands,
-            host_commands,
-            sandbox_commands,
             notifier,
             clock,
-            feedback,
             workspace_name,
             workspace_is_remote,
             runtime_name,
@@ -163,6 +168,14 @@ impl From<ShellOptions> for helmsmith_app::shell::ShellOptions {
             engine,
             isolation_chosen,
             features,
+            given,
         }
+    }
+}
+
+/// Sets `part` in `given`, when there is one.
+fn give<T: 'static>(given: &mut Given, part: Option<T>) {
+    if let Some(part) = part {
+        given.set(part);
     }
 }

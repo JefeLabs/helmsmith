@@ -17,6 +17,7 @@ use helmsmith_center_host::PixelRect;
 use helmsmith_protocol::ids::AgentId;
 
 use crate::registry::{CenterTabsFactory, TabKindInfo};
+use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::{
     report_center_bounds, ConnectionEvent, ShellServices, WorkspaceAgentsEvent,
 };
@@ -95,7 +96,7 @@ impl CenterPanel {
     ) -> Self {
         let subscriptions = vec![
             // The tabs' area follows every change of the open tabs and the active agent.
-            cx.observe_in(&services.agents_state, window, |this, _, window, cx| {
+            cx.observe_in(&services.agents(), window, |this, _, window, cx| {
                 this.tabs.follow(window, cx);
                 cx.notify();
             }),
@@ -104,15 +105,11 @@ impl CenterPanel {
                 cx.notify();
             }),
             // The saved arrangement comes back after the first snapshot, once connected.
-            cx.subscribe_in(
-                &services.agents_state,
-                window,
-                |this, _, event, window, cx| {
-                    if *event == WorkspaceAgentsEvent::SnapshotApplied {
-                        this.tabs.snapshot_applied(window, cx);
-                    }
-                },
-            ),
+            cx.subscribe_in(&services.agents(), window, |this, _, event, window, cx| {
+                if *event == WorkspaceAgentsEvent::SnapshotApplied {
+                    this.tabs.snapshot_applied(window, cx);
+                }
+            }),
             cx.subscribe_in(
                 &services.connection,
                 window,

@@ -194,7 +194,7 @@ pub(crate) fn native_file_picker() -> FilePicker {
 
 /// What a [`Feedback`] works with. The default reaches nothing: no files, no
 /// capture, no dialog.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct FeedbackOptions {
     /// Where the draft lives; `None` keeps the draft and its files in memory only.
     pub store: Option<DraftStore>,

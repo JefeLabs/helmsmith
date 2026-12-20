@@ -10,6 +10,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use common::remote::{FakeRemote, READY_PATIENCE};
+use helmsmith_app::feedback::state::FeedbackOptions;
 use helmsmith_app::link::{DaemonLink, DaemonPlace};
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::workspaces::{
@@ -585,7 +586,7 @@ fn a_workspace_keeps_its_daemon_and_its_app_files_in_its_folder() {
         options.app_state.as_ref().unwrap().path(),
         folder.join("app-state.json")
     );
-    let feedback = options.feedback.as_ref().unwrap();
+    let feedback = options.given.get::<FeedbackOptions>().unwrap();
     assert_eq!(
         feedback.store.as_ref().unwrap().dir(),
         folder.join("feedback").join("draft")
@@ -625,8 +626,8 @@ fn local_keeps_every_path_the_app_used_before_there_were_several() {
     );
     assert_eq!(
         options
-            .feedback
-            .as_ref()
+            .given
+            .get::<FeedbackOptions>()
             .unwrap()
             .store
             .as_ref()
@@ -1261,8 +1262,8 @@ fn a_workspace_whose_runtime_is_another_machine_gets_a_remote_link_and_keeps_its
     );
     assert_eq!(
         options
-            .feedback
-            .as_ref()
+            .given
+            .get::<FeedbackOptions>()
             .unwrap()
             .store
             .as_ref()

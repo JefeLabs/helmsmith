@@ -2443,9 +2443,8 @@ fn build_shell(
             root.isolation_chosen_in_settings(&chosen_for.0, &chosen_for.1)
         });
     }));
-    if let Some(feedback) = options.feedback.as_mut() {
-        feedback.persistence = persistence;
-    }
+    // What the features keep on disk is written by the root's worker too.
+    options.given.set(RootPersistence(persistence));
     let shell_host = engine.shell_host();
     options.engine = Some(engine.clone());
     options.tab_host = Some(Box::new(move |_: &mut App| {
@@ -2461,6 +2460,12 @@ fn build_shell(
     shell.update(cx, |shell, cx| shell.set_workspace_card(card, cx));
     shell
 }
+
+/// The root's persistence worker, which it gives each shell it builds for
+/// the features' own files (the feedback draft's); `None` writes them at
+/// once.
+#[derive(Clone)]
+pub struct RootPersistence(pub Option<Arc<PersistenceWorker>>);
 
 /// Hears `shell`'s connection: each time it connects, the isolation the list
 /// keeps for runtime `runtime` of Workspace `workspace` is sent to its

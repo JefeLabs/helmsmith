@@ -51,7 +51,7 @@ pub trait SignInsOf {
 
 impl SignInsOf for ShellServices {
     fn sign_ins(&self) -> Entity<SignInsState> {
-        self.sign_ins_state.clone()
+        self.state::<SignInsState>()
     }
 }
 

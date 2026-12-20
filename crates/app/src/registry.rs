@@ -23,10 +23,9 @@ use helmsmith_theme::native::NativeTheme;
 
 use crate::app_root::start_page::{MakeStartPage, MakeWorkspaceCard};
 use crate::desktop_model::rail::AlertMark;
-use crate::feedback::state::FeedbackOptions;
 use crate::model::Action;
 use crate::notifier::Notifier;
-use crate::shell_state::{MakeStates, ShellServices};
+use crate::shell_state::{Given, MakeStates, ShellServices};
 use crate::views::rail::AgentToolButton;
 pub use crate::views::tab_layout::TabKindInfo;
 
@@ -173,9 +172,9 @@ pub struct ShellParts {
     pub notifier: Option<Rc<dyn Notifier>>,
     /// What the features ask of the shell through.
     pub shell: ShellHandle,
-    /// The feedback draft's store, capturer and hops; the defaults when
-    /// `None`.
-    pub feedback: Option<FeedbackOptions>,
+    /// What the shell was given for its features (the feedback draft's
+    /// store, capturer and hops among it).
+    pub given: Given,
 }
 
 /// What the app registers its features with: each feature's setup of the

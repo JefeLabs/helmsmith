@@ -84,6 +84,7 @@ use crate::persistence::PersistenceWorker;
 use crate::registry::Features;
 use crate::settings::AppSettingsStore;
 use crate::shell::{ShellOptions, TabHostFactory};
+use crate::shell_state::Given;
 use crate::tabs::{page_origin_from, PAGE_ORIGIN_ENV};
 use crate::workspace_vm::runtime_in_sentence;
 use crate::workspaces::{Place, Runtime, SshRuntime, Workspace};
@@ -162,7 +163,7 @@ pub fn shell_options(
             &workspace.id,
             &runtime.id,
         )),
-        feedback: Some(FeedbackOptions {
+        given: Given::default().with(FeedbackOptions {
             store: Some(DraftStore::new(folder)),
             ..Default::default()
         }),
@@ -336,9 +337,13 @@ fn open_main_window(
         options.page_origin = Some(page_origin.clone());
         // The only place the real capturer and the system's file dialog are
         // made: tests bring fakes.
-        if let Some(feedback) = options.feedback.as_mut() {
-            feedback.capturer = Some(Arc::new(XcapCapturer::new()));
-            feedback.picker = Some(native_file_picker());
+        if let Some(feedback) = options.given.get::<FeedbackOptions>() {
+            let feedback = FeedbackOptions {
+                capturer: Some(Arc::new(XcapCapturer::new())),
+                picker: Some(native_file_picker()),
+                ..feedback.clone()
+            };
+            options.given.set(feedback);
         }
         // Also the only place the operating system's notifications are made.
         options.notifier = Some(Rc::new(crate::notifier::PlatformNotifier));

@@ -14,6 +14,7 @@ use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
 use helmsmith_app::model::ShellModel;
 use helmsmith_app::registry::{Registry, ShellHandle, ShellParts};
 use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell_state::Given;
 use helmsmith_desktop_app::register::register_all;
 
 /// The rail's entries, top to bottom, by the feature that registers each.
@@ -44,7 +45,7 @@ fn every_feature_registers_in_today_s_order(cx: &mut TestAppContext) {
                 focus: cx.focus_handle(),
                 notifier: None,
                 shell: nothing,
-                feedback: None,
+                given: Given::default(),
             };
             let mut registry = Registry::default();
             register_all(&mut registry, &services, parts, cx);

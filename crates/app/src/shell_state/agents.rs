@@ -342,7 +342,7 @@ pub trait AgentsOf {
 
 impl AgentsOf for ShellServices {
     fn agents(&self) -> Entity<WorkspaceAgentsState> {
-        self.agents_state.clone()
+        self.state::<WorkspaceAgentsState>()
     }
 }
 

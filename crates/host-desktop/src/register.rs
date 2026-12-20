@@ -28,6 +28,7 @@ use helmsmith_protocol::sign_ins::SignInsOverview;
 use helmsmith_app::action_runs_vm::{changes_button_label, CHANGES_LABEL};
 use helmsmith_app::alert_marks::alert_marks;
 use helmsmith_app::alerts_vm::{alerts_button_label, level_token, open_not_muted, ALERTS_LABEL};
+use helmsmith_app::app_root::RootPersistence;
 use helmsmith_app::desktop_model::rail::AgentTool;
 use helmsmith_app::desktop_model::shell_model::ShellCore;
 use helmsmith_app::desktop_model::times::LocalZone;
@@ -58,7 +59,7 @@ use helmsmith_app::shell_state::plugins::{
 };
 use helmsmith_app::shell_state::secrets::{action_taker as secrets_actions, SecretsOf};
 use helmsmith_app::shell_state::sign_ins::action_taker as sign_ins_actions;
-use helmsmith_app::shell_state::{ShellServices, StateParts};
+use helmsmith_app::shell_state::{Given, ShellServices, StateParts};
 use helmsmith_app::tools_vm::{placement, Placement};
 use helmsmith_app::view_models::SettingsSection;
 use helmsmith_app::views::action_runs_watch::ActionRunsWatch;
@@ -242,13 +243,26 @@ pub fn register_all(
     fill_tool_slot(registry, services);
     fill_tool_card_slot(registry, services);
     register_watches(registry, services, operations_watch, parts.notifier.clone());
-    register_feedback(registry, services, parts.shell, parts.feedback);
+    let feedback = feedback_options(&parts.given);
+    register_feedback(registry, services, parts.shell, feedback);
 }
 
 /// Feedback: its pane in the right dock (made with the draft it shows), the
 /// rail's hold button in place of the Feedback entry's plain one (a click
 /// toggles the pane, a hold captures), the annotator it covers the window
 /// with, and the thumbnails it lets go of when the shell leaves a window.
+/// The feedback draft's options the shell was given, written by the app
+/// root's persistence worker when the shell was built by the root.
+fn feedback_options(given: &Given) -> Option<FeedbackOptions> {
+    let mut options = given.get::<FeedbackOptions>().cloned();
+    if let (Some(options), Some(RootPersistence(persistence))) =
+        (options.as_mut(), given.get::<RootPersistence>())
+    {
+        options.persistence = persistence.clone();
+    }
+    options
+}
+
 fn register_feedback(
     registry: &mut Registry,
     services: &ShellServices,
