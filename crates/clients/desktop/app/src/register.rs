@@ -953,8 +953,12 @@ fn register_settings(
 ) {
     let reads = Reads::new(services, cx);
     let coordinator = cx.new(|cx| {
-        DefaultsCoordinator::new(reads.defaults.clone(), services.connection.clone(), cx)
-            .writing_with(agent_defaults_writer())
+        DefaultsCoordinator::new(
+            reads.defaults.clone(),
+            services.connection.clone(),
+            agent_defaults_writer(),
+            cx,
+        )
     });
     let s = services.clone();
     registry.settings_section(settings_entry(SettingsSection::Appearance, move |_, cx| {

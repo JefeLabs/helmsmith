@@ -20,7 +20,7 @@ use helmsmith_desktop_app::app::registry::{Call, Read};
 use helmsmith_desktop_app::app::shell_state::ShellServices;
 use helmsmith_desktop_app::app::views::settings::{
     AgentDefaultsSection, AgentProgramsGroup, DefaultsCoordinator, ProgramsReads,
-    RepositoriesReads, RepositoriesSection, SandboxRoutes,
+    RepositoriesReads, RepositoriesSection, SandboxRoutes, WriteDefaults,
 };
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::limits::LimitsStatus;
@@ -52,6 +52,12 @@ struct OwnLimits(Option<LimitsStatus>);
 /// only change.
 struct OwnDefaults(Option<AgentDefaults>);
 
+/// A writer for a coordinator whose section never changes the defaults
+/// here: it has no command to send them with.
+fn sends_nothing() -> WriteDefaults {
+    Rc::new(|_, _| None)
+}
+
 #[gpui_kit::test]
 fn the_group_is_told_when_only_the_limits_it_draws_change(cx: &mut TestAppContext) {
     let services = services(cx);
@@ -68,7 +74,8 @@ fn the_group_is_told_when_only_the_limits_it_draws_change(cx: &mut TestAppContex
         };
         let defaults = reads.defaults.clone();
         let connection = services.connection.clone();
-        let coordinator = cx.new(|cx| DefaultsCoordinator::new(defaults, connection, cx));
+        let coordinator =
+            cx.new(|cx| DefaultsCoordinator::new(defaults, connection, sends_nothing(), cx));
         cx.new(|cx| AgentProgramsGroup::new(&services, reads, coordinator, window, cx))
     });
     let (told, _told) = notifications(cx, &group);
@@ -88,7 +95,8 @@ fn the_routes_are_told_when_only_the_defaults_change(cx: &mut TestAppContext) {
         let own = Read::new(&defaults, |own| own.0.as_ref(), cx);
         let sign_ins = Read::new(&services.sign_ins(), |sign_ins| sign_ins.sign_ins(), cx);
         let connection = services.connection.clone();
-        let coordinator = cx.new(|cx| DefaultsCoordinator::new(own.clone(), connection, cx));
+        let coordinator =
+            cx.new(|cx| DefaultsCoordinator::new(own.clone(), connection, sends_nothing(), cx));
         cx.new(|cx| {
             SandboxRoutes::new(
                 &services,

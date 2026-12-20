@@ -96,18 +96,20 @@ pub type WriteDefaults = Rc<
 pub struct DefaultsCoordinator {
     defaults: Read<AgentDefaults>,
     connection: Entity<ConnectionState>,
-    /// What sends the defaults; given by [`writing_with`](Self::writing_with).
-    write: Option<WriteDefaults>,
+    /// What sends the defaults.
+    write: WriteDefaults,
     slot: CommandSlot<DefaultsControl>,
     error: Option<(DefaultsControl, String)>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl DefaultsCoordinator {
-    /// Changes the runtime's agent defaults, which `defaults` reads.
+    /// Changes the runtime's agent defaults, which `defaults` reads, by
+    /// sending them with `write`.
     pub fn new(
         defaults: Read<AgentDefaults>,
         connection: Entity<ConnectionState>,
+        write: WriteDefaults,
         cx: &mut Context<Self>,
     ) -> Self {
         let sub = cx.subscribe(&connection, |this, _, event: &ConnectionEvent, cx| {
@@ -118,18 +120,11 @@ impl DefaultsCoordinator {
         Self {
             defaults,
             connection,
-            write: None,
+            write,
             slot: CommandSlot::new(),
             error: None,
             _subscriptions: vec![sub],
         }
-    }
-
-    /// The same coordinator, sending the defaults with `write`.
-    #[must_use]
-    pub fn writing_with(mut self, write: WriteDefaults) -> Self {
-        self.write = Some(write);
-        self
     }
 
     /// The command that sends `defaults`, if there is one to send it with.
@@ -138,12 +133,7 @@ impl DefaultsCoordinator {
         defaults: AgentDefaults,
         cx: &App,
     ) -> Option<LocalBoxFuture<'static, Result<AgentDefaults, LinkError>>> {
-        let Some(write) = &self.write else {
-            tracing::error!("the agent defaults were changed with nothing to send them");
-            debug_assert!(false, "a defaults coordinator was made with no writer");
-            return None;
-        };
-        write(self.connection.read(cx), defaults)
+        (self.write)(self.connection.read(cx), defaults)
     }
 
     pub fn busy(&self) -> Option<DefaultsControl> {
