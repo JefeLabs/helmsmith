@@ -1,6 +1,7 @@
 //! What three Settings sections are told of: each when only one of the
 //! states it draws changes. Made with the services of a shell the app's
-//! features made, as the sections are in the app.
+//! features made, as the sections are in the app. And Agent defaults, as
+//! the app's Settings made it: told when a group it draws is.
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import
 //! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
@@ -10,14 +11,15 @@ mod common;
 use std::cell::Cell;
 use std::rc::Rc;
 
+use common::panes::operations_watch;
 use common::ui::open_shell;
 use gpui_kit::{AppContext as _, Entity, Subscription, TestAppContext};
 use helmsmith_app::model::ShellModel;
 use helmsmith_app::registry::{Call, Read};
 use helmsmith_app::shell_state::ShellServices;
 use helmsmith_app::views::settings::{
-    AgentProgramsGroup, DefaultsCoordinator, ProgramsReads, RepositoriesReads, RepositoriesSection,
-    SandboxRoutes,
+    AgentDefaultsSection, AgentProgramsGroup, DefaultsCoordinator, ProgramsReads,
+    RepositoriesReads, RepositoriesSection, SandboxRoutes,
 };
 use helmsmith_desktop_app::accessors::{AgentsOf, IntentsOf, SignInsOf};
 use helmsmith_protocol::intent::AgentDefaults;
@@ -125,5 +127,29 @@ fn the_section_is_told_when_only_the_defaults_it_draws_change(cx: &mut TestAppCo
     assert!(
         told.get() > 0,
         "a change of the defaults drawn was not told"
+    );
+}
+
+/// The operations' caps group, which Agent defaults draws, follows the
+/// operations' watch; the section follows none of it but the group. So a
+/// change of the watch alone reaches the section only by the group.
+#[gpui_kit::test]
+fn agent_defaults_is_told_when_its_caps_group_is(cx: &mut TestAppContext) {
+    let (_window, shell) = open_shell(cx, ShellModel::new());
+    cx.run_until_parked();
+    let (section, watch) = shell.read_with(cx, |shell, cx| {
+        let section = shell
+            .settings_pane()
+            .read(cx)
+            .section_view::<AgentDefaultsSection>()
+            .unwrap_or_else(|| panic!("Settings registers its Agent defaults section"));
+        (section, operations_watch(shell))
+    });
+    let (told, _told) = notifications(cx, &section);
+    watch.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(
+        told.get() > 0,
+        "a change of the caps group was not told to Agent defaults"
     );
 }
