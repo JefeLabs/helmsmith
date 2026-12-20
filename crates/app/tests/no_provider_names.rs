@@ -11,7 +11,7 @@ const FILES: &[&str] = &[
     "crates/features/repositories/model/src/pull_request_vm.rs",
     "crates/app/src/views/hosts_watch.rs",
     "crates/app/src/views/pull_request_form.rs",
-    "crates/app/src/views/record_pane/clone.rs",
+    "crates/app/src/views/record_clone.rs",
 ];
 
 #[test]

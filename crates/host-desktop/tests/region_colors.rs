@@ -376,19 +376,19 @@ const READS_OUTSIDE_REGIONS: &[(&str, &str, usize, &str)] = &[
         "the pane's notices",
     ),
     (
-        "views/record_pane/clone.rs",
+        "views/record_clone.rs",
         "cx.theme().popover_foreground",
         1,
         "the clone's dialog",
     ),
     (
-        "views/record_pane/clone.rs",
+        "views/record_clone.rs",
         "cx.theme().muted_foreground",
         1,
         "the clone's dialog",
     ),
     (
-        "views/record_pane/clone.rs",
+        "views/record_clone.rs",
         "token_paint(",
         1,
         "the clone's dialog",
