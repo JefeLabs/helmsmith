@@ -17,12 +17,12 @@ use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
 use helmsmith_app::model::Action;
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::views::settings::{
     repo_meta_copy_id, repo_meta_tag_id, repo_use_meta_id, META_TAG, REPO_META_ERROR_ID,
 };
 use helmsmith_app::working_copies_vm::META_HOLDS_A_COPY;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Isolation, Repo, SourceControl};
 use helmsmith_protocol::feedback::FeedbackSettings;
 use helmsmith_protocol::ids::RepoId;

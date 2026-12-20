@@ -32,7 +32,7 @@ use gpui_kit::{
 use helmsmith_app::intent_vm::IntentFilterChoice;
 use helmsmith_app::link::{IntentAnswer, IntentCommands as _};
 use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::{Clock, ShellState};
 use helmsmith_app::theme_adapter::{agent_accent, srgb_to_hsla};
 use helmsmith_app::view_models::{DotFill, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
@@ -45,6 +45,7 @@ use helmsmith_app::views::intents::{
 use helmsmith_app::views::rail::RailEntry;
 use helmsmith_app::views::status_dot::dot_look_id;
 use helmsmith_app::workspaces::RuntimeShape;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::IntentId;

@@ -39,7 +39,6 @@ use helmsmith_app::sheet_vm::{
     HIDDEN_REQUEST_TEXT, NOTHING_SENT_TEXT, NOT_AS_SENT_TEXT, NOT_WHOLE_TEXT, PLAN_CHANGED_TEXT,
     UNSURE_TEXT,
 };
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{Clock, ShellState};
 use helmsmith_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use helmsmith_app::views::run_sheet::{
@@ -50,6 +49,7 @@ use helmsmith_app::views::run_sheet::{
     RUN_SHEET_OFFLINE_ID, RUN_SHEET_ON_ID, RUN_SHEET_SAID_ID, RUN_SHEET_SHOW_NEW_ID,
     RUN_SHEET_TITLE_ID, RUN_SHEET_UNSURE_ID,
 };
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::action::{ActionRun, RequestBody, RunApproval, RunPlan};
 
 const NOW: &str = "2026-11-29T12:00:00Z";

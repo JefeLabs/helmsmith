@@ -37,7 +37,7 @@ use helmsmith_app::app_state::AppStateStore;
 use helmsmith_app::link::{AgentCommands, LinkError};
 use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_app::settings::AppSettingsStore;
-use helmsmith_app::shell::{Shell, ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL};
+use helmsmith_app::shell::{Shell, LEFT_PANE_ID, SETTINGS_PANEL};
 use helmsmith_app::shell_state::{ShellEvent, ShellState};
 use helmsmith_app::theme_adapter::{part_color, region_colors, srgb_to_hsla, Region};
 use helmsmith_app::view_models::{
@@ -58,6 +58,7 @@ use helmsmith_app::views::settings::{
     TURN_OFF_DESCRIPTION_ID, TURN_OFF_TITLE_ID,
 };
 use helmsmith_client::ClientError;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, DeliverAnswer, Isolation, Repo, SourceControl,
 };

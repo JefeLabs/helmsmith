@@ -35,7 +35,7 @@ use helmsmith_app::link::{LinkError, ToolCommands, VocabularyCommands, Vocabular
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::view_models::{StatusKind, DAEMON_SILENT_TEXT};
 use helmsmith_app::views::fields_sheet::{
@@ -49,6 +49,7 @@ use helmsmith_app::views::fields_sheet::{
 use helmsmith_app::views::input_form::{form_choice_id, form_control_id, form_problem_id};
 use helmsmith_app::views::tool_view::{TOOL_ACTIONS_ID, TOOL_CLOSE_ID, TOOL_EDIT_FIELDS_ID};
 use helmsmith_app::workspaces::{Place, Runtime, Workspace, WorkspaceId};
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
 use helmsmith_protocol::plugin::{ValuesPage, Vocabulary};
 use serde_json::json;

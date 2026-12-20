@@ -163,9 +163,10 @@ impl SystemAppearanceSource for FakeAppearance {
 /// dark Smith theme, and the features registered are the app's.
 pub fn open_shell_options(
     cx: &mut TestAppContext,
-    mut options: ShellOptions,
+    options: impl Into<ShellOptions>,
     (width, height): (f32, f32),
 ) -> (WindowHandle<Root>, Entity<Shell>) {
+    let mut options: ShellOptions = options.into();
     if options.system_appearance.is_none() {
         options.system_appearance = Some(FakeAppearance::new(Appearance::Dark));
     }

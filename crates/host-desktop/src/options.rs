@@ -1,0 +1,168 @@
+//! How a whole-app test builds a shell: [`ShellOptions`], every field the
+//! shell's own options have, with the commands each feature is given in
+//! place of the daemon link's named one by one, as the tests write them.
+//! The app's composition root turns them into the shell's options
+//! ([`From`]), so that the shell names no feature's commands.
+
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use helmsmith_app::app_state::AppStateStore;
+use helmsmith_app::engine::Engine;
+use helmsmith_app::feedback::state::FeedbackOptions;
+use helmsmith_app::layout_store::LayoutStore;
+use helmsmith_app::link::{
+    AgentCommands, AgentToolCommands, ChatCommands, FeedbackCommands, HostCommands, IntentCommands,
+    LinkConfig, MonitorCommands, OperationCommands, ProgramCommands, SandboxCommands,
+    SecretCommands, SignInCommands, ToolCommands, VocabularyCommands,
+};
+use helmsmith_app::model::{Action, ShellModel};
+use helmsmith_app::notifier::Notifier;
+use helmsmith_app::persistence::PersistenceWorker;
+use helmsmith_app::registry::Features;
+use helmsmith_app::settings::AppSettingsStore;
+use helmsmith_app::shell::TabHostFactory;
+use helmsmith_app::shell_state::{Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource};
+use helmsmith_app::theme_adapter::SystemAppearanceSource;
+use helmsmith_app::update::Updater;
+use helmsmith_theme::tokens::ThemeSet;
+
+/// How a test builds a [`Shell`](helmsmith_app::shell::Shell): the shell's
+/// own options, each under its own name, and the commands that stand in
+/// for the daemon link's, each feature's under its own name. The default
+/// is an empty, offline shell. Each field is the shell's option of the same
+/// name; a command left `None` is sent through the link.
+#[derive(Default)]
+pub struct ShellOptions {
+    pub model: ShellModel,
+    pub actions: Vec<Action>,
+    pub link: Option<LinkConfig>,
+    pub layout: Option<LayoutStore>,
+    pub settings: Option<AppSettingsStore>,
+    pub system_appearance: Option<Rc<dyn SystemAppearanceSource>>,
+    pub theme_set: Option<&'static ThemeSet>,
+    /// The agents' commands (create and close an agent, add a repository).
+    pub commands: Option<Rc<dyn AgentCommands>>,
+    pub app_state: Option<AppStateStore>,
+    pub command_timeout: Option<Duration>,
+    pub updater: Option<Rc<dyn Updater>>,
+    pub info_status_duration: Option<Duration>,
+    pub tab_host: Option<TabHostFactory>,
+    pub page_origin: Option<String>,
+    pub connection_info: Option<ConnectionInfoSource>,
+    pub link_failure: Option<LinkFailureSource>,
+    pub intent_commands: Option<Rc<dyn IntentCommands>>,
+    pub feedback_commands: Option<Rc<dyn FeedbackCommands>>,
+    pub tool_commands: Option<Rc<dyn ToolCommands>>,
+    pub secret_commands: Option<Rc<dyn SecretCommands>>,
+    pub sign_in_commands: Option<Rc<dyn SignInCommands>>,
+    pub program_commands: Option<Rc<dyn ProgramCommands>>,
+    pub monitor_commands: Option<Rc<dyn MonitorCommands>>,
+    pub operation_commands: Option<Rc<dyn OperationCommands>>,
+    pub vocabulary_commands: Option<Rc<dyn VocabularyCommands>>,
+    pub chat_commands: Option<Rc<dyn ChatCommands>>,
+    pub agent_tool_commands: Option<Rc<dyn AgentToolCommands>>,
+    pub host_commands: Option<Rc<dyn HostCommands>>,
+    pub sandbox_commands: Option<Rc<dyn SandboxCommands>>,
+    pub notifier: Option<Rc<dyn Notifier>>,
+    pub clock: Option<Clock>,
+    /// The feedback draft's directory, capturer, file picker and frame hop.
+    pub feedback: Option<FeedbackOptions>,
+    pub workspace_name: Option<String>,
+    pub workspace_is_remote: bool,
+    pub runtime_name: Option<String>,
+    pub persistence: Option<Arc<PersistenceWorker>>,
+    pub engine: Option<Engine>,
+    pub isolation_chosen: Option<IsolationChosen>,
+    pub features: Option<Features>,
+}
+
+impl From<ShellOptions> for helmsmith_app::shell::ShellOptions {
+    fn from(options: ShellOptions) -> Self {
+        // Every field named, so that a field added to one struct and not the
+        // other does not build.
+        let ShellOptions {
+            model,
+            actions,
+            link,
+            layout,
+            settings,
+            system_appearance,
+            theme_set,
+            commands,
+            app_state,
+            command_timeout,
+            updater,
+            info_status_duration,
+            tab_host,
+            page_origin,
+            connection_info,
+            link_failure,
+            intent_commands,
+            feedback_commands,
+            tool_commands,
+            secret_commands,
+            sign_in_commands,
+            program_commands,
+            monitor_commands,
+            operation_commands,
+            vocabulary_commands,
+            chat_commands,
+            agent_tool_commands,
+            host_commands,
+            sandbox_commands,
+            notifier,
+            clock,
+            feedback,
+            workspace_name,
+            workspace_is_remote,
+            runtime_name,
+            persistence,
+            engine,
+            isolation_chosen,
+            features,
+        } = options;
+        Self {
+            model,
+            actions,
+            link,
+            layout,
+            settings,
+            system_appearance,
+            theme_set,
+            commands,
+            app_state,
+            command_timeout,
+            updater,
+            info_status_duration,
+            tab_host,
+            page_origin,
+            connection_info,
+            link_failure,
+            intent_commands,
+            feedback_commands,
+            tool_commands,
+            secret_commands,
+            sign_in_commands,
+            program_commands,
+            monitor_commands,
+            operation_commands,
+            vocabulary_commands,
+            chat_commands,
+            agent_tool_commands,
+            host_commands,
+            sandbox_commands,
+            notifier,
+            clock,
+            feedback,
+            workspace_name,
+            workspace_is_remote,
+            runtime_name,
+            persistence,
+            engine,
+            isolation_chosen,
+            features,
+        }
+    }
+}

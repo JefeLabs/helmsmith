@@ -1,12 +1,15 @@
 //! The desktop app's composition root: what it registers with the shell,
 //! feature by feature ([`register`], [`FEATURES`]), and the app's setup
 //! ([`init`], [`init_root`]), which the `host-desktop` binary runs and the
-//! whole-app tests use.
+//! whole-app tests use; and the options those tests build a shell with
+//! ([`ShellOptions`]).
 
 use gpui_kit::App;
 
+pub mod options;
 pub mod register;
 
+pub use options::ShellOptions;
 pub use register::FEATURES;
 
 /// Sets the app up for a shell: the shell's own key bindings and actions,

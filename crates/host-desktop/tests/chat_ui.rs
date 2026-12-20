@@ -39,7 +39,7 @@ use gpui_kit::{
 use helmsmith_app::chat_vm::{status_sentence, WORKING};
 use helmsmith_app::link::LinkError;
 use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::{ChatsEvent, ChatsState};
 use helmsmith_app::tabs::SharedHost;
 use helmsmith_app::theme_adapter::srgb_to_hsla;
@@ -55,6 +55,7 @@ use helmsmith_app::views::status_dot::dot_look_id;
 use helmsmith_app::workspaces::RuntimeShape;
 use helmsmith_center_host::{CenterTabHost, RecordingHost};
 use helmsmith_client::ReplyChunk;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     Agent, AgentProgram, AgentState, ChatMessage, Effort, Role, TurnMode, KEY_SOURCE_NOTICE,
     SETTINGS_KEY_NOTICE,

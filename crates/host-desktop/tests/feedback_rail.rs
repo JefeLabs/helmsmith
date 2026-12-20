@@ -22,13 +22,14 @@ use gpui_kit::{
 };
 use helmsmith_app::app_state::AppStateStore;
 use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::view_models::SettingsSection;
 use helmsmith_app::views::agents::agent_row_id;
 use helmsmith_app::views::feedback::{FEEDBACK_TITLE_ID, HOLD_RING_ID};
 use helmsmith_app::views::rail::RailEntry;
 use helmsmith_app::views::settings::{REPO_PATH_INPUT_ID, SETTINGS_TITLE_ID};
 use helmsmith_capture::CaptureError;
+use helmsmith_desktop_app::ShellOptions;
 
 fn frame(cx: &mut TestAppContext, window: WindowHandle<Root>) {
     cx.run_until_parked();

@@ -39,7 +39,7 @@ use gpui_kit::{
 use helmsmith_app::chat_vm::{status_sentence, LOST, STILL_WORKING};
 use helmsmith_app::link::LinkError;
 use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::tabs::SharedHost;
 use helmsmith_app::views::chat::{
     CHAT_DETAIL_ID, CHAT_NOTICE_LINE_ID, CHAT_STATUS_ID, COMPOSER_EFFORT_ID, COMPOSER_INPUT_ID,
@@ -47,6 +47,7 @@ use helmsmith_app::views::chat::{
 };
 use helmsmith_center_host::{CenterTabHost, RecordingHost};
 use helmsmith_client::{ClientError, ReplyChunk};
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     Agent, AgentPatch, AgentProgram, AgentState, Effort, Role as MessageRole, TurnMode,
     INVALID_MODEL, MODE_UNAVAILABLE,

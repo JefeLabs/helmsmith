@@ -21,14 +21,13 @@ use gpui_kit::{App, AppContext as _, Entity, OwnedMenuItem, Role, TestAppContext
 use helmsmith_app::app_root::AppRootOptions;
 use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_app::settings::AppSettingsStore;
-use helmsmith_app::shell::{
-    app_menus, ActualTextSize, LargerText, ShellOptions, SmallerText, ToggleAgentsPane,
-};
+use helmsmith_app::shell::{app_menus, ActualTextSize, LargerText, SmallerText, ToggleAgentsPane};
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::tabs::SharedHost;
 use helmsmith_app::views::chat::COMPOSER_INPUT_ID;
 use helmsmith_app::views::settings::{TEXT_SIZE_ID, TEXT_SIZE_VALUE_ID};
 use helmsmith_center_host::{CenterTabHost, RecordingHost};
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::Agent;
 use helmsmith_theme::state::AppearanceSettings;
 use helmsmith_theme::tokens::ThemeSet;

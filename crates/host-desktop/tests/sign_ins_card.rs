@@ -17,7 +17,9 @@ use common::intents::{intent, model_with, FakeIntents};
 use common::page::{click, drawn, frame, has_focus, name, open_with, press, shell_state};
 use common::panes::{annotator as annotator_of, feedback as feedback_of};
 use common::programs::{git_missing, program_entry, status_of, GIT_MISSING};
-use common::root::{no_remote, offline_shells_with_sign_ins, BuiltSignIns};
+use common::root::{
+    no_remote, offline_options_with_sign_ins, offline_shells_with_sign_ins, BuiltSignIns,
+};
 use common::secrets::api_error;
 use common::sign_ins::{held, sign_ins_overview, SignInCall, SignInReply};
 use common::ui::{dark_native, painted_at, token_background};
@@ -32,7 +34,6 @@ use helmsmith_app::feedback::draft::DraftStore;
 use helmsmith_app::limits_vm::NO_READINGS_TEXT;
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::programs_vm::TRY_AGAIN_IN_SETTINGS_TEXT;
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::sign_ins_vm::{ASSIGN_GOES_ON_TEXT, SIGN_INS_NOT_SAID_TEXT};
 use helmsmith_app::view_models::{LeftPaneMode, SettingsSection, NOT_CONNECTED_TEXT};
 use helmsmith_app::views::intents::{intent_card_id, QUEUED_REASON_ID};
@@ -48,6 +49,7 @@ use helmsmith_app::views::workspaces::{
     SIGN_INS_POPOVER_ID, SIGN_INS_POPOVER_RUNTIME_ID, SIGN_INS_POPOVER_SETTINGS_ID,
     SIGN_INS_POPOVER_UNKNOWN_ID,
 };
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{AgentProgram, Repo, SourceControl};
 use helmsmith_protocol::feedback::FeedbackSettings;
 use helmsmith_protocol::ids::RepoId;
@@ -710,7 +712,7 @@ fn escape_closes_the_popover_when_its_question_was_pruned(cx: &mut TestAppContex
 /// Offline shells, each with a `FakeSignIns` and the feedback `setup`, whose
 /// meta repository is one repository.
 fn shells_with_feedback(home: &Path, setup: &Rc<FeedbackSetup>) -> (ShellFactory, BuiltSignIns) {
-    let (mut with_sign_ins, _, built) = offline_shells_with_sign_ins(home, |_| vec![]);
+    let (mut with_sign_ins, _, built) = offline_options_with_sign_ins(home, |_| vec![]);
     let at: DateTime<Utc> = "2026-11-20T09:00:00Z"
         .parse()
         .unwrap_or_else(|e| panic!("a fixed time: {e}"));
@@ -739,6 +741,7 @@ fn shells_with_feedback(home: &Path, setup: &Rc<FeedbackSetup>) -> (ShellFactory
             intent_commands: Some(Rc::new(FakeIntents::default())),
             ..with_sign_ins(workspace, runtime, folder)
         }
+        .into()
     });
     (factory, built)
 }

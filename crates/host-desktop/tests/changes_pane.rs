@@ -33,7 +33,7 @@ use helmsmith_app::action_runs_vm::{NO_RUNS_TEXT, RUNS_UNREAD_TEXT};
 use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::{Clock, ShellState};
 use helmsmith_app::table_vm::LOADING_TEXT;
 use helmsmith_app::view_models::NOT_CONNECTED_TEXT;
@@ -44,6 +44,7 @@ use helmsmith_app::views::changes::{
 use helmsmith_app::views::rail::RAIL_CHANGES_ID;
 use helmsmith_app::views::run_sheet::RUN_SHEET_TITLE_ID;
 use helmsmith_app::views::tool_table::TOOL_TABLE_ID;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::action::{ActionRun, RunFilter};
 
 const NOW: &str = "2026-12-02T12:00:00Z";

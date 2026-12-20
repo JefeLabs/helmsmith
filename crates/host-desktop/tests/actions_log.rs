@@ -50,7 +50,6 @@ use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::sheet_vm::SheetRuns;
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{Clock, SelectedRecord, ShellState};
 use helmsmith_app::views::action_start::{
     ACTION_FORM_CANCEL_ID, ACTION_FORM_SUBMIT_ID, LOCAL_QUESTION_CANCEL_ID, LOCAL_QUESTION_RUN_ID,
@@ -67,6 +66,7 @@ use helmsmith_app::views::tool_view::{
     selection_action_id, tool_action_id, TOOL_SELECTION_CLEAR_ID,
 };
 use helmsmith_client::ClientError;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::action::{ActionBatch, ActionRun, InputInfo, RequestBody, RunPlan};
 use serde_json::json;
 

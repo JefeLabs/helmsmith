@@ -31,7 +31,6 @@ use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_app::pull_request_vm::{
     form_first_line, OPEN_PULL_REQUEST_LABEL, PULL_REQUEST_FAILED,
 };
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::view_models::{
     AgentMark, StatusKind, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
@@ -46,6 +45,7 @@ use helmsmith_app::views::pull_request_form::{
     PULL_REQUEST_CANCEL_ID, PULL_REQUEST_FIRST_LINE_ID, PULL_REQUEST_FORM_ID,
 };
 use helmsmith_client::ClientError;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, DeliverAnswer, Delivery, Isolation, Repo,
 };

@@ -43,7 +43,6 @@ use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::secrets_vm::RowTarget;
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::view_models::SettingsSection;
 use helmsmith_app::views::intents::{
@@ -56,6 +55,7 @@ use helmsmith_app::views::settings::{
     SECRET_NAME_PROBLEM_ID, SECRET_REMOVE_CANCEL_ID, SECRET_REMOVE_CONFIRM_ID, SECRET_SAVE_ID,
 };
 use helmsmith_app::views::tool_view::TOOL_SECRETS_ID;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::intent::{IntentState, Phase};
 use helmsmith_protocol::plugin::PluginState;
 use helmsmith_protocol::secrets::{

@@ -32,7 +32,7 @@ use helmsmith_app::secrets_vm::OPEN_SECRETS_LABEL;
 use helmsmith_app::secrets_vm::{
     CHECKING_LABEL, CHECK_NOW_LABEL, COMMAND_BY_HAND_NOTE, FIELD_NOTE, REMOTE_VARIABLE_NOTE,
 };
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::{ChromeEvent, ShellServices, ShellState};
 use helmsmith_app::sign_ins_vm::{
     assign_form, probing_text, renew_token_lines, sign_out_vm, today_text, where_line,
@@ -62,6 +62,7 @@ use helmsmith_app::views::sign_ins::{
     sign_out_open_id, sign_out_question_id, sign_out_steps_id, try_again_id, SignInPlace,
 };
 use helmsmith_app::workspaces::{Place, Runtime, SshRuntime, Workspace, WorkspaceId};
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::secrets::{PointerInput, SecretsOverview};

@@ -35,7 +35,6 @@ use helmsmith_app::monitor_form_vm::{
 };
 use helmsmith_app::monitors::MonitorsAction;
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{ShellServices, ShellState};
 use helmsmith_app::view_models::NOT_CONNECTED_TEXT;
 use helmsmith_app::views::alerts::monitor_edit_id;
@@ -47,6 +46,7 @@ use helmsmith_app::views::monitor_sheet::{
     MONITOR_SHEET_TITLE_ID,
 };
 use helmsmith_app::views::rail::RAIL_ALERTS_ID;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::monitor::{
     AlertLevel, Compare, Monitor, MonitorKind, MonitorOrigin, MonitorTarget,
 };

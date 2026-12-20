@@ -28,9 +28,10 @@ use helmsmith_app::assets::AppAssets;
 use helmsmith_app::link::ToolCommands;
 use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::tool_icons::{IconCache, ToolIcon};
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_plugin_host::{check_svg, IconError};
 use helmsmith_protocol::plugin::{IconRef, ToolInfo};
 

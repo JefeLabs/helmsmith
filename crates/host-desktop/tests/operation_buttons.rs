@@ -42,7 +42,7 @@ use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::operations::{OperationsAction, OperationsRead};
 use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::{SelectedRecord, ShellServices, ShellState};
 use helmsmith_app::views::action_start::ACTION_NOTICE_ID;
 use helmsmith_app::views::alerts::alert_mute_id;
@@ -63,6 +63,7 @@ use helmsmith_app::views::tool_view::{
     selection_action_id, tool_action_id, ToolView, NEW_OPERATION_ID, SAVE_AS_MONITOR_ID,
     TOOL_ACTIONS_ID, TOOL_SELECTION_CLEAR_ID, TOOL_SELECTION_COUNT_ID, TOOL_SELECTION_ID,
 };
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::monitor::{Alert, Monitor, MonitorKind};
 use helmsmith_protocol::plugin::{PluginStatus, ResourceItem};
 use helmsmith_protocol::prompt_operation::{

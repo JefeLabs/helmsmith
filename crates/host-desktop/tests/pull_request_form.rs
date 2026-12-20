@@ -23,13 +23,14 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle};
 use helmsmith_app::actions_vm::{REVIEW_PLAN_LABEL, START_SILENT_TEXT};
 use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::views::input_form::form_control_id;
 use helmsmith_app::views::pull_request_form::{
     self, PULL_REQUEST_CANCEL_ID, PULL_REQUEST_FIRST_LINE_ID, PULL_REQUEST_FORM_ID,
     PULL_REQUEST_SAID_ID, PULL_REQUEST_SUBMIT_ID,
 };
 use helmsmith_app::views::run_sheet::RUN_SHEET_ID;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::action::ActionBatch;
 use helmsmith_protocol::hosts::{ClosesIssue, OpenPullRequest, PullRequestDraft};
 use helmsmith_protocol::ids::{AgentId, RepoId};

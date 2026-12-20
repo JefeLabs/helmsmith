@@ -34,7 +34,7 @@ use helmsmith_app::layout_store::MIN_BOTTOM_PANE_HEIGHT;
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::{Clock, ShellState};
 use helmsmith_app::views::bottom_pane::{BOTTOM_PANE_ID, BOTTOM_PANE_RESIZE_ID};
 use helmsmith_app::views::filter_bar::{
@@ -46,6 +46,7 @@ use helmsmith_app::views::filter_bar::{
 use helmsmith_app::views::tool_table::TOOL_TABLE_ID;
 use helmsmith_app::views::tool_view::ToolView;
 use helmsmith_client::PluginItemsParams;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::plugin::{FieldInfo, PluginStatus, ResourceItem, ValuesPage};
 use serde_json::{json, Value};
 

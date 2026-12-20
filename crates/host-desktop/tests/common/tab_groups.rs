@@ -324,14 +324,14 @@ pub fn open_tabs_shell(cx: &mut TestAppContext, agents: &[&Agent], open: &[&Agen
 /// window of `size`.
 pub fn open_tabs_shell_with(
     cx: &mut TestAppContext,
-    options: ShellOptions,
+    options: impl Into<ShellOptions>,
     size: (f32, f32),
     agents: &[&Agent],
     open: &[&Agent],
 ) -> TabsShell {
     let options = ShellOptions {
         connection_info: Some(fake_connection()),
-        ..options
+        ..options.into()
     };
     let (window, shell) = open_shell_options(cx, options, size);
     let state = shell.read_with(cx, |shell, _| shell.state().clone());

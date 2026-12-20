@@ -38,7 +38,7 @@ use helmsmith_app::monitors::MonitorsAction;
 use helmsmith_app::operations::{OperationsAction, OperationsRead};
 use helmsmith_app::plugins_elements::{tool_button_id, tool_dot_id};
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::{Clock, ShellState};
 use helmsmith_app::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
 use helmsmith_app::view_models::NOT_CONNECTED_TEXT;
@@ -52,6 +52,7 @@ use helmsmith_app::views::alerts::{
 use helmsmith_app::views::changes::CHANGES_VIEW_ID;
 use helmsmith_app::views::rail::{RAIL_ALERTS_DOT_ID, RAIL_ALERTS_ID, RAIL_CHANGES_ID};
 use helmsmith_app::views::tool_table::TOOL_TABLE_ID;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::monitor::{
     Alert, AlertLevel, AlertRecord, Monitor, MonitorKind, MonitorState,

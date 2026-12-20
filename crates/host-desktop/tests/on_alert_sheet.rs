@@ -51,7 +51,7 @@ use helmsmith_app::operations::{OperationsAction, OperationsModel, OperationsRea
 use helmsmith_app::operations_vm::OPERATIONS_UNREAD_TEXT;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::sheet_vm::CLOSE_LABEL;
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::{ShellServices, ShellState};
 use helmsmith_app::table_vm::LOADING_TEXT;
 use helmsmith_app::view_models::{LeftPaneMode, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
@@ -66,6 +66,7 @@ use helmsmith_app::views::on_alert_sheet::{
     ON_ALERT_SHEET_ID, ON_ALERT_TEXT_ID, ON_ALERT_TITLE_ID, ON_ALERT_TRY_AGAIN_ID,
 };
 use helmsmith_app::views::rail::{RailEntry, RAIL_ALERTS_ID};
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::monitor::{Monitor, MonitorKind, MonitorOrigin};
 use helmsmith_protocol::prompt_operation::{

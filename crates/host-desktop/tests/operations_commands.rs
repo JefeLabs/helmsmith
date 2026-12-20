@@ -22,8 +22,8 @@ use futures::FutureExt as _;
 use gpui_kit::TestAppContext;
 use helmsmith_app::link::{LinkError, OperationCommands};
 use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_client::ClientError;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::ids::RepoId;
 use helmsmith_protocol::prompt_operation::{
     CallPreview, CallState, CallTarget, CapSetting, NewPromptOperation, OnAlert,

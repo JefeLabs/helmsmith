@@ -23,7 +23,7 @@ use gpui_kit::{AppContext as _, ElementId, Entity, Role, TestAppContext, WindowH
 use helmsmith_app::feedback::state::SUBMIT_TIMEOUT;
 use helmsmith_app::feedback::text::{IMPLEMENT_DESCRIPTION, PR_DESCRIPTION};
 use helmsmith_app::model::Action;
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::shell_state::DEFAULT_COMMAND_TIMEOUT;
 use helmsmith_app::views::intents::{
@@ -33,6 +33,7 @@ use helmsmith_app::views::intents::{
     OPEN_PR_DESCRIPTION_ID, OPEN_PR_ID, OPEN_PR_TITLE_ID, PR_COPY_ID, PR_URL_ID, RESOLVE_ID,
 };
 use helmsmith_app::views::rail::RailEntry;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, AgentState};
 use helmsmith_protocol::ids::IntentId;
 use helmsmith_protocol::intent::{Intent, IntentState, Phase};

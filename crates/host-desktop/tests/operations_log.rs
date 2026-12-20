@@ -40,7 +40,7 @@ use helmsmith_app::operation_form_vm::draft_from_table;
 use helmsmith_app::operations::OperationsAction;
 use helmsmith_app::operations_vm::{records_target, CalledOn};
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::views::alerts_watch::{REREAD_GAP, TELL_WINDOW};
 use helmsmith_app::views::call_sheet::{self, CallRequest, CALL_SHEET_ID, CALL_START_ID};
 use helmsmith_app::views::input_form::form_control_id;
@@ -55,6 +55,7 @@ use helmsmith_app::views::rail::RailEntry;
 use helmsmith_app::views::settings::{
     operation_delete_id, operation_failure_id, OPERATION_DELETE_CONFIRM_ID,
 };
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::monitor::MonitorKind;

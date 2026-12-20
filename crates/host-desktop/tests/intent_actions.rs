@@ -26,7 +26,7 @@ use gpui_kit::{
 use helmsmith_app::intent_vm::start_error_text;
 use helmsmith_app::model::{Action, ShellModel};
 use helmsmith_app::secrets_vm::OPEN_SECRETS_LABEL;
-use helmsmith_app::shell::{Shell, ShellOptions, INTENTS_PANEL, SETTINGS_PANEL};
+use helmsmith_app::shell::{Shell, INTENTS_PANEL, SETTINGS_PANEL};
 use helmsmith_app::shell_state::{RightView, ShellState};
 use helmsmith_app::view_models::SettingsSection;
 use helmsmith_app::views::intents::{
@@ -37,6 +37,7 @@ use helmsmith_app::views::intents::{
     RESOLVE_TITLE_ID, SEND_ID, START_ERROR_ID, START_ERROR_SECRETS_ID,
 };
 use helmsmith_app::views::rail::RailEntry;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, AgentProgram, Repo, SourceControl};
 use helmsmith_protocol::ids::IntentId;
 use helmsmith_protocol::intent::{Intent, IntentState, Item, ItemStatus, Phase};

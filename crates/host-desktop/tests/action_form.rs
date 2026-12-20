@@ -34,7 +34,6 @@ use helmsmith_app::actions_vm::START_SILENT_TEXT;
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{Clock, ShellState};
 use helmsmith_app::views::action_start::{
     ACTION_FORM_CANCEL_ID, ACTION_FORM_ID, ACTION_FORM_NOTE_ID, ACTION_FORM_SAID_ID,
@@ -44,6 +43,7 @@ use helmsmith_app::views::action_start::{
 use helmsmith_app::views::input_form::{form_control_id, form_problem_id};
 use helmsmith_app::views::record_pane::record_action_id;
 use helmsmith_app::views::run_sheet::RUN_SHEET_ID;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::action::{ActionBatch, StartRunsRequest};
 use helmsmith_protocol::plugin::{PluginStatus, ResourceItem};
 use serde_json::json;

@@ -34,7 +34,6 @@ use helmsmith_app::record_vm::{
     BLOCKED_TEXT, COLUMNS, ENTRIES_LABEL, NO_RECORDS_TEXT, SHEET_TITLE, TRUNCATED_TEXT,
 };
 use helmsmith_app::sandbox_vm::records_text;
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{ShellState, DEFAULT_COMMAND_TIMEOUT};
 use helmsmith_app::theme_adapter::srgb_to_hsla;
 use helmsmith_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
@@ -51,6 +50,7 @@ use helmsmith_app::views::record_sheet::{
     RECORD_SHEET_TITLE_ID, RECORD_SHEET_TRUNCATED_ID,
 };
 use helmsmith_client::ClientError;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, AgentState, Repo};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::{AgentId, RepoId};

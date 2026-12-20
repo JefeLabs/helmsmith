@@ -27,7 +27,6 @@ use helmsmith_app::isolation_vm::{
 use helmsmith_app::limits_vm::{LimitField, BUDGETS_HELP, LIMITS_HELP, PLAN_NOTE_CHECK_LABEL};
 use helmsmith_app::link::ProgramCommands;
 use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{IsolationChosen, ShellState};
 use helmsmith_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use helmsmith_app::views::settings::{
@@ -39,6 +38,7 @@ use helmsmith_app::views::settings::{
     MEMORY_ID, OWN_IMAGE_ERROR_ID, OWN_IMAGE_ID, OWN_IMAGE_SAVE_ID, QUEUE_LIMIT_ERROR_ID,
     QUEUE_LIMIT_HELP, QUEUE_LIMIT_HELP_ID, QUEUE_LIMIT_ID, QUEUE_LIMIT_LABEL, QUEUE_LIMIT_LABEL_ID,
 };
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{AgentProgram, Isolation};
 use helmsmith_protocol::intent::{AgentDefaults, IntentState, Phase};
 use helmsmith_protocol::limits::{Limits, LimitsStatus, PlanNote};

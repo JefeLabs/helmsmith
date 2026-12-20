@@ -33,12 +33,13 @@ use gpui_kit::{px, AppContext as _, ElementId, Entity, TestAppContext, WindowHan
 use helmsmith_app::layout_store::BottomPaneLayout;
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::monitor_form_vm::draft_from_filter;
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::views::alerts::{monitor_enable_id, ALERTS_RECOVERED_ID};
 use helmsmith_app::views::alerts_watch::TELL_WINDOW;
 use helmsmith_app::views::input_form::form_control_id;
 use helmsmith_app::views::monitor_sheet::{self, MONITOR_SHEET_SAVE_ID};
 use helmsmith_app::views::rail::RAIL_ALERTS_ID;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::monitor::{Alert, AlertRecord, Monitor};
 

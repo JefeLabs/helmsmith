@@ -32,12 +32,13 @@ use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle}
 use helmsmith_app::action_runs::ActionRunsAction;
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::{Clock, SelectedRecord, ShellState};
 use helmsmith_app::views::action_runs_watch::{more_done_id, run_notice_id};
 use helmsmith_app::views::action_start::ACTION_NOTICE_ID;
 use helmsmith_app::views::rail::RAIL_CHANGES_ID;
 use helmsmith_app::views::record_pane::record_action_id;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::action::ActionRun;
 
 const NOW: &str = "2026-12-02T12:00:00Z";

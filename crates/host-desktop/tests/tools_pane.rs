@@ -44,7 +44,7 @@ use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::secrets_vm::OPEN_SECRETS_LABEL;
-use helmsmith_app::shell::{Shell, ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL, TOOL_PANEL};
+use helmsmith_app::shell::{Shell, LEFT_PANE_ID, SETTINGS_PANEL, TOOL_PANEL};
 use helmsmith_app::shell_state::{RightView, ShellState};
 use helmsmith_app::tools_vm::{plugin_state_text, waits_for_a_secret};
 use helmsmith_app::view_models::SettingsSection;
@@ -54,6 +54,7 @@ use helmsmith_app::views::settings::SETTINGS_TITLE_ID;
 use helmsmith_app::views::tool_view::{
     TOOL_CLOSE_ID, TOOL_SECRETS_ID, TOOL_STATE_ID, TOOL_SYNC_ERROR_ID, TOOL_TITLE_ID, TOOL_VIEW_ID,
 };
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::plugin::{PluginState, PluginStatus, ToolInfo};
 use serde_json::json;

@@ -34,7 +34,6 @@ use helmsmith_app::link::VocabularySaved;
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{SelectedRecord, ShellState, DEFAULT_COMMAND_TIMEOUT};
 use helmsmith_app::views::fields_sheet::{
     fields_role_choice_id, fields_role_id, FIELDS_ADD_BUTTON_ID, FIELDS_SAVE_ID,
@@ -42,6 +41,7 @@ use helmsmith_app::views::fields_sheet::{
 use helmsmith_app::views::input_form::{form_choice_id, form_control_id};
 use helmsmith_app::views::record_pane::MATCH_REST;
 use helmsmith_app::views::tool_view::TOOL_EDIT_FIELDS_ID;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::intent::{IntentState, Phase};
 use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
 use helmsmith_protocol::plugin::{RecordLinks, ResourceItem, ValuesPage};

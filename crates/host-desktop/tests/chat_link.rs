@@ -37,11 +37,11 @@ use gpui_kit::base::Root;
 use gpui_kit::{Entity, TestAppContext, WindowHandle};
 use helmsmith_app::link::{ChatCommands, DaemonLink, LinkConfig, LinkError, ReplyChunks};
 use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{ChatNotice, ChatsState};
 use helmsmith_app::tabs::SharedHost;
 use helmsmith_center_host::{CenterTabHost, RecordingHost};
 use helmsmith_client::{Client, ClientError, ReplyChunk, SpawnOptions};
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentPatch, ChatMessage, Effort, Role, TurnMode, INVALID_MODEL,
     MODE_UNAVAILABLE, MODE_UNSUPPORTED,

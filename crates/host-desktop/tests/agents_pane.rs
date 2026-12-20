@@ -45,7 +45,7 @@ use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_app::operations::{OperationsAction, OperationsRead};
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::programs_vm::new_agent_item_text;
-use helmsmith_app::shell::{ShellOptions, LEFT_PANE_ID};
+use helmsmith_app::shell::LEFT_PANE_ID;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::theme_adapter::{agent_accent, part_color, srgb_to_hsla, Region};
 use helmsmith_app::view_models::{
@@ -69,6 +69,7 @@ use helmsmith_app::working_copies_vm::NEW_AGENTS_GET_A_SET;
 use helmsmith_app::workspace_vm::THIS_COMPUTER;
 use helmsmith_app::workspaces::{Place, Runtime, RuntimeShape, Workspace, WorkspaceId};
 use helmsmith_client::ClientError;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, DeliverAnswer, Isolation, Repo,
     SourceControl,

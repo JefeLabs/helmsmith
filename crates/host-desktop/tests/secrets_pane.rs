@@ -41,7 +41,7 @@ use helmsmith_app::secrets_vm::{
     REMOVE_COMMAND_TEXT, REMOVE_LABEL, REMOVE_SIGN_IN_TEXT, SECRETS_INTRO,
     VARIABLES_UNREADABLE_TEXT,
 };
-use helmsmith_app::shell::{Shell, ShellOptions, SETTINGS_PANEL};
+use helmsmith_app::shell::{Shell, SETTINGS_PANEL};
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use helmsmith_app::views::rail::RailEntry;
@@ -62,6 +62,7 @@ use helmsmith_app::views::settings::{
     UNUSED_LINE_ID,
 };
 use helmsmith_app::views::tool_view::TOOL_SECRETS_ID;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::secrets::{
     PointerInput, SecretOrigin, SecretState, SecretStatus, SecretsOverview,
 };

@@ -37,7 +37,6 @@ use helmsmith_app::operation_form_vm::{
 use helmsmith_app::operations::OperationsAction;
 use helmsmith_app::operations_vm::{records_target, CalledOn};
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{ChromeState, PluginsState, ShellServices, ShellState};
 use helmsmith_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use helmsmith_app::views::alerts_watch::REREAD_GAP;
@@ -48,6 +47,7 @@ use helmsmith_app::views::settings::{
     ISOLATION_GROUP_ID, OPERATION_CAPS_GROUP_ID, QUEUE_LIMIT_HELP_ID, RECORD_CAP_DEFAULT_HELP_ID,
     RECORD_CAP_DEFAULT_ID, RUN_CAP_DEFAULT_HELP_ID, RUN_CAP_DEFAULT_ID,
 };
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::prompt_operation::OperationScope;
 
 /// The height every Settings test window gives the caps group beyond what it gave before; grow this and

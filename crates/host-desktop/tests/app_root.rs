@@ -31,9 +31,9 @@ use common::panes::{
 };
 use common::remote::{FakeRemote, READY_PATIENCE};
 use common::root::{
-    engine_on, no_remote, offline_shells, offline_shells_asked, offline_shells_with_sign_ins,
-    offline_shells_with_tools, open_root, open_root_sized, recording_engine, Asked, BuiltSignIns,
-    BuiltTools, NoWindowHost,
+    engine_on, no_remote, offline_options, offline_shells, offline_shells_asked,
+    offline_shells_with_sign_ins, offline_shells_with_tools, open_root, open_root_sized,
+    recording_engine, Asked, BuiltSignIns, BuiltTools, NoWindowHost,
 };
 use common::secrets::{api_error, design_overview};
 use common::sign_ins::{one_row, sign_ins_overview, SignInReply};
@@ -133,6 +133,7 @@ use helmsmith_app::workspaces::{RuntimeId, WorkspacesStore};
 use helmsmith_app::{shell_options, AppConfig};
 use helmsmith_center_host::{CenterTabHost, HostCall, PixelRect, RecordingHost, TabId};
 use helmsmith_desktop_app::register::runtime_info_of;
+use helmsmith_desktop_app::ShellOptions as TestOptions;
 use helmsmith_protocol::agent::{Agent, Isolation, Repo, SourceControl};
 use helmsmith_protocol::daemon::HostInfo;
 use helmsmith_protocol::feedback::FeedbackSettings;
@@ -1505,7 +1506,7 @@ fn feedback_shells(
     fake: &Rc<FakeFeedback>,
     repo: &Repo,
 ) -> ShellFactory {
-    let (mut offline, _) = offline_shells(home, |_| vec![]);
+    let (mut offline, _) = offline_options(home, |_| vec![]);
     let (repo, commands, feedback_setup) = (repo.clone(), fake.clone(), setup.clone());
     Box::new(move |workspace, runtime, folder| {
         let mut model = model_with(vec![], vec![], vec![repo.clone()]);
@@ -1514,13 +1515,14 @@ fn feedback_shells(
         }));
         let mut feedback = feedback_setup.options().feedback.expect("feedback options");
         feedback.store = Some(DraftStore::new(folder));
-        ShellOptions {
+        TestOptions {
             model,
             feedback: Some(feedback),
             feedback_commands: Some(commands.clone()),
             intent_commands: Some(Rc::new(FakeIntents::default())),
             ..offline(workspace, runtime, folder)
         }
+        .into()
     })
 }
 
@@ -2359,12 +2361,15 @@ fn open_on_an_intent_draft(
     home: &Path,
 ) -> (WindowHandle<Root>, Entity<AppRoot>, Rc<FakeIntents>) {
     let fake = Rc::new(FakeIntents::default());
-    let (mut offline, _) = offline_shells(home, |_| vec![]);
+    let (mut offline, _) = offline_options(home, |_| vec![]);
     let (commands, repo) = (fake.clone(), git_repo("/work/alpha"));
-    let shells: ShellFactory = Box::new(move |workspace, runtime, folder| ShellOptions {
-        model: model_with(vec![], vec![], vec![repo.clone()]),
-        intent_commands: Some(commands.clone()),
-        ..offline(workspace, runtime, folder)
+    let shells: ShellFactory = Box::new(move |workspace, runtime, folder| {
+        TestOptions {
+            model: model_with(vec![], vec![], vec![repo.clone()]),
+            intent_commands: Some(commands.clone()),
+            ..offline(workspace, runtime, folder)
+        }
+        .into()
     });
     let (tab_host, _, _) = recording_engine();
     let (window, root) = open_root(
@@ -9414,28 +9419,32 @@ fn build_box() -> RuntimeId {
 /// Shells whose model holds `stored` as the agent defaults and is not
 /// connected, their intent commands sent to `fake`.
 fn isolation_shells(home: &Path, stored: &AgentDefaults, fake: &Rc<FakeIntents>) -> ShellFactory {
-    let (mut offline, _) = offline_shells(home, |_| vec![]);
+    let (mut offline, _) = offline_options(home, |_| vec![]);
     let (stored, fake) = (stored.clone(), fake.clone());
     Box::new(move |workspace, runtime, folder| {
         let mut model = ShellModel::new();
         model.apply(Action::AgentDefaultsLoaded(stored.clone()));
-        ShellOptions {
+        TestOptions {
             model,
             intent_commands: Some(fake.clone()),
             ..offline(workspace, runtime, folder)
         }
+        .into()
     })
 }
 
 /// [`isolation_shells`] whose model has read no defaults yet, as a real shell's
 /// has before its link has sent them.
 fn unseeded_isolation_shells(home: &Path, fake: &Rc<FakeIntents>) -> ShellFactory {
-    let (mut offline, _) = offline_shells(home, |_| vec![]);
+    let (mut offline, _) = offline_options(home, |_| vec![]);
     let fake = fake.clone();
-    Box::new(move |workspace, runtime, folder| ShellOptions {
-        model: ShellModel::new(),
-        intent_commands: Some(fake.clone()),
-        ..offline(workspace, runtime, folder)
+    Box::new(move |workspace, runtime, folder| {
+        TestOptions {
+            model: ShellModel::new(),
+            intent_commands: Some(fake.clone()),
+            ..offline(workspace, runtime, folder)
+        }
+        .into()
     })
 }
 

@@ -52,7 +52,7 @@ use helmsmith_app::operation_form_vm::{
 use helmsmith_app::operations::OperationsModel;
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::sheet_vm::CLOSE_LABEL;
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::ShellServices;
 use helmsmith_app::view_models::NOT_CONNECTED_TEXT;
 use helmsmith_app::views::input_form::{form_control_id, form_problem_id};
@@ -62,6 +62,7 @@ use helmsmith_app::views::operation_sheet::{
     OP_OUTCOME_ID, OP_PROGRAM_HELP_ID, OP_PROGRAM_ID, OP_RECORD_CAP_HELP_ID, OP_RECORD_CAP_ID,
     OP_REPOSITORY_ID, OP_SAID_ID, OP_SAVE_ID, OP_SCOPE_ID, OP_THINKING_ID,
 };
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{AgentProgram, Effort};
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::prompt_operation::{

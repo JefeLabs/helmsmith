@@ -26,7 +26,6 @@ use gpui_kit::{
 };
 use helmsmith_app::form_vm::{action_fields, Problem, CHOICES_CUT_TEXT, CHOICES_UNREAD_TEXT};
 use helmsmith_app::model::{Action, Connection};
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::table_vm::LOADING_TEXT;
 use helmsmith_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
@@ -34,6 +33,7 @@ use helmsmith_app::views::input_form::{
     form_choice_id, form_control_id, form_note_id, form_problem_id, form_retry_id, InputForm,
 };
 use helmsmith_client::PluginItemsParams;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::action::InputInfo;
 use helmsmith_protocol::plugin::EnumValueInfo;
 use serde_json::{json, Value};

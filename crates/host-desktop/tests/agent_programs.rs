@@ -33,7 +33,6 @@ use helmsmith_app::programs_vm::{
     AGY_DEFAULT_NOTE, AGY_MODEL_NOTE, AGY_OWN_FOLDER_TEXT, CHECKING_LABEL, CHECK_AGAIN_LABEL,
     INSTALLING_LABEL, INSTALL_LABEL, PROGRAM_HELP,
 };
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::sign_ins_vm::AGY_FAQ_TEXT;
 use helmsmith_app::view_models::DAEMON_SILENT_TEXT;
@@ -44,6 +43,7 @@ use helmsmith_app::views::settings::{
     PROGRAM_HELP_ID, PROGRAM_MENU_ID,
 };
 use helmsmith_client::LONG_OP_TOTAL_TIMEOUT;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{AgentProgram, Effort};
 use helmsmith_protocol::intent::{AgentDefaults, IntentState, Phase};
 use helmsmith_protocol::limits::LimitsStatus;

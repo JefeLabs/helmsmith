@@ -25,7 +25,7 @@ use gpui_kit::{
 };
 use helmsmith_app::intent_vm::SectionKind;
 use helmsmith_app::model::Action;
-use helmsmith_app::shell::{Shell, ShellOptions, INTENTS_PANEL};
+use helmsmith_app::shell::{Shell, INTENTS_PANEL};
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::theme_adapter::srgb_to_hsla;
 use helmsmith_app::views::intents::{
@@ -35,6 +35,7 @@ use helmsmith_app::views::intents::{
     INTENT_ERROR_ID, ITEM_FIXED_ID, ITEM_TEXT_ID, POLISHING_ID, QUESTION_ANSWER_ID,
 };
 use helmsmith_app::views::rail::RailEntry;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::ids::{IntentId, ItemId};
 use helmsmith_protocol::intent::{
     Answer, AnswerInput, Intent, IntentState, Item, ItemStatus, Phase, Question, ReviewAction,

@@ -19,8 +19,8 @@ use futures::executor::block_on;
 use helmsmith_app::link::{
     AssignError, AssignStep, DaemonLink, LinkConfig, LinkError, SignInCommands,
 };
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_client::SpawnOptions;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::sign_ins::SignInChoice;
 

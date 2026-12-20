@@ -29,13 +29,14 @@ use helmsmith_app::feedback::state::FeedbackOptions;
 use helmsmith_app::layout_store::LayoutStore;
 use helmsmith_app::link::LinkConfig;
 use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::{ShellOptions, TabHostFactory};
+use helmsmith_app::shell::TabHostFactory;
 use helmsmith_app::tabs::SharedHost;
 use helmsmith_app::workspace_vm::runtime_in_sentence;
 use helmsmith_app::workspaces::{Place, Runtime, RuntimeId, SshRuntime, Workspace, WorkspaceId};
 use helmsmith_center_host::{
     CenterTabHost, ExternalUrl, HostError, PageBoot, PixelRect, RecordingHost, TabId, TabSpec,
 };
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion};
 use helmsmith_runtime_ssh::{
@@ -148,6 +149,24 @@ pub fn offline_shells(
     (factory, folders)
 }
 
+/// What a shell factory builds, as a test writes it: the options the app's
+/// root turns into the shell's ([`factory`]).
+pub type Options = Box<dyn FnMut(&Workspace, &Runtime, &Path) -> ShellOptions>;
+
+/// The shell factory that builds what `options` writes.
+fn factory(mut options: Options) -> ShellFactory {
+    Box::new(move |workspace, runtime, folder| options(workspace, runtime, folder).into())
+}
+
+/// [`offline_shells`]' options, as a test writes them, and the folders.
+pub fn offline_options(
+    app_home: &Path,
+    agents: impl Fn(&Path) -> Vec<Agent> + 'static,
+) -> (Options, Rc<RefCell<Vec<PathBuf>>>) {
+    let (options, folders, _, _) = offline_shells_recording(app_home, agents);
+    (options, folders)
+}
+
 /// What a shell factory was asked for, in order.
 pub type Asked<T> = Rc<RefCell<Vec<T>>>;
 
@@ -156,8 +175,8 @@ pub fn offline_shells_asked(
     app_home: &Path,
     agents: impl Fn(&Path) -> Vec<Agent> + 'static,
 ) -> (ShellFactory, Asked<PathBuf>, Asked<Workspace>) {
-    let (factory, folders, workspaces, _) = offline_shells_recording(app_home, agents);
-    (factory, folders, workspaces)
+    let (options, folders, workspaces, _) = offline_shells_recording(app_home, agents);
+    (factory(options), folders, workspaces)
 }
 
 /// [`offline_shells`], and the Workspace's id and the runtime's it was asked
@@ -166,14 +185,23 @@ pub fn offline_shells_at(
     app_home: &Path,
     agents: impl Fn(&Path) -> Vec<Agent> + 'static,
 ) -> (ShellFactory, Asked<(WorkspaceId, RuntimeId)>) {
-    let (factory, _, _, at) = offline_shells_recording(app_home, agents);
-    (factory, at)
+    let (options, _, _, at) = offline_shells_recording(app_home, agents);
+    (factory(options), at)
 }
 
-/// A shell factory with what it was asked for, in order: the folders, the
-/// Workspaces, and the Workspace's and the runtime's ids.
+/// [`offline_shells_at`]'s options, as a test writes them.
+pub fn offline_options_at(
+    app_home: &Path,
+    agents: impl Fn(&Path) -> Vec<Agent> + 'static,
+) -> (Options, Asked<(WorkspaceId, RuntimeId)>) {
+    let (options, _, _, at) = offline_shells_recording(app_home, agents);
+    (options, at)
+}
+
+/// A shell factory's options with what it was asked for, in order: the
+/// folders, the Workspaces, and the Workspace's and the runtime's ids.
 type Recording = (
-    ShellFactory,
+    Options,
     Asked<PathBuf>,
     Asked<Workspace>,
     Asked<(WorkspaceId, RuntimeId)>,
@@ -189,7 +217,7 @@ fn offline_shells_recording(
     let at: Asked<(WorkspaceId, RuntimeId)> = Rc::default();
     let (asked, asked_for, asked_at) = (folders.clone(), workspaces.clone(), at.clone());
     let app_home = app_home.to_owned();
-    let factory: ShellFactory = Box::new(
+    let factory: Options = Box::new(
         move |workspace: &Workspace, runtime: &Runtime, folder: &Path| {
             asked.borrow_mut().push(folder.to_owned());
             asked_for.borrow_mut().push(workspace.clone());
@@ -230,8 +258,8 @@ fn offline_shells_recording(
 /// A runtime on this computer gets no link. The link's thread asks
 /// `link_remote` and nothing else: no `ssh` runs.
 pub fn linked_shells(app_home: &Path, link_remote: Arc<ScriptedRemote>) -> ShellFactory {
-    let (mut offline, _) = offline_shells(app_home, |_| vec![]);
-    Box::new(
+    let (mut offline, _) = offline_options(app_home, |_| vec![]);
+    factory(Box::new(
         move |workspace: &Workspace, runtime: &Runtime, folder: &Path| {
             let link = Some(runtime)
                 .filter(|runtime| matches!(runtime.place, Place::Ssh(_)))
@@ -251,7 +279,7 @@ pub fn linked_shells(app_home: &Path, link_remote: Arc<ScriptedRemote>) -> Shell
                 ..offline(workspace, runtime, folder)
             }
         },
-    )
+    ))
 }
 
 /// When the clock of the shells [`offline_shells_with_tools`] builds stands.
@@ -268,10 +296,10 @@ pub fn offline_shells_with_tools(
     app_home: &Path,
     agents: impl Fn(&Path) -> Vec<Agent> + 'static,
 ) -> (ShellFactory, Rc<RefCell<Vec<PathBuf>>>, BuiltTools) {
-    let (mut offline, folders) = offline_shells(app_home, agents);
+    let (mut offline, folders) = offline_options(app_home, agents);
     let built: BuiltTools = Rc::default();
     let tools = built.clone();
-    let factory: ShellFactory = Box::new(
+    let options: Options = Box::new(
         move |workspace: &Workspace, runtime: &Runtime, folder: &Path| {
             let commands = Rc::new(FakeTools::default());
             tools.borrow_mut().push(commands.clone());
@@ -284,7 +312,7 @@ pub fn offline_shells_with_tools(
             }
         },
     );
-    (factory, folders, built)
+    (factory(options), folders, built)
 }
 
 /// When the clock of the shells [`offline_shells_with_sign_ins`] builds
@@ -303,10 +331,19 @@ pub fn offline_shells_with_sign_ins(
     app_home: &Path,
     agents: impl Fn(&Path) -> Vec<Agent> + 'static,
 ) -> (ShellFactory, Rc<RefCell<Vec<PathBuf>>>, BuiltSignIns) {
-    let (mut offline, folders) = offline_shells(app_home, agents);
+    let (options, folders, built) = offline_options_with_sign_ins(app_home, agents);
+    (factory(options), folders, built)
+}
+
+/// [`offline_shells_with_sign_ins`]' options, as a test writes them.
+pub fn offline_options_with_sign_ins(
+    app_home: &Path,
+    agents: impl Fn(&Path) -> Vec<Agent> + 'static,
+) -> (Options, Rc<RefCell<Vec<PathBuf>>>, BuiltSignIns) {
+    let (mut offline, folders) = offline_options(app_home, agents);
     let built: BuiltSignIns = Rc::default();
     let sign_ins = built.clone();
-    let factory: ShellFactory = Box::new(
+    let options: Options = Box::new(
         move |workspace: &Workspace, runtime: &Runtime, folder: &Path| {
             let commands = Rc::new(FakeSignIns::default());
             sign_ins.borrow_mut().push(commands.clone());
@@ -320,7 +357,7 @@ pub fn offline_shells_with_sign_ins(
             }
         },
     );
-    (factory, folders, built)
+    (options, folders, built)
 }
 
 /// [`offline_shells_at`]'s twin with [`offline_shells_with_sign_ins`]'
@@ -333,7 +370,7 @@ pub fn offline_shells_at_with_sign_ins(
     let (mut offline, _, _, at) = offline_shells_recording(app_home, agents);
     let built: BuiltSignIns = Rc::default();
     let sign_ins = built.clone();
-    let factory: ShellFactory = Box::new(
+    let options: Options = Box::new(
         move |workspace: &Workspace, runtime: &Runtime, folder: &Path| {
             let commands = Rc::new(FakeSignIns::default());
             sign_ins.borrow_mut().push(commands.clone());
@@ -347,7 +384,7 @@ pub fn offline_shells_at_with_sign_ins(
             }
         },
     );
-    (factory, at, built)
+    (factory(options), at, built)
 }
 
 /// A factory whose Remote answers every call SshMissing and runs nothing

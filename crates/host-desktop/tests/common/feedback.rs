@@ -19,8 +19,9 @@ use helmsmith_app::feedback::render::encode_png;
 use helmsmith_app::feedback::state::{
     Feedback, FeedbackEvent, FeedbackOptions, FilePicker, FrameHop,
 };
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_capture::{test_pattern, FakeCapturer};
+use helmsmith_desktop_app::ShellOptions;
 
 use super::panes::feedback as feedback_of;
 use super::ui::open_shell_options;

@@ -32,7 +32,7 @@ use gpui_kit::{
 use helmsmith_app::intent_vm::{polish_failed_text, SectionKind, KIND_CHOICES};
 use helmsmith_app::model::{Action, ShellModel};
 use helmsmith_app::secrets_vm::OPEN_SECRETS_LABEL;
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::{RightView, ShellState};
 use helmsmith_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT};
 use helmsmith_app::views::intents::{
@@ -44,6 +44,7 @@ use helmsmith_app::views::intents::{
 };
 use helmsmith_app::views::rail::RailEntry;
 use helmsmith_app::working_copies_vm::ALSO_WORKS_IN;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Isolation, Repo};
 use helmsmith_protocol::feedback::FeedbackSettings;
 use helmsmith_protocol::ids::RepoId;

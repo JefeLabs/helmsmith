@@ -31,12 +31,13 @@ use gpui_kit::{Entity, Subscription, TestAppContext, WindowHandle};
 use helmsmith_app::chat_vm::{ChatItem, Transcript, GO_AHEAD_TEXT};
 use helmsmith_app::link::{AgentCommands, LinkError, ReplyChunks};
 use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::{ChatNotice, ChatsEvent, ChatsState};
 use helmsmith_app::tabs::SharedHost;
 use helmsmith_app::views::chat::COMPOSER_INPUT_ID;
 use helmsmith_center_host::{CenterTabHost, RecordingHost};
 use helmsmith_client::{ClientError, ReplyChunk};
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentPatch, AgentProgram, AgentState, ChatMessage, DeliverAnswer,
     Isolation, Repo, Role, TurnMode, INVALID_MODEL,

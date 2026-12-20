@@ -22,11 +22,11 @@ use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, TestAppContext, WindowHandle};
 use helmsmith_app::model::Action;
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::views::settings::{
     isolation_option_id, BUILD_IMAGE_ID, CONFIRM_BUILD_ID, ENGINE_CHECK_ID, OWN_IMAGE_ID,
     OWN_IMAGE_SAVE_ID,
 };
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::Isolation;
 use helmsmith_protocol::intent::{AgentDefaults, IntentState, Phase};
 use helmsmith_protocol::program::{EngineState, ImageState, ImageStatus};

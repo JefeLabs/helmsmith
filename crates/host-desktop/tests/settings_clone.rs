@@ -25,11 +25,11 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{TestAppContext, WindowHandle};
 use helmsmith_app::hosts_vm::{ADDRESS_HELP, ADDRESS_PLACEHOLDER, CLONE_CHOICE_LABEL, CLONE_LABEL};
 use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::views::settings::{
     ADDRESS_HELP_ID, ADDRESS_INPUT_ID, ADD_CHOICES_ID, ADD_REPO_ID, REPO_PATH_ERROR_ID,
     REPO_PATH_INPUT_ID,
 };
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::Repo;
 use helmsmith_protocol::hosts::{CLONE_NOT_HTTPS, INVALID_CLONE_SOURCE};
 use helmsmith_protocol::ids::RepoId;

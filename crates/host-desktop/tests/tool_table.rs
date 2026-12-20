@@ -35,7 +35,7 @@ use helmsmith_app::link::LinkError;
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::{Clock, ShellState};
 use helmsmith_app::table_vm::{cell, columns, Cell};
 use helmsmith_app::tools_vm::plugin_state_text;
@@ -45,6 +45,7 @@ use helmsmith_app::views::tool_table::{
 };
 use helmsmith_app::views::tool_view::{ToolView, TOOL_STATE_ID};
 use helmsmith_client::PluginItemsParams;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::plugin::{PluginState, PluginStatus, ResourceItem};
 use serde_json::json;

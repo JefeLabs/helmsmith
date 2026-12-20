@@ -20,7 +20,7 @@ use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, ElementId, Entity, Keystroke, Role, TestAppContext, WindowHandle};
 use helmsmith_app::intent_vm::KIND_CHOICES;
 use helmsmith_app::model::{Action, ShellModel};
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::views::intents::{
     also_works_in_item_id, create_repo_item_id, kind_row_id, Busy, IntentsPane, Screen,
@@ -31,6 +31,7 @@ use helmsmith_app::views::intents::{
 use helmsmith_app::views::rail::RailEntry;
 use helmsmith_app::views::settings::SETTINGS_TITLE_ID;
 use helmsmith_app::working_copies_vm::ALSO_WORKS_IN;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Isolation, Repo, SourceControl};
 use helmsmith_protocol::feedback::FeedbackSettings;
 use helmsmith_protocol::ids::RepoId;

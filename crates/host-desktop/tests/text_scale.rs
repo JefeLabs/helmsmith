@@ -36,7 +36,7 @@ use helmsmith_app::layout_store::{
 };
 use helmsmith_app::link::{AgentCommands, LinkError};
 use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::{ShellOptions, CHANGED_FILES_PANEL, LEFT_PANE_ID, SETTINGS_PANEL};
+use helmsmith_app::shell::{CHANGED_FILES_PANEL, LEFT_PANE_ID, SETTINGS_PANEL};
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::update::{UpdateState, Updater};
 use helmsmith_app::view_models::{
@@ -64,6 +64,7 @@ use helmsmith_app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID, UPDATE_CHIP_I
 use helmsmith_app::working_copies_vm::{meta_row_label, META_HOLDS_A_COPY};
 use helmsmith_app::workspaces::RuntimeShape;
 use helmsmith_center_host::PixelRect;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentCopy, AgentProgram, DeliverAnswer, Isolation, Repo,
 };

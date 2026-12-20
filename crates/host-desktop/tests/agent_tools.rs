@@ -42,9 +42,7 @@ use helmsmith_app::link::LinkError;
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::{
-    Shell, ShellOptions, AGENT_INTENT_PANEL, CHANGED_FILES_PANEL, FILES_PANEL,
-};
+use helmsmith_app::shell::{Shell, AGENT_INTENT_PANEL, CHANGED_FILES_PANEL, FILES_PANEL};
 use helmsmith_app::shell_state::{ShellServices, ShellState};
 use helmsmith_app::theme_adapter::{agent_accent, srgb_to_hsla};
 use helmsmith_app::views::agent_tools::{
@@ -59,6 +57,7 @@ use helmsmith_app::views::intents::{
     Screen, DETAIL_KIND_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID,
 };
 use helmsmith_app::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RAIL_TOOLS_ID};
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, AgentCopy, AgentState, Isolation, Repo, SourceControl};
 use helmsmith_protocol::agent_files::{
     AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, EntryKind, FolderEntry,

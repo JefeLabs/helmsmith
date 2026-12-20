@@ -28,8 +28,8 @@ use helmsmith_app::feedback::text::{
     DRAFT_NOT_SET_ASIDE, MAX_COMMENT_CHARS, MAX_IMAGE_BYTES, MAX_TOTAL_BYTES, PERMISSION_TEXT,
     UNSUPPORTED_TEXT, WINDOW_NOT_FOUND_TEXT,
 };
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_capture::{CaptureError, FakeCapturer, Screenshot};
+use helmsmith_desktop_app::ShellOptions;
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const JPEG_START: &[u8] = &[

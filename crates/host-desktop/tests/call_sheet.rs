@@ -50,7 +50,6 @@ use helmsmith_app::record_actions_vm::{
     AGENT_STARTED_TEXT, AGENT_STARTED_TITLE, INTENT_CREATED_TEXT, INTENT_CREATED_TITLE,
 };
 use helmsmith_app::sheet_vm::CLOSE_LABEL;
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{ChromeEvent, ShellServices, ShellState};
 use helmsmith_app::table_vm::LOADING_TEXT;
 use helmsmith_app::view_models::{
@@ -63,6 +62,7 @@ use helmsmith_app::views::call_sheet::{
     CALL_READ_AGAIN_ID, CALL_RECORDS_ID, CALL_REPOSITORY_ID, CALL_SAID_ID, CALL_SHEET_ID,
     CALL_SHEET_TITLE_ID, CALL_START_ID, CALL_START_TEXT_ID, CALL_TRY_AGAIN_ID,
 };
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{AgentId, IntentId};
 use helmsmith_protocol::intent::AgentDefaults;

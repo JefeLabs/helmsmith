@@ -29,7 +29,7 @@ use helmsmith_app::hosts_vm::CLONE_CHOICE_LABEL;
 use helmsmith_app::link::{AgentCommands, LinkError};
 use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::{SelectedRecord, ShellState};
 use helmsmith_app::views::agent_bar::{DELIVER_ID, OPEN_PULL_REQUEST_ID};
 use helmsmith_app::views::agents::{agent_row_id, CONFIRM_CLOSE_ID};
@@ -40,6 +40,7 @@ use helmsmith_app::views::record_pane::{CLONE_CONFIRM_ID, CLONE_FOLDER_ID};
 use helmsmith_app::views::settings::{
     ADDRESS_INPUT_ID, ADD_CHOICES_ID, ADD_REPO_ID, REPO_PATH_INPUT_ID,
 };
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, DeliverAnswer, Isolation, Repo,
 };

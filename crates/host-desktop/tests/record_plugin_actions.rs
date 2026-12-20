@@ -38,7 +38,6 @@ use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::plugins_elements::{host_action_id, tool_button_id};
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::record_actions_vm::HostAction;
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{Clock, ShellState};
 use helmsmith_app::view_models::NOT_CONNECTED_TEXT;
 use helmsmith_app::views::action_runs_watch::run_notice_id;
@@ -50,6 +49,7 @@ use helmsmith_app::views::record_pane::{
     record_action_id, RECORD_ACTIONS_ID, RECORD_PLUGIN_ACTIONS_ID,
 };
 use helmsmith_app::views::run_sheet::RUN_SHEET_ID;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::action::{ActionBatch, StartRunsRequest};
 use helmsmith_protocol::plugin::{PluginStatus, ResourceItem};
 use serde_json::json;

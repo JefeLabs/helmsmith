@@ -15,7 +15,7 @@ use common::intents::{fixed_clock, intent, model_with, FakeIntents, IntentCall};
 use common::ui::open_shell_options;
 use gpui_kit::TestAppContext;
 use helmsmith_app::model::{Action, ShellModel};
-use helmsmith_app::shell::ShellOptions;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::IntentId;
 use helmsmith_protocol::intent::{AgentDefaults, Intent, IntentState, Phase};

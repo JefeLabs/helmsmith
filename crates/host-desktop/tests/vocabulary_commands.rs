@@ -14,7 +14,7 @@ use common::ui::open_shell_options;
 use common::vocabulary::{FakeVocabulary, VocabularyCall};
 use futures::executor::block_on;
 use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::ShellOptions;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::overrides::PluginVocabulary;
 
 /// A model that is connected, as a shell the commands can be asked of.

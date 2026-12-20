@@ -31,7 +31,6 @@ use helmsmith_app::alerts_vm::{
 use helmsmith_app::layout_store::BottomPaneLayout;
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::monitors::MonitorsAction;
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{Clock, ShellState};
 use helmsmith_app::table_vm::LOADING_TEXT;
 use helmsmith_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
@@ -44,6 +43,7 @@ use helmsmith_app::views::alerts::{
 };
 use helmsmith_app::views::alerts_watch::REREAD_GAP;
 use helmsmith_app::views::rail::RAIL_ALERTS_ID;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::monitor::{Alert, Monitor, MonitorOrigin};
 

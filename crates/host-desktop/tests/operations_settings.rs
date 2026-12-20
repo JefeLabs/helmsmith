@@ -30,7 +30,7 @@ use helmsmith_app::link::OperationCommands;
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::operations::OperationsModel;
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::table_vm::LOADING_TEXT;
 use helmsmith_app::view_models::{SettingsSection, NOT_CONNECTED_TEXT};
@@ -44,6 +44,7 @@ use helmsmith_app::views::settings::{
     OPERATIONS_LINE_ID, OPERATIONS_NOTE_ID, OPERATIONS_TRY_AGAIN_ID, OPERATION_DELETE_CANCEL_ID,
     OPERATION_DELETE_CONFIRM_ID, OPERATION_DELETE_TEXT_ID, OPERATION_DELETE_TITLE_ID,
 };
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::prompt_operation::{OperationScope, PromptOperation};
 
 /// The height every Settings test window gives the Prompt-based operations section beyond what it gave

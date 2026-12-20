@@ -23,7 +23,7 @@ use common::page::{
     read_json, shell_state, status_text,
 };
 use common::remote::{scripted_config, Asked, ScriptedRemote};
-use common::root::{offline_shells_at, scripted_remote};
+use common::root::{offline_options_at, offline_shells_at, scripted_remote};
 use common::steps::as_drawn;
 use common::ui::{agent, allow_link_threads};
 use gpui_kit::base::Root;
@@ -32,7 +32,6 @@ use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle};
 use helmsmith_app::app_root::{AppRoot, ShellFactory};
 use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_app::persistence::{PersistenceWorker, QueuedFile};
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::view_models::DotFill;
 use helmsmith_app::views::agents::{agent_row_id, STATUS_DOT_ID};
 use helmsmith_app::views::rail::RailEntry;
@@ -47,6 +46,7 @@ use helmsmith_app::workspaces::{
     LIST_READ_ONLY_TEXT, MORE_RUNTIMES_UNREADABLE_TEXT, WORKSPACES_FILE,
 };
 use helmsmith_app::AppPersistence;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_runtime_ssh::Destination;
 use serde_json::{json, Value};
@@ -975,7 +975,7 @@ fn a_failed_write_lets_the_form_save_again(cx: &mut TestAppContext) {
 /// Shells whose model is not connected, holds the default agent defaults and
 /// sends its intent commands to `fake`.
 fn isolation_shells(home: &Path, fake: &Rc<FakeIntents>) -> ShellFactory {
-    let (mut offline, _) = offline_shells_at(home, |_| vec![]);
+    let (mut offline, _) = offline_options_at(home, |_| vec![]);
     let fake = fake.clone();
     Box::new(move |workspace, runtime, folder| {
         let mut model = ShellModel::new();
@@ -985,6 +985,7 @@ fn isolation_shells(home: &Path, fake: &Rc<FakeIntents>) -> ShellFactory {
             intent_commands: Some(fake.clone()),
             ..offline(workspace, runtime, folder)
         }
+        .into()
     })
 }
 

@@ -22,7 +22,7 @@ use gpui_kit::{point, px, AppContext as _, ElementId, Entity, Role, TestAppConte
 use helmsmith_app::layout_store::{status_bar_height, MIN_WINDOW_SIZE};
 use helmsmith_app::link::{AgentCommands, LinkError};
 use helmsmith_app::model::{Action, Connection, ShellModel};
-use helmsmith_app::shell::{Shell, ShellOptions, LEFT_PANE_ID};
+use helmsmith_app::shell::{Shell, LEFT_PANE_ID};
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::theme_adapter::{srgb_to_hsla, Region};
 use helmsmith_app::update::{UpdateState, Updater};
@@ -37,6 +37,7 @@ use helmsmith_app::views::title_bar::{
 };
 use helmsmith_center_host::PixelRect;
 use helmsmith_desktop_app::register::runtime_info_of;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, DeliverAnswer, Isolation, Repo, SourceControl,
 };

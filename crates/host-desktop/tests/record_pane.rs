@@ -60,7 +60,7 @@ use helmsmith_app::record_actions_vm::{
     HostAction, AGENT_STARTED_TEXT, CREATE_INTENT_LABEL, CREATE_INTENT_SILENT_TEXT,
     INTENT_CREATED_TEXT, START_AGENT_LABEL, START_AGENT_SILENT_TEXT,
 };
-use helmsmith_app::shell::{Shell, ShellOptions, RECORD_PANEL};
+use helmsmith_app::shell::{Shell, RECORD_PANEL};
 use helmsmith_app::shell_state::{Clock, RightView, SelectedRecord, ShellState};
 use helmsmith_app::view_models::{CONTAINER_COMMAND_TIMEOUT, NOT_CONNECTED_TEXT, SET_COPY_TIMEOUT};
 use helmsmith_app::views::intents::DETAIL_TITLE_ID;
@@ -76,6 +76,7 @@ use helmsmith_app::views::settings::SETTINGS_TITLE_ID;
 use helmsmith_app::views::tool_table::disclosure_id;
 use helmsmith_app::views::tool_view::{ToolView, TOOL_TITLE_ID};
 use helmsmith_client::LONG_OP_TOTAL_TIMEOUT;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, Repo, RepoMatch, SourceControl};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::RepoId;

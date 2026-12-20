@@ -36,7 +36,7 @@ use helmsmith_app::actions_vm::SELECTION_FULL_TEXT;
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::{Shell, ShellOptions};
+use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::{Clock, RightView, ShellState};
 use helmsmith_app::views::action_runs_watch::run_notice_id;
 use helmsmith_app::views::action_start::{
@@ -50,6 +50,7 @@ use helmsmith_app::views::tool_view::{
     selection_action_id, tool_action_id, ToolView, TOOL_ACTIONS_ID, TOOL_SELECTION_CLEAR_ID,
     TOOL_SELECTION_COUNT_ID, TOOL_SELECTION_ID,
 };
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::action::{ActionBatch, ActionRun, StartRunsRequest};
 use helmsmith_protocol::plugin::{PluginStatus, ResourceItem};
 use serde_json::json;
