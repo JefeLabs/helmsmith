@@ -73,7 +73,7 @@ Once META is named, the flows already kept on the runtime stay listed and are sa
 
 - At most 200 flows are read, by id; the rest are counted.
 - A flow's file is at most 512 KB.
-- A flow has at most 1,000 steps and 10,000 connections, flow-spec's checks as Helmsmith runs them.
+- A flow has at most 1,000 steps and 10,000 connections. These are Helmsmith's own limits (flow-spec has none), checked with its port of flow-spec's checks, with the sentences "This flow has N steps; Helmsmith runs flows of at most 1,000 steps." and "… connections".
 - A flow's id is lowercase letters, digits and hyphens, starting with a letter or digit, at most 63 characters. It is its file's name: `flows/<id>.flow.json`.
 
 ## What Helmsmith runs

@@ -62,13 +62,17 @@ async fn the_file_is_two_space_json_with_a_final_newline() {
         .save(&id("a"), demo("a"), None)
         .await
         .unwrap();
-    assert_eq!(
-        scratch_git_raw(
-            &meta.root,
-            &["cat-file", "blob", "refs/heads/flows/a:flows/a.flow.json"]
-        ),
-        pretty(&demo("a"))
+    let file = scratch_git_raw(
+        &meta.root,
+        &["cat-file", "blob", "refs/heads/flows/a:flows/a.flow.json"],
     );
+    assert_eq!(file, pretty(&demo("a")));
+    // Keys keep the order they were written in (id, nodes, edges), never sorted.
+    assert!(
+        file.starts_with("{\n  \"id\": \"a\",\n  \"nodes\": ["),
+        "{file}"
+    );
+    assert!(file.ends_with("}\n"));
 }
 
 #[tokio::test]

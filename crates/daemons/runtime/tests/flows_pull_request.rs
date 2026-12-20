@@ -202,6 +202,28 @@ async fn a_second_press_answers_the_open_pull_request() {
 }
 
 #[tokio::test]
+async fn a_pull_request_whose_branch_moved_on_github_is_not_taken() {
+    let pr = Pr::new().await;
+    pr.save("a", demo("a")).await;
+    let other = "0".repeat(39) + "1";
+    let url = "https://github.com/shop-test-invalid/shop-meta/pull/7";
+    pr.gh(
+        "pr-list",
+        &json!([{"url": url, "headRefOid": other, "state": "OPEN"}]).to_string(),
+    );
+    let (status, body) = call(&pr.app, Method::POST, "/v1/flows/a/pull-request", None).await;
+    assert_eq!(
+        (status, body),
+        (
+            502,
+            json!({"error": "pr_head_moved",
+        "message": "The branch flows/a changed on GitHub since it was pushed. Look at its pull request there."})
+        )
+    );
+    assert!(pr.calls().iter().all(|l| !l.starts_with("pr create")));
+}
+
+#[tokio::test]
 async fn a_public_repository_needs_the_acknowledgement() {
     let pr = Pr::new().await;
     pr.save("a", demo("a")).await;

@@ -141,6 +141,16 @@ impl MetaGit {
         }
     }
 
+    /// [`Self::ok`] for a listing, kept whole: one longer than
+    /// [`LISTING_MAX`] is `Git`, never read as if it ended there.
+    async fn listing(&self, args: &[&str]) -> Result<Ran, FlowsError> {
+        let ran = self
+            .ok(args, None, LISTING_MAX.saturating_add(1), READ_META)
+            .await?;
+        whole(&ran.stdout, LISTING_MAX)?;
+        Ok(ran)
+    }
+
     /// The commit `full_ref` points at; `None` when there is no such ref.
     pub(crate) async fn commit_of(&self, full_ref: &str) -> Result<Option<String>, FlowsError> {
         let rev = format!("{full_ref}^{{commit}}");
@@ -288,7 +298,7 @@ impl MetaGit {
             args.extend([local.as_str(), fetched.as_str()]);
         }
         args.push("refs/heads/flows");
-        let ran = self.ok(&args, None, LISTING_MAX, READ_META).await?;
+        let ran = self.listing(&args).await?;
         let mut refs = Refs::default();
         for line in String::from_utf8_lossy(&ran.stdout).lines() {
             let mut fields = line.split('\0');
@@ -326,7 +336,7 @@ impl MetaGit {
         path: &str,
     ) -> Result<Option<Entry>, FlowsError> {
         let args = ["ls-tree", "-z", "-l", "--full-tree", commit, "--", path];
-        let ran = self.ok(&args, None, LISTING_MAX, READ_META).await?;
+        let ran = self.listing(&args).await?;
         Ok(entries_of(&ran.stdout)
             .into_iter()
             .find(|entry| entry.name == path))
@@ -341,7 +351,7 @@ impl MetaGit {
     ) -> Result<Vec<Entry>, FlowsError> {
         let inside = format!("{folder}/");
         let args = ["ls-tree", "-z", "-l", "--full-tree", commit, "--", &inside];
-        let ran = self.ok(&args, None, LISTING_MAX, READ_META).await?;
+        let ran = self.listing(&args).await?;
         Ok(entries_of(&ran.stdout)
             .into_iter()
             .filter_map(|mut entry| {
@@ -462,6 +472,16 @@ impl FetchFailure {
             }
             FetchFailure::NotRun => FlowsError::git(FETCH_ORIGIN, None),
         }
+    }
+}
+
+/// `Ok` unless `stdout` is longer than `max` bytes: then `Git`, since what
+/// was kept is not all of it.
+fn whole(stdout: &[u8], max: u64) -> Result<(), FlowsError> {
+    if stdout.len() as u64 > max {
+        Err(FlowsError::git(READ_META, None))
+    } else {
+        Ok(())
     }
 }
 
@@ -636,6 +656,18 @@ mod tests {
         assert_eq!(parse_batch(&out[..out.len() - 1], &blobs), None);
         assert_eq!(parse_batch(b"a1 missing\n", &blobs), None);
         assert_eq!(parse_batch(b"a1 blob 4\nwxyz\nb2 blob 0\n\n", &blobs), None);
+    }
+
+    #[test]
+    fn a_listing_longer_than_its_bound_is_never_taken_as_whole() {
+        assert!(whole(&[b'x'; 10], 10).is_ok());
+        assert!(matches!(
+            whole(&[b'x'; 11], 10),
+            Err(FlowsError::Git {
+                step: "read META",
+                status: None
+            })
+        ));
     }
 
     #[test]
