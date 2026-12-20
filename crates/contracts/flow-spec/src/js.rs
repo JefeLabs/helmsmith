@@ -2,25 +2,28 @@
 //! `Number()`, truthiness, `===` and `Array.prototype.includes`, how a
 //! number and a value print in a message, and `new RegExp(pattern)`.
 //!
-//! Two differences from JavaScript, each in wording only:
-//! - **Numbers in messages.** A number prints as JavaScript prints it
-//!   (`1152921504606847000` for 2^60, never its exact digits), except
-//!   the exponent forms (`1e21` and above, `1e-7` and below): JavaScript
-//!   writes `1e+21` where this writes every digit. A value is never
-//!   changed, only how a message words it.
-//! - **Regular expressions** are compiled by `regress`, an ECMAScript
-//!   engine, with no flags, as `new RegExp(p)` compiles them. JavaScript
-//!   without the `u` flag also takes the legacy (Annex B) forms `]`, `{`,
-//!   `a{`, `\q` and `\1(a)`, and so does `regress`, with the same
-//!   meaning.
+//! Two differences from JavaScript:
+//! - **Numbers in messages,** in wording only. A number prints as
+//!   JavaScript prints it (`1152921504606847000` for 2^60, never its
+//!   exact digits), except the exponent forms (`1e21` and above, `1e-7`
+//!   and below): JavaScript writes `1e+21` where this writes every digit.
+//!   A value is never changed, only how a message words it.
+//! - **One form of regular expression is refused,** which changes
+//!   answers. Patterns are compiled by `regress`, an ECMAScript engine,
+//!   with no flags, as `new RegExp(p)` compiles them. JavaScript without
+//!   the `u` flag also takes the legacy (Annex B) forms `]`, `{`, `a{`,
+//!   `\q` and `\1(a)`, and so does `regress`, with the same meaning. The
+//!   refused form is a `\u{…}` escape (`\u{41}`, `[\u{41}]`): JavaScript
+//!   without the `u` flag reads it as a literal `u` repeated (`\u{41}` is
+//!   41 of them), where `regress` reads the code point (`A`). A literal
+//!   pattern holding one is refused at load with flow-spec's
+//!   invalid-pattern sentence, and a pattern from the run's state holding
+//!   one never matches, so `"u"` against `[\u{41}]` is false here and
+//!   true in flow-spec. An escaped backslash before `u{` (`\\u{2}`) and a
+//!   four-digit `\u0041` mean the same in both, and are taken.
 //!
-//! One form is refused: a `\u{…}` escape (`\u{41}`, `[\u{41}]`).
-//! JavaScript without the `u` flag reads it as a literal `u` repeated
-//! (`\u{41}` is 41 of them), where `regress` reads the code point (`A`).
-//! A literal pattern holding one is refused at load with flow-spec's
-//! invalid-pattern sentence, and a pattern from the run's state holding
-//! one never matches. An escaped backslash before `u{` (`\\u{2}`) and a
-//! four-digit `\u0041` mean the same in both, and are taken.
+//! How a regular expression reads characters, where JavaScript reads
+//! UTF-16 units, is in [`crate::expression`]'s notes.
 
 use serde_json::Value;
 

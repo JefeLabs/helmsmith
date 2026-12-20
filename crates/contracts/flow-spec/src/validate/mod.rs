@@ -2,9 +2,17 @@
 //! each check runs in flow-spec's order, so the first error is
 //! flow-spec's, and each sentence is flow-spec's, with its place.
 //!
-//! One check is Helmsmith's own: a flow of more than [`MAX_STEPS`]
-//! steps is refused, after the checks of its `nodes` and `edges` arrays
-//! and before any check of a step. flow-spec takes any number.
+//! Three refusals at load are Helmsmith's own, where flow-spec takes the
+//! flow:
+//! - **A flow of more than [`MAX_STEPS`] steps,** refused after the checks
+//!   of its `nodes` and `edges` arrays and before any check of a step,
+//!   with a sentence of Helmsmith's.
+//! - **A `\u{…}` escape in a literal pattern,** refused with flow-spec's
+//!   invalid-pattern sentence and a detail of Helmsmith's (see
+//!   [`crate::js`]).
+//! - **An output schema naming a name every JavaScript object inherits,**
+//!   in `properties` or `required`, refused with a sentence of
+//!   Helmsmith's (see [`crate::schema`]).
 //!
 //! It reads the file as raw JSON, as flow-spec reads `unknown`: a value
 //! of the wrong type is a refusal with a sentence, never a parse error.

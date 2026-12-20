@@ -7,11 +7,14 @@
 //! `integer` is a number with no fraction (`2.0` is one) and equality
 //! compares numbers by value.
 //!
-//! Two differences from flow-spec, both stricter. flow-spec's `in` also
-//! sees the names every object inherits from `Object.prototype`
-//! (`constructor`, `toString`, `__proto__` and the rest), so for it
-//! `required: ["toString"]` holds of `{}`, and a missing property named
-//! `constructor` is a function.
+//! Two differences from flow-spec, both stricter for a schema that
+//! passed [`validate_schema_shape`]. flow-spec's `in` also sees the names
+//! every object inherits from `Object.prototype` (`constructor`,
+//! `toString`, `__proto__` and the rest), so for it `required:
+//! ["toString"]` holds of `{}`, and a missing property named
+//! `constructor` is a function. (On an unchecked schema naming
+//! `constructor` in `properties`, [`schema_violations`] can still be
+//! looser than flow-spec.)
 //! - **A schema naming one of them** in `properties` or `required`, at
 //!   any depth, is refused at load. flow-spec takes it.
 //! - **`additionalProperties: false`** looks at an object's own keys
