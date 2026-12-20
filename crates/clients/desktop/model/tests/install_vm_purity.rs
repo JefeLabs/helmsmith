@@ -12,6 +12,13 @@ fn the_module_is_pure_and_logs_nothing() {
         .filter(|line| !line.trim_start().starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
+    // When this was written its code was 627 lines: an emptied module would
+    // pass every word below.
+    assert!(
+        code.lines().count() > 300,
+        "install_vm's code is {} lines, not more than 300",
+        code.lines().count()
+    );
     for word in [
         "gpui",
         "tokio",
