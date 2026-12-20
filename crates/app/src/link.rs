@@ -2045,6 +2045,15 @@ pub mod test_support {
         connected_link(client).0
     }
 
+    /// Whether the limits status `read` at connect is sent as a connect
+    /// sends it and the connect goes on (`false`: the UI is gone).
+    pub async fn limits_sent_at_connect(
+        tx: &mpsc::Sender<Action>,
+        read: Result<helmsmith_protocol::limits::LimitsStatus, super::ReadFailed>,
+    ) -> bool {
+        super::send_limits_at_connect(tx, read).await.is_ok()
+    }
+
     /// Whether the secrets overview and the sign-ins overview are known to
     /// the ticks of `link`'s connection.
     pub fn overviews_known(link: &DaemonLink) -> (bool, bool) {

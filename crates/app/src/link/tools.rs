@@ -686,9 +686,7 @@ mod tests {
         // Each is reported as a failure is today: the connect goes on
         // without the status and without the plugins.
         let (tx, mut rx) = mpsc::channel(4);
-        assert!(super::super::send_limits_at_connect(&tx, limits)
-            .await
-            .is_ok());
+        assert!(crate::link::test_support::limits_sent_at_connect(&tx, limits).await);
         assert!(matches!(rx.try_recv(), Ok(Action::LimitsUnknown)));
         assert_eq!(short(&plugins), "unknown");
         let warnings = log.take_warnings();
