@@ -272,8 +272,9 @@ impl IntentLinkCommands for DaemonLink {
 /// Runs one intent command and hands its answer to the UI as
 /// `Action::IntentUpserted` too, from the link's runtime, so the model has it
 /// even when the caller drops the future (the event of the same change may
-/// come before or after it; the model keeps the later copy).
-fn intent_command<F, Fut>(
+/// come before or after it; the model keeps the later copy). Feedback's idea
+/// intents' commands run through it too.
+pub fn intent_command<F, Fut>(
     runner: Runner,
     command: F,
 ) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static

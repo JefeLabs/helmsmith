@@ -15,6 +15,7 @@ use helmsmith_protocol::ids::IntentId;
 use helmsmith_protocol::intent::Intent;
 use std::rc::Rc;
 
+use super::intents::intent_command;
 use super::{CommandSource, DaemonLink, IntentAnswer, LinkError, Runner};
 use crate::model::Action;
 
@@ -237,20 +238,5 @@ where
 {
     runner.run_then(command, |outcome| {
         outcome.intent.clone().map(Action::IntentUpserted)
-    })
-}
-
-/// An idea intent's command: its answer reaches the UI as
-/// `Action::IntentUpserted` too, as for every intent command.
-fn intent_command<F, Fut>(
-    runner: Runner,
-    command: F,
-) -> impl Future<Output = Result<Intent, LinkError>> + Send + 'static
-where
-    F: FnOnce(Client) -> Fut + Send + 'static,
-    Fut: Future<Output = Result<Intent, ClientError>> + Send + 'static,
-{
-    runner.run_then(command, |intent| {
-        Some(Action::IntentUpserted(intent.clone()))
     })
 }
