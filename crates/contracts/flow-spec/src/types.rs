@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 
 /// Numbers are `f64`, as in JavaScript; a whole one is written as an
 /// integer (`3600000`, never `3600000.0`).
-pub mod number {
+pub(crate) mod number {
     use std::collections::BTreeMap;
 
     use serde::ser::SerializeMap;
@@ -80,7 +80,7 @@ pub mod number {
 /// # Errors
 ///
 /// The deserializer's own error.
-pub fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+pub(crate) fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
     Value::deserialize(d).map(Some)
 }
 
