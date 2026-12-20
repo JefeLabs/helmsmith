@@ -1478,6 +1478,35 @@ fn daemon_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The daemon's own log lines, for a check that none of them holds
+/// something: there is at least one, so a log whose layout no longer shows
+/// the targets fails the check instead of passing it on nothing.
+fn logged_daemon_lines() -> Vec<String> {
+    floored(daemon_log_lines())
+}
+
+/// `lines`, which must hold at least one line.
+fn floored(lines: Vec<String>) -> Vec<String> {
+    assert!(
+        !lines.is_empty(),
+        "the log holds no line of the daemon's: a check that none of them holds a value would pass on nothing"
+    );
+    lines
+}
+
+#[test]
+#[should_panic(expected = "the log holds no line of the daemon's")]
+fn a_log_whose_layout_shows_no_target_fails_the_floor() {
+    // Without targets (`with_target(false)`), and as JSON: no line reads as
+    // the daemon's, so a check that none holds a value must not pass.
+    let text = [
+        "2026-12-19T10:00:00.000000Z  INFO kept",
+        r#"{"level":"INFO","fields":{"message":"kept"},"target":"helmsmith_server::plugins"}"#,
+    ]
+    .join("\n");
+    floored(daemon_lines(&text));
+}
+
 #[test]
 fn the_daemon_log_filter_sees_every_workspace_crate() {
     let ours = [
@@ -3014,7 +3043,7 @@ async fn a_start_after_an_override_change_rebuilds_the_values_and_keeps_the_list
         (v.not_honoured, v.notes),
         (vec![], vec![RISK_NOTE.to_string()])
     );
-    let lines = daemon_log_lines();
+    let lines = logged_daemon_lines();
     assert!(
         lines.iter().any(|l| l.contains("plugin=typed")
             && l.contains("resource=issue")
@@ -3127,7 +3156,7 @@ async fn unreadable_stored_overrides_apply_nothing_and_say_so() {
             .as_deref(),
         Some(ISSUE_FINGERPRINT)
     );
-    assert!(!daemon_log_lines()
+    assert!(!logged_daemon_lines()
         .iter()
         .any(|l| l.to_lowercase().contains("sekrit")));
 }
@@ -3300,7 +3329,7 @@ async fn a_put_applies_at_once_and_keeps_every_cursor() {
         Some("2")
     );
     // The log: counts and ids only.
-    let lines = daemon_log_lines();
+    let lines = logged_daemon_lines();
     assert!(
         lines.iter().any(|l| l.contains("plugin=typed")
             && l.contains("vocabulary changed")
@@ -3628,7 +3657,7 @@ async fn a_put_whose_rebuild_fails_keeps_the_overrides_and_the_next_start_rebuil
         }
     );
     assert_eq!(stored.schema.as_deref(), Some(ISSUE_FINGERPRINT));
-    let lines = daemon_log_lines();
+    let lines = logged_daemon_lines();
     assert!(
         lines.iter().any(|l| l.contains("ERROR")
             && l.contains("plugin=typed")
@@ -3867,7 +3896,7 @@ async fn two_refused_marks_with_a_page_between_then_a_restart_leave_the_values_a
         600,
         "every risky issue is found by the set the row holds"
     );
-    assert!(!daemon_log_lines()
+    assert!(!logged_daemon_lines()
         .iter()
         .any(|l| l.to_lowercase().contains("sekrit")));
 }
@@ -4002,7 +4031,7 @@ async fn a_put_whose_final_schema_cannot_be_recorded_keeps_the_mark_and_a_put_ba
         panic!("the PUT back failed: {e}");
     }
     assert_eq!(found_by_risk(&m).await, 600);
-    assert!(!daemon_log_lines()
+    assert!(!logged_daemon_lines()
         .iter()
         .any(|l| l.to_lowercase().contains("sekrit")));
 }
@@ -4023,7 +4052,7 @@ async fn a_start_whose_mark_cannot_be_written_rebuilds_nothing_and_the_next_star
     fs.cache_exec(REFUSE_THE_MARK).await;
     let gate = Arc::new(Semaphore::new(0));
     let m = start_typed_gated(&env, &gate).await;
-    let lines = daemon_log_lines();
+    let lines = logged_daemon_lines();
     assert!(
         lines.iter().any(|l| l.contains("ERROR")
             && l.contains("plugin=typed")
@@ -4209,7 +4238,7 @@ async fn an_item_that_cannot_be_read_is_logged_without_its_text_at_a_put_and_at_
     let _m = start_typed_gated(&env, &gate).await;
     assert_eq!(seen(), at_first + 2, "{:?}", daemon_log_lines());
     assert!(
-        !daemon_log_lines()
+        !logged_daemon_lines()
             .iter()
             .any(|l| l.to_lowercase().contains("sekrit")),
         "{:?}",
@@ -4492,7 +4521,7 @@ async fn a_value_that_does_not_fit_an_added_field_is_kept_and_reads_as_no_value(
         m.values("typed", "issue", "risk").await.unwrap().0,
         ["sekrit-high", "sekrit-low"]
     );
-    let lines = daemon_log_lines();
+    let lines = logged_daemon_lines();
     assert!(
         !lines.iter().any(|l| l.to_lowercase().contains("sekrit")),
         "{lines:?}"
