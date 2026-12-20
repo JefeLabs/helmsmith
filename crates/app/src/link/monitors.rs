@@ -22,7 +22,7 @@ use super::{CommandSource, DaemonLink, LinkError};
 /// The commands the Alerts entry sends to the daemon. [`DaemonLink`] is the
 /// production implementation; headless tests inject a fake through
 /// `ShellOptions::monitor_commands`. The futures are `'static` and need not
-/// be `Send`, as for [`AgentCommands`](super::AgentCommands).
+/// be `Send`, as for every feature's commands.
 pub trait MonitorCommands {
     /// Every monitor the daemon keeps (a plugin's and a person's).
     fn monitors(&self) -> LocalBoxFuture<'static, Result<Vec<Monitor>, LinkError>>;

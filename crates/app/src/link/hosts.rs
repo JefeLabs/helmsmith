@@ -18,7 +18,7 @@ use crate::model::Action;
 
 /// The commands of a repository's host. [`DaemonLink`] is the production implementation;
 /// headless tests inject a fake through `ShellOptions::host_commands`. The futures are
-/// `'static` and need not be `Send`, as for [`AgentCommands`](super::AgentCommands).
+/// `'static` and need not be `Send`, as for every feature's commands.
 pub trait HostCommands {
     /// `GET /v1/repos/hosts`.
     fn repo_hosts(&self) -> LocalBoxFuture<'static, Result<Vec<RepoHost>, LinkError>>;
