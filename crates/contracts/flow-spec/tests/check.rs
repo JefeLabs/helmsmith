@@ -18,7 +18,7 @@ fn flow_spec_s_sentence_comes_before_the_schema_s() {
 
 #[test]
 fn an_unknown_field_the_validator_lets_through_is_refused() {
-    // Review Focus 1.
+    // flow-spec's validator ignores a field it does not know; the schema refuses it.
     let flow = agent_flow(
         json!({"id": "a", "role": "Builder", "adapter": "claude-code-cli", "systemprompt": "Be brief."}),
     );

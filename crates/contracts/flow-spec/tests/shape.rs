@@ -75,7 +75,7 @@ fn an_unknown_field_is_refused_at_its_place() {
 
 #[test]
 fn a_misspelled_field_in_an_agent_s_definition_is_refused() {
-    // Review Focus 1: flow-spec's validator lets this through.
+    // flow-spec's validator lets this through.
     let flow = agent_flow(
         json!({"id": "a", "role": "Builder", "adapter": "claude-code-cli", "systemprompt": "Be brief."}),
     );

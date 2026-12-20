@@ -447,7 +447,7 @@ fn the_table_says_what_the_design_says() {
 
 #[test]
 fn every_id_has_the_design_s_sentence() {
-    // Each id against its sentence, copied from Global Constraints' table: all sixteen rows.
+    // Each id against its wire name and its sentence: all sixteen.
     let table = [
         (NotRunId::TriggerSchedule, "trigger-schedule", "A scheduled flow is not run by Helmsmith yet."),
         (

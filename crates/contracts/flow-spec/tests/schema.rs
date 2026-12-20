@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 
 #[test]
 fn text_lengths_count_utf16_units() {
-    // Review Focus 4.
+    // JavaScript counts a text's length in UTF-16 units: an emoji is 2.
     assert_eq!(
         schema_violations(&json!("😀"), &json!({"type": "string", "maxLength": 1})),
         ["$: length 2 is above maxLength 1"]
@@ -19,7 +19,7 @@ fn a_whole_float_is_an_integer() {
 
 #[test]
 fn a_pattern_is_an_ecmascript_regular_expression() {
-    // Review Focus 5.
+    // Lookbehind: JavaScript takes it, Rust's regex does not.
     assert!(schema_violations(
         &json!("AB"),
         &json!({"type": "string", "pattern": "(?<=A)B"})

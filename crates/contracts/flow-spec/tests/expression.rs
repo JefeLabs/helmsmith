@@ -33,7 +33,7 @@ fn equality_is_strict_and_objects_compare_by_identity() {
 
 #[test]
 fn a_path_reads_own_keys_indexes_and_an_array_s_length() {
-    // Review Focus 2.
+    // JavaScript reads an array's length, so a gate on it must too.
     let s = json!({"repos": ["shop-api", "shop-web"], "output": "hello", "review": {"score": 0.9}});
     assert_eq!(
         eval_expression(&cmp(path("$.repos.length"), Gt, lit(json!(1))), &s),
@@ -55,7 +55,7 @@ fn a_path_reads_own_keys_indexes_and_an_array_s_length() {
 
 #[test]
 fn matches_uses_ecmascript_regular_expressions() {
-    // Review Focus 5.
+    // Lookbehind and back-references: JavaScript takes them, Rust's regex does not.
     let s = json!({"t": "AB", "u": "aa", "bad": "("});
     assert_eq!(
         eval_expression(&cmp(path("$.t"), Matches, lit(json!("(?<=A)B"))), &s),
@@ -73,7 +73,7 @@ fn matches_uses_ecmascript_regular_expressions() {
 
 #[test]
 fn numbers_in_text_compare_as_javascript_reads_them() {
-    // Review Focus 3.
+    // Text read as a number exactly as JavaScript's Number() reads it.
     let s = json!({"padded": "  10 ", "nbsp": "\u{a0}10", "nel": "\u{85}10", "hex": "0x10", "inf": "inf"});
     assert_eq!(
         eval_expression(&cmp(path("$.padded"), Ge, lit(json!(10))), &s),
