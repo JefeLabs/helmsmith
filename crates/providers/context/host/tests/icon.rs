@@ -451,16 +451,33 @@ fn the_catalogs_icons_and_the_shipped_ones_pass() {
         assert_eq!(check_svg(icon.as_bytes()), Ok(()), "catalog icon {i}");
     }
     // Every icon file the repository ships for a plugin.
-    let root = repo_root();
-    let mut shipped = Vec::new();
-    for dir in ["plugins", "tools/plugins/tests/fixtures"] {
-        svg_files(&root.join(dir), &mut shipped);
-    }
-    assert!(!shipped.is_empty(), "the pack tool's fixture ships one");
+    let shipped = shipped_icons(&repo_root(), &["plugins", "tools/plugins/tests/fixtures"]);
     for file in shipped {
         let bytes = std::fs::read(&file).unwrap();
         assert_eq!(check_svg(&bytes), Ok(()), "{}", file.display());
     }
+}
+
+/// Every `.svg` file under each of `dirs`, from `root`. Each folder must be
+/// there, and together they must ship one (the pack tool's fixture does): a
+/// folder that moved fails here instead of leaving its icons unchecked.
+fn shipped_icons(root: &std::path::Path, dirs: &[&str]) -> Vec<std::path::PathBuf> {
+    let mut shipped = Vec::new();
+    for dir in dirs {
+        assert!(
+            root.join(dir).is_dir(),
+            "{dir} is not there: no icon in it would be checked"
+        );
+        svg_files(&root.join(dir), &mut shipped);
+    }
+    assert!(!shipped.is_empty(), "the pack tool's fixture ships one");
+    shipped
+}
+
+#[test]
+#[should_panic(expected = "gone is not there: no icon in it would be checked")]
+fn a_folder_of_icons_that_is_not_there_fails_the_scan() {
+    shipped_icons(&repo_root(), &["tools/plugins/tests/fixtures", "gone"]);
 }
 
 /// Every `.svg` file under `dir`, into `found`.
