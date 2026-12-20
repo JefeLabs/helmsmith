@@ -160,3 +160,21 @@ pub fn cmp(
 pub fn arr(items: Vec<helmsmith_flow_spec::Expression>) -> helmsmith_flow_spec::Expression {
     helmsmith_flow_spec::Expression::Array { items }
 }
+
+/// A flow of `n` steps in a line: trigger "s0" (manual), then transforms
+/// "s1" to "s{n-1}" (literal 1), each joined to the next by a sequence
+/// edge. With `join`, the last step declares that join strategy.
+pub fn chain(n: usize, join: Option<&str>) -> Value {
+    let mut nodes = vec![json!({"id": "s0", "kind": "trigger", "config": {"kind": "manual"}})];
+    nodes.extend((1..n).map(|i| {
+        json!({"id": format!("s{i}"), "kind": "transform",
+            "config": {"expression": {"kind": "literal", "value": 1}}})
+    }));
+    if let (Some(join), Some(last)) = (join, nodes.last_mut()) {
+        last["joinStrategy"] = json!(join);
+    }
+    let edges: Vec<Value> = (1..n)
+        .map(|i| json!({"from": format!("s{}", i - 1), "to": format!("s{i}"), "type": "sequence"}))
+        .collect();
+    json!({"id": "long", "nodes": nodes, "edges": edges})
+}

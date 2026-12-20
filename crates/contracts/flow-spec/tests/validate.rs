@@ -1,6 +1,6 @@
 mod common;
 
-use common::{agent_flow, demo, with};
+use common::{agent_flow, chain, demo, with};
 use helmsmith_flow_spec::validate::{validate_catalog, validate_flow, ValidateOptions};
 use serde_json::json;
 
@@ -236,6 +236,33 @@ fn a_brace_escape_in_a_literal_pattern_is_refused_at_load() {
             ) && e.message.contains("\\u{"),
             "{pattern}: {}",
             e.message
+        );
+    }
+}
+
+#[test]
+fn a_flow_over_the_step_limit_is_refused_with_its_sentence() {
+    // A flow's steps, its trigger counted, are bounded, so no search over
+    // a huge one can run out of room.
+    for (n, join) in [(20_000, None), (5_000, Some("all")), (1_001, None)] {
+        let e = validate_flow(&chain(n, join), "fixture", &ValidateOptions::default()).unwrap_err();
+        assert_eq!(e.path, "flows[0].nodes", "{n}");
+        assert_eq!(
+            e.message,
+            format!(
+                "fixture: flows[0].nodes holds {n} steps; Helmsmith checks a flow of at most \
+                1000 steps"
+            )
+        );
+    }
+}
+
+#[test]
+fn a_flow_at_the_step_limit_validates() {
+    for join in [None, Some("all")] {
+        assert_eq!(
+            validate_flow(&chain(1_000, join), "fixture", &ValidateOptions::default()),
+            Ok(vec![])
         );
     }
 }

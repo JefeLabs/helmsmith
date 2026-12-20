@@ -1,6 +1,6 @@
 mod common;
 
-use common::{agent_flow, demo, with};
+use common::{agent_flow, chain, demo, with};
 use helmsmith_flow_spec::check::check_flow;
 use helmsmith_flow_spec::validate::{validate_flow, ValidateOptions};
 use serde_json::json;
@@ -37,4 +37,14 @@ fn a_good_flow_comes_back_typed_with_its_reports() {
     assert_eq!(checked.flow.id, "demo");
     assert_eq!(checked.flow.nodes.len(), 2);
     assert!(checked.unsupported.is_empty());
+}
+
+#[test]
+fn a_long_flow_is_checked_and_a_huge_one_refused() {
+    assert!(check_flow(&chain(1_000, Some("all")), "fixture").is_ok());
+    let e = check_flow(&chain(20_000, None), "fixture").unwrap_err();
+    assert_eq!(
+        e.message,
+        "fixture: flows[0].nodes holds 20000 steps; Helmsmith checks a flow of at most 1000 steps"
+    );
 }

@@ -2,6 +2,10 @@
 //! each check runs in flow-spec's order, so the first error is
 //! flow-spec's, and each sentence is flow-spec's, with its place.
 //!
+//! One check is Helmsmith's own: a flow of more than [`MAX_STEPS`]
+//! steps is refused, after the checks of its `nodes` and `edges` arrays
+//! and before any check of a step. flow-spec takes any number.
+//!
 //! It reads the file as raw JSON, as flow-spec reads `unknown`: a value
 //! of the wrong type is a refusal with a sentence, never a parse error.
 //! As in JavaScript, reading a named field of an array or of a plain
@@ -21,6 +25,10 @@ use serde_json::Value;
 
 use crate::error::CatalogError;
 use crate::schema::Where;
+
+/// The most steps a flow may have, its trigger counted. flow-spec has no
+/// bound; this one keeps every pass over a flow small.
+pub const MAX_STEPS: usize = 1000;
 
 /// The caller's choices for validation.
 #[derive(Debug, Clone, Default)]
@@ -104,6 +112,12 @@ fn flow_at(
         }
         _ => return Err(at.key("nodes").error("must be a non-empty array")),
     };
+    if nodes.len() > MAX_STEPS {
+        return Err(at.key("nodes").error(&format!(
+            "holds {} steps; Helmsmith checks a flow of at most {MAX_STEPS} steps",
+            nodes.len()
+        )));
+    }
     let facts = nodes::node_pass(nodes, at, opts)?;
     let counts = edges::edge_pass(edges, at, &facts)?;
     edges::trigger_and_terminal_rules(nodes, at, &counts)?;

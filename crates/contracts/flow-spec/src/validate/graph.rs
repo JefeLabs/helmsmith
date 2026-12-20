@@ -54,21 +54,39 @@ pub(super) fn no_cycle(edges: &[Value], at: &Where) -> Result<(), CatalogError> 
     Ok(())
 }
 
-/// Depth-first search: white 0, on the stack 1, done 2.
+/// Depth-first search: white 0, on the stack 1, done 2. flow-spec's
+/// `dfsCycle`, visiting in the same order, with an explicit stack in
+/// place of recursion so a long flow takes no stack per step.
 fn on_cycle<'a>(
-    node: &'a str,
+    start: &'a str,
     adjacency: &HashMap<&'a str, Vec<&'a str>>,
     color: &mut HashMap<&'a str, u8>,
 ) -> bool {
-    color.insert(node, 1);
-    for next in adjacency.get(node).into_iter().flatten() {
-        match color.get(next).copied().unwrap_or(0) {
-            1 => return true,
-            0 if on_cycle(next, adjacency, color) => return true,
-            _ => {}
+    color.insert(start, 1);
+    // Each node being searched, with the index of its next edge.
+    let mut stack: Vec<(&'a str, usize)> = vec![(start, 0)];
+    while let Some((node, next_edge)) = stack.last_mut() {
+        let node = *node;
+        let next = adjacency
+            .get(node)
+            .and_then(|out| out.get(*next_edge))
+            .copied();
+        *next_edge += 1;
+        match next {
+            None => {
+                color.insert(node, 2);
+                stack.pop();
+            }
+            Some(next) => match color.get(next).copied().unwrap_or(0) {
+                1 => return true,
+                0 => {
+                    color.insert(next, 1);
+                    stack.push((next, 0));
+                }
+                _ => {}
+            },
         }
     }
-    color.insert(node, 2);
     false
 }
 
@@ -130,24 +148,76 @@ impl<'a> Routes<'a> {
         Routes { groups }
     }
 
-    /// Whether every path from `start` reaches `target`.
+    /// Whether every path from `start` reaches `target`: flow-spec's
+    /// `mustReach`, with the same memo and the same order of visits (each
+    /// outcome in turn, each of its steps until one reaches), on an
+    /// explicit stack in place of recursion so a long flow takes no stack
+    /// per step.
     fn must_reach(&self, start: &'a str, target: &str, memo: &mut HashMap<&'a str, bool>) -> bool {
-        if start == target {
-            return true;
+        let mut stack: Vec<Visit<'a>> = Vec::new();
+        let mut answer = self.enter(start, target, memo, &mut stack);
+        while let Some(visit) = stack.last_mut() {
+            if let Some(reached) = answer.take() {
+                // The answer of the step `visit` was waiting on.
+                if reached {
+                    visit.outcome += 1;
+                    visit.step = 0;
+                } else {
+                    visit.step += 1;
+                }
+            }
+            let outcomes = self.groups.get(visit.node).map_or(&[][..], Vec::as_slice);
+            let next = match outcomes.get(visit.outcome) {
+                // Every outcome reaches.
+                None => Err(true),
+                Some(group) => group.get(visit.step).copied().ok_or(false),
+            };
+            match next {
+                Ok(step) => answer = self.enter(step, target, memo, &mut stack),
+                Err(result) => {
+                    memo.insert(visit.node, result);
+                    stack.pop();
+                    answer = Some(result);
+                }
+            }
         }
-        if let Some(known) = memo.get(start) {
-            return *known;
-        }
-        memo.insert(start, false);
-        let result = match self.groups.get(start) {
-            Some(groups) => groups
-                .iter()
-                .all(|group| group.iter().any(|next| self.must_reach(next, target, memo))),
-            None => false,
-        };
-        memo.insert(start, result);
-        result
+        answer.unwrap_or(false)
     }
+
+    /// The start of one `mustReach(node)` call: its answer when it is
+    /// known at once, else `None` with the node's visit pushed.
+    fn enter(
+        &self,
+        node: &'a str,
+        target: &str,
+        memo: &mut HashMap<&'a str, bool>,
+        stack: &mut Vec<Visit<'a>>,
+    ) -> Option<bool> {
+        if node == target {
+            return Some(true);
+        }
+        if let Some(known) = memo.get(node) {
+            return Some(*known);
+        }
+        memo.insert(node, false);
+        if !self.groups.contains_key(node) {
+            return Some(false);
+        }
+        stack.push(Visit {
+            node,
+            outcome: 0,
+            step: 0,
+        });
+        None
+    }
+}
+
+/// One step being searched by `must_reach`: which outcome and which of
+/// its steps it is on.
+struct Visit<'a> {
+    node: &'a str,
+    outcome: usize,
+    step: usize,
 }
 
 fn under_guaranteed(
@@ -243,4 +313,78 @@ fn in_reject_cycle(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A trigger "s0" and `n - 1` steps after it, each joined to the next
+    /// by a sequence edge; the last step a join when `join` is given.
+    fn chain(n: usize, join: Option<&str>) -> (Vec<Value>, Vec<Value>) {
+        let mut nodes: Vec<Value> = (0..n)
+            .map(|i| json!({"id": format!("s{i}"), "kind": if i == 0 { "trigger" } else { "transform" }}))
+            .collect();
+        if let (Some(join), Some(last)) = (join, nodes.last_mut()) {
+            last["joinStrategy"] = json!(join);
+        }
+        let edges = (1..n)
+            .map(|i| json!({"from": format!("s{}", i - 1), "to": format!("s{i}"), "type": "sequence"}))
+            .collect();
+        (nodes, edges)
+    }
+
+    /// `f` on a thread with a small stack, so a search that takes stack
+    /// for each step would abort the process instead of passing.
+    fn on_small_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        match std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(f)
+            .map(std::thread::JoinHandle::join)
+        {
+            Ok(Ok(answer)) => answer,
+            _ => panic!("the search's thread did not finish"),
+        }
+    }
+
+    #[test]
+    fn the_cycle_search_takes_no_stack_per_step() {
+        let at = Where::top("fixture").at("flows[0]");
+        let (_, mut edges) = chain(20_000, None);
+        let found = on_small_stack({
+            let (edges, at) = (edges.clone(), at.clone());
+            move || no_cycle(&edges, &at).is_err()
+        });
+        assert!(!found);
+        edges.push(json!({"from": "s19999", "to": "s1", "type": "sequence"}));
+        let found = on_small_stack(move || no_cycle(&edges, &at).is_err());
+        assert!(found);
+    }
+
+    #[test]
+    fn the_join_search_takes_no_stack_per_step() {
+        let at = Where::top("fixture").at("flows[0]");
+        let (nodes, mut edges) = chain(5_000, Some("all"));
+        let refused = on_small_stack({
+            let (nodes, edges, at) = (nodes.clone(), edges.clone(), at.clone());
+            move || join_hazards(&nodes, &edges, &at).is_err()
+        });
+        assert!(!refused);
+        // A condition on the first step that can go straight to the join
+        // skips every step between, so the last one is not certain to run.
+        edges.push(json!({"from": "s1", "to": "s4999", "type": "conditional"}));
+        let refused =
+            on_small_stack(move || join_hazards(&nodes, &edges, &at).map_err(|e| e.message));
+        assert_eq!(
+            refused,
+            Err(
+                "fixture: flows[0]: node \"s4999\" declares joinStrategy \"all\" requiring 2 of 2 \
+                 source(s), but only 1 is guaranteed to run on every execution path — \"s4998\" \
+                 can be skipped by conditional routing, leaving the join waiting forever while \
+                 the flow silently ends; join over always-run sources or lower the requirement"
+                    .to_owned()
+            )
+        );
+    }
 }
