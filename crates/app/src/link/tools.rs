@@ -19,18 +19,21 @@ use helmsmith_protocol::action::{
 };
 use helmsmith_protocol::agent::{Agent, RepoMatch};
 use helmsmith_protocol::ids::{ActionBatchId, ActionRunId, RepoId};
-use helmsmith_protocol::intent::RecordIntentRequest;
+use helmsmith_protocol::intent::{Intent, RecordIntentRequest};
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::plugin::{ItemsPage, PluginStatus, RecordLinks, ToolInfo, ValuesPage};
 
 use super::{
-    within, CommandSource, DaemonLink, IntentAnswer, LinkError, PluginsReads, ReadFailed, Reread,
+    within, CommandSource, DaemonLink, LinkError, PluginsReads, ReadFailed, Reread,
     LIMITS_READ_TIMEOUT,
 };
 use crate::model::Action;
 use crate::plugins_model::{self, PluginsAction};
 use crate::shell_state::ConnectionState;
 use crate::views::input_form::RecordChoices;
+
+/// The daemon's answer to a record's intent: the intent it made.
+pub type RecordIntentAnswer = LocalBoxFuture<'static, Result<Intent, LinkError>>;
 
 /// The commands a tool's view and a record's detail send to the daemon.
 /// [`DaemonLink`] is the production implementation; headless tests inject a
@@ -73,7 +76,7 @@ pub trait ToolCommands {
     /// reads the seed from the record it stores). The link upserts the
     /// answer into the model, as for every intent command
     /// (`Runner::run_then`); a fake leaves that to the test.
-    fn record_intent(&self, request: RecordIntentRequest) -> IntentAnswer;
+    fn record_intent(&self, request: RecordIntentRequest) -> RecordIntentAnswer;
     /// Which source repository of the Workspace `repository` (a record's
     /// repository identity) is, and whether it has the local branch
     /// `branch`. Reads only.
@@ -225,7 +228,7 @@ impl ToolCommands for DaemonLink {
             .boxed_local()
     }
 
-    fn record_intent(&self, request: RecordIntentRequest) -> IntentAnswer {
+    fn record_intent(&self, request: RecordIntentRequest) -> RecordIntentAnswer {
         self.runner()
             .run_then(
                 move |c| async move { c.create_intent_from_record(&request).await },

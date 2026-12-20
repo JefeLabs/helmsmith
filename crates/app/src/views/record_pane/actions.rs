@@ -27,7 +27,7 @@ use super::{
     RECORD_NOTICE_ID, START_AGENT_CANCEL_ID, START_AGENT_CONFIRM_ID, START_AGENT_DESCRIPTION_ID,
     START_AGENT_TITLE_ID,
 };
-use crate::intent_vm::intent_error_text;
+use crate::desktop_model::words::intent_error_text;
 use crate::link::tools::ToolCommandsOf;
 use crate::link::LinkError;
 use crate::model::Action;
