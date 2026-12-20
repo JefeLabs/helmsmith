@@ -220,8 +220,8 @@ fn names_one_of(line: &str, names: &[&str]) -> bool {
     names.iter().any(|name| code.contains(name))
 }
 
-/// The files this plan added or changed in the app that show what plugins
-/// supply: their tools, records and details.
+/// The files this plan added or changed in the plugins' desktop crate that
+/// show what plugins supply: their tools, records and details.
 const PLAN_FILES: [&str; 7] = [
     "link/tools.rs",
     "plugins_elements.rs",
@@ -373,7 +373,7 @@ fn what_plugins_supply_opens_one_link_and_draws_no_image() {
         PLAN_SHELL_FILES.contains(&"shell.rs"),
         "shell.rs is scanned"
     );
-    let src = helmsmith_test_support::repo_root().join("crates/app/src");
+    let src = helmsmith_test_support::repo_root().join("crates/features/plugins/desktop/src");
     let shell = helmsmith_test_support::repo_root().join("crates/clients/desktop/shell/src");
     let model = helmsmith_test_support::repo_root().join("crates/features/plugins/model/src");
     let scanned = (PLAN_FILES.iter().map(|file| (&src, *file)))

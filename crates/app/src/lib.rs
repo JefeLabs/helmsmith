@@ -10,9 +10,10 @@
 
 pub mod feedback;
 pub mod link;
-pub mod plugins_elements;
 pub mod shell_state;
 pub mod views;
+
+pub use helmsmith_plugins_desktop::plugins_elements;
 
 pub use helmsmith_desktop::{
     app_lock, app_root, app_state, appearance, assets, dot_shapes, engine, layout_store, model,

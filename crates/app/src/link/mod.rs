@@ -15,8 +15,7 @@ pub mod programs;
 pub mod sandboxes;
 pub mod secrets;
 pub mod sign_ins;
-pub mod tools;
-pub mod vocabulary;
+pub use helmsmith_plugins_desktop::link::{tools, vocabulary};
 
 #[cfg(test)]
 mod guards;

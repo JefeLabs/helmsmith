@@ -29,6 +29,7 @@ helmsmith-limits-model.workspace = true
 helmsmith-monitors-model.workspace = true
 helmsmith-operations-model.workspace = true
 helmsmith-plugins-model.workspace = true
+helmsmith-plugins-desktop.workspace = true
 helmsmith-programs-model.workspace = true
 helmsmith-repositories-model.workspace = true
 helmsmith-runtime-ssh.workspace = true
@@ -52,7 +53,11 @@ url.workspace = true
 # no thread of its own, which a test runs on its own thread
 # (`PersistenceWorker::held`). Only this crate's dev-dependency on itself
 # turns it on; a plain build never does.
-test-support = ["helmsmith-desktop/test-support", "helmsmith-desktop-model/test-support"]
+test-support = [
+    "helmsmith-desktop/test-support",
+    "helmsmith-desktop-model/test-support",
+    "helmsmith-plugins-desktop/test-support",
+]
 
 [dev-dependencies]
 # The crate's own test hooks (`test-support`), for the tests in `tests/`.

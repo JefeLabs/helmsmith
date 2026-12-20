@@ -1554,6 +1554,25 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// The `src` folder of each feature's desktop crate, found by listing
+/// `crates/features`, so a crate added or moved later is read too.
+fn feature_desktop_sources() -> Vec<PathBuf> {
+    let features = helmsmith_test_support::repo_root().join("crates/features");
+    let mut desktops: Vec<PathBuf> = std::fs::read_dir(&features)
+        .unwrap_or_else(|e| panic!("{}: {e}", features.display()))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|e| panic!("an entry of {}: {e}", features.display()))
+                .path()
+                .join("desktop/src")
+        })
+        .filter(|src| src.is_dir())
+        .collect();
+    desktops.sort();
+    assert!(!desktops.is_empty(), "no feature's desktop crate was found");
+    desktops
+}
+
 #[test]
 fn only_the_call_sheet_starts_a_call() {
     let src = helmsmith_test_support::repo_root().join("crates/app/src");
@@ -1616,7 +1635,20 @@ fn only_the_call_sheet_starts_a_call() {
         Vec::<String>::new(),
         "the desktop host starts a call"
     );
+    // Each feature's desktop crate, found by listing `crates/features`,
+    // starts no call: the operations' files that do are still the app's.
+    let feature_starters: Vec<PathBuf> = feature_desktop_sources()
+        .iter()
+        .flat_map(|src| rust_files(src))
+        .filter(|path| read(path).contains("start_call("))
+        .collect();
+    assert_eq!(
+        feature_starters,
+        Vec::<PathBuf>::new(),
+        "a feature's desktop crate starts a call"
+    );
     // The files of prompt-based operations name no approval.
+    let plugins = helmsmith_test_support::repo_root().join("crates/features/plugins/desktop/src");
     let model = helmsmith_test_support::repo_root().join("crates/features/operations/model/src");
     for (dir, file) in [
         (&model, "call_vm.rs"),
@@ -1637,7 +1669,7 @@ fn only_the_call_sheet_starts_a_call() {
         (&src, "views/settings/operation_caps.rs"),
         (&src, "views/settings/operations.rs"),
         (&shell, "views/sheet_menu.rs"),
-        (&src, "views/tool_view.rs"),
+        (&plugins, "views/tool_view.rs"),
     ] {
         let text = read(&dir.join(file)).to_lowercase();
         assert!(!text.contains("approve"), "{file} names an approval");

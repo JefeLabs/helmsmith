@@ -78,7 +78,7 @@ fn a_shell_with_neither_commands_nor_a_link_has_none(cx: &mut gpui_kit::TestAppC
 
 #[test]
 fn the_save_reads_no_status_of_its_own() {
-    let root = helmsmith_test_support::repo_root().join("crates/app/src");
+    let root = helmsmith_test_support::repo_root().join("crates/features/plugins/desktop/src");
     let text = std::fs::read_to_string(root.join("link/vocabulary.rs"))
         .unwrap_or_else(|e| panic!("could not read link/vocabulary.rs: {e}"));
     // Code only: a comment may explain the road in the words the code must not use.

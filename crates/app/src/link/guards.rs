@@ -19,8 +19,14 @@ fn the_features_commands_use_only_the_link_s_runner() {
         ("sandboxes", include_str!("sandboxes.rs")),
         ("secrets", include_str!("secrets.rs")),
         ("sign_ins", include_str!("sign_ins.rs")),
-        ("tools", include_str!("tools.rs")),
-        ("vocabulary", include_str!("vocabulary.rs")),
+        (
+            "tools",
+            include_str!("../../../features/plugins/desktop/src/link/tools.rs"),
+        ),
+        (
+            "vocabulary",
+            include_str!("../../../features/plugins/desktop/src/link/vocabulary.rs"),
+        ),
     ];
     let private = ["self.cmd", "Commander", "Live", "Shared", "lock(&"];
     let mut found = Vec::new();

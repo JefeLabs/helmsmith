@@ -9,7 +9,7 @@ pub mod hosts;
 pub mod intents;
 pub mod monitors;
 pub mod operations;
-pub mod plugins;
+pub use helmsmith_plugins_desktop::shell_state::plugins;
 pub mod secrets;
 pub mod sign_ins;
 

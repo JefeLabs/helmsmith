@@ -4024,6 +4024,7 @@ dependencies = [
  "helmsmith-limits-model",
  "helmsmith-monitors-model",
  "helmsmith-operations-model",
+ "helmsmith-plugins-desktop",
  "helmsmith-plugins-model",
  "helmsmith-programs-model",
  "helmsmith-protocol",
@@ -4423,6 +4424,30 @@ name = "helmsmith-plugin-workbrokr"
 version = "0.1.0"
 dependencies = [
  "helmsmith-plugin-protocol",
+]
+
+[[package]]
+name = "helmsmith-plugins-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "helmsmith-theme",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
 ]
 
 [[package]]

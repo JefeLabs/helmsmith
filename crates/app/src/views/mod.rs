@@ -3,20 +3,15 @@
 //! theme (`cx.theme()`) and, for regions, tokens and agent accents, from
 //! [`crate::theme_adapter`]; nothing here writes a literal color.
 
-pub mod action_runs_watch;
-pub mod action_start;
 pub mod agent_bar;
 pub mod agent_tools;
 pub mod agents;
 pub mod alerts;
 pub mod alerts_watch;
 pub mod call_sheet;
-pub mod changes;
 pub mod chat;
 pub mod chat_panel;
 pub mod feedback;
-pub mod fields_sheet;
-pub mod filter_bar;
 pub mod hosts_watch;
 pub mod intents;
 pub mod monitor_sheet;
@@ -26,15 +21,17 @@ pub mod operation_sheet;
 pub mod operations_watch;
 pub mod pull_request_form;
 pub mod record_clone;
-pub mod record_pane;
 pub mod record_sheet;
 pub(crate) mod row_programs;
-pub mod run_sheet;
 pub mod settings;
 pub mod sign_ins;
-pub mod tool_table;
-pub mod tool_view;
 pub mod workspaces;
+
+// The plugins' views, named here as before.
+pub use helmsmith_plugins_desktop::views::{
+    action_runs_watch, action_start, changes, fields_sheet, filter_bar, record_pane, run_sheet,
+    tool_table, tool_view,
+};
 
 // The shell's own views and helpers that have moved to the shell crate,
 // named here as before.

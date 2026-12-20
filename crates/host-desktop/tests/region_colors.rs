@@ -561,14 +561,34 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// The `src` folders whose views are read: the app's (with `shell.rs`)
-/// and the shell's.
-fn view_roots() -> [PathBuf; 2] {
+/// The `src` folders whose views are read: the app's, the shell's (with
+/// `shell.rs`), and each feature's desktop crate's, found by listing
+/// `crates/features`, so a crate added or moved later is read too.
+fn view_roots() -> Vec<PathBuf> {
     let root = helmsmith_test_support::repo_root();
-    [
+    let mut roots = vec![
         root.join("crates/app/src"),
         root.join("crates/clients/desktop/shell/src"),
-    ]
+    ];
+    let features = root.join("crates/features");
+    let mut desktops: Vec<PathBuf> = std::fs::read_dir(&features)
+        .unwrap_or_else(|e| panic!("read {}: {e}", features.display()))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|e| panic!("an entry of {}: {e}", features.display()))
+                .path()
+                .join("desktop/src")
+        })
+        .filter(|src| src.is_dir())
+        .collect();
+    desktops.sort();
+    assert!(
+        !desktops.is_empty(),
+        "no feature's desktop crate under {}",
+        features.display()
+    );
+    roots.extend(desktops);
+    roots
 }
 
 #[test]
