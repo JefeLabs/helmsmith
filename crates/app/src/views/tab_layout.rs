@@ -294,6 +294,23 @@ pub(crate) struct GroupTabs {
     pub(crate) shown: Option<AgentId>,
 }
 
+impl GroupTabs {
+    /// The node the area knows the group by.
+    pub(crate) fn node(&self) -> u64 {
+        self.node
+    }
+
+    /// The group's tabs, in order.
+    pub(crate) fn tabs(&self) -> &[AgentId] {
+        &self.tabs
+    }
+
+    /// The tab the group shows.
+    pub(crate) fn shown(&self) -> Option<AgentId> {
+        self.shown
+    }
+}
+
 /// The groups of `tree`, depth first (the left-most first), each panel named by the agent
 /// `agent_of` gives it. A panel with no agent is left out.
 pub(crate) fn arrangement_of(
@@ -334,6 +351,19 @@ pub(crate) fn nearest_before(
 pub(crate) struct DropSettle {
     pub(crate) show: Option<AgentId>,
     pub(crate) active: AgentId,
+}
+
+impl DropSettle {
+    /// The tab the source group shows in place of the dropped one, when the app must choose
+    /// it.
+    pub(crate) fn shown_in_source(&self) -> Option<AgentId> {
+        self.show
+    }
+
+    /// The agent made active.
+    pub(crate) fn active(&self) -> AgentId {
+        self.active
+    }
 }
 
 /// What a drop of `moved`'s tab settles, from the groups `before` and `after` it. Nothing when

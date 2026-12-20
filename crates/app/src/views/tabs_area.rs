@@ -389,7 +389,7 @@ impl TabsArea {
     pub(crate) fn tab_order(&self, cx: &App) -> Vec<AgentId> {
         self.arrangement(cx)
             .into_iter()
-            .flat_map(|group| group.tabs)
+            .flat_map(|group| group.tabs().to_vec())
             .collect()
     }
 
@@ -397,11 +397,7 @@ impl TabsArea {
     /// each group shows, so each is read.
     fn keep_arrangement(&mut self, cx: &mut Context<CenterPanel>) {
         self.arranged = self.arrangement(cx);
-        let shown: Vec<AgentId> = self
-            .arranged
-            .iter()
-            .filter_map(|group| group.shown)
-            .collect();
+        let shown: Vec<AgentId> = self.arranged.iter().filter_map(GroupTabs::shown).collect();
         if let Some((_, tabs)) = &self.tabs {
             (tabs.shown)(shown, cx);
         }
@@ -451,14 +447,14 @@ impl TabsArea {
             self.agents.borrow_mut().remove(&tab.id);
             held_keyboard |= tab.panel.focus_handle(cx).contains_focused(window, cx);
             (tab.closing)(cx);
-            let group = before.iter().find(|group| group.tabs.contains(&agent));
+            let group = before.iter().find(|group| group.tabs().contains(&agent));
             if self.followed == Some(agent) {
-                left = group.map(|group| group.node);
+                left = group.map(GroupTabs::node);
             }
             (tab.remove)(&self.area, window, cx);
-            if let Some(group) = group.filter(|group| group.shown == Some(agent)) {
+            if let Some(group) = group.filter(|group| group.shown() == Some(agent)) {
                 let still: Vec<AgentId> = group
-                    .tabs
+                    .tabs()
                     .iter()
                     .filter(|tab| tabs.contains(tab))
                     .copied()
@@ -479,7 +475,7 @@ impl TabsArea {
         window: &mut Window,
         cx: &mut Context<CenterPanel>,
     ) {
-        let shown = nearest_before(&group.tabs, left, still).or_else(|| still.first().copied());
+        let shown = nearest_before(group.tabs(), left, still).or_else(|| still.first().copied());
         if let Some(shown) = shown.and_then(|agent| self.panel_id(agent)) {
             self.area
                 .update(cx, |area, cx| area.select_panel(shown, window, cx));
@@ -508,10 +504,10 @@ impl TabsArea {
         };
         self.area
             .update(cx, |area, cx| area.move_panel(moved, into, window, cx));
-        let source = before.iter().find(|source| source.shown == Some(agent));
+        let source = before.iter().find(|source| source.shown() == Some(agent));
         if let Some(source) = source {
             let still: Vec<AgentId> = source
-                .tabs
+                .tabs()
                 .iter()
                 .filter(|tab| **tab != agent)
                 .copied()
@@ -535,11 +531,14 @@ impl TabsArea {
         let dropped = self.dragged.take();
         let settled = dropped.and_then(|moved| settle_drop(&self.arranged, &now, moved));
         if let Some(settled) = settled {
-            if let Some(shown) = settled.show.and_then(|agent| self.panel_id(agent)) {
+            if let Some(shown) = settled
+                .shown_in_source()
+                .and_then(|agent| self.panel_id(agent))
+            {
                 self.area
                     .update(cx, |area, cx| area.select_panel(shown, window, cx));
             }
-            self.make_active(settled.active, ours, window, cx);
+            self.make_active(settled.active(), ours, window, cx);
         }
         self.keep_arrangement(cx);
     }
@@ -567,9 +566,9 @@ impl TabsArea {
     fn successor(&self, node: u64, cx: &App) -> Option<AgentId> {
         let now = self.arrangement(cx);
         now.iter()
-            .find(|group| group.node == node)
+            .find(|group| group.node() == node)
             .or(now.first())
-            .and_then(|group| group.shown)
+            .and_then(GroupTabs::shown)
     }
 
     /// Opens a tab for each agent of `tabs` that has none, in order.
