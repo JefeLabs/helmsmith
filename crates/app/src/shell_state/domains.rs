@@ -1708,9 +1708,7 @@ impl ShellDispatcher {
                         conn_changed = true;
                     }
                 }
-                // Every feature routed today keeps its model in the plugins
-                // domain, which is told once for the lot, as its batch hook
-                // settles.
+                // The tabs are the shell's own.
                 Action::SelectAgent(_)
                 | Action::OpenTab(_)
                 | Action::CloseTab(_)
@@ -1719,6 +1717,9 @@ impl ShellDispatcher {
                         .tabs
                         .update(cx, |tabs, cx| tabs.apply_action(action, cx));
                 }
+                // Every feature routed today keeps its model in the plugins
+                // domain, which is told once for the lot, as its batch hook
+                // settles.
                 Action::Feature(action) => {
                     routed_changed |= services.feature_routes.route(action, cx);
                 }
