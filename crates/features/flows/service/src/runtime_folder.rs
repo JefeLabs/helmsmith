@@ -1,7 +1,8 @@
 //! Flows kept on this runtime alone, as files in `<home>/flows/`: where
 //! flows go without META, and where flows kept there before META was named
 //! stay. The folder is the owner's only (0700, each file 0600), a file is
-//! replaced whole, and a link is never followed.
+//! replaced whole, and a link is never followed: neither one in the folder
+//! nor a `flows` that is itself a link.
 
 use std::path::PathBuf;
 
@@ -16,6 +17,9 @@ use crate::meta::NOT_A_FILE;
 /// The runtime's own flows folder.
 pub(crate) struct RuntimeFolder {
     dir: PathBuf,
+    /// Something that is not a real folder (a link, a file) is at `dir`:
+    /// nothing is read, written or removed through it.
+    blocked: bool,
 }
 
 /// One `<name>.flow.json` in the folder.
@@ -50,10 +54,12 @@ pub(crate) fn runtime_revision(bytes: &[u8]) -> String {
 }
 
 impl RuntimeFolder {
+    /// The folder under `paths`' home, looked at once, without following a
+    /// link: one that is there and is not a real folder is blocked.
     pub(crate) fn of(paths: &Paths) -> RuntimeFolder {
-        RuntimeFolder {
-            dir: paths.home.join(FLOWS_FOLDER),
-        }
+        let dir = paths.home.join(FLOWS_FOLDER);
+        let blocked = std::fs::symlink_metadata(&dir).is_ok_and(|meta| !meta.is_dir());
+        RuntimeFolder { dir, blocked }
     }
 
     /// Every file named `<name>.flow.json` directly in the folder, by name.
@@ -65,7 +71,7 @@ impl RuntimeFolder {
         let real = tokio::fs::symlink_metadata(&self.dir)
             .await
             .is_ok_and(|meta| meta.is_dir());
-        if !real {
+        if self.blocked || !real {
             return Ok(Vec::new());
         }
         let io = |source| FlowsError::Io {
@@ -90,10 +96,12 @@ impl RuntimeFolder {
         Ok(files)
     }
 
-    /// The flow `id`'s file, when there is one.
+    /// The flow `id`'s file, when there is one; a blocked folder holds
+    /// none.
     pub(crate) async fn read(&self, id: &FlowId) -> Result<Option<RuntimeFile>, FlowsError> {
         let name = id.file_name();
-        if tokio::fs::symlink_metadata(self.dir.join(&name))
+        if self.blocked
+            || tokio::fs::symlink_metadata(self.dir.join(&name))
             .await
             .is_err()
         {
@@ -139,13 +147,18 @@ impl RuntimeFolder {
         Ok(runtime_revision(bytes))
     }
 
-    /// Removes the flow `id`'s file.
+    /// Removes the flow `id`'s file: a link is removed itself, never
+    /// followed. A blocked folder is refused.
     pub(crate) async fn remove(&self, id: &FlowId) -> Result<(), FlowsError> {
+        let io = |source| FlowsError::Io {
+            what: "remove the runtime's flow",
+            source,
+        };
+        if self.blocked {
+            return Err(io(std::io::Error::other("not a real directory")));
+        }
         tokio::fs::remove_file(self.dir.join(id.file_name()))
             .await
-            .map_err(|source| FlowsError::Io {
-                what: "remove the runtime's flow",
-                source,
-            })
+            .map_err(io)
     }
 }

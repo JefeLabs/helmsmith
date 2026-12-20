@@ -121,6 +121,42 @@ async fn a_link_in_the_runtime_folder_is_never_followed() {
 }
 
 #[tokio::test]
+async fn a_flows_folder_that_is_a_link_is_never_followed() {
+    // Not read, written or removed through, with META or without.
+    isolate_git_config();
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("a.flow.json");
+    let bytes = pretty(&demo("a"));
+    std::fs::write(&target, &bytes).unwrap();
+    let rev = runtime_rev(bytes.as_bytes());
+    let without = tempfile::tempdir().unwrap();
+    let meta = Meta::new().await;
+    for (home, flows) in [
+        (
+            without.path().to_owned(),
+            service_without_meta(without.path()).await,
+        ),
+        (meta.home.path().to_owned(), meta.service()),
+    ] {
+        std::os::unix::fs::symlink(outside.path(), home.join("flows")).unwrap();
+        assert!(flows.list().await.unwrap().flows.is_empty());
+        assert_eq!(
+            flows.get(&id("a")).await.unwrap_err().code(),
+            "flow_not_found"
+        );
+        assert_eq!(
+            flows.delete(&id("a"), &rev).await.unwrap_err().code(),
+            "flow_not_found"
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), bytes);
+    }
+    assert_eq!(
+        scratch_git(&meta.root, &["branch", "--list", "flows/*"]),
+        ""
+    );
+}
+
+#[tokio::test]
 async fn once_meta_is_named_runtime_flows_stay_where_they_are() {
     isolate_git_config();
     let meta = Meta::new().await;
