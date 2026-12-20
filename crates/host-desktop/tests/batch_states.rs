@@ -360,3 +360,29 @@ fn an_open_of_the_active_tab_is_told_as_a_change(cx: &mut TestAppContext) {
         "the active tab opened again"
     );
 }
+
+/// The shell's tabs are told once at a batch's end, before the features'
+/// states: right after the connection, in the agents' first place, which
+/// held the tabs before.
+#[gpui_kit::test]
+fn the_tabs_are_told_before_the_features_states(cx: &mut TestAppContext) {
+    let (ada, bea) = (agent("Ada"), agent("Bea"));
+    let state = open(cx, &[&ada], true);
+    let s = services(cx, &state);
+    let order = Told::default();
+    let _watched = [
+        watched(cx, &order, "tabs", &s.tabs),
+        watched(cx, &order, "agents", &s.agents()),
+        watched(cx, &order, "intents", &s.intents()),
+    ];
+    batch(
+        cx,
+        &s,
+        vec![
+            Action::IntentsLoaded(vec![intent("one", IntentState::Draft, Phase::Review)]),
+            event(1, EventKind::AgentCreated(bea)),
+            Action::OpenTab(ada.id),
+        ],
+    );
+    assert_eq!(*order.borrow(), ["tabs", "agents", "intents"]);
+}
