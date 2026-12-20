@@ -1640,6 +1640,20 @@ fn activate_under_lock(
     if let Some(resp) = activate_precheck(home, mount_table) {
         return resp;
     }
+    if let Err(reason) = settle_unconfirmed_bin(home, mount_table) {
+        let start_resp = start_under_lock(home, listen);
+        return ActivateResponse {
+            stopped: None,
+            moved: Some(false),
+            not_ours: None,
+            failed: Some(reason),
+            started: start_resp.started,
+            lock: start_resp.lock,
+            exit: start_resp.exit,
+            log: start_resp.log,
+            operation_in_progress: None,
+        };
+    }
     if !stop_running_daemon(home) {
         return ActivateResponse {
             stopped: Some(false),
@@ -1709,6 +1723,44 @@ fn activate_under_lock(
         log: start_resp.log,
         operation_in_progress: None,
     }
+}
+
+/// Before an activation's swap: a `bin.old` that holds a program is one an
+/// earlier activation set aside while its new daemon was still starting,
+/// and no start has settled it since. When a daemon answers, the program in
+/// `bin` is the one that answered: `bin.old` is removed. When none answers,
+/// `bin` never did: it is set aside in `bin.unconfirmed` and removed, and
+/// `bin.old` goes back to `bin`, so the swap sets aside the last program
+/// that answered and not one that never did. Each move keeps a program in
+/// `bin` or in `bin.old`; `Err` with what failed, `bin` put back, when
+/// `bin.old` could not be moved back.
+fn settle_unconfirmed_bin(home: &Path, mount_table: &Path) -> Result<(), String> {
+    let bin = home.join("bin");
+    let old = home.join("bin.old");
+    if !holds_a_program(&old, mount_table) {
+        return Ok(());
+    }
+    if probe_running_daemon(home).is_some() {
+        let _ = fs::remove_dir_all(&old);
+        return Ok(());
+    }
+    let aside = home.join("bin.unconfirmed");
+    if fs::symlink_metadata(&aside).is_ok() {
+        if check_ours(&aside, mount_table) != OursCheck::Ours {
+            return Err("bin.unconfirmed holds something that is not SmithAgents' own".to_owned());
+        }
+        fs::remove_dir_all(&aside).map_err(|e| e.to_string())?;
+    }
+    if fs::symlink_metadata(&bin).is_ok() {
+        fs::rename(&bin, &aside).map_err(|e| e.to_string())?;
+    }
+    if let Err(e) = fs::rename(&old, &bin) {
+        // The unconfirmed program goes back, so `bin` is never left empty.
+        let _ = fs::rename(&aside, &bin);
+        return Err(format!("the program set aside could not be put back: {e}"));
+    }
+    let _ = fs::remove_dir_all(&aside);
+    Ok(())
 }
 
 /// After a new daemon exited without answering, in an activation or at a

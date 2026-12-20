@@ -995,6 +995,65 @@ async fn a_slow_new_daemon_that_exits_is_rolled_back_at_the_next_start() {
     assert_eq!(read_lockfile(&home).unwrap(), Some(again));
 }
 
+/// A slow new daemon that then exits, and a second activation before any
+/// start found that out: the program set aside is the last one that
+/// answered, so the activation puts it back before its own swap. When the
+/// second copy does not start either, the runtime is rolled back to the old
+/// daemon, never to the first copy, which never answered.
+#[tokio::test]
+async fn a_second_activation_before_a_start_keeps_the_program_that_answered() {
+    let fake = FakeRemote::without_daemon();
+    let home = fake.daemon_home();
+    let remote = SshRemote::new(fake.config(None));
+    let go = fake.scratch().join("go");
+    let slow = fake.bundle_that_waits(&go, false);
+    let old = activated_while_starting(&fake, &remote, &slow).await;
+    // The first copy's daemon exits once `go` is there; whether it has yet
+    // changes nothing below, since it never answers.
+    std::fs::write(&go, "").unwrap();
+
+    let bundle = fake.bundle_that_does_not_start();
+    if let Err(e) = remote
+        .copy(&bundle, &DaemonVersion::this_build(), &|_| {})
+        .await
+    {
+        panic!("the second copy failed: {e:?}");
+    }
+    let err = remote.activate().await.unwrap_err();
+    assert!(
+        matches!(err, RemoteError::DidNotStart { exit: Some(1), .. }),
+        "{err:?}; daemon log:\n{}",
+        fake.log(&home)
+    );
+    let listed = |name: &str| -> Vec<String> {
+        std::fs::read_dir(home.join(name)).map_or_else(
+            |_| Vec::new(),
+            |entries| {
+                let mut names: Vec<String> = entries
+                    .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                    .collect();
+                names.sort();
+                names
+            },
+        )
+    };
+    assert!(
+        home.join("bin/smithagentsd").is_file(),
+        "the program that answered was not kept: bin={:?} bin.old={:?} bin.new={:?}",
+        listed("bin"),
+        listed("bin.old"),
+        listed("bin.new")
+    );
+    assert!(!home.join("bin/helmsmithd").exists());
+    assert!(!home.join("bin.old").exists());
+    assert!(home.join("bin.new/helmsmithd").is_file());
+    // Running again, from the old program.
+    let again = wait_for_lockfile(&fake, &home).await;
+    assert_ne!(again.pid, old.pid);
+    assert!(pid_alive(again.pid));
+    assert!(common::runs_the_daemon_of(again.pid, &home));
+}
+
 /// With no program set aside, a start changes nothing in the home's folders.
 #[tokio::test]
 async fn without_a_set_aside_program_a_start_changes_no_folder() {
