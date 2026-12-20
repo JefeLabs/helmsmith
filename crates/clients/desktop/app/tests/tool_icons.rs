@@ -375,10 +375,12 @@ fn what_plugins_supply_opens_one_link_and_draws_no_image() {
         .chain(PLAN_MODEL_FILES.iter().map(|file| (&model, *file)));
     let mut opens = Vec::new();
     let mut found = Vec::new();
+    let mut lines = 0;
     for (root, file) in scanned {
         let path = root.join(file);
-        let text = std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("{} is not there: {e}", path.display()));
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{file} is not there: {e}"));
+        lines += text.lines().count();
         for (n, line) in text.lines().enumerate() {
             let at = format!("{file}:{}: {}", n + 1, line.trim());
             if names_one_of(line, &[OPENS]) {
@@ -389,6 +391,11 @@ fn what_plugins_supply_opens_one_link_and_draws_no_image() {
             }
         }
     }
+    // When this was written the 17 files held 12,935 lines.
+    assert!(
+        lines > 6_000,
+        "the named files hold {lines} lines, not more than 6000"
+    );
     assert!(
         found.is_empty(),
         "no image and no program in what shows a plugin's data:\n{}",

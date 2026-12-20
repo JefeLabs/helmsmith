@@ -64,6 +64,15 @@ fn the_features_commands_use_only_the_link_s_runner() {
             include_str!("../../../../../../features/plugins/desktop/src/link/vocabulary.rs"),
         ),
     ];
+    // Every feature's link file, found by listing, is one of those read
+    // above, so a new one cannot go unread.
+    let mut named: Vec<String> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
+    named.sort();
+    assert_eq!(
+        listed_link_files(),
+        named,
+        "the features' link files and those read here"
+    );
     let private = ["self.cmd", "Commander", "Live", "Shared", "lock(&"];
     let mut found = Vec::new();
     for (name, text) in files {
@@ -87,4 +96,30 @@ fn the_features_commands_use_only_the_link_s_runner() {
         }
     }
     assert!(found.is_empty(), "{found:#?}");
+}
+
+/// The name of every file in a feature's `desktop/src/link` folder, found by
+/// listing `crates/features`, in name order.
+fn listed_link_files() -> Vec<String> {
+    let features = helmsmith_test_support::repo_root().join("crates/features");
+    let mut listed = Vec::new();
+    for feature in std::fs::read_dir(&features).unwrap_or_else(|e| panic!("crates/features: {e}")) {
+        let link = feature
+            .unwrap_or_else(|e| panic!("an entry of crates/features: {e}"))
+            .path()
+            .join("desktop/src/link");
+        let Ok(entries) = std::fs::read_dir(&link) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry
+                .unwrap_or_else(|e| panic!("an entry of a link folder: {e}"))
+                .path();
+            if let Some(name) = path.file_stem().and_then(|stem| stem.to_str()) {
+                listed.push(name.to_owned());
+            }
+        }
+    }
+    listed.sort();
+    listed
 }

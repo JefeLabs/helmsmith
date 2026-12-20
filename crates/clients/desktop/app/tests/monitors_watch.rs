@@ -166,6 +166,7 @@ fn a_connected_shell_reads_the_monitors_and_the_first_page_of_alerts(cx: &mut Te
 fn the_watch_reads_the_monitor_routes_and_never_the_catalog() {
     let root = helmsmith_test_support::repo_root().join("crates/features/monitors/desktop/src");
     let model = helmsmith_test_support::repo_root().join("crates/features/monitors/model/src");
+    let mut lines = 0;
     for (dir, file) in [
         (&root, "views/alerts_watch.rs"),
         (&model, "monitors.rs"),
@@ -175,7 +176,13 @@ fn the_watch_reads_the_monitor_routes_and_never_the_catalog() {
             .unwrap_or_else(|e| panic!("could not read {file}: {e}"));
         assert!(!text.contains(".catalog("), "{file} reads the catalog");
         assert!(!text.contains("ToolCommands"), "{file} uses ToolCommands");
+        lines += text.lines().count();
     }
+    // When this was written the three files held 1,338 lines.
+    assert!(
+        lines > 700,
+        "the named files hold {lines} lines, not more than 700"
+    );
     let watch = std::fs::read_to_string(root.join("views/alerts_watch.rs"))
         .unwrap_or_else(|e| panic!("could not read the watch: {e}"));
     assert!(
