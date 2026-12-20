@@ -20,6 +20,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, TimeDelta, Utc};
+use helmsmith_kernel::events::EventBus;
+use helmsmith_kernel::paths::Paths;
+use helmsmith_kernel::store::{Store, StoreError};
+use helmsmith_monitors_service::{records_by_shape, resolve, ShapeSort};
 use helmsmith_plugin_fixture::Fixture;
 use helmsmith_plugin_host::{
     CallError, CallHandle, CommandFinder, CommandRun, CommandRunError, CommandState, InstallError,
@@ -29,21 +33,17 @@ use helmsmith_plugin_protocol::{
     FilterError, HostApi, HostMode, Item, Manifest, Plugin, PluginError, PluginId, Role, SortDir,
     SyncPage, SyncRequest,
 };
+use helmsmith_plugins_service::rows::plugins::{PluginConfig, PluginRows, SyncState};
+use helmsmith_plugins_service::{
+    embedded_plugins, ItemsRequest, LoadedPlugin, ManagerConfig, ManagerError, Origin,
+    PluginBackend, PluginManager, WallClock,
+};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::monitor::MonitorTarget;
 use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
 use helmsmith_protocol::plugin::{MissingCommand, PluginState, PluginStatus, ResourceStatus};
 use helmsmith_protocol::secrets::{SecretOrigin, SecretState, SecretStatus, SecretsOverview};
-use helmsmith_server::events::EventBus;
-use helmsmith_server::monitors::{records_by_shape, resolve, ShapeSort};
-use helmsmith_server::paths::Paths;
-use helmsmith_server::plugins::rows::plugins::{PluginConfig, PluginRows, SyncState};
-use helmsmith_server::plugins::{
-    embedded_plugins, ItemsRequest, LoadedPlugin, ManagerConfig, ManagerError, Origin,
-    PluginBackend, PluginManager, WallClock,
-};
-use helmsmith_server::secrets::{CheckScope, SecretsService};
-use helmsmith_server::store::{Store, StoreError};
+use helmsmith_secrets_service::{CheckScope, SecretsService};
 use serde_json::json;
 use tokio::sync::{broadcast, Barrier, Semaphore};
 use tokio::time::Instant;
@@ -2449,7 +2449,7 @@ async fn items_are_read_through_the_manager() {
 
 fn typed_manifest() -> Manifest {
     Manifest::parse(include_str!(
-        "../../contracts/plugin-protocol/tests/fixtures/typed.toml"
+        "../../../../contracts/plugin-protocol/tests/fixtures/typed.toml"
     ))
     .unwrap()
 }
@@ -4804,7 +4804,7 @@ async fn a_plugin_held_for_a_secret_does_not_run_a_restarted_listing_until_it_re
     // The typed fixture with one secret, which needs the one host.
     let typed = Manifest::parse(&format!(
         "hosts = [\"api.example.com\"]\n{}\n[[secrets]]\nkey = \"token\"\nlabel = \"Token\"\n",
-        include_str!("../../contracts/plugin-protocol/tests/fixtures/typed.toml")
+        include_str!("../../../../contracts/plugin-protocol/tests/fixtures/typed.toml")
     ))
     .unwrap();
     let signed_in = Arc::new(AtomicBool::new(true));

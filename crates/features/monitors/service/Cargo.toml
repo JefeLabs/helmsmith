@@ -32,4 +32,13 @@ uuid.workspace = true
 [dev-dependencies]
 # The store's test hooks.
 helmsmith-kernel = { workspace = true, features = ["test-util"] }
+# The plugin manager's tests: the fixture plugin, the host's runtimes and
+# secrets, the plugins' and the secrets' services, and a log capture.
+helmsmith-plugin-fixture.workspace = true
+helmsmith-plugin-host.workspace = true
+helmsmith-plugins-service = { workspace = true, features = ["test-util"] }
+helmsmith-secrets-service.workspace = true
+helmsmith-test-support.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber.workspace = true
