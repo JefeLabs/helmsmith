@@ -188,7 +188,7 @@ fn no_test_names_what_makes_the_platform_s_parts() {
             }
         }
     }
-    let this = root.join("crates/host-desktop/tests/platform_parts.rs");
+    let this = root.join("crates/clients/desktop/app/tests/platform_parts.rs");
     assert!(
         files.contains(&this) && files.len() > 150,
         "the tests were found: {}",
@@ -216,13 +216,13 @@ fn no_test_names_what_makes_the_platform_s_parts() {
         named.join("\n")
     );
     // And the desktop host gives them in `main` alone.
-    let main = std::fs::read_to_string(root.join("crates/host-desktop/src/main.rs"))
+    let main = std::fs::read_to_string(root.join("crates/clients/desktop/app/src/main.rs"))
         .unwrap_or_else(|e| panic!("could not read main.rs: {e}"));
     assert!(
         main.contains("feedback::state::with_platform"),
         "main gives the platform's parts"
     );
-    let register = std::fs::read_to_string(root.join("crates/host-desktop/src/register.rs"))
+    let register = std::fs::read_to_string(root.join("crates/clients/desktop/app/src/register.rs"))
         .unwrap_or_else(|e| panic!("could not read register.rs: {e}"));
     assert!(
         !register.contains("feedback::state::with_platform"),

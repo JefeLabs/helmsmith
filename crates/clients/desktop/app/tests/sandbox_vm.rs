@@ -311,8 +311,8 @@ fn a_change_replaces_one_member_and_keeps_the_rest() {
 
 #[test]
 fn the_install_pages_are_the_manifests() {
-    let box_toml = include_str!("../../server/src/plugins/embedded/strands-box.toml");
-    let sbx_toml = include_str!("../../server/src/plugins/embedded/docker-sandboxes.toml");
+    let box_toml = include_str!("../../../../server/src/plugins/embedded/strands-box.toml");
+    let sbx_toml = include_str!("../../../../server/src/plugins/embedded/docker-sandboxes.toml");
     assert!(box_toml.contains(&format!(
         "install_url = \"{}\"",
         install_url(SandboxKind::StrandsBox)

@@ -740,7 +740,7 @@ fn literal_reads(
 /// same text in another file is checked. Each is reviewed.
 const NOT_READS: [(&str, &str, &str); 11] = [
     (
-        "crates/host-desktop/tests/agent_tools.rs",
+        "crates/clients/desktop/app/tests/agent_tools.rs",
         "README.md",
         "a file name in an agent-tools test's sample folder",
     ),

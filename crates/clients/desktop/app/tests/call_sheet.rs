@@ -1614,7 +1614,7 @@ fn only_the_call_sheet_starts_a_call() {
         "the shell starts a call"
     );
     // The desktop host, which builds every view, starts no call either.
-    let host = helmsmith_test_support::repo_root().join("crates/host-desktop/src");
+    let host = helmsmith_test_support::repo_root().join("crates/clients/desktop/app/src");
     let host_files = rust_files(&host);
     assert!(
         host_files.contains(&host.join("register.rs")),

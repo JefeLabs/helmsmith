@@ -1,6 +1,6 @@
 //! The desktop side's host code names no provider: a provider's work lives in its plugin.
 //! The daemon side's files are checked by `crates/server/tests/no_provider_names.rs`, and
-//! the whole-app tests' by `crates/host-desktop/tests/no_provider_names.rs`.
+//! the whole-app tests' by `crates/clients/desktop/app/tests/no_provider_names.rs`.
 
 /// The files this test reads, from the repository's folder.
 const FILES: &[&str] = &[

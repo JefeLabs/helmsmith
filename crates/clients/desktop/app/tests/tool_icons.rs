@@ -298,7 +298,7 @@ fn crate_sources(dir: &Path, depth: usize) -> Vec<PathBuf> {
 
 #[test]
 fn no_app_source_hands_bytes_to_the_svg_parser() {
-    let src = helmsmith_test_support::repo_root().join("crates/host-desktop/src/app");
+    let src = helmsmith_test_support::repo_root().join("crates/clients/desktop/app/src/app");
     let mut sources = Vec::new();
     rust_sources(&src, &mut sources);
     assert!(
@@ -327,7 +327,7 @@ fn no_app_source_hands_bytes_to_the_svg_parser() {
         crates.display()
     );
     // The desktop host, which builds every view, is held to the same rule.
-    let host = helmsmith_test_support::repo_root().join("crates/host-desktop/src");
+    let host = helmsmith_test_support::repo_root().join("crates/clients/desktop/app/src");
     rust_sources(&host, &mut sources);
     assert!(
         sources.contains(&host.join("register.rs")),

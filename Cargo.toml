@@ -59,7 +59,7 @@ members = [
     "crates/features/sign-ins/model",
     "crates/features/sign-ins/desktop",
     "crates/features/workspaces/desktop",
-    "crates/host-desktop",
+    "crates/clients/desktop/app",
     "crates/providers/runtime/ssh",
     "crates/providers/runtime/ssh-options",
 ]
