@@ -11,6 +11,7 @@ use axum::http::Method;
 use axum::Router;
 use common::feedback::FakeCommands;
 use flows_support::*;
+use helmsmith_kernel::test_log::Log;
 use helmsmith_protocol::flow::FlowRecord;
 use helmsmith_runtime::api::router;
 use serde_json::{json, Value};
@@ -151,6 +152,7 @@ async fn open_pull_request_pushes_the_flow_branch_and_opens_a_draft() {
     let mut flow = demo("a");
     flow["description"] = json!("Builds and reviews.");
     let saved = pr.save("a", flow).await;
+    let (log, _capturing) = Log::capture();
     let (status, body) = call(
         &pr.app,
         Method::POST,
@@ -184,6 +186,18 @@ async fn open_pull_request_pushes_the_flow_branch_and_opens_a_draft() {
     assert_eq!(
         pr.body(),
         "The flow a, saved in Helmsmith on flows/a.\n\nBuilds and reviews."
+    );
+    // What the press logs names no token and no path.
+    let lines = floored(log.lines(""));
+    assert!(
+        lines.iter().any(|l| l.contains("a flow's branch was pushed")),
+        "{lines:?}"
+    );
+    let home = std::env::var("HOME").must();
+    let kept_out = [TOKEN, pr.meta.dir.path().to_str().must(), home.as_str()];
+    assert!(
+        lines.iter().all(|l| kept_out.iter().all(|s| !l.contains(s))),
+        "{lines:?}"
     );
 }
 
