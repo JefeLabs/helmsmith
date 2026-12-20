@@ -29,6 +29,7 @@ use crate::record_actions_vm::{
     OPEN_AGENT_LABEL, OPEN_INTENT_LABEL,
 };
 use crate::shell_state::intents::IntentsOf;
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{SelectedRecord, ShellDispatcher};
 use crate::views::answered;
 use crate::views::input_form::menu_entry;
@@ -119,7 +120,7 @@ impl RecordPanel {
     /// record or its fields is copied, as this runs at every notification of
     /// an agent or an intent.
     fn compared_now(&self, asked: &Asked, cx: &App) -> Compared {
-        let plugins_state = self.services.plugins.read(cx);
+        let plugins_state = self.services.plugins().read(cx);
         let Some(record) = plugins_state.selected_record() else {
             return Compared::Other;
         };
@@ -142,7 +143,7 @@ impl RecordPanel {
     /// What the links of the record shown are asked for now; `None` when no
     /// record is selected.
     fn asked_now(&self, cx: &App) -> Option<Asked> {
-        let plugins_state = self.services.plugins.read(cx);
+        let plugins_state = self.services.plugins().read(cx);
         let record = plugins_state.selected_record()?;
         let fields = plugins_state
             .plugins()

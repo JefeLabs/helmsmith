@@ -38,6 +38,7 @@ use crate::action_runs_vm::{
 };
 use crate::link::LinkError;
 use crate::model::{Action, Connection};
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{command_error_text, DAEMON_SILENT_TEXT};
@@ -207,7 +208,7 @@ impl ActionRunsWatch {
     /// count. A notice that says to look first stays until it is closed.
     pub fn tell_news(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (last_serial, pushes) = {
-            let plugins_state = self.services.plugins.read(cx);
+            let plugins_state = self.services.plugins().read(cx);
             let runs = plugins_state.action_runs();
             if !runs.known() {
                 return;
@@ -275,7 +276,7 @@ impl ActionRunsWatch {
             if conn.connection() != Connection::Connected {
                 return;
             }
-            let plugins_state = self.services.plugins.read(cx);
+            let plugins_state = self.services.plugins().read(cx);
             let runs = plugins_state.action_runs();
             if runs.complete() {
                 return;

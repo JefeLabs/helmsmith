@@ -29,6 +29,7 @@ use helmsmith_app::operations::{
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::ShellState;
+use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::plugin::PluginState;
@@ -393,7 +394,12 @@ fn the_shell_routes_the_events_to_the_operations(cx: &mut TestAppContext) {
         ],
     );
     let monitors_marked = state.read_with(cx, |state, cx| {
-        state.services().plugins.read(cx).monitors().reread_wanted()
+        state
+            .services()
+            .plugins()
+            .read(cx)
+            .monitors()
+            .reread_wanted()
     });
     assert!(monitors_marked && domain(cx, &state, |m| m.reread_wanted()));
     assert!(domain(cx, &state, |m| m.operations_current()));
@@ -422,7 +428,7 @@ fn the_shell_routes_the_events_to_the_operations(cx: &mut TestAppContext) {
     off.enabled = false;
     dispatch_all(cx, &state, vec![event(3, EventKind::PluginUpdated(off))]);
     let github_off = state.read_with(cx, |state, cx| {
-        let plugins = state.services().plugins.read(cx);
+        let plugins = state.services().plugins().read(cx);
         plugins
             .plugins()
             .plugin("github")
@@ -480,7 +486,7 @@ fn domain<T>(
     read: impl Fn(&OperationsModel) -> T,
 ) -> T {
     state.read_with(cx, |state, cx| {
-        read(state.services().plugins.read(cx).operations())
+        read(state.services().plugins().read(cx).operations())
     })
 }
 
@@ -542,7 +548,12 @@ fn a_monitor_s_and_a_plugin_s_update_reach_the_operations_through_the_dispatcher
         vec![event(1, EventKind::MonitorUpdated(monitor("m1")))],
     );
     let monitors_marked = state.read_with(cx, |state, cx| {
-        state.services().plugins.read(cx).monitors().reread_wanted()
+        state
+            .services()
+            .plugins()
+            .read(cx)
+            .monitors()
+            .reread_wanted()
     });
     assert!(monitors_marked);
     assert!(domain(cx, &state, |m| m.reread_wanted()));
@@ -739,7 +750,7 @@ fn a_plugin_s_update_while_the_plugins_are_unknown_marks_the_operations_stale(
     );
     assert!(domain(cx, &state, |m| m.operations_current()));
     let github_held = state.read_with(cx, |state, cx| {
-        let plugins = state.services().plugins.read(cx);
+        let plugins = state.services().plugins().read(cx);
         plugins.plugins().plugin("github").is_some()
     });
     assert!(!github_held);
@@ -775,7 +786,7 @@ fn a_read_s_start_after_a_failed_one_tells_the_plugins_domain(cx: &mut TestAppCo
     let state = open_connected(cx);
     let failed = failed_read().into_iter().map(operations).collect();
     dispatch_all(cx, &state, failed);
-    let plugins = state.read_with(cx, |state, _| state.services().plugins.clone());
+    let plugins = state.read_with(cx, |state, _| state.services().plugins().clone());
     let told = Rc::new(Cell::new(0usize));
     let counted = told.clone();
     let _told = cx.update(|cx| cx.observe(&plugins, move |_, _| counted.set(counted.get() + 1)));

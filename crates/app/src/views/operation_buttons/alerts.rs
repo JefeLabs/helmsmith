@@ -39,6 +39,7 @@ use crate::on_alert_vm::{alert_line, follow_up_lines, WHEN_IT_ALERTS_LABEL};
 use crate::operations::OperationsModel;
 use crate::operations_vm::{alert_operations, placed, CalledOn};
 use crate::registry::{Registry, ALERT_ACTIONS, ALERT_LINES, MONITOR_ACTIONS, MONITOR_LINES};
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{PluginsState, ShellServices};
 use crate::theme_adapter::{region_token_paint, Region};
 use crate::views::alerts::{
@@ -104,7 +105,7 @@ pub(crate) struct AlertOperations {
 
 impl AlertOperations {
     fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
-        let subscription = cx.observe(&services.plugins, |this, _, cx| this.keep_focus(cx));
+        let subscription = cx.observe(&services.plugins(), |this, _, cx| this.keep_focus(cx));
         let mut kept = Self {
             services,
             focus: HashMap::new(),
@@ -118,7 +119,7 @@ impl AlertOperations {
     /// draw.
     fn keep_focus(&mut self, cx: &mut Context<Self>) {
         let wanted: Vec<(AlertId, Vec<String>)> = {
-            let state = self.services.plugins.read(cx);
+            let state = self.services.plugins().read(cx);
             state
                 .monitors()
                 .alerts()
@@ -179,7 +180,7 @@ fn muted_paint(services: &ShellServices, cx: &App) -> Hsla {
 /// What the newest call started from the open alert `id` did.
 fn operation_line(services: &ShellServices, id: AlertId, cx: &App) -> Option<AnyElement> {
     let text = services
-        .plugins
+        .plugins()
         .read(cx)
         .operations()
         .newest_call_of_alert(id)
@@ -205,7 +206,7 @@ fn alert_buttons(
     let press: Press = Rc::new(move |operation, focus, window, cx| {
         press_alert_operation(&pressed, id, operation, focus, window, cx);
     });
-    let placed = placed(operations_of_id(services.plugins.read(cx), id));
+    let placed = placed(operations_of_id(services.plugins().read(cx), id));
     operation_buttons(Place::Alert(id), placed, false, focus, press)
 }
 
@@ -220,7 +221,7 @@ fn alert_request(
     if !operations_offered(services, cx) {
         return None;
     }
-    let state = services.plugins.read(cx);
+    let state = services.plugins().read(cx);
     let (monitor, operations) = operations_of(state, open_alert(state, alert)?)?;
     let operation = still_offered(operations, id)?;
     Some(CallRequest {
@@ -249,7 +250,7 @@ fn press_alert_operation(
 
 /// The lines of what monitor `id` runs when it alerts.
 fn follow_up_lines_of(services: &ShellServices, id: &str, cx: &App) -> Vec<AnyElement> {
-    let lines = follow_up_of(services.plugins.read(cx).operations(), id);
+    let lines = follow_up_of(services.plugins().read(cx).operations(), id);
     let muted = muted_paint(services, cx);
     lines
         .into_iter()

@@ -34,6 +34,7 @@ use crate::alerts_vm::{
 use crate::link::{LinkError, MonitorCommands};
 use crate::model::{Action, Connection};
 use crate::monitors::MonitorsAction;
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::ShellDispatcher;
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{command_error_text, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
@@ -170,7 +171,7 @@ impl AlertsView {
     /// dropped while the model does not know its lists: a row not listed then
     /// is not a row that is gone.
     pub(super) fn prune_failures(&mut self, cx: &App) {
-        let model = self.services.plugins.read(cx).monitors();
+        let model = self.services.plugins().read(cx).monitors();
         if !model.known() {
             return;
         }

@@ -63,6 +63,7 @@ use helmsmith_app::views::tool_view::{
     selection_action_id, tool_action_id, ToolView, NEW_OPERATION_ID, SAVE_AS_MONITOR_ID,
     TOOL_ACTIONS_ID, TOOL_SELECTION_CLEAR_ID, TOOL_SELECTION_COUNT_ID, TOOL_SELECTION_ID,
 };
+use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::monitor::{Alert, Monitor, MonitorKind};
 use helmsmith_protocol::plugin::{PluginStatus, ResourceItem};
@@ -583,7 +584,7 @@ fn a_refused_read_keeps_the_marks(cx: &mut TestAppContext) {
     assert!(
         !opened
             .services
-            .plugins
+            .plugins()
             .read_with(cx, |plugins, _| plugins.operations().known()),
         "the list is still known"
     );
@@ -1048,7 +1049,7 @@ fn no_button_while_the_link_is_down(cx: &mut TestAppContext) {
     assert!(
         opened
             .services
-            .plugins
+            .plugins()
             .read_with(cx, |plugins, _| plugins.operations().known()),
         "the list stays known"
     );
@@ -1367,7 +1368,7 @@ fn a_record_press_after_another_record_was_shown_opens_nothing(cx: &mut TestAppC
         resource: "issue".into(),
         item: issue(2, "Two"),
     };
-    let plugins = opened.services.plugins.clone();
+    let plugins = opened.services.plugins().clone();
     stale_press(
         cx,
         &opened,

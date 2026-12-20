@@ -1749,7 +1749,8 @@ pub struct ShellServices {
     pub agents: Entity<WorkspaceAgentsState>,
     /// [`IntentsOf`](super::intents::IntentsOf).
     pub(crate) intents_state: Entity<IntentsState>,
-    pub plugins: Entity<PluginsState>,
+    /// [`PluginsOf`](super::plugins::PluginsOf).
+    pub(crate) plugins_state: Entity<PluginsState>,
     /// [`SecretsOf`](super::secrets::SecretsOf).
     pub(crate) secrets_state: Entity<SecretsState>,
     /// [`SignInsOf`](super::sign_ins::SignInsOf).
@@ -1882,7 +1883,7 @@ impl ShellDispatcher {
                     // plugins as they were; no event changes what a plugin
                     // provides in any case.
                     let serves_hosts = services
-                        .plugins
+                        .plugins_state
                         .read(cx)
                         .plugins()
                         .plugin(&status.id)
@@ -2005,7 +2006,7 @@ impl ShellDispatcher {
         }
 
         let record_cleared = services
-            .plugins
+            .plugins_state
             .update(cx, |p, cx| p.clear_unlisted_record(cx));
 
         let link_changed = services.connection.update(cx, |conn, cx| {
@@ -2028,8 +2029,8 @@ impl ShellDispatcher {
         if intents_changed && !events.mark(services.intents_state.entity_id()) {
             services.intents_state.update(cx, |_, cx| cx.notify());
         }
-        if (plugins_changed || record_cleared) && !events.mark(services.plugins.entity_id()) {
-            services.plugins.update(cx, |_, cx| cx.notify());
+        if (plugins_changed || record_cleared) && !events.mark(services.plugins_state.entity_id()) {
+            services.plugins_state.update(cx, |_, cx| cx.notify());
         }
         let events_changed = events.finish(cx);
         if secrets_changed {

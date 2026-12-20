@@ -47,6 +47,7 @@ use helmsmith_app::views::settings::{
     ISOLATION_GROUP_ID, OPERATION_CAPS_GROUP_ID, QUEUE_LIMIT_HELP_ID, RECORD_CAP_DEFAULT_HELP_ID,
     RECORD_CAP_DEFAULT_ID, RUN_CAP_DEFAULT_HELP_ID, RUN_CAP_DEFAULT_ID,
 };
+use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::prompt_operation::OperationScope;
 
@@ -188,7 +189,7 @@ fn open(cx: &mut TestAppContext, fake: Option<&FakeOperations>, connected: bool)
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     let chrome = shell.read_with(cx, |shell, _| shell.services().chrome.clone());
     let services = shell.read_with(cx, |shell, _| shell.services().clone());
-    let plugins = services.plugins.clone();
+    let plugins = services.plugins().clone();
     frame(cx, window);
     state.update(cx, |state, cx| state.reveal(RailEntry::Settings, cx));
     frame(cx, window);

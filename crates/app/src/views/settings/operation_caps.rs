@@ -49,6 +49,7 @@ use crate::operation_form_vm::{
     RECORD_CAP_DEFAULT_HELP, RECORD_CAP_LABEL, RUN_CAP_CHOICES, RUN_CAP_DEFAULT_HELP,
 };
 use crate::operations::OperationsAction;
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ChromeState, ConnectionEvent, RightView, ShellDispatcher, ShellServices};
 use crate::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
@@ -167,7 +168,7 @@ impl OperationCapsGroup {
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.meta, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
-            cx.observe(&services.plugins, |_, _, cx| cx.notify()),
+            cx.observe(&services.plugins(), |_, _, cx| cx.notify()),
             cx.observe(&watch, |_, _, cx| cx.notify()),
             cx.observe_in(&services.chrome, window, |this, _, window, cx| {
                 this.notice_in_view(window, cx);
@@ -205,7 +206,7 @@ impl OperationCapsGroup {
         if !self.linked(cx) {
             return None;
         }
-        let operations = self.services.plugins.read(cx).operations();
+        let operations = self.services.plugins().read(cx).operations();
         if operations.reading() || operations.reread_wanted() {
             return None;
         }
@@ -220,7 +221,14 @@ impl OperationCapsGroup {
         if !self.linked(cx) {
             return Some((NOT_CONNECTED_TEXT.to_owned(), false));
         }
-        if self.services.plugins.read(cx).operations().caps().is_some() {
+        if self
+            .services
+            .plugins()
+            .read(cx)
+            .operations()
+            .caps()
+            .is_some()
+        {
             return None;
         }
         Some(match self.watch.read(cx).caps_failure() {
@@ -374,7 +382,7 @@ impl OperationCapsGroup {
             Action::feature(OperationsAction::CapsSet(caps)),
             cx,
         );
-        if self.services.plugins.read(cx).operations().reading() {
+        if self.services.plugins().read(cx).operations().reading() {
             tracing::debug!("a read is out over the caps just set; they are read again");
             ShellDispatcher::dispatch(
                 &self.services,
@@ -422,7 +430,7 @@ impl Render for OperationCapsGroup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let paint = Paint::new(self.services.appearance.read(cx).native_theme(), cx);
         let runtime = self.services.meta.read(cx).runtime_name().to_owned();
-        let read = self.services.plugins.read(cx).operations().caps();
+        let read = self.services.plugins().read(cx).operations().caps();
         let changing = match self.slot.key() {
             Some(Out::Change(cap)) => Some(*cap),
             _ => None,

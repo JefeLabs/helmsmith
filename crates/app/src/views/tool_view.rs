@@ -102,6 +102,7 @@ use crate::monitor_form_vm::draft_from_filter;
 use crate::operations_vm::{dataset_target, placed, records_target, resource_operations, CalledOn};
 use crate::registry::{SlotContext, TOOL_ACTIONS};
 use crate::shell::TOOL_PANEL;
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{PluginsState, RightView, SelectedRecord, ShellServices};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::tools_vm::{
@@ -218,7 +219,7 @@ impl ToolView {
         cx: &mut Context<Self>,
     ) -> Self {
         let (delegate, first) = ToolTable::new(&services, &tool_id, cx);
-        let seen = delegate.revisions(services.plugins.read(cx).plugins());
+        let seen = delegate.revisions(services.plugins().read(cx).plugins());
         let connected = services.connection.read(cx).connection() == Connection::Connected;
         let table = cx.new(|cx| {
             TableState::new(delegate, window, cx)
@@ -247,7 +248,7 @@ impl ToolView {
                     item,
                 };
                 this.services
-                    .plugins
+                    .plugins()
                     .update(cx, |plugins, cx| plugins.select_record(record, cx));
             }
         });
@@ -265,7 +266,7 @@ impl ToolView {
             |cx| ActionStarter::new(services, cx)
         });
         let subscriptions = vec![
-            cx.observe(&services.plugins, |this, _, cx| {
+            cx.observe(&services.plugins(), |this, _, cx| {
                 this.follow_state(cx);
                 cx.notify();
             }),
@@ -314,7 +315,7 @@ impl ToolView {
     fn offer_marks(&mut self, cx: &mut Context<Self>) {
         let (action, operation) = {
             let table = self.table.read(cx).delegate();
-            let state = self.services.plugins.read(cx);
+            let state = self.services.plugins().read(cx);
             let action = state
                 .plugins()
                 .plugin(table.plugin())
@@ -341,7 +342,7 @@ impl ToolView {
     /// daemon's order; none while the model does not hold the resource.
     fn view_operations<'a>(&self, scope: OperationScope, cx: &'a App) -> Vec<&'a PromptOperation> {
         let table = self.table.read(cx).delegate();
-        let state = self.services.plugins.read(cx);
+        let state = self.services.plugins().read(cx);
         match state
             .plugins()
             .resource(table.plugin(), &table.view().resource)
@@ -384,7 +385,7 @@ impl ToolView {
             .table
             .read(cx)
             .delegate()
-            .new_fields(self.services.plugins.read(cx).plugins());
+            .new_fields(self.services.plugins().read(cx).plugins());
         let Some((fields, child_fields)) = new else {
             return false;
         };
@@ -417,7 +418,7 @@ impl ToolView {
             .table
             .read(cx)
             .delegate()
-            .revisions(self.services.plugins.read(cx).plugins());
+            .revisions(self.services.plugins().read(cx).plugins());
         let dropped = self.connected && !connected;
         let reconnected = !self.connected && connected;
         self.connected = connected;
@@ -488,7 +489,7 @@ impl ToolView {
         let (plugin_id, resource) = self.plugin_and_resource(cx);
         let actions: Vec<ActionInfo> = self
             .services
-            .plugins
+            .plugins()
             .read(cx)
             .plugins()
             .plugin(&plugin_id)
@@ -573,7 +574,7 @@ impl ToolView {
         }
         let (plugin_id, resource) = self.plugin_and_resource(cx);
         self.services
-            .plugins
+            .plugins()
             .read(cx)
             .plugins()
             .resource(&plugin_id, &resource)
@@ -599,7 +600,7 @@ impl ToolView {
                 return;
             };
             let table = self.table.read(cx).delegate();
-            let plugins = self.services.plugins.read(cx).plugins();
+            let plugins = self.services.plugins().read(cx).plugins();
             draft_from_filter(
                 table.plugin(),
                 &plugin_name(plugins, table.plugin()),
@@ -623,7 +624,7 @@ impl ToolView {
         }
         let (plugin_id, resource) = self.plugin_and_resource(cx);
         self.services
-            .plugins
+            .plugins()
             .read(cx)
             .plugins()
             .resource(&plugin_id, &resource)
@@ -651,7 +652,7 @@ impl ToolView {
             };
             let (plugin, resource_kind) = self.plugin_and_resource(cx);
             FieldsRequest {
-                plugin_name: plugin_name(self.services.plugins.read(cx).plugins(), &plugin),
+                plugin_name: plugin_name(self.services.plugins().read(cx).plugins(), &plugin),
                 plugin,
                 resource: resource_kind,
                 resource_label: resource.label.clone(),
@@ -674,7 +675,7 @@ impl ToolView {
         let (plugin_id, resource) = self.plugin_and_resource(cx);
         let still = self
             .services
-            .plugins
+            .plugins()
             .read(cx)
             .plugins()
             .plugin(&plugin_id)
@@ -720,7 +721,7 @@ impl ToolView {
         let (plugin_id, resource) = self.plugin_and_resource(cx);
         let actions: Vec<ActionInfo> = self
             .services
-            .plugins
+            .plugins()
             .read(cx)
             .plugins()
             .plugin(&plugin_id)
@@ -818,7 +819,7 @@ impl ToolView {
                 .all(|(target, id)| target.id == *id);
         let still = self
             .services
-            .plugins
+            .plugins()
             .read(cx)
             .plugins()
             .plugin(&plugin_id)
@@ -885,7 +886,7 @@ impl ToolView {
         }
         let (plugin_id, resource) = self.plugin_and_resource(cx);
         self.services
-            .plugins
+            .plugins()
             .read(cx)
             .plugins()
             .resource(&plugin_id, &resource)
@@ -1058,7 +1059,7 @@ impl ToolView {
     /// is said only while its plugin's state is not: the failure that put a
     /// plugin in a state is most often its last error too, and is said once.
     fn said(&self, cx: &App) -> Option<Said> {
-        let plugins_state = self.services.plugins.read(cx);
+        let plugins_state = self.services.plugins().read(cx);
         let plugins = plugins_state.plugins();
         let tool = plugins.tool(&self.tool_id)?;
         let name = plugin_name(plugins, &tool.plugin_id);
@@ -1298,7 +1299,7 @@ pub struct ToolPanel {
 impl ToolPanel {
     pub fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
         let subscriptions = vec![
-            cx.observe(&services.plugins, |panel, plugins, cx| {
+            cx.observe(&services.plugins(), |panel, plugins, cx| {
                 prune_views(
                     &mut panel.views,
                     |view| view,

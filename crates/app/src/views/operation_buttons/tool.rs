@@ -14,6 +14,7 @@ use super::operation_commands_connected;
 use crate::operation_form_vm::draft_from_table;
 use crate::operations_vm::NEW_OPERATION_LABEL;
 use crate::registry::{Registry, TOOL_ACTIONS};
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::ShellServices;
 use crate::views::tool_view::NEW_OPERATION_ID;
 
@@ -46,7 +47,7 @@ fn new_operation_resource<'a>(
         return None;
     }
     services
-        .plugins
+        .plugins()
         .read(cx)
         .plugins()
         .resource(plugin, resource)

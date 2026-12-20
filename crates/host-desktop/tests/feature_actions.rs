@@ -42,7 +42,7 @@ fn open_connected(cx: &mut TestAppContext) -> Entity<ShellState> {
 }
 
 fn plugins(cx: &mut TestAppContext, state: &Entity<ShellState>) -> Entity<PluginsState> {
-    state.read_with(cx, |state, _| state.services().plugins.clone())
+    state.read_with(cx, |state, _| state.services().plugins().clone())
 }
 
 /// Counts the notifications of `entity` for as long as the subscription is
@@ -73,12 +73,13 @@ const NEITHER: Told = Told {
     shell: false,
     plugins: false,
 };
+use helmsmith_desktop_app::accessors::PluginsOf;
 
 /// Hands `action` to the domains as the link's pump does.
 fn pumped(cx: &mut TestAppContext, state: &Entity<ShellState>, action: Action) -> Told {
     let services = state.read_with(cx, |state, _| state.services().clone());
     let (shell, _shell) = counted(cx, state);
-    let (plugins, _plugins) = counted(cx, &services.plugins);
+    let (plugins, _plugins) = counted(cx, &services.plugins());
     cx.update(|cx| ShellDispatcher::dispatch(&services, action, cx));
     Told {
         shell: shell.get() > 0,
@@ -260,7 +261,7 @@ fn every_feature_action_a_shell_starts_with_is_applied(cx: &mut TestAppContext) 
     };
     let (_window, shell) = open_shell_options(cx, options, (1200., 800.));
     let plugins = shell.read_with(cx, |shell, cx| {
-        shell.state().read(cx).services().plugins.clone()
+        shell.state().read(cx).services().plugins().clone()
     });
     let held = plugins.read_with(cx, |p, _| {
         (
@@ -294,7 +295,7 @@ fn a_shell_s_first_actions_and_events_reach_the_features_in_their_order(cx: &mut
     });
     let (_window, shell) = open_shell_options(cx, options, (1200., 800.));
     let plugins = shell.read_with(cx, |shell, cx| {
-        shell.state().read(cx).services().plugins.clone()
+        shell.state().read(cx).services().plugins().clone()
     });
     let serial = plugins.read_with(cx, |p, _| p.operations().last_serial());
     assert_eq!(serial, 1, "the end came before the read");
@@ -377,7 +378,7 @@ fn the_held_batches_are_all_applied_once_a_shell_is_made(cx: &mut TestAppContext
     let (_window, shell) = open_shell_options(cx, options, (1200., 800.));
     let services = shell.read_with(cx, |shell, _| shell.services().clone());
     assert_eq!(services.held_batches(), 0);
-    let applied = services.plugins.read_with(cx, |p, _| {
+    let applied = services.plugins().read_with(cx, |p, _| {
         (p.plugins().known(), p.monitors().reread_wanted())
     });
     let connected = services.connection.read_with(cx, |c, _| c.connection());

@@ -33,6 +33,7 @@ use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::view_models::DAEMON_SILENT_TEXT;
 use helmsmith_app::views::alerts_watch::REREAD_GAP;
 use helmsmith_app::views::operations_watch::{OperationsReadState, CALLS_READ};
+use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::prompt_operation::{CallState, OperationCallsQuery, OperationScope};
@@ -94,7 +95,7 @@ fn advance(cx: &mut TestAppContext, opened: &Opened, by: Duration) {
 /// What the plugins domain holds.
 fn model(cx: &mut TestAppContext, opened: &Opened) -> OperationsModel {
     opened.shell.read_with(cx, |shell, cx| {
-        shell.services().plugins.read(cx).operations().clone()
+        shell.services().plugins().read(cx).operations().clone()
     })
 }
 
@@ -124,7 +125,7 @@ fn read_again(cx: &mut TestAppContext, opened: &Opened) {
 /// Counts the times the plugins domain, which holds the operations, is told
 /// of a change, for as long as the subscription is kept.
 fn told(cx: &mut TestAppContext, shell: &Entity<Shell>) -> (Rc<Cell<u32>>, Subscription) {
-    let plugins = shell.read_with(cx, |shell, _| shell.services().plugins.clone());
+    let plugins = shell.read_with(cx, |shell, _| shell.services().plugins().clone());
     let told = Rc::new(Cell::new(0));
     let counted = told.clone();
     let subscription =

@@ -52,6 +52,7 @@ use crate::alerts_vm::{
 };
 use crate::model::Connection;
 use crate::registry::{SlotContext, ALERT_LINES, MONITOR_LINES};
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, ShellServices};
 use crate::table_vm::{Cell, LOADING_TEXT, TRY_AGAIN_LABEL};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
@@ -223,7 +224,7 @@ impl AlertsView {
                     }
                 },
             ),
-            cx.observe(&services.plugins, |this, _, cx| {
+            cx.observe(&services.plugins(), |this, _, cx| {
                 this.prune_failures(cx);
                 cx.notify()
             }),
@@ -372,7 +373,7 @@ impl Render for AlertsView {
 impl AlertsView {
     /// The rows the model holds now, and what decides the note.
     fn facts(&self, cx: &App) -> Facts {
-        let plugins_state = self.services.plugins.read(cx);
+        let plugins_state = self.services.plugins().read(cx);
         let conn = self.services.connection.read(cx);
         let now = conn.now();
         let (utc, offset) = (now.with_timezone(&Utc), *now.offset());

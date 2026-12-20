@@ -49,6 +49,7 @@ use helmsmith_app::views::run_sheet::{
     RUN_SHEET_OFFLINE_ID, RUN_SHEET_ON_ID, RUN_SHEET_SAID_ID, RUN_SHEET_SHOW_NEW_ID,
     RUN_SHEET_TITLE_ID, RUN_SHEET_UNSURE_ID,
 };
+use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::action::{ActionRun, RequestBody, RunApproval, RunPlan};
 
@@ -196,7 +197,7 @@ fn dispatch(cx: &mut TestAppContext, opened: &Opened, action: Action) {
 
 fn awaiting(cx: &mut TestAppContext, opened: &Opened) -> usize {
     opened.state.read_with(cx, |state, cx| {
-        state.services().plugins.read(cx).action_runs().awaiting()
+        state.services().plugins().read(cx).action_runs().awaiting()
     })
 }
 
@@ -1111,7 +1112,7 @@ fn an_answered_approval_tells_the_shell_s_state_as_the_plugins(cx: &mut TestAppC
     click(cx, window, RUN_SHEET_APPROVE_ID);
     let plugins = opened
         .state
-        .read_with(cx, |state, _| state.services().plugins.clone());
+        .read_with(cx, |state, _| state.services().plugins().clone());
     let (state_told, _state) = counted(cx, &opened.state);
     let (plugins_told, _plugins) = counted(cx, &plugins);
     opened.tools.answer_run(Ok(approved(proposed(1, "i-1"))));

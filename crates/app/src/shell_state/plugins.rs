@@ -16,7 +16,7 @@ use crate::tool_icons::IconCache;
 
 use super::domains::{ChromeState, SharedHooks};
 use super::facade::ShellState;
-use super::SelectedRecord;
+use super::{SelectedRecord, ShellServices};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginsEvent {
@@ -249,5 +249,17 @@ pub fn event_subscriber(plugins: &Entity<PluginsState>) -> EventSubscriber {
         notify: Box::new(move |cx| {
             let _ = notify.update(cx, |_, cx| cx.notify());
         }),
+    }
+}
+
+/// The plugins, their tools, the selected record, the action runs, the monitors and the operations as a shell's services hold them.
+pub trait PluginsOf {
+    /// The state.
+    fn plugins(&self) -> Entity<PluginsState>;
+}
+
+impl PluginsOf for ShellServices {
+    fn plugins(&self) -> Entity<PluginsState> {
+        self.plugins_state.clone()
     }
 }

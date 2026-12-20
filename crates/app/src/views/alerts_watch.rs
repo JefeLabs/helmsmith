@@ -52,6 +52,7 @@ use crate::link::LinkError;
 use crate::model::{Action, Connection};
 use crate::monitors::MonitorsAction;
 use crate::notifier::{NoNotifier, Notifier};
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{command_error_text, StatusKind, StatusMessage, DAEMON_SILENT_TEXT};
@@ -113,7 +114,7 @@ impl AlertsWatch {
         cx: &mut Context<Self>,
     ) -> Self {
         let connected = services.connection.read(cx).connection() == Connection::Connected;
-        let told = services.plugins.read(cx).monitors().last_serial();
+        let told = services.plugins().read(cx).monitors().last_serial();
         let subscriptions = vec![
             cx.subscribe(
                 &services.connection,
@@ -122,7 +123,7 @@ impl AlertsWatch {
                     ConnectionEvent::Dropped => this.on_connection_dropped(cx),
                 },
             ),
-            cx.observe(&services.plugins, |this, _, cx| {
+            cx.observe(&services.plugins(), |this, _, cx| {
                 this.watch_news(cx);
                 this.wake(cx);
             }),
@@ -198,7 +199,7 @@ impl AlertsWatch {
     /// untold, and untold news starts the one timer that tells it.
     fn watch_news(&mut self, cx: &mut Context<Self>) {
         let (known, last) = {
-            let monitors = self.services.plugins.read(cx).monitors();
+            let monitors = self.services.plugins().read(cx).monitors();
             (monitors.known(), monitors.last_serial())
         };
         if !known {
@@ -222,7 +223,7 @@ impl AlertsWatch {
     /// nothing while the lists are not known.
     pub(crate) fn tell_news(&mut self, cx: &mut Context<Self>) {
         let (notices, total, last, told_alerts) = {
-            let monitors = self.services.plugins.read(cx).monitors();
+            let monitors = self.services.plugins().read(cx).monitors();
             if !monitors.known() {
                 return;
             }
@@ -277,7 +278,7 @@ impl AlertsWatch {
         if self.read == AlertsRead::Reading || self.gap.is_some() {
             return;
         }
-        if !self.services.plugins.read(cx).monitors().reread_wanted() {
+        if !self.services.plugins().read(cx).monitors().reread_wanted() {
             return;
         }
         let ready = {

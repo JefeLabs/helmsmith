@@ -95,6 +95,7 @@ use crate::record_actions_vm::{
     AGENT_STARTED_TEXT, AGENT_STARTED_TITLE, INTENT_CREATED_TEXT, INTENT_CREATED_TITLE,
 };
 use crate::sheet_vm::CLOSE_LABEL;
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
 use crate::theme_adapter::token_paint;
@@ -414,7 +415,7 @@ impl CallSheet {
             // The repository's name.
             cx.observe(&services.agents, |_, _, cx| cx.notify()),
             // The operation as the model holds it.
-            cx.observe(&services.plugins, |this, _, cx| {
+            cx.observe(&services.plugins(), |this, _, cx| {
                 this.note_gone(cx);
                 cx.notify();
             }),
@@ -478,7 +479,7 @@ impl CallSheet {
     /// Notes, for good, that the model's list, known and current, no longer holds the
     /// operation.
     fn note_gone(&mut self, cx: &App) {
-        let operations = self.services.plugins.read(cx).operations();
+        let operations = self.services.plugins().read(cx).operations();
         let id = &self.request.operation.id;
         if !self.gone
             && operations.known()
@@ -559,7 +560,7 @@ impl CallSheet {
     fn retry_preview(&mut self, cx: &mut Context<Self>) {
         let held = self
             .services
-            .plugins
+            .plugins()
             .read(cx)
             .operations()
             .operation(&self.request.operation.id)
@@ -585,7 +586,7 @@ impl CallSheet {
         if ended || shown.hidden || self.starting || self.silent || self.gone || !self.linked(cx) {
             return false;
         }
-        let operations = self.services.plugins.read(cx).operations();
+        let operations = self.services.plugins().read(cx).operations();
         operations.known()
             && operations.operations_current()
             && operations.operation(&shown.operation.id) == Some(&shown.operation)
@@ -731,7 +732,7 @@ impl CallSheet {
 
     /// The title: the operation's name as the model holds it, else as it was last asked for.
     fn title(&self, cx: &App) -> String {
-        let operations = self.services.plugins.read(cx).operations();
+        let operations = self.services.plugins().read(cx).operations();
         operations
             .operation(&self.request.operation.id)
             .map_or_else(|| operation_name(&self.asked), operation_name)
@@ -787,7 +788,7 @@ impl CallSheet {
             color: paint.muted,
             retry: None,
         };
-        let operations = self.services.plugins.read(cx).operations();
+        let operations = self.services.plugins().read(cx).operations();
         if !operations.known() {
             if operations.reading() {
                 return Some(loading());

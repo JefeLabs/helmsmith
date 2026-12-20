@@ -64,7 +64,7 @@ impl BottomPane {
         make: Option<ToolPaneFactory>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let prune = cx.observe(&services.plugins, |pane, _, cx| {
+        let prune = cx.observe(&services.plugins_state, |pane, _, cx| {
             let before = pane.views.len();
             pane.views.retain(|_, (view, _)| (view.shows_its_tool)(cx));
             if pane.views.len() < before {

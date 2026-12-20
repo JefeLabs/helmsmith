@@ -160,6 +160,7 @@ use crate::registry::{SlotContext, RECORD_PANE_ACTIONS};
 use crate::shell::RECORD_PANEL;
 use crate::shell_state::hosts::HostsOf;
 use crate::shell_state::intents::IntentsOf;
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, RightView, SelectedRecord, ShellServices};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::views::action_start::ActionStarter;
@@ -291,7 +292,7 @@ impl RecordPanel {
             |cx| ActionStarter::new(services, cx)
         });
         let subscriptions = vec![
-            cx.observe_in(&services.plugins, window, |this, _, window, cx| {
+            cx.observe_in(&services.plugins(), window, |this, _, window, cx| {
                 this.sync_record_view(window, cx);
                 cx.notify();
             }),
@@ -376,7 +377,7 @@ impl RecordPanel {
 
     fn update_detail(&mut self, cx: &mut Context<Self>) {
         let (record, fields, action_ids) = {
-            let plugins_ref = self.services.plugins.read(cx);
+            let plugins_ref = self.services.plugins().read(cx);
             let Some(record) = plugins_ref.selected_record().cloned() else {
                 self.drawn = None;
                 self.shown = None;
@@ -445,7 +446,7 @@ impl RecordPanel {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let plugin_actions = plugin_actions::row(
-            &self.services.plugins,
+            &self.services.plugins(),
             &self.starter,
             &self.action_focus,
             record,

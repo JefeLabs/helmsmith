@@ -75,6 +75,7 @@ use serde_json::{Map, Value};
 use crate::actions_vm::{OfferTarget, MAX_SELECTION, SELECTION_FULL_TEXT};
 use crate::link::LinkError;
 use crate::plugins_model::PluginsModel;
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{AppearanceState, ConnectionState, PluginsState, ShellServices};
 use crate::table_vm::{
     cell, child_cell, columns, Cell, ColumnVm, Fetch, FetchFailure, FetchTarget, RowRef,
@@ -254,7 +255,7 @@ impl ToolTable {
     /// read to send. A tool the model does not list gets a table that reads
     /// nothing (the panes draw no view for it, and drop it).
     pub(crate) fn new(services: &ShellServices, tool_id: &str, cx: &App) -> (Self, Option<Fetch>) {
-        let plugins = services.plugins.read(cx).plugins();
+        let plugins = services.plugins().read(cx).plugins();
         let tool = plugins.tool(tool_id);
         let plugin = tool.map_or_else(String::new, |tool| tool.plugin_id.clone());
         let view = tool.map_or_else(unlisted_view, |tool| tool.view.clone());
@@ -269,7 +270,7 @@ impl ToolTable {
         };
         let (model, first) = TableModel::new(&view);
         let table = ToolTable {
-            plugins: services.plugins.downgrade(),
+            plugins: services.plugins().downgrade(),
             connection: services.connection.downgrade(),
             appearance: services.appearance.downgrade(),
             columns: columns(&view.columns, &fields),

@@ -259,7 +259,7 @@ fn told_by(
         ("hosts", counted(cx, &s.hosts())),
         ("intents", counted(cx, &s.intents())),
         ("meta", counted(cx, &s.meta)),
-        ("plugins", counted(cx, &s.plugins)),
+        ("plugins", counted(cx, &s.plugins())),
         ("secrets", counted(cx, &s.secrets())),
         ("sign_ins", counted(cx, &s.sign_ins())),
     ];
@@ -419,7 +419,7 @@ fn a_host_plugin_s_updates_ask_for_one_hosts_read_at_the_batch_s_end(cx: &mut Te
     let order = Rc::new(RefCell::new(Vec::new()));
     let told = order.clone();
     let _plugins = cx.update(|cx| {
-        cx.observe(&services.plugins, move |_, _| {
+        cx.observe(&services.plugins(), move |_, _| {
             told.borrow_mut().push("plugins")
         })
     });
@@ -494,7 +494,7 @@ fn nothing_is_held_once_the_shell_is_made(cx: &mut TestAppContext) {
         ],
     );
     let alerts = services
-        .plugins
+        .plugins()
         .read_with(cx, |p, _| p.monitors().alerts().len());
     assert_eq!(alerts, 1, "the alert was applied at once");
     assert_eq!(slugs(cx, &services), ["first", "second"]);

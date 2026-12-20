@@ -38,6 +38,7 @@ use crate::record_actions_vm::{
     START_AGENT_LABEL, START_AGENT_SILENT_TEXT, START_AGENT_TITLE, START_FAILED_TITLE,
 };
 use crate::shell_state::hosts::HostsOf;
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{RightView, SelectedRecord, ShellDispatcher};
 use crate::tools_vm::{plugin_name, shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{create_wait_placed, new_set_copies, StatusMessage};
@@ -122,7 +123,7 @@ impl RecordPanel {
             return;
         }
         let asked = {
-            let plugins_state = self.services.plugins.read(cx);
+            let plugins_state = self.services.plugins().read(cx);
             let plugins = plugins_state.plugins();
             let agents_state = self.services.agents.read(cx);
             let shown = plugins_state
@@ -274,7 +275,7 @@ impl RecordPanel {
         self.services.chrome.read(cx).right_view(cx) == RightView::Record
             && self
                 .services
-                .plugins
+                .plugins()
                 .read(cx)
                 .selected_record()
                 .is_some_and(|selected| RecordKey::of(selected) == *record)
@@ -282,7 +283,7 @@ impl RecordPanel {
 
     /// The start the selected record offers now ([`host_actions`]), if any.
     fn offered_start(&self, cx: &App) -> Option<Offered> {
-        let plugins_state = self.services.plugins.read(cx);
+        let plugins_state = self.services.plugins().read(cx);
         let record = plugins_state.selected_record()?;
         let resource = plugins_state
             .plugins()
@@ -470,7 +471,7 @@ impl RecordPanel {
         let actions = {
             let shape = self
                 .services
-                .plugins
+                .plugins()
                 .read(cx)
                 .plugins()
                 .resource(&record.plugin_id, &record.resource)
@@ -595,7 +596,7 @@ impl RecordPanel {
             return;
         }
         let asked = {
-            let plugins_state = self.services.plugins.read(cx);
+            let plugins_state = self.services.plugins().read(cx);
             let plugins = plugins_state.plugins();
             let meta = self.services.meta.read(cx);
             let place = start_place(meta.runtime_name(), meta.workspace_is_remote());

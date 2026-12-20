@@ -38,6 +38,7 @@ use crate::operations_vm::{
     OPERATIONS_UNREAD_TEXT,
 };
 use crate::plugins_model::PluginsModel;
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
 use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
@@ -180,7 +181,7 @@ impl OperationsSection {
             cx.observe(&services.meta, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.observe(&watch, |_, _, cx| cx.notify()),
-            cx.observe(&services.plugins, |this, plugins, cx| {
+            cx.observe(&services.plugins(), |this, plugins, cx| {
                 // A row that went takes its line with it.
                 let operations = plugins.read(cx).operations();
                 if operations.known() {
@@ -213,7 +214,7 @@ impl OperationsSection {
     /// Opens the editor on operation `id`, as the model holds it.
     fn edit(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let draft = {
-            let plugins = self.services.plugins.read(cx);
+            let plugins = self.services.plugins().read(cx);
             plugins
                 .operations()
                 .operation(id)
@@ -423,7 +424,7 @@ impl OperationsSection {
             )
         };
         let rows: Option<Vec<RowVm>> = {
-            let held = self.services.plugins.read(cx);
+            let held = self.services.plugins().read(cx);
             let operations = held.operations();
             operations.known().then(|| {
                 operations

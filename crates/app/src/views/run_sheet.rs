@@ -65,6 +65,7 @@ use crate::sheet_vm::{
     HIDDEN_COMMAND_TEXT, HIDDEN_REQUEST_TEXT, HISTORY_LABEL, PLAN_CHANGED_TEXT, SHOW_NEW_LABEL,
     SUMMARY_LABEL, UNSURE_TEXT,
 };
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{
     ConnectionEvent, ConnectionState, PluginsState, ShellServices, ShellState,
 };
@@ -265,9 +266,11 @@ struct RunSheet {
 
 impl RunSheet {
     fn new(services: ShellServices, which: SheetRuns, cx: &mut Context<Self>) -> Self {
-        let shown = Shown::take(which, services.plugins.read(cx).action_runs());
+        let shown = Shown::take(which, services.plugins().read(cx).action_runs());
         let subscriptions = vec![
-            cx.observe(&services.plugins, |this, _, cx| this.on_plugins_changed(cx)),
+            cx.observe(&services.plugins(), |this, _, cx| {
+                this.on_plugins_changed(cx)
+            }),
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
         ];
@@ -289,11 +292,11 @@ impl RunSheet {
     }
 
     fn runs<'a>(&self, cx: &'a App) -> &'a ActionRunsModel {
-        self.services.plugins.read(cx).action_runs()
+        self.services.plugins().read(cx).action_runs()
     }
 
     fn sync_link_focus(&mut self, cx: &mut Context<Self>) {
-        let model = self.services.plugins.read(cx).action_runs();
+        let model = self.services.plugins().read(cx).action_runs();
         for copy in self.shown.runs() {
             let run = model.run(copy.id).unwrap_or(copy);
             if outcome_link(run).is_some() {
@@ -460,7 +463,7 @@ impl RunSheet {
         let timeout = conn_entity.read(cx).command_timeout();
         let wait = self.wait(command, cx);
         let weak_sheet = cx.weak_entity();
-        let weak_plugins = self.services.plugins.downgrade();
+        let weak_plugins = self.services.plugins().downgrade();
         let weak_conn = conn_entity.downgrade();
         let weak_compat = conn_entity.read(cx).compat_weak();
         let which = self.which;
@@ -618,7 +621,7 @@ impl RunSheet {
 
     fn put_in_model(&self, runs: Vec<ActionRun>, cx: &mut Context<Self>) {
         dispatch_upserted(
-            &self.services.plugins.downgrade(),
+            &self.services.plugins().downgrade(),
             self.services.connection.read(cx).compat_weak().as_ref(),
             runs,
             cx,

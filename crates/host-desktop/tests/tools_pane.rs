@@ -54,6 +54,7 @@ use helmsmith_app::views::settings::SETTINGS_TITLE_ID;
 use helmsmith_app::views::tool_view::{
     TOOL_CLOSE_ID, TOOL_SECRETS_ID, TOOL_STATE_ID, TOOL_SYNC_ERROR_ID, TOOL_TITLE_ID, TOOL_VIEW_ID,
 };
+use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::plugin::{PluginState, PluginStatus, ToolInfo};
@@ -1163,7 +1164,7 @@ fn a_fields_read_keeps_the_view_and_reads_only_when_the_fields_differ(cx: &mut T
     let woken = Rc::new(Cell::new(0usize));
     let _watch = cx.update(|cx| {
         let woken = woken.clone();
-        let plugins = shell.read(cx).services().plugins.clone();
+        let plugins = shell.read(cx).services().plugins().clone();
         cx.observe(&plugins, move |_, _| woken.set(woken.get() + 1))
     });
     dispatch(

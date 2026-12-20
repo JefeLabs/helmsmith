@@ -57,6 +57,7 @@ use crate::actions_vm::{
 use crate::form_vm::action_fields;
 use crate::model::{Action, Connection};
 use crate::sheet_vm::SheetRuns;
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::theme_adapter::token_paint;
 use crate::tools_vm::{plugin_name, shown_text, MAX_SHOWN_MESSAGE_CHARS};
@@ -157,7 +158,7 @@ impl ActionStarter {
             return;
         }
         // An open run first: the daemon would refuse this start whole.
-        let open: Vec<_> = open_runs(&offer, self.services.plugins.read(cx).action_runs())
+        let open: Vec<_> = open_runs(&offer, self.services.plugins().read(cx).action_runs())
             .iter()
             .map(|run| run.id)
             .collect();
@@ -191,7 +192,7 @@ impl ActionStarter {
     /// before the dialog opens, and kept until it closes.
     fn open_form(&mut self, offer: Offer, window: &mut Window, cx: &mut Context<Self>) {
         let (plugin, runtime) = (
-            plugin_name(self.services.plugins.read(cx).plugins(), &offer.plugin_id),
+            plugin_name(self.services.plugins().read(cx).plugins(), &offer.plugin_id),
             self.services.meta.read(cx).runtime_name().to_owned(),
         );
         tracing::debug!(plugin = %offer.plugin_id, action = %offer.action.id, targets = offer.targets.len(), "an action's form opens");
@@ -298,7 +299,7 @@ impl ActionStarter {
     /// start, for the offer the question named.
     fn ask_first(&mut self, offer: Offer, window: &mut Window, cx: &mut Context<Self>) {
         let (plugin, runtime) = (
-            plugin_name(self.services.plugins.read(cx).plugins(), &offer.plugin_id),
+            plugin_name(self.services.plugins().read(cx).plugins(), &offer.plugin_id),
             self.services.meta.read(cx).runtime_name().to_owned(),
         );
         tracing::debug!(plugin = %offer.plugin_id, action = %offer.action.id, targets = offer.targets.len(), "a local action asks first");

@@ -132,6 +132,7 @@ use helmsmith_app::workspaces::{
 use helmsmith_app::workspaces::{RuntimeId, WorkspacesStore};
 use helmsmith_app::{shell_options, AppConfig};
 use helmsmith_center_host::{CenterTabHost, HostCall, PixelRect, RecordingHost, TabId};
+use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::accessors::SignInsOf;
 use helmsmith_desktop_app::register::runtime_info_of;
 use helmsmith_desktop_app::ShellOptions as TestOptions;
@@ -939,7 +940,7 @@ fn a_switch_drops_the_plugins_of_the_workspace_it_leaves(cx: &mut TestAppContext
     });
     assert!(
         shell_state(cx, &root).read_with(cx, |state, cx| {
-            state.services().plugins.read(cx).plugins().known()
+            state.services().plugins().read(cx).plugins().known()
         }),
         "local's plugins are held"
     );
@@ -948,7 +949,7 @@ fn a_switch_drops_the_plugins_of_the_workspace_it_leaves(cx: &mut TestAppContext
 
     assert_eq!(open_id(cx, &root), studio());
     shell_state(cx, &root).read_with(cx, |state, cx| {
-        let plugins = state.services().plugins.read(cx).plugins();
+        let plugins = state.services().plugins().read(cx).plugins();
         assert!(!plugins.known(), "Studio's daemon has listed nothing yet");
         assert!(plugins.tools().is_empty());
         assert!(plugins.plugin("github").is_none());

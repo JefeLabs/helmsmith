@@ -28,6 +28,7 @@ use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::record_actions_vm::HostAction;
 use helmsmith_app::shell_state::SelectedRecord;
 use helmsmith_app::views::record_pane::{MATCH_REST, START_AGENT_CANCEL_ID};
+use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::RepoMatch;
 use helmsmith_protocol::ids::RepoId;
@@ -173,7 +174,7 @@ fn the_log_names_no_tool_when_a_record_is_selected_or_acted_on(cx: &mut TestAppC
     let gone = record("gone:issues", "gone", "issue", issue());
     // The shell's own state refuses it silently; the plugins' domain, which a
     // record reaches through it, says so.
-    let plugins_state = shell.read_with(cx, |shell, _| shell.services().plugins.clone());
+    let plugins_state = shell.read_with(cx, |shell, _| shell.services().plugins().clone());
     plugins_state.update(cx, |plugins, cx| plugins.select_record(gone, cx));
     frame(cx, window);
 

@@ -84,6 +84,7 @@ use crate::operation_form_vm::{cap_items, cap_text, ceiling_text, CANCEL_LABEL, 
 use crate::operations::OperationsAction;
 use crate::operations_vm::{follow_up_operations, operation_name, OPERATIONS_UNREAD_TEXT};
 use crate::sheet_vm::CLOSE_LABEL;
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
 use crate::theme_adapter::token_paint;
@@ -123,7 +124,7 @@ pub fn on_alert_choice_id(menu: &str, index: usize) -> ElementId {
 /// window and reads it; nothing when the model does not hold the monitor.
 pub fn open(services: ShellServices, monitor_id: String, window: &mut Window, cx: &mut App) {
     let held = services
-        .plugins
+        .plugins()
         .read(cx)
         .monitors()
         .monitor(&monitor_id)
@@ -246,7 +247,7 @@ impl OnAlertSheet {
             // The runtime's name.
             cx.observe(&services.meta, |_, _, cx| cx.notify()),
             // The monitor, the operations, the caps and the plugins.
-            cx.observe(&services.plugins, |this, _, cx| {
+            cx.observe(&services.plugins(), |this, _, cx| {
                 this.follow_monitor(cx);
                 cx.notify();
             }),
@@ -298,7 +299,7 @@ impl OnAlertSheet {
     fn follow_monitor(&mut self, cx: &App) {
         if let Some(held) = self
             .services
-            .plugins
+            .plugins()
             .read(cx)
             .monitors()
             .monitor(&self.monitor.id)
@@ -335,7 +336,7 @@ impl OnAlertSheet {
 
     /// Whether what applies to the monitor is known: the plugins and the operations.
     fn applies_known(&self, cx: &App) -> bool {
-        let state = self.services.plugins.read(cx);
+        let state = self.services.plugins().read(cx);
         state.plugins().known() && state.operations().known()
     }
 
@@ -585,7 +586,7 @@ impl OnAlertSheet {
     /// `None`, the operations that apply, and the one read; while the
     /// operations are not known, the entries as last built.
     fn operation_menu(&mut self, cx: &App) -> Menu<Option<String>> {
-        let state = self.services.plugins.read(cx);
+        let state = self.services.plugins().read(cx);
         let operations = state.operations();
         let known = operations.known();
         if known {
@@ -621,7 +622,7 @@ impl OnAlertSheet {
     fn run_cap_menu(&self, cx: &App) -> Menu<CapSetting> {
         let default = self
             .services
-            .plugins
+            .plugins()
             .read(cx)
             .operations()
             .caps()
@@ -707,7 +708,7 @@ impl OnAlertSheet {
     /// What the sheet says while what applies is not known: why the
     /// operations or the plugins could not be read, else that they load.
     fn unknown_said(&self, paint: &Paint, cx: &App) -> (String, Hsla, bool) {
-        let state = self.services.plugins.read(cx);
+        let state = self.services.plugins().read(cx);
         let operations = state.operations();
         let failure = operations
             .failure()

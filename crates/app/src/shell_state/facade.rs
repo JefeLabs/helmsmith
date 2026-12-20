@@ -214,7 +214,7 @@ impl ShellState {
             appearance: appearance_entity,
             agents,
             intents_state: intents,
-            plugins,
+            plugins_state: plugins,
             secrets_state: secrets,
             sign_ins_state: sign_ins,
             hosts_state: hosts,
@@ -662,7 +662,7 @@ impl ShellState {
             Some(id)
                 if self
                     .services
-                    .plugins
+                    .plugins_state
                     .read(cx)
                     .plugins()
                     .tool(id)
@@ -715,7 +715,7 @@ impl ShellState {
         let _guard = FacadeGuard::enter(&self.services.hooks);
         self.selected_record = Some(record.clone());
         self.services
-            .plugins
+            .plugins_state
             .update(cx, |plugins, cx| plugins.select_record(record, cx));
         cx.emit(ShellEvent::ShowRecord);
         cx.notify();
@@ -729,7 +729,7 @@ impl ShellState {
         cx: &mut Context<Self>,
     ) {
         let _guard = FacadeGuard::enter(&self.services.hooks);
-        self.services.plugins.update(cx, |plugins, cx| {
+        self.services.plugins_state.update(cx, |plugins, cx| {
             plugins.refresh_selected(plugin_id, resource, item, cx);
         });
         if let Some(held) = self.selected_record.as_mut() {
@@ -743,7 +743,10 @@ impl ShellState {
     }
 
     fn record_tool_listed(&self, record: &SelectedRecord, cx: &App) -> bool {
-        self.services.plugins.read(cx).record_tool_listed(record)
+        self.services
+            .plugins_state
+            .read(cx)
+            .record_tool_listed(record)
     }
 
     pub fn bottom_tool(&self) -> Option<&str> {
@@ -800,7 +803,7 @@ impl ShellState {
         let link_error = conn.link_error().cloned();
         let polling = conn.is_polling_link_error();
         let status = self.services.chrome.read(cx).status().cloned();
-        let plugins = self.services.plugins.read(cx);
+        let plugins = self.services.plugins_state.read(cx);
         let record_cleared = self.selected_record.is_some() && plugins.selected_record().is_none();
         for copy in copies {
             self.model.apply(copy);

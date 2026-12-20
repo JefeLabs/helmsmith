@@ -135,6 +135,7 @@ use crate::agent_card_vm::{agent_card, operation_detail, AgentCardVm};
 use crate::link::LinkError;
 use crate::model::Action;
 use crate::registry::Read;
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{
     ChromeState, ConnectionEvent, ConnectionState, PluginsState, ShellDispatcher, ShellServices,
     WorkspaceAgentsState, WorkspaceMeta,
@@ -693,7 +694,7 @@ impl AgentsPane {
             connection: self.services.connection.clone(),
             agents: self.services.agents.clone(),
             reads: self.reads.clone(),
-            plugins: self.services.plugins.clone(),
+            plugins: self.services.plugins().clone(),
         };
         move |window, cx| {
             let sources = sources.clone();

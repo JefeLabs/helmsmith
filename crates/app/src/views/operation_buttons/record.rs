@@ -29,6 +29,7 @@ use super::{
 };
 use crate::operations_vm::{placed, records_target, resource_operations, CalledOn};
 use crate::registry::{Registry, RECORD_PANE_ACTIONS};
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{PluginsState, SelectedRecord, ShellServices};
 use crate::views::call_sheet::CallRequest;
 use crate::views::record_pane::RECORD_OPERATIONS_ID;
@@ -60,7 +61,7 @@ pub(crate) struct RecordOperations {
 
 impl RecordOperations {
     fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
-        let subscription = cx.observe(&services.plugins, |this, _, cx| this.keep_focus(cx));
+        let subscription = cx.observe(&services.plugins(), |this, _, cx| this.keep_focus(cx));
         let mut kept = Self {
             services,
             focus: HashMap::new(),
@@ -74,7 +75,7 @@ impl RecordOperations {
     /// none while no record is shown.
     fn keep_focus(&mut self, cx: &mut Context<Self>) {
         let ids = {
-            let state = self.services.plugins.read(cx);
+            let state = self.services.plugins().read(cx);
             state
                 .selected_record()
                 .map(|record| focus_keys(&placed(record_operations(state, record))))
@@ -125,7 +126,7 @@ fn row(
     if !operations_offered(services, cx) {
         return None;
     }
-    let state = services.plugins.read(cx);
+    let state = services.plugins().read(cx);
     let record = state.selected_record().filter(|record| is(record, drawn))?;
     let pressed = (services.clone(), drawn.clone());
     let press: Press = Rc::new(move |id, focus, window, cx| {
@@ -165,7 +166,7 @@ fn operation_request(
     if !operations_offered(services, cx) {
         return None;
     }
-    let state = services.plugins.read(cx);
+    let state = services.plugins().read(cx);
     let record = state.selected_record().filter(|record| is(record, drawn))?;
     let resource = state
         .plugins()

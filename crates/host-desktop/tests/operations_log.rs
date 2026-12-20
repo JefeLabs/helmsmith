@@ -55,6 +55,7 @@ use helmsmith_app::views::rail::RailEntry;
 use helmsmith_app::views::settings::{
     operation_delete_id, operation_failure_id, OPERATION_DELETE_CONFIRM_ID,
 };
+use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::AgentId;
@@ -208,7 +209,7 @@ fn the_log_holds_ids_counts_and_codes_only(cx: &mut TestAppContext) {
     let (window, shell) = open_shell_options(cx, options, (1200., 800.));
     frame(cx, window);
     let held = shell.read_with(cx, |shell, cx| {
-        shell.services().plugins.read(cx).operations().clone()
+        shell.services().plugins().read(cx).operations().clone()
     });
     assert!(held.known(), "the read was not loaded");
 
@@ -454,7 +455,7 @@ fn a_call_previewed_and_started(
     });
     cx.executor().advance_clock(REREAD_GAP);
     frame(cx, window);
-    let current = services.plugins.read_with(cx, |plugins, _| {
+    let current = services.plugins().read_with(cx, |plugins, _| {
         let operations = plugins.operations();
         operations.known() && operations.operations_current()
     });

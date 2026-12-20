@@ -66,6 +66,7 @@ use crate::fields_vm::{
 use crate::filters_vm::MAX_MENU_VALUES;
 use crate::link::{LinkError, VocabularySaved};
 use crate::model::Connection;
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, ShellServices};
 use crate::theme_adapter::token_paint;
 use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
@@ -345,7 +346,7 @@ impl FieldsSheet {
     /// The key of the resource's `status` field in the model now.
     fn status_key(&self, cx: &App) -> Option<String> {
         self.services
-            .plugins
+            .plugins()
             .read(cx)
             .plugins()
             .resource(&self.request.plugin, &self.request.resource)
@@ -423,7 +424,7 @@ impl FieldsSheet {
             CommandOutcome::Answered(read) => {
                 let fields = self
                     .services
-                    .plugins
+                    .plugins()
                     .read(cx)
                     .plugins()
                     .resource(&self.request.plugin, &self.request.resource)

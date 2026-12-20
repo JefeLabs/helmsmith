@@ -62,6 +62,7 @@ use helmsmith_app::views::call_sheet::{
     CALL_READ_AGAIN_ID, CALL_RECORDS_ID, CALL_REPOSITORY_ID, CALL_SAID_ID, CALL_SHEET_ID,
     CALL_SHEET_TITLE_ID, CALL_START_ID, CALL_START_TEXT_ID, CALL_TRY_AGAIN_ID,
 };
+use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{AgentId, IntentId};
@@ -542,7 +543,7 @@ fn a_silent_start_never_offers_start_again(cx: &mut TestAppContext) {
     opened.fake.release();
     dispatch(cx, &opened, updated(1));
     advance(cx, &opened, REREAD_GAP);
-    assert!(opened.services.plugins.read_with(cx, |plugins, _| {
+    assert!(opened.services.plugins().read_with(cx, |plugins, _| {
         plugins.operations().operations_current()
     }));
     assert!(!start_on(cx, &opened), "never again");
@@ -576,7 +577,7 @@ fn a_start_ended_by_a_dropped_connection_says_where_to_look(cx: &mut TestAppCont
         &opened,
         Action::ConnectionChanged(Connection::Connected),
     );
-    assert!(opened.services.plugins.read_with(cx, |plugins, _| {
+    assert!(opened.services.plugins().read_with(cx, |plugins, _| {
         plugins.operations().operations_current()
     }));
     assert!(!start_on(cx, &opened), "never again");
@@ -1197,7 +1198,7 @@ fn a_read_answered_after_a_drop_offers_no_start(cx: &mut TestAppContext) {
         failure: None,
     };
     dispatch(cx, &opened, Action::feature(OperationsAction::Read(read)));
-    assert!(opened.services.plugins.read_with(cx, |plugins, _| {
+    assert!(opened.services.plugins().read_with(cx, |plugins, _| {
         let operations = plugins.operations();
         operations.known() && operations.operations_current()
     }));
@@ -1221,7 +1222,7 @@ fn a_drop_while_the_list_is_read_says_not_connected(cx: &mut TestAppContext) {
     );
     let reading = opened
         .services
-        .plugins
+        .plugins()
         .read_with(cx, |plugins, _| plugins.operations().reading());
     assert!(reading, "the read given up is still counted as out");
     assert_eq!(said(cx, &opened).as_deref(), Some(NOT_CONNECTED_TEXT));

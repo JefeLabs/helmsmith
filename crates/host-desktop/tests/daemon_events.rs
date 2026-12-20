@@ -118,7 +118,7 @@ fn events_for_one_domain_in_a_batch_tell_it_once(cx: &mut TestAppContext) {
     let services = services(cx, &state);
     let (intents, _intents) = counted(cx, &services.intents());
     let (agents, _agents) = counted(cx, &services.agents);
-    let (plugins, _plugins) = counted(cx, &services.plugins);
+    let (plugins, _plugins) = counted(cx, &services.plugins());
     cx.update(|cx| {
         ShellDispatcher::dispatch_all(
             &services,

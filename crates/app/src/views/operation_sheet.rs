@@ -93,6 +93,7 @@ use crate::operations_vm::{applies_to_text, outcome_text, scope_text};
 use crate::programs_vm::effort_item;
 use crate::sheet_vm::CLOSE_LABEL;
 use crate::shell_state::intents::IntentsOf;
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, IntentsState, ShellDispatcher, ShellServices};
 use crate::theme_adapter::token_paint;
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
@@ -242,7 +243,7 @@ impl OperationSheet {
             ),
             // The menus read the plugins, the caps, the programs, the
             // defaults and the repositories.
-            cx.observe(&services.plugins, |_, _, cx| cx.notify()),
+            cx.observe(&services.plugins(), |_, _, cx| cx.notify()),
             cx.observe(&services.intents(), |_, _, cx| cx.notify()),
             cx.observe(&services.agents, |_, _, cx| cx.notify()),
         ];
@@ -457,7 +458,7 @@ fn help(id: &'static str, text: &'static str, muted: Hsla) -> Label {
 
 impl OperationSheet {
     fn applies_to_menu(&self, cx: &App) -> Menu<OperationTarget> {
-        let plugins = self.services.plugins.read(cx).plugins();
+        let plugins = self.services.plugins().read(cx).plugins();
         let items = self
             .draft
             .targets
@@ -505,7 +506,7 @@ impl OperationSheet {
     /// The placeholders of the draft's target and scope; a pick puts one at
     /// the prompt's caret.
     fn insert_menu(&self, cx: &App) -> Menu<String> {
-        let plugins = self.services.plugins.read(cx).plugins();
+        let plugins = self.services.plugins().read(cx).plugins();
         let items = placeholders(&self.draft, plugins)
             .into_iter()
             .map(|(text, placeholder)| (placeholder, text))
@@ -610,7 +611,7 @@ impl OperationSheet {
     fn record_cap_menu(&self, cx: &App) -> Menu<CapSetting> {
         let default = self
             .services
-            .plugins
+            .plugins()
             .read(cx)
             .operations()
             .caps()

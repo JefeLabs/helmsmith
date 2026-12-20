@@ -66,6 +66,7 @@ use helmsmith_app::views::on_alert_sheet::{
     ON_ALERT_SHEET_ID, ON_ALERT_TEXT_ID, ON_ALERT_TITLE_ID, ON_ALERT_TRY_AGAIN_ID,
 };
 use helmsmith_app::views::rail::{RailEntry, RAIL_ALERTS_ID};
+use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::monitor::{Monitor, MonitorKind, MonitorOrigin};
@@ -345,7 +346,7 @@ fn open_sheet(cx: &mut TestAppContext, opened: &Opened, id: &str, read: Option<M
 
 fn model(cx: &mut TestAppContext, opened: &Opened) -> OperationsModel {
     opened.shell.read_with(cx, |shell, cx| {
-        shell.services().plugins.read(cx).operations().clone()
+        shell.services().plugins().read(cx).operations().clone()
     })
 }
 

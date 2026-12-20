@@ -14,6 +14,7 @@ use helmsmith_app::registry::{
     AGENT_TOOLS_INTENT, ALERT_ACTIONS, ALERT_LINES, MONITOR_ACTIONS, MONITOR_LINES,
     RECORD_PANE_ACTIONS, TOOL_ACTIONS,
 };
+use helmsmith_desktop_app::accessors::PluginsOf;
 
 #[gpui_kit::test]
 fn operations_fills_the_alerts_view_s_four_slots(cx: &mut TestAppContext) {
@@ -58,7 +59,7 @@ fn a_closed_shell_s_fillers_let_go_of_its_states(cx: &mut TestAppContext) {
         (
             shell.state().downgrade(),
             services.connection.downgrade(),
-            services.plugins.downgrade(),
+            services.plugins().downgrade(),
         )
     });
     drop(shell);

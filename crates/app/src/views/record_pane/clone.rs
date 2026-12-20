@@ -45,6 +45,7 @@ use crate::record_actions_vm::{
     CLONE_FAILED_TITLE, CLONE_FOLDER_HELP,
 };
 use crate::shell_state::hosts::HostsOf;
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::ShellServices;
 use crate::theme_adapter::token_paint;
 use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
@@ -81,7 +82,7 @@ fn shown_identity(identity: &str) -> String {
 impl RecordPanel {
     /// The clone the selected record offers now ([`host_actions`]), if any.
     fn offered_clone(&self, cx: &App) -> Option<CloneOffer> {
-        let plugins_state = self.services.plugins.read(cx);
+        let plugins_state = self.services.plugins().read(cx);
         let record = plugins_state.selected_record()?;
         let resource = plugins_state
             .plugins()

@@ -33,6 +33,7 @@ use crate::action_runs_vm::{
 };
 use crate::model::Connection;
 use crate::sheet_vm::SheetRuns;
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::ShellServices;
 use crate::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
@@ -92,7 +93,7 @@ impl ChangesView {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscriptions = vec![
-            cx.observe(&services.plugins, |_, _, cx| cx.notify()),
+            cx.observe(&services.plugins(), |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.observe(&services.meta, |_, _, cx| cx.notify()),
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
@@ -167,7 +168,7 @@ impl Render for ChangesView {
         let destructive = region_token_paint(native, Region::RightPane, "destructive", cx);
         let border = region_token_paint(native, Region::RightPane, "border", cx);
         let (commands, connected, known, complete, rows, runtime) = {
-            let plugins_state = self.services.plugins.read(cx);
+            let plugins_state = self.services.plugins().read(cx);
             let conn = self.services.connection.read(cx);
             let meta = self.services.meta.read(cx);
             let runs = plugins_state.action_runs();

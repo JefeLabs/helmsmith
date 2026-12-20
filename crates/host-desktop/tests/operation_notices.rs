@@ -31,6 +31,7 @@ use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::views::alerts_watch::{REREAD_GAP, TELL_WINDOW};
 use helmsmith_app::views::operations_watch::{call_notice_id, MORE_RUNS_NOTICE_ID};
+use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::prompt_operation::{CallStarter, CallState, OperationCall};
@@ -180,7 +181,7 @@ fn advance(cx: &mut TestAppContext, opened: &Opened, by: Duration) {
 
 fn model(cx: &mut TestAppContext, opened: &Opened) -> OperationsModel {
     opened.shell.read_with(cx, |shell, cx| {
-        shell.services().plugins.read(cx).operations().clone()
+        shell.services().plugins().read(cx).operations().clone()
     })
 }
 

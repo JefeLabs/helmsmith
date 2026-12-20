@@ -17,6 +17,7 @@ use gpui_kit::{
 
 use super::{record_action_id, RecordKey, RecordPanel, RECORD_PLUGIN_ACTIONS_ID};
 use crate::actions_vm::{button_label, record_actions, Offer, OfferTarget};
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{PluginsState, SelectedRecord};
 use crate::views::action_start::ActionStarter;
 
@@ -108,7 +109,7 @@ impl RecordPanel {
         cx: &mut Context<Self>,
     ) {
         let still = {
-            let plugins = self.services.plugins.read(cx);
+            let plugins = self.services.plugins().read(cx);
             plugins
                 .selected_record()
                 .is_some_and(|record| RecordKey::of(record) == *drawn)

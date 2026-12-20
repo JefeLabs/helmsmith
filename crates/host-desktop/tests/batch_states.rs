@@ -28,6 +28,7 @@ use helmsmith_app::shell_state::{
 };
 use helmsmith_desktop_app::accessors::HostsOf;
 use helmsmith_desktop_app::accessors::IntentsOf;
+use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::accessors::SecretsOf;
 use helmsmith_desktop_app::accessors::SignInsOf;
 use helmsmith_protocol::agent::Agent;
@@ -120,7 +121,7 @@ fn a_batch_tells_every_state_once_in_the_shell_s_order(cx: &mut TestAppContext) 
     state.update(cx, |state, cx| state.select_record(issue(8), cx));
     cx.run_until_parked();
     assert!(
-        s.plugins
+        s.plugins()
             .read_with(cx, |p, _| p.selected_record().is_some()),
         "the record is selected"
     );
@@ -130,7 +131,7 @@ fn a_batch_tells_every_state_once_in_the_shell_s_order(cx: &mut TestAppContext) 
         watched(cx, &order, "connection", &s.connection),
         watched(cx, &order, "agents", &s.agents),
         watched(cx, &order, "intents", &s.intents()),
-        watched(cx, &order, "plugins", &s.plugins),
+        watched(cx, &order, "plugins", &s.plugins()),
         watched(cx, &order, "secrets", &s.secrets()),
         watched(cx, &order, "sign_ins", &s.sign_ins()),
         watched(cx, &order, "hosts", &s.hosts()),
@@ -177,7 +178,7 @@ fn a_batch_tells_every_state_once_in_the_shell_s_order(cx: &mut TestAppContext) 
     );
     assert_eq!(reads.get(), 1, "the hosts' read is asked for once");
     assert!(
-        s.plugins
+        s.plugins()
             .read_with(cx, |p, _| p.selected_record().is_none()),
         "the record of a tool no longer listed is let go of"
     );
@@ -290,7 +291,7 @@ fn told_by(
         watched(cx, &order, "hosts", &s.hosts()),
         watched(cx, &order, "intents", &s.intents()),
         watched(cx, &order, "meta", &s.meta),
-        watched(cx, &order, "plugins", &s.plugins),
+        watched(cx, &order, "plugins", &s.plugins()),
         watched(cx, &order, "secrets", &s.secrets()),
         watched(cx, &order, "sign_ins", &s.sign_ins()),
     ];

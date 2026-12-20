@@ -93,6 +93,7 @@ pub const FEATURES: Features = Features {
     workspace_card: helmsmith_app::views::workspaces::workspace_card,
 };
 use helmsmith_app::shell_state::intents::IntentsOf;
+use helmsmith_app::shell_state::plugins::PluginsOf;
 use helmsmith_app::shell_state::sign_ins::SignInsOf;
 
 /// What Settings' sections are made with besides the shell's services: the
@@ -169,12 +170,12 @@ pub fn register_center(registry: &mut Registry, services: &ShellServices) {
 /// order the shell told the agents', the intents' and the plugins' states in
 /// before they subscribed.
 pub fn register_actions(registry: &mut Registry, services: &ShellServices) {
-    for (feature, route) in plugins_action_routes(&services.plugins) {
+    for (feature, route) in plugins_action_routes(&services.plugins()) {
         registry.on_action(feature, route);
     }
     registry.on_event(agents_events(&services.agents));
     registry.on_event(intents_events(&services.intents()));
-    registry.on_event(plugins_events(&services.plugins));
+    registry.on_event(plugins_events(&services.plugins()));
 }
 
 /// Registers everything else the app's features add to the shell built on
@@ -379,7 +380,7 @@ fn register_tools(registry: &mut Registry, services: &ShellServices) {
             focus,
             on_close,
         } = bottom_view(view.clone(), cx);
-        let (plugins, id) = (s.plugins.clone(), id.to_owned());
+        let (plugins, id) = (s.plugins().clone(), id.to_owned());
         ToolPane {
             view: shown,
             focus,
@@ -792,7 +793,7 @@ fn register_rail(registry: &mut Registry, services: &ShellServices) {
     registry.rail(right_dock_entry("intents", RightDockEntry::Intents));
     registry.rail(changes_entry(services));
     registry.rail(alerts_entry(services));
-    let plugins = services.plugins.clone();
+    let plugins = services.plugins().clone();
     registry.on_rail_marks(Box::new(move |cx| {
         let state = plugins.read(cx);
         alert_marks(state.plugins(), state.monitors())
@@ -814,7 +815,7 @@ fn right_dock_entry(feature: &'static str, entry: RightDockEntry) -> RailEntry {
 /// Changes: a dot in `status-warn` while runs await a decision, as far as
 /// they are known, and a label that says how many.
 fn changes_entry(services: &ShellServices) -> RailEntry {
-    let plugins = services.plugins.clone();
+    let plugins = services.plugins().clone();
     RailEntry {
         feature: FeatureId("plugins"),
         icon: IconName::ListChecks,
@@ -834,7 +835,7 @@ fn changes_entry(services: &ShellServices) -> RailEntry {
 /// Alerts: a dot in the token of the worst open alert that is not muted,
 /// while there is one, and a label that says how many there are.
 fn alerts_entry(services: &ShellServices) -> RailEntry {
-    let plugins = services.plugins.clone();
+    let plugins = services.plugins().clone();
     RailEntry {
         feature: FeatureId("monitors"),
         icon: IconName::Bell,

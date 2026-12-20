@@ -46,6 +46,7 @@ use helmsmith_app::views::monitor_sheet::{
     MONITOR_SHEET_TITLE_ID,
 };
 use helmsmith_app::views::rail::RAIL_ALERTS_ID;
+use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::monitor::{
     AlertLevel, Compare, Monitor, MonitorKind, MonitorOrigin, MonitorTarget,
@@ -388,7 +389,7 @@ fn save_sends_one_create_with_the_tables_filter_and_closes_on_the_answer(cx: &mu
     assert_eq!(new.hold_secs, Some(600));
     // The sheet is gone, the model holds the monitor, the status bar says so.
     assert!(!drawn(cx, window, MONITOR_SHEET_TITLE_ID));
-    let held = opened.services.plugins.read_with(cx, |plugins, _| {
+    let held = opened.services.plugins().read_with(cx, |plugins, _| {
         plugins.monitors().monitor("m9").map(|m| m.label.clone())
     });
     assert_eq!(held.as_deref(), Some("Reviews"));
@@ -639,7 +640,7 @@ fn a_drop_during_a_save_says_the_silent_sentence_and_asks_for_a_read(cx: &mut Te
     // The lists are marked to be read again.
     let wanted = opened
         .services
-        .plugins
+        .plugins()
         .read_with(cx, |plugins, _| plugins.monitors().reread_wanted());
     assert!(wanted);
     // The watch is idle while disconnected: nothing was read.

@@ -80,6 +80,7 @@ use crate::call_vm::{
 use crate::link::LinkError;
 use crate::model::{Action, Connection};
 use crate::operations::{OperationsAction, OperationsRead};
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{command_error_text, DAEMON_SILENT_TEXT};
@@ -156,7 +157,7 @@ impl OperationsWatch {
     /// defaults, and reads at once when it is connected.
     pub fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
         let connected = services.connection.read(cx).connection() == Connection::Connected;
-        let told = services.plugins.read(cx).operations().last_serial();
+        let told = services.plugins().read(cx).operations().last_serial();
         let defaults = services.agents.read(cx).agent_defaults().cloned();
         let subscriptions = vec![
             cx.subscribe(
@@ -166,7 +167,7 @@ impl OperationsWatch {
                     ConnectionEvent::Dropped => this.on_connection_dropped(cx),
                 },
             ),
-            cx.observe(&services.plugins, |this, _, cx| this.wake(cx)),
+            cx.observe(&services.plugins(), |this, _, cx| this.wake(cx)),
             cx.observe(&services.agents, |this, _, cx| this.defaults_changed(cx)),
         ];
         let mut watch = Self {
@@ -226,7 +227,7 @@ impl OperationsWatch {
     /// `window` when [`TELL_WINDOW`] ends.
     pub fn tell_news(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (known, last) = {
-            let operations = self.services.plugins.read(cx).operations();
+            let operations = self.services.plugins().read(cx).operations();
             (operations.known(), operations.last_serial())
         };
         if !known {
@@ -250,7 +251,7 @@ impl OperationsWatch {
     /// count. Tells nothing while the operations are not known.
     fn tell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (posted, total, last) = {
-            let operations = self.services.plugins.read(cx).operations();
+            let operations = self.services.plugins().read(cx).operations();
             let last = operations.last_serial();
             if !operations.known() {
                 self.told = last;
@@ -377,7 +378,13 @@ impl OperationsWatch {
         if self.task.is_some() || self.gap.is_some() {
             return;
         }
-        if !self.services.plugins.read(cx).operations().reread_wanted() {
+        if !self
+            .services
+            .plugins()
+            .read(cx)
+            .operations()
+            .reread_wanted()
+        {
             return;
         }
         let ready = {

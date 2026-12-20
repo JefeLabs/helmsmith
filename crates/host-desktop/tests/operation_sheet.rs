@@ -62,6 +62,7 @@ use helmsmith_app::views::operation_sheet::{
     OP_OUTCOME_ID, OP_PROGRAM_HELP_ID, OP_PROGRAM_ID, OP_RECORD_CAP_HELP_ID, OP_RECORD_CAP_ID,
     OP_REPOSITORY_ID, OP_SAID_ID, OP_SAVE_ID, OP_SCOPE_ID, OP_THINKING_ID,
 };
+use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{AgentProgram, Effort};
 use helmsmith_protocol::intent::AgentDefaults;
@@ -305,7 +306,7 @@ fn updates(fake: &FakeOperations) -> Vec<String> {
 
 fn model(cx: &mut TestAppContext, opened: &Opened) -> OperationsModel {
     opened.shell.read_with(cx, |shell, cx| {
-        shell.services().plugins.read(cx).operations().clone()
+        shell.services().plugins().read(cx).operations().clone()
     })
 }
 
@@ -623,7 +624,7 @@ fn a_drop_during_a_create_never_creates_twice(cx: &mut TestAppContext) {
 fn an_update_that_got_no_answer_may_be_sent_again(cx: &mut TestAppContext) {
     let opened = open(cx);
     let stored = operation("op1", OperationScope::Row);
-    let draft = opened.services.plugins.read_with(cx, |plugins, _| {
+    let draft = opened.services.plugins().read_with(cx, |plugins, _| {
         draft_from_operation(&stored, plugins.plugins())
     });
     open_sheet(cx, &opened, draft);
@@ -651,7 +652,7 @@ fn an_edit_keeps_offering_the_program_it_stored(cx: &mut TestAppContext) {
     let opened = open(cx);
     let mut stored = operation("op1", OperationScope::Row);
     stored.program = Some(AgentProgram::Codex);
-    let draft = opened.services.plugins.read_with(cx, |plugins, _| {
+    let draft = opened.services.plugins().read_with(cx, |plugins, _| {
         draft_from_operation(&stored, plugins.plugins())
     });
     open_sheet(cx, &opened, draft);
@@ -675,7 +676,7 @@ fn an_edit_keeps_offering_the_repository_and_cap_it_stored(cx: &mut TestAppConte
     let mut stored = operation("op1", OperationScope::Row);
     stored.repository = Some(repo_id(7));
     stored.record_cap = CapSetting::Limit(1234);
-    let draft = opened.services.plugins.read_with(cx, |plugins, _| {
+    let draft = opened.services.plugins().read_with(cx, |plugins, _| {
         draft_from_operation(&stored, plugins.plugins())
     });
     open_sheet(cx, &opened, draft);
@@ -840,7 +841,7 @@ fn a_level_picked_or_stored_then_its_list_empties_is_still_named(cx: &mut TestAp
     let mut stored = operation("op1", OperationScope::Row);
     stored.program = Some(AgentProgram::ClaudeCode);
     stored.effort = Some(Effort::High);
-    let draft = opened.services.plugins.read_with(cx, |plugins, _| {
+    let draft = opened.services.plugins().read_with(cx, |plugins, _| {
         draft_from_operation(&stored, plugins.plugins())
     });
     open_sheet(cx, &opened, draft);
@@ -923,7 +924,7 @@ fn the_sheet_is_named_by_its_title(cx: &mut TestAppContext) {
     );
     click(cx, window, OP_CANCEL_ID);
     let stored = operation("op1", OperationScope::Row);
-    let draft = opened.services.plugins.read_with(cx, |plugins, _| {
+    let draft = opened.services.plugins().read_with(cx, |plugins, _| {
         draft_from_operation(&stored, plugins.plugins())
     });
     open_sheet(cx, &opened, draft);
@@ -1201,7 +1202,7 @@ fn save_names_a_new_operation_or_its_changes(cx: &mut TestAppContext) {
     );
     click(cx, window, OP_CANCEL_ID);
     let stored = operation("op1", OperationScope::Row);
-    let draft = opened.services.plugins.read_with(cx, |plugins, _| {
+    let draft = opened.services.plugins().read_with(cx, |plugins, _| {
         draft_from_operation(&stored, plugins.plugins())
     });
     open_sheet(cx, &opened, draft);
@@ -1220,7 +1221,7 @@ fn a_plugin_the_model_does_not_hold_is_named_by_its_id(cx: &mut TestAppContext) 
         plugin_id: "tracker".into(),
         resource: "ticket".into(),
     };
-    let draft = opened.services.plugins.read_with(cx, |plugins, _| {
+    let draft = opened.services.plugins().read_with(cx, |plugins, _| {
         draft_from_operation(&stored, plugins.plugins())
     });
     open_sheet(cx, &opened, draft);

@@ -44,6 +44,7 @@ use helmsmith_app::views::settings::{
     OPERATIONS_LINE_ID, OPERATIONS_NOTE_ID, OPERATIONS_TRY_AGAIN_ID, OPERATION_DELETE_CANCEL_ID,
     OPERATION_DELETE_CONFIRM_ID, OPERATION_DELETE_TEXT_ID, OPERATION_DELETE_TITLE_ID,
 };
+use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::prompt_operation::{OperationScope, PromptOperation};
 
@@ -194,7 +195,7 @@ fn dispatch(cx: &mut TestAppContext, opened: &Opened, action: Action) {
 
 fn model(cx: &mut TestAppContext, opened: &Opened) -> OperationsModel {
     opened.shell.read_with(cx, |shell, cx| {
-        shell.services().plugins.read(cx).operations().clone()
+        shell.services().plugins().read(cx).operations().clone()
     })
 }
 

@@ -953,7 +953,7 @@ impl Shell {
             // The Intent tool on the rail follows the intents list.
             cx.observe(&services.intents_state, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
-            cx.observe_in(&services.plugins, window, |this, _, window, cx| {
+            cx.observe_in(&services.plugins_state, window, |this, _, window, cx| {
                 this.registry.tell_news(window, cx);
                 this.materialize_bottom_tool(window, cx);
                 this.materialize_right_tool(window, cx);
@@ -1015,7 +1015,7 @@ impl Shell {
                 },
             ),
             cx.subscribe_in(
-                &services.plugins,
+                &services.plugins_state,
                 window,
                 |this, _, event: &PluginsEvent, window, cx| match event {
                     PluginsEvent::ShowRecord => {
@@ -1479,7 +1479,7 @@ impl Shell {
     /// either with the focus inside gives the focus back to where it was
     /// before, or to the shell.
     pub fn select_tool(&mut self, id: &str, window: &mut Window, cx: &mut App) {
-        let Some(tool) = self.services.plugins.read(cx).plugins().tool(id) else {
+        let Some(tool) = self.services.plugins_state.read(cx).plugins().tool(id) else {
             tracing::debug!("the tool is not listed; nothing to show");
             return;
         };
@@ -1594,7 +1594,7 @@ impl Shell {
 
     fn shown_bottom_tool(&self, cx: &App) -> Option<String> {
         let id = self.services.chrome.read(cx).bottom_tool()?;
-        let tool = self.services.plugins.read(cx).plugins().tool(&id)?;
+        let tool = self.services.plugins_state.read(cx).plugins().tool(&id)?;
         (placement(tool) == Placement::Bottom).then_some(id)
     }
 
@@ -2296,7 +2296,7 @@ impl Render for Shell {
             .map(|marks| marks(cx))
             .unwrap_or_default();
         let tools = {
-            let plugins = self.services.plugins.read(cx);
+            let plugins = self.services.plugins_state.read(cx);
             rail_tools(plugins.plugins(), &marks, plugins.tool_icons(), &shown)
                 .into_iter()
                 .map(rail_tool)

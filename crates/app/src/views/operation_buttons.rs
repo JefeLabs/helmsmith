@@ -31,6 +31,7 @@ use helmsmith_protocol::prompt_operation::PromptOperation;
 
 use crate::model::Connection;
 use crate::operations_vm::{button_label, Placed, MORE_OPERATIONS_LABEL};
+use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::ShellServices;
 use crate::views::call_sheet::CallRequest;
 use crate::views::input_form::menu_entry;
@@ -90,7 +91,7 @@ pub(crate) fn operation_commands_connected(services: &ShellServices, cx: &App) -
 /// Whether a place may offer operations: the shell is connected, has
 /// operation commands and knows the operations.
 pub(crate) fn operations_offered(services: &ShellServices, cx: &App) -> bool {
-    operation_commands_connected(services, cx) && services.plugins.read(cx).operations().known()
+    operation_commands_connected(services, cx) && services.plugins().read(cx).operations().known()
 }
 
 /// What a press logs when its operation is no longer offered where it was

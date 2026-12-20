@@ -36,6 +36,7 @@ use crate::alerts_vm::{
 };
 use crate::monitor_form_vm::draft_from_monitor;
 use crate::registry::{SlotContext, ALERT_ACTIONS, MONITOR_ACTIONS};
+use crate::shell_state::plugins::PluginsOf;
 use crate::table_vm::LOADING_TEXT;
 use crate::views::changes::{cut, line};
 
@@ -126,7 +127,7 @@ impl AlertsView {
     /// holds it.
     fn edit_monitor(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let draft = {
-            let state = self.services.plugins.read(cx);
+            let state = self.services.plugins().read(cx);
             let Some(monitor) = state.monitors().monitor(id) else {
                 return;
             };
