@@ -570,3 +570,15 @@ pub fn fingerprint(root: &Path) -> Fingerprint {
 pub fn objects(root: &Path) -> String {
     scratch_git(root, &["count-objects", "-v"])
 }
+
+/// A file's or folder's permission bits.
+pub fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).must().permissions().mode() & 0o777
+}
+
+/// A runtime-only flow's revision, worked out here from `sha2`, not from
+/// the crate: `runtime:` and the first 12 hex digits of the SHA-256.
+pub fn runtime_rev(bytes: &[u8]) -> String {
+    format!("runtime:{}", &digest(bytes)[..12])
+}

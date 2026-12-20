@@ -18,6 +18,7 @@ use crate::error::{BranchBlock, FlowsError, READ_META};
 use crate::id::{FlowId, MAX_FILE_BYTES};
 use crate::meta::{self, BranchState, FileAt, Folder, Version};
 use crate::plumbing::{Identity, MetaGit};
+use crate::runtime_folder::{runtime_revision, RuntimeFolder};
 
 /// What a save or a delete writes.
 #[derive(Debug, Clone, Copy)]
@@ -304,4 +305,70 @@ impl IndexDir {
     async fn remove(self) {
         crate::remove_tmp_folder(&self.0).await;
     }
+}
+
+/// Writes `change` to the flow `id` in the runtime's own folder, from
+/// `base`: the same refusals as in META where they apply (not found, read
+/// only, not valid without a replace, changed since read), then the file is
+/// replaced whole, or removed.
+pub(crate) async fn write_in_folder(
+    folder: &RuntimeFolder,
+    id: &FlowId,
+    change: Change<'_>,
+    base: Option<&str>,
+    programs: &Programs,
+) -> Result<Option<FlowRecord>, FlowsError> {
+    let current = folder.read(id).await?;
+    let exists = current.is_some();
+    if matches!(change, Change::Delete) && !exists {
+        return Err(FlowsError::FlowNotFound(id.to_string()));
+    }
+    let bytes_now = current.as_ref().and_then(|file| file.read.as_ref().ok());
+    let assessed = bytes_now.and_then(|bytes| assess(id, bytes, programs).ok());
+    if assessed.as_ref().is_some_and(|a| a.read_only) {
+        return Err(FlowsError::MadeByNewerHelmsmith);
+    }
+    let valid = assessed.as_ref().is_some_and(|a| a.problem.is_none());
+    if let Change::Save { replace: false, .. } = change {
+        if exists && !valid {
+            return Err(FlowsError::ReplaceNeeded);
+        }
+    }
+    let revision_now = bytes_now.map(|bytes| runtime_revision(bytes));
+    let unchanged = match base {
+        None => !exists,
+        Some(base) => revision_now.as_deref() == Some(base),
+    };
+    if !unchanged {
+        return Err(FlowsError::FlowChanged);
+    }
+    let Change::Save { bytes, .. } = change else {
+        folder.remove(id).await?;
+        return Ok(None);
+    };
+    let revision = if bytes_now.is_some_and(|now| now.as_slice() == bytes) {
+        runtime_revision(bytes)
+    } else {
+        folder.write(id, bytes).await?
+    };
+    let assessed = assess(id, bytes, programs).map_err(|_| FlowsError::Panicked)?;
+    let version = Version {
+        place: FlowPlace::Runtime,
+        branch: None,
+        revision,
+        file: FileAt::Deleted,
+        line: String::new(),
+    };
+    Ok(Some(crate::record(version, assessed)))
+}
+
+/// Whether META at `root` holds a version of the flow `id`.
+pub(crate) async fn meta_holds(
+    root: &Path,
+    default: &str,
+    id: &FlowId,
+) -> Result<bool, FlowsError> {
+    let git = MetaGit::open(root).await;
+    let read = meta::read(&git, default, Some(id)).await?;
+    Ok(read.version_of(&git, id).await?.is_some())
 }

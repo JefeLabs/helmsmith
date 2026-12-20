@@ -12,9 +12,10 @@ mod fetch;
 pub mod id;
 mod meta;
 mod plumbing;
+mod runtime_folder;
 mod save;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -26,7 +27,9 @@ use helmsmith_kernel::paths::{ensure_private_real_dir, Paths};
 use helmsmith_kernel::store::Store;
 use helmsmith_kernel::tasks::TaskScope;
 use helmsmith_protocol::agent::Repo;
-use helmsmith_protocol::flow::{FlowList, FlowRecord, FlowSummary, FlowsKept, UnreadableFlow};
+use helmsmith_protocol::flow::{
+    FlowList, FlowPlace, FlowRecord, FlowSummary, FlowsKept, UnreadableFlow,
+};
 use helmsmith_repositories_service::rows::repos::RepoRows;
 use serde_json::Value;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
@@ -35,7 +38,8 @@ use crate::assess::{assess, Assessed};
 use crate::error::{NOTHING_TO_FETCH, NO_ORIGIN};
 use crate::meta::{FileAt, Version};
 use crate::plumbing::MetaGit;
-use crate::save::{file_of, require_revision, write_in_meta, Change};
+use crate::runtime_folder::{runtime_revision, RuntimeFile, RuntimeFolder};
+use crate::save::{file_of, meta_holds, require_revision, write_in_folder, write_in_meta, Change};
 
 pub use crate::error::{BranchBlock, FlowsError};
 pub use crate::id::FlowId;
@@ -43,6 +47,8 @@ pub use crate::id::FlowId;
 /// The `unreadable` line of a META git cannot read.
 pub const META_UNREADABLE: &str =
     "git could not read META. Check that its folder is still a git repository.";
+/// Why a runtime folder's copy of a flow META also keeps is not shown.
+pub const KEPT_IN_META_TOO: &str = "A flow of this id is kept in META too, and META's is used.";
 /// The longest a fetch may take.
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
 /// The folder under the runtime's home where a save's temporary index is
@@ -106,6 +112,26 @@ impl FlowsService {
         lock.lock_owned().await
     }
 
+    /// The runtime's own flows folder.
+    fn folder(&self) -> RuntimeFolder {
+        RuntimeFolder::of(&self.parts.paths)
+    }
+
+    /// META, when a write of `id` goes there: always with META, except for
+    /// a flow kept in the runtime's folder that META does not hold, which
+    /// stays where it is.
+    async fn meta_for(&self, id: &FlowId) -> Result<Option<Repo>, FlowsError> {
+        let Some(repo) = self.meta().await? else {
+            return Ok(None);
+        };
+        if self.folder().read(id).await?.is_some()
+            && !meta_holds(&repo.path, default_of(&repo), id).await?
+        {
+            return Ok(None);
+        }
+        Ok(Some(repo))
+    }
+
     /// Where a save's temporary index is made.
     fn tmp(&self) -> PathBuf {
         self.parts.paths.home.join(TMP_FOLDER)
@@ -161,24 +187,26 @@ impl FlowsService {
             require_revision(base)?;
         }
         let programs = self.parts.programs.programs().await;
-        let Some(repo) = self.meta().await? else {
-            return Err(FlowsError::Unavailable);
-        };
         let _writing = self.lock(id).await;
         let change = Change::Save {
             bytes: &bytes,
             replace,
         };
-        let record = write_in_meta(
-            &repo.path,
-            default_of(&repo),
-            id,
-            change,
-            base,
-            &programs,
-            &self.tmp(),
-        )
-        .await?;
+        let record = match self.meta_for(id).await? {
+            Some(repo) => {
+                write_in_meta(
+                    &repo.path,
+                    default_of(&repo),
+                    id,
+                    change,
+                    base,
+                    &programs,
+                    &self.tmp(),
+                )
+                .await?
+            }
+            None => write_in_folder(&self.folder(), id, change, base, &programs).await?,
+        };
         record.ok_or(FlowsError::Panicked)
     }
 
@@ -192,20 +220,26 @@ impl FlowsService {
     pub async fn delete(&self, id: &FlowId, base_revision: &str) -> Result<(), FlowsError> {
         require_revision(base_revision)?;
         let programs = self.parts.programs.programs().await;
-        let Some(repo) = self.meta().await? else {
-            return Err(FlowsError::FlowNotFound(id.to_string()));
-        };
         let _writing = self.lock(id).await;
-        write_in_meta(
-            &repo.path,
-            default_of(&repo),
-            id,
-            Change::Delete,
-            Some(base_revision),
-            &programs,
-            &self.tmp(),
-        )
-        .await?;
+        let base = Some(base_revision);
+        match self.meta_for(id).await? {
+            Some(repo) => {
+                let (root, default) = (&repo.path, default_of(&repo));
+                write_in_meta(
+                    root,
+                    default,
+                    id,
+                    Change::Delete,
+                    base,
+                    &programs,
+                    &self.tmp(),
+                )
+                .await?;
+            }
+            None => {
+                write_in_folder(&self.folder(), id, Change::Delete, base, &programs).await?;
+            }
+        }
         Ok(())
     }
 
@@ -221,61 +255,102 @@ impl FlowsService {
         Ok(id.and_then(|id| repos.into_iter().find(|repo| repo.id == id)))
     }
 
-    /// Every flow, by id, at most [`id::MAX_FLOWS`]; a file or branch that
-    /// is not a flow is a line in `unreadable`. A META git cannot read is
-    /// one such line, logged, never a failure.
+    /// Every flow, by id, at most [`id::MAX_FLOWS`]: META's, and those kept
+    /// in the runtime's folder (META's when an id is in both). A file or
+    /// branch that is not a flow is a line in `unreadable`. A META git
+    /// cannot read is one such line, logged, never a failure, and the
+    /// folder's flows are still listed.
     ///
     /// # Errors
     ///
-    /// `Store`, when the repositories cannot be read.
+    /// `Store`, when the repositories cannot be read; `Io`, when the
+    /// runtime's folder cannot be read.
     pub async fn list(&self) -> Result<FlowList, FlowsError> {
         let programs = self.parts.programs.programs().await;
+        let mut lines = Vec::new();
+        let (kept, meta) = self.meta_for_list(&mut lines).await?;
+        let files = self.folder().read_all().await?;
+        let shown = shown_of(meta.as_ref().map(|(_, v)| v), files, &mut lines)?;
+        let left_out = shown.len().saturating_sub(id::MAX_FLOWS);
+        let shown: Vec<(FlowId, Shown)> = shown.into_iter().take(id::MAX_FLOWS).collect();
+        let git = meta.as_ref().map(|(git, _)| git);
+        let flows = summaries(git, shown, &programs, &mut lines).await?;
+        lines.sort_by(|a, b| a.file.as_bytes().cmp(b.file.as_bytes()));
+        Ok(FlowList {
+            flows,
+            left_out: u32::try_from(left_out).unwrap_or(u32::MAX),
+            unreadable: lines,
+            kept,
+        })
+    }
+
+    /// Where flows are kept, and META's versions of them when it is named
+    /// and git can read it; a META git cannot read is a line, logged.
+    async fn meta_for_list(
+        &self,
+        lines: &mut Vec<UnreadableFlow>,
+    ) -> Result<(FlowsKept, Option<(MetaGit, BTreeMap<String, Version>)>), FlowsError> {
         let Some(repo) = self.meta().await? else {
-            return Ok(FlowList {
-                flows: Vec::new(),
-                left_out: 0,
-                unreadable: Vec::new(),
-                kept: FlowsKept::Runtime,
-            });
+            return Ok((FlowsKept::Runtime, None));
         };
-        match list_meta(&repo, &programs).await {
-            Ok(list) => Ok(list),
+        let git = MetaGit::open(&repo.path).await;
+        match meta_versions(&git, &repo).await {
+            Ok((versions, meta_lines)) => {
+                lines.extend(meta_lines);
+                Ok((FlowsKept::Meta, Some((git, versions))))
+            }
             Err(e @ FlowsError::Git { .. }) => {
                 tracing::warn!(
                     code = e.code(),
                     "the flows could not be read from META: {e}"
                 );
-                Ok(FlowList {
-                    flows: Vec::new(),
-                    left_out: 0,
-                    unreadable: vec![UnreadableFlow {
-                        file: "META".to_owned(),
-                        reason: META_UNREADABLE.to_owned(),
-                    }],
-                    kept: FlowsKept::Meta,
-                })
+                lines.push(UnreadableFlow {
+                    file: "META".to_owned(),
+                    reason: META_UNREADABLE.to_owned(),
+                });
+                Ok((FlowsKept::Meta, None))
             }
             Err(e) => Err(e),
         }
     }
 
-    /// One flow, as its file holds it.
+    /// One flow, as its file holds it: META's, else the runtime folder's.
     ///
     /// # Errors
     ///
-    /// `FlowNotFound`; `Git` when META cannot be read.
+    /// `FlowNotFound`; `Git` when META cannot be read; `Io`.
     pub async fn get(&self, id: &FlowId) -> Result<FlowRecord, FlowsError> {
         let programs = self.parts.programs.programs().await;
-        let Some(repo) = self.meta().await? else {
+        if let Some(repo) = self.meta().await? {
+            let git = MetaGit::open(&repo.path).await;
+            let read = meta::read(&git, default_of(&repo), Some(id)).await?;
+            if let Some(version) = read.version_of(&git, id).await? {
+                let FileAt::Blob { object, .. } = &version.file else {
+                    return Err(FlowsError::FlowNotFound(id.to_string()));
+                };
+                let bytes = git.read_blob(object, id::MAX_FILE_BYTES).await?;
+                return match assess(id, &bytes, &programs) {
+                    Ok(assessed) => Ok(record(version, assessed)),
+                    Err(_) => Err(FlowsError::FlowNotFound(id.to_string())),
+                };
+            }
+        }
+        let folder = self.folder();
+        let Some(RuntimeFile {
+            name,
+            read: Ok(bytes),
+        }) = folder.read(id).await?
+        else {
             return Err(FlowsError::FlowNotFound(id.to_string()));
         };
-        let git = MetaGit::open(&repo.path).await;
-        let read = meta::read(&git, default_of(&repo), Some(id)).await?;
-        let version = read.version_of(&git, id).await?;
-        let Some((version, assessed)) = read_one(&git, id, version, &programs).await? else {
-            return Err(FlowsError::FlowNotFound(id.to_string()));
+        let file = RuntimeFile {
+            name,
+            read: Ok(bytes.clone()),
         };
-        Ok(record(version, assessed))
+        match assess(id, &bytes, &programs) {
+            Ok(assessed) => Ok(record(runtime_version(&file, &bytes), assessed)),
+            Err(_) => Err(FlowsError::FlowNotFound(id.to_string())),
+        }
     }
 
     /// Fetches META's `origin`, then lists.
@@ -328,38 +403,112 @@ fn default_of(repo: &Repo) -> &str {
     repo.default_branch().unwrap_or_default()
 }
 
-/// The list as META holds it.
-async fn list_meta(repo: &Repo, programs: &Programs) -> Result<FlowList, FlowsError> {
-    let git = MetaGit::open(&repo.path).await;
-    let read = meta::read(&git, default_of(repo), None).await?;
-    let (versions, mut lines) = read.versions(&git).await?;
-    let mut shown = Vec::new();
-    for (id, version) in versions {
-        match version.file {
+/// What a list shows for one id: META's version, or the runtime folder's
+/// file.
+enum Shown {
+    Meta(Version),
+    Runtime(RuntimeFile),
+}
+
+/// META's versions of every flow, and the lines its branches and folder
+/// give.
+async fn meta_versions(
+    git: &MetaGit,
+    repo: &Repo,
+) -> Result<(BTreeMap<String, Version>, Vec<UnreadableFlow>), FlowsError> {
+    let read = meta::read(git, default_of(repo), None).await?;
+    read.versions(git).await
+}
+
+/// A runtime folder file's version.
+fn runtime_version(file: &RuntimeFile, bytes: &[u8]) -> Version {
+    Version {
+        place: FlowPlace::Runtime,
+        branch: None,
+        revision: runtime_revision(bytes),
+        file: FileAt::Deleted,
+        line: file.line(),
+    }
+}
+
+/// What shows for each id: META's version, else the runtime folder's file
+/// (a copy META also holds is a line). Files and versions that are not
+/// flows are lines.
+fn shown_of(
+    meta: Option<&BTreeMap<String, Version>>,
+    files: Vec<RuntimeFile>,
+    lines: &mut Vec<UnreadableFlow>,
+) -> Result<BTreeMap<FlowId, Shown>, FlowsError> {
+    let mut shown = BTreeMap::new();
+    for (id, version) in meta.into_iter().flatten() {
+        match &version.file {
             FileAt::Bad(reason) => lines.push(UnreadableFlow {
-                file: version.line,
-                reason: reason.to_owned(),
+                file: version.line.clone(),
+                reason: (*reason).to_owned(),
             }),
-            _ => shown.push((FlowId::parse(&id)?, version)),
+            _ => {
+                shown.insert(FlowId::parse(id)?, Shown::Meta(version.clone()));
+            }
         }
     }
-    let left_out = shown.len().saturating_sub(id::MAX_FLOWS);
-    shown.truncate(id::MAX_FLOWS);
+    for file in files {
+        let (Some(id), Ok(_)) = (file.id(), &file.read) else {
+            if let Err(reason) = &file.read {
+                lines.push(UnreadableFlow {
+                    file: file.line(),
+                    reason: (*reason).to_owned(),
+                });
+            }
+            continue;
+        };
+        if meta.is_some_and(|versions| versions.contains_key(id.as_str())) {
+            lines.push(UnreadableFlow {
+                file: file.line(),
+                reason: KEPT_IN_META_TOO.to_owned(),
+            });
+        } else {
+            shown.insert(id, Shown::Runtime(file));
+        }
+    }
+    Ok(shown)
+}
+
+/// Each shown flow read and assessed, META's blobs with one read; one that
+/// is not a flow after all is a line.
+async fn summaries(
+    git: Option<&MetaGit>,
+    shown: Vec<(FlowId, Shown)>,
+    programs: &Programs,
+    lines: &mut Vec<UnreadableFlow>,
+) -> Result<Vec<FlowSummary>, FlowsError> {
     let blobs: Vec<(String, u64)> = shown
         .iter()
-        .filter_map(|(_, version)| match &version.file {
-            FileAt::Blob { object, size } => Some((object.clone(), *size)),
+        .filter_map(|(_, shown)| match shown {
+            Shown::Meta(Version {
+                file: FileAt::Blob { object, size },
+                ..
+            }) => Some((object.clone(), *size)),
             _ => None,
         })
         .collect();
-    let mut bytes = git.read_blobs(&blobs).await?.into_iter();
+    let mut bytes = match git {
+        Some(git) => git.read_blobs(&blobs).await?,
+        None => Vec::new(),
+    }
+    .into_iter();
     let mut flows = Vec::new();
-    for (id, version) in shown {
-        if version.file == FileAt::Deleted {
-            flows.push(deleted(&id, version));
-            continue;
-        }
-        let read = bytes.next().unwrap_or_default();
+    for (id, shown) in shown {
+        let (version, read) = match shown {
+            Shown::Meta(version) if version.file == FileAt::Deleted => {
+                flows.push(deleted(&id, version));
+                continue;
+            }
+            Shown::Meta(version) => (version, bytes.next().unwrap_or_default()),
+            Shown::Runtime(file) => {
+                let read = file.read.clone().unwrap_or_default();
+                (runtime_version(&file, &read), read)
+            }
+        };
         match assess(&id, &read, programs) {
             Ok(assessed) => flows.push(summary(&id, version, &assessed)),
             Err(reason) => lines.push(UnreadableFlow {
@@ -368,33 +517,7 @@ async fn list_meta(repo: &Repo, programs: &Programs) -> Result<FlowList, FlowsEr
             }),
         }
     }
-    lines.sort_by(|a, b| a.file.as_bytes().cmp(b.file.as_bytes()));
-    Ok(FlowList {
-        flows,
-        left_out: u32::try_from(left_out).unwrap_or(u32::MAX),
-        unreadable: lines,
-        kept: FlowsKept::Meta,
-    })
-}
-
-/// `version` of `id` read and assessed; `None` when it is not a flow (no
-/// file, a deleted one, or one that cannot be read as a flow).
-async fn read_one(
-    git: &MetaGit,
-    id: &FlowId,
-    version: Option<Version>,
-    programs: &Programs,
-) -> Result<Option<(Version, Assessed)>, FlowsError> {
-    let Some(version) = version else {
-        return Ok(None);
-    };
-    let FileAt::Blob { object, .. } = &version.file else {
-        return Ok(None);
-    };
-    let bytes = git.read_blob(object, id::MAX_FILE_BYTES).await?;
-    Ok(assess(id, &bytes, programs)
-        .ok()
-        .map(|assessed| (version, assessed)))
+    Ok(flows)
 }
 
 fn summary(id: &FlowId, version: Version, assessed: &Assessed) -> FlowSummary {
