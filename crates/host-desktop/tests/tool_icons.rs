@@ -269,8 +269,12 @@ fn rust_sources(dir: &Path, found: &mut Vec<PathBuf>) {
 fn crate_sources(dir: &Path, depth: usize) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
+        .unwrap_or_else(|e| panic!("{} is not readable: {e}", dir.display()))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|e| panic!("an entry of {} is not readable: {e}", dir.display()))
+                .path()
+        })
         .filter(|path| path.is_dir())
         .collect();
     entries.sort();
