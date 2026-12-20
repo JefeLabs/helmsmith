@@ -65,7 +65,7 @@ use helmsmith_repositories_service::rows::repos::RepoRows;
 /// # Errors
 ///
 /// [`StoreError`] when the stored setting cannot be read.
-pub(crate) async fn meta_repo(store: &Store, repos: &[Repo]) -> Result<Option<RepoId>, StoreError> {
+pub async fn meta_repo(store: &Store, repos: &[Repo]) -> Result<Option<RepoId>, StoreError> {
     let stored: Option<FeedbackSettings> = store.get_setting(FEEDBACK_KEY).await?;
     Ok(effective_meta_repo(
         stored.and_then(|s| s.meta_repo_id),

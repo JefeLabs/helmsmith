@@ -350,6 +350,7 @@ async fn fixture_with_harness(make: fn() -> Vec<LoadedPlugin>, harness: FakeHarn
         programs: None,
         sign_ins: None,
         monitors: None,
+        flows: None,
         tasks,
         token: Arc::from(TOKEN),
         instance_id: Arc::from("0123456789abcdef"),

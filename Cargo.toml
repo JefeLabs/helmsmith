@@ -27,6 +27,7 @@ members = [
     "crates/daemons/runtime",
     "crates/features/agents/service",
     "crates/features/feedback/service",
+    "crates/features/flows/service",
     "crates/features/intents/service",
     "crates/features/isolation/service",
     "crates/features/limits/service",
@@ -172,6 +173,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 
 # shared
 helmsmith-contracts = { path = "crates/contracts/providers" }
+helmsmith-flow-spec = { path = "crates/contracts/flow-spec" }
 helmsmith-kernel = { path = "crates/kernel" }
 helmsmith-plugin-fixture = { path = "plugins/fixture" }
 helmsmith-plugin-github = { path = "plugins/github" }
@@ -188,6 +190,7 @@ helmsmith-agents-service = { path = "crates/features/agents/service" }
 helmsmith-agent-claude = { path = "crates/providers/agent/claude" }
 helmsmith-agent-run = { path = "crates/providers/agent/run" }
 helmsmith-feedback-service = { path = "crates/features/feedback/service" }
+helmsmith-flows-service = { path = "crates/features/flows/service" }
 helmsmith-intents-service = { path = "crates/features/intents/service" }
 helmsmith-isolation-docker-sandboxes = { path = "crates/providers/isolation/docker-sandboxes" }
 helmsmith-isolation-service = { path = "crates/features/isolation/service" }

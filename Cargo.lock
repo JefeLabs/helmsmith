@@ -4330,6 +4330,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-flows-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "helmsmith-feedback-service",
+ "helmsmith-flow-spec",
+ "helmsmith-kernel",
+ "helmsmith-protocol",
+ "helmsmith-repositories-service",
+ "helmsmith-test-support",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "helmsmith-intents-service"
 version = "0.1.0"
 dependencies = [
@@ -4780,6 +4802,8 @@ dependencies = [
  "helmsmith-client",
  "helmsmith-contracts",
  "helmsmith-feedback-service",
+ "helmsmith-flow-spec",
+ "helmsmith-flows-service",
  "helmsmith-intents-service",
  "helmsmith-isolation-docker-sandboxes",
  "helmsmith-isolation-service",

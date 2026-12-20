@@ -39,6 +39,8 @@ use helmsmith_runtime::engine::lookup::{engine_dirs, EngineLookup, DOCKER, DOCKE
 use helmsmith_runtime::engine::{sweep_at_start, ContainerEngine, NO_ENGINE_LOOKUP};
 use helmsmith_runtime::events::{DeltaHub, EventBus};
 use helmsmith_runtime::feedback::FeedbackService;
+use helmsmith_runtime::flow_programs::ServicePrograms;
+use helmsmith_runtime::flows::{FlowsParts, FlowsService};
 use helmsmith_runtime::git;
 use helmsmith_runtime::intents::rows::intents::repository_users;
 use helmsmith_runtime::intents::{IntentService, IntentServiceConfig};
@@ -586,6 +588,16 @@ async fn run(
     // Uploads and worktrees of submissions a previous daemon did not finish.
     // Only one daemon runs per home, and none is served yet.
     feedback.remove_leftovers().await;
+    let flows = FlowsService::new(FlowsParts {
+        store: store.clone(),
+        paths: paths.clone(),
+        bus: bus.clone(),
+        tasks: tasks.clone(),
+        feedback: Some(feedback.clone()),
+        programs: Arc::new(ServicePrograms(Some(program_service.clone()))),
+    });
+    // What a save a previous daemon did not finish left.
+    flows.remove_leftovers().await;
     let state = AppState {
         service: service.clone(),
         intents,
@@ -599,6 +611,7 @@ async fn run(
         programs: Some(program_service),
         sign_ins: Some(sign_ins.clone()),
         monitors: Some(monitors.clone()),
+        flows: Some(flows),
         tasks: tasks.clone(),
         token: Arc::from(token.as_str()),
         instance_id: Arc::from(instance_id.as_str()),

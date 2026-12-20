@@ -33,6 +33,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use crate::agents::rows::agents::isolation_agents;
 use crate::events::{BusError, DeltaHub, EventBus, Subscription};
 use crate::feedback::FeedbackService;
+use crate::flows::FlowsService;
 use crate::git;
 use crate::intents::rows::intents::agent_intents;
 use crate::intents::IntentService;
@@ -67,6 +68,8 @@ pub struct AppState {
     /// The monitors; routes answer `503 monitors_unavailable` where it is
     /// `None`.
     pub monitors: Option<MonitorService>,
+    /// The flows; routes answer `503 flows_unavailable` where it is `None`.
+    pub flows: Option<FlowsService>,
     pub tasks: TaskScope,
     pub token: Arc<str>,
     /// Identifies this daemon process; see `lifecycle::generate_instance_id`.

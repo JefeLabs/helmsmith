@@ -1,0 +1,109 @@
+//! The flows a runtime keeps: their list, one flow's record, and the
+//! problems and reasons a flow is shown with. A flow itself is opaque JSON
+//! on the wire: flow-spec's own file, never re-shaped here.
+
+use serde::{Deserialize, Serialize};
+
+/// Where a flow's shown version was read from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FlowPlace {
+    /// META's default branch, as this computer has it.
+    Main,
+    /// `origin`'s default branch, fetched, a fast-forward of the local one.
+    MainFetched,
+    /// The flow's own branch `flows/<id>`, not merged yet.
+    Branch,
+    /// The runtime's own folder, outside any repository.
+    Runtime,
+}
+
+/// Where new flows are kept on this runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FlowsKept {
+    /// In META's `flows/` folder.
+    Meta,
+    /// In the runtime's own folder: there is no META.
+    Runtime,
+}
+
+/// One flow in the list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FlowSummary {
+    pub id: String,
+    pub description: Option<String>,
+    #[serde(rename = "where")]
+    pub place: FlowPlace,
+    /// `flows/<id>` while the flow is shown from its own branch.
+    pub branch: Option<String>,
+    /// The commit the flow was read from, or `runtime:` and a digest of a
+    /// file in the runtime's folder.
+    pub revision: String,
+    pub valid: bool,
+    /// The first problem's sentence, when it is not valid.
+    pub problem: Option<String>,
+    /// How many reasons it has not to run on this runtime.
+    pub not_run: u32,
+    /// Its branch removes it, and that is not merged yet.
+    pub deleted: bool,
+    /// This build does not understand part of it, so it is shown and never
+    /// changed.
+    pub read_only: bool,
+}
+
+/// A file or branch that could not be read as a flow, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct UnreadableFlow {
+    pub file: String,
+    pub reason: String,
+}
+
+/// `GET /v1/flows`: the flows, by id, at most 200 of them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FlowList {
+    pub flows: Vec<FlowSummary>,
+    /// How many more flows there are than were read.
+    pub left_out: u32,
+    pub unreadable: Vec<UnreadableFlow>,
+    pub kept: FlowsKept,
+}
+
+/// The first problem found in a flow: its place (`flows[0].nodes[1]`) and
+/// its sentence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FlowProblem {
+    pub path: String,
+    pub message: String,
+}
+
+/// One reason a flow will not run on this runtime: its id
+/// (`agent-program-missing`, …), the step it belongs to (none for the flow
+/// itself) and its sentence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FlowNotRun {
+    pub id: String,
+    pub step: Option<String>,
+    pub message: String,
+}
+
+/// `GET /v1/flows/{id}`: one flow, as its file holds it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FlowRecord {
+    pub flow: serde_json::Value,
+    #[serde(rename = "where")]
+    pub place: FlowPlace,
+    pub branch: Option<String>,
+    pub revision: String,
+    pub problem: Option<FlowProblem>,
+    pub not_run: Vec<FlowNotRun>,
+    pub read_only: bool,
+}

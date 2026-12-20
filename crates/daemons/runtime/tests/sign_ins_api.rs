@@ -442,6 +442,7 @@ impl Fx {
             programs: None,
             sign_ins: Some(sign_ins),
             monitors: None,
+            flows: None,
             tasks,
             token: Arc::from(TOKEN),
             instance_id: Arc::from("0123456789abcdef"),
