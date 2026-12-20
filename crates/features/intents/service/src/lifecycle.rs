@@ -192,6 +192,8 @@ impl IntentService {
             base_branch,
             origin,
             program,
+            flow_run_id: None,
+            parent_intent_id: None,
         };
         let first = IntentVersion {
             intent_id: id,

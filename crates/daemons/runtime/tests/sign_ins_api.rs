@@ -1103,6 +1103,8 @@ fn a_complete_intent(repo: RepoId, slug: &str) -> helmsmith_protocol::intent::In
         base_branch: None,
         origin: None,
         program: None,
+        flow_run_id: None,
+        parent_intent_id: None,
     }
 }
 

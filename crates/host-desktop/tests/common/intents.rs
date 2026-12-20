@@ -191,6 +191,8 @@ pub fn intent(slug: &str, state: IntentState, phase: Phase) -> Intent {
         base_branch: None,
         origin: None,
         program: None,
+        flow_run_id: None,
+        parent_intent_id: None,
     }
 }
 

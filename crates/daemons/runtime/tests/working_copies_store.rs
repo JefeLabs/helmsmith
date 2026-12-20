@@ -77,6 +77,8 @@ fn intent_of(repo_id: RepoId) -> Intent {
         base_branch: None,
         origin: None,
         program: None,
+        flow_run_id: None,
+        parent_intent_id: None,
     }
 }
 

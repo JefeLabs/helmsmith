@@ -516,6 +516,8 @@ pub async fn intent_on(
         base_branch: base_branch.map(Into::into),
         origin,
         program: None,
+        flow_run_id: None,
+        parent_intent_id: None,
     };
     let version = IntentVersion {
         intent_id: intent.id,

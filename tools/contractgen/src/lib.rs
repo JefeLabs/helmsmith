@@ -28,6 +28,7 @@ use helmsmith_protocol::flow::{
     DeleteFlowRequest, FlowErrorBody, FlowList, FlowPullRequest, FlowPullRequestAnswer, FlowRecord,
     SaveFlowRequest,
 };
+use helmsmith_protocol::flow_run::{FlowRun, FlowRunList};
 use helmsmith_protocol::hosts::{
     ClosesIssue, OpenPullRequest, PullRequestDraft, RepoHost, RepoHostState,
 };
@@ -247,6 +248,8 @@ macro_rules! wire_types {
             FlowPullRequest,
             FlowPullRequestAnswer,
             FlowRecord,
+            FlowRun,
+            FlowRunList,
             FolderEntry,
             FolderListing,
             Health,

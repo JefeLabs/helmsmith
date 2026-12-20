@@ -14,6 +14,7 @@ pub mod id;
 mod meta;
 mod plumbing;
 mod pull_request;
+pub mod rows;
 mod runtime_folder;
 mod save;
 

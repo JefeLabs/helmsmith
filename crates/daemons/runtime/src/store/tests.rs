@@ -1673,3 +1673,120 @@ mod agents {
         );
     }
 }
+
+#[tokio::test]
+async fn an_intent_s_run_and_parent_read_back() {
+    use helmsmith_protocol::ids::{FlowRunId, IntentId};
+    use helmsmith_protocol::intent::{FlowStepOrigin, IntentOrigin};
+    use sqlx::Row;
+
+    let (store, raw, _dir) = store_and_raw_pool().await;
+    let r = repo("/path/to/shop-web");
+    store.insert_repo(&r).await.unwrap();
+    let parent = intent(r.id, "parent");
+    store
+        .insert_intent(&parent, &version(&parent, 1))
+        .await
+        .unwrap();
+    let run_id = FlowRunId::new();
+    let step = Intent {
+        flow_run_id: Some(run_id),
+        parent_intent_id: Some(parent.id),
+        origin: Some(IntentOrigin::FlowStep(FlowStepOrigin {
+            run_id,
+            node_id: "a".into(),
+        })),
+        ..intent(r.id, "step")
+    };
+    store
+        .insert_intent(&step, &version(&step, 1))
+        .await
+        .unwrap();
+    assert_eq!(store.get_intent(step.id).await.unwrap(), Some(step.clone()));
+    let column = |id: IntentId| {
+        let raw = raw.clone();
+        async move {
+            sqlx::query(
+                "SELECT flow_run_id, parent_intent_id, flow_step_id FROM intents WHERE id = ?",
+            )
+            .bind(id.to_string())
+            .fetch_one(&raw)
+            .await
+            .unwrap()
+        }
+    };
+    let row = column(step.id).await;
+    assert_eq!(
+        (
+            row.get::<Option<String>, _>("flow_run_id"),
+            row.get::<Option<String>, _>("parent_intent_id"),
+            row.get::<Option<String>, _>("flow_step_id")
+        ),
+        (
+            Some(run_id.to_string()),
+            Some(parent.id.to_string()),
+            Some("a".to_owned())
+        )
+    );
+    // A save writes them too.
+    let mut moved = step.clone();
+    moved.flow_run_id = None;
+    moved.origin = None;
+    store.save_intent(&moved).await.unwrap();
+    let row = column(step.id).await;
+    assert_eq!(row.get::<Option<String>, _>("flow_run_id"), None);
+}
+
+#[tokio::test]
+async fn an_intent_made_before_reads_no_run() {
+    let (store, raw, _dir) = store_and_raw_pool().await;
+    let r = repo("/path/to/shop-web");
+    store.insert_repo(&r).await.unwrap();
+    let before = intent(r.id, "before");
+    insert_intent_as_before(&raw, &before).await;
+    let read = store.get_intent(before.id).await.unwrap().unwrap();
+    assert_eq!((read.flow_run_id, read.parent_intent_id), (None, None));
+    let plain = intent(r.id, "plain");
+    store
+        .insert_intent(&plain, &version(&plain, 1))
+        .await
+        .unwrap();
+    let read = store.get_intent(plain.id).await.unwrap().unwrap();
+    assert_eq!((read.flow_run_id, read.parent_intent_id), (None, None));
+}
+
+#[tokio::test]
+async fn save_intent_with_version_in_writes_in_the_callers_transaction() {
+    use crate::intents::rows::intents::save_intent_with_version_in;
+
+    let store = Store::open_in_memory().await.unwrap();
+    let r = repo("/path/to/shop-web");
+    store.insert_repo(&r).await.unwrap();
+    let first = intent(r.id, "sent");
+    store
+        .insert_intent(&first, &version(&first, 1))
+        .await
+        .unwrap();
+    let mut sent = first.clone();
+    sent.state = IntentState::Sent;
+    {
+        let mut tx = store.begin_write().await.unwrap();
+        save_intent_with_version_in(&mut tx, &sent, &version(&sent, 2))
+            .await
+            .unwrap();
+        tx.rollback().await.unwrap();
+    }
+    assert_eq!(
+        store.get_intent(first.id).await.unwrap(),
+        Some(first.clone())
+    );
+    assert_eq!(store.list_versions(first.id).await.unwrap().len(), 1);
+    let mut tx = store.begin_write().await.unwrap();
+    let number = save_intent_with_version_in(&mut tx, &sent, &version(&sent, 2))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(number, 2);
+    assert_eq!(store.get_intent(first.id).await.unwrap(), Some(sent));
+    assert_eq!(store.list_versions(first.id).await.unwrap().len(), 2);
+}

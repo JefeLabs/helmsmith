@@ -140,6 +140,8 @@ fn make_intent(repo_id: RepoId, slug: &str, updated_at: DateTime<Utc>) -> Intent
         base_branch: None,
         origin: None,
         program: None,
+        flow_run_id: None,
+        parent_intent_id: None,
     }
 }
 

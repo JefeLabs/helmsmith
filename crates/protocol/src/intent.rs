@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::agent::{AgentProgram, Effort, Isolation};
 use crate::feedback::FeedbackOrigin;
-use crate::ids::{AgentId, IntentId, ItemId, OperationCallId, QuestionId, RepoId};
+use crate::ids::{AgentId, FlowRunId, IntentId, ItemId, OperationCallId, QuestionId, RepoId};
 use crate::limits::Limits;
 use crate::plugin::RecordRef;
 use crate::text::line;
@@ -269,10 +269,17 @@ pub struct Intent {
     /// None: the default program of the daemon that starts it, read when its agent is made.
     #[serde(default)]
     pub program: Option<AgentProgram>,
+    /// The run this intent was sent with; none for an intent sent to one agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow_run_id: Option<FlowRunId>,
+    /// The intent whose run made this one (a step intent's); none for any other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_intent_id: Option<IntentId>,
 }
 
 /// What an intent was made from. Wire: `{"feedback": {…}}`,
-/// `{"record": {"plugin_id", "resource", "id"}}` or `{"operation": {…}}`.
+/// `{"record": {"plugin_id", "resource", "id"}}`, `{"operation": {…}}` or
+/// `{"flow_step": {"run_id", "node_id"}}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -284,6 +291,17 @@ pub enum IntentOrigin {
     Record(RecordRef),
     /// A prompt-based operation's call.
     Operation(OperationCallOrigin),
+    /// A step of a flow run.
+    FlowStep(FlowStepOrigin),
+}
+
+/// The step of a flow run that made an intent: the run, and the step's id in
+/// its flow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FlowStepOrigin {
+    pub run_id: FlowRunId,
+    pub node_id: String,
 }
 
 /// The call of a prompt-based operation that made an intent: which operation, which
@@ -320,7 +338,9 @@ impl Intent {
     pub fn feedback_origin(&self) -> Option<&FeedbackOrigin> {
         match self.origin.as_ref()? {
             IntentOrigin::Feedback(origin) => Some(origin),
-            IntentOrigin::Record(_) | IntentOrigin::Operation(_) => None,
+            IntentOrigin::Record(_) | IntentOrigin::Operation(_) | IntentOrigin::FlowStep(_) => {
+                None
+            }
         }
     }
 
@@ -328,7 +348,9 @@ impl Intent {
     pub fn feedback_origin_mut(&mut self) -> Option<&mut FeedbackOrigin> {
         match self.origin.as_mut()? {
             IntentOrigin::Feedback(origin) => Some(origin),
-            IntentOrigin::Record(_) | IntentOrigin::Operation(_) => None,
+            IntentOrigin::Record(_) | IntentOrigin::Operation(_) | IntentOrigin::FlowStep(_) => {
+                None
+            }
         }
     }
 
@@ -337,7 +359,9 @@ impl Intent {
     pub fn record_origin(&self) -> Option<&RecordRef> {
         match self.origin.as_ref()? {
             IntentOrigin::Record(record) => Some(record),
-            IntentOrigin::Feedback(_) | IntentOrigin::Operation(_) => None,
+            IntentOrigin::Feedback(_) | IntentOrigin::Operation(_) | IntentOrigin::FlowStep(_) => {
+                None
+            }
         }
     }
 
@@ -346,7 +370,18 @@ impl Intent {
     pub fn operation_origin(&self) -> Option<&OperationCallOrigin> {
         match self.origin.as_ref()? {
             IntentOrigin::Operation(call) => Some(call),
-            IntentOrigin::Feedback(_) | IntentOrigin::Record(_) => None,
+            IntentOrigin::Feedback(_) | IntentOrigin::Record(_) | IntentOrigin::FlowStep(_) => None,
+        }
+    }
+
+    /// The flow run's step this intent was made for; `None` for any other
+    /// intent.
+    pub fn flow_step_origin(&self) -> Option<&FlowStepOrigin> {
+        match self.origin.as_ref()? {
+            IntentOrigin::FlowStep(step) => Some(step),
+            IntentOrigin::Feedback(_) | IntentOrigin::Record(_) | IntentOrigin::Operation(_) => {
+                None
+            }
         }
     }
 
@@ -738,7 +773,7 @@ pub struct CopyLine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::{AgentId, IntentId, ItemId, QuestionId, RepoId};
+    use crate::ids::{AgentId, FlowRunId, IntentId, ItemId, QuestionId, RepoId};
 
     fn item(status: ItemStatus) -> Item {
         Item {
@@ -801,12 +836,65 @@ mod tests {
             base_branch: None,
             origin: None,
             program: None,
+            flow_run_id: None,
+            parent_intent_id: None,
         }
     }
 
     /// An intent in review with the module's plain content.
     fn sample_intent() -> Intent {
         intent(Phase::Review, content())
+    }
+
+    #[test]
+    fn a_flow_step_origin_has_its_wire_shape() {
+        use serde_json::json;
+
+        let run_id = FlowRunId::new();
+        let mut step = sample_intent();
+        step.origin = Some(IntentOrigin::FlowStep(FlowStepOrigin {
+            run_id,
+            node_id: "a".into(),
+        }));
+        assert_eq!(
+            serde_json::to_value(&step).unwrap()["origin"],
+            json!({"flow_step": {"run_id": run_id.to_string(), "node_id": "a"}})
+        );
+        assert_eq!(
+            (
+                step.feedback_origin(),
+                step.record_origin(),
+                step.operation_origin()
+            ),
+            (None, None, None)
+        );
+        assert_eq!(
+            step.flow_step_origin()
+                .map(|o| (o.run_id, o.node_id.as_str())),
+            Some((run_id, "a"))
+        );
+        assert!(!step.from_outside_records());
+        let back: Intent = serde_json::from_value(serde_json::to_value(&step).unwrap()).unwrap();
+        assert_eq!(back, step);
+    }
+
+    #[test]
+    fn an_intent_without_the_run_s_members_reads_as_before() {
+        let mut written = serde_json::to_value(sample_intent()).unwrap();
+        let members = written.as_object_mut().unwrap();
+        assert!(!members.contains_key("flow_run_id") && !members.contains_key("parent_intent_id"));
+        members.remove("flow_run_id");
+        let read: Intent = serde_json::from_value(written).unwrap();
+        assert_eq!((read.flow_run_id, read.parent_intent_id), (None, None));
+        let again = serde_json::to_value(&read).unwrap();
+        assert!(again.get("flow_run_id").is_none() && again.get("parent_intent_id").is_none());
+
+        let mut with_run = sample_intent();
+        with_run.flow_run_id = Some(FlowRunId::new());
+        with_run.parent_intent_id = Some(IntentId::new());
+        let back: Intent =
+            serde_json::from_value(serde_json::to_value(&with_run).unwrap()).unwrap();
+        assert_eq!(back, with_run);
     }
 
     #[test]

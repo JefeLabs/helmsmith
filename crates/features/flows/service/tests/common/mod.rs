@@ -21,6 +21,11 @@ use helmsmith_repositories_service::rows::repos::RepoRows;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
+pub mod runs;
+// Not every test binary uses the runs' helpers.
+#[allow(unused_imports)]
+pub use runs::*;
+
 /// What a helper outside a test takes for granted: it panics with what went
 /// wrong.
 pub trait Must<T> {

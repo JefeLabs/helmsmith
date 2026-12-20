@@ -98,6 +98,10 @@ id_type!(
     /// Identifies one call of a prompt-based operation.
     OperationCallId
 );
+id_type!(
+    /// Identifies a flow run.
+    FlowRunId
+);
 
 #[cfg(test)]
 mod tests {
