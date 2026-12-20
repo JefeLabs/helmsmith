@@ -440,11 +440,11 @@ fn this_repository_runs_every_always_test() {
             ),
             target("helmsmith-server", "vocabulary", &[]),
             target(
-                "helmsmith-app",
+                "helmsmith-desktop-app",
                 "notifier",
                 &["no_notifier_is_the_default_and_the_platform_one_is_built_in_one_place"]
             ),
-            target("helmsmith-app", "vocabulary", &[]),
+            target("helmsmith-desktop-app", "vocabulary", &[]),
         ]
     );
 }
@@ -738,16 +738,11 @@ fn literal_reads(
 /// String literals that name a path outside their crate but are not reads,
 /// as `(file, literal, why)`: only that file's literal is let off, so the
 /// same text in another file is checked. Each is reviewed.
-const NOT_READS: [(&str, &str, &str); 12] = [
+const NOT_READS: [(&str, &str, &str); 11] = [
     (
         "crates/host-desktop/tests/agent_tools.rs",
         "README.md",
         "a file name in an agent-tools test's sample folder",
-    ),
-    (
-        "crates/app/tests/vocabulary.rs",
-        "crates/host-desktop/src",
-        "read by the app's vocabulary test, which every check runs (always)",
     ),
     (
         "crates/protocol/src/feedback.rs",
