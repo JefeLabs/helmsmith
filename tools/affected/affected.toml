@@ -46,7 +46,7 @@ extra-edges = [
 
     # daemon track
     # The tests that start the built daemon (`daemon_bin()`).
-    ["helmsmith-runtime", "helmsmith-app"],
+    ["helmsmith-runtime", "helmsmith-desktop-app"],
     ["helmsmith-runtime", "helmsmith-client"],
     ["helmsmith-runtime", "helmsmith-server"],
 
@@ -62,7 +62,7 @@ extra-edges = [
 "crates/**/Cargo.toml" = ["contractgen"]
 "design/generated/**" = ["themegen"]
 "design/tokens/**" = ["helmsmith-protocol", "helmsmith-theme", "themegen"]
-"docs/*.md" = ["helmsmith-app"]
+"docs/*.md" = ["helmsmith-desktop-app"]
 "docs/plugins.md" = ["helmsmith-plugin-protocol", "helmsmith-plugins-model"]
 "plugins/**/*.rs" = ["contractgen"]
 "plugins/**/*.svg" = ["helmsmith-plugin-host"]
@@ -75,8 +75,8 @@ extra-edges = [
 # daemon track
 "crates/plugin-host/src/commands.rs" = ["helmsmith-runtime-ssh"]
 "crates/server/src/api/**" = ["contractgen"]
-"crates/server/src/plugins/embedded/*.toml" = ["helmsmith-app", "helmsmith-plugin-protocol", "helmsmith-server"]
-"crates/server/tests/bin/**" = ["helmsmith-app", "helmsmith-client", "helmsmith-test-support"]
+"crates/server/src/plugins/embedded/*.toml" = ["helmsmith-desktop-app", "helmsmith-plugin-protocol", "helmsmith-server"]
+"crates/server/tests/bin/**" = ["helmsmith-client", "helmsmith-desktop-app", "helmsmith-test-support"]
 "crates/server/tests/fixtures/**" = ["helmsmith-client", "helmsmith-protocol", "helmsmith-test-support"]
 
 # desktop track
@@ -139,12 +139,12 @@ test = "vocabulary"
 # desktop track
 # Only the test that reads every crate's sources.
 [[always]]
-package = "helmsmith-app"
+package = "helmsmith-desktop-app"
 test = "notifier"
 filters = ["no_notifier_is_the_default_and_the_platform_one_is_built_in_one_place"]
 
 [[always]]
-package = "helmsmith-app"
+package = "helmsmith-desktop-app"
 test = "vocabulary"
 
 # desktop track

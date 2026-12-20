@@ -1,6 +1,6 @@
 //! The whole-app tests of the desktop side's host code name no provider: a
 //! provider's work lives in its plugin. The app's own files are checked by
-//! `crates/app/tests/no_provider_names.rs`.
+//! `host_code_names_no_provider.rs`, beside it.
 
 /// The files this test reads, from the repository's folder.
 const FILES: &[&str] = &[
