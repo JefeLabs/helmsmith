@@ -8,10 +8,14 @@
 //! `$.review == $.review` holds, as in JavaScript, while two literals or
 //! two constructor results are never `==`.
 //!
-//! Three differences from flow-spec, none of them a looser answer:
+//! Three differences from flow-spec:
 //! - **Prototype names.** A path step reads an object's own keys only, so
 //!   `$.review.constructor` or `$.x.toString` is undefined. In
-//!   JavaScript they are functions, which are truthy.
+//!   JavaScript they are functions, which are truthy. The answer is a
+//!   different one, neither stricter nor looser: `not($.x.constructor)`
+//!   is true here and false in flow-spec, and `exists($.x.toString)` is
+//!   false here and true in flow-spec. (An output schema naming such a
+//!   name is refused at load instead: see [`crate::schema`].)
 //! - **`.` in a regular expression** matches one character, where
 //!   JavaScript without the `u` flag matches one UTF-16 unit. They differ
 //!   only on a character beyond the Basic Multilingual Plane, such as an

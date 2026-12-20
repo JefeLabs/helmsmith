@@ -7,10 +7,19 @@
 //! `integer` is a number with no fraction (`2.0` is one) and equality
 //! compares numbers by value.
 //!
-//! One difference from flow-spec, stricter: `required` and
-//! `additionalProperties: false` look at an object's own keys only.
-//! flow-spec's `in` also sees `Object.prototype`'s names, so for it
-//! `required: ["toString"]` holds of `{}`; here it is a violation.
+//! Two differences from flow-spec, both stricter. flow-spec's `in` also
+//! sees the names every object inherits from `Object.prototype`
+//! (`constructor`, `toString`, `__proto__` and the rest), so for it
+//! `required: ["toString"]` holds of `{}`, and a missing property named
+//! `constructor` is a function.
+//! - **A schema naming one of them** in `properties` or `required`, at
+//!   any depth, is refused at load. flow-spec takes it.
+//! - **`additionalProperties: false`** looks at an object's own keys
+//!   against the declared ones, so an undeclared own `constructor` is a
+//!   violation here and none in flow-spec.
+//!
+//! A `pattern` is compiled by [`crate::js::regexp`], with the differences
+//! its module and [`crate::expression`] name.
 
 use std::fmt;
 
@@ -36,6 +45,28 @@ pub const SUPPORTED_KEYWORDS: [&str; 14] = [
     "maxItems",
     "pattern",
 ];
+
+/// The names every JavaScript object inherits:
+/// `Object.getOwnPropertyNames(Object.prototype)`. flow-spec's `in` finds
+/// them on any object, so a schema naming one is refused.
+const PROTOTYPE_NAMES: [&str; 12] = [
+    "constructor",
+    "__defineGetter__",
+    "__defineSetter__",
+    "hasOwnProperty",
+    "__lookupGetter__",
+    "__lookupSetter__",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toString",
+    "valueOf",
+    "__proto__",
+    "toLocaleString",
+];
+
+const INHERITED: &str =
+    "is a name every JavaScript object inherits (from Object.prototype), which the enforced \
+     subset refuses";
 
 const JSON_TYPES: [&str; 7] = [
     "string", "number", "integer", "boolean", "object", "array", "null",
@@ -138,7 +169,11 @@ pub fn validate_schema_shape(value: &Value, at: &Where) -> Result<(), CatalogErr
                 .error("must be an object of name → schema"));
         };
         for (k, sub) in properties {
-            validate_schema_shape(sub, &at.key("properties").key(k))?;
+            let at = at.key("properties").key(k);
+            if PROTOTYPE_NAMES.contains(&k.as_str()) {
+                return Err(at.error(INHERITED));
+            }
+            validate_schema_shape(sub, &at)?;
         }
     }
     validate_scalars(schema, at)
@@ -154,6 +189,15 @@ fn validate_scalars(schema: &Map<String, Value>, at: &Where) -> Result<(), Catal
             return Err(at
                 .key("required")
                 .error("must be an array of property names"));
+        }
+        let names = required.as_array().into_iter().flatten();
+        for (i, name) in names.filter_map(Value::as_str).enumerate() {
+            if PROTOTYPE_NAMES.contains(&name) {
+                return Err(at
+                    .key("required")
+                    .index(i)
+                    .error(&format!("= \"{name}\" {INHERITED}")));
+            }
         }
     }
     if schema

@@ -49,11 +49,87 @@ fn an_unsupported_keyword_is_named_with_the_subset() {
 
 #[test]
 fn own_keys_only() {
-    // flow-spec's `in` would also see Object.prototype's names.
+    // flow-spec's `in` would also see Object.prototype's names. A schema
+    // naming one is refused at load (below); the check of a value still
+    // reads own keys only, so an undeclared own "constructor" is reported
+    // where flow-spec reports nothing.
     assert_eq!(
         schema_violations(&json!({}), &json!({"required": ["toString"]})),
         ["$.toString: required property is missing"]
     );
+    assert_eq!(
+        schema_violations(
+            &json!({"constructor": 1}),
+            &json!({"additionalProperties": false})
+        ),
+        ["$.constructor: property is not declared in the schema"]
+    );
+}
+
+/// Every name `Object.getOwnPropertyNames(Object.prototype)` lists.
+const PROTOTYPE_NAMES: [&str; 12] = [
+    "constructor",
+    "__defineGetter__",
+    "__defineSetter__",
+    "hasOwnProperty",
+    "__lookupGetter__",
+    "__lookupSetter__",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toString",
+    "valueOf",
+    "__proto__",
+    "toLocaleString",
+];
+
+#[test]
+fn a_schema_naming_a_prototype_name_is_refused_at_load() {
+    // flow-spec's `in` finds these names on every object, so for it a
+    // missing "constructor" is a function and a missing required
+    // "toString" is present: a schema naming one is refused.
+    let at = Where::top("fixture").at("flows[0].output.schema");
+    let inherited = "is a name every JavaScript object inherits (from Object.prototype), \
+                     which the enforced subset refuses";
+    for name in PROTOTYPE_NAMES {
+        for (nest, schema, place) in [
+            (
+                "",
+                json!({"properties": {name: {}}}),
+                format!(".properties.{name}"),
+            ),
+            (
+                "",
+                json!({"required": ["a", name]}),
+                ".required[1]".to_owned(),
+            ),
+            (
+                ".properties.x",
+                json!({"properties": {"x": {"properties": {name: {"type": "string"}}}}}),
+                format!(".properties.x.properties.{name}"),
+            ),
+            (
+                ".items",
+                json!({"items": {"required": [name]}}),
+                ".items.required[0]".to_owned(),
+            ),
+        ] {
+            let e = validate_schema_shape(&schema, &at).unwrap_err();
+            let path = format!("flows[0].output.schema{place}");
+            assert_eq!(e.path, path, "{name} under {nest:?}");
+            let sentence = if place.contains("required") {
+                format!("fixture: {path} = \"{name}\" {inherited}")
+            } else {
+                format!("fixture: {path} {inherited}")
+            };
+            assert_eq!(e.message, sentence, "{name} under {nest:?}");
+        }
+    }
+    // Other names, and a prototype name as a value, are taken.
+    assert!(validate_schema_shape(
+        &json!({"properties": {"Constructor": {"enum": ["toString"]}}, "required": ["proto"]}),
+        &at
+    )
+    .is_ok());
 }
 
 #[test]
