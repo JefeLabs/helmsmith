@@ -27,7 +27,10 @@ async fn no_hook_and_no_filter_runs_on_a_save_a_delete_or_a_read() {
                 .save(&id("a"), changed, Some(&first.revision))
                 .await
                 .unwrap();
-            flows.delete(&id("a"), &second.revision).await.unwrap();
+            flows
+                .delete(&id("a"), Some(&second.revision))
+                .await
+                .unwrap();
             flows.list().await.unwrap();
             flows.get(&id("b")).await.unwrap();
             flows.fetch().await.unwrap();
@@ -61,7 +64,7 @@ async fn a_configured_hook_whose_name_has_a_space_refuses_every_read_and_write()
             let flows = meta.service();
             for e in [
                 flows.save(&id("a"), demo("a"), None).await.unwrap_err(),
-                flows.delete(&id("b"), &main).await.unwrap_err(),
+                flows.delete(&id("b"), Some(&main)).await.unwrap_err(),
                 flows.get(&id("b")).await.unwrap_err(),
                 flows.fetch().await.unwrap_err(),
             ] {

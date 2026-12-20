@@ -49,6 +49,8 @@ A flow file carries no version. A newer Helmsmith may know a field at the flow's
 
 A flow that is not valid for any other reason is not saved over by an ordinary save either: the app asks first, because the saved version is replaced ("The saved version of this flow is not a valid flow, so saving replaces it. Confirm to replace it.").
 
+A file the list names under `unreadable` at a flow's id (not JSON, larger than 512 KB, a link or a submodule entry) has no revision, so it is replaced, or deleted, with no revision at all: the confirmation is the act. A link is replaced or removed itself; what it points to is never touched. A flow the list shows is never deleted without the revision it was read at.
+
 ## Fetch
 
 **Fetch** fetches META's `origin`. It always uses its own refspec, `+refs/heads/*:refs/remotes/origin/*`, and turns off the configured one, so a `remote.origin.fetch` of yours that maps into local branches never moves them. It writes no `FETCH_HEAD` and fetches no submodule. Credentials come from your own setup; nothing is asked for. A failure answers git's first error line, with any user name or password in an address and any path of this computer taken out.
@@ -118,8 +120,8 @@ Once META is named, the flows already kept on the runtime stay listed and are sa
 | `GET /v1/flows` | The list: `flows` (each with `id`, `description`, `where`, `branch`, `revision`, `valid`, `problem`, `not_run`, `deleted`, `read_only`), `left_out`, `unreadable` (`file`, `reason`) and `kept` (`meta` or `runtime`). |
 | `POST /v1/flows/fetch` | Fetches, then answers the list. |
 | `GET /v1/flows/{id}` | The flow as its file holds it (`flow`), with `where`, `branch`, `revision`, `problem`, `not_run` and `read_only`. |
-| `PUT /v1/flows/{id}` | Saves `{"flow": …, "base_revision": <the revision read, or null for a new flow>}`; `"replace": true` replaces a saved version that is not valid. Answers the new record. |
-| `DELETE /v1/flows/{id}` | Deletes `{"base_revision": …}`; answers 204. |
+| `PUT /v1/flows/{id}` | Saves `{"flow": …, "base_revision": <the revision read, or null for a new flow>}`; `"replace": true` replaces a saved version that is not valid, from its revision or from null. Answers the new record. |
+| `DELETE /v1/flows/{id}` | Deletes `{"base_revision": <the revision read, or null for a file named in unreadable>}`; answers 204. |
 | `POST /v1/flows/{id}/pull-request` | `{"public_acknowledged": true}` once the person confirmed; answers `{"url": …}`. |
 
 A refusal answers `{"error": <code>, "message": <sentence>}`, and for `invalid_flow` also `problem` (`path` and `message`). A flow whose id is `fetch` is read, saved and deleted at `/v1/flows/fetch` like any other.

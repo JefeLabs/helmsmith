@@ -171,8 +171,9 @@ impl FlowsService {
     }
 
     /// [`FlowsService::save`] over a flow that is not valid too, as a person
-    /// confirmed: what it held is replaced. A flow this build does not
-    /// understand is still never changed.
+    /// confirmed: what it held is replaced, and `base_revision` may be `None`
+    /// over it (a file that is not a flow at all has no revision). A flow
+    /// this build does not understand is still never changed.
     ///
     /// # Errors
     ///
@@ -224,17 +225,22 @@ impl FlowsService {
     }
 
     /// Deletes the flow `id`, read at `base_revision`: in META, one commit
-    /// on its branch that removes its file.
+    /// on its branch that removes its file. `None` deletes a file that is
+    /// not a flow at all (too large, not JSON, not a file), which has no
+    /// revision; a flow is never deleted without one. A link is removed,
+    /// never followed.
     ///
     /// # Errors
     ///
     /// `FlowNotFound`, `FlowChanged`, `MadeByNewerHelmsmith`, and
     /// [`FlowsService::save`]'s git refusals.
-    pub async fn delete(&self, id: &FlowId, base_revision: &str) -> Result<(), FlowsError> {
-        require_revision(base_revision)?;
+    pub async fn delete(&self, id: &FlowId, base_revision: Option<&str>) -> Result<(), FlowsError> {
+        if let Some(base) = base_revision {
+            require_revision(base)?;
+        }
         let programs = self.parts.programs.programs().await;
         let _writing = self.lock(id).await;
-        let base = Some(base_revision);
+        let base = base_revision;
         match self.meta_for(id).await? {
             Some(repo) => {
                 let (root, default) = (&repo.path, default_of(&repo));

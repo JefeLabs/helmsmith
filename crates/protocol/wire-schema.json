@@ -5411,15 +5411,15 @@
     "DeleteFlowRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
-      "description": "`DELETE /v1/flows/{id}`: the revision it was read at.",
+      "description": "`DELETE /v1/flows/{id}`: the revision it was read at, or `null` for a\nfile the list names in `unreadable`, which has none.",
       "properties": {
         "base_revision": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
-      "required": [
-        "base_revision"
-      ],
       "title": "DeleteFlowRequest",
       "type": "object"
     },
@@ -23380,7 +23380,7 @@
     "SaveFlowRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
-      "description": "`PUT /v1/flows/{id}`: the flow, the revision it was read at (`null` for a\nnew flow), and whether a saved version that is not a valid flow may be\nreplaced, as a person confirmed.",
+      "description": "`PUT /v1/flows/{id}`: the flow, the revision it was read at (`null` for a\nnew flow), and whether a saved version that is not a valid flow may be\nreplaced, as a person confirmed. With `replace`, the base may be `null`\nover such a version too: the confirmation is the act.",
       "properties": {
         "base_revision": {
           "type": [

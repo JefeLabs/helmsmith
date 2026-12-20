@@ -176,7 +176,7 @@ async fn delete(s: &FlowRoutes, id: &str, body: &axum::body::Bytes) -> Result<St
     let id = FlowId::parse(id)?;
     let request: DeleteFlowRequest = json_body(body)?;
     detached(&s.tasks, async move {
-        flows.delete(&id, &request.base_revision).await
+        flows.delete(&id, request.base_revision.as_deref()).await
     })
     .await?;
     Ok(StatusCode::NO_CONTENT)

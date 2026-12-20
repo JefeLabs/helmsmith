@@ -11,7 +11,7 @@ use helmsmith_protocol::daemon::ErrorBody;
 use helmsmith_protocol::flow::{
     DeleteFlowRequest, FlowErrorBody, FlowList, FlowRecord, SaveFlowRequest,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
 #[tokio::test]
 async fn the_routes_list_read_save_and_delete() {
@@ -142,6 +142,282 @@ async fn replace_saves_over_a_flow_that_is_not_valid() {
 }
 
 #[tokio::test]
+async fn an_unreadable_entry_is_replaced_or_deleted_from_what_the_list_shows() {
+    // Such an entry has no revision anywhere, so the base a client has is null.
+    isolate_git_config();
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("target.flow.json");
+    std::fs::write(&target, pretty(&demo("x"))).unwrap();
+    for kept in [Kept::Meta, Kept::Runtime] {
+        for bad in [Bad::NotJson, Bad::TooLarge, Bad::Link] {
+            for delete in [false, true] {
+                let case = format!("{kept:?} {bad:?} delete: {delete}");
+                let (meta, app, line) = holding_bad(kept, bad, &target).await;
+                let (status, list) = call(&app, Method::GET, "/v1/flows", None).await;
+                assert_eq!(
+                    (status, &list["flows"], files(&list)),
+                    (200, &json!([]), vec![line]),
+                    "{case}"
+                );
+                if delete {
+                    let body = json!({"base_revision": null});
+                    let (status, body) =
+                        call(&app, Method::DELETE, "/v1/flows/x", Some(body)).await;
+                    assert_eq!(status, 204, "{case}: {body}");
+                } else {
+                    let body = json!({"flow": demo("x"), "base_revision": null, "replace": true});
+                    let (status, body) = call(&app, Method::PUT, "/v1/flows/x", Some(body)).await;
+                    assert_eq!(status, 200, "{case}: {body}");
+                    let (status, record) = call(&app, Method::GET, "/v1/flows/x", None).await;
+                    assert_eq!((status, &record["flow"]), (200, &demo("x")), "{case}");
+                }
+                let (_, list) = call(&app, Method::GET, "/v1/flows", None).await;
+                let shown = (
+                    list["flows"][0]["id"].as_str(),
+                    list["flows"][0]["deleted"].as_bool(),
+                );
+                let file = meta.home.path().join("flows/x.flow.json");
+                match (kept, delete) {
+                    (Kept::Meta, _) => assert_eq!(shown, (Some("x"), Some(delete)), "{case}"),
+                    (Kept::Runtime, true) => {
+                        assert!(std::fs::symlink_metadata(&file).is_err(), "{case}")
+                    }
+                    (Kept::Runtime, false) => {
+                        assert!(
+                            std::fs::symlink_metadata(&file).unwrap().is_file(),
+                            "{case}"
+                        );
+                        assert_eq!(std::fs::read_to_string(&file).unwrap(), pretty(&demo("x")));
+                    }
+                }
+                assert_eq!(
+                    std::fs::read_to_string(&target).unwrap(),
+                    pretty(&demo("x")),
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_null_base_is_refused_for_a_flow_the_list_shows() {
+    isolate_git_config();
+    let files = valid_invalid_newer_and_not_json();
+    for kept in [Kept::Meta, Kept::Runtime] {
+        let (_meta, app) = holding(kept, &files).await;
+        let (_, list) = call(&app, Method::GET, "/v1/flows", None).await;
+        assert_eq!(
+            flags(&list),
+            [
+                ("i".to_owned(), Some(false), Some(false)),
+                ("r".to_owned(), Some(false), Some(true)),
+                ("v".to_owned(), Some(true), Some(false))
+            ],
+            "{kept:?}"
+        );
+        let stale = match kept {
+            Kept::Meta => "0".repeat(40),
+            Kept::Runtime => "runtime:000000000000".to_owned(),
+        };
+        let save = |id: &str, base: Value, replace: bool| json!({"flow": demo(id), "base_revision": base, "replace": replace});
+        for (method, id, body, code) in [
+            (
+                Method::PUT,
+                "v",
+                save("v", Value::Null, true),
+                "flow_changed",
+            ),
+            (
+                Method::DELETE,
+                "v",
+                json!({"base_revision": null}),
+                "flow_changed",
+            ),
+            (
+                Method::DELETE,
+                "i",
+                json!({"base_revision": null}),
+                "flow_changed",
+            ),
+            (
+                Method::PUT,
+                "r",
+                save("r", Value::Null, true),
+                "flow_made_by_newer_helmsmith",
+            ),
+            (
+                Method::DELETE,
+                "r",
+                json!({"base_revision": null}),
+                "flow_made_by_newer_helmsmith",
+            ),
+            (
+                Method::PUT,
+                "x",
+                save("x", Value::Null, false),
+                "flow_replace_needed",
+            ),
+            (
+                Method::PUT,
+                "i",
+                save("i", json!(stale), true),
+                "flow_changed",
+            ),
+            (
+                Method::DELETE,
+                "x",
+                json!({"base_revision": stale}),
+                "flow_changed",
+            ),
+        ] {
+            let case = format!("{kept:?} {method} {id} {body}");
+            let (status, answer) = call(&app, method, &format!("/v1/flows/{id}"), Some(body)).await;
+            assert_eq!(
+                (status, answer["error"].as_str()),
+                (409, Some(code)),
+                "{case}"
+            );
+        }
+        let (_, after) = call(&app, Method::GET, "/v1/flows", None).await;
+        assert_eq!(after, list, "{kept:?}: nothing changed");
+        // A flow with a problem is replaced from a null base too: the confirmation is the act.
+        let (status, body) = call(
+            &app,
+            Method::PUT,
+            "/v1/flows/i",
+            Some(save("i", Value::Null, true)),
+        )
+        .await;
+        assert_eq!(status, 200, "{kept:?}: {body}");
+    }
+}
+
+/// A valid flow `v`, a flow `i` with a problem, a flow `r` this build does
+/// not understand, and a file `x` that is not JSON.
+fn valid_invalid_newer_and_not_json() -> [(&'static str, String); 4] {
+    let mut invalid = demo("i");
+    invalid["description"] = json!(7);
+    let mut newer = demo("r");
+    newer["retries"] = json!(3);
+    [
+        ("v", pretty(&demo("v"))),
+        ("i", pretty(&invalid)),
+        ("r", pretty(&newer)),
+        ("x", "{".to_owned()),
+    ]
+}
+
+/// Each flow the list shows: its id, whether it is valid, and whether it
+/// is read-only.
+fn flags(list: &Value) -> Vec<(String, Option<bool>, Option<bool>)> {
+    list["flows"]
+        .as_array()
+        .must()
+        .iter()
+        .map(|f| {
+            (
+                f["id"].as_str().must().to_owned(),
+                f["valid"].as_bool(),
+                f["read_only"].as_bool(),
+            )
+        })
+        .collect()
+}
+
+/// Where a runtime's flows are kept in a test.
+#[derive(Debug, Clone, Copy)]
+enum Kept {
+    Meta,
+    Runtime,
+}
+
+/// An entry at `x` that is not a flow at all.
+#[derive(Debug, Clone, Copy)]
+enum Bad {
+    NotJson,
+    TooLarge,
+    /// In META a link entry; in the runtime folder a link to `target`.
+    Link,
+}
+
+/// A runtime keeping its flows in `kept`, holding `files` (an id and its
+/// text): on META's `main`, or in the runtime's folder with no META named.
+async fn holding(kept: Kept, files: &[(&str, String)]) -> (Meta, axum::Router) {
+    let meta = Meta::new().await;
+    match kept {
+        Kept::Meta => {
+            let paths: Vec<(String, &str)> = files
+                .iter()
+                .map(|(id, text)| (format!("flows/{id}.flow.json"), text.as_str()))
+                .collect();
+            let entries: Vec<(&str, Option<&str>)> = paths
+                .iter()
+                .map(|(path, text)| (path.as_str(), Some(*text)))
+                .collect();
+            meta.commit("main", &entries, "flows");
+        }
+        Kept::Runtime => {
+            meta.unname().await;
+            let folder = meta.home.path().join("flows");
+            std::fs::create_dir(&folder).must();
+            for (id, text) in files {
+                std::fs::write(folder.join(format!("{id}.flow.json")), text).must();
+            }
+        }
+    }
+    let app = app(&meta).await;
+    let (_, list) = call(&app, Method::GET, "/v1/flows", None).await;
+    let expected = match kept {
+        Kept::Meta => "meta",
+        Kept::Runtime => "runtime",
+    };
+    assert_eq!(list["kept"].as_str(), Some(expected));
+    (meta, app)
+}
+
+/// [`holding`] the entry `bad` at `x`, and the line the list names it by.
+async fn holding_bad(
+    kept: Kept,
+    bad: Bad,
+    target: &std::path::Path,
+) -> (Meta, axum::Router, String) {
+    let text = match bad {
+        Bad::NotJson | Bad::Link => "{".to_owned(),
+        Bad::TooLarge => "x".repeat(600 * 1024),
+    };
+    let files = [("x", text)];
+    let (meta, app) = match (kept, bad) {
+        (_, Bad::NotJson | Bad::TooLarge) => holding(kept, &files).await,
+        (Kept::Meta, Bad::Link) => {
+            let (meta, app) = holding(kept, &[]).await;
+            meta.commit_entries("main", &[("120000", "flows/x.flow.json")]);
+            (meta, app)
+        }
+        (Kept::Runtime, Bad::Link) => {
+            let (meta, app) = holding(kept, &[]).await;
+            std::os::unix::fs::symlink(target, meta.home.path().join("flows/x.flow.json")).must();
+            (meta, app)
+        }
+    };
+    let line = match kept {
+        Kept::Meta => "flows/x.flow.json",
+        Kept::Runtime => "x.flow.json (this runtime)",
+    };
+    (meta, app, line.to_owned())
+}
+
+/// The files the list's `unreadable` names.
+fn files(list: &Value) -> Vec<String> {
+    list["unreadable"]
+        .as_array()
+        .must()
+        .iter()
+        .map(|line| line["file"].as_str().must().to_owned())
+        .collect()
+}
+
+#[tokio::test]
 async fn a_flow_named_fetch_is_read_saved_and_deleted() {
     isolate_git_config();
     let meta = Meta::with_origin().await;
@@ -267,6 +543,12 @@ fn every_flow_wire_type_round_trips() {
     assert!(!replace.replace);
     assert!(
         serde_json::from_value::<DeleteFlowRequest>(json!({"base_revision": "r", "x": 1})).is_err()
+    );
+    assert_eq!(
+        serde_json::from_value::<DeleteFlowRequest>(json!({"base_revision": null})).unwrap(),
+        DeleteFlowRequest {
+            base_revision: None
+        }
     );
     assert_eq!(
         serde_json::to_value(FlowErrorBody {

@@ -165,7 +165,11 @@ async fn a_base_revision_that_is_not_a_revision_never_reaches_git() {
             .await
             .unwrap_err();
         assert_eq!(e.code(), "flow_changed", "{bad}");
-        let e = meta.service().delete(&id("a"), bad).await.unwrap_err();
+        let e = meta
+            .service()
+            .delete(&id("a"), Some(bad))
+            .await
+            .unwrap_err();
         assert_eq!(e.code(), "flow_changed", "{bad}");
     }
 }
@@ -249,9 +253,12 @@ async fn deleting_commits_the_removal_on_the_flow_s_branch() {
         "a",
     );
     let flows = meta.service();
-    let e = flows.delete(&id("a"), &"0".repeat(40)).await.unwrap_err();
+    let e = flows
+        .delete(&id("a"), Some(&"0".repeat(40)))
+        .await
+        .unwrap_err();
     assert_eq!(e.code(), "flow_changed"); // a commit META does not hold
-    flows.delete(&id("a"), &main).await.unwrap();
+    flows.delete(&id("a"), Some(&main)).await.unwrap();
     let tip = meta.tip("refs/heads/flows/a");
     assert_eq!(
         scratch_git(&meta.root, &["log", "-1", "--format=%s", &tip]),
@@ -264,7 +271,7 @@ async fn deleting_commits_the_removal_on_the_flow_s_branch() {
     assert_eq!(meta.tip("refs/heads/main"), main);
     assert!(flows.list().await.unwrap().flows[0].deleted);
     assert!(matches!(
-        flows.delete(&id("a"), &tip).await,
+        flows.delete(&id("a"), Some(&tip)).await,
         Err(FlowsError::FlowNotFound(_))
     ));
 }
@@ -484,7 +491,11 @@ async fn a_checked_out_flow_branch_refuses_the_save() {
             ),
             "{place}"
         );
-        let e = meta.service().delete(&id("a"), &saved).await.unwrap_err();
+        let e = meta
+            .service()
+            .delete(&id("a"), Some(&saved))
+            .await
+            .unwrap_err();
         assert_eq!(e.code(), "flow_branch_checked_out", "{place}");
         assert_eq!(
             (fingerprint(&meta.root), meta.tip("refs/heads/flows/a")),
@@ -529,7 +540,7 @@ async fn a_symbolic_flow_branch_is_left_alone() {
     );
     assert_eq!(
         meta.service()
-            .delete(&id("a"), &main)
+            .delete(&id("a"), Some(&main))
             .await
             .unwrap_err()
             .code(),
@@ -731,7 +742,7 @@ async fn a_flow_from_a_newer_helmsmith_is_never_saved_over() {
     assert_eq!(e.code(), "flow_made_by_newer_helmsmith");
     assert_eq!(
         meta.service()
-            .delete(&id("a"), &main)
+            .delete(&id("a"), Some(&main))
             .await
             .unwrap_err()
             .code(),

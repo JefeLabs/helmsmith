@@ -65,13 +65,17 @@ async fn a_runtime_save_compares_its_revision() {
         "flow_changed"
     );
     assert_eq!(
-        flows.delete(&id("a"), &first).await.unwrap_err().code(),
+        flows
+            .delete(&id("a"), Some(&first))
+            .await
+            .unwrap_err()
+            .code(),
         "flow_changed"
     );
-    flows.delete(&id("a"), &second).await.unwrap();
+    flows.delete(&id("a"), Some(&second)).await.unwrap();
     assert!(!home.path().join("flows/a.flow.json").exists());
     assert!(matches!(
-        flows.delete(&id("a"), &second).await,
+        flows.delete(&id("a"), Some(&second)).await,
         Err(FlowsError::FlowNotFound(_))
     ));
 }
@@ -145,7 +149,7 @@ async fn a_flows_folder_that_is_a_link_is_never_followed() {
             "flow_not_found"
         );
         assert_eq!(
-            flows.delete(&id("a"), &rev).await.unwrap_err().code(),
+            flows.delete(&id("a"), Some(&rev)).await.unwrap_err().code(),
             "flow_not_found"
         );
         assert_eq!(std::fs::read_to_string(&target).unwrap(), bytes);
@@ -275,7 +279,7 @@ async fn a_runtime_flow_this_build_does_not_understand_is_never_changed() {
             .save_replacing(&id("a"), demo("a"), Some(&a))
             .await
             .unwrap_err(),
-        flows.delete(&id("a"), &a).await.unwrap_err(),
+        flows.delete(&id("a"), Some(&a)).await.unwrap_err(),
     ] {
         assert_eq!(e.code(), "flow_made_by_newer_helmsmith");
     }

@@ -115,6 +115,24 @@ impl Current {
     fn valid(&self) -> bool {
         self.assessed.as_ref().is_some_and(|a| a.problem.is_none())
     }
+
+    /// Whether it is read as a flow at all, as the list reads it: a file
+    /// that is not (a link, a submodule, too large, not JSON) is a line in
+    /// its `unreadable`.
+    fn readable(&self) -> bool {
+        self.assessed.is_some()
+    }
+}
+
+/// Whether `change` may go ahead with no base revision over what is there
+/// (`exists`, `valid`, `readable`): a save of a new flow; a replace over a
+/// version that is not a valid flow; a delete of a file that is not a flow
+/// at all, which has no revision. The person's confirmation is the act.
+fn without_base(change: Change<'_>, exists: bool, valid: bool, readable: bool) -> bool {
+    match change {
+        Change::Save { replace, .. } => !exists || (replace && !valid),
+        Change::Delete => exists && !readable,
+    }
 }
 
 /// Writes `change` to the flow `id` in META at `root` (its default branch
@@ -175,7 +193,7 @@ pub(crate) async fn write_in_meta(
             return Err(FlowsError::ReplaceNeeded);
         }
     }
-    compare(&git, &current, id, base).await?;
+    compare(&git, &current, id, change, base).await?;
     if let (Change::Save { bytes, .. }, Some(now)) = (change, &current.bytes) {
         if now.as_slice() == bytes {
             if let (Some(version), Some(assessed)) = (current.version, current.assessed) {
@@ -254,19 +272,21 @@ async fn current(
 
 /// Whether a write from `base` may go ahead: `base` is the current
 /// revision, or a commit of META whose file is the current one (both absent
-/// counts as equal), so an unrelated commit never refuses it. A new flow
-/// (`None`) may not be one that exists.
+/// counts as equal), so an unrelated commit never refuses it. With no base,
+/// as [`without_base`] allows.
 async fn compare(
     git: &MetaGit,
     current: &Current,
     id: &FlowId,
+    change: Change<'_>,
     base: Option<&str>,
 ) -> Result<(), FlowsError> {
     let Some(base) = base else {
-        return if current.exists() {
-            Err(FlowsError::FlowChanged)
-        } else {
+        let (exists, valid, readable) = (current.exists(), current.valid(), current.readable());
+        return if without_base(change, exists, valid, readable) {
             Ok(())
+        } else {
+            Err(FlowsError::FlowChanged)
         };
     };
     if current.version.as_ref().is_some_and(|v| v.revision == base) {
@@ -310,7 +330,8 @@ impl IndexDir {
 /// Writes `change` to the flow `id` in the runtime's own folder, from
 /// `base`: the same refusals as in META where they apply (not found, read
 /// only, not valid without a replace, changed since read), then the file is
-/// replaced whole, or removed.
+/// replaced whole, or removed; a link there is replaced or removed itself,
+/// never followed.
 pub(crate) async fn write_in_folder(
     folder: &RuntimeFolder,
     id: &FlowId,
@@ -336,7 +357,7 @@ pub(crate) async fn write_in_folder(
     }
     let revision_now = bytes_now.map(|bytes| runtime_revision(bytes));
     let unchanged = match base {
-        None => !exists,
+        None => without_base(change, exists, valid, assessed.is_some()),
         Some(base) => revision_now.as_deref() == Some(base),
     };
     if !unchanged {

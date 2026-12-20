@@ -13,9 +13,12 @@ async fn a_save_and_a_delete_each_publish_one() {
     assert_eq!(count, 1);
     assert_eq!(published(&meta.bus, flows.list()).await.0, 0);
     assert_eq!(
-        published(&meta.bus, flows.delete(&id("a"), &saved.unwrap().revision))
-            .await
-            .0,
+        published(
+            &meta.bus,
+            flows.delete(&id("a"), Some(&saved.unwrap().revision))
+        )
+        .await
+        .0,
         1
     );
     assert_eq!(published(&meta.bus, flows.list()).await.0, 0);

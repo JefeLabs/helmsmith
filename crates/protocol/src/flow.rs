@@ -110,7 +110,8 @@ pub struct FlowRecord {
 
 /// `PUT /v1/flows/{id}`: the flow, the revision it was read at (`null` for a
 /// new flow), and whether a saved version that is not a valid flow may be
-/// replaced, as a person confirmed.
+/// replaced, as a person confirmed. With `replace`, the base may be `null`
+/// over such a version too: the confirmation is the act.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -121,12 +122,13 @@ pub struct SaveFlowRequest {
     pub replace: bool,
 }
 
-/// `DELETE /v1/flows/{id}`: the revision it was read at.
+/// `DELETE /v1/flows/{id}`: the revision it was read at, or `null` for a
+/// file the list names in `unreadable`, which has none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DeleteFlowRequest {
-    pub base_revision: String,
+    pub base_revision: Option<String>,
 }
 
 /// A flows route's refusal: the daemon's `{ "error", "message" }`, and for
