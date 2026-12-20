@@ -130,6 +130,8 @@ regex = "1.13.2"
 roxmltree = "0.21"
 same-file = "1.0.6"
 schemars = "1.2.3"
+# flow-spec's schema artifact, read as draft-07. Without default features: no HTTP or file resolving.
+jsonschema = { version = "0.67.0", default-features = false }
 ignore = "0.4.35"
 # Native UI: gpui-kit re-exports GPUI (the `gpui-pre` snapshot it pins with `=`)
 # plus gpui-component. Releases break APIs weekly: pin exactly, upgrade on purpose.

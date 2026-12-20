@@ -4,8 +4,15 @@
 //!
 //! The crate is pure: it does no I/O, starts nothing and reads only what
 //! it embeds.
+//!
+//! **Key order.** JSON objects are read into maps that list their keys
+//! in sorted order, where JavaScript keeps the order they were written in
+//! (integer-like keys first). So when two sibling keys of one object are
+//! both wrong, the first error reported may be the other one; and an
+//! object quoted inside a message lists its keys sorted.
 
 pub mod error;
+pub mod shape;
 pub mod types;
 
 pub use error::CatalogError;
