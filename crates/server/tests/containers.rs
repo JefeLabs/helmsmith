@@ -45,6 +45,7 @@ use helmsmith_server::paths::{Paths, UnitKey};
 use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
 use helmsmith_server::programs::{ProgramService, Use};
 use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::repositories::rows::repos::RepoRows;
 use helmsmith_server::sandbox::CREDENTIAL_HELPER;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, HeldGit};
 use helmsmith_server::service::{
@@ -54,7 +55,6 @@ use helmsmith_server::service::{
 use helmsmith_server::store::agents::{isolation_agents, AgentRows};
 use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::messages::MessageRows;
-use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::working_copies::{NewCopy, WorkingCopyRows};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;

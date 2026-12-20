@@ -34,12 +34,12 @@ use helmsmith_server::plugins::rows::{action_runs::ActionRunRows, plugins::Plugi
 use helmsmith_server::plugins::{ManagerConfig, PluginManager};
 use helmsmith_server::queue::Scheduler;
 use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::repositories::rows::repos::{repo_folders, RepoRows};
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::{
     agents::AgentRows,
     intents::{repository_users, IntentRows},
-    repos::{repo_folders, RepoRows},
     Store,
 };
 use helmsmith_server::tasks::TaskScope;

@@ -16,10 +16,10 @@ use helmsmith_protocol::intent::{
 };
 use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 use helmsmith_server::paths::UnitKey;
+use helmsmith_server::repositories::rows::repos::RepoRows;
 use helmsmith_server::store::{
     agents::AgentRows,
     intents::IntentRows,
-    repos::RepoRows,
     working_copies::{CopyRow, NewCopy, WorkingCopyRows},
     Store, StoreError,
 };

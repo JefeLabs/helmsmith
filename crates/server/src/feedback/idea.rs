@@ -61,9 +61,9 @@ use super::{
 use crate::git::{self, Changes, GitError, LfsCheck};
 use crate::intents::CreateExtras;
 use crate::polish::MAX_SEED_BYTES;
+use crate::repositories::rows::repos::RepoRows;
 use crate::store::agents::AgentRows;
 use crate::store::intents::IntentRows;
-use crate::store::repos::RepoRows;
 
 pub const CRITERION_EXPLAINER: &str = "`explainer.md` exists in the issue folder and covers what, why, how it could work and open questions.";
 pub const CRITERION_DIAGRAMS: &str = "`explainer.md` has at least one Mermaid diagram of the idea.";

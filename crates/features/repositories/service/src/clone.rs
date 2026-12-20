@@ -13,10 +13,10 @@ use helmsmith_protocol::sign_ins::{SignIn, SignInKind};
 
 use super::git_clone::CloneError;
 use super::{served, sign_in_words, RepositoryError, Served};
-use crate::git::{GitError, CLONE_TIMEOUT};
-use crate::plugins::PluginManager;
 use crate::repo_coord::{CloneFailure, RepoCoordinator};
-use crate::secrets::{GitCredential, HeldGit};
+use helmsmith_kernel::git::{GitError, CLONE_TIMEOUT};
+use helmsmith_plugins_service::PluginManager;
+use helmsmith_secrets_service::{GitCredential, HeldGit};
 
 /// `invalid_clone_source`'s and `clone_not_https`'s sentences, which core holds with the rule.
 pub use helmsmith_protocol::hosts::{CLONE_NOT_HTTPS, INVALID_CLONE_SOURCE};

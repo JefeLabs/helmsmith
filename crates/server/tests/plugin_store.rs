@@ -11,7 +11,8 @@ use helmsmith_protocol::plugin::ItemsPage;
 use helmsmith_server::plugins::rows::plugins::{
     Applied, ItemsQuery, PluginConfig, PluginRows, SyncState,
 };
-use helmsmith_server::store::{intents::IntentRows, repos::RepoRows, Store, StoreError};
+use helmsmith_server::repositories::rows::repos::RepoRows;
+use helmsmith_server::store::{intents::IntentRows, Store, StoreError};
 use serde_json::{json, Value};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 use sqlx::{ConnectOptions, Connection};

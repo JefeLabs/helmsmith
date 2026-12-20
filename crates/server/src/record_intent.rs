@@ -67,7 +67,7 @@ use crate::intents::{CreateExtras, IntentError, IntentService};
 use crate::plugins::{ManagerError, PluginManager, Ticket};
 use crate::polish::MAX_SEED_BYTES;
 use crate::repo_identity;
-use crate::store::repos::RepoRows;
+use crate::repositories::rows::repos::RepoRows;
 use crate::store::Store;
 
 /// The most characters of the seed's title: the contract's bound on an

@@ -335,7 +335,7 @@ const NOT_IN_A_ROUTE_FILE: [&str; 8] = [
 /// The route files `routes()` merges that a feature's crate holds: the
 /// module each is merged as, and the file's path from the repository's
 /// root. Any other is `src/api/<module>.rs` in this crate.
-const FEATURE_ROUTE_FILES: [(&str, &str); 5] = [
+const FEATURE_ROUTE_FILES: [(&str, &str); 7] = [
     (
         "actions",
         "crates/features/plugins/service/src/routes/actions.rs",
@@ -349,8 +349,16 @@ const FEATURE_ROUTE_FILES: [(&str, &str); 5] = [
         "crates/features/isolation/service/src/routes/sandbox_records.rs",
     ),
     (
+        "hosts",
+        "crates/features/repositories/service/src/routes/hosts.rs",
+    ),
+    (
         "plugins",
         "crates/features/plugins/service/src/routes/plugins.rs",
+    ),
+    (
+        "repos",
+        "crates/features/repositories/service/src/routes/repos.rs",
     ),
     ("secrets", "crates/features/secrets/service/src/routes.rs"),
 ];
@@ -358,11 +366,12 @@ const FEATURE_ROUTE_FILES: [(&str, &str); 5] = [
 /// The source folders, from the repository's root, of the features'
 /// crates that left this one: their code is read as this crate's is, so a
 /// route added there outside a merged route file still fails.
-const FEATURE_SOURCES: [&str; 5] = [
+const FEATURE_SOURCES: [&str; 6] = [
     "crates/features/isolation/service/src",
     "crates/features/limits/service/src",
     "crates/features/plugins/service/src",
     "crates/features/programs/service/src",
+    "crates/features/repositories/service/src",
     "crates/features/secrets/service/src",
 ];
 

@@ -26,14 +26,14 @@ use helmsmith_protocol::sign_ins::{SignIn, SignInKind, SignInState};
 use helmsmith_protocol::text::{hidden, keep_lines, line};
 use tokio::time::Instant;
 
-use crate::git;
-use crate::plugins::{HostHolder, ManagerError, PluginManager};
 use crate::repo_coord::RepositoryUsers;
-use crate::repo_identity::{
+use crate::rows::repos::RepoRows;
+use helmsmith_kernel::git;
+use helmsmith_kernel::repo_identity::{
     read_identity, IdentityRead, ALL_REMOTES_TIMEOUT, READS_AT_ONCE, REMOTE_READ_TIMEOUT,
 };
-use crate::store::repos::RepoRows;
-use crate::store::{Store, StoreError};
+use helmsmith_kernel::store::{Store, StoreError};
+use helmsmith_plugins_service::{HostHolder, ManagerError, PluginManager};
 
 mod clone;
 mod compare;
@@ -42,6 +42,19 @@ pub mod git_clone;
 #[cfg(test)]
 mod git_clone_tests;
 pub mod meta;
+pub mod repo_coord;
+
+/// The repositories' rows in the daemon's state database.
+pub mod rows {
+    pub mod repos;
+}
+
+/// The repositories' and their git hosts' routes.
+pub mod routes {
+    pub mod hosts;
+    pub mod repos;
+}
+
 pub use clone::*;
 pub use compare::*;
 pub use error::RepositoryError;
@@ -449,7 +462,7 @@ fn refused(code: HostCode, sentence: impl Into<String>) -> RepositoryError {
 /// The branch an agent's work goes into, and its changes are counted against: its intent's
 /// base branch, else the repository's default branch (empty for a repository added without
 /// source control).
-pub(crate) fn base_branch(intent: Option<&Intent>, repo: &Repo) -> String {
+pub fn base_branch(intent: Option<&Intent>, repo: &Repo) -> String {
     base_branch_of(
         intent.and_then(|intent| intent.base_branch.as_deref()),
         repo,
@@ -458,7 +471,7 @@ pub(crate) fn base_branch(intent: Option<&Intent>, repo: &Repo) -> String {
 
 /// [`base_branch`] from the intent's base branch alone: `None` for an agent with no intent,
 /// or whose intent has none.
-pub(crate) fn base_branch_of(intent_base: Option<&str>, repo: &Repo) -> String {
+pub fn base_branch_of(intent_base: Option<&str>, repo: &Repo) -> String {
     intent_base.map_or_else(
         || repo.default_branch().unwrap_or_default().to_owned(),
         str::to_owned,
@@ -811,8 +824,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::events::EventBus;
-    use crate::plugins::ManagerConfig;
+    use helmsmith_kernel::events::EventBus;
+    use helmsmith_plugins_service::ManagerConfig;
 
     /// Awaits `read` for at most 30 s: a read that does not end in its own limit fails the
     /// test, by name, and does not hang the test binary.
@@ -882,7 +895,7 @@ mod tests {
         let manager = manager(scratch.path()).await;
         let agent = helmsmith_protocol::agent::Agent {
             branch: None,
-            ..crate::store::fixtures::agent(RepoId::new(), "amber")
+            ..helmsmith_kernel::store::fixtures::agent(RepoId::new(), "amber")
         };
         // The store holds no agent: only the users given do.
         let given = Users(Some(agent.clone()));

@@ -13,10 +13,10 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqliteConnection};
 
 use super::agents::insert_agent_in;
-use super::repos::{repo_from_row, warn_unreadable_repo};
 use super::{corrupt, opt_ts, parse_id, parse_ts, ts, Store, StoreError};
 use crate::hosts::base_branch_of;
 use crate::paths::{repo_folder_name, UnitKey};
+use crate::repositories::rows::repos::{repo_from_row, warn_unreadable_repo};
 
 /// A copy to be stored.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -57,6 +57,7 @@ use helmsmith_server::program_hold::{HoldRecord, RunEnd};
 use helmsmith_server::programs::{
     not_shown_to_polish, unknown_version_sentence, MissingWhy, ProgramService, Unusable,
 };
+use helmsmith_server::repositories::rows::repos::repo_folders;
 use helmsmith_server::secrets::{AgentEnv, SecretsService};
 use helmsmith_server::sign_ins::agy::{
     ADC_ASSIGNED, KEY_ASSIGNED, PLAN_PINNED, PLAN_REFUSED, PLAN_UNREAD,
@@ -67,7 +68,6 @@ use helmsmith_server::sign_ins::schedule::RECENT;
 use helmsmith_server::sign_ins::sources::DaemonSources;
 use helmsmith_server::sign_ins::{Checked, SignInOptions, SignInService, SignInSources};
 use helmsmith_server::store::agents::isolation_agents;
-use helmsmith_server::store::repos::repo_folders;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::{agy_fixture, fake_agy, shell_script, FakeDocker};

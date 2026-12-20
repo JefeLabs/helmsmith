@@ -23,10 +23,10 @@ use helmsmith_protocol::prompt_operation::{
 };
 use helmsmith_server::record_link_sources::StoreLinkSources;
 use helmsmith_server::record_links::{LinkKeys, MAX_LINKS};
+use helmsmith_server::repositories::rows::repos::RepoRows;
 use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::intents::IntentRows;
 use helmsmith_server::store::operations::OperationRows;
-use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::working_copies::{NewCopy, WorkingCopyRows};
 use helmsmith_server::store::{Store, StoreError};
 use sqlx::sqlite::SqliteConnectOptions;

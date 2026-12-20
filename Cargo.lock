@@ -4512,6 +4512,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-repositories-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures",
+ "helmsmith-contracts",
+ "helmsmith-isolation-service",
+ "helmsmith-kernel",
+ "helmsmith-limits-service",
+ "helmsmith-plugin-host",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugins-service",
+ "helmsmith-protocol",
+ "helmsmith-repositories-service",
+ "helmsmith-secrets-service",
+ "helmsmith-test-support",
+ "rcgen",
+ "rustls",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "helmsmith-runtime"
 version = "0.1.0"
 dependencies = [
@@ -4593,6 +4623,7 @@ dependencies = [
  "helmsmith-plugins-tool",
  "helmsmith-programs-service",
  "helmsmith-protocol",
+ "helmsmith-repositories-service",
  "helmsmith-secrets-service",
  "helmsmith-server",
  "helmsmith-test-support",

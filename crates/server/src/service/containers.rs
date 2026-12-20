@@ -33,10 +33,10 @@ use crate::engine::{ContainerEngine, ReadyEngine};
 use crate::harness::{program_unsupported, ContainerRun, ProgramBinding, TurnPlace};
 use crate::hosts::fill_compare;
 use crate::paths::ensure_private_dir;
+use crate::repositories::rows::repos::RepoRows;
 use crate::sandbox::CREDENTIAL_HELPER;
 use crate::secrets::{AgentEnvSource, GitCredential, HeldGit};
 use crate::store::agents::AgentRows;
-use crate::store::repos::RepoRows;
 
 pub const FROM_BRANCH: &str =
     "A container starts from the remote's default branch, not from a branch of this computer.";

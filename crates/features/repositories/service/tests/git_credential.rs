@@ -11,12 +11,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use helmsmith_server::git::{
+use helmsmith_isolation_service::sandbox::CREDENTIAL_HELPER;
+use helmsmith_kernel::git::{
     helper_config, programs_to_test, verify_host, with_git_program, NO_PLAIN_HTTP,
 };
-use helmsmith_server::hosts::git_clone::{clone_into, CloneError, CloneFolder};
-use helmsmith_server::sandbox::CREDENTIAL_HELPER;
-use helmsmith_server::secrets::GitCredential;
+use helmsmith_repositories_service::git_clone::{clone_into, CloneError, CloneFolder};
+use helmsmith_secrets_service::GitCredential;
 use tempfile::TempDir;
 
 const HOST: &str = "git.example.com";

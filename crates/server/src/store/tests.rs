@@ -10,12 +10,12 @@ use super::agents::{seeded, AgentRows, AgentTurnSettings};
 use super::fixtures::{agent, expected_copies, intent, repo, t, version};
 use super::intents::{origin_json, version_from_row, IntentRows};
 use super::messages::MessageRows;
-use super::repos::{source_control_json, RepoRows};
 use super::working_copies::WorkingCopyRows;
 use super::*;
 use crate::limits::rows::limits::{LimitRows, RunKind};
 use crate::limits::rows::program_holds::ProgramHoldRows;
 use crate::plugins::rows::plugins::{ItemsQuery, PluginRows, SyncState};
+use crate::repositories::rows::repos::{source_control_json, RepoRows};
 use helmsmith_protocol::agent::{
     Agent, AgentCopy, AgentProgram, ChatMessage, Delivery, Isolation, Repo, Role,
 };
@@ -1509,8 +1509,8 @@ mod repos {
     use super::super::agents::AgentRows;
     use super::super::fixtures::{agent, git, intent, repo, version};
     use super::super::intents::IntentRows;
-    use super::super::repos::RepoRows;
     use super::super::Store;
+    use crate::repositories::rows::repos::RepoRows;
 
     #[tokio::test]
     async fn plain_and_held_plain_repo_ids_match_state() {

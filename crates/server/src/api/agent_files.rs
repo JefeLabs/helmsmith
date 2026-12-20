@@ -19,8 +19,8 @@ use helmsmith_protocol::ids::RepoId;
 
 use crate::git::{ContentGit, CopyRecord, GitError};
 use crate::paths::{repo_folder_name, UnitKey};
+use crate::repositories::rows::repos::RepoRows;
 use crate::store::intents::IntentRows;
-use crate::store::repos::RepoRows;
 use crate::store::working_copies::{unit_of, CopyRow, WorkingCopyRows};
 
 /// An agent's folder's routes.

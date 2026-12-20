@@ -785,7 +785,7 @@ pub(crate) async fn refuse_agent_updates(store: &Store, refused: bool) {
 #[cfg(test)]
 pub(crate) async fn seeded(store: &Store, names: &[&str]) -> Vec<Agent> {
     use super::fixtures::{agent, repo};
-    use super::repos::RepoRows;
+    use crate::repositories::rows::repos::RepoRows;
 
     let r = repo("/repos/a");
     store.insert_repo(&r).await.unwrap();
@@ -802,7 +802,7 @@ pub(crate) async fn seeded(store: &Store, names: &[&str]) -> Vec<Agent> {
 #[cfg(test)]
 pub(super) async fn store_with_repo() -> (Store, helmsmith_protocol::agent::Repo) {
     use super::fixtures::repo;
-    use super::repos::RepoRows;
+    use crate::repositories::rows::repos::RepoRows;
 
     let store = Store::open_in_memory().await.unwrap();
     let r = repo("/repos/i");
@@ -819,8 +819,8 @@ mod tests {
 
     use super::super::fixtures::{agent, expected_copies, git, intent, repo, version};
     use super::super::intents::IntentRows;
-    use super::super::repos::RepoRows;
     use super::*;
+    use crate::repositories::rows::repos::RepoRows;
 
     #[tokio::test]
     async fn agent_updates_round_trip() {

@@ -31,6 +31,7 @@ use crate::repo_coord::{
     refuse_folder_over_registered, refuse_repo_under_folder_agents, COULD_NOT_CHECK,
     GIT_FOLDER_OPEN,
 };
+use crate::repositories::rows::repos::RepoRows;
 use crate::sandbox::record::TurnNotes;
 use crate::sandbox::record_store::{keep, log_kept};
 use crate::sandbox::routes::{route_table, RouteTable};
@@ -41,7 +42,6 @@ use crate::sandbox::{
 };
 use crate::secrets::{AgentEnv, Masker};
 use crate::store::agents::AgentRows;
-use crate::store::repos::RepoRows;
 use crate::store::working_copies::{unit_of, WorkingCopyRows};
 
 /// The refusal of a Strands Box set agent's turn when its working copies' rows cannot be

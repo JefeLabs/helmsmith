@@ -11,10 +11,10 @@ use helmsmith_protocol::text;
 use tokio::process::Command;
 use uuid::Uuid;
 
-use crate::child_env::{git_env, TOKEN_VAR};
-use crate::git::*;
-use crate::paths::ensure_private_real_dir;
-use crate::secrets::{AgentEnv, GitCredential, Masker};
+use helmsmith_kernel::child_env::{git_env, TOKEN_VAR};
+use helmsmith_kernel::git::*;
+use helmsmith_kernel::paths::ensure_private_real_dir;
+use helmsmith_secrets_service::{AgentEnv, GitCredential, Masker};
 
 /// The events the calls that reach the host and set the default branch can fire, as git
 /// 2.54.0 and 2.56.1 run them: tried with a configured hook for every event of

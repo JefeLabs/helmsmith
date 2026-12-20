@@ -49,6 +49,7 @@ use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
 use helmsmith_server::program_hold::{hold_sentence, HoldRecord, RunEnd};
 use helmsmith_server::programs::{Admit, NotAdmitted, ProgramService, ProgramServiceHandle, Use};
 use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::repositories::rows::repos::repo_folders;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource};
 use helmsmith_server::service::{
     AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
@@ -56,7 +57,6 @@ use helmsmith_server::service::{
 use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::messages::MessageRows;
-use helmsmith_server::store::repos::repo_folders;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use tempfile::TempDir;

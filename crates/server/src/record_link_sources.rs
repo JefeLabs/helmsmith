@@ -7,10 +7,10 @@ use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
 use helmsmith_protocol::plugin::RecordRef;
 
 use crate::record_links::RecordLinkSources;
+use crate::repositories::rows::repos::RepoRows;
 use crate::store::agents::AgentRows;
 use crate::store::intents::IntentRows;
 use crate::store::operations::OperationRows;
-use crate::store::repos::RepoRows;
 use crate::store::{Store, StoreError};
 
 /// The daemon's store, read as a record's [`RecordLinkSources`].

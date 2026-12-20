@@ -14,16 +14,14 @@ use helmsmith_protocol::agent::{AddSourceControl, Agent, Repo, SourceControl};
 use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
 use helmsmith_protocol::intent::Intent;
 
-use crate::git::{self, GitError, CLONE_TIMEOUT};
-use crate::hosts::git_clone::{self, CloneError, CloneFolder};
-use crate::hosts::{
-    CloneCode, CloneRefusal, RepositoryError, CLONE_IN_PROGRESS, INVALID_CLONE_SOURCE,
-};
-use crate::paths::Paths;
-use crate::repo_lock::{RepoGuard, RepoLocks};
-use crate::secrets::GitCredential;
-use crate::store::repos::RepoRows;
-use crate::store::{Store, StoreError};
+use crate::git_clone::{self, CloneError, CloneFolder};
+use crate::rows::repos::RepoRows;
+use crate::{CloneCode, CloneRefusal, RepositoryError, CLONE_IN_PROGRESS, INVALID_CLONE_SOURCE};
+use helmsmith_kernel::git::{self, GitError, CLONE_TIMEOUT};
+use helmsmith_kernel::paths::Paths;
+use helmsmith_kernel::repo_lock::{RepoGuard, RepoLocks};
+use helmsmith_kernel::store::{Store, StoreError};
+use helmsmith_secrets_service::GitCredential;
 
 /// The agents' and intents' rows the repositories read: an agent and an
 /// intent by id, the agents, and whether a repository is in use or has
@@ -167,7 +165,7 @@ impl RepoCoordinator {
     /// `repo`'s git lock, waited for; `None` for a repository with no source
     /// control, where no git runs. Taken before [`Self::with_repo_lock`] and
     /// [`Self::with_create_lock`], never inside either.
-    pub(crate) async fn git_lock_of(&self, repo: &Repo) -> Option<RepoGuard> {
+    pub async fn git_lock_of(&self, repo: &Repo) -> Option<RepoGuard> {
         if repo.is_plain() {
             return None;
         }
@@ -185,7 +183,7 @@ impl RepoCoordinator {
     }
 
     /// Runs `f` while holding the agent-creation lock.
-    pub(crate) async fn with_create_lock<F, Fut, T>(&self, f: F) -> T
+    pub async fn with_create_lock<F, Fut, T>(&self, f: F) -> T
     where
         F: FnOnce() -> Fut,
         Fut: Future<Output = T>,
@@ -529,7 +527,13 @@ async fn require_git() -> Result<(), RepositoryError> {
     }
 }
 
-pub(crate) async fn require_folder(path: &Path) -> Result<(), RepositoryError> {
+/// Whether `path` is a folder.
+///
+/// # Errors
+///
+/// `path_not_found` when nothing, or not a folder, is there, and the
+/// file system's error when it cannot be read.
+pub async fn require_folder(path: &Path) -> Result<(), RepositoryError> {
     match tokio::fs::metadata(path).await {
         Ok(meta) if meta.is_dir() => Ok(()),
         Ok(_) => Err(GitError::PathNotFound(path.to_owned()).into()),
@@ -575,16 +579,16 @@ fn overlaps(a: &Path, b: &Path) -> bool {
 }
 
 /// The sentence of `sandbox_folder_refused` for a folder that holds, or lies inside, a folder the git of a registered repository runs from.
-pub(crate) const GIT_FOLDER_HELD: &str = "This folder holds, or lies inside, a folder the git of a repository registered with source control runs from (its git folder, its hooks folder or its own folder), which an agent in a sandbox could change. Choose another folder, or choose no sandbox.";
+pub const GIT_FOLDER_HELD: &str = "This folder holds, or lies inside, a folder the git of a repository registered with source control runs from (its git folder, its hooks folder or its own folder), which an agent in a sandbox could change. Choose another folder, or choose no sandbox.";
 
 /// The sentence of `sandbox_folder_refused` when a registered repository cannot be read.
-pub(crate) const COULD_NOT_CHECK: &str = "A repository registered with source control could not be read. Check that its folder is there, or turn its source control off.";
+pub const COULD_NOT_CHECK: &str = "A repository registered with source control could not be read. Check that its folder is there, or turn its source control off.";
 
 /// The same, for a repository being added or given source control.
 pub(crate) const COULD_NOT_READ_NEW: &str = "This repository's git folder could not be read, so it could not be checked against the agents in a sandbox. Check the repository, or close those agents first.";
 
 /// The sentence of `sandbox_folder_refused` for a repository one of whose git folders an open sandboxed folder agent holds or lies inside, at a creation.
-pub(crate) const GIT_FOLDER_OPEN: &str = "An agent in a sandbox works in a folder that holds, or lies inside, a folder this repository's git runs from (its git folder, its hooks folder or its own folder). Close that agent before making an agent here.";
+pub const GIT_FOLDER_OPEN: &str = "An agent in a sandbox works in a folder that holds, or lies inside, a folder this repository's git runs from (its git folder, its hooks folder or its own folder). Close that agent before making an agent here.";
 
 /// The same, at a registration.
 pub(crate) const GIT_FOLDER_OPEN_ADDING: &str = "An agent in a sandbox works in a folder that holds, or lies inside, a folder this repository's git runs from (its git folder, its hooks folder or its own folder). Close that agent before adding the repository with source control.";
@@ -593,8 +597,8 @@ pub(crate) const GIT_FOLDER_OPEN_ADDING: &str = "An agent in a sandbox works in 
 pub(crate) const GIT_FOLDER_OPEN_SWITCHING: &str = "An agent in a sandbox works in a folder that holds, or lies inside, a folder this repository's git runs from (its git folder, its hooks folder or its own folder). Close that agent before turning source control on.";
 
 fn folder_refused(sentence: &str) -> RepositoryError {
-    RepositoryError::Sandbox(crate::sandbox::SandboxRefusal {
-        code: crate::sandbox::SandboxCode::FolderRefused,
+    RepositoryError::Sandbox(helmsmith_isolation_service::sandbox::SandboxRefusal {
+        code: helmsmith_isolation_service::sandbox::SandboxCode::FolderRefused,
         sentence: sentence.to_owned(),
     })
 }
@@ -809,7 +813,12 @@ async fn touches(folders: &[PathBuf], git: &GitFolders) -> Result<bool, WalkFail
 /// not there is skipped, since no git can run there; one that git cannot read
 /// refuses (logged by id), since it cannot be ruled out. The caller holds the
 /// creation lock.
-pub(crate) async fn refuse_folder_over_registered(
+///
+/// # Errors
+///
+/// `RepositoryError::Sandbox` (`sandbox_folder_refused`) when the folder is
+/// refused, and the store's error when the repositories cannot be read.
+pub async fn refuse_folder_over_registered(
     store: &Store,
     folder: &Path,
 ) -> Result<(), RepositoryError> {
@@ -839,7 +848,12 @@ pub(crate) async fn refuse_folder_over_registered(
 /// `repo_path` runs from. With no such agent open nothing is asked of git;
 /// with one, a repository git cannot read refuses. The caller holds the
 /// creation lock.
-pub(crate) async fn refuse_repo_under_folder_agents(
+///
+/// # Errors
+///
+/// `RepositoryError::Sandbox` (`sandbox_folder_refused`) with `sentence` or
+/// `unreadable`, and the store's error when the agents cannot be read.
+pub async fn refuse_repo_under_folder_agents(
     users: &dyn RepositoryUsers,
     repo_id: Option<RepoId>,
     repo_path: &Path,

@@ -45,6 +45,7 @@ use helmsmith_server::program_hold::RunEnd;
 use helmsmith_server::programs::{ProgramService, ProgramServiceHandle};
 use helmsmith_server::queue::{Scheduler, SchedulerHandle};
 use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::repositories::rows::repos::repo_folders;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, EnvRefusal, SkipFn};
 use helmsmith_server::service::{
     AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError, SetBrief,
@@ -53,7 +54,6 @@ use helmsmith_server::sign_ins::assignment::{digest, under, Origin};
 use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::messages::MessageRows;
-use helmsmith_server::store::repos::repo_folders;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use sqlx::sqlite::SqliteConnectOptions;

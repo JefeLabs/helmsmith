@@ -59,6 +59,7 @@ use helmsmith_server::programs::ProgramService;
 use helmsmith_server::queue::Scheduler;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::repo_lock::RepoLocks;
+use helmsmith_server::repositories::rows::repos::repo_folders;
 use helmsmith_server::sandbox::lookup::sandbox_dirs;
 use helmsmith_server::sandbox::machine::Machine;
 use helmsmith_server::sandbox::record_store::spawn_pruning;
@@ -70,7 +71,6 @@ use helmsmith_server::sign_ins::sources::DaemonSources;
 use helmsmith_server::sign_ins::{SignInService, SignInServiceHandle};
 use helmsmith_server::store::agents::{isolation_agents, AgentRows};
 use helmsmith_server::store::intents::repository_users;
-use helmsmith_server::store::repos::repo_folders;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_server::tls::{

@@ -5,8 +5,8 @@ use axum::{Json, Router};
 use helmsmith_protocol::agent::{AddRepoRequest, Repo, RepoMatchQuery};
 
 use super::hosts::{add_clone, RepositoryRoutes};
-use super::http::{detached, json_body, match_param, ApiBytes, ApiError};
-use crate::store::repos::RepoRows;
+use crate::rows::repos::RepoRows;
+use helmsmith_kernel::http::{detached, json_body, match_param, ApiBytes, ApiError};
 
 /// The repositories' own routes.
 pub fn routes(state: RepositoryRoutes) -> Router {
@@ -54,7 +54,7 @@ pub(super) const MATCH_QUERY: &str = "the query must be repository=<identity>&br
 /// Whether a source repository of this daemon is the record's
 /// `repository` (its identity, compared in lower case as an intent from a
 /// record compares it) and has the record's `branch` as a local branch
-/// ([`crate::repo_identity::repo_match`]). Both values come from a record a
+/// ([`helmsmith_kernel::repo_identity::repo_match`]). Both values come from a record a
 /// stranger may have written: each is required and bounded, a refusal names
 /// the parameter and never its value, and neither is logged. It reads, and
 /// fetches nothing.
@@ -75,8 +75,11 @@ pub(super) async fn repo_match(
         "branch",
         helmsmith_protocol::agent::MAX_BRANCH_BYTES,
     )?;
-    let found =
-        crate::repo_identity::repo_match(s.store.list_repos(), &repository.to_lowercase(), &branch)
-            .await?;
+    let found = helmsmith_kernel::repo_identity::repo_match(
+        s.store.list_repos(),
+        &repository.to_lowercase(),
+        &branch,
+    )
+    .await?;
     Ok(Json(found))
 }

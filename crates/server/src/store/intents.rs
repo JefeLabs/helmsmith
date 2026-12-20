@@ -723,8 +723,8 @@ mod tests {
 
     use super::super::agents::store_with_repo;
     use super::super::fixtures::{intent, repo, version};
-    use super::super::repos::RepoRows;
     use super::*;
+    use crate::repositories::rows::repos::RepoRows;
 
     #[tokio::test]
     async fn intent_round_trips_with_first_version() {

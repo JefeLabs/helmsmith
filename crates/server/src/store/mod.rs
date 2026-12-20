@@ -8,7 +8,6 @@ pub mod intents;
 pub mod messages;
 pub mod monitors;
 pub mod operations;
-pub mod repos;
 pub mod working_copies;
 
 pub use helmsmith_kernel::store::*;

@@ -10,10 +10,18 @@ use helmsmith_protocol::ids::RepoId;
 use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 
-use super::{corrupt, parse_id, parse_ts, ts, Store, StoreError, MAX_WARNED_ROWS};
-use crate::limits::RepoFolders;
+use helmsmith_kernel::store::{
+    corrupt, parse_id, parse_ts, ts, Store, StoreError, MAX_WARNED_ROWS,
+};
+use helmsmith_limits_service::RepoFolders;
 
-pub(super) fn repo_from_row(r: &SqliteRow) -> Result<Repo, StoreError> {
+/// The repository of a `repos` row.
+///
+/// # Errors
+///
+/// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] when a column
+/// cannot be read.
+pub fn repo_from_row(r: &SqliteRow) -> Result<Repo, StoreError> {
     Ok(Repo {
         id: parse_id(r.try_get("id")?)?,
         path: r.try_get::<String, _>("path")?.into(),
@@ -47,9 +55,11 @@ impl ReadableRepos {
 }
 
 /// `repos.source_control`: the JSON of `SourceControl`, `NULL` for a plain folder.
-pub(super) fn source_control_json(
-    to: Option<&SourceControl>,
-) -> Result<Option<String>, StoreError> {
+///
+/// # Errors
+///
+/// Returns [`StoreError::Corrupt`] when it cannot be written as JSON.
+pub fn source_control_json(to: Option<&SourceControl>) -> Result<Option<String>, StoreError> {
     to.map(|s| serde_json::to_string(s).map_err(corrupt))
         .transpose()
 }
@@ -217,11 +227,7 @@ impl RepoRows for Store {
 /// Warns that the repository of `row` cannot be read, by its id when
 /// that reads as one and by `e`'s class, never its folder or what the row
 /// holds, once while the store is open; answers that id.
-pub(super) fn warn_unreadable_repo(
-    store: &Store,
-    row: &SqliteRow,
-    e: &StoreError,
-) -> Option<RepoId> {
+pub fn warn_unreadable_repo(store: &Store, row: &SqliteRow, e: &StoreError) -> Option<RepoId> {
     let id: Option<RepoId> = row
         .try_get::<&str, _>("id")
         .ok()
@@ -257,20 +263,20 @@ impl RepoFolders for StoreRepoFolders {
 /// For a test of a row that cannot be read: the row of `id` written as
 /// a later build could, with a kind of source control this build does
 /// not read.
-#[cfg(test)]
-pub(crate) async fn write_repo_unreadable(store: &Store, id: RepoId) {
+#[cfg(any(test, feature = "test-util"))]
+pub async fn write_repo_unreadable(store: &Store, id: RepoId) {
     sqlx::query("UPDATE repos SET source_control = ? WHERE id = ?")
         .bind(r#"{"jj":{"default_branch":"main"}}"#)
         .bind(id.to_string())
         .execute(store.writer())
         .await
-        .unwrap();
+        .unwrap_or_else(|e| panic!("the repository's row was not written: {e}"));
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::fixtures::repo;
     use super::*;
+    use helmsmith_kernel::store::fixtures::repo;
 
     #[tokio::test]
     async fn duplicate_repo_path_is_rejected() {
@@ -282,7 +288,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_repositories_are_read_past_a_row_that_cannot_be_read() {
-        let (log, _capturing) = crate::test_log::Log::capture();
+        let (log, _capturing) = helmsmith_kernel::test_log::Log::capture();
         let store = Store::open_in_memory().await.unwrap();
         let fine = repo("/repos/shop-web");
         let unreadable = repo("/repos/shop-private");

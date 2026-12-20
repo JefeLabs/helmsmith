@@ -27,6 +27,7 @@ use crate::harness::{
 use crate::limits::rows::limits::{LimitRows, RunKind, RunUsageRow};
 use crate::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use crate::paths::UnitKey;
+use crate::repositories::rows::repos::{repo_folders, write_repo_unreadable, RepoRows};
 use crate::secrets::AgentEnvSource;
 use crate::store::agents::{
     refuse_new_agents, set_setting_forgetting_sessions, write_agent_unreadable, AgentRows,
@@ -34,7 +35,6 @@ use crate::store::agents::{
 use crate::store::intents::repository_users;
 use crate::store::intents::IntentRows;
 use crate::store::messages::MessageRows;
-use crate::store::repos::{repo_folders, write_repo_unreadable, RepoRows};
 use crate::store::working_copies::WorkingCopyRows;
 use crate::test_log::Log;
 

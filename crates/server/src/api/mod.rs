@@ -404,14 +404,13 @@ mod error;
 mod events;
 mod feedback;
 mod gathered;
-mod hosts;
 pub(crate) use helmsmith_kernel::http;
 mod intents;
 mod monitors;
 mod operations;
 use helmsmith_isolation_service::routes::{container_image, sandbox_records};
 use helmsmith_plugins_service::routes::{actions, plugins};
-mod repos;
+use helmsmith_repositories_service::routes::{hosts, repos};
 use helmsmith_secrets_service::routes as secrets;
 mod sign_ins;
 

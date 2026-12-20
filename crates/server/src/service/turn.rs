@@ -12,10 +12,10 @@ use crate::harness::{ProgramBinding, TurnCopies, TurnPlace};
 use crate::hosts::meta::{readable_meta_repo, ReadMeta};
 use crate::paths::write_turn_settings;
 use crate::programs::{ProgramService, Unusable};
+use crate::repositories::rows::repos::RepoRows;
 use crate::sandbox::{inside_clone, SandboxTurnEnd};
 use crate::store::agents::AgentRows;
 use crate::store::messages::{MessageRows, NewMessage};
-use crate::store::repos::RepoRows;
 use crate::store::working_copies::{unit_of, WorkingCopyRows};
 use crate::working_copies::turn_folders;
 

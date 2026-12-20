@@ -1,8 +1,8 @@
 use super::*;
 use crate::hosts::meta::{readable_meta_repo, ReadMeta};
 use crate::paths::repo_folder_name;
+use crate::repositories::rows::repos::RepoRows;
 use crate::store::intents::IntentRows;
-use crate::store::repos::RepoRows;
 
 /// The folder names of the repositories `ids` among `repos`, in `ids`'
 /// order, each once; an id not among them (not stored, or its row cannot be

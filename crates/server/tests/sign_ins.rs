@@ -48,6 +48,7 @@ use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, Origin, PluginM
 use helmsmith_server::program_hold::hold_sentence;
 use helmsmith_server::programs::ProgramService;
 use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::repositories::rows::repos::RepoRows;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, EnvRefusal, SecretsService};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
 use helmsmith_server::sign_ins::assignment::{digest, under, Assignment, Origin as HoldOrigin};
@@ -60,7 +61,6 @@ use helmsmith_server::sign_ins::{
 };
 use helmsmith_server::store::agents::AgentRows;
 use helmsmith_server::store::intents::repository_users;
-use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;

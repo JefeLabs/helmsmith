@@ -58,6 +58,7 @@ use helmsmith_server::plugins::{
 };
 use helmsmith_server::programs::ProgramService;
 use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::repositories::rows::repos::RepoRows;
 use helmsmith_server::sandbox::fake::{FakeCall, FakeSandbox};
 use helmsmith_server::sandbox::machine::Machine;
 use helmsmith_server::sandbox::routes::RouteTable;
@@ -77,7 +78,6 @@ use helmsmith_server::service::{
 use helmsmith_server::store::agents::{isolation_agents, AgentRows};
 use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::messages::MessageRows;
-use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;

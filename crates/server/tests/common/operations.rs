@@ -65,6 +65,7 @@ use helmsmith_server::plugins::{
 };
 use helmsmith_server::programs::{ProgramService, ProgramServiceHandle};
 use helmsmith_server::repo_coord::RepoCoordinator;
+use helmsmith_server::repositories::rows::repos::{repo_folders, RepoRows};
 use helmsmith_server::sandbox::fake::FakeSandbox;
 use helmsmith_server::sandbox::machine::Machine;
 use helmsmith_server::sandbox::service::{SandboxConfig, SandboxService};
@@ -75,7 +76,6 @@ use helmsmith_server::store::agents::isolation_agents;
 use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::monitors::{AlertsQuery, MonitorRows, StoredMonitor};
 use helmsmith_server::store::operations::OperationRows;
-use helmsmith_server::store::repos::{repo_folders, RepoRows};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::FakeDocker;

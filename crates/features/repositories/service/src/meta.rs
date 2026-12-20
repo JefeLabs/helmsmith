@@ -4,13 +4,13 @@
 use helmsmith_protocol::feedback::{effective_meta_repo, FeedbackSettings, FEEDBACK_KEY};
 use helmsmith_protocol::ids::RepoId;
 
-use crate::store::repos::ReadableRepos;
-use crate::store::{Store, StoreError};
+use crate::rows::repos::ReadableRepos;
+use helmsmith_kernel::store::{Store, StoreError};
 
 /// The runtime's META repository as [`readable_meta_repo`] reads it, while
 /// some repository rows may not be readable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ReadMeta {
+pub enum ReadMeta {
     /// META, or none, whatever the rows that cannot be read hold.
     Known(Option<RepoId>),
     /// A row that cannot be read could be META.
@@ -23,7 +23,7 @@ pub(crate) enum ReadMeta {
 /// # Errors
 ///
 /// [`StoreError`] when the stored setting cannot be read.
-pub(crate) async fn readable_meta_repo(
+pub async fn readable_meta_repo(
     store: &Store,
     read: &ReadableRepos,
 ) -> Result<ReadMeta, StoreError> {
