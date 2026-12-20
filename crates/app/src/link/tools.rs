@@ -26,6 +26,8 @@ use helmsmith_protocol::plugin::{ItemsPage, PluginStatus, RecordLinks, ToolInfo,
 use super::{CommandSource, DaemonLink, IntentAnswer, LinkError, LIMITS_READ_TIMEOUT};
 use crate::model::Action;
 use crate::plugins_model::{self, PluginsAction};
+use crate::shell_state::ConnectionState;
+use crate::views::input_form::RecordChoices;
 
 /// Why a read at connect gave nothing: the limits status, the plugins or
 /// the tools.
@@ -186,6 +188,24 @@ pub trait ToolCommandsOf: CommandSource {
 }
 
 impl<T: CommandSource + ?Sized> ToolCommandsOf for T {}
+
+/// The choices of a record field in a form, read with the plugins'
+/// `plugin_items` over the connection the form reads.
+pub struct ToolsRecordChoices;
+
+impl RecordChoices for ToolsRecordChoices {
+    fn read(
+        &self,
+        connection: &ConnectionState,
+        plugin: &str,
+        resource: &str,
+        params: PluginItemsParams,
+    ) -> Option<LocalBoxFuture<'static, Result<ItemsPage, LinkError>>> {
+        connection
+            .tool_commands()
+            .map(|commands| commands.plugin_items(plugin, resource, params))
+    }
+}
 
 impl ToolCommands for DaemonLink {
     fn plugin_items(

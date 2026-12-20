@@ -8,6 +8,7 @@ use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::plugin::{PluginState, ResourceItem};
 
 use crate::action_runs::{self, ActionRunsAction, ActionRunsModel};
+use crate::link::tools::ToolsRecordChoices;
 use crate::monitors::{self, MonitorsAction, MonitorsModel};
 use crate::operations::{self, moves_operations, OperationsAction, OperationsModel};
 use crate::plugins_model::{self, PluginsAction, PluginsModel};
@@ -17,6 +18,7 @@ use crate::registry::{
 use crate::shell::Shell;
 use crate::tool_icons::IconCache;
 use crate::tools_vm::{placement, Placement};
+use crate::views::input_form::RecordChoices;
 
 use super::domains::{ChromeState, RecordSelection, RightDockReads, SharedHooks};
 use super::facade::ShellState;
@@ -402,5 +404,7 @@ pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
     });
     let selection: Rc<dyn RecordSelection> = Rc::new(PluginsRecordSelection(plugins.downgrade()));
     parts.parts.provide(selection);
+    let choices: Rc<dyn RecordChoices> = Rc::new(ToolsRecordChoices);
+    parts.parts.provide(choices);
     parts.parts.provide(plugins);
 }

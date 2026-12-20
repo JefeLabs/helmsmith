@@ -24,7 +24,9 @@
 //! form logs nothing of a key's value, a label or a choice.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
+use futures::future::LocalBoxFuture;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -49,9 +51,8 @@ use crate::desktop_model::words::{
     shown_text, LOADING_TEXT, MAX_SHOWN_MESSAGE_CHARS, TRY_AGAIN_LABEL,
 };
 use crate::link::LinkError;
-use crate::link::ToolCommandsOf;
 use crate::model::Connection;
-use crate::shell_state::ShellServices;
+use crate::shell_state::{ConnectionState, ShellServices};
 use crate::theme_adapter::token_paint;
 use crate::view_models::{command_error_text, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use crate::views::answered;
@@ -132,6 +133,21 @@ struct Slot {
     /// A record field's choices.
     reading: Option<Reading>,
     read: Option<Task<()>>,
+}
+
+/// Reads the records a record field offers as its choices: a page of
+/// `plugin`'s `resource`, as `params` asks, over `connection`. `None` while
+/// there is no command to read them with. A part the feature whose records
+/// they are provides.
+pub trait RecordChoices {
+    /// The command that reads the page.
+    fn read(
+        &self,
+        connection: &ConnectionState,
+        plugin: &str,
+        resource: &str,
+        params: PluginItemsParams,
+    ) -> Option<LocalBoxFuture<'static, Result<ItemsPage, LinkError>>>;
 }
 
 /// A form of typed inputs.
@@ -356,12 +372,14 @@ impl InputForm {
         let FieldKind::Record { plugin, resource } = &self.slots[index].field.kind else {
             return;
         };
+        let choices = self.services.expect_part::<Rc<dyn RecordChoices>>();
         let (command, timeout) = {
             let conn = self.services.connection.read(cx);
             let connected = conn.connection() == Connection::Connected;
             (
-                conn.tool_commands().filter(|_| connected).map(|commands| {
-                    commands.plugin_items(
+                choices.filter(|_| connected).and_then(|choices| {
+                    choices.read(
+                        conn,
                         plugin,
                         resource,
                         PluginItemsParams {

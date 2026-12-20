@@ -1,8 +1,9 @@
 //! What the app's features provide a shell, as the composition root wires
 //! them: every feature state's accessor and every command accessor
 //! resolves, on the connection and on the test facade, and the isolation
-//! push and the record selection are provided; a closed shell lets go of
-//! the states the parts store and the shell's tabs hold.
+//! push, the record selection and the record fields' choices are provided;
+//! a closed shell lets go of the states the parts store and the shell's
+//! tabs hold.
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import
 //! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
@@ -39,6 +40,7 @@ use helmsmith_app::link::{
 use helmsmith_app::model::ShellModel;
 use helmsmith_app::shell_state::domains::RecordSelection;
 use helmsmith_app::shell_state::PushIsolation;
+use helmsmith_app::views::input_form::RecordChoices;
 use helmsmith_desktop_app::accessors::{
     AgentsOf, ChatsOf, HostsOf, IntentsOf, PluginsOf, SecretsOf, SignInsOf,
 };
@@ -132,6 +134,10 @@ fn every_state_the_shell_is_made_with_is_provided(cx: &mut TestAppContext) {
     assert!(
         services.part::<Rc<dyn RecordSelection>>().is_some(),
         "the record selection is provided"
+    );
+    assert!(
+        services.part::<Rc<dyn RecordChoices>>().is_some(),
+        "the record fields' choices are provided"
     );
 }
 
