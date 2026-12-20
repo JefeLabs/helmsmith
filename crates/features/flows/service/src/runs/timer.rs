@@ -1,0 +1,94 @@
+//! The clock's part in runs: each live run's next wake (a time limit or a
+//! retry), kept in memory and updated after each event, and the timer that
+//! sleeps toward the earliest, at most 60 seconds at a time (the monotonic
+//! clock stops while the computer sleeps), then applies a tick to every run
+//! with something due.
+
+use std::sync::PoisonError;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use helmsmith_protocol::ids::FlowRunId;
+
+use super::FlowRuns;
+use crate::engine::Event;
+
+/// The timer's longest sleep.
+pub(crate) const MAX_TIMER_SLEEP: Duration = Duration::from_secs(60);
+
+impl FlowRuns {
+    /// The earliest time a live run has something to do: a time limit or a
+    /// retry.
+    pub fn next_wake(&self) -> Option<DateTime<Utc>> {
+        self.inner
+            .wakes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .min()
+            .copied()
+    }
+
+    /// Records run `id`'s next wake (none to forget it), and wakes the
+    /// timer to look again.
+    pub(crate) fn set_wake(&self, id: FlowRunId, at: Option<DateTime<Utc>>) {
+        {
+            let mut wakes = self
+                .inner
+                .wakes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            match at {
+                Some(at) => wakes.insert(id, at),
+                None => wakes.remove(&id),
+            };
+        }
+        self.inner.wake.notify_one();
+    }
+
+    /// Applies `Event::Tick` to every run with something due by the clock's
+    /// now.
+    pub async fn fire_due(&self) {
+        let now = self.parts().clock.now();
+        let due: Vec<FlowRunId> = self
+            .inner
+            .wakes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(_, at)| **at <= now)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in due {
+            if let Err(e) = self.apply_event(id, Event::Tick).await {
+                tracing::warn!(run_id = %id, code = e.code(), "a run's due time could not be applied");
+                // A run that cannot be taken up has nothing due here.
+                self.set_wake(id, None);
+            }
+        }
+    }
+
+    /// The timer: sleeps toward `next_wake` (at most 60 s at a time), then
+    /// calls `fire_due`; a change of any run wakes it to look again. Ends
+    /// with the task scope.
+    pub fn spawn_timer(&self) {
+        let runs = self.clone();
+        let cancel = self.parts().tasks.child_token();
+        self.parts().tasks.spawn(async move {
+            loop {
+                let changed = runs.inner.wake.notified();
+                let wait = runs.next_wake().map_or(MAX_TIMER_SLEEP, |at| {
+                    (at - runs.parts().clock.now())
+                        .to_std()
+                        .unwrap_or(Duration::ZERO)
+                        .min(MAX_TIMER_SLEEP)
+                });
+                tokio::select! {
+                    () = cancel.cancelled() => return,
+                    () = changed => {}
+                    () = tokio::time::sleep(wait) => runs.fire_due().await,
+                }
+            }
+        });
+    }
+}

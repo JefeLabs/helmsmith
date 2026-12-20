@@ -215,6 +215,24 @@ impl Run {
     }
 }
 
+/// The earliest time the run has something to do: a time limit of an
+/// attempt that runs, or a retry that waits. None once it has ended.
+pub(crate) fn wake_of(run: &Run) -> Option<chrono::DateTime<chrono::Utc>> {
+    if run.ended() {
+        return None;
+    }
+    run.steps
+        .iter()
+        .filter_map(|r| match r.state {
+            StepState::Running => r.deadline_at,
+            StepState::Waiting => r.retry_at,
+            StepState::NeedsYou | StepState::Done | StepState::Failed | StepState::NotReached => {
+                None
+            }
+        })
+        .min()
+}
+
 /// Each step of the flow in the flow's order: its id, state and attempt
 /// (0 before its first). A step's state is its last attempt's; with none,
 /// `waiting` while the run is live, or while it is `failed` and the step is

@@ -6,7 +6,7 @@
 
 use std::collections::VecDeque;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use helmsmith_flow_spec::expression::{eval_expression, JsNotRun};
 use helmsmith_flow_spec::js::js_stringify;
 use helmsmith_flow_spec::run::{ExitKind, FlowRunState, NodeExit};
@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use super::end::ending;
 use super::node_io::{self, Checked};
+use super::policy;
 use super::router::{self, Route};
 use super::run::{Arrival, Book, Run, StoredStateRef, STATE_VERSION};
 use super::size::{json_len, preview, row_texts, stored_size, TOO_LARGE};
@@ -149,6 +150,7 @@ impl<'a> Engine<'a> {
                 self.settle(done, &step);
             }
             Event::Ready => {}
+            Event::Tick => self.tick(),
         }
         self.drain();
         self.finish();
@@ -321,6 +323,7 @@ impl<'a> Engine<'a> {
                 };
                 let mut row = old.clone();
                 row.state = StepState::NeedsYou;
+                row.deadline_at = None;
                 row.needs_you = Some(NeedsYouRow {
                     reason,
                     message,
@@ -337,35 +340,205 @@ impl<'a> Engine<'a> {
                 if old.state != StepState::NeedsYou {
                     return Ok(());
                 }
+                let node = self.node(step)?;
                 let mut row = old;
                 row.state = StepState::Running;
                 row.needs_you = None;
+                row.deadline_at = self.deadline(&node)?;
                 self.put_row(row);
                 Ok(())
             }
         }
     }
 
+    /// The time limit of an attempt of `node` that starts running now.
+    fn deadline(&self, node: &TaskStep) -> Result<Option<DateTime<Utc>>, Halt> {
+        policy::timeout_ms(node)
+            .map(|ms| {
+                self.now
+                    .checked_add_signed(TimeDelta::milliseconds(ms))
+                    .ok_or(Halt::Engine(EngineError::TimeOverflow))
+            })
+            .transpose()
+    }
+
     /// A runner step's attempt ended.
     fn on_exit(&mut self, step: &str, attempt: u32, exit: StepExit) -> Done {
         let node = self.node(step)?;
-        match exit {
+        let errored = match exit {
             StepExit::Success { output } => self.output_of(&node, attempt, output, false)?,
-            StepExit::Error { name, message } => self.error_of(&node, attempt, name, message)?,
+            StepExit::Error { name, message } => {
+                self.error_of(&node, attempt, name, message)?;
+                true
+            }
+        };
+        self.after_exit(&node, attempt, errored)
+    }
+
+    /// What follows an exit once it is recorded: an error is tried again
+    /// while the execution's tries last, else turned into a success with
+    /// `onError: continue`; then the exit is routed.
+    fn after_exit(&mut self, node: &TaskStep, attempt: u32, errored: bool) -> Done {
+        if errored {
+            if self.retry(node, attempt)? {
+                return Ok(());
+            }
+            if policy::continues(node) {
+                self.continue_past_error(node)?;
+            }
         }
-        self.route(&node)
+        self.route(node)
+    }
+
+    /// The next try of the step's current execution, waiting its backoff,
+    /// when its tries last: `true` when one is made.
+    fn retry(&mut self, node: &TaskStep, attempt: u32) -> Result<bool, Halt> {
+        let id = node.id.as_str();
+        let made = self.run.book.tries.get(id).copied().unwrap_or(1);
+        if made >= policy::max_tries(node) {
+            return Ok(false);
+        }
+        let wait = policy::backoff(policy::backoff_of(node), made);
+        let at = self
+            .now
+            .checked_add_signed(wait)
+            .ok_or(Halt::Engine(EngineError::TimeOverflow))?;
+        let next = attempt.saturating_add(1);
+        let mut row = self.new_row(id, next, StepState::Waiting);
+        row.input_text = self.row(id, attempt).and_then(|r| r.input_text.clone());
+        row.note = Some(policy::WAITING_TO_TRY_AGAIN.to_owned());
+        let after = self
+            .run
+            .state
+            .last_exit
+            .as_ref()
+            .and_then(|e| e.error_name.clone())
+            .unwrap_or_default();
+        self.grow(row_delta(None, &row))?;
+        if wait <= TimeDelta::zero() {
+            self.put_row(row);
+            self.queue_retry(id, next, after)?;
+        } else {
+            row.retry_at = Some(at);
+            self.put_row(row);
+        }
+        Ok(true)
+    }
+
+    /// A retry that is due, queued to start with the input of the attempt
+    /// it follows (kept on its row).
+    fn queue_retry(&mut self, step: &str, attempt: u32, after: String) -> Done {
+        self.queue(Arrival {
+            step: step.to_owned(),
+            input: String::new(),
+            reason: StartReason::Retry { after },
+            attempt: Some(attempt),
+        })
+    }
+
+    /// `onError: continue`: the error that outlasted its retries is a
+    /// success with an empty output, nothing recorded at `$.nodes`, and one
+    /// completion.
+    fn continue_past_error(&mut self, node: &TaskStep) -> Done {
+        let exit = Self::success_exit(&node.id);
+        self.grow(
+            self.output_delta("") + self.last_exit_delta(&exit) + self.completion_delta(&node.id),
+        )?;
+        self.run.state.output = String::new();
+        self.run.state.last_exit = Some(exit);
+        self.add_completion(node);
+        Ok(())
+    }
+
+    /// The clock moved: every attempt past its time limit is stopped and
+    /// ends `Timeout`, and every retry due is queued.
+    fn tick(&mut self) {
+        let mut due: Vec<(DateTime<Utc>, String, u32, bool)> = self
+            .run
+            .steps
+            .iter()
+            .filter_map(|r| match (r.state, r.deadline_at, r.retry_at) {
+                (StepState::Running, Some(at), _) if at <= self.now => {
+                    Some((at, r.step_id.clone(), r.attempt, true))
+                }
+                (StepState::Waiting, _, Some(at)) if at <= self.now => {
+                    Some((at, r.step_id.clone(), r.attempt, false))
+                }
+                _ => None,
+            })
+            .collect();
+        due.sort();
+        for (_, step, attempt, timed_out) in due {
+            let done = if timed_out {
+                self.time_out(&step, attempt)
+            } else {
+                self.retry_due(&step, attempt)
+            };
+            self.settle(done, &step);
+        }
+    }
+
+    /// The attempt ran past its time limit: stopped through the runner and
+    /// ended `Timeout`, routed as any error.
+    fn time_out(&mut self, step: &str, attempt: u32) -> Done {
+        let node = self.node(step)?;
+        let ms = policy::timeout_ms(&node).unwrap_or(0);
+        self.error_of(
+            &node,
+            attempt,
+            "Timeout".to_owned(),
+            Some(policy::timeout_message(step, ms)),
+        )?;
+        self.owe_stop(step, attempt);
+        self.after_exit(&node, attempt, true)
+    }
+
+    /// The runner owes a stop of the attempt: marked on its row, and asked
+    /// for.
+    fn owe_stop(&mut self, step: &str, attempt: u32) {
+        if let Some(mut row) = self.row(step, attempt).cloned() {
+            row.stop_owed = true;
+            row.deadline_at = None;
+            self.put_row(row);
+        }
+        self.actions.push(Action::Stop {
+            step: step.to_owned(),
+            attempt,
+        });
+    }
+
+    /// A retry whose wait is over: queued to start.
+    fn retry_due(&mut self, step: &str, attempt: u32) -> Done {
+        let Some(mut row) = self.row(step, attempt).cloned() else {
+            return Ok(());
+        };
+        row.retry_at = None;
+        self.put_row(row);
+        let after = self
+            .row(step, attempt.saturating_sub(1))
+            .and_then(|r| r.error_name.clone())
+            .unwrap_or_default();
+        self.queue_retry(step, attempt, after)
     }
 
     /// A success exit's output, checked by the step's output contract and
-    /// recorded, or the error it is. The engine's own steps keep only the
-    /// preview in their row.
-    fn output_of(&mut self, node: &TaskStep, attempt: u32, text: String, own: bool) -> Done {
+    /// recorded, or the error it is (`true`). The engine's own steps keep
+    /// only the preview in their row.
+    fn output_of(
+        &mut self,
+        node: &TaskStep,
+        attempt: u32,
+        text: String,
+        own: bool,
+    ) -> Result<bool, Halt> {
         match node_io::check(node, &text) {
             Checked::Ok { value, json } => {
-                self.record_success(node, attempt, text, value, json, own)
+                self.record_success(node, attempt, text, value, json, own)?;
+                Ok(false)
             }
             Checked::Err { name, message } => {
-                self.error_of(node, attempt, name.to_owned(), Some(message))
+                self.error_of(node, attempt, name.to_owned(), Some(message))?;
+                Ok(true)
             }
         }
     }
@@ -655,10 +828,16 @@ impl<'a> Engine<'a> {
                 return self.reuse(&node, &prior);
             }
         }
+        let own = matches!(
+            node.kind(),
+            StepKind::Trigger | StepKind::Gate | StepKind::Transform
+        );
         let input = match &node.input {
             Some(mapping) => {
                 with_state_value(&mut self.run.state, |value| steps::input(mapping, value))?
             }
+            // The engine's own steps read the state when they run.
+            None if own => String::new(),
             None => self.run.state.output.clone(),
         };
         self.queue(Arrival {
@@ -756,13 +935,14 @@ impl<'a> Engine<'a> {
         self.run.book.tries.insert(node.id.clone(), tries);
         self.run.row.executions = self.run.row.executions.saturating_add(1);
         self.dirty = true;
+        let mapped = node.input.is_some().then(|| arrival.input.clone());
         match &node.config {
-            StepConfig::Gate(gate) => self.run_gate(&node, attempt, &gate.assertions),
+            StepConfig::Gate(gate) => self.run_gate(&node, attempt, &gate.assertions, mapped),
             StepConfig::Transform(transform) => {
                 let expression = transform.expression.clone();
-                self.run_transform(&node, attempt, &expression)
+                self.run_transform(&node, attempt, &expression, mapped)
             }
-            StepConfig::Trigger(_) => self.run_gate(&node, attempt, &[]),
+            StepConfig::Trigger(_) => self.run_gate(&node, attempt, &[], None),
             StepConfig::Agent(_)
             | StepConfig::Tool(_)
             | StepConfig::Script(_)
@@ -777,11 +957,12 @@ impl<'a> Engine<'a> {
         node: &TaskStep,
         attempt: u32,
         assertions: &[helmsmith_flow_spec::Assertion],
+        mapped: Option<String>,
     ) -> Done {
         let id = node.id.as_str();
         let attempts = self.run.state.attempts.get(id).copied().unwrap_or(0.0);
-        let verdict = with_state_value(&mut self.run.state, |value| {
-            steps::gate(assertions, attempts, value)
+        let verdict = self.with_input(mapped, |state| {
+            with_state_value(state, |value| steps::gate(assertions, attempts, value))
         })?;
         let mut row = self.new_row(id, attempt, StepState::Done);
         row.started_at = Some(self.now);
@@ -828,15 +1009,38 @@ impl<'a> Engine<'a> {
     }
 
     /// A transform runs: its expression's value is its output.
-    fn run_transform(&mut self, node: &TaskStep, attempt: u32, expression: &Expression) -> Done {
-        let text = with_state_value(&mut self.run.state, |value| {
-            steps::transform(expression, value)
+    fn run_transform(
+        &mut self,
+        node: &TaskStep,
+        attempt: u32,
+        expression: &Expression,
+        mapped: Option<String>,
+    ) -> Done {
+        let text = self.with_input(mapped, |state| {
+            with_state_value(state, |value| steps::transform(expression, value))
         })?;
         let mut row = self.new_row(&node.id, attempt, StepState::Running);
         row.started_at = Some(self.now);
         self.put_row(row);
-        self.output_of(node, attempt, text, true)?;
-        self.route(node)
+        let errored = self.output_of(node, attempt, text, true)?;
+        self.after_exit(node, attempt, errored)
+    }
+
+    /// Runs `f` on the state with `$.output` the step's mapped input, as
+    /// flow-spec hands a step with an input mapping its input; then puts
+    /// `$.output` back.
+    fn with_input<R>(
+        &mut self,
+        mapped: Option<String>,
+        f: impl FnOnce(&mut FlowRunState) -> R,
+    ) -> R {
+        let Some(input) = mapped else {
+            return f(&mut self.run.state);
+        };
+        let kept = std::mem::replace(&mut self.run.state.output, input);
+        let answer = f(&mut self.run.state);
+        self.run.state.output = kept;
+        answer
     }
 
     /// A runner's step starts: its attempt row `running`, with the input
@@ -855,6 +1059,7 @@ impl<'a> Engine<'a> {
         row.started_at = Some(self.now);
         row.retry_at = None;
         row.note = None;
+        row.deadline_at = self.deadline(node)?;
         row.input_text = Some(input.clone());
         self.grow(row_delta(old.as_ref(), &row))?;
         self.put_row(row);

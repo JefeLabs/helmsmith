@@ -34,6 +34,7 @@ mod end;
 mod node_io;
 mod not_built;
 mod numbers;
+mod policy;
 pub(crate) mod router;
 pub(crate) mod run;
 mod size;
@@ -63,7 +64,7 @@ use serde_json::Value;
 pub(crate) use self::core::state_json;
 pub use self::not_built::not_built;
 pub use self::numbers::check_numbers;
-pub(crate) use self::run::{step_states, Run, Unreadable};
+pub(crate) use self::run::{step_states, wake_of, Run, Unreadable};
 pub use self::size::preview;
 
 /// How an attempt of a step ended.
@@ -300,6 +301,8 @@ pub enum Event {
     /// Runs what the run has made ready: sent after the first write, and by
     /// recovery.
     Ready,
+    /// The clock moved: every time limit and retry due by now.
+    Tick,
 }
 
 /// What the runner must do, in order.

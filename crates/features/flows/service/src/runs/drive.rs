@@ -11,8 +11,8 @@ use helmsmith_protocol::ids::FlowRunId;
 
 use super::{FlowRunError, FlowRuns};
 use crate::engine::{
-    self, apply, first_run, state_json, Action, Ctx, EngineError, Event, NewRun, Run, StepEvent,
-    Unreadable,
+    self, apply, first_run, state_json, wake_of, Action, Ctx, EngineError, Event, NewRun, Run,
+    StepEvent, Unreadable,
 };
 use crate::rows::runs::{FlowRunRows, RunRead, RunWrite, StepRow};
 
@@ -55,7 +55,7 @@ fn ended_by(event: &Event) -> (String, Option<u32>) {
         }
         | Event::Refused { step, attempt, .. } => (step.clone(), Some(*attempt)),
         Event::Exit { step, .. } => (step.clone(), None),
-        Event::Ready => (String::new(), None),
+        Event::Ready | Event::Tick => (String::new(), None),
     }
 }
 
@@ -178,6 +178,8 @@ impl FlowRuns {
             return Ok(());
         }
         self.write(&run).await?;
+        self.keep_size(id, run.stored_bytes);
+        self.set_wake(id, wake_of(&run));
         let outbox = self.outbox_of(id);
         let mut outbox = outbox.lock().unwrap_or_else(PoisonError::into_inner);
         for action in actions {

@@ -11,11 +11,13 @@
 
 mod drive;
 mod error;
+mod timer;
 mod view;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
+use chrono::{DateTime, Utc};
 use helmsmith_intents_service::IntentService;
 use helmsmith_kernel::clock::WallClock;
 use helmsmith_kernel::events::EventBus;
@@ -23,7 +25,7 @@ use helmsmith_kernel::store::Store;
 use helmsmith_kernel::tasks::TaskScope;
 use helmsmith_protocol::flow_run::FlowRun;
 use helmsmith_protocol::ids::{FlowRunId, IntentId};
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, Notify};
 
 use crate::engine::{Event, StepEvent, StepRunner};
 use crate::rows::runs::{FlowRunRows, RunRead};
@@ -51,6 +53,13 @@ pub(crate) struct Inner {
     locks: Mutex<HashMap<FlowRunId, Arc<AsyncMutex<()>>>>,
     /// One outbox per run.
     outboxes: Mutex<HashMap<FlowRunId, Arc<Mutex<Outbox>>>>,
+    /// Each live run's next wake.
+    wakes: Mutex<HashMap<FlowRunId, DateTime<Utc>>>,
+    /// Wakes the timer when a wake changes.
+    wake: Notify,
+    /// Each run's running size as the engine kept it at its last event.
+    #[cfg(feature = "test-util")]
+    sizes: Mutex<HashMap<FlowRunId, usize>>,
     /// Whether the next `apply` panics, for the catch's test.
     #[cfg(feature = "test-util")]
     panic_next: std::sync::atomic::AtomicBool,
@@ -69,6 +78,10 @@ impl FlowRuns {
                 parts,
                 locks: Mutex::default(),
                 outboxes: Mutex::default(),
+                wakes: Mutex::default(),
+                wake: Notify::new(),
+                #[cfg(feature = "test-util")]
+                sizes: Mutex::default(),
                 #[cfg(feature = "test-util")]
                 panic_next: std::sync::atomic::AtomicBool::new(false),
             }),
@@ -127,6 +140,34 @@ impl FlowRuns {
         let id = FlowRunId::new();
         self.begin(id, &new).await?;
         self.get(id, false).await
+    }
+
+    /// The run's running size as the engine kept it at its last event.
+    ///
+    /// # Errors
+    ///
+    /// `RunNotFound` for a run no event of this `FlowRuns` wrote.
+    #[cfg(feature = "test-util")]
+    pub async fn stored_bytes(&self, id: FlowRunId) -> Result<usize, FlowRunError> {
+        self.inner
+            .sizes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&id)
+            .copied()
+            .ok_or(FlowRunError::RunNotFound(id))
+    }
+
+    /// Remembers the run's running size, for the size's test.
+    fn keep_size(&self, id: FlowRunId, bytes: usize) {
+        #[cfg(feature = "test-util")]
+        self.inner
+            .sizes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id, bytes);
+        #[cfg(not(feature = "test-util"))]
+        let _ = (id, bytes);
     }
 
     /// The next `apply` panics, for the catch's test.
