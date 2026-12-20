@@ -1460,14 +1460,42 @@ fn unreadable() -> PluginState {
 }
 
 /// The daemon's own log lines (sqlx's debug lines quote the tests' raw SQL):
-/// the server's and the plugins feature's.
+/// those of every crate of this workspace, wherever its code has moved.
 fn daemon_log_lines() -> Vec<String> {
-    logs()
-        .text()
-        .lines()
-        .filter(|l| l.contains("helmsmith_server") || l.contains("helmsmith_plugins_service"))
+    daemon_lines(&logs().text())
+}
+
+/// The lines of `text` logged under a target of this workspace's crates: a
+/// word that starts with `helmsmith_` and ends the target with `:`. A
+/// workspace crate's name quoted in another crate's line does not count.
+fn daemon_lines(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|l| {
+            l.split_whitespace()
+                .any(|word| word.starts_with("helmsmith_") && word.ends_with(':'))
+        })
         .map(str::to_owned)
         .collect()
+}
+
+#[test]
+fn the_daemon_log_filter_sees_every_workspace_crate() {
+    let ours = [
+        "2026-12-19T10:00:00.000000Z  INFO helmsmith_server::plugins: kept",
+        "2026-12-19T10:00:00.000000Z  WARN helmsmith_secrets_service::resolve: a moved crate's",
+        "2026-12-19T10:00:00.000000Z  INFO run{id=7}: helmsmith_limits_service::monitor: in a span",
+    ];
+    let theirs = [
+        "2026-12-19T10:00:00.000000Z DEBUG sqlx::query: summary=\"SELECT helmsmith_server FROM t\"",
+        "2026-12-19T10:00:00.000000Z  INFO hyper::proto: helmsmith_plugins_service in the text",
+    ];
+    let text = ours
+        .iter()
+        .chain(&theirs)
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(daemon_lines(&text), ours);
 }
 
 #[tokio::test]
