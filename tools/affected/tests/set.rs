@@ -445,6 +445,11 @@ fn this_repository_runs_every_always_test() {
                 &["no_notifier_is_the_default_and_the_platform_one_is_built_in_one_place"]
             ),
             target("helmsmith-desktop-app", "vocabulary", &[]),
+            target(
+                "helmsmith-desktop-app",
+                "smoke",
+                &["the_client_layer_reaches_no_desktop_only_crate"]
+            ),
         ]
     );
 }

@@ -147,6 +147,14 @@ filters = ["no_notifier_is_the_default_and_the_platform_one_is_built_in_one_plac
 package = "helmsmith-desktop-app"
 test = "vocabulary"
 
+# Only the client layer's check, which reads every package's dependencies
+# from cargo, so a model's manifest is checked even before the app depends
+# on it.
+[[always]]
+package = "helmsmith-desktop-app"
+test = "smoke"
+filters = ["the_client_layer_reaches_no_desktop_only_crate"]
+
 # desktop track
 # The copied-daemon timeout test fails when other test executables run
 # beside it, never alone.

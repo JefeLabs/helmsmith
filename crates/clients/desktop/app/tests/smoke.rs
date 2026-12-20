@@ -3,9 +3,11 @@
 //! Building and opening a window is not a test (it needs a desktop session).
 //! Instead this checks, from `cargo metadata` alone, that the workspace
 //! resolves exactly one GPUI core (`gpui-pre`, the snapshot `gpui-kit`
-//! pins) and that the `helmsmith-desktop-app` package has the `host-desktop`
-//! binary target.
+//! pins), that the `helmsmith-desktop-app` package has the `host-desktop`
+//! binary target, and that the client layer stays usable from an app that
+//! is not this one.
 
+use std::collections::{BTreeSet, HashMap};
 use std::process::Command;
 
 use serde_json::Value;
@@ -99,5 +101,98 @@ fn host_desktop_binary_target_exists() {
     assert!(
         has_bin,
         "helmsmith-desktop-app has no binary target named host-desktop"
+    );
+}
+
+/// Whether the client layer may never depend on `name`, at any depth: a
+/// GPUI crate, the daemon's kernel, the desktop's screen capture or a
+/// window crate.
+fn refused_in_the_client_layer(name: &str) -> bool {
+    name.contains("gpui")
+        || name == "helmsmith-kernel"
+        || name == "helmsmith-capture"
+        || name.starts_with("helmsmith-window")
+}
+
+/// The names of every package `from` (a package's name) reaches over
+/// normal dependencies, at any depth, in the resolved graph of `meta`:
+/// never over a dev or a build dependency.
+fn normal_tree(meta: &Value, from: &str) -> BTreeSet<String> {
+    let names: HashMap<&str, &str> = packages(meta)
+        .iter()
+        .filter_map(|p| Some((p["id"].as_str()?, p["name"].as_str()?)))
+        .collect();
+    let nodes: HashMap<&str, &Value> = meta["resolve"]["nodes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("cargo metadata has no resolved graph"))
+        .iter()
+        .filter_map(|n| Some((n["id"].as_str()?, n)))
+        .collect();
+    let start = packages(meta)
+        .iter()
+        .find(|p| p["name"] == from && p["source"].is_null())
+        .and_then(|p| p["id"].as_str())
+        .unwrap_or_else(|| panic!("{from} is not a package of the workspace"));
+    let mut seen = BTreeSet::from([start]);
+    let mut next = vec![start];
+    while let Some(id) = next.pop() {
+        let deps = nodes[id]["deps"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{} has no deps in the graph", names[id]));
+        for dep in deps {
+            let normal = dep["dep_kinds"]
+                .as_array()
+                .is_some_and(|kinds| kinds.iter().any(|k| k["kind"].is_null()));
+            let Some(dep_id) = dep["pkg"].as_str() else {
+                continue;
+            };
+            if normal && seen.insert(dep_id) {
+                next.push(dep_id);
+            }
+        }
+    }
+    seen.remove(start);
+    seen.iter().map(|id| names[id].to_owned()).collect()
+}
+
+/// The client layer (the client, the desktop model and every feature's
+/// model) depends on no GPUI crate, kernel, screen capture or window
+/// crate, so a Tauri app's Rust side can use it.
+#[test]
+fn the_client_layer_reaches_no_desktop_only_crate() {
+    let meta = metadata();
+    let layer: Vec<&str> = packages(&meta)
+        .iter()
+        .filter(|p| p["source"].is_null())
+        .filter_map(|p| p["name"].as_str())
+        .filter(|name| *name == "helmsmith-client" || name.ends_with("-model"))
+        .collect();
+    // When this was written the layer was the client, the desktop model and
+    // twelve features' models.
+    assert!(
+        layer.contains(&"helmsmith-client")
+            && layer.contains(&"helmsmith-desktop-model")
+            && layer.len() >= 14,
+        "the client layer was not found: {layer:?}"
+    );
+    let mut found = Vec::new();
+    for package in &layer {
+        for name in normal_tree(&meta, package) {
+            if refused_in_the_client_layer(&name) {
+                found.push(format!("{package} -> {name}"));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "the client layer reaches a desktop-only crate:\n{}",
+        found.join("\n")
+    );
+    // The same walk from the shell, which draws with GPUI, finds it, and
+    // not the shell's test helpers, a dev-dependency.
+    let shell = normal_tree(&meta, "helmsmith-desktop");
+    assert!(
+        shell.contains("gpui-kit") && !shell.contains("helmsmith-test-support"),
+        "the walk from the shell does not reach gpui-kit over normal edges only"
     );
 }
