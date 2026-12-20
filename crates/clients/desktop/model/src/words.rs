@@ -315,3 +315,8 @@ pub enum EngineMark {
     /// Nothing is known of it.
     Unknown,
 }
+
+/// What a list, a table or a form's choices say while they are read.
+pub const LOADING_TEXT: &str = "Loading…";
+/// The button that reads again what failed to read.
+pub const TRY_AGAIN_LABEL: &str = "Try again";

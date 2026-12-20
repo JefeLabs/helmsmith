@@ -34,6 +34,7 @@ use helmsmith_desktop_model::times::age_text;
 use helmsmith_desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 
 pub use helmsmith_desktop_model::links::{web_address, MAX_CELL_CHARS};
+pub use helmsmith_desktop_model::words::{LOADING_TEXT, TRY_AGAIN_LABEL};
 
 /// The records a page asks for.
 pub const PAGE_SIZE: u32 = 100;
@@ -55,12 +56,10 @@ const MAX_CHIP_CHARS: usize = MAX_SHOWN_LABEL_CHARS;
 const CHILDREN_HELD: usize = CHILDREN_LIMIT as usize;
 const PAGE_ROWS: usize = PAGE_SIZE as usize;
 
-pub const LOADING_TEXT: &str = "Loading…";
 pub const NOTHING_YET_TEXT: &str = "Nothing listed yet.";
 pub const NO_RECORDS_TEXT: &str = "No records.";
 pub const NO_MATCH_TEXT: &str = "No records match these filters.";
 pub const CAP_TEXT: &str = "Showing the first 2,000 records. Sort or filter to see the others.";
-pub const TRY_AGAIN_LABEL: &str = "Try again";
 pub const CHILDREN_NONE_TEXT: &str = "None.";
 pub const CHILDREN_CAP_TEXT: &str = "Showing the first 200.";
 

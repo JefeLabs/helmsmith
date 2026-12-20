@@ -40,6 +40,9 @@ use gpui_kit::{
 use helmsmith_client::PluginItemsParams;
 use helmsmith_protocol::plugin::ItemsPage;
 
+use crate::desktop_model::words::{
+    shown_text, LOADING_TEXT, MAX_SHOWN_MESSAGE_CHARS, TRY_AGAIN_LABEL,
+};
 use crate::form_vm::{
     empty_entry, form_values, record_choices, unknown_text, Choice, Entry, FieldKind, FormField,
     Problem, CHOICES_CUT_TEXT, CHOICES_UNREAD_TEXT, CHOOSE_LABEL, NO_CHOICE_LABEL,
@@ -49,9 +52,7 @@ use crate::link::LinkError;
 use crate::link::ToolCommandsOf;
 use crate::model::Connection;
 use crate::shell_state::ShellServices;
-use crate::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
 use crate::theme_adapter::token_paint;
-use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{command_error_text, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use crate::views::answered;
 

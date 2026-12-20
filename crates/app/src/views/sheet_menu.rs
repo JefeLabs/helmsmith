@@ -9,7 +9,7 @@ use gpui_kit::{
     WeakEntity, Window,
 };
 
-use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS};
+use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
 use crate::views::input_form::menu_entry;
 
 /// Entry `index` of the menu `menu`.
