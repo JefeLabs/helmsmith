@@ -232,6 +232,30 @@ fn quit_closes_the_window_saves_the_layout_and_shuts_the_host_down_once(cx: &mut
     assert_eq!(count, 1, "and only once");
 }
 
+/// Every action the app links is named under the product's name: the shell's,
+/// the start page's, the settings', the agents' and the intents'.
+#[gpui_kit::test]
+fn every_action_is_named_under_helmsmith(cx: &mut TestAppContext) {
+    let names: Vec<&'static str> = cx.update(|cx| cx.all_action_names().to_vec());
+    for namespace in [
+        "helmsmith_shell::",
+        "helmsmith_app::",
+        "helmsmith_settings::",
+        "helmsmith_agents::",
+        "helmsmith_intents::",
+    ] {
+        assert!(
+            names.iter().any(|name| name.starts_with(namespace)),
+            "no action under {namespace}"
+        );
+    }
+    let old: Vec<&&str> = names
+        .iter()
+        .filter(|name| name.starts_with("smithagents_"))
+        .collect();
+    assert!(old.is_empty(), "{old:?}");
+}
+
 /// The layout file holds the panels' own names and no name of the dock
 /// area, so renaming the area changes nothing a person saved.
 #[gpui_kit::test]

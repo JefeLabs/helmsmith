@@ -15,7 +15,7 @@ use crate::desktop_model::words::EngineMark;
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 
 gpui_kit::actions!(
-    smithagents_settings,
+    helmsmith_settings,
     [
         /// Move to the option before the focused one in a settings radio
         /// group (the last after the first) and select it.

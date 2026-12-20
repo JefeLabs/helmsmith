@@ -46,7 +46,7 @@ use crate::views::pane_heading;
 use crate::working_copies_vm::{still_chosen, with_toggled};
 
 gpui_kit::actions!(
-    smithagents_intents,
+    helmsmith_intents,
     [
         /// On the create screen: create the intent as a new feature.
         ChooseNewFeature,

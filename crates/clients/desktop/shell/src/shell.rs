@@ -115,7 +115,7 @@ use crate::views::title_bar::title_bar;
 use crate::views::title_bar::WINDOW_TITLE;
 
 gpui_kit::actions!(
-    smithagents_shell,
+    helmsmith_shell,
     [
         /// Switch the left (agents) pane between expanded and compact.
         ToggleAgentsPane,

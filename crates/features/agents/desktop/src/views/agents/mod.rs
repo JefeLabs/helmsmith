@@ -159,7 +159,7 @@ use crate::workspace_vm::{runtime_shown_name, THIS_COMPUTER};
 use first_line::FirstLine;
 
 gpui_kit::actions!(
-    smithagents_agents,
+    helmsmith_agents,
     [
         /// Select the agent above the selected one (the last if none is), and
         /// move the keyboard focus to it.
