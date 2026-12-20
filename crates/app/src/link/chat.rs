@@ -15,12 +15,12 @@ use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::stream::LocalBoxStream;
 use futures::{FutureExt as _, Stream, StreamExt as _};
-use helmsmith_client::{ClientError, ReplyChunk};
+use helmsmith_client::{Client, ClientError, ReplyChunk};
 use helmsmith_protocol::agent::{Agent, AgentPatch, ChatMessage, TurnMode};
 use helmsmith_protocol::ids::AgentId;
 use tokio::sync::{mpsc, Notify};
 
-use super::{tell_if_lost, CommandSource, DaemonLink, LinkError};
+use super::{tell_if_lost, CommandSource, DaemonLink, LinkError, Runner};
 
 /// The chunks of a reply, as they come. Ends after the reply's last chunk, or
 /// with an error. Dropping it stops reading at once; the turn goes on in the
@@ -108,9 +108,10 @@ impl ChatCommands for DaemonLink {
         text: String,
         mode: TurnMode,
     ) -> LocalBoxFuture<'static, Result<ReplyChunks, LinkError>> {
-        self.runner()
-            .stream(move |c| async move { c.chat(agent, &text, mode).await })
-            .boxed_local()
+        stream(self.runner(), move |c| async move {
+            c.chat(agent, &text, mode).await
+        })
+        .boxed_local()
     }
 
     fn choose(
@@ -124,7 +125,31 @@ impl ChatCommands for DaemonLink {
     }
 }
 
-/// The task `Runner::stream` spawns on the link's runtime: awaits
+/// Runs `opening` on the link's runtime and answers, once it has opened,
+/// with the chunks that follow. A caller that drops this future before it
+/// answers ends the request at once.
+///
+/// # Errors
+/// [`LinkError::NotConnected`] while the link is not connected,
+/// [`LinkError::Stopped`] when the link stopped before the request opened,
+/// and the opening's own failure.
+async fn stream<S, F, Fut>(runner: Runner, opening: F) -> Result<ReplyChunks, LinkError>
+where
+    S: Stream<Item = Result<ReplyChunk, ClientError>> + Unpin + Send + 'static,
+    F: FnOnce(Client) -> Fut,
+    Fut: Future<Output = Result<S, ClientError>> + Send + 'static,
+{
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (answer, answered) = oneshot::channel();
+    runner.spawn_with(move |client, lost| open_and_forward(opening(client), answer, tx, lost))?;
+    match answered.await {
+        Ok(Ok(())) => Ok(futures::stream::poll_fn(move |cx| rx.poll_recv(cx)).boxed_local()),
+        Ok(Err(error)) => Err(error),
+        Err(_) => Err(LinkError::Stopped),
+    }
+}
+
+/// The task [`stream`] spawns on the link's runtime: awaits
 /// `opening` (in production `client.chat(agent, &text, mode)`) against
 /// `answer.cancellation()`, answers it, then forwards the reply.
 ///
@@ -132,7 +157,7 @@ impl ChatCommands for DaemonLink {
 /// The daemon's send runs detached, so the turn goes on. An opening error
 /// passes through [`tell_if_lost`] and is the answer. When the opening
 /// succeeds but the answer cannot be delivered, the response is dropped.
-pub(super) async fn open_and_forward<F, S>(
+async fn open_and_forward<F, S>(
     opening: F,
     mut answer: oneshot::Sender<Result<(), LinkError>>,
     tx: mpsc::UnboundedSender<Result<ReplyChunk, LinkError>>,

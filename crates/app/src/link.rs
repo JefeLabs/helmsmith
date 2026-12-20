@@ -26,7 +26,7 @@ use std::time::Duration;
 use futures::{Stream, StreamExt};
 use helmsmith_client::{
     ensure_daemon_with, Client, ClientError, EnsureError, EventStreamError, FeedbackFile,
-    ReplyChunk, SpawnOptions,
+    SpawnOptions,
 };
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, CreateAgentRequest, DeliverAnswer, Isolation, Repo,
@@ -965,34 +965,25 @@ impl Runner {
         task.await.map_err(|_| LinkError::Stopped)?
     }
 
-    /// Like [`run`](Self::run) for a request whose answer streams: runs
-    /// `opening` on the link's runtime and answers, once it has opened, with
-    /// the chunks that follow. A caller that drops this future before it
-    /// answers ends the request at once.
+    /// Spawns what `f` makes, from the connection's client and the
+    /// connection's "lost" signal (a remote link's; a local link has none),
+    /// on the link's runtime: for a request whose answer is not one value,
+    /// such as a reply that streams, which `f`'s task hands on itself.
     ///
     /// # Errors
-    /// [`LinkError::NotConnected`] while the link is not connected,
-    /// [`LinkError::Stopped`] when the link stopped before the request
-    /// opened, and the opening's own failure.
-    pub async fn stream<S, F, Fut>(self, opening: F) -> Result<ReplyChunks, LinkError>
+    /// [`LinkError::NotConnected`] while the link is not connected; then
+    /// `f` is not called.
+    pub fn spawn_with<F, Fut>(self, f: F) -> Result<(), LinkError>
     where
-        S: Stream<Item = Result<ReplyChunk, ClientError>> + Unpin + Send + 'static,
-        F: FnOnce(Client) -> Fut,
-        Fut: Future<Output = Result<S, ClientError>> + Send + 'static,
+        F: FnOnce(Client, Option<Arc<Notify>>) -> Fut,
+        Fut: Future<Output = ()> + Send + 'static,
     {
         let (client, lost) = lock(&self.shared.connected)
             .as_ref()
             .map(|live| (live.client.clone(), live.lost.clone()))
             .ok_or(LinkError::NotConnected)?;
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let (answer, answered) = futures::channel::oneshot::channel();
-        self.handle
-            .spawn(chat::open_and_forward(opening(client), answer, tx, lost));
-        match answered.await {
-            Ok(Ok(())) => Ok(futures::stream::poll_fn(move |cx| rx.poll_recv(cx)).boxed_local()),
-            Ok(Err(error)) => Err(error),
-            Err(_) => Err(LinkError::Stopped),
-        }
+        self.handle.spawn(f(client, lost));
+        Ok(())
     }
 }
 
