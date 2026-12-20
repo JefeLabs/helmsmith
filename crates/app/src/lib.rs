@@ -66,6 +66,7 @@ use helmsmith_desktop_model::atomic_file;
 use helmsmith_runtime_ssh::{BundleRoots, FindBundle, Remote, SshRemote};
 
 use crate::app_lock::{AppLock, LockState};
+use crate::app_root::Features;
 use crate::app_root::{AppRoot, AppRootOptions, RemoteOptions, ShellFactory};
 use crate::app_state::AppStateStore;
 use crate::assets::AppAssets;
@@ -74,7 +75,6 @@ use crate::feedback::state::{native_file_picker, FeedbackOptions};
 use crate::layout_store::{restored_window_bounds, LayoutStore, MIN_WINDOW_SIZE};
 use crate::link::LinkConfig;
 use crate::persistence::PersistenceWorker;
-use crate::registry::Features;
 use crate::settings::AppSettingsStore;
 use crate::shell::{ShellOptions, TabHostFactory};
 use crate::shell_state::Given;
@@ -82,8 +82,7 @@ use crate::tabs::{page_origin_from, PAGE_ORIGIN_ENV};
 use crate::workspace_vm::runtime_in_sentence;
 use crate::workspaces::{Place, Runtime, SshRuntime, Workspace};
 
-/// The main window's title.
-pub const WINDOW_TITLE: &str = "SmithAgents";
+pub use crate::views::title_bar::WINDOW_TITLE;
 
 /// The variable that names the folder of the daemon's bundles for other kinds
 /// of machine (`<os>-<arch>/` in it), in place of `<app home>/daemons`.
@@ -221,7 +220,7 @@ pub fn init_root(features: Features, cx: &mut App) {
 /// each Workspace's folder, which is its daemon's home and holds its own app
 /// files) and how to start a daemon; the Workspace opened last opens.
 /// `features` is what the app registers its features with, in every shell
-/// it opens ([`registry::Features`]). `tab_host` builds the web engine for the chat tabs
+/// it opens ([`app_root::Features`]). `tab_host` builds the web engine for the chat tabs
 /// ([`tabs::PlaceholderHost`] until a real one lands); it runs once the GPUI
 /// app exists, as the main window's root view is built, and the root owns
 /// the engine. The engine's [`CenterTabHost::shutdown`] runs once, when the

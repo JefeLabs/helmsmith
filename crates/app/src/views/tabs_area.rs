@@ -13,6 +13,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::base::Placement;
 use gpui_kit::component::dock::{
@@ -27,7 +28,6 @@ use helmsmith_protocol::ids::AgentId;
 
 use crate::model::{Action, Connection};
 use crate::registry::{CenterTabs, CenterTabsFactory, TabPane};
-use crate::shell::LAYOUT_SAVE_DELAY;
 use crate::shell_state::{ShellDispatcher, ShellServices};
 use crate::views::center::CenterPanel;
 use crate::views::tab_layout::{
@@ -35,6 +35,10 @@ use crate::views::tab_layout::{
     saved_tab_count, saved_tabs, settle_drop, GroupTabs, SavedNode, TabKind, TabKindInfo,
 };
 use crate::views::tab_strip::{AgentOf, TabStrip, TabStripActions, TabsAreaSkin, WindowAction};
+
+/// Layout changes (a resize drag fires many) are written this long after the
+/// last one.
+pub(crate) const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
 
 /// The name the toolkit knows the tabs' area by.
 const AREA_NAME: &str = "tabs-area";

@@ -156,7 +156,7 @@ pub struct OperationCapsGroup {
 
 impl OperationCapsGroup {
     /// Made with Agent defaults when the app registers Settings' sections
-    /// ([`Features::all`](crate::registry::Features::all)), with the watch
+    /// ([`Features::all`](crate::app_root::Features::all)), with the watch
     /// of the operations and its window.
     pub fn new(
         services: &ShellServices,

@@ -74,6 +74,7 @@ use helmsmith_center_host::CenterTabHost;
 use helmsmith_theme::native::NativeTheme;
 use helmsmith_theme::tokens::ThemeSet;
 
+use crate::app_root::Features;
 use crate::app_state::AppStateStore;
 use crate::appearance::AppearanceRuntime;
 use crate::desktop_model::rail::AgentTool;
@@ -90,7 +91,7 @@ use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
 use crate::registry::{
-    BottomView, CloseBottom, DockPane, Features, MakeOverlay, Overlay, OwnButton, PaneId, Registry,
+    BottomView, CloseBottom, DockPane, MakeOverlay, Overlay, OwnButton, PaneId, Registry,
     ShellHandle, ShellParts, ShellRequest, SlotFillers, ToolPlace, WatchId,
 };
 use crate::settings::AppSettingsStore;
@@ -109,7 +110,9 @@ use crate::views::dock_skin::{unpainted_handle, ShellDockSkin, SurfaceOf};
 use crate::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RAIL_WIDTH};
 use crate::views::settings::SettingsPane;
 use crate::views::status_bar::status_bar;
+use crate::views::tabs_area::LAYOUT_SAVE_DELAY;
 use crate::views::title_bar::title_bar;
+use crate::views::title_bar::WINDOW_TITLE;
 
 gpui_kit::actions!(
     smithagents_shell,
@@ -153,8 +156,7 @@ gpui_kit::actions!(
 
 /// Key context of the shell, for its key bindings.
 pub const KEY_CONTEXT: &str = "SmithAgentsShell";
-/// The Settings pane's persisted panel name. Never change it once shipped.
-pub const SETTINGS_PANEL: &str = "Settings";
+pub use crate::views::settings::SETTINGS_PANEL;
 /// The Feedback pane's persisted panel name. Never change it once shipped.
 pub const FEEDBACK_PANEL: &str = "Feedback";
 /// The Intents pane's persisted panel name. Never change it once shipped.
@@ -180,9 +182,6 @@ pub const LEFT_PANE_ID: &str = "left-pane";
 pub const LEFT_PANE_RESIZE_ID: &str = "left-pane-resize";
 
 const DOCK_AREA_ID: &str = "smithagents-shell";
-/// Layout changes (a resize drag fires many) are written this long after the
-/// last one.
-pub(crate) const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
 
 /// Registers the shell's key bindings and the app-wide [`Quit`]:
 /// - `cmd-q` quits (anywhere, also with no window focused);
@@ -275,10 +274,10 @@ pub fn init(cx: &mut App) {
 /// then). Set once with `App::set_menus`; each item shows its key binding.
 pub fn app_menus() -> Vec<Menu> {
     vec![
-        Menu::new(crate::WINDOW_TITLE).items([
+        Menu::new(WINDOW_TITLE).items([
             MenuItem::action("Workspaces…", crate::app_root::ShowWorkspaces),
             MenuItem::separator(),
-            MenuItem::action(format!("Quit {}", crate::WINDOW_TITLE), Quit),
+            MenuItem::action(format!("Quit {}", WINDOW_TITLE), Quit),
         ]),
         Menu::new("View").items([
             MenuItem::action("Toggle Agents Pane", ToggleAgentsPane),

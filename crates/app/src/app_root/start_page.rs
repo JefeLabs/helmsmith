@@ -1,7 +1,7 @@
 //! The root's start page as the root knows it: what the page says to the
 //! root ([`PageEvent`]), what the root disables on it by ([`Busy`]), and
 //! what the root asks of it ([`StartPageView`]). The app gives the page
-//! ([`Features::start_page`](crate::registry::Features::start_page)); the
+//! ([`Features::start_page`](crate::app_root::Features::start_page)); the
 //! root names no feature's view.
 
 use std::fmt;

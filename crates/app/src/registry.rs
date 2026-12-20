@@ -22,11 +22,10 @@ use helmsmith_protocol::ids::{AgentId, AlertId, IntentId};
 use helmsmith_protocol::plugin::RecordRef;
 use helmsmith_theme::native::NativeTheme;
 
-use crate::app_root::start_page::{MakeStartPage, MakeWorkspaceCard};
 use crate::desktop_model::rail::AlertMark;
 use crate::model::Action;
 use crate::notifier::Notifier;
-use crate::shell_state::{Given, MakeStates, ShellServices};
+use crate::shell_state::{Given, ShellServices};
 use crate::views::rail::{AgentToolButton, RailTool};
 pub use crate::views::tab_layout::TabKindInfo;
 
@@ -176,49 +175,6 @@ pub struct ShellParts {
     /// What the shell was given for its features (the feedback draft's
     /// store, capturer and hops among it).
     pub given: Given,
-}
-
-/// What the app registers its features with: each feature's setup of the
-/// app, and what it adds to a shell at the three points of the shell's
-/// making. The app gives it; the shell names no feature.
-#[derive(Clone, Copy)]
-pub struct Features {
-    /// Each feature's key bindings and actions, set up after the shell's own.
-    pub init: fn(&mut App),
-    /// Each feature's state, made as the shell's state is, before any action
-    /// is applied.
-    pub states: MakeStates,
-    /// The routes of the features' actions and their subscribers to the
-    /// daemon's events, registered as soon as the shell's services exist,
-    /// before any view is made.
-    pub actions: fn(&mut Registry, &ShellServices),
-    /// The center's tabs, registered just before the shell makes its center.
-    pub center: fn(&mut Registry, &ShellServices),
-    /// Everything else, registered once the Settings pane's focus and the
-    /// shell's handle exist.
-    pub all: fn(&mut Registry, &ShellServices, ShellParts, &mut App),
-    /// The start page's key bindings, set up right after the root's own.
-    pub start_page_init: fn(&mut App),
-    /// The root's start page, made once with the root.
-    pub start_page: MakeStartPage,
-    /// The Workspace card the root gives each shell it builds.
-    pub workspace_card: MakeWorkspaceCard,
-}
-
-impl Features {
-    /// Registers nothing: what a shell made with no features registers,
-    /// which is a mistake the shell reports. A root cannot be made with
-    /// it: it has no start page.
-    pub const NONE: Features = Features {
-        init: |_| {},
-        states: |_, _| {},
-        actions: |_, _| {},
-        center: |_, _| {},
-        all: |_, _, _, _| {},
-        start_page_init: |_| {},
-        start_page: |_, _| panic!("a root was made with no start page"),
-        workspace_card: |_, _, _, _, _| panic!("a root was made with no Workspace card"),
-    };
 }
 
 /// What a feature draws in place of a rail entry's plain button, and a way

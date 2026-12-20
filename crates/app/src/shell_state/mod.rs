@@ -100,7 +100,7 @@ pub struct StateParts<'a> {
 
 /// Makes the features' states of a shell's state ([`StateParts`]), each
 /// provided in the parts store: what the app's features give the shell
-/// ([`Features::states`](crate::registry::Features)).
+/// ([`Features::states`](crate::app_root::Features)).
 pub type MakeStates = fn(&StateParts<'_>, &mut App);
 
 /// Given the isolation a Workspace's list keeps for a runtime, the push of

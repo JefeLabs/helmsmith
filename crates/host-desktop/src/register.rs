@@ -29,6 +29,7 @@ use helmsmith_protocol::sign_ins::SignInsOverview;
 use helmsmith_app::action_runs_vm::{changes_button_label, CHANGES_LABEL};
 use helmsmith_app::alert_marks::alert_marks;
 use helmsmith_app::alerts_vm::{alerts_button_label, level_token, open_not_muted, ALERTS_LABEL};
+use helmsmith_app::app_root::Features;
 use helmsmith_app::app_root::RootPersistence;
 use helmsmith_app::desktop_model::rail::{AgentTool, AlertMark};
 use helmsmith_app::desktop_model::shell_model::ShellCore;
@@ -38,9 +39,9 @@ use helmsmith_app::limits_vm::{runtime_info, RuntimeInfoVm};
 use helmsmith_app::notifier::Notifier;
 use helmsmith_app::plugins_elements::{rail_tool, rail_tools, tool_place};
 use helmsmith_app::registry::{
-    given_lines, BottomView, CenterTabs, DockPane, FeatureId, Features, MakeOverlay, Overlay,
-    OwnButton, PluginTools, RailBadge, RailEntry, Read, Registry, RuntimeInfoPart, SectionView,
-    SettingsEntry, ShellHandle, ShellParts, ShellRequest, TabKindInfo, TabPane, ToolPane,
+    given_lines, BottomView, CenterTabs, DockPane, FeatureId, MakeOverlay, Overlay, OwnButton,
+    PluginTools, RailBadge, RailEntry, Read, Registry, RuntimeInfoPart, SectionView, SettingsEntry,
+    ShellHandle, ShellParts, ShellRequest, TabKindInfo, TabPane, ToolPane,
 };
 use helmsmith_app::shell::{
     Shell, AGENTS_PANE, ALERTS_PANE, ALERTS_WATCH, CHANGES_PANE, HOSTS_WATCH, OPERATIONS_WATCH,

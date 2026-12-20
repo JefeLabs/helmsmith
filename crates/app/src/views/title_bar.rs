@@ -24,7 +24,9 @@ use helmsmith_theme::regions::Part;
 use crate::layout_store::TITLE_BAR_HEIGHT_REMS;
 use crate::theme_adapter::{part_paint, region_paint, Region};
 use crate::view_models::UpdateButtonVm;
-use crate::WINDOW_TITLE;
+
+/// The main window's title.
+pub const WINDOW_TITLE: &str = "SmithAgents";
 
 /// Element id of the title bar (set by `TitleBar` itself).
 pub const TITLE_BAR_ID: &str = "title-bar";

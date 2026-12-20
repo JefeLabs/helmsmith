@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use helmsmith_app::app_root::Features;
 use helmsmith_app::app_state::AppStateStore;
 use helmsmith_app::engine::Engine;
 use helmsmith_app::feedback::state::FeedbackOptions;
@@ -21,7 +22,6 @@ use helmsmith_app::link::{
 use helmsmith_app::model::{Action, ShellModel};
 use helmsmith_app::notifier::Notifier;
 use helmsmith_app::persistence::PersistenceWorker;
-use helmsmith_app::registry::Features;
 use helmsmith_app::settings::AppSettingsStore;
 use helmsmith_app::shell::TabHostFactory;
 use helmsmith_app::shell_state::{

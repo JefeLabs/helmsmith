@@ -32,7 +32,7 @@
 //! says so.
 //!
 //! The root also owns the start page, which the app gives it
-//! ([`Features::start_page`](crate::registry::Features::start_page)), made
+//! ([`Features::start_page`](Features::start_page)), made
 //! once; the root asks of it through [`start_page::StartPageView`]. ⇧⌘O
 //! ([`ShowWorkspaces`], the app menu's "Workspaces…") draws it over the
 //! shell, from the title bar's bottom to the window's: the open Workspace
@@ -73,7 +73,7 @@
 //! an edit and a remove are refused, and the shells and the page say so.
 //!
 //! Every shell the root builds gets a Workspace card, which the app makes
-//! ([`Features::workspace_card`](crate::registry::Features::workspace_card)),
+//! ([`Features::workspace_card`](Features::workspace_card)),
 //! at the top of its left pane. Its menu's choices reach the root after the
 //! menu's click, outside any update of the shell: a Workspace
 //! ([`AppRoot::open_from_card`], the same switch as the page's), the page
@@ -117,10 +117,10 @@ use crate::engine::{Engine, OcclusionGuard, OverlayLayer};
 use crate::layout_store::TITLE_BAR_HEIGHT_REMS;
 use crate::link::LinkError;
 use crate::persistence::PersistenceWorker;
-use crate::registry::Features;
+use crate::registry::{Registry, ShellParts};
 use crate::remote_runner::RemoteRunner;
 use crate::shell::{ActualTextSize, LargerText, Shell, ShellOptions, SmallerText, TabHostFactory};
-use crate::shell_state::{ConnectionEvent, PushIsolation};
+use crate::shell_state::{ConnectionEvent, MakeStates, PushIsolation, ShellServices};
 use crate::tabs::PlaceholderHost;
 use crate::view_models::StatusMessage;
 use crate::workspace_vm::{
@@ -138,7 +138,50 @@ use crate::workspaces::{
     MORE_RUNTIMES_UNREADABLE_TEXT, WORKSPACES_FILE,
 };
 use crate::AppPersistence;
-use start_page::{MakeWorkspaceCard, PageEvent, StartPage, StartPageHandle};
+use start_page::{MakeStartPage, MakeWorkspaceCard, PageEvent, StartPage, StartPageHandle};
+
+/// What the app registers its features with: each feature's setup of the
+/// app, and what it adds to a shell at the three points of the shell's
+/// making. The app gives it; the shell names no feature.
+#[derive(Clone, Copy)]
+pub struct Features {
+    /// Each feature's key bindings and actions, set up after the shell's own.
+    pub init: fn(&mut App),
+    /// Each feature's state, made as the shell's state is, before any action
+    /// is applied.
+    pub states: MakeStates,
+    /// The routes of the features' actions and their subscribers to the
+    /// daemon's events, registered as soon as the shell's services exist,
+    /// before any view is made.
+    pub actions: fn(&mut Registry, &ShellServices),
+    /// The center's tabs, registered just before the shell makes its center.
+    pub center: fn(&mut Registry, &ShellServices),
+    /// Everything else, registered once the Settings pane's focus and the
+    /// shell's handle exist.
+    pub all: fn(&mut Registry, &ShellServices, ShellParts, &mut App),
+    /// The start page's key bindings, set up right after the root's own.
+    pub start_page_init: fn(&mut App),
+    /// The root's start page, made once with the root.
+    pub start_page: MakeStartPage,
+    /// The Workspace card the root gives each shell it builds.
+    pub workspace_card: MakeWorkspaceCard,
+}
+
+impl Features {
+    /// Registers nothing: what a shell made with no features registers,
+    /// which is a mistake the shell reports. A root cannot be made with
+    /// it: it has no start page.
+    pub const NONE: Features = Features {
+        init: |_| {},
+        states: |_, _| {},
+        actions: |_, _| {},
+        center: |_, _| {},
+        all: |_, _, _, _| {},
+        start_page_init: |_| {},
+        start_page: |_, _| panic!("a root was made with no start page"),
+        workspace_card: |_, _, _, _, _| panic!("a root was made with no Workspace card"),
+    };
+}
 
 gpui_kit::actions!(
     helmsmith_app,

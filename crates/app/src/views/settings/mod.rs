@@ -31,13 +31,15 @@ use gpui_kit::{
 
 use crate::desktop_model::words::OPEN_SECRETS_LABEL;
 use crate::registry::{SectionView, SettingsEntry};
-use crate::shell::SETTINGS_PANEL;
 use crate::shell_state::{AppearanceState, ChromeEvent, ChromeState, RightView, ShellServices};
 use crate::view_models::SettingsSection;
 use crate::views::pane_heading;
 use crate::views::rail::RailEntry;
 
 use radio_group::Paint;
+
+/// The Settings pane's persisted panel name. Never change it once shipped.
+pub const SETTINGS_PANEL: &str = "Settings";
 
 pub use agent_defaults::{AgentDefaultsSection, DefaultsGroups};
 pub use agent_programs::{AgentProgramsGroup, ProgramsReads};
