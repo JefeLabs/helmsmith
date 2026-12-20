@@ -22,18 +22,10 @@ use gpui_kit::{
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
     TestSupportExt as _, Window,
 };
-use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::intent::AgentDefaults;
 
-use super::agent_defaults::QUEUE_LIMIT_ERROR_ID;
-use super::agent_programs::{program_part_id, ProgramPart, PROGRAM_ERROR_ID};
-use super::isolation::{CPUS_ERROR_ID, ISOLATION_ERROR_ID, MEMORY_ERROR_ID, OWN_IMAGE_ERROR_ID};
-use super::limits::limit_error_id;
 use super::radio_group::Paint;
-use super::sandbox::{BOX_POLICY_ERROR_ID, BOX_TOOLS_ERROR_ID, SANDBOX_ERROR_ID};
-use super::sandbox_routes::ROUTE_ERROR_ID;
 use crate::intent_vm::intent_error_text;
-use crate::limits_vm::LimitField;
 use crate::link::IntentCommandsOf;
 use crate::registry::Read;
 use crate::shell_state::{ConnectionEvent, ConnectionState};
@@ -43,53 +35,47 @@ use crate::views::command_slot::{CommandOutcome, CommandSlot};
 /// What a button says while the model has no defaults to show.
 pub const UNAVAILABLE_LABEL: &str = "Unavailable";
 
-/// A control that changes the agent defaults record, in either section: the
-/// one a change was sent from, under which its failure shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum DefaultsControl {
-    /// The default program's menu.
-    Program,
-    /// A program's Model menu, in its block.
-    Model(AgentProgram),
-    /// A program's Effort menu, in its block.
-    Effort(AgentProgram),
-    QueueLimit,
-    Limit(LimitField),
-    /// The Isolation radio.
-    Isolation,
-    /// The container image field.
-    ContainerImage,
-    /// The container's memory menu.
-    ContainerMemory,
-    /// The container's CPUs menu.
-    ContainerCpus,
-    /// The Sandbox radio.
-    Sandbox,
-    /// Strands Box's policy radio.
-    BoxPolicy,
-    /// Strands Box's tool checkboxes.
-    BoxTools,
-    /// A secret's route editor.
-    Route,
+/// A control that changes the agent defaults record, in any section: the
+/// one a change was sent from, under which its failure shows. Each section
+/// makes its own, with its name for the log and the id of its error line
+/// ([`DefaultsControl::new`]); the Isolation radio's also tells the app
+/// root of the choice ([`DefaultsControl::isolation`]).
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct DefaultsControl {
+    name: SharedString,
+    error_id: ElementId,
+    tells_isolation: bool,
 }
 
 impl DefaultsControl {
-    fn error_id(self) -> ElementId {
-        match self {
-            DefaultsControl::Program => PROGRAM_ERROR_ID.into(),
-            DefaultsControl::Model(program) => program_part_id(program, ProgramPart::ModelError),
-            DefaultsControl::Effort(program) => program_part_id(program, ProgramPart::EffortError),
-            DefaultsControl::QueueLimit => QUEUE_LIMIT_ERROR_ID.into(),
-            DefaultsControl::Limit(field) => limit_error_id(field),
-            DefaultsControl::Isolation => ISOLATION_ERROR_ID.into(),
-            DefaultsControl::ContainerImage => OWN_IMAGE_ERROR_ID.into(),
-            DefaultsControl::ContainerMemory => MEMORY_ERROR_ID.into(),
-            DefaultsControl::ContainerCpus => CPUS_ERROR_ID.into(),
-            DefaultsControl::Sandbox => SANDBOX_ERROR_ID.into(),
-            DefaultsControl::BoxPolicy => BOX_POLICY_ERROR_ID.into(),
-            DefaultsControl::BoxTools => BOX_TOOLS_ERROR_ID.into(),
-            DefaultsControl::Route => ROUTE_ERROR_ID.into(),
+    /// The control `name` (as the log says it), whose failure shows in the
+    /// line `error_id`.
+    pub(super) fn new(name: impl Into<SharedString>, error_id: impl Into<ElementId>) -> Self {
+        Self {
+            name: name.into(),
+            error_id: error_id.into(),
+            tells_isolation: false,
         }
+    }
+
+    /// The Isolation radio, whose failure shows in the line `error_id`: a
+    /// change sent from it tells the app root an isolation was chosen here.
+    pub(super) fn isolation(error_id: impl Into<ElementId>) -> Self {
+        Self {
+            tells_isolation: true,
+            ..Self::new("Isolation", error_id)
+        }
+    }
+
+    fn error_id(&self) -> ElementId {
+        self.error_id.clone()
+    }
+}
+
+/// The control's name, as the log says it.
+impl Debug for DefaultsControl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
     }
 }
 
@@ -126,7 +112,7 @@ impl DefaultsCoordinator {
     }
 
     pub(super) fn busy(&self) -> Option<DefaultsControl> {
-        self.slot.key().copied()
+        self.slot.key().cloned()
     }
 
     pub(super) fn stored_defaults(&self, cx: &App) -> Option<AgentDefaults> {
@@ -144,6 +130,7 @@ impl DefaultsCoordinator {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let tells_isolation = control.tells_isolation;
         if self.slot.is_busy() {
             tracing::debug!(
                 ?control,
@@ -218,7 +205,7 @@ impl DefaultsCoordinator {
         // isolation the app kept for it from the form is never sent over it.
         // Told at the send, whatever the daemon answers, and after this
         // update ends, as the hook changes the app root's list.
-        if control == DefaultsControl::Isolation {
+        if tells_isolation {
             if let Some(chosen) = self.connection.read(cx).isolation_chosen() {
                 cx.defer(move |cx| chosen(cx));
             }

@@ -281,8 +281,11 @@ impl Render for LimitsSection {
                     .text_color(paint.muted_foreground),
             )
             .children(LimitField::ALL.map(|field| {
-                let error = coord_ref.error_line(DefaultsControl::Limit(field), &paint);
-                limit_row(field, limits.as_ref(), busy, error, &paint, &coord)
+                let error = coord_ref.error_line(
+                    DefaultsControl::new(format!("Limit({field:?})"), limit_error_id(field)),
+                    &paint,
+                );
+                limit_row(field, limits.as_ref(), busy.clone(), error, &paint, &coord)
             }))
             .child(
                 Label::new(if limits.is_some() {
@@ -314,7 +317,7 @@ fn limit_row(
     paint: &Paint,
     coord: &WeakEntity<DefaultsCoordinator>,
 ) -> impl IntoElement {
-    let control = DefaultsControl::Limit(field);
+    let control = DefaultsControl::new(format!("Limit({field:?})"), limit_error_id(field));
     let current = limits.map(|limits| field.value(limits));
     let label = current.map_or_else(
         || UNAVAILABLE_LABEL.to_owned(),
@@ -386,7 +389,15 @@ fn limit_menu(
                             limits: field.with(&stored.limits, choice),
                             ..stored
                         };
-                        coord.set_defaults(DefaultsControl::Limit(field), defaults, window, cx);
+                        coord.set_defaults(
+                            DefaultsControl::new(
+                                format!("Limit({field:?})"),
+                                limit_error_id(field),
+                            ),
+                            defaults,
+                            window,
+                            cx,
+                        );
                     });
                 }),
         );

@@ -303,9 +303,15 @@ impl SandboxRoutes {
                 return;
             };
             let defaults = with_sandbox_change(&stored, &change);
-            coordinator.set_defaults(DefaultsControl::Route, defaults, window, cx);
+            coordinator.set_defaults(
+                DefaultsControl::new("Route", ROUTE_ERROR_ID),
+                defaults,
+                window,
+                cx,
+            );
         });
-        let saving = self.coordinator.read(cx).busy() == Some(DefaultsControl::Route);
+        let saving =
+            self.coordinator.read(cx).busy() == Some(DefaultsControl::new("Route", ROUTE_ERROR_ID));
         if saving {
             // The variable, the hosts and the header's name are the owner's:
             // only the choices are logged.
@@ -325,7 +331,9 @@ impl SandboxRoutes {
         if coordinator.busy().is_some() {
             return;
         }
-        let refused = coordinator.error_of(DefaultsControl::Route).is_some();
+        let refused = coordinator
+            .error_of(DefaultsControl::new("Route", ROUTE_ERROR_ID))
+            .is_some();
         let Some(editor) = self.editor.as_mut() else {
             return;
         };
@@ -526,7 +534,7 @@ impl SandboxRoutes {
         let coordinator = self.coordinator.read(cx);
         let busy = coordinator.busy().is_some();
         let error = coordinator
-            .error_line(DefaultsControl::Route, paint)
+            .error_line(DefaultsControl::new("Route", ROUTE_ERROR_ID), paint)
             .filter(|_| editor.sent);
         let options = WAYS
             .iter()

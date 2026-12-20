@@ -100,7 +100,10 @@ impl Render for AgentDefaultsSection {
             .map(|defaults| defaults.queue_limit);
         let coordinator_ref = self.coordinator.read(cx);
         let busy = coordinator_ref.busy();
-        let error = coordinator_ref.error_line(DefaultsControl::QueueLimit, &paint);
+        let error = coordinator_ref.error_line(
+            DefaultsControl::new("QueueLimit", QUEUE_LIMIT_ERROR_ID),
+            &paint,
+        );
         let coordinator = self.coordinator.downgrade();
         let label = current.map_or_else(|| UNAVAILABLE_LABEL.to_owned(), queue_limit_label);
         v_flex()
@@ -122,7 +125,9 @@ impl Render for AgentDefaultsSection {
                         busy.is_some() || current.is_none(),
                         &paint,
                     )
-                    .loading(busy == Some(DefaultsControl::QueueLimit)),
+                    .loading(
+                        busy == Some(DefaultsControl::new("QueueLimit", QUEUE_LIMIT_ERROR_ID)),
+                    ),
                     move |menu, _, _| queue_limit_menu(menu, current, &coordinator),
                 )),
             )
@@ -164,7 +169,12 @@ fn queue_limit_menu(
                             queue_limit: choice,
                             ..stored
                         };
-                        coord.set_defaults(DefaultsControl::QueueLimit, defaults, window, cx);
+                        coord.set_defaults(
+                            DefaultsControl::new("QueueLimit", QUEUE_LIMIT_ERROR_ID),
+                            defaults,
+                            window,
+                            cx,
+                        );
                     });
                 }),
         );

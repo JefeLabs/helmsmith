@@ -281,7 +281,7 @@ impl IsolationGroup {
         }
         tracing::debug!(?choice, "isolation chosen");
         self.save(
-            DefaultsControl::Isolation,
+            isolation_control(),
             &IsolationChange::Default(*choice),
             window,
             cx,
@@ -302,12 +302,7 @@ impl IsolationGroup {
         let typed = self.image_input.read(cx).value();
         let image = own_image_input(&typed);
         tracing::debug!(named = image.is_some(), "container image saved");
-        self.save(
-            DefaultsControl::ContainerImage,
-            &IsolationChange::Image(image),
-            window,
-            cx,
-        );
+        self.save(image_control(), &IsolationChange::Image(image), window, cx);
     }
 
     /// Asks the daemon for `control`; the answer reaches the view as
@@ -435,10 +430,10 @@ impl Render for IsolationGroup {
         let locked = self.locked(cx);
         let coordinator = self.coordinator.read(cx);
         let busy = coordinator.busy();
-        let isolation_error = coordinator.error_line(DefaultsControl::Isolation, &paint);
-        let image_error = coordinator.error_line(DefaultsControl::ContainerImage, &paint);
-        let memory_error = coordinator.error_line(DefaultsControl::ContainerMemory, &paint);
-        let cpus_error = coordinator.error_line(DefaultsControl::ContainerCpus, &paint);
+        let isolation_error = coordinator.error_line(isolation_control(), &paint);
+        let image_error = coordinator.error_line(image_control(), &paint);
+        let memory_error = coordinator.error_line(memory_control(), &paint);
+        let cpus_error = coordinator.error_line(cpus_control(), &paint);
         let mark = mark_color(vm.engine.mark, native, &paint, cx);
         let running = self.slot.key().copied();
         let group = cx.entity().downgrade();
@@ -476,7 +471,7 @@ impl Render for IsolationGroup {
                 IMAGE_ERROR_ID,
                 &paint,
             ))
-            .child(self.image_field(available, busy, &paint, cx))
+            .child(self.image_field(available, busy.clone(), &paint, cx))
             .children(image_error)
             .child(
                 Label::new(OWN_IMAGE_HELP)
@@ -491,7 +486,7 @@ impl Render for IsolationGroup {
                 } else {
                     UNAVAILABLE_LABEL.to_owned()
                 },
-                busy == Some(DefaultsControl::ContainerMemory),
+                busy == Some(memory_control()),
                 locked,
                 &paint,
                 memory_menu(vm.memory_choices, vm.memory_mb, &group),
@@ -505,7 +500,7 @@ impl Render for IsolationGroup {
                 } else {
                     UNAVAILABLE_LABEL.to_owned()
                 },
-                busy == Some(DefaultsControl::ContainerCpus),
+                busy == Some(cpus_control()),
                 locked,
                 &paint,
                 cpus_menu(vm.cpu_choices.clone(), vm.cpus, &group),
@@ -674,7 +669,12 @@ impl IsolationGroup {
                             .outline()
                             .small()
                             .flex_none()
-                            .loading(busy == Some(DefaultsControl::ContainerImage))
+                            .loading(
+                                busy == Some(DefaultsControl::new(
+                                    "ContainerImage",
+                                    OWN_IMAGE_ERROR_ID,
+                                )),
+                            )
                             .disabled(locked)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.save_image(window, cx)),
@@ -736,12 +736,7 @@ fn memory_menu(
                     .checked(mb == current)
                     .on_click(move |_, window, cx| {
                         let _ = group.update(cx, |group, cx| {
-                            group.save(
-                                DefaultsControl::ContainerMemory,
-                                &IsolationChange::MemoryMb(mb),
-                                window,
-                                cx,
-                            )
+                            group.save(memory_control(), &IsolationChange::MemoryMb(mb), window, cx)
                         });
                     }),
             );
@@ -765,12 +760,7 @@ fn cpus_menu(
                     .checked(cpus == current)
                     .on_click(move |_, window, cx| {
                         let _ = group.update(cx, |group, cx| {
-                            group.save(
-                                DefaultsControl::ContainerCpus,
-                                &IsolationChange::Cpus(cpus),
-                                window,
-                                cx,
-                            )
+                            group.save(cpus_control(), &IsolationChange::Cpus(cpus), window, cx)
                         });
                     }),
             );
@@ -823,6 +813,26 @@ fn confirm_build(group: WeakEntity<IsolationGroup>, window: &mut Window, cx: &mu
                     ),
             )
     });
+}
+
+/// The Isolation radio, as the agent defaults' coordinator knows it.
+fn isolation_control() -> DefaultsControl {
+    DefaultsControl::isolation(ISOLATION_ERROR_ID)
+}
+
+/// The container image field.
+fn image_control() -> DefaultsControl {
+    DefaultsControl::new("ContainerImage", OWN_IMAGE_ERROR_ID)
+}
+
+/// The container's memory menu.
+fn memory_control() -> DefaultsControl {
+    DefaultsControl::new("ContainerMemory", MEMORY_ERROR_ID)
+}
+
+/// The container's CPUs menu.
+fn cpus_control() -> DefaultsControl {
+    DefaultsControl::new("ContainerCpus", CPUS_ERROR_ID)
 }
 
 #[cfg(test)]

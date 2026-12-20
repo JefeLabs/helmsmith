@@ -238,8 +238,14 @@ impl Setting {
     /// shows.
     fn control(&self) -> DefaultsControl {
         match self {
-            Setting::Model(program, _) => DefaultsControl::Model(*program),
-            Setting::Effort(program, _) => DefaultsControl::Effort(*program),
+            Setting::Model(program, _) => DefaultsControl::new(
+                format!("Model({program:?})"),
+                program_part_id(*program, ProgramPart::ModelError),
+            ),
+            Setting::Effort(program, _) => DefaultsControl::new(
+                format!("Effort({program:?})"),
+                program_part_id(*program, ProgramPart::EffortError),
+            ),
         }
     }
 
@@ -287,7 +293,10 @@ impl SettingMenu {
             })
             .collect();
         Self {
-            control: DefaultsControl::Model(program),
+            control: DefaultsControl::new(
+                format!("Model({program:?})"),
+                program_part_id(program, ProgramPart::ModelError),
+            ),
             caption: MODEL_CAPTION,
             button: program_part_id(program, ProgramPart::Model),
             shown: menu.shown.clone(),
@@ -308,7 +317,10 @@ impl SettingMenu {
             })
             .collect();
         Self {
-            control: DefaultsControl::Effort(program),
+            control: DefaultsControl::new(
+                format!("Effort({program:?})"),
+                program_part_id(program, ProgramPart::EffortError),
+            ),
             caption: EFFORT_CAPTION,
             button: program_part_id(program, ProgramPart::Effort),
             shown: menu.shown.clone(),
@@ -460,7 +472,7 @@ impl AgentProgramsGroup {
     fn choose(&mut self, program: AgentProgram, window: &mut Window, cx: &mut Context<Self>) {
         tracing::debug!(program = program.adapter(), "default program chosen");
         self.save(
-            DefaultsControl::Program,
+            DefaultsControl::new("Program", PROGRAM_ERROR_ID),
             |stored| with_program(stored, program),
             window,
             cx,
@@ -793,7 +805,8 @@ impl AgentProgramsGroup {
     ) -> impl IntoElement {
         let coordinator = self.coordinator.read(cx);
         let busy = coordinator.busy();
-        let error = coordinator.error_line(DefaultsControl::Program, paint);
+        let error =
+            coordinator.error_line(DefaultsControl::new("Program", PROGRAM_ERROR_ID), paint);
         let current = defaults.map(|defaults| defaults.program);
         let label = current.map_or(UNAVAILABLE_LABEL, AgentProgram::name);
         let choices = program_choices(status, place);
@@ -807,7 +820,7 @@ impl AgentProgramsGroup {
             .child(
                 div().child(crate::views::overlay::dropdown_menu(
                     menu_button(PROGRAM_MENU_ID, label, disabled, paint)
-                        .loading(busy == Some(DefaultsControl::Program)),
+                        .loading(busy == Some(DefaultsControl::new("Program", PROGRAM_ERROR_ID))),
                     move |menu, _, _| program_menu(menu, &choices, current, muted, &group),
                 )),
             )
@@ -942,7 +955,7 @@ impl AgentProgramsGroup {
     ) -> impl IntoElement {
         let coordinator = self.coordinator.read(cx);
         let busy = coordinator.busy();
-        let error = coordinator.error_line(menu.control, paint);
+        let error = coordinator.error_line(menu.control.clone(), paint);
         let group = cx.entity().downgrade();
         let SettingMenu {
             control,

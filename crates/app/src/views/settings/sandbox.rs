@@ -289,7 +289,7 @@ impl SandboxGroup {
         }
         tracing::debug!(choice = ?choice, "sandbox chosen");
         self.save(
-            DefaultsControl::Sandbox,
+            DefaultsControl::new("Sandbox", SANDBOX_ERROR_ID),
             &SandboxChange::Default(choice),
             window,
             cx,
@@ -323,7 +323,7 @@ impl SandboxGroup {
         }
         tracing::debug!(?policy, "box policy chosen");
         self.save(
-            DefaultsControl::BoxPolicy,
+            DefaultsControl::new("BoxPolicy", BOX_POLICY_ERROR_ID),
             &SandboxChange::Policy(policy),
             window,
             cx,
@@ -353,7 +353,7 @@ impl SandboxGroup {
         // The names may be the owner's own: only how many is logged.
         tracing::debug!(tools = tools.len(), "box tools changed");
         self.save(
-            DefaultsControl::BoxTools,
+            DefaultsControl::new("BoxTools", BOX_TOOLS_ERROR_ID),
             &SandboxChange::Tools(tools),
             window,
             cx,
@@ -457,7 +457,7 @@ impl Render for SandboxGroup {
         let sandbox_error = self
             .coordinator
             .read(cx)
-            .error_line(DefaultsControl::Sandbox, &paint);
+            .error_line(DefaultsControl::new("Sandbox", SANDBOX_ERROR_ID), &paint);
         let running = self.check.key().copied();
         let blocks: Vec<Div> = vm
             .tools
@@ -622,8 +622,12 @@ impl SandboxGroup {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let coordinator = self.coordinator.read(cx);
-        let policy_error = coordinator.error_line(DefaultsControl::BoxPolicy, paint);
-        let tools_error = coordinator.error_line(DefaultsControl::BoxTools, paint);
+        let policy_error = coordinator.error_line(
+            DefaultsControl::new("BoxPolicy", BOX_POLICY_ERROR_ID),
+            paint,
+        );
+        let tools_error =
+            coordinator.error_line(DefaultsControl::new("BoxTools", BOX_TOOLS_ERROR_ID), paint);
         let options = POLICIES
             .iter()
             .map(|policy| OptionVm {
