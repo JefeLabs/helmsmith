@@ -112,8 +112,8 @@ pub const FEATURES: Features = Features {
     start_page: helmsmith_app::views::workspaces::start_page,
     workspace_card: helmsmith_app::views::workspaces::workspace_card,
     connect_reads,
-    given: helmsmith_app::feedback::shell_given,
-    with_platform: helmsmith_app::feedback::with_platform,
+    given: helmsmith_app::feedback::state::shell_given,
+    with_platform: helmsmith_app::feedback::state::with_platform,
 };
 
 /// What each feature's link reads besides what a connect needs, in the

@@ -22,7 +22,7 @@
 //! Only a success deletes the draft and its files.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -34,7 +34,9 @@ use gpui_kit::{
     App, AppContext as _, Context, EventEmitter, PathPromptOptions, RenderImage, Subscription,
     Task, Window,
 };
-use helmsmith_capture::{window_id_from_handle, CaptureError, Capturer, Frame, WindowTarget};
+use helmsmith_capture::{
+    window_id_from_handle, CaptureError, Capturer, Frame, WindowTarget, XcapCapturer,
+};
 use helmsmith_client::FeedbackFile;
 use helmsmith_protocol::feedback::{
     FeedbackAttachment, FeedbackBox, FeedbackKind, FeedbackOutcome, IdeaOptions, SendAs,
@@ -62,6 +64,7 @@ use super::work::{
     Copied, Files, JobError, Picture,
 };
 use crate::persistence::PersistenceWorker;
+use crate::shell_state::Given;
 
 /// How long a submission (an upload of up to 100 MB, a commit, a push and
 /// `gh`) or a retry may go unanswered before the Submit screen gives up on
@@ -168,7 +171,7 @@ pub type FilePicker =
 pub type FrameHop = Rc<dyn Fn(&mut Window, Box<dyn FnOnce(&mut Window, &mut App)>)>;
 
 /// The system's open-file dialog: files only, several, prompt "Add" (research B5). Used only by
-/// [`with_platform`](super::with_platform).
+/// [`with_platform`].
 ///
 /// Crate-private, so no test can open the dialog: tests pass their own
 /// [`FilePicker`]. The dialog has no type filter; [`Feedback::add_files`]
@@ -1531,5 +1534,28 @@ impl Feedback {
                 },
             },
         );
+    }
+}
+
+/// What feedback gives the shell of the runtime whose folder on this
+/// computer is `folder`: its draft store, in that folder.
+pub fn shell_given(folder: &Path) -> Given {
+    Given::default().with(FeedbackOptions {
+        store: Some(DraftStore::new(folder)),
+        ..Default::default()
+    })
+}
+
+/// What the app itself adds to a shell's feedback, and a test never does:
+/// the screen capturer and the system's file dialog. The only place they
+/// are made.
+pub fn with_platform(given: &mut Given) {
+    if let Some(feedback) = given.get::<FeedbackOptions>() {
+        let feedback = FeedbackOptions {
+            capturer: Some(Arc::new(XcapCapturer::new())),
+            picker: Some(native_file_picker()),
+            ..feedback.clone()
+        };
+        given.set(feedback);
     }
 }
