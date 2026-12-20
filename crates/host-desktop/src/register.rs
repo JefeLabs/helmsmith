@@ -87,9 +87,12 @@ use helmsmith_app::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEv
 use helmsmith_app::views::hosts_watch::HostsWatch;
 use helmsmith_app::views::intents::tool_card::fill_tool_card_slot;
 use helmsmith_app::views::intents::{IntentsPane, Screen as IntentScreen};
+use helmsmith_app::views::monitor_sheet::from_filter::fill_tool_view as fill_monitors_tool_view;
 use helmsmith_app::views::operation_buttons::alerts::fill_alert_slots;
 use helmsmith_app::views::operation_buttons::record::fill_record_slot;
-use helmsmith_app::views::operation_buttons::tool::fill_tool_slot;
+use helmsmith_app::views::operation_buttons::tool::{
+    fill_tool_slot, fill_tool_view as fill_operations_tool_view,
+};
 use helmsmith_app::views::operations_watch::OperationsWatch;
 use helmsmith_app::views::rail::AgentToolButton;
 use helmsmith_app::views::rail::RailEntry as RightDockEntry;
@@ -280,6 +283,10 @@ pub fn register_all(
     fill_alert_slots(registry, services, cx);
     fill_record_slot(registry, services, cx);
     fill_tool_slot(registry, services);
+    // The tool views' parts, each at its point of the view: the operations'
+    // buttons, then the monitors' action on the filter.
+    fill_operations_tool_view(services);
+    fill_monitors_tool_view(services);
     fill_tool_card_slot(registry, services);
     register_watches(registry, services, operations_watch, parts.notifier.clone());
     let feedback = feedback_options(&parts.given);

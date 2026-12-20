@@ -26,6 +26,8 @@
 //! The log holds the monitor's id, its kind, and a refusal's status and code:
 //! never its name, its filter or its message.
 
+pub mod from_filter;
+
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;

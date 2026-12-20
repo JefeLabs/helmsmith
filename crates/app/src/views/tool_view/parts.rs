@@ -6,16 +6,20 @@
 //! whether the view's records are offered marks ([`ToolViewPart::follow`]).
 //!
 //! The plugins provide the store as one of the shell's parts; a feature adds
-//! its part when it registers. Each view makes its own of each part, for its
-//! own table, so views shown at once keep their own (their focus handles,
-//! what they last knew). A part reads the table through the view's handle
-//! when it draws and again at a press, so a press acts on what is there.
+//! its part when it registers. Each view makes its own of each part, with
+//! the view's services and for its own table, so views shown at once keep
+//! their own (their focus handles, what they last knew). The store keeps
+//! only the makers, which hold nothing of a shell, so the shell's parts
+//! store never keeps the shell's services alive through it. A part reads the
+//! table through the view's handle when it draws and again at a press, so a
+//! press acts on what is there.
 
 use std::cell::RefCell;
 
 use gpui_kit::component::table::TableState;
 use gpui_kit::{AnyElement, App, Entity, Window};
 
+use crate::shell_state::ShellServices;
 use crate::views::tool_table::ToolTable;
 
 /// A tool view's table, as a part reads it.
@@ -69,8 +73,10 @@ pub trait ToolViewPart {
     }
 }
 
-/// Makes a view's own of a part, for the view's table.
-pub type MakeToolViewPart = Box<dyn Fn(&ToolTableHandle, &mut App) -> Box<dyn ToolViewPart>>;
+/// Makes a view's own of a part, with the view's services and for its
+/// table.
+pub type MakeToolViewPart =
+    Box<dyn Fn(&ShellServices, &ToolTableHandle, &mut App) -> Box<dyn ToolViewPart>>;
 
 /// What the features add to every tool view, in the order they added it:
 /// the plugins provide it ([`crate::shell_state::plugins::provide`]), and a
@@ -86,13 +92,18 @@ impl ToolViewParts {
         self.parts.borrow_mut().push(make);
     }
 
-    /// A view's own of each part, for its table `table`, in the order they
-    /// were added.
-    pub fn make(&self, table: &ToolTableHandle, cx: &mut App) -> Vec<Box<dyn ToolViewPart>> {
+    /// A view's own of each part, with the view's `services` and for its
+    /// table `table`, in the order they were added.
+    pub fn make(
+        &self,
+        services: &ShellServices,
+        table: &ToolTableHandle,
+        cx: &mut App,
+    ) -> Vec<Box<dyn ToolViewPart>> {
         self.parts
             .borrow()
             .iter()
-            .map(|make| make(table, cx))
+            .map(|make| make(services, table, cx))
             .collect()
     }
 }
