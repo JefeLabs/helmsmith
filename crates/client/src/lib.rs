@@ -2,12 +2,11 @@
 //!
 //! [`ensure_daemon`] finds the daemon for a home directory through its
 //! lockfile, starting one when none is running, and returns a [`Client`] for it.
-//! [`remote`] reaches a daemon on another machine through a relay on loopback.
+//! `helmsmith_runtime_ssh` reaches a daemon on another machine through a relay on loopback.
 
 mod api;
 mod ensure;
 mod error;
-pub mod remote;
 
 pub use api::{
     AlertFilter, AlertStates, Client, EventStream, FeedbackFile, Health, PluginItemsParams,

@@ -1,0 +1,44 @@
+[package]
+name = "helmsmith-runtime-ssh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+helmsmith-client.workspace = true
+helmsmith-contracts.workspace = true
+helmsmith-ssh-options.workspace = true
+helmsmith-protocol.workspace = true
+tokio.workspace = true
+futures.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+# Comparing a remote daemon's version with this app's.
+semver.workspace = true
+tracing.workspace = true
+# The pinned connection to a remote daemon's HTTPS listener: the provider,
+# aws-lc-rs, is named where the configuration is built.
+rustls.workspace = true
+tokio-rustls.workspace = true
+# TCP keepalive on a pinned connection, so a remote that vanished is noticed.
+socket2.workspace = true
+# The daemon's bundle, written as a tar stream into `ssh` for another machine.
+tar.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# `fs`: a bundle's files are opened each from the folder before it, never
+# through a link.
+rustix = { workspace = true, features = ["process", "fs"] }
+
+[dev-dependencies]
+helmsmith-plugin-host.workspace = true
+tempfile.workspace = true
+# The helpers the integration tests share.
+helmsmith-test-support.workspace = true

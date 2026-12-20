@@ -1,0 +1,41 @@
+[package]
+name = "helmsmith-sign-ins-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The sign-ins feature's desktop part. It names no higher feature: only the
+# shell, the desktop model, its own model and lower features' parts.
+[dependencies]
+gpui-kit.workspace = true
+futures.workspace = true
+helmsmith-client.workspace = true
+helmsmith-desktop.workspace = true
+helmsmith-desktop-model.workspace = true
+helmsmith-programs-desktop.workspace = true
+helmsmith-programs-model.workspace = true
+helmsmith-protocol.workspace = true
+helmsmith-secrets-desktop.workspace = true
+helmsmith-secrets-model.workspace = true
+helmsmith-sign-ins-model.workspace = true
+helmsmith-theme.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[features]
+# The shell link's and the secrets' link's test support, for the tests of
+# the feature's commands.
+test-support = [
+    "helmsmith-desktop/test-support",
+    "helmsmith-secrets-desktop/test-support",
+]
+
+[dev-dependencies]
+helmsmith-sign-ins-desktop = { workspace = true, features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true
+tracing-subscriber.workspace = true

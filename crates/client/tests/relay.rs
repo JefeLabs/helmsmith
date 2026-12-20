@@ -16,12 +16,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::{Stream, StreamExt};
-use helmsmith_client::remote::{connect_pinned, PinError, Relay, RelayLimits, Upstream};
 use helmsmith_client::{Client, EventStreamError, SpawnOptions};
 use helmsmith_protocol::agent::{AddSourceControl, Agent};
 use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo, DaemonToken, Fingerprint};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::AgentId;
+use helmsmith_runtime_ssh::{connect_pinned, PinError, Relay, RelayLimits, Upstream};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
 

@@ -1,5 +1,5 @@
 //! The daemon's host code names no provider: a provider's work lives in its plugin.
-//! The desktop side's files are checked by `crates/app/tests/no_provider_names.rs`.
+//! The desktop side's files are checked by `crates/clients/desktop/app/tests/host_code_names_no_provider.rs`.
 
 use std::path::Path;
 

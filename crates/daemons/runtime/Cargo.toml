@@ -86,6 +86,7 @@ helmsmith-plugin-github.workspace = true
 helmsmith-plugin-protocol = { workspace = true, features = ["test-util"] }
 helmsmith-plugin-workbrokr.workspace = true
 helmsmith-client.workspace = true
+helmsmith-runtime-ssh.workspace = true
 # The tripwires' checks of a test daemon's log (`no_program_looked_up`,
 # `no_mise_installed`), and `warm`, which runs a copied test double once
 # before a test times it.

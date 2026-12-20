@@ -392,9 +392,9 @@ const REPOSITORY_SCANS: [&str; 3] = [
 fn a_change_in_another_crate_runs_the_read_guard() {
     // Nothing the theme builds into selects this crate: the guard runs
     // because it is always run.
-    let verdict = repo_verdict("crates/theme/src/lib.rs");
+    let verdict = repo_verdict("crates/clients/desktop/theme/src/lib.rs");
     let Verdict::Crates(selected) = &verdict else {
-        panic!("crates/theme/src/lib.rs selects no crates: {verdict:?}");
+        panic!("crates/clients/desktop/theme/src/lib.rs selects no crates: {verdict:?}");
     };
     assert!(!selected.contains("affected"), "{selected:?}");
     let guard = TestTarget {
@@ -440,11 +440,16 @@ fn this_repository_runs_every_always_test() {
             ),
             target("helmsmith-runtime", "vocabulary", &[]),
             target(
-                "helmsmith-app",
+                "helmsmith-desktop",
                 "notifier",
                 &["no_notifier_is_the_default_and_the_platform_one_is_built_in_one_place"]
             ),
-            target("helmsmith-app", "vocabulary", &[]),
+            target("helmsmith-desktop-app", "vocabulary", &[]),
+            target(
+                "helmsmith-desktop-app",
+                "smoke",
+                &["the_client_layer_reaches_no_desktop_only_crate"]
+            ),
         ]
     );
 }
@@ -478,7 +483,7 @@ fn each_always_filter_names_a_test_in_its_file() {
 
 /// Each test executable the config makes run alone is an integration test
 /// of its package: a wrong name would fail every run, so it is caught here
-/// without a build. The client's remote scripts are among them: their
+/// without a build. The SSH runtime's remote scripts are among them: their
 /// copied-daemon timeout test fails beside other test executables.
 #[test]
 fn each_solo_entry_names_a_test_file_of_its_package() {
@@ -486,8 +491,9 @@ fn each_solo_entry_names_a_test_file_of_its_package() {
     let ws = repo();
     let solo = repo_config().solo;
     assert!(
-        solo.iter()
-            .any(|entry| entry.package == "helmsmith-client" && entry.test == "remote_scripts"),
+        solo.iter().any(
+            |entry| entry.package == "helmsmith-runtime-ssh" && entry.test == "remote_scripts"
+        ),
         "{solo:?}"
     );
     for entry in solo {
@@ -737,16 +743,11 @@ fn literal_reads(
 /// String literals that name a path outside their crate but are not reads,
 /// as `(file, literal, why)`: only that file's literal is let off, so the
 /// same text in another file is checked. Each is reviewed.
-const NOT_READS: [(&str, &str, &str); 12] = [
+const NOT_READS: [(&str, &str, &str); 11] = [
     (
-        "crates/host-desktop/tests/agent_tools.rs",
+        "crates/clients/desktop/app/tests/agent_tools.rs",
         "README.md",
         "a file name in an agent-tools test's sample folder",
-    ),
-    (
-        "crates/app/tests/vocabulary.rs",
-        "crates/host-desktop/src",
-        "read by the app's vocabulary test, which every check runs (always)",
     ),
     (
         "crates/protocol/src/feedback.rs",

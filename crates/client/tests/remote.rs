@@ -39,11 +39,11 @@ use std::sync::atomic::Ordering::SeqCst;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use helmsmith_client::remote::{
+use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo, DaemonVersion};
+use helmsmith_runtime_ssh::{
     quote, tar_len, DaemonFound, DaemonLog, Remote, RemoteError, Script, ShellWord, Ssh,
     SshFailure, SshRemote, Tool, FINDER_FIXED_DIRS, START_SCRIPT,
 };
-use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo, DaemonVersion};
 
 use common::{https_on, pid_alive, shell_script, FakeRemote};
 

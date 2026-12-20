@@ -4051,6 +4051,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-agents-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-agents-desktop",
+ "helmsmith-agents-model",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-isolation-desktop",
+ "helmsmith-isolation-model",
+ "helmsmith-limits-desktop",
+ "helmsmith-limits-model",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-programs-desktop",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "helmsmith-repositories-desktop",
+ "helmsmith-repositories-model",
+ "helmsmith-sign-ins-model",
+ "helmsmith-theme",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-agents-model"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-model",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "helmsmith-repositories-model",
+ "serde",
+]
+
+[[package]]
 name = "helmsmith-agents-service"
 version = "0.1.0"
 dependencies = [
@@ -4083,37 +4124,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
- "uuid",
-]
-
-[[package]]
-name = "helmsmith-app"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "futures",
- "gpui-kit",
- "helmsmith-app",
- "helmsmith-capture",
- "helmsmith-center-host",
- "helmsmith-client",
- "helmsmith-protocol",
- "helmsmith-test-support",
- "helmsmith-theme",
- "image",
- "raw-window-handle",
- "same-file",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "signal-hook",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "unicode-segmentation",
- "url",
  "uuid",
 ]
 
@@ -4153,10 +4163,9 @@ dependencies = [
  "fs2",
  "futures",
  "helmsmith-contracts",
- "helmsmith-plugin-host",
  "helmsmith-plugins-tool",
  "helmsmith-protocol",
- "helmsmith-ssh-options",
+ "helmsmith-runtime-ssh",
  "helmsmith-test-support",
  "hmac 0.12.1",
  "rand 0.10.4",
@@ -4164,12 +4173,10 @@ dependencies = [
  "reqwest",
  "rustix 1.1.6",
  "rustls",
- "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "socket2",
- "subtle",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -4201,6 +4208,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "gpui-kit",
+ "helmsmith-center-host",
+ "helmsmith-client",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+ "helmsmith-runtime-ssh",
+ "helmsmith-test-support",
+ "helmsmith-theme",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "helmsmith-desktop-app"
 version = "0.1.0"
 dependencies = [
@@ -4208,25 +4240,115 @@ dependencies = [
  "fs2",
  "futures",
  "gpui-kit",
- "helmsmith-app",
+ "helmsmith-agents-desktop",
+ "helmsmith-agents-model",
  "helmsmith-capture",
  "helmsmith-center-host",
  "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-app",
+ "helmsmith-desktop-model",
+ "helmsmith-feedback-desktop",
+ "helmsmith-intents-desktop",
+ "helmsmith-intents-model",
+ "helmsmith-isolation-desktop",
+ "helmsmith-isolation-model",
+ "helmsmith-limits-desktop",
+ "helmsmith-limits-model",
+ "helmsmith-monitors-desktop",
+ "helmsmith-monitors-model",
+ "helmsmith-operations-desktop",
+ "helmsmith-operations-model",
  "helmsmith-plugin-host",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-programs-desktop",
+ "helmsmith-programs-model",
  "helmsmith-protocol",
+ "helmsmith-repositories-desktop",
+ "helmsmith-repositories-model",
+ "helmsmith-runtime-ssh",
+ "helmsmith-secrets-desktop",
+ "helmsmith-secrets-model",
+ "helmsmith-sign-ins-desktop",
+ "helmsmith-sign-ins-model",
  "helmsmith-test-support",
  "helmsmith-theme",
+ "helmsmith-workspaces-desktop",
  "hmac 0.12.1",
  "image",
  "log",
  "raw-window-handle",
  "rustix 1.1.6",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "helmsmith-desktop-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "helmsmith-client",
+ "helmsmith-protocol",
+ "helmsmith-runtime-ssh",
+ "same-file",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "unicode-segmentation",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "helmsmith-feedback-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-agents-desktop",
+ "helmsmith-agents-model",
+ "helmsmith-capture",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-feedback-desktop",
+ "helmsmith-feedback-model",
+ "helmsmith-intents-desktop",
+ "helmsmith-intents-model",
+ "helmsmith-protocol",
+ "helmsmith-theme",
+ "image",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-feedback-model"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-client",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+ "image",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
  "uuid",
 ]
 
@@ -4256,6 +4378,46 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "helmsmith-intents-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "gpui-kit",
+ "helmsmith-agents-desktop",
+ "helmsmith-agents-model",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-intents-desktop",
+ "helmsmith-intents-model",
+ "helmsmith-limits-model",
+ "helmsmith-programs-desktop",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "helmsmith-secrets-model",
+ "helmsmith-sign-ins-desktop",
+ "helmsmith-sign-ins-model",
+ "helmsmith-theme",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-intents-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-agents-model",
+ "helmsmith-client",
+ "helmsmith-desktop-model",
+ "helmsmith-limits-model",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "helmsmith-sign-ins-model",
 ]
 
 [[package]]
@@ -4290,6 +4452,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-isolation-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-isolation-desktop",
+ "helmsmith-isolation-model",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "helmsmith-secrets-desktop",
+ "helmsmith-secrets-model",
+ "tracing",
+]
+
+[[package]]
 name = "helmsmith-isolation-docker-sandboxes"
 version = "0.1.0"
 dependencies = [
@@ -4305,6 +4485,16 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "helmsmith-isolation-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+ "serde_json",
 ]
 
 [[package]]
@@ -4388,6 +4578,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-limits-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "gpui-kit",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-limits-desktop",
+ "helmsmith-limits-model",
+ "helmsmith-protocol",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-limits-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+]
+
+[[package]]
 name = "helmsmith-limits-service"
 version = "0.1.0"
 dependencies = [
@@ -4406,6 +4619,35 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-monitors-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-monitors-model",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "helmsmith-theme",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-monitors-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "serde_json",
  "tracing",
 ]
 
@@ -4433,6 +4675,37 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "helmsmith-operations-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-agents-desktop",
+ "helmsmith-agents-model",
+ "helmsmith-desktop",
+ "helmsmith-intents-desktop",
+ "helmsmith-monitors-desktop",
+ "helmsmith-operations-desktop",
+ "helmsmith-operations-model",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-operations-model"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -4582,6 +4855,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-plugins-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "helmsmith-theme",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
+name = "helmsmith-plugins-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-client",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+ "helmsmith-test-support",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "helmsmith-plugins-service"
 version = "0.1.0"
 dependencies = [
@@ -4623,6 +4930,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-programs-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-isolation-model",
+ "helmsmith-programs-desktop",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-programs-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-desktop-model",
+ "helmsmith-limits-model",
+ "helmsmith-protocol",
+]
+
+[[package]]
 name = "helmsmith-programs-service"
 version = "0.1.0"
 dependencies = [
@@ -4660,6 +4996,35 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "helmsmith-repositories-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "helmsmith-repositories-model",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-repositories-model"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-client",
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -4728,6 +5093,7 @@ dependencies = [
  "helmsmith-protocol",
  "helmsmith-repositories-service",
  "helmsmith-runtime",
+ "helmsmith-runtime-ssh",
  "helmsmith-secrets-service",
  "helmsmith-sign-ins-service",
  "helmsmith-test-support",
@@ -4761,6 +5127,62 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-runtime-ssh"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "helmsmith-client",
+ "helmsmith-contracts",
+ "helmsmith-plugin-host",
+ "helmsmith-protocol",
+ "helmsmith-ssh-options",
+ "helmsmith-test-support",
+ "rand 0.10.4",
+ "rustix 1.1.6",
+ "rustls",
+ "semver",
+ "serde",
+ "serde_json",
+ "socket2",
+ "subtle",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-secrets-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "helmsmith-secrets-desktop",
+ "helmsmith-secrets-model",
+ "helmsmith-theme",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "helmsmith-secrets-model"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-client",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+]
+
+[[package]]
 name = "helmsmith-secrets-service"
 version = "0.1.0"
 dependencies = [
@@ -4782,6 +5204,40 @@ dependencies = [
  "toml_edit 0.25.21+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "helmsmith-sign-ins-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-programs-desktop",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "helmsmith-secrets-desktop",
+ "helmsmith-secrets-model",
+ "helmsmith-sign-ins-desktop",
+ "helmsmith-sign-ins-model",
+ "helmsmith-theme",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "helmsmith-sign-ins-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-desktop-model",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "helmsmith-secrets-model",
 ]
 
 [[package]]
@@ -4826,6 +5282,7 @@ dependencies = [
  "futures",
  "helmsmith-client",
  "helmsmith-protocol",
+ "helmsmith-runtime-ssh",
  "rustix 1.1.6",
  "serde_json",
  "tempfile",
@@ -4843,6 +5300,26 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "helmsmith-workspaces-desktop"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "helmsmith-agents-desktop",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-intents-desktop",
+ "helmsmith-isolation-model",
+ "helmsmith-limits-model",
+ "helmsmith-protocol",
+ "helmsmith-runtime-ssh",
+ "helmsmith-secrets-model",
+ "helmsmith-sign-ins-desktop",
+ "helmsmith-sign-ins-model",
+ "helmsmith-workspaces-desktop",
+ "tracing",
 ]
 
 [[package]]

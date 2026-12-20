@@ -46,7 +46,7 @@ extra-edges = [
 
     # daemon track
     # The tests that start the built daemon (`daemon_bin()`).
-    ["helmsmith-runtime", "helmsmith-app"],
+    ["helmsmith-runtime", "helmsmith-desktop-app"],
     ["helmsmith-runtime", "helmsmith-client"],
 
     # desktop track
@@ -61,8 +61,8 @@ extra-edges = [
 "crates/**/Cargo.toml" = ["contractgen"]
 "design/generated/**" = ["themegen"]
 "design/tokens/**" = ["helmsmith-protocol", "helmsmith-theme", "themegen"]
-"docs/*.md" = ["helmsmith-app"]
-"docs/plugins.md" = ["helmsmith-plugin-protocol"]
+"docs/*.md" = ["helmsmith-desktop-app"]
+"docs/plugins.md" = ["helmsmith-plugin-protocol", "helmsmith-plugins-model"]
 "plugins/**/*.rs" = ["contractgen"]
 "plugins/**/*.svg" = ["helmsmith-plugin-host"]
 "plugins/**/Cargo.toml" = ["contractgen"]
@@ -73,8 +73,8 @@ extra-edges = [
 
 # daemon track
 "crates/daemons/runtime/src/api/**" = ["contractgen"]
-"crates/features/plugins/service/src/embedded/*.toml" = ["helmsmith-app", "helmsmith-plugin-protocol", "helmsmith-runtime"]
-"crates/providers/context/host/src/commands.rs" = ["helmsmith-client"]
+"crates/features/plugins/service/src/embedded/*.toml" = ["helmsmith-desktop-app", "helmsmith-plugin-protocol", "helmsmith-runtime"]
+"crates/providers/context/host/src/commands.rs" = ["helmsmith-runtime-ssh"]
 "crates/features/plugins/service/src/routes/**" = ["contractgen"]
 "crates/features/agents/service/src/routes/**" = ["contractgen"]
 "crates/features/isolation/service/src/routes/**" = ["contractgen"]
@@ -83,7 +83,7 @@ extra-edges = [
 "crates/features/intents/service/src/routes/**" = ["contractgen"]
 "crates/features/operations/service/src/routes/**" = ["contractgen"]
 "crates/features/feedback/service/src/routes/**" = ["contractgen"]
-"crates/daemons/runtime/tests/bin/**" = ["helmsmith-agents-service", "helmsmith-app", "helmsmith-client", "helmsmith-sign-ins-service", "helmsmith-test-support"]
+"crates/daemons/runtime/tests/bin/**" = ["helmsmith-agents-service", "helmsmith-client", "helmsmith-desktop-app", "helmsmith-sign-ins-service", "helmsmith-test-support"]
 "crates/daemons/runtime/tests/fixtures/**" = ["helmsmith-agent-agy", "helmsmith-agent-claude", "helmsmith-agents-service", "helmsmith-client", "helmsmith-limits-service", "helmsmith-protocol", "helmsmith-test-support"]
 
 # desktop track
@@ -146,17 +146,25 @@ test = "vocabulary"
 # desktop track
 # Only the test that reads every crate's sources.
 [[always]]
-package = "helmsmith-app"
+package = "helmsmith-desktop"
 test = "notifier"
 filters = ["no_notifier_is_the_default_and_the_platform_one_is_built_in_one_place"]
 
 [[always]]
-package = "helmsmith-app"
+package = "helmsmith-desktop-app"
 test = "vocabulary"
+
+# Only the client layer's check, which reads every package's dependencies
+# from cargo, so a model's manifest is checked even before the app depends
+# on it.
+[[always]]
+package = "helmsmith-desktop-app"
+test = "smoke"
+filters = ["the_client_layer_reaches_no_desktop_only_crate"]
 
 # desktop track
 # The copied-daemon timeout test fails when other test executables run
 # beside it, never alone.
 [[solo]]
-package = "helmsmith-client"
+package = "helmsmith-runtime-ssh"
 test = "remote_scripts"

@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use helmsmith_client::remote::{
+use helmsmith_runtime_ssh::{
     megabytes, tar_len, write_tar, Bundle, BundleError, BundleFile, BundleRoots, FindBundle,
     OwnDaemon, ReadBundle,
 };

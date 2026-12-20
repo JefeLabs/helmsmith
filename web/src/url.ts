@@ -1,4 +1,4 @@
-/** Mirrors `crates/center-host/src/lib.rs::external_target`. */
+/** Mirrors `crates/clients/desktop/center-host/src/lib.rs::external_target`. */
 export const MAX_EXTERNAL_LEN = 8 * 1024;
 
 const encoder = new TextEncoder();

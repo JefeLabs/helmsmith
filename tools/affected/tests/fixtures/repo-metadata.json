@@ -140,6 +140,14 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-runtime-ssh",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/runtime/ssh"
         }
       ]
     },
@@ -165,12 +173,82 @@
           "path": "/path/to/repo/crates/protocol"
         },
         {
+          "name": "helmsmith-plugins-tool",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/tools/plugins"
+        },
+        {
+          "name": "helmsmith-runtime-ssh",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/runtime/ssh"
+        },
+        {
+          "name": "helmsmith-test-support",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/tools/test-support"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-plugins-tool",
+      "manifest_path": "/path/to/repo/tools/plugins/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-plugin-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/plugin-protocol"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-runtime-ssh",
+      "manifest_path": "/path/to/repo/crates/providers/runtime/ssh/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-contracts",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/providers"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
           "name": "helmsmith-ssh-options",
           "rename": null,
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/ssh-options"
+          "path": "/path/to/repo/crates/providers/runtime/ssh-options"
         },
         {
           "name": "helmsmith-plugin-host",
@@ -179,14 +257,6 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/providers/context/host"
-        },
-        {
-          "name": "helmsmith-plugins-tool",
-          "rename": null,
-          "kind": "dev",
-          "features": [],
-          "uses_default_features": true,
-          "path": "/path/to/repo/tools/plugins"
         },
         {
           "name": "helmsmith-test-support",
@@ -200,7 +270,7 @@
     },
     {
       "name": "helmsmith-ssh-options",
-      "manifest_path": "/path/to/repo/crates/ssh-options/Cargo.toml",
+      "manifest_path": "/path/to/repo/crates/providers/runtime/ssh-options/Cargo.toml",
       "features": {},
       "dependencies": []
     },
@@ -281,21 +351,6 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/contracts/plugin-sdk"
-        }
-      ]
-    },
-    {
-      "name": "helmsmith-plugins-tool",
-      "manifest_path": "/path/to/repo/tools/plugins/Cargo.toml",
-      "features": {},
-      "dependencies": [
-        {
-          "name": "helmsmith-plugin-protocol",
-          "rename": null,
-          "kind": null,
-          "features": [],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/contracts/plugin-protocol"
         }
       ]
     },
@@ -447,7 +502,7 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/ssh-options"
+          "path": "/path/to/repo/crates/providers/runtime/ssh-options"
         }
       ]
     },
@@ -462,13 +517,13 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/theme"
+          "path": "/path/to/repo/crates/clients/desktop/theme"
         }
       ]
     },
     {
       "name": "helmsmith-theme",
-      "manifest_path": "/path/to/repo/crates/theme/Cargo.toml",
+      "manifest_path": "/path/to/repo/crates/clients/desktop/theme/Cargo.toml",
       "features": {},
       "dependencies": [
         {
@@ -744,6 +799,14 @@
           ],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/daemons/runtime"
+        },
+        {
+          "name": "helmsmith-runtime-ssh",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/runtime/ssh"
         },
         {
           "name": "helmsmith-test-support",
@@ -2333,28 +2396,41 @@
       ]
     },
     {
-      "name": "helmsmith-app",
-      "manifest_path": "/path/to/repo/crates/app/Cargo.toml",
+      "name": "helmsmith-capture",
+      "manifest_path": "/path/to/repo/crates/clients/desktop/capture/Cargo.toml",
+      "features": {},
+      "dependencies": []
+    },
+    {
+      "name": "helmsmith-center-host",
+      "manifest_path": "/path/to/repo/crates/clients/desktop/center-host/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-theme",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/theme"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-desktop-model",
+      "manifest_path": "/path/to/repo/crates/clients/desktop/model/Cargo.toml",
       "features": {
         "test-support": []
       },
       "dependencies": [
-        {
-          "name": "helmsmith-capture",
-          "rename": null,
-          "kind": null,
-          "features": [],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/capture"
-        },
-        {
-          "name": "helmsmith-center-host",
-          "rename": null,
-          "kind": null,
-          "features": [],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/center-host"
-        },
         {
           "name": "helmsmith-client",
           "rename": null,
@@ -2372,22 +2448,71 @@
           "path": "/path/to/repo/crates/protocol"
         },
         {
+          "name": "helmsmith-runtime-ssh",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/runtime/ssh"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-desktop",
+      "manifest_path": "/path/to/repo/crates/clients/desktop/shell/Cargo.toml",
+      "features": {
+        "test-support": [
+          "helmsmith-desktop-model/test-support"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-center-host",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/center-host"
+        },
+        {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-runtime-ssh",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/runtime/ssh"
+        },
+        {
           "name": "helmsmith-theme",
           "rename": null,
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/theme"
-        },
-        {
-          "name": "helmsmith-app",
-          "rename": null,
-          "kind": "dev",
-          "features": [
-            "test-support"
-          ],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/app"
+          "path": "/path/to/repo/crates/clients/desktop/theme"
         },
         {
           "name": "helmsmith-test-support",
@@ -2400,16 +2525,492 @@
       ]
     },
     {
-      "name": "helmsmith-capture",
-      "manifest_path": "/path/to/repo/crates/capture/Cargo.toml",
-      "features": {},
-      "dependencies": []
-    },
-    {
-      "name": "helmsmith-center-host",
-      "manifest_path": "/path/to/repo/crates/center-host/Cargo.toml",
+      "name": "helmsmith-agents-model",
+      "manifest_path": "/path/to/repo/crates/features/agents/model/Cargo.toml",
       "features": {},
       "dependencies": [
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-plugins-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/model"
+        },
+        {
+          "name": "helmsmith-programs-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/programs/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-repositories-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/repositories/model"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-plugins-model",
+      "manifest_path": "/path/to/repo/crates/features/plugins/model/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-test-support",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/tools/test-support"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-programs-model",
+      "manifest_path": "/path/to/repo/crates/features/programs/model/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-limits-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/limits/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-limits-model",
+      "manifest_path": "/path/to/repo/crates/features/limits/model/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-repositories-model",
+      "manifest_path": "/path/to/repo/crates/features/repositories/model/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-plugins-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-agents-desktop",
+      "manifest_path": "/path/to/repo/crates/features/agents/desktop/Cargo.toml",
+      "features": {
+        "test-support": [
+          "helmsmith-desktop/test-support"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-agents-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/model"
+        },
+        {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/shell"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-isolation-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/isolation/desktop"
+        },
+        {
+          "name": "helmsmith-isolation-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/isolation/model"
+        },
+        {
+          "name": "helmsmith-limits-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/limits/desktop"
+        },
+        {
+          "name": "helmsmith-limits-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/limits/model"
+        },
+        {
+          "name": "helmsmith-plugins-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/desktop"
+        },
+        {
+          "name": "helmsmith-plugins-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/model"
+        },
+        {
+          "name": "helmsmith-programs-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/programs/desktop"
+        },
+        {
+          "name": "helmsmith-programs-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/programs/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-repositories-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/repositories/desktop"
+        },
+        {
+          "name": "helmsmith-repositories-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/repositories/model"
+        },
+        {
+          "name": "helmsmith-sign-ins-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/sign-ins/model"
+        },
+        {
+          "name": "helmsmith-theme",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/theme"
+        },
+        {
+          "name": "helmsmith-agents-desktop",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-support"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/desktop"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-isolation-desktop",
+      "manifest_path": "/path/to/repo/crates/features/isolation/desktop/Cargo.toml",
+      "features": {
+        "test-support": [
+          "helmsmith-desktop/test-support",
+          "helmsmith-plugins-desktop/test-support",
+          "helmsmith-secrets-desktop/test-support"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/shell"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-isolation-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/isolation/model"
+        },
+        {
+          "name": "helmsmith-plugins-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/desktop"
+        },
+        {
+          "name": "helmsmith-plugins-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-secrets-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/secrets/desktop"
+        },
+        {
+          "name": "helmsmith-secrets-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/secrets/model"
+        },
+        {
+          "name": "helmsmith-isolation-desktop",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-support"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/isolation/desktop"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-isolation-model",
+      "manifest_path": "/path/to/repo/crates/features/isolation/model/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-plugins-desktop",
+      "manifest_path": "/path/to/repo/crates/features/plugins/desktop/Cargo.toml",
+      "features": {
+        "test-support": [
+          "helmsmith-desktop/test-support"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/shell"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-plugins-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/model"
+        },
         {
           "name": "helmsmith-protocol",
           "rename": null,
@@ -2424,22 +3025,60 @@
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/theme"
+          "path": "/path/to/repo/crates/clients/desktop/theme"
+        },
+        {
+          "name": "helmsmith-plugins-desktop",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-support"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/desktop"
         }
       ]
     },
     {
-      "name": "helmsmith-desktop-app",
-      "manifest_path": "/path/to/repo/crates/host-desktop/Cargo.toml",
-      "features": {},
+      "name": "helmsmith-secrets-desktop",
+      "manifest_path": "/path/to/repo/crates/features/secrets/desktop/Cargo.toml",
+      "features": {
+        "test-support": [
+          "helmsmith-desktop/test-support"
+        ]
+      },
       "dependencies": [
         {
-          "name": "helmsmith-app",
+          "name": "helmsmith-client",
           "rename": null,
           "kind": null,
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/app"
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/shell"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-plugins-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/model"
         },
         {
           "name": "helmsmith-protocol",
@@ -2450,14 +3089,1305 @@
           "path": "/path/to/repo/crates/protocol"
         },
         {
-          "name": "helmsmith-app",
+          "name": "helmsmith-secrets-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/secrets/model"
+        },
+        {
+          "name": "helmsmith-theme",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/theme"
+        },
+        {
+          "name": "helmsmith-secrets-desktop",
           "rename": null,
           "kind": "dev",
           "features": [
             "test-support"
           ],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/app"
+          "path": "/path/to/repo/crates/features/secrets/desktop"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-secrets-model",
+      "manifest_path": "/path/to/repo/crates/features/secrets/model/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-limits-desktop",
+      "manifest_path": "/path/to/repo/crates/features/limits/desktop/Cargo.toml",
+      "features": {
+        "test-support": [
+          "helmsmith-desktop/test-support"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/shell"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-limits-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/limits/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-limits-desktop",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-support"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/limits/desktop"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-programs-desktop",
+      "manifest_path": "/path/to/repo/crates/features/programs/desktop/Cargo.toml",
+      "features": {
+        "test-support": [
+          "helmsmith-desktop/test-support"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/shell"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-isolation-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/isolation/model"
+        },
+        {
+          "name": "helmsmith-programs-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/programs/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-programs-desktop",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-support"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/programs/desktop"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-repositories-desktop",
+      "manifest_path": "/path/to/repo/crates/features/repositories/desktop/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/shell"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-plugins-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/desktop"
+        },
+        {
+          "name": "helmsmith-plugins-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-repositories-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/repositories/model"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-sign-ins-model",
+      "manifest_path": "/path/to/repo/crates/features/sign-ins/model/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-programs-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/programs/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-secrets-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/secrets/model"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-feedback-model",
+      "manifest_path": "/path/to/repo/crates/features/feedback/model/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-feedback-desktop",
+      "manifest_path": "/path/to/repo/crates/features/feedback/desktop/Cargo.toml",
+      "features": {
+        "test-support": [
+          "helmsmith-desktop/test-support"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-agents-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/desktop"
+        },
+        {
+          "name": "helmsmith-agents-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/model"
+        },
+        {
+          "name": "helmsmith-capture",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/capture"
+        },
+        {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/shell"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-feedback-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/feedback/model"
+        },
+        {
+          "name": "helmsmith-intents-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/intents/desktop"
+        },
+        {
+          "name": "helmsmith-intents-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/intents/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-theme",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/theme"
+        },
+        {
+          "name": "helmsmith-feedback-desktop",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-support"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/feedback/desktop"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-intents-desktop",
+      "manifest_path": "/path/to/repo/crates/features/intents/desktop/Cargo.toml",
+      "features": {
+        "test-support": [
+          "helmsmith-desktop/test-support"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-agents-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/desktop"
+        },
+        {
+          "name": "helmsmith-agents-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/model"
+        },
+        {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/shell"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-intents-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/intents/model"
+        },
+        {
+          "name": "helmsmith-limits-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/limits/model"
+        },
+        {
+          "name": "helmsmith-programs-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/programs/desktop"
+        },
+        {
+          "name": "helmsmith-programs-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/programs/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-secrets-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/secrets/model"
+        },
+        {
+          "name": "helmsmith-sign-ins-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/sign-ins/desktop"
+        },
+        {
+          "name": "helmsmith-sign-ins-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/sign-ins/model"
+        },
+        {
+          "name": "helmsmith-theme",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/theme"
+        },
+        {
+          "name": "helmsmith-intents-desktop",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-support"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/intents/desktop"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-intents-model",
+      "manifest_path": "/path/to/repo/crates/features/intents/model/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-agents-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/model"
+        },
+        {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-limits-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/limits/model"
+        },
+        {
+          "name": "helmsmith-programs-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/programs/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-sign-ins-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/sign-ins/model"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-sign-ins-desktop",
+      "manifest_path": "/path/to/repo/crates/features/sign-ins/desktop/Cargo.toml",
+      "features": {
+        "test-support": [
+          "helmsmith-desktop/test-support",
+          "helmsmith-secrets-desktop/test-support"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/shell"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-programs-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/programs/desktop"
+        },
+        {
+          "name": "helmsmith-programs-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/programs/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-secrets-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/secrets/desktop"
+        },
+        {
+          "name": "helmsmith-secrets-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/secrets/model"
+        },
+        {
+          "name": "helmsmith-sign-ins-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/sign-ins/model"
+        },
+        {
+          "name": "helmsmith-theme",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/theme"
+        },
+        {
+          "name": "helmsmith-sign-ins-desktop",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-support"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/sign-ins/desktop"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-monitors-model",
+      "manifest_path": "/path/to/repo/crates/features/monitors/model/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-plugins-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-monitors-desktop",
+      "manifest_path": "/path/to/repo/crates/features/monitors/desktop/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/shell"
+        },
+        {
+          "name": "helmsmith-monitors-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/monitors/model"
+        },
+        {
+          "name": "helmsmith-plugins-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/desktop"
+        },
+        {
+          "name": "helmsmith-plugins-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-theme",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/theme"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-operations-model",
+      "manifest_path": "/path/to/repo/crates/features/operations/model/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-plugins-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-operations-desktop",
+      "manifest_path": "/path/to/repo/crates/features/operations/desktop/Cargo.toml",
+      "features": {
+        "test-support": [
+          "helmsmith-desktop/test-support"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-agents-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/desktop"
+        },
+        {
+          "name": "helmsmith-agents-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/model"
+        },
+        {
+          "name": "helmsmith-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/shell"
+        },
+        {
+          "name": "helmsmith-intents-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/intents/desktop"
+        },
+        {
+          "name": "helmsmith-monitors-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/monitors/desktop"
+        },
+        {
+          "name": "helmsmith-operations-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/operations/model"
+        },
+        {
+          "name": "helmsmith-plugins-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/desktop"
+        },
+        {
+          "name": "helmsmith-plugins-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/model"
+        },
+        {
+          "name": "helmsmith-programs-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/programs/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-operations-desktop",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-support"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/operations/desktop"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-workspaces-desktop",
+      "manifest_path": "/path/to/repo/crates/features/workspaces/desktop/Cargo.toml",
+      "features": {
+        "test-support": [
+          "helmsmith-desktop/test-support"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-agents-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/desktop"
+        },
+        {
+          "name": "helmsmith-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/shell"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-intents-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/intents/desktop"
+        },
+        {
+          "name": "helmsmith-isolation-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/isolation/model"
+        },
+        {
+          "name": "helmsmith-limits-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/limits/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-runtime-ssh",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/runtime/ssh"
+        },
+        {
+          "name": "helmsmith-secrets-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/secrets/model"
+        },
+        {
+          "name": "helmsmith-sign-ins-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/sign-ins/desktop"
+        },
+        {
+          "name": "helmsmith-sign-ins-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/sign-ins/model"
+        },
+        {
+          "name": "helmsmith-workspaces-desktop",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-support"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/workspaces/desktop"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-desktop-app",
+      "manifest_path": "/path/to/repo/crates/clients/desktop/app/Cargo.toml",
+      "features": {
+        "test-support": [
+          "helmsmith-desktop/test-support",
+          "helmsmith-desktop-model/test-support",
+          "helmsmith-agents-desktop/test-support",
+          "helmsmith-feedback-desktop/test-support",
+          "helmsmith-intents-desktop/test-support",
+          "helmsmith-isolation-desktop/test-support",
+          "helmsmith-limits-desktop/test-support",
+          "helmsmith-operations-desktop/test-support",
+          "helmsmith-plugins-desktop/test-support",
+          "helmsmith-programs-desktop/test-support",
+          "helmsmith-secrets-desktop/test-support",
+          "helmsmith-sign-ins-desktop/test-support",
+          "helmsmith-workspaces-desktop/test-support"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-agents-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/desktop"
+        },
+        {
+          "name": "helmsmith-agents-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/model"
+        },
+        {
+          "name": "helmsmith-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/shell"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-feedback-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/feedback/desktop"
+        },
+        {
+          "name": "helmsmith-intents-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/intents/desktop"
+        },
+        {
+          "name": "helmsmith-intents-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/intents/model"
+        },
+        {
+          "name": "helmsmith-isolation-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/isolation/desktop"
+        },
+        {
+          "name": "helmsmith-isolation-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/isolation/model"
+        },
+        {
+          "name": "helmsmith-limits-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/limits/desktop"
+        },
+        {
+          "name": "helmsmith-limits-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/limits/model"
+        },
+        {
+          "name": "helmsmith-monitors-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/monitors/desktop"
+        },
+        {
+          "name": "helmsmith-monitors-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/monitors/model"
+        },
+        {
+          "name": "helmsmith-operations-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/operations/desktop"
+        },
+        {
+          "name": "helmsmith-operations-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/operations/model"
+        },
+        {
+          "name": "helmsmith-plugins-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/desktop"
+        },
+        {
+          "name": "helmsmith-plugins-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/model"
+        },
+        {
+          "name": "helmsmith-programs-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/programs/desktop"
+        },
+        {
+          "name": "helmsmith-programs-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/programs/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-repositories-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/repositories/desktop"
+        },
+        {
+          "name": "helmsmith-repositories-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/repositories/model"
+        },
+        {
+          "name": "helmsmith-secrets-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/secrets/desktop"
+        },
+        {
+          "name": "helmsmith-secrets-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/secrets/model"
+        },
+        {
+          "name": "helmsmith-sign-ins-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/sign-ins/desktop"
+        },
+        {
+          "name": "helmsmith-sign-ins-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/sign-ins/model"
+        },
+        {
+          "name": "helmsmith-theme",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/theme"
+        },
+        {
+          "name": "helmsmith-workspaces-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/workspaces/desktop"
         },
         {
           "name": "helmsmith-capture",
@@ -2465,7 +4395,7 @@
           "kind": "dev",
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/capture"
+          "path": "/path/to/repo/crates/clients/desktop/capture"
         },
         {
           "name": "helmsmith-center-host",
@@ -2473,7 +4403,7 @@
           "kind": "dev",
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/center-host"
+          "path": "/path/to/repo/crates/clients/desktop/center-host"
         },
         {
           "name": "helmsmith-client",
@@ -2482,6 +4412,16 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-desktop-app",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-support"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/app"
         },
         {
           "name": "helmsmith-plugin-host",
@@ -2492,6 +4432,14 @@
           "path": "/path/to/repo/crates/providers/context/host"
         },
         {
+          "name": "helmsmith-runtime-ssh",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/runtime/ssh"
+        },
+        {
           "name": "helmsmith-test-support",
           "rename": null,
           "kind": "dev",
@@ -2505,7 +4453,7 @@
           "kind": "dev",
           "features": [],
           "uses_default_features": true,
-          "path": "/path/to/repo/crates/theme"
+          "path": "/path/to/repo/crates/clients/desktop/theme"
         }
       ]
     }

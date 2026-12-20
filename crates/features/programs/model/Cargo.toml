@@ -1,0 +1,16 @@
+[package]
+name = "helmsmith-programs-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+helmsmith-desktop-model.workspace = true
+helmsmith-limits-model.workspace = true
+helmsmith-protocol.workspace = true
+# A hold's end and a reading's time.
+chrono.workspace = true

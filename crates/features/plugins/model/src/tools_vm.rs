@@ -1,0 +1,134 @@
+//! What the rail and a tool's pane say of the plugins' tools, from the
+//! plugins' model: the label and plugin name of the rail's entries
+//! ([`tool_label`], [`plugin_name`]; the app's `plugins_elements` makes the
+//! entries), where a tool opens ([`placement`]), the mark a plugin that is
+//! not ready puts on its tools
+//! ([`state_mark`]), the sentences its pane shows ([`plugin_state_text`],
+//! [`sync_error_text`]), and whether its plugin waits for a secret
+//! ([`waits_for_a_secret`]).
+//!
+//! Everything a plugin says is drawn as text the app does not control: a
+//! tool's label, a plugin's name, the message in its state and a resource's
+//! last error. Each is shown on one line ([`shown_text`]), with every hidden
+//! character (the one rule of [`helmsmith_protocol::text::hidden`]) made a
+//! space, so none can start a line of its own, reorder or hide the app's
+//! words around it, or make a label read as blank or as another, and each
+//! is cut to a bound ([`MAX_SHOWN_LABEL_CHARS`],
+//! [`MAX_SHOWN_MESSAGE_CHARS`]). The daemon already holds a manifest's label
+//! and name to the first bound and cleans a message to 1 KiB; the app does
+//! not count on it.
+
+use helmsmith_protocol::plugin::{PluginState, ResourceStatus, ToolInfo};
+
+use crate::plugins_model::PluginsModel;
+
+pub use helmsmith_desktop_model::words::shown_text;
+pub use helmsmith_desktop_model::words::{MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
+
+/// Where a tool's view opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// The bottom pane, under the center and the right pane.
+    Bottom,
+    /// The right dock, in place of the rail's built-in panes.
+    Right,
+}
+
+/// `right` is Right; anything else Bottom (a place a later daemon knows
+/// opens where most tools do).
+pub fn placement(tool: &ToolInfo) -> Placement {
+    if tool.placement == "right" {
+        Placement::Right
+    } else {
+        Placement::Bottom
+    }
+}
+
+/// The plugin's name as shown (one line, cut), else its id: when the model
+/// does not hold the plugin, or nothing of its name is left to show.
+pub fn plugin_name(plugins: &PluginsModel, plugin_id: &str) -> String {
+    plugins
+        .plugin(plugin_id)
+        .map(|plugin| shown_text(&plugin.name, MAX_SHOWN_LABEL_CHARS))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| shown_text(plugin_id, MAX_SHOWN_LABEL_CHARS))
+}
+
+/// The tool's label as shown (one line, cut); its id when nothing of the
+/// label is left.
+pub fn tool_label(tool: &ToolInfo) -> String {
+    match shown_text(&tool.label, MAX_SHOWN_LABEL_CHARS) {
+        label if label.is_empty() => shown_text(&tool.id, MAX_SHOWN_LABEL_CHARS),
+        label => label,
+    }
+}
+
+/// The token of the dot a plugin's state puts on its tools: `status-warn`
+/// while it needs the user (sign-in, settings, a command), `status-error`
+/// once it has stopped or did not load. A ready plugin, and one the user
+/// turned off, has none.
+pub fn state_mark(state: &PluginState) -> Option<&'static str> {
+    match state {
+        PluginState::NeedsAuth { .. }
+        | PluginState::NeedsSettings { .. }
+        | PluginState::NeedsSetup { .. } => Some("status-warn"),
+        PluginState::Failed { .. } | PluginState::LoadFailed { .. } => Some("status-error"),
+        PluginState::Ready | PluginState::Disabled => None,
+    }
+}
+
+/// What a tool's pane says of its plugin while it is not ready, with the
+/// daemon's message (which says what to run) on one line; `None` while it is
+/// ready. `plugin_name` is the plugin's name, else its id.
+///
+/// The daemon needs auth for one of two reasons: a secret did not resolve
+/// (`missing` names it, and the message is the secrets service's, one
+/// `<key>: <why>` for each), or the plugin's own call was refused (`missing`
+/// is empty, and the message is the plugin's).
+pub fn plugin_state_text(plugin_name: &str, state: &PluginState) -> Option<String> {
+    let name = shown_text(plugin_name, MAX_SHOWN_LABEL_CHARS);
+    let message = |message: &str| shown_text(message, MAX_SHOWN_MESSAGE_CHARS);
+    let text = match state {
+        PluginState::Ready => return None,
+        PluginState::Disabled => format!("{name} is turned off."),
+        PluginState::NeedsAuth {
+            missing,
+            message: m,
+        } if !missing.is_empty() => {
+            format!("{name} is waiting for a secret. {}", message(m))
+        }
+        PluginState::NeedsAuth { message: m, .. } => {
+            format!("{name} could not sign in: {}", message(m))
+        }
+        PluginState::NeedsSettings { message: m } => format!(
+            "{name} needs settings: {} Plugins are configured through the daemon's API until \
+             the app has a screen for it.",
+            message(m)
+        ),
+        PluginState::NeedsSetup { message: m, .. } => {
+            format!("{name} cannot start: {}", message(m))
+        }
+        PluginState::Failed { message: m } => format!("{name} has stopped: {}", message(m)),
+        PluginState::LoadFailed { message: m } => format!("{name} did not load: {}", message(m)),
+    };
+    Some(text.trim_end().to_owned())
+}
+
+/// The plugin waits for a secret: `needs_auth` naming a key (`missing` not
+/// empty). Its tool's pane offers "Open Settings, Secrets"; a plugin whose
+/// own call was refused (`missing` empty) does not, since no pointer there
+/// would change it.
+pub fn waits_for_a_secret(state: &PluginState) -> bool {
+    matches!(state, PluginState::NeedsAuth { missing, .. } if !missing.is_empty())
+}
+
+/// What a tool's pane says when its resource's last sync failed; `None`
+/// when it did not.
+pub fn sync_error_text(resource: &ResourceStatus) -> Option<String> {
+    let error = resource.last_error.as_deref()?;
+    let text = format!(
+        "The last sync failed: {}",
+        shown_text(error, MAX_SHOWN_MESSAGE_CHARS)
+    );
+    Some(text.trim_end().to_owned())
+}
