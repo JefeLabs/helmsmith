@@ -211,7 +211,7 @@ impl TabsState {
         }
     }
 
-    pub fn set_tab_host(
+    pub(crate) fn set_tab_host(
         &mut self,
         host: Box<dyn CenterTabHost>,
         page_origin: String,
@@ -240,7 +240,7 @@ impl TabsState {
         }
     }
 
-    pub fn attach_tab_host(&mut self, window: &dyn HasWindowHandle, cx: &mut Context<Self>) {
+    pub(crate) fn attach_tab_host(&mut self, window: &dyn HasWindowHandle, cx: &mut Context<Self>) {
         if let Err(e) = self.tabs.attach(window) {
             tracing::error!("the chat view cannot attach to the window");
             let _ = self.chrome.update(cx, |chrome, cx| {
@@ -252,7 +252,7 @@ impl TabsState {
         }
     }
 
-    pub fn shut_down_tabs(&mut self) {
+    pub(crate) fn shut_down_tabs(&mut self) {
         self.tabs.shutdown();
     }
 

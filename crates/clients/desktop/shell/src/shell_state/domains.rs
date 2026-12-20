@@ -164,7 +164,7 @@ impl AppStateHolder {
         self.save(key);
     }
 
-    pub fn save(&self, key: AppStateKey) {
+    pub(crate) fn save(&self, key: AppStateKey) {
         let Some(store) = &self.store else {
             return;
         };
@@ -536,7 +536,7 @@ impl ConnectionState {
         }
     }
 
-    pub fn set_clock(&mut self, clock: Clock) {
+    pub(crate) fn set_clock(&mut self, clock: Clock) {
         self.clock = Some(clock);
     }
 
@@ -547,7 +547,7 @@ impl ConnectionState {
         }
     }
 
-    pub fn set_connection_info(&mut self, source: ConnectionInfoSource) {
+    pub(crate) fn set_connection_info(&mut self, source: ConnectionInfoSource) {
         self.connection_info = Some(source);
     }
 
@@ -558,7 +558,7 @@ impl ConnectionState {
         self.isolation_chosen.clone()
     }
 
-    pub fn set_isolation_chosen(&mut self, hook: IsolationChosen) {
+    pub(crate) fn set_isolation_chosen(&mut self, hook: IsolationChosen) {
         self.isolation_chosen = Some(hook);
     }
 
@@ -600,14 +600,14 @@ impl ConnectionState {
         )
     }
 
-    pub fn current_link_error(&self) -> Option<LinkFailure> {
+    pub(crate) fn current_link_error(&self) -> Option<LinkFailure> {
         match &self.link_failure {
             Some(source) => source(),
             None => self.link.as_deref().and_then(DaemonLink::last_failure),
         }
     }
 
-    pub fn set_link_failure_source(
+    pub(crate) fn set_link_failure_source(
         &mut self,
         source: LinkFailureSource,
         services: &ShellServices,
@@ -1195,7 +1195,7 @@ impl ChromeState {
         self.right_dock_open
     }
 
-    pub fn set_right_dock_open(&mut self, open: bool, cx: &mut Context<Self>) {
+    pub(crate) fn set_right_dock_open(&mut self, open: bool, cx: &mut Context<Self>) {
         if self.right_dock_open == open {
             return;
         }
@@ -1625,7 +1625,7 @@ impl ShellServices {
     }
 
     /// Installs `parts` as the features' parts of a runtime's info area.
-    pub fn install_runtime_info(&self, parts: &[RuntimeInfoPart]) {
+    pub(crate) fn install_runtime_info(&self, parts: &[RuntimeInfoPart]) {
         *self.runtime_info_parts.borrow_mut() = parts.to_vec();
     }
 

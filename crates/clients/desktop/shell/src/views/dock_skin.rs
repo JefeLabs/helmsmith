@@ -27,21 +27,21 @@ const EDGE_COVER: Pixels = px(3.);
 
 /// The appearance of a resize handle that paints nothing, at rest or on hover.
 /// The handle keeps its hit area, cursor and drag.
-pub fn unpainted_handle() -> ResizeHandleRenderer {
+pub(crate) fn unpainted_handle() -> ResizeHandleRenderer {
     Rc::new(|_, _, _| Some(div().into_any_element()))
 }
 
 /// Gives the color of the surface the right dock paints.
-pub type SurfaceOf = Rc<dyn Fn(&App) -> Hsla>;
+pub(crate) type SurfaceOf = Rc<dyn Fn(&App) -> Hsla>;
 
 /// gpui-component's [`DockSkin`], with no line on the right dock's edge.
-pub struct ShellDockSkin {
+pub(crate) struct ShellDockSkin {
     skin: Rc<DockSkin>,
     right_surface: SurfaceOf,
 }
 
 impl ShellDockSkin {
-    pub fn new(skin: Rc<DockSkin>, right_surface: SurfaceOf) -> Self {
+    pub(crate) fn new(skin: Rc<DockSkin>, right_surface: SurfaceOf) -> Self {
         Self {
             skin,
             right_surface,

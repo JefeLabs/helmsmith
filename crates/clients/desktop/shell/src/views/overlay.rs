@@ -32,7 +32,7 @@ impl Global for WindowOverlays {}
 
 /// Registers `engine` for `window` so dialogs and menus opened inside that
 /// window acquire [`OcclusionGuard`]s automatically.
-pub fn register_window_engine(window: &Window, engine: &Engine, cx: &mut App) {
+pub(crate) fn register_window_engine(window: &Window, engine: &Engine, cx: &mut App) {
     let handle = window.window_handle();
     if !cx.has_global::<WindowOverlays>() {
         cx.set_global(WindowOverlays::default());
@@ -51,7 +51,7 @@ pub fn register_window_engine(window: &Window, engine: &Engine, cx: &mut App) {
 
 /// Unregisters `window_handle` when the root/window closes, releasing any
 /// remaining dialog or menu guards.
-pub fn unregister_window_engine(window_handle: AnyWindowHandle, cx: &mut App) {
+pub(crate) fn unregister_window_engine(window_handle: AnyWindowHandle, cx: &mut App) {
     if !cx.has_global::<WindowOverlays>() {
         return;
     }
@@ -69,7 +69,7 @@ fn engine_for(window: &Window, cx: &App) -> Option<Engine> {
 /// Keeps the window's `OverlayLayer::Dialog` guard in sync with
 /// `window.has_active_dialog(cx)` so Escape/backdrop dismissal or
 /// `close_dialog` always releases occlusion.
-pub fn sync_dialog_occlusion(window: &mut Window, cx: &mut App) {
+pub(crate) fn sync_dialog_occlusion(window: &mut Window, cx: &mut App) {
     let active = window.has_active_dialog(cx);
     let handle = window.window_handle();
     if !cx.has_global::<WindowOverlays>() {

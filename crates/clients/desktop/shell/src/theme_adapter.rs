@@ -273,7 +273,7 @@ pub fn region_paint(native: Option<&NativeTheme>, region: Region, cx: &App) -> (
 /// The toolkit's theme never takes that level: its colors come from the
 /// themes as they are. Only the shell state calls it, and it records the
 /// native theme in the same update, so the two copies never disagree.
-pub fn apply_framework_theme(
+pub(crate) fn apply_framework_theme(
     set: &ThemeSet,
     state: &ThemeState,
     side_pane_text: SidePaneText,

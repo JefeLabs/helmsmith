@@ -27,7 +27,7 @@ use crate::views::dock_skin::unpainted_handle;
 
 /// What the bottom pane tells the shell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BottomPaneEvent {
+pub(crate) enum BottomPaneEvent {
     /// A tool's view asked to be closed.
     Close,
 }
@@ -39,7 +39,7 @@ pub const BOTTOM_PANE_RESIZE_ID: &str = "bottom-pane-resize";
 
 /// The drag payload of the bottom pane's resize handle; draws nothing.
 #[derive(Clone)]
-pub struct BottomPaneResize;
+pub(crate) struct BottomPaneResize;
 
 impl Render for BottomPaneResize {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -49,14 +49,14 @@ impl Render for BottomPaneResize {
 
 /// The bottom pane's tool views, by tool id. A view's asking to be closed
 /// is emitted as the pane's own [`BottomPaneEvent::Close`].
-pub struct BottomPane {
+pub(crate) struct BottomPane {
     /// Makes a tool's view; `None` when no feature registered one.
     make: Option<ToolPaneFactory>,
     views: HashMap<String, (ToolPane, Subscription)>,
 }
 
 impl BottomPane {
-    pub fn new(make: Option<ToolPaneFactory>) -> Self {
+    pub(crate) fn new(make: Option<ToolPaneFactory>) -> Self {
         Self {
             make,
             views: HashMap::new(),
@@ -66,7 +66,7 @@ impl BottomPane {
     /// Drops the views of the tools no longer listed here, as they were:
     /// told by the shell on the plugins' news, before it makes the shown
     /// tool's view.
-    pub fn prune(&mut self, cx: &App) {
+    pub(crate) fn prune(&mut self, cx: &App) {
         let before = self.views.len();
         self.views.retain(|_, (view, _)| (view.shows_its_tool)(cx));
         if self.views.len() < before {
@@ -80,7 +80,7 @@ impl BottomPane {
 
     /// The view of the tool `id`, made the first time it is shown (and
     /// again after it was dropped): what it draws and the focus it takes.
-    pub fn view(
+    pub(crate) fn view(
         &mut self,
         id: &str,
         window: &mut Window,
@@ -102,12 +102,12 @@ impl BottomPane {
     }
 
     /// The view of the tool `id`, if the pane keeps one.
-    pub fn existing(&self, id: &str) -> Option<AnyView> {
+    pub(crate) fn existing(&self, id: &str) -> Option<AnyView> {
         self.views.get(id).map(|(view, _)| view.view.clone())
     }
 
     /// Whether the focus is inside one of its views.
-    pub fn contains_focus(&self, window: &Window, cx: &App) -> bool {
+    pub(crate) fn contains_focus(&self, window: &Window, cx: &App) -> bool {
         self.views
             .values()
             .any(|(view, _)| view.focus.contains_focused(window, cx))
@@ -119,7 +119,7 @@ impl EventEmitter<BottomPaneEvent> for BottomPane {}
 /// The pane as the shell draws it: `view`, `height` high across the width
 /// it is given, with the resize handle along its top edge. No line divides it
 /// from the center: the handle keeps its hit area and cursor and paints nothing.
-pub fn bottom_pane(view: AnyView, height: Pixels) -> impl IntoElement {
+pub(crate) fn bottom_pane(view: AnyView, height: Pixels) -> impl IntoElement {
     div()
         .id(BOTTOM_PANE_ID)
         .test_support()

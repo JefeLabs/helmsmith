@@ -38,7 +38,7 @@ use crate::views::tab_strip::{AgentOf, TabStrip, TabStripActions, TabsAreaSkin, 
 
 /// Layout changes (a resize drag fires many) are written this long after the
 /// last one.
-pub const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
+pub(crate) const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
 
 /// The name the toolkit knows the tabs' area by.
 const AREA_NAME: &str = "tabs-area";
