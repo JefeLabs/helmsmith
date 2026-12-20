@@ -1,10 +1,12 @@
 //! Each repository's host, as the daemon last answered: [`HostsState`].
 
-use gpui_kit::EventEmitter;
+use gpui_kit::{Entity, EventEmitter};
 use helmsmith_protocol::hosts::RepoHost;
 use helmsmith_protocol::ids::RepoId;
 
 use crate::model::{Action, ShellModel};
+
+use super::ShellServices;
 
 /// What a repository's host depends on may have changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,5 +55,17 @@ impl HostsState {
             Action::RepoHostsUnknown => self.repo_hosts.take().is_some(),
             _ => false,
         }
+    }
+}
+
+/// The repositories' hosts as a shell's services hold them.
+pub trait HostsOf {
+    /// The hosts' state.
+    fn hosts(&self) -> Entity<HostsState>;
+}
+
+impl HostsOf for ShellServices {
+    fn hosts(&self) -> Entity<HostsState> {
+        self.hosts_state.clone()
     }
 }

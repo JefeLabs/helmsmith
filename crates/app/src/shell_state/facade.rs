@@ -217,7 +217,7 @@ impl ShellState {
             plugins,
             secrets,
             sign_ins,
-            hosts,
+            hosts_state: hosts,
             chats,
             chrome,
             command_host,

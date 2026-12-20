@@ -26,6 +26,7 @@ use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{
     HostsEvent, SelectedRecord, ShellDispatcher, ShellServices, ShellState,
 };
+use helmsmith_desktop_app::accessors::HostsOf;
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::{AgentId, RepoId};
@@ -129,14 +130,14 @@ fn a_batch_tells_every_state_once_in_the_shell_s_order(cx: &mut TestAppContext) 
         watched(cx, &order, "plugins", &s.plugins),
         watched(cx, &order, "secrets", &s.secrets),
         watched(cx, &order, "sign_ins", &s.sign_ins),
-        watched(cx, &order, "hosts", &s.hosts),
+        watched(cx, &order, "hosts", &s.hosts()),
         watched(cx, &order, "chats", &s.chats),
     ];
     let reads = Rc::new(Cell::new(0_u32));
     let _reads = {
         let (order, reads) = (order.clone(), reads.clone());
         cx.update(|cx| {
-            cx.subscribe(&s.hosts, move |_, event: &HostsEvent, _| {
+            cx.subscribe(&s.hosts(), move |_, event: &HostsEvent, _| {
                 if matches!(event, HostsEvent::ReadWanted) {
                     reads.set(reads.get() + 1);
                     order.borrow_mut().push("hosts read");
@@ -283,7 +284,7 @@ fn told_by(
         watched(cx, &order, "chrome", &s.chrome),
         watched(cx, &order, "connection", &s.connection),
         watched(cx, &order, "facade", state),
-        watched(cx, &order, "hosts", &s.hosts),
+        watched(cx, &order, "hosts", &s.hosts()),
         watched(cx, &order, "intents", &s.intents),
         watched(cx, &order, "meta", &s.meta),
         watched(cx, &order, "plugins", &s.plugins),

@@ -44,6 +44,7 @@ use crate::record_actions_vm::{
     clone_folder_label, clone_label, clone_title, cloned_text, host_actions, HostAction,
     CLONE_FAILED_TITLE, CLONE_FOLDER_HELP,
 };
+use crate::shell_state::hosts::HostsOf;
 use crate::shell_state::ShellServices;
 use crate::theme_adapter::token_paint;
 use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
@@ -87,7 +88,7 @@ impl RecordPanel {
             .resource(&record.plugin_id, &record.resource);
         let shape = resource.and_then(|resource| resource.shape.as_deref());
         let fields = resource.map_or(&[][..], |resource| resource.fields.as_slice());
-        let hosts = self.services.hosts.read(cx).repo_hosts();
+        let hosts = self.services.hosts().read(cx).repo_hosts();
         host_actions(&record.item, shape, fields, hosts)
             .into_iter()
             .find_map(|action| match action {

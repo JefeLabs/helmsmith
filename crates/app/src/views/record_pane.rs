@@ -158,6 +158,7 @@ use crate::record_actions_vm::{
 };
 use crate::registry::{SlotContext, RECORD_PANE_ACTIONS};
 use crate::shell::RECORD_PANEL;
+use crate::shell_state::hosts::HostsOf;
 use crate::shell_state::{ConnectionEvent, RightView, SelectedRecord, ShellServices};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::views::action_start::ActionStarter;
@@ -322,7 +323,7 @@ impl RecordPanel {
                 cx.notify();
             }),
             cx.observe(&starter, |_, _, cx| cx.notify()),
-            cx.observe(&services.hosts, |_, _, cx| cx.notify()),
+            cx.observe(&services.hosts(), |_, _, cx| cx.notify()),
         ];
         let mut panel = Self {
             services,

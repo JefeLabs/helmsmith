@@ -1751,7 +1751,8 @@ pub struct ShellServices {
     pub plugins: Entity<PluginsState>,
     pub secrets: Entity<SecretsState>,
     pub sign_ins: Entity<SignInsState>,
-    pub hosts: Entity<HostsState>,
+    /// The repositories' hosts ([`HostsOf`](super::hosts::HostsOf)).
+    pub(crate) hosts_state: Entity<HostsState>,
     pub chats: Entity<ChatsState>,
     pub chrome: Entity<ChromeState>,
     pub command_host: Entity<ShellCommandHost>,
@@ -1956,7 +1957,7 @@ impl ShellDispatcher {
                     }
                 }
                 Action::RepoHostsLoaded(_) | Action::RepoHostsUnknown => {
-                    if services.hosts.update(cx, |h, _| h.apply_action(action)) {
+                    if services.hosts_state.update(cx, |h, _| h.apply_action(action)) {
                         hosts_changed = true;
                     }
                 }
@@ -2023,12 +2024,12 @@ impl ShellDispatcher {
             services.sign_ins.update(cx, |_, cx| cx.notify());
         }
         if hosts_changed {
-            services.hosts.update(cx, |_, cx| cx.notify());
+            services.hosts_state.update(cx, |_, cx| cx.notify());
         }
         if hosts_read_wanted {
             // Asks the hosts watch; no view observes this.
             services
-                .hosts
+                .hosts_state
                 .update(cx, |_, cx| cx.emit(HostsEvent::ReadWanted));
         }
 

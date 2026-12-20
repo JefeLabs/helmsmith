@@ -37,6 +37,7 @@ use crate::record_actions_vm::{
     CREATE_INTENT_TITLE, INTENT_CREATED_TEXT, INTENT_CREATED_TITLE, START_AGENT_CONFIRM_LABEL,
     START_AGENT_LABEL, START_AGENT_SILENT_TEXT, START_AGENT_TITLE, START_FAILED_TITLE,
 };
+use crate::shell_state::hosts::HostsOf;
 use crate::shell_state::{RightView, SelectedRecord, ShellDispatcher};
 use crate::tools_vm::{plugin_name, shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{create_wait_placed, new_set_copies, StatusMessage};
@@ -474,7 +475,7 @@ impl RecordPanel {
                 .plugins()
                 .resource(&record.plugin_id, &record.resource)
                 .and_then(|resource| resource.shape.as_deref());
-            let hosts = self.services.hosts.read(cx).repo_hosts();
+            let hosts = self.services.hosts().read(cx).repo_hosts();
             host_actions(&record.item, shape, fields, hosts)
         };
         let key = RecordKey::of(record);

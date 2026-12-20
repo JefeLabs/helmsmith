@@ -32,6 +32,7 @@ use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{
     HostsEvent, ShellDispatcher, ShellServices, ShellState, WorkspaceAgentsEvent,
 };
+use helmsmith_desktop_app::accessors::*;
 use helmsmith_protocol::agent::{Agent, Role};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::intent::{Intent, IntentState, Phase};
@@ -231,7 +232,7 @@ fn reads_wanted(
     let seen = Rc::new(Cell::new(0));
     let counter = seen.clone();
     let subscription = cx.update(|cx| {
-        cx.subscribe(&services.hosts, move |_, event: &HostsEvent, _| {
+        cx.subscribe(&services.hosts(), move |_, event: &HostsEvent, _| {
             if matches!(event, HostsEvent::ReadWanted) {
                 counter.set(counter.get() + 1);
             }
@@ -255,7 +256,7 @@ fn told_by(
         ("chrome", counted(cx, &s.chrome)),
         ("connection", counted(cx, &s.connection)),
         ("facade", counted(cx, state)),
-        ("hosts", counted(cx, &s.hosts)),
+        ("hosts", counted(cx, &s.hosts())),
         ("intents", counted(cx, &s.intents)),
         ("meta", counted(cx, &s.meta)),
         ("plugins", counted(cx, &s.plugins)),
@@ -424,7 +425,7 @@ fn a_host_plugin_s_updates_ask_for_one_hosts_read_at_the_batch_s_end(cx: &mut Te
     });
     let asked = order.clone();
     let _hosts = cx.update(|cx| {
-        cx.subscribe(&services.hosts, move |_, event: &HostsEvent, _| {
+        cx.subscribe(&services.hosts(), move |_, event: &HostsEvent, _| {
             if matches!(event, HostsEvent::ReadWanted) {
                 asked.borrow_mut().push("hosts read");
             }

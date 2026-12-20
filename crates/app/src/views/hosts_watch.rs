@@ -27,6 +27,7 @@ use helmsmith_protocol::hosts::RepoHost;
 
 use crate::link::LinkError;
 use crate::model::{Action, Connection};
+use crate::shell_state::hosts::HostsOf;
 use crate::shell_state::{ConnectionEvent, HostsEvent, ShellDispatcher, ShellServices};
 use crate::views::answered;
 
@@ -62,7 +63,7 @@ impl HostsWatch {
                 },
             ),
             cx.subscribe(
-                &services.hosts,
+                &services.hosts(),
                 |this, _, event: &HostsEvent, cx| match event {
                     HostsEvent::ReadWanted => this.ask(cx),
                 },

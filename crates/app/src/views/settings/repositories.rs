@@ -38,6 +38,7 @@ use crate::hosts_vm::{
 };
 use crate::link::LinkError;
 use crate::registry::Read;
+use crate::shell_state::hosts::HostsOf;
 use crate::shell_state::{
     AppearanceState, ChromeEvent, ConnectionEvent, ConnectionState, HostsState, ShellServices,
     WorkspaceMeta,
@@ -183,7 +184,7 @@ impl RepositoriesSection {
         let appearance = services.appearance.clone();
         let connection = services.connection.clone();
         let meta = services.meta.clone();
-        let hosts = services.hosts.clone();
+        let hosts = services.hosts().clone();
         let path_input = cx.new(|cx| InputState::new(window, cx).placeholder(PATH_PLACEHOLDER));
         let address_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(ADDRESS_PLACEHOLDER));

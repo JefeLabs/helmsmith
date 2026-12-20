@@ -9,6 +9,13 @@ use gpui_kit::App;
 pub mod options;
 pub mod register;
 
+/// The accessors of the states a shell's services hold for the features,
+/// one trait each, wherever each feature keeps its own: what the whole-app
+/// tests import.
+pub mod accessors {
+    pub use helmsmith_app::shell_state::hosts::HostsOf;
+}
+
 pub use options::ShellOptions;
 pub use register::FEATURES;
 

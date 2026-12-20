@@ -45,6 +45,7 @@ use helmsmith_app::views::pull_request_form::{
     PULL_REQUEST_CANCEL_ID, PULL_REQUEST_FIRST_LINE_ID, PULL_REQUEST_FORM_ID,
 };
 use helmsmith_client::ClientError;
+use helmsmith_desktop_app::accessors::HostsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, DeliverAnswer, Delivery, Isolation, Repo,
@@ -239,7 +240,7 @@ fn the_bar_shows_for_an_agent_with_a_mark_only(cx: &mut TestAppContext) {
     // so only an agent's mark draws the bar: a container agent's, or a sandboxed agent's tool's.
     assert!(state.read_with(cx, |state, cx| state
         .services()
-        .hosts
+        .hosts()
         .read(cx)
         .repo_hosts()
         .is_none()));

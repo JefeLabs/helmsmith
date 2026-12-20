@@ -30,6 +30,7 @@ use helmsmith_app::views::pull_request_form::{
     PULL_REQUEST_SAID_ID, PULL_REQUEST_SUBMIT_ID,
 };
 use helmsmith_app::views::run_sheet::RUN_SHEET_ID;
+use helmsmith_desktop_app::accessors::HostsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::action::ActionBatch;
 use helmsmith_protocol::hosts::{ClosesIssue, OpenPullRequest, PullRequestDraft};
@@ -240,7 +241,7 @@ fn host_of_finds_the_repository_s_host_once_the_hosts_are_known(cx: &mut TestApp
     let (alpha, beta) = (RepoId::new(), RepoId::new());
     let host_of = |cx: &mut TestAppContext, id| {
         opened.shell.read_with(cx, |shell, cx| {
-            shell.services().hosts.read(cx).host_of(id).cloned()
+            shell.services().hosts().read(cx).host_of(id).cloned()
         })
     };
     assert_eq!(host_of(cx, alpha), None, "the hosts are not known yet");
