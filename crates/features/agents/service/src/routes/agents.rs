@@ -265,13 +265,13 @@ enum Open {
 }
 
 /// Observes the event bus and per-agent delta hub for one chat turn and yields SSE strings.
-pub struct ChatStream {
+pub(super) struct ChatStream {
     agent: AgentId,
     live: broadcast::Receiver<Event>,
     deltas: DeltaRx,
     deltas_closed: bool,
     in_flight: Box<dyn Fn() -> bool + Send>,
-    pub pending: VecDeque<String>,
+    pub(super) pending: VecDeque<String>,
     open: Option<Open>,
     /// Id of the user message that started this turn. Events of this agent
     /// published before it were published by an earlier turn (it publishes
@@ -283,7 +283,7 @@ pub struct ChatStream {
 }
 
 impl ChatStream {
-    pub fn new(
+    pub(super) fn new(
         agent: AgentId,
         fence: MessageId,
         live: broadcast::Receiver<Event>,
@@ -472,11 +472,11 @@ fn pieces(mut text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-pub const LAGGED: &str =
+pub(super) const LAGGED: &str =
     "The stream fell behind; the full reply will appear when the agent finishes.";
 pub(super) const STOPPED: &str = "The agent stopped unexpectedly.";
 
-pub fn chat_stream(state: ChatStream) -> impl futures::Stream<Item = Result<Bytes, Infallible>> {
+pub(super) fn chat_stream(state: ChatStream) -> impl futures::Stream<Item = Result<Bytes, Infallible>> {
     let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + KEEP_ALIVE, KEEP_ALIVE);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     futures::stream::unfold((state, tick), |(mut st, mut tick)| async move {
