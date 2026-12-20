@@ -67,7 +67,7 @@ use helmsmith_server::sign_ins::record::SignInsRecord;
 use helmsmith_server::sign_ins::schedule::RECENT;
 use helmsmith_server::sign_ins::sources::DaemonSources;
 use helmsmith_server::sign_ins::{Checked, SignInOptions, SignInService, SignInSources};
-use helmsmith_server::store::agents::isolation_agents;
+use helmsmith_server::store::agents::{isolation_agents, sign_in_agents};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::{agy_fixture, fake_agy, shell_script, FakeDocker};
@@ -2997,6 +2997,7 @@ impl PlanFx {
     fn sources(&self) -> DaemonSources {
         DaemonSources::new(
             self.store.clone(),
+            sign_in_agents(&self.store),
             self.secrets.clone(),
             self.manager.clone(),
             self.service.clone(),

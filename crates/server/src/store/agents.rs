@@ -17,6 +17,8 @@ use super::working_copies::WorkingCopyRows;
 use super::{corrupt, enum_from_str, enum_to_str, parse_id, parse_ts, ts, Store, StoreError};
 use crate::engine::ContainerAgentIds;
 use crate::sandbox::service::IsolationAgents;
+use crate::sign_ins::record::SignInsRecord;
+use crate::sign_ins::sources::SignInAgents;
 
 /// `agents.branch` is `NOT NULL`: an agent that works in place is stored
 /// with the empty string, which is never a branch name.
@@ -738,6 +740,31 @@ impl IsolationAgents for StoreIsolationAgents {
         kind: SandboxKind,
     ) -> Result<Vec<AgentId>, StoreError> {
         AgentRows::open_sandboxed_agent_ids(&self.0, kind).await
+    }
+}
+
+/// The agents of `store` as the sign-ins read and write them: each is the
+/// store's own of the same name.
+pub fn sign_in_agents(store: &Store) -> Arc<dyn SignInAgents> {
+    Arc::new(StoreSignInAgents(store.clone()))
+}
+
+/// The store, read and written as the sign-ins' [`SignInAgents`].
+struct StoreSignInAgents(Store);
+
+#[async_trait]
+impl SignInAgents for StoreSignInAgents {
+    async fn programs_in_use(&self) -> Result<BTreeSet<AgentProgram>, StoreError> {
+        AgentRows::programs_in_use(&self.0).await
+    }
+
+    async fn save_record_forgetting_sessions(
+        &self,
+        key: &str,
+        record: &SignInsRecord,
+        ids: &[AgentId],
+    ) -> Result<(), StoreError> {
+        set_setting_forgetting_sessions(&self.0, key, record, ids).await
     }
 }
 

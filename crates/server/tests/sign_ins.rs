@@ -10,13 +10,14 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fmt::Display;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
@@ -32,7 +33,7 @@ use helmsmith_protocol::ids::{AgentId, RepoId};
 use helmsmith_protocol::palette::palette;
 use helmsmith_protocol::program::HoldReason;
 use helmsmith_protocol::sign_ins::{
-    SignIn, SignInAgentsRequest, SignInChoice, SignInState, TurnFound,
+    SignIn, SignInAgentsRequest, SignInChoice, SignInKind, SignInState, TurnFound,
 };
 use helmsmith_server::api::{router, AppState};
 use helmsmith_server::events::{DeltaHub, EventBus};
@@ -54,14 +55,14 @@ use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
 use helmsmith_server::sign_ins::assignment::{digest, under, Assignment, Origin as HoldOrigin};
 use helmsmith_server::sign_ins::claude::{run_auth_status_from, StatusRun, CHECK_TIMEOUT};
 use helmsmith_server::sign_ins::record::SignInsRecord;
-use helmsmith_server::sign_ins::sources::DaemonSources;
+use helmsmith_server::sign_ins::sources::{DaemonSources, SignInAgents};
 use helmsmith_server::sign_ins::{
-    AgentSessions, AgentsBusy, QuietAgents, SignInError, SignInOptions, SignInService,
+    AgentSessions, AgentsBusy, QuietAgents, RowPlan, SignInError, SignInOptions, SignInService,
     SignInSources,
 };
-use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::agents::{sign_in_agents, AgentRows};
 use helmsmith_server::store::intents::repository_users;
-use helmsmith_server::store::Store;
+use helmsmith_server::store::{Store, StoreError};
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
@@ -261,6 +262,7 @@ impl Fx {
         let programs = Fx::programs(&manager, &store, dir.path(), opts.holds).await?;
         let mut sources = DaemonSources::new(
             store.clone(),
+            sign_in_agents(&store),
             secrets.clone(),
             manager.clone(),
             programs.clone(),
@@ -1241,6 +1243,7 @@ impl Fx {
         );
         DaemonSources::new(
             self.store.clone(),
+            sign_in_agents(&self.store),
             self.secrets.clone(),
             self.manager.clone(),
             programs,
@@ -1394,6 +1397,7 @@ async fn a_legacy_hold_never_replaces_a_hold_that_stands() {
     );
     let sources = DaemonSources::new(
         fx.store.clone(),
+        sign_in_agents(&fx.store),
         fx.secrets.clone(),
         fx.manager.clone(),
         programs,
@@ -2219,6 +2223,7 @@ impl Fx {
     fn again_over(&self, programs: &ProgramService) -> SignInService {
         let sources = DaemonSources::new(
             self.store.clone(),
+            sign_in_agents(&self.store),
             self.secrets.clone(),
             self.manager.clone(),
             programs.clone(),
@@ -3100,6 +3105,96 @@ async fn open_agents_that_cannot_be_read_refuse_the_assignment_and_change_nothin
     assert!(
         !fx.home.join("claude-config").exists(),
         "no folder was made for a refusal"
+    );
+}
+
+/// The agents' rows as a test gives them: the programs in use (a read that
+/// fails when `None`), and each save, by its key and the sessions it forgets.
+struct GivenAgents {
+    programs: Option<BTreeSet<AgentProgram>>,
+    saved: Mutex<Vec<(String, Vec<AgentId>)>>,
+}
+
+impl GivenAgents {
+    fn of(programs: Option<&[AgentProgram]>) -> Arc<GivenAgents> {
+        Arc::new(GivenAgents {
+            programs: programs.map(|programs| programs.iter().copied().collect()),
+            saved: Mutex::default(),
+        })
+    }
+
+    fn saved(&self) -> Vec<(String, Vec<AgentId>)> {
+        self.saved
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl SignInAgents for GivenAgents {
+    async fn programs_in_use(&self) -> Result<BTreeSet<AgentProgram>, StoreError> {
+        self.programs
+            .clone()
+            .ok_or_else(|| StoreError::Conflict("made-up failure".into()))
+    }
+
+    async fn save_record_forgetting_sessions(
+        &self,
+        key: &str,
+        _record: &SignInsRecord,
+        ids: &[AgentId],
+    ) -> Result<(), StoreError> {
+        self.saved
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((key.to_owned(), ids.to_vec()));
+        Ok(())
+    }
+}
+
+/// The programs of the agents rows of `rows`, in order.
+fn agents_programs(rows: &[RowPlan]) -> Vec<Option<AgentProgram>> {
+    rows.iter()
+        .filter(|plan| plan.row.kind == SignInKind::Agents)
+        .map(|plan| plan.row.program)
+        .collect()
+}
+
+#[tokio::test]
+async fn the_sources_read_the_programs_in_use_and_save_through_the_agents_they_are_given() {
+    let fx = must(Fx::start(Opts::default()).await, "the fixture");
+    let sources_over = |agents: Arc<GivenAgents>| {
+        DaemonSources::new(
+            fx.store.clone(),
+            agents,
+            fx.secrets.clone(),
+            fx.manager.clone(),
+            fx.programs.clone(),
+            fx.home.clone(),
+        )
+    };
+    // Codex is in use only by what the given agents say: the store has none.
+    let given = GivenAgents::of(Some(&[CLAUDE, AgentProgram::Codex]));
+    let sources = sources_over(given.clone());
+    let record = sources.load().await;
+    assert_eq!(
+        agents_programs(&sources.rows(&record).await),
+        [Some(CLAUDE), Some(AgentProgram::Codex)]
+    );
+    // A save goes through them, with the record's key and the sessions.
+    let forgotten = AgentId::new();
+    must(
+        sources.save_forgetting(&record, &[forgotten]).await,
+        "the save",
+    );
+    assert_eq!(given.saved(), [("sign_ins".to_owned(), vec![forgotten])]);
+
+    // A read of them that fails: Claude Code alone.
+    let failing = sources_over(GivenAgents::of(None));
+    assert_eq!(
+        agents_programs(&failing.rows(&record).await),
+        [Some(CLAUDE)]
     );
 }
 

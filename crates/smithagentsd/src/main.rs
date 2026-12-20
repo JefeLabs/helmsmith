@@ -69,7 +69,7 @@ use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::sign_ins::sources::DaemonSources;
 use helmsmith_server::sign_ins::{SignInService, SignInServiceHandle};
-use helmsmith_server::store::agents::{isolation_agents, AgentRows};
+use helmsmith_server::store::agents::{isolation_agents, sign_in_agents, AgentRows};
 use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
@@ -707,6 +707,7 @@ fn start_sign_ins(
 ) -> (SignInService, SignInServiceHandle) {
     let sources = DaemonSources::new(
         store.clone(),
+        sign_in_agents(store),
         secrets.clone(),
         plugins.clone(),
         programs.clone(),

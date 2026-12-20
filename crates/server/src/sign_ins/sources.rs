@@ -10,7 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -41,9 +41,35 @@ use crate::programs::{ProgramService, Unusable};
 use crate::secrets::{
     AgentEnv, AgentEnvSource, EnvRefusal, GitCredential, HeldGit, SecretsService, SkipFn,
 };
-use crate::store::agents::set_setting_forgetting_sessions;
-use crate::store::agents::AgentRows;
 use crate::store::{Store, StoreError};
+
+/// The agents' rows the sign-ins read and write: the programs in use, and
+/// the record saved together with the sessions it forgets. The runtime gives
+/// them from the store.
+#[async_trait]
+pub trait SignInAgents: Send + Sync {
+    /// The agent defaults' program and the programs of the open agents and
+    /// of the intents that are not resolved.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn programs_in_use(&self) -> Result<BTreeSet<AgentProgram>, StoreError>;
+
+    /// Saves `record` as the setting `key` and forgets the sessions of the
+    /// agents `ids`, in one transaction: both or neither.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] if the record cannot be written, or
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn save_record_forgetting_sessions(
+        &self,
+        key: &str,
+        record: &SignInsRecord,
+        ids: &[AgentId],
+    ) -> Result<(), StoreError>;
+}
 
 /// The words the log says of a check's end.
 const CHECKED: &str = "checked";
@@ -113,6 +139,7 @@ fn env_names_folder(
 /// The daemon's own sources of the sign-in service.
 pub struct DaemonSources {
     store: Store,
+    agents: Arc<dyn SignInAgents>,
     secrets: SecretsService,
     plugins: PluginManager,
     programs: ProgramService,
@@ -133,6 +160,7 @@ impl DaemonSources {
     /// Sources over the daemon's parts; `home` is where a check runs.
     pub fn new(
         store: Store,
+        agents: Arc<dyn SignInAgents>,
         secrets: SecretsService,
         plugins: PluginManager,
         programs: ProgramService,
@@ -140,6 +168,7 @@ impl DaemonSources {
     ) -> DaemonSources {
         DaemonSources {
             store,
+            agents,
             secrets,
             plugins,
             programs,
@@ -161,7 +190,7 @@ impl DaemonSources {
     /// The programs in use: an error is logged and Claude Code alone is
     /// taken.
     async fn programs_in_use(&self) -> BTreeSet<AgentProgram> {
-        match self.store.programs_in_use().await {
+        match self.agents.programs_in_use().await {
             Ok(programs) => programs,
             Err(_) => {
                 tracing::warn!("the programs in use could not be read; Claude Code alone is used");
@@ -743,7 +772,9 @@ impl SignInSources for DaemonSources {
                 "the sign-in record waits for its older hold to be kept".into(),
             ));
         }
-        set_setting_forgetting_sessions(&self.store, record::SIGN_INS_KEY, record, sessions).await
+        self.agents
+            .save_record_forgetting_sessions(record::SIGN_INS_KEY, record, sessions)
+            .await
     }
 
     fn offers_own_folder(&self, program: AgentProgram) -> bool {

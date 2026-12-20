@@ -26,6 +26,7 @@ use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::sign_ins::declared::{check_secrets, declared_outcome, run_declared};
 use helmsmith_server::sign_ins::sources::DaemonSources;
 use helmsmith_server::sign_ins::{DeclaredCheck, RowCheck, SignInOptions, SignInSources};
+use helmsmith_server::store::agents::sign_in_agents;
 use helmsmith_server::store::Store;
 use tempfile::TempDir;
 
@@ -234,6 +235,7 @@ async fn a_plugin_row_checked_by_the_secrets_service_alone_backs_off_and_is_logg
     let programs = ProgramService::new(fx.manager.clone());
     let sources = DaemonSources::new(
         fx.store.clone(),
+        sign_in_agents(&fx.store),
         fx.secrets.clone(),
         fx.manager.clone(),
         programs,
