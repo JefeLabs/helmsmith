@@ -16,6 +16,11 @@ use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use futures::stream::BoxStream;
 use futures::StreamExt;
+use helmsmith_agent_agy::agy::{AgyCredential, AgyFolders};
+use helmsmith_contracts::agent::{
+    ContainerRun, Harness, HarnessError, HarnessEvent, PlanRunAnswer, Refusal, StructuredRequest,
+    TurnCopies, TurnPlace, TurnRequest,
+};
 use helmsmith_plugin_host::{
     CallError, CallHandle, CommandFinder, CommandOverride, OverrideTo, PluginRuntime, Secret,
     StaticSecrets,
@@ -41,12 +46,7 @@ use helmsmith_server::engine::container::{InFlight, Labels, Limits};
 use helmsmith_server::engine::lookup::EngineLookup;
 use helmsmith_server::engine::ContainerEngine;
 use helmsmith_server::events::EventBus;
-use helmsmith_server::harness::agy::{AgyCredential, AgyFolders};
 use helmsmith_server::harness::programs::Programs;
-use helmsmith_server::harness::{
-    ContainerRun, Harness, HarnessError, HarnessEvent, PlanRunAnswer, Refusal, StructuredRequest,
-    TurnCopies, TurnPlace, TurnRequest,
-};
 use helmsmith_server::limits::rows::limits::LimitRows;
 use helmsmith_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use helmsmith_server::paths::Paths;

@@ -8,6 +8,10 @@ use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use futures::StreamExt;
+use helmsmith_agent_run::fake::FakeHarness;
+use helmsmith_contracts::agent::{
+    HarnessEvent, KeySource, PartEvent, Refusal, SignInReading, TodoChange,
+};
 use helmsmith_plugin_host::{CommandFinder, Secret, StaticSecrets};
 use helmsmith_protocol::agent::{
     Agent, AgentProgram, ChatMessage, Repo, Role, BUILD_NEEDS_CONTAINERS, IMAGE_BUILDING,
@@ -29,10 +33,6 @@ use helmsmith_server::engine::lookup::EngineLookup;
 use helmsmith_server::engine::ContainerEngine;
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
-use helmsmith_server::harness::fake::FakeHarness;
-use helmsmith_server::harness::{
-    HarnessEvent, KeySource, PartEvent, Refusal, SignInReading, TodoChange,
-};
 use helmsmith_server::intents::rows::intents::repository_users;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::isolation::rows::sandbox_records::{NewSandboxRecord, SandboxRecordRows};
@@ -1581,7 +1581,7 @@ async fn lagging_client_is_closed_with_reason_lagged() {
 
 // --------------------------------------------------------------- intents
 
-fn pass1(title: &str, questions: usize) -> Result<Value, helmsmith_server::harness::HarnessError> {
+fn pass1(title: &str, questions: usize) -> Result<Value, helmsmith_contracts::agent::HarnessError> {
     let questions: Vec<Value> = (1..=questions)
         .map(|n| {
             json!({
@@ -1598,7 +1598,7 @@ fn pass1(title: &str, questions: usize) -> Result<Value, helmsmith_server::harne
     }))
 }
 
-fn pass2(deps: &[Value]) -> Result<Value, helmsmith_server::harness::HarnessError> {
+fn pass2(deps: &[Value]) -> Result<Value, helmsmith_contracts::agent::HarnessError> {
     let deps: Vec<Value> = deps
         .iter()
         .map(|d| json!({"intent_id": d, "reason": "it must land first"}))
@@ -2084,7 +2084,7 @@ async fn polish_retry_after_failure() {
     let fx = default_fx().await;
     let repo = fx.add_repo().await;
     fx.harness.script_structured(vec![
-        Err(helmsmith_server::harness::HarnessError::Failed(
+        Err(helmsmith_contracts::agent::HarnessError::Failed(
             "boom".into(),
         )),
         pass1("Recovered", 1),

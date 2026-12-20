@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use helmsmith_agent_claude::claude::ClaudeCodeHarness;
+use helmsmith_contracts::agent::{Harness, TurnCopies, TurnPlace, TurnRequest, TurnSignal};
 use helmsmith_isolation_strands_box::StrandsBox;
 use helmsmith_plugin_host::{
     CommandFinder, CommandOverride, CommandState, OverrideTo, Secret, StaticSecrets,
@@ -33,9 +35,7 @@ use helmsmith_server::agents::rows::messages::MessageRows;
 use helmsmith_server::agents::rows::working_copies::WorkingCopyRows;
 use helmsmith_server::copy_settings::LOCAL_SETTINGS;
 use helmsmith_server::events::{DeltaHub, EventBus};
-use helmsmith_server::harness::claude::ClaudeCodeHarness;
 use helmsmith_server::harness::programs::Programs;
-use helmsmith_server::harness::{Harness, TurnCopies, TurnPlace, TurnRequest, TurnSignal};
 use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig};
 use helmsmith_server::paths::{repo_folder_name, Paths, UnitKey};

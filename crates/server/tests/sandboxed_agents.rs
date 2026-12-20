@@ -18,6 +18,12 @@ use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use chrono::Utc;
 use futures::stream::{self, BoxStream, StreamExt};
+use helmsmith_agent_run::fake::FakeHarness;
+use helmsmith_contracts::agent::{
+    sandbox_program_unsupported, Harness, HarnessError, HarnessEvent, KeySource, Refusal,
+    SignInReading, StructuredRequest, StructuredResult, TurnCopies, TurnPlace, TurnRequest,
+    TurnSignal,
+};
 use helmsmith_plugin_host::{CommandFinder, CommandOverride, OverrideTo, Secret, StaticSecrets};
 use helmsmith_plugin_protocol::Manifest;
 use helmsmith_protocol::agent::{
@@ -43,13 +49,7 @@ use helmsmith_server::api::{router, AppState};
 use helmsmith_server::engine::check::NOT_INSTALLED;
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
-use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::harness::programs::Programs;
-use helmsmith_server::harness::{
-    sandbox_program_unsupported, Harness, HarnessError, HarnessEvent, KeySource, Refusal,
-    SignInReading, StructuredRequest, StructuredResult, TurnCopies, TurnPlace, TurnRequest,
-    TurnSignal,
-};
 use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::isolation::rows::sandbox_records::SandboxRecordRows;

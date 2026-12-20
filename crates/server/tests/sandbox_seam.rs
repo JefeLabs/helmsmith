@@ -9,12 +9,12 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures::StreamExt;
+use helmsmith_agent_claude::claude::ClaudeCodeHarness;
+use helmsmith_contracts::agent::{Harness, HarnessEvent, TurnCopies, TurnPlace, TurnRequest};
 use helmsmith_plugin_host::Secret;
 use helmsmith_protocol::agent::{AgentProgram, Isolation};
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
-use helmsmith_server::harness::claude::ClaudeCodeHarness;
-use helmsmith_server::harness::{Harness, HarnessEvent, TurnCopies, TurnPlace, TurnRequest};
 use helmsmith_server::sandbox::fake::{FakeCall, FakeSandbox};
 use helmsmith_server::sandbox::routes::RouteTable;
 use helmsmith_server::sandbox::{

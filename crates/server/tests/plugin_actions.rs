@@ -31,6 +31,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Router;
 use chrono::{DateTime, TimeDelta, Utc};
 use futures::FutureExt;
+use helmsmith_agent_run::fake::FakeHarness;
 use helmsmith_plugin_fixture::Fixture;
 use helmsmith_plugin_host::{
     CommandFinder, HttpPolicy, LinkedRuntime, PluginRuntime, Secret, SecretError, SecretSource,
@@ -50,7 +51,6 @@ use helmsmith_protocol::plugin::PluginState;
 use helmsmith_server::api::{router, ApiError, AppState};
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
-use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::intents::rows::intents::repository_users;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::paths::Paths;

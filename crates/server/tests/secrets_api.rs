@@ -27,6 +27,7 @@ use axum::body::Body;
 use axum::http::{header, HeaderMap, Method, Request, StatusCode};
 use axum::middleware::{self, Next};
 use futures::StreamExt;
+use helmsmith_agent_run::fake::FakeHarness;
 use helmsmith_client::{Client, ClientError};
 use helmsmith_plugin_host::{CallPurpose, CommandFinder, HostServices, HttpPolicy};
 use helmsmith_plugin_protocol::{Auth, HttpRequest, Manifest};
@@ -36,7 +37,6 @@ use helmsmith_protocol::secrets::{PointerInput, SecretOrigin, SecretState, Secre
 use helmsmith_server::api::{router, AppState};
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
-use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::intents::rows::intents::repository_users;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::paths::Paths;
@@ -1969,8 +1969,8 @@ async fn recording_server(seen: Arc<Mutex<Vec<String>>>) -> std::net::SocketAddr
 // owner's file holds are the pasted argument and the pasted texts.
 #[tokio::test]
 async fn no_secret_value_reaches_an_answer_an_event_a_log_the_file_or_the_database() {
+    use helmsmith_contracts::agent::{HarnessError, HarnessEvent};
     use helmsmith_plugin_host::Secret;
-    use helmsmith_server::harness::{HarnessError, HarnessEvent};
 
     let logs = logs();
     // The agent's two turns: the first prints the value in its text, cut in

@@ -15,6 +15,8 @@ path = "src/main.rs"
 [dependencies]
 axum.workspace = true
 fs2.workspace = true
+helmsmith-agent-agy.workspace = true
+helmsmith-contracts.workspace = true
 helmsmith-isolation-docker-sandboxes.workspace = true
 helmsmith-isolation-strands-box.workspace = true
 helmsmith-plugin-host.workspace = true

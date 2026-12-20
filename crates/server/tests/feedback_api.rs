@@ -20,6 +20,7 @@ use axum::body::{Body, Bytes};
 use axum::http::{header, Method, Request, StatusCode};
 use chrono::{DateTime, TimeZone, Utc};
 use common::feedback::{jpeg, mp4, multipart, multipart_named, png, request_json, FakeCommands};
+use helmsmith_agent_run::fake::FakeHarness;
 use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
 use helmsmith_protocol::agent::Repo;
 use helmsmith_protocol::feedback::{AttachmentKind, FeedbackRequest, SubmissionId};
@@ -32,7 +33,6 @@ use helmsmith_server::feedback::repo::{place_and_commit, FileSource, FolderFile}
 use helmsmith_server::feedback::rows::feedback::FeedbackRows;
 use helmsmith_server::feedback::upload::UploadLimits;
 use helmsmith_server::feedback::FeedbackService;
-use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig, PolishRunner};
 use helmsmith_server::paths::Paths;

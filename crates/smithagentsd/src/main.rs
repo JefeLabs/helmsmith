@@ -22,6 +22,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use helmsmith_agent_agy::agy::AgyFolders;
+use helmsmith_contracts::agent::Harness;
 use helmsmith_isolation_docker_sandboxes::env::{SbxConfig, SbxEnv};
 use helmsmith_isolation_docker_sandboxes::DockerSandboxes;
 use helmsmith_isolation_strands_box::env::BoxConfig;
@@ -37,9 +39,7 @@ use helmsmith_server::engine::{sweep_at_start, ContainerEngine, NO_ENGINE_LOOKUP
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
 use helmsmith_server::git;
-use helmsmith_server::harness::agy::AgyFolders;
 use helmsmith_server::harness::programs::Programs;
-use helmsmith_server::harness::Harness;
 use helmsmith_server::intents::rows::intents::repository_users;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::lifecycle::{

@@ -13,6 +13,10 @@ use async_trait::async_trait;
 use axum::http::StatusCode;
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use futures::stream::{self, BoxStream, StreamExt};
+use helmsmith_contracts::agent::{
+    AgyKeyUse, Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult,
+    TurnRequest,
+};
 use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, ChatMessage, Isolation, Repo, Role,
@@ -33,10 +37,6 @@ use helmsmith_server::agents::rows::agents::AgentRows;
 use helmsmith_server::agents::rows::messages::MessageRows;
 use helmsmith_server::brief::{compose, DepSummary, Place, OUTSIDE_TICKET_MARK};
 use helmsmith_server::events::{DeltaHub, EventBus};
-use helmsmith_server::harness::{
-    AgyKeyUse, Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult,
-    TurnRequest,
-};
 use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig, PolishRunner};
 use helmsmith_server::limits::rows::limits::{LimitRows, RunKind, RunUsageRow};

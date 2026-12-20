@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use chrono::{TimeDelta, Utc};
+use helmsmith_contracts::agent::{Harness, TurnSignal};
 use helmsmith_plugin_host::{CommandFinder, Secret, StaticSecrets};
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, DeliverAnswer, Isolation, Repo, Role,
@@ -42,7 +43,6 @@ use helmsmith_server::engine::{sweep_at_start, ContainerEngine, Swept};
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::git::helper_config;
 use helmsmith_server::harness::programs::Programs;
-use helmsmith_server::harness::{Harness, TurnSignal};
 use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
 use helmsmith_server::paths::{Paths, UnitKey};

@@ -4,16 +4,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
+use helmsmith_agent_claude::claude::ClaudeCodeHarness;
+use helmsmith_contracts::agent::{
+    Harness, HarnessError, HarnessEvent, PartEvent, StructuredRequest, TurnCopies, TurnPlace,
+    TurnRequest,
+};
 use helmsmith_kernel::child_env::STOP_GRACE;
 use helmsmith_plugin_host::Secret;
 use helmsmith_protocol::agent::{AgentProgram, TurnMode};
 use helmsmith_protocol::limits::{PlanStatus, RateLimitReading, TurnUsage};
 use helmsmith_protocol::parts::ToolStatus;
-use helmsmith_server::harness::claude::ClaudeCodeHarness;
-use helmsmith_server::harness::{
-    Harness, HarnessError, HarnessEvent, PartEvent, StructuredRequest, TurnCopies, TurnPlace,
-    TurnRequest,
-};
 use helmsmith_server::paths::write_turn_settings;
 use helmsmith_server::secrets::AgentEnv;
 
@@ -371,7 +371,7 @@ fn the_helper_fixture_differs_from_the_recorded_hello_stream_only_in_its_key_sou
 
 #[tokio::test]
 async fn the_new_fixtures_stream_their_readings() {
-    use helmsmith_server::harness::{KeySource, Refusal, SignInReading};
+    use helmsmith_contracts::agent::{KeySource, Refusal, SignInReading};
     let fixture = |name: &str| format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
     let env = setup(&[(
         "FAKE_CLAUDE_FIXTURE",
@@ -1486,8 +1486,8 @@ async fn the_agent_program_is_told_that_mise_installs_nothing() {
 /// The events of `text`'s lines that are not blank, each parsed once: the
 /// parser's, then the part events of one turn's cards.
 fn what_the_lines_give(text: &str) -> Vec<HarnessEvent> {
-    use helmsmith_server::harness::claude_cards::{Cards, TurnFacts};
-    use helmsmith_server::harness::claude_parser::parse_value;
+    use helmsmith_agent_claude::claude_cards::{Cards, TurnFacts};
+    use helmsmith_agent_claude::claude_parser::parse_value;
     let mut cards = Cards::new(TurnFacts::default());
     text.lines()
         .filter(|line| !line.trim().is_empty())
@@ -1682,7 +1682,7 @@ async fn a_structured_run_runs_in_its_folder_with_the_prompt_on_standard_input()
 
 #[tokio::test]
 async fn a_failed_exit_says_claude_exited_with_its_status_and_the_tail_of_stderr() {
-    use helmsmith_server::harness::claude_parser::parse_events;
+    use helmsmith_agent_claude::claude_parser::parse_events;
     let fails = [("FAKE_CLAUDE_EXIT", "3")];
     let says = [("FAKE_CLAUDE_STDERR", "boom: auth expired\nsecond line")];
 
@@ -1956,7 +1956,7 @@ fn parts_of(events: &[HarnessEvent]) -> Vec<PartEvent> {
 /// A part event's words as JSON, every field as it would be stored; `null`
 /// for an event that holds none.
 fn part_json(part: &PartEvent) -> serde_json::Value {
-    use helmsmith_server::harness::TodoChange;
+    use helmsmith_contracts::agent::TodoChange;
     match part {
         PartEvent::ToolCall(call) => serde_json::to_value(call),
         PartEvent::Plan(plan) => serde_json::to_value(plan),

@@ -18,6 +18,13 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset, NaiveDate, TimeDelta, Utc};
 use futures::stream::BoxStream;
+use helmsmith_agent_agy::agy::AgyFolders;
+use helmsmith_agent_claude::claude_parser::parse_events;
+use helmsmith_agent_run::fake::FakeHarness;
+use helmsmith_contracts::agent::{
+    Harness, HarnessError, HarnessEvent, KeySource, Refusal, StructuredRequest, StructuredResult,
+    TurnEnded, TurnRefusal, TurnRequest, TurnSignal,
+};
 use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentPatch, AgentProgram, AgentState, Repo, Role,
@@ -35,13 +42,6 @@ use helmsmith_protocol::program::{
 use helmsmith_server::agents::rows::agents::AgentRows;
 use helmsmith_server::agents::rows::messages::MessageRows;
 use helmsmith_server::events::{DeltaHub, EventBus};
-use helmsmith_server::harness::agy::AgyFolders;
-use helmsmith_server::harness::claude_parser::parse_events;
-use helmsmith_server::harness::fake::FakeHarness;
-use helmsmith_server::harness::{
-    Harness, HarnessError, HarnessEvent, KeySource, Refusal, StructuredRequest, StructuredResult,
-    TurnEnded, TurnRefusal, TurnRequest, TurnSignal,
-};
 use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::limits::rows::limits::LimitRows;
@@ -2557,13 +2557,13 @@ async fn a_source_that_panics_when_told_still_lets_the_turn_end_release_and_pers
 /// act makes no card still began. The helpers are the Claude Code cards'
 /// own test helpers.
 mod claude_cards_runs {
+    use helmsmith_agent_claude::claude::ClaudeLines;
+    use helmsmith_agent_claude::claude_cards::TurnFacts;
     use helmsmith_agent_claude::test_util::{
         call_lines, cards_of_with_lines, config, fixture, init_line, part_json, str_at, tool_calls,
     };
     use helmsmith_agent_run::run::RunParser;
-    use helmsmith_server::harness::claude::ClaudeLines;
-    use helmsmith_server::harness::claude_cards::TurnFacts;
-    use helmsmith_server::harness::HarnessEvent;
+    use helmsmith_contracts::agent::HarnessEvent;
     use helmsmith_server::program_hold::RunEnd;
     use serde_json::{json, Value};
 
@@ -2649,8 +2649,8 @@ mod claude_cards_runs {
 
 /// The run watch over a turn's part events, whatever program gave them.
 mod part_runs {
+    use helmsmith_contracts::agent::{HarnessEvent, PartEvent};
     use helmsmith_protocol::parts::ToolKind;
-    use helmsmith_server::harness::{HarnessEvent, PartEvent};
     use helmsmith_server::parts::fixtures::call;
     use helmsmith_server::program_hold::{watching, RunEnd};
 

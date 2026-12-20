@@ -22,16 +22,16 @@ use tokio::sync::Notify;
 
 use crate::agents::rows::agents::AgentRows;
 use crate::agents::rows::working_copies::WorkingCopyRows;
-use crate::harness::fake::FakeHarness;
-use crate::harness::{
-    Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
-};
 use crate::intents::rows::intents::{repository_users, IntentRows};
 use crate::intents::{IntentService, IntentServiceConfig};
 use crate::repositories::rows::repos::RepoRows;
 use crate::service::fixtures::*;
 use crate::service::{AgentService, CreateAgentOptions, ServiceError, Slot};
 use crate::store::Store;
+use helmsmith_agent_run::fake::FakeHarness;
+use helmsmith_contracts::agent::{
+    Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
+};
 
 async fn fixture(turns: Vec<Vec<HarnessEvent>>) -> Fx {
     fixture_with(FakeHarness::scripted(turns), NEVER_QUIET, repository_users).await

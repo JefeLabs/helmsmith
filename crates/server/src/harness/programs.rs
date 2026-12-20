@@ -15,14 +15,14 @@ use futures::stream::BoxStream;
 use helmsmith_protocol::agent::{AgentProgram, TurnMode, MODE_UNAVAILABLE, MODE_UNSUPPORTED};
 use helmsmith_protocol::sandbox::SandboxKind;
 
-use super::agy::{place_refusal, AgyHarness};
-use super::claude::ClaudeCodeHarness;
-use super::{
+use crate::programs::{not_shown_to_polish, polishes, ProgramService, Unusable};
+use crate::tasks::TaskScope;
+use helmsmith_agent_agy::agy::{place_refusal, AgyHarness};
+use helmsmith_agent_claude::claude::ClaudeCodeHarness;
+use helmsmith_contracts::agent::{
     read_model, Harness, HarnessError, HarnessEvent, ModelNotes, ProgramRun, StructuredRequest,
     StructuredResult, TurnPlace, TurnRequest,
 };
-use crate::programs::{not_shown_to_polish, polishes, ProgramService, Unusable};
-use crate::tasks::TaskScope;
 
 /// The daemon's harness: each request to the adapter of its `program`, which
 /// runs the file `runnable` names.
@@ -296,11 +296,11 @@ mod tests {
     #[tokio::test]
     async fn agys_structured_run_reads_the_harness_snapshot() {
         use crate::events::EventBus;
-        use crate::harness::agy::AgyFolders;
-        use crate::harness::AgyKeyUse;
         use crate::paths::Paths;
         use crate::plugins::{embedded_plugins, ManagerConfig, PluginManager};
         use crate::store::Store;
+        use helmsmith_agent_agy::agy::AgyFolders;
+        use helmsmith_contracts::agent::AgyKeyUse;
         use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
 
         const PROCESS_ONLY: &str = "CARGO_MANIFEST_DIR";

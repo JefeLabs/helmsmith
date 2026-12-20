@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use chrono::Utc;
+use helmsmith_agent_run::fake::FakeHarness;
+use helmsmith_contracts::agent::TurnRequest;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, ChatMessage, Isolation, Repo, Role,
 };
@@ -23,8 +25,6 @@ use helmsmith_server::agents::rows::working_copies::{CopyRow, WorkingCopyRows};
 use helmsmith_server::copy_settings::LOCAL_SETTINGS;
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::git;
-use helmsmith_server::harness::fake::FakeHarness;
-use helmsmith_server::harness::TurnRequest;
 use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
 use helmsmith_server::paths::{Paths, UnitKey};

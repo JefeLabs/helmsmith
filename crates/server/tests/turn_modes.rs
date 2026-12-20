@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use helmsmith_contracts::agent::{Harness, TurnRefusal, TurnSignal};
 use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentPatch, AgentProgram, AgentState, Effort, Role, TurnMode,
@@ -22,7 +23,6 @@ use helmsmith_server::agents::rows::agents::AgentRows;
 use helmsmith_server::agents::rows::messages::MessageRows;
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::harness::programs::Programs;
-use helmsmith_server::harness::{Harness, TurnRefusal, TurnSignal};
 use helmsmith_server::intents::rows::intents::repository_users;
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};

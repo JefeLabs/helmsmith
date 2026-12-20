@@ -9,6 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use helmsmith_agent_run::fake::FakeHarness;
+use helmsmith_contracts::agent::HarnessEvent;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentCopy, AgentState, Repo, SourceControl,
 };
@@ -18,8 +20,6 @@ use helmsmith_protocol::intent::{CreateIntentRequest, Intent, SeedInput};
 use helmsmith_server::agents::rows::agents::AgentRows;
 use helmsmith_server::agents::rows::working_copies::{NewCopy, WorkingCopyRows};
 use helmsmith_server::events::{DeltaHub, EventBus};
-use helmsmith_server::harness::fake::FakeHarness;
-use helmsmith_server::harness::HarnessEvent;
 use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
 use helmsmith_server::paths::{Paths, UnitKey};

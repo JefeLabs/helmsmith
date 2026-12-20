@@ -14,18 +14,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
+use helmsmith_agent_agy::agy::{
+    AgyFolders, AgyHarness, FOLDER_UNMADE, LOGS_KEPT, PLAN_LOGS_KEPT, SCHEMA_UNWRITTEN,
+};
+use helmsmith_agent_agy::agy_usage::{read_usage, run_plan, PLAN_RUN_TIMEOUT};
+use helmsmith_contracts::agent::{
+    HarnessError, HarnessEvent, PlanRunAnswer, Refusal, StructuredRequest, StructuredResult,
+    TurnCopies, TurnPlace, TurnRequest,
+};
 use helmsmith_plugin_host::Secret;
 use helmsmith_protocol::agent::{AgentProgram, Effort, TurnMode};
 use helmsmith_protocol::limits::TurnUsage;
 use helmsmith_protocol::secrets::{ProgramSignIn, SignInRules};
-use helmsmith_server::harness::agy::{
-    AgyFolders, AgyHarness, FOLDER_UNMADE, LOGS_KEPT, PLAN_LOGS_KEPT, SCHEMA_UNWRITTEN,
-};
-use helmsmith_server::harness::agy_usage::{read_usage, run_plan, PLAN_RUN_TIMEOUT};
-use helmsmith_server::harness::{
-    HarnessError, HarnessEvent, PlanRunAnswer, Refusal, StructuredRequest, StructuredResult,
-    TurnCopies, TurnPlace, TurnRequest,
-};
 use helmsmith_server::polish::pass1_schema;
 use helmsmith_server::secrets::AgentEnv;
 use helmsmith_test_support::{agy_fixture, fake_agy, shell_script};

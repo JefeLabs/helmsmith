@@ -15,6 +15,10 @@ use async_trait::async_trait;
 use axum::http::StatusCode;
 use chrono::Utc;
 use futures::StreamExt;
+use helmsmith_agent_claude::claude::ClaudeCodeHarness;
+use helmsmith_contracts::agent::{
+    Harness, HarnessError, HarnessEvent, TurnCopies, TurnPlace, TurnRequest, TurnSignal,
+};
 use helmsmith_isolation_docker_sandboxes::back::{
     after_steps, locked_call_until, said_brought, said_left, AfterSteps, LockedUntil,
 };
@@ -65,11 +69,7 @@ use helmsmith_server::brief::{compose, Place};
 use helmsmith_server::engine::container::{DEFAULT_EMAIL, DEFAULT_NAME};
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::git::GIT_OWN_ENV;
-use helmsmith_server::harness::claude::ClaudeCodeHarness;
 use helmsmith_server::harness::programs::Programs;
-use helmsmith_server::harness::{
-    Harness, HarnessError, HarnessEvent, TurnCopies, TurnPlace, TurnRequest, TurnSignal,
-};
 use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig};
 use helmsmith_server::isolation::rows::sandbox_records::SandboxRecordRows;

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::{header, Method};
 use chrono::{DateTime, Utc};
+use helmsmith_agent_run::fake::FakeHarness;
 use helmsmith_plugin_host::{
     CommandFinder, HttpPolicy, LinkedRuntime, PluginRuntime, StaticSecrets,
 };
@@ -29,7 +30,6 @@ use helmsmith_server::agents::rows::agents::AgentRows;
 use helmsmith_server::api::{router, AppState};
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
-use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::paths::Paths;

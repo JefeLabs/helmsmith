@@ -10,6 +10,7 @@ use axum::http::{header, Method, Request, StatusCode};
 use chrono::{
     DateTime, FixedOffset, LocalResult, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Utc,
 };
+use helmsmith_agent_run::fake::FakeHarness;
 use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
 use helmsmith_plugin_protocol::{Item as PluginItem, Manifest, SyncPage};
 use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl};
@@ -26,7 +27,6 @@ use helmsmith_server::agents::rows::agents::AgentRows;
 use helmsmith_server::api::{router, AppState};
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
-use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::limits::rows::limits::{LimitRows, RunKind, RunUsageRow};

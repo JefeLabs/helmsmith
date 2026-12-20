@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use chrono::{FixedOffset, TimeDelta, Utc};
+use helmsmith_agent_run::fake::FakeHarness;
+use helmsmith_contracts::agent::{HarnessEvent, TurnRequest};
 use helmsmith_plugin_host::{
     CommandFinder, CommandOverride, LinkedRuntime, OverrideTo, PluginRuntime, Secret, StaticSecrets,
 };
@@ -48,8 +50,6 @@ use helmsmith_server::engine::lookup::EngineLookup;
 use helmsmith_server::engine::ContainerEngine;
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
-use helmsmith_server::harness::fake::FakeHarness;
-use helmsmith_server::harness::{HarnessEvent, TurnRequest};
 use helmsmith_server::intents::rows::intents::repository_users;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::limits::{

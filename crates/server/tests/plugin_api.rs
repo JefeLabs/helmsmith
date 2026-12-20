@@ -15,6 +15,7 @@ use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use axum::response::Response;
 use chrono::Utc;
+use helmsmith_agent_run::fake::FakeHarness;
 use helmsmith_plugin_fixture::Fixture;
 use helmsmith_plugin_host::{build_target, MiseInstaller, MiseRelease, MISE_VERSION};
 use helmsmith_plugin_host::{
@@ -33,7 +34,6 @@ use helmsmith_server::agents::rows::agents::AgentRows;
 use helmsmith_server::api::{router, AppState};
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
-use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::intents::rows::intents::repository_users;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::paths::Paths;

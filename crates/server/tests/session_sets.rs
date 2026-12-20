@@ -6,12 +6,12 @@
 mod common;
 
 use axum::http::StatusCode;
+use helmsmith_contracts::agent::TurnCopies;
 use helmsmith_protocol::agent::{Agent, AgentCopy, AgentProgram};
 use helmsmith_server::agents::rows::agents::AgentRows;
 use helmsmith_server::agents::rows::working_copies::WorkingCopyRows;
 use helmsmith_server::copy_settings::LOCAL_SETTINGS;
 use helmsmith_server::git;
-use helmsmith_server::harness::TurnCopies;
 use helmsmith_server::paths::UnitKey;
 
 use common::logs::logs;

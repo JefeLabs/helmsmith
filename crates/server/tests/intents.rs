@@ -8,6 +8,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
+use helmsmith_agent_run::fake::FakeHarness;
+use helmsmith_contracts::agent::{
+    Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
+};
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, Effort, Isolation, Repo, Role, SourceControl,
 };
@@ -28,10 +32,6 @@ use helmsmith_server::agents::rows::agents::AgentRows;
 use helmsmith_server::agents::rows::messages::MessageRows;
 use helmsmith_server::brief::{compose, Place, PLAIN_SYSTEM_APPEND};
 use helmsmith_server::events::{DeltaHub, EventBus, Subscription};
-use helmsmith_server::harness::fake::FakeHarness;
-use helmsmith_server::harness::{
-    Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
-};
 use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{
     CreateExtras, IntentError, IntentService, IntentServiceConfig, PolishRunner,

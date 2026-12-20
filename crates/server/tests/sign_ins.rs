@@ -24,6 +24,9 @@ use axum::body::Body;
 use axum::http::{header, Method, Request};
 use axum::Router;
 use chrono::Utc;
+use helmsmith_agent_claude::claude_parser::parse_events;
+use helmsmith_agent_run::fake::FakeHarness;
+use helmsmith_contracts::agent::{HarnessEvent, SignInReading};
 use helmsmith_plugin_host::{CommandOverride, OverrideTo, Secret};
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo,
@@ -39,9 +42,6 @@ use helmsmith_server::agents::rows::agents::{sign_in_agents, AgentRows};
 use helmsmith_server::api::{router, AppState};
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
-use helmsmith_server::harness::claude_parser::parse_events;
-use helmsmith_server::harness::fake::FakeHarness;
-use helmsmith_server::harness::{HarnessEvent, SignInReading};
 use helmsmith_server::intents::rows::intents::repository_users;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::limits::rows::program_holds::ProgramHoldRows;

@@ -13,7 +13,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use futures::StreamExt;
+use helmsmith_agent_run::fake::FakeHarness;
 use helmsmith_client::Client;
+use helmsmith_contracts::agent::HarnessEvent;
 use helmsmith_plugin_host::{
     build_target, CallPurpose, HostServices, HttpPolicy, MiseInstaller, MiseRelease, StaticSecrets,
     MISE_VERSION,
@@ -26,8 +28,6 @@ use helmsmith_protocol::ids::AgentId;
 use helmsmith_server::api::{https_router, router, AppState};
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
-use helmsmith_server::harness::fake::FakeHarness;
-use helmsmith_server::harness::HarnessEvent;
 use helmsmith_server::intents::rows::intents::repository_users;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::paths::Paths;

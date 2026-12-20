@@ -26,6 +26,8 @@ use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use chrono::{DateTime, TimeZone, Utc};
 use common::feedback::{multipart, png, request_json, FakeCommands};
+use helmsmith_agent_run::fake::FakeHarness;
+use helmsmith_contracts::agent::{HarnessError, HarnessEvent};
 use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
 use helmsmith_protocol::agent::{Agent, Repo};
 use helmsmith_protocol::event::EventKind;
@@ -43,8 +45,6 @@ use helmsmith_server::feedback::idea::{
 };
 use helmsmith_server::feedback::rows::feedback::FeedbackRows;
 use helmsmith_server::feedback::{FeedbackError, FeedbackService};
-use helmsmith_server::harness::fake::FakeHarness;
-use helmsmith_server::harness::{HarnessError, HarnessEvent};
 use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig, PolishRunner};
 use helmsmith_server::paths::Paths;
