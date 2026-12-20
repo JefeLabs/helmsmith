@@ -269,13 +269,7 @@ pub(crate) async fn write_repo_unreadable(store: &Store, id: RepoId) {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
-    use helmsmith_protocol::agent::Repo;
-    use helmsmith_protocol::intent::IntentState;
-
-    use super::super::agents::AgentRows;
-    use super::super::fixtures::{agent, git, intent, repo, version};
-    use super::super::intents::IntentRows;
+    use super::super::fixtures::repo;
     use super::*;
 
     #[tokio::test]
@@ -284,69 +278,6 @@ mod tests {
         store.insert_repo(&repo("/repos/a")).await.unwrap();
         let err = store.insert_repo(&repo("/repos/a")).await.unwrap_err();
         assert!(matches!(err, StoreError::DuplicateRepoPath), "got {err:?}");
-    }
-
-    #[tokio::test]
-    async fn plain_and_held_plain_repo_ids_match_state() {
-        let store = Store::open_in_memory().await.unwrap();
-        let plain1 = Repo {
-            source_control: None,
-            ..repo("/repos/plain1")
-        };
-        let plain2 = Repo {
-            source_control: None,
-            ..repo("/repos/plain2")
-        };
-        let git_repo = repo("/repos/git");
-        for r in [&plain1, &plain2, &git_repo] {
-            store.insert_repo(r).await.unwrap();
-        }
-        assert_eq!(
-            store.plain_repo_ids().await.unwrap(),
-            HashSet::from([plain1.id, plain2.id])
-        );
-        assert!(store.held_plain_repo_ids().await.unwrap().is_empty());
-
-        // Sent intent on plain1 with an open agent holds plain1.
-        let a1 = agent(plain1.id, "Mercury");
-        store.insert_agent(&a1).await.unwrap();
-        let mut i1 = intent(plain1.id, "sent-open");
-        i1.state = IntentState::Sent;
-        i1.agent_id = Some(a1.id);
-        store.insert_intent(&i1, &version(&i1, 1)).await.unwrap();
-
-        // Sent intent on plain2 with a closed agent does NOT hold plain2.
-        let mut a2 = agent(plain2.id, "Venus");
-        a2.closed_at = Some(Utc::now());
-        store.insert_agent(&a2).await.unwrap();
-        let mut i2 = intent(plain2.id, "sent-closed");
-        i2.state = IntentState::Sent;
-        i2.agent_id = Some(a2.id);
-        store.insert_intent(&i2, &version(&i2, 1)).await.unwrap();
-
-        // Sent intent on git_repo with an open agent does NOT show in held_plain_repo_ids.
-        let a3 = agent(git_repo.id, "Earth");
-        store.insert_agent(&a3).await.unwrap();
-        let mut i3 = intent(git_repo.id, "sent-git");
-        i3.state = IntentState::Sent;
-        i3.agent_id = Some(a3.id);
-        store.insert_intent(&i3, &version(&i3, 1)).await.unwrap();
-
-        assert_eq!(
-            store.held_plain_repo_ids().await.unwrap(),
-            HashSet::from([plain1.id])
-        );
-
-        // Switching plain1 to git clears it from both plain_repo_ids and held_plain_repo_ids.
-        store
-            .set_repo_source_control(plain1.id, Some(&git("main")))
-            .await
-            .unwrap();
-        assert_eq!(
-            store.plain_repo_ids().await.unwrap(),
-            HashSet::from([plain2.id])
-        );
-        assert!(store.held_plain_repo_ids().await.unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -1496,3 +1496,142 @@ async fn every_clone_of_a_store_gives_the_same_lock_of_the_operations() {
     let other = Store::open_in_memory().await.unwrap();
     assert!(other.operation_writes().try_lock().is_ok());
 }
+
+/// The repositories' rows, read beside the agents and intents that hold
+/// them.
+mod repos {
+    use std::collections::HashSet;
+
+    use chrono::Utc;
+    use helmsmith_protocol::agent::Repo;
+    use helmsmith_protocol::intent::IntentState;
+
+    use super::super::agents::AgentRows;
+    use super::super::fixtures::{agent, git, intent, repo, version};
+    use super::super::intents::IntentRows;
+    use super::super::repos::RepoRows;
+    use super::super::Store;
+
+    #[tokio::test]
+    async fn plain_and_held_plain_repo_ids_match_state() {
+        let store = Store::open_in_memory().await.unwrap();
+        let plain1 = Repo {
+            source_control: None,
+            ..repo("/repos/plain1")
+        };
+        let plain2 = Repo {
+            source_control: None,
+            ..repo("/repos/plain2")
+        };
+        let git_repo = repo("/repos/git");
+        for r in [&plain1, &plain2, &git_repo] {
+            store.insert_repo(r).await.unwrap();
+        }
+        assert_eq!(
+            store.plain_repo_ids().await.unwrap(),
+            HashSet::from([plain1.id, plain2.id])
+        );
+        assert!(store.held_plain_repo_ids().await.unwrap().is_empty());
+
+        // Sent intent on plain1 with an open agent holds plain1.
+        let a1 = agent(plain1.id, "Mercury");
+        store.insert_agent(&a1).await.unwrap();
+        let mut i1 = intent(plain1.id, "sent-open");
+        i1.state = IntentState::Sent;
+        i1.agent_id = Some(a1.id);
+        store.insert_intent(&i1, &version(&i1, 1)).await.unwrap();
+
+        // Sent intent on plain2 with a closed agent does NOT hold plain2.
+        let mut a2 = agent(plain2.id, "Venus");
+        a2.closed_at = Some(Utc::now());
+        store.insert_agent(&a2).await.unwrap();
+        let mut i2 = intent(plain2.id, "sent-closed");
+        i2.state = IntentState::Sent;
+        i2.agent_id = Some(a2.id);
+        store.insert_intent(&i2, &version(&i2, 1)).await.unwrap();
+
+        // Sent intent on git_repo with an open agent does NOT show in held_plain_repo_ids.
+        let a3 = agent(git_repo.id, "Earth");
+        store.insert_agent(&a3).await.unwrap();
+        let mut i3 = intent(git_repo.id, "sent-git");
+        i3.state = IntentState::Sent;
+        i3.agent_id = Some(a3.id);
+        store.insert_intent(&i3, &version(&i3, 1)).await.unwrap();
+
+        assert_eq!(
+            store.held_plain_repo_ids().await.unwrap(),
+            HashSet::from([plain1.id])
+        );
+
+        // Switching plain1 to git clears it from both plain_repo_ids and held_plain_repo_ids.
+        store
+            .set_repo_source_control(plain1.id, Some(&git("main")))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.plain_repo_ids().await.unwrap(),
+            HashSet::from([plain2.id])
+        );
+        assert!(store.held_plain_repo_ids().await.unwrap().is_empty());
+    }
+}
+
+/// The sandbox records of an agent that is closed.
+mod sandbox_records {
+    use chrono::{TimeDelta, Utc};
+    use helmsmith_protocol::ids::MessageId;
+    use helmsmith_protocol::sandbox::{RecordState, RecordSummary, SandboxKind};
+    use serde_json::json;
+
+    use super::super::agents::AgentRows;
+    use super::super::sandbox_records::{NewSandboxRecord, SandboxRecordRows};
+    use super::super::Store;
+    use crate::sandbox::record_store::fixtures::agent_row;
+    use crate::sandbox::record_store::{prune, RECORD_RETENTION};
+
+    #[tokio::test]
+    async fn records_older_than_90_days_are_pruned_and_closed_agents_keep_theirs() {
+        let store = Store::open_in_memory()
+            .await
+            .unwrap_or_else(|e| panic!("no store: {e}"));
+        let agent = agent_row(&store).await;
+        let now = Utc::now();
+        // The agent is closed: its records are kept all the same.
+        store.close_agent(agent, now).await.unwrap();
+        let summary = RecordSummary::default();
+        let entries = [json!({"command": "git status"})];
+        let mut ids = Vec::new();
+        for days in [91, 89, 0] {
+            let ended = now - TimeDelta::days(days);
+            let record = NewSandboxRecord {
+                agent_id: agent,
+                message_id: MessageId::new(),
+                provider: SandboxKind::StrandsBox,
+                started_at: ended - TimeDelta::minutes(5),
+                ended_at: ended,
+                state: RecordState::Read,
+                summary: &summary,
+                entries: &entries,
+                totals: None,
+            };
+            ids.push(store.insert_sandbox_record(&record).await.unwrap());
+        }
+
+        assert_eq!(prune(&store, now).await.unwrap(), 1);
+
+        let left = store.sandbox_records(agent, None, 100).await.unwrap();
+        // Newest first: the one that ended now, then the one 89 days ago.
+        assert_eq!(
+            left.iter().map(|row| row.id).collect::<Vec<_>>(),
+            [ids[2], ids[1]]
+        );
+        for id in [ids[2], ids[1]] {
+            let whole = store.sandbox_record(agent, id).await.unwrap();
+            assert_eq!(whole.map(|r| r.entries), Some(entries.to_vec()));
+        }
+        assert!(store.sandbox_record(agent, ids[0]).await.unwrap().is_none());
+        // Nothing more is due, and the cut is the retention itself.
+        assert_eq!(prune(&store, now).await.unwrap(), 0);
+        assert_eq!(RECORD_RETENTION, TimeDelta::days(90));
+    }
+}

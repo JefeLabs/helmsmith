@@ -219,28 +219,17 @@ where
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
+/// What the records' tests store first, for this crate's tests and others'.
+#[cfg(any(test, feature = "test-util"))]
+pub mod fixtures {
+    use helmsmith_protocol::ids::{AgentId, RepoId};
 
-    use chrono::{TimeDelta, Utc};
-    use helmsmith_plugin_host::Secret;
-    use helmsmith_protocol::ids::{AgentId, MessageId, RepoId};
-    use helmsmith_protocol::sandbox::{Unplaced, UnplacedRoute};
-    use serde_json::json;
-
-    use super::*;
-    use crate::secrets::AgentEnv;
-    use crate::store::agents::AgentRows;
-    use crate::store::sandbox_records::NewSandboxRecord;
     use crate::store::Store;
 
     /// An agent's row for the records to name, with the repository row it
     /// names, written straight to the state database: the records need an
     /// agent that is there, nothing else of one.
-    async fn agent_row(store: &Store) -> AgentId {
+    pub async fn agent_row(store: &Store) -> AgentId {
         let (repo, agent) = (RepoId::new(), AgentId::new());
         sqlx::query(
             "INSERT INTO repos (id, path, created_at) VALUES (?, '/repos/a', '2026-12-01T00:00:00Z')",
@@ -260,6 +249,25 @@ mod tests {
         .unwrap_or_else(|e| panic!("no agent row: {e}"));
         agent
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use chrono::{TimeDelta, Utc};
+    use helmsmith_plugin_host::Secret;
+    use helmsmith_protocol::ids::{AgentId, MessageId};
+    use helmsmith_protocol::sandbox::{Unplaced, UnplacedRoute};
+    use serde_json::json;
+
+    use super::fixtures::agent_row;
+    use super::*;
+    use crate::secrets::AgentEnv;
+    use crate::store::sandbox_records::NewSandboxRecord;
+    use crate::store::Store;
 
     /// Stores a record of a turn that ended at `ended`.
     async fn stored(store: &Store, agent: AgentId, ended: DateTime<Utc>) -> i64 {
@@ -360,52 +368,6 @@ mod tests {
         assert!(after >= 2, "no later tick ran: {after}");
         tokio::time::sleep(period * 3).await;
         assert_eq!(ticks.load(Ordering::SeqCst), after);
-    }
-
-    #[tokio::test]
-    async fn records_older_than_90_days_are_pruned_and_closed_agents_keep_theirs() {
-        let store = Store::open_in_memory()
-            .await
-            .unwrap_or_else(|e| panic!("no store: {e}"));
-        let agent = agent_row(&store).await;
-        let now = Utc::now();
-        // The agent is closed: its records are kept all the same.
-        store.close_agent(agent, now).await.unwrap();
-        let summary = RecordSummary::default();
-        let entries = [json!({"command": "git status"})];
-        let mut ids = Vec::new();
-        for days in [91, 89, 0] {
-            let ended = now - TimeDelta::days(days);
-            let record = NewSandboxRecord {
-                agent_id: agent,
-                message_id: MessageId::new(),
-                provider: SandboxKind::StrandsBox,
-                started_at: ended - TimeDelta::minutes(5),
-                ended_at: ended,
-                state: RecordState::Read,
-                summary: &summary,
-                entries: &entries,
-                totals: None,
-            };
-            ids.push(store.insert_sandbox_record(&record).await.unwrap());
-        }
-
-        assert_eq!(prune(&store, now).await.unwrap(), 1);
-
-        let left = store.sandbox_records(agent, None, 100).await.unwrap();
-        // Newest first: the one that ended now, then the one 89 days ago.
-        assert_eq!(
-            left.iter().map(|row| row.id).collect::<Vec<_>>(),
-            [ids[2], ids[1]]
-        );
-        for id in [ids[2], ids[1]] {
-            let whole = store.sandbox_record(agent, id).await.unwrap();
-            assert_eq!(whole.map(|r| r.entries), Some(entries.to_vec()));
-        }
-        assert!(store.sandbox_record(agent, ids[0]).await.unwrap().is_none());
-        // Nothing more is due, and the cut is the retention itself.
-        assert_eq!(prune(&store, now).await.unwrap(), 0);
-        assert_eq!(RECORD_RETENTION, TimeDelta::days(90));
     }
 
     fn masker() -> Masker {
