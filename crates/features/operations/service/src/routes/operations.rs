@@ -9,20 +9,20 @@ use helmsmith_protocol::prompt_operation::{
     OperationCallsQuery, OperationCaps, PromptOperation, MAX_RECORD_CAP, MAX_RUN_CAP,
 };
 
-use super::http::{
+use crate::rows::operations::OperationRows;
+use crate::{cap_range, CallAnswer, OperationError, OperationService};
+use helmsmith_agents_service::AgentService;
+use helmsmith_intents_service::IntentService;
+use helmsmith_kernel::events::EventBus;
+use helmsmith_kernel::http::{
     agent_id, detached, once, path_id, query_pairs, read_body, whole_number, ApiBytes, ApiError,
     ApiPath, MAX_OPERATION_BODY_BYTES,
 };
-use super::monitors::monitor_service;
-use crate::events::EventBus;
-use crate::intents::IntentService;
-use crate::monitors::MonitorService;
-use crate::operations::{cap_range, CallAnswer, OperationError, OperationService};
-use crate::plugins::PluginManager;
-use crate::service::AgentService;
-use crate::store::operations::OperationRows;
-use crate::store::Store;
-use crate::tasks::TaskScope;
+use helmsmith_kernel::store::Store;
+use helmsmith_kernel::tasks::TaskScope;
+use helmsmith_monitors_service::routes::monitors::monitor_service;
+use helmsmith_monitors_service::MonitorService;
+use helmsmith_plugins_service::PluginManager;
 
 // ------------------------------------------------- prompt-based operations
 //
@@ -148,7 +148,7 @@ impl From<OperationError> for ApiError {
 
 /// The operation service over this state: every service over one store
 /// takes the same lock for its changes.
-pub(super) fn operations_of(s: &OperationRoutes) -> OperationService {
+pub fn operations_of(s: &OperationRoutes) -> OperationService {
     OperationService::new(
         s.store.clone(),
         s.bus.clone(),
@@ -346,9 +346,9 @@ fn checked_caps(caps: OperationCaps) -> Result<OperationCaps, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::intents::IntentError;
-    use crate::service::ServiceError;
-    use crate::store::StoreError;
+    use helmsmith_agents_service::ServiceError;
+    use helmsmith_intents_service::IntentError;
+    use helmsmith_kernel::store::StoreError;
 
     /// The store's fixed sentence for a call it cannot read.
     const UNREADABLE_CALL: &str = "a stored operation call cannot be read";

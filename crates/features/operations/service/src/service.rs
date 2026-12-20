@@ -25,18 +25,18 @@ use super::rules::{
     defaults_refuse_automatic_chat, user, AUTOMATIC_INTENTS, NO_LONGER_APPLIES, OPERATION_GONE,
 };
 use super::{runner, OperationError, NOT_FOUND, STOPPED_BEFORE_INTENT, STOPPED_BEFORE_START};
-use crate::events::EventBus;
-use crate::intents::IntentService;
-use crate::monitors::rows::monitors::MonitorRows;
-use crate::monitors::{MonitorError, MonitorService};
-use crate::paths::Paths;
-use crate::plugins::PluginManager;
-use crate::programs::{not_shown_to_polish, polishes};
-use crate::repositories::rows::repos::RepoRows;
-use crate::service::{default_place, AgentService, ServiceError};
-use crate::store::operations::OperationRows;
-use crate::store::{Store, StoreError};
-use crate::tasks::TaskScope;
+use crate::rows::operations::OperationRows;
+use helmsmith_agents_service::{default_place, AgentService, ServiceError};
+use helmsmith_intents_service::IntentService;
+use helmsmith_kernel::events::EventBus;
+use helmsmith_kernel::paths::Paths;
+use helmsmith_kernel::store::{Store, StoreError};
+use helmsmith_kernel::tasks::TaskScope;
+use helmsmith_monitors_service::rows::monitors::MonitorRows;
+use helmsmith_monitors_service::{MonitorError, MonitorService};
+use helmsmith_plugins_service::PluginManager;
+use helmsmith_programs_service::{not_shown_to_polish, polishes};
+use helmsmith_repositories_service::rows::repos::RepoRows;
 
 const NOTE_PLACE: &str = "an automatic run of this operation will not run: it starts an agent \
                           only in a container, or in a sandbox as a worktree agent";

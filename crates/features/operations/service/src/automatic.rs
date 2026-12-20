@@ -33,12 +33,12 @@ use super::rules::{
 use super::runner::{self, probing_sentence, Found, Prepared};
 use super::service::{ChatPlace, OperationService};
 use super::OperationError;
-use crate::intents::rows::intents::IntentRows;
-use crate::monitors::AlertFollowUps;
-use crate::program_hold::hold_sentence;
-use crate::store::operations::{AutomaticInFlight, OperationRows};
-use crate::store::StoreError;
-use crate::tasks::TaskScope;
+use crate::rows::operations::{AutomaticInFlight, OperationRows};
+use helmsmith_intents_service::rows::intents::IntentRows;
+use helmsmith_kernel::store::StoreError;
+use helmsmith_kernel::tasks::TaskScope;
+use helmsmith_limits_service::program_hold::hold_sentence;
+use helmsmith_monitors_service::AlertFollowUps;
 
 const NO_INTENTS: &str = "an automatic run of this operation makes no intent on this daemon; \
                           run it by hand from the alert's row";
@@ -773,16 +773,16 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::agents::rows::agents::AgentRows;
-    use crate::events::{DeltaHub, EventBus};
-    use crate::harness::fake::FakeHarness;
-    use crate::intents::rows::intents::repository_users;
-    use crate::intents::{CreateExtras, IntentService, IntentServiceConfig};
-    use crate::paths::Paths;
-    use crate::plugins::{ManagerConfig, PluginManager};
-    use crate::repo_coord::RepoCoordinator;
-    use crate::service::{AgentService, AgentServiceConfig};
-    use crate::store::Store;
+    use helmsmith_agent_run::fake::FakeHarness;
+    use helmsmith_agents_service::rows::agents::AgentRows;
+    use helmsmith_agents_service::{AgentService, AgentServiceConfig};
+    use helmsmith_intents_service::rows::intents::repository_users;
+    use helmsmith_intents_service::{CreateExtras, IntentService, IntentServiceConfig};
+    use helmsmith_kernel::events::{DeltaHub, EventBus};
+    use helmsmith_kernel::paths::Paths;
+    use helmsmith_kernel::store::Store;
+    use helmsmith_plugins_service::{ManagerConfig, PluginManager};
+    use helmsmith_repositories_service::repo_coord::RepoCoordinator;
 
     const UNRECORDED: &str = "the operation's run ended without recording its outcome";
 

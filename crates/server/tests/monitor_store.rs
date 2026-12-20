@@ -11,7 +11,8 @@ use helmsmith_protocol::prompt_operation::{CapSetting, OnAlert};
 use helmsmith_server::monitors::rows::monitors::{
     AlertsQuery, MonitorRow, MonitorRows, Phase, Purged, StoredAlert, StoredMonitor,
 };
-use helmsmith_server::store::{operations::OperationRows, Store, StoreError};
+use helmsmith_server::operations::rows::operations::OperationRows;
+use helmsmith_server::store::{Store, StoreError};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 

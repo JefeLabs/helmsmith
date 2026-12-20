@@ -57,6 +57,7 @@ use helmsmith_server::limits::{
 };
 use helmsmith_server::monitors::rows::monitors::{AlertsQuery, MonitorRows, StoredMonitor};
 use helmsmith_server::monitors::MonitorService;
+use helmsmith_server::operations::rows::operations::OperationRows;
 use helmsmith_server::operations::{
     gather, AutomaticRuns, Gather, Gathered, OperationError, OperationService,
 };
@@ -75,7 +76,6 @@ use helmsmith_server::sandbox::service::{SandboxConfig, SandboxService};
 use helmsmith_server::sandbox::SandboxAdapters;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, SecretsService};
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::store::operations::OperationRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::FakeDocker;

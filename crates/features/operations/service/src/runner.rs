@@ -31,15 +31,15 @@ use super::records::{gather, Gather, Gathered};
 use super::rules::{automatic_place, check_call_prompt};
 use super::service::OperationService;
 use super::{OperationError, RUN_UNRECORDED};
-use crate::agents::rows::agents::{AgentRows, AgentTurnSettings};
-use crate::intents::{CreateExtras, IntentError};
-use crate::programs::{not_shown_to_polish, polishes, ProgramService, Use};
-use crate::repo_identity::source_repo_for;
-use crate::repositories::rows::repos::RepoRows;
-use crate::secrets::AgentEnv;
-use crate::service::{refusal_sentence, ServiceError, StartGate};
-use crate::store::operations::OperationRows;
-use crate::store::StoreError;
+use crate::rows::operations::OperationRows;
+use helmsmith_agents_service::rows::agents::{AgentRows, AgentTurnSettings};
+use helmsmith_agents_service::{refusal_sentence, ServiceError, StartGate};
+use helmsmith_intents_service::{CreateExtras, IntentError};
+use helmsmith_kernel::repo_identity::source_repo_for;
+use helmsmith_kernel::store::StoreError;
+use helmsmith_programs_service::{not_shown_to_polish, polishes, ProgramService, Use};
+use helmsmith_repositories_service::rows::repos::RepoRows;
+use helmsmith_secrets_service::AgentEnv;
 
 /// The start of a failed call's reason; the agent service's sentence
 /// follows.

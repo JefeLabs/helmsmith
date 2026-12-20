@@ -17,9 +17,9 @@ use helmsmith_protocol::text::hidden;
 
 use super::records::Source;
 use super::OperationError;
-use crate::plugins::DeclaredOperation;
-use crate::repositories::rows::repos::RepoRows;
-use crate::store::Store;
+use helmsmith_kernel::store::Store;
+use helmsmith_plugins_service::DeclaredOperation;
+use helmsmith_repositories_service::rows::repos::RepoRows;
 
 /// The most characters of an operation's label.
 const MAX_LABEL_CHARS: usize = 128;

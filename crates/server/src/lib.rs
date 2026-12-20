@@ -1,7 +1,6 @@
 pub mod api;
 pub mod feedback;
 pub mod harness;
-pub mod operations;
 pub mod record_link_sources;
 #[cfg(all(test, feature = "test-util"))]
 mod service_intents_tests;
@@ -30,6 +29,7 @@ pub use helmsmith_isolation_service::{engine, sandbox};
 pub use helmsmith_limits_service as limits;
 pub use helmsmith_limits_service::program_hold;
 pub use helmsmith_monitors_service as monitors;
+pub use helmsmith_operations_service as operations;
 pub use helmsmith_plugins_service as plugins;
 pub use helmsmith_plugins_service::record_links;
 pub use helmsmith_programs_service as programs;

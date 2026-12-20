@@ -28,6 +28,7 @@ members = [
     "crates/features/isolation/service",
     "crates/features/limits/service",
     "crates/features/monitors/service",
+    "crates/features/operations/service",
     "crates/features/plugins/service",
     "crates/features/programs/service",
     "crates/features/repositories/service",
@@ -187,6 +188,7 @@ helmsmith-isolation-service = { path = "crates/features/isolation/service" }
 helmsmith-isolation-strands-box = { path = "crates/providers/isolation/strands-box" }
 helmsmith-limits-service = { path = "crates/features/limits/service" }
 helmsmith-monitors-service = { path = "crates/features/monitors/service" }
+helmsmith-operations-service = { path = "crates/features/operations/service" }
 helmsmith-plugin-host = { path = "crates/providers/context/host" }
 helmsmith-plugins-service = { path = "crates/features/plugins/service" }
 helmsmith-programs-service = { path = "crates/features/programs/service" }

@@ -8,9 +8,9 @@ use helmsmith_protocol::plugin::RecordRef;
 
 use crate::agents::rows::agents::AgentRows;
 use crate::intents::rows::intents::IntentRows;
+use crate::operations::rows::operations::OperationRows;
 use crate::record_links::RecordLinkSources;
 use crate::repositories::rows::repos::RepoRows;
-use crate::store::operations::OperationRows;
 use crate::store::{Store, StoreError};
 
 /// The daemon's store, read as a record's [`RecordLinkSources`].

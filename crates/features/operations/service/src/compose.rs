@@ -22,8 +22,8 @@ use serde_json::{json, Value};
 
 use super::records::{record_line, AlertContext, Gathered, Source};
 use super::OperationError;
-use crate::monitors::item_value;
-use crate::polish::{fence_for, MAX_SEED_BYTES};
+use helmsmith_intents_service::polish::{fence_for, MAX_SEED_BYTES};
+use helmsmith_monitors_service::item_value;
 
 /// The name of the file of records in a call's folder.
 pub(crate) const RECORDS_FILE: &str = "records.jsonl";
@@ -672,7 +672,7 @@ mod tests {
     use serde_json::{json, Map, Value};
 
     use super::{compose, record_text, Composed, RecordsPlace};
-    use crate::operations::{record_line, AlertContext, Gathered, Source};
+    use crate::{record_line, AlertContext, Gathered, Source};
 
     const TOO_BIG: &str =
         "the message, with this record's values put in the prompt, passes the 200 KiB a message may hold";

@@ -12,15 +12,25 @@ mod rules;
 mod runner;
 mod service;
 
+/// The operations' and the calls' rows in the daemon's state database.
+pub mod rows {
+    pub mod operations;
+}
+
+/// The operations' routes.
+pub mod routes {
+    pub mod operations;
+}
+
 use std::fmt;
 
 use helmsmith_protocol::prompt_operation::MAX_OPERATIONS;
 
-use crate::intents::IntentError;
-use crate::monitors::MonitorError;
-use crate::service::ServiceError;
-use crate::store::operations::{UNREADABLE_CALL, UNREADABLE_OPERATION};
-use crate::store::StoreError;
+use crate::rows::operations::{UNREADABLE_CALL, UNREADABLE_OPERATION};
+use helmsmith_agents_service::ServiceError;
+use helmsmith_intents_service::IntentError;
+use helmsmith_kernel::store::StoreError;
+use helmsmith_monitors_service::MonitorError;
 
 pub use automatic::AutomaticRuns;
 pub use compose::{compose, record_text, Composed, RecordsFile, RecordsPlace};

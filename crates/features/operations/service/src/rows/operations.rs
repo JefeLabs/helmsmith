@@ -23,7 +23,7 @@ use helmsmith_protocol::prompt_operation::{
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
 
-use super::{
+use helmsmith_kernel::store::{
     enum_from_str, enum_to_str, parse_id, parse_ts, ts, Store, StoreError, MAX_WARNED_ROWS,
 };
 

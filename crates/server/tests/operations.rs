@@ -30,13 +30,13 @@ use helmsmith_protocol::prompt_operation::{
 use helmsmith_server::agents::rows::agents::AgentRows;
 use helmsmith_server::intents::PolishRunner;
 use helmsmith_server::monitors::rows::monitors::AlertsQuery;
+use helmsmith_server::operations::rows::operations::OperationRows;
 use helmsmith_server::operations::{
     gather, record_line, remove_call_dir, sweep_call_dirs, write_records, CallAnswer, Gather,
     OperationError, RecordsFile, STOPPED_BEFORE_INTENT, STOPPED_BEFORE_START,
 };
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::rows::plugins::PluginRows;
-use helmsmith_server::store::operations::OperationRows;
 use helmsmith_server::store::{Store, StoreError};
 use operations_support::{
     big_dataset_op, big_view, dataset_op, dir_is_empty, ids, ops_fixture, ops_fixture_on,

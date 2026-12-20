@@ -1,7 +1,7 @@
 //! Migration 0023's tables through the store: a person's prompt-based
 //! operations, the operation a monitor runs when it alerts and each call of an
 //! operation; with them, an agent's own model and thinking level (migration
-//! 0022's) and the caps' defaults (`store/operations.rs`, the agents' rows'
+//! 0022's) and the caps' defaults (the operations' rows' `operations.rs`, the agents' rows'
 //! `agents.rs`, `store/settings.rs`).
 
 use chrono::{DateTime, TimeDelta, Utc};
@@ -20,11 +20,11 @@ use helmsmith_server::agents::rows::{
     agents::{AgentRows, AgentTurnSettings},
     messages::MessageRows,
 };
-use helmsmith_server::repositories::rows::repos::RepoRows;
-use helmsmith_server::store::{
-    operations::{AutomaticInFlight, OperationRows, SettledCalls},
-    Store, StoreError,
+use helmsmith_server::operations::rows::operations::{
+    AutomaticInFlight, OperationRows, SettledCalls,
 };
+use helmsmith_server::repositories::rows::repos::RepoRows;
+use helmsmith_server::store::{Store, StoreError};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 use tempfile::TempDir;

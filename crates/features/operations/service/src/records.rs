@@ -20,11 +20,13 @@ use serde_json::{json, Value};
 use super::compose::record_text;
 use super::rules::{applies, takes_monitor_target};
 use super::OperationError;
-use crate::monitors::rows::monitors::MonitorRows;
-use crate::monitors::{compare, resolve, MonitorError, MonitorService, ShapeSort, WatchedFilter};
-use crate::plugins::rows::plugins::{ItemsQuery, PluginRows};
-use crate::plugins::{ItemsRequest, ManagerError, PluginManager};
-use crate::store::Store;
+use helmsmith_kernel::store::Store;
+use helmsmith_monitors_service::rows::monitors::MonitorRows;
+use helmsmith_monitors_service::{
+    compare, resolve, MonitorError, MonitorService, ShapeSort, WatchedFilter,
+};
+use helmsmith_plugins_service::rows::plugins::{ItemsQuery, PluginRows};
+use helmsmith_plugins_service::{ItemsRequest, ManagerError, PluginManager};
 
 // The sentences a call's `invalid_call` answers with. None quotes anything a
 // client sent.

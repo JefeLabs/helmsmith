@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use helmsmith_protocol::ids::OperationCallId;
 
 use super::compose::{RecordsFile, FIELDS_FILE, RECORDS_FILE};
-use crate::paths::{ensure_private_real_dir, replace_private_file, Paths};
-use crate::store::operations::OperationRows;
-use crate::store::{Store, StoreError};
+use crate::rows::operations::OperationRows;
+use helmsmith_kernel::paths::{ensure_private_real_dir, replace_private_file, Paths};
+use helmsmith_kernel::store::{Store, StoreError};
 
 /// Writes `file` into `dir`: `dir`'s parent (`Paths::operations_dir`) and
 /// `dir` made private with `ensure_private_real_dir`, 0700, which refuses a

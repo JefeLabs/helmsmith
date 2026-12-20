@@ -17,7 +17,7 @@ use helmsmith_protocol::program::HoldReason;
 use helmsmith_protocol::prompt_operation::{
     CallState, CapSetting, NewPromptOperation, OnAlert, OperationOutcome,
 };
-use helmsmith_server::store::operations::OperationRows;
+use helmsmith_server::operations::rows::operations::OperationRows;
 use helmsmith_server::store::Store;
 use operations_support::{
     dataset_op, desk_row_op, ops_fixture, ops_fixture_on, ops_fixture_with_containers,

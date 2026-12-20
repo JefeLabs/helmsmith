@@ -3,7 +3,6 @@
 //! names it by.
 
 pub mod feedback;
-pub mod operations;
 
 pub use helmsmith_kernel::store::*;
 
