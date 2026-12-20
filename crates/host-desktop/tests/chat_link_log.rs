@@ -108,7 +108,8 @@ async fn the_link_logs_no_chat_text_and_no_token() {
         home.path().to_owned(),
         daemon_bin().to_owned(),
         env!("CARGO_PKG_VERSION").to_owned(),
-    );
+    )
+    .with_reads(helmsmith_desktop_app::connect_reads());
     *config.spawn_mut().expect("a local link") = common::without_shell_keys(&SpawnOptions {
         args: vec![
             "--claude-bin".into(),

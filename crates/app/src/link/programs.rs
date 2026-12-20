@@ -24,7 +24,7 @@ use helmsmith_protocol::program::ProgramsStatus;
 use tokio::sync::mpsc;
 
 use super::{
-    logged_client_error, send_read, CommandSource, DaemonLink, Known, LinkError,
+    logged_client_error, send_read, CommandSource, DaemonLink, Known, LinkError, OverviewReads,
     LIMITS_READ_TIMEOUT,
 };
 use crate::model::Action;
@@ -204,6 +204,15 @@ pub(super) async fn reread_status(client: Client) -> Option<Action> {
             None
         }
     }
+}
+
+/// The programs status's reads, which the link makes at each connect and
+/// while connected: [`status_at_connect`] and [`reread_status`].
+pub fn connect_reads() -> OverviewReads {
+    OverviewReads::new(
+        |limit, client| async move { status_at_connect(limit, client.programs()).await }.boxed(),
+        |client| reread_status(client).boxed(),
+    )
 }
 
 #[cfg(test)]

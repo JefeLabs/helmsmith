@@ -26,7 +26,7 @@ use tokio::sync::mpsc;
 
 use super::{
     logged_client_error, programs, send_read, CommandSource, DaemonLink, Known, LinkError,
-    LIMITS_READ_TIMEOUT,
+    OverviewReads, LIMITS_READ_TIMEOUT,
 };
 use crate::model::Action;
 
@@ -399,6 +399,15 @@ pub(super) async fn reread_overview(client: Client) -> Option<Action> {
             None
         }
     }
+}
+
+/// The sign-ins overview's reads, which the link makes at each connect and
+/// while connected: [`overview_at_connect`] and [`reread_overview`].
+pub fn connect_reads() -> OverviewReads {
+    OverviewReads::new(
+        |limit, client| async move { overview_at_connect(limit, client.sign_ins()).await }.boxed(),
+        |client| reread_overview(client).boxed(),
+    )
 }
 
 #[cfg(test)]

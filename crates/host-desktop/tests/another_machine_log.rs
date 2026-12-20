@@ -337,7 +337,8 @@ fn factories(
                 remote,
                 runtime_in_sentence(runtime),
                 DaemonVersion::this_build().version,
-            );
+            )
+            .with_reads(helmsmith_desktop_app::connect_reads());
             link.backoff_min = Duration::from_millis(50);
             link.backoff_max = Duration::from_millis(200);
             link.refused_backoff_min = Duration::from_millis(50);

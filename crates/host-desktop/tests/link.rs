@@ -57,7 +57,8 @@ fn config_with_bin(home: &TestHome, bin: &std::path::Path) -> LinkConfig {
         home.path().to_owned(),
         bin.to_owned(),
         env!("CARGO_PKG_VERSION").to_owned(),
-    );
+    )
+    .with_reads(helmsmith_desktop_app::connect_reads());
     // No key of the shell that runs the tests reaches the daemon.
     *config.spawn_mut().unwrap() = common::without_shell_keys(&SpawnOptions {
         args: vec![
@@ -1228,7 +1229,8 @@ async fn a_local_command_that_loses_its_connection_fails_and_the_session_goes_on
 /// The link to the runtime named build box on `remote`, with a backoff of
 /// 50 to 200 ms.
 fn remote_config(remote: Arc<dyn Remote>) -> LinkConfig {
-    let mut config = LinkConfig::remote(remote, "build box".into(), VERSION.into());
+    let mut config = LinkConfig::remote(remote, "build box".into(), VERSION.into())
+        .with_reads(helmsmith_desktop_app::connect_reads());
     config.backoff_min = Duration::from_millis(50);
     config.backoff_max = Duration::from_millis(200);
     config
@@ -1507,7 +1509,8 @@ async fn until_true(what: &str, ready: impl Fn() -> bool) {
 #[test]
 fn a_link_config_shows_where_the_daemon_is_and_no_more() {
     let remote = ScriptedRemote::new(scripted_config(https_on(7443), Some("127.0.0.1")));
-    let mut cfg = LinkConfig::remote(remote, "build box".into(), VERSION.into());
+    let mut cfg = LinkConfig::remote(remote, "build box".into(), VERSION.into())
+        .with_reads(helmsmith_desktop_app::connect_reads());
     assert_eq!(
         (cfg.backoff_min, cfg.backoff_max),
         (Duration::from_millis(500), Duration::from_secs(30))
@@ -1531,7 +1534,8 @@ fn a_link_config_shows_where_the_daemon_is_and_no_more() {
         "/path/to/home".into(),
         "/path/to/smithagentsd".into(),
         VERSION.into(),
-    );
+    )
+    .with_reads(helmsmith_desktop_app::connect_reads());
     assert_eq!(
         (local.backoff_min, local.backoff_max),
         (Duration::from_millis(500), Duration::from_secs(10))

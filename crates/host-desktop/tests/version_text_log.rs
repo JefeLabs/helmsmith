@@ -176,7 +176,8 @@ async fn a_version_that_is_not_one_reaches_no_sentence_and_no_log_line() {
     ] {
         shell_script(&bin.join("smithagentsd"), &body);
         let remote: Arc<dyn Remote> = Arc::new(SshRemote::new(fake.config(None)));
-        let config = LinkConfig::remote(remote, "build box".into(), VERSION.into());
+        let config = LinkConfig::remote(remote, "build box".into(), VERSION.into())
+            .with_reads(helmsmith_desktop_app::connect_reads());
         let (link, _rx) = DaemonLink::start(fast(config)).expect("daemon link started");
         let failure = failure_once(&link, |f| matches!(f, LinkFailure::Stopped { .. })).await;
         assert_eq!(
@@ -204,7 +205,8 @@ async fn a_version_that_is_not_one_reaches_no_sentence_and_no_log_line() {
             version: VERSION.into(),
             tls: None,
         })]);
-        let config = LinkConfig::remote(remote, "build box".into(), VERSION.into());
+        let config = LinkConfig::remote(remote, "build box".into(), VERSION.into())
+            .with_reads(helmsmith_desktop_app::connect_reads());
         let (link, _rx) = DaemonLink::start(fast(config)).expect("daemon link started");
         let failure = failure_once(&link, |f| !f.message().is_empty()).await;
         assert_eq!(
@@ -245,7 +247,8 @@ async fn a_version_that_is_not_one_reaches_no_sentence_and_no_log_line() {
             home.path().to_owned(),
             home.path().join("no-daemon-here"),
             VERSION.into(),
-        );
+        )
+        .with_reads(helmsmith_desktop_app::connect_reads());
         let (link, _rx) = DaemonLink::start(fast(config)).expect("daemon link started");
         let failure =
             failure_once(&link, |f| matches!(f, LinkFailure::VersionMismatch { .. })).await;

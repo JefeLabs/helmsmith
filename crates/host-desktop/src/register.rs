@@ -37,6 +37,7 @@ use helmsmith_app::desktop_model::times::LocalZone;
 use helmsmith_app::feedback::state::{Feedback, FeedbackEvent, FeedbackOptions};
 use helmsmith_app::limits_vm::{runtime_info, RuntimeInfoVm};
 use helmsmith_app::link::intents::agent_defaults_writer;
+use helmsmith_app::link::{ConnectReads, Known};
 use helmsmith_app::notifier::Notifier;
 use helmsmith_app::plugins_elements::{rail_tool, rail_tools, tool_place};
 use helmsmith_app::registry::{
@@ -110,7 +111,28 @@ pub const FEATURES: Features = Features {
     start_page_init: helmsmith_app::views::workspaces::init,
     start_page: helmsmith_app::views::workspaces::start_page,
     workspace_card: helmsmith_app::views::workspaces::workspace_card,
+    connect_reads,
 };
+
+/// What each feature's link reads besides what a connect needs, in the
+/// order the link sends them: the plugins', then the secrets', sign-ins'
+/// and programs' overviews.
+pub fn connect_reads() -> ConnectReads {
+    ConnectReads::default()
+        .with_plugins(helmsmith_app::link::tools::connect_reads())
+        .with_overview(
+            Known::Secrets,
+            helmsmith_app::link::secrets::connect_reads(),
+        )
+        .with_overview(
+            Known::SignIns,
+            helmsmith_app::link::sign_ins::connect_reads(),
+        )
+        .with_overview(
+            Known::Programs,
+            helmsmith_app::link::programs::connect_reads(),
+        )
+}
 use helmsmith_app::shell_state::agents::AgentsOf;
 use helmsmith_app::shell_state::chats::ChatsOf;
 use helmsmith_app::shell_state::intents::IntentsOf;

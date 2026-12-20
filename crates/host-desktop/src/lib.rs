@@ -23,7 +23,7 @@ pub mod accessors {
 }
 
 pub use options::ShellOptions;
-pub use register::FEATURES;
+pub use register::{connect_reads, FEATURES};
 
 /// Sets the app up for a shell: the shell's own key bindings and actions,
 /// then each feature's.

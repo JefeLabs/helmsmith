@@ -23,7 +23,9 @@ use helmsmith_protocol::intent::RecordIntentRequest;
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::plugin::{ItemsPage, PluginStatus, RecordLinks, ToolInfo, ValuesPage};
 
-use super::{CommandSource, DaemonLink, IntentAnswer, LinkError, LIMITS_READ_TIMEOUT};
+use super::{
+    CommandSource, DaemonLink, IntentAnswer, LinkError, PluginsReads, LIMITS_READ_TIMEOUT,
+};
 use crate::model::Action;
 use crate::plugins_model::{self, PluginsAction};
 use crate::shell_state::ConnectionState;
@@ -416,7 +418,7 @@ pub(super) fn lists_plugins(action: &Action) -> bool {
 /// limit, or a transport failure; never the daemon's refusal), to be read by
 /// the next one.
 #[derive(Debug, Default)]
-pub(super) struct Reread {
+pub struct Reread {
     pub(super) actions: Vec<Action>,
     pub(super) unread: Vec<String>,
 }
@@ -541,6 +543,27 @@ fn settle_statuses(
         }
     }
     (read, unread)
+}
+
+/// The plugins' reads, which the link makes at each connect and while
+/// connected: the plugins and their tools at connect, each given up on
+/// after the limit, as one action ([`plugins_at_connect`]); which actions
+/// list the plugins ([`lists_plugins`]); and their reread ([`reread`]).
+pub fn connect_reads() -> PluginsReads {
+    PluginsReads::new(
+        |limit, client| {
+            async move {
+                let (plugins, tools) = tokio::join!(
+                    within(limit, client.plugins()),
+                    within(limit, client.tools())
+                );
+                plugins_at_connect(plugins, tools)
+            }
+            .boxed()
+        },
+        lists_plugins,
+        |client, known, named| reread(client, known, named).boxed(),
+    )
 }
 
 #[cfg(test)]

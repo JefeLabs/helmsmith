@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use futures::future::BoxFuture;
 use futures::{Stream, StreamExt};
 use helmsmith_client::{
     ensure_daemon_with, Client, ClientError, EnsureError, EventStreamError, FeedbackFile,
@@ -198,6 +199,121 @@ pub struct LinkConfig {
     /// of those answers comes after the start waited 10 s; meanwhile the
     /// link asks again after its backoff and shows only its headline.
     pub still_starting: Duration,
+    /// What the link reads besides what its connect needs: the features'
+    /// reads ([`ConnectReads`]); none until [`with_reads`](Self::with_reads).
+    reads: ConnectReads,
+}
+
+/// A feature's overview the link keeps known ([`Known`]): its read at each
+/// connect and its reread while connected.
+#[derive(Clone, Copy)]
+#[expect(
+    dead_code,
+    reason = "the link reads its reads from the hook's commit on"
+)]
+pub struct OverviewReads {
+    at_connect: fn(Duration, Client) -> BoxFuture<'static, Action>,
+    reread: fn(Client) -> BoxFuture<'static, Option<Action>>,
+}
+
+impl OverviewReads {
+    /// The read at connect, `at_connect` (given up on after the limit it
+    /// is given; its action says the overview, or that it is unknown), and
+    /// the reread while connected, `reread` (its action, if one is to be
+    /// sent).
+    pub fn new(
+        at_connect: fn(Duration, Client) -> BoxFuture<'static, Action>,
+        reread: fn(Client) -> BoxFuture<'static, Option<Action>>,
+    ) -> Self {
+        Self { at_connect, reread }
+    }
+}
+
+/// The plugins' reads: the plugins and their tools at each connect, as one
+/// action, which ones list the plugins, and their reread while connected.
+#[derive(Clone, Copy)]
+#[expect(
+    dead_code,
+    reason = "the link reads its reads from the hook's commit on"
+)]
+pub struct PluginsReads {
+    at_connect: fn(Duration, Client) -> BoxFuture<'static, Action>,
+    lists: fn(&Action) -> bool,
+    reread: fn(Client, bool, Vec<String>) -> BoxFuture<'static, tools::Reread>,
+}
+
+impl PluginsReads {
+    /// The read at connect, `at_connect` (given up on after the limit it is
+    /// given); whether an action lists the plugins, `lists` (they are known
+    /// from then on); and the reread while connected, `reread` (of every
+    /// plugin while they are not known, else of the plugins named).
+    pub fn new(
+        at_connect: fn(Duration, Client) -> BoxFuture<'static, Action>,
+        lists: fn(&Action) -> bool,
+        reread: fn(Client, bool, Vec<String>) -> BoxFuture<'static, tools::Reread>,
+    ) -> Self {
+        Self {
+            at_connect,
+            lists,
+            reread,
+        }
+    }
+}
+
+/// What a link reads of its daemon besides what its connect needs, each
+/// slot filled by the feature whose reads they are: at each connect all at
+/// once, each given up on after [`LIMITS_READ_TIMEOUT`], and again while
+/// connected. An empty slot reads nothing and sends nothing.
+#[derive(Clone, Copy, Default)]
+pub struct ConnectReads {
+    plugins: Option<PluginsReads>,
+    secrets: Option<OverviewReads>,
+    sign_ins: Option<OverviewReads>,
+    programs: Option<OverviewReads>,
+}
+
+impl ConnectReads {
+    /// These reads, with the plugins' `reads`.
+    #[must_use]
+    pub fn with_plugins(mut self, reads: PluginsReads) -> Self {
+        self.plugins = Some(reads);
+        self
+    }
+
+    /// These reads, with `reads` for `overview`.
+    #[must_use]
+    pub fn with_overview(mut self, overview: Known, reads: OverviewReads) -> Self {
+        let slot = match overview {
+            Known::Secrets => &mut self.secrets,
+            Known::SignIns => &mut self.sign_ins,
+            Known::Programs => &mut self.programs,
+        };
+        *slot = Some(reads);
+        self
+    }
+
+    /// Whether no slot is filled.
+    pub fn is_empty(&self) -> bool {
+        self.plugins.is_none()
+            && self.secrets.is_none()
+            && self.sign_ins.is_none()
+            && self.programs.is_none()
+    }
+}
+
+/// The slots filled, by name.
+impl fmt::Debug for ConnectReads {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let filled = [
+            ("plugins", self.plugins.is_some()),
+            ("secrets", self.secrets.is_some()),
+            ("sign-ins", self.sign_ins.is_some()),
+            ("programs", self.programs.is_some()),
+        ];
+        f.debug_list()
+            .entries(filled.iter().filter(|(_, is)| *is).map(|(name, _)| name))
+            .finish()
+    }
 }
 
 /// Where the daemon runs: on the runtime the link goes to, this computer or
@@ -291,7 +407,21 @@ impl LinkConfig {
             limits_interval: LIMITS_READ_EVERY,
             events_silence: EVENTS_SILENCE,
             still_starting: STILL_STARTING,
+            reads: ConnectReads::default(),
         }
+    }
+
+    /// This config, its link reading `reads` besides what its connect
+    /// needs.
+    #[must_use]
+    pub fn with_reads(mut self, reads: ConnectReads) -> Self {
+        self.reads = reads;
+        self
+    }
+
+    /// Whether the link reads nothing besides what its connect needs.
+    pub fn reads_nothing_more(&self) -> bool {
+        self.reads.is_empty()
     }
 
     /// The home of a daemon on this computer.

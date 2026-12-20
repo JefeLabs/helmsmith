@@ -115,7 +115,7 @@ use helmsmith_runtime_ssh::{parse_address, BundleRoots, InstallKind, Remote};
 use crate::app_state::{AppStateStore, APP_STATE_FILE_NAME};
 use crate::engine::{Engine, OcclusionGuard, OverlayLayer};
 use crate::layout_store::TITLE_BAR_HEIGHT_REMS;
-use crate::link::LinkError;
+use crate::link::{ConnectReads, LinkError};
 use crate::persistence::PersistenceWorker;
 use crate::registry::{Registry, ShellParts};
 use crate::remote_runner::RemoteRunner;
@@ -165,6 +165,9 @@ pub struct Features {
     pub start_page: MakeStartPage,
     /// The Workspace card the root gives each shell it builds.
     pub workspace_card: MakeWorkspaceCard,
+    /// What each feature's link reads besides what the connect needs, given
+    /// to a shell's link whose config has none.
+    pub connect_reads: fn() -> ConnectReads,
 }
 
 impl Features {
@@ -180,6 +183,7 @@ impl Features {
         start_page_init: |_| {},
         start_page: |_, _| panic!("a root was made with no start page"),
         workspace_card: |_, _, _, _, _| panic!("a root was made with no Workspace card"),
+        connect_reads: ConnectReads::default,
     };
 }
 

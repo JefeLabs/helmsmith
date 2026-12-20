@@ -268,7 +268,8 @@ pub fn linked_shells(app_home: &Path, link_remote: Arc<ScriptedRemote>) -> Shell
                         link_remote.clone(),
                         runtime_in_sentence(runtime),
                         DaemonVersion::this_build().version,
-                    );
+                    )
+                    .with_reads(helmsmith_desktop_app::connect_reads());
                     link.backoff_min = Duration::from_millis(10);
                     link.backoff_max = Duration::from_millis(50);
                     link

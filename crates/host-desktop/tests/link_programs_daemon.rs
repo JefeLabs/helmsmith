@@ -37,7 +37,8 @@ fn config(home: &TestHome) -> LinkConfig {
         home.path().to_owned(),
         daemon_bin().to_owned(),
         env!("CARGO_PKG_VERSION").to_owned(),
-    );
+    )
+    .with_reads(helmsmith_desktop_app::connect_reads());
     // No key of the shell that runs the tests reaches the daemon.
     *config
         .spawn_mut()

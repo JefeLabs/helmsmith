@@ -801,7 +801,8 @@ fn the_link_error_is_polled_only_while_disconnected(cx: &mut TestAppContext) {
         home.path().join("home"),
         missing,
         helmsmith_protocol::VERSION.to_owned(),
-    );
+    )
+    .with_reads(helmsmith_desktop_app::connect_reads());
     // One failed start, then a long wait: the test never sees a retry.
     link.backoff_min = Duration::from_secs(3600);
     link.backoff_max = Duration::from_secs(3600);

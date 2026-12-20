@@ -32,7 +32,8 @@ fn config_with_bin(home: &TestHome, bin: &std::path::Path) -> LinkConfig {
         home.path().to_owned(),
         bin.to_owned(),
         env!("CARGO_PKG_VERSION").to_owned(),
-    );
+    )
+    .with_reads(helmsmith_desktop_app::connect_reads());
     *config
         .spawn_mut()
         .unwrap_or_else(|| panic!("a local link spawns its daemon")) = SpawnOptions {

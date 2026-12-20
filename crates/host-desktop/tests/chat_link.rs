@@ -83,7 +83,8 @@ fn config(home: &TestHome, extra: &[(&str, PathBuf)]) -> LinkConfig {
         home.path().to_owned(),
         daemon_bin().to_owned(),
         env!("CARGO_PKG_VERSION").to_owned(),
-    );
+    )
+    .with_reads(helmsmith_desktop_app::connect_reads());
     let Some(spawn) = config.spawn_mut() else {
         panic!("a local link has no spawn options");
     };

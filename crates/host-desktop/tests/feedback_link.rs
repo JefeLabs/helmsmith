@@ -72,7 +72,8 @@ fn config(home: &TestHome, commands: &Path) -> LinkConfig {
         home.path().to_owned(),
         daemon_bin().to_owned(),
         env!("CARGO_PKG_VERSION").to_owned(),
-    );
+    )
+    .with_reads(helmsmith_desktop_app::connect_reads());
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs = vec![commands.to_owned()];
     dirs.extend(std::env::split_paths(&path));

@@ -304,7 +304,8 @@ fn quit_leaves_the_daemon_running(cx: &mut TestAppContext) {
         home.path().to_owned(),
         common::daemon_bin().to_owned(),
         env!("CARGO_PKG_VERSION").to_owned(),
-    );
+    )
+    .with_reads(helmsmith_desktop_app::connect_reads());
     // No key of the shell that runs the tests reaches the daemon.
     *link.spawn_mut().unwrap() = common::without_shell_keys(&SpawnOptions {
         args: vec!["--claude-bin".into(), common::fake_claude().into()],

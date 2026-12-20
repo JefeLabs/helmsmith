@@ -75,7 +75,8 @@ async fn the_link_logs_no_token_no_fingerprint_and_no_lockfile() {
     let reconnecting = Action::ConnectionChanged(Connection::Reconnecting);
     let link_on = |https| {
         let remote = Arc::new(SshRemote::new(fake.config(https)));
-        let mut cfg = LinkConfig::remote(remote, "build box".into(), VERSION.into());
+        let mut cfg = LinkConfig::remote(remote, "build box".into(), VERSION.into())
+            .with_reads(helmsmith_desktop_app::connect_reads());
         cfg.backoff_min = Duration::from_millis(50);
         cfg.backoff_max = Duration::from_millis(200);
         cfg

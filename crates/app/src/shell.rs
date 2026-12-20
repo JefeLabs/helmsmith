@@ -541,6 +541,11 @@ impl Shell {
             Features::NONE
         });
         let link = link.and_then(|cfg| {
+            let cfg = if cfg.reads_nothing_more() {
+                cfg.with_reads((features.connect_reads)())
+            } else {
+                cfg
+            };
             DaemonLink::start(cfg)
                 .inspect_err(|err| tracing::warn!(kind = ?err.kind(), "cannot start daemon link"))
                 .ok()

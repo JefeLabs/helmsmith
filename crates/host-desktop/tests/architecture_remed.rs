@@ -622,6 +622,7 @@ fn slow_link_config(delay: Duration, stopped: Arc<AtomicBool>) -> LinkConfig {
         "slow box".into(),
         helmsmith_protocol::VERSION.to_owned(),
     )
+    .with_reads(helmsmith_desktop_app::connect_reads())
 }
 
 #[gpui_kit::test]
