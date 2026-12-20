@@ -4017,6 +4017,7 @@ dependencies = [
  "helmsmith-center-host",
  "helmsmith-client",
  "helmsmith-desktop-model",
+ "helmsmith-feedback-model",
  "helmsmith-intents-model",
  "helmsmith-isolation-model",
  "helmsmith-limits-model",
@@ -4174,6 +4175,21 @@ dependencies = [
  "tracing",
  "unicode-segmentation",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "helmsmith-feedback-model"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-capture",
+ "helmsmith-client",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+ "image",
+ "serde",
+ "serde_json",
+ "tracing",
  "uuid",
 ]
 

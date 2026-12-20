@@ -566,13 +566,13 @@ impl DraftStore {
     /// Atomic: the old `draft.json` stays readable when this fails.
     pub fn save(&self, draft: &Draft) -> io::Result<()> {
         let (dir, json) = self.prepare_save(draft)?;
-        crate::atomic_file::write_private(&dir, DRAFT_FILE, &json)
+        helmsmith_desktop_model::atomic_file::write_private(&dir, DRAFT_FILE, &json)
     }
 
     /// Atomic. A name that is not a plain file name is refused.
     pub fn write_file(&self, stored_name: &str, bytes: &[u8]) -> io::Result<()> {
         let dir = self.prepare_write_file(stored_name)?;
-        crate::atomic_file::write_private(&dir, stored_name, bytes)
+        helmsmith_desktop_model::atomic_file::write_private(&dir, stored_name, bytes)
     }
 
     /// Removes the file and its annotated and thumbnail files; errors are
@@ -625,7 +625,7 @@ impl DraftStore {
     /// Atomic, like [`DraftStore::save`].
     pub fn write_submission(&self, bytes: &[u8]) -> io::Result<()> {
         let dir = self.writable_dir()?;
-        crate::atomic_file::write_private(&dir, SUBMISSION_FILE, bytes)
+        helmsmith_desktop_model::atomic_file::write_private(&dir, SUBMISSION_FILE, bytes)
     }
 
     /// Removes `submission.json`; a missing one is not an error.

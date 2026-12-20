@@ -3,11 +3,7 @@
 //! no GPUI, no screen), plus the [`state::Feedback`] entity that holds the
 //! draft, runs the capture and keeps the pending submission. No views here.
 
-pub mod annotation;
-pub mod draft;
-pub mod files;
-pub mod render;
+pub use helmsmith_feedback_model::{annotation, draft, files, render, submit_vm, text};
+
 pub mod state;
-pub mod submit_vm;
-pub mod text;
 mod work;

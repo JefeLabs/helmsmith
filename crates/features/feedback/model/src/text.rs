@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-pub use crate::desktop_model::words::LINK_STOPPED_TEXT;
+pub use helmsmith_desktop_model::words::LINK_STOPPED_TEXT;
 
 /// How long the Feedback button is held to capture.
 pub const HOLD: Duration = Duration::from_secs(3);
