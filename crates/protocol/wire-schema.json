@@ -1,5 +1,5 @@
 {
-  "protocol": 24,
+  "protocol": 25,
   "routes": [
     {
       "method": "POST",
@@ -124,6 +124,38 @@
     {
       "method": "POST",
       "path": "/v1/feedback/{submission_id}/retry"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/flows"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/flows/fetch"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/flows/fetch"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/flows/fetch"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/flows/fetch"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/flows/{id}"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/flows/{id}"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/flows/{id}"
     },
     {
       "method": "GET",
@@ -5370,6 +5402,21 @@
         "version"
       ],
       "title": "DaemonInfo",
+      "type": "object"
+    },
+    "DeleteFlowRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`DELETE /v1/flows/{id}`: the revision it was read at.",
+      "properties": {
+        "base_revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "base_revision"
+      ],
+      "title": "DeleteFlowRequest",
       "type": "object"
     },
     "DeliverAnswer": {
@@ -14540,6 +14587,319 @@
       "title": "FeedbackTargets",
       "type": "object"
     },
+    "FlowErrorBody": {
+      "$defs": {
+        "FlowProblem": {
+          "description": "The first problem found in a flow: its place (`flows[0].nodes[1]`) and\nits sentence.",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "message"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A flows route's refusal: the daemon's `{ \"error\", \"message\" }`, and for\n`invalid_flow` the problem itself. An older client reads it as the\ndaemon's other error bodies.",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FlowProblem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "error",
+        "message"
+      ],
+      "title": "FlowErrorBody",
+      "type": "object"
+    },
+    "FlowList": {
+      "$defs": {
+        "FlowPlace": {
+          "description": "Where a flow's shown version was read from.",
+          "oneOf": [
+            {
+              "const": "main",
+              "description": "META's default branch, as this computer has it.",
+              "type": "string"
+            },
+            {
+              "const": "main_fetched",
+              "description": "`origin`'s default branch, fetched, a fast-forward of the local one.",
+              "type": "string"
+            },
+            {
+              "const": "branch",
+              "description": "The flow's own branch `flows/<id>`, not merged yet.",
+              "type": "string"
+            },
+            {
+              "const": "runtime",
+              "description": "The runtime's own folder, outside any repository.",
+              "type": "string"
+            }
+          ]
+        },
+        "FlowSummary": {
+          "description": "One flow in the list.",
+          "properties": {
+            "branch": {
+              "description": "`flows/<id>` while the flow is shown from its own branch.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "deleted": {
+              "description": "Its branch removes it, and that is not merged yet.",
+              "type": "boolean"
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "not_run": {
+              "description": "How many reasons it has not to run on this runtime.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "problem": {
+              "description": "The first problem's sentence, when it is not valid.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "read_only": {
+              "description": "This build does not understand part of it, so it is shown and never\nchanged.",
+              "type": "boolean"
+            },
+            "revision": {
+              "description": "The commit the flow was read from, or `runtime:` and a digest of a\nfile in the runtime's folder.",
+              "type": "string"
+            },
+            "valid": {
+              "type": "boolean"
+            },
+            "where": {
+              "$ref": "#/$defs/FlowPlace"
+            }
+          },
+          "required": [
+            "id",
+            "where",
+            "revision",
+            "valid",
+            "not_run",
+            "deleted",
+            "read_only"
+          ],
+          "type": "object"
+        },
+        "FlowsKept": {
+          "description": "Where new flows are kept on this runtime.",
+          "oneOf": [
+            {
+              "const": "meta",
+              "description": "In META's `flows/` folder.",
+              "type": "string"
+            },
+            {
+              "const": "runtime",
+              "description": "In the runtime's own folder: there is no META.",
+              "type": "string"
+            }
+          ]
+        },
+        "UnreadableFlow": {
+          "description": "A file or branch that could not be read as a flow, and why.",
+          "properties": {
+            "file": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "file",
+            "reason"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`GET /v1/flows`: the flows, by id, at most 200 of them.",
+      "properties": {
+        "flows": {
+          "items": {
+            "$ref": "#/$defs/FlowSummary"
+          },
+          "type": "array"
+        },
+        "kept": {
+          "$ref": "#/$defs/FlowsKept"
+        },
+        "left_out": {
+          "description": "How many more flows there are than were read.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unreadable": {
+          "items": {
+            "$ref": "#/$defs/UnreadableFlow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "flows",
+        "left_out",
+        "unreadable",
+        "kept"
+      ],
+      "title": "FlowList",
+      "type": "object"
+    },
+    "FlowRecord": {
+      "$defs": {
+        "FlowNotRun": {
+          "description": "One reason a flow will not run on this runtime: its id\n(`agent-program-missing`, …), the step it belongs to (none for the flow\nitself) and its sentence.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "step": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "message"
+          ],
+          "type": "object"
+        },
+        "FlowPlace": {
+          "description": "Where a flow's shown version was read from.",
+          "oneOf": [
+            {
+              "const": "main",
+              "description": "META's default branch, as this computer has it.",
+              "type": "string"
+            },
+            {
+              "const": "main_fetched",
+              "description": "`origin`'s default branch, fetched, a fast-forward of the local one.",
+              "type": "string"
+            },
+            {
+              "const": "branch",
+              "description": "The flow's own branch `flows/<id>`, not merged yet.",
+              "type": "string"
+            },
+            {
+              "const": "runtime",
+              "description": "The runtime's own folder, outside any repository.",
+              "type": "string"
+            }
+          ]
+        },
+        "FlowProblem": {
+          "description": "The first problem found in a flow: its place (`flows[0].nodes[1]`) and\nits sentence.",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "message"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`GET /v1/flows/{id}`: one flow, as its file holds it.",
+      "properties": {
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "flow": true,
+        "not_run": {
+          "items": {
+            "$ref": "#/$defs/FlowNotRun"
+          },
+          "type": "array"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FlowProblem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "read_only": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "where": {
+          "$ref": "#/$defs/FlowPlace"
+        }
+      },
+      "required": [
+        "flow",
+        "where",
+        "revision",
+        "not_run",
+        "read_only"
+      ],
+      "title": "FlowRecord",
+      "type": "object"
+    },
     "FolderEntry": {
       "$defs": {
         "EntryKind": {
@@ -22951,6 +23311,29 @@
         "provider"
       ],
       "title": "SandboxStatus",
+      "type": "object"
+    },
+    "SaveFlowRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`PUT /v1/flows/{id}`: the flow, the revision it was read at (`null` for a\nnew flow), and whether a saved version that is not a valid flow may be\nreplaced, as a person confirmed.",
+      "properties": {
+        "base_revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "flow": true,
+        "replace": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "flow"
+      ],
+      "title": "SaveFlowRequest",
       "type": "object"
     },
     "SecretRoute": {

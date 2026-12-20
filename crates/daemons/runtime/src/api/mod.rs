@@ -121,6 +121,7 @@ pub(super) fn routes(state: &AppState, allow_identify: bool) -> Router {
         .merge(secrets::routes(SecretRoutes::from_ref(state)))
         .merge(sign_ins::routes(SignInRoutes::from_ref(state)))
         .merge(monitors::routes(MonitorRoutes::from_ref(state)))
+        .merge(flows::routes(FlowRoutes::from_ref(state)))
         .merge(operations::routes(OperationRoutes::from_ref(state)))
         .fallback(not_found)
         .layer(middleware::from_fn(map_method_not_allowed))
@@ -191,6 +192,15 @@ impl FromRef<AppState> for SignInRoutes {
         Self {
             sign_ins: s.sign_ins.clone(),
             sessions: Arc::new(AgentServiceSessions(s.service.clone())),
+            tasks: s.tasks.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for FlowRoutes {
+    fn from_ref(s: &AppState) -> Self {
+        Self {
+            flows: s.flows.clone(),
             tasks: s.tasks.clone(),
         }
     }
@@ -408,6 +418,7 @@ mod events;
 mod gathered;
 use helmsmith_agents_service::routes::{agent_files, agents};
 use helmsmith_feedback_service::routes::feedback;
+use helmsmith_flows_service::routes::flows::{self, FlowRoutes};
 use helmsmith_intents_service::routes::intents;
 use helmsmith_isolation_service::routes::{container_image, sandbox_records};
 pub(crate) use helmsmith_kernel::http;

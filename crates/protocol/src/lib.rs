@@ -80,7 +80,11 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 24: an agent's `working_copies`, `work_session_id` and `has_set`; an
 /// intent's `more_repo_ids`; `GET /v1/agents/{id}/changes` answers each
 /// working copy.
-pub const PROTOCOL: u32 = 24;
+/// 25: flows kept by the daemon: GET /v1/flows, POST /v1/flows/fetch, GET,
+/// PUT (with `replace`) and DELETE /v1/flows/{id}, POST
+/// /v1/flows/{id}/pull-request, a refusal's problem (FlowErrorBody), and the
+/// event flows_changed.
+pub const PROTOCOL: u32 = 25;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 

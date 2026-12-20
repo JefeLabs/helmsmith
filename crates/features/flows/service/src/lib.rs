@@ -15,6 +15,11 @@ mod plumbing;
 mod runtime_folder;
 mod save;
 
+/// The flows' routes.
+pub mod routes {
+    pub mod flows;
+}
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};

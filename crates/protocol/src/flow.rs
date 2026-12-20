@@ -107,3 +107,36 @@ pub struct FlowRecord {
     pub not_run: Vec<FlowNotRun>,
     pub read_only: bool,
 }
+
+/// `PUT /v1/flows/{id}`: the flow, the revision it was read at (`null` for a
+/// new flow), and whether a saved version that is not a valid flow may be
+/// replaced, as a person confirmed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SaveFlowRequest {
+    pub flow: serde_json::Value,
+    pub base_revision: Option<String>,
+    #[serde(default)]
+    pub replace: bool,
+}
+
+/// `DELETE /v1/flows/{id}`: the revision it was read at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct DeleteFlowRequest {
+    pub base_revision: String,
+}
+
+/// A flows route's refusal: the daemon's `{ "error", "message" }`, and for
+/// `invalid_flow` the problem itself. An older client reads it as the
+/// daemon's other error bodies.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FlowErrorBody {
+    pub error: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<FlowProblem>,
+}

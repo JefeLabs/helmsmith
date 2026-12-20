@@ -3,9 +3,11 @@
 //! printed, nor a path.
 
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
 use helmsmith_kernel::git::exit_status_text;
 use helmsmith_kernel::store::StoreError;
-use helmsmith_protocol::flow::FlowProblem;
+use helmsmith_protocol::flow::{FlowErrorBody, FlowProblem};
 
 /// The id rule's sentence.
 pub const ID_SENTENCE: &str = "A flow's id is lowercase letters, digits and hyphens, at most 63.";
@@ -166,5 +168,26 @@ impl FlowsError {
     /// `None` when it never started, was stopped or did not finish.
     pub(crate) fn git(step: &'static str, status: Option<i32>) -> FlowsError {
         FlowsError::Git { step, status }
+    }
+}
+
+/// The refusal's status and `FlowErrorBody`; a failure of the daemon's own
+/// (500) is logged at `ERROR` as `request failed: ` and its fixed sentence,
+/// with nothing git or the system printed.
+impl IntoResponse for FlowsError {
+    fn into_response(self) -> Response {
+        let status = self.status();
+        if status == StatusCode::INTERNAL_SERVER_ERROR {
+            tracing::error!("request failed: {self}");
+        }
+        let body = FlowErrorBody {
+            error: self.code().to_owned(),
+            message: self.to_string(),
+            problem: match self {
+                FlowsError::InvalidFlow(problem) => Some(problem),
+                _ => None,
+            },
+        };
+        (status, Json(body)).into_response()
     }
 }

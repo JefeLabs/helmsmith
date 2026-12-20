@@ -383,9 +383,9 @@
     "instance_id": "instance-golden",
     "latest_seq": 13,
     "pid": 4242,
-    "protocol": 24,
+    "protocol": 25,
     "running_agents": 1,
-    "schema_hash": "9e907b8f7eb078d0",
+    "schema_hash": "271d1e2d4e348846",
     "version": "0.1.0",
     "ws_clients": 0
   },
