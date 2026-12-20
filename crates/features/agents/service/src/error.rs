@@ -409,14 +409,16 @@ mod tests {
     /// Each `request failed: ` line of `lines`, from that text on, so that
     /// the module that logs it does not count. Every one is kept whatever
     /// its level, so what it says is compared; and each must be logged at
-    /// `ERROR`, so a line at another level fails here.
+    /// `ERROR`, so a line at another level fails here. The level is the
+    /// layout's word after the timestamp, so a target or a message that says
+    /// `ERROR` does not pass for it.
     fn request_failed_lines(lines: &[String]) -> Vec<String> {
         lines
             .iter()
             .filter_map(|line| line.split_once("request failed: "))
             .map(|(before, logged)| {
                 assert!(
-                    before.contains("ERROR"),
+                    before.split_whitespace().nth(1) == Some("ERROR"),
                     "a `request failed: ` line is logged at another level than ERROR"
                 );
                 logged.to_owned()
@@ -429,6 +431,15 @@ mod tests {
     fn a_request_failed_line_at_another_level_fails_the_pins() {
         let warned = "2026-01-01T00:00:00.000000Z  WARN helmsmith_agents_service::error: \
                       request failed: git: no directory at /path/to/a"
+            .to_owned();
+        request_failed_lines(&[warned]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a `request failed: ` line is logged at another level than ERROR")]
+    fn a_warning_whose_target_or_message_says_error_fails_the_pins() {
+        let warned = "2026-01-01T00:00:00.000000Z  WARN helmsmith_agents_service::error: \
+                      ERROR request failed: git: no directory at /path/to/a"
             .to_owned();
         request_failed_lines(&[warned]);
     }
