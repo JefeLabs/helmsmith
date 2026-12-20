@@ -7,11 +7,11 @@ const FILES: &[&str] = &[
     "crates/client/src/api/hosts.rs",
     "crates/clients/desktop/model/src/words.rs",
     "crates/features/repositories/model/src/hosts_vm.rs",
-    "crates/app/src/link/hosts.rs",
+    "crates/features/repositories/desktop/src/link/hosts.rs",
     "crates/features/repositories/model/src/pull_request_vm.rs",
-    "crates/app/src/views/hosts_watch.rs",
-    "crates/app/src/views/pull_request_form.rs",
-    "crates/app/src/views/record_clone.rs",
+    "crates/features/repositories/desktop/src/views/hosts_watch.rs",
+    "crates/features/repositories/desktop/src/views/pull_request_form.rs",
+    "crates/features/repositories/desktop/src/views/record_clone.rs",
 ];
 
 #[test]

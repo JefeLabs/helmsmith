@@ -4031,6 +4031,7 @@ dependencies = [
  "helmsmith-programs-desktop",
  "helmsmith-programs-model",
  "helmsmith-protocol",
+ "helmsmith-repositories-desktop",
  "helmsmith-repositories-model",
  "helmsmith-runtime-ssh",
  "helmsmith-secrets-desktop",
@@ -4548,6 +4549,23 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "helmsmith-repositories-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "helmsmith-repositories-model",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

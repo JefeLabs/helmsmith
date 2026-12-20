@@ -11,7 +11,10 @@ fn the_features_commands_use_only_the_link_s_runner() {
         ("agents", include_str!("agents.rs")),
         ("chat", include_str!("chat.rs")),
         ("feedback", include_str!("feedback.rs")),
-        ("hosts", include_str!("hosts.rs")),
+        (
+            "hosts",
+            include_str!("../../../features/repositories/desktop/src/link/hosts.rs"),
+        ),
         ("intents", include_str!("intents.rs")),
         ("monitors", include_str!("monitors.rs")),
         ("operations", include_str!("operations.rs")),

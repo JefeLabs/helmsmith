@@ -35,6 +35,7 @@ helmsmith-plugins-desktop.workspace = true
 helmsmith-programs-model.workspace = true
 helmsmith-programs-desktop.workspace = true
 helmsmith-repositories-model.workspace = true
+helmsmith-repositories-desktop.workspace = true
 helmsmith-runtime-ssh.workspace = true
 helmsmith-secrets-model.workspace = true
 helmsmith-secrets-desktop.workspace = true

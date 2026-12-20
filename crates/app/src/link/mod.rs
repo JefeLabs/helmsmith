@@ -7,7 +7,7 @@ pub mod agent_tools;
 pub mod agents;
 pub mod chat;
 pub mod feedback;
-pub mod hosts;
+pub use helmsmith_repositories_desktop::link::hosts;
 pub mod intents;
 pub mod monitors;
 pub mod operations;
