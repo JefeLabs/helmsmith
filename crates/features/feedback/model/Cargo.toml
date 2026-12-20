@@ -13,8 +13,6 @@ helmsmith-desktop-model.workspace = true
 helmsmith-protocol.workspace = true
 # A submission's files and the client's refusals.
 helmsmith-client.workspace = true
-# The screenshot the annotated PNG is drawn over.
-helmsmith-capture.workspace = true
 # The annotated screenshot is drawn and encoded, and pictures decoded.
 image.workspace = true
 # The draft on disk (`draft.json`).

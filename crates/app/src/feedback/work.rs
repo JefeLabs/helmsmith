@@ -12,7 +12,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 use gpui_kit::RenderImage;
-use helmsmith_capture::{checked, CaptureError, Capturer, WindowTarget, WRONG_SIZE_CAPTURE};
+use helmsmith_capture::{
+    checked, CaptureError, Capturer, Screenshot, WindowTarget, WRONG_SIZE_CAPTURE,
+};
 use image::RgbaImage;
 
 use super::annotation::Annotation;
@@ -21,11 +23,23 @@ use super::draft::{
     Loaded, SUBMISSION_FILE,
 };
 use super::files::{admit, Refusal, Usage};
-use super::render::{annotate, decode, encode_png, image_from_screenshot, thumbnail};
+use super::render::{annotate, decode, encode_png, thumbnail};
 use super::text::{
     capture_failed_text, draw_failed_text, save_failed_text, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES,
     PERMISSION_TEXT, UNSUPPORTED_TEXT, WINDOW_NOT_FOUND_TEXT,
 };
+
+/// The screenshot as an image; `None` when the buffer's length is not
+/// exactly width x height x 4.
+pub(super) fn image_from_screenshot(shot: Screenshot) -> Option<RgbaImage> {
+    let expected = (shot.width as usize)
+        .checked_mul(shot.height as usize)?
+        .checked_mul(4)?;
+    if shot.rgba.len() != expected {
+        return None;
+    }
+    RgbaImage::from_raw(shot.width, shot.height, shot.rgba)
+}
 
 /// The sentence for a draft write or delete the disk refused.
 pub(super) fn io_text(error: &io::Error) -> String {
@@ -439,7 +453,9 @@ pub(super) fn copy_in(
 mod tests {
     use std::sync::atomic::AtomicBool;
 
-    use super::{undone, Files};
+    use helmsmith_capture::{test_pattern, Screenshot};
+
+    use super::{image_from_screenshot, undone, Files};
     use crate::feedback::draft::DraftStore;
 
     /// A job cancelled while it wrote deletes what it wrote; one that was
@@ -467,5 +483,23 @@ mod tests {
             }
             assert!(files.read(&kept, 10).is_ok(), "only what the job wrote");
         }
+    }
+
+    #[test]
+    fn a_screenshot_with_a_short_buffer_is_none() {
+        let short = Screenshot {
+            width: 4,
+            height: 4,
+            rgba: vec![0; 60],
+        };
+        assert!(image_from_screenshot(short).is_none());
+        let long = Screenshot {
+            width: 4,
+            height: 4,
+            rgba: vec![0; 68],
+        };
+        assert!(image_from_screenshot(long).is_none());
+        let ok = image_from_screenshot(test_pattern(8, 4)).unwrap();
+        assert_eq!(ok.dimensions(), (8, 4));
     }
 }

@@ -1,11 +1,9 @@
-use helmsmith_capture::{test_pattern, Screenshot};
 use helmsmith_feedback_model::annotation::{
     add_box, big_enough, clean_comment, Annotation, BoxError, FracRect,
 };
 use helmsmith_feedback_model::files::{admit, kind_from_name, sniff, FileKind, Refusal, Usage};
 use helmsmith_feedback_model::render::{
-    annotate, decode, encode_png, image_from_screenshot, stroke_unit, thumbnail, BADGE_TEXT_RGB,
-    BOX_RGB,
+    annotate, decode, encode_png, stroke_unit, thumbnail, BADGE_TEXT_RGB, BOX_RGB,
 };
 use helmsmith_feedback_model::text::*;
 
@@ -255,24 +253,6 @@ fn a_picture_too_big_to_draw_is_refused_before_it_is_decoded() {
     // A real picture of a real size still decodes.
     let bytes = encode_png(&white(64, 48)).unwrap();
     assert_eq!(decode(&bytes).unwrap().dimensions(), (64, 48));
-}
-
-#[test]
-fn a_screenshot_with_a_short_buffer_is_none() {
-    let short = Screenshot {
-        width: 4,
-        height: 4,
-        rgba: vec![0; 60],
-    };
-    assert!(image_from_screenshot(short).is_none());
-    let long = Screenshot {
-        width: 4,
-        height: 4,
-        rgba: vec![0; 68],
-    };
-    assert!(image_from_screenshot(long).is_none());
-    let ok = image_from_screenshot(test_pattern(8, 4)).unwrap();
-    assert_eq!(ok.dimensions(), (8, 4));
 }
 
 #[test]

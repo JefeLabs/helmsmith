@@ -3,7 +3,6 @@
 
 use std::io::Cursor;
 
-use helmsmith_capture::Screenshot;
 use image::error::{LimitError, LimitErrorKind};
 use image::imageops::{self, FilterType};
 use image::{
@@ -170,15 +169,4 @@ pub fn decode(bytes: &[u8]) -> Result<RgbaImage, ImageError> {
         )));
     }
     Ok(DynamicImage::from_decoder(decoder)?.into_rgba8())
-}
-
-/// `None` when the buffer's length is not exactly width x height x 4.
-pub fn image_from_screenshot(shot: Screenshot) -> Option<RgbaImage> {
-    let expected = (shot.width as usize)
-        .checked_mul(shot.height as usize)?
-        .checked_mul(4)?;
-    if shot.rgba.len() != expected {
-        return None;
-    }
-    RgbaImage::from_raw(shot.width, shot.height, shot.rgba)
 }

@@ -4243,7 +4243,6 @@ dependencies = [
 name = "helmsmith-feedback-model"
 version = "0.1.0"
 dependencies = [
- "helmsmith-capture",
  "helmsmith-client",
  "helmsmith-desktop-model",
  "helmsmith-protocol",
