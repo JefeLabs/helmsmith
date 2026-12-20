@@ -7,6 +7,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use helmsmith_kernel::git::exit_status_text;
 use helmsmith_kernel::store::StoreError;
+use helmsmith_protocol::feedback::FeedbackFailure;
 use helmsmith_protocol::flow::{FlowErrorBody, FlowProblem};
 
 /// The id rule's sentence.
@@ -81,6 +82,31 @@ pub enum FlowsError {
     NotOnABranch,
     #[error("Flows are not available on this runtime.")]
     Unavailable,
+    /// META's `origin` is not on github.com: feedback's sentence.
+    #[error("the repository's origin is not a GitHub repository")]
+    NoGithubRemote,
+    /// `gh` is not ready: one of feedback's sentences for it.
+    #[error("{0}")]
+    GhNotReady(String),
+    /// A repository that is (or may be) public, without the person's
+    /// confirmation.
+    #[error("{0}")]
+    PublicNotAcknowledged(&'static str),
+    /// The branch holds more than the flow, so it is not pushed.
+    #[error("The branch flows/{0} changes more than this flow, so it is not pushed.")]
+    OutOfScope(String),
+    /// The branch is past the commits read, so it is not pushed.
+    #[error(
+        "The branch flows/{0} has reached its commit limit of 200 commits, so it is not pushed."
+    )]
+    PushAtCommitLimit(String),
+    /// A push would publish META's default branch's own commits, or nothing
+    /// is known of `origin`.
+    #[error("{0}")]
+    Unpublished(&'static str),
+    /// A push or a `gh` step failed: its own code and sentence.
+    #[error("{}", .0.message)]
+    Step(FeedbackFailure),
     #[error("git could not {step} ({})", exit_status_text(.status))]
     Git {
         step: &'static str,
@@ -96,6 +122,19 @@ pub enum FlowsError {
     #[error("internal error")]
     Panicked,
 }
+
+/// `public_not_acknowledged`'s sentence for a public repository.
+pub const PUBLIC_SENTENCE: &str = "This repository is public. The flow will be visible to anyone. Confirm that before opening the pull request.";
+/// The same, for a repository `gh` could not tell the visibility of.
+pub const MAYBE_PUBLIC_SENTENCE: &str = "This repository may be public. The flow will be visible to anyone. Confirm that before opening the pull request.";
+/// `unpushed_commits`' sentence when META's default branch has commits
+/// `origin` has not got.
+pub const UNPUSHED_SENTENCE: &str = "META's default branch has commits that are not on origin. Push them first, so they are not published with this flow.";
+/// The same, when nothing of `origin` is known.
+pub const NEVER_FETCHED_SENTENCE: &str = "META has never been fetched from origin, so it is not known what is already published. Fetch first.";
+/// What a pull request whose branch changed on GitHub answers.
+pub const HEAD_MOVED_SENTENCE: &str =
+    "The branch flows/{id} changed on GitHub since it was pushed. Look at its pull request there.";
 
 /// `no_remote`'s sentence for META.
 pub const NO_ORIGIN: &str = "META has no remote named origin.";
@@ -131,6 +170,13 @@ impl FlowsError {
             FlowsError::FetchFailed(_) => "fetch_failed",
             FlowsError::NotOnABranch => "not_on_a_branch",
             FlowsError::Unavailable => "flows_unavailable",
+            FlowsError::NoGithubRemote => "no_github_remote",
+            FlowsError::GhNotReady(_) => "gh_not_ready",
+            FlowsError::PublicNotAcknowledged(_) => "public_not_acknowledged",
+            FlowsError::OutOfScope(_) => "flow_branch_out_of_scope",
+            FlowsError::PushAtCommitLimit(_) => "flow_branch_at_commit_limit",
+            FlowsError::Unpublished(_) => "unpushed_commits",
+            FlowsError::Step(failure) => &failure.code,
             FlowsError::Git { .. } => "git_failed",
             FlowsError::Io { .. } | FlowsError::Store(_) | FlowsError::Panicked => "internal",
         }
@@ -154,8 +200,14 @@ impl FlowsError {
             | FlowsError::MadeByNewerHelmsmith
             | FlowsError::ReplaceNeeded
             | FlowsError::NoRemote(_)
-            | FlowsError::NotOnABranch => StatusCode::CONFLICT,
-            FlowsError::FetchFailed(_) => StatusCode::BAD_GATEWAY,
+            | FlowsError::NotOnABranch
+            | FlowsError::NoGithubRemote
+            | FlowsError::GhNotReady(_)
+            | FlowsError::PublicNotAcknowledged(_)
+            | FlowsError::OutOfScope(_)
+            | FlowsError::PushAtCommitLimit(_)
+            | FlowsError::Unpublished(_) => StatusCode::CONFLICT,
+            FlowsError::FetchFailed(_) | FlowsError::Step(_) => StatusCode::BAD_GATEWAY,
             FlowsError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
             FlowsError::Git { .. }
             | FlowsError::Io { .. }

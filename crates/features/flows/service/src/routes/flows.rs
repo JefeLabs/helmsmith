@@ -5,7 +5,10 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use helmsmith_kernel::http::{json_body, ApiBytes, ApiError, ApiPath};
 use helmsmith_kernel::tasks::{DetachedError, TaskScope};
-use helmsmith_protocol::flow::{DeleteFlowRequest, FlowList, FlowRecord, SaveFlowRequest};
+use helmsmith_protocol::flow::{
+    DeleteFlowRequest, FlowList, FlowPullRequest, FlowPullRequestAnswer, FlowRecord,
+    SaveFlowRequest,
+};
 
 use crate::{FlowId, FlowsError, FlowsService};
 
@@ -42,6 +45,7 @@ pub fn routes(state: FlowRoutes) -> Router {
             "/v1/flows/{id}",
             get(get_flow).put(save_flow).delete(delete_flow),
         )
+        .route("/v1/flows/{id}/pull-request", post(open_pull_request))
         .with_state(state)
 }
 
@@ -176,4 +180,28 @@ async fn delete(s: &FlowRoutes, id: &str, body: &axum::body::Bytes) -> Result<St
     })
     .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// A flow's pull request, with an optional body (no body, or `{}`: not
+/// confirmed). Detached, so a client that goes away does not stop a push
+/// or `gh` half-way.
+async fn open_pull_request(
+    State(s): State<FlowRoutes>,
+    ApiPath(id): ApiPath<String>,
+    ApiBytes(body): ApiBytes,
+) -> Result<Json<FlowPullRequestAnswer>, Refused> {
+    let flows = service(&s)?;
+    let id = FlowId::parse(&id)?;
+    let request: FlowPullRequest = if body.is_empty() {
+        FlowPullRequest::default()
+    } else {
+        json_body(&body)?
+    };
+    let url = detached(&s.tasks, async move {
+        flows
+            .open_pull_request(&id, request.public_acknowledged)
+            .await
+    })
+    .await?;
+    Ok(Json(FlowPullRequestAnswer { url }))
 }

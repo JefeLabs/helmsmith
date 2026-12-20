@@ -287,7 +287,7 @@ async fn compare(
 pub(crate) struct IndexDir(PathBuf);
 
 impl IndexDir {
-    fn make(tmp: &Path) -> Result<IndexDir, FlowsError> {
+    pub(crate) fn make(tmp: &Path) -> Result<IndexDir, FlowsError> {
         let io = |source| FlowsError::Io {
             what: "prepare the flow's temporary index",
             source,
@@ -298,11 +298,11 @@ impl IndexDir {
         Ok(IndexDir(dir))
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.0
     }
 
-    async fn remove(self) {
+    pub(crate) async fn remove(self) {
         crate::remove_tmp_folder(&self.0).await;
     }
 }

@@ -158,6 +158,10 @@
       "path": "/v1/flows/{id}"
     },
     {
+      "method": "POST",
+      "path": "/v1/flows/{id}/pull-request"
+    },
+    {
       "method": "GET",
       "path": "/v1/health"
     },
@@ -14820,6 +14824,32 @@
         "kept"
       ],
       "title": "FlowList",
+      "type": "object"
+    },
+    "FlowPullRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`POST /v1/flows/{id}/pull-request`: whether the person confirmed that the\nflow may be visible to anyone. No body, or `{}`, is not confirmed.",
+      "properties": {
+        "public_acknowledged": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "title": "FlowPullRequest",
+      "type": "object"
+    },
+    "FlowPullRequestAnswer": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The flow's pull request: its address.",
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "title": "FlowPullRequestAnswer",
       "type": "object"
     },
     "FlowRecord": {

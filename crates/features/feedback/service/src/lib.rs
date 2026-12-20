@@ -822,7 +822,7 @@ impl FeedbackService {
     }
 
     /// How `gh` runs for this service.
-    fn gh(&self) -> Gh<'_> {
+    pub fn gh(&self) -> Gh<'_> {
         Gh {
             plugins: &self.parts.plugins,
             cwd: &self.parts.gh_dir,
@@ -832,9 +832,12 @@ impl FeedbackService {
     }
 
     /// The github.com repository `origin` names, as configured; `None` when
-    /// there is no `origin` or it is elsewhere. `OriginUnreadable` when git
-    /// cannot read it (see [`git::origin_url`]).
-    async fn github_of(&self, repo: &Repo) -> Result<Option<GithubRepo>, FeedbackError> {
+    /// there is no `origin` or it is elsewhere.
+    ///
+    /// # Errors
+    ///
+    /// `OriginUnreadable` when git cannot read it (see [`git::origin_url`]).
+    pub async fn github_of(&self, repo: &Repo) -> Result<Option<GithubRepo>, FeedbackError> {
         let url = git::origin_url(&repo.path)
             .await
             .map_err(|_| FeedbackError::OriginUnreadable)?;

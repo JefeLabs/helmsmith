@@ -19,7 +19,7 @@ use helmsmith_runtime::events::DeltaHub;
 use helmsmith_runtime::feedback::FeedbackService;
 use helmsmith_runtime::intents::rows::intents::repository_users;
 use helmsmith_runtime::intents::{IntentService, IntentServiceConfig};
-use helmsmith_runtime::plugins::{ManagerConfig, PluginManager};
+use helmsmith_runtime::plugins::{embedded_plugins, ManagerConfig, PluginManager};
 use helmsmith_runtime::repo_coord::RepoCoordinator;
 use helmsmith_runtime::secrets::SecretsService;
 use helmsmith_runtime::service::{AgentService, AgentServiceConfig};
@@ -612,6 +612,45 @@ pub const TOKEN: &str = "flows-test-token";
 /// The daemon's state with nothing in it but the flows: over `meta` (its
 /// store and its runtime home), or none (`flows: None`).
 pub async fn state(meta: Option<&Meta>, home: &Path) -> AppState {
+    state_with(meta, home, None).await
+}
+
+/// The plugin manager: with `commands`, the embedded plugins, which find
+/// their commands there; else none.
+async fn plugins_for(
+    store: &Store,
+    bus: &EventBus,
+    commands: Option<CommandFinder>,
+) -> PluginManager {
+    let (loaded, config) = match commands {
+        Some(finder) => (
+            embedded_plugins(),
+            ManagerConfig {
+                commands: finder,
+                ..ManagerConfig::default()
+            },
+        ),
+        None => (vec![], ManagerConfig::default()),
+    };
+    PluginManager::start(
+        store.clone(),
+        bus.clone(),
+        Arc::new(StaticSecrets(Default::default())),
+        loaded,
+        config,
+    )
+    .await
+    .must()
+}
+
+/// [`state`]; with `commands`, the daemon's embedded plugins find their
+/// commands (the fake `gh`) there, and the flows use its feedback service
+/// for their pull requests.
+pub async fn state_with(
+    meta: Option<&Meta>,
+    home: &Path,
+    commands: Option<CommandFinder>,
+) -> AppState {
     let store = match meta {
         Some(meta) => meta.store.clone(),
         None => Store::open_in_memory().await.must(),
@@ -647,15 +686,7 @@ pub async fn state(meta: Option<&Meta>, home: &Path) -> AppState {
         kicker: None,
         tasks: tasks.clone(),
     });
-    let plugins = PluginManager::start(
-        store.clone(),
-        bus.clone(),
-        Arc::new(StaticSecrets(Default::default())),
-        vec![],
-        ManagerConfig::default(),
-    )
-    .await
-    .must();
+    let plugins = plugins_for(&store, &bus, commands.clone()).await;
     let secrets = SecretsService::new(
         &paths,
         &[],
@@ -678,7 +709,7 @@ pub async fn state(meta: Option<&Meta>, home: &Path) -> AppState {
             paths: meta.paths(),
             bus: meta.bus.clone(),
             tasks: tasks.clone(),
-            feedback: None,
+            feedback: commands.is_some().then(|| feedback.clone()),
             programs: Arc::new(NoPrograms),
         })
     });

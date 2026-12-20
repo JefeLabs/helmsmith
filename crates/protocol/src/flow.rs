@@ -140,3 +140,19 @@ pub struct FlowErrorBody {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<FlowProblem>,
 }
+
+/// `POST /v1/flows/{id}/pull-request`: whether the person confirmed that the
+/// flow may be visible to anyone. No body, or `{}`, is not confirmed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FlowPullRequest {
+    #[serde(default)]
+    pub public_acknowledged: bool,
+}
+
+/// The flow's pull request: its address.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FlowPullRequestAnswer {
+    pub url: String,
+}

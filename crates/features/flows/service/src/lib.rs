@@ -13,6 +13,7 @@ mod fetch;
 pub mod id;
 mod meta;
 mod plumbing;
+mod pull_request;
 mod runtime_folder;
 mod save;
 

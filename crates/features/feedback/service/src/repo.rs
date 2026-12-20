@@ -542,7 +542,8 @@ fn commit_missing() -> FeedbackFailure {
     }
 }
 
-fn push_failure(error: PushError) -> FeedbackFailure {
+/// A push's failure as a step of its own: its code and fixed sentence.
+pub fn push_failure(error: PushError) -> FeedbackFailure {
     let (code, message) = match error {
         PushError::NoRemote => (
             "push_no_remote",

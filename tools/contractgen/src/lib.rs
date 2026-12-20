@@ -25,7 +25,8 @@ use helmsmith_protocol::feedback::{
     FeedbackAttachment, FeedbackOutcome, FeedbackRequest, FeedbackSettings, FeedbackTargets,
 };
 use helmsmith_protocol::flow::{
-    DeleteFlowRequest, FlowErrorBody, FlowList, FlowRecord, SaveFlowRequest,
+    DeleteFlowRequest, FlowErrorBody, FlowList, FlowPullRequest, FlowPullRequestAnswer, FlowRecord,
+    SaveFlowRequest,
 };
 use helmsmith_protocol::hosts::{
     ClosesIssue, OpenPullRequest, PullRequestDraft, RepoHost, RepoHostState,
@@ -243,6 +244,8 @@ macro_rules! wire_types {
             FeedbackTargets,
             FlowErrorBody,
             FlowList,
+            FlowPullRequest,
+            FlowPullRequestAnswer,
             FlowRecord,
             FolderEntry,
             FolderListing,
