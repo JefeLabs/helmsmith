@@ -28,16 +28,8 @@ use super::image::{
     DOCKERFILE,
 };
 use super::lookup::{EngineFile, EngineLookup};
-use crate::sandbox::service::IsolationAgents;
+use crate::agent_reads::{ContainerAgentIds, IsolationAgents};
 use helmsmith_kernel::store::{Store, StoreError};
-
-/// The container agents' ids (`isolation = 'container'`): open
-/// (`closed_at IS NULL`, any state, `Dead` included) and closed.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ContainerAgentIds {
-    pub open: Vec<AgentId>,
-    pub closed: Vec<AgentId>,
-}
 
 /// The container engine of this daemon: the answer of its last check, kept,
 /// and whether anything wants it (an open container agent, or `container`
@@ -762,7 +754,7 @@ mod tests {
     use helmsmith_protocol::sandbox::SandboxKind;
 
     use super::*;
-    use crate::sandbox::service::IsolationAgents;
+    use crate::agent_reads::IsolationAgents;
 
     /// The container agents a test gives, read in place of the store's.
     struct Agents(ContainerAgentIds);

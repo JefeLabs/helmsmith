@@ -13,8 +13,7 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 
 use super::working_copies::WorkingCopyRows;
-use helmsmith_isolation_service::engine::ContainerAgentIds;
-use helmsmith_isolation_service::sandbox::service::IsolationAgents;
+use helmsmith_isolation_service::agent_reads::{ContainerAgentIds, IsolationAgents};
 use helmsmith_kernel::store::settings::upsert_setting_in;
 use helmsmith_kernel::store::{
     corrupt, enum_from_str, enum_to_str, parse_id, parse_ts, ts, Store, StoreError,

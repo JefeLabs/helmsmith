@@ -12,10 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use async_trait::async_trait;
 use helmsmith_plugin_host::CommandOverride;
-use helmsmith_protocol::agent::{Agent, Isolation, REFUSES_FOR, USABLE_FOR};
-use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::agent::{Isolation, REFUSES_FOR, USABLE_FOR};
 use helmsmith_protocol::sandbox::{self, SandboxKind, SandboxState, SandboxStatus};
 use tokio::time::Instant;
 
@@ -24,52 +22,9 @@ use super::machine::Machine;
 use super::{
     SandboxAdapter, SandboxAdapters, SandboxCode, SandboxRefusal, ToolAnswer, SANDBOX_CHECK_FOR,
 };
-use crate::engine::ContainerAgentIds;
-use helmsmith_kernel::store::{Store, StoreError};
+use crate::agent_reads::IsolationAgents;
+use helmsmith_kernel::store::Store;
 use helmsmith_plugins_service::{IsolationProvider, PluginManager};
-
-/// The agents' rows the isolation reads: whether an agent is stored, and
-/// which open agents are in a container or a sandbox. The runtime gives
-/// them from the store.
-#[async_trait]
-pub trait IsolationAgents: Send + Sync {
-    /// The agent of `id`, when it is stored.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    async fn get_agent(&self, id: AgentId) -> Result<Option<Agent>, StoreError>;
-
-    /// Whether an open agent is a container agent.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on read failure.
-    async fn has_open_container_agent(&self) -> Result<bool, StoreError>;
-
-    /// The container agents' ids: the open ones (any state, `Dead`
-    /// included) and the closed ones.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    async fn container_agent_ids(&self) -> Result<ContainerAgentIds, StoreError>;
-
-    /// Whether an open agent is sandboxed by `kind`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on read failure.
-    async fn has_open_sandboxed_agent(&self, kind: SandboxKind) -> Result<bool, StoreError>;
-
-    /// The ids of the open agents whose sandbox is `kind`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
-    async fn open_sandboxed_agent_ids(&self, kind: SandboxKind)
-        -> Result<Vec<AgentId>, StoreError>;
-}
 
 /// How long a tool's start sweep may take before it is dropped.
 pub const SANDBOX_SWEEP_FOR: Duration = Duration::from_secs(120);

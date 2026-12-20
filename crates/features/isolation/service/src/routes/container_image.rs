@@ -10,7 +10,7 @@ use axum::{Json, Router};
 use helmsmith_protocol::agent::ContainerRefusal;
 use helmsmith_protocol::program::ProgramsStatus;
 
-use crate::sandbox::service::IsolationAgents;
+use crate::agent_reads::IsolationAgents;
 use helmsmith_kernel::http::{detached, status_of, ApiError};
 use helmsmith_kernel::paths::Paths;
 use helmsmith_kernel::store::Store;

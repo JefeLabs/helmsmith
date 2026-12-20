@@ -25,6 +25,6 @@ pub use helmsmith_contracts::isolation::{container, guard};
 pub const NO_ENGINE_LOOKUP: &str = "SMITHAGENTS_NO_ENGINE_LOOKUP";
 
 pub use service::{
-    sweep_after_read, sweep_at_start, BuildEnd, BuildTicket, ContainerAgentIds, ContainerEngine,
-    ReadyEngine, SweepFailed, SweepGate, Swept,
+    sweep_after_read, sweep_at_start, BuildEnd, BuildTicket, ContainerEngine, ReadyEngine,
+    SweepFailed, SweepGate, Swept,
 };

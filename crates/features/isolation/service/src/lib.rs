@@ -2,6 +2,7 @@
 //! image, the sandbox tools and their settings, and what a sandboxed turn's
 //! record keeps. With the records' rows and their routes.
 
+pub mod agent_reads;
 pub mod engine;
 pub mod sandbox;
 
