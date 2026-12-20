@@ -154,7 +154,10 @@ impl FromRef<AppState> for IsolationRoutes {
     fn from_ref(s: &AppState) -> Self {
         Self {
             paths: s.intents.paths().clone(),
-            programs: s.programs.clone(),
+            programs: s
+                .programs
+                .clone()
+                .map(|programs| Arc::new(programs) as Arc<dyn ImageBuild>),
             store: s.store.clone(),
             agents: isolation_agents(&s.store),
             tasks: s.tasks.clone(),

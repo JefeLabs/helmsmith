@@ -33,6 +33,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use crate::api::container_image::ImageBuild;
 use crate::engine::check::{BUILT_IMAGE, NOT_RUNNING};
 use crate::engine::ContainerEngine;
 use crate::events::{EventBus, WeakEventBus};
@@ -2095,6 +2096,19 @@ impl ProgramService {
     }
 }
 
+/// The isolation's build route builds the agent image through this
+/// service's own [`ProgramService::build_image`].
+#[async_trait::async_trait]
+impl ImageBuild for ProgramService {
+    async fn build_image(
+        &self,
+        tasks: &TaskScope,
+        cwd: PathBuf,
+    ) -> Result<ProgramsStatus, ContainerRefusal> {
+        ProgramService::build_image(self, tasks, cwd).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2103,6 +2117,40 @@ mod tests {
     use crate::store::Store;
     use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
     use helmsmith_protocol::secrets::ProgramSignIn;
+
+    /// The isolation's build route reaches this service as an
+    /// `ImageBuild`: a build that nothing wants the engine for is refused
+    /// with the service's own refusal.
+    #[tokio::test]
+    async fn the_image_build_the_isolation_reaches_is_the_service_s() {
+        let bin = tempfile::TempDir::new().unwrap_or_else(|e| panic!("a temporary folder: {e}"));
+        let manager = PluginManager::start(
+            Store::open_in_memory()
+                .await
+                .unwrap_or_else(|e| panic!("the store opens: {e}")),
+            EventBus::new(16),
+            Arc::new(StaticSecrets(Default::default())),
+            embedded_plugins(),
+            ManagerConfig {
+                commands: CommandFinder::new(vec![bin.path().into()]),
+                ..ManagerConfig::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("the manager starts: {e}"));
+        let programs = ProgramService::new(manager);
+        let tasks = TaskScope::new();
+        let home = PathBuf::from("/path/to/home");
+        let build: Arc<dyn ImageBuild> = Arc::new(programs.clone());
+        let Err(through) = build.build_image(&tasks, home.clone()).await else {
+            panic!("a build with no engine was not refused");
+        };
+        let Err(own) = programs.build_image(&tasks, home).await else {
+            panic!("a build with no engine was not refused");
+        };
+        assert_eq!(through, own);
+        assert_eq!(through.code, ContainerCode::Unavailable);
+    }
 
     #[test]
     fn only_claude_code_polishes() {

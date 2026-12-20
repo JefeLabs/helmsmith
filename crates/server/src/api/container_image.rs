@@ -1,6 +1,8 @@
 use std::borrow::Cow;
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::post;
@@ -10,10 +12,26 @@ use helmsmith_protocol::program::ProgramsStatus;
 
 use super::http::{detached, ApiError};
 use crate::paths::Paths;
-use crate::programs::ProgramService;
 use crate::sandbox::service::IsolationAgents;
 use crate::store::Store;
 use crate::tasks::TaskScope;
+
+/// The agent image's build, as the program service runs it.
+#[async_trait]
+pub trait ImageBuild: Send + Sync {
+    /// Starts the agent image's build from `cwd` as a task of `tasks`, and
+    /// answers the status at once.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of a build that cannot start: the engine is not wanted
+    /// or not ready, or a build is running.
+    async fn build_image(
+        &self,
+        tasks: &TaskScope,
+        cwd: PathBuf,
+    ) -> Result<ProgramsStatus, ContainerRefusal>;
+}
 
 /// What the isolation's routes refuse with: each is answered, and logged,
 /// as the agents service's variant of the same name is.
@@ -67,7 +85,7 @@ pub fn status_of(status: u16) -> StatusCode {
 #[derive(Clone)]
 pub struct IsolationRoutes {
     pub paths: Paths,
-    pub programs: Option<ProgramService>,
+    pub programs: Option<Arc<dyn ImageBuild>>,
     pub store: Store,
     pub agents: Arc<dyn IsolationAgents>,
     pub tasks: TaskScope,
@@ -82,9 +100,7 @@ pub fn routes(state: IsolationRoutes) -> Router {
 
 /// The program status the daemon connects before it serves; a router built
 /// without one (tests only) answers 503.
-pub(super) fn program_status(
-    programs: &Option<ProgramService>,
-) -> Result<ProgramService, ApiError> {
+pub(super) fn program_status<T: Clone>(programs: &Option<T>) -> Result<T, ApiError> {
     programs.clone().ok_or_else(|| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
