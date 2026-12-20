@@ -25,8 +25,8 @@ use super::{
     SandboxAdapter, SandboxAdapters, SandboxCode, SandboxRefusal, ToolAnswer, SANDBOX_CHECK_FOR,
 };
 use crate::engine::ContainerAgentIds;
-use crate::plugins::{IsolationProvider, PluginManager};
-use crate::store::{Store, StoreError};
+use helmsmith_kernel::store::{Store, StoreError};
+use helmsmith_plugins_service::{IsolationProvider, PluginManager};
 
 /// The agents' rows the isolation reads: whether an agent is stored, and
 /// which open agents are in a container or a sandbox. The runtime gives

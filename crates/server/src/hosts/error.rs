@@ -6,10 +6,10 @@ use std::borrow::Cow;
 
 use axum::http::StatusCode;
 
-use crate::api::container_image::status_of;
 use crate::api::http::ApiError;
 use crate::git::GitError;
 use crate::hosts::{CloneRefusal, HostRefusal};
+use crate::isolation::routes::container_image::status_of;
 use crate::sandbox::SandboxRefusal;
 use crate::store::StoreError;
 

@@ -68,6 +68,7 @@ use helmsmith_server::harness::{
     Harness, HarnessError, HarnessEvent, TurnCopies, TurnPlace, TurnRequest, TurnSignal,
 };
 use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig};
+use helmsmith_server::isolation::rows::sandbox_records::SandboxRecordRows;
 use helmsmith_server::limits::{MachineProbe, ScriptedProbe};
 use helmsmith_server::paths::{repo_folder_name, Paths, UnitKey};
 use helmsmith_server::plugins::{
@@ -92,7 +93,6 @@ use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
 use helmsmith_server::store::agents::{isolation_agents, AgentRows};
 use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::messages::MessageRows;
-use helmsmith_server::store::sandbox_records::SandboxRecordRows;
 use helmsmith_server::store::working_copies::{NewCopy, WorkingCopyRows};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;

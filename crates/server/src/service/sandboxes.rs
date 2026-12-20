@@ -23,6 +23,7 @@ use super::{
 };
 use crate::git::{GitError, HostGit};
 use crate::harness::{sandbox_program_unsupported, TurnPlace};
+use crate::isolation::rows::sandbox_records::{NewSandboxRecord, SandboxRecordRows};
 use crate::paths::ensure_private_dir;
 use crate::plugins::WorktreeWork;
 use crate::programs::Unusable;
@@ -41,7 +42,6 @@ use crate::sandbox::{
 use crate::secrets::{AgentEnv, Masker};
 use crate::store::agents::AgentRows;
 use crate::store::repos::RepoRows;
-use crate::store::sandbox_records::{NewSandboxRecord, SandboxRecordRows};
 use crate::store::working_copies::{unit_of, WorkingCopyRows};
 
 /// The refusal of a Strands Box set agent's turn when its working copies' rows cannot be

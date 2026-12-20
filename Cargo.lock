@@ -4213,6 +4213,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-isolation-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures",
+ "helmsmith-contracts",
+ "helmsmith-isolation-service",
+ "helmsmith-kernel",
+ "helmsmith-plugin-host",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugins-service",
+ "helmsmith-protocol",
+ "helmsmith-secrets-service",
+ "helmsmith-test-support",
+ "semver",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "helmsmith-isolation-strands-box"
 version = "0.1.0"
 dependencies = [
@@ -4527,6 +4555,7 @@ dependencies = [
  "helmsmith-client",
  "helmsmith-contracts",
  "helmsmith-isolation-docker-sandboxes",
+ "helmsmith-isolation-service",
  "helmsmith-isolation-strands-box",
  "helmsmith-kernel",
  "helmsmith-limits-service",

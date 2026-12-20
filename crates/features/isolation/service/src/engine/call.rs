@@ -3,7 +3,7 @@
 //! killed.
 //!
 //! A value (a credential) reaches the engine's command only through its
-//! environment, set by [`crate::child_env`]; the arguments name it
+//! environment, set by [`helmsmith_kernel::child_env`]; the arguments name it
 //! (`-e NAME`). No `Debug` here prints what the engine said.
 
 use std::ffi::OsString;
@@ -19,7 +19,7 @@ use tokio::process::Command;
 use super::check::OUTPUT_MAX;
 use super::container::rm_args;
 use super::guard::REMOVE_TIMEOUT;
-use crate::child_env::{set_engine_env_with, GroupKiller};
+use helmsmith_kernel::child_env::{set_engine_env_with, GroupKiller};
 
 /// The time a short call (a volume, `ps`, `rm -f`) has.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(10);

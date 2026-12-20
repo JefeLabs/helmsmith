@@ -5,9 +5,9 @@ use helmsmith_protocol::program::HoldReason;
 
 use super::*;
 use crate::agent_files::FilesRefusal;
-use crate::api::container_image::status_of;
 use crate::api::http::ApiError;
 use crate::hosts::{CloneRefusal, HostRefusal, RepositoryError};
+use crate::isolation::routes::container_image::status_of;
 use crate::program_hold::hold_sentence;
 use crate::programs::NotAdmitted;
 use crate::secrets::PUSH_CREDENTIAL_COULD_NOT;
@@ -415,7 +415,7 @@ mod tests {
 
     #[test]
     fn an_isolation_error_is_answered_as_the_agents_service_s() {
-        use crate::api::container_image::IsolationError;
+        use crate::isolation::routes::container_image::IsolationError;
         use helmsmith_protocol::agent::ContainerCode;
 
         let refused =

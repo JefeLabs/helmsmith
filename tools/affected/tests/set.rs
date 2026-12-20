@@ -914,6 +914,10 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
             "crates/features/plugins/service/src/routes/**",
             "crates/features/plugins/service/src/routes/actions.rs",
         ),
+        (
+            "crates/features/isolation/service/src/routes/**",
+            "crates/features/isolation/service/src/routes/container_image.rs",
+        ),
         ("crates/client/src/api/**", "crates/client/src/api/mod.rs"),
         ("crates/**/*.rs", "crates/server/src/lib.rs"),
         ("crates/**/Cargo.toml", "crates/server/Cargo.toml"),

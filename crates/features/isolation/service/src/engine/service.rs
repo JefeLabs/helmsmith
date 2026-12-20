@@ -29,7 +29,7 @@ use super::image::{
 };
 use super::lookup::{EngineFile, EngineLookup};
 use crate::sandbox::service::IsolationAgents;
-use crate::store::{Store, StoreError};
+use helmsmith_kernel::store::{Store, StoreError};
 
 /// The container agents' ids (`isolation = 'container'`): open
 /// (`closed_at IS NULL`, any state, `Dead` included) and closed.

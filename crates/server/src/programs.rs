@@ -33,13 +33,13 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::api::container_image::ImageBuild;
 use crate::engine::check::{BUILT_IMAGE, NOT_RUNNING};
 use crate::engine::ContainerEngine;
 use crate::events::{EventBus, WeakEventBus};
 use crate::harness::agy::{credential_by_names, AgyCredential, AgyFolders};
 use crate::harness::agy_usage::{run_plan, PLAN_RUN_TIMEOUT};
 use crate::harness::{AgyKeyUse, PlanRunAnswer, ProgramBinding, ProgramRun};
+use crate::isolation::routes::container_image::ImageBuild;
 pub use crate::limits::plan_unread;
 use crate::limits::rows::program_holds::ProgramHoldRows;
 use crate::limits::{LimitsMonitor, SystemClock, WallClock};

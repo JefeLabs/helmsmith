@@ -11,11 +11,11 @@ use tokio::task::JoinHandle;
 
 use super::record::{KeptRecord, TurnNotes, MAX_RECORD_ENTRIES};
 use super::{RecordEntry, ToolRecord};
-use crate::paths::home_as_tilde;
-use crate::secrets::Masker;
-use crate::store::sandbox_records::SandboxRecordRows;
-use crate::store::{Store, StoreError};
-use crate::tasks::TaskScope;
+use crate::rows::sandbox_records::SandboxRecordRows;
+use helmsmith_kernel::paths::home_as_tilde;
+use helmsmith_kernel::store::{Store, StoreError};
+use helmsmith_kernel::tasks::TaskScope;
+use helmsmith_secrets_service::Masker;
 
 /// How long a record is kept after its turn ended. An agent's being closed
 /// changes nothing.
@@ -31,7 +31,7 @@ const PRUNE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// summary (what was said, masked and with the home as `~` like the note); an
 /// unreadable record is `Unreadable` with [`record_unreadable`]'s sentence and
 /// no entries.
-pub(crate) fn keep(
+pub fn keep(
     kind: SandboxKind,
     record: ToolRecord,
     masker: &Masker,
@@ -152,7 +152,7 @@ fn tilde_keys(fields: &mut serde_json::Map<String, Value>, home: &str) {
 /// Logs a kept record at `info`: the agent, the tool, the state and the
 /// counts, and nothing else. The record's text and the home folder are never
 /// in it.
-pub(crate) fn log_kept(agent: AgentId, kind: SandboxKind, kept: &KeptRecord) {
+pub fn log_kept(agent: AgentId, kind: SandboxKind, kept: &KeptRecord) {
     let state = match kept.state {
         RecordState::Read => "read",
         RecordState::Unreadable => "unreadable",
@@ -222,9 +222,8 @@ where
 /// What the records' tests store first, for this crate's tests and others'.
 #[cfg(any(test, feature = "test-util"))]
 pub mod fixtures {
+    use helmsmith_kernel::store::Store;
     use helmsmith_protocol::ids::{AgentId, RepoId};
-
-    use crate::store::Store;
 
     /// An agent's row for the records to name, with the repository row it
     /// names, written straight to the state database: the records need an
@@ -265,9 +264,9 @@ mod tests {
 
     use super::fixtures::agent_row;
     use super::*;
-    use crate::secrets::AgentEnv;
-    use crate::store::sandbox_records::NewSandboxRecord;
-    use crate::store::Store;
+    use crate::rows::sandbox_records::NewSandboxRecord;
+    use helmsmith_kernel::store::Store;
+    use helmsmith_secrets_service::AgentEnv;
 
     /// Stores a record of a turn that ended at `ended`.
     async fn stored(store: &Store, agent: AgentId, ended: DateTime<Utc>) -> i64 {

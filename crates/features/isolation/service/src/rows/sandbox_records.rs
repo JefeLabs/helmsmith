@@ -10,7 +10,9 @@ use serde_json::Value;
 use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 
-use super::{corrupt, enum_from_str, enum_to_str, parse_id, parse_ts, ts, Store, StoreError};
+use helmsmith_kernel::store::{
+    corrupt, enum_from_str, enum_to_str, parse_id, parse_ts, ts, Store, StoreError,
+};
 
 /// A record to store: the turn it is of, what it holds and how it is counted.
 /// The entries are masked before they get here.

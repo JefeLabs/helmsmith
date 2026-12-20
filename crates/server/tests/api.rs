@@ -32,6 +32,7 @@ use helmsmith_server::harness::{
     HarnessEvent, KeySource, PartEvent, Refusal, SignInReading, TodoChange,
 };
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::isolation::rows::sandbox_records::{NewSandboxRecord, SandboxRecordRows};
 use helmsmith_server::limits::rows::program_holds::ProgramHoldRows;
 use helmsmith_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use helmsmith_server::paths::Paths;
@@ -46,7 +47,6 @@ use helmsmith_server::store::agents::{isolation_agents, AgentRows};
 use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::repos::repo_folders;
-use helmsmith_server::store::sandbox_records::{NewSandboxRecord, SandboxRecordRows};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::FakeDocker;

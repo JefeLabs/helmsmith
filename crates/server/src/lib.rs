@@ -2,7 +2,6 @@ pub mod agent_files;
 pub mod api;
 pub mod brief;
 pub mod copy_settings;
-pub mod engine;
 pub mod feedback;
 pub mod harness;
 pub mod hosts;
@@ -16,7 +15,6 @@ pub mod queue;
 pub mod record_intent;
 pub mod record_link_sources;
 pub mod repo_coord;
-pub mod sandbox;
 pub mod service;
 pub mod sign_ins;
 pub mod store;
@@ -38,6 +36,8 @@ use helmsmith_kernel::test_log;
 pub use helmsmith_kernel::tls;
 
 // The features' crates, under the paths the daemon's code names them by.
+pub use helmsmith_isolation_service as isolation;
+pub use helmsmith_isolation_service::{engine, sandbox};
 pub use helmsmith_limits_service as limits;
 pub use helmsmith_limits_service::program_hold;
 pub use helmsmith_plugins_service as plugins;

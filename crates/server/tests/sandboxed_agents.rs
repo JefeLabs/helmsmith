@@ -49,6 +49,7 @@ use helmsmith_server::harness::{
     TurnSignal,
 };
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::isolation::rows::sandbox_records::SandboxRecordRows;
 use helmsmith_server::limits::SystemClock;
 use helmsmith_server::paths::{Paths, UnitKey};
 use helmsmith_server::plugins::{
@@ -77,7 +78,6 @@ use helmsmith_server::store::agents::{isolation_agents, AgentRows};
 use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::repos::RepoRows;
-use helmsmith_server::store::sandbox_records::SandboxRecordRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;

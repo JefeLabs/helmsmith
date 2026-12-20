@@ -5,8 +5,10 @@ use axum::{Json, Router};
 use helmsmith_protocol::sandbox::{SandboxRecord, SandboxRecordRow};
 
 use super::container_image::{IsolationError, IsolationRoutes};
-use super::http::{agent_id, not_found, once, query_pairs, whole_number, ApiError, ApiPath};
-use crate::store::sandbox_records::SandboxRecordRows;
+use crate::rows::sandbox_records::SandboxRecordRows;
+use helmsmith_kernel::http::{
+    agent_id, not_found, once, query_pairs, whole_number, ApiError, ApiPath,
+};
 
 /// An agent's sandbox records' routes.
 pub fn routes(state: IsolationRoutes) -> Router {

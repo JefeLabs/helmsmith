@@ -399,7 +399,6 @@ mod agent_files;
 mod agents;
 mod auth;
 mod connection;
-pub(crate) mod container_image;
 #[cfg(test)]
 mod error;
 mod events;
@@ -410,9 +409,9 @@ pub(crate) use helmsmith_kernel::http;
 mod intents;
 mod monitors;
 mod operations;
+use helmsmith_isolation_service::routes::{container_image, sandbox_records};
 use helmsmith_plugins_service::routes::{actions, plugins};
 mod repos;
-mod sandbox_records;
 use helmsmith_secrets_service::routes as secrets;
 mod sign_ins;
 

@@ -10,11 +10,11 @@ use axum::{Json, Router};
 use helmsmith_protocol::agent::ContainerRefusal;
 use helmsmith_protocol::program::ProgramsStatus;
 
-use super::http::{detached, ApiError};
-use crate::paths::Paths;
 use crate::sandbox::service::IsolationAgents;
-use crate::store::Store;
-use crate::tasks::TaskScope;
+use helmsmith_kernel::http::{detached, ApiError};
+use helmsmith_kernel::paths::Paths;
+use helmsmith_kernel::store::Store;
+use helmsmith_kernel::tasks::TaskScope;
 
 /// The agent image's build, as the program service runs it.
 #[async_trait]
@@ -100,7 +100,11 @@ pub fn routes(state: IsolationRoutes) -> Router {
 
 /// The program status the daemon connects before it serves; a router built
 /// without one (tests only) answers 503.
-pub(super) fn program_status<T: Clone>(programs: &Option<T>) -> Result<T, ApiError> {
+///
+/// # Errors
+///
+/// 503 `programs_unavailable` when no program status is connected.
+pub fn program_status<T: Clone>(programs: &Option<T>) -> Result<T, ApiError> {
     programs.clone().ok_or_else(|| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,

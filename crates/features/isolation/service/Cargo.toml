@@ -1,0 +1,51 @@
+[package]
+name = "helmsmith-isolation-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The records' fixtures, for other crates' tests.
+test-util = []
+
+# The isolation feature of the daemon: the container engine and the agent
+# image, the sandbox tools and their settings, what a sandboxed turn's
+# record keeps, the records' rows, and their routes. It depends on the
+# protocol, the plugin contract, the contracts, the kernel, the plugin host
+# and the lower features only.
+[dependencies]
+helmsmith-contracts.workspace = true
+helmsmith-kernel.workspace = true
+helmsmith-plugin-host.workspace = true
+helmsmith-plugin-protocol.workspace = true
+helmsmith-plugins-service.workspace = true
+helmsmith-protocol.workspace = true
+helmsmith-secrets-service.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+futures.workspace = true
+semver.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# The crate's own fixtures, so its tests that use them run too.
+helmsmith-isolation-service = { workspace = true, features = ["test-util"] }
+# The contracts' stand-in sandbox, for the adapters' test.
+helmsmith-contracts = { workspace = true, features = ["test-util"] }
+# The store's test hooks.
+helmsmith-kernel = { workspace = true, features = ["test-util"] }
+# Writes the tests' stand-in programs.
+helmsmith-test-support.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

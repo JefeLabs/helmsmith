@@ -1584,8 +1584,8 @@ mod sandbox_records {
     use serde_json::json;
 
     use super::super::agents::AgentRows;
-    use super::super::sandbox_records::{NewSandboxRecord, SandboxRecordRows};
     use super::super::Store;
+    use crate::isolation::rows::sandbox_records::{NewSandboxRecord, SandboxRecordRows};
     use crate::sandbox::record_store::fixtures::agent_row;
     use crate::sandbox::record_store::{prune, RECORD_RETENTION};
 

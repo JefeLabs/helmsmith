@@ -14,7 +14,7 @@ use tokio::io::AsyncReadExt;
 use tokio::process::{Child, ChildStdout, Command};
 
 use super::lookup::{EngineFile, EngineLookup};
-use crate::child_env::{set_engine_env_from, GroupKiller};
+use helmsmith_kernel::child_env::{set_engine_env_from, GroupKiller};
 
 /// The oldest engine SmithAgents runs: (major, minor).
 pub const ENGINE_FLOOR: (u32, u32) = (20, 10);
