@@ -1,0 +1,285 @@
+//! The one path every event of a run takes, and the delivery of what it
+//! asks of the runner. The run's lock covers reading and writing its rows
+//! only: it is never held while the runner is called.
+
+use std::collections::VecDeque;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::{Mutex, PoisonError};
+
+use helmsmith_kernel::store::{Store, MAX_WARNED_ROWS};
+use helmsmith_protocol::ids::FlowRunId;
+
+use super::{FlowRunError, FlowRuns};
+use crate::engine::{
+    self, apply, first_run, state_json, Action, Ctx, EngineError, Event, NewRun, Run, StepEvent,
+    Unreadable,
+};
+use crate::rows::runs::{FlowRunRows, RunRead, RunWrite, StepRow};
+
+/// A run's agents at once until the setting is read.
+pub(crate) const DEFAULT_AGENTS_AT_ONCE: u32 = 4;
+
+/// What waits to reach the runner.
+pub(crate) enum Outgoing {
+    /// An action, with the run's version its attempt row was written with.
+    Action(Action, u64),
+}
+
+/// A run's outbox: what waits to reach the runner, in commit order, and
+/// whether a caller is draining it.
+#[derive(Default)]
+pub(crate) struct Outbox {
+    queue: VecDeque<Outgoing>,
+    draining: bool,
+}
+
+/// Warns once, by its id and the kind alone, that a stored run cannot be
+/// taken up by this build.
+pub(crate) fn warn_unreadable(store: &Store, id: FlowRunId, why: Unreadable) {
+    if store
+        .unreadable_flow_runs()
+        .first_sight(&id.to_string(), MAX_WARNED_ROWS)
+    {
+        tracing::warn!(run_id = %id, code = why.code(), "a stored flow run cannot be read");
+    }
+}
+
+/// The step an event is about, for a failure's note, and the attempt it
+/// says ended.
+fn ended_by(event: &Event) -> (String, Option<u32>) {
+    match event {
+        Event::Exit {
+            step,
+            attempt,
+            event: StepEvent::Exited(_),
+        }
+        | Event::Refused { step, attempt, .. } => (step.clone(), Some(*attempt)),
+        Event::Exit { step, .. } => (step.clone(), None),
+        Event::Ready => (String::new(), None),
+    }
+}
+
+impl FlowRuns {
+    /// What `apply` reads from outside now.
+    pub(crate) fn ctx(&self) -> Ctx {
+        Ctx {
+            now: self.parts().clock.now(),
+            agents_at_once: DEFAULT_AGENTS_AT_ONCE,
+        }
+    }
+
+    /// The run's first write (the trigger done), then its first arrivals
+    /// run.
+    pub(crate) async fn begin(&self, id: FlowRunId, new: &NewRun) -> Result<(), FlowRunError> {
+        let run = first_run(id, new, self.parts().clock.now());
+        {
+            let lock = self.lock_of(id);
+            let _held = lock.lock().await;
+            self.write(&run).await?;
+        }
+        self.apply_event(id, Event::Ready).await
+    }
+
+    /// Applies `event` to run `id` and commits it, then delivers what it
+    /// asked for unless a delivery of the run is under way.
+    ///
+    /// # Errors
+    ///
+    /// `RunNotFound`; `RunUnreadable`; `Store`.
+    pub(crate) async fn apply_event(
+        &self,
+        id: FlowRunId,
+        event: Event,
+    ) -> Result<(), FlowRunError> {
+        {
+            let lock = self.lock_of(id);
+            let _held = lock.lock().await;
+            let run = self.load(id).await?;
+            self.commit(run, event).await?;
+        }
+        self.deliver(id).await;
+        Ok(())
+    }
+
+    /// The run read for an event: `RunUnreadable` when this build cannot
+    /// take it up.
+    pub(crate) async fn load(&self, id: FlowRunId) -> Result<Run, FlowRunError> {
+        let store = &self.parts().store;
+        match store.read_run(id).await? {
+            None => Err(FlowRunError::RunNotFound(id)),
+            Some(RunRead::Unreadable(_)) => {
+                warn_unreadable(store, id, Unreadable::Row);
+                Err(FlowRunError::RunUnreadable)
+            }
+            Some(RunRead::Stored(stored)) => Run::rebuild(stored, self.parts().runner.as_ref())
+                .map_err(|why| {
+                    warn_unreadable(store, id, why);
+                    FlowRunError::RunUnreadable
+                }),
+        }
+    }
+
+    /// Writes what the last event changed: the run's row, its changed step
+    /// rows and the whole state, in one transaction.
+    async fn write(&self, run: &Run) -> Result<(), FlowRunError> {
+        let steps: Vec<StepRow> = run
+            .steps
+            .iter()
+            .filter(|r| run.changed.contains(&(r.step_id.clone(), r.attempt)))
+            .cloned()
+            .collect();
+        let state = state_json(&run.state, &run.book);
+        self.parts()
+            .store
+            .save_run(RunWrite {
+                run: &run.row,
+                steps: &steps,
+                state_json: &state,
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// Applies `event` to `run`, read under its lock (which the caller
+    /// holds), commits what changed, and puts its actions on the outbox. An
+    /// event for an attempt that is not live is dropped; a panic inside the
+    /// engine fails the run with its code and records nothing of the event.
+    pub(crate) async fn commit(&self, mut run: Run, event: Event) -> Result<(), FlowRunError> {
+        let id = run.row.id;
+        if let Event::Exit { step, attempt, .. } | Event::Refused { step, attempt, .. } = &event {
+            if !run.is_live_attempt(step, *attempt) {
+                tracing::debug!(run_id = %id, step = %step, attempt, "exit dropped: not the step's live attempt");
+                return Ok(());
+            }
+        }
+        let ctx = self.ctx();
+        let before = run.row.version;
+        let (step, ended) = ended_by(&event);
+        let panics = self.take_panic();
+        let mut working = run.clone();
+        let applied = catch_unwind(AssertUnwindSafe(|| {
+            if panics {
+                panic!("the engine stopped on purpose, for a test");
+            }
+            apply(&mut working, event, &ctx)
+        }));
+        let actions = match applied {
+            Ok(actions) => {
+                run = working;
+                actions
+            }
+            Err(_) => {
+                tracing::error!(run_id = %id, code = EngineError::Panic.code(), "the engine stopped on an error");
+                engine::fail_run(&mut run, EngineError::Panic, &step, ended, &ctx);
+                Vec::new()
+            }
+        };
+        if run.row.version == before {
+            return Ok(());
+        }
+        self.write(&run).await?;
+        let outbox = self.outbox_of(id);
+        let mut outbox = outbox.lock().unwrap_or_else(PoisonError::into_inner);
+        for action in actions {
+            let version = match &action {
+                Action::Start(start) => run
+                    .row_of(&start.step.id, start.attempt)
+                    .map_or(run.row.version, |r| r.version),
+                Action::Stop { .. } => run.row.version,
+            };
+            outbox.queue.push_back(Outgoing::Action(action, version));
+        }
+        Ok(())
+    }
+
+    /// Delivers the run's outbox, in order, unless another caller is: one
+    /// caller at a time drains it, with no lock of the run held.
+    pub(crate) async fn deliver(&self, id: FlowRunId) {
+        let outbox = self.outbox_of(id);
+        if !claim(&outbox) {
+            return;
+        }
+        while let Some(item) = pop_or_release(&outbox) {
+            self.call_runner(id, item).await;
+        }
+    }
+
+    async fn call_runner(&self, id: FlowRunId, item: Outgoing) {
+        let runner = &self.parts().runner;
+        match item {
+            Outgoing::Action(Action::Start(start), version) => {
+                let (step, attempt) = (start.step.id.clone(), start.attempt);
+                if let Err(refused) = runner.start(*start).await {
+                    self.refused(id, step, attempt, version, refused.message)
+                        .await;
+                }
+            }
+            Outgoing::Action(Action::Stop { step, attempt }, _) => {
+                runner.stop(id, &step, attempt).await;
+                let lock = self.lock_of(id);
+                let _held = lock.lock().await;
+                if let Err(e) = self.parts().store.clear_stop_owed(id, &step, attempt).await {
+                    tracing::warn!(run_id = %id, step = %step, attempt, class = e.class(), "a stop sent could not be marked");
+                }
+            }
+        }
+    }
+
+    /// A start the runner refused: applied as `Event::Refused` only while
+    /// the run is live and the attempt's row is as the start committed it;
+    /// else discarded.
+    async fn refused(
+        &self,
+        id: FlowRunId,
+        step: String,
+        attempt: u32,
+        version: u64,
+        message: String,
+    ) {
+        let lock = self.lock_of(id);
+        let _held = lock.lock().await;
+        let run = match self.load(id).await {
+            Ok(run) if still_as_started(&run, &step, attempt, version) => run,
+            Ok(_) | Err(_) => {
+                tracing::debug!(run_id = %id, step = %step, attempt, "start refusal discarded");
+                return;
+            }
+        };
+        let event = Event::Refused {
+            step: step.clone(),
+            attempt,
+            message,
+        };
+        if let Err(e) = self.commit(run, event).await {
+            tracing::error!(run_id = %id, step = %step, attempt, code = e.code(), "a refused start could not be recorded");
+        }
+    }
+}
+
+/// Whether the run is live and the attempt's row is as the start of
+/// `version` committed it.
+fn still_as_started(run: &Run, step: &str, attempt: u32, version: u64) -> bool {
+    !run.ended()
+        && run.is_live_attempt(step, attempt)
+        && run.row_of(step, attempt).map(|r| r.version) == Some(version)
+}
+
+/// Claims the outbox for this caller: `draining` false to true.
+fn claim(outbox: &Mutex<Outbox>) -> bool {
+    let mut outbox = outbox.lock().unwrap_or_else(PoisonError::into_inner);
+    if outbox.draining {
+        return false;
+    }
+    outbox.draining = true;
+    true
+}
+
+/// The next item; or, with none, the claim released, under the same lock.
+fn pop_or_release(outbox: &Mutex<Outbox>) -> Option<Outgoing> {
+    let mut outbox = outbox.lock().unwrap_or_else(PoisonError::into_inner);
+    let next = outbox.queue.pop_front();
+    if next.is_none() {
+        outbox.draining = false;
+    }
+    next
+}

@@ -1,0 +1,174 @@
+//! A step runner for tests: it runs nothing, remembers every call in the
+//! order it came, and answers as the test told it.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use async_trait::async_trait;
+use helmsmith_flow_spec::{StepKind, TaskStep};
+use helmsmith_protocol::ids::FlowRunId;
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
+
+use super::{
+    AttemptStatus, NotBuilt, Refused, StartReason, StepAction, StepRunner, StepStart,
+    AGENT_NOT_BUILT,
+};
+
+#[derive(Default)]
+struct Calls {
+    started: Vec<(String, u32, String, StartReason)>,
+    stopped: Vec<(String, u32)>,
+    acted: Vec<(String, u32, StepAction)>,
+    calls: Vec<String>,
+    not_running: HashSet<String>,
+    refused: HashMap<String, String>,
+    statuses: HashMap<(String, u32), AttemptStatus>,
+}
+
+/// The test's runner.
+#[derive(Default)]
+pub struct FakeRunner {
+    calls: Mutex<Calls>,
+    starts: Arc<AsyncMutex<()>>,
+    stops: Arc<AsyncMutex<()>>,
+}
+
+fn kind_word(kind: StepKind) -> String {
+    serde_json::to_value(kind)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+impl FakeRunner {
+    pub fn new() -> Arc<FakeRunner> {
+        Arc::new(FakeRunner::default())
+    }
+
+    fn inner(&self) -> MutexGuard<'_, Calls> {
+        self.calls.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Every start: step, attempt, input and reason.
+    pub fn started(&self) -> Vec<(String, u32, String, StartReason)> {
+        self.inner().started.clone()
+    }
+
+    /// Every stop: step and attempt.
+    pub fn stopped(&self) -> Vec<(String, u32)> {
+        self.inner().stopped.clone()
+    }
+
+    /// Every action: step, attempt and the action.
+    pub fn acted(&self) -> Vec<(String, u32, StepAction)> {
+        self.inner().acted.clone()
+    }
+
+    /// `runs` refuses steps of `kind` from now on.
+    pub fn not_running(&self, kind: StepKind) {
+        self.inner().not_running.insert(kind_word(kind));
+    }
+
+    /// `start` of `step` answers `Refused` with `message` from now on.
+    pub fn refuse_start(&self, step: &str, message: &str) {
+        self.inner()
+            .refused
+            .insert(step.to_owned(), message.to_owned());
+    }
+
+    /// What `status` answers for the attempt; `Running` when not told.
+    pub fn set_status(&self, step: &str, attempt: u32, status: AttemptStatus) {
+        self.inner()
+            .statuses
+            .insert((step.to_owned(), attempt), status);
+    }
+
+    /// Every call in the order it reached the runner: `start a 1`,
+    /// `stop a 1`, `act a 1 done`.
+    pub fn calls(&self) -> Vec<String> {
+        self.inner().calls.clone()
+    }
+
+    /// Holds every `start` until the guard is dropped; the call is in
+    /// [`FakeRunner::calls`] from its entry.
+    pub fn hold_starts(&self) -> OwnedMutexGuard<()> {
+        held(&self.starts)
+    }
+
+    /// Holds every `stop` the same way.
+    pub fn hold_stops(&self) -> OwnedMutexGuard<()> {
+        held(&self.stops)
+    }
+}
+
+/// The guard of a lock no one else holds yet.
+fn held(lock: &Arc<AsyncMutex<()>>) -> OwnedMutexGuard<()> {
+    match Arc::clone(lock).try_lock_owned() {
+        Ok(guard) => guard,
+        Err(e) => panic!("the runner is held already: {e}"),
+    }
+}
+
+#[async_trait]
+impl StepRunner for FakeRunner {
+    fn runs(&self, step: &TaskStep) -> Result<(), NotBuilt> {
+        if self.inner().not_running.contains(&kind_word(step.kind())) {
+            return Err(NotBuilt {
+                message: AGENT_NOT_BUILT,
+            });
+        }
+        Ok(())
+    }
+
+    async fn start(&self, start: StepStart) -> Result<(), Refused> {
+        self.inner()
+            .calls
+            .push(format!("start {} {}", start.step.id, start.attempt));
+        let _held = self.starts.lock().await;
+        let mut calls = self.inner();
+        calls.started.push((
+            start.step.id.clone(),
+            start.attempt,
+            start.input.clone(),
+            start.reason.clone(),
+        ));
+        match calls.refused.get(&start.step.id) {
+            Some(message) => Err(Refused {
+                message: message.clone(),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    async fn stop(&self, _run: FlowRunId, step: &str, attempt: u32) {
+        self.inner().calls.push(format!("stop {step} {attempt}"));
+        let _held = self.stops.lock().await;
+        self.inner().stopped.push((step.to_owned(), attempt));
+    }
+
+    async fn status(&self, _run: FlowRunId, step: &str, attempt: u32) -> AttemptStatus {
+        self.inner()
+            .statuses
+            .get(&(step.to_owned(), attempt))
+            .cloned()
+            .unwrap_or(AttemptStatus::Running)
+    }
+
+    async fn act(
+        &self,
+        _run: FlowRunId,
+        step: &str,
+        attempt: u32,
+        action: StepAction,
+    ) -> Result<(), Refused> {
+        let word = match action {
+            StepAction::Done => "done",
+            StepAction::Again => "again",
+            StepAction::Merge(_) => "merge",
+        };
+        let mut calls = self.inner();
+        calls.calls.push(format!("act {step} {attempt} {word}"));
+        calls.acted.push((step.to_owned(), attempt, action));
+        Ok(())
+    }
+}

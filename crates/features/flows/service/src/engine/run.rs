@@ -3,13 +3,17 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use helmsmith_flow_spec::check::check_flow;
 use helmsmith_flow_spec::run::FlowRunState;
-use helmsmith_flow_spec::{FlowDef, TaskStep};
+use helmsmith_flow_spec::{FlowDef, StepKind, TaskStep};
 use helmsmith_protocol::flow_run::{RunState, StepState};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use super::StartReason;
-use crate::rows::runs::{RunRow, StepRow};
+use super::numbers::check_numbers;
+use super::size::stored_size;
+use super::{StartReason, StepRunner};
+use crate::rows::runs::{RunRow, StepRow, StoredRun};
 
 /// The version of what `flow_run_state.state_json` holds.
 pub(crate) const STATE_VERSION: u32 = 1;
@@ -84,7 +88,76 @@ pub(crate) struct Book {
     pub failed_step: Option<String>,
 }
 
+/// Why a stored run cannot be taken up by this build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unreadable {
+    /// A column of its run row or of a step row does not read.
+    Row,
+    /// Its flow is not one this build checks and runs.
+    Flow,
+    /// Its state is not this build's.
+    State,
+    /// A live step of it is one this build's runner does not run.
+    Step,
+}
+
+impl Unreadable {
+    /// The code its warning names.
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Unreadable::Row => "row_unreadable",
+            Unreadable::Flow => "flow_unreadable",
+            Unreadable::State => "state_unreadable",
+            Unreadable::Step => "step_unreadable",
+        }
+    }
+}
+
 impl Run {
+    /// The run as the engine holds it, from what is stored: its flow
+    /// checked again, numbers included, its state this build's version, and
+    /// each live step one `runner` runs. Its running size starts from the
+    /// stored lengths.
+    pub(crate) fn rebuild(stored: StoredRun, runner: &dyn StepRunner) -> Result<Run, Unreadable> {
+        let flow: Value =
+            serde_json::from_str(&stored.run.flow_json).map_err(|_| Unreadable::Flow)?;
+        let checked = check_flow(&flow, "flow").map_err(|_| Unreadable::Flow)?;
+        if !check_numbers(checked.flow()).is_empty() {
+            return Err(Unreadable::Flow);
+        }
+        let state: StoredState =
+            serde_json::from_str(&stored.state_json).map_err(|_| Unreadable::State)?;
+        if state.v != STATE_VERSION {
+            return Err(Unreadable::State);
+        }
+        let flow = checked.flow().clone();
+        for row in &stored.steps {
+            if !matches!(row.state, StepState::Running | StepState::NeedsYou) {
+                continue;
+            }
+            let Some(node) = flow.nodes.iter().find(|n| n.id == row.step_id) else {
+                return Err(Unreadable::Step);
+            };
+            let own = matches!(
+                node.kind(),
+                StepKind::Trigger | StepKind::Gate | StepKind::Transform
+            );
+            if !own && runner.runs(node).is_err() {
+                return Err(Unreadable::Step);
+            }
+        }
+        let stored_bytes = stored_size(&stored.state_json, &stored.steps);
+        Ok(Run {
+            row: stored.run,
+            flow,
+            steps: stored.steps,
+            state: state.flow,
+            book: state.book,
+            changed: BTreeSet::new(),
+            stored_bytes,
+        })
+    }
+
     /// The flow's step `id`.
     pub fn node(&self, id: &str) -> Option<&TaskStep> {
         self.flow.nodes.iter().find(|n| n.id == id)

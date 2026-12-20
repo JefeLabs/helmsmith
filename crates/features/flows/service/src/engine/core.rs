@@ -155,6 +155,21 @@ impl<'a> Engine<'a> {
         self.actions
     }
 
+    /// The run fails with `error`, at `step`.
+    pub(super) fn fail_with(mut self, error: EngineError, step: &str, ended: Option<u32>) {
+        self.run.changed.clear();
+        if self.run.ended() {
+            return;
+        }
+        if let Some(attempt) = ended {
+            if self.run.is_live_attempt(step, attempt) {
+                self.fail_row(step, attempt);
+            }
+        }
+        self.halt(Halt::Engine(error), step);
+        self.finish();
+    }
+
     // ---- the run's rows and size
 
     fn node(&self, id: &str) -> Result<TaskStep, Halt> {

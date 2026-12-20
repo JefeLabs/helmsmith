@@ -39,6 +39,11 @@ pub(crate) mod run;
 mod size;
 mod steps;
 
+#[cfg(feature = "test-util")]
+mod fake;
+#[cfg(feature = "test-util")]
+pub use fake::FakeRunner;
+
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
 
@@ -55,9 +60,10 @@ use helmsmith_protocol::ids::{FlowRunId, IntentId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub(crate) use self::core::state_json;
 pub use self::not_built::not_built;
 pub use self::numbers::check_numbers;
-pub(crate) use self::run::Run;
+pub(crate) use self::run::{step_states, Run, Unreadable};
 pub use self::size::preview;
 
 /// How an attempt of a step ended.
@@ -347,6 +353,20 @@ impl EngineError {
 /// when it changes anything.
 pub(crate) fn apply(run: &mut Run, event: Event, ctx: &Ctx) -> Vec<Action> {
     core::Engine::new(run, ctx).apply(event)
+}
+
+/// Fails `run` with `error`, at `step`, as an error inside the engine fails
+/// it: nothing new starts, and it ends once nothing runs. `ended` is the
+/// attempt of `step` the runner said ended, which is then `failed` with
+/// nothing of it recorded.
+pub(crate) fn fail_run(
+    run: &mut Run,
+    error: EngineError,
+    step: &str,
+    ended: Option<u32>,
+    ctx: &Ctx,
+) {
+    core::Engine::new(run, ctx).fail_with(error, step, ended);
 }
 
 /// The run's first rows: the trigger done (one execution, its output at

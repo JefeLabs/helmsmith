@@ -8,8 +8,6 @@
 
 mod assess;
 mod changes;
-// Nothing drives a run yet outside the engine's own tests.
-#[allow(dead_code)]
 pub mod engine;
 pub mod error;
 mod fetch;
@@ -18,6 +16,7 @@ mod meta;
 mod plumbing;
 mod pull_request;
 pub mod rows;
+pub mod runs;
 mod runtime_folder;
 mod save;
 

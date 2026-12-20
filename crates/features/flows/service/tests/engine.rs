@@ -1,0 +1,321 @@
+mod common;
+
+use std::time::Duration;
+
+use common::*;
+use helmsmith_flows_service::engine::{StartReason, StepEvent};
+use helmsmith_flows_service::rows::runs::FlowRunRows;
+use helmsmith_protocol::flow_run::{RunState, StepState};
+use serde_json::json;
+
+#[tokio::test]
+async fn the_run_s_lock_is_free_while_the_runner_works() {
+    let w = RunWorld::new().await;
+    let held = w.runner.hold_starts();
+    let runs = w.runs.clone();
+    let new = w.new_run(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]));
+    let begun = tokio::spawn(async move { runs.begin_unchecked(new).await });
+    wait_until("start a 1 reached the runner", || {
+        w.runner.calls() == ["start a 1"]
+    })
+    .await;
+    let run_id = w.only_run_id().await;
+    // `start a 1` is held, and an exit of its attempt is committed, and `report` returns, all the same.
+    let reported = tokio::time::timeout(
+        Duration::from_secs(10),
+        w.runs
+            .exits()
+            .report(run_id, "a", 1, StepEvent::Exited(ok("made"))),
+    )
+    .await;
+    assert!(
+        matches!(reported, Ok(Ok(()))),
+        "report waited on the runner"
+    );
+    let stored = w.store.stored_run(run_id).await.must().must();
+    assert_eq!(
+        stored
+            .steps
+            .iter()
+            .find(|r| r.step_id == "a")
+            .map(|r| r.state),
+        Some(StepState::Done)
+    );
+    assert_eq!(w.runner.calls(), ["start a 1"]);
+    drop(held);
+    begun.await.must().must();
+}
+
+#[tokio::test]
+async fn a_refusal_is_applied_only_while_its_attempt_is_unchanged() {
+    let w = RunWorld::new().await;
+    w.runner.refuse_start("b", "No room.");
+    let held = w.runner.hold_starts();
+    let runs = w.runs.clone();
+    let new = w.new_run(flow(
+        vec![trigger("t"), agent("a"), agent("b")],
+        vec![seq("t", "a"), seq("t", "b")],
+    ));
+    let begun = tokio::spawn(async move { runs.begin_unchecked(new).await });
+    wait_until("start a 1 reached the runner", || {
+        w.runner.calls() == ["start a 1"]
+    })
+    .await;
+    let run_id = w.only_run_id().await;
+    let before = w.store.stored_run(run_id).await.must().must();
+    w.runs
+        .exits()
+        .report(run_id, "a", 1, StepEvent::Exited(ok("made")))
+        .await
+        .must();
+    let after = w.store.stored_run(run_id).await.must().must();
+    assert!(after.run.version > before.run.version);
+    let b = |stored: &helmsmith_flows_service::rows::runs::StoredRun| {
+        stored.steps.iter().find(|r| r.step_id == "b").cloned()
+    };
+    assert_eq!(b(&after), b(&before));
+    drop(held);
+    begun.await.must().must();
+    let run = w.runs.get(run_id, false).await.must();
+    let b = &run.steps[2];
+    assert_eq!(
+        (b.state, b.error_name.as_deref(), b.error_message.as_deref()),
+        (StepState::Failed, Some("StartRefused"), Some("No room."))
+    );
+
+    // The refused attempt itself exited before its start returned: the
+    // refusal is discarded.
+    let w = RunWorld::new().await;
+    let (log, _capturing) = capture_log();
+    w.runner.refuse_start("a", "No room.");
+    let held = w.runner.hold_starts();
+    let runs = w.runs.clone();
+    let new = w.new_run(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]));
+    let begun = tokio::spawn(async move { runs.begin_unchecked(new).await });
+    wait_until("start a 1 reached the runner", || {
+        w.runner.calls() == ["start a 1"]
+    })
+    .await;
+    let run_id = w.only_run_id().await;
+    w.runs
+        .exits()
+        .report(run_id, "a", 1, StepEvent::Exited(ok("made")))
+        .await
+        .must();
+    drop(held);
+    begun.await.must().must();
+    let lines = floored(log.lines("start refusal discarded"));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("DEBUG"), "{lines:?}");
+    assert!(
+        lines[0].contains(&run_id.to_string())
+            && lines[0].contains("step=a")
+            && lines[0].contains("attempt=1"),
+        "{lines:?}"
+    );
+    let run = w.runs.get(run_id, false).await.must();
+    assert_eq!(
+        (run.steps[1].state, run.steps[1].error_name.as_deref()),
+        (StepState::Done, None)
+    );
+}
+
+#[tokio::test]
+async fn a_second_exit_of_one_attempt_is_dropped() {
+    let w = RunWorld::new().await;
+    let (log, _capturing) = capture_log();
+    let run = w
+        .begin(flow(
+            vec![trigger("t"), agent("a"), agent("b")],
+            vec![seq("t", "a"), seq("a", "b")],
+        ))
+        .await;
+    w.exit(&run, "a", 1, ok("first output")).await;
+    let before = w.store.stored_run(run.id).await.must().must();
+    w.exit(&run, "a", 1, ok("second output")).await;
+    w.exit(&run, "a", 9, ok("ninth output")).await;
+    assert_eq!(w.store.stored_run(run.id).await.must().must(), before);
+    let lines = floored(log.lines("exit dropped"));
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    for (line, attempt) in lines.iter().zip(["attempt=1", "attempt=9"]) {
+        assert!(line.contains("DEBUG"), "{line}");
+        assert!(
+            line.contains(&run.id.to_string()) && line.contains("step=a") && line.contains(attempt),
+            "{line}"
+        );
+        assert!(!line.contains("output"), "{line}");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_start_is_a_start_refused_error() {
+    let w = RunWorld::new().await;
+    w.runner
+        .refuse_start("a", "This runtime has no Claude Code.");
+    let run = w
+        .begin(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]))
+        .await;
+    let a = &run.steps[1];
+    assert_eq!(
+        (a.state, a.error_name.as_deref(), a.error_message.as_deref()),
+        (
+            StepState::Failed,
+            Some("StartRefused"),
+            Some("This runtime has no Claude Code.")
+        )
+    );
+    assert_eq!(
+        (run.state, run.failure.as_deref()),
+        (
+            RunState::Failed,
+            Some("a ended with StartRefused, and the flow has no path for it.")
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_panic_in_the_engine_fails_the_run_with_its_code() {
+    let w = RunWorld::new().await;
+    let run = w
+        .begin(flow(
+            vec![trigger("t"), agent("a"), agent("b")],
+            vec![seq("t", "a"), seq("a", "b")],
+        ))
+        .await;
+    w.runs.panic_next_apply();
+    w.exit(&run, "a", 1, ok("made")).await;
+    let after = w.run(&run).await;
+    assert_eq!(
+        (after.state, after.failure.as_deref()),
+        (
+            RunState::Failed,
+            Some("The run stopped on an error in Helmsmith: panic.")
+        )
+    );
+    assert!(!after.nodes.as_ref().must().contains_key("a"));
+    assert_eq!(w.runner.started().len(), 1);
+    let stored = w.store.stored_run(run.id).await.must().must();
+    w.exit(&run, "a", 1, ok("made")).await;
+    assert_eq!(w.store.stored_run(run.id).await.must().must(), stored);
+}
+
+#[tokio::test]
+async fn a_run_s_rows_and_its_view_agree() {
+    let w = RunWorld::new().await;
+    let run = w
+        .begin(flow(
+            vec![trigger("t"), agent("a"), agent("b"), agent("c")],
+            vec![seq("t", "a"), seq("a", "b"), error_edge("b", "c", &[])],
+        ))
+        .await;
+    w.clock.advance(chrono::TimeDelta::seconds(5));
+    w.exit(&run, "a", 1, ok("made again")).await;
+    w.clock.advance(chrono::TimeDelta::seconds(5));
+    w.exit(&run, "b", 1, err("Boom")).await;
+    w.exit(&run, "c", 1, ok("checked")).await;
+    let view = w.runs.get(run.id, false).await.must();
+    let stored = w.store.stored_run(run.id).await.must().must();
+    assert_eq!((view.state, view.executions), (RunState::Done, 4));
+    assert_eq!(view.output, Some(json!("checked")));
+    for step in &view.steps {
+        let rows: Vec<_> = stored
+            .steps
+            .iter()
+            .filter(|r| r.step_id == step.id)
+            .collect();
+        assert_eq!(step.attempts.len(), rows.len(), "{}", step.id);
+        for (attempt, row) in step.attempts.iter().zip(&rows) {
+            assert_eq!(
+                (
+                    attempt.attempt,
+                    attempt.state,
+                    attempt.started_at,
+                    attempt.ended_at,
+                    attempt.error_name.as_deref()
+                ),
+                (
+                    row.attempt,
+                    row.state,
+                    row.started_at,
+                    row.ended_at,
+                    row.error_name.as_deref()
+                ),
+                "{}",
+                step.id
+            );
+        }
+    }
+    assert_eq!(view.steps[1].output_preview.as_deref(), Some("made again"));
+    assert_eq!(
+        view.steps[2].attempts[0].error_name.as_deref(),
+        Some("Boom")
+    );
+    assert_eq!(
+        (view.steps[1].started_at, view.steps[1].ended_at),
+        (
+            Some(t("2026-12-29T10:00:00Z")),
+            Some(t("2026-12-29T10:00:05Z"))
+        )
+    );
+    assert_eq!(
+        (view.steps[2].kind.as_str(), view.steps[0].kind.as_str()),
+        ("agent", "trigger")
+    );
+}
+
+#[tokio::test]
+async fn a_held_step_shows_its_note_on_a_failed_run() {
+    let w = RunWorld::new().await;
+    let run = w
+        .begin(flow(
+            vec![trigger("t"), agent("a"), agent("b"), agent("c"), agent("d")],
+            vec![seq("t", "a"), seq("t", "b"), seq("b", "c"), seq("c", "d")],
+        ))
+        .await;
+    w.exit(&run, "a", 1, err("Boom")).await;
+    w.exit(&run, "b", 1, ok("from b")).await;
+    let view = w.runs.get(run.id, false).await.must();
+    assert_eq!(view.state, RunState::Failed);
+    assert_eq!(
+        (view.steps[3].state, view.steps[3].note.as_deref()),
+        (
+            StepState::Waiting,
+            Some("Waiting: a failed, so nothing new starts until it is tried again.")
+        )
+    );
+    assert_eq!(
+        (view.steps[4].state, view.steps[4].note.as_deref()),
+        (StepState::NotReached, None)
+    );
+}
+
+#[tokio::test]
+async fn the_engine_logs_no_output_and_no_input() {
+    let w = RunWorld::new().await;
+    let (log, _capturing) = capture_log();
+    let value = flow(
+        vec![trigger("t"), agent("a"), agent("b")],
+        vec![seq("t", "a"), seq("a", "b")],
+    );
+    let flow_text = serde_json::to_string(&value).must();
+    let mut new = w.new_run(value);
+    new.input = json!({"intent": {"title": "secret-ish text"}});
+    new.trigger_output = "secret-ish text".into();
+    let run = w.runs.begin_unchecked(new).await.must();
+    w.exit(&run, "a", 1, ok("token-like value")).await;
+    w.exit(&run, "a", 1, ok("token-like value")).await;
+    w.runner.refuse_start("zz", "unused");
+    w.exit(&run, "b", 1, err("Boom")).await;
+    let lines = floored(log.lines(""));
+    for line in &lines {
+        for secret in [
+            "secret-ish",
+            "token-like",
+            flow_text.as_str(),
+            "\"kind\":\"agent\"",
+        ] {
+            assert!(!line.contains(secret), "{line}");
+        }
+    }
+    assert!(matches!(w.runner.started()[0].3, StartReason::First));
+}

@@ -1,0 +1,233 @@
+//! Flow runs: the engine driven one event at a time per run, every run
+//! kept in the store, and the runner called outside the run's lock.
+//!
+//! An event takes the run's lock, reads the run, applies the event, writes
+//! every changed row and the state in one transaction, and puts the actions
+//! on the run's outbox; then the lock is released. One caller at a time
+//! drains a run's outbox, in order, so the runner sees a run's calls in the
+//! order their events committed; a caller that finds a drain under way
+//! leaves its actions to it, so nobody waits behind a runner call but the
+//! drain that makes it.
+
+mod drive;
+mod error;
+mod view;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
+use helmsmith_intents_service::IntentService;
+use helmsmith_kernel::clock::WallClock;
+use helmsmith_kernel::events::EventBus;
+use helmsmith_kernel::store::Store;
+use helmsmith_kernel::tasks::TaskScope;
+use helmsmith_protocol::flow_run::FlowRun;
+use helmsmith_protocol::ids::{FlowRunId, IntentId};
+use tokio::sync::Mutex as AsyncMutex;
+
+use crate::engine::{Event, StepEvent, StepRunner};
+use crate::rows::runs::{FlowRunRows, RunRead};
+use crate::FlowsService;
+
+use self::drive::Outbox;
+pub use self::error::{FlowRunError, RUN_UNREADABLE};
+pub use crate::engine::NewRun;
+
+/// What flow runs are made of. `flows` and `intents` are used by a run's
+/// start; without them a start answers `flow_runs_unavailable`.
+pub struct RunParts {
+    pub store: Store,
+    pub bus: EventBus,
+    pub tasks: TaskScope,
+    pub clock: Arc<dyn WallClock>,
+    pub runner: Arc<dyn StepRunner>,
+    pub flows: Option<FlowsService>,
+    pub intents: Option<IntentService>,
+}
+
+pub(crate) struct Inner {
+    pub(crate) parts: RunParts,
+    /// One lock per run while an event of it is applied.
+    locks: Mutex<HashMap<FlowRunId, Arc<AsyncMutex<()>>>>,
+    /// One outbox per run.
+    outboxes: Mutex<HashMap<FlowRunId, Arc<Mutex<Outbox>>>>,
+    /// Whether the next `apply` panics, for the catch's test.
+    #[cfg(feature = "test-util")]
+    panic_next: std::sync::atomic::AtomicBool,
+}
+
+/// The runs of flows on this runtime's intents.
+#[derive(Clone)]
+pub struct FlowRuns {
+    inner: Arc<Inner>,
+}
+
+impl FlowRuns {
+    pub fn new(parts: RunParts) -> Self {
+        FlowRuns {
+            inner: Arc::new(Inner {
+                parts,
+                locks: Mutex::default(),
+                outboxes: Mutex::default(),
+                #[cfg(feature = "test-util")]
+                panic_next: std::sync::atomic::AtomicBool::new(false),
+            }),
+        }
+    }
+
+    pub(crate) fn parts(&self) -> &RunParts {
+        &self.inner.parts
+    }
+
+    /// Where a runner reports its attempts.
+    pub fn exits(&self) -> StepExits {
+        StepExits {
+            inner: Arc::downgrade(&self.inner),
+        }
+    }
+
+    /// The run `id`; with `nodes`, every step's full output too. A run this
+    /// build cannot read answers its unreadable view.
+    ///
+    /// # Errors
+    ///
+    /// `RunNotFound`; `Store`.
+    pub async fn get(&self, id: FlowRunId, nodes: bool) -> Result<FlowRun, FlowRunError> {
+        match self.parts().store.read_run(id).await? {
+            None => Err(FlowRunError::RunNotFound(id)),
+            Some(read) => Ok(self.view_of(read, nodes)),
+        }
+    }
+
+    /// The intent's runs, newest first.
+    ///
+    /// # Errors
+    ///
+    /// `Store`.
+    pub async fn of_intent(&self, intent: IntentId) -> Result<Vec<FlowRun>, FlowRunError> {
+        let reads = self.parts().store.runs_of_intent(intent).await?;
+        Ok(reads
+            .into_iter()
+            .map(|read| self.view_of(read, false))
+            .collect())
+    }
+
+    /// Runs `check_numbers` (refused `NotRunnable`), writes the run's first
+    /// rows (the trigger done) and applies `Event::Ready`.
+    ///
+    /// # Errors
+    ///
+    /// `NotRunnable`; `Store`.
+    #[cfg(feature = "test-util")]
+    pub async fn begin_unchecked(&self, new: NewRun) -> Result<FlowRun, FlowRunError> {
+        let lines = crate::engine::check_numbers(new.flow.flow());
+        if !lines.is_empty() {
+            return Err(FlowRunError::NotRunnable(lines));
+        }
+        let id = FlowRunId::new();
+        self.begin(id, &new).await?;
+        self.get(id, false).await
+    }
+
+    /// The next `apply` panics, for the catch's test.
+    #[cfg(feature = "test-util")]
+    pub fn panic_next_apply(&self) {
+        self.inner
+            .panic_next
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether the next `apply` panics, once.
+    fn take_panic(&self) -> bool {
+        #[cfg(feature = "test-util")]
+        {
+            self.inner
+                .panic_next
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+        }
+        #[cfg(not(feature = "test-util"))]
+        {
+            false
+        }
+    }
+
+    /// The lock of run `id`.
+    fn lock_of(&self, id: FlowRunId) -> Arc<AsyncMutex<()>> {
+        Arc::clone(
+            self.inner
+                .locks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(id)
+                .or_default(),
+        )
+    }
+
+    /// The outbox of run `id`.
+    fn outbox_of(&self, id: FlowRunId) -> Arc<Mutex<Outbox>> {
+        Arc::clone(
+            self.inner
+                .outboxes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(id)
+                .or_default(),
+        )
+    }
+
+    fn view_of(&self, read: RunRead, nodes: bool) -> FlowRun {
+        match read {
+            RunRead::Stored(stored) => {
+                let id = stored.run.id;
+                let row = stored.run.clone();
+                match crate::engine::Run::rebuild(stored, self.parts().runner.as_ref()) {
+                    Ok(run) => view::of_run(&run, nodes),
+                    Err(why) => {
+                        drive::warn_unreadable(&self.parts().store, id, why);
+                        view::of_row(&row)
+                    }
+                }
+            }
+            RunRead::Unreadable(raw) => view::of_raw(&raw),
+        }
+    }
+}
+
+/// Where a runner reports what became of its attempts.
+#[derive(Clone)]
+pub struct StepExits {
+    inner: Weak<Inner>,
+}
+
+impl StepExits {
+    /// Applies `event` to the attempt and returns after its commit,
+    /// delivering the actions it caused unless a delivery of the run is
+    /// under way (which then delivers them); one dropped as not live
+    /// answers Ok. Never waits on a runner call.
+    ///
+    /// # Errors
+    ///
+    /// `RunNotFound`; `RunUnreadable`; `Store`; `Unavailable` once the runs
+    /// are gone.
+    pub async fn report(
+        &self,
+        run: FlowRunId,
+        step: &str,
+        attempt: u32,
+        event: StepEvent,
+    ) -> Result<(), FlowRunError> {
+        let Some(inner) = self.inner.upgrade() else {
+            return Err(FlowRunError::Unavailable);
+        };
+        let runs = FlowRuns { inner };
+        runs.apply_event(
+            run,
+            Event::Exit {
+                step: step.to_owned(),
+                attempt,
+                event,
+            },
+        )
+        .await
+    }
+}
