@@ -678,16 +678,15 @@ impl WorkspacesPage {
         let page = cx.entity().downgrade();
         let (workspace, runtime) = (workspace.clone(), runtime.clone());
         question::ask(
-            Question {
-                title_id: DAEMON_QUESTION_TITLE_ID,
-                title: SharedString::from(title),
-                description_id: DAEMON_QUESTION_TEXT_ID,
-                description: SharedString::from(text),
-                cancel_id: DAEMON_QUESTION_CANCEL_ID,
-                confirm_id: DAEMON_QUESTION_CONFIRM_ID,
-                confirm: SharedString::from(button),
-                confirm_ignores_enter: false,
-            },
+            Question::new(
+                DAEMON_QUESTION_TITLE_ID,
+                SharedString::from(title),
+                DAEMON_QUESTION_TEXT_ID,
+                SharedString::from(text),
+                DAEMON_QUESTION_CANCEL_ID,
+                DAEMON_QUESTION_CONFIRM_ID,
+                SharedString::from(button),
+            ),
             move |window, cx| {
                 let event = PageEvent::Steps {
                     workspace: workspace.clone(),

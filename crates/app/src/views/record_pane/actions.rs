@@ -799,16 +799,15 @@ fn confirm_create_intent(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let asked = Question {
-        title_id: CREATE_INTENT_TITLE_ID,
-        title: CREATE_INTENT_TITLE.into(),
-        description_id: CREATE_INTENT_DESCRIPTION_ID,
-        description: text,
-        cancel_id: CREATE_INTENT_CANCEL_ID,
-        confirm_id: CREATE_INTENT_CONFIRM_ID,
-        confirm: CREATE_INTENT_CONFIRM_LABEL.into(),
-        confirm_ignores_enter: false,
-    };
+    let asked = Question::new(
+        CREATE_INTENT_TITLE_ID,
+        CREATE_INTENT_TITLE,
+        CREATE_INTENT_DESCRIPTION_ID,
+        text,
+        CREATE_INTENT_CANCEL_ID,
+        CREATE_INTENT_CONFIRM_ID,
+        CREATE_INTENT_CONFIRM_LABEL,
+    );
     question::ask(
         asked,
         move |window, cx| {
@@ -830,16 +829,15 @@ fn confirm_start_agent(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let asked = Question {
-        title_id: START_AGENT_TITLE_ID,
-        title: START_AGENT_TITLE.into(),
-        description_id: START_AGENT_DESCRIPTION_ID,
-        description: text,
-        cancel_id: START_AGENT_CANCEL_ID,
-        confirm_id: START_AGENT_CONFIRM_ID,
-        confirm: START_AGENT_CONFIRM_LABEL.into(),
-        confirm_ignores_enter: false,
-    };
+    let asked = Question::new(
+        START_AGENT_TITLE_ID,
+        START_AGENT_TITLE,
+        START_AGENT_DESCRIPTION_ID,
+        text,
+        START_AGENT_CANCEL_ID,
+        START_AGENT_CONFIRM_ID,
+        START_AGENT_CONFIRM_LABEL,
+    );
     question::ask(
         asked,
         move |window, cx| {

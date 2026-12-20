@@ -308,16 +308,16 @@ impl AlertsView {
     /// deletes; Enter means `Cancel`.
     pub(super) fn ask_delete(&self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         let runtime = self.services.meta.read(cx).runtime_name().to_owned();
-        let asked = Question {
-            title_id: ALERTS_DELETE_TITLE_ID,
-            title: DELETE_TITLE.into(),
-            description_id: ALERTS_DELETE_TEXT_ID,
-            description: delete_body(&runtime).into(),
-            cancel_id: ALERTS_DELETE_CANCEL_ID,
-            confirm_id: ALERTS_DELETE_CONFIRM_ID,
-            confirm: DELETE_CONFIRM_LABEL.into(),
-            confirm_ignores_enter: true,
-        };
+        let asked = Question::new(
+            ALERTS_DELETE_TITLE_ID,
+            DELETE_TITLE,
+            ALERTS_DELETE_TEXT_ID,
+            delete_body(&runtime),
+            ALERTS_DELETE_CANCEL_ID,
+            ALERTS_DELETE_CONFIRM_ID,
+            DELETE_CONFIRM_LABEL,
+        )
+        .confirm_ignoring_enter();
         let view = cx.entity().downgrade();
         question::ask(
             asked,

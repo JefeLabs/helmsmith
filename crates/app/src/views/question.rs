@@ -51,6 +51,41 @@ pub(crate) struct Question {
     pub(crate) confirm_ignores_enter: bool,
 }
 
+impl Question {
+    /// A question titled `title` that says `description`, with `Cancel` and
+    /// its confirm button `confirm`, each part with its element id. Enter
+    /// closes it, as `Cancel` does.
+    #[must_use]
+    pub fn new(
+        title_id: &'static str,
+        title: impl Into<SharedString>,
+        description_id: &'static str,
+        description: impl Into<SharedString>,
+        cancel_id: &'static str,
+        confirm_id: &'static str,
+        confirm: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            title_id,
+            title: title.into(),
+            description_id,
+            description: description.into(),
+            cancel_id,
+            confirm_id,
+            confirm: confirm.into(),
+            confirm_ignores_enter: false,
+        }
+    }
+
+    /// The same question, whose confirm button Enter never presses: for a
+    /// question that starts something that runs a command.
+    #[must_use]
+    pub fn confirm_ignoring_enter(mut self) -> Self {
+        self.confirm_ignores_enter = true;
+        self
+    }
+}
+
 /// Asks `question`: its title and text as `Label`s, `Cancel` (focused, and
 /// what Enter does) and its confirm button, a primary one, the only way to
 /// `go_ahead`. Either button closes the question.

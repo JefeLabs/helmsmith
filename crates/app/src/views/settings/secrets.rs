@@ -819,16 +819,15 @@ impl SecretsSection {
         tracing::debug!("asking before a secret's pointer is removed");
         let section = cx.entity().downgrade();
         question::ask(
-            Question {
-                title_id: SECRET_REMOVE_TITLE_ID,
-                title: asked.title.into(),
-                description_id: SECRET_REMOVE_TEXT_ID,
-                description: asked.text.into(),
-                cancel_id: SECRET_REMOVE_CANCEL_ID,
-                confirm_id: SECRET_REMOVE_CONFIRM_ID,
-                confirm: REMOVE_LABEL.into(),
-                confirm_ignores_enter: false,
-            },
+            Question::new(
+                SECRET_REMOVE_TITLE_ID,
+                asked.title,
+                SECRET_REMOVE_TEXT_ID,
+                asked.text,
+                SECRET_REMOVE_CANCEL_ID,
+                SECRET_REMOVE_CONFIRM_ID,
+                REMOVE_LABEL,
+            ),
             move |window, cx| {
                 let (target, focused) = (target.clone(), focused.clone());
                 let _ = section.update(cx, |section, cx| {

@@ -843,16 +843,15 @@ fn confirm(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let asked = Question {
-        title_id: what.title_id,
-        title: what.title.into(),
-        description_id: what.description_id,
-        description: what.description.into(),
-        cancel_id: what.cancel_id,
-        confirm_id: what.confirm_id,
-        confirm: what.confirm.into(),
-        confirm_ignores_enter: false,
-    };
+    let asked = Question::new(
+        what.title_id,
+        what.title,
+        what.description_id,
+        what.description,
+        what.cancel_id,
+        what.confirm_id,
+        what.confirm,
+    );
     question::ask(
         asked,
         move |window, cx| {

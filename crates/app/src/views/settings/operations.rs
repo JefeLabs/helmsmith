@@ -230,16 +230,16 @@ impl OperationsSection {
     /// `Delete` deletes; Enter means `Cancel`.
     fn ask_delete(&self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         let runtime = self.services.meta.read(cx).runtime_name().to_owned();
-        let asked = Question {
-            title_id: OPERATION_DELETE_TITLE_ID,
-            title: DELETE_TITLE.into(),
-            description_id: OPERATION_DELETE_TEXT_ID,
-            description: delete_text(&runtime).into(),
-            cancel_id: OPERATION_DELETE_CANCEL_ID,
-            confirm_id: OPERATION_DELETE_CONFIRM_ID,
-            confirm: DELETE_CONFIRM_LABEL.into(),
-            confirm_ignores_enter: true,
-        };
+        let asked = Question::new(
+            OPERATION_DELETE_TITLE_ID,
+            DELETE_TITLE,
+            OPERATION_DELETE_TEXT_ID,
+            delete_text(&runtime),
+            OPERATION_DELETE_CANCEL_ID,
+            OPERATION_DELETE_CONFIRM_ID,
+            DELETE_CONFIRM_LABEL,
+        )
+        .confirm_ignoring_enter();
         let view = cx.entity().downgrade();
         question::ask(
             asked,

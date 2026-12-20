@@ -305,16 +305,16 @@ impl ActionStarter {
         );
         tracing::debug!(plugin = %offer.plugin_id, action = %offer.action.id, targets = offer.targets.len(), "a local action asks first");
         let label = action_name(&offer.action);
-        let asked = Question {
-            title_id: LOCAL_QUESTION_TITLE_ID,
-            title: local_question_title(&label).into(),
-            description_id: LOCAL_QUESTION_TEXT_ID,
-            description: local_question(&offer, &plugin, &runtime).into(),
-            cancel_id: LOCAL_QUESTION_CANCEL_ID,
-            confirm_id: LOCAL_QUESTION_RUN_ID,
-            confirm: RUN_LABEL.into(),
-            confirm_ignores_enter: true,
-        };
+        let asked = Question::new(
+            LOCAL_QUESTION_TITLE_ID,
+            local_question_title(&label),
+            LOCAL_QUESTION_TEXT_ID,
+            local_question(&offer, &plugin, &runtime),
+            LOCAL_QUESTION_CANCEL_ID,
+            LOCAL_QUESTION_RUN_ID,
+            RUN_LABEL,
+        )
+        .confirm_ignoring_enter();
         self.asking = true;
         let starter = cx.entity().downgrade();
         question::ask(
