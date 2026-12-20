@@ -143,3 +143,71 @@ fn accepts_and_fallback_name_their_entries() {
         RateLimitError"
     );
 }
+
+#[test]
+fn reports_carry_flow_spec_s_places_in_its_order() {
+    let c = common::conformance();
+    let live = c
+        .unsupported_cases
+        .iter()
+        .find(|c| c.flow["id"] == "live-js")
+        .unwrap();
+    let at: Vec<_> = validate_flow(&live.flow, "fixture", &ValidateOptions::default())
+        .unwrap()
+        .into_iter()
+        .map(|r| r.at)
+        .collect();
+    assert_eq!(
+        at,
+        [
+            "fixture: flows[0].nodes[0].config.matcher",
+            "fixture: flows[0].nodes[1].input.ctx",
+            "fixture: flows[0].nodes[2].config.args.q",
+            "fixture: flows[0].nodes[2].tags.loop.path",
+            "fixture: flows[0].nodes[3].config.input.seed",
+            "fixture: flows[0].edges[1].condition.expr",
+        ]
+    );
+    let sink = c
+        .unsupported_cases
+        .iter()
+        .find(|c| c.flow["id"] == "kitchen-sink")
+        .unwrap();
+    let reports = validate_flow(&sink.flow, "fixture", &ValidateOptions::default()).unwrap();
+    assert_eq!(
+        reports
+            .iter()
+            .map(|r| (r.feature.as_str(), r.at.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "subflow-version-pin",
+                "fixture: flows[0].nodes[4].config.version"
+            ),
+            (
+                "expression-js",
+                "fixture: flows[0].nodes[3].config.assertions[0].expression"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_join_that_can_wedge_names_its_skippable_sources() {
+    let c = common::conformance();
+    let case = c
+        .validation_cases
+        .iter()
+        .find(|c| {
+            c.name
+                .starts_with("an 'all' join over exclusively-conditional sources")
+        })
+        .unwrap();
+    let e = validate_catalog(&case.catalog, "fixture", &ValidateOptions::default()).unwrap_err();
+    assert_eq!(
+        e.message,
+        "fixture: flows[0]: node \"j\" declares joinStrategy \"all\" requiring 2 of 2 source(s), \
+        but only 0 are guaranteed to run on every execution path — \"a\", \"b\" can be skipped by conditional routing, \
+        leaving the join waiting forever while the flow silently ends; join over always-run sources or lower the requirement"
+    );
+}

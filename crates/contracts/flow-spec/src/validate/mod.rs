@@ -9,7 +9,11 @@
 
 mod edges;
 mod expression;
+mod graph;
 mod nodes;
+mod unsupported;
+
+pub use unsupported::unsupported_features;
 
 use std::collections::HashSet;
 
@@ -103,7 +107,13 @@ fn flow_at(
     let facts = nodes::node_pass(nodes, at, opts)?;
     let counts = edges::edge_pass(edges, at, &facts)?;
     edges::trigger_and_terminal_rules(nodes, at, &counts)?;
-    Ok(Vec::new())
+    graph::no_cycle(edges, at)?;
+    if !facts.joins.is_empty() {
+        graph::join_hazards(nodes, edges, at)?;
+    }
+    // flow-spec gathers its reports only when a caller asks for them;
+    // here they are always gathered, which is the same thing.
+    Ok(unsupported_features(value, at))
 }
 
 /// The flow's own fields, up to its nodes: id, version, kind and the

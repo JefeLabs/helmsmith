@@ -11,6 +11,7 @@
 //! both wrong, the first error reported may be the other one; and an
 //! object quoted inside a message lists its keys sorted.
 
+pub mod check;
 pub mod error;
 pub mod expression;
 pub mod js;

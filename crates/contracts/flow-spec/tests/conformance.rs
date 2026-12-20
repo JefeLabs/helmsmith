@@ -4,16 +4,8 @@ mod common;
 
 use helmsmith_flow_spec::expression::{eval_expression, resolve_value};
 use helmsmith_flow_spec::schema::schema_violations;
-use helmsmith_flow_spec::validate::{validate_catalog, ValidateOptions};
+use helmsmith_flow_spec::validate::{validate_catalog, validate_flow, ValidateOptions};
 use helmsmith_flow_spec::Expression;
-
-/// The cases the validator's graph rules decide, not yet ported.
-const PART_TWO: [&str; 4] = [
-    "cycles on non-reject edges are rejected",
-    "an 'all' join over exclusively-conditional sources is rejected (it can never be satisfied)",
-    "an nOfM join requiring more sources than are guaranteed is rejected",
-    "a join node inside a reject cycle is rejected (the once-per-run barrier never resets)",
-];
 
 #[test]
 fn expression_cases_replay() {
@@ -57,11 +49,7 @@ fn schema_cases_replay() {
 
 #[test]
 fn validation_cases_replay() {
-    for case in common::conformance()
-        .validation_cases
-        .iter()
-        .filter(|c| !PART_TWO.contains(&c.name.as_str()))
-    {
+    for case in &common::conformance().validation_cases {
         let got = validate_catalog(&case.catalog, "fixture", &ValidateOptions::default());
         if case.valid {
             assert!(got.is_ok(), "{}: {got:?}", case.name);
@@ -76,5 +64,19 @@ fn validation_cases_replay() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn unsupported_cases_replay_as_an_exact_sorted_list() {
+    // A list, not a set: "js in every live expression position…" expects expression-js six times.
+    for case in &common::conformance().unsupported_cases {
+        let reports = validate_flow(&case.flow, "fixture", &ValidateOptions::default())
+            .unwrap_or_else(|e| panic!("{}: {e}", case.name));
+        let mut got: Vec<_> = reports.iter().map(|r| r.feature.clone()).collect();
+        let mut want = case.expected_features.clone();
+        got.sort();
+        want.sort();
+        assert_eq!(got, want, "{}", case.name);
     }
 }
