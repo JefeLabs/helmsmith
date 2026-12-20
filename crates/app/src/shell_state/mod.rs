@@ -103,3 +103,19 @@ pub struct StateParts<'a> {
 /// provided in the parts store: what the app's features give the shell
 /// ([`Features::states`](crate::registry::Features)).
 pub type MakeStates = fn(&StateParts<'_>, &mut App);
+
+/// Given the isolation a Workspace's list keeps for a runtime, the push of
+/// the agent defaults that sends it to the runtime's daemon, if one is
+/// needed and can be sent (the defaults read, the commands there): what the
+/// feature that sends the agent defaults gives the app's root.
+pub type PushIsolation = Rc<
+    dyn Fn(
+        Option<helmsmith_protocol::agent::Isolation>,
+        &App,
+    ) -> Option<
+        futures::future::LocalBoxFuture<
+            'static,
+            Result<helmsmith_protocol::intent::AgentDefaults, crate::link::LinkError>,
+        >,
+    >,
+>;

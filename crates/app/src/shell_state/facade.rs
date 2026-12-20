@@ -213,6 +213,7 @@ impl ShellState {
             tabs,
             command_host,
             hooks: hooks.clone(),
+            parts: parts.clone(),
             feature_routes: Rc::default(),
             event_routes: Rc::default(),
             held: Rc::default(),

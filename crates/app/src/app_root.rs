@@ -115,22 +115,21 @@ use helmsmith_runtime_ssh::{parse_address, BundleRoots, InstallKind, Remote};
 use crate::app_state::{AppStateStore, APP_STATE_FILE_NAME};
 use crate::engine::{Engine, OcclusionGuard, OverlayLayer};
 use crate::layout_store::TITLE_BAR_HEIGHT_REMS;
-use crate::link::IntentCommandsOf;
 use crate::link::LinkError;
 use crate::persistence::PersistenceWorker;
 use crate::registry::Features;
 use crate::remote_runner::RemoteRunner;
 use crate::shell::{ActualTextSize, LargerText, Shell, ShellOptions, SmallerText, TabHostFactory};
-use crate::shell_state::{ConnectionEvent, ConnectionState, WorkspaceAgentsState};
+use crate::shell_state::{ConnectionEvent, PushIsolation};
 use crate::tabs::PlaceholderHost;
 use crate::view_models::StatusMessage;
 use crate::workspace_vm::{
-    entry_shown_name, folder_failed_text, isolation_push, name_to_store, other_shown_names,
-    place_refused_text, runtime_in_sentence, runtime_name_refused, runtime_name_to_store,
-    runtime_shown_name, runtime_to_show, save_failed_text, shown_name_at, shown_name_or_id,
-    shown_names, validate_name, validate_runtime_name, workspace_rows, FormField, ADDRESS_INVALID,
-    LAST_RUNTIME_TEXT, NEWER_KIND_TEXT, NEXT_CANNOT_STAND_FIRST_TEXT, OPEN_ANOTHER_FIRST,
-    PORT_INVALID, SHOW_ANOTHER_FIRST, UNREADABLE_TEXT,
+    entry_shown_name, folder_failed_text, name_to_store, other_shown_names, place_refused_text,
+    runtime_in_sentence, runtime_name_refused, runtime_name_to_store, runtime_shown_name,
+    runtime_to_show, save_failed_text, shown_name_at, shown_name_or_id, shown_names, validate_name,
+    validate_runtime_name, workspace_rows, FormField, ADDRESS_INVALID, LAST_RUNTIME_TEXT,
+    NEWER_KIND_TEXT, NEXT_CANNOT_STAND_FIRST_TEXT, OPEN_ANOTHER_FIRST, PORT_INVALID,
+    SHOW_ANOTHER_FIRST, UNREADABLE_TEXT,
 };
 use crate::workspaces::{
     make_workspace_folder, save_for_switch, workspace_folder, AddRefused, Kept, LoadedList, Place,
@@ -1704,7 +1703,7 @@ impl AppRoot {
     fn push_isolation(
         &mut self,
         runtime: (&WorkspaceId, &RuntimeId),
-        shell: (&Entity<ConnectionState>, &Entity<WorkspaceAgentsState>),
+        push: Option<&PushIsolation>,
         cx: &mut Context<Self>,
     ) {
         let (workspace, runtime) = runtime;
@@ -1734,15 +1733,7 @@ impl AppRoot {
             .get(workspace)
             .and_then(|listed| listed.find(runtime))
             .and_then(|runtime| runtime.isolation);
-        let (connection, agents) = shell;
-        let Some(defaults) = isolation_push(kept, agents.read(cx).agent_defaults()) else {
-            return;
-        };
-        let Some(command) = connection
-            .read(cx)
-            .intent_commands()
-            .map(|commands| commands.set_agent_defaults(defaults))
-        else {
+        let Some(command) = push.and_then(|push| push(kept, cx)) else {
             return;
         };
         tracing::info!(workspace = %workspace, runtime = %runtime,
@@ -2483,12 +2474,12 @@ fn watch_connect(
 ) -> Subscription {
     let services = shell.read(cx).services().clone();
     let (workspace, runtime) = (workspace.clone(), runtime.clone());
-    let agents = services.agents_state.clone();
+    let push = services.part::<PushIsolation>();
     cx.subscribe(
         &services.connection,
-        move |root, connection, event: &ConnectionEvent, cx| {
+        move |root, _, event: &ConnectionEvent, cx| {
             if matches!(event, ConnectionEvent::Connected) {
-                root.push_isolation((&workspace, &runtime), (&connection, &agents), cx);
+                root.push_isolation((&workspace, &runtime), push.as_ref(), cx);
             }
         },
     )

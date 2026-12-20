@@ -54,7 +54,7 @@ use super::chats::ChatsState;
 use super::facade::ShellState;
 use super::hosts::HostsState;
 use super::intents::IntentsState;
-use super::parts::Given;
+use super::parts::{FeatureParts, Given};
 use super::plugins::PluginsState;
 use super::secrets::SecretsState;
 use super::sign_ins::SignInsState;
@@ -1546,6 +1546,8 @@ pub struct ShellServices {
     pub tabs: Entity<TabsState>,
     pub command_host: Entity<ShellCommandHost>,
     pub(crate) hooks: Rc<SharedHooks>,
+    /// The parts the features provided, by their types.
+    pub(crate) parts: Rc<FeatureParts>,
     /// Where the features' actions go, by the routes the shell installs.
     pub(crate) feature_routes: Rc<FeatureRoutes>,
     /// Who the daemon's events go to, as the shell installs them.
@@ -1562,6 +1564,11 @@ pub struct ShellServices {
 }
 
 impl ShellServices {
+    /// The part of type `T` a feature provided, if one did.
+    pub fn part<T: Clone + 'static>(&self) -> Option<T> {
+        self.parts.get::<T>()
+    }
+
     /// Installs `parts` as the features' parts of a runtime's info area.
     pub(crate) fn install_runtime_info(&self, parts: &[RuntimeInfoPart]) {
         *self.runtime_info_parts.borrow_mut() = parts.to_vec();
