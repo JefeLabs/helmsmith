@@ -11,23 +11,20 @@
 mod common;
 
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::Duration;
 
+use common::breaker::{config_through, Breaker};
 use common::remote::local_daemon;
 use common::{daemon_bin, fake_claude, init_repo, TestHome};
 use helmsmith_app::link::{DaemonLink, LinkConfig, LinkError, ProgramCommands, SignInCommands};
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_client::{ClientError, SpawnOptions};
 use helmsmith_protocol::agent::{AddSourceControl, AgentProgram, Isolation};
-use helmsmith_protocol::daemon::{lockfile_path, read_lockfile, DaemonInfo};
+use helmsmith_protocol::daemon::read_lockfile;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::intent::{AgentDefaults, IsolationSettings};
 use helmsmith_protocol::program::{EngineState, ImageState, ProgramsStatus};
 use helmsmith_test_support::{FakeDocker, FakeDockerCall};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::Receiver;
 
 const WAIT: Duration = Duration::from_secs(20);
@@ -288,117 +285,14 @@ async fn a_status_that_is_known_is_not_read_again_on_the_ticks() {
     assert_eq!(reads, 0, "the ticks read a status the app already holds");
 }
 
-/// A forwarder between the link and a daemon of this computer. While the
-/// flag of a route is set, a request for it is changed on its way (one
-/// letter of its path, so its length stays) into one the daemon answers
-/// with an error. Everything else, the events socket too, passes as it is.
-struct Breaker {
-    port: u16,
-    programs: Arc<AtomicBool>,
-    sign_ins: Arc<AtomicBool>,
-}
-
-impl Breaker {
-    async fn start(to: u16, programs: bool, sign_ins: bool) -> Breaker {
-        let listener = TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .unwrap_or_else(|e| panic!("could not listen: {e}"));
-        let port = listener
-            .local_addr()
-            .unwrap_or_else(|e| panic!("no address: {e}"))
-            .port();
-        let breaker = Breaker {
-            port,
-            programs: Arc::new(AtomicBool::new(programs)),
-            sign_ins: Arc::new(AtomicBool::new(sign_ins)),
-        };
-        let (programs, sign_ins) = (breaker.programs.clone(), breaker.sign_ins.clone());
-        tokio::spawn(async move {
-            while let Ok((local, _)) = listener.accept().await {
-                tokio::spawn(carry(local, to, programs.clone(), sign_ins.clone()));
-            }
-        });
-        breaker
-    }
-}
-
-/// `text` with each `from` in it turned into `into` (the same length).
-fn changed(text: &mut [u8], from: &[u8], into: &[u8]) {
-    let mut at = 0;
-    while at + from.len() <= text.len() {
-        if &text[at..at + from.len()] == from {
-            text[at..at + from.len()].copy_from_slice(into);
-            at += from.len();
-        } else {
-            at += 1;
-        }
-    }
-}
-
-async fn carry(local: TcpStream, to: u16, programs: Arc<AtomicBool>, sign_ins: Arc<AtomicBool>) {
-    let Ok(upstream) = TcpStream::connect(("127.0.0.1", to)).await else {
-        return;
-    };
-    let (mut from_link, mut to_link) = local.into_split();
-    let (mut from_daemon, mut to_daemon) = upstream.into_split();
-    let up = async move {
-        let mut buf = vec![0u8; 16 * 1024];
-        while let Ok(n) = from_link.read(&mut buf).await {
-            if n == 0 {
-                break;
-            }
-            if programs.load(Ordering::Acquire) {
-                changed(&mut buf[..n], b"GET /v1/programs ", b"GET /v1/programz ");
-            }
-            if sign_ins.load(Ordering::Acquire) {
-                changed(&mut buf[..n], b"GET /v1/sign-ins ", b"GET /v1/sign-inz ");
-            }
-            if to_daemon.write_all(&buf[..n]).await.is_err() {
-                break;
-            }
-        }
-        let _ = to_daemon.shutdown().await;
-    };
-    let down = async move {
-        let _ = tokio::io::copy(&mut from_daemon, &mut to_link).await;
-        let _ = to_link.shutdown().await;
-    };
-    tokio::join!(up, down);
-}
-
-/// A config for a link that reaches the daemon `runs` started through
-/// `breaker`: its home holds a lockfile that names the forwarder.
-fn config_through(breaker: &Breaker, info: &DaemonInfo, runs: &TestHome) -> (TestHome, LinkConfig) {
-    let home = TestHome::new();
-    let lockfile = lockfile_path(home.path());
-    let run = lockfile
-        .parent()
-        .unwrap_or_else(|| panic!("a lockfile has a folder"))
-        .to_owned();
-    std::fs::create_dir_all(&run).unwrap_or_else(|e| panic!("could not make the run folder: {e}"));
-    std::fs::hard_link(
-        runs.path().join("run").join("daemon.lock"),
-        home.path().join("run").join("daemon.lock"),
-    )
-    .unwrap_or_else(|e| panic!("could not link the daemon's lock: {e}"));
-    let through = DaemonInfo {
-        port: breaker.port,
-        ..info.clone()
-    };
-    let text = serde_json::to_string(&through).unwrap_or_else(|e| panic!("the lockfile: {e}"));
-    std::fs::write(&lockfile, text).unwrap_or_else(|e| panic!("could not write the lockfile: {e}"));
-    let cfg = config(&home);
-    (home, cfg)
-}
-
 /// A status the connect could not read is read again by the ticks until it
 /// comes, and then it is sent.
 #[tokio::test]
 async fn a_status_that_is_not_known_is_read_again_on_the_ticks() {
     let runs = TestHome::new();
     let info = local_daemon(&runs).await;
-    let breaker = Breaker::start(info.port, true, false).await;
-    let (_home, cfg) = config_through(&breaker, &info, &runs);
+    let breaker = Breaker::start(info.port, &["programs"]).await;
+    let (_home, cfg) = config_through(&breaker, &info, &runs, config);
     let (_link, mut rx) = DaemonLink::start(cfg).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(connect(&mut rx).await, Action::ProgramsUnknown);
 
@@ -406,7 +300,7 @@ async fn a_status_that_is_not_known_is_read_again_on_the_ticks() {
     tokio::time::sleep(TICK * 5).await;
     assert_eq!(loaded(&queued(&mut rx)), 0);
 
-    breaker.programs.store(false, Ordering::Release);
+    breaker.set("programs", false);
     let status = until(
         &mut rx,
         "the status read on a tick",
@@ -425,8 +319,8 @@ async fn a_status_that_is_not_known_is_read_again_on_the_ticks() {
 async fn try_again_marks_the_programs_status_known() {
     let runs = TestHome::new();
     let info = local_daemon(&runs).await;
-    let breaker = Breaker::start(info.port, true, true).await;
-    let (_home, cfg) = config_through(&breaker, &info, &runs);
+    let breaker = Breaker::start(info.port, &["programs", "sign-ins"]).await;
+    let (_home, cfg) = config_through(&breaker, &info, &runs, config);
     let (link, mut rx) = DaemonLink::start(cfg).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(connect(&mut rx).await, Action::ProgramsUnknown);
 
@@ -444,8 +338,8 @@ async fn try_again_marks_the_programs_status_known() {
     // with it: its overview was never read, so the ticks must still read it.
     tokio::time::sleep(TICK * 5).await;
     assert_eq!(loaded(&queued(&mut rx)), 0);
-    breaker.programs.store(false, Ordering::Release);
-    breaker.sign_ins.store(false, Ordering::Release);
+    breaker.set("programs", false);
+    breaker.set("sign-ins", false);
     tokio::time::sleep(TICK * 8).await;
     let later = queued(&mut rx);
     assert_eq!(

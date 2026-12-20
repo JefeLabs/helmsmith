@@ -17,6 +17,7 @@
 pub mod action_runs;
 pub mod agent_tools;
 pub mod bar;
+pub mod breaker;
 pub mod chat;
 pub mod feedback;
 pub mod feedback_submit;
