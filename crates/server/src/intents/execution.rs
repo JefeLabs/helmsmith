@@ -2,11 +2,11 @@ use super::polish::folder_names;
 use super::*;
 use crate::hosts::meta::{readable_meta_repo, ReadMeta};
 use crate::repositories::rows::repos::{ReadableRepos, RepoRows};
-use crate::service::{SetPlan, StartGate};
+use crate::service::{could_not_start, named_repo_of_start, set_start_error, SetPlan, StartGate};
 use crate::store::agents::AgentRows;
 use crate::store::intents::IntentRows;
 use crate::store::working_copies::WorkingCopyRows;
-use crate::working_copies::{gets_set, unit_branch, SetCode, SetRefusal};
+use crate::working_copies::{gets_set, unit_branch};
 
 impl IntentService {
     /// Sends a `Complete` intent to a new agent, writing its `Send` version.
@@ -1115,26 +1115,14 @@ fn env_refusal(e: ServiceError) -> IntentError {
 /// other error follow `could not start the agent: `.
 pub(super) fn agent_start_error(e: &IntentError) -> String {
     match e {
-        IntentError::Service(ServiceError::Set(refusal))
-            if refusal.code != SetCode::Unavailable =>
-        {
-            refusal.sentence.clone()
-        }
-        _ => format!("could not start the agent: {e}"),
+        IntentError::Service(ServiceError::Set(refusal)) => set_start_error(refusal),
+        _ => could_not_start(e),
     }
 }
 
 /// Whether `message` is the start error `intent` has recorded already.
 pub(super) fn repeats_start_error(intent: &Intent, message: &str) -> bool {
     intent.last_start_error.as_deref() == Some(message)
-}
-
-/// Whether `refusal`, a set's refusal of a start of `intent`, is the start
-/// error the intent has recorded already: a line about it is then logged at
-/// debug, as the start's own line is.
-pub(crate) fn repeats_set_refusal(intent: &Intent, refusal: &SetRefusal) -> bool {
-    let refused = IntentError::Service(ServiceError::Set(refusal.clone()));
-    repeats_start_error(intent, &agent_start_error(&refused))
 }
 
 /// What `next_startable` accepts of an intent besides the program holds: its

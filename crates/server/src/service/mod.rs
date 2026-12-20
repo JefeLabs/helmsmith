@@ -624,5 +624,8 @@ pub use set_brief::{
     SANDBOX_SET_COMMIT,
 };
 pub(crate) use set_brief::{meta_sentence, sandbox_others, unshared_sentences};
+#[cfg(test)]
+pub(crate) use sets::repeats_set_refusal;
 pub(crate) use sets::SetPlan;
+pub(crate) use sets::{could_not_start, named_repo_of_start, read_named_repo, set_start_error};
 pub use sign_in_sessions::AgentServiceSessions;

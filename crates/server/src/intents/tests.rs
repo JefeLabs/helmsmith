@@ -3,6 +3,7 @@ use helmsmith_protocol::agent::{ContainerCode, ContainerRefusal};
 use super::execution::agent_start_error;
 use super::polish::PassFailure;
 use super::*;
+use crate::service::{named_repo_of_start, repeats_set_refusal};
 use crate::working_copies::{stopping, unusable, UnitKind, Unusable};
 
 #[test]

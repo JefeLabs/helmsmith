@@ -1,6 +1,6 @@
 use super::*;
 use crate::api::http::ApiError;
-use crate::repositories::rows::repos::RepoRows;
+use crate::service::read_named_repo;
 use helmsmith_protocol::intent::MAX_MORE_REPOS;
 
 #[derive(Debug, thiserror::Error)]
@@ -232,60 +232,13 @@ pub(super) async fn checked_more_repos(
     Ok(ids.to_vec())
 }
 
-/// What a repository an intent names whose stored row cannot be read is answered with: as any
-/// row the store cannot read, a fixed sentence, never the row's text or the parser's.
-pub(crate) const UNREADABLE_NAMED_REPOSITORY: &str =
-    "a repository this intent names cannot be read";
-
 /// The repository `id` an intent names, or `None` when this runtime has none. A row that
-/// cannot be read is logged by its id and class and answered with
-/// [`UNREADABLE_NAMED_REPOSITORY`].
+/// cannot be read is logged by its id and class and answered with a fixed sentence
+/// ([`read_named_repo`]).
 ///
 /// # Errors
 ///
 /// [`StoreError::Corrupt`] with that sentence, or the store's own error.
 pub(crate) async fn named_repo(store: &Store, id: RepoId) -> Result<Option<Repo>, StoreError> {
     read_named_repo(store, id, false).await
-}
-
-/// [`named_repo`] for a start of `intent`: a row that cannot be read is
-/// logged at debug when the intent has recorded that start error already (a
-/// queued intent is tried again on each of the scheduler's passes), else
-/// warned of, as the start's own line is.
-///
-/// # Errors
-///
-/// As [`named_repo`].
-pub(crate) async fn named_repo_of_start(
-    store: &Store,
-    id: RepoId,
-    intent: &Intent,
-) -> Result<Option<Repo>, StoreError> {
-    let unreadable =
-        IntentError::Store(StoreError::Corrupt(UNREADABLE_NAMED_REPOSITORY.to_owned()));
-    let repeated = super::execution::repeats_start_error(
-        intent,
-        &super::execution::agent_start_error(&unreadable),
-    );
-    read_named_repo(store, id, repeated).await
-}
-
-/// The repository `id`, a row that cannot be read logged by its id and class
-/// (at debug when `repeated`) and answered with [`UNREADABLE_NAMED_REPOSITORY`].
-async fn read_named_repo(
-    store: &Store,
-    id: RepoId,
-    repeated: bool,
-) -> Result<Option<Repo>, StoreError> {
-    match store.get_repo(id).await {
-        Err(e @ StoreError::Corrupt(_)) => {
-            if repeated {
-                tracing::debug!(repo_id = %id, class = e.class(), "a repository an intent names cannot be read");
-            } else {
-                tracing::warn!(repo_id = %id, class = e.class(), "a repository an intent names cannot be read");
-            }
-            Err(StoreError::Corrupt(UNREADABLE_NAMED_REPOSITORY.to_owned()))
-        }
-        read => read,
-    }
 }

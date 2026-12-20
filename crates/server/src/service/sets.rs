@@ -27,7 +27,7 @@ use crate::store::working_copies::{CopyRow, NewCopy, WorkingCopyRows};
 use crate::working_copies::{
     boxed_branch_refused, boxed_unit_branch, boxed_unit_refused, branch_checked_out, branch_taken,
     copy_failed, copy_names, in_the_way, intent_members, session_members, stopping, unit_branch,
-    unusable, Member, UnitKind, Unusable,
+    unusable, Member, SetCode, SetRefusal, UnitKind, Unusable,
 };
 
 /// What a set's member whose repository's row cannot be read is answered
@@ -1026,7 +1026,7 @@ impl AgentService {
         let primary = usable_member(Some(primary.clone())).await?;
         let mut more = Vec::with_capacity(intent.more_repo_ids.len());
         for id in &intent.more_repo_ids {
-            let read = crate::intents::named_repo_of_start(&self.inner.store, *id, intent).await?;
+            let read = named_repo_of_start(&self.inner.store, *id, intent).await?;
             more.push(usable_member(read).await?);
         }
         let (meta_id, meta) = self.runtime_meta(intent).await?;
@@ -1378,7 +1378,7 @@ pub(super) fn plan_failed(intent: &Intent, name: &str, passes: bool, e: GitError
         return ServiceError::Git(e);
     }
     let refusal = copy_failed(name);
-    let repeated = crate::intents::repeats_set_refusal(intent, &refusal);
+    let repeated = repeats_set_refusal(intent, &refusal);
     let git = ServiceError::Git(e);
     let refused = ServiceError::Set(refusal);
     let (refused_line, git_line) = (refused.logged(), git.logged());
@@ -1388,6 +1388,79 @@ pub(super) fn plan_failed(intent: &Intent, name: &str, passes: bool, e: GitError
         tracing::warn!(intent_id = %intent.id, "a working copy could not be planned: {refused_line}, {git_line}");
     }
     refused
+}
+
+/// The start error an intent records when its agent could not be started
+/// for `e`: `could not start the agent: ` and `e`'s text.
+pub(crate) fn could_not_start(e: &impl std::fmt::Display) -> String {
+    format!("could not start the agent: {e}")
+}
+
+/// The start error an intent records when a set refused its start: the
+/// refusal's sentence alone, which names the repository; but a stopping
+/// daemon's, as a container's cut by it, follows `could not start the
+/// agent: `.
+pub(crate) fn set_start_error(refusal: &SetRefusal) -> String {
+    if refusal.code == SetCode::Unavailable {
+        could_not_start(&ServiceError::Set(refusal.clone()))
+    } else {
+        refusal.sentence.clone()
+    }
+}
+
+/// Whether `refusal`, a set's refusal of a start of `intent`, is the start
+/// error the intent has recorded already: a line about it is then logged at
+/// debug, as the start's own line is.
+pub(crate) fn repeats_set_refusal(intent: &Intent, refusal: &SetRefusal) -> bool {
+    intent.last_start_error.as_deref() == Some(set_start_error(refusal).as_str())
+}
+
+/// What a repository an intent names whose stored row cannot be read is answered with: as any
+/// row the store cannot read, a fixed sentence, never the row's text or the parser's.
+pub(crate) const UNREADABLE_NAMED_REPOSITORY: &str =
+    "a repository this intent names cannot be read";
+
+/// The repository `id` an intent names, for a start of `intent`, or `None` when this runtime
+/// has none: a row that cannot be read is logged at debug when the intent has recorded that
+/// start error already (a queued intent is tried again on each of the scheduler's passes),
+/// else warned of, as the start's own line is.
+///
+/// # Errors
+///
+/// [`StoreError::Corrupt`] with [`UNREADABLE_NAMED_REPOSITORY`], or the store's own error.
+pub(crate) async fn named_repo_of_start(
+    store: &Store,
+    id: RepoId,
+    intent: &Intent,
+) -> Result<Option<Repo>, StoreError> {
+    let unreadable = StoreError::Corrupt(UNREADABLE_NAMED_REPOSITORY.to_owned());
+    let repeated =
+        intent.last_start_error.as_deref() == Some(could_not_start(&unreadable).as_str());
+    read_named_repo(store, id, repeated).await
+}
+
+/// The repository `id`, a row that cannot be read logged by its id and class
+/// (at debug when `repeated`) and answered with [`UNREADABLE_NAMED_REPOSITORY`].
+///
+/// # Errors
+///
+/// [`StoreError::Corrupt`] with that sentence, or the store's own error.
+pub(crate) async fn read_named_repo(
+    store: &Store,
+    id: RepoId,
+    repeated: bool,
+) -> Result<Option<Repo>, StoreError> {
+    match store.get_repo(id).await {
+        Err(e @ StoreError::Corrupt(_)) => {
+            if repeated {
+                tracing::debug!(repo_id = %id, class = e.class(), "a repository an intent names cannot be read");
+            } else {
+                tracing::warn!(repo_id = %id, class = e.class(), "a repository an intent names cannot be read");
+            }
+            Err(StoreError::Corrupt(UNREADABLE_NAMED_REPOSITORY.to_owned()))
+        }
+        read => read,
+    }
 }
 
 /// `member` of a session's set, named `name` and `ord`-th in it, as a new

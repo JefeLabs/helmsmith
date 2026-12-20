@@ -524,11 +524,9 @@ mod polish;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use error::named_repo_of_start;
 pub use error::IntentError;
 #[cfg(test)]
 pub(crate) use execution::close_after_turn;
-pub(crate) use execution::repeats_set_refusal;
 #[allow(unused_imports)]
 pub(crate) use execution::StartFailure;
 #[allow(unused_imports)]
