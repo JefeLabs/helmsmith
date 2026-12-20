@@ -7733,14 +7733,34 @@ async fn wait_until_group_gone(group: i32, within: Duration) {
     let pgid = rustix::process::Pid::from_raw(group)
         .unwrap_or_else(|| panic!("{group} is no process group"));
     wait_until(
-        || match rustix::process::test_kill_process_group(pgid) {
-            Ok(()) => false,
-            Err(e) if e == rustix::io::Errno::SRCH => true,
-            Err(e) => panic!("could not ask for the group {group}: {e}"),
+        || {
+            group_is_gone(rustix::process::test_kill_process_group(pgid))
+                .unwrap_or_else(|e| panic!("could not ask for the group {group}: {e}"))
         },
         within,
     )
     .await;
+}
+
+/// Whether a group is gone, by the answer of `kill(-group, 0)`: `Ok(true)`
+/// when it is (no such group, or not ours to signal), `Ok(false)` while a
+/// process of it is left, and the error of any other answer.
+fn group_is_gone(answer: rustix::io::Result<()>) -> rustix::io::Result<bool> {
+    match answer {
+        Ok(()) => Ok(false),
+        // EPERM: our group is gone and its id now names another user's process (macOS).
+        Err(e) if e == rustix::io::Errno::SRCH || e == rustix::io::Errno::PERM => Ok(true),
+        Err(e) => Err(e),
+    }
+}
+
+#[test]
+fn a_group_id_taken_by_another_user_s_process_counts_as_gone() {
+    use rustix::io::Errno;
+    assert_eq!(group_is_gone(Ok(())), Ok(false));
+    assert_eq!(group_is_gone(Err(Errno::SRCH)), Ok(true));
+    assert_eq!(group_is_gone(Err(Errno::PERM)), Ok(true));
+    assert_eq!(group_is_gone(Err(Errno::INVAL)), Err(Errno::INVAL));
 }
 
 #[tokio::test]
