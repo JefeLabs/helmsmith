@@ -1,6 +1,6 @@
 {
   "name": "@helmsmith/flow-spec",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "main": "src/index.ts",
   "exports": {
@@ -8,11 +8,13 @@
     "./definition": "./src/definition.ts",
     "./run": "./src/run.ts",
     "./tenancy": "./src/tenancy.ts",
-    "./schema": "./schema/flow-spec.schema.json"
+    "./schema": "./schema/flow-spec.schema.json",
+    "./conformance": "./schema/conformance.json"
   },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "conformance": "node scripts/conformance.ts && biome format --write schema/conformance.json",
     "schema": "ts-json-schema-generator --path src/schema-roots.ts --type FlowSpecSchemaRoots --tsconfig tsconfig.json --out schema/flow-spec.schema.json",
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "prepublishOnly": "npm run test && npm run typecheck && npm run build"
@@ -71,7 +73,8 @@
         "types": "./dist/tenancy.d.ts",
         "default": "./dist/tenancy.js"
       },
-      "./schema": "./schema/flow-spec.schema.json"
+      "./schema": "./schema/flow-spec.schema.json",
+      "./conformance": "./schema/conformance.json"
     }
   }
 }

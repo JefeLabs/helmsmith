@@ -20,6 +20,7 @@ The contract covers both halves of a flow: the **definition side** (nodes, edges
 | `schema.ts` | The enforced JSON-Schema subset: `validateSchemaShape` (load-time gate — unsupported keywords rejected) + `schemaViolations` (runtime/preview check, never throws on data) |
 | `fixtures.ts` | `EXPRESSION_CASES` + `VALIDATION_CASES` + `UNSUPPORTED_CASES` + `SCHEMA_CASES` — executable spec data for all four behaviors, replayed by this package's tests and by harness-core's `flow-spec-conformance.test.ts` |
 | `schema/flow-spec.schema.json` | Generated JSON Schema artifact (`pnpm schema`, drift-guarded by test) — the language-neutral contract for controlplane Phase 2 and the smithagents work-order seam |
+| `schema/conformance.json` | Generated from `fixtures.ts` (`pnpm conformance`, drift-guarded by test): the four fixture sets as data, for implementations in other languages |
 
 ## What deliberately stays out
 
