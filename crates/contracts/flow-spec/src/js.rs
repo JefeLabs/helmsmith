@@ -193,7 +193,9 @@ fn to_js_string(raw: &Raw) -> String {
     }
 }
 
-fn value_to_js_string(v: &Value) -> String {
+/// ECMAScript's ToString of a JSON value, as a template literal or
+/// `Array.prototype.join` writes one item.
+pub(crate) fn value_to_js_string(v: &Value) -> String {
     match v {
         Value::Null => "null".to_owned(),
         Value::Bool(b) => b.to_string(),

@@ -14,6 +14,7 @@
 pub mod error;
 pub mod expression;
 pub mod js;
+pub mod schema;
 pub mod shape;
 pub mod types;
 
