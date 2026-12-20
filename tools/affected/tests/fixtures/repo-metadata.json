@@ -2,6 +2,12 @@
   "workspace_root": "/path/to/repo",
   "packages": [
     {
+      "name": "helmsmith-flow-spec",
+      "manifest_path": "/path/to/repo/crates/contracts/flow-spec/Cargo.toml",
+      "features": {},
+      "dependencies": []
+    },
+    {
       "name": "helmsmith-plugin-protocol",
       "manifest_path": "/path/to/repo/crates/contracts/plugin-protocol/Cargo.toml",
       "features": {
