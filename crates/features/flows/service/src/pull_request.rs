@@ -56,7 +56,7 @@ impl FlowsService {
         };
         let _writing = self.lock(id).await;
         let default = default_of(&repo);
-        let git = MetaGit::open(&repo.path).await;
+        let git = MetaGit::open(&repo.path).await?;
         let (tip, d) = to_push(&git, default, id).await?;
         let github = github_of(feedback, &repo).await?;
         let gh = feedback.gh();

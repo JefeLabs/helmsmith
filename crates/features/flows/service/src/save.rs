@@ -130,7 +130,7 @@ pub(crate) async fn write_in_meta(
     programs: &Programs,
     tmp: &Path,
 ) -> Result<Option<FlowRecord>, FlowsError> {
-    let git = MetaGit::open(root).await;
+    let git = MetaGit::open(root).await?;
     let read = meta::read(&git, default, Some(id)).await?;
     let who = identity(root).await?;
     let refs = &read.refs;
@@ -368,7 +368,7 @@ pub(crate) async fn meta_holds(
     default: &str,
     id: &FlowId,
 ) -> Result<bool, FlowsError> {
-    let git = MetaGit::open(root).await;
+    let git = MetaGit::open(root).await?;
     let read = meta::read(&git, default, Some(id)).await?;
     Ok(read.version_of(&git, id).await?.is_some())
 }

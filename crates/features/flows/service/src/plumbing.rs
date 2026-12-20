@@ -74,12 +74,20 @@ impl Entry {
 
 impl MetaGit {
     /// git in `root`, META's folder, with the hooks its configuration names
-    /// read once.
-    pub(crate) async fn open(root: &Path) -> MetaGit {
-        MetaGit {
+    /// read once, each to be switched off by name.
+    ///
+    /// # Errors
+    ///
+    /// `Git` (`read META`) when the names cannot be read, or one cannot be
+    /// switched off by name (a space, a quote): no command runs on META.
+    pub(crate) async fn open(root: &Path) -> Result<MetaGit, FlowsError> {
+        let hooks = HooksOff::read_strictly(root)
+            .await
+            .map_err(|_| FlowsError::git(READ_META, None))?;
+        Ok(MetaGit {
             root: root.to_owned(),
-            hooks: HooksOff::read(root).await,
-        }
+            hooks,
+        })
     }
 
     pub(crate) fn root(&self) -> &Path {
@@ -597,7 +605,7 @@ mod tests {
         let c2 = scratch(&root, &["rev-parse", "HEAD"]);
         scratch(&root, &["update-ref", "refs/heads/flows/a", &c1]);
         scratch(&root, &["update-ref", "refs/heads/main", &c1]);
-        let git = MetaGit::open(&root).await;
+        let git = MetaGit::open(&root).await.unwrap();
         let zero = git.object_format_zero().await.unwrap();
         assert_eq!(zero, "0".repeat(40));
         // Moved since it was read: refused, and the branch stays.

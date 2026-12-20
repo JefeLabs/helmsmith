@@ -311,9 +311,14 @@ impl FlowsService {
         let Some(repo) = self.meta().await? else {
             return Ok((Seen::new(FlowsKept::Runtime), None));
         };
-        let git = MetaGit::open(&repo.path).await;
-        match meta_versions(&git, &repo).await {
-            Ok((versions, meta_lines, refs)) => {
+        let read = match MetaGit::open(&repo.path).await {
+            Ok(git) => meta_versions(&git, &repo)
+                .await
+                .map(|versions| (git, versions)),
+            Err(e) => Err(e),
+        };
+        match read {
+            Ok((git, (versions, meta_lines, refs))) => {
                 lines.extend(meta_lines);
                 let seen = Seen::new(FlowsKept::Meta).with_refs(default_of(&repo), &refs);
                 Ok((seen, Some((git, versions))))
@@ -343,7 +348,7 @@ impl FlowsService {
         let files = self.folder().read_all().await?;
         let in_meta = match self.meta().await? {
             Some(repo) => {
-                let git = MetaGit::open(&repo.path).await;
+                let git = MetaGit::open(&repo.path).await?;
                 let read = meta::read(&git, default_of(&repo), Some(id)).await?;
                 let seen = Seen::new(FlowsKept::Meta)
                     .with_refs(default_of(&repo), &read.refs)
@@ -383,8 +388,10 @@ impl FlowsService {
         let files = self.folder().read_all().await.unwrap_or_default();
         let seen = match self.meta().await {
             Ok(Some(repo)) => {
-                let git = MetaGit::open(&repo.path).await;
-                let refs = git.read_refs(default_of(&repo)).await.unwrap_or_default();
+                let refs = match MetaGit::open(&repo.path).await {
+                    Ok(git) => git.read_refs(default_of(&repo)).await.unwrap_or_default(),
+                    Err(_) => Refs::default(),
+                };
                 Seen::new(FlowsKept::Meta).with_refs(default_of(&repo), &refs)
             }
             _ => Seen::new(FlowsKept::Runtime),
@@ -402,7 +409,7 @@ impl FlowsService {
         let Some(repo) = self.meta().await? else {
             return Err(FlowsError::NoRemote(NOTHING_TO_FETCH));
         };
-        let git = MetaGit::open(&repo.path).await;
+        let git = MetaGit::open(&repo.path).await?;
         if !git.has_origin().await? {
             return Err(FlowsError::NoRemote(NO_ORIGIN));
         }

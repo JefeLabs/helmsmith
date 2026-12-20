@@ -6,6 +6,7 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::*;
+use helmsmith_flows_service::FlowsError;
 use helmsmith_kernel::git;
 use helmsmith_test_support::shell_script;
 use serde_json::json;
@@ -42,6 +43,88 @@ async fn no_hook_and_no_filter_runs_on_a_save_a_delete_or_a_read() {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert!(left.is_empty(), "{version}: {left:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_configured_hook_whose_name_has_a_space_refuses_every_read_and_write() {
+    // Git cannot be told to switch such a hook off by name, so nothing runs on META at all.
+    isolate_git_config();
+    for (program, version) in git::programs_to_test() {
+        let meta = Meta::with_origin().await;
+        let marks = planted(&meta, &program, &version);
+        plant_odd_named(&meta, &program, &marks, &version);
+        let main = meta.tip("refs/heads/main");
+        let origin = meta.tip("refs/remotes/origin/main");
+        push_from_another_clone(&meta, "flows/c.flow.json", &pretty(&demo("c")));
+        git::with_git_program(program.clone(), async {
+            let flows = meta.service();
+            for e in [
+                flows.save(&id("a"), demo("a"), None).await.unwrap_err(),
+                flows.delete(&id("b"), &main).await.unwrap_err(),
+                flows.get(&id("b")).await.unwrap_err(),
+                flows.fetch().await.unwrap_err(),
+            ] {
+                assert!(
+                    matches!(
+                        e,
+                        FlowsError::Git {
+                            step: "read META",
+                            ..
+                        }
+                    ),
+                    "{version}: {e:?}"
+                );
+            }
+            let list = flows.list().await.unwrap();
+            assert_eq!(
+                (list.flows.len(), unreadable(&list)),
+                (0, vec![("META".to_owned(), META_UNREADABLE.to_owned())]),
+                "{version}"
+            );
+        })
+        .await;
+        assert_eq!(
+            (
+                meta.tip("refs/remotes/origin/main"),
+                scratch_git(&meta.root, &["branch", "--list", "flows/*"])
+            ),
+            (origin, String::new()),
+            "{version}"
+        );
+        let left: Vec<_> = std::fs::read_dir(&marks)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(left.is_empty(), "{version}: {left:?}");
+    }
+}
+
+/// A hook configured under a name with a space (`odd name`), which leaves
+/// the mark `odd` in `marks`; seen to run under `program`, then its mark
+/// removed.
+fn plant_odd_named(meta: &Meta, program: &Path, marks: &Path, version: &str) {
+    let script = shell_script(
+        &meta.dir.path().join("odd"),
+        &format!("touch '{}/odd'\ncat", marks.display()),
+    );
+    scratch_git(
+        &meta.root,
+        &["config", "hook.odd name.event", "reference-transaction"],
+    );
+    scratch_git(
+        &meta.root,
+        &["config", "hook.odd name.command", script.to_str().must()],
+    );
+    scratch_git_with(
+        program,
+        &meta.root,
+        &["update-ref", "refs/heads/odd-control", "HEAD"],
+    );
+    assert!(marks.join("odd").exists(), "{version}: odd");
+    scratch_git(&meta.root, &["update-ref", "-d", "refs/heads/odd-control"]);
+    for mark in std::fs::read_dir(marks).must() {
+        std::fs::remove_file(mark.must().path()).must();
     }
 }
 
