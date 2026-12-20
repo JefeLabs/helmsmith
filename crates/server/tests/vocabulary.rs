@@ -19,6 +19,44 @@ fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Every feature service's source folder, found by listing
+/// `crates/features/*/service/src`: a feature added there is read without a
+/// change here.
+fn feature_sources(root: &Path) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = std::fs::read_dir(root.join("crates/features"))
+        .unwrap_or_else(|e| panic!("the features' folder cannot be read: {e}"))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|e| panic!("a feature's folder cannot be read: {e}"))
+                .path()
+                .join("service/src")
+        })
+        .filter(|folder| folder.is_dir())
+        .collect();
+    folders.sort();
+    assert!(!folders.is_empty(), "no feature service was found");
+    folders
+}
+
+#[test]
+fn every_feature_service_is_read() {
+    let root = helmsmith_test_support::repo_root();
+    let features = root.join("crates/features");
+    let mut services: Vec<PathBuf> = std::fs::read_dir(&features)
+        .unwrap_or_else(|e| panic!("the features' folder cannot be read: {e}"))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|e| panic!("a feature's folder cannot be read: {e}"))
+                .path()
+        })
+        .filter(|feature| feature.join("service/Cargo.toml").is_file())
+        .map(|feature| feature.join("service/src"))
+        .collect();
+    services.sort();
+    assert!(!services.is_empty(), "no feature service was found");
+    assert_eq!(feature_sources(root), services);
+}
+
 #[test]
 fn the_daemon_and_the_core_never_name_a_workspace() {
     let root = helmsmith_test_support::repo_root();
@@ -30,27 +68,9 @@ fn the_daemon_and_the_core_never_name_a_workspace() {
     files_under(&root.join("crates/protocol/src"), &mut files);
     files_under(&root.join("crates/contracts/providers/src"), &mut files);
     files_under(&root.join("crates/kernel/src"), &mut files);
-    files_under(
-        &root.join("crates/features/isolation/service/src"),
-        &mut files,
-    );
-    files_under(&root.join("crates/features/limits/service/src"), &mut files);
-    files_under(
-        &root.join("crates/features/plugins/service/src"),
-        &mut files,
-    );
-    files_under(
-        &root.join("crates/features/programs/service/src"),
-        &mut files,
-    );
-    files_under(
-        &root.join("crates/features/repositories/service/src"),
-        &mut files,
-    );
-    files_under(
-        &root.join("crates/features/secrets/service/src"),
-        &mut files,
-    );
+    for folder in feature_sources(root) {
+        files_under(&folder, &mut files);
+    }
     files_under(&root.join("crates/providers/agent/agy/src"), &mut files);
     files_under(&root.join("crates/providers/agent/claude/src"), &mut files);
     files_under(&root.join("crates/providers/agent/run/src"), &mut files);
