@@ -218,7 +218,7 @@ impl ShellState {
             secrets_state: secrets,
             sign_ins_state: sign_ins,
             hosts_state: hosts,
-            chats,
+            chats_state: chats,
             chrome,
             command_host,
             hooks: hooks.clone(),

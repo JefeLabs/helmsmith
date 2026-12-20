@@ -92,6 +92,7 @@ pub const FEATURES: Features = Features {
     start_page: helmsmith_app::views::workspaces::start_page,
     workspace_card: helmsmith_app::views::workspaces::workspace_card,
 };
+use helmsmith_app::shell_state::chats::ChatsOf;
 use helmsmith_app::shell_state::intents::IntentsOf;
 use helmsmith_app::shell_state::plugins::PluginsOf;
 use helmsmith_app::shell_state::sign_ins::SignInsOf;
@@ -148,7 +149,7 @@ pub fn register_center(registry: &mut Registry, services: &ShellServices) {
                         Box::new(move |cx| {
                             let text = closed.read(cx).composer_text(cx);
                             services
-                                .chats
+                                .chats()
                                 .update(cx, |chats, cx| chats.close_tab(agent, text, cx));
                         }),
                     )

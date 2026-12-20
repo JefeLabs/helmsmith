@@ -47,6 +47,7 @@ use helmsmith_app::views::chat::{
 };
 use helmsmith_center_host::{CenterTabHost, RecordingHost};
 use helmsmith_client::{ClientError, ReplyChunk};
+use helmsmith_desktop_app::accessors::ChatsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     Agent, AgentPatch, AgentProgram, AgentState, Effort, Role as MessageRole, TurnMode,
@@ -134,7 +135,7 @@ impl Chat {
     fn send(&self, cx: &mut TestAppContext, agent: AgentId, text: &str) -> bool {
         let chats = self
             .shell
-            .read_with(cx, |shell, _| shell.services().chats.clone());
+            .read_with(cx, |shell, _| shell.services().chats().clone());
         let sent = chats.update(cx, |chats, cx| chats.send(agent, text.to_owned(), cx));
         frame(cx, self.window);
         sent

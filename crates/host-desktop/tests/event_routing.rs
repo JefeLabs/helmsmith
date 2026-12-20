@@ -252,7 +252,7 @@ fn told_by(
     let watched = [
         ("agents", counted(cx, &s.agents)),
         ("appearance", counted(cx, &s.appearance)),
-        ("chats", counted(cx, &s.chats)),
+        ("chats", counted(cx, &s.chats())),
         ("chrome", counted(cx, &s.chrome)),
         ("connection", counted(cx, &s.connection)),
         ("facade", counted(cx, state)),

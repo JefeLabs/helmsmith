@@ -55,6 +55,7 @@ use helmsmith_app::views::status_dot::dot_look_id;
 use helmsmith_app::workspaces::RuntimeShape;
 use helmsmith_center_host::{CenterTabHost, RecordingHost};
 use helmsmith_client::ReplyChunk;
+use helmsmith_desktop_app::accessors::ChatsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     Agent, AgentProgram, AgentState, ChatMessage, Effort, Role, TurnMode, KEY_SOURCE_NOTICE,
@@ -102,7 +103,7 @@ fn open(cx: &mut TestAppContext, agents: &[Agent], fake: Rc<FakeChat>) -> Chat {
         ..Default::default()
     };
     let (window, shell) = open_shell_options(cx, options, (1200., 800.));
-    let chats = shell.read_with(cx, |shell, _| shell.services().chats.clone());
+    let chats = shell.read_with(cx, |shell, _| shell.services().chats().clone());
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = events.clone();
     let subscription = cx.update(|cx| {
@@ -133,7 +134,7 @@ fn reading(cx: &mut TestAppContext, earth: &Agent, stored: Vec<ChatMessage>) -> 
 impl Chat {
     fn chats(&self, cx: &mut TestAppContext) -> Entity<ChatsState> {
         self.shell
-            .read_with(cx, |shell, _| shell.services().chats.clone())
+            .read_with(cx, |shell, _| shell.services().chats().clone())
     }
 
     /// Dispatches `action` and lets what it started run, with no frame.

@@ -37,6 +37,7 @@ use helmsmith_app::tabs::SharedHost;
 use helmsmith_app::views::chat::COMPOSER_INPUT_ID;
 use helmsmith_center_host::{CenterTabHost, RecordingHost};
 use helmsmith_client::{ClientError, ReplyChunk};
+use helmsmith_desktop_app::accessors::ChatsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentPatch, AgentProgram, AgentState, ChatMessage, DeliverAnswer,
@@ -216,7 +217,7 @@ fn open_as(
         ..Default::default()
     };
     let (window, shell) = open_shell_options(cx, options, (1200., 800.));
-    let chats = shell.read_with(cx, |shell, _| shell.services().chats.clone());
+    let chats = shell.read_with(cx, |shell, _| shell.services().chats().clone());
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = events.clone();
     let subscription = cx.update(|cx| {
@@ -252,7 +253,7 @@ fn reading(cx: &mut TestAppContext, earth: &Agent, stored: Vec<ChatMessage>) -> 
 impl Chats {
     fn chats(&self, cx: &mut TestAppContext) -> Entity<ChatsState> {
         self.shell
-            .read_with(cx, |shell, _| shell.services().chats.clone())
+            .read_with(cx, |shell, _| shell.services().chats().clone())
     }
 
     fn act(&self, cx: &mut TestAppContext, action: Action) {

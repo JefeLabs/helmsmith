@@ -1757,7 +1757,8 @@ pub struct ShellServices {
     pub(crate) sign_ins_state: Entity<SignInsState>,
     /// The repositories' hosts ([`HostsOf`](super::hosts::HostsOf)).
     pub(crate) hosts_state: Entity<HostsState>,
-    pub chats: Entity<ChatsState>,
+    /// [`ChatsOf`](super::chats::ChatsOf).
+    pub(crate) chats_state: Entity<ChatsState>,
     pub chrome: Entity<ChromeState>,
     pub command_host: Entity<ShellCommandHost>,
     pub(crate) hooks: Rc<SharedHooks>,

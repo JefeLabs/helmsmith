@@ -26,6 +26,7 @@ use helmsmith_app::tabs::SharedHost;
 use helmsmith_app::views::chat::notice_text_id;
 use helmsmith_center_host::{CenterTabHost, RecordingHost};
 use helmsmith_client::{ClientError, ReplyChunk};
+use helmsmith_desktop_app::accessors::ChatsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::Role;
 use helmsmith_protocol::event::{Event, EventKind};
@@ -102,7 +103,7 @@ fn the_chat_logs_kinds_and_codes_and_no_text(cx: &mut TestAppContext) {
         ..Default::default()
     };
     let (window, shell) = open_shell_options(cx, options, (1200., 800.));
-    let chats = shell.read_with(cx, |shell, _| shell.services().chats.clone());
+    let chats = shell.read_with(cx, |shell, _| shell.services().chats().clone());
     frame(cx, window);
 
     // Each send's kind is searched for below, so a send that did not go

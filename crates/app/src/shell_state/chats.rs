@@ -39,6 +39,7 @@ use helmsmith_protocol::ids::AgentId;
 
 use super::agents::{WorkspaceAgentsEvent, WorkspaceAgentsState};
 use super::domains::{ConnectionEvent, ConnectionState};
+use super::ShellServices;
 use crate::chat_vm::{
     given_back, opening_mode, send_allowed, Settled, Transcript, GO_AHEAD_TEXT, LOST, NO_ANSWER,
     STILL_WORKING,
@@ -1289,5 +1290,17 @@ fn failure_notice(error: &LinkError) -> ChatNotice {
         ChatNotice::Lost
     } else {
         ChatNotice::Daemon(command_error_text(error))
+    }
+}
+
+/// The chats, one for each open agent tab, as a shell's services hold them.
+pub trait ChatsOf {
+    /// The state.
+    fn chats(&self) -> Entity<ChatsState>;
+}
+
+impl ChatsOf for ShellServices {
+    fn chats(&self) -> Entity<ChatsState> {
+        self.chats_state.clone()
     }
 }

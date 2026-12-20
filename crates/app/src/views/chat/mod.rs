@@ -66,6 +66,7 @@ use crate::chat_vm::{
     status_sentence, Menu, Transcript,
 };
 use crate::model::Action;
+use crate::shell_state::chats::ChatsOf;
 use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::{ChatNotice, ChatsEvent, ShellDispatcher, ShellServices};
 use crate::theme_adapter::{
@@ -298,7 +299,7 @@ fn menus_of(services: &ShellServices, agent: AgentId, cx: &App) -> Menus {
     let Some(held) = services.agents.read(cx).agent(agent) else {
         return Menus::default();
     };
-    let shown = services.chats.read(cx).shown_agent(held);
+    let shown = services.chats().read(cx).shown_agent(held);
     let intents = services.intents().read(cx);
     let status = intents.programs().and_then(|programs| {
         programs
@@ -346,7 +347,7 @@ impl ChatView {
     ) -> Self {
         let name = services.agents.read(cx).agent(agent).map(placeholder);
         let draft = services
-            .chats
+            .chats()
             .update(cx, |chats, _| chats.take_draft(agent));
         let composer = composer::new_box(name.unwrap_or_default(), draft, window, cx);
         let subscriptions = vec![
@@ -362,7 +363,7 @@ impl ChatView {
                 },
             ),
             cx.subscribe_in(
-                &services.chats,
+                &services.chats(),
                 window,
                 |this, _, event: &ChatsEvent, window, cx| {
                     if agent_of(event) == this.agent {
@@ -370,7 +371,7 @@ impl ChatView {
                     }
                 },
             ),
-            cx.observe(&services.chats, |this, _, cx| {
+            cx.observe(&services.chats(), |this, _, cx| {
                 this.sync_rows(cx);
                 this.menus = menus_of(&this.services, this.agent, cx);
                 cx.notify();
@@ -410,7 +411,7 @@ impl ChatView {
             // The header's dot is drawn in the shown runtime's shape.
             cx.observe(&services.meta, |_, _, cx| cx.notify()),
         ];
-        let rows = rows(services.chats.read(cx).transcript(agent), &[]);
+        let rows = rows(services.chats().read(cx).transcript(agent), &[]);
         let count = rows.len();
         let scroller = cx.new(|cx| MessageScrollerState::new(count, cx));
         let detail = detail_of(&services, agent, cx);
@@ -457,7 +458,7 @@ impl ChatView {
         };
         let sent = self
             .services
-            .chats
+            .chats()
             .update(cx, |chats, cx| chats.send_as(agent, text, mode, cx));
         if sent {
             self.composer
@@ -470,12 +471,12 @@ impl ChatView {
     /// choice among the modes offered, else the one it opens on. What it
     /// shows is what it sends.
     fn mode(&self, agent: &Agent, cx: &App) -> TurnMode {
-        self.services.chats.read(cx).mode(agent, &self.offered)
+        self.services.chats().read(cx).mode(agent, &self.offered)
     }
 
     /// What choosing a mode does: it becomes the person's choice.
     fn on_mode(&self) -> OnMode {
-        let (chats, agent) = (self.services.chats.downgrade(), self.agent);
+        let (chats, agent) = (self.services.chats().downgrade(), self.agent);
         Rc::new(move |mode, _, cx| {
             let _ = chats.update(cx, |chats, cx| chats.set_mode(agent, mode, cx));
         })
@@ -487,7 +488,7 @@ impl ChatView {
         let (services, agent) = (self.services.clone(), self.agent);
         Rc::new(move |patch, _, cx| {
             let answered_to = services.clone();
-            services.chats.update(cx, |chats, cx| {
+            services.chats().update(cx, |chats, cx| {
                 chats.choose(
                     agent,
                     patch,
@@ -507,7 +508,10 @@ impl ChatView {
     /// Whether Send is on now: the chats domain would send the box's text.
     fn can_send(&self, cx: &App) -> bool {
         let text = self.composer.read(cx).value();
-        self.services.chats.read(cx).may_send(self.agent, &text, cx)
+        self.services
+            .chats()
+            .read(cx)
+            .may_send(self.agent, &text, cx)
     }
 
     /// The header's dot as last stored by the view's observers: what the
@@ -592,7 +596,7 @@ impl ChatView {
         self.live = None;
         let text = self
             .services
-            .chats
+            .chats()
             .read(cx)
             .transcript(self.agent)
             .and_then(|transcript| transcript.pending_text())
@@ -605,7 +609,7 @@ impl ChatView {
     fn take_held(&self, seqs: &[u64], cx: &mut Context<Self>) {
         let held = self
             .services
-            .chats
+            .chats()
             .read(cx)
             .transcript(self.agent)
             .map(Transcript::held)
@@ -617,7 +621,7 @@ impl ChatView {
 
     /// The stored reply `seq`'s state, made now when it has none.
     fn reply_state(&self, seq: u64, cx: &mut Context<Self>) -> Option<Entity<TextViewState>> {
-        let chats = &self.services.chats;
+        let chats = &self.services.chats();
         let text = |cx: &App| row_text(chats.read(cx).transcript(self.agent), seq, false);
         kept_state(&self.states, &self.made, seq, text, cx)
     }
@@ -628,7 +632,7 @@ impl ChatView {
     fn turn_ended(&mut self, after: u64, cx: &mut Context<Self>) {
         self.pending = None;
         self.swap = None;
-        let replies = replies_after(self.services.chats.read(cx).transcript(self.agent), after);
+        let replies = replies_after(self.services.chats().read(cx).transcript(self.agent), after);
         let mut waiting = Vec::new();
         for seq in &replies {
             let state = self.reply_state(*seq, cx);
@@ -685,7 +689,7 @@ impl ChatView {
     fn sync_rows(&mut self, cx: &mut Context<Self>) {
         let standing_in = self.swap.as_ref().map_or(&[][..], |swap| &swap.replies);
         let rows = rows(
-            self.services.chats.read(cx).transcript(self.agent),
+            self.services.chats().read(cx).transcript(self.agent),
             standing_in,
         );
         if *self.rows == rows {
@@ -714,7 +718,7 @@ impl ChatView {
                 made: self.made.clone(),
                 pending: self.pending.clone(),
                 live: self.live.clone(),
-                chats: self.services.chats.downgrade(),
+                chats: self.services.chats().downgrade(),
                 agent: self.agent,
                 chat_text: paint.chat_text,
                 muted: paint.muted,
@@ -740,7 +744,7 @@ impl Render for ChatView {
             return div().id(CHAT_ID).into_any_element();
         };
         let paint = Paint::new(&self.services, agent, self.dot, cx);
-        let chats = self.services.chats.read(cx);
+        let chats = self.services.chats().read(cx);
         let ready = chats.ready(self.agent);
         let own_turn = chats
             .transcript(self.agent)

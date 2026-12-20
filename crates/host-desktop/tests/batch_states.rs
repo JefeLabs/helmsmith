@@ -26,6 +26,7 @@ use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{
     HostsEvent, SelectedRecord, ShellDispatcher, ShellServices, ShellState,
 };
+use helmsmith_desktop_app::accessors::ChatsOf;
 use helmsmith_desktop_app::accessors::HostsOf;
 use helmsmith_desktop_app::accessors::IntentsOf;
 use helmsmith_desktop_app::accessors::PluginsOf;
@@ -135,7 +136,7 @@ fn a_batch_tells_every_state_once_in_the_shell_s_order(cx: &mut TestAppContext) 
         watched(cx, &order, "secrets", &s.secrets()),
         watched(cx, &order, "sign_ins", &s.sign_ins()),
         watched(cx, &order, "hosts", &s.hosts()),
-        watched(cx, &order, "chats", &s.chats),
+        watched(cx, &order, "chats", &s.chats()),
     ];
     let reads = Rc::new(Cell::new(0_u32));
     let _reads = {
@@ -284,7 +285,7 @@ fn told_by(
     let _watched = [
         watched(cx, &order, "agents", &s.agents),
         watched(cx, &order, "appearance", &s.appearance),
-        watched(cx, &order, "chats", &s.chats),
+        watched(cx, &order, "chats", &s.chats()),
         watched(cx, &order, "chrome", &s.chrome),
         watched(cx, &order, "connection", &s.connection),
         watched(cx, &order, "facade", state),

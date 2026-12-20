@@ -41,6 +41,7 @@ use helmsmith_app::shell_state::{ChatNotice, ChatsState};
 use helmsmith_app::tabs::SharedHost;
 use helmsmith_center_host::{CenterTabHost, RecordingHost};
 use helmsmith_client::{Client, ClientError, ReplyChunk, SpawnOptions};
+use helmsmith_desktop_app::accessors::ChatsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentPatch, ChatMessage, Effort, Role, TurnMode, INVALID_MODEL,
@@ -847,7 +848,7 @@ fn shell_on(
         state.dispatch(Action::OpenTab(agent.id), cx)
     });
     frame(cx, window);
-    let chats = shell.read_with(cx, |shell, _| shell.services().chats.clone());
+    let chats = shell.read_with(cx, |shell, _| shell.services().chats().clone());
     (window, chats)
 }
 
