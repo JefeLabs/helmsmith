@@ -200,11 +200,11 @@ pub fn repo_row(path: &Path, git: bool) -> Repo {
 }
 
 impl Meta {
-    /// META with one commit holding `README.md`.
+    /// META with one commit holding `shop.md`.
     pub async fn new() -> Meta {
         let meta = Meta::unborn().await;
-        std::fs::write(meta.root.join("README.md"), "META\n").must();
-        scratch_git(&meta.root, &["add", "README.md"]);
+        std::fs::write(meta.root.join("shop.md"), "META\n").must();
+        scratch_git(&meta.root, &["add", "shop.md"]);
         scratch_git(&meta.root, &["commit", "-q", "-m", "first"]);
         meta
     }
