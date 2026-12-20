@@ -7,7 +7,7 @@
 
 mod common;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
@@ -15,6 +15,7 @@ use std::time::Duration;
 use common::bar::{agent_event, label_of, open_tab};
 use common::hosts::{pull_request_draft, ready_host, FakeHosts, HostCall};
 use common::intents::intent;
+use common::panes::chat_panel;
 use common::sandboxes::in_sandbox;
 use common::steps::{click, drawn};
 use common::ui::{agent, fake_connection, open_shell_options};
@@ -994,6 +995,37 @@ fn an_agent_whose_intent_is_not_loaded_yet_gets_no_bar_until_it_is(cx: &mut Test
         label_of(cx, window, OPEN_PULL_REQUEST_ID).as_deref(),
         Some(OPEN_PULL_REQUEST_LABEL)
     );
+}
+
+/// The offer starts with the intents' load, with no change of the agents or the tabs: the
+/// bar is told, and so the chat panel that draws it, which follows nothing else of the
+/// intents.
+#[gpui_kit::test]
+fn the_panel_under_the_bar_is_told_when_only_the_intents_load(cx: &mut TestAppContext) {
+    let parser = intent(
+        "parser-reads-an-empty-file",
+        IntentState::Sent,
+        Phase::Review,
+    );
+    let venus = Agent {
+        intent_id: Some(parser.id),
+        ..agent("Venus")
+    };
+    let fake = Rc::new(FakeDeliveries::default());
+    let options = with_hosts(vec![venus.clone()], &fake, &hosts_ready_for(&[&venus]));
+    let (_window, shell) = open_shell_options(cx, options, (1200., 800.));
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    open_tab(cx, &state, venus.id);
+    let panel = shell
+        .read_with(cx, |shell, cx| {
+            chat_panel(shell.center_panel().read(cx), venus.id)
+        })
+        .unwrap_or_else(|| panic!("Venus's tab is open"));
+    let told = Rc::new(Cell::new(0));
+    let counted = told.clone();
+    let _told = cx.update(|cx| cx.observe(&panel, move |_, _| counted.set(counted.get() + 1)));
+    dispatch(cx, &state, Action::IntentsLoaded(vec![parser]));
+    assert!(told.get() > 0, "the intents' load was not told to the bar");
 }
 
 #[gpui_kit::test]
