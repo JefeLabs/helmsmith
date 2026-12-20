@@ -1,9 +1,9 @@
 //! What the app's features provide a shell, as the composition root wires
 //! them: every feature state's accessor and every command accessor
 //! resolves, on the connection and on the test facade, and the isolation
-//! push, the record selection and the record fields' choices are provided;
-//! a closed shell lets go of the states the parts store and the shell's
-//! tabs hold.
+//! push, the record selection, the record fields' choices and the tool
+//! views' parts are provided; a closed shell lets go of the states the parts
+//! store and the shell's tabs hold, and of the tool views' parts.
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import
 //! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
@@ -41,6 +41,7 @@ use helmsmith_app::model::ShellModel;
 use helmsmith_app::shell_state::domains::RecordSelection;
 use helmsmith_app::shell_state::PushIsolation;
 use helmsmith_app::views::input_form::RecordChoices;
+use helmsmith_app::views::tool_view::parts::ToolViewParts;
 use helmsmith_desktop_app::accessors::{
     AgentsOf, ChatsOf, HostsOf, IntentsOf, PluginsOf, SecretsOf, SignInsOf,
 };
@@ -139,6 +140,10 @@ fn every_state_the_shell_is_made_with_is_provided(cx: &mut TestAppContext) {
         services.part::<Rc<dyn RecordChoices>>().is_some(),
         "the record fields' choices are provided"
     );
+    assert!(
+        services.part::<Rc<ToolViewParts>>().is_some(),
+        "the tool views' parts are provided"
+    );
 }
 
 #[gpui_kit::test]
@@ -191,6 +196,12 @@ fn a_closed_shell_lets_go_of_its_parts_and_its_tabs(cx: &mut TestAppContext) {
             services.plugins().downgrade(),
         )
     });
+    let tool_view_parts = shell.read_with(cx, |shell, _| {
+        shell
+            .services()
+            .part::<Rc<ToolViewParts>>()
+            .map(|parts| Rc::downgrade(&parts))
+    });
     drop(shell);
 
     cx.update_window(window.into(), |_, window, _| window.remove_window())
@@ -203,4 +214,8 @@ fn a_closed_shell_lets_go_of_its_parts_and_its_tabs(cx: &mut TestAppContext) {
     assert!(tabs.upgrade().is_none(), "the shell's tabs are kept");
     assert!(intents.upgrade().is_none(), "the intents' state is kept");
     assert!(plugins.upgrade().is_none(), "the plugins' state is kept");
+    assert!(
+        tool_view_parts.is_some_and(|parts| parts.upgrade().is_none()),
+        "the tool views' parts are kept"
+    );
 }

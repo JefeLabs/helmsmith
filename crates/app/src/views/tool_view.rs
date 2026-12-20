@@ -72,6 +72,8 @@
 //! `card-foreground`), as the right dock's panes do; the error lines come
 //! from the `destructive` token.
 
+pub mod parts;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 
