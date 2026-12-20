@@ -4510,7 +4510,7 @@ HTTPS through the host.
   each, a minute for mise's proof), and the daemon does not stop for being
   idle while it runs. The
   pinned mise is raised only by a reviewed change of `MISE_VERSION` and
-  `MISE_RELEASES` (`crates/plugin-host/src/mise.rs`), copied from mise's
+  `MISE_RELEASES` (`crates/providers/context/host/src/mise.rs`), copied from mise's
   release page; nothing is fetched at run time to decide what is trusted.
   Only built-in plugins' commands can be
   installed. While a daemon flag gives the command `claude`, `agy` or
@@ -4947,7 +4947,7 @@ flag, `--work-bin <path>` among them: the flag names the file the command
 `work` is, as `--claude-bin` does for `claude`, and with
 `SMITHAGENTS_NO_PROGRAM_LOOKUP=1` the daemon looks `work` up nowhere else. A
 stand-in is a script that prints a page for `plugin sync effort` and
-`plugin sync lease` (`crates/server/tests/common/work_standin.rs` is one);
+`plugin sync lease` (`crates/daemons/runtime/tests/common/work_standin.rs` is one);
 with no such file the plugin reads `needs_setup` and the daemon runs nothing.
 
 ## Agent providers

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 /// How long [`FakeBox::pid_of`] waits for a process id to be written.
 const PID_WAIT: Duration = Duration::from_secs(60);
 
-/// A copy of `crates/server/tests/bin/fake-box` at `<root>/bin/box`, warmed,
+/// A copy of `crates/daemons/runtime/tests/bin/fake-box` at `<root>/bin/box`, warmed,
 /// with its control folder `<root>/box`. Nothing installed on the machine is
 /// found or run through it.
 ///
@@ -44,7 +44,7 @@ impl FakeBox {
     /// The tree's script.
     #[must_use]
     pub fn source() -> PathBuf {
-        repo_root().join("crates/server/tests/bin/fake-box")
+        repo_root().join("crates/daemons/runtime/tests/bin/fake-box")
     }
 
     /// Copies the script to `<root>/bin/box` and warms it. `root` must be

@@ -40,9 +40,10 @@ fn wire_schema_hash_matches_checked_in_schema() {
 
 #[test]
 fn golden_wire_fixtures_deserialize_into_core_types() {
-    let golden_text =
-        fs::read_to_string(repo_root().join("crates/server/tests/fixtures/wire_golden.json"))
-            .unwrap();
+    let golden_text = fs::read_to_string(
+        repo_root().join("crates/daemons/runtime/tests/fixtures/wire_golden.json"),
+    )
+    .unwrap();
     let doc: serde_json::Value = serde_json::from_str(&golden_text).unwrap();
 
     let agents: Vec<Agent> = serde_json::from_value(doc["agents"].clone()).unwrap();

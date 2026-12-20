@@ -1,0 +1,44 @@
+[package]
+name = "helmsmith-monitors-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The monitors feature of the daemon: what a monitor watches over the
+# records the plugins keep, its evaluation and its alerts, the engine that
+# runs them, the monitors' and the alerts' rows, and their routes. It
+# depends on the protocol, the plugin contract, the contracts, the kernel,
+# the plugin host and the lower features only.
+[dependencies]
+helmsmith-kernel.workspace = true
+helmsmith-plugin-protocol.workspace = true
+helmsmith-plugins-service.workspace = true
+helmsmith-protocol.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+# The store's test hooks.
+helmsmith-kernel = { workspace = true, features = ["test-util"] }
+# The plugin manager's tests: the fixture plugin, the host's runtimes and
+# secrets, the plugins' and the secrets' services, and a log capture.
+helmsmith-plugin-fixture.workspace = true
+helmsmith-plugin-host.workspace = true
+helmsmith-plugins-service = { workspace = true, features = ["test-util"] }
+helmsmith-secrets-service.workspace = true
+helmsmith-test-support.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber.workspace = true

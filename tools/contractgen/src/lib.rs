@@ -71,10 +71,23 @@ mod routes;
 
 const WIRE_SCHEMA_REL: &str = "crates/protocol/wire-schema.json";
 const WIRE_TS_REL: &str = "web/src/generated/wire.ts";
-const WIRE_GOLDEN_REL: &str = "crates/server/tests/fixtures/wire_golden.json";
-/// The route folders: every route of the daemon's API is declared in a
-/// `.rs` file directly in one of them.
-const ROUTE_DIRS: [&str; 1] = ["crates/server/src/api"];
+const WIRE_GOLDEN_REL: &str = "crates/daemons/runtime/tests/fixtures/wire_golden.json";
+/// The route places: every route of the daemon's API is declared in a `.rs`
+/// file directly in one of these folders, or in one of these files (a
+/// feature's `routes.rs`). Each must exist.
+const ROUTE_PLACES: [&str; 11] = [
+    "crates/daemons/runtime/src/api",
+    "crates/features/agents/service/src/routes",
+    "crates/features/feedback/service/src/routes",
+    "crates/features/intents/service/src/routes",
+    "crates/features/isolation/service/src/routes",
+    "crates/features/monitors/service/src/routes",
+    "crates/features/operations/service/src/routes",
+    "crates/features/plugins/service/src/routes",
+    "crates/features/repositories/service/src/routes",
+    "crates/features/secrets/service/src/routes.rs",
+    "crates/features/sign-ins/service/src/routes.rs",
+];
 
 /// The repository's folder: the nearest folder above `start` that holds
 /// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
@@ -372,7 +385,7 @@ fn searched_files(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         .canonicalize()
         .map_err(|e| format!("failed to read {}: {e}", root.display()))?;
     let packages = path_packages(&metadata, &root)?;
-    route_dirs_in_packages(&packages, &ROUTE_DIRS)?;
+    route_dirs_in_packages(&packages, &ROUTE_PLACES)?;
     let mut files = BTreeMap::new();
     for package in &packages {
         collect_rust_files(&root, package, &mut files)?;
@@ -481,7 +494,7 @@ fn collect_rust_files(
 }
 
 fn build_wire_schema(root: &Path) -> Result<String, String> {
-    let routes = routes::routes_of(&searched_files(root)?, &ROUTE_DIRS, &ALLOWED_ROUTE_CALLS)?;
+    let routes = routes::routes_of(&searched_files(root)?, &ROUTE_PLACES, &ALLOWED_ROUTE_CALLS)?;
     let schemas = collect_schemas()?;
 
     let doc = canonicalize(serde_json::json!({
@@ -994,15 +1007,32 @@ mod tests {
 
     /// The folders whose code reads and writes the routes' bodies: the
     /// daemon's handlers and the client's calls.
-    const ROUTE_CODE: [&str; 2] = ["crates/server/src/api", "crates/client/src/api"];
+    const ROUTE_CODE: [&str; 12] = [
+        "crates/daemons/runtime/src/api",
+        "crates/features/agents/service/src/routes",
+        "crates/features/feedback/service/src/routes",
+        "crates/features/intents/service/src/routes",
+        "crates/features/isolation/service/src/routes",
+        "crates/features/monitors/service/src/routes",
+        "crates/features/operations/service/src/routes",
+        "crates/features/plugins/service/src/routes",
+        "crates/features/repositories/service/src/routes",
+        "crates/features/secrets/service/src/routes.rs",
+        "crates/features/sign-ins/service/src/routes.rs",
+        "crates/client/src/api",
+    ];
 
     fn workspace_root() -> PathBuf {
         repo_root(Path::new(env!("CARGO_MANIFEST_DIR")))
             .unwrap_or_else(|| panic!("no Cargo workspace root above {}", env!("CARGO_PKG_NAME")))
     }
 
-    /// Every `.rs` file under `dir`, but the handlers' own `tests.rs`.
+    /// Every `.rs` file under `dir`, but the handlers' own `tests.rs`; or
+    /// `dir` itself when it is a file (a route place of one file).
     fn rust_sources(dir: &Path) -> Vec<String> {
+        if dir.is_file() {
+            return vec![fs::read_to_string(dir).unwrap()];
+        }
         let mut sources = Vec::new();
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -1186,7 +1216,7 @@ mod tests {
         assert!(
             files
                 .iter()
-                .any(|(path, _)| path == Path::new("crates/server/src/api/mod.rs")),
+                .any(|(path, _)| path == Path::new("crates/daemons/runtime/src/api/mod.rs")),
             "the search found the route folder's files"
         );
         // Their test servers declare routes of their own.
@@ -1207,7 +1237,7 @@ mod tests {
             searched_tests.is_empty(),
             "a crate's integration tests are not searched: {searched_tests:?}"
         );
-        let routes = routes::routes_of(&files, &ROUTE_DIRS, &ALLOWED_ROUTE_CALLS).unwrap();
+        let routes = routes::routes_of(&files, &ROUTE_PLACES, &ALLOWED_ROUTE_CALLS).unwrap();
         assert!(
             routes
                 .iter()
@@ -1288,20 +1318,42 @@ mod tests {
         let package = |name: &str, more: &str| {
             format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{more}")
         };
+        // Each route place's package but the runtime's, empty: every route
+        // place must lie in a searched package.
+        let features: Vec<&str> = ROUTE_PLACES
+            .iter()
+            .filter_map(|place| place.split_once("/src").map(|(package, _)| package))
+            .filter(|package| *package != "crates/daemons/runtime")
+            .collect();
+        let members: Vec<String> = ["crates/daemons/runtime", "apps/new"]
+            .iter()
+            .chain(&features)
+            .map(|member| format!("\"{member}\""))
+            .collect();
         write(
             "Cargo.toml",
-            "[workspace]\nmembers = [\"crates/server\", \"apps/new\"]\nresolver = \"2\"\n",
-        );
-        write(
-            "crates/server/Cargo.toml",
-            &package(
-                "server",
-                "\n[dependencies]\ndep = { path = \"../../other/dep\" }\n",
+            &format!(
+                "[workspace]\nmembers = [{}]\nresolver = \"2\"\n",
+                members.join(", ")
             ),
         );
-        write("crates/server/src/lib.rs", "");
+        for (n, feature) in features.iter().enumerate() {
+            write(
+                &format!("{feature}/Cargo.toml"),
+                &package(&format!("feature{n}"), ""),
+            );
+            write(&format!("{feature}/src/lib.rs"), "");
+        }
         write(
-            "crates/server/src/api/one.rs",
+            "crates/daemons/runtime/Cargo.toml",
+            &package(
+                "runtime",
+                "\n[dependencies]\ndep = { path = \"../../../other/dep\" }\n",
+            ),
+        );
+        write("crates/daemons/runtime/src/lib.rs", "");
+        write(
+            "crates/daemons/runtime/src/api/one.rs",
             r#"pub fn one() -> Router { Router::new().route("/v1/one", get(one)) }"#,
         );
         write("apps/new/Cargo.toml", &package("new", ""));
@@ -1328,7 +1380,7 @@ mod tests {
             !paths.iter().any(|path| path.starts_with("other/x")),
             "{paths:?}"
         );
-        let error = routes::routes_of(&files, &ROUTE_DIRS, &[])
+        let error = routes::routes_of(&files, &ROUTE_PLACES, &[])
             .err()
             .unwrap_or_default();
         for refused in [

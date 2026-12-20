@@ -1,0 +1,69 @@
+[package]
+name = "helmsmith-agents-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The agent service's tests' world and the rows' test helpers, for other
+# crates' tests. The world runs its agents on the scripted harness.
+test-util = [
+    "dep:helmsmith-agent-run",
+    "dep:tempfile",
+    "helmsmith-kernel/test-util",
+    "helmsmith-limits-service/test-util",
+]
+
+# The agents feature of the daemon: the agent service (an agent's life,
+# its turns, its sets of working copies, its containers and sandboxes),
+# an agent's folder, a reply's parts, the turns' stream, the working
+# copies, the agents', the messages' and the working copies' rows, and
+# their routes. It depends on the protocol, the plugin contract, the
+# contracts, the kernel and the lower features only.
+[dependencies]
+helmsmith-contracts.workspace = true
+helmsmith-isolation-service.workspace = true
+helmsmith-kernel.workspace = true
+helmsmith-limits-service.workspace = true
+helmsmith-plugin-protocol.workspace = true
+helmsmith-plugins-service.workspace = true
+helmsmith-programs-service.workspace = true
+helmsmith-protocol.workspace = true
+helmsmith-repositories-service.workspace = true
+helmsmith-secrets-service.workspace = true
+helmsmith-sign-ins-service.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+futures.workspace = true
+rustix = { workspace = true, features = ["process", "fs"] }
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+# The scripted harness and a scratch folder, for the test world only.
+helmsmith-agent-run = { workspace = true, optional = true, features = ["test-util"] }
+tempfile = { workspace = true, optional = true }
+
+[dev-dependencies]
+# The crate's own test world and helpers, so its tests that use them run too.
+helmsmith-agents-service = { workspace = true, features = ["test-util"] }
+# Claude Code's harness over the shared stand-in, for the turns' tests.
+helmsmith-agent-claude = { workspace = true, features = ["test-util"] }
+helmsmith-contracts = { workspace = true, features = ["test-util"] }
+helmsmith-isolation-service = { workspace = true, features = ["test-util"] }
+helmsmith-kernel = { workspace = true, features = ["test-util"] }
+helmsmith-plugin-host.workspace = true
+helmsmith-repositories-service = { workspace = true, features = ["test-util"] }
+# Writes the tests' stand-in programs.
+helmsmith-test-support.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

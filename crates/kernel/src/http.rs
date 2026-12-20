@@ -36,6 +36,12 @@ pub struct ApiError {
     pub message: String,
 }
 
+/// A refusal code's status number as the answer's status. No code gives a
+/// number that is not a status; one would be answered as 500.
+pub fn status_of(status: u16) -> StatusCode {
+    StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
 impl ApiError {
     pub fn new(
         status: StatusCode,

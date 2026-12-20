@@ -49,7 +49,7 @@ pub const KINDS: [FeedbackKind; 3] = [
 /// that request may still make its commit: a refusal of the re-upload says
 /// nothing of it, which is why the caller keeps a re-upload locked.) The
 /// one place this list is kept. It mirrors `FeedbackError::code` and
-/// `FeedbackError::status` in `crates/server/src/feedback/mod.rs` and where
+/// `FeedbackError::status` in `crates/features/feedback/service/src/lib.rs` and where
 /// each is raised before a record or a commit exists: `upload::check_request`
 /// and `upload::stage` (`invalid`, `unsupported_file`, `payload_too_large`;
 /// `invalid` also for an idea package with no part or sent as an issue),

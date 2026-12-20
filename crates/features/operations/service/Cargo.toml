@@ -1,0 +1,49 @@
+[package]
+name = "helmsmith-operations-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The operations feature of the daemon: a prompt-based operation, its
+# rules, the records it gathers, the prompt it composes, its runs and
+# calls, the operations run on an alert, the operations' and the calls'
+# rows, and their routes. It depends on the protocol, the plugin
+# contract, the kernel and the lower features only.
+[dependencies]
+helmsmith-agents-service.workspace = true
+helmsmith-intents-service.workspace = true
+helmsmith-kernel.workspace = true
+helmsmith-limits-service.workspace = true
+helmsmith-monitors-service.workspace = true
+helmsmith-plugin-protocol.workspace = true
+helmsmith-plugins-service.workspace = true
+helmsmith-programs-service.workspace = true
+helmsmith-protocol.workspace = true
+helmsmith-repositories-service.workspace = true
+helmsmith-secrets-service.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+# The scripted harness and the intents' and the agents' test hooks, for the
+# operations run on an alert.
+helmsmith-agent-run = { workspace = true, features = ["test-util"] }
+helmsmith-agents-service = { workspace = true, features = ["test-util"] }
+helmsmith-intents-service = { workspace = true, features = ["test-util"] }
+helmsmith-kernel = { workspace = true, features = ["test-util"] }
+helmsmith-plugin-host.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+# A log capture beside the daemon's, for the automatic runs' log test.
+tracing-subscriber.workspace = true

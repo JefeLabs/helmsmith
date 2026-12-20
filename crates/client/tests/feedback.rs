@@ -5,7 +5,7 @@
 //! has not got is never published.
 //!
 //! Nothing leaves the machine and nothing real runs:
-//! - `gh` and `agent-browser` are the fakes of `crates/server/tests/bin`,
+//! - `gh` and `agent-browser` are the fakes of `crates/daemons/runtime/tests/bin`,
 //!   copied into a scratch `bin` that leads the daemon's `PATH`. The daemon
 //!   also looks in the usual install places, where a real, signed-in `gh`
 //!   may be: before the daemon starts, each test checks that the fakes are
@@ -23,7 +23,7 @@
 //! Not covered here: the daemon stopping between a commit and its record.
 //! The daemon binary has no point to stop it there (`gh` runs before the
 //! commit or after the record, and git runs no hook), and the case is not
-//! faked by editing the store; `crates/server/tests/feedback_api.rs` covers
+//! faked by editing the store; `crates/daemons/runtime/tests/feedback_api.rs` covers
 //! it in process.
 #![cfg(unix)]
 
@@ -480,6 +480,21 @@ async fn agent_done(
     .await
 }
 
+/// How many of the daemon's own lines in `log` speak of feedback: lines
+/// logged under a target of this workspace's crates (a word that starts with
+/// `helmsmith_` and ends with `:`), whichever crate the feedback's code is
+/// in, whose message names `feedback`.
+fn feedback_lines(log: &str) -> usize {
+    log.lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            words.find(|word| word.starts_with("helmsmith_") && word.ends_with(':'))?;
+            Some(words.collect::<Vec<_>>().join(" "))
+        })
+        .filter(|said| said.contains("feedback"))
+        .count()
+}
+
 /// Review Focus 3, at the end of every test: nothing secret, remote or
 /// written by the user is in the daemon's log, `gh` got no `SMITHAGENTS_`
 /// variable, nothing is left in the staging directory, and once the home is
@@ -497,7 +512,7 @@ async fn nothing_leaks_and_nothing_is_left_behind(fx: Fx) {
         .token;
     let log = home.log();
     assert!(
-        log.contains("helmsmith_server::feedback"),
+        feedback_lines(&log) > 0,
         "the daemon's log has the feedback lines:\n{log}"
     );
     for secret in ["LEAK", "smithagents-test-invalid", token.expose(), COMMENT] {

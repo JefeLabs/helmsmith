@@ -1,0 +1,41 @@
+[package]
+name = "helmsmith-limits-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The stand-in clock and machine probe and the monitor's test hooks, for
+# other crates' tests.
+test-util = ["helmsmith-kernel/test-util"]
+
+# The limits feature of the daemon: the limits monitor and its rules, the
+# programs' holds, and the usage's, the plan's and the holds' rows. It
+# depends on the protocol, the contracts and the kernel only.
+[dependencies]
+helmsmith-contracts.workspace = true
+helmsmith-kernel.workspace = true
+helmsmith-protocol.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+futures.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# The crate's own test hooks, so the monitor's tests run.
+helmsmith-limits-service = { workspace = true, features = ["test-util"] }
+# The agent programs' parsers, whose lines the holds' and the plan's tests
+# read, and the embedded agy plugin's manifest.
+helmsmith-agent-agy.workspace = true
+helmsmith-agent-claude.workspace = true
+helmsmith-agent-run.workspace = true
+helmsmith-plugins-service.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

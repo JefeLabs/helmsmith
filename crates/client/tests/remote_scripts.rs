@@ -5650,7 +5650,7 @@ fn the_tools_places_are_the_finders_in_its_order() {
             "CommandFinder::default().dirs() missing {fixed}: {default_dirs:?}"
         );
     }
-    let commands_src = include_str!("../../plugin-host/src/commands.rs");
+    let commands_src = include_str!("../../providers/context/host/src/commands.rs");
     for needle in [
         "fn trusted_ancestors(",
         "std::fs::symlink_metadata",

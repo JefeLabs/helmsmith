@@ -23,9 +23,25 @@ members = [
     "tools/themegen",
 
     # daemon track
-    "crates/plugin-host",
-    "crates/server",
-    "crates/smithagentsd",
+    "crates/daemons/runtime",
+    "crates/features/agents/service",
+    "crates/features/feedback/service",
+    "crates/features/intents/service",
+    "crates/features/isolation/service",
+    "crates/features/limits/service",
+    "crates/features/monitors/service",
+    "crates/features/operations/service",
+    "crates/features/plugins/service",
+    "crates/features/programs/service",
+    "crates/features/repositories/service",
+    "crates/features/secrets/service",
+    "crates/features/sign-ins/service",
+    "crates/providers/agent/agy",
+    "crates/providers/agent/claude",
+    "crates/providers/agent/run",
+    "crates/providers/context/host",
+    "crates/providers/isolation/docker-sandboxes",
+    "crates/providers/isolation/strands-box",
 
     # desktop track
     "crates/app",
@@ -162,8 +178,25 @@ helmsmith-protocol = { path = "crates/protocol" }
 helmsmith-test-support = { path = "tools/test-support" }
 
 # daemon track
-helmsmith-plugin-host = { path = "crates/plugin-host" }
-helmsmith-server = { path = "crates/server" }
+helmsmith-agent-agy = { path = "crates/providers/agent/agy" }
+helmsmith-agents-service = { path = "crates/features/agents/service" }
+helmsmith-agent-claude = { path = "crates/providers/agent/claude" }
+helmsmith-agent-run = { path = "crates/providers/agent/run" }
+helmsmith-feedback-service = { path = "crates/features/feedback/service" }
+helmsmith-intents-service = { path = "crates/features/intents/service" }
+helmsmith-isolation-docker-sandboxes = { path = "crates/providers/isolation/docker-sandboxes" }
+helmsmith-isolation-service = { path = "crates/features/isolation/service" }
+helmsmith-isolation-strands-box = { path = "crates/providers/isolation/strands-box" }
+helmsmith-limits-service = { path = "crates/features/limits/service" }
+helmsmith-monitors-service = { path = "crates/features/monitors/service" }
+helmsmith-operations-service = { path = "crates/features/operations/service" }
+helmsmith-plugin-host = { path = "crates/providers/context/host" }
+helmsmith-plugins-service = { path = "crates/features/plugins/service" }
+helmsmith-programs-service = { path = "crates/features/programs/service" }
+helmsmith-repositories-service = { path = "crates/features/repositories/service" }
+helmsmith-runtime = { path = "crates/daemons/runtime" }
+helmsmith-secrets-service = { path = "crates/features/secrets/service" }
+helmsmith-sign-ins-service = { path = "crates/features/sign-ins/service" }
 
 # desktop track
 helmsmith-app = { path = "crates/app" }

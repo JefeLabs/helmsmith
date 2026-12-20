@@ -4,10 +4,10 @@
 //! No window is opened.
 //!
 //! The daemon finds its commands through `PATH` first: the fake `gh` and
-//! `agent-browser` from `crates/server/tests/bin` are copied into a
+//! `agent-browser` from `crates/daemons/runtime/tests/bin` are copied into a
 //! directory that leads the daemon's `PATH` (checked before it starts), so a
 //! real `gh` on this machine is never run. `claude` is
-//! `crates/server/tests/bin/fake-claude`. Nothing leaves the machine: the
+//! `crates/daemons/runtime/tests/bin/fake-claude`. Nothing leaves the machine: the
 //! repository is a local one without a remote.
 
 mod common;
@@ -39,7 +39,7 @@ fn hello_fixture() -> PathBuf {
 
 /// The fake `gh` and `agent-browser`, each with the name it is copied to.
 fn fake_command_sources() -> [(PathBuf, &'static str); 2] {
-    let bin = helmsmith_test_support::repo_root().join("crates/server/tests/bin");
+    let bin = helmsmith_test_support::repo_root().join("crates/daemons/runtime/tests/bin");
     [
         (bin.join("fake-gh"), "gh"),
         (bin.join("fake-agent-browser"), "agent-browser"),

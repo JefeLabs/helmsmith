@@ -1,5 +1,5 @@
 //! The intent and settings API through the real `smithagentsd`, with
-//! `crates/server/tests/bin/fake-claude` standing in for `claude`.
+//! `crates/daemons/runtime/tests/bin/fake-claude` standing in for `claude`.
 //!
 //! Pass 1 and pass 2 of the polish return different structured results from
 //! the same daemon process: the `structured` file of fake-claude's control

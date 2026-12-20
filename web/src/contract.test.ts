@@ -7,8 +7,8 @@ import { decodeTabEvent } from "./api";
 import { AGENT_STATES, ROLES, isAgentProgram, isAgentState, isRole } from "./generated/wire";
 import { makeTransport } from "./transport";
 
-const SSE_FIXTURE = fileURLToPath(new URL("../../crates/server/tests/fixtures/ui_stream_golden.sse", import.meta.url));
-const WIRE_GOLDEN = fileURLToPath(new URL("../../crates/server/tests/fixtures/wire_golden.json", import.meta.url));
+const SSE_FIXTURE = fileURLToPath(new URL("../../crates/daemons/runtime/tests/fixtures/ui_stream_golden.sse", import.meta.url));
+const WIRE_GOLDEN = fileURLToPath(new URL("../../crates/daemons/runtime/tests/fixtures/wire_golden.json", import.meta.url));
 
 describe("wire contract with the Rust encoder", () => {
   it("the SDK's own transport parser turns the golden stream into one assistant message", async () => {

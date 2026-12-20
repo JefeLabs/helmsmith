@@ -924,7 +924,7 @@ async fn the_container_commands_reach_their_routes() {
     // agent whose work is undelivered, or whose engine cannot answer, is
     // closed by the discarding one alone. That needs an engine, and no engine
     // runs here. The daemon's handling of the flag is pinned at the service
-    // (`server/tests/containers.rs`).
+    // (`crates/daemons/runtime/tests/containers.rs`).
     link.close_agent_discarding(agent.id).await.unwrap();
     until(&mut rx, "close event", |a| match a {
         Action::Event(e) if matches!(e.kind, EventKind::AgentClosed { .. }) => Some(()),

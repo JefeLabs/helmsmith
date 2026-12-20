@@ -1,5 +1,6 @@
 //! The daemon's routes, read from its route files: the `.rs` files
-//! directly in the route folders. Every searched file is parsed as Rust
+//! directly in the route folders, and the route places that are one file
+//! (a feature's `routes.rs`). Every searched file is parsed as Rust
 //! (with `syn`), so a `.route(` in a comment or a literal is never code, and
 //! a file that does not parse is refused. What `#[cfg(test)]` stands on (an
 //! item, an impl's or a trait's item, a statement, an expression, a field,
@@ -42,7 +43,8 @@ const METHODS: [(&str, &str); 5] = [
 ];
 
 /// Every route of the daemon, sorted, from the `.rs` files directly in
-/// `route_dirs` (paths from the repository's root): `files` is every `.rs`
+/// `route_dirs`, and from those of them that are one `.rs` file (paths
+/// from the repository's root): `files` is every `.rs`
 /// file searched, each with its path from the root and its text. A test
 /// module's file is not read. `allowed` lists the files and enclosing
 /// items (`impl ShellDispatcher::fn dispatch_all`) of the two-argument
@@ -64,6 +66,20 @@ pub(crate) fn routes_of(
     let mut routes = Vec::new();
     let mut refused = BTreeSet::new();
     let mut allowed_and_found = BTreeSet::new();
+    // A place no searched file is, or lies directly in, would read as no
+    // routes at all.
+    for place in route_dirs.iter().map(Path::new) {
+        let found = files
+            .iter()
+            .any(|(path, _)| path == place || path.parent() == Some(place));
+        if !found {
+            refused.insert(format!(
+                "the route place {} does not exist or holds no .rs file: list only places \
+                 that hold the routes",
+                place.display()
+            ));
+        }
+    }
     for (path, code) in &codes {
         if code.whole_file_is_a_test || in_a_test_module(path, &for_tests) {
             continue;
@@ -73,7 +89,8 @@ pub(crate) fn routes_of(
             .find(|dir| path.starts_with(dir))
             .map(Path::new);
         match route_dir {
-            Some(dir) if path.parent() == Some(dir) => {
+            // A route file, or a file directly in a route folder.
+            Some(dir) if *path == dir || path.parent() == Some(dir) => {
                 routes.extend(routes_in(path, code)?);
             }
             Some(dir) => {
@@ -1145,6 +1162,55 @@ mod tests {
             ),
             Ok(pairs(&[("/v1/one", "GET"), ("/v1/two", "DELETE")]))
         );
+    }
+
+    /// A route place may be one file: it is read, and a route in a file
+    /// beside it is still refused.
+    #[test]
+    fn a_route_file_is_read_and_a_route_beside_it_is_refused() {
+        let two = r#"pub fn routes() -> Router { Router::new().route("/v1/two", delete(two)) }"#;
+        let place = "crates/feature/src/routes.rs";
+        assert_eq!(
+            read(
+                &[("crates/server/src/api/one.rs", ONE), (place, two)],
+                &[API, place]
+            ),
+            Ok(pairs(&[("/v1/one", "GET"), ("/v1/two", "DELETE")]))
+        );
+        let error = read(
+            &[(place, two), ("crates/feature/src/lib.rs", ONE)],
+            &[place],
+        )
+        .err()
+        .unwrap_or_default();
+        assert!(
+            error.contains(
+                "crates/feature/src/lib.rs: fn one: declares a route outside the route folders"
+            ),
+            "{error}"
+        );
+    }
+
+    /// A listed route place that does not exist is an error, never an empty
+    /// read: its routes would be missing from the wire's schema.
+    #[test]
+    fn a_route_place_that_does_not_exist_is_refused() {
+        let error = read(
+            &[("crates/server/src/api/one.rs", ONE)],
+            &[
+                API,
+                "crates/feature/src/routes.rs",
+                "crates/gone/src/routes",
+            ],
+        )
+        .err()
+        .unwrap_or_default();
+        for missing in ["crates/feature/src/routes.rs", "crates/gone/src/routes"] {
+            assert!(
+                error.contains(&format!("the route place {missing} does not exist")),
+                "{error}"
+            );
+        }
     }
 
     #[test]

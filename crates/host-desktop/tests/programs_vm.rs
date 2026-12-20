@@ -709,10 +709,9 @@ fn a_stored_model_or_level_the_list_lacks_is_kept_and_checked() {
 #[test]
 fn agys_default_model_is_its_manifests() {
     let manifest = |name: &str| {
-        std::fs::read_to_string(
-            helmsmith_test_support::repo_root()
-                .join(format!("crates/server/src/plugins/embedded/{name}.toml")),
-        )
+        std::fs::read_to_string(helmsmith_test_support::repo_root().join(format!(
+            "crates/features/plugins/service/src/embedded/{name}.toml"
+        )))
         .unwrap_or_else(|e| panic!("{name}'s manifest: {e}"))
     };
     assert!(manifest("agy").contains(&format!("default_model = \"{AGY_DEFAULT_MODEL}\"")));

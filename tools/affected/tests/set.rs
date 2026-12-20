@@ -438,7 +438,7 @@ fn this_repository_runs_every_always_test() {
                 "daemon_process",
                 &["every_cleared_environment_keeps_the_four_switches"]
             ),
-            target("helmsmith-server", "vocabulary", &[]),
+            target("helmsmith-runtime", "vocabulary", &[]),
             target(
                 "helmsmith-app",
                 "notifier",
@@ -754,39 +754,39 @@ const NOT_READS: [(&str, &str, &str); 12] = [
         "a JSON key of a feedback report",
     ),
     (
-        "crates/server/src/feedback/repo.rs",
+        "crates/features/feedback/service/src/repo.rs",
         "README.md",
         "a file of the feedback tests' scratch repositories",
     ),
     (
-        "crates/server/tests/feedback_repo.rs",
+        "crates/daemons/runtime/tests/feedback_repo.rs",
         "README.md",
         "a file of the feedback tests' scratch repositories",
     ),
     (
-        "crates/server/tests/common/feedback.rs",
+        "crates/daemons/runtime/tests/common/feedback.rs",
         "platform",
         "a JSON key of a feedback report",
     ),
     (
-        "crates/server/tests/feedback_api.rs",
+        "crates/daemons/runtime/tests/feedback_api.rs",
         "platform",
         "a JSON key of a feedback report",
     ),
     (
-        "crates/server/tests/copy_settings.rs",
+        "crates/daemons/runtime/tests/copy_settings.rs",
         "web",
         "a repository's name in a copy test's scratch folder",
     ),
     (
-        "crates/smithagentsd/tests/daemon_process.rs",
+        "crates/daemons/runtime/tests/daemon_process.rs",
         "tools/affected/tests/run_end_to_end.rs",
         "named by the cleared-environment scan, which every check runs (always)",
     ),
     (
         "tools/contractgen/src/lib.rs",
-        "crates/server",
-        "a package folder in the searched-folders tests' sample metadata",
+        "crates/daemons/runtime",
+        "a package folder in the new-member test's scratch workspace",
     ),
     (
         "tools/themegen/src/lint.rs",
@@ -891,28 +891,63 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
         ("docs/*.md", "docs/workspaces.md"),
         ("docs/plugins.md", "docs/plugins.md"),
         (
-            "crates/server/src/plugins/embedded/*.toml",
-            "crates/server/src/plugins/embedded/agy.toml",
+            "crates/features/plugins/service/src/embedded/*.toml",
+            "crates/features/plugins/service/src/embedded/agy.toml",
         ),
         (
-            "crates/server/tests/bin/**",
-            "crates/server/tests/bin/fake-claude",
+            "crates/daemons/runtime/tests/bin/**",
+            "crates/daemons/runtime/tests/bin/fake-claude",
         ),
         (
-            "crates/server/tests/fixtures/**",
-            "crates/server/tests/fixtures/ui_stream_golden.sse",
+            "crates/daemons/runtime/tests/fixtures/**",
+            "crates/daemons/runtime/tests/fixtures/ui_stream_golden.sse",
         ),
         (
-            "crates/plugin-host/src/commands.rs",
-            "crates/plugin-host/src/commands.rs",
+            "crates/providers/context/host/src/commands.rs",
+            "crates/providers/context/host/src/commands.rs",
         ),
         ("plugins/*/plugin.toml", "plugins/github/plugin.toml"),
         ("plugins/**/*.svg", "plugins/github/icons/issues.svg"),
         ("web/src/generated/wire.ts", "web/src/generated/wire.ts"),
-        ("crates/server/src/api/**", "crates/server/src/api/mod.rs"),
+        (
+            "crates/daemons/runtime/src/api/**",
+            "crates/daemons/runtime/src/api/mod.rs",
+        ),
+        (
+            "crates/features/plugins/service/src/routes/**",
+            "crates/features/plugins/service/src/routes/actions.rs",
+        ),
+        (
+            "crates/features/agents/service/src/routes/**",
+            "crates/features/agents/service/src/routes/agents.rs",
+        ),
+        (
+            "crates/features/isolation/service/src/routes/**",
+            "crates/features/isolation/service/src/routes/container_image.rs",
+        ),
+        (
+            "crates/features/monitors/service/src/routes/**",
+            "crates/features/monitors/service/src/routes/monitors.rs",
+        ),
+        (
+            "crates/features/repositories/service/src/routes/**",
+            "crates/features/repositories/service/src/routes/hosts.rs",
+        ),
+        (
+            "crates/features/intents/service/src/routes/**",
+            "crates/features/intents/service/src/routes/intents.rs",
+        ),
+        (
+            "crates/features/operations/service/src/routes/**",
+            "crates/features/operations/service/src/routes/operations.rs",
+        ),
+        (
+            "crates/features/feedback/service/src/routes/**",
+            "crates/features/feedback/service/src/routes/feedback.rs",
+        ),
         ("crates/client/src/api/**", "crates/client/src/api/mod.rs"),
-        ("crates/**/*.rs", "crates/server/src/lib.rs"),
-        ("crates/**/Cargo.toml", "crates/server/Cargo.toml"),
+        ("crates/**/*.rs", "crates/daemons/runtime/src/lib.rs"),
+        ("crates/**/Cargo.toml", "crates/daemons/runtime/Cargo.toml"),
         ("plugins/**/*.rs", "plugins/github/src/lib.rs"),
         ("plugins/**/Cargo.toml", "plugins/github/Cargo.toml"),
         ("tools/**/*.rs", "tools/plugins/src/lib.rs"),
@@ -947,7 +982,7 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
     // The reads Cargo cannot see, each named.
     assert!(repo_selects("docs/plugins.md").contains("helmsmith-plugin-protocol"));
     assert!(
-        repo_selects("crates/server/src/plugins/embedded/codex.toml")
+        repo_selects("crates/features/plugins/service/src/embedded/codex.toml")
             .contains("helmsmith-plugin-protocol")
     );
     assert!(repo_selects("plugins/workbrokr/plugin.toml").contains("helmsmith-plugins-tool"));
