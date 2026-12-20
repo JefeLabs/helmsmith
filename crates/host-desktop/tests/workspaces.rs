@@ -1496,8 +1496,11 @@ async fn the_token_and_the_fingerprint_are_never_in_the_list() {
     let workspace = list.workspace(&id).unwrap().clone();
     let folder = workspace_folder(&home, &id);
     let options = shell_options(&app, &workspace, workspace.first_usable().unwrap(), &folder);
-    let (link, mut rx) =
-        DaemonLink::start(options.link.expect("a link")).expect("daemon link started");
+    let link = options
+        .link
+        .expect("a link")
+        .with_reads(helmsmith_desktop_app::connect_reads());
+    let (link, mut rx) = DaemonLink::start(link).expect("daemon link started");
     tokio::time::timeout(READY_PATIENCE, async {
         while let Some(action) = rx.recv().await {
             if action == Action::ConnectionChanged(Connection::Connected) {
