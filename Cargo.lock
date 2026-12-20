@@ -4021,6 +4021,7 @@ dependencies = [
  "helmsmith-isolation-model",
  "helmsmith-limits-model",
  "helmsmith-monitors-model",
+ "helmsmith-operations-model",
  "helmsmith-plugins-model",
  "helmsmith-programs-model",
  "helmsmith-protocol",
@@ -4250,6 +4251,17 @@ name = "helmsmith-monitors-model"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-operations-model"
+version = "0.1.0"
+dependencies = [
  "helmsmith-desktop-model",
  "helmsmith-plugins-model",
  "helmsmith-protocol",

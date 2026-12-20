@@ -12,7 +12,8 @@ use helmsmith_protocol::prompt_operation::{
     CallState, CapSetting, MonitorFollowUp, OnAlert, OperationCall, PromptOperation,
 };
 
-use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
+use helmsmith_desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
+
 use crate::operation_form_vm::cap_text;
 use crate::operations::OperationsModel;
 use crate::operations_vm::operation_name;

@@ -16,13 +16,13 @@ use helmsmith_protocol::prompt_operation::{
 };
 use helmsmith_protocol::text::{hidden, keep_lines};
 
-use crate::desktop_model::calls;
-use crate::desktop_model::choices::create_wait_placed;
-use crate::desktop_model::words::{
+use helmsmith_desktop_model::calls;
+use helmsmith_desktop_model::choices::create_wait_placed;
+use helmsmith_desktop_model::words::{
     repo_title, shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS,
 };
-use crate::plugins_model::PluginsModel;
-use crate::record_actions_vm::{AGENT_STARTED_TEXT, INTENT_CREATED_TEXT};
+use helmsmith_plugins_model::plugins_model::PluginsModel;
+use helmsmith_plugins_model::record_actions_vm::{AGENT_STARTED_TEXT, INTENT_CREATED_TEXT};
 
 /// How many automatic runs one tell posts on their own; the rest are one count.
 pub const MAX_RUN_NOTICES: usize = 3;

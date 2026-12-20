@@ -13,7 +13,6 @@ pub mod app_root;
 pub mod app_state;
 pub mod appearance;
 pub mod assets;
-pub mod call_vm;
 pub mod dot_shapes;
 pub mod engine;
 pub mod feedback;
@@ -21,10 +20,6 @@ pub mod layout_store;
 pub mod link;
 pub mod model;
 pub mod notifier;
-pub mod on_alert_vm;
-pub mod operation_form_vm;
-pub mod operations;
-pub mod operations_vm;
 pub mod plugins_elements;
 pub mod registry;
 pub mod remote_runner;
@@ -48,6 +43,9 @@ pub use helmsmith_isolation_model::{isolation_vm, record_vm, sandbox_vm};
 pub use helmsmith_limits_model::limits_vm;
 pub use helmsmith_monitors_model::{
     alert_marks, alert_notice_vm, alerts_vm, monitor_form_vm, monitors,
+};
+pub use helmsmith_operations_model::{
+    call_vm, on_alert_vm, operation_form_vm, operations, operations_vm,
 };
 pub use helmsmith_plugins_model::{
     action_runs, action_runs_vm, actions_vm, detail_vm, fields_vm, filters_vm, form_vm,

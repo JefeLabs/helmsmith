@@ -1593,28 +1593,29 @@ fn only_the_call_sheet_starts_a_call() {
         "the desktop host starts a call"
     );
     // The files of prompt-based operations name no approval.
-    for file in [
-        "call_vm.rs",
-        "link/operations.rs",
-        "on_alert_vm.rs",
-        "operation_form_vm.rs",
-        "operations.rs",
-        "operations_vm.rs",
-        "views/alerts.rs",
-        "views/alerts/buttons.rs",
-        "views/call_sheet.rs",
-        "views/on_alert_sheet.rs",
-        "views/operation_buttons.rs",
-        "views/operation_buttons/alerts.rs",
-        "views/operation_buttons/record.rs",
-        "views/operation_sheet.rs",
-        "views/operations_watch.rs",
-        "views/settings/operation_caps.rs",
-        "views/settings/operations.rs",
-        "views/sheet_menu.rs",
-        "views/tool_view.rs",
+    let model = helmsmith_test_support::repo_root().join("crates/features/operations/model/src");
+    for (dir, file) in [
+        (&model, "call_vm.rs"),
+        (&src, "link/operations.rs"),
+        (&model, "on_alert_vm.rs"),
+        (&model, "operation_form_vm.rs"),
+        (&model, "operations.rs"),
+        (&model, "operations_vm.rs"),
+        (&src, "views/alerts.rs"),
+        (&src, "views/alerts/buttons.rs"),
+        (&src, "views/call_sheet.rs"),
+        (&src, "views/on_alert_sheet.rs"),
+        (&src, "views/operation_buttons.rs"),
+        (&src, "views/operation_buttons/alerts.rs"),
+        (&src, "views/operation_buttons/record.rs"),
+        (&src, "views/operation_sheet.rs"),
+        (&src, "views/operations_watch.rs"),
+        (&src, "views/settings/operation_caps.rs"),
+        (&src, "views/settings/operations.rs"),
+        (&src, "views/sheet_menu.rs"),
+        (&src, "views/tool_view.rs"),
     ] {
-        let text = read(&src.join(file)).to_lowercase();
+        let text = read(&dir.join(file)).to_lowercase();
         assert!(!text.contains("approve"), "{file} names an approval");
     }
 }

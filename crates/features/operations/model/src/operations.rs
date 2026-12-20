@@ -30,7 +30,7 @@ use helmsmith_protocol::prompt_operation::{
     PromptOperationOrigin,
 };
 
-use crate::desktop_model::shell_model::{FeatureAction, FeatureId};
+use helmsmith_desktop_model::shell_model::{FeatureAction, FeatureId};
 
 /// The prompt-based operations' feature, as its actions name it.
 pub const FEATURE: FeatureId = FeatureId("operations");

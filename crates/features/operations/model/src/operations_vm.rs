@@ -22,9 +22,9 @@ use helmsmith_protocol::prompt_operation::{
 };
 use serde_json::{Map, Value};
 
-use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
-use crate::plugins_model::PluginsModel;
-use crate::table_vm::sort_param;
+use helmsmith_desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
+use helmsmith_plugins_model::plugins_model::PluginsModel;
+use helmsmith_plugins_model::table_vm::sort_param;
 
 /// How many operations a place shows as buttons; the rest are in the menu.
 pub const MAX_BUTTONS: usize = 3;

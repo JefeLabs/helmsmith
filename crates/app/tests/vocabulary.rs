@@ -148,6 +148,7 @@ fn no_sentence_says_a_workspace_runs_somewhere() {
         "crates/features/isolation/model/src",
         "crates/features/limits/model/src",
         "crates/features/monitors/model/src",
+        "crates/features/operations/model/src",
         "crates/features/plugins/model/src",
         "crates/features/programs/model/src",
         "crates/features/repositories/model/src",
