@@ -4476,14 +4476,11 @@ dependencies = [
  "helmsmith-plugins-model",
  "helmsmith-protocol",
  "helmsmith-theme",
- "serde",
  "serde_json",
- "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
  "url",
- "uuid",
 ]
 
 [[package]]
