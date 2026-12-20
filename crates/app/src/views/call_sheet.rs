@@ -95,6 +95,7 @@ use crate::record_actions_vm::{
     AGENT_STARTED_TEXT, AGENT_STARTED_TITLE, INTENT_CREATED_TEXT, INTENT_CREATED_TITLE,
 };
 use crate::sheet_vm::CLOSE_LABEL;
+use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
@@ -203,14 +204,14 @@ pub fn open(services: ShellServices, request: CallRequest, window: &mut Window, 
 /// holds the services until it ends: the agent's arrival, the drop, or the host's clearing when
 /// the shell shuts down.
 pub(crate) fn open_when_known(services: &ShellServices, agent: AgentId, cx: &mut App) {
-    if services.agents.read(cx).has_agent(agent) {
+    if services.agents().read(cx).has_agent(agent) {
         tracing::debug!(%agent, "opening the chat of a call's agent");
         ShellDispatcher::dispatch(services, Action::OpenTab(agent), cx);
         return;
     }
     tracing::debug!(%agent, "a call's agent is not known yet; its chat opens when it is");
     let held = services.clone();
-    let agents = services.agents.clone();
+    let agents = services.agents().clone();
     let connection = services.connection.clone();
     services.command_host.clone().update(cx, |host, cx| {
         host.track(cx, |task_id, weak_host, host_cx| {
@@ -413,7 +414,7 @@ impl CallSheet {
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.meta, |_, _, cx| cx.notify()),
             // The repository's name.
-            cx.observe(&services.agents, |_, _, cx| cx.notify()),
+            cx.observe(&services.agents(), |_, _, cx| cx.notify()),
             // The operation as the model holds it.
             cx.observe(&services.plugins(), |this, _, cx| {
                 this.note_gone(cx);
@@ -612,7 +613,7 @@ impl CallSheet {
             let future = conn.operation_commands().map(|commands| {
                 commands.start_call(id.clone(), self.request.target.clone(), Some(repository))
             });
-            let agents = self.services.agents.read(cx);
+            let agents = self.services.agents().read(cx);
             let defaults = agents.agent_defaults();
             let copies = new_set_copies(agents.repos());
             (
@@ -829,7 +830,7 @@ impl CallSheet {
             return Vec::new();
         };
         let preview = &shown.preview;
-        let repos = self.services.agents.read(cx).repos();
+        let repos = self.services.agents().read(cx).repos();
         let runtime = self.services.meta.read(cx).runtime_name();
         let mut lines = vec![
             line(

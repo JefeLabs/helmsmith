@@ -88,7 +88,7 @@ fn slugs(cx: &mut TestAppContext, services: &ShellServices) -> Vec<String> {
 
 /// The names of the open agents `services` holds.
 fn agent_names(cx: &mut TestAppContext, services: &ShellServices) -> Vec<String> {
-    services.agents.read_with(cx, |agents, _| {
+    services.agents().read_with(cx, |agents, _| {
         agents
             .open_agents()
             .iter()
@@ -117,7 +117,7 @@ fn events_for_one_domain_in_a_batch_tell_it_once(cx: &mut TestAppContext) {
     let state = open_at(cx, 0);
     let services = services(cx, &state);
     let (intents, _intents) = counted(cx, &services.intents());
-    let (agents, _agents) = counted(cx, &services.agents);
+    let (agents, _agents) = counted(cx, &services.agents());
     let (plugins, _plugins) = counted(cx, &services.plugins());
     cx.update(|cx| {
         ShellDispatcher::dispatch_all(

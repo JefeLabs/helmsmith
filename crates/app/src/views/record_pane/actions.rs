@@ -37,6 +37,7 @@ use crate::record_actions_vm::{
     CREATE_INTENT_TITLE, INTENT_CREATED_TEXT, INTENT_CREATED_TITLE, START_AGENT_CONFIRM_LABEL,
     START_AGENT_LABEL, START_AGENT_SILENT_TEXT, START_AGENT_TITLE, START_FAILED_TITLE,
 };
+use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::hosts::HostsOf;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{RightView, SelectedRecord, ShellDispatcher};
@@ -125,7 +126,7 @@ impl RecordPanel {
         let asked = {
             let plugins_state = self.services.plugins().read(cx);
             let plugins = plugins_state.plugins();
-            let agents_state = self.services.agents.read(cx);
+            let agents_state = self.services.agents().read(cx);
             let shown = plugins_state
                 .selected_record()
                 .filter(|record| RecordKey::of(record) == *drawn);
@@ -638,7 +639,7 @@ impl RecordPanel {
         }
         let (command, timeout) = {
             let conn = self.services.connection.read(cx);
-            let agents = self.services.agents.read(cx);
+            let agents = self.services.agents().read(cx);
             let defaults = agents.agent_defaults();
             let copies = new_set_copies(agents.repos());
             (
@@ -755,7 +756,7 @@ impl RecordPanel {
         let Some(id) = self.opening.as_ref().map(|opening| opening.agent) else {
             return;
         };
-        let known = self.services.agents.read(cx).has_agent(id);
+        let known = self.services.agents().read(cx).has_agent(id);
         if !known {
             return;
         }

@@ -30,6 +30,7 @@ use super::{
     CLOSE_AGENT_LABEL, CLOSE_DESCRIPTION_ID, CLOSE_TITLE_ID, CONFIRM_CLOSE_ID, CONFIRM_DISCARD_ID,
     DISCARD_DESCRIPTION_ID, DISCARD_TITLE_ID,
 };
+use crate::shell_state::agents::AgentsOf;
 use crate::view_models::{
     close_description, command_error_text, discard_title, is_undelivered_work, StatusMessage,
     CLOSE_AND_DISCARD_LABEL, CLOSE_WORKTREE_TEXT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
@@ -45,7 +46,7 @@ impl AgentsPane {
     fn close_agent(&mut self, id: AgentId, window: &mut Window, cx: &mut Context<Self>) {
         let name = self
             .services
-            .agents
+            .agents()
             .read(cx)
             .agent(id)
             .map(|agent| agent.name.clone());
@@ -183,7 +184,7 @@ impl AgentsPane {
     /// as unknown whatever the text said.
     pub(super) fn close_text(&self, id: AgentId, cx: &App) -> &'static str {
         self.services
-            .agents
+            .agents()
             .read(cx)
             .agent(id)
             .map_or(CLOSE_WORKTREE_TEXT, close_description)

@@ -1062,6 +1062,7 @@ mod watch_tests {
 
     use super::{RepositoriesReads, RepositoriesSection};
     use crate::registry::Read;
+    use crate::shell_state::agents::AgentsOf;
     use crate::shell_state::intents::IntentsOf;
     use crate::views::settings::test_support::{notifications, services};
 
@@ -1076,7 +1077,7 @@ mod watch_tests {
         let cx = cx.add_empty_window();
         let section = cx.update(|window, cx| {
             let reads = RepositoriesReads {
-                repos: Read::new(&services.agents, |agents| Some(agents.repos()), cx),
+                repos: Read::new(&services.agents(), |agents| Some(agents.repos()), cx),
                 feedback: Read::new(
                     &services.intents(),
                     |intents| intents.feedback_settings(),

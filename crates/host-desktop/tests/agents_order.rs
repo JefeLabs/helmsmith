@@ -29,6 +29,7 @@ use helmsmith_app::theme_adapter::srgb_to_hsla;
 use helmsmith_app::view_models::LeftPaneMode;
 use helmsmith_app::views::agents::{agent_marker_id, agent_row_id, AGENT_LIST_ID};
 use helmsmith_app::workspaces::{RuntimeId, WorkspaceId};
+use helmsmith_desktop_app::accessors::AgentsOf;
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_theme::regions::Part;
@@ -481,7 +482,7 @@ fn a_move_of_an_agent_not_in_the_list_changes_nothing(cx: &mut TestAppContext) {
     let shell = open(cx, Some(AppStateStore::new(home.path())), &all);
     let agents = shell
         .shell
-        .read_with(cx, |shell, _| shell.services().agents.clone());
+        .read_with(cx, |shell, _| shell.services().agents().clone());
     let stranger = AgentId::new();
     let move_the_stranger = |cx: &mut TestAppContext| {
         agents.update(cx, |agents, cx| agents.move_agent(stranger, 0, cx));

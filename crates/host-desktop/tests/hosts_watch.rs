@@ -28,6 +28,7 @@ use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::{ShellDispatcher, ShellState};
 use helmsmith_app::views::hosts_watch::{HOSTS_READ_WAIT, HOSTS_REREAD_GAP};
+use helmsmith_desktop_app::accessors::AgentsOf;
 use helmsmith_desktop_app::accessors::HostsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::Repo;
@@ -344,7 +345,7 @@ fn a_host_plugin_s_update_wakes_no_view(cx: &mut TestAppContext) {
         let (h, a, s) = (hosts.clone(), agents.clone(), state.clone());
         vec![
             cx.observe(&services.hosts(), move |_, _| h.set(h.get() + 1)),
-            cx.observe(&services.agents, move |_, _| a.set(a.get() + 1)),
+            cx.observe(&services.agents(), move |_, _| a.set(a.get() + 1)),
             cx.observe(&opened.state, move |_, _| s.set(s.get() + 1)),
         ]
     });

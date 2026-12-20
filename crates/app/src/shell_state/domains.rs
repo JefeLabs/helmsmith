@@ -1746,7 +1746,8 @@ pub struct ShellServices {
     pub meta: Entity<WorkspaceMeta>,
     pub connection: Entity<ConnectionState>,
     pub appearance: Entity<AppearanceState>,
-    pub agents: Entity<WorkspaceAgentsState>,
+    /// [`AgentsOf`](super::agents::AgentsOf).
+    pub(crate) agents_state: Entity<WorkspaceAgentsState>,
     /// [`IntentsOf`](super::intents::IntentsOf).
     pub(crate) intents_state: Entity<IntentsState>,
     /// [`PluginsOf`](super::plugins::PluginsOf).
@@ -1934,7 +1935,7 @@ impl ShellDispatcher {
                 | Action::RepoUpdated(_)
                 | Action::AgentDefaultsLoaded(_) => {
                     if services
-                        .agents
+                        .agents_state
                         .update(cx, |a, cx| a.apply_action(action, cx))
                     {
                         agents_changed = true;
@@ -1991,7 +1992,7 @@ impl ShellDispatcher {
 
         if became_connected {
             services
-                .agents
+                .agents_state
                 .update(cx, |a, cx| a.refresh_tab_connections(cx));
             if !was_connected {
                 services.chrome.update(cx, |chrome, cx| {
@@ -2024,8 +2025,8 @@ impl ShellDispatcher {
         // A state the other actions changed is told in its subscriber's place,
         // so each is told once, in the order the features registered:
         // agents, intents, plugins. One no subscriber follows is told here.
-        if agents_changed && !events.mark(services.agents.entity_id()) {
-            services.agents.update(cx, |_, cx| cx.notify());
+        if agents_changed && !events.mark(services.agents_state.entity_id()) {
+            services.agents_state.update(cx, |_, cx| cx.notify());
         }
         if intents_changed && !events.mark(services.intents_state.entity_id()) {
             services.intents_state.update(cx, |_, cx| cx.notify());
@@ -2062,8 +2063,12 @@ impl ShellDispatcher {
             || record_cleared;
         if !services.hooks.in_facade() {
             if let (Some(compat), Some(mut compat_actions)) = (compat, compat_actions) {
-                compat_actions.extend(services.agents.update(cx, |a, _| a.take_compat_actions()));
-                let tab_ids = services.agents.read(cx).tab_ids_snapshot();
+                compat_actions.extend(
+                    services
+                        .agents_state
+                        .update(cx, |a, _| a.take_compat_actions()),
+                );
+                let tab_ids = services.agents_state.read(cx).tab_ids_snapshot();
                 let link_error = services.connection.read(cx).link_error.clone();
                 let polling = services.connection.read(cx).error_watch.is_some();
                 let _ = compat.update(cx, |s, cx| {

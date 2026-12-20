@@ -86,6 +86,7 @@ use crate::intent_vm::{
 };
 use crate::link::{IntentAnswer, IntentCommands, LinkError};
 use crate::shell::INTENTS_PANEL;
+use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::sign_ins::SignInsOf;
 use crate::shell_state::{ConnectionEvent, RightView, ShellServices};
@@ -255,7 +256,7 @@ impl IntentsPane {
             cx.observe_in(&services.intents(), window, |this, _, window, cx| {
                 this.on_intents_changed(window, cx);
             }),
-            cx.observe(&services.agents, |_, _, cx| cx.notify()),
+            cx.observe(&services.agents(), |_, _, cx| cx.notify()),
             // Only a change of which programs are held for their sign-in
             // is the pane's: the rest of the overview is not.
             cx.observe(&services.sign_ins(), |this, state, cx| {

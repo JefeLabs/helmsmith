@@ -15,6 +15,7 @@ use helmsmith_protocol::ids::AgentId;
 use serde_json::json;
 
 use crate::model::Action;
+use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::{report_agents_center_bounds, ShellDispatcher, ShellServices};
 use crate::view_models::tab_title;
 use crate::views::agent_bar::AgentBar;
@@ -77,7 +78,7 @@ impl ChatPanel {
         };
         let subscriptions = vec![
             cx.observe(&bar, |_, _, cx| cx.notify()),
-            cx.observe(&services.agents, |_, _, cx| cx.notify()),
+            cx.observe(&services.agents(), |_, _, cx| cx.notify()),
         ];
         Self {
             agent,
@@ -122,7 +123,7 @@ impl BasePanel for ChatPanel {
 impl Panel for ChatPanel {
     /// The agent's tab title, while the agents domain holds the agent.
     fn tab_name(&self, cx: &App) -> Option<SharedString> {
-        let agents = self.services.agents.read(cx);
+        let agents = self.services.agents().read(cx);
         agents
             .agent(self.agent)
             .map(|agent| tab_title(agent).into())
@@ -144,7 +145,7 @@ impl Render for ChatPanel {
             .bar
             .update(cx, |bar, cx| bar.element_for(agent, window, cx));
         // Only the active agent's chat gives the web engine its rectangle.
-        let agents = &self.services.agents;
+        let agents = &self.services.agents();
         let report = (agents.read(cx).active_agent() == Some(agent)).then(|| agents.downgrade());
         let services = self.services.clone();
         v_flex()
@@ -155,7 +156,7 @@ impl Render for ChatPanel {
             // active one, so its group is the one last used. A focus change alone does not:
             // the toolkit moves the keyboard to another tab by itself when one closes.
             .capture_any_mouse_down(move |_, _, cx| {
-                if services.agents.read(cx).active_agent() != Some(agent) {
+                if services.agents().read(cx).active_agent() != Some(agent) {
                     ShellDispatcher::dispatch(&services, Action::OpenTab(agent), cx);
                 }
             })

@@ -38,6 +38,7 @@ use helmsmith_protocol::intent::{CreateIntentRequest, Intent, IntentKind, SeedIn
 
 use super::{Busy, IntentsPane, Paint, Screen};
 use crate::intent_vm::{default_repo, KindChoice, KIND_CHOICES};
+use crate::shell_state::agents::AgentsOf;
 use crate::view_models::{
     repo_choices, RepoChoiceVm, SettingsSection, NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
 };
@@ -151,7 +152,7 @@ impl IntentsPane {
     /// The repository a create goes in: the one picked in the menu while it
     /// exists, else the last used while it exists, else the oldest.
     fn create_repo(&self, cx: &App) -> Option<RepoId> {
-        let agents_state = self.services.agents.read(cx);
+        let agents_state = self.services.agents().read(cx);
         let repos = agents_state.repos();
         self.picked_repo
             .filter(|id| repos.iter().any(|repo| repo.id == *id))
@@ -162,7 +163,7 @@ impl IntentsPane {
         let Some(chosen) = self.create_repo(cx) else {
             return RepoLine::Missing;
         };
-        let repos = self.services.agents.read(cx).repos();
+        let repos = self.services.agents().read(cx).repos();
         let order: Vec<RepoId> = repos.iter().map(|repo| repo.id).collect();
         let choices = repo_choices(repos, &order, chosen);
         let title = choices
@@ -282,7 +283,7 @@ impl IntentsPane {
         cx: &mut Context<Self>,
     ) {
         self.services
-            .agents
+            .agents()
             .update(cx, |agents, _| agents.set_last_repo_id(repo));
         if self.text_box.read(cx).value() == sent {
             self.picked_repo = None;

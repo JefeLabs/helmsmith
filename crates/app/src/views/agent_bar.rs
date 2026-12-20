@@ -51,6 +51,7 @@ use crate::deliver_vm::{
 use crate::model::Connection;
 use crate::pull_request_vm::{pull_request_offered, OPEN_PULL_REQUEST_LABEL, PULL_REQUEST_FAILED};
 use crate::record_vm::{place_line, record_line, record_notes, SHEET_TITLE};
+use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::hosts::HostsOf;
 use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::{ConnectionEvent, ShellServices, WorkspaceAgentsEvent};
@@ -117,7 +118,7 @@ pub(crate) fn bar_agent(
     agent: AgentId,
     cx: &App,
 ) -> Option<(Agent, bool)> {
-    let agent = services.agents.read(cx).agent(agent)?;
+    let agent = services.agents().read(cx).agent(agent)?;
     let offered = offer_of(services, agent, cx);
     (offered || !agent_marks(agent).is_empty()).then(|| (agent.clone(), offered))
 }
@@ -177,7 +178,7 @@ pub struct AgentBar {
 impl AgentBar {
     pub fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
         let subscriptions = vec![
-            cx.observe(&services.agents, |this, agents, cx| {
+            cx.observe(&services.agents(), |this, agents, cx| {
                 // What a closed agent delivered is not kept: its id may come back.
                 this.answers
                     .retain(|id, _| agents.read(cx).agent(*id).is_some());
@@ -185,7 +186,7 @@ impl AgentBar {
             }),
             // A snapshot may hold turns that ended while the link was away.
             cx.subscribe(
-                &services.agents,
+                &services.agents(),
                 |this, _, event: &WorkspaceAgentsEvent, cx| {
                     if matches!(event, WorkspaceAgentsEvent::SnapshotApplied) {
                         this.records_stale();
@@ -264,7 +265,7 @@ impl AgentBar {
     /// record before it says the turn ended. A read in flight is never replaced; the next is
     /// chosen when it ends. Nothing is read while the link is away.
     fn sync_records(&mut self, cx: &mut Context<Self>) {
-        let agents = self.services.agents.read(cx);
+        let agents = self.services.agents().read(cx);
         self.records.retain(|id, _| agents.has_agent(*id));
         let connected = self.services.connection.read(cx).connection() == Connection::Connected;
         if self.record_read.is_busy() || !connected {
@@ -339,7 +340,7 @@ impl AgentBar {
         rows: Vec<SandboxRecordRow>,
         cx: &Context<Self>,
     ) {
-        let agents = self.services.agents.read(cx);
+        let agents = self.services.agents().read(cx);
         let connected = self.services.connection.read(cx).connection() == Connection::Connected;
         if !agents.has_agent(id) {
             tracing::debug!(agent = %id, "a sandbox record came after its agent closed");
@@ -393,7 +394,7 @@ impl AgentBar {
     fn press_refused(&self, id: AgentId, cx: &App) -> Option<&'static str> {
         let offered = self
             .services
-            .agents
+            .agents()
             .read(cx)
             .agent(id)
             .is_some_and(|agent| offer_of(&self.services, agent, cx));
@@ -449,7 +450,7 @@ impl AgentBar {
     ) {
         match outcome {
             CommandOutcome::Answered(draft) => {
-                if self.services.agents.read(cx).agent(id).is_some() {
+                if self.services.agents().read(cx).agent(id).is_some() {
                     pull_request_form::open(self.services.clone(), draft, window, cx);
                 } else {
                     tracing::debug!(agent = %id, "a draft came after its agent closed");
@@ -489,7 +490,7 @@ impl AgentBar {
         }
         let deliverable = self
             .services
-            .agents
+            .agents()
             .read(cx)
             .agent(id)
             .is_some_and(can_deliver);
@@ -642,7 +643,7 @@ impl AgentBar {
     /// and while there is nothing to say.
     fn record_lines(&self, agent: &Agent, cx: &Context<Self>) -> Option<impl IntoElement> {
         agent.sandbox?;
-        let agents = self.services.agents.read(cx);
+        let agents = self.services.agents().read(cx);
         let repo = agents.repos().iter().find(|repo| repo.id == agent.repo_id);
         let native = self.services.appearance.read(cx).native_theme();
         let muted = region_token_paint(native, Region::Center, "muted-foreground", cx);

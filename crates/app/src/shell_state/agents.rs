@@ -24,7 +24,7 @@ use crate::view_models::{tab_error_text, StatusMessage, OPEN_CHAT_FAILED};
 
 use super::domains::{AppStateHolder, ChromeState, ConnectionState, SharedHooks};
 use super::facade::ShellState;
-use super::{CenterBoundsListener, ShellEvent};
+use super::{CenterBoundsListener, ShellEvent, ShellServices};
 
 #[derive(Debug, Clone, Copy)]
 struct PendingOpen {
@@ -721,5 +721,17 @@ pub fn event_subscriber(agents: &Entity<WorkspaceAgentsState>) -> EventSubscribe
         notify: Box::new(move |cx| {
             let _ = notify.update(cx, |_, cx| cx.notify());
         }),
+    }
+}
+
+/// The open agents, their repositories, the runtime's agent defaults, their tabs and the selection as a shell's services hold them.
+pub trait AgentsOf {
+    /// The state.
+    fn agents(&self) -> Entity<WorkspaceAgentsState>;
+}
+
+impl AgentsOf for ShellServices {
+    fn agents(&self) -> Entity<WorkspaceAgentsState> {
+        self.agents_state.clone()
     }
 }

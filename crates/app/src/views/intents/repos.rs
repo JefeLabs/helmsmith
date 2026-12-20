@@ -14,6 +14,7 @@ use helmsmith_protocol::feedback::effective_meta_repo;
 use helmsmith_protocol::ids::RepoId;
 
 use super::{IntentsPane, Paint};
+use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::intents::IntentsOf;
 use crate::working_copies_vm::{
     also_works_in_rows, new_agents_get_a_set, AlsoWorksInRow, ALSO_WORKS_IN,
@@ -38,7 +39,7 @@ impl IntentsPane {
         chosen: &[RepoId],
         cx: &App,
     ) -> Vec<AlsoWorksInRow> {
-        let agents = self.services.agents.read(cx);
+        let agents = self.services.agents().read(cx);
         let repos = agents.repos();
         let intents = self.services.intents().read(cx);
         let meta = effective_meta_repo(

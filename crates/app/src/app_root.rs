@@ -2482,7 +2482,7 @@ fn watch_connect(
 ) -> Subscription {
     let services = shell.read(cx).services().clone();
     let (workspace, runtime) = (workspace.clone(), runtime.clone());
-    let agents = services.agents.clone();
+    let agents = services.agents_state.clone();
     cx.subscribe(
         &services.connection,
         move |root, connection, event: &ConnectionEvent, cx| {

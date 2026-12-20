@@ -95,16 +95,20 @@ impl CenterPanel {
     ) -> Self {
         let subscriptions = vec![
             // The tabs' area follows every change of the open tabs and the active agent.
-            cx.observe_in(&services.agents, window, |this, _, window, cx| {
+            cx.observe_in(&services.agents_state, window, |this, _, window, cx| {
                 this.tabs.follow(window, cx);
                 cx.notify();
             }),
             // The saved arrangement comes back after the first snapshot, once connected.
-            cx.subscribe_in(&services.agents, window, |this, _, event, window, cx| {
-                if *event == WorkspaceAgentsEvent::SnapshotApplied {
-                    this.tabs.snapshot_applied(window, cx);
-                }
-            }),
+            cx.subscribe_in(
+                &services.agents_state,
+                window,
+                |this, _, event, window, cx| {
+                    if *event == WorkspaceAgentsEvent::SnapshotApplied {
+                        this.tabs.snapshot_applied(window, cx);
+                    }
+                },
+            ),
             cx.subscribe_in(
                 &services.connection,
                 window,
@@ -160,7 +164,7 @@ impl CenterPanel {
     /// The tabs' area's place with no tab open: the agents toggle where a strip would be and
     /// the hint under it. Its bounds are reported on every prepaint that lays it out.
     fn empty_center(&self, cx: &App) -> impl IntoElement {
-        let agents = self.services.agents.downgrade();
+        let agents = self.services.agents_state.downgrade();
         let native = self.services.appearance.read(cx).native_theme();
         let muted = region_token_paint(native, Region::Center, "muted-foreground", cx);
         v_flex()

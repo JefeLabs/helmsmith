@@ -13,6 +13,7 @@ pub mod register;
 /// one trait each, wherever each feature keeps its own: what the whole-app
 /// tests import.
 pub mod accessors {
+    pub use helmsmith_app::shell_state::agents::AgentsOf;
     pub use helmsmith_app::shell_state::chats::ChatsOf;
     pub use helmsmith_app::shell_state::hosts::HostsOf;
     pub use helmsmith_app::shell_state::intents::IntentsOf;

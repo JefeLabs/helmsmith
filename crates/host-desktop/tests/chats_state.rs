@@ -37,6 +37,7 @@ use helmsmith_app::tabs::SharedHost;
 use helmsmith_app::views::chat::COMPOSER_INPUT_ID;
 use helmsmith_center_host::{CenterTabHost, RecordingHost};
 use helmsmith_client::{ClientError, ReplyChunk};
+use helmsmith_desktop_app::accessors::AgentsOf;
 use helmsmith_desktop_app::accessors::ChatsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
@@ -306,7 +307,7 @@ impl Chats {
     /// `Connected`.
     fn come_back(&self, cx: &mut TestAppContext) {
         let agents: Vec<Agent> = self.shell.read_with(cx, |shell, cx| {
-            let agents = shell.services().agents.read(cx);
+            let agents = shell.services().agents().read(cx);
             agents.agents().into_iter().cloned().collect()
         });
         self.act(
@@ -1737,7 +1738,7 @@ fn a_closed_agent_s_choice_is_dropped(cx: &mut TestAppContext) {
     h.event(cx, EventKind::AgentClosed { agent_id: earth.id });
     h.event(cx, EventKind::AgentCreated(earth.clone()));
     let back = h.shell.read_with(cx, |shell, cx| {
-        shell.services().agents.read(cx).has_agent(earth.id)
+        shell.services().agents().read(cx).has_agent(earth.id)
     });
     assert!(back, "the agent is back");
     assert_eq!(h.mode(cx, &earth, &TurnMode::ALL), TurnMode::Ask);

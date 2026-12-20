@@ -41,6 +41,7 @@ const IDS: FrameIds = FrameIds {
     bar: FILES_BAR_ID,
     sentence: FILES_SENTENCE_ID,
 };
+use crate::shell_state::agents::AgentsOf;
 
 /// Element id of the tree, which scrolls.
 const TREE_ID: &str = "files-tree";
@@ -231,7 +232,7 @@ impl FilesPanel {
         }
         let paint = RowPaint::new(&self.services, cx);
         let copies = {
-            let agents = self.services.agents.read(cx);
+            let agents = self.services.agents().read(cx);
             agent
                 .and_then(|agent| agents.agent(agent))
                 .map(copy_folder_names)

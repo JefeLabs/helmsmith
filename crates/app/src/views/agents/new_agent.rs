@@ -37,6 +37,7 @@ use crate::model::{Action, Connection};
 use crate::programs_vm::{
     new_agent_item_text, program_choices, ProgramChoiceVm, NEW_AGENT_PROGRAM_LABEL,
 };
+use crate::shell_state::agents::AgentsOf;
 use crate::sign_ins_vm::where_of;
 use crate::view_models::{
     create_wait_placed, isolation_offer, new_agent_click, new_set_copies, sandbox_offer,
@@ -52,7 +53,7 @@ impl AgentsPane {
     /// repositories and the one last chosen in its menu on this runtime.
     pub(super) fn new_agent_click(&self, cx: &App) -> NewAgentClick {
         let connected = self.services.connection.read(cx).connection() == Connection::Connected;
-        let agents_state = self.services.agents.read(cx);
+        let agents_state = self.services.agents().read(cx);
         new_agent_click(
             connected,
             agents_state.repos(),
@@ -99,7 +100,7 @@ impl AgentsPane {
     /// The isolation New agent offers beside the runtime's default, from the
     /// defaults and the container engine's state as the app holds them now.
     pub(super) fn isolation_offered(&self, cx: &App) -> Option<Isolation> {
-        let agents = self.services.agents.read(cx);
+        let agents = self.services.agents().read(cx);
         let container_agent_open = agents
             .agents()
             .into_iter()
@@ -118,7 +119,7 @@ impl AgentsPane {
     /// the tools' statuses as the app holds them now.
     pub(super) fn sandboxes_offered(&self, cx: &App) -> Vec<SandboxChoice> {
         sandbox_offer(
-            self.services.agents.read(cx).agent_defaults(),
+            self.services.agents().read(cx).agent_defaults(),
             self.reads
                 .programs
                 .get(cx)
@@ -139,7 +140,7 @@ impl AgentsPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.services.agents.update(cx, |agents, _| {
+        self.services.agents().update(cx, |agents, _| {
             agents.set_last_agent_repo_id(repo);
             agents.set_last_repo_id(repo);
         });
@@ -172,7 +173,7 @@ impl AgentsPane {
             return;
         }
         let (has_source_control, copies) = {
-            let repos = self.services.agents.read(cx).repos();
+            let repos = self.services.agents().read(cx).repos();
             (
                 repos
                     .iter()
@@ -180,7 +181,7 @@ impl AgentsPane {
                 new_set_copies(repos),
             )
         };
-        let defaults = self.services.agents.read(cx).agent_defaults();
+        let defaults = self.services.agents().read(cx).agent_defaults();
         let making_copies = gets_a_set(isolation, has_source_control, defaults) && copies >= 2;
         let (create, timeout) = {
             let conn = self.services.connection.read(cx);
@@ -197,7 +198,7 @@ impl AgentsPane {
                 ),
             )
         };
-        let selected_before = self.services.agents.read(cx).selected();
+        let selected_before = self.services.agents().read(cx).selected();
         let Some(create) = create else {
             notify_unreachable("Could not create the agent", NOT_CONNECTED_TEXT, window, cx);
             return;
@@ -263,7 +264,7 @@ impl AgentsPane {
             return;
         };
         let untouched = {
-            let agents_state = self.services.agents.read(cx);
+            let agents_state = self.services.agents().read(cx);
             if !agents_state.has_agent(awaited.id) {
                 return;
             }
@@ -336,7 +337,7 @@ impl AgentsPane {
         cx: &Context<Self>,
     ) -> AnyElement {
         let (choices, default, set_note) = {
-            let agents = self.services.agents.read(cx);
+            let agents = self.services.agents().read(cx);
             let place = where_of(self.services.meta.read(cx).shown_runtime());
             (
                 program_choices(self.reads.programs.get(cx), &place),

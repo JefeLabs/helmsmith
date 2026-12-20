@@ -92,6 +92,7 @@ use crate::operations::OperationsAction;
 use crate::operations_vm::{applies_to_text, outcome_text, scope_text};
 use crate::programs_vm::effort_item;
 use crate::sheet_vm::CLOSE_LABEL;
+use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, IntentsState, ShellDispatcher, ShellServices};
@@ -245,7 +246,7 @@ impl OperationSheet {
             // defaults and the repositories.
             cx.observe(&services.plugins(), |_, _, cx| cx.notify()),
             cx.observe(&services.intents(), |_, _, cx| cx.notify()),
-            cx.observe(&services.agents, |_, _, cx| cx.notify()),
+            cx.observe(&services.agents(), |_, _, cx| cx.notify()),
         ];
         Self {
             services,
@@ -520,7 +521,7 @@ impl OperationSheet {
     }
 
     fn repository_menu(&self, cx: &App) -> Menu<Option<RepoId>> {
-        let repos = self.services.agents.read(cx).repos();
+        let repos = self.services.agents().read(cx).repos();
         Menu::choice(
             OP_REPOSITORY_ID,
             repository_items(self.stored.repository, repos),
@@ -531,7 +532,7 @@ impl OperationSheet {
     }
 
     fn program_menu(&self, cx: &App) -> Menu<Option<AgentProgram>> {
-        let defaults = self.services.agents.read(cx).agent_defaults();
+        let defaults = self.services.agents().read(cx).agent_defaults();
         Menu::choice(
             OP_PROGRAM_ID,
             program_items(self.stored.program, defaults),
@@ -553,7 +554,7 @@ impl OperationSheet {
             .filter(|_| self.stored.program == Some(program));
         let (status, defaults) = (
             program_status(intents, program),
-            self.services.agents.read(cx).agent_defaults(),
+            self.services.agents().read(cx).agent_defaults(),
         );
         // A model picked is drawn even when the program lists none, so a
         // pick is never sent unseen.
@@ -580,7 +581,7 @@ impl OperationSheet {
             .stored
             .effort
             .filter(|_| self.stored.program == Some(program));
-        let defaults = self.services.agents.read(cx).agent_defaults();
+        let defaults = self.services.agents().read(cx).agent_defaults();
         let items = match program_effort_menu(
             program,
             stored,

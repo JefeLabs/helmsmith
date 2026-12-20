@@ -135,6 +135,7 @@ use crate::agent_card_vm::{agent_card, operation_detail, AgentCardVm};
 use crate::link::LinkError;
 use crate::model::Action;
 use crate::registry::Read;
+use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{
     ChromeState, ConnectionEvent, ConnectionState, PluginsState, ShellDispatcher, ShellServices,
@@ -422,7 +423,7 @@ impl AgentsPane {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscriptions = vec![
-            cx.observe_in(&services.agents, window, |this, _, window, cx| {
+            cx.observe_in(&services.agents(), window, |this, _, window, cx| {
                 this.on_agents_changed(window, cx);
             }),
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
@@ -473,7 +474,7 @@ impl AgentsPane {
     fn keep_focus_in_the_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ids: Vec<AgentId> = self
             .services
-            .agents
+            .agents()
             .read(cx)
             .agents()
             .into_iter()
@@ -531,7 +532,7 @@ impl AgentsPane {
         };
         let Some((name, description)) = self
             .services
-            .agents
+            .agents()
             .read(cx)
             .agent(id)
             .map(|agent| (agent.name.clone(), close_description(agent)))
@@ -595,7 +596,7 @@ impl AgentsPane {
     /// view.
     fn move_selection(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
         let (ids, selected) = {
-            let agents_state = self.services.agents.read(cx);
+            let agents_state = self.services.agents().read(cx);
             let ids: Vec<AgentId> = agents_state
                 .agents()
                 .into_iter()
@@ -638,7 +639,7 @@ impl AgentsPane {
             return;
         };
         let (from, last) = {
-            let agents = self.services.agents.read(cx).agents();
+            let agents = self.services.agents().read(cx).agents();
             let from = agents.iter().position(|agent| agent.id == id);
             (from, agents.len().saturating_sub(1))
         };
@@ -662,7 +663,7 @@ impl AgentsPane {
     /// Moves `id` to place `to` of the list; the agents state saves the order.
     fn move_agent(&self, id: AgentId, to: usize, cx: &mut Context<Self>) {
         self.services
-            .agents
+            .agents()
             .update(cx, |agents, cx| agents.move_agent(id, to, cx));
     }
 
@@ -692,7 +693,7 @@ impl AgentsPane {
         let sources = CardSources {
             meta: self.services.meta.clone(),
             connection: self.services.connection.clone(),
-            agents: self.services.agents.clone(),
+            agents: self.services.agents().clone(),
             reads: self.reads.clone(),
             plugins: self.services.plugins().clone(),
         };
@@ -712,7 +713,7 @@ impl AgentsPane {
     /// while the Workspace has two or more usable runtimes.
     fn rows(&self, cx: &App) -> Vec<AgentRowVm> {
         let services = &self.services;
-        let agents = services.agents.read(cx);
+        let agents = services.agents().read(cx);
         let meta = services.meta.read(cx);
         let programs = row_programs(
             meta,
@@ -1048,7 +1049,7 @@ impl Render for AgentsPane {
         let sandboxes = self.sandboxes_offered(cx);
         let click = self.new_agent_click(cx);
         let (mode, rows, plan) = {
-            let agents_state = self.services.agents.read(cx);
+            let agents_state = self.services.agents().read(cx);
             let repos = agents_state.repos();
             let last = agents_state.last_agent_repo_id();
             let plan = new_agent_plan_with(repos, last, offer, &sandboxes);

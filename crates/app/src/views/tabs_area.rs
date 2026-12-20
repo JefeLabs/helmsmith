@@ -198,7 +198,7 @@ impl TabsArea {
         }
         self.restored = true;
         let (open, saved) = {
-            let agents = self.services.agents.read(cx);
+            let agents = self.services.agents_state.read(cx);
             (!agents.tabs().is_empty(), agents.tab_layout())
         };
         let Some(saved) = saved.filter(|_| !open && self.panels.is_empty()) else {
@@ -213,7 +213,7 @@ impl TabsArea {
             return;
         };
         let node = {
-            let agents = self.services.agents.read(cx);
+            let agents = self.services.agents_state.read(cx);
             prune_saved_in(kind, &state, &|agent| agents.has_agent(agent))
         };
         let tabs = node.as_ref().map_or(0, |node| saved_tabs(node).len());
@@ -290,7 +290,7 @@ impl TabsArea {
         match serde_json::to_value(center) {
             Ok(layout) => self
                 .services
-                .agents
+                .agents_state
                 .update(cx, |agents, _| agents.set_tab_layout(layout)),
             Err(_) => tracing::warn!("cannot save the tab layout"),
         }
@@ -329,7 +329,7 @@ impl TabsArea {
     /// tab is opened instead, which makes it active, and the next follow finishes the work.
     pub(crate) fn follow(&mut self, window: &mut Window, cx: &mut Context<CenterPanel>) {
         let (tabs, active) = {
-            let agents = self.services.agents.read(cx);
+            let agents = self.services.agents_state.read(cx);
             (agents.tabs().to_vec(), agents.active_agent())
         };
         // Read before any change: the focus is judged by the frame last drawn.
@@ -552,11 +552,11 @@ impl TabsArea {
         window: &mut Window,
         cx: &mut Context<CenterPanel>,
     ) {
-        if self.services.agents.read(cx).active_agent() != Some(agent) {
+        if self.services.agents_state.read(cx).active_agent() != Some(agent) {
             ShellDispatcher::dispatch(&self.services, Action::OpenTab(agent), cx);
         }
         if ours {
-            let active = self.services.agents.read(cx).active_agent();
+            let active = self.services.agents_state.read(cx).active_agent();
             self.hand_focus(active, window, cx);
         }
     }

@@ -212,7 +212,7 @@ impl ShellState {
             meta,
             connection: connection.clone(),
             appearance: appearance_entity,
-            agents,
+            agents_state: agents,
             intents_state: intents,
             plugins_state: plugins,
             secrets_state: secrets,
@@ -792,7 +792,7 @@ impl ShellState {
         let copies = actions.clone();
         let any_changed = ShellDispatcher::dispatch_all(&self.services, actions, None, cx);
         let tab_ids: HashMap<AgentId, TabId> = {
-            let agents = self.services.agents.read(cx);
+            let agents = self.services.agents_state.read(cx);
             agents
                 .tabs()
                 .iter()
@@ -810,7 +810,7 @@ impl ShellState {
         }
         for extra in self
             .services
-            .agents
+            .agents_state
             .update(cx, |a, _| a.take_compat_actions())
         {
             self.model.apply(extra);
@@ -853,7 +853,7 @@ impl ShellState {
     ) {
         let _guard = FacadeGuard::enter(&self.services.hooks);
         let theme_state = self.theme_state.clone();
-        self.services.agents.update(cx, |agents, cx| {
+        self.services.agents_state.update(cx, |agents, cx| {
             agents.set_tab_host(host, page_origin, theme_state, cx);
         });
         self.status = self.services.chrome.read(cx).status().cloned();
@@ -862,7 +862,7 @@ impl ShellState {
     pub(crate) fn attach_tab_host(&mut self, window: &dyn HasWindowHandle, cx: &mut Context<Self>) {
         let _guard = FacadeGuard::enter(&self.services.hooks);
         self.services
-            .agents
+            .agents_state
             .update(cx, |agents, cx| agents.attach_tab_host(window, cx));
         self.status = self.services.chrome.read(cx).status().cloned();
     }
@@ -1047,7 +1047,7 @@ impl ShellState {
         listener: impl Fn(PixelRect, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.services.agents.update(cx, |agents, cx| {
+        self.services.agents_state.update(cx, |agents, cx| {
             agents.set_center_bounds_listener(listener, cx);
         });
     }

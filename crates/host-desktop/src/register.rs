@@ -92,6 +92,7 @@ pub const FEATURES: Features = Features {
     start_page: helmsmith_app::views::workspaces::start_page,
     workspace_card: helmsmith_app::views::workspaces::workspace_card,
 };
+use helmsmith_app::shell_state::agents::AgentsOf;
 use helmsmith_app::shell_state::chats::ChatsOf;
 use helmsmith_app::shell_state::intents::IntentsOf;
 use helmsmith_app::shell_state::plugins::PluginsOf;
@@ -174,7 +175,7 @@ pub fn register_actions(registry: &mut Registry, services: &ShellServices) {
     for (feature, route) in plugins_action_routes(&services.plugins()) {
         registry.on_action(feature, route);
     }
-    registry.on_event(agents_events(&services.agents));
+    registry.on_event(agents_events(&services.agents()));
     registry.on_event(intents_events(&services.intents()));
     registry.on_event(plugins_events(&services.plugins()));
 }
@@ -556,7 +557,7 @@ fn register_panes(registry: &mut Registry, services: &ShellServices) {
     let s = services.clone();
     registry.on_agent_tool_buttons(Box::new(move |native, cx| {
         let accent =
-            active_agent_of(s.agents.read(cx)).and_then(|agent| agent_colour(agent, native));
+            active_agent_of(s.agents().read(cx)).and_then(|agent| agent_colour(agent, native));
         AgentTool::ALL
             .into_iter()
             .map(|tool| AgentToolButton {
@@ -641,7 +642,7 @@ fn agent_defaults_entry(
         SectionView::new(cx.new(|cx| {
             AgentDefaultsSection::new(
                 s.appearance.clone(),
-                s.agents.clone(),
+                s.agents().clone(),
                 coordinator.clone(),
                 groups,
                 cx,
@@ -680,11 +681,11 @@ impl Reads {
     fn new(services: &ShellServices, cx: &mut App) -> Self {
         Self {
             programs: Read::new(&services.intents(), |intents| intents.programs(), cx),
-            defaults: Read::new(&services.agents, |agents| agents.agent_defaults(), cx),
+            defaults: Read::new(&services.agents(), |agents| agents.agent_defaults(), cx),
             limits: Read::new(&services.intents(), |intents| intents.limits(), cx),
             sign_ins: Read::new(&services.sign_ins(), |sign_ins| sign_ins.sign_ins(), cx),
-            agents: Read::new(&services.agents, |agents| Some(agents.open_agents()), cx),
-            repos: Read::new(&services.agents, |agents| Some(agents.repos()), cx),
+            agents: Read::new(&services.agents(), |agents| Some(agents.open_agents()), cx),
+            repos: Read::new(&services.agents(), |agents| Some(agents.repos()), cx),
             feedback: Read::new(
                 &services.intents(),
                 |intents| intents.feedback_settings(),

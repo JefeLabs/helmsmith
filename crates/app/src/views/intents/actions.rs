@@ -187,7 +187,7 @@ impl IntentsPane {
     fn idea_shown(&self, intent: &Intent, cx: &Context<Self>) -> bool {
         let agent = intent
             .agent_id
-            .and_then(|agent| self.services.agents.read(cx).agent(agent))
+            .and_then(|agent| self.services.agents().read(cx).agent(agent))
             .map(|agent| agent.state);
         idea_actions_shown(intent, agent)
     }
@@ -212,7 +212,7 @@ impl IntentsPane {
                 .read(cx)
                 .feedback_commands()
                 .is_none();
-        let in_folder = works_in_folder_for(self.services.agents.read(cx).repos(), intent);
+        let in_folder = works_in_folder_for(self.services.agents().read(cx).repos(), intent);
         let mut parts = Vec::new();
         match idea.pr_url.as_deref() {
             None if in_folder => {}
@@ -264,7 +264,7 @@ impl IntentsPane {
             let place = where_of(self.services.meta.read(cx).shown_runtime());
             (
                 program_choices(intents.programs(), &place),
-                self.services.agents.read(cx).default_program(),
+                self.services.agents().read(cx).default_program(),
             )
         };
         let (id, current) = (intent.id, intent.program);
@@ -330,7 +330,7 @@ impl IntentsPane {
             }
             IntentState::Queued => {
                 let intents_state = self.services.intents().read(cx);
-                let agents_state = self.services.agents.read(cx);
+                let agents_state = self.services.agents().read(cx);
                 let conn = self.services.connection.read(cx);
                 // The warnings the card's dot reads, so the two agree.
                 let now = ProgramsNow {
@@ -370,7 +370,7 @@ impl IntentsPane {
             IntentState::Sent => {
                 let agent = intent
                     .agent_id
-                    .filter(|agent| self.services.agents.read(cx).has_agent(*agent));
+                    .filter(|agent| self.services.agents().read(cx).has_agent(*agent));
                 vec![
                     open_chat_button(agent, cx).into_any_element(),
                     Button::new(RESOLVE_ID)
@@ -465,7 +465,7 @@ impl IntentsPane {
         if self.busy().is_some() {
             return;
         }
-        let repos = self.services.agents.read(cx).repos();
+        let repos = self.services.agents().read(cx).repos();
         let in_folder = self
             .services
             .intents()
@@ -828,6 +828,7 @@ const IMPLEMENT_CONFIRMATION: Confirmation = Confirmation {
     confirm_id: IMPLEMENT_CONFIRM_ID,
     confirm: IMPLEMENT_CONFIRM_LABEL,
 };
+use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::sign_ins::SignInsOf;
 

@@ -48,6 +48,7 @@ use crate::intent_vm::{
     KIND_CHOICES,
 };
 use crate::secrets_vm::sends_to_secrets;
+use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::intents::IntentsOf;
 use crate::view_models::repo_title;
 use crate::views::model_text::{no_image, open_body_link};
@@ -549,7 +550,7 @@ impl IntentsPane {
     ) -> Option<AnyElement> {
         let name = self
             .services
-            .agents
+            .agents()
             .read(cx)
             .repos()
             .iter()

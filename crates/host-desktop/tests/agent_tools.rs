@@ -57,6 +57,7 @@ use helmsmith_app::views::intents::{
     Screen, DETAIL_KIND_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID,
 };
 use helmsmith_app::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RAIL_TOOLS_ID};
+use helmsmith_desktop_app::accessors::AgentsOf;
 use helmsmith_desktop_app::accessors::IntentsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, AgentCopy, AgentState, Isolation, Repo, SourceControl};
@@ -265,7 +266,7 @@ impl World {
     /// `mercury` and the others as the app holds them.
     fn snapshot(&self, cx: &mut TestAppContext, mercury: AgentState) {
         let services = self.services(cx);
-        let (agents, repos) = services.agents.read_with(cx, |agents, _| {
+        let (agents, repos) = services.agents().read_with(cx, |agents, _| {
             let list: Vec<Agent> = agents
                 .agents()
                 .into_iter()
@@ -441,7 +442,7 @@ impl World {
 
     fn active_agent(&self, cx: &mut TestAppContext) -> Option<String> {
         self.shell.read_with(cx, |shell, cx| {
-            let agents = shell.services().agents.read(cx);
+            let agents = shell.services().agents().read(cx);
             let active = agents.active_agent()?;
             agents.agent(active).map(|agent| agent.name.clone())
         })
@@ -2103,7 +2104,7 @@ fn told_when<T: 'static>(
 #[gpui_kit::test]
 fn the_reading_panels_follow_the_agents(cx: &mut TestAppContext) {
     let w = World::open(cx);
-    let (files, changed) = told_when(&w, cx, |services| services.agents.clone());
+    let (files, changed) = told_when(&w, cx, |services| services.agents().clone());
     assert!(files > 0, "Files was not told");
     assert!(changed > 0, "Changed files was not told");
 }
@@ -2687,7 +2688,7 @@ fn the_intent_panel_shows_the_agent_s_intent_read_only(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn the_intent_panel_follows_the_agents(cx: &mut TestAppContext) {
     let w = World::open(cx);
-    let agents = w.services(cx).agents;
+    let agents = w.services(cx).agents();
     let told = w.intent_panel_told(cx, |cx| agents.update(cx, |_, cx| cx.notify()));
     assert!(told > 0, "the Intent panel was not told");
 }

@@ -19,6 +19,7 @@ const IDS: FrameIds = FrameIds {
     bar: AGENT_INTENT_BAR_ID,
     sentence: AGENT_INTENT_SENTENCE_ID,
 };
+use crate::shell_state::agents::AgentsOf;
 
 /// The Intent panel in the right dock. It has no refresh: the intent is the app's own.
 pub struct IntentToolPanel {
@@ -43,7 +44,7 @@ impl IntentToolPanel {
         if active_tool_light(AgentTool::Intent, &self.services, cx) != ToolLight::Bright {
             return None;
         }
-        active_agent_of(self.services.agents.read(cx))?.intent_id
+        active_agent_of(self.services.agents().read(cx))?.intent_id
     }
 }
 

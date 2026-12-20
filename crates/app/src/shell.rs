@@ -803,7 +803,7 @@ impl Shell {
             chrome.set_bottom_layout(bottom, cx);
         });
         let theme_state = services.appearance.read(cx).theme_state().clone();
-        services.agents.update(cx, |agents, cx| {
+        services.agents_state.update(cx, |agents, cx| {
             agents.set_tab_host(
                 tab_host,
                 page_origin.unwrap_or_else(|| DEFAULT_PAGE_ORIGIN.to_owned()),
@@ -949,7 +949,7 @@ impl Shell {
         let mut subscriptions = vec![
             follow_os,
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
-            cx.observe(&services.agents, |_, _, cx| cx.notify()),
+            cx.observe(&services.agents_state, |_, _, cx| cx.notify()),
             // The Intent tool on the rail follows the intents list.
             cx.observe(&services.intents_state, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
@@ -1003,7 +1003,7 @@ impl Shell {
                 },
             ),
             cx.subscribe_in(
-                &services.agents,
+                &services.agents_state,
                 window,
                 |_, _, event: &WorkspaceAgentsEvent, window, cx| match event {
                     WorkspaceAgentsEvent::TabOpenFailed(text) => {
@@ -1343,7 +1343,7 @@ impl Shell {
     /// first).
     fn shut_down_tabs(&self, cx: &mut App) {
         self.services
-            .agents
+            .agents_state
             .update(cx, |agents, _| agents.shut_down_tabs());
     }
 
@@ -1893,7 +1893,7 @@ impl Shell {
     }
 
     fn on_close_active_tab(&mut self, _: &CloseActiveTab, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(active) = self.services.agents.read(cx).active_agent() else {
+        let Some(active) = self.services.agents_state.read(cx).active_agent() else {
             return;
         };
         tracing::debug!(source = "shortcut", agent = %active, "close tab");
@@ -1915,7 +1915,7 @@ impl Shell {
     fn cycle_tab(&mut self, forward: bool, cx: &mut Context<Self>) {
         let next = {
             let drawn = self.center.read(cx).tab_order(cx);
-            let agents = self.services.agents.read(cx);
+            let agents = self.services.agents_state.read(cx);
             let tabs = if drawn.is_empty() {
                 agents.tabs()
             } else {
@@ -2284,7 +2284,7 @@ impl Render for Shell {
                 chrome.update_state().clone(),
             )
         };
-        let has_active_tab = self.services.agents.read(cx).active_agent().is_some();
+        let has_active_tab = self.services.agents_state.read(cx).active_agent().is_some();
         let annotating = self.overlay.is_some();
         let left_width = self.fitted_left_width(left_layout, window, cx);
         let native = self.services.appearance.read(cx).shared_native_theme();

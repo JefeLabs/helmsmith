@@ -49,6 +49,7 @@ const IDS: FrameIds = FrameIds {
     bar: CHANGED_FILES_BAR_ID,
     sentence: CHANGED_FILES_SENTENCE_ID,
 };
+use crate::shell_state::agents::AgentsOf;
 
 /// Element id of the list of changed files, which scrolls.
 const LIST_ID: &str = "changed-files-list";
@@ -210,7 +211,7 @@ impl ChangedFilesPanel {
 
     /// Whether the agent the list is of has a set; `false` once the app no longer holds it.
     fn has_set(&self, cx: &App) -> bool {
-        let agents = self.services.agents.read(cx);
+        let agents = self.services.agents().read(cx);
         self.agent
             .and_then(|agent| agents.agent(agent))
             .is_some_and(|agent| agent.has_set)

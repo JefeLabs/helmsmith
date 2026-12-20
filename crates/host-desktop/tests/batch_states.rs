@@ -26,6 +26,7 @@ use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{
     HostsEvent, SelectedRecord, ShellDispatcher, ShellServices, ShellState,
 };
+use helmsmith_desktop_app::accessors::AgentsOf;
 use helmsmith_desktop_app::accessors::ChatsOf;
 use helmsmith_desktop_app::accessors::HostsOf;
 use helmsmith_desktop_app::accessors::IntentsOf;
@@ -130,7 +131,7 @@ fn a_batch_tells_every_state_once_in_the_shell_s_order(cx: &mut TestAppContext) 
     let order = Told::default();
     let _watched = [
         watched(cx, &order, "connection", &s.connection),
-        watched(cx, &order, "agents", &s.agents),
+        watched(cx, &order, "agents", &s.agents()),
         watched(cx, &order, "intents", &s.intents()),
         watched(cx, &order, "plugins", &s.plugins()),
         watched(cx, &order, "secrets", &s.secrets()),
@@ -190,7 +191,7 @@ fn tabs_of(
     cx: &mut TestAppContext,
     s: &ShellServices,
 ) -> (Vec<AgentId>, Option<AgentId>, Option<AgentId>) {
-    s.agents.read_with(cx, |agents, _| {
+    s.agents().read_with(cx, |agents, _| {
         (
             agents.tabs().to_vec(),
             agents.active_agent(),
@@ -283,7 +284,7 @@ fn told_by(
     let s = services(cx, state);
     let order = Told::default();
     let _watched = [
-        watched(cx, &order, "agents", &s.agents),
+        watched(cx, &order, "agents", &s.agents()),
         watched(cx, &order, "appearance", &s.appearance),
         watched(cx, &order, "chats", &s.chats()),
         watched(cx, &order, "chrome", &s.chrome),

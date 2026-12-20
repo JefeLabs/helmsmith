@@ -22,6 +22,7 @@ use helmsmith_protocol::ids::AgentId;
 use helmsmith_theme::native::NativeTheme;
 
 use crate::agent_tools_vm::{tool_light, AgentTool, Seen, ToolLight, ToolSubject, REFRESH};
+use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::{RightView, ShellServices, WorkspaceAgentsState};
 use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
@@ -136,7 +137,7 @@ pub const CHANGED_FILES_COPY_NOTE_ID: &str = "changed-files-copy-note";
 /// The light of `tool` for the active agent: its repository and whether the app knows its
 /// intent, read from the state, then the tool's own rule.
 pub fn active_tool_light(tool: AgentTool, services: &ShellServices, cx: &App) -> ToolLight {
-    let agents = services.agents.read(cx);
+    let agents = services.agents().read(cx);
     let Some(agent) = active_agent_of(agents) else {
         return tool_light(tool, None);
     };
@@ -184,7 +185,7 @@ pub(crate) fn redraw_on<V: 'static>(
     cx: &mut Context<V>,
 ) -> Vec<Subscription> {
     vec![
-        cx.observe(&services.agents, |_, _, cx| cx.notify()),
+        cx.observe(&services.agents(), |_, _, cx| cx.notify()),
         cx.observe(&services.chrome, |_, _, cx| cx.notify()),
         cx.observe(&services.intents(), |_, _, cx| cx.notify()),
         cx.observe(&services.appearance, |_, _, cx| cx.notify()),
@@ -207,7 +208,7 @@ pub(crate) fn follow_on<V: Follows>(
     cx: &mut Context<V>,
 ) -> Vec<Subscription> {
     vec![
-        cx.observe(&services.agents, |this, _, cx| this.follow(cx)),
+        cx.observe(&services.agents(), |this, _, cx| this.follow(cx)),
         cx.observe(&services.chrome, |this, _, cx| this.follow(cx)),
         cx.observe(&services.intents(), |this, _, cx| this.follow(cx)),
         cx.observe(&services.connection, |this, _, cx| this.follow(cx)),
@@ -220,7 +221,7 @@ pub(crate) fn follow_on<V: Follows>(
 /// turns have ended, and how many times the app has connected to the daemon. The one place
 /// such a panel reads the light and the active agent.
 pub(crate) fn seen(tool: AgentTool, services: &ShellServices, cx: &App) -> Seen {
-    let agents = services.agents.read(cx);
+    let agents = services.agents().read(cx);
     let agent = active_agent_of(agents).map(|agent| agent.id);
     Seen {
         shown: tool_shown(tool, services, cx),
@@ -309,7 +310,7 @@ pub(crate) fn panel(
     let (surface, foreground) = region_paint(native, Region::RightPane, cx);
     let muted = region_token_paint(native, Region::RightPane, "muted-foreground", cx);
     let light = active_tool_light(tool, services, cx);
-    let agent = active_agent_of(services.agents.read(cx));
+    let agent = active_agent_of(services.agents().read(cx));
     let header = agent.map(|agent| {
         let colour = agent_colour(agent, native);
         h_flex()

@@ -66,6 +66,7 @@ use crate::chat_vm::{
     status_sentence, Menu, Transcript,
 };
 use crate::model::Action;
+use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::chats::ChatsOf;
 use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::{ChatNotice, ChatsEvent, ShellDispatcher, ShellServices};
@@ -252,7 +253,7 @@ fn agent_of(event: &ChatsEvent) -> AgentId {
 /// ([`header_detail`], from [`row_programs`]); empty for an agent the agents
 /// domain does not hold.
 fn detail_of(services: &ShellServices, agent: AgentId, cx: &App) -> String {
-    let agents = services.agents.read(cx);
+    let agents = services.agents().read(cx);
     let defaults = agents.agent_defaults();
     agents
         .agent(agent)
@@ -265,7 +266,7 @@ fn detail_of(services: &ShellServices, agent: AgentId, cx: &App) -> String {
 /// or cannot run); the idle dot for an agent the agents domain does not hold
 /// (no header is drawn then).
 fn dot_of(services: &ShellServices, agent: AgentId, cx: &App) -> DotStyle {
-    let Some(agent) = services.agents.read(cx).agent(agent) else {
+    let Some(agent) = services.agents().read(cx).agent(agent) else {
         return state_dot(StateKind::Idle);
     };
     agent_dot(state_kind(agent.state), warning_of(services, agent, cx))
@@ -277,7 +278,7 @@ fn warning_of(services: &ShellServices, agent: &Agent, cx: &App) -> Option<Progr
     let intents = services.intents().read(cx);
     let now = ProgramsNow {
         status: intents.programs(),
-        defaults: services.agents.read(cx).agent_defaults(),
+        defaults: services.agents().read(cx).agent_defaults(),
         limits: intents.limits(),
     };
     row_programs(services.meta.read(cx), now, services.connection.read(cx))
@@ -296,7 +297,7 @@ struct Menus {
 /// over it, under the daemon's programs status and the runtime's defaults;
 /// none for an agent the agents domain does not hold.
 fn menus_of(services: &ShellServices, agent: AgentId, cx: &App) -> Menus {
-    let Some(held) = services.agents.read(cx).agent(agent) else {
+    let Some(held) = services.agents().read(cx).agent(agent) else {
         return Menus::default();
     };
     let shown = services.chats().read(cx).shown_agent(held);
@@ -307,7 +308,7 @@ fn menus_of(services: &ShellServices, agent: AgentId, cx: &App) -> Menus {
             .iter()
             .find(|status| status.program == held.program)
     });
-    let defaults = services.agents.read(cx).agent_defaults();
+    let defaults = services.agents().read(cx).agent_defaults();
     Menus {
         model: model_menu(&shown, status, defaults),
         effort: effort_menu(&shown, status, defaults),
@@ -319,7 +320,7 @@ fn menus_of(services: &ShellServices, agent: AgentId, cx: &App) -> Menus {
 /// hold.
 fn offered_of(services: &ShellServices, agent: AgentId, cx: &App) -> Vec<TurnMode> {
     let programs = services.intents().read(cx).programs();
-    services.agents.read(cx).agent(agent).map_or_else(
+    services.agents().read(cx).agent(agent).map_or_else(
         || vec![TurnMode::Agent],
         |agent| offered_modes(agent, programs),
     )
@@ -345,7 +346,7 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let name = services.agents.read(cx).agent(agent).map(placeholder);
+        let name = services.agents().read(cx).agent(agent).map(placeholder);
         let draft = services
             .chats()
             .update(cx, |chats, _| chats.take_draft(agent));
@@ -376,7 +377,7 @@ impl ChatView {
                 this.menus = menus_of(&this.services, this.agent, cx);
                 cx.notify();
             }),
-            cx.observe(&services.agents, |this, _, cx| {
+            cx.observe(&services.agents(), |this, _, cx| {
                 this.detail = detail_of(&this.services, this.agent, cx);
                 this.dot = dot_of(&this.services, this.agent, cx);
                 this.offered = offered_of(&this.services, this.agent, cx);
@@ -449,7 +450,7 @@ impl ChatView {
         let agent = self.agent;
         let Some(mode) = self
             .services
-            .agents
+            .agents()
             .read(cx)
             .agent(agent)
             .map(|held| self.mode(held, cx))
@@ -739,7 +740,7 @@ impl ChatView {
 
 impl Render for ChatView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let agents = self.services.agents.read(cx);
+        let agents = self.services.agents().read(cx);
         let Some(agent) = agents.agent(self.agent) else {
             return div().id(CHAT_ID).into_any_element();
         };

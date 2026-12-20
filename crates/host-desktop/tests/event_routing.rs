@@ -250,7 +250,7 @@ fn told_by(
 ) -> Vec<&'static str> {
     let s = services(cx, state);
     let watched = [
-        ("agents", counted(cx, &s.agents)),
+        ("agents", counted(cx, &s.agents())),
         ("appearance", counted(cx, &s.appearance)),
         ("chats", counted(cx, &s.chats())),
         ("chrome", counted(cx, &s.chrome)),
@@ -267,7 +267,7 @@ fn told_by(
     let passed = Rc::new(Cell::new(0));
     let counter = passed.clone();
     let _passed = cx.update(|cx| {
-        cx.subscribe(&s.agents, move |_, event: &WorkspaceAgentsEvent, _| {
+        cx.subscribe(&s.agents(), move |_, event: &WorkspaceAgentsEvent, _| {
             if matches!(event, WorkspaceAgentsEvent::MessageAppended(_)) {
                 counter.set(counter.get() + 1);
             }
@@ -335,7 +335,7 @@ fn slugs(cx: &mut TestAppContext, services: &ShellServices) -> Vec<String> {
 }
 
 fn agent_names(cx: &mut TestAppContext, services: &ShellServices) -> Vec<String> {
-    services.agents.read_with(cx, |agents, _| {
+    services.agents().read_with(cx, |agents, _| {
         agents
             .open_agents()
             .iter()

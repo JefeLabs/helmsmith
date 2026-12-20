@@ -84,6 +84,7 @@ use crate::views::pane_heading;
 use crate::views::rail::RailEntry;
 use helmsmith_theme::native::NativeTheme;
 
+use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::intents::IntentsOf;
 use card::cards;
 
@@ -172,7 +173,7 @@ impl FeedbackPane {
         let subscriptions = vec![
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
-            cx.observe(&services.agents, |_, _, cx| cx.notify()),
+            cx.observe(&services.agents(), |_, _, cx| cx.notify()),
             cx.observe(&services.intents(), |_, _, cx| cx.notify()),
             cx.observe(&services.chrome, |_, _, cx| cx.notify()),
             cx.subscribe(

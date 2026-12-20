@@ -158,6 +158,7 @@ use crate::record_actions_vm::{
 };
 use crate::registry::{SlotContext, RECORD_PANE_ACTIONS};
 use crate::shell::RECORD_PANEL;
+use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::hosts::HostsOf;
 use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::plugins::PluginsOf;
@@ -313,7 +314,7 @@ impl RecordPanel {
                 },
             ),
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
-            cx.observe_in(&services.agents, window, |this, _, window, cx| {
+            cx.observe_in(&services.agents(), window, |this, _, window, cx| {
                 // The window is the one that is updating: another update of
                 // it, for the notification, would find it taken.
                 this.open_started(Some(window), cx);

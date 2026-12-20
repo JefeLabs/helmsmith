@@ -91,6 +91,7 @@ use crate::view_models::{
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 use crate::views::rail::RailEntry;
 
+use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::intents::IntentsOf;
 pub use idea::{
     IDEA_CHECK_ID, IDEA_DEMO_HELP_ID, IDEA_DEMO_ID, IDEA_DIAGRAMS_ID, IDEA_EXPLAINER_ID,
@@ -433,7 +434,7 @@ impl FeedbackPane {
         if let Some(sent) = self.sent_to(cx) {
             return Some(sent.repo_id);
         }
-        let agents_state = self.services.agents.read(cx);
+        let agents_state = self.services.agents().read(cx);
         let repos = agents_state.repos();
         if let Some(picked) = self
             .submit
@@ -1037,7 +1038,7 @@ impl FeedbackPane {
             && self.focus.is_rendered(window);
         self.submit.answer = None;
         self.services
-            .agents
+            .agents()
             .update(cx, |agents, _| agents.set_last_repo_id(outcome.repo_id));
         self.feedback
             .update(cx, |feedback, cx| feedback.finish_submission(result, cx));
@@ -1197,7 +1198,7 @@ impl FeedbackPane {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let line = {
-            let repos = self.services.agents.read(cx).repos();
+            let repos = self.services.agents().read(cx).repos();
             if let Some(text) = repo_line_text(repos) {
                 RepoLine::Missing(text)
             } else {

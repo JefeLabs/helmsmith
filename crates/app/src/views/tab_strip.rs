@@ -252,7 +252,7 @@ impl TabStrip {
 
     /// The tabs of `group`'s chats, in order.
     fn items(&self, group: &TabGroupContext, cx: &App) -> Vec<TabItem> {
-        let agents = self.services.agents.read(cx);
+        let agents = self.services.agents_state.read(cx);
         let native = self.services.appearance.read(cx).native_theme();
         group
             .panels()
