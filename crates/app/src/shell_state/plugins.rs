@@ -11,7 +11,7 @@ use crate::action_runs::{self, ActionRunsAction, ActionRunsModel};
 use crate::monitors::{self, MonitorsAction, MonitorsModel};
 use crate::operations::{self, moves_operations, OperationsAction, OperationsModel};
 use crate::plugins_model::{self, PluginsAction, PluginsModel};
-use crate::registry::{ActionRoute, EventSubscriber, FeatureAction, FeatureId};
+use crate::registry::{ActionRoute, BatchHook, EventSubscriber, FeatureAction, FeatureId, Settled};
 use crate::tool_icons::IconCache;
 
 use super::domains::{ChromeState, SharedHooks};
@@ -30,6 +30,8 @@ pub struct PluginsState {
     action_runs: ActionRunsModel,
     monitors: MonitorsModel,
     operations: OperationsModel,
+    /// Whether a feature's action changed a model since the last batch settled.
+    batch_changed: bool,
     hooks: Rc<SharedHooks>,
     chrome: WeakEntity<ChromeState>,
     compat: Option<WeakEntity<ShellState>>,
@@ -46,6 +48,7 @@ impl PluginsState {
             action_runs: ActionRunsModel::default(),
             monitors: MonitorsModel::default(),
             operations: OperationsModel::default(),
+            batch_changed: false,
             hooks,
             chrome: WeakEntity::new_invalid(),
             compat: None,
@@ -171,13 +174,27 @@ impl PluginsState {
                 .map(|action| self.operations.apply(action)),
             _ => None,
         };
-        applied.unwrap_or_else(|| {
+        let changed = applied.unwrap_or_else(|| {
             tracing::error!(
                 feature = feature.0,
                 "an action the plugins domain does not hold"
             );
             false
-        })
+        });
+        self.batch_changed |= changed;
+        changed
+    }
+
+    /// Settles a batch: lets go of a selected record whose tool is no longer
+    /// listed, and says whether the batch's features' actions or that
+    /// changed the state.
+    fn settle(&mut self, cx: &mut Context<Self>) -> Settled {
+        let record_let_go = self.clear_unlisted_record(cx);
+        let routed = std::mem::take(&mut self.batch_changed);
+        Settled {
+            changed: routed || record_let_go,
+            record_let_go,
+        }
     }
 
     pub(crate) fn clear_unlisted_record(&mut self, cx: &mut Context<Self>) -> bool {
@@ -261,5 +278,22 @@ pub trait PluginsOf {
 impl PluginsOf for ShellServices {
     fn plugins(&self) -> Entity<PluginsState> {
         self.plugins_state.clone()
+    }
+}
+
+/// The plugins' hook around each batch: at its end, the record of a tool no
+/// longer listed is let go of, and the state is told when the features'
+/// actions or that changed it.
+pub fn batch_hook(plugins: &Entity<PluginsState>) -> BatchHook {
+    let settle = plugins.downgrade();
+    BatchHook {
+        owner: plugins.entity_id(),
+        before: Box::new(|_, _| {}),
+        settle: Box::new(move |cx| {
+            settle
+                .update(cx, |plugins, cx| plugins.settle(cx))
+                .unwrap_or_default()
+        }),
+        after: Box::new(|_| {}),
     }
 }

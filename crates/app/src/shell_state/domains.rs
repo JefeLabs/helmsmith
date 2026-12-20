@@ -15,7 +15,6 @@ use std::time::Duration;
 use chrono::{DateTime, FixedOffset};
 use gpui_kit::{App, Context, Entity, EventEmitter, Pixels, Task, WeakEntity};
 use helmsmith_protocol::daemon::{DaemonToken, HostInfo};
-use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::IntentId;
 use helmsmith_runtime_ssh::PathInUse;
 use helmsmith_theme::native::NativeTheme;
@@ -36,10 +35,9 @@ use crate::link::{
 };
 use crate::model::{Action, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;
-use crate::plugins_model::lists_plugins;
 use crate::registry::{
-    ActionRoutes, ActionTaker, EventBatch, EventRoutes, EventSubscriber, FeatureRoutes,
-    RuntimeInfoPart, Slots,
+    ActionRoutes, ActionTaker, BatchHook, EventBatch, EventRoutes, EventSubscriber, FeatureRoutes,
+    RuntimeInfoPart, Settled, Slots,
 };
 use crate::theme_adapter::{apply_framework_theme, native_theme_for};
 use crate::tools_vm::{placement, Placement};
@@ -59,7 +57,7 @@ use crate::workspaces::{Place, Runtime, RuntimeId, RuntimeShape, Workspace, BUIL
 use super::agents::WorkspaceAgentsState;
 use super::chats::ChatsState;
 use super::facade::ShellState;
-use super::hosts::{HostsEvent, HostsState};
+use super::hosts::HostsState;
 use super::intents::IntentsState;
 use super::plugins::PluginsState;
 use super::secrets::SecretsState;
@@ -1805,16 +1803,18 @@ pub struct ShellDispatcher;
 
 impl ShellDispatcher {
     /// Installs the features' action `routes`, the `subscribers` to the
-    /// daemon's events and the `takers` of the shell's own actions, then
-    /// dispatches the batches held until now, whole and in the order they
-    /// came.
+    /// daemon's events, the `takers` of the shell's own actions and the
+    /// `hooks` around each batch, then dispatches the batches held until
+    /// now, whole and in the order they came.
     pub fn install_routes(
         services: &ShellServices,
         routes: ActionRoutes,
         subscribers: Vec<Rc<EventSubscriber>>,
         takers: Vec<Rc<ActionTaker>>,
+        hooks: Vec<Rc<BatchHook>>,
         cx: &mut App,
     ) {
+        services.event_routes.install_hooks(hooks);
         services.event_routes.install_takers(takers);
         services.event_routes.install(subscribers);
         // Nothing is routed before this: every batch was held whole.
@@ -1852,16 +1852,16 @@ impl ShellDispatcher {
         let was_connected = services.connection.read(cx).connection() == Connection::Connected;
         let mut conn_changed = false;
         let mut became_connected = false;
-        let mut plugins_changed = false;
-        let mut hosts_read_wanted = false;
+        let mut routed_changed = false;
+        let hooks = services.event_routes.hooks();
         let mut added_statuses: Vec<String> = Vec::new();
         let compat_actions = compat.is_some().then(|| actions.clone());
 
         for action in actions {
-            if matches!(&action, Action::RepoAdded(_) | Action::RepoUpdated(_))
-                || matches!(&action, Action::Feature(action) if lists_plugins(action))
-            {
-                hosts_read_wanted = true;
+            if !matches!(action, Action::Event(_)) {
+                for hook in &hooks {
+                    (hook.before)(&action, cx);
+                }
             }
             if let Action::RepoAdded(repo) = &action {
                 added_statuses.push(repository_added_text(&repo.path));
@@ -1884,17 +1884,9 @@ impl ShellDispatcher {
                 services.connection.update(cx, |c, _| {
                     c.last_seq = Some(seq);
                 });
-                if let EventKind::PluginUpdated(status) = &event.kind {
-                    // Judged before any subscriber has the event, so from the
-                    // plugins as they were; no event changes what a plugin
-                    // provides in any case.
-                    let serves_hosts = services
-                        .plugins_state
-                        .read(cx)
-                        .plugins()
-                        .plugin(&status.id)
-                        .is_some_and(|plugin| plugin.provides.iter().any(|c| c == "host"));
-                    hosts_read_wanted |= serves_hosts;
+                // Seen before any subscriber has the event.
+                for hook in &hooks {
+                    (hook.before)(&action, cx);
                 }
                 events.apply(event, cx);
                 continue;
@@ -1930,11 +1922,10 @@ impl ShellDispatcher {
                     }
                 }
                 // Every feature routed today keeps its model in the plugins
-                // domain, which is told once for the lot.
+                // domain, which is told once for the lot, as its batch hook
+                // settles.
                 Action::Feature(action) => {
-                    if services.feature_routes.route(action, cx) {
-                        plugins_changed = true;
-                    }
+                    routed_changed |= services.feature_routes.route(action, cx);
                 }
                 Action::Event(_) => {}
                 // Every other action is a feature's: the first taker whose
@@ -1966,9 +1957,8 @@ impl ShellDispatcher {
             });
         }
 
-        let record_cleared = services
-            .plugins_state
-            .update(cx, |p, cx| p.clear_unlisted_record(cx));
+        let settled: Vec<Settled> = hooks.iter().map(|hook| (hook.settle)(cx)).collect();
+        let record_cleared = settled.iter().any(|settled| settled.record_let_go);
 
         let link_changed = services.connection.update(cx, |conn, cx| {
             let latest = conn.current_link_error();
@@ -1991,26 +1981,26 @@ impl ShellDispatcher {
                 unmarked.push(taker);
             }
         }
-        if (plugins_changed || record_cleared) && !events.mark(services.plugins_state.entity_id()) {
-            services.plugins_state.update(cx, |_, cx| cx.notify());
+        for (hook, settled) in hooks.iter().zip(&settled) {
+            if settled.changed && !events.mark(hook.owner) {
+                tracing::error!("a batch hook's state that no subscriber follows");
+                debug_assert!(false, "a batch hook's state that no subscriber follows");
+            }
         }
         let events_changed = events.finish(cx);
         for taker in unmarked {
             (taker.notify)(cx);
         }
-        if hosts_read_wanted {
-            // Asks the hosts watch; no view observes this.
-            services
-                .hosts_state
-                .update(cx, |_, cx| cx.emit(HostsEvent::ReadWanted));
+        for hook in &hooks {
+            (hook.after)(cx);
         }
 
         let any_changed = conn_changed
             || link_changed
             || events_changed
             || taken_changed.contains(&true)
-            || plugins_changed
-            || record_cleared;
+            || routed_changed
+            || settled.iter().any(|settled| settled.changed);
         if !services.hooks.in_facade() {
             if let (Some(compat), Some(mut compat_actions)) = (compat, compat_actions) {
                 compat_actions.extend(

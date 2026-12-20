@@ -543,12 +543,39 @@ pub struct ActionTaker {
 /// Takes in one of the feature's own actions; whether its state changed.
 pub type ActionTake = Box<dyn Fn(Action, &mut App) -> bool>;
 
+/// What a feature does around each batch of the shell's actions, besides
+/// taking in its own:
+/// - `before` sees each action before any state takes it (an event once the
+///   shell has found it new), in the order they came;
+/// - `settle` is called once the batch is applied, before any state is
+///   told, and says what it changed of the state `owner`, which is then told
+///   in its subscriber's place;
+/// - `after` is called once every state the batch changed was told.
+pub struct BatchHook {
+    pub owner: EntityId,
+    pub before: SeeAction,
+    pub settle: Box<dyn Fn(&mut App) -> Settled>,
+    pub after: Box<dyn Fn(&mut App)>,
+}
+
+/// Sees one of a batch's actions before any state takes it.
+pub type SeeAction = Box<dyn Fn(&Action, &mut App)>;
+
+/// What a batch's settling changed: whether the hook's state changed, and
+/// whether the record the right dock shows was let go of.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Settled {
+    pub changed: bool,
+    pub record_let_go: bool,
+}
+
 /// The subscribers the shell hands the daemon's events to, and the takers
 /// of its own actions: none until the shell installs the registered ones.
 #[derive(Default)]
 pub struct EventRoutes {
     subscribers: RefCell<Option<Vec<Rc<EventSubscriber>>>>,
     takers: RefCell<Vec<Rc<ActionTaker>>>,
+    hooks: RefCell<Vec<Rc<BatchHook>>>,
 }
 
 impl EventRoutes {
@@ -566,6 +593,16 @@ impl EventRoutes {
     /// order.
     pub fn takers(&self) -> Vec<Rc<ActionTaker>> {
         self.takers.borrow().clone()
+    }
+
+    /// Installs `hooks`, in place of any installed before.
+    pub fn install_hooks(&self, hooks: Vec<Rc<BatchHook>>) {
+        *self.hooks.borrow_mut() = hooks;
+    }
+
+    /// The installed batch hooks, in registration order.
+    pub fn hooks(&self) -> Vec<Rc<BatchHook>> {
+        self.hooks.borrow().clone()
     }
 
     /// The installed subscribers, in registration order; `None` before
@@ -744,6 +781,7 @@ pub struct Registry {
     slots: SlotFillers,
     events: Vec<Rc<EventSubscriber>>,
     takers: Vec<Rc<ActionTaker>>,
+    hooks: Vec<Rc<BatchHook>>,
     actions: ActionRoutes,
     runtime_info: Vec<RuntimeInfoPart>,
     start_page: Option<PaneFactory>,
@@ -950,6 +988,12 @@ impl Registry {
         self.takers.push(Rc::new(taker));
     }
 
+    /// Registers `hook` around each batch of the shell's actions, after
+    /// those registered before.
+    pub fn on_batch(&mut self, hook: BatchHook) {
+        self.hooks.push(Rc::new(hook));
+    }
+
     /// Makes `route` the one the actions of `feature` are handed to. Each
     /// feature registers one route: a second is a mistake, logged as an
     /// error (and a failure in a debug build), and replaces the first.
@@ -1035,6 +1079,11 @@ impl Registry {
     /// The takers of the shell's own actions, in registration order.
     pub fn action_takers(&self) -> &[Rc<ActionTaker>] {
         &self.takers
+    }
+
+    /// The batch hooks, in registration order.
+    pub fn batch_hooks(&self) -> &[Rc<BatchHook>] {
+        &self.hooks
     }
 
     /// The runtime info area's parts, in registration order; their lines are

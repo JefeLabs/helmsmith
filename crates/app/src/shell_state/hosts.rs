@@ -1,12 +1,18 @@
 //! Each repository's host, as the daemon last answered: [`HostsState`].
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::{Entity, EventEmitter};
+use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::hosts::RepoHost;
 use helmsmith_protocol::ids::RepoId;
 
 use crate::model::{Action, ShellModel};
-use crate::registry::ActionTaker;
+use crate::plugins_model::lists_plugins;
+use crate::registry::{ActionTaker, BatchHook, Settled};
 
+use super::plugins::PluginsState;
 use super::ShellServices;
 
 /// What a repository's host depends on may have changed.
@@ -89,6 +95,47 @@ pub fn action_taker(state: &Entity<HostsState>) -> ActionTaker {
         }),
         notify: Box::new(move |cx| {
             let _ = notify.update(cx, |_, cx| cx.notify());
+        }),
+    }
+}
+
+/// The repositories' hook around each batch: the hosts' read, asked for once
+/// at a batch's end when the batch added or updated a repository, loaded
+/// the plugins, or updated a plugin that serves hosts. That last is judged
+/// before any subscriber has the event, so from the plugins as they were;
+/// no event changes what a plugin provides in any case.
+pub fn batch_hook(hosts: &Entity<HostsState>, plugins: &Entity<PluginsState>) -> BatchHook {
+    let wanted = Rc::new(Cell::new(false));
+    let (asks, tells) = (wanted.clone(), wanted);
+    let (plugins, hosts) = (plugins.downgrade(), hosts.downgrade());
+    BatchHook {
+        owner: hosts.entity_id(),
+        before: Box::new(move |action, cx| {
+            let wants = match action {
+                Action::RepoAdded(_) | Action::RepoUpdated(_) => true,
+                Action::Feature(action) => lists_plugins(action),
+                Action::Event(event) => match &event.kind {
+                    EventKind::PluginUpdated(status) => plugins.upgrade().is_some_and(|plugins| {
+                        plugins
+                            .read(cx)
+                            .plugins()
+                            .plugin(&status.id)
+                            .is_some_and(|plugin| plugin.provides.iter().any(|c| c == "host"))
+                    }),
+                    _ => false,
+                },
+                _ => false,
+            };
+            if wants {
+                asks.set(true);
+            }
+        }),
+        settle: Box::new(|_| Settled::default()),
+        after: Box::new(move |cx| {
+            if tells.take() {
+                // Asks the hosts watch; no view observes this.
+                let _ = hosts.update(cx, |_, cx| cx.emit(HostsEvent::ReadWanted));
+            }
         }),
     }
 }

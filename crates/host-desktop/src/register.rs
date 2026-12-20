@@ -46,12 +46,15 @@ use helmsmith_app::shell::{
 use helmsmith_app::shell_state::agents::{
     action_taker as agents_actions, event_subscriber as agents_events,
 };
-use helmsmith_app::shell_state::hosts::{action_taker as hosts_actions, HostsOf};
+use helmsmith_app::shell_state::hosts::{
+    action_taker as hosts_actions, batch_hook as hosts_batch, HostsOf,
+};
 use helmsmith_app::shell_state::intents::{
     action_taker as intents_actions, event_subscriber as intents_events,
 };
 use helmsmith_app::shell_state::plugins::{
-    action_routes as plugins_action_routes, event_subscriber as plugins_events,
+    action_routes as plugins_action_routes, batch_hook as plugins_batch,
+    event_subscriber as plugins_events,
 };
 use helmsmith_app::shell_state::secrets::{action_taker as secrets_actions, SecretsOf};
 use helmsmith_app::shell_state::sign_ins::action_taker as sign_ins_actions;
@@ -192,6 +195,8 @@ pub fn register_actions(registry: &mut Registry, services: &ShellServices) {
     registry.on_shell_actions(secrets_actions(&services.secrets()));
     registry.on_shell_actions(sign_ins_actions(&services.sign_ins()));
     registry.on_shell_actions(hosts_actions(&services.hosts()));
+    registry.on_batch(plugins_batch(&services.plugins()));
+    registry.on_batch(hosts_batch(&services.hosts(), &services.plugins()));
 }
 
 /// Registers everything else the app's features add to the shell built on
