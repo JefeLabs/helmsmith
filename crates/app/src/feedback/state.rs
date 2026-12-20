@@ -171,11 +171,12 @@ pub type FilePicker =
 pub type FrameHop = Rc<dyn Fn(&mut Window, Box<dyn FnOnce(&mut Window, &mut App)>)>;
 
 /// The system's open-file dialog: files only, several, prompt "Add" (research B5). Used only by
-/// [`with_platform`].
+/// [`with_platform`], which only the app's `main` gives a shell.
 ///
-/// Crate-private, so no test can open the dialog: tests pass their own
-/// [`FilePicker`]. The dialog has no type filter; [`Feedback::add_files`]
-/// checks each file.
+/// Crate-private, and `with_platform` is named by `main` alone (a guard in
+/// host-desktop's tests holds it), so no test can open the dialog: tests pass
+/// their own [`FilePicker`]. The dialog has no type filter;
+/// [`Feedback::add_files`] checks each file.
 pub(crate) fn native_file_picker() -> FilePicker {
     Rc::new(|cx: &mut App| {
         let picked = cx.prompt_for_paths(PathPromptOptions {
@@ -1548,7 +1549,7 @@ pub fn shell_given(folder: &Path) -> Given {
 
 /// What the app itself adds to a shell's feedback, and a test never does:
 /// the screen capturer and the system's file dialog. The only place they
-/// are made.
+/// are made; the app's `main` alone gives it to the shells it opens.
 pub fn with_platform(given: &mut Given) {
     if let Some(feedback) = given.get::<FeedbackOptions>() {
         let feedback = FeedbackOptions {

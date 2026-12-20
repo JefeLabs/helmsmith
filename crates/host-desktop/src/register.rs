@@ -113,7 +113,10 @@ pub const FEATURES: Features = Features {
     workspace_card: helmsmith_app::views::workspaces::workspace_card,
     connect_reads,
     given: helmsmith_app::feedback::state::shell_given,
-    with_platform: helmsmith_app::feedback::state::with_platform,
+    // The platform's capturer and file dialog are given by `main` alone
+    // (`with_platform`), so no shell a test opens with these features gets
+    // them.
+    with_platform: |_| {},
 };
 
 /// What each feature's link reads besides what a connect needs, in the

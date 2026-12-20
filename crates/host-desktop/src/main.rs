@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use helmsmith_app::app_root::Features;
 use helmsmith_app::tabs::PlaceholderHost;
 use helmsmith_app::AppConfig;
 
@@ -38,9 +39,13 @@ fn main() {
     // The chat tabs' web engine, built once the GPUI app exists: a
     // placeholder that draws nothing and logs (at debug) until the real
     // engine lands.
-    if let Err(e) = helmsmith_app::run(app, helmsmith_desktop_app::FEATURES, |_| {
-        Box::new(PlaceholderHost)
-    }) {
+    // The real screen capturer and file dialog: given here and nowhere
+    // else, so no test's shell has them.
+    let features = Features {
+        with_platform: helmsmith_app::feedback::state::with_platform,
+        ..helmsmith_desktop_app::FEATURES
+    };
+    if let Err(e) = helmsmith_app::run(app, features, |_| Box::new(PlaceholderHost)) {
         eprintln!("smithagents: {e}");
         std::process::exit(1);
     }
