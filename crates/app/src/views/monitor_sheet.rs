@@ -44,6 +44,7 @@ use gpui_kit::{
 use helmsmith_protocol::monitor::MonitorKind;
 
 use crate::form_vm::Entry;
+use crate::link::monitors::MonitorCommandsOf;
 use crate::model::{Action, Connection};
 use crate::monitor_form_vm::{
     fields_for, kind_label, new_monitor, saved_text, start_entries, MonitorDraft, ALERT_ON_LABEL,

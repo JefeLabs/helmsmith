@@ -21,6 +21,7 @@ use helmsmith_protocol::ids::{AgentId, IntentId};
 use helmsmith_protocol::plugin::{FieldInfo, RecordLinks, ResourceItem};
 
 use super::{RecordKey, RecordPanel, MATCH_REST};
+use crate::link::tools::ToolCommandsOf;
 use crate::link::LinkError;
 use crate::model::Action;
 use crate::plugins_elements::{host_action_id, open_agent_entry_id, open_intent_entry_id};

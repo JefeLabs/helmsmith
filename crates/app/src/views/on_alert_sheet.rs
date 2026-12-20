@@ -73,6 +73,7 @@ use gpui_kit::{
 use helmsmith_protocol::monitor::Monitor;
 use helmsmith_protocol::prompt_operation::{CapSetting, MonitorFollowUp, OnAlert};
 
+use crate::link::operations::OperationCommandsOf;
 use crate::link::{LinkError, OperationCommands};
 use crate::model::{Action, Connection};
 use crate::on_alert_vm::{

@@ -49,40 +49,43 @@ use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::model::{Action, Connection};
 use crate::plugins_model::lists_plugins;
+use crate::shell_state::Given;
 use crate::workspace_vm::remote_failure_text;
 
-mod agent_tools;
-mod agents;
-mod chat;
-mod feedback;
-mod hosts;
-mod intents;
-mod monitors;
-mod operations;
-mod programs;
-mod sandboxes;
-mod secrets;
-mod sign_ins;
-mod tools;
-mod vocabulary;
+pub mod agent_tools;
+pub mod agents;
+pub mod chat;
+pub mod feedback;
+pub mod hosts;
+pub mod intents;
+pub mod monitors;
+pub mod operations;
+pub mod programs;
+pub mod sandboxes;
+pub mod secrets;
+pub mod sign_ins;
+pub mod tools;
+pub mod vocabulary;
 
 pub use crate::desktop_model::link_types::logged_client_error;
 pub use crate::desktop_model::link_types::{LinkError, LinkErrorKind, LinkFailure};
-pub use agent_tools::AgentToolCommands;
-pub use agents::AgentCommands;
-pub use chat::{ChatCommands, ReplyChunks};
-pub use feedback::FeedbackCommands;
-pub use hosts::HostCommands;
-pub use intents::{IntentAnswer, IntentCommands};
-pub use monitors::MonitorCommands;
-pub use operations::OperationCommands;
-pub use programs::{InstallAnswerFuture, InstallPlanAnswer, ProgramAnswer, ProgramCommands};
-pub use sandboxes::{RecordAnswer, RecordsAnswer, SandboxCommands};
-pub use secrets::{SecretAnswer, SecretCommands};
-pub use sign_ins::{AssignError, AssignStep, SignInAnswer, SignInCommands};
+pub use agent_tools::{AgentToolCommands, AgentToolCommandsOf};
+pub use agents::{AgentCommands, AgentCommandsOf};
+pub use chat::{ChatCommands, ChatCommandsOf, ReplyChunks};
+pub use feedback::{FeedbackCommands, FeedbackCommandsOf};
+pub use hosts::{HostCommands, HostCommandsOf};
+pub use intents::{IntentAnswer, IntentCommands, IntentCommandsOf};
+pub use monitors::{MonitorCommands, MonitorCommandsOf};
+pub use operations::{OperationCommands, OperationCommandsOf};
+pub use programs::{
+    InstallAnswerFuture, InstallPlanAnswer, ProgramAnswer, ProgramCommands, ProgramCommandsOf,
+};
+pub use sandboxes::{RecordAnswer, RecordsAnswer, SandboxCommands, SandboxCommandsOf};
+pub use secrets::{SecretAnswer, SecretCommands, SecretCommandsOf};
+pub use sign_ins::{AssignError, AssignStep, SignInAnswer, SignInCommands, SignInCommandsOf};
 use tools::Reread;
-pub use tools::ToolCommands;
-pub use vocabulary::{VocabularyCommands, VocabularySaved};
+pub use tools::{ToolCommands, ToolCommandsOf};
+pub use vocabulary::{VocabularyCommands, VocabularyCommandsOf, VocabularySaved};
 
 /// Actions buffered between the link and the UI.
 const CHANNEL_CAPACITY: usize = 256;
@@ -885,6 +888,19 @@ impl DaemonLink {
             Ok(intent)
         })
     }
+}
+
+/// What gives a feature's commands to the views that send them: the
+/// connection, and the test facade. A feature's own accessor (each
+/// `<Feature>CommandsOf`) answers the commands the shell was given for it,
+/// else the link's.
+pub trait CommandSource {
+    /// What the shell was given, the command overrides among it.
+    fn given(&self) -> &Given;
+    /// What the shell was given, to change: tests adopt and drop commands.
+    fn given_mut(&mut self) -> &mut Given;
+    /// The daemon link, while there is one.
+    fn daemon_link(&self) -> Option<&DaemonLink>;
 }
 
 /// What a command needs of the link, cloneable into `'static` futures: the

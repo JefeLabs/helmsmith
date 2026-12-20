@@ -44,6 +44,7 @@ use crate::chat_vm::{
     given_back, opening_mode, send_allowed, Settled, Transcript, GO_AHEAD_TEXT, LOST, NO_ANSWER,
     STILL_WORKING,
 };
+use crate::link::chat::ChatCommandsOf;
 use crate::link::{ChatCommands, LinkError, ReplyChunks};
 use crate::model::Connection;
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};

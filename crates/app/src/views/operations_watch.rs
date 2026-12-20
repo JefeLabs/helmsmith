@@ -77,6 +77,7 @@ use helmsmith_protocol::prompt_operation::{
 use crate::call_vm::{
     automatic_notice, more_runs_text, CallNotice, CallNoticeKind, MAX_RUN_NOTICES, MORE_RUNS_TITLE,
 };
+use crate::link::operations::OperationCommandsOf;
 use crate::link::LinkError;
 use crate::model::{Action, Connection};
 use crate::operations::{OperationsAction, OperationsRead};

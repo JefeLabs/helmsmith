@@ -40,6 +40,7 @@ use crate::isolation_vm::{
     CONTAINER_LABEL, CONTAINER_LIMITS_HELP, CPUS_LABEL, DELIVERY_NOTE, ISOLATION_CAPTION,
     ISOLATION_HELP, MEMORY_LABEL, OWN_IMAGE_HELP, OWN_IMAGE_LABEL, SAVE_LABEL, WORKTREE_LABEL,
 };
+use crate::link::programs::ProgramCommandsOf;
 use crate::registry::Read;
 use crate::shell_state::{AppearanceState, ConnectionEvent, ConnectionState, ShellServices};
 use crate::view_models::NOT_CONNECTED_TEXT;

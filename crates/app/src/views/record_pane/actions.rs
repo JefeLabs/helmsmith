@@ -27,6 +27,7 @@ use super::{
     START_AGENT_TITLE_ID,
 };
 use crate::intent_vm::intent_error_text;
+use crate::link::tools::ToolCommandsOf;
 use crate::link::LinkError;
 use crate::model::Action;
 use crate::plugins_elements::host_action_id;

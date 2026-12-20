@@ -828,6 +828,7 @@ const IMPLEMENT_CONFIRMATION: Confirmation = Confirmation {
     confirm_id: IMPLEMENT_CONFIRM_ID,
     confirm: IMPLEMENT_CONFIRM_LABEL,
 };
+use crate::link::feedback::FeedbackCommandsOf;
 use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::sign_ins::SignInsOf;

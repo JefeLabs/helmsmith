@@ -46,6 +46,7 @@ use crate::form_vm::{
     RECORD_CHOICES_LIMIT,
 };
 use crate::link::LinkError;
+use crate::link::ToolCommandsOf;
 use crate::model::Connection;
 use crate::shell_state::ShellServices;
 use crate::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};

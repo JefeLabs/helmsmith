@@ -115,6 +115,7 @@ use helmsmith_runtime_ssh::{parse_address, BundleRoots, InstallKind, Remote};
 use crate::app_state::{AppStateStore, APP_STATE_FILE_NAME};
 use crate::engine::{Engine, OcclusionGuard, OverlayLayer};
 use crate::layout_store::TITLE_BAR_HEIGHT_REMS;
+use crate::link::IntentCommandsOf;
 use crate::link::LinkError;
 use crate::persistence::PersistenceWorker;
 use crate::registry::Features;

@@ -42,6 +42,7 @@ use helmsmith_protocol::prompt_operation::OperationCaps;
 
 use super::kit::{menu_entry, UNAVAILABLE_LABEL};
 use super::radio_group::Paint;
+use crate::link::operations::OperationCommandsOf;
 use crate::model::{Action, Connection};
 use crate::on_alert_vm::RUN_CAP_LABEL;
 use crate::operation_form_vm::{

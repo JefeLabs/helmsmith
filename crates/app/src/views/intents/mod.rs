@@ -84,6 +84,7 @@ use crate::feedback::state::SUBMIT_TIMEOUT;
 use crate::intent_vm::{
     header_editable, idea_action_error_text, intent_error_text, IntentFilterChoice, SectionKind,
 };
+use crate::link::intents::IntentCommandsOf;
 use crate::link::{IntentAnswer, IntentCommands, LinkError};
 use crate::shell::INTENTS_PANEL;
 use crate::shell_state::agents::AgentsOf;

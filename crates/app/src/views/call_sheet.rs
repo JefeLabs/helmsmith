@@ -86,6 +86,7 @@ use crate::call_vm::{
     HIDDEN_MESSAGE_TEXT, MESSAGE_LABEL, OPERATION_CHANGED_TEXT, OPERATION_GONE_TEXT,
     READ_AGAIN_TEXT, START_LABEL,
 };
+use crate::link::operations::OperationCommandsOf;
 use crate::link::LinkError;
 use crate::model::{Action, Connection};
 use crate::operation_form_vm::CANCEL_LABEL;

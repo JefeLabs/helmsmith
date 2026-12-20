@@ -73,6 +73,7 @@ use helmsmith_theme::native::NativeTheme;
 use serde_json::{Map, Value};
 
 use crate::actions_vm::{OfferTarget, MAX_SELECTION, SELECTION_FULL_TEXT};
+use crate::link::tools::ToolCommandsOf;
 use crate::link::LinkError;
 use crate::plugins_model::PluginsModel;
 use crate::shell_state::plugins::PluginsOf;

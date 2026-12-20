@@ -10,7 +10,7 @@ use helmsmith_theme::tokens::{Appearance, ThemeSet};
 use crate::appearance::AppearanceRuntime;
 use crate::layout_store::LeftPaneLayout;
 use crate::model::ShellModel;
-use crate::shell_state::{ShellServices, ShellState};
+use crate::shell_state::{Given, ShellServices, ShellState};
 
 /// The services of an offline shell's state, with nothing loaded.
 pub(super) fn services(cx: &mut TestAppContext) -> (Entity<ShellState>, ShellServices) {
@@ -23,7 +23,7 @@ pub(super) fn services(cx: &mut TestAppContext) -> (Entity<ShellState>, ShellSer
                 AppearanceRuntime::new(ThemeSet::embedded(), None, Appearance::Dark),
                 None,
                 LeftPaneLayout::default(),
-                None,
+                Given::default(),
                 None,
                 cx,
             )

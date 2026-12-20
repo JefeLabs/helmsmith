@@ -41,6 +41,7 @@ const IDS: FrameIds = FrameIds {
     bar: FILES_BAR_ID,
     sentence: FILES_SENTENCE_ID,
 };
+use crate::link::agent_tools::AgentToolCommandsOf;
 use crate::shell_state::agents::AgentsOf;
 
 /// Element id of the tree, which scrolls.

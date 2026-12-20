@@ -13,6 +13,7 @@ use std::rc::Rc;
 use common::ui::open_shell_options;
 use common::vocabulary::{FakeVocabulary, VocabularyCall};
 use futures::executor::block_on;
+use helmsmith_app::link::VocabularyCommandsOf;
 use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::overrides::PluginVocabulary;

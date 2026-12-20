@@ -30,6 +30,7 @@ use super::{
     CLOSE_AGENT_LABEL, CLOSE_DESCRIPTION_ID, CLOSE_TITLE_ID, CONFIRM_CLOSE_ID, CONFIRM_DISCARD_ID,
     DISCARD_DESCRIPTION_ID, DISCARD_TITLE_ID,
 };
+use crate::link::agents::AgentCommandsOf;
 use crate::shell_state::agents::AgentsOf;
 use crate::view_models::{
     close_description, command_error_text, discard_title, is_undelivered_work, StatusMessage,

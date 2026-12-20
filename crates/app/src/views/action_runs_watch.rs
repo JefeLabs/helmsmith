@@ -36,6 +36,7 @@ use crate::action_runs_vm::{
     action_label, handed_over_text, more_done_text, more_done_title, notice, RunNotice,
     MAX_DONE_NOTICES,
 };
+use crate::link::tools::ToolCommandsOf;
 use crate::link::LinkError;
 use crate::model::{Action, Connection};
 use crate::shell_state::plugins::PluginsOf;

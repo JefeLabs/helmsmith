@@ -4,6 +4,7 @@
 //! not control.
 
 use std::path::Path;
+use std::rc::Rc;
 
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
@@ -12,7 +13,7 @@ use helmsmith_protocol::agent::Repo;
 use helmsmith_protocol::hosts::{OpenPullRequest, PullRequestDraft, RepoHost};
 use helmsmith_protocol::ids::AgentId;
 
-use super::{DaemonLink, LinkError};
+use super::{CommandSource, DaemonLink, LinkError};
 use crate::model::Action;
 
 /// The commands of a repository's host. [`DaemonLink`] is the production implementation;
@@ -41,6 +42,21 @@ pub trait HostCommands {
         req: OpenPullRequest,
     ) -> LocalBoxFuture<'static, Result<ActionBatch, LinkError>>;
 }
+
+/// The shell's access to [`HostCommands`]: what a connection, or the test facade,
+/// gives a view to send them with.
+pub trait HostCommandsOf: CommandSource {
+    /// The commands of a repository's host: the ones the shell was given, else
+    /// the link's; `None` while there is neither.
+    fn host_commands(&self) -> Option<&dyn HostCommands> {
+        match self.given().get::<Rc<dyn HostCommands>>() {
+            Some(commands) => Some(commands.as_ref()),
+            None => self.daemon_link().map(|link| link as &dyn HostCommands),
+        }
+    }
+}
+
+impl<T: CommandSource + ?Sized> HostCommandsOf for T {}
 
 impl HostCommands for DaemonLink {
     fn repo_hosts(&self) -> LocalBoxFuture<'static, Result<Vec<RepoHost>, LinkError>> {

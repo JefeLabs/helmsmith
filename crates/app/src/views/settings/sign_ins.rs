@@ -21,6 +21,7 @@ use helmsmith_protocol::sign_ins::INTERVAL_CHOICES;
 use super::kit::{menu_entry, UNAVAILABLE_LABEL};
 use super::radio_group::Paint;
 use super::sign_in_assign::{AssignForm, AssignFormEvent, FormKind, FormStart};
+use crate::link::sign_ins::SignInCommandsOf;
 use crate::model::Connection;
 use crate::secrets_vm::CHECKING_LABEL;
 use crate::shell_state::secrets::SecretsOf;

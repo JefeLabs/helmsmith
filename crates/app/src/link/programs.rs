@@ -12,6 +12,7 @@
 //! [`logged_client_error`] alone.
 
 use std::future::Future;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -22,7 +23,10 @@ use helmsmith_protocol::plugin::{InstallAnswer, InstallPlan};
 use helmsmith_protocol::program::ProgramsStatus;
 use tokio::sync::mpsc;
 
-use super::{logged_client_error, send_read, DaemonLink, Known, LinkError, LIMITS_READ_TIMEOUT};
+use super::{
+    logged_client_error, send_read, CommandSource, DaemonLink, Known, LinkError,
+    LIMITS_READ_TIMEOUT,
+};
 use crate::model::Action;
 
 /// The answer of a program command. The model learns of the status through
@@ -60,6 +64,22 @@ pub trait ProgramCommands {
     /// sends nothing).
     fn install(&self, plugin_id: &str, command: &str) -> InstallAnswerFuture;
 }
+
+/// The shell's access to [`ProgramCommands`]: what a connection, or the test facade,
+/// gives a view to send them with.
+pub trait ProgramCommandsOf: CommandSource {
+    /// What Settings asks of the daemon's programs (a check, the image's build):
+    /// the ones the shell was given, else the link's; `None` while there is
+    /// neither.
+    fn program_commands(&self) -> Option<&dyn ProgramCommands> {
+        match self.given().get::<Rc<dyn ProgramCommands>>() {
+            Some(commands) => Some(commands.as_ref()),
+            None => self.daemon_link().map(|link| link as &dyn ProgramCommands),
+        }
+    }
+}
+
+impl<T: CommandSource + ?Sized> ProgramCommandsOf for T {}
 
 /// Each command runs on the link's runtime and sends from there what it
 /// sends (a check's or a build's answer, the status an install reads again),

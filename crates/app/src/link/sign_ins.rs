@@ -10,6 +10,7 @@
 //! [`logged_client_error`] alone.
 
 use std::future::Future;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,7 +25,8 @@ use helmsmith_protocol::sign_ins::{SignInChoice, SignInsOverview};
 use tokio::sync::mpsc;
 
 use super::{
-    logged_client_error, programs, send_read, DaemonLink, Known, LinkError, LIMITS_READ_TIMEOUT,
+    logged_client_error, programs, send_read, CommandSource, DaemonLink, Known, LinkError,
+    LIMITS_READ_TIMEOUT,
 };
 use crate::model::Action;
 
@@ -65,6 +67,21 @@ pub trait SignInCommands {
     /// the first refusal.
     fn assign(&self, steps: Vec<AssignStep>) -> LocalBoxFuture<'static, Result<(), AssignError>>;
 }
+
+/// The shell's access to [`SignInCommands`]: what a connection, or the test facade,
+/// gives a view to send them with.
+pub trait SignInCommandsOf: CommandSource {
+    /// The Sign-ins popover's and section's commands: the ones the shell was
+    /// given, else the link's; `None` while there is neither.
+    fn sign_in_commands(&self) -> Option<&dyn SignInCommands> {
+        match self.given().get::<Rc<dyn SignInCommands>>() {
+            Some(commands) => Some(commands.as_ref()),
+            None => self.daemon_link().map(|link| link as &dyn SignInCommands),
+        }
+    }
+}
+
+impl<T: CommandSource + ?Sized> SignInCommandsOf for T {}
 
 /// Each command runs on the link's runtime and sends the overview from
 /// there, so it is not lost when the caller drops the future: a read sends

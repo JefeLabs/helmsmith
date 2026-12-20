@@ -48,6 +48,7 @@ use helmsmith_protocol::ids::AlertId;
 use helmsmith_protocol::monitor::{Alert, Monitor};
 
 use crate::alert_notice_vm::{notice_of, os_notices, status_line, AlertNotice, MAX_OS_NOTICES};
+use crate::link::monitors::MonitorCommandsOf;
 use crate::link::LinkError;
 use crate::model::{Action, Connection};
 use crate::monitors::MonitorsAction;

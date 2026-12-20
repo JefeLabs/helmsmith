@@ -32,6 +32,7 @@ use gpui_kit::{
     point, px, AppContext as _, ElementId, Entity, Focusable as _, TestAppContext, WindowHandle,
 };
 use helmsmith_app::link::LinkError;
+use helmsmith_app::link::ToolCommandsOf;
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;

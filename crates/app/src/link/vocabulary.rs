@@ -14,8 +14,9 @@ use futures::FutureExt as _;
 use helmsmith_client::ClientError;
 use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
 use helmsmith_protocol::plugin::Vocabulary;
+use std::rc::Rc;
 
-use super::{DaemonLink, LinkError};
+use super::{CommandSource, DaemonLink, LinkError};
 
 /// What a save of a plugin's overrides came to. `Debug` prints what a person
 /// typed: never logged.
@@ -59,6 +60,23 @@ pub trait VocabularyCommands {
     /// tones this daemon knows: the catalog's `vocabulary`. Reads only.
     fn host_vocabulary(&self) -> LocalBoxFuture<'static, Result<Vocabulary, LinkError>>;
 }
+
+/// The shell's access to [`VocabularyCommands`]: what a connection, or the test facade,
+/// gives a view to send them with.
+pub trait VocabularyCommandsOf: CommandSource {
+    /// The fields sheet's commands: the ones the shell was given, else the
+    /// link's; `None` while there is neither.
+    fn vocabulary_commands(&self) -> Option<&dyn VocabularyCommands> {
+        match self.given().get::<Rc<dyn VocabularyCommands>>() {
+            Some(commands) => Some(commands.as_ref()),
+            None => self
+                .daemon_link()
+                .map(|link| link as &dyn VocabularyCommands),
+        }
+    }
+}
+
+impl<T: CommandSource + ?Sized> VocabularyCommandsOf for T {}
 
 /// Whether a save over `now` (the daemon's set, read just before) would
 /// overwrite another client's: `now` is neither `expected` (what the caller

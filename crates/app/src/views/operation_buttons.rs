@@ -29,6 +29,7 @@ use gpui_kit::{AnyElement, App, ElementId, FocusHandle, IntoElement as _, Window
 use helmsmith_protocol::ids::AlertId;
 use helmsmith_protocol::prompt_operation::PromptOperation;
 
+use crate::link::operations::OperationCommandsOf;
 use crate::model::Connection;
 use crate::operations_vm::{button_label, Placed, MORE_OPERATIONS_LABEL};
 use crate::shell_state::plugins::PluginsOf;

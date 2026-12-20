@@ -48,6 +48,9 @@ use crate::deliver_vm::{
     can_deliver, delivery_vm, DeliveryVm, DELIVERING_LABEL, DELIVER_FAILED, DELIVER_LABEL,
     OPEN_COMPARE_LABEL, UNCOMMITTED_TEXT,
 };
+use crate::link::agents::AgentCommandsOf;
+use crate::link::hosts::HostCommandsOf;
+use crate::link::sandboxes::SandboxCommandsOf;
 use crate::model::Connection;
 use crate::pull_request_vm::{pull_request_offered, OPEN_PULL_REQUEST_LABEL, PULL_REQUEST_FAILED};
 use crate::record_vm::{place_line, record_line, record_notes, SHEET_TITLE};

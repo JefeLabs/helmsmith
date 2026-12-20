@@ -97,6 +97,8 @@ use crate::actions_vm::{
     button_label, selection_actions, selection_count_text, toolbar_actions, Offer, CLEAR_LABEL,
 };
 use crate::fields_vm::{FieldsRequest, EDIT_FIELDS_LABEL};
+use crate::link::monitors::MonitorCommandsOf;
+use crate::link::vocabulary::VocabularyCommandsOf;
 use crate::model::Connection;
 use crate::monitor_form_vm::draft_from_filter;
 use crate::operations_vm::{dataset_target, placed, records_target, resource_operations, CalledOn};

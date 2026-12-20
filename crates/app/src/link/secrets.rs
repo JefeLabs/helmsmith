@@ -10,6 +10,7 @@
 //! [`logged_client_error`] alone.
 
 use std::future::Future;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -19,7 +20,9 @@ use helmsmith_client::{Client, ClientError};
 use helmsmith_protocol::secrets::{AgentVariable, PointerInput, SecretStatus, SecretsOverview};
 use tokio::sync::mpsc;
 
-use super::{logged_client_error, DaemonLink, Known, LinkError, LIMITS_READ_TIMEOUT};
+use super::{
+    logged_client_error, CommandSource, DaemonLink, Known, LinkError, LIMITS_READ_TIMEOUT,
+};
 use crate::model::Action;
 
 /// The answer of a secrets command. The model learns of the overview through
@@ -52,6 +55,21 @@ pub trait SecretCommands {
     /// Removes the agent's variable `name`.
     fn remove_agent_variable(&self, name: &str) -> SecretAnswer<()>;
 }
+
+/// The shell's access to [`SecretCommands`]: what a connection, or the test facade,
+/// gives a view to send them with.
+pub trait SecretCommandsOf: CommandSource {
+    /// The Secrets section's commands: the ones the shell was given, else the
+    /// link's; `None` while there is neither.
+    fn secret_commands(&self) -> Option<&dyn SecretCommands> {
+        match self.given().get::<Rc<dyn SecretCommands>>() {
+            Some(commands) => Some(commands.as_ref()),
+            None => self.daemon_link().map(|link| link as &dyn SecretCommands),
+        }
+    }
+}
+
+impl<T: CommandSource + ?Sized> SecretCommandsOf for T {}
 
 /// Each command runs on the link's runtime and sends the overview from
 /// there, so it is not lost when the caller drops the future: a read or a

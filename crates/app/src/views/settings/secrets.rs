@@ -24,6 +24,7 @@ use super::radio_group::{
     caption, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,
 };
 use crate::desktop_model::choices::kept_programs;
+use crate::link::secrets::SecretCommandsOf;
 use crate::link::{SecretAnswer, SecretCommands};
 use crate::model::Connection;
 use crate::registry::Read;

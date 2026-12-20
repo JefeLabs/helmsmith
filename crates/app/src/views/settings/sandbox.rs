@@ -28,6 +28,7 @@ use super::radio_group::{
 };
 use super::sandbox_routes::SandboxRoutes;
 use crate::isolation_vm::CHECK_LABEL;
+use crate::link::programs::ProgramCommandsOf;
 use crate::registry::Read;
 use crate::sandbox_vm::{
     install_url, policy_help, policy_label, records_text, sandbox_group, toggled_tools,

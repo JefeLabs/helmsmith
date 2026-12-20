@@ -49,6 +49,7 @@ const IDS: FrameIds = FrameIds {
     bar: CHANGED_FILES_BAR_ID,
     sentence: CHANGED_FILES_SENTENCE_ID,
 };
+use crate::link::agent_tools::AgentToolCommandsOf;
 use crate::shell_state::agents::AgentsOf;
 
 /// Element id of the list of changed files, which scrolls.

@@ -33,6 +33,7 @@ use super::{
     program_repo_choice_id, AgentsPane, AwaitedAgent, Paint, NEW_AGENT_ID, NEW_AGENT_LABEL,
     NEW_AGENT_PROGRAM_ID, NEW_AGENT_SET_NOTE_ID,
 };
+use crate::link::agents::AgentCommandsOf;
 use crate::model::{Action, Connection};
 use crate::programs_vm::{
     new_agent_item_text, program_choices, ProgramChoiceVm, NEW_AGENT_PROGRAM_LABEL,

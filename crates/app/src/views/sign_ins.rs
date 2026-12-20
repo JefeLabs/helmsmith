@@ -39,6 +39,7 @@ use helmsmith_protocol::sign_ins::{
 };
 use helmsmith_theme::native::NativeTheme;
 
+use crate::link::sign_ins::SignInCommandsOf;
 use crate::link::{SignInAnswer, SignInCommands};
 use crate::model::Connection;
 use crate::programs_vm::{agy_on_own_sign_in, agy_shared_text};

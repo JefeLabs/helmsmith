@@ -34,6 +34,7 @@ use super::sandbox::{BOX_POLICY_ERROR_ID, BOX_TOOLS_ERROR_ID, SANDBOX_ERROR_ID};
 use super::sandbox_routes::ROUTE_ERROR_ID;
 use crate::intent_vm::intent_error_text;
 use crate::limits_vm::LimitField;
+use crate::link::IntentCommandsOf;
 use crate::registry::Read;
 use crate::shell_state::{ConnectionEvent, ConnectionState};
 use crate::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};

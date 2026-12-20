@@ -17,8 +17,9 @@ use helmsmith_protocol::prompt_operation::{
     CallPreview, CallTarget, MonitorFollowUp, NewPromptOperation, OnAlert, OperationCall,
     OperationCallsQuery, OperationCaps, PromptOperation,
 };
+use std::rc::Rc;
 
-use super::{DaemonLink, LinkError};
+use super::{CommandSource, DaemonLink, LinkError};
 
 /// The commands about prompt-based operations. [`DaemonLink`] is the
 /// production implementation; headless tests inject a fake through
@@ -90,6 +91,23 @@ pub trait OperationCommands {
         monitor_id: String,
     ) -> LocalBoxFuture<'static, Result<(), LinkError>>;
 }
+
+/// The shell's access to [`OperationCommands`]: what a connection, or the test facade,
+/// gives a view to send them with.
+pub trait OperationCommandsOf: CommandSource {
+    /// The commands about prompt-based operations: the ones the shell was given,
+    /// else the link's; `None` while there is neither.
+    fn operation_commands(&self) -> Option<&dyn OperationCommands> {
+        match self.given().get::<Rc<dyn OperationCommands>>() {
+            Some(commands) => Some(commands.as_ref()),
+            None => self
+                .daemon_link()
+                .map(|link| link as &dyn OperationCommands),
+        }
+    }
+}
+
+impl<T: CommandSource + ?Sized> OperationCommandsOf for T {}
 
 /// Each command is the client's call with its owned arguments, sent on the
 /// link's runtime as the monitors' commands are. How long a start is waited

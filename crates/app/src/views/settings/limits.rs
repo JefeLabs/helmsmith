@@ -24,6 +24,7 @@ use crate::limits_vm::{
     now_lines, LimitField, NowLine, BUDGETS_HELP, LIMITS_CAPTION, LIMITS_HELP, NOW_CAPTION,
     PLAN_NOTE_CHECK_LABEL,
 };
+use crate::link::programs::ProgramCommandsOf;
 use crate::model::Connection;
 use crate::registry::Read;
 use crate::shell_state::{AppearanceState, ConnectionEvent, ConnectionState};

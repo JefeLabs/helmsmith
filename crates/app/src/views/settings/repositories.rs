@@ -36,6 +36,9 @@ use crate::hosts_vm::{
     clone_error_text, clone_wait, cloning_text, new_agents_get_a_set, ADDRESS_HELP, ADDRESS_LABEL,
     ADDRESS_PLACEHOLDER, CLONE_LABEL, META_HOLDS_A_COPY,
 };
+use crate::link::agents::AgentCommandsOf;
+use crate::link::feedback::FeedbackCommandsOf;
+use crate::link::hosts::HostCommandsOf;
 use crate::link::LinkError;
 use crate::registry::Read;
 use crate::shell_state::hosts::HostsOf;

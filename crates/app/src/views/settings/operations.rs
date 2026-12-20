@@ -30,6 +30,7 @@ use gpui_kit::{
 use helmsmith_protocol::prompt_operation::{PromptOperation, PromptOperationOrigin};
 
 use super::radio_group::Paint;
+use crate::link::operations::OperationCommandsOf;
 use crate::model::{Action, Connection};
 use crate::operation_form_vm::draft_from_operation;
 use crate::operations::OperationsAction;

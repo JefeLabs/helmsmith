@@ -79,6 +79,7 @@ use helmsmith_protocol::prompt_operation::{
 
 use crate::chat_vm::{program_effort_menu, program_model_menu};
 use crate::form_vm::Entry;
+use crate::link::operations::OperationCommandsOf;
 use crate::model::{Action, Connection};
 use crate::operation_form_vm::{
     cap_items, checked_values, form_fields, intent_note, new_operation, placeholders,

@@ -38,6 +38,7 @@ use helmsmith_app::agent_tools_vm::{
 use helmsmith_app::app_state::{AppState, AppStateStore};
 use helmsmith_app::intent_vm::{intent_state_label, kind_label};
 use helmsmith_app::layout_store::MIN_WINDOW_SIZE;
+use helmsmith_app::link::AgentToolCommandsOf;
 use helmsmith_app::link::LinkError;
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::plugins_elements::tool_button_id;

@@ -14,6 +14,7 @@ use chrono::{DateTime, Utc};
 use common::intents::{fixed_clock, intent, model_with, FakeIntents, IntentCall};
 use common::ui::open_shell_options;
 use gpui_kit::TestAppContext;
+use helmsmith_app::link::IntentCommandsOf;
 use helmsmith_app::model::{Action, ShellModel};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::{Event, EventKind};

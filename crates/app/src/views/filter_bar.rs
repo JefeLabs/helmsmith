@@ -68,6 +68,7 @@ use crate::link::LinkError;
 use crate::model::Connection;
 use crate::shell_state::ShellServices;
 // For the links of the module's doc.
+use crate::link::tools::ToolCommandsOf;
 #[cfg(doc)]
 use crate::table_vm::MAX_SORT_COLUMNS;
 use crate::table_vm::{sort_entries, sort_name, SortChoice, SortEntryVm, LOADING_TEXT, SORT_LABEL};

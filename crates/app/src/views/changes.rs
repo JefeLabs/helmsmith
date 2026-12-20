@@ -31,6 +31,7 @@ use crate::action_runs_vm::{
     changes_of_text, review_all_label, run_rows_for, RunRowVm, CHANGES_LABEL, NO_RUNS_TEXT,
     RUNS_UNREAD_TEXT, SHOW_OLDER_LABEL,
 };
+use crate::link::tools::ToolCommandsOf;
 use crate::model::Connection;
 use crate::sheet_vm::SheetRuns;
 use crate::shell_state::plugins::PluginsOf;

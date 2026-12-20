@@ -15,8 +15,9 @@ use futures::FutureExt as _;
 use helmsmith_client::{AlertFilter, AlertStates};
 use helmsmith_protocol::ids::AlertId;
 use helmsmith_protocol::monitor::{Alert, Monitor, NewMonitor};
+use std::rc::Rc;
 
-use super::{DaemonLink, LinkError};
+use super::{CommandSource, DaemonLink, LinkError};
 
 /// The commands the Alerts entry sends to the daemon. [`DaemonLink`] is the
 /// production implementation; headless tests inject a fake through
@@ -73,6 +74,21 @@ pub trait MonitorCommands {
     /// Ends the mute of one alert.
     fn unmute_alert(&self, id: AlertId) -> LocalBoxFuture<'static, Result<Alert, LinkError>>;
 }
+
+/// The shell's access to [`MonitorCommands`]: what a connection, or the test facade,
+/// gives a view to send them with.
+pub trait MonitorCommandsOf: CommandSource {
+    /// The Alerts entry's commands: the ones the shell was given, else the
+    /// link's; `None` while there is neither.
+    fn monitor_commands(&self) -> Option<&dyn MonitorCommands> {
+        match self.given().get::<Rc<dyn MonitorCommands>>() {
+            Some(commands) => Some(commands.as_ref()),
+            None => self.daemon_link().map(|link| link as &dyn MonitorCommands),
+        }
+    }
+}
+
+impl<T: CommandSource + ?Sized> MonitorCommandsOf for T {}
 
 /// Each command is the client's call with its owned arguments, sent on the
 /// link's runtime as the tools' commands are.

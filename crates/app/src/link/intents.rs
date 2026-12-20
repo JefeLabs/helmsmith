@@ -9,8 +9,9 @@ use helmsmith_protocol::ids::{IntentId, ItemId, QuestionId};
 use helmsmith_protocol::intent::{
     AgentDefaults, AnswerInput, CreateIntentRequest, Intent, Patch, ReviewAction,
 };
+use std::rc::Rc;
 
-use super::{DaemonLink, LinkError};
+use super::{CommandSource, DaemonLink, LinkError};
 
 /// The daemon's answer to an intent command: the intent as it now is.
 pub type IntentAnswer = LocalBoxFuture<'static, Result<Intent, LinkError>>;
@@ -45,6 +46,21 @@ pub trait IntentCommands {
     /// answer is sent as `Action::IntentUpserted`, as `update_intent`'s is.
     fn set_intent_program(&self, id: IntentId, program: Option<AgentProgram>) -> IntentAnswer;
 }
+
+/// The shell's access to [`IntentCommands`]: what a connection, or the test facade,
+/// gives a view to send them with.
+pub trait IntentCommandsOf: CommandSource {
+    /// The intents' commands: the ones the shell was given, else the link's; None
+    /// while there is neither.
+    fn intent_commands(&self) -> Option<&dyn IntentCommands> {
+        match self.given().get::<Rc<dyn IntentCommands>>() {
+            Some(commands) => Some(commands.as_ref()),
+            None => self.daemon_link().map(|link| link as &dyn IntentCommands),
+        }
+    }
+}
+
+impl<T: CommandSource + ?Sized> IntentCommandsOf for T {}
 
 impl IntentCommands for DaemonLink {
     fn create_intent(&self, req: CreateIntentRequest) -> IntentAnswer {

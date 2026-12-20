@@ -38,6 +38,7 @@ use crate::hosts_vm::{
     clone_error_text, clone_wait, cloning_text, CLONE_ADDRESS_IN_FOLDER_TEXT, CLONE_LABEL,
     CLONE_RECORD_CHANGED_TEXT,
 };
+use crate::link::hosts::HostCommandsOf;
 use crate::link::LinkError;
 use crate::plugins_elements::host_action_id;
 use crate::record_actions_vm::{

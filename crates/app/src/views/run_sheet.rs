@@ -56,6 +56,7 @@ use helmsmith_protocol::ids::ActionRunId;
 
 use crate::action_runs::{ActionRunsAction, ActionRunsModel};
 use crate::action_runs_vm::{record_text, said, RunStatus};
+use crate::link::tools::ToolCommandsOf;
 use crate::link::LinkError;
 use crate::model::{Action, Connection};
 use crate::sheet_vm::{

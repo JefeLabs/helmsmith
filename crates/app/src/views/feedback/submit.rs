@@ -91,6 +91,7 @@ use crate::view_models::{
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 use crate::views::rail::RailEntry;
 
+use crate::link::feedback::FeedbackCommandsOf;
 use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::intents::IntentsOf;
 pub use idea::{

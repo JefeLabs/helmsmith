@@ -64,6 +64,8 @@ use crate::fields_vm::{
     WORDS_READING_TEXT,
 };
 use crate::filters_vm::MAX_MENU_VALUES;
+use crate::link::tools::ToolCommandsOf;
+use crate::link::vocabulary::VocabularyCommandsOf;
 use crate::link::{LinkError, VocabularySaved};
 use crate::model::Connection;
 use crate::shell_state::plugins::PluginsOf;

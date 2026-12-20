@@ -8,6 +8,7 @@
 //! approval, a cancel (each of one run or of a batch), a listing and one run.
 
 use std::future::Future;
+use std::rc::Rc;
 use std::time::Duration;
 
 use futures::future::LocalBoxFuture;
@@ -22,7 +23,7 @@ use helmsmith_protocol::intent::RecordIntentRequest;
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::plugin::{ItemsPage, PluginStatus, RecordLinks, ToolInfo, ValuesPage};
 
-use super::{DaemonLink, IntentAnswer, LinkError, LIMITS_READ_TIMEOUT};
+use super::{CommandSource, DaemonLink, IntentAnswer, LinkError, LIMITS_READ_TIMEOUT};
 use crate::model::Action;
 use crate::plugins_model::PluginsAction;
 
@@ -156,6 +157,35 @@ pub trait ToolCommands {
     /// Run `id` as it is now. Reads only.
     fn action_run(&self, id: ActionRunId) -> LocalBoxFuture<'static, Result<ActionRun, LinkError>>;
 }
+
+/// The shell's access to [`ToolCommands`]: what a connection, or the test facade,
+/// gives a view to send them with.
+pub trait ToolCommandsOf: CommandSource {
+    /// The tools' commands (a page of records, a filter's values): the ones the
+    /// shell was given, else the link's; `None` while there is neither.
+    fn tool_commands(&self) -> Option<&dyn ToolCommands> {
+        match self.given().get::<Rc<dyn ToolCommands>>() {
+            Some(commands) => Some(commands.as_ref()),
+            None => self.daemon_link().map(|link| link as &dyn ToolCommands),
+        }
+    }
+
+    /// Gives the connection tool commands after the shell was made, as a
+    /// link coming up does. For tests.
+    #[cfg(feature = "test-support")]
+    fn adopt_tool_commands(&mut self, commands: Rc<dyn ToolCommands>) {
+        self.given_mut().set(commands);
+    }
+
+    /// Takes the connection's tool commands away, as a link that is gone
+    /// does: a table's reads are then held until commands come. For tests.
+    #[cfg(feature = "test-support")]
+    fn drop_tool_commands(&mut self) {
+        self.given_mut().remove::<Rc<dyn ToolCommands>>();
+    }
+}
+
+impl<T: CommandSource + ?Sized> ToolCommandsOf for T {}
 
 impl ToolCommands for DaemonLink {
     fn plugin_items(

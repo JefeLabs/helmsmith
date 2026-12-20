@@ -31,6 +31,7 @@ use super::{
 use crate::alerts_vm::{
     delete_body, MuteFor, CHANGE_SILENT_TEXT, DELETE_CONFIRM_LABEL, DELETE_TITLE,
 };
+use crate::link::monitors::MonitorCommandsOf;
 use crate::link::{LinkError, MonitorCommands};
 use crate::model::{Action, Connection};
 use crate::monitors::MonitorsAction;

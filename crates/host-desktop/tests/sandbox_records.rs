@@ -29,6 +29,7 @@ use gpui_kit::{
 };
 use helmsmith_app::app_state::AppStateStore;
 use helmsmith_app::link::LinkError;
+use helmsmith_app::link::SandboxCommandsOf;
 use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_app::record_vm::{
     BLOCKED_TEXT, COLUMNS, ENTRIES_LABEL, NO_RECORDS_TEXT, SHEET_TITLE, TRUNCATED_TEXT,

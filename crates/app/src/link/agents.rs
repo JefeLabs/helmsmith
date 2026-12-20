@@ -3,6 +3,7 @@
 //! control.
 
 use std::path::Path;
+use std::rc::Rc;
 
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
@@ -12,7 +13,7 @@ use helmsmith_protocol::agent::{
 use helmsmith_protocol::ids::{AgentId, RepoId};
 use helmsmith_protocol::sandbox::SandboxChoice;
 
-use super::{DaemonLink, LinkError};
+use super::{CommandSource, DaemonLink, LinkError};
 
 /// The commands the shell's views send to the daemon: the agents pane's
 /// create and close, and the Settings pane's add repository and source
@@ -60,6 +61,21 @@ pub trait AgentCommands {
         on: bool,
     ) -> LocalBoxFuture<'static, Result<Repo, LinkError>>;
 }
+
+/// The shell's access to [`AgentCommands`]: what a connection, or the test facade,
+/// gives a view to send them with.
+pub trait AgentCommandsOf: CommandSource {
+    /// The agents' commands (create and close an agent, add a repository): the
+    /// ones the shell was given, else the link's; `None` while there is neither.
+    fn agent_commands(&self) -> Option<&dyn AgentCommands> {
+        match self.given().get::<Rc<dyn AgentCommands>>() {
+            Some(commands) => Some(commands.as_ref()),
+            None => self.daemon_link().map(|link| link as &dyn AgentCommands),
+        }
+    }
+}
+
+impl<T: CommandSource + ?Sized> AgentCommandsOf for T {}
 
 impl AgentCommands for DaemonLink {
     fn create_agent(

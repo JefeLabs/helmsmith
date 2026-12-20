@@ -50,6 +50,7 @@ use crate::alerts_vm::{
     ALERTS_LABEL, CAP_TEXT, MONITORS_HEADING, NO_ALERTS_TEXT, NO_MONITORS_TEXT,
     OPEN_ALERTS_HEADING, UNREAD_TEXT,
 };
+use crate::link::monitors::MonitorCommandsOf;
 use crate::model::Connection;
 use crate::registry::{SlotContext, ALERT_LINES, MONITOR_LINES};
 use crate::shell_state::plugins::PluginsOf;

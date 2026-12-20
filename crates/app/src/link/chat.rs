@@ -8,6 +8,7 @@
 //! and code only.
 
 use std::future::Future;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use futures::channel::oneshot;
@@ -19,7 +20,7 @@ use helmsmith_protocol::agent::{Agent, AgentPatch, ChatMessage, TurnMode};
 use helmsmith_protocol::ids::AgentId;
 use tokio::sync::{mpsc, Notify};
 
-use super::{tell_if_lost, DaemonLink, LinkError};
+use super::{tell_if_lost, CommandSource, DaemonLink, LinkError};
 
 /// The chunks of a reply, as they come. Ends after the reply's last chunk, or
 /// with an error. Dropping it stops reading at once; the turn goes on in the
@@ -64,6 +65,21 @@ pub trait ChatCommands {
         patch: AgentPatch,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>>;
 }
+
+/// The shell's access to [`ChatCommands`]: what a connection, or the test facade,
+/// gives a view to send them with.
+pub trait ChatCommandsOf: CommandSource {
+    /// A chat's commands: the ones the shell was given, else the link's; None
+    /// while there is neither.
+    fn chat_commands(&self) -> Option<&dyn ChatCommands> {
+        match self.given().get::<Rc<dyn ChatCommands>>() {
+            Some(commands) => Some(commands.as_ref()),
+            None => self.daemon_link().map(|link| link as &dyn ChatCommands),
+        }
+    }
+}
+
+impl<T: CommandSource + ?Sized> ChatCommandsOf for T {}
 
 impl ChatCommands for DaemonLink {
     fn messages(

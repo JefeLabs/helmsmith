@@ -53,6 +53,7 @@ use gpui_kit::{
 };
 use helmsmith_app::layout_store::{saved_dock, LayoutStore};
 use helmsmith_app::link::LinkError;
+use helmsmith_app::link::ToolCommandsOf;
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::plugins_elements::{host_action_id, tool_button_id};
 use helmsmith_app::plugins_model::PluginsAction;

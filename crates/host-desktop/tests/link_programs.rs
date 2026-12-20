@@ -16,6 +16,7 @@ use std::time::Duration;
 use common::programs::{programs_status, FakePrograms, ProgramCall};
 use common::ui::open_shell_options;
 use common::{fake_claude, TestHome};
+use helmsmith_app::link::ProgramCommandsOf;
 use helmsmith_app::link::{DaemonLink, IntentCommands, LinkConfig, LinkError, ProgramCommands};
 use helmsmith_client::SpawnOptions;
 use helmsmith_desktop_app::ShellOptions;

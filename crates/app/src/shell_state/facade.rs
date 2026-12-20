@@ -27,11 +27,7 @@ use crate::app_state::{AppState, AppStateKey, AppStateStore};
 use crate::appearance::AppearanceRuntime;
 use crate::desktop_model::times::LocalZone;
 use crate::layout_store::{LeftPaneLayout, MAX_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WIDTH};
-use crate::link::{
-    AgentCommands, DaemonLink, FeedbackCommands, HostCommands, IntentCommands, LinkFailure,
-    MonitorCommands, OperationCommands, ProgramCommands, SandboxCommands, SecretCommands,
-    SignInCommands, ToolCommands, VocabularyCommands,
-};
+use crate::link::{CommandSource, DaemonLink, LinkFailure};
 use crate::model::{Action, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;
 use crate::registry::Slots;
@@ -50,6 +46,7 @@ use super::domains::{
     ShellDispatcher, ShellServices, WorkspaceMeta,
 };
 use super::features::{chats_state, feature_states, FeatureStates};
+use super::parts::Given;
 use super::tabs::TabsState;
 use super::{Clock, LinkFailureSource, RightView, SelectedRecord};
 
@@ -73,18 +70,8 @@ pub struct ShellState {
     left_pane: LeftPaneLayout,
     tab_ids: HashMap<AgentId, TabId>,
     link: Option<Arc<DaemonLink>>,
-    commands: Option<Rc<dyn AgentCommands>>,
-    intent_commands: Option<Rc<dyn IntentCommands>>,
-    feedback_commands: Option<Rc<dyn FeedbackCommands>>,
-    tool_commands: Option<Rc<dyn ToolCommands>>,
-    secret_commands: Option<Rc<dyn SecretCommands>>,
-    sign_in_commands: Option<Rc<dyn SignInCommands>>,
-    program_commands: Option<Rc<dyn ProgramCommands>>,
-    monitor_commands: Option<Rc<dyn MonitorCommands>>,
-    operation_commands: Option<Rc<dyn OperationCommands>>,
-    vocabulary_commands: Option<Rc<dyn VocabularyCommands>>,
-    host_commands: Option<Rc<dyn HostCommands>>,
-    sandbox_commands: Option<Rc<dyn SandboxCommands>>,
+    /// What the shell was given, the command overrides among it.
+    given: Given,
     tool_icons: IconCache,
     right_tool: Option<String>,
     selected_record: Option<SelectedRecord>,
@@ -108,6 +95,20 @@ pub struct ShellState {
 
 impl EventEmitter<ShellEvent> for ShellState {}
 
+impl CommandSource for ShellState {
+    fn given(&self) -> &Given {
+        &self.given
+    }
+
+    fn given_mut(&mut self) -> &mut Given {
+        &mut self.given
+    }
+
+    fn daemon_link(&self) -> Option<&DaemonLink> {
+        self.link.as_deref()
+    }
+}
+
 #[allow(dead_code)]
 impl ShellState {
     #[allow(dead_code)]
@@ -116,7 +117,7 @@ impl ShellState {
         appearance: AppearanceRuntime,
         link: Option<(DaemonLink, mpsc::Receiver<Action>)>,
         left_pane: LeftPaneLayout,
-        commands: Option<Rc<dyn AgentCommands>>,
+        given: Given,
         app_state_store: Option<AppStateStore>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -126,7 +127,7 @@ impl ShellState {
             appearance,
             link,
             left_pane,
-            commands,
+            given,
             app_state_store,
             None,
             cx,
@@ -143,7 +144,7 @@ impl ShellState {
         appearance: AppearanceRuntime,
         link: Option<(DaemonLink, mpsc::Receiver<Action>)>,
         left_pane: LeftPaneLayout,
-        commands: Option<Rc<dyn AgentCommands>>,
+        given: Given,
         app_state_store: Option<AppStateStore>,
         persistence: Option<Arc<PersistenceWorker>>,
         cx: &mut Context<Self>,
@@ -166,7 +167,7 @@ impl ShellState {
         let connection = cx.new(|_| {
             ConnectionState::new(
                 arc_link.clone(),
-                commands.clone(),
+                given.clone(),
                 hooks.clone(),
                 meta.clone(),
                 Some(compat.clone()),
@@ -261,18 +262,7 @@ impl ShellState {
             left_pane,
             tab_ids: HashMap::new(),
             link: arc_link,
-            commands,
-            intent_commands: None,
-            feedback_commands: None,
-            tool_commands: None,
-            secret_commands: None,
-            sign_in_commands: None,
-            program_commands: None,
-            monitor_commands: None,
-            operation_commands: None,
-            vocabulary_commands: None,
-            host_commands: None,
-            sandbox_commands: None,
+            given,
             tool_icons: IconCache::default(),
             right_tool: None,
             selected_record: None,
@@ -389,168 +379,6 @@ impl ShellState {
 
     pub fn tab_id(&self, agent: AgentId) -> Option<TabId> {
         self.tab_ids.get(&agent).copied()
-    }
-
-    pub fn agent_commands(&self) -> Option<&dyn AgentCommands> {
-        match &self.commands {
-            Some(commands) => Some(commands.as_ref()),
-            None => self.link.as_deref().map(|link| link as &dyn AgentCommands),
-        }
-    }
-
-    pub fn intent_commands(&self) -> Option<&dyn IntentCommands> {
-        match &self.intent_commands {
-            Some(commands) => Some(commands.as_ref()),
-            None => self.link.as_deref().map(|link| link as &dyn IntentCommands),
-        }
-    }
-
-    pub fn feedback_commands(&self) -> Option<&dyn FeedbackCommands> {
-        match &self.feedback_commands {
-            Some(commands) => Some(commands.as_ref()),
-            None => self
-                .link
-                .as_deref()
-                .map(|link| link as &dyn FeedbackCommands),
-        }
-    }
-
-    pub(crate) fn set_feedback_commands(&mut self, commands: Rc<dyn FeedbackCommands>) {
-        self.feedback_commands = Some(commands);
-    }
-
-    pub(crate) fn set_intent_commands(&mut self, commands: Rc<dyn IntentCommands>) {
-        self.intent_commands = Some(commands);
-    }
-
-    pub fn tool_commands(&self) -> Option<&dyn ToolCommands> {
-        match &self.tool_commands {
-            Some(commands) => Some(commands.as_ref()),
-            None => self.link.as_deref().map(|link| link as &dyn ToolCommands),
-        }
-    }
-
-    pub(crate) fn set_tool_commands(&mut self, commands: Rc<dyn ToolCommands>) {
-        self.tool_commands = Some(commands);
-    }
-
-    pub fn secret_commands(&self) -> Option<&dyn SecretCommands> {
-        match &self.secret_commands {
-            Some(commands) => Some(commands.as_ref()),
-            None => self.link.as_deref().map(|link| link as &dyn SecretCommands),
-        }
-    }
-
-    pub(crate) fn set_secret_commands(&mut self, commands: Rc<dyn SecretCommands>) {
-        self.secret_commands = Some(commands);
-    }
-
-    /// The Sign-ins popover's and section's commands: the injected ones, else
-    /// the link's; `None` while there is neither.
-    pub fn sign_in_commands(&self) -> Option<&dyn SignInCommands> {
-        match &self.sign_in_commands {
-            Some(commands) => Some(commands.as_ref()),
-            None => self.link.as_deref().map(|link| link as &dyn SignInCommands),
-        }
-    }
-
-    pub(crate) fn set_sign_in_commands(&mut self, commands: Rc<dyn SignInCommands>) {
-        self.sign_in_commands = Some(commands);
-    }
-
-    /// What Settings asks of the daemon's programs (a check, the image's
-    /// build): the injected commands, else the link's; `None` while there is
-    /// neither.
-    pub fn program_commands(&self) -> Option<&dyn ProgramCommands> {
-        match &self.program_commands {
-            Some(commands) => Some(commands.as_ref()),
-            None => self
-                .link
-                .as_deref()
-                .map(|link| link as &dyn ProgramCommands),
-        }
-    }
-
-    pub(crate) fn set_program_commands(&mut self, commands: Rc<dyn ProgramCommands>) {
-        self.program_commands = Some(commands);
-    }
-
-    /// The Alerts entry's commands: the injected ones, else the link's; `None`
-    /// while there is neither (a view says it is not connected).
-    pub fn monitor_commands(&self) -> Option<&dyn MonitorCommands> {
-        match &self.monitor_commands {
-            Some(commands) => Some(commands.as_ref()),
-            None => self
-                .link
-                .as_deref()
-                .map(|link| link as &dyn MonitorCommands),
-        }
-    }
-
-    pub(crate) fn set_monitor_commands(&mut self, commands: Rc<dyn MonitorCommands>) {
-        self.monitor_commands = Some(commands);
-    }
-
-    /// The commands about prompt-based operations: the injected ones, else
-    /// the link's; `None` while there is neither (a view says it is not
-    /// connected).
-    pub fn operation_commands(&self) -> Option<&dyn OperationCommands> {
-        match &self.operation_commands {
-            Some(commands) => Some(commands.as_ref()),
-            None => self
-                .link
-                .as_deref()
-                .map(|link| link as &dyn OperationCommands),
-        }
-    }
-
-    pub(crate) fn set_operation_commands(&mut self, commands: Rc<dyn OperationCommands>) {
-        self.operation_commands = Some(commands);
-    }
-
-    /// The fields sheet's commands: the injected ones, else the link's;
-    /// `None` while there is neither (the sheet says it is not connected).
-    pub fn vocabulary_commands(&self) -> Option<&dyn VocabularyCommands> {
-        match &self.vocabulary_commands {
-            Some(commands) => Some(commands.as_ref()),
-            None => self
-                .link
-                .as_deref()
-                .map(|link| link as &dyn VocabularyCommands),
-        }
-    }
-
-    pub(crate) fn set_vocabulary_commands(&mut self, commands: Rc<dyn VocabularyCommands>) {
-        self.vocabulary_commands = Some(commands);
-    }
-
-    /// The commands of a repository's host: the injected ones, else the link's; `None`
-    /// while there is neither (a view says it is not connected).
-    pub fn host_commands(&self) -> Option<&dyn HostCommands> {
-        match &self.host_commands {
-            Some(commands) => Some(commands.as_ref()),
-            None => self.link.as_deref().map(|link| link as &dyn HostCommands),
-        }
-    }
-
-    pub(crate) fn set_host_commands(&mut self, commands: Rc<dyn HostCommands>) {
-        self.host_commands = Some(commands);
-    }
-
-    /// The reads of an agent's sandbox records: the injected ones, else the link's; `None`
-    /// while there is neither.
-    pub fn sandbox_commands(&self) -> Option<&dyn SandboxCommands> {
-        match &self.sandbox_commands {
-            Some(commands) => Some(commands.as_ref()),
-            None => self
-                .link
-                .as_deref()
-                .map(|link| link as &dyn SandboxCommands),
-        }
-    }
-
-    pub(crate) fn set_sandbox_commands(&mut self, commands: Rc<dyn SandboxCommands>) {
-        self.sandbox_commands = Some(commands);
     }
 
     pub fn tool_icons(&self) -> &IconCache {

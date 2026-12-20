@@ -50,6 +50,7 @@ use gpui_kit::{
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::sandbox::{SandboxRecord, SandboxRecordRow};
 
+use crate::link::sandboxes::SandboxCommandsOf;
 use crate::link::LinkError;
 use crate::model::Connection;
 use crate::record_vm::{

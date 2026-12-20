@@ -55,6 +55,7 @@ use crate::actions_vm::{
     FORM_CANCEL_LABEL, REMOTE_FORM_NOTE, REVIEW_PLAN_LABEL, RUN_LABEL, START_SILENT_TEXT,
 };
 use crate::form_vm::action_fields;
+use crate::link::tools::ToolCommandsOf;
 use crate::model::{Action, Connection};
 use crate::sheet_vm::SheetRuns;
 use crate::shell_state::plugins::PluginsOf;

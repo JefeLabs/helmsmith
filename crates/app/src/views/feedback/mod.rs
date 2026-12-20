@@ -84,6 +84,7 @@ use crate::views::pane_heading;
 use crate::views::rail::RailEntry;
 use helmsmith_theme::native::NativeTheme;
 
+use crate::link::feedback::FeedbackCommandsOf;
 use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::intents::IntentsOf;
 use card::cards;

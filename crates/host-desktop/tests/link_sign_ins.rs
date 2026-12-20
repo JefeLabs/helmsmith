@@ -16,6 +16,7 @@ use common::sign_ins::{sign_ins_overview, FakeSignIns, SignInCall, SignInReply};
 use common::ui::open_shell_options;
 use common::{fake_claude, TestHome};
 use futures::executor::block_on;
+use helmsmith_app::link::SignInCommandsOf;
 use helmsmith_app::link::{
     AssignError, AssignStep, DaemonLink, LinkConfig, LinkError, SignInCommands,
 };

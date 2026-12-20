@@ -10,8 +10,9 @@ use helmsmith_protocol::feedback::{
     FeedbackOutcome, FeedbackRequest, FeedbackSettings, FeedbackTargets, SubmissionId,
 };
 use helmsmith_protocol::ids::IntentId;
+use std::rc::Rc;
 
-use super::{DaemonLink, IntentAnswer, LinkError};
+use super::{CommandSource, DaemonLink, IntentAnswer, LinkError};
 
 /// The commands the Feedback tool, Settings → Source repositories and an idea
 /// intent's detail send to the daemon. [`DaemonLink`] is the production
@@ -49,6 +50,21 @@ pub trait FeedbackCommands {
     fn create_implementation_intent(&self, id: IntentId, public_acknowledged: bool)
         -> IntentAnswer;
 }
+
+/// The shell's access to [`FeedbackCommands`]: what a connection, or the test facade,
+/// gives a view to send them with.
+pub trait FeedbackCommandsOf: CommandSource {
+    /// The feedback's commands: the ones the shell was given, else the link's;
+    /// `None` while there is neither.
+    fn feedback_commands(&self) -> Option<&dyn FeedbackCommands> {
+        match self.given().get::<Rc<dyn FeedbackCommands>>() {
+            Some(commands) => Some(commands.as_ref()),
+            None => self.daemon_link().map(|link| link as &dyn FeedbackCommands),
+        }
+    }
+}
+
+impl<T: CommandSource + ?Sized> FeedbackCommandsOf for T {}
 
 impl FeedbackCommands for DaemonLink {
     fn set_feedback_settings(

@@ -100,6 +100,7 @@ use crate::registry::{
     ShellHandle, ShellParts, ShellRequest, SlotFillers, WatchId,
 };
 use crate::settings::AppSettingsStore;
+use crate::shell_state::Given;
 use crate::shell_state::{
     ChromeEvent, Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource, PluginsEvent,
     RightView, ShellDispatcher, ShellServices, ShellState, WorkspaceAgentsEvent,
@@ -652,6 +653,22 @@ impl Shell {
             system_appearance.current(cx),
         )
         .with_persistence(persistence.clone());
+        // What the shell is given: each command override set, by its type.
+        let mut given = Given::default();
+        give(&mut given, commands);
+        give(&mut given, intent_commands);
+        give(&mut given, feedback_commands);
+        give(&mut given, tool_commands);
+        give(&mut given, secret_commands);
+        give(&mut given, sign_in_commands);
+        give(&mut given, program_commands);
+        give(&mut given, monitor_commands);
+        give(&mut given, operation_commands);
+        give(&mut given, vocabulary_commands);
+        give(&mut given, chat_commands);
+        give(&mut given, agent_tool_commands);
+        give(&mut given, host_commands);
+        give(&mut given, sandbox_commands);
         let state = cx.new(|cx| {
             ShellState::new_with_persistence(
                 model,
@@ -659,7 +676,7 @@ impl Shell {
                 appearance,
                 link,
                 left,
-                commands,
+                given,
                 app_state,
                 persistence.clone(),
                 cx,
@@ -689,17 +706,6 @@ impl Shell {
             }
         });
         let clock_compat = clock.clone();
-        let intent_compat = intent_commands.clone();
-        let feedback_compat = feedback_commands.clone();
-        let tool_compat = tool_commands.clone();
-        let secret_compat = secret_commands.clone();
-        let sign_in_compat = sign_in_commands.clone();
-        let program_compat = program_commands.clone();
-        let monitor_compat = monitor_commands.clone();
-        let operation_compat = operation_commands.clone();
-        let vocabulary_compat = vocabulary_commands.clone();
-        let host_compat = host_commands.clone();
-        let sandbox_compat = sandbox_commands.clone();
         services.connection.update(cx, |conn, cx| {
             if let Some(timeout) = command_timeout {
                 conn.set_command_timeout(timeout);
@@ -709,45 +715,6 @@ impl Shell {
             }
             if let Some(source) = link_failure {
                 conn.set_link_failure_source(source, &services, cx);
-            }
-            if let Some(commands) = intent_commands {
-                conn.set_intent_commands(commands);
-            }
-            if let Some(commands) = feedback_commands {
-                conn.set_feedback_commands(commands);
-            }
-            if let Some(commands) = tool_commands {
-                conn.set_tool_commands(commands);
-            }
-            if let Some(commands) = secret_commands {
-                conn.set_secret_commands(commands);
-            }
-            if let Some(commands) = sign_in_commands {
-                conn.set_sign_in_commands(commands);
-            }
-            if let Some(commands) = program_commands {
-                conn.set_program_commands(commands);
-            }
-            if let Some(commands) = monitor_commands {
-                conn.set_monitor_commands(commands);
-            }
-            if let Some(commands) = operation_commands {
-                conn.set_operation_commands(commands);
-            }
-            if let Some(commands) = vocabulary_commands {
-                conn.set_vocabulary_commands(commands);
-            }
-            if let Some(commands) = chat_commands {
-                conn.set_chat_commands(commands);
-            }
-            if let Some(commands) = agent_tool_commands {
-                conn.set_agent_tool_commands(commands);
-            }
-            if let Some(commands) = host_commands {
-                conn.set_host_commands(commands);
-            }
-            if let Some(commands) = sandbox_commands {
-                conn.set_sandbox_commands(commands);
             }
             if let Some(hook) = isolation_chosen {
                 conn.set_isolation_chosen(hook);
@@ -759,39 +726,6 @@ impl Shell {
         state.update(cx, |compat, _| {
             if let Some(timeout) = command_timeout {
                 compat.set_command_timeout(timeout);
-            }
-            if let Some(commands) = intent_compat {
-                compat.set_intent_commands(commands);
-            }
-            if let Some(commands) = feedback_compat {
-                compat.set_feedback_commands(commands);
-            }
-            if let Some(commands) = tool_compat {
-                compat.set_tool_commands(commands);
-            }
-            if let Some(commands) = secret_compat {
-                compat.set_secret_commands(commands);
-            }
-            if let Some(commands) = sign_in_compat {
-                compat.set_sign_in_commands(commands);
-            }
-            if let Some(commands) = program_compat {
-                compat.set_program_commands(commands);
-            }
-            if let Some(commands) = monitor_compat {
-                compat.set_monitor_commands(commands);
-            }
-            if let Some(commands) = operation_compat {
-                compat.set_operation_commands(commands);
-            }
-            if let Some(commands) = vocabulary_compat {
-                compat.set_vocabulary_commands(commands);
-            }
-            if let Some(commands) = host_compat {
-                compat.set_host_commands(commands);
-            }
-            if let Some(commands) = sandbox_compat {
-                compat.set_sandbox_commands(commands);
             }
             if let Some(clock) = clock_compat {
                 compat.set_clock(clock);
@@ -2444,5 +2378,12 @@ impl Render for Shell {
             .when_some(self.overlay(), |this, overlay| {
                 this.child(div().absolute().inset_0().occlude().child(overlay))
             })
+    }
+}
+
+/// Sets `part` in `given`, when there is one.
+fn give<T: 'static>(given: &mut Given, part: Option<T>) {
+    if let Some(part) = part {
+        given.set(part);
     }
 }

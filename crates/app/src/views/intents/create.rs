@@ -38,6 +38,7 @@ use helmsmith_protocol::intent::{CreateIntentRequest, Intent, IntentKind, SeedIn
 
 use super::{Busy, IntentsPane, Paint, Screen};
 use crate::intent_vm::{default_repo, KindChoice, KIND_CHOICES};
+use crate::link::intents::IntentCommandsOf;
 use crate::shell_state::agents::AgentsOf;
 use crate::view_models::{
     repo_choices, RepoChoiceVm, SettingsSection, NEED_REPO_TEXT, NOT_CONNECTED_TEXT,

@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::{Context, Subscription, Task};
 use helmsmith_protocol::hosts::RepoHost;
 
+use crate::link::hosts::HostCommandsOf;
 use crate::link::LinkError;
 use crate::model::{Action, Connection};
 use crate::shell_state::hosts::HostsOf;
