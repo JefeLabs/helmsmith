@@ -6,7 +6,7 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::v_flex;
 use gpui_kit::{
-    div, Context, ElementId, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+    div, AnyView, Context, ElementId, Entity, IntoElement, ParentElement as _, Render, Styled as _,
     Subscription, WeakEntity, Window,
 };
 use helmsmith_protocol::intent::AgentDefaults;
@@ -16,7 +16,6 @@ use super::isolation::IsolationGroup;
 use super::kit::{
     menu_button, menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL,
 };
-use super::operation_caps::OperationCapsGroup;
 use super::radio_group::Paint;
 use super::sandbox::SandboxGroup;
 use crate::limits_vm::{queue_limit_label, QUEUE_LIMIT_CHOICES};
@@ -51,8 +50,31 @@ pub fn queue_limit_item_id(limit: Option<u32>) -> ElementId {
 pub struct DefaultsGroups {
     pub isolation: Entity<IsolationGroup>,
     pub sandbox: Entity<SandboxGroup>,
-    pub caps: Entity<OperationCapsGroup>,
+    /// The operations' caps, a higher feature's group.
+    pub caps: DefaultsGroup,
     pub programs: Entity<AgentProgramsGroup>,
+}
+
+/// A group another feature draws in Agent defaults: its view, and how the section is told
+/// each time the group is, which the group's type would otherwise be needed for.
+pub struct DefaultsGroup {
+    view: AnyView,
+    observe: Box<Observer>,
+}
+
+/// Tells the section each time one group is notified, for as long as the subscription is
+/// kept.
+type Observer = dyn Fn(&mut Context<AgentDefaultsSection>) -> Subscription;
+
+impl DefaultsGroup {
+    /// The group `group`.
+    pub fn new<V: Render>(group: Entity<V>) -> Self {
+        let observed = group.clone();
+        Self {
+            view: group.into(),
+            observe: Box::new(move |cx| cx.observe(&observed, |_, _, cx| cx.notify())),
+        }
+    }
 }
 
 pub struct AgentDefaultsSection {
@@ -75,7 +97,7 @@ impl AgentDefaultsSection {
             cx.observe(&appearance, |_, _, cx| cx.notify()),
             cx.observe(&agents, |_, _, cx| cx.notify()),
             cx.observe(&coordinator, |_, _, cx| cx.notify()),
-            cx.observe(&groups.caps, |_, _, cx| cx.notify()),
+            (groups.caps.observe)(cx),
             cx.observe(&groups.isolation, |_, _, cx| cx.notify()),
             cx.observe(&groups.sandbox, |_, _, cx| cx.notify()),
             cx.observe(&groups.programs, |_, _, cx| cx.notify()),
@@ -142,7 +164,7 @@ impl Render for AgentDefaultsSection {
                 .text_xs()
                 .text_color(paint.muted_foreground()),
             )
-            .child(self.groups.caps.clone())
+            .child(self.groups.caps.view.clone())
             .child(self.groups.isolation.clone())
             .child(self.groups.sandbox.clone())
     }

@@ -102,9 +102,9 @@ use helmsmith_app::views::record_clone::fill_record_pane as fill_record_clone;
 use helmsmith_app::views::record_pane::{RecordPaneReads, RecordPanel};
 use helmsmith_app::views::settings::{
     AgentDefaultsSection, AgentProgramsGroup, AppearanceSection, DefaultsCoordinator,
-    DefaultsGroups, DefaultsReads, IsolationGroup, LimitsSection, OperationCapsGroup,
-    OperationsSection, ProgramsReads, RepositoriesReads, RepositoriesSection, SandboxGroup,
-    SecretsSection, SignInsSection,
+    DefaultsGroup, DefaultsGroups, DefaultsReads, IsolationGroup, LimitsSection,
+    OperationCapsGroup, OperationsSection, ProgramsReads, RepositoriesReads, RepositoriesSection,
+    SandboxGroup, SecretsSection, SignInsSection,
 };
 use helmsmith_app::views::tool_view::{ToolPanel, ToolView, ToolViewEvent};
 use helmsmith_app::{programs_vm, sign_ins_vm};
@@ -752,7 +752,7 @@ fn agent_defaults_entry(
         let groups = DefaultsGroups {
             isolation,
             sandbox,
-            caps,
+            caps: DefaultsGroup::new(caps),
             programs,
         };
         SectionView::new(cx.new(|cx| {

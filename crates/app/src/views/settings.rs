@@ -20,7 +20,7 @@ pub use agent_defaults::{
     queue_limit_item_id, QUEUE_LIMIT_ERROR_ID, QUEUE_LIMIT_HELP, QUEUE_LIMIT_HELP_ID,
     QUEUE_LIMIT_ID, QUEUE_LIMIT_LABEL, QUEUE_LIMIT_LABEL_ID,
 };
-pub use agent_defaults::{AgentDefaultsSection, DefaultsGroups};
+pub use agent_defaults::{AgentDefaultsSection, DefaultsGroup, DefaultsGroups};
 pub use agent_programs::{
     effort_item_id, model_item_id, program_item_id, program_part_id, ProgramPart,
     AGENT_PROGRAMS_GROUP_ID, AGENT_PROGRAMS_ID, AGY_DEFAULT_NOTE_ID, INSTALL_CANCEL_ID,
