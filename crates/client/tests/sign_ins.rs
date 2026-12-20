@@ -68,8 +68,20 @@ fn claude_row(overview: &SignInsOverview) -> &SignIn {
 impl Daemon {
     /// Starts the daemon with `env` added to its environment.
     async fn start(env: &[(&str, &str)]) -> Daemon {
+        Daemon::start_with_secrets(env, None).await
+    }
+
+    /// [`Daemon::start`] with `secrets`, when given, as the home's
+    /// `secrets.toml`.
+    async fn start_with_secrets(env: &[(&str, &str)], secrets: Option<&str>) -> Daemon {
         let home = TestHome::new();
         fs::create_dir_all(home.path()).unwrap_or_else(|e| panic!("could not make the home: {e}"));
+        if let Some(secrets) = secrets {
+            let file = home.path().join("secrets.toml");
+            fs::write(&file, secrets)
+                .unwrap_or_else(|e| panic!("could not write secrets.toml: {e}"));
+            chmod(&file, 0o600);
+        }
         let folder = home.scratch().join("stand-ins");
         fs::create_dir(&folder).unwrap_or_else(|e| panic!("could not make the folder: {e}"));
         chmod(&folder, 0o700);
@@ -309,11 +321,36 @@ async fn the_interval_outlives_a_restart() {
 
 #[tokio::test]
 async fn the_daemon_s_own_check_never_passes_a_smithagents_secret_variable() {
-    let d = Daemon::start(&[("HELMSMITH_SECRET_FIXTURE_WASM__TOKEN", "made-up-5ecret")]).await;
+    // A plugin secret's variable under each of its names. `[agent_env]`
+    // points a variable at each, which the check is given only if the
+    // daemon read it from its own environment (a pointer at a variable that
+    // is not set leaves the check unable to run): the floor under "neither
+    // name reached the check".
+    let d = Daemon::start_with_secrets(
+        &[
+            ("HELMSMITH_SECRET_FIXTURE_WASM__TOKEN", "made-up-new-5ecret"),
+            (
+                "SMITHAGENTS_SECRET_FIXTURE_WASM__TOKEN",
+                "made-up-old-5ecret",
+            ),
+        ],
+        Some(
+            "[agent_env]\n\
+             PLANTED_NEW = { env = \"HELMSMITH_SECRET_FIXTURE_WASM__TOKEN\" }\n\
+             PLANTED_OLD = { env = \"SMITHAGENTS_SECRET_FIXTURE_WASM__TOKEN\" }\n",
+        ),
+    )
+    .await;
     let row = d.check(Some("agents:claude_code")).await;
     assert_eq!(row.sign_ins[0].state, SignInState::SignedIn);
     let names = d.auth_env_names();
     assert!(names.iter().any(|n| n == "HOME"), "{names:?}");
+    for planted in ["PLANTED_NEW", "PLANTED_OLD"] {
+        assert!(
+            names.iter().any(|n| n == planted),
+            "{planted} is not there: its variable was not in the daemon's environment"
+        );
+    }
     assert!(
         !names
             .iter()

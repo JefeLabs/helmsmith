@@ -4554,7 +4554,8 @@ fn home_with_secrets(dir: &Path, name: &str, secrets: &str) -> PathBuf {
 /// fake-claude runs), a `HOME` and a `TMPDIR` of the test's own; the made-up
 /// tokens of two daemons; one variable of each group of Claude Code's
 /// sign-in variables (a provider switch, a credential, the address its
-/// requests go to); a plugin's secret; and fake-claude's settings: a turn
+/// requests go to); a plugin's secret, under its name and its name from
+/// before the rename; and fake-claude's settings: a turn
 /// that says hello, the names of its environment in `<dir>/<name>-names`,
 /// and `CLAUDE_CODE_OAUTH_TOKEN`'s value in `<dir>/<name>-values`.
 #[cfg(unix)]
@@ -4573,6 +4574,10 @@ fn sign_in_env(dir: &Path, name: &str) -> Vec<(&'static str, std::ffi::OsString)
         ("ANTHROPIC_API_KEY", "fake-api-5ecret".into()),
         ("ANTHROPIC_BASE_URL", "https://gateway.invalid".into()),
         ("HELMSMITH_SECRET_A1_WS__TOKEN", "fake-plugin-5ecret".into()),
+        (
+            "SMITHAGENTS_SECRET_A1_WS__TOKEN",
+            "fake-old-plugin-5ecret".into(),
+        ),
         ("FAKE_CLAUDE_FIXTURE", hello_turn().into()),
         (
             "FAKE_CLAUDE_ENV_NAMES_FILE",
@@ -4656,9 +4661,16 @@ async fn each_daemons_agents_run_under_its_own_assigned_sign_in() {
     let sign_ins = [
         ("one", format!("[agent_env]\n{}", token("A1_WS_ONE_TOKEN"))),
         ("two", format!("[agent_env]\n{}", token("A1_WS_TWO_TOKEN"))),
+        // Besides GH_TOKEN, a variable pointing at each name of the plugin
+        // secret: given only if the daemon read it from its own environment
+        // (a pointer at a variable that is not set refuses the turn), the
+        // floor under "neither name reached an agent".
         (
             "three",
-            "[agent_env]\nGH_TOKEN = { env = \"A1_WS_ONE_TOKEN\" }\n".to_owned(),
+            "[agent_env]\nGH_TOKEN = { env = \"A1_WS_ONE_TOKEN\" }\n\
+             PLANTED_NEW = { env = \"HELMSMITH_SECRET_A1_WS__TOKEN\" }\n\
+             PLANTED_OLD = { env = \"SMITHAGENTS_SECRET_A1_WS__TOKEN\" }\n"
+                .to_owned(),
         ),
         (
             "four",
@@ -4713,6 +4725,12 @@ async fn each_daemons_agents_run_under_its_own_assigned_sign_in() {
         names_three.iter().any(|n| n == "GH_TOKEN"),
         "{names_three:?}"
     );
+    for planted in ["PLANTED_NEW", "PLANTED_OLD"] {
+        assert!(
+            names_three.iter().any(|n| n == planted),
+            "{planted} is not there: its variable was not in the daemon's environment"
+        );
+    }
     assert_eq!(
         read("three-values"),
         "",

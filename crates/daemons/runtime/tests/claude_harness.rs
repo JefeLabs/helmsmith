@@ -1345,6 +1345,50 @@ async fn structured_clean_exit_without_output_is_invalid() {
 /// The made-up value the test gives its agent: a leak would show `5ecret`.
 const GIVEN: &str = "given-5ecret";
 
+/// A plugin secret's variable under each of its names, new and old, planted
+/// in this test process's environment, which is the daemon's here.
+const PLANTED: [(&str, &str); 2] = [
+    (
+        "HELMSMITH_SECRET_CLAUDE_HARNESS__TOKEN",
+        "planted-new-5ecret",
+    ),
+    (
+        "SMITHAGENTS_SECRET_CLAUDE_HARNESS__TOKEN",
+        "planted-old-5ecret",
+    ),
+];
+
+/// A variable of this test process's environment, set for one test and
+/// removed when dropped, also when an assertion fails first. Only names the
+/// test makes up and that no other test reads are set: a plugin secret's
+/// variable is stripped from every process the daemon starts, and every
+/// other test leaves such names out of what it compares.
+struct Planted(&'static str);
+
+impl Planted {
+    fn set(name: &'static str, value: &str) -> Planted {
+        std::env::set_var(name, value);
+        Planted(name)
+    }
+}
+
+impl Drop for Planted {
+    fn drop(&mut self) {
+        std::env::remove_var(self.0);
+    }
+}
+
+/// Fails unless each of [`PLANTED`] is in the daemon's environment as a run
+/// starts: the floor under "no plugin secret reached the agent".
+fn assert_planted() {
+    for (name, _) in PLANTED {
+        assert!(
+            std::env::var_os(name).is_some(),
+            "{name} is not in the daemon's environment"
+        );
+    }
+}
+
 /// What fake-claude wrote of its environment into the test's own folder:
 /// the names it found, and the value of the one variable it was asked for.
 /// The daemon here is the test process, so the names are of a developer's
@@ -1359,9 +1403,9 @@ fn assert_given_and_no_plugin_secret(names: &Path, values: &Path, wrapper_own: &
             "{name} is not in the agent's environment"
         );
     }
-    // A second line of defence, against a plugin secret the developer's own
-    // environment holds; the first is the builder's tests (`child_env`'s and
-    // the harness's), which hand it a snapshot holding one.
+    // Each name of a plugin secret's variable was planted in the daemon's
+    // environment ([`PLANTED`]); `child_env`'s tests show the same with
+    // injected snapshots.
     assert!(
         !names
             .iter()
@@ -1386,10 +1430,10 @@ fn assert_names_only(shown: [String; 2]) {
 
 #[tokio::test]
 async fn a_turn_and_a_structured_run_get_the_named_variables_and_no_plugin_secret() {
-    // The daemon's environment is the test process's own here, and no test
-    // changes it (`set_var` races with the other tests): what the builder
-    // drops from it is proved in `child_env`'s tests, with injected
-    // snapshots; here, what `given` adds.
+    // The daemon's environment is the test process's own here: a plugin
+    // secret is planted in it under each of its names, and what `given`
+    // adds is looked for.
+    let _planted = PLANTED.map(|(name, value)| Planted::set(name, value));
     let given = AgentEnv::new(vec![("A1_GIVEN_VAR".into(), Secret::new(GIVEN))]);
     let files = tempfile::tempdir().unwrap();
     let names = files.path().join("names");
@@ -1406,6 +1450,7 @@ async fn a_turn_and_a_structured_run_get_the_named_variables_and_no_plugin_secre
     let mut turn = req(env.dir.path(), None);
     turn.env = given.clone();
     assert_names_only([format!("{turn:?}"), format!("{turn:#?}")]);
+    assert_planted();
     let events = collect_within(&env, turn, PATIENCE).await;
     assert!(
         matches!(events.last(), Some(HarnessEvent::TurnCompleted { .. })),
@@ -1420,6 +1465,7 @@ async fn a_turn_and_a_structured_run_get_the_named_variables_and_no_plugin_secre
     let mut run = sreq(env.dir.path(), "p", PATIENCE);
     run.env = given;
     assert_names_only([format!("{run:?}"), format!("{run:#?}")]);
+    assert_planted();
     env.harness.run_structured(run).await.unwrap();
     assert_given_and_no_plugin_secret(&names, &values, "FAKE_CLAUDE_STRUCTURED_FILE");
 }
