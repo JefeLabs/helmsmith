@@ -613,6 +613,55 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// How many source files the route check must read, at least: the runtime's
+/// and the feature services' together held 173 when it was set.
+const ROUTE_SCAN_FLOOR: usize = 100;
+
+/// Every `.rs` file of each source folder of `roots`, with the name it is
+/// shown by. Each folder must hold one, and together they must hold more
+/// than `floor`: a folder that moved, or a listing that found too little,
+/// fails here instead of leaving the check with nothing to read.
+fn scanned(roots: &[(String, PathBuf)], floor: usize) -> Vec<(PathBuf, String)> {
+    let mut files = Vec::new();
+    for (shown, root) in roots {
+        let mut found = Vec::new();
+        sources(root, &mut found);
+        assert!(!found.is_empty(), "no source file was found under {shown}");
+        for file in found {
+            let name = file
+                .strip_prefix(root)
+                .unwrap_or_else(|e| panic!("{} is outside {shown}: {e}", file.display()))
+                .display()
+                .to_string();
+            files.push((file, format!("{shown}/{name}")));
+        }
+    }
+    assert!(
+        files.len() > floor,
+        "the route check read {} source files, not more than {floor}",
+        files.len()
+    );
+    files
+}
+
+#[test]
+#[should_panic(expected = "no source file was found under empty")]
+fn a_source_folder_with_no_file_fails_the_route_check() {
+    let tmp = TempDir::new().unwrap();
+    scanned(&[("empty".to_owned(), tmp.path().to_path_buf())], 0);
+}
+
+#[test]
+#[should_panic(expected = "the route check read 1 source files, not more than 100")]
+fn fewer_files_than_the_floor_fail_the_route_check() {
+    let tmp = TempDir::new().unwrap();
+    std::fs::write(tmp.path().join("one.rs"), "fn one() {}").unwrap();
+    scanned(
+        &[("one".to_owned(), tmp.path().to_path_buf())],
+        ROUTE_SCAN_FLOOR,
+    );
+}
+
 /// Masked `code` with every module under `#[cfg(test)]` or
 /// `#[cfg(all(test, ...))]` blanked, and the names of those among them that
 /// live in a file of their own (`mod name;`). Any other item under such an
@@ -666,15 +715,7 @@ fn routes_are_added_only_in_routes_before_the_token_s_layer() {
         let root = helmsmith_test_support::repo_root().join(&folder);
         roots.push((folder, root));
     }
-    let mut files = Vec::new();
-    for (shown, root) in &roots {
-        let mut found = Vec::new();
-        sources(root, &mut found);
-        for file in found {
-            let name = file.strip_prefix(root).unwrap().display().to_string();
-            files.push((file, format!("{shown}/{name}")));
-        }
-    }
+    let files = scanned(&roots, ROUTE_SCAN_FLOOR);
     let mut test_files = BTreeSet::new();
     let mut checked = Vec::new();
     for (file, shown) in &files {
