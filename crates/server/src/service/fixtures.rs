@@ -3,12 +3,13 @@
 //! repository on `main`, a store, an event bus, the repository
 //! coordinator, a scripted harness and the limits monitor on a fixed clock.
 //! The coordinator's reads of the agents and the intents are given by the
-//! caller.
+//! caller: the service's own tests give [`agents_only_users`].
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset, Utc};
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role,
@@ -35,7 +36,8 @@ use crate::repositories::rows::repos::repo_folders;
 use crate::secrets::AgentEnvSource;
 use crate::store::agents::AgentRows;
 use crate::store::messages::MessageRows;
-use crate::store::Store;
+use crate::store::working_copies::WorkingCopyRows;
+use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
 
 pub use super::agents::{copy_with_base, own_copy};
@@ -61,6 +63,58 @@ impl ServiceForTests for AgentService {
 
     fn reserved_agents(&self) -> Vec<AgentId> {
         self.inner.reserved().agents.keys().copied().collect()
+    }
+}
+
+/// What a test that panics on a store holding an intent says.
+pub const STORES_INTENTS: &str = "this test stores intents: use the real repository_users";
+
+/// The coordinator's reads for the agent service's own tests: the agents'
+/// and their copies' are the store's own; the intents' are answered as the
+/// store answers them while it holds no intent (none, and no open Feedback
+/// intent). A read of the intents while the store holds one panics with
+/// [`STORES_INTENTS`], so a test that stores an intent never gets a wrong
+/// answer from it.
+pub fn agents_only_users(store: &Store) -> Arc<dyn RepositoryUsers> {
+    Arc::new(AgentsOnlyUsers(store.clone()))
+}
+
+/// The store, read as [`agents_only_users`] says.
+struct AgentsOnlyUsers(Store);
+
+impl AgentsOnlyUsers {
+    /// Panics with [`STORES_INTENTS`] when the store holds an intent.
+    async fn holds_no_intent(&self) -> Result<(), StoreError> {
+        let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM intents")
+            .fetch_one(self.0.reader())
+            .await?;
+        assert!(stored == 0, "{STORES_INTENTS}");
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl RepositoryUsers for AgentsOnlyUsers {
+    async fn get_agent(&self, id: AgentId) -> Result<Option<Agent>, StoreError> {
+        AgentRows::get_agent(&self.0, id).await
+    }
+
+    async fn list_agents(&self, include_closed: bool) -> Result<Vec<Agent>, StoreError> {
+        AgentRows::list_agents(&self.0, include_closed).await
+    }
+
+    async fn get_intent(&self, _id: IntentId) -> Result<Option<Intent>, StoreError> {
+        self.holds_no_intent().await?;
+        Ok(None)
+    }
+
+    async fn repo_in_use(&self, repo_id: RepoId) -> Result<bool, StoreError> {
+        WorkingCopyRows::repo_in_use(&self.0, repo_id).await
+    }
+
+    async fn has_open_feedback_intent_in_repo(&self, _repo_id: RepoId) -> Result<bool, StoreError> {
+        self.holds_no_intent().await?;
+        Ok(false)
     }
 }
 

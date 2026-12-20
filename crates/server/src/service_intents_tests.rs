@@ -3,6 +3,7 @@
 //! intents read. They run over the agent service's own test world, whose
 //! coordinator reads the store's agents and intents.
 
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -45,6 +46,44 @@ async fn insert_intent(store: &Store, intent: &Intent) {
         at: intent.created_at,
     };
     store.insert_intent(intent, &first).await.unwrap();
+}
+
+/// The agents-only reads the service's own tests use answer for intents only
+/// while the store holds none: once it holds one, a read of the intents
+/// panics instead of answering as if there were none.
+#[tokio::test]
+async fn the_agents_only_reads_refuse_a_store_that_holds_an_intent() {
+    let fx = fixture_with(
+        FakeHarness::scripted(vec![]),
+        NEVER_QUIET,
+        agents_only_users,
+    )
+    .await;
+    let intent = intent_in(fx.repo.id, "stored", IntentState::Queued, true);
+    let users = fx.repo_coord.users();
+    assert_eq!(users.get_intent(intent.id).await.unwrap(), None);
+    assert!(!users
+        .has_open_feedback_intent_in_repo(fx.repo.id)
+        .await
+        .unwrap());
+    insert_intent(&fx.store, &intent).await;
+    let reads = [
+        AssertUnwindSafe(users.get_intent(intent.id).map(|_| ()))
+            .catch_unwind()
+            .await,
+        AssertUnwindSafe(
+            users
+                .has_open_feedback_intent_in_repo(fx.repo.id)
+                .map(|_| ()),
+        )
+        .catch_unwind()
+        .await,
+    ];
+    for read in reads {
+        let panicked = read.err();
+        let said = panicked.as_ref().and_then(|p| p.downcast_ref::<String>());
+        assert_eq!(said.map(String::as_str), Some(STORES_INTENTS));
+    }
 }
 
 #[tokio::test]

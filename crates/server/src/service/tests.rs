@@ -29,16 +29,16 @@ use crate::secrets::AgentEnvSource;
 use crate::store::agents::{
     refuse_new_agents, set_setting_forgetting_sessions, write_agent_unreadable, AgentRows,
 };
-use crate::store::intents::repository_users;
 use crate::store::messages::MessageRows;
 use crate::store::working_copies::WorkingCopyRows;
 use crate::test_log::Log;
 
 mod parts;
 
-/// The world over `harness`, its agents going quiet after `quiet_after`.
+/// The world over `harness`, its agents going quiet after `quiet_after`,
+/// its coordinator reading the agents only: no test here stores an intent.
 async fn fixture_with(harness: FakeHarness, quiet_after: Duration) -> Fx {
-    fixtures::fixture_with(harness, quiet_after, repository_users).await
+    fixtures::fixture_with(harness, quiet_after, agents_only_users).await
 }
 
 async fn fixture(turns: Vec<Vec<HarnessEvent>>) -> Fx {
