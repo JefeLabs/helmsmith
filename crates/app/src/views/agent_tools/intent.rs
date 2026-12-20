@@ -44,7 +44,7 @@ impl IntentToolPanel {
         if active_tool_light(AgentTool::Intent, &self.services, cx) != ToolLight::Bright {
             return None;
         }
-        active_agent_of(self.services.agents().read(cx))?.intent_id
+        active_agent_of(self.services.tabs.read(cx), self.services.agents().read(cx))?.intent_id
     }
 }
 

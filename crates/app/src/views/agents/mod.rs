@@ -426,6 +426,10 @@ impl AgentsPane {
             cx.observe_in(&services.agents(), window, |this, _, window, cx| {
                 this.on_agents_changed(window, cx);
             }),
+            // The rows show the selection and the open tabs.
+            cx.observe_in(&services.tabs, window, |this, _, window, cx| {
+                this.on_agents_changed(window, cx);
+            }),
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.chrome, |_, _, cx| cx.notify()),
             // The dots are drawn in the shown runtime's shape, and the
@@ -602,7 +606,7 @@ impl AgentsPane {
                 .into_iter()
                 .map(|agent| agent.id)
                 .collect();
-            (ids, agents_state.selected())
+            (ids, self.services.tabs.read(cx).selected())
         };
         let Some(last) = ids.len().checked_sub(1) else {
             return;
@@ -722,8 +726,8 @@ impl AgentsPane {
         );
         agent_rows_with(
             agents.agents(),
-            agents.selected(),
-            agents.tabs(),
+            services.tabs.read(cx).selected(),
+            services.tabs.read(cx).tabs(),
             |id| self.reads.intent(id, cx).map(|i| i.content.title.clone()),
             &programs,
             meta.shown_shape(),

@@ -2851,3 +2851,19 @@ fn the_intent_panel_follows_the_active_agent(cx: &mut TestAppContext) {
     assert_eq!(w.intent_texts(cx, &["Fix login"]), ["Fix login"]);
     assert_eq!(w.text_of(cx, AGENT_INTENT_SENTENCE_ID), None);
 }
+
+#[gpui_kit::test]
+fn the_reading_panels_follow_the_shell_s_tabs(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let (files, changed) = told_when(&w, cx, |services| services.tabs.clone());
+    assert!(files > 0, "Files was not told");
+    assert!(changed > 0, "Changed files was not told");
+}
+
+#[gpui_kit::test]
+fn the_intent_panel_follows_the_shell_s_tabs(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let tabs = w.services(cx).tabs;
+    let told = w.intent_panel_told(cx, |cx| tabs.update(cx, |_, cx| cx.notify()));
+    assert!(told > 0, "the Intent panel was not told");
+}

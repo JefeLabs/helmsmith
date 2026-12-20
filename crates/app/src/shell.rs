@@ -103,7 +103,7 @@ use crate::settings::AppSettingsStore;
 use crate::shell_state::Given;
 use crate::shell_state::{
     ChromeEvent, Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource, PluginsEvent,
-    RightView, ShellDispatcher, ShellServices, ShellState, WorkspaceAgentsEvent,
+    RightView, ShellDispatcher, ShellServices, ShellState, TabsEvent,
 };
 use crate::tabs::{PlaceholderHost, DEFAULT_PAGE_ORIGIN};
 use crate::theme_adapter::{region_paint, OsAppearance, Region, SystemAppearanceSource};
@@ -740,14 +740,14 @@ impl Shell {
             chrome.set_bottom_layout(bottom, cx);
         });
         let theme_state = services.appearance.read(cx).theme_state().clone();
-        services.agents_state.update(cx, |agents, cx| {
-            agents.set_tab_host(
+        services.tabs.update(cx, |tabs, cx| {
+            tabs.set_tab_host(
                 tab_host,
                 page_origin.unwrap_or_else(|| DEFAULT_PAGE_ORIGIN.to_owned()),
                 theme_state,
                 cx,
             );
-            agents.attach_tab_host(&*window, cx);
+            tabs.attach_tab_host(&*window, cx);
         });
 
         let appearance = services.appearance.clone();
@@ -887,6 +887,8 @@ impl Shell {
             follow_os,
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.agents_state, |_, _, cx| cx.notify()),
+            // The rail's agent tools follow the active agent.
+            cx.observe(&services.tabs, |_, _, cx| cx.notify()),
             // The Intent tool on the rail follows the intents list.
             cx.observe(&services.intents_state, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
@@ -940,14 +942,11 @@ impl Shell {
                 },
             ),
             cx.subscribe_in(
-                &services.agents_state,
+                &services.tabs,
                 window,
-                |_, _, event: &WorkspaceAgentsEvent, window, cx| match event {
-                    WorkspaceAgentsEvent::TabOpenFailed(text) => {
+                |_, _, event: &TabsEvent, window, cx| match event {
+                    TabsEvent::TabOpenFailed(text) => {
                         notify_tab_failure(text.clone(), window, cx);
-                    }
-                    _ => {
-                        // A stored message is the chats domain's.
                     }
                 },
             ),
@@ -1280,8 +1279,8 @@ impl Shell {
     /// first).
     fn shut_down_tabs(&self, cx: &mut App) {
         self.services
-            .agents_state
-            .update(cx, |agents, _| agents.shut_down_tabs());
+            .tabs
+            .update(cx, |tabs, _| tabs.shut_down_tabs());
     }
 
     pub fn dock(&self) -> &Entity<DockArea> {
@@ -1830,7 +1829,7 @@ impl Shell {
     }
 
     fn on_close_active_tab(&mut self, _: &CloseActiveTab, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(active) = self.services.agents_state.read(cx).active_agent() else {
+        let Some(active) = self.services.tabs.read(cx).active_agent() else {
             return;
         };
         tracing::debug!(source = "shortcut", agent = %active, "close tab");
@@ -1852,13 +1851,13 @@ impl Shell {
     fn cycle_tab(&mut self, forward: bool, cx: &mut Context<Self>) {
         let next = {
             let drawn = self.center.read(cx).tab_order(cx);
-            let agents = self.services.agents_state.read(cx);
+            let open = self.services.tabs.read(cx);
             let tabs = if drawn.is_empty() {
-                agents.tabs()
+                open.tabs()
             } else {
                 drawn.as_slice()
             };
-            let at = agents
+            let at = open
                 .active_agent()
                 .and_then(|active| tabs.iter().position(|tab| *tab == active));
             match (tabs.len(), at) {
@@ -2221,7 +2220,7 @@ impl Render for Shell {
                 chrome.update_state().clone(),
             )
         };
-        let has_active_tab = self.services.agents_state.read(cx).active_agent().is_some();
+        let has_active_tab = self.services.tabs.read(cx).active_agent().is_some();
         let annotating = self.overlay.is_some();
         let left_width = self.fitted_left_width(left_layout, window, cx);
         let native = self.services.appearance.read(cx).shared_native_theme();

@@ -24,7 +24,7 @@ use helmsmith_theme::native::NativeTheme;
 use crate::agent_tools_vm::{tool_light, AgentTool, Seen, ToolLight, ToolSubject, REFRESH};
 use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::intents::IntentsOf;
-use crate::shell_state::{RightView, ShellServices, WorkspaceAgentsState};
+use crate::shell_state::{RightView, ShellServices, TabsState, WorkspaceAgentsState};
 use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
 use crate::views::pane_heading;
 use crate::views::rail::RailEntry;
@@ -138,7 +138,7 @@ pub const CHANGED_FILES_COPY_NOTE_ID: &str = "changed-files-copy-note";
 /// intent, read from the state, then the tool's own rule.
 pub fn active_tool_light(tool: AgentTool, services: &ShellServices, cx: &App) -> ToolLight {
     let agents = services.agents().read(cx);
-    let Some(agent) = active_agent_of(agents) else {
+    let Some(agent) = active_agent_of(services.tabs.read(cx), agents) else {
         return tool_light(tool, None);
     };
     let repo = agents.repos().iter().find(|repo| repo.id == agent.repo_id);
@@ -155,11 +155,14 @@ pub fn active_tool_light(tool: AgentTool, services: &ShellServices, cx: &App) ->
     )
 }
 
-/// The active agent ([`WorkspaceAgentsState::active_agent`]) as the app holds it: `None`
+/// The active agent ([`TabsState::active_agent`]) as the agents' state holds it: `None`
 /// with no tab open or when that agent is gone. The rail's agent tools and their panels ask
 /// it and nothing else.
-pub fn active_agent_of(agents: &WorkspaceAgentsState) -> Option<&Agent> {
-    agents.agent(agents.active_agent()?)
+pub fn active_agent_of<'a>(
+    tabs: &TabsState,
+    agents: &'a WorkspaceAgentsState,
+) -> Option<&'a Agent> {
+    agents.agent(tabs.active_agent()?)
 }
 
 /// `agent`'s colour, as its tabs and its row's bar draw it; `None` without a native theme.
@@ -186,6 +189,7 @@ pub(crate) fn redraw_on<V: 'static>(
 ) -> Vec<Subscription> {
     vec![
         cx.observe(&services.agents(), |_, _, cx| cx.notify()),
+        cx.observe(&services.tabs, |_, _, cx| cx.notify()),
         cx.observe(&services.chrome, |_, _, cx| cx.notify()),
         cx.observe(&services.intents(), |_, _, cx| cx.notify()),
         cx.observe(&services.appearance, |_, _, cx| cx.notify()),
@@ -209,6 +213,7 @@ pub(crate) fn follow_on<V: Follows>(
 ) -> Vec<Subscription> {
     vec![
         cx.observe(&services.agents(), |this, _, cx| this.follow(cx)),
+        cx.observe(&services.tabs, |this, _, cx| this.follow(cx)),
         cx.observe(&services.chrome, |this, _, cx| this.follow(cx)),
         cx.observe(&services.intents(), |this, _, cx| this.follow(cx)),
         cx.observe(&services.connection, |this, _, cx| this.follow(cx)),
@@ -222,7 +227,7 @@ pub(crate) fn follow_on<V: Follows>(
 /// such a panel reads the light and the active agent.
 pub(crate) fn seen(tool: AgentTool, services: &ShellServices, cx: &App) -> Seen {
     let agents = services.agents().read(cx);
-    let agent = active_agent_of(agents).map(|agent| agent.id);
+    let agent = active_agent_of(services.tabs.read(cx), agents).map(|agent| agent.id);
     Seen {
         shown: tool_shown(tool, services, cx),
         applies: active_tool_light(tool, services, cx) == ToolLight::Bright,
@@ -310,7 +315,7 @@ pub(crate) fn panel(
     let (surface, foreground) = region_paint(native, Region::RightPane, cx);
     let muted = region_token_paint(native, Region::RightPane, "muted-foreground", cx);
     let light = active_tool_light(tool, services, cx);
-    let agent = active_agent_of(services.agents().read(cx));
+    let agent = active_agent_of(services.tabs.read(cx), services.agents().read(cx));
     let header = agent.map(|agent| {
         let colour = agent_colour(agent, native);
         h_flex()

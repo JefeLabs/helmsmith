@@ -589,8 +589,8 @@ fn register_panes(registry: &mut Registry, services: &ShellServices) {
     register_tools(registry, services);
     let s = services.clone();
     registry.on_agent_tool_buttons(Box::new(move |native, cx| {
-        let accent =
-            active_agent_of(s.agents().read(cx)).and_then(|agent| agent_colour(agent, native));
+        let accent = active_agent_of(s.tabs.read(cx), s.agents().read(cx))
+            .and_then(|agent| agent_colour(agent, native));
         AgentTool::ALL
             .into_iter()
             .map(|tool| AgentToolButton {

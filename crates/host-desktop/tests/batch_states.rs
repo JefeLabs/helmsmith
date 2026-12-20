@@ -303,27 +303,27 @@ fn told_by(
     told
 }
 
-/// A batch that changes only the tabs and the selection tells the agents'
-/// state, which decides them today, the shell's tabs, which hold a copy,
-/// and the facade; a tab opened or closed also tells the chats, which
-/// follow the tabs (a tab's session opens and closes with it).
+/// A batch that changes only the tabs and the selection tells the shell's
+/// tabs, which hold them, and the facade, not the agents' state; a tab
+/// opened or closed also tells the chats, which follow the tabs (a tab's
+/// session opens and closes with it).
 #[gpui_kit::test]
-fn a_batch_of_the_tabs_alone_tells_the_agents_state(cx: &mut TestAppContext) {
+fn a_batch_of_the_tabs_alone_tells_the_shell_s_tabs(cx: &mut TestAppContext) {
     let (ada, bea) = (agent("Ada"), agent("Bea"));
     let state = open(cx, &[&ada, &bea], true);
     assert_eq!(
         told_by(cx, &state, vec![Action::SelectAgent(ada.id)]),
-        ["agents", "facade", "tabs"],
+        ["facade", "tabs"],
         "a selection"
     );
     assert_eq!(
         told_by(cx, &state, vec![Action::OpenTab(bea.id)]),
-        ["agents", "chats", "facade", "tabs"],
+        ["chats", "facade", "tabs"],
         "a tab opened"
     );
     assert_eq!(
         told_by(cx, &state, vec![Action::CloseTab(bea.id)]),
-        ["agents", "chats", "facade", "tabs"],
+        ["chats", "facade", "tabs"],
         "a tab closed"
     );
 }
@@ -346,8 +346,8 @@ fn a_batch_of_the_agents_alone_tells_the_agents_state(cx: &mut TestAppContext) {
 }
 
 /// An open of the tab already active changes nothing the tabs hold, but is
-/// told as a change, as today: the agents' state, which decides the tabs,
-/// and the facade (the shell's tabs hold a copy that did not change).
+/// told as a change, as before the tabs were the shell's: the shell's tabs
+/// and the facade.
 #[gpui_kit::test]
 fn an_open_of_the_active_tab_is_told_as_a_change(cx: &mut TestAppContext) {
     let ada = agent("Ada");
@@ -356,7 +356,7 @@ fn an_open_of_the_active_tab_is_told_as_a_change(cx: &mut TestAppContext) {
     batch(cx, &s, vec![Action::OpenTab(ada.id)]);
     assert_eq!(
         told_by(cx, &state, vec![Action::OpenTab(ada.id)]),
-        ["agents", "facade"],
+        ["facade", "tabs"],
         "the active tab opened again"
     );
 }

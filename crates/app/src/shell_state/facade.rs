@@ -159,7 +159,15 @@ impl ShellState {
         let chrome =
             cx.new(|_| ChromeState::new(left_pane, app_state_holder.clone(), hooks.clone()));
         let command_host = cx.new(|_| ShellCommandHost::new());
-        let tabs = cx.new(|_| TabsState::new(app_state_holder.clone()));
+        let tabs = cx
+            .new(|_| TabsState::new(theme_state.clone(), app_state_holder.clone(), hooks.clone()));
+        tabs.update(cx, |tabs, _| {
+            tabs.wire(connection.downgrade(), chrome.downgrade(), compat.clone());
+            tabs.seed_from_model(&model);
+        });
+        appearance_entity.update(cx, |appearance, _| {
+            appearance.wire(chrome.downgrade(), tabs.downgrade(), compat.clone());
+        });
         chrome.update(cx, |c, _| {
             c.wire(connection.downgrade(), compat.clone());
         });
@@ -173,10 +181,8 @@ impl ShellState {
                 connection: connection.clone(),
                 chrome: chrome.clone(),
                 tabs: tabs.clone(),
-                appearance: appearance_entity.clone(),
                 app_state: app_state_holder.clone(),
                 hooks: hooks.clone(),
-                theme_state: theme_state.clone(),
                 compat: compat.clone(),
                 parts: parts.clone(),
             },
@@ -597,14 +603,7 @@ impl ShellState {
         let _guard = FacadeGuard::enter(&self.services.hooks);
         let copies = actions.clone();
         let any_changed = ShellDispatcher::dispatch_all(&self.services, actions, None, cx);
-        let tab_ids: HashMap<AgentId, TabId> = {
-            let agents = self.services.agents_state.read(cx);
-            agents
-                .tabs()
-                .iter()
-                .filter_map(|id| agents.tab_id(*id).map(|t| (*id, t)))
-                .collect()
-        };
+        let tab_ids: HashMap<AgentId, TabId> = self.services.tabs.read(cx).tab_ids_snapshot();
         let conn = self.services.connection.read(cx);
         let link_error = conn.link_error().cloned();
         let polling = conn.is_polling_link_error();
@@ -616,8 +615,8 @@ impl ShellState {
         }
         for extra in self
             .services
-            .agents_state
-            .update(cx, |a, _| a.take_compat_actions())
+            .tabs
+            .update(cx, |tabs, _| tabs.take_compat_actions())
         {
             self.model.apply(extra);
         }
@@ -659,8 +658,8 @@ impl ShellState {
     ) {
         let _guard = FacadeGuard::enter(&self.services.hooks);
         let theme_state = self.theme_state.clone();
-        self.services.agents_state.update(cx, |agents, cx| {
-            agents.set_tab_host(host, page_origin, theme_state, cx);
+        self.services.tabs.update(cx, |tabs, cx| {
+            tabs.set_tab_host(host, page_origin, theme_state, cx);
         });
         self.status = self.services.chrome.read(cx).status().cloned();
     }
@@ -668,13 +667,13 @@ impl ShellState {
     pub(crate) fn attach_tab_host(&mut self, window: &dyn HasWindowHandle, cx: &mut Context<Self>) {
         let _guard = FacadeGuard::enter(&self.services.hooks);
         self.services
-            .agents_state
-            .update(cx, |agents, cx| agents.attach_tab_host(window, cx));
+            .tabs
+            .update(cx, |tabs, cx| tabs.attach_tab_host(window, cx));
         self.status = self.services.chrome.read(cx).status().cloned();
     }
 
     pub(crate) fn shut_down_tabs(&mut self) {
-        // Callers with `cx` use `services.agents.update(cx, |a, _| a.shut_down_tabs())`.
+        // Callers with `cx` use `services.tabs.update(cx, |t, _| t.shut_down_tabs())`.
     }
 
     pub(crate) fn stop_link(&mut self) {
@@ -853,8 +852,8 @@ impl ShellState {
         listener: impl Fn(PixelRect, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.services.agents_state.update(cx, |agents, cx| {
-            agents.set_center_bounds_listener(listener, cx);
+        self.services.tabs.update(cx, |tabs, cx| {
+            tabs.set_center_bounds_listener(listener, cx);
         });
     }
 

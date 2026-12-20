@@ -27,7 +27,6 @@ pub mod secrets;
 pub mod sign_ins;
 pub mod tabs;
 
-pub(crate) use agents::report_agents_center_bounds;
 pub use agents::{WorkspaceAgentsEvent, WorkspaceAgentsState};
 pub use chats::{ChatNotice, ChatsEvent, ChatsState};
 pub use domains::{
@@ -41,7 +40,8 @@ pub use parts::{FeatureParts, Given};
 pub use plugins::{PluginsEvent, PluginsState};
 pub use secrets::SecretsState;
 pub use sign_ins::SignInsState;
-pub use tabs::TabsState;
+pub(crate) use tabs::report_center_bounds;
+pub use tabs::{TabAgents, TabsEvent, TabsState};
 
 /// How long the views wait for the daemon to answer a command (create or
 /// close an agent) before they give up on it and say so.
@@ -85,17 +85,16 @@ pub struct SelectedRecord {
 }
 
 /// What a feature makes its state with, as the shell's state is made: the
-/// shell's own states it wires to, the model it starts from, and the parts
-/// store it provides its state in.
+/// shell's own states it wires to (the connection, the chrome, the tabs),
+/// the model it starts from, the app-state holder, the shared hooks, the
+/// facade, and the parts store it provides its state in.
 pub struct StateParts<'a> {
     pub(crate) model: &'a crate::model::ShellModel,
     pub(crate) connection: gpui_kit::Entity<ConnectionState>,
     pub(crate) chrome: gpui_kit::Entity<ChromeState>,
     pub(crate) tabs: gpui_kit::Entity<TabsState>,
-    pub(crate) appearance: gpui_kit::Entity<AppearanceState>,
     pub(crate) app_state: Rc<std::cell::RefCell<domains::AppStateHolder>>,
     pub(crate) hooks: Rc<domains::SharedHooks>,
-    pub(crate) theme_state: helmsmith_theme::state::ThemeState,
     pub(crate) compat: gpui_kit::WeakEntity<ShellState>,
     pub(crate) parts: Rc<FeatureParts>,
 }

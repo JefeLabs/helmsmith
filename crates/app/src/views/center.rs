@@ -18,7 +18,7 @@ use helmsmith_protocol::ids::AgentId;
 
 use crate::registry::{CenterTabsFactory, TabKindInfo};
 use crate::shell_state::{
-    report_agents_center_bounds, ConnectionEvent, ShellServices, WorkspaceAgentsEvent,
+    report_center_bounds, ConnectionEvent, ShellServices, WorkspaceAgentsEvent,
 };
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::view_models::{center_rect, OPEN_CHAT_FAILED};
@@ -99,6 +99,10 @@ impl CenterPanel {
                 this.tabs.follow(window, cx);
                 cx.notify();
             }),
+            cx.observe_in(&services.tabs, window, |this, _, window, cx| {
+                this.tabs.follow(window, cx);
+                cx.notify();
+            }),
             // The saved arrangement comes back after the first snapshot, once connected.
             cx.subscribe_in(
                 &services.agents_state,
@@ -164,7 +168,7 @@ impl CenterPanel {
     /// The tabs' area's place with no tab open: the agents toggle where a strip would be and
     /// the hint under it. Its bounds are reported on every prepaint that lays it out.
     fn empty_center(&self, cx: &App) -> impl IntoElement {
-        let agents = self.services.agents_state.downgrade();
+        let tabs = self.services.tabs.downgrade();
         let native = self.services.appearance.read(cx).native_theme();
         let muted = region_token_paint(native, Region::Center, "muted-foreground", cx);
         v_flex()
@@ -174,7 +178,7 @@ impl CenterPanel {
             .min_h_0()
             .w_full()
             .on_prepaint(move |bounds, window, cx| {
-                report_agents_center_bounds(&agents, center_bounds_rect(bounds, window), cx);
+                report_center_bounds(&tabs, center_bounds_rect(bounds, window), cx);
             })
             .child(empty_strip(
                 &self.services,

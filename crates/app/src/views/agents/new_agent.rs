@@ -199,7 +199,7 @@ impl AgentsPane {
                 ),
             )
         };
-        let selected_before = self.services.agents().read(cx).selected();
+        let selected_before = self.services.tabs.read(cx).selected();
         let Some(create) = create else {
             notify_unreachable("Could not create the agent", NOT_CONNECTED_TEXT, window, cx);
             return;
@@ -269,7 +269,7 @@ impl AgentsPane {
             if !agents_state.has_agent(awaited.id) {
                 return;
             }
-            agents_state.selected() == awaited.selected_before
+            self.services.tabs.read(cx).selected() == awaited.selected_before
         };
         self.awaiting = None;
         if untouched {

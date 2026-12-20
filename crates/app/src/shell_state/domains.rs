@@ -745,7 +745,7 @@ pub struct AppearanceState {
     native_theme: Option<Rc<NativeTheme>>,
     hooks: Rc<SharedHooks>,
     chrome: WeakEntity<ChromeState>,
-    agents: WeakEntity<WorkspaceAgentsState>,
+    tabs: WeakEntity<TabsState>,
     compat: Option<WeakEntity<ShellState>>,
 }
 
@@ -768,7 +768,7 @@ impl AppearanceState {
             native_theme,
             hooks,
             chrome: WeakEntity::new_invalid(),
-            agents: WeakEntity::new_invalid(),
+            tabs: WeakEntity::new_invalid(),
             compat: None,
         }
     }
@@ -776,11 +776,11 @@ impl AppearanceState {
     pub(crate) fn wire(
         &mut self,
         chrome: WeakEntity<ChromeState>,
-        agents: WeakEntity<WorkspaceAgentsState>,
+        tabs: WeakEntity<TabsState>,
         compat: WeakEntity<ShellState>,
     ) {
         self.chrome = chrome;
-        self.agents = agents;
+        self.tabs = tabs;
         self.compat = Some(compat);
     }
 
@@ -899,8 +899,8 @@ impl AppearanceState {
             self.native_theme = Some(Rc::new(native));
         }
         self.theme_state = state.clone();
-        let _ = self.agents.update(cx, |agents, _| {
-            agents.tabs.set_theme(state);
+        let _ = self.tabs.update(cx, |tabs, _| {
+            tabs.tabs.set_theme(state);
         });
         self.theme_changed(cx);
     }
@@ -1634,6 +1634,7 @@ impl ShellDispatcher {
         let mut conn_changed = false;
         let mut became_connected = false;
         let mut routed_changed = false;
+        let mut tabs_changed = false;
         let hooks = services.event_routes.hooks();
         let mut added_statuses: Vec<String> = Vec::new();
         let compat_actions = compat.is_some().then(|| actions.clone());
@@ -1705,6 +1706,14 @@ impl ShellDispatcher {
                 // Every feature routed today keeps its model in the plugins
                 // domain, which is told once for the lot, as its batch hook
                 // settles.
+                Action::SelectAgent(_)
+                | Action::OpenTab(_)
+                | Action::CloseTab(_)
+                | Action::RevertOpen { .. } => {
+                    tabs_changed |= services
+                        .tabs
+                        .update(cx, |tabs, cx| tabs.apply_action(action, cx));
+                }
                 Action::Feature(action) => {
                     routed_changed |= services.feature_routes.route(action, cx);
                 }
@@ -1723,8 +1732,8 @@ impl ShellDispatcher {
 
         if became_connected {
             services
-                .agents_state
-                .update(cx, |a, cx| a.refresh_tab_connections(cx));
+                .tabs
+                .update(cx, |tabs, cx| tabs.refresh_tab_connections(cx));
             if !was_connected {
                 services.chrome.update(cx, |chrome, cx| {
                     chrome.clear_offline_error(cx);
@@ -1751,6 +1760,13 @@ impl ShellDispatcher {
 
         if conn_changed || link_changed {
             services.connection.update(cx, |_, cx| cx.notify());
+        }
+        // The tabs are the shell's own: told right after the connection,
+        // before the features' states, when a tab action or what the agents
+        // told them changed them.
+        tabs_changed |= services.tabs.update(cx, |tabs, _| tabs.take_changed());
+        if tabs_changed {
+            services.tabs.update(cx, |_, cx| cx.notify());
         }
         // A state the other actions changed is told in its subscriber's place,
         // so each is told once, in the order the features registered:
@@ -1780,16 +1796,17 @@ impl ShellDispatcher {
             || link_changed
             || events_changed
             || taken_changed.contains(&true)
+            || tabs_changed
             || routed_changed
             || settled.iter().any(|settled| settled.changed);
         if !services.hooks.in_facade() {
             if let (Some(compat), Some(mut compat_actions)) = (compat, compat_actions) {
                 compat_actions.extend(
                     services
-                        .agents_state
-                        .update(cx, |a, _| a.take_compat_actions()),
+                        .tabs
+                        .update(cx, |tabs, _| tabs.take_compat_actions()),
                 );
-                let tab_ids = services.agents_state.read(cx).tab_ids_snapshot();
+                let tab_ids = services.tabs.read(cx).tab_ids_snapshot();
                 let link_error = services.connection.read(cx).link_error.clone();
                 let polling = services.connection.read(cx).error_watch.is_some();
                 let _ = compat.update(cx, |s, cx| {

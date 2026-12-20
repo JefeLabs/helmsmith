@@ -1122,9 +1122,9 @@ fn a_close_after_a_move_shows_the_tab_before_in_its_group(cx: &mut TestAppContex
 }
 
 /// A reconnect to a new daemon re-opens the tabs with new ids, and the
-/// banner it shows and takes away moves the center: the agents' state is
-/// told of none of it. Its watchers that follow the tabs do not run on a
-/// reconnect or a resize.
+/// banner it shows and takes away moves the center: neither the agents'
+/// state nor the shell's tabs are told of it, so the watchers that follow
+/// the tabs do not run on a reconnect or a resize.
 #[gpui_kit::test]
 fn a_reconnect_and_a_resize_tell_the_agents_state_nothing(cx: &mut TestAppContext) {
     let mercury = agent("Mercury");
@@ -1136,6 +1136,14 @@ fn a_reconnect_and_a_resize_tell_the_agents_state_nothing(cx: &mut TestAppContex
     let _told = {
         let told = told.clone();
         cx.update(|cx| cx.observe(&agents, move |_, _| told.set(told.get() + 1)))
+    };
+    let tabs = h
+        .shell
+        .read_with(cx, |shell, _| shell.services().tabs.clone());
+    let tabs_told = Rc::new(std::cell::Cell::new(0_u32));
+    let _tabs_told = {
+        let told = tabs_told.clone();
+        cx.update(|cx| cx.observe(&tabs, move |_, _| told.set(told.get() + 1)))
     };
 
     h.set_conn(None);
@@ -1151,4 +1159,5 @@ fn a_reconnect_and_a_resize_tell_the_agents_state_nothing(cx: &mut TestAppContex
     );
     assert_ne!(lost_rect, old_rect, "the banner moved the center");
     assert_eq!(told.get(), 0, "the agents' state was told");
+    assert_eq!(tabs_told.get(), 0, "the shell's tabs were told");
 }

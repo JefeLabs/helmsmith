@@ -187,6 +187,8 @@ impl AgentBar {
                     .retain(|id, _| agents.read(cx).agent(*id).is_some());
                 this.retry_records(cx);
             }),
+            // The bar shows the active agent's records.
+            cx.observe(&services.tabs, |this, _, cx| this.retry_records(cx)),
             // A snapshot may hold turns that ended while the link was away.
             cx.subscribe(
                 &services.agents(),
@@ -274,7 +276,10 @@ impl AgentBar {
         if self.record_read.is_busy() || !connected {
             return;
         }
-        let next = agents
+        let next = self
+            .services
+            .tabs
+            .read(cx)
             .active_agent()
             .into_iter()
             .chain(self.shown.iter().copied())

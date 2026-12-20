@@ -41,6 +41,7 @@ use helmsmith_protocol::ids::AgentId;
 
 use super::agents::{WorkspaceAgentsEvent, WorkspaceAgentsState};
 use super::domains::{ConnectionEvent, ConnectionState};
+use super::tabs::TabsState;
 use super::{ShellServices, StateParts};
 use crate::chat_vm::{
     given_back, opening_mode, send_allowed, Settled, Transcript, GO_AHEAD_TEXT, LOST, NO_ANSWER,
@@ -60,6 +61,7 @@ const TAIL_KEEP: usize = 1000;
 pub struct ChatsState {
     connection: WeakEntity<ConnectionState>,
     agents: WeakEntity<WorkspaceAgentsState>,
+    tabs: WeakEntity<TabsState>,
     sessions: HashMap<AgentId, Session>,
     drafts: HashMap<AgentId, String>,
     /// The mode the person chose in each agent's composer.
@@ -415,6 +417,7 @@ impl ChatsState {
     pub(crate) fn new(
         connection: &Entity<ConnectionState>,
         agents: &Entity<WorkspaceAgentsState>,
+        tabs: &Entity<TabsState>,
         cx: &mut Context<Self>,
     ) -> Self {
         let subscriptions = vec![
@@ -422,6 +425,8 @@ impl ChatsState {
                 this.see_working(cx);
                 this.follow_tabs(cx);
             }),
+            // The sessions open and close with the tabs, and follow the one shown.
+            cx.observe(tabs, |this, _, cx| this.follow_tabs(cx)),
             cx.subscribe(agents, |this, _, event: &WorkspaceAgentsEvent, cx| {
                 if let WorkspaceAgentsEvent::MessageAppended(message) = event {
                     this.take_event(message.clone(), cx);
@@ -433,9 +438,9 @@ impl ChatsState {
                 }
             }),
         ];
-        let (tabs, shown) = {
-            let agents = agents.read(cx);
-            (agents.tabs().to_vec(), agents.active_agent())
+        let (open, shown) = {
+            let tabs = tabs.read(cx);
+            (tabs.tabs().to_vec(), tabs.active_agent())
         };
         // The shell hands the connection its commands after the domains are
         // made, so the tabs it opens with read once that is done.
@@ -446,7 +451,8 @@ impl ChatsState {
         Self {
             connection: connection.downgrade(),
             agents: agents.downgrade(),
-            sessions: tabs.into_iter().map(|id| (id, Session::new())).collect(),
+            tabs: tabs.downgrade(),
+            sessions: open.into_iter().map(|id| (id, Session::new())).collect(),
             drafts: HashMap::new(),
             modes: HashMap::new(),
             choices: HashMap::new(),
@@ -833,7 +839,7 @@ impl ChatsState {
     /// modes of agents the agents domain no longer holds, and tries a read
     /// when a tab is shown.
     fn follow_tabs(&mut self, cx: &mut Context<Self>) {
-        let Some(agents) = self.agents.upgrade() else {
+        let (Some(agents), Some(open)) = (self.agents.upgrade(), self.tabs.upgrade()) else {
             return;
         };
         let (tabs, shown) = {
@@ -841,7 +847,8 @@ impl ChatsState {
             self.drafts.retain(|id, _| agents.has_agent(*id));
             self.modes.retain(|id, _| agents.has_agent(*id));
             self.choices.retain(|id, _| agents.has_agent(*id));
-            (agents.tabs().to_vec(), agents.active_agent())
+            let open = open.read(cx);
+            (open.tabs().to_vec(), open.active_agent())
         };
         let closed: Vec<AgentId> = self
             .sessions
@@ -1314,6 +1321,6 @@ pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
     let Some(agents) = parts.parts.expect::<Entity<WorkspaceAgentsState>>() else {
         return;
     };
-    let chats = cx.new(|cx| ChatsState::new(&parts.connection, &agents, cx));
+    let chats = cx.new(|cx| ChatsState::new(&parts.connection, &agents, &parts.tabs, cx));
     parts.parts.provide(chats);
 }
