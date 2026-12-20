@@ -266,3 +266,77 @@ fn a_failed_open_is_undone(cx: &mut TestAppContext) {
     batch(cx, &s, vec![Action::OpenTab(bea.id)]);
     assert_eq!(tabs_of(cx, &s), (Vec::new(), None, Some(ada.id)));
 }
+
+/// The shell's states and the test facade told while `actions` were handed
+/// over as the link's pump hands them, by name, each once, in name order.
+fn told_by(
+    cx: &mut TestAppContext,
+    state: &Entity<ShellState>,
+    actions: Vec<Action>,
+) -> Vec<&'static str> {
+    let s = services(cx, state);
+    let order = Told::default();
+    let _watched = [
+        watched(cx, &order, "agents", &s.agents),
+        watched(cx, &order, "appearance", &s.appearance),
+        watched(cx, &order, "chats", &s.chats),
+        watched(cx, &order, "chrome", &s.chrome),
+        watched(cx, &order, "connection", &s.connection),
+        watched(cx, &order, "facade", state),
+        watched(cx, &order, "hosts", &s.hosts),
+        watched(cx, &order, "intents", &s.intents),
+        watched(cx, &order, "meta", &s.meta),
+        watched(cx, &order, "plugins", &s.plugins),
+        watched(cx, &order, "secrets", &s.secrets),
+        watched(cx, &order, "sign_ins", &s.sign_ins),
+    ];
+    let facade = state.downgrade();
+    cx.update(|cx| ShellDispatcher::dispatch_all(&s, actions, Some(&facade), cx));
+    cx.run_until_parked();
+    let mut told = order.borrow().clone();
+    told.sort_unstable();
+    told.dedup();
+    told
+}
+
+/// A batch that changes only the tabs and the selection tells the agents'
+/// state, which holds them today, and the facade; a tab opened or closed
+/// also tells the chats, which follow the tabs (a tab's session opens and
+/// closes with it).
+#[gpui_kit::test]
+fn a_batch_of_the_tabs_alone_tells_the_agents_state(cx: &mut TestAppContext) {
+    let (ada, bea) = (agent("Ada"), agent("Bea"));
+    let state = open(cx, &[&ada, &bea], true);
+    assert_eq!(
+        told_by(cx, &state, vec![Action::SelectAgent(ada.id)]),
+        ["agents", "facade"],
+        "a selection"
+    );
+    assert_eq!(
+        told_by(cx, &state, vec![Action::OpenTab(bea.id)]),
+        ["agents", "chats", "facade"],
+        "a tab opened"
+    );
+    assert_eq!(
+        told_by(cx, &state, vec![Action::CloseTab(bea.id)]),
+        ["agents", "chats", "facade"],
+        "a tab closed"
+    );
+}
+
+/// A batch that changes only the agents, not their tabs or the selection,
+/// tells the agents' state and the facade.
+#[gpui_kit::test]
+fn a_batch_of_the_agents_alone_tells_the_agents_state(cx: &mut TestAppContext) {
+    let ada = agent("Ada");
+    let state = open(cx, &[&ada], true);
+    let renamed = Agent {
+        name: "Ada Two".into(),
+        ..ada.clone()
+    };
+    assert_eq!(
+        told_by(cx, &state, vec![event(1, EventKind::AgentUpdated(renamed))]),
+        ["agents", "facade"],
+        "an agent renamed"
+    );
+}
