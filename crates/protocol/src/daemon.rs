@@ -339,7 +339,7 @@ impl std::error::Error for HomeRefused {}
 /// [`HomeRefused`] when the home would be the default one and
 /// [`NO_REAL_HOME`] is `1`.
 pub fn home_from_env() -> Result<PathBuf, HomeRefused> {
-    let no_real_home = std::env::var_os(NO_REAL_HOME).is_some_and(|value| value == "1");
+    let no_real_home = crate::env::guard_is_on(crate::env::read_guard(NO_REAL_HOME).as_deref());
     resolve_home(
         std::env::var_os("SMITHAGENTS_HOME"),
         std::env::home_dir(),

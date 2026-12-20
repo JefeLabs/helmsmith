@@ -32,6 +32,7 @@ use helmsmith_plugin_host::{CommandFinder, CommandOverride, MiseInstaller, WasmE
 use helmsmith_programs_service::ProgramService;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion, TlsEndpoint, LISTEN_IN_USE};
+use helmsmith_protocol::env::read_guard;
 use helmsmith_protocol::sandbox::SandboxKind;
 use helmsmith_runtime::agents::rows::agents::{isolation_agents, sign_in_agents, AgentRows};
 use helmsmith_runtime::api::{https_router, router, AppState};
@@ -436,22 +437,22 @@ async fn run(
     // A clone a stopped daemon left mid-way leaves only its empty template folders.
     repo_coord.remove_clone_templates().await;
     let (kicker, sched_rx) = Scheduler::channel();
-    let no_lookup = std::env::var_os(NO_PROGRAM_LOOKUP);
+    let no_lookup = read_guard(NO_PROGRAM_LOOKUP);
     if let Some(line) = guard_notice(no_lookup.as_deref()) {
         tracing::info!("{line}");
     }
-    let no_engine_lookup = std::env::var_os(NO_ENGINE_LOOKUP);
+    let no_engine_lookup = read_guard(NO_ENGINE_LOOKUP);
     if let Some(line) = engine_guard_notice(no_engine_lookup.as_deref()) {
         tracing::info!("{line}");
     }
-    let no_sandbox_lookup = std::env::var_os(NO_SANDBOX_LOOKUP);
+    let no_sandbox_lookup = read_guard(NO_SANDBOX_LOOKUP);
     if let Some(line) = sandbox_guard_notice(no_sandbox_lookup.as_deref()) {
         tracing::info!("{line}");
     }
     let commands = program_finder(&opts, no_lookup.as_deref(), no_sandbox_lookup.as_deref());
     // Read once, for both: under the switch the daemon installs no mise and
     // looks none of this computer's up.
-    let no_mise_install = std::env::var_os(NO_MISE_INSTALL);
+    let no_mise_install = read_guard(NO_MISE_INSTALL);
     if let Some(line) = mise_notice(no_mise_install.as_deref()) {
         tracing::info!("{line}");
     }

@@ -3,7 +3,7 @@
 //! name as a fallback for one transition ([`read_renamed`]); the new name
 //! wins when both are set. The guards (`HELMSMITH_NO_*`) have no fallback.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 
 /// What [`read_renamed`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +34,26 @@ pub fn read_renamed(new: &str, old: &str) -> Renamed {
 /// `old` because `new` is not set. It names the variables, never a value.
 pub fn old_name_read(old: &str, new: &str) -> String {
     format!("the old variable {old} was read; rename it to {new}")
+}
+
+/// The value of the guard `name` (a `HELMSMITH_NO_*` variable) in `vars`,
+/// an environment read by name. A guard is read under its own name only:
+/// its name from before the rename (`SMITHAGENTS_NO_*`) is never read, so
+/// an old name left in a shell, even `0`, changes nothing. The guard is on
+/// when this value is exactly `1` ([`guard_is_on`]).
+pub fn guard_value(name: &str, vars: impl Fn(&str) -> Option<OsString>) -> Option<OsString> {
+    vars(name)
+}
+
+/// [`guard_value`] in this process's environment.
+pub fn read_guard(name: &str) -> Option<OsString> {
+    guard_value(name, |name| std::env::var_os(name))
+}
+
+/// Whether a guard's value turns it on: exactly `1`. Unset, empty or any
+/// other value leaves it off.
+pub fn guard_is_on(value: Option<&OsStr>) -> bool {
+    value == Some(OsStr::new("1"))
 }
 
 /// How a plugin's secret variable begins.
@@ -123,6 +143,30 @@ mod tests {
             ),
             Renamed::Unset
         );
+    }
+
+    #[test]
+    fn a_guard_is_read_under_its_new_name_only() {
+        use std::collections::HashMap;
+
+        let on = |vars: &HashMap<String, &str>, guard: &str| {
+            guard_is_on(guard_value(guard, |name| vars.get(name).map(OsString::from)).as_deref())
+        };
+        for guard in [
+            "HELMSMITH_NO_REAL_HOME",
+            "HELMSMITH_NO_PROGRAM_LOOKUP",
+            "HELMSMITH_NO_MISE_INSTALL",
+            "HELMSMITH_NO_ENGINE_LOOKUP",
+            "HELMSMITH_NO_SANDBOX_LOOKUP",
+        ] {
+            let old = guard.replacen("HELMSMITH_", "SMITHAGENTS_", 1);
+            let only_old = HashMap::from([(old.clone(), "1")]);
+            assert!(!on(&only_old, guard), "{old}=1 alone turned {guard} on");
+            let new_on = HashMap::from([(guard.to_owned(), "1"), (old.clone(), "0")]);
+            assert!(on(&new_on, guard), "{guard}=1 left it off beside {old}=0");
+            let new_off = HashMap::from([(guard.to_owned(), "0"), (old.clone(), "1")]);
+            assert!(!on(&new_off, guard), "{old}=1 turned {guard}=0 on");
+        }
     }
 
     #[test]
