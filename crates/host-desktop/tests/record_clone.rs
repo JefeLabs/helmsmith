@@ -36,10 +36,11 @@ use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::record_actions_vm::CLONE_FOLDER_HELP;
 use helmsmith_app::shell_state::{SelectedRecord, ShellState};
 use helmsmith_app::view_models::ABSOLUTE_PATH_TEXT;
-use helmsmith_app::views::record_pane::{
+use helmsmith_app::views::record_clone::{
     CLONE_CANCEL_ID, CLONE_CONFIRM_ID, CLONE_FOLDER_ID, CLONE_HELP_ID, CLONE_SAID_ID,
-    CLONE_TITLE_ID, MATCH_REST, RECORD_NOTICE_ID,
+    CLONE_TITLE_ID,
 };
+use helmsmith_app::views::record_pane::{MATCH_REST, RECORD_NOTICE_ID};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::Repo;
 use helmsmith_protocol::agent::RepoMatch;

@@ -36,7 +36,7 @@ use helmsmith_app::views::agents::{agent_row_id, CONFIRM_CLOSE_ID};
 use helmsmith_app::views::pull_request_form::{
     self, PULL_REQUEST_CANCEL_ID, PULL_REQUEST_SUBMIT_ID,
 };
-use helmsmith_app::views::record_pane::{CLONE_CONFIRM_ID, CLONE_FOLDER_ID};
+use helmsmith_app::views::record_clone::{CLONE_CONFIRM_ID, CLONE_FOLDER_ID};
 use helmsmith_app::views::settings::{
     ADDRESS_INPUT_ID, ADD_CHOICES_ID, ADD_REPO_ID, REPO_PATH_INPUT_ID,
 };

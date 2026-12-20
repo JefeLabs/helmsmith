@@ -25,6 +25,7 @@ pub mod operation_buttons;
 pub mod operation_sheet;
 pub mod operations_watch;
 pub mod pull_request_form;
+pub mod record_clone;
 pub mod record_pane;
 pub mod record_sheet;
 pub(crate) mod row_programs;
