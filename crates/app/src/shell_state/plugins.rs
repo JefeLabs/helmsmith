@@ -1,6 +1,8 @@
-//! The plugins and their tools, the selected record, the action runs, the
-//! monitors and the operations: [`PluginsState`].
+//! The plugins and their tools, the selected record, the action runs, and
+//! the models other features keep with them ([`HostedModel`]: the monitors'
+//! and the operations'): [`PluginsState`].
 
+use std::any::Any;
 use std::rc::Rc;
 
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, WeakEntity};
@@ -9,8 +11,6 @@ use helmsmith_protocol::plugin::{PluginState, ResourceItem};
 
 use crate::action_runs::{self, ActionRunsAction, ActionRunsModel};
 use crate::link::tools::ToolsRecordChoices;
-use crate::monitors::{self, MonitorsAction, MonitorsModel};
-use crate::operations::{self, moves_operations, OperationsAction, OperationsModel};
 use crate::plugins_model::{self, PluginsAction, PluginsModel};
 use crate::registry::{
     ActionRoute, BatchHook, EventSubscriber, FeatureAction, FeatureId, Settled, ViewWatch,
@@ -30,13 +30,34 @@ pub enum PluginsEvent {
     ShowRecord,
 }
 
+/// A model another feature keeps in the plugins' state, so that its actions
+/// and the daemon's events change it with the plugins' own, told in the
+/// plugins' one notify per batch: the monitors' and the operations'. Each
+/// feature hosts its own when the shell's states are made, in the order its
+/// events are applied after the plugins' and the runs'.
+pub trait HostedModel {
+    /// The feature whose actions it takes.
+    fn feature(&self) -> FeatureId;
+    /// Applies one of its feature's actions; whether it changed. `None` when
+    /// the action is not of its feature's kind.
+    fn apply(&mut self, action: FeatureAction) -> Option<bool>;
+    /// Before the daemon's event `kind` is applied, with the plugins as they
+    /// were: what the model reads of them.
+    fn before_event(&mut self, _kind: &EventKind, _plugins: &PluginsModel) {}
+    /// Applies the daemon's event `kind`, after the plugins' and the runs'
+    /// models; whether it changed.
+    fn apply_event(&mut self, kind: &EventKind) -> bool;
+    /// The model, for its feature's accessor.
+    fn as_any(&self) -> &dyn Any;
+}
+
 pub struct PluginsState {
     plugins: PluginsModel,
     tool_icons: IconCache,
     selected_record: Option<SelectedRecord>,
     action_runs: ActionRunsModel,
-    monitors: MonitorsModel,
-    operations: OperationsModel,
+    /// The models other features keep here, in the order they were hosted.
+    hosted: Vec<Box<dyn HostedModel>>,
     /// Whether a feature's action changed a model since the last batch settled.
     batch_changed: bool,
     hooks: Rc<SharedHooks>,
@@ -53,8 +74,7 @@ impl PluginsState {
             tool_icons: IconCache::default(),
             selected_record: None,
             action_runs: ActionRunsModel::default(),
-            monitors: MonitorsModel::default(),
-            operations: OperationsModel::default(),
+            hosted: Vec::new(),
             batch_changed: false,
             hooks,
             chrome: WeakEntity::new_invalid(),
@@ -92,16 +112,24 @@ impl PluginsState {
         &self.action_runs
     }
 
-    /// The monitors' model this state holds: read as
-    /// [`MonitorsIn::monitors`](crate::shell_state::monitors::MonitorsIn::monitors).
-    pub fn held_monitors(&self) -> &MonitorsModel {
-        &self.monitors
+    /// Keeps `model` with the plugins', after those hosted before. A second
+    /// model of one feature is a mistake: an error log and a
+    /// `debug_assert!`, and the first stays.
+    pub fn host(&mut self, model: Box<dyn HostedModel>) {
+        let feature = model.feature();
+        if self.hosted.iter().any(|held| held.feature() == feature) {
+            tracing::error!(feature = feature.0, "a feature's model hosted twice");
+            debug_assert!(false, "a feature's model hosted twice: {}", feature.0);
+            return;
+        }
+        self.hosted.push(model);
     }
 
-    /// The operations' model this state holds: read as
-    /// [`OperationsIn::operations`](crate::shell_state::operations::OperationsIn::operations).
-    pub fn held_operations(&self) -> &OperationsModel {
-        &self.operations
+    /// The hosted model of type `T`, if a feature hosted one.
+    pub fn hosted<T: 'static>(&self) -> Option<&T> {
+        self.hosted
+            .iter()
+            .find_map(|held| held.as_any().downcast_ref::<T>())
     }
 
     pub fn record_tool_listed(&self, record: &SelectedRecord) -> bool {
@@ -156,27 +184,25 @@ impl PluginsState {
         cx.notify();
     }
 
-    /// Hands the daemon's event `kind` to each model this state holds;
-    /// whether any changed. A monitor's change also moves its follow-up, and
-    /// a plugin's update that may change the operations listed (judged
-    /// against the plugin's status before it) marks them to be read again.
+    /// Hands the daemon's event `kind` to each model this state holds, the
+    /// plugins', the runs', then each hosted one; whether any changed. Each
+    /// hosted model first reads what it needs of the plugins as they were
+    /// before the event ([`HostedModel::before_event`]).
     pub(crate) fn apply_event(&mut self, kind: &EventKind) -> bool {
-        let moved = match kind {
-            EventKind::PluginUpdated(status) => {
-                moves_operations(self.plugins.plugin(&status.id), status)
-            }
-            _ => false,
-        };
+        for held in &mut self.hosted {
+            held.before_event(kind, &self.plugins);
+        }
         let plugins = self.plugins.apply_event(kind);
         let runs = self.action_runs.apply_event(kind);
-        let monitors = self.monitors.apply_event(kind);
-        let operations = self.operations.apply_event(kind);
-        let marked = moved && self.operations.mark_stale();
-        plugins || runs || monitors || operations || marked
+        let mut hosted = false;
+        for held in &mut self.hosted {
+            hosted |= held.apply_event(kind);
+        }
+        plugins || runs || hosted
     }
 
-    /// Applies one of the actions of the plugins, the runs, the monitors or
-    /// the operations, which this state holds; whether anything changed.
+    /// Applies one of the actions of the plugins, the runs or a hosted
+    /// model's feature, which this state holds; whether anything changed.
     pub(crate) fn apply_feature(&mut self, action: FeatureAction) -> bool {
         let feature = action.feature;
         let applied = match feature {
@@ -186,13 +212,11 @@ impl PluginsState {
             action_runs::FEATURE => action
                 .into_message::<ActionRunsAction>()
                 .map(|action| self.action_runs.apply(action)),
-            monitors::FEATURE => action
-                .into_message::<MonitorsAction>()
-                .map(|action| self.monitors.apply(action)),
-            operations::FEATURE => action
-                .into_message::<OperationsAction>()
-                .map(|action| self.operations.apply(action)),
-            _ => None,
+            _ => self
+                .hosted
+                .iter_mut()
+                .find(|held| held.feature() == feature)
+                .and_then(|held| held.apply(action)),
         };
         let changed = applied.unwrap_or_else(|| {
             tracing::error!(
@@ -236,33 +260,31 @@ impl PluginsState {
     }
 }
 
-/// The routes of the features whose models `plugins` holds: the plugins, the
-/// runs of their actions, the monitors and the operations. Each applies its
-/// feature's actions to `plugins` while it exists.
+/// The routes of the plugins' own features: the plugins and the runs of
+/// their actions. Each applies its feature's actions to `plugins` while it
+/// exists. A hosted model's feature registers its own ([`route`]).
 pub fn action_routes(plugins: &Entity<PluginsState>) -> Vec<(FeatureId, ActionRoute)> {
-    [
-        plugins_model::FEATURE,
-        action_runs::FEATURE,
-        monitors::FEATURE,
-        operations::FEATURE,
-    ]
-    .into_iter()
-    .map(|feature| {
-        let plugins = plugins.downgrade();
-        let route: ActionRoute = Box::new(move |action, cx| {
-            plugins
-                .update(cx, |plugins, _| plugins.apply_feature(action))
-                .unwrap_or(false)
-        });
-        (feature, route)
+    [plugins_model::FEATURE, action_runs::FEATURE]
+        .into_iter()
+        .map(|feature| (feature, route(plugins)))
+        .collect()
+}
+
+/// A route that applies its feature's actions to `plugins`, the plugins' own
+/// or a hosted model's, while it exists.
+pub fn route(plugins: &Entity<PluginsState>) -> ActionRoute {
+    let plugins = plugins.downgrade();
+    Box::new(move |action, cx| {
+        plugins
+            .update(cx, |plugins, _| plugins.apply_feature(action))
+            .unwrap_or(false)
     })
-    .collect()
 }
 
 /// The subscriber of the features whose models `plugins` holds to the
 /// daemon's events: a plugin's update and a resource's sync, a run's update,
-/// an alert raised or recovered, a monitor's update, the operations' change
-/// and a call's update.
+/// and what the hosted models take: an alert raised or recovered, a
+/// monitor's update, the operations' change and a call's update.
 pub fn event_subscriber(plugins: &Entity<PluginsState>) -> EventSubscriber {
     let (apply, notify) = (plugins.downgrade(), plugins.downgrade());
     EventSubscriber {
@@ -289,7 +311,7 @@ pub fn event_subscriber(plugins: &Entity<PluginsState>) -> EventSubscriber {
     }
 }
 
-/// The plugins, their tools, the selected record, the action runs, the monitors and the operations as a shell's services hold them.
+/// The plugins, their tools, the selected record, the action runs and the hosted models as a shell's services hold them.
 pub trait PluginsOf {
     /// The state.
     fn plugins(&self) -> Entity<PluginsState>;

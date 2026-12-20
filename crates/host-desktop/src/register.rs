@@ -60,7 +60,9 @@ use helmsmith_app::shell_state::intents::{
     action_taker as intents_actions, event_subscriber as intents_events,
     shell_watch as intents_shell_watch,
 };
+use helmsmith_app::shell_state::monitors::action_route as monitors_action_route;
 use helmsmith_app::shell_state::monitors::MonitorsIn;
+use helmsmith_app::shell_state::operations::action_route as operations_action_route;
 use helmsmith_app::shell_state::operations::OperationsIn;
 use helmsmith_app::shell_state::plugins::{
     action_routes as plugins_action_routes, batch_hook as plugins_batch,
@@ -224,6 +226,8 @@ pub fn states(parts: &StateParts<'_>, cx: &mut App) {
     helmsmith_app::shell_state::agents::provide(parts, cx);
     helmsmith_app::shell_state::intents::provide(parts, cx);
     helmsmith_app::shell_state::plugins::provide(parts, cx);
+    helmsmith_app::shell_state::monitors::host(parts, cx);
+    helmsmith_app::shell_state::operations::host(parts, cx);
     helmsmith_app::shell_state::secrets::provide(parts, cx);
     helmsmith_app::shell_state::sign_ins::provide(parts, cx);
     helmsmith_app::shell_state::hosts::provide(parts, cx);
@@ -242,6 +246,12 @@ pub fn states(parts: &StateParts<'_>, cx: &mut App) {
 /// which follow no event, are told after them, in the takers' order.
 pub fn register_actions(registry: &mut Registry, services: &ShellServices) {
     for (feature, route) in plugins_action_routes(&services.plugins()) {
+        registry.on_action(feature, route);
+    }
+    for (feature, route) in [
+        monitors_action_route(&services.plugins()),
+        operations_action_route(&services.plugins()),
+    ] {
         registry.on_action(feature, route);
     }
     registry.on_event(agents_events(&services.agents()));
