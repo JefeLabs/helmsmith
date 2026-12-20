@@ -23,8 +23,8 @@ use tokio::io::AsyncWriteExt;
 
 use super::issue::{title_of, FileKind, MAIN_IDEA_MAX_CHARS};
 use super::{FeedbackError, STORE_UPLOAD};
-use crate::paths::ensure_private_real_dir;
-use crate::plugins::clean_message;
+use helmsmith_kernel::paths::ensure_private_real_dir;
+use helmsmith_plugins_service::clean_message;
 
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * 1024;

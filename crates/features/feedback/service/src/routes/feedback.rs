@@ -11,10 +11,10 @@ use helmsmith_protocol::feedback::{
 use helmsmith_protocol::ids::{IntentId, RepoId};
 use helmsmith_protocol::intent::{IdeaActionRequest, Intent};
 
-use super::http::{detached, json_body, path_id, ApiBytes, ApiError, ApiPath};
-use crate::feedback::{upload, FeedbackService};
-use crate::service::AgentService;
-use crate::tasks::TaskScope;
+use crate::{upload, FeedbackService};
+use helmsmith_agents_service::AgentService;
+use helmsmith_kernel::http::{detached, json_body, path_id, ApiBytes, ApiError, ApiPath};
+use helmsmith_kernel::tasks::TaskScope;
 
 /// What the feedback's routes use.
 #[derive(Clone)]

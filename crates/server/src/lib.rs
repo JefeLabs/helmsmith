@@ -1,5 +1,4 @@
 pub mod api;
-pub mod feedback;
 pub mod harness;
 pub mod record_link_sources;
 #[cfg(all(test, feature = "test-util"))]
@@ -22,6 +21,7 @@ pub use helmsmith_kernel::tls;
 pub use helmsmith_agents_service as agents;
 pub use helmsmith_agents_service as service;
 pub use helmsmith_agents_service::{agent_files, copy_settings, parts, ui_stream, working_copies};
+pub use helmsmith_feedback_service as feedback;
 pub use helmsmith_intents_service as intents;
 pub use helmsmith_intents_service::{brief, polish, queue, record_intent};
 pub use helmsmith_isolation_service as isolation;

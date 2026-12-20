@@ -12,7 +12,7 @@ use helmsmith_protocol::feedback::{
 };
 use helmsmith_protocol::intent::slugify;
 
-use crate::plugins::{clean_message, clean_text};
+use helmsmith_plugins_service::{clean_message, clean_text};
 
 /// The stored format of a file the daemon writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -30,8 +30,8 @@ use helmsmith_protocol::feedback::{
 };
 
 use super::issue::github_repo;
-use crate::git::exit_status_text;
-use crate::plugins::{ManagerError, PluginManager, FEEDBACK_PLUGIN_ID};
+use helmsmith_kernel::git::exit_status_text;
+use helmsmith_plugins_service::{ManagerError, PluginManager, FEEDBACK_PLUGIN_ID};
 
 pub const GH: &str = "gh";
 pub const AGENT_BROWSER: &str = "agent-browser";
@@ -337,7 +337,7 @@ pub async fn find_pull_request(
     head: &str,
     commit: &str,
 ) -> Result<PullRequestSearch, FeedbackFailure> {
-    if !crate::git::is_commit_id(commit) {
+    if !helmsmith_kernel::git::is_commit_id(commit) {
         return Ok(PullRequestSearch::NotFound);
     }
     let mut list = args(["pr", "list"]);
@@ -396,7 +396,7 @@ fn read_pull_requests(
     let listed: Vec<ListedPullRequest> = serde_json::from_str(answer).ok()?;
     let well_formed = listed.iter().all(|pr| {
         repo.is_pull_request_url(&pr.url)
-            && crate::git::is_commit_id(&pr.head_ref_oid)
+            && helmsmith_kernel::git::is_commit_id(&pr.head_ref_oid)
             && matches!(pr.state.as_str(), "OPEN" | "CLOSED" | "MERGED")
     });
     if !well_formed {

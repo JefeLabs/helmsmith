@@ -83,6 +83,7 @@ extra-edges = [
 "crates/features/repositories/service/src/routes/**" = ["contractgen"]
 "crates/features/intents/service/src/routes/**" = ["contractgen"]
 "crates/features/operations/service/src/routes/**" = ["contractgen"]
+"crates/features/feedback/service/src/routes/**" = ["contractgen"]
 "crates/server/tests/bin/**" = ["helmsmith-agents-service", "helmsmith-app", "helmsmith-client", "helmsmith-sign-ins-service", "helmsmith-test-support"]
 "crates/server/tests/fixtures/**" = ["helmsmith-agent-agy", "helmsmith-agent-claude", "helmsmith-agents-service", "helmsmith-client", "helmsmith-limits-service", "helmsmith-protocol", "helmsmith-test-support"]
 

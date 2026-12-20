@@ -41,6 +41,7 @@ use helmsmith_server::feedback::idea::{
     fixed_criteria, package, CRITERION_DEMO, CRITERION_DIAGRAMS, CRITERION_EXPLAINER,
     CRITERION_SCOPE,
 };
+use helmsmith_server::feedback::rows::feedback::FeedbackRows;
 use helmsmith_server::feedback::{FeedbackError, FeedbackService};
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::harness::{HarnessError, HarnessEvent};
@@ -52,7 +53,6 @@ use helmsmith_server::polish::{IDEA_PASS1_NOTE, IDEA_PASS2_ASK, IDEA_PASS2_NOTE}
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::store::feedback::FeedbackRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;

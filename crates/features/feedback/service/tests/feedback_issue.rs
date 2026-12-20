@@ -1,8 +1,8 @@
 use chrono::{NaiveDate, TimeZone, Utc};
+use helmsmith_feedback_service::issue::*;
 use helmsmith_protocol::feedback::{
     AttachmentKind, FeedbackAttachment, FeedbackBox, FeedbackKind, SubmissionId,
 };
-use helmsmith_server::feedback::issue::*;
 
 fn date() -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 11, 26).unwrap()

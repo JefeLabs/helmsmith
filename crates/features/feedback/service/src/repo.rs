@@ -14,7 +14,7 @@
 //! prints is kept: a failure is one of [`FeedbackError`]'s fixed sentences,
 //! or a [`FeedbackFailure`] with a code.
 //!
-//! [`Paths::feedback_tmp_dir`]: crate::paths::Paths::feedback_tmp_dir
+//! [`Paths::feedback_tmp_dir`]: helmsmith_kernel::paths::Paths::feedback_tmp_dir
 
 use std::io;
 use std::os::unix::fs::PermissionsExt;
@@ -29,9 +29,9 @@ use helmsmith_protocol::feedback::{FeedbackFailure, FeedbackStep, SubmissionId};
 
 use super::issue::{branch_name, folder_path, issue_slug, with_suffix};
 use super::{FeedbackError, PREPARE_FOLDER, USE_NAME};
-use crate::git::{self, exit_status_text, CommitError, GitError, PushError};
-use crate::paths::ensure_private_real_dir;
-use crate::tasks::TaskScope;
+use helmsmith_kernel::git::{self, exit_status_text, CommitError, GitError, PushError};
+use helmsmith_kernel::paths::ensure_private_real_dir;
+use helmsmith_kernel::tasks::TaskScope;
 
 /// The longest a push may take.
 pub const PUSH_TIMEOUT: Duration = Duration::from_secs(120);
@@ -175,7 +175,7 @@ pub(crate) async fn place_and_commit_tracked(
 /// under that directory in a run that crashed is removed. Every file of the
 /// folder gets mode 0644 and is committed byte for byte.
 ///
-/// [`Paths::feedback_tmp_dir`]: crate::paths::Paths::feedback_tmp_dir
+/// [`Paths::feedback_tmp_dir`]: helmsmith_kernel::paths::Paths::feedback_tmp_dir
 pub async fn commit_folder(
     repo: &Repo,
     placement: &Placement,
@@ -1243,13 +1243,13 @@ mod tests {
     #[test]
     fn an_io_error_names_what_failed_and_keeps_the_systems_words_for_the_log() {
         let full = io::Error::other("No space left on device (os error 28)");
-        let err = FeedbackError::io(crate::feedback::STORE_UPLOAD)(full);
+        let err = FeedbackError::io(crate::STORE_UPLOAD)(full);
         assert_eq!(err.to_string(), "could not store the upload");
         assert_eq!((err.code(), err.status().as_u16()), ("io_error", 500));
         let source = std::error::Error::source(&err).expect("the system's error is the source");
         assert_eq!(source.to_string(), "No space left on device (os error 28)");
         // A reason the user can act on is named, in fixed words.
-        let io = FeedbackError::io(crate::feedback::STORE_UPLOAD);
+        let io = FeedbackError::io(crate::STORE_UPLOAD);
         assert_eq!(
             io(io::ErrorKind::StorageFull.into()).to_string(),
             "could not store the upload: the disk is full"

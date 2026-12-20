@@ -4,6 +4,16 @@ pub mod issue;
 pub mod repo;
 pub mod upload;
 
+/// The feedback submissions' rows in the daemon's state database.
+pub mod rows {
+    pub mod feedback;
+}
+
+/// The feedback's routes.
+pub mod routes {
+    pub mod feedback;
+}
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::io;
@@ -35,19 +45,19 @@ use self::issue::{
 };
 use self::repo::{find_committed, place_and_commit_tracked, FileSource, FolderFile};
 use self::upload::{Staged, StagingDir, UploadLimits};
-use crate::api::http::ApiError;
-use crate::git::{self, exit_status_text};
-use crate::intents::rows::intents::IntentRows;
-use crate::intents::{CreateExtras, IntentError, IntentService};
-use crate::paths::{ensure_private_real_dir, Paths};
-use crate::plugins::{clean_message, PluginManager};
-use crate::polish::MAX_SEED_BYTES;
-use crate::repo_coord::RepoCoordinator;
-use crate::repositories::rows::repos::RepoRows;
-use crate::service::AgentService;
-use crate::store::feedback::{FeedbackRows, Submission};
-use crate::store::{Store, StoreError};
-use crate::tasks::{DetachedError, TaskScope};
+use crate::rows::feedback::{FeedbackRows, Submission};
+use helmsmith_agents_service::AgentService;
+use helmsmith_intents_service::polish::MAX_SEED_BYTES;
+use helmsmith_intents_service::rows::intents::IntentRows;
+use helmsmith_intents_service::{CreateExtras, IntentError, IntentService};
+use helmsmith_kernel::git::{self, exit_status_text};
+use helmsmith_kernel::http::ApiError;
+use helmsmith_kernel::paths::{ensure_private_real_dir, Paths};
+use helmsmith_kernel::store::{Store, StoreError};
+use helmsmith_kernel::tasks::{DetachedError, TaskScope};
+use helmsmith_plugins_service::{clean_message, PluginManager};
+use helmsmith_repositories_service::repo_coord::RepoCoordinator;
+use helmsmith_repositories_service::rows::repos::RepoRows;
 
 /// The runtime's META repository as Feedback reads it: the stored setting
 /// through [`effective_meta_repo`] over `repos`, the runtime's repositories.
@@ -85,7 +95,7 @@ pub type Clock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
 pub(crate) const PREPARE_FOLDER: &str = "prepare the issue folder";
 /// What an `io_error` says could not be done: an uploaded file could not be
 /// kept until the submission runs.
-pub(crate) const STORE_UPLOAD: &str = "store the upload";
+pub const STORE_UPLOAD: &str = "store the upload";
 /// What an `io_error` says could not be done: a name was refused before git
 /// or the file system saw it.
 pub(crate) const USE_NAME: &str =
@@ -1669,7 +1679,7 @@ mod meta_tests {
     };
 
     use super::*;
-    use crate::working_copies::intent_members;
+    use helmsmith_agents_service::working_copies::intent_members;
 
     fn repo(name: &str) -> Repo {
         Repo {

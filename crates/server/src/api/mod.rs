@@ -402,9 +402,9 @@ mod connection;
 #[cfg(test)]
 mod error;
 mod events;
-mod feedback;
 mod gathered;
 use helmsmith_agents_service::routes::{agent_files, agents};
+use helmsmith_feedback_service::routes::feedback;
 use helmsmith_intents_service::routes::intents;
 use helmsmith_isolation_service::routes::{container_image, sandbox_records};
 pub(crate) use helmsmith_kernel::http;

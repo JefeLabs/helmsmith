@@ -8,6 +8,17 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use helmsmith_agent_run::fake::FakeHarness;
+use helmsmith_agents_service::rows::agents::AgentRows;
+use helmsmith_agents_service::{AgentService, AgentServiceConfig};
+use helmsmith_feedback_service::rows::feedback::{FeedbackRows, Submission};
+use helmsmith_intents_service::rows::intents::{repository_users, IntentRows};
+use helmsmith_intents_service::{IntentService, IntentServiceConfig};
+use helmsmith_kernel::events::{DeltaHub, EventBus};
+use helmsmith_kernel::paths::Paths;
+use helmsmith_kernel::store::{Store, StoreError};
+use helmsmith_kernel::tasks::TaskScope;
+use helmsmith_plugins_service::rows::action_runs::ActionRunRows;
 use helmsmith_protocol::action::RunFilter;
 use helmsmith_protocol::agent::{Repo, SourceControl};
 use helmsmith_protocol::feedback::{
@@ -21,21 +32,8 @@ use helmsmith_protocol::intent::{
 };
 use helmsmith_protocol::palette::palette;
 use helmsmith_protocol::plugin::RecordRef;
-use helmsmith_server::agents::rows::agents::AgentRows;
-use helmsmith_server::events::{DeltaHub, EventBus};
-use helmsmith_server::harness::fake::FakeHarness;
-use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
-use helmsmith_server::intents::{IntentService, IntentServiceConfig};
-use helmsmith_server::paths::Paths;
-use helmsmith_server::plugins::rows::action_runs::ActionRunRows;
-use helmsmith_server::repo_coord::RepoCoordinator;
-use helmsmith_server::repositories::rows::repos::RepoRows;
-use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::store::{
-    feedback::{FeedbackRows, Submission},
-    Store, StoreError,
-};
-use helmsmith_server::tasks::TaskScope;
+use helmsmith_repositories_service::repo_coord::RepoCoordinator;
+use helmsmith_repositories_service::rows::repos::RepoRows;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 
@@ -142,7 +140,7 @@ async fn a_database_from_0003_migrates_and_keeps_its_intents() {
             .create_if_missing(true)
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
-        let mut m = sqlx::migrate!("../kernel/migrations");
+        let mut m = sqlx::migrate!("../../../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -202,7 +200,7 @@ async fn a_database_from_0004_migrates_its_repositories_to_git() {
             .create_if_missing(true)
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
-        let mut m = sqlx::migrate!("../kernel/migrations");
+        let mut m = sqlx::migrate!("../../../kernel/migrations");
         m.migrations = m
             .migrations
             .iter()
@@ -353,7 +351,7 @@ async fn a_database_from_0007_keeps_its_feedback_origins() {
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
         // Every migration before this one, found by its name, not its number.
-        let mut m = sqlx::migrate!("../kernel/migrations");
+        let mut m = sqlx::migrate!("../../../kernel/migrations");
         let origin_kind = m
             .migrations
             .iter()
@@ -591,7 +589,7 @@ async fn a_database_from_0008_gains_an_empty_table_of_runs() {
             .foreign_keys(true);
         let pool = SqlitePool::connect_with(opts).await.unwrap();
         // Every migration before this one, found by its name, not its number.
-        let mut m = sqlx::migrate!("../kernel/migrations");
+        let mut m = sqlx::migrate!("../../../kernel/migrations");
         let action_runs = m
             .migrations
             .iter()

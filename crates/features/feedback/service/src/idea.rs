@@ -2,8 +2,8 @@
 //! committed on `idea/<slug>`, whose agent prepares an explainer, diagrams
 //! and a demo video in the issue folder instead of implementing anything.
 //! The daemon fixes the intent's acceptance criteria from the ticked parts;
-//! polish and review keep them (see [`crate::polish::apply_pass2`] and
-//! [`crate::intents::IntentService::review`]).
+//! polish and review keep them (see [`helmsmith_intents_service::polish::apply_pass2`] and
+//! [`helmsmith_intents_service::IntentService::review`]).
 //!
 //! Once its agent is done, the idea intent offers two actions:
 //!
@@ -58,12 +58,12 @@ use super::{
     locked, recent, repo, require_source_control, FeedbackError, FeedbackService, Running,
     BODY_FILE, ISSUE_MD, ISSUE_MD_MAX_BYTES,
 };
-use crate::agents::rows::agents::AgentRows;
-use crate::git::{self, Changes, GitError, LfsCheck};
-use crate::intents::rows::intents::IntentRows;
-use crate::intents::CreateExtras;
-use crate::polish::MAX_SEED_BYTES;
-use crate::repositories::rows::repos::RepoRows;
+use helmsmith_agents_service::rows::agents::AgentRows;
+use helmsmith_intents_service::polish::MAX_SEED_BYTES;
+use helmsmith_intents_service::rows::intents::IntentRows;
+use helmsmith_intents_service::CreateExtras;
+use helmsmith_kernel::git::{self, Changes, GitError, LfsCheck};
+use helmsmith_repositories_service::rows::repos::RepoRows;
 
 pub const CRITERION_EXPLAINER: &str = "`explainer.md` exists in the issue folder and covers what, why, how it could work and open questions.";
 pub const CRITERION_DIAGRAMS: &str = "`explainer.md` has at least one Mermaid diagram of the idea.";
@@ -732,7 +732,7 @@ impl FeedbackService {
         Ok(head)
     }
 
-    /// [`crate::intents::IntentService::update_idea`] as a feedback error.
+    /// [`helmsmith_intents_service::IntentService::update_idea`] as a feedback error.
     async fn save_idea(
         &self,
         id: IntentId,
@@ -740,9 +740,10 @@ impl FeedbackService {
     ) -> Result<Intent, FeedbackError> {
         #[cfg(feature = "test-util")]
         if self.idea_save_fails() {
-            return Err(
-                crate::store::StoreError::Conflict("a test failed this save".into()).into(),
-            );
+            return Err(helmsmith_kernel::store::StoreError::Conflict(
+                "a test failed this save".into(),
+            )
+            .into());
         }
         self.parts
             .intents

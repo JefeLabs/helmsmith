@@ -7,7 +7,7 @@ use helmsmith_protocol::ids::{IntentId, RepoId};
 use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 
-use super::{corrupt, parse_id, parse_ts, ts, Store, StoreError};
+use helmsmith_kernel::store::{corrupt, parse_id, parse_ts, ts, Store, StoreError};
 
 /// One feedback submission: the request as sent and how far it got.
 #[derive(Debug, Clone, PartialEq)]

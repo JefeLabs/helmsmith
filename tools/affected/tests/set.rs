@@ -754,7 +754,7 @@ const NOT_READS: [(&str, &str, &str); 12] = [
         "a JSON key of a feedback report",
     ),
     (
-        "crates/server/src/feedback/repo.rs",
+        "crates/features/feedback/service/src/repo.rs",
         "README.md",
         "a file of the feedback tests' scratch repositories",
     ),
@@ -937,6 +937,10 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
         (
             "crates/features/operations/service/src/routes/**",
             "crates/features/operations/service/src/routes/operations.rs",
+        ),
+        (
+            "crates/features/feedback/service/src/routes/**",
+            "crates/features/feedback/service/src/routes/feedback.rs",
         ),
         ("crates/client/src/api/**", "crates/client/src/api/mod.rs"),
         ("crates/**/*.rs", "crates/server/src/lib.rs"),
