@@ -614,11 +614,7 @@ impl AssignForm {
     fn how(&self, vm: &AssignFormVm, waits: bool, paint: &Paint, cx: &Context<Self>) -> AnyElement {
         let options = assign_choices(self.program)
             .into_iter()
-            .map(|(choice, label)| OptionVm {
-                label: label.to_owned(),
-                selected: choice == self.choice,
-                id: None,
-            })
+            .map(|(choice, label)| OptionVm::new(label.to_owned(), choice == self.choice, None))
             .collect();
         v_flex()
             .w_full()
@@ -658,11 +654,7 @@ impl AssignForm {
         let options = self
             .points_choices(cx)
             .into_iter()
-            .map(|(choice, label)| OptionVm {
-                label,
-                selected: choice == in_effect,
-                id: None,
-            })
+            .map(|(choice, label)| OptionVm::new(label, choice == in_effect, None))
             .collect();
         let remote = in_effect == PointsTo::Variable && self.meta.read(cx).workspace_is_remote();
         let field_name: SharedString = self.field_names(cx).0.into();

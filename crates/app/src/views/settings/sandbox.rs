@@ -516,10 +516,12 @@ impl SandboxGroup {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let options = choices()
-            .map(|choice| OptionVm {
-                label: choice_label(choice).to_owned(),
-                selected: available && vm.selected == choice,
-                id: Some(sandbox_option_id(choice)),
+            .map(|choice| {
+                OptionVm::new(
+                    choice_label(choice).to_owned(),
+                    available && vm.selected == choice,
+                    Some(sandbox_option_id(choice)),
+                )
             })
             .collect();
         radio_group(
@@ -630,10 +632,12 @@ impl SandboxGroup {
             coordinator.error_line(DefaultsControl::new("BoxTools", BOX_TOOLS_ERROR_ID), paint);
         let options = POLICIES
             .iter()
-            .map(|policy| OptionVm {
-                label: policy_label(*policy).to_owned(),
-                selected: available && vm.policy == *policy,
-                id: Some(box_policy_option_id(*policy)),
+            .map(|policy| {
+                OptionVm::new(
+                    policy_label(*policy).to_owned(),
+                    available && vm.policy == *policy,
+                    Some(box_policy_option_id(*policy)),
+                )
             })
             .collect();
         let boxes = vm.boxes.iter().map(|tool| {

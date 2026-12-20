@@ -538,10 +538,12 @@ impl SandboxRoutes {
             .filter(|_| editor.sent);
         let options = WAYS
             .iter()
-            .map(|way| OptionVm {
-                label: way_label(*way).to_owned(),
-                selected: editor.way == *way,
-                id: Some(way_option_id(*way)),
+            .map(|way| {
+                OptionVm::new(
+                    way_label(*way).to_owned(),
+                    editor.way == *way,
+                    Some(way_option_id(*way)),
+                )
             })
             .collect();
         v_flex()
@@ -616,10 +618,12 @@ impl SandboxRoutes {
     ) -> impl IntoElement {
         let options = HEADER_CHOICES
             .iter()
-            .map(|header| OptionVm {
-                label: header_label(*header).to_owned(),
-                selected: editor.header == *header,
-                id: Some(header_option_id(*header)),
+            .map(|header| {
+                OptionVm::new(
+                    header_label(*header).to_owned(),
+                    editor.header == *header,
+                    Some(header_option_id(*header)),
+                )
             })
             .collect();
         v_flex()

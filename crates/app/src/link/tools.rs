@@ -445,7 +445,7 @@ where
     if !read.is_empty() {
         actions.push(Action::feature(PluginsAction::FieldsRead(read)));
     }
-    Reread { actions, unread }
+    Reread::new(actions, unread)
 }
 
 /// The plugins and the tools read together, as [`PluginsAction::Loaded`];
@@ -455,10 +455,10 @@ async fn reread_everything(
     everything: impl Future<Output = Result<(Vec<PluginStatus>, Vec<ToolInfo>), ClientError>>,
 ) -> Reread {
     match within(limit, everything).await {
-        Ok((plugins, tools)) => Reread {
-            actions: vec![Action::feature(PluginsAction::Loaded { plugins, tools })],
-            unread: Vec::new(),
-        },
+        Ok((plugins, tools)) => Reread::new(
+            vec![Action::feature(PluginsAction::Loaded { plugins, tools })],
+            Vec::new(),
+        ),
         Err(e) => {
             tracing::debug!(
                 "cannot read the plugins after a plugin event: {}",
@@ -779,10 +779,10 @@ mod tests {
         let answer = tokio::time::timeout(Duration::from_secs(10), read)
             .await
             .expect("each read is bounded");
-        let shown: Vec<String> = answer.actions.iter().map(short).collect();
+        let shown: Vec<String> = answer.actions().iter().map(short).collect();
         assert_eq!(shown, ["tools 0", "fields github"]);
         assert_eq!(
-            answer.unread,
+            answer.unread(),
             ["notes"],
             "the slow one is read next time; the refused one is not"
         );
@@ -828,7 +828,7 @@ mod tests {
             status,
         )
         .await;
-        let mut unread = answer.unread;
+        let mut unread = answer.unread().to_vec();
         unread.sort();
         assert_eq!(
             unread,
@@ -853,13 +853,13 @@ mod tests {
             status,
         )
         .await;
-        let shown: Vec<String> = answer.actions.iter().map(short).collect();
+        let shown: Vec<String> = answer.actions().iter().map(short).collect();
         assert_eq!(
             shown,
             ["fields github"],
             "no tools action: the model keeps its own"
         );
-        assert!(answer.unread.is_empty());
+        assert!(answer.unread().is_empty());
 
         let no_status = |_: String| async {
             Err::<PluginStatus, _>(ClientError::Transport("secret detail".into()))
@@ -873,10 +873,10 @@ mod tests {
             no_status,
         )
         .await;
-        let shown: Vec<String> = answer.actions.iter().map(short).collect();
+        let shown: Vec<String> = answer.actions().iter().map(short).collect();
         assert_eq!(shown, ["tools 0"]);
         assert_eq!(
-            answer.unread,
+            answer.unread(),
             ["github"],
             "a transport failure is read next time"
         );
@@ -902,8 +902,8 @@ mod tests {
             status,
         )
         .await;
-        let shown: Vec<String> = answer.actions.iter().map(short).collect();
+        let shown: Vec<String> = answer.actions().iter().map(short).collect();
         assert_eq!(shown, ["plugins 1, tools 0"]);
-        assert!(answer.unread.is_empty(), "the load read them all");
+        assert!(answer.unread().is_empty(), "the load read them all");
     }
 }

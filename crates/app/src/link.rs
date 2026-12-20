@@ -188,6 +188,24 @@ pub struct Reread {
     pub(super) unread: Vec<String>,
 }
 
+impl Reread {
+    /// A read that came to `actions`, with the plugins named in `unread`
+    /// still to read.
+    pub fn new(actions: Vec<Action>, unread: Vec<String>) -> Self {
+        Self { actions, unread }
+    }
+
+    /// The actions to send, in order.
+    pub fn actions(&self) -> &[Action] {
+        &self.actions
+    }
+
+    /// The plugins whose status did not come.
+    pub fn unread(&self) -> &[String] {
+        &self.unread
+    }
+}
+
 /// Where the daemon is, and how the link connects to it.
 #[derive(Debug, Clone)]
 pub struct LinkConfig {

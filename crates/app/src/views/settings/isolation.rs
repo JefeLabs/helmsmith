@@ -532,10 +532,12 @@ impl IsolationGroup {
         let options = CHOICES
             .iter()
             .zip([WORKTREE_LABEL, CONTAINER_LABEL])
-            .map(|(choice, label)| OptionVm {
-                label: label.to_owned(),
-                selected: available && vm.selected == *choice,
-                id: Some(isolation_option_id(*choice)),
+            .map(|(choice, label)| {
+                OptionVm::new(
+                    label.to_owned(),
+                    available && vm.selected == *choice,
+                    Some(isolation_option_id(*choice)),
+                )
             })
             .collect();
         radio_group(

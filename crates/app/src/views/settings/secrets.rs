@@ -1115,11 +1115,7 @@ impl SecretsSection {
         let in_effect = chosen(&form.choice, overview, form.providers_allowed);
         let options = points_to_choices(overview, form.providers_allowed)
             .into_iter()
-            .map(|(choice, label)| OptionVm {
-                label,
-                selected: choice == in_effect,
-                id: None,
-            })
+            .map(|(choice, label)| OptionVm::new(label, choice == in_effect, None))
             .collect();
         let field_name: SharedString = field_label(&form.choice, overview, form.providers_allowed)
             .0

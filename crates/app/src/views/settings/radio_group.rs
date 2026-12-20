@@ -47,6 +47,18 @@ pub struct OptionVm {
     pub(super) id: Option<ElementId>,
 }
 
+impl OptionVm {
+    /// An option labelled `label`, chosen when `selected`, its radio's
+    /// element id `id` (none: the group numbers it).
+    pub fn new(label: impl Into<String>, selected: bool, id: Option<ElementId>) -> Self {
+        Self {
+            label: label.into(),
+            selected,
+            id,
+        }
+    }
+}
+
 /// The colors one frame of a settings view paints with, all from the theme:
 /// the Settings pane's region, which keeps the base's surface and text, and
 /// the parts its tokens read there (the Accent for `primary`).

@@ -214,11 +214,8 @@ impl AppearanceSection {
             .into_iter()
             .enumerate()
             .map(|(ix, card)| {
-                let option = OptionVm {
-                    label: card.label.clone(),
-                    selected: card.selected,
-                    id: Some(theme_card_id(ix)),
-                };
+                let option =
+                    OptionVm::new(card.label.clone(), card.selected, Some(theme_card_id(ix)));
                 (option, card_content(&card, paint))
             })
             .collect();
@@ -352,11 +349,7 @@ impl Render for AppearanceSection {
 /// one in effect.
 fn radios(options: impl Iterator<Item = (String, bool)>) -> Vec<OptionVm> {
     options
-        .map(|(label, selected)| OptionVm {
-            label,
-            selected,
-            id: None,
-        })
+        .map(|(label, selected)| OptionVm::new(label, selected, None))
         .collect()
 }
 

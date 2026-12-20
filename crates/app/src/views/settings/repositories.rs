@@ -769,10 +769,8 @@ impl RepositoriesSection {
         let (button_label, button_name) = self.add_button_texts();
         let choices = ADD_CHOICES
             .iter()
-            .map(|(choice, label)| OptionVm {
-                label: (*label).to_owned(),
-                selected: *choice == self.add_choice,
-                id: None,
+            .map(|(choice, label)| {
+                OptionVm::new((*label).to_owned(), *choice == self.add_choice, None)
             })
             .collect();
         v_flex()
