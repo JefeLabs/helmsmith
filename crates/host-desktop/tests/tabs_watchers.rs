@@ -2,8 +2,7 @@
 //! the shell's tabs, and those that also draw the agents follow the agents'
 //! state too: each is told when either changes alone. Counted per view, as
 //! notifications (a test frame draws every view again whether it was told
-//! or not), or, for the chat panel, which other routes draw again, as its
-//! own observers' counts.
+//! or not); the chat panel, which other routes notify too, stands alone.
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import
 //! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
@@ -13,17 +12,26 @@ mod common;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use common::panes::{agents_pane, chat_panel};
+use common::panes::agents_pane;
+use common::steps::with_window;
 use common::ui::{agent, fake_connection, open_shell_options};
-use gpui_kit::{Entity, Subscription, TestAppContext};
+use gpui_kit::base::Root;
+use gpui_kit::{AppContext as _, Entity, Subscription, TestAppContext, WindowHandle};
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::shell::Shell;
+use helmsmith_app::views::agent_bar::AgentBar;
+use helmsmith_app::views::chat_panel::ChatPanel;
 use helmsmith_desktop_app::accessors::AgentsOf;
 use helmsmith_desktop_app::ShellOptions;
+use helmsmith_protocol::agent::Agent;
 
 /// A shell connected with Ada, her tab open.
 fn open(cx: &mut TestAppContext) -> Entity<Shell> {
-    let ada = agent("Ada");
+    open_with(cx, &agent("Ada")).1
+}
+
+/// A shell connected with `ada`, her tab open, and its window.
+fn open_with(cx: &mut TestAppContext, ada: &Agent) -> (WindowHandle<Root>, Entity<Shell>) {
     let mut options = ShellOptions {
         connection_info: Some(fake_connection()),
         ..Default::default()
@@ -36,12 +44,12 @@ fn open(cx: &mut TestAppContext) -> Entity<Shell> {
     options
         .model
         .apply(Action::ConnectionChanged(Connection::Connected));
-    let (_window, shell) = open_shell_options(cx, options, (1200., 800.));
+    let (window, shell) = open_shell_options(cx, options, (1200., 800.));
     cx.run_until_parked();
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     state.update(cx, |state, cx| state.dispatch(Action::OpenTab(ada.id), cx));
     cx.run_until_parked();
-    shell
+    (window, shell)
 }
 
 /// Counts the notifications of `entity` into `count`, for as long as the
@@ -99,33 +107,33 @@ fn every_view_that_draws_the_agents_follows_the_agents_state(cx: &mut TestAppCon
     }
 }
 
-/// The chat panel is drawn again by other routes too (its bar, the tabs'
-/// area), so its own observers are counted: each is told when the tabs
-/// alone, or the agents alone, are told.
+/// A chat panel is notified by its own watches when the tabs alone, or the
+/// agents alone, change. In the center every tab panel is notified by the
+/// tabs' area too, and the panel by its bar, which follows the tabs; so the
+/// panel here stands alone, outside the center, with the bar of a second
+/// shell, and only its own watches can notify it.
 #[gpui_kit::test]
-fn the_chat_panel_s_own_watchers_follow_the_tabs_and_the_agents(cx: &mut TestAppContext) {
-    let shell = open(cx);
-    let (services, chat) = shell.read_with(cx, |shell, cx| {
-        let services = shell.services().clone();
-        let agent = services
-            .tabs
-            .read(cx)
-            .active_agent()
-            .unwrap_or_else(|| panic!("a tab is active"));
-        let chat = chat_panel(shell.center_panel().read(cx), agent)
-            .unwrap_or_else(|| panic!("the active agent's chat panel"));
-        (services, chat)
+fn a_chat_panel_s_own_watches_notify_it(cx: &mut TestAppContext) {
+    let ada = agent("Ada");
+    let (window, shell) = open_with(cx, &ada);
+    let (_, other) = open_shell_options(cx, ShellOptions::default(), (800., 600.));
+    cx.run_until_parked();
+    let services = shell.read_with(cx, |shell, _| shell.services().clone());
+    let other_services = other.read_with(cx, |shell, _| shell.services().clone());
+    let panel = with_window(cx, window, |window, cx| {
+        let bar = cx.new(|cx| AgentBar::new(other_services, cx));
+        cx.new(|cx| ChatPanel::new(ada.id, services.clone(), bar, window, cx))
     });
-    let before = chat.read_with(cx, |chat, _| chat.told());
+    cx.run_until_parked();
+    let count: Rc<Cell<u32>> = Rc::default();
+    let _watch = counted(cx, &panel, &count);
+
     services.tabs.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
-    let after_tabs = chat.read_with(cx, |chat, _| chat.told());
-    assert!(after_tabs.tabs > before.tabs, "the tabs were not told");
+    assert!(count.get() > 0, "the panel was not notified of the tabs");
+
+    count.set(0);
     services.agents().update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
-    let after_agents = chat.read_with(cx, |chat, _| chat.told());
-    assert!(
-        after_agents.agents > after_tabs.agents,
-        "the agents were not told"
-    );
+    assert!(count.get() > 0, "the panel was not notified of the agents");
 }

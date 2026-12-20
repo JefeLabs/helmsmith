@@ -57,16 +57,7 @@ pub struct ChatPanel {
     bar: Entity<AgentBar>,
     focus: FocusHandle,
     services: ShellServices,
-    told: Told,
     _subscriptions: Vec<Subscription>,
-}
-
-/// How many times a chat panel's own observers were told of the agents and
-/// of the tabs.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Told {
-    pub agents: u32,
-    pub tabs: u32,
 }
 
 impl ChatPanel {
@@ -88,15 +79,9 @@ impl ChatPanel {
         let subscriptions = vec![
             cx.observe(&bar, |_, _, cx| cx.notify()),
             // The tab's title and the agent shown follow the agents.
-            cx.observe(&services.agents(), |this, _, cx| {
-                this.told.agents += 1;
-                cx.notify();
-            }),
+            cx.observe(&services.agents(), |_, _, cx| cx.notify()),
             // Only the active agent's chat reports the center's bounds.
-            cx.observe(&services.tabs, |this, _, cx| {
-                this.told.tabs += 1;
-                cx.notify();
-            }),
+            cx.observe(&services.tabs, |_, _, cx| cx.notify()),
         ];
         Self {
             agent,
@@ -104,15 +89,8 @@ impl ChatPanel {
             bar,
             focus: cx.focus_handle(),
             services,
-            told: Told::default(),
             _subscriptions: subscriptions,
         }
-    }
-
-    /// How many times the panel was told of the agents and of the tabs: its
-    /// own observers' count, whatever else draws it again.
-    pub fn told(&self) -> Told {
-        self.told
     }
 
     pub fn agent(&self) -> AgentId {
