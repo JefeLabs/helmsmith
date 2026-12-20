@@ -395,24 +395,43 @@ mod tests {
     }
 
     /// The answer `error` is given as (status, code, message) and the
-    /// `request failed: ` lines it logs at the `ERROR` level, each from that
-    /// text on, so that the module that logs it does not count but its level
-    /// does: a line logged at another level is not kept.
+    /// `request failed: ` lines it logs (see [`request_failed_lines`]).
     fn answered(error: impl Into<ApiError>) -> ((StatusCode, String, String), Vec<String>) {
         let (log, capturing) = helmsmith_kernel::test_log::Log::capture();
         let answer: ApiError = error.into();
         drop(capturing);
-        let lines = log
-            .lines("request failed: ")
-            .iter()
-            .filter_map(|line| line.split_once("request failed: "))
-            .filter(|(before, _)| before.contains("ERROR"))
-            .map(|(_, logged)| logged.to_owned())
-            .collect();
+        let lines = request_failed_lines(&log.lines("request failed: "));
         (
             (answer.status, answer.code.into_owned(), answer.message),
             lines,
         )
+    }
+
+    /// Each `request failed: ` line of `lines`, from that text on, so that
+    /// the module that logs it does not count. Every one is kept whatever
+    /// its level, so what it says is compared; and each must be logged at
+    /// `ERROR`, so a line at another level fails here.
+    fn request_failed_lines(lines: &[String]) -> Vec<String> {
+        lines
+            .iter()
+            .filter_map(|line| line.split_once("request failed: "))
+            .map(|(before, logged)| {
+                assert!(
+                    before.contains("ERROR"),
+                    "a `request failed: ` line is logged at another level than ERROR"
+                );
+                logged.to_owned()
+            })
+            .collect()
+    }
+
+    #[test]
+    #[should_panic(expected = "a `request failed: ` line is logged at another level than ERROR")]
+    fn a_request_failed_line_at_another_level_fails_the_pins() {
+        let warned = "2026-01-01T00:00:00.000000Z  WARN helmsmith_agents_service::error: \
+                      request failed: git: no directory at /path/to/a"
+            .to_owned();
+        request_failed_lines(&[warned]);
     }
 
     #[test]
