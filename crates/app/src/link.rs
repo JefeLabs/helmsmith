@@ -48,7 +48,6 @@ use tokio::sync::{mpsc, Notify};
 use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::model::{Action, Connection};
-use crate::plugins_model::lists_plugins;
 use crate::shell_state::Given;
 use crate::workspace_vm::remote_failure_text;
 
@@ -1449,7 +1448,7 @@ async fn connect_and_forward(
     send(tx, Action::AgentDefaultsLoaded(defaults)).await?;
     send(tx, Action::FeedbackSettingsLoaded(feedback)).await?;
     send_limits_at_connect(tx, limits).await?;
-    let plugins_known = matches!(&plugins, Action::Feature(action) if lists_plugins(action));
+    let plugins_known = tools::lists_plugins(&plugins);
     send(tx, plugins).await?;
     let secrets_known = matches!(secrets, Action::SecretsLoaded(_));
     send(tx, secrets).await?;
@@ -1832,7 +1831,7 @@ where
                     () = wait_cancel(&mut cancel) => return,
                 };
                 for action in done.actions {
-                    if matches!(&action, Action::Feature(action) if lists_plugins(action)) {
+                    if tools::lists_plugins(&action) {
                         known_flag.store(true, Ordering::Release);
                     }
                     if tx.send(action).await.is_err() {

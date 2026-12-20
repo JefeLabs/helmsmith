@@ -25,7 +25,7 @@ use helmsmith_protocol::plugin::{ItemsPage, PluginStatus, RecordLinks, ToolInfo,
 
 use super::{CommandSource, DaemonLink, IntentAnswer, LinkError, LIMITS_READ_TIMEOUT};
 use crate::model::Action;
-use crate::plugins_model::PluginsAction;
+use crate::plugins_model::{self, PluginsAction};
 
 /// Why a read at connect gave nothing: the limits status, the plugins or
 /// the tools.
@@ -383,6 +383,12 @@ pub(super) fn plugins_at_connect(
             Action::feature(PluginsAction::Unknown)
         }
     }
+}
+
+/// Whether `action` is the plugins and their tools as read
+/// ([`PluginsAction::Loaded`]): after it, the plugins are known.
+pub(super) fn lists_plugins(action: &Action) -> bool {
+    matches!(action, Action::Feature(action) if plugins_model::lists_plugins(action))
 }
 
 /// What a read after `plugin_updated` events came to: the actions to send, in
