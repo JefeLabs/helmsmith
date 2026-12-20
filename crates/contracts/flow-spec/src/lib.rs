@@ -17,6 +17,7 @@ pub mod js;
 pub mod schema;
 pub mod shape;
 pub mod types;
+pub mod validate;
 
 pub use error::CatalogError;
 pub use types::{

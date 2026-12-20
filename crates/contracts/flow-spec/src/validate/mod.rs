@@ -1,0 +1,174 @@
+//! flow-spec's validator (`validateFlowCatalog`), ported check for check:
+//! each check runs in flow-spec's order, so the first error is
+//! flow-spec's, and each sentence is flow-spec's, with its place.
+//!
+//! It reads the file as raw JSON, as flow-spec reads `unknown`: a value
+//! of the wrong type is a refusal with a sentence, never a parse error.
+//! As in JavaScript, reading a named field of an array or of a plain
+//! value gives undefined.
+
+mod edges;
+mod expression;
+mod nodes;
+
+use std::collections::HashSet;
+
+use serde_json::Value;
+
+use crate::error::CatalogError;
+use crate::schema::Where;
+
+/// The caller's choices for validation.
+#[derive(Debug, Clone, Default)]
+pub struct ValidateOptions {
+    /// The adapters taken as command-line ones, replacing the rule that an
+    /// adapter id ending in `-cli` is one.
+    pub cli_adapters: Option<Vec<String>>,
+}
+
+/// A feature a valid flow uses that flow-spec's own runtime does not run,
+/// as flow-spec reports it: `at` is the place, written as flow-spec's
+/// `where` (`fixture: flows[0].nodes[1].config.version`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnsupportedFeature {
+    pub at: String,
+    pub feature: String,
+    pub detail: String,
+}
+
+/// flow-spec's `validateFlowCatalog`: the catalog `value`, its messages
+/// starting with `label`.
+///
+/// # Errors
+///
+/// The first check the catalog fails, with flow-spec's sentence.
+pub fn validate_catalog(
+    value: &Value,
+    label: &str,
+    opts: &ValidateOptions,
+) -> Result<Vec<UnsupportedFeature>, CatalogError> {
+    let top = Where::top(label);
+    if !object_like(Some(value)) {
+        return Err(top.error_colon("top-level must be an object"));
+    }
+    let Some(Value::Array(flows)) = get(value, "flows") else {
+        return Err(top.error_colon("missing \"flows\" array"));
+    };
+    let mut ids = HashSet::new();
+    let mut reports = Vec::new();
+    for (i, flow) in flows.iter().enumerate() {
+        reports.extend(flow_at(flow, &top.at(&format!("flows[{i}]")), opts)?);
+        let id = str_of(get(flow, "id"));
+        if !ids.insert(id) {
+            return Err(top.error_colon(&format!("duplicate flow id \"{id}\"")));
+        }
+    }
+    Ok(reports)
+}
+
+/// One flow, validated as the catalog `{ "flows": [flow] }` would
+/// validate it, without copying it.
+///
+/// # Errors
+///
+/// The first check the flow fails, with flow-spec's sentence.
+pub fn validate_flow(
+    flow: &Value,
+    label: &str,
+    opts: &ValidateOptions,
+) -> Result<Vec<UnsupportedFeature>, CatalogError> {
+    flow_at(flow, &Where::top(label).at("flows[0]"), opts)
+}
+
+/// flow-spec's `validateFlow`, in its passes.
+fn flow_at(
+    value: &Value,
+    at: &Where,
+    opts: &ValidateOptions,
+) -> Result<Vec<UnsupportedFeature>, CatalogError> {
+    if !object_like(Some(value)) {
+        return Err(at.error("must be an object"));
+    }
+    flow_header(value, at)?;
+    let (nodes, edges) = match (get(value, "nodes"), get(value, "edges")) {
+        (Some(Value::Array(nodes)), _) if nodes.is_empty() => {
+            return Err(at.key("nodes").error("must be a non-empty array"))
+        }
+        (Some(Value::Array(nodes)), Some(Value::Array(edges))) => (nodes, edges),
+        (Some(Value::Array(_)), _) => {
+            return Err(at.key("edges").error("must be an array (may be empty)"))
+        }
+        _ => return Err(at.key("nodes").error("must be a non-empty array")),
+    };
+    let facts = nodes::node_pass(nodes, at, opts)?;
+    let counts = edges::edge_pass(edges, at, &facts)?;
+    edges::trigger_and_terminal_rules(nodes, at, &counts)?;
+    Ok(Vec::new())
+}
+
+/// The flow's own fields, up to its nodes: id, version, kind and the
+/// output contract.
+fn flow_header(flow: &Value, at: &Where) -> Result<(), CatalogError> {
+    if non_empty_str(get(flow, "id")).is_none() {
+        return Err(at.key("id").error("must be a non-empty string"));
+    }
+    if let Some(version) = get(flow, "version") {
+        if non_empty_str(Some(version)).is_none() {
+            return Err(at
+                .key("version")
+                .error("must be a non-empty string when present"));
+        }
+    }
+    const FLOW_KINDS: [&str; 3] = ["work", "job-definition", "post-job"];
+    let kind = get(flow, "kind");
+    if let Some(k) = kind {
+        if !k.as_str().is_some_and(|k| FLOW_KINDS.contains(&k)) {
+            return Err(at.key("kind").error(&format!(
+                "must be one of: {} (got {})",
+                FLOW_KINDS.join(", "),
+                stringify(kind)
+            )));
+        }
+    }
+    let output = get(flow, "output");
+    if let Some(output) = output {
+        nodes::flow_output_contract(output, &at.key("output"))?;
+    }
+    if kind.and_then(Value::as_str) == Some("job-definition")
+        && output.and_then(|o| get(o, "kind")).and_then(Value::as_str) != Some("job-intent")
+    {
+        return Err(at.error_colon("kind 'job-definition' requires output.kind 'job-intent'"));
+    }
+    Ok(())
+}
+
+/// A field of an object; undefined (`None`) for anything else, as
+/// JavaScript reads a named field of an array or a plain value.
+pub(crate) fn get<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    value.as_object()?.get(key)
+}
+
+/// JavaScript's `!!x && typeof x === 'object'`: an object or an array.
+pub(crate) fn object_like(value: Option<&Value>) -> bool {
+    matches!(value, Some(Value::Object(_) | Value::Array(_)))
+}
+
+/// A string that is not empty, as `typeof x === 'string' && x` reads it.
+pub(crate) fn non_empty_str(value: Option<&Value>) -> Option<&str> {
+    value.and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+/// A field already checked to be a string; empty otherwise.
+pub(crate) fn str_of(value: Option<&Value>) -> &str {
+    value.and_then(Value::as_str).unwrap_or("")
+}
+
+/// A number above zero, as `typeof x === 'number' && x > 0` reads it.
+pub(crate) fn positive(value: &Value) -> bool {
+    value.as_f64().is_some_and(|n| n > 0.0)
+}
+
+/// `JSON.stringify(x)` of a field, `undefined` when it is absent.
+pub(crate) fn stringify(value: Option<&Value>) -> String {
+    crate::js::js_stringify(value)
+}

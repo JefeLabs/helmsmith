@@ -80,6 +80,12 @@ impl Where {
     pub fn error(&self, rest: &str) -> CatalogError {
         CatalogError::new(self.path.clone(), format!("{self} {rest}"))
     }
+
+    /// An error about this place as a whole: `{label}: {path}: {rest}`,
+    /// or `{label}: {rest}` at the top.
+    pub fn error_colon(&self, rest: &str) -> CatalogError {
+        CatalogError::new(self.path.clone(), format!("{self}: {rest}"))
+    }
 }
 
 impl fmt::Display for Where {
