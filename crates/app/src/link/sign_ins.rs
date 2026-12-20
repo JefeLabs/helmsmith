@@ -835,4 +835,68 @@ mod tests {
         assert_eq!(rx.try_recv().ok(), Some(Action::SignInsLoaded(overview())));
         assert!(known.load(Ordering::Acquire), "not marked known");
     }
+
+    #[tokio::test]
+    async fn each_command_store_marks_its_overview_known_only_when_it_answers() {
+        use crate::link::secrets::test_support::STAND_IN_VARIABLE;
+        use crate::link::test_support::{
+            link_to, overviews_known as known, stand_in, Answer, NO_ROUTE,
+        };
+        use crate::link::{SecretCommands as _, SignInCommands as _};
+
+        const SECRETS: &str = r#"{"file": {"state": "ok", "message": null},
+            "providers": [], "plugins": [], "agent_env": [], "unused": []}"#;
+        const SIGN_INS: &str = r#"{"interval_mins": 15, "sign_ins": []}"#;
+        let pointer = PointerInput::Env {
+            name: "SMITHAGENTS_SECRET_A2_STAND_IN".into(),
+        };
+
+        // A daemon that answers every call.
+        let (client, _closed, server) = stand_in(|method, path| match (method, path) {
+            ("GET", "/v1/secrets") | ("POST", "/v1/secrets/check") => Answer::Now(200, SECRETS),
+            ("GET", "/v1/sign-ins") => Answer::Now(200, SIGN_INS),
+            ("POST", "/v1/sign-ins/check") => Answer::Now(200, "{}"),
+            ("PUT", "/v1/secrets/agent-env/A2_STAND_IN") => Answer::Now(200, STAND_IN_VARIABLE),
+            _ => Answer::Now(404, NO_ROUTE),
+        })
+        .await;
+        let link = link_to(client.clone());
+        assert_eq!(known(&link), (false, false));
+        link.refresh_secrets().await.expect("the secrets answer");
+        assert_eq!(known(&link), (true, false), "refresh_secrets");
+        link.refresh_sign_ins().await.expect("the sign-ins answer");
+        assert_eq!(known(&link), (true, true), "refresh_sign_ins");
+        let checking = link_to(client.clone());
+        checking.check_secrets().await.expect("check_secrets");
+        assert_eq!(known(&checking), (true, false), "check_secrets");
+        let checking = link_to(client.clone());
+        checking.check_sign_ins(None).await.expect("check_sign_ins");
+        assert_eq!(known(&checking), (false, true), "check_sign_ins");
+        let edit = link_to(client.clone());
+        edit.set_agent_variable("A2_STAND_IN", pointer.clone())
+            .await
+            .expect("the edit answers");
+        assert_eq!(known(&edit), (true, false), "an edit's read marks it known");
+        server.abort();
+
+        // A daemon that refuses every call: nothing becomes known.
+        let (client, _closed, server) = stand_in(|_, _| {
+            Answer::Now(
+                500,
+                r#"{"error": "io_error", "message": "a2 made-up reason"}"#,
+            )
+        })
+        .await;
+        let link = link_to(client);
+        assert!(link.refresh_secrets().await.is_err());
+        assert!(link.check_secrets().await.is_err());
+        assert!(link.refresh_sign_ins().await.is_err());
+        assert!(link.check_sign_ins(None).await.is_err());
+        assert!(link
+            .set_agent_variable("A2_STAND_IN", pointer)
+            .await
+            .is_err());
+        assert_eq!(known(&link), (false, false), "a failure marks nothing");
+        server.abort();
+    }
 }
