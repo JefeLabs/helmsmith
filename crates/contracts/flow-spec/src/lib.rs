@@ -26,6 +26,7 @@ pub mod error;
 pub mod expression;
 pub mod js;
 pub mod output;
+pub mod place;
 pub mod run;
 pub mod run_table;
 pub mod schema;

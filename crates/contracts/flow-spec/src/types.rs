@@ -147,12 +147,13 @@ pub enum FlowOutputContract {
     },
 }
 
-/// One node of a flow. Its `config` is read as the type its `kind` names.
+/// One node of a flow. Its `config` is read as the type its `kind` names,
+/// and its kind is read back from its config ([`TaskStep::kind`]), so the
+/// two never disagree.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "RawTaskStep<Value>", into = "RawTaskStep<StepConfig>")]
 pub struct TaskStep {
     pub id: String,
-    pub kind: StepKind,
     pub config: StepConfig,
     pub input: Option<StepInput>,
     pub output: Option<NodeOutputContract>,
@@ -206,7 +207,6 @@ impl TryFrom<RawTaskStep<Value>> for TaskStep {
         };
         Ok(TaskStep {
             id: raw.id,
-            kind: raw.kind,
             config,
             input: raw.input,
             output: raw.output,
@@ -219,11 +219,18 @@ impl TryFrom<RawTaskStep<Value>> for TaskStep {
     }
 }
 
+impl TaskStep {
+    /// The step's kind: the one its config is.
+    pub fn kind(&self) -> StepKind {
+        self.config.kind()
+    }
+}
+
 impl From<TaskStep> for RawTaskStep<StepConfig> {
     fn from(step: TaskStep) -> Self {
         RawTaskStep {
+            kind: step.kind(),
             id: step.id,
-            kind: step.kind,
             config: step.config,
             input: step.input,
             output: step.output,
@@ -262,6 +269,22 @@ pub enum StepConfig {
     Subflow(SubflowConfig),
     Trigger(TriggerConfig),
     Publish(PublishConfig),
+}
+
+impl StepConfig {
+    /// The step kind this config belongs to.
+    pub fn kind(&self) -> StepKind {
+        match self {
+            StepConfig::Agent(_) => StepKind::Agent,
+            StepConfig::Tool(_) => StepKind::Tool,
+            StepConfig::Script(_) => StepKind::Script,
+            StepConfig::Transform(_) => StepKind::Transform,
+            StepConfig::Gate(_) => StepKind::Gate,
+            StepConfig::Subflow(_) => StepKind::Subflow,
+            StepConfig::Trigger(_) => StepKind::Trigger,
+            StepConfig::Publish(_) => StepKind::Publish,
+        }
+    }
 }
 
 /// A step's input: one expression, or named expressions. As flow-spec

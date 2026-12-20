@@ -9,7 +9,8 @@ use serde_json::{Map, Value};
 use super::expression::{cron_expression, validate_expression};
 use super::{get, non_empty_str, object_like, positive, str_of, stringify, ValidateOptions};
 use crate::error::CatalogError;
-use crate::schema::{validate_schema_shape, Where};
+use crate::place::Where;
+use crate::schema::validate_schema_shape;
 
 const NODE_KINDS: [&str; 8] = [
     "agent",

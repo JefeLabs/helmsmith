@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::{get, non_empty_str, object_like, stringify};
 use crate::error::CatalogError;
 use crate::js;
-use crate::schema::Where;
+use crate::place::Where;
 
 const COMPARE_OPS: [&str; 11] = [
     "==",

@@ -76,9 +76,7 @@ fn bootstrap_follows_the_cli_suffix_or_the_caller_s_list() {
         json!({"id": "a", "role": "Builder", "adapter": "agy-cli", "bootstrap": [{"run": ["agy", "--version"]}]}),
     );
     assert!(validate_flow(&agy, "fixture", &ValidateOptions::default()).is_ok());
-    let only_claude = ValidateOptions {
-        cli_adapters: Some(vec!["claude-code-cli".into()]),
-    };
+    let only_claude = ValidateOptions::with_cli_adapters(vec!["claude-code-cli".into()]);
     let e = validate_flow(&agy, "fixture", &only_claude).unwrap_err();
     assert!(
         e.message
@@ -152,11 +150,12 @@ fn reports_carry_flow_spec_s_places_in_its_order() {
         .iter()
         .find(|c| c.flow["id"] == "live-js")
         .unwrap();
-    let at: Vec<_> = validate_flow(&live.flow, "fixture", &ValidateOptions::default())
-        .unwrap()
-        .into_iter()
-        .map(|r| r.at)
-        .collect();
+    let reports = validate_flow(&live.flow, "fixture", &ValidateOptions::default()).unwrap();
+    // The place alone, apart from the sentence's label.
+    assert!(reports
+        .iter()
+        .all(|r| r.at == format!("fixture: {}", r.path)));
+    let at: Vec<_> = reports.into_iter().map(|r| r.at).collect();
     assert_eq!(
         at,
         [

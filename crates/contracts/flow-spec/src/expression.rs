@@ -174,7 +174,7 @@ fn eval_compare(
             };
             // A pattern from the state that is not a regular expression
             // gives false: the evaluator never fails on data.
-            js::regexp(pattern).is_ok_and(|re| re.find(text).is_some())
+            js::regexp(pattern).is_ok_and(|re| re.is_match(text))
         }
     })
 }

@@ -10,7 +10,7 @@ use super::expression::validate_expression;
 use super::nodes::NodeFacts;
 use super::{get, non_empty_str, object_like, positive, str_of, stringify};
 use crate::error::CatalogError;
-use crate::schema::Where;
+use crate::place::Where;
 
 const EDGE_TYPES: [&str; 5] = ["sequence", "conditional", "fallback", "error", "reject"];
 

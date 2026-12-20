@@ -34,9 +34,9 @@ fn an_unknown_field_the_validator_lets_through_is_refused() {
 #[test]
 fn a_good_flow_comes_back_typed_with_its_reports() {
     let checked = check_flow(&demo(), "fixture").unwrap();
-    assert_eq!(checked.flow.id, "demo");
-    assert_eq!(checked.flow.nodes.len(), 2);
-    assert!(checked.unsupported.is_empty());
+    assert_eq!(checked.flow().id, "demo");
+    assert_eq!(checked.flow().nodes.len(), 2);
+    assert!(checked.unsupported().is_empty());
 }
 
 #[test]

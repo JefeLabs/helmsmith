@@ -16,7 +16,7 @@ use serde_json::Value;
 use super::{get, str_of};
 use crate::error::CatalogError;
 use crate::js;
-use crate::schema::Where;
+use crate::place::Where;
 
 /// An edge's ends and type, already checked.
 struct EdgeView<'a> {

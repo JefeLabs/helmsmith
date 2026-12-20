@@ -12,9 +12,11 @@ use serde_json::{json, Map, Value};
 
 /// Every key of flow-spec's schema artifact: `Def.p` for each property
 /// (an inline object's as `Def.p.q`), and `Def.p=v` for each string
-/// `const` or `enum` value of a property and of its `anyOf` branches.
-/// The walk goes into `anyOf` branches, `items` and object-valued
-/// `additionalProperties` under the same prefix, never into a `$ref`.
+/// `const` or `enum` value of a property and of its `anyOf` branches,
+/// and of an enum-only definition one of them names by `$ref`
+/// (`Expression.op===`, from `CompareOp`). The walk goes into `anyOf`
+/// branches, `items` and object-valued `additionalProperties` under the
+/// same prefix, never into a `$ref`.
 fn artifact_keys() -> BTreeSet<String> {
     let artifact: Value =
         serde_json::from_str(SCHEMA_ARTIFACT).unwrap_or_else(|e| panic!("the artifact: {e}"));
@@ -23,22 +25,34 @@ fn artifact_keys() -> BTreeSet<String> {
     let mut keys = BTreeSet::new();
     for (name, schema) in definitions {
         if name != "FlowSpecSchemaRoots" {
-            walk(schema, name, &mut keys);
+            walk(schema, name, definitions, &mut keys);
         }
     }
     keys
 }
 
-fn walk(schema: &Value, prefix: &str, keys: &mut BTreeSet<String>) {
+/// The definition a `$ref` names, when it holds only an `enum`.
+fn enum_only<'a>(schema: &Value, definitions: &'a Map<String, Value>) -> Option<&'a Value> {
+    let name = schema["$ref"].as_str()?.strip_prefix("#/definitions/")?;
+    let target = definitions.get(name)?;
+    (target.get("enum").is_some() && target.get("properties").is_none()).then_some(target)
+}
+
+fn walk(
+    schema: &Value,
+    prefix: &str,
+    definitions: &Map<String, Value>,
+    keys: &mut BTreeSet<String>,
+) {
     if schema.get("$ref").is_some() {
         return;
     }
     for branch in schema["anyOf"].as_array().into_iter().flatten() {
-        walk(branch, prefix, keys);
+        walk(branch, prefix, definitions, keys);
     }
     for inner in [&schema["items"], &schema["additionalProperties"]] {
         if inner.is_object() {
-            walk(inner, prefix, keys);
+            walk(inner, prefix, definitions, keys);
         }
     }
     for (p, sub) in schema["properties"].as_object().into_iter().flatten() {
@@ -46,6 +60,7 @@ fn walk(schema: &Value, prefix: &str, keys: &mut BTreeSet<String>) {
         keys.insert(key.clone());
         let branches = sub["anyOf"].as_array().into_iter().flatten();
         for s in std::iter::once(sub).chain(branches) {
+            let s = enum_only(s, definitions).unwrap_or(s);
             if let Some(v) = s["const"].as_str() {
                 keys.insert(format!("{key}={v}"));
             }
@@ -58,7 +73,7 @@ fn walk(schema: &Value, prefix: &str, keys: &mut BTreeSet<String>) {
                 keys.insert(format!("{key}={v}"));
             }
         }
-        walk(sub, &key, keys);
+        walk(sub, &key, definitions, keys);
     }
 }
 
@@ -163,6 +178,17 @@ const KNOWN_KEYS: &[&str] = &[
     "Expression.kind=object",
     "Expression.lhs",
     "Expression.op",
+    "Expression.op=!=",
+    "Expression.op=<",
+    "Expression.op=<=",
+    "Expression.op===",
+    "Expression.op=>",
+    "Expression.op=>=",
+    "Expression.op=contains",
+    "Expression.op=endsWith",
+    "Expression.op=in",
+    "Expression.op=matches",
+    "Expression.op=startsWith",
     "Expression.path",
     "Expression.rhs",
     "Expression.value",
@@ -400,7 +426,7 @@ fn the_artifact_s_keys_are_the_known_keys() {
         added.is_empty() && removed.is_empty(),
         "decide each in RUN_TABLE, then add it here: {added:#?}; gone from the artifact, remove here: {removed:#?}"
     );
-    assert_eq!(KNOWN_KEYS.len(), 295);
+    assert_eq!(KNOWN_KEYS.len(), 306);
     for k in [
         "AgentDef.bootstrap",
         "TaskStepTags.loop",
@@ -789,4 +815,46 @@ fn a_js_condition_on_an_edge_names_the_step_it_leaves() {
         .map(|n| (n.id, n.step))
         .collect();
     assert_eq!(got, [(NotRunId::ExpressionJs, Some("t".to_owned()))]);
+}
+
+#[test]
+fn a_label_that_reads_like_a_place_never_names_the_step() {
+    // The step comes from the report's place, never from its sentence.
+    let flow = json!({
+        "id": "demo",
+        "nodes": [
+            {"id": "t", "kind": "trigger", "config": {"kind": "manual"}},
+            {"id": "a", "kind": "transform", "config": {"expression": {"kind": "literal", "value": 1}}}
+        ],
+        "edges": [{"from": "t", "to": "a", "type": "conditional",
+                   "condition": {"kind": "js", "expression": "x"}}]
+    });
+    let checked = check_flow(&flow, "odd: flows[0].nodes[1]").unwrap();
+    assert_eq!(checked.unsupported()[0].path, "flows[0].edges[0].condition");
+    let got: Vec<_> = not_run_here(&checked, &Programs::default())
+        .into_iter()
+        .map(|n| (n.id, n.step))
+        .collect();
+    assert_eq!(got, [(NotRunId::ExpressionJs, Some("t".to_owned()))]);
+}
+
+#[test]
+fn every_compare_operator_is_a_key() {
+    // CompareOp is an enum-only definition reached by `$ref`: a new operator must fail the coverage test.
+    let keys = artifact_keys();
+    for op in [
+        "==",
+        "!=",
+        "<",
+        "<=",
+        ">",
+        ">=",
+        "in",
+        "contains",
+        "startsWith",
+        "endsWith",
+        "matches",
+    ] {
+        assert!(keys.contains(&format!("Expression.op={op}")), "{op}");
+    }
 }

@@ -17,7 +17,8 @@ use serde::Serialize;
 
 use crate::check::CheckedFlow;
 use crate::types::{
-    AgentDef, FlowKind, FlowOutputContract, PublishConfig, StepConfig, TaskStep, TriggerConfig,
+    AgentDef, FlowDef, FlowKind, FlowOutputContract, PublishConfig, StepConfig, TaskStep,
+    TriggerConfig,
 };
 
 /// Why a flow, or one of its steps, is not run by Helmsmith.
@@ -349,7 +350,7 @@ pub fn verdict(key: &str) -> Option<Verdict> {
 /// flow's own first, then each step's in step order, then each
 /// JavaScript expression flow-spec reported, at the step that holds it.
 pub fn not_run_here(checked: &CheckedFlow, programs: &Programs) -> Vec<NotRun> {
-    let flow = &checked.flow;
+    let flow = checked.flow();
     let mut found = Vec::new();
     let kind_makes_work = matches!(flow.kind, Some(FlowKind::JobDefinition | FlowKind::PostJob));
     let output_makes_work = matches!(
@@ -367,11 +368,11 @@ pub fn not_run_here(checked: &CheckedFlow, programs: &Programs) -> Vec<NotRun> {
         step_reasons(step, programs, &mut found);
     }
     for report in checked
-        .unsupported
+        .unsupported()
         .iter()
         .filter(|r| r.feature == "expression-js")
     {
-        let at = step_of_report(&report.at, checked);
+        let at = step_of_report(&report.path, flow);
         found.push(NotRun::new(NotRunId::ExpressionJs, at));
     }
     found
@@ -396,7 +397,11 @@ fn step_reasons(step: &TaskStep, programs: &Programs, found: &mut Vec<NotRun>) {
             found.push(NotRun::new(NotRunId::StepCommand, id));
         }
         StepConfig::Subflow(_) => found.push(NotRun::new(NotRunId::StepSubflow, id)),
-        _ => {}
+        // What runs, each named, so a config added later is decided here.
+        StepConfig::Trigger(TriggerConfig::Manual {})
+        | StepConfig::Publish(PublishConfig::PushAndOpenPr { .. })
+        | StepConfig::Transform(_)
+        | StepConfig::Gate(_) => {}
     }
     if let Some(tags) = &step.tags {
         if tags.loop_tag.is_some() {
@@ -450,20 +455,16 @@ fn agent_reasons(agent: &AgentDef, id: Option<&str>, programs: &Programs, found:
     }
 }
 
-/// The step a report's place is in: `…flows[0].nodes[i]…` is step `i`,
-/// and `…flows[0].edges[i]…` is the step edge `i` leaves, whose outgoing
+/// The step a report's place is in: `flows[0].nodes[i]…` is step `i`,
+/// and `flows[0].edges[i]…` is the step edge `i` leaves, whose outgoing
 /// condition holds the expression.
-fn step_of_report<'a>(at: &str, checked: &'a CheckedFlow) -> Option<&'a str> {
-    // The place follows the caller's label and ": "; the label is not
-    // known here, so each candidate is tried in turn.
-    at.match_indices(": flows[0].").find_map(|(i, marker)| {
-        let rest = &at[i + marker.len()..];
-        if let Some(n) = index_after(rest, "nodes[") {
-            return checked.flow.nodes.get(n).map(|s| s.id.as_str());
-        }
-        let n = index_after(rest, "edges[")?;
-        checked.flow.edges.get(n).map(edge_from)
-    })
+fn step_of_report<'a>(path: &str, flow: &'a FlowDef) -> Option<&'a str> {
+    let rest = path.strip_prefix("flows[0].")?;
+    if let Some(n) = index_after(rest, "nodes[") {
+        return flow.nodes.get(n).map(|s| s.id.as_str());
+    }
+    let n = index_after(rest, "edges[")?;
+    flow.edges.get(n).map(edge_from)
 }
 
 fn index_after(rest: &str, prefix: &str) -> Option<usize> {

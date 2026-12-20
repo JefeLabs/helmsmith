@@ -12,11 +12,25 @@ use crate::types::FlowDef;
 use crate::validate::{validate_flow, UnsupportedFeature, ValidateOptions};
 
 /// A flow that passed every check, typed, with flow-spec's reports of
-/// what it uses that flow-spec's runtime does not run.
+/// what it uses that flow-spec's runtime does not run. Only
+/// [`check_flow`] makes one, so holding one is proof of the checks.
 #[derive(Debug, Clone)]
 pub struct CheckedFlow {
-    pub flow: FlowDef,
-    pub unsupported: Vec<UnsupportedFeature>,
+    flow: FlowDef,
+    unsupported: Vec<UnsupportedFeature>,
+}
+
+impl CheckedFlow {
+    /// The flow, typed.
+    pub fn flow(&self) -> &FlowDef {
+        &self.flow
+    }
+
+    /// flow-spec's reports of what the flow uses that its runtime does
+    /// not run, in flow-spec's order.
+    pub fn unsupported(&self) -> &[UnsupportedFeature] {
+        &self.unsupported
+    }
 }
 
 /// flow-spec's validator, then the artifact's shape, then the types.

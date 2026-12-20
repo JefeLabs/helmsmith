@@ -1,4 +1,5 @@
-use helmsmith_flow_spec::schema::{schema_violations, validate_schema_shape, Where};
+use helmsmith_flow_spec::place::Where;
+use helmsmith_flow_spec::schema::{schema_violations, validate_schema_shape};
 use serde_json::{json, Value};
 
 #[test]

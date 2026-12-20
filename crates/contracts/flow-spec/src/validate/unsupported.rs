@@ -5,7 +5,7 @@
 use serde_json::Value;
 
 use super::{get, object_like, UnsupportedFeature};
-use crate::schema::Where;
+use crate::place::Where;
 
 /// The scan alone, on a flow that already passed the validator.
 pub fn unsupported_features(flow: &Value, at: &Where) -> Vec<UnsupportedFeature> {
@@ -20,13 +20,10 @@ pub fn unsupported_features(flow: &Value, at: &Where) -> Vec<UnsupportedFeature>
                 .and_then(|c| get(c, "version"))
                 .is_some()
         {
+            let place = at.key("nodes").index(j).key("config").key("version");
             found.push(UnsupportedFeature {
-                at: at
-                    .key("nodes")
-                    .index(j)
-                    .key("config")
-                    .key("version")
-                    .to_string(),
+                at: place.to_string(),
+                path: place.path,
                 feature: "subflow-version-pin".to_owned(),
                 detail: "subflows resolve by flowId in the loaded catalog; the version pin is \
                          recorded but not enforced"
@@ -145,6 +142,7 @@ fn scan(value: &Value, at: &Where, found: &mut Vec<UnsupportedFeature>) {
     match get(value, "kind").and_then(Value::as_str) {
         Some("js") => found.push(UnsupportedFeature {
             at: at.to_string(),
+            path: at.path.clone(),
             feature: "expression-js".to_owned(),
             detail: "the evaluator throws on js expressions; compose compare/all/any/not instead"
                 .to_owned(),

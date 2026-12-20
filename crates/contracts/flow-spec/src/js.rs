@@ -360,22 +360,44 @@ fn stringify_into(v: &Value, out: &mut String) {
     }
 }
 
+/// A compiled `new RegExp(pattern)`, with no flags. Its engine is this
+/// crate's own choice, kept out of the API.
+#[derive(Debug, Clone)]
+pub struct JsRegex(regress::Regex);
+
+impl JsRegex {
+    /// `RegExp.prototype.test` on `text`: whether the pattern matches
+    /// somewhere in it.
+    pub fn is_match(&self, text: &str) -> bool {
+        self.0.find(text).is_some()
+    }
+}
+
+/// Why a pattern is not one [`regexp`] compiles: `text` says it.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{text}")]
+pub struct RegexError {
+    pub text: String,
+}
+
 /// `new RegExp(pattern)`: an ECMAScript regular expression with no flags.
 ///
 /// # Errors
 ///
-/// `regress`'s error when the pattern is not one JavaScript accepts, and
-/// an error of this crate's for a `\u{…}` escape, which `regress` reads
-/// differently from JavaScript (see the module's notes).
-pub fn regexp(pattern: &str) -> Result<regress::Regex, regress::Error> {
+/// When the pattern is not one JavaScript accepts, and for a `\u{…}`
+/// escape, which the engine reads differently from JavaScript (see the
+/// module's notes).
+pub fn regexp(pattern: &str) -> Result<JsRegex, RegexError> {
     if has_brace_escape(pattern) {
-        return Err(regress::Error {
+        return Err(RegexError {
             text: "a \\u{…} escape reads as a literal \"u\" repeated in JavaScript without \
                    the u flag, and as a code point in Helmsmith, so it is refused"
                 .to_owned(),
         });
     }
     regress::Regex::new(pattern)
+        .map(JsRegex)
+        .map_err(|e| RegexError { text: e.text })
 }
 
 /// Whether `pattern` holds an unescaped `\u{`: a backslash that is not
@@ -475,7 +497,7 @@ mod tests {
         for p in ["]", "{", "a{", "\\q", "\\1(a)"] {
             assert!(regexp(p).is_ok(), "{p}");
         }
-        assert!(regexp("a{").unwrap().find("a{").is_some());
+        assert!(regexp("a{").unwrap().is_match("a{"));
         // Without the u flag JavaScript reads `\u{41}` as "u" 41 times,
         // where regress reads the code point "A": refused, so no route
         // can differ in silence.
@@ -489,8 +511,8 @@ mod tests {
         for p in ["\\\\u{2}", "\\u0041", "u{2}"] {
             assert!(regexp(p).is_ok(), "{p}");
         }
-        assert!(regexp("\\\\u{2}").unwrap().find("\\uu").is_some());
-        assert!(regexp("\\u0041").unwrap().find("A").is_some());
+        assert!(regexp("\\\\u{2}").unwrap().is_match("\\uu"));
+        assert!(regexp("\\u0041").unwrap().is_match("A"));
     }
 
     #[test]

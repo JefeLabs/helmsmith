@@ -1,7 +1,9 @@
 mod common;
 
 use common::{agent_flow, demo, with};
-use helmsmith_flow_spec::{Catalog, CatalogError, Expression, FlowDef, StepConfig};
+use helmsmith_flow_spec::{
+    Catalog, CatalogError, Expression, FlowDef, StepConfig, StepKind, TaskStep,
+};
 use serde_json::json;
 
 #[test]
@@ -151,4 +153,15 @@ fn a_kind_with_no_fields_still_refuses_an_unknown_one() {
     ] {
         assert!(serde_json::from_value::<FlowDef>(flow).is_err(), "{place}");
     }
+}
+
+#[test]
+fn a_step_s_kind_is_read_from_its_config() {
+    let flow: FlowDef = serde_json::from_value(demo()).unwrap();
+    assert_eq!(
+        flow.nodes.iter().map(TaskStep::kind).collect::<Vec<_>>(),
+        [StepKind::Trigger, StepKind::Transform]
+    );
+    let written = serde_json::to_value(&flow).unwrap();
+    assert_eq!(written["nodes"][1]["kind"], "transform");
 }

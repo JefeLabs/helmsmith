@@ -8,10 +8,19 @@
 //! schema: {detail}`, where `{path}` is the failing place written as
 //! flow-spec writes places (`flows[0].nodes[1].config`) and `{detail}` is
 //! the schema checker's message for the first failure.
+//!
+//! Under an `anyOf` (a step's `config`, a publish step's actions) the
+//! checker's own message names no field, so the failure reported is the
+//! one of the branch the value was meant to be: not one whose
+//! discriminator (`kind`, `action`, `type`) it fails, and of those the
+//! one it got furthest into. The detail never quotes a value of the flow
+//! (each reads as `value`), since a value can be a system prompt or a
+//! script's `env`, and it is cut to [`DETAIL_MAX_CHARS`] characters.
 
 use std::sync::LazyLock;
 
-use jsonschema::Validator;
+use jsonschema::error::ValidationErrorKind;
+use jsonschema::{ValidationError, Validator};
 use serde_json::{json, Value};
 
 use crate::error::CatalogError;
@@ -57,6 +66,13 @@ impl Shape {
     }
 }
 
+/// The most characters of a gate failure's detail.
+pub const DETAIL_MAX_CHARS: usize = 300;
+
+/// Discriminators: a branch failing one of these at its top is not the
+/// branch the value was meant to be.
+const DISCRIMINATORS: [&str; 3] = ["kind", "action", "type"];
+
 /// A value that does not fit its shape: the JSON pointer of the first
 /// failing place (`"/nodes/1/config"`, `""` at the top) and the checker's
 /// message for it.
@@ -98,10 +114,61 @@ pub fn shape_check(shape: Shape, value: &Value) -> Result<(), ShapeError> {
         Some(Err(e)) => return Err(unreadable(e)),
         None => return Err(unreadable("no validator was built")),
     };
-    validator.validate(value).map_err(|e| ShapeError {
-        pointer: e.instance_path().as_str().to_owned(),
-        detail: e.to_string(),
+    validator.validate(value).map_err(|e| {
+        let meant = meant(&e);
+        ShapeError {
+            pointer: meant.instance_path().as_str().to_owned(),
+            detail: cut(&meant.masked().to_string(), DETAIL_MAX_CHARS),
+        }
     })
+}
+
+/// `error`, or under an `anyOf` or `oneOf` the error of the branch the
+/// value was meant to be, followed down: of the branches whose
+/// discriminator it does not fail, the one with the deepest error, then
+/// the one with fewest errors. `error` itself when no branch is left.
+fn meant<'e, 'a>(error: &'e ValidationError<'a>) -> &'e ValidationError<'a> {
+    let (ValidationErrorKind::AnyOf { context } | ValidationErrorKind::OneOfNotValid { context }) =
+        error.kind()
+    else {
+        return error;
+    };
+    let base = error.instance_path().as_str();
+    let fails_discriminator = |branch: &[ValidationError<'static>]| {
+        branch.iter().any(|e| {
+            matches!(
+                e.kind(),
+                ValidationErrorKind::Constant { .. } | ValidationErrorKind::Enum { .. }
+            ) && e
+                .instance_path()
+                .as_str()
+                .strip_prefix(base)
+                .and_then(|rest| rest.strip_prefix('/'))
+                .is_some_and(|key| DISCRIMINATORS.contains(&key))
+        })
+    };
+    let depth = |e: &ValidationError<'static>| e.instance_path().as_str().matches('/').count();
+    let deepest = |branch: &'e [ValidationError<'static>]| branch.iter().max_by_key(|e| depth(e));
+    let chosen = context
+        .iter()
+        .filter(|branch| !branch.is_empty() && !fails_discriminator(branch))
+        .filter_map(|branch| deepest(branch).map(|e| (e, branch.len())))
+        .max_by(|(a, a_len), (b, b_len)| depth(a).cmp(&depth(b)).then_with(|| b_len.cmp(a_len)));
+    match chosen {
+        Some((e, _)) => meant(e),
+        None => error,
+    }
+}
+
+/// `text` cut to at most `max` characters, on a character boundary, with
+/// `…` at the cut.
+fn cut(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut kept: String = text.chars().take(max.saturating_sub(1)).collect();
+    kept.push('…');
+    kept
 }
 
 fn unreadable(why: &str) -> ShapeError {

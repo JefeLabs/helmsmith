@@ -32,7 +32,7 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use crate::error::CatalogError;
-use crate::schema::Where;
+use crate::place::Where;
 
 /// The most steps a flow may have, its trigger counted. flow-spec has no
 /// bound; this one keeps every pass over a flow small.
@@ -42,20 +42,34 @@ pub const MAX_STEPS: usize = 1000;
 /// keeps every pass over a flow's edges small.
 pub const MAX_CONNECTIONS: usize = 10_000;
 
-/// The caller's choices for validation.
+/// The caller's choices for validation. Made with [`Default`] or
+/// [`ValidateOptions::with_cli_adapters`], so a choice added later is not
+/// a break.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct ValidateOptions {
     /// The adapters taken as command-line ones, replacing the rule that an
     /// adapter id ending in `-cli` is one.
     pub cli_adapters: Option<Vec<String>>,
 }
 
+impl ValidateOptions {
+    /// The defaults, with `adapters` taken as the command-line ones.
+    pub fn with_cli_adapters(adapters: Vec<String>) -> ValidateOptions {
+        ValidateOptions {
+            cli_adapters: Some(adapters),
+        }
+    }
+}
+
 /// A feature a valid flow uses that flow-spec's own runtime does not run,
 /// as flow-spec reports it: `at` is the place, written as flow-spec's
-/// `where` (`fixture: flows[0].nodes[1].config.version`).
+/// `where` (`fixture: flows[0].nodes[1].config.version`), and `path` the
+/// place alone (`flows[0].nodes[1].config.version`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsupportedFeature {
     pub at: String,
+    pub path: String,
     pub feature: String,
     pub detail: String,
 }
