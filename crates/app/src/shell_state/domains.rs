@@ -152,7 +152,19 @@ impl AppStateHolder {
     /// Saves `key`, the value that just changed, and no other: a value this
     /// holder read before another shell's or an earlier change landed in
     /// the file is never written back over it.
-    pub(crate) fn save(&self, key: AppStateKey) {
+    /// The state as held.
+    pub fn state(&self) -> &AppState {
+        &self.state
+    }
+
+    /// Changes the state with `change`, and saves `key` alone: the key
+    /// `change` changed, so that keys others hold are never overwritten.
+    pub fn change(&mut self, key: AppStateKey, change: impl FnOnce(&mut AppState)) {
+        change(&mut self.state);
+        self.save(key);
+    }
+
+    pub fn save(&self, key: AppStateKey) {
         let Some(store) = &self.store else {
             return;
         };
@@ -448,7 +460,7 @@ impl ConnectionState {
         state
     }
 
-    pub(crate) fn compat_weak(&self) -> Option<WeakEntity<ShellState>> {
+    pub fn compat_weak(&self) -> Option<WeakEntity<ShellState>> {
         self.compat.clone()
     }
 
@@ -524,7 +536,7 @@ impl ConnectionState {
         }
     }
 
-    pub(crate) fn set_clock(&mut self, clock: Clock) {
+    pub fn set_clock(&mut self, clock: Clock) {
         self.clock = Some(clock);
     }
 
@@ -535,7 +547,7 @@ impl ConnectionState {
         }
     }
 
-    pub(crate) fn set_connection_info(&mut self, source: ConnectionInfoSource) {
+    pub fn set_connection_info(&mut self, source: ConnectionInfoSource) {
         self.connection_info = Some(source);
     }
 
@@ -546,7 +558,7 @@ impl ConnectionState {
         self.isolation_chosen.clone()
     }
 
-    pub(crate) fn set_isolation_chosen(&mut self, hook: IsolationChosen) {
+    pub fn set_isolation_chosen(&mut self, hook: IsolationChosen) {
         self.isolation_chosen = Some(hook);
     }
 
@@ -588,14 +600,14 @@ impl ConnectionState {
         )
     }
 
-    pub(crate) fn current_link_error(&self) -> Option<LinkFailure> {
+    pub fn current_link_error(&self) -> Option<LinkFailure> {
         match &self.link_failure {
             Some(source) => source(),
             None => self.link.as_deref().and_then(DaemonLink::last_failure),
         }
     }
 
-    pub(crate) fn set_link_failure_source(
+    pub fn set_link_failure_source(
         &mut self,
         source: LinkFailureSource,
         services: &ShellServices,
@@ -1183,7 +1195,7 @@ impl ChromeState {
         self.right_dock_open
     }
 
-    pub(crate) fn set_right_dock_open(&mut self, open: bool, cx: &mut Context<Self>) {
+    pub fn set_right_dock_open(&mut self, open: bool, cx: &mut Context<Self>) {
         if self.right_dock_open == open {
             return;
         }
@@ -1194,7 +1206,7 @@ impl ChromeState {
         cx.notify();
     }
 
-    pub(super) fn clear_right_record(&mut self, cx: &mut Context<Self>) {
+    pub fn clear_right_record(&mut self, cx: &mut Context<Self>) {
         if self.right_record {
             self.right_record = false;
             self.sync_right_to_compat(cx);
@@ -1613,7 +1625,7 @@ impl ShellServices {
     }
 
     /// Installs `parts` as the features' parts of a runtime's info area.
-    pub(crate) fn install_runtime_info(&self, parts: &[RuntimeInfoPart]) {
+    pub fn install_runtime_info(&self, parts: &[RuntimeInfoPart]) {
         *self.runtime_info_parts.borrow_mut() = parts.to_vec();
     }
 

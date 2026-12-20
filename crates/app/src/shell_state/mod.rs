@@ -39,7 +39,7 @@ pub use parts::{FeatureParts, Given};
 pub use plugins::{PluginsEvent, PluginsState};
 pub use secrets::SecretsState;
 pub use sign_ins::SignInsState;
-pub(crate) use tabs::report_center_bounds;
+pub use tabs::report_center_bounds;
 pub use tabs::{TabAgents, TabsEvent, TabsState};
 
 /// How long the views wait for the daemon to answer a command (create or

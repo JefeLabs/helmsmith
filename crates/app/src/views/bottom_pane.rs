@@ -27,7 +27,7 @@ use crate::views::dock_skin::unpainted_handle;
 
 /// What the bottom pane tells the shell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BottomPaneEvent {
+pub enum BottomPaneEvent {
     /// A tool's view asked to be closed.
     Close,
 }
@@ -39,7 +39,7 @@ pub const BOTTOM_PANE_RESIZE_ID: &str = "bottom-pane-resize";
 
 /// The drag payload of the bottom pane's resize handle; draws nothing.
 #[derive(Clone)]
-pub(crate) struct BottomPaneResize;
+pub struct BottomPaneResize;
 
 impl Render for BottomPaneResize {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -49,7 +49,7 @@ impl Render for BottomPaneResize {
 
 /// The bottom pane's tool views, by tool id. A view's asking to be closed
 /// is emitted as the pane's own [`BottomPaneEvent::Close`].
-pub(crate) struct BottomPane {
+pub struct BottomPane {
     /// Makes a tool's view; `None` when no feature registered one.
     make: Option<ToolPaneFactory>,
     views: HashMap<String, (ToolPane, Subscription)>,
@@ -119,7 +119,7 @@ impl EventEmitter<BottomPaneEvent> for BottomPane {}
 /// The pane as the shell draws it: `view`, `height` high across the width
 /// it is given, with the resize handle along its top edge. No line divides it
 /// from the center: the handle keeps its hit area and cursor and paints nothing.
-pub(crate) fn bottom_pane(view: AnyView, height: Pixels) -> impl IntoElement {
+pub fn bottom_pane(view: AnyView, height: Pixels) -> impl IntoElement {
     div()
         .id(BOTTOM_PANE_ID)
         .test_support()

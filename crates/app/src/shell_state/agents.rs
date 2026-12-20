@@ -73,7 +73,7 @@ impl WorkspaceAgentsState {
         let mut rest: Vec<&Agent> = self.agents.iter().collect();
         rest.sort_by_key(|a| (a.created_at, a.id.0));
         let holder = self.app_state.borrow();
-        let Some(order) = &holder.state.agent_order else {
+        let Some(order) = &holder.state().agent_order else {
             return rest;
         };
         let mut agents = Vec::with_capacity(rest.len());
@@ -104,8 +104,9 @@ impl WorkspaceAgentsState {
         tracing::debug!(%agent, from, to, "agent moved in the list");
         {
             let mut holder = self.app_state.borrow_mut();
-            holder.state.agent_order = Some(order);
-            holder.save(AppStateKey::AgentOrder);
+            holder.change(AppStateKey::AgentOrder, |state| {
+                state.agent_order = Some(order)
+            });
         }
         cx.notify();
     }
@@ -167,31 +168,33 @@ impl WorkspaceAgentsState {
     }
 
     pub fn last_repo_id(&self) -> Option<RepoId> {
-        self.app_state.borrow().state.last_repo_id
+        self.app_state.borrow().state().last_repo_id
     }
 
     pub fn set_last_repo_id(&mut self, id: RepoId) {
         let mut holder = self.app_state.borrow_mut();
-        if holder.state.last_repo_id == Some(id) {
+        if holder.state().last_repo_id == Some(id) {
             return;
         }
-        holder.state.last_repo_id = Some(id);
-        holder.save(AppStateKey::LastRepoId);
+        holder.change(AppStateKey::LastRepoId, |state| {
+            state.last_repo_id = Some(id)
+        });
     }
 
     /// The repository last chosen in New agent's menu on this runtime.
     pub fn last_agent_repo_id(&self) -> Option<RepoId> {
-        self.app_state.borrow().state.last_agent_repo_id
+        self.app_state.borrow().state().last_agent_repo_id
     }
 
     /// Remembers `id` and saves `AppStateKey::LastAgentRepoId` alone, as `set_last_repo_id` does its key.
     pub fn set_last_agent_repo_id(&mut self, id: RepoId) {
         let mut holder = self.app_state.borrow_mut();
-        if holder.state.last_agent_repo_id == Some(id) {
+        if holder.state().last_agent_repo_id == Some(id) {
             return;
         }
-        holder.state.last_agent_repo_id = Some(id);
-        holder.save(AppStateKey::LastAgentRepoId);
+        holder.change(AppStateKey::LastAgentRepoId, |state| {
+            state.last_agent_repo_id = Some(id);
+        });
     }
 
     pub(crate) fn apply_action(&mut self, action: Action, cx: &mut Context<Self>) -> bool {

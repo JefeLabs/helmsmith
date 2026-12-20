@@ -13,7 +13,7 @@ use crate::desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
 use crate::views::input_form::menu_entry;
 
 /// Entry `index` of the menu `menu`.
-pub(super) fn choice_id(menu: &str, index: usize) -> ElementId {
+pub fn choice_id(menu: &str, index: usize) -> ElementId {
     ElementId::Name(format!("{menu}-{index}").into())
 }
 
@@ -22,7 +22,7 @@ pub(super) type Pick<S, T> = fn(&mut S, T, &mut Window, &mut Context<S>);
 
 /// One of a sheet's menus: each entry's value and text, the value checked,
 /// the button's text, and what a pick does.
-pub(super) struct Menu<S, T> {
+pub struct Menu<S, T> {
     id: &'static str,
     items: Vec<(T, String)>,
     chosen: Option<T>,
@@ -32,12 +32,7 @@ pub(super) struct Menu<S, T> {
 
 impl<S: 'static, T: Clone + PartialEq + 'static> Menu<S, T> {
     /// A choice: the button reads the entry of `chosen`, which is checked.
-    pub(super) fn choice(
-        id: &'static str,
-        items: Vec<(T, String)>,
-        chosen: T,
-        pick: Pick<S, T>,
-    ) -> Self {
+    pub fn choice(id: &'static str, items: Vec<(T, String)>, chosen: T, pick: Pick<S, T>) -> Self {
         let shown = items
             .iter()
             .find(|(value, _)| *value == chosen)
@@ -53,7 +48,7 @@ impl<S: 'static, T: Clone + PartialEq + 'static> Menu<S, T> {
     }
 
     /// A menu of actions: the button reads `shown` and no entry is checked.
-    pub(super) fn actions(
+    pub fn actions(
         id: &'static str,
         items: Vec<(T, String)>,
         shown: String,
@@ -71,7 +66,7 @@ impl<S: 'static, T: Clone + PartialEq + 'static> Menu<S, T> {
     /// Keeps the value chosen offered when the items no longer hold it, named by `name`: a
     /// value picked that left its list while the sheet is open (a repository no longer added,
     /// a model or a level no longer listed) still reads on the button, as a stored one does.
-    pub(super) fn keeping(mut self, name: impl FnOnce(&T) -> String) -> Self {
+    pub fn keeping(mut self, name: impl FnOnce(&T) -> String) -> Self {
         let Some(chosen) = self.chosen.clone() else {
             return self;
         };
@@ -85,7 +80,7 @@ impl<S: 'static, T: Clone + PartialEq + 'static> Menu<S, T> {
 
     /// The button that opens the entries; each one's text is shown on one
     /// line, cut as a label is.
-    pub(super) fn button(self, off: bool, sheet: WeakEntity<S>) -> impl IntoElement {
+    pub fn button(self, off: bool, sheet: WeakEntity<S>) -> impl IntoElement {
         let Menu {
             id,
             items,
@@ -120,7 +115,7 @@ impl<S: 'static, T: Clone + PartialEq + 'static> Menu<S, T> {
 }
 
 /// A caption above its control.
-pub(super) fn captioned(caption: &'static str, control: impl IntoElement, muted: Hsla) -> Div {
+pub fn captioned(caption: &'static str, control: impl IntoElement, muted: Hsla) -> Div {
     v_flex()
         .gap_1p5()
         .child(

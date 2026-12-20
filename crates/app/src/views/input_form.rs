@@ -479,7 +479,7 @@ impl InputForm {
 
 /// A menu entry that reads `text`: a named node, as the menus of the
 /// settings are.
-pub(crate) fn menu_entry(id: ElementId, text: String) -> PopupMenuItem {
+pub fn menu_entry(id: ElementId, text: String) -> PopupMenuItem {
     PopupMenuItem::element(move |_, _| {
         div()
             .id(id.clone())
@@ -496,7 +496,7 @@ pub(crate) fn menu_entry(id: ElementId, text: String) -> PopupMenuItem {
 /// accessible label: a named node, as [`menu_entry`]'s is. The kit gives an
 /// element item's menu-item node no name, so the entry carries its own; its
 /// lines are plain text, so a screen reader does not read them twice.
-pub(crate) fn menu_entry_with_line(
+pub fn menu_entry_with_line(
     id: ElementId,
     text: String,
     line: Option<String>,

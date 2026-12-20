@@ -42,7 +42,7 @@ struct ChatNotice;
 /// Shows that a chat tab did not open: an Error notification titled
 /// [`OPEN_CHAT_FAILED`] whose text is a [`Label`] with id [`CHAT_NOTICE_ID`]
 /// (readable by assistive technology and tests). A newer one replaces it.
-pub(crate) fn notify_tab_failure(text: String, window: &mut Window, cx: &mut App) {
+pub fn notify_tab_failure(text: String, window: &mut Window, cx: &mut App) {
     let text = SharedString::from(text);
     tracing::debug!(%text, "chat notice");
     window.push_notification(
@@ -62,7 +62,7 @@ pub(crate) fn notify_tab_failure(text: String, window: &mut Window, cx: &mut App
 }
 
 /// The center's rectangle for the web engine: `bounds`, laid out in `window`.
-pub(crate) fn center_bounds_rect(bounds: Bounds<Pixels>, window: &Window) -> PixelRect {
+pub fn center_bounds_rect(bounds: Bounds<Pixels>, window: &Window) -> PixelRect {
     center_rect(
         bounds.origin.x.into(),
         bounds.origin.y.into(),
@@ -145,14 +145,14 @@ impl CenterPanel {
     }
 
     /// Writes at once the tabs' arrangement when a save of it is waiting out its delay.
-    pub(crate) fn save_pending_layout(&mut self, cx: &mut Context<Self>) {
+    pub fn save_pending_layout(&mut self, cx: &mut Context<Self>) {
         self.tabs.save_pending(cx);
     }
 
     /// The open tabs in the order they are drawn, the order Ctrl-Tab steps through: each
     /// group's strip, left to right, the groups depth first (left before right, top before
     /// bottom).
-    pub(crate) fn tab_order(&self, cx: &App) -> Vec<AgentId> {
+    pub fn tab_order(&self, cx: &App) -> Vec<AgentId> {
         self.tabs.tab_order(cx)
     }
 

@@ -273,7 +273,7 @@ pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
 /// intents' commands.
 fn push_isolation(parts: &StateParts<'_>, _: &App) -> PushIsolation {
     let agents = parts
-        .parts
+        .parts()
         .expect::<Entity<WorkspaceAgentsState>>()
         .map(|agents| agents.downgrade());
     let connection = parts.connection().downgrade();

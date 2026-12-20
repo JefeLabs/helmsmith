@@ -43,7 +43,7 @@ pub const UNAVAILABLE_LABEL: &str = "Unavailable";
 /// ([`DefaultsControl::new`]); the Isolation radio's also tells the app
 /// root of the choice ([`DefaultsControl::isolation`]).
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct DefaultsControl {
+pub struct DefaultsControl {
     name: SharedString,
     error_id: ElementId,
     tells_isolation: bool,
@@ -147,11 +147,11 @@ impl DefaultsCoordinator {
         write(self.connection.read(cx), defaults)
     }
 
-    pub(super) fn busy(&self) -> Option<DefaultsControl> {
+    pub fn busy(&self) -> Option<DefaultsControl> {
         self.slot.key().cloned()
     }
 
-    pub(super) fn stored_defaults(&self, cx: &App) -> Option<AgentDefaults> {
+    pub fn stored_defaults(&self, cx: &App) -> Option<AgentDefaults> {
         let defaults = self.defaults.get(cx).cloned();
         if defaults.is_none() {
             tracing::debug!("no agent defaults to change");
@@ -159,7 +159,7 @@ impl DefaultsCoordinator {
         defaults
     }
 
-    pub(super) fn set_defaults(
+    pub fn set_defaults(
         &mut self,
         control: DefaultsControl,
         defaults: AgentDefaults,
@@ -243,7 +243,7 @@ impl DefaultsCoordinator {
     }
 
     /// Why the last change failed, if `control` is the one that failed.
-    pub(super) fn error_of(&self, control: DefaultsControl) -> Option<&str> {
+    pub fn error_of(&self, control: DefaultsControl) -> Option<&str> {
         self.error
             .as_ref()
             .filter(|(failed, _)| *failed == control)
@@ -252,11 +252,7 @@ impl DefaultsCoordinator {
 
     /// The line under `control` that says why its last change failed, if it
     /// is the one that failed: a status that announces itself.
-    pub(super) fn error_line(
-        &self,
-        control: DefaultsControl,
-        paint: &Paint,
-    ) -> Option<impl IntoElement> {
+    pub fn error_line(&self, control: DefaultsControl, paint: &Paint) -> Option<impl IntoElement> {
         let (_, text) = self
             .error
             .as_ref()
@@ -279,7 +275,7 @@ impl DefaultsCoordinator {
 /// caret in its normal tone even when disabled, so the caret is drawn here.
 /// Its auto start margin keeps it at the far edge of a button wider than its
 /// label, with the label at the start.
-pub(super) fn menu_button(
+pub fn menu_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     disabled: bool,
@@ -305,7 +301,7 @@ pub(super) fn menu_button(
 }
 
 /// A menu entry that reads `text`.
-pub(super) fn menu_entry(id: ElementId, text: String) -> PopupMenuItem {
+pub fn menu_entry(id: ElementId, text: String) -> PopupMenuItem {
     PopupMenuItem::element(move |_, _| {
         div()
             .id(id.clone())
@@ -325,7 +321,7 @@ const LOWER_CASE_NAMES: [&str; 2] = ["agy", "mise"];
 /// control; `None` when the daemon answered. A refusal reads as
 /// [`intent_error_text`] says it, except that a sentence that begins with
 /// agy or mise keeps the name in lower case.
-pub(super) fn failure_text<T>(outcome: &CommandOutcome<T>) -> Option<String> {
+pub fn failure_text<T>(outcome: &CommandOutcome<T>) -> Option<String> {
     match outcome {
         CommandOutcome::Answered(_) => None,
         CommandOutcome::Error(e) => Some(lower_case_name_kept(intent_error_text(e))),
@@ -360,7 +356,7 @@ fn lower_case_name_kept(text: String) -> String {
 
 /// Logs how the program command pressed for `control` ended, by its kind
 /// only.
-pub(super) fn log_program_end<K: Debug, T>(control: K, outcome: &CommandOutcome<T>) {
+pub fn log_program_end<K: Debug, T>(control: K, outcome: &CommandOutcome<T>) {
     let silent = match outcome {
         CommandOutcome::Answered(_) => {
             tracing::debug!(?control, "program command answered");

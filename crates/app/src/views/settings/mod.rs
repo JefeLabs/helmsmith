@@ -408,7 +408,7 @@ impl Render for SettingsPane {
 
 /// "Open Settings, Secrets", a small outline button named by its label, at
 /// element id `id`.
-pub(crate) fn open_secrets_button(id: &'static str, chrome: &Entity<ChromeState>) -> Button {
+pub fn open_secrets_button(id: &'static str, chrome: &Entity<ChromeState>) -> Button {
     let chrome = chrome.downgrade();
     Button::new(id)
         .label(OPEN_SECRETS_LABEL)

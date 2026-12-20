@@ -116,7 +116,7 @@ impl ShellState {
     /// they are held, whole, until the shell installs its routes and its
     /// subscribers ([`ShellDispatcher::install_routes`]).
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new_with_persistence(
+    pub fn new_with_persistence(
         mut model: ShellModel,
         actions: Vec<Action>,
         appearance: AppearanceRuntime,
@@ -363,7 +363,7 @@ impl ShellState {
         }
     }
 
-    pub(crate) fn set_clock(&mut self, clock: Clock) {
+    pub fn set_clock(&mut self, clock: Clock) {
         self.clock = Some(clock);
     }
 
@@ -926,7 +926,7 @@ impl ShellState {
         self.center_rect = rect;
     }
 
-    pub(crate) fn sync_selected_record_from_domain(
+    pub fn sync_selected_record_from_domain(
         &mut self,
         record: Option<SelectedRecord>,
         emit: bool,

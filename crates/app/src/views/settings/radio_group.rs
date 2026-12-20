@@ -41,7 +41,7 @@ pub fn init(cx: &mut App) {
 
 /// One option of a radio group: its label, whether it is selected and, when
 /// the option has a name of its own, its element id (else its position).
-pub(super) struct OptionVm {
+pub struct OptionVm {
     pub(super) label: String,
     pub(super) selected: bool,
     pub(super) id: Option<ElementId>,
@@ -50,7 +50,7 @@ pub(super) struct OptionVm {
 /// The colors one frame of a settings view paints with, all from the theme:
 /// the Settings pane's region, which keeps the base's surface and text, and
 /// the parts its tokens read there (the Accent for `primary`).
-pub(super) struct Paint {
+pub struct Paint {
     pub(super) surface: Hsla,
     pub(super) foreground: Hsla,
     pub(super) muted_foreground: Hsla,
@@ -83,7 +83,7 @@ impl Paint {
 }
 
 /// A field's visible caption (its accessible name is on the control).
-pub(super) fn caption(text: &'static str, paint: &Paint) -> Div {
+pub fn caption(text: &'static str, paint: &Paint) -> Div {
     div()
         .text_xs()
         .font_weight(FontWeight::MEDIUM)
@@ -93,12 +93,7 @@ pub(super) fn caption(text: &'static str, paint: &Paint) -> Div {
 
 /// The colors of the marks of the engine line and of each sandbox tool's
 /// line, from the theme's status tokens.
-pub(super) fn mark_color(
-    mark: EngineMark,
-    native: Option<&NativeTheme>,
-    paint: &Paint,
-    cx: &App,
-) -> Hsla {
+pub fn mark_color(mark: EngineMark, native: Option<&NativeTheme>, paint: &Paint, cx: &App) -> Hsla {
     match mark {
         EngineMark::Ready => region_token_paint(native, Region::Settings, "status-ok", cx),
         EngineMark::Warning => region_token_paint(native, Region::Settings, "status-warn", cx),
@@ -108,7 +103,7 @@ pub(super) fn mark_color(
 
 /// Keeps `handles` sized to `count` tab-stop focus handles (called during
 /// initialization and state/model updates, never inside `render()`).
-pub(super) fn sync_focus_handles(handles: &mut Vec<FocusHandle>, count: usize, cx: &mut App) {
+pub fn sync_focus_handles(handles: &mut Vec<FocusHandle>, count: usize, cx: &mut App) {
     handles.truncate(count);
     while handles.len() < count {
         handles.push(cx.focus_handle().tab_stop(true));
@@ -117,7 +112,7 @@ pub(super) fn sync_focus_handles(handles: &mut Vec<FocusHandle>, count: usize, c
 
 /// Computes the wrapped next focus index for arrow-key navigation in a radio
 /// group without borrowing `V`.
-pub(super) fn next_handle_index(
+pub fn next_handle_index(
     handles: &[FocusHandle],
     disabled: bool,
     forward: bool,
@@ -256,7 +251,7 @@ fn outlined(radio: Radio, selected: bool, paint: &Paint, body: Div) -> Radio {
 /// Draws a radio group named `label` at `id` with one Tab stop per option and
 /// arrow keys between them.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn radio_group<V: 'static>(
+pub fn radio_group<V: 'static>(
     id: impl Into<ElementId>,
     label: &'static str,
     options: Vec<OptionVm>,

@@ -153,12 +153,7 @@ fn rail_ghost(id: impl Into<ElementId>, selected: bool, tile: Hsla) -> Button {
 /// The button the rail draws for `entry`, without its click: an icon in
 /// `foreground` on `tile` while `selected`, named and described by the
 /// entry's label.
-pub(crate) fn rail_button(
-    entry: RailEntry,
-    selected: bool,
-    foreground: Hsla,
-    tile: Hsla,
-) -> Button {
+pub fn rail_button(entry: RailEntry, selected: bool, foreground: Hsla, tile: Hsla) -> Button {
     rail_ghost(entry.element_id(), selected, tile)
         .icon(Icon::new(entry.icon()).text_color(foreground))
         .tooltip(entry.label())
