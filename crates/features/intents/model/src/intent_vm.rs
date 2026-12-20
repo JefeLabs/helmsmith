@@ -1,8 +1,6 @@
 //! View models for the intent views: every label, counter, status and
 //! sentence they draw, derived without GPUI so it can be unit-tested.
 
-use std::ops::RangeInclusive;
-
 use chrono::{DateTime, FixedOffset, Utc};
 use helmsmith_client::ClientError;
 use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, Repo};
@@ -922,16 +920,5 @@ pub fn idea_action_error_text(error: &LinkError) -> String {
             daemon_text(error)
         }
         _ => intent_error_text(error),
-    }
-}
-
-/// The queue limits Agent defaults offers.
-pub const QUEUE_LIMIT_CHOICES: RangeInclusive<u32> = 1..=16;
-
-/// A queue limit as the picker shows it; `None` and `0` mean no limit.
-pub fn queue_limit_label(limit: Option<u32>) -> String {
-    match limit {
-        None | Some(0) => "No limit".to_owned(),
-        Some(n) => n.to_string(),
     }
 }

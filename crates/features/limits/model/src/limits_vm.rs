@@ -7,6 +7,7 @@
 //! other side of it. A time reads in the [`LocalZone`] it is given.
 
 use std::fmt;
+use std::ops::RangeInclusive;
 
 use chrono::{DateTime, Utc};
 use helmsmith_protocol::agent::AgentProgram;
@@ -883,5 +884,16 @@ pub fn hold_reason(hold: &Hold, now: DateTime<Utc>, zone: &dyn LocalZone) -> Str
         Hold::Spacing { .. } => {
             "Waiting: measuring the machine before the next agent starts.".to_owned()
         }
+    }
+}
+
+/// The queue limits Agent defaults offers.
+pub const QUEUE_LIMIT_CHOICES: RangeInclusive<u32> = 1..=16;
+
+/// A queue limit as the picker shows it; `None` and `0` mean no limit.
+pub fn queue_limit_label(limit: Option<u32>) -> String {
+    match limit {
+        None | Some(0) => "No limit".to_owned(),
+        Some(n) => n.to_string(),
     }
 }

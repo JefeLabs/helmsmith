@@ -1658,3 +1658,11 @@ fn a_plan_line_names_its_program_in_a_mixed_queue() {
         Some("Queue held: Claude Code's plan limit is reached until 12:40 PM")
     );
 }
+
+#[test]
+fn queue_limit_labels() {
+    assert_eq!(queue_limit_label(None), "No limit");
+    assert_eq!(queue_limit_label(Some(0)), "No limit");
+    assert_eq!(queue_limit_label(Some(3)), "3");
+    assert_eq!(QUEUE_LIMIT_CHOICES, 1..=16);
+}

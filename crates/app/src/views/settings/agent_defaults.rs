@@ -19,7 +19,7 @@ use super::kit::{
 use super::operation_caps::OperationCapsGroup;
 use super::radio_group::Paint;
 use super::sandbox::SandboxGroup;
-use crate::intent_vm::{queue_limit_label, QUEUE_LIMIT_CHOICES};
+use crate::limits_vm::{queue_limit_label, QUEUE_LIMIT_CHOICES};
 use crate::shell_state::{AppearanceState, WorkspaceAgentsState};
 use crate::view_models::NOT_CONNECTED_TEXT;
 

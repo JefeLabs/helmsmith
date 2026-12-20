@@ -2181,14 +2181,6 @@ fn a_file_that_could_not_be_opened_is_not_a_daemon_error() {
 }
 
 #[test]
-fn queue_limit_labels() {
-    assert_eq!(queue_limit_label(None), "No limit");
-    assert_eq!(queue_limit_label(Some(0)), "No limit");
-    assert_eq!(queue_limit_label(Some(3)), "3");
-    assert_eq!(QUEUE_LIMIT_CHOICES, 1..=16);
-}
-
-#[test]
 fn idea_actions_are_shown_once_the_agent_is_done() {
     use common::feedback_submit::idea_intent;
     for (state, agent, shown) in [
