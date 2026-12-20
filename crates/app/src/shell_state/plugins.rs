@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{Context, Entity, EventEmitter, WeakEntity};
+use gpui_kit::{App, Context, Entity, EventEmitter, WeakEntity};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::plugin::{PluginState, ResourceItem};
 
@@ -13,8 +13,9 @@ use crate::operations::{self, moves_operations, OperationsAction, OperationsMode
 use crate::plugins_model::{self, PluginsAction, PluginsModel};
 use crate::registry::{ActionRoute, BatchHook, EventSubscriber, FeatureAction, FeatureId, Settled};
 use crate::tool_icons::IconCache;
+use crate::tools_vm::{placement, Placement};
 
-use super::domains::{ChromeState, SharedHooks};
+use super::domains::{ChromeState, RightDockReads, SharedHooks};
 use super::facade::ShellState;
 use super::{SelectedRecord, ShellServices};
 
@@ -55,7 +56,16 @@ impl PluginsState {
         }
     }
 
-    pub(crate) fn wire(&mut self, chrome: WeakEntity<ChromeState>, compat: WeakEntity<ShellState>) {
+    /// Wires the state to the shell's chrome, which it also gives what the
+    /// right dock reads of its tools and records, and to the test facade.
+    pub(crate) fn wire(
+        &mut self,
+        chrome: WeakEntity<ChromeState>,
+        compat: WeakEntity<ShellState>,
+        cx: &mut Context<Self>,
+    ) {
+        let reads = right_dock_reads(cx.weak_entity());
+        let _ = chrome.update(cx, |chrome, _| chrome.set_right_reads(reads));
         self.chrome = chrome;
         self.compat = Some(compat);
     }
@@ -295,5 +305,41 @@ pub fn batch_hook(plugins: &Entity<PluginsState>) -> BatchHook {
                 .unwrap_or_default()
         }),
         after: Box::new(|_| {}),
+    }
+}
+
+/// What the right dock reads of the plugins' state: the record selected
+/// and the tools placed on the right.
+fn right_dock_reads(plugins: WeakEntity<PluginsState>) -> Rc<dyn RightDockReads> {
+    Rc::new(PluginsRightReads(plugins))
+}
+
+/// [`right_dock_reads`]' reader.
+struct PluginsRightReads(WeakEntity<PluginsState>);
+
+impl RightDockReads for PluginsRightReads {
+    fn record_shown(&self, cx: &App) -> bool {
+        self.0.upgrade().is_some_and(|plugins| {
+            let plugins = plugins.read(cx);
+            plugins
+                .selected_record()
+                .is_some_and(|record| plugins.record_tool_listed(record))
+        })
+    }
+
+    fn record_listed(&self, record: &SelectedRecord, cx: &App) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|plugins| plugins.read(cx).record_tool_listed(record))
+    }
+
+    fn tool_on_right(&self, id: &str, cx: &App) -> bool {
+        self.0.upgrade().is_some_and(|plugins| {
+            plugins
+                .read(cx)
+                .plugins()
+                .tool(id)
+                .is_some_and(|tool| placement(tool) == Placement::Right)
+        })
     }
 }

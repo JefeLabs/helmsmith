@@ -36,7 +36,6 @@ use crate::model::{Action, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;
 use crate::registry::Slots;
 use crate::tool_icons::IconCache;
-use crate::tools_vm::{placement, Placement};
 use crate::update::{UpdateState, Updater};
 use crate::view_models::{
     connection_banner, status_to_show, BannerVm, LeftPaneMode, SettingsSection, StatusMessage,
@@ -200,11 +199,11 @@ impl ShellState {
                 tabs.downgrade(),
             );
         });
-        plugins.update(cx, |p, _| {
-            p.wire(chrome.downgrade(), compat.clone());
+        plugins.update(cx, |p, cx| {
+            p.wire(chrome.downgrade(), compat.clone(), cx);
         });
         chrome.update(cx, |c, _| {
-            c.wire(connection.downgrade(), plugins.downgrade(), compat.clone());
+            c.wire(connection.downgrade(), compat.clone());
         });
 
         connection.update(cx, |conn, _| conn.seed_from_model(&model));
@@ -669,16 +668,9 @@ impl ShellState {
         {
             return RightView::Record;
         }
+        let right_reads = self.services.chrome.read(cx).right_reads();
         match &self.right_tool {
-            Some(id)
-                if self
-                    .services
-                    .plugins_state
-                    .read(cx)
-                    .plugins()
-                    .tool(id)
-                    .is_some_and(|tool| placement(tool) == Placement::Right) =>
-            {
+            Some(id) if right_reads.is_some_and(|reads| reads.tool_on_right(id, cx)) => {
                 RightView::Tool(id.clone())
             }
             _ => RightView::Entry(self.right_entry()),
@@ -755,9 +747,10 @@ impl ShellState {
 
     fn record_tool_listed(&self, record: &SelectedRecord, cx: &App) -> bool {
         self.services
-            .plugins_state
+            .chrome
             .read(cx)
-            .record_tool_listed(record)
+            .right_reads()
+            .is_some_and(|reads| reads.record_listed(record, cx))
     }
 
     pub fn bottom_tool(&self) -> Option<&str> {

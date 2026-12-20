@@ -40,7 +40,6 @@ use crate::registry::{
     RuntimeInfoPart, Settled, Slots,
 };
 use crate::theme_adapter::{apply_framework_theme, native_theme_for};
-use crate::tools_vm::{placement, Placement};
 use crate::update::{NoUpdater, UpdateState, Updater};
 use crate::view_models::{
     connection_banner, default_text_scale, repository_added_text, status_to_show,
@@ -64,8 +63,8 @@ use super::secrets::SecretsState;
 use super::sign_ins::SignInsState;
 use super::tabs::TabsState;
 use super::{
-    Clock, ConnectionInfoSource, LinkFailureSource, RightView, ShellEvent, DEFAULT_COMMAND_TIMEOUT,
-    DEFAULT_INFO_STATUS_DURATION,
+    Clock, ConnectionInfoSource, LinkFailureSource, RightView, SelectedRecord, ShellEvent,
+    DEFAULT_COMMAND_TIMEOUT, DEFAULT_INFO_STATUS_DURATION,
 };
 
 const LINK_ERROR_POLL: Duration = Duration::from_secs(1);
@@ -1189,8 +1188,19 @@ pub struct ChromeState {
     update: UpdateState,
     update_task: Option<Task<()>>,
     connection: WeakEntity<ConnectionState>,
-    plugins: WeakEntity<PluginsState>,
+    right_reads: Option<Rc<dyn RightDockReads>>,
     compat: Option<WeakEntity<ShellState>>,
+}
+
+/// What the right dock reads of the feature whose tools and records it
+/// shows: none until that feature gives them.
+pub trait RightDockReads {
+    /// Whether a record is selected, of a tool that is listed.
+    fn record_shown(&self, cx: &App) -> bool;
+    /// Whether `record` is of a tool that is listed.
+    fn record_listed(&self, record: &SelectedRecord, cx: &App) -> bool;
+    /// Whether the tool `id` is listed and placed on the right.
+    fn tool_on_right(&self, id: &str, cx: &App) -> bool;
 }
 
 impl EventEmitter<ChromeEvent> for ChromeState {}
@@ -1217,7 +1227,7 @@ impl ChromeState {
             update: UpdateState::UpToDate,
             update_task: None,
             connection: WeakEntity::new_invalid(),
-            plugins: WeakEntity::new_invalid(),
+            right_reads: None,
             compat: None,
         }
     }
@@ -1225,12 +1235,22 @@ impl ChromeState {
     pub(crate) fn wire(
         &mut self,
         connection: WeakEntity<ConnectionState>,
-        plugins: WeakEntity<PluginsState>,
         compat: WeakEntity<ShellState>,
     ) {
         self.connection = connection;
-        self.plugins = plugins;
         self.compat = Some(compat);
+    }
+
+    /// Takes `reads` as what the right dock reads of the tools and records
+    /// it shows.
+    pub fn set_right_reads(&mut self, reads: Rc<dyn RightDockReads>) {
+        self.right_reads = Some(reads);
+    }
+
+    /// What the right dock reads of the tools and records it shows, once
+    /// given.
+    pub fn right_reads(&self) -> Option<Rc<dyn RightDockReads>> {
+        self.right_reads.clone()
     }
 
     pub fn left_pane_layout(&self) -> LeftPaneLayout {
@@ -1318,26 +1338,14 @@ impl ChromeState {
     }
 
     pub fn right_view(&self, cx: &App) -> RightView {
-        let Some(plugins_entity) = self.plugins.upgrade() else {
+        let Some(reads) = &self.right_reads else {
             return RightView::Entry(self.right_entry());
         };
-        let plugins = plugins_entity.read(cx);
-        if self.right_record
-            && plugins
-                .selected_record()
-                .is_some_and(|record| plugins.record_tool_listed(record))
-        {
+        if self.right_record && reads.record_shown(cx) {
             return RightView::Record;
         }
         match &self.right_tool {
-            Some(id)
-                if plugins
-                    .plugins()
-                    .tool(id)
-                    .is_some_and(|tool| placement(tool) == Placement::Right) =>
-            {
-                RightView::Tool(id.clone())
-            }
+            Some(id) if reads.tool_on_right(id, cx) => RightView::Tool(id.clone()),
             _ => RightView::Entry(self.right_entry()),
         }
     }
