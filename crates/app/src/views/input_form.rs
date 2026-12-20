@@ -1,5 +1,5 @@
 //! The form that asks for typed inputs ([`InputForm`]), one control for each
-//! field of [`crate::form_vm`]: its label above it and its problem under it.
+//! field of [`crate::desktop_model::form_vm`]: its label above it and its problem under it.
 //!
 //! - `Text`, `Number`, `Datetime`, `Link` and `Tags` are a single-line box;
 //!   `Multiline` is a box that grows with its text; `Bool` is a checkbox
@@ -40,13 +40,13 @@ use gpui_kit::{
 use helmsmith_client::PluginItemsParams;
 use helmsmith_protocol::plugin::ItemsPage;
 
-use crate::desktop_model::words::{
-    shown_text, LOADING_TEXT, MAX_SHOWN_MESSAGE_CHARS, TRY_AGAIN_LABEL,
-};
-use crate::form_vm::{
+use crate::desktop_model::form_vm::{
     empty_entry, form_values, record_choices, unknown_text, Choice, Entry, FieldKind, FormField,
     Problem, CHOICES_CUT_TEXT, CHOICES_UNREAD_TEXT, CHOOSE_LABEL, NO_CHOICE_LABEL,
     RECORD_CHOICES_LIMIT,
+};
+use crate::desktop_model::words::{
+    shown_text, LOADING_TEXT, MAX_SHOWN_MESSAGE_CHARS, TRY_AGAIN_LABEL,
 };
 use crate::link::LinkError;
 use crate::link::ToolCommandsOf;

@@ -8,9 +8,12 @@ pub mod actions_vm;
 pub mod detail_vm;
 pub mod fields_vm;
 pub mod filters_vm;
-pub mod form_vm;
 pub mod plugins_model;
 pub mod record_actions_vm;
 pub mod sheet_vm;
 pub mod table_vm;
 pub mod tools_vm;
+
+/// The form of typed inputs, the widget kit's model, kept here by its old
+/// path for the plugins' users.
+pub use helmsmith_desktop_model::form_vm;
