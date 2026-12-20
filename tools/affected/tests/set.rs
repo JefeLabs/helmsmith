@@ -440,7 +440,7 @@ fn this_repository_runs_every_always_test() {
             ),
             target("helmsmith-server", "vocabulary", &[]),
             target(
-                "helmsmith-desktop-app",
+                "helmsmith-desktop",
                 "notifier",
                 &["no_notifier_is_the_default_and_the_platform_one_is_built_in_one_place"]
             ),

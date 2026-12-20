@@ -44,4 +44,6 @@ test-support = ["helmsmith-desktop-model/test-support"]
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+# The repository's folder, and a scripted `Remote`, for the tests in `tests/`.
+helmsmith-test-support.workspace = true
 tempfile.workspace = true

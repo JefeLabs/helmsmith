@@ -2,7 +2,7 @@ use std::path::Path;
 
 use gpui_kit::component::theme::{ThemeMode, ThemeSet as GpuiThemeSet};
 use gpui_kit::WindowAppearance;
-use helmsmith_desktop_app::app::theme_adapter::{
+use helmsmith_desktop::theme_adapter::{
     agent_accent, appearance_from_window, initial_text_color, more_readable, region_colors,
     region_parts, srgb_to_hsla, theme_set_json, token_color, ColorSource, Region, COLOR_KEY_MAP,
 };

@@ -4125,6 +4125,7 @@ dependencies = [
  "helmsmith-desktop-model",
  "helmsmith-protocol",
  "helmsmith-runtime-ssh",
+ "helmsmith-test-support",
  "helmsmith-theme",
  "raw-window-handle",
  "serde",

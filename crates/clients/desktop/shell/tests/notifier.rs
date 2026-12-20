@@ -5,8 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-use helmsmith_desktop_app::app::notifier::{system_notification, OsNotice};
-use helmsmith_desktop_app::app::shell::ShellOptions;
+use helmsmith_desktop::notifier::{system_notification, OsNotice};
+use helmsmith_desktop::shell::ShellOptions;
 
 /// The needles are built in parts so that this file does not match itself.
 const PRODUCTION: &str = concat!("Platform", "Notifier");

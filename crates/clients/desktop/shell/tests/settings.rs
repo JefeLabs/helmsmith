@@ -1,6 +1,6 @@
 use std::os::unix::fs::PermissionsExt;
 
-use helmsmith_desktop_app::app::settings::AppSettingsStore;
+use helmsmith_desktop::settings::AppSettingsStore;
 use helmsmith_theme::state::{AppearanceSettings, SidePaneText, ThemeChoice};
 
 fn names(dir: &std::path::Path) -> Vec<String> {
@@ -170,8 +170,8 @@ fn stale_temp_file_does_not_break_save_and_is_not_touched() {
 }
 
 mod runtime {
-    use helmsmith_desktop_app::app::appearance::AppearanceRuntime;
-    use helmsmith_desktop_app::app::settings::AppSettingsStore;
+    use helmsmith_desktop::appearance::AppearanceRuntime;
+    use helmsmith_desktop::settings::AppSettingsStore;
     use helmsmith_theme::state::{AppearanceSettings, ThemeChoice};
     use helmsmith_theme::tokens::{Appearance, ThemeSet};
 

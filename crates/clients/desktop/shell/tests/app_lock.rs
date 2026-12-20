@@ -6,7 +6,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
-use helmsmith_desktop_app::app::app_lock::{AppLock, LockState, APP_LOCK_FILE};
+use helmsmith_desktop::app_lock::{AppLock, LockState, APP_LOCK_FILE};
 
 fn mode(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777

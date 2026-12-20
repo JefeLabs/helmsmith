@@ -139,7 +139,7 @@ test = "vocabulary"
 # desktop track
 # Only the test that reads every crate's sources.
 [[always]]
-package = "helmsmith-desktop-app"
+package = "helmsmith-desktop"
 test = "notifier"
 filters = ["no_notifier_is_the_default_and_the_platform_one_is_built_in_one_place"]
 
