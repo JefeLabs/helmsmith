@@ -1,11 +1,14 @@
 use std::future::Future;
 
+use async_trait::async_trait;
 use axum::extract::State;
 use axum::http::Uri;
 use axum::routing::get;
 use axum::{Json, Router};
 use helmsmith_protocol::agent::{Agent, Repo};
 use helmsmith_protocol::agent_files::{AgentChanges, FolderListing};
+use helmsmith_protocol::ids::IntentId;
+use helmsmith_protocol::intent::Intent;
 
 use super::agents::AgentRoutes;
 use super::http::{agent_id, once, query_pairs, ApiError, ApiPath};
@@ -20,8 +23,20 @@ use helmsmith_protocol::ids::RepoId;
 use crate::git::{ContentGit, CopyRecord, GitError};
 use crate::paths::{repo_folder_name, UnitKey};
 use crate::repositories::rows::repos::RepoRows;
-use crate::store::intents::IntentRows;
 use crate::store::working_copies::{unit_of, CopyRow, WorkingCopyRows};
+use crate::store::StoreError;
+
+/// The intents' rows an agent's folder's routes read: the intent an agent
+/// works on, for its base branch. The runtime gives them from the store.
+#[async_trait]
+pub trait AgentIntents: Send + Sync {
+    /// The intent of `id`, when it is stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn get_intent(&self, id: IntentId) -> Result<Option<Intent>, StoreError>;
+}
 
 /// An agent's folder's routes.
 pub fn routes(state: AgentRoutes) -> Router {
@@ -221,7 +236,7 @@ async fn own_copy(s: &AgentRoutes, agent: &Agent, repo: &Repo) -> Result<CopyToR
     } else {
         // An intent the store no longer has reads as no intent.
         let intent = match agent.intent_id {
-            Some(intent) => s.store.get_intent(intent).await?,
+            Some(intent) => s.intents.get_intent(intent).await?,
             None => None,
         };
         Some(crate::hosts::base_branch(intent.as_ref(), repo))

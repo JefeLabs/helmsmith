@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::convert::Infallible;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
@@ -16,6 +17,7 @@ use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::{AgentId, MessageId};
 use tokio::sync::broadcast::{self, error::RecvError};
 
+use super::agent_files::AgentIntents;
 use super::http::{
     agent_id, detached, json_body, not_found, parse_cursor, query, ApiBytes, ApiError, ApiPath,
     CursorKey, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_MESSAGE_LIMIT,
@@ -33,6 +35,8 @@ use crate::ui_stream::{Chunk, PartData, ThinkingData, DONE_SSE, STREAM_HEADER};
 pub struct AgentRoutes {
     pub service: AgentService,
     pub store: Store,
+    /// The intents an agent's folder's routes read.
+    pub intents: Arc<dyn AgentIntents>,
     pub bus: EventBus,
     pub deltas: DeltaHub,
     pub tasks: TaskScope,

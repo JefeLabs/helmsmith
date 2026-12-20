@@ -43,6 +43,7 @@ use crate::secrets::SecretsService;
 use crate::service::{AgentService, AgentServiceSessions};
 use crate::sign_ins::SignInService;
 use crate::store::agents::isolation_agents;
+use crate::store::intents::agent_intents;
 use crate::store::Store;
 use crate::tasks::TaskScope;
 use crate::ui_stream::STREAM_HEADER;
@@ -208,6 +209,7 @@ impl FromRef<AppState> for AgentRoutes {
         Self {
             service: s.service.clone(),
             store: s.store.clone(),
+            intents: agent_intents(&s.store),
             bus: s.bus.clone(),
             deltas: s.deltas.clone(),
             tasks: s.tasks.clone(),
@@ -395,7 +397,7 @@ pub(super) async fn map_method_not_allowed(req: Request<Body>, next: Next) -> Re
     out
 }
 
-mod agent_files;
+pub(crate) mod agent_files;
 mod agents;
 mod auth;
 mod connection;

@@ -18,6 +18,7 @@ use super::{
     corrupt, enum_from_str, enum_to_str, opt_ts, parse_id, parse_ts, ts, Store, StoreError,
     WarnedOnce,
 };
+use crate::api::agent_files::AgentIntents;
 use crate::repo_coord::RepositoryUsers;
 
 /// How many intents with an unreadable origin a store remembers having
@@ -715,6 +716,22 @@ impl RepositoryUsers for StoreRepositoryUsers {
     }
 }
 
+/// The intents of `store` as an agent's folder's routes read them: the read
+/// is the store's own of the same name.
+pub fn agent_intents(store: &Store) -> Arc<dyn AgentIntents> {
+    Arc::new(StoreAgentIntents(store.clone()))
+}
+
+/// The store, read as the agents' [`AgentIntents`].
+struct StoreAgentIntents(Store);
+
+#[async_trait]
+impl AgentIntents for StoreAgentIntents {
+    async fn get_intent(&self, id: IntentId) -> Result<Option<Intent>, StoreError> {
+        IntentRows::get_intent(&self.0, id).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
@@ -725,6 +742,16 @@ mod tests {
     use super::super::fixtures::{intent, repo, version};
     use super::*;
     use crate::repositories::rows::repos::RepoRows;
+
+    #[tokio::test]
+    async fn the_agents_read_an_intent_as_the_store_gives_it() {
+        let (store, r) = store_with_repo().await;
+        let i = intent(r.id, "one");
+        store.insert_intent(&i, &version(&i, 1)).await.unwrap();
+        let intents = agent_intents(&store);
+        assert_eq!(intents.get_intent(i.id).await.unwrap(), Some(i));
+        assert_eq!(intents.get_intent(IntentId::new()).await.unwrap(), None);
+    }
 
     #[tokio::test]
     async fn intent_round_trips_with_first_version() {
