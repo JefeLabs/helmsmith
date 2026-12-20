@@ -1,5 +1,5 @@
 //! The center dock panel: the connection banner over the tabs' area, whose groups hold the
-//! open chats ([`TabsArea`]). With no tab open the center draws the agents toggle and a hint
+//! open chats (`TabsArea`). With no tab open the center draws the agents toggle and a hint
 //! in the tabs' area's place, and that place is the web engine's rectangle.
 
 use gpui_kit::component::dock::{BasePanel, DockArea, Panel, PanelControl, PanelEvent};

@@ -5,7 +5,7 @@
 //! at a time: the
 //! state keeps which one (`ShellState::right_entry`), and
 //! `Shell::show_rail_entry` switches it. The Feedback button is a view of its
-//! own ([`HoldButton`](crate::views::feedback::HoldButton)): holding it
+//! own (`HoldButton`): holding it
 //! captures.
 //!
 //! Below the built-in entries, after a divider, the active agent's tools

@@ -9,7 +9,7 @@
 //!
 //! The bar holds only what is the app's own. The machine's readings and a
 //! held queue are a runtime's: the Workspace card shows them on the
-//! runtime's line ([`crate::views::workspaces::RUNTIME_INFO_ID`]).
+//! runtime's line (`RUNTIME_INFO_ID`).
 //!
 //! The bar is a `Region` landmark named "Status bar"; the message is a
 //! `Status` node, like the connection banner. This GPUI version cannot mark

@@ -92,8 +92,7 @@ pub type WriteDefaults = Rc<
 >;
 
 /// Shared coordinator ensuring at most one `set_agent_defaults` command is in
-/// flight across [`AgentDefaultsSection`](super::agent_defaults::AgentDefaultsSection)
-/// and [`super::limits::LimitsSection`].
+/// flight across `AgentDefaultsSection` and `LimitsSection`.
 pub struct DefaultsCoordinator {
     defaults: Read<AgentDefaults>,
     connection: Entity<ConnectionState>,

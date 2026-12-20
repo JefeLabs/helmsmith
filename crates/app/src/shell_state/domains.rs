@@ -125,7 +125,7 @@ impl Drop for FacadeGuard {
 }
 
 /// Authoritative [`AppState`] holder shared by [`ChromeState`],
-/// [`WorkspaceAgentsState`], and the [`ShellState`] facade so mutations to
+/// `WorkspaceAgentsState`, and the [`ShellState`] facade so mutations to
 /// its keys (`last_repo_id`, `last_agent_repo_id`,
 /// `collapsed_settings_sections`, `right_pane`, `bottom_tool`, `tab_layout`
 /// and `agent_order`, as [`AppStateKey`] names them) never overwrite each
@@ -190,7 +190,7 @@ impl AppStateHolder {
 
 /// Single source of truth for the open Workspace metadata (`name`, `is_remote`,
 /// full `Workspace` record, and active `runtime_name`). Observed by
-/// [`WorkspaceCard`](crate::views::workspaces::WorkspaceCard) and shell header.
+/// the Workspace card (`WorkspaceCard`) and shell header.
 pub struct WorkspaceMeta {
     workspace: Option<Workspace>,
     workspace_name: String,

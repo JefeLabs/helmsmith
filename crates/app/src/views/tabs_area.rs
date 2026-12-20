@@ -1,6 +1,6 @@
 //! The tabs' area: the center's own dock area, whose groups hold the open chats, one panel per
 //! tab. The model keeps which tabs are open and which agent is active; the area keeps how they
-//! are arranged. [`TabsArea::follow`] makes the area agree with the model after every change of
+//! are arranged. `TabsArea::follow` makes the area agree with the model after every change of
 //! the agents domain: a new tab opens in the group last used, a closed shown tab gives way to
 //! the tab before it in its group, and the active agent is the shown tab of the group last used.
 //! The other way, the model follows the area when the person drops a tab or splits a group:
