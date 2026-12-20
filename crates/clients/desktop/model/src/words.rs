@@ -12,6 +12,9 @@ use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::link_types::LinkError;
 
+/// A button that copies what it stands beside to the clipboard.
+pub const COPY_LABEL: &str = "Copy";
+
 /// The banner's hint when the link stopped because no daemon is installed
 /// on the other machine, or the one there cannot be used (W4).
 pub const NOT_INSTALLED_HINT: &str =

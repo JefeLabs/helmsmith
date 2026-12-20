@@ -64,11 +64,11 @@ use super::kit::{
     UNAVAILABLE_LABEL,
 };
 use super::radio_group::{mark_color, Paint};
-use crate::chat_vm::Menu;
-use crate::intent_vm::body_link_opens;
+use crate::desktop_model::links::body_link_opens;
 use crate::isolation_vm::EngineMark;
 use crate::link::programs::ProgramCommandsOf;
 use crate::link::LinkError;
+use crate::programs_vm::Menu;
 use crate::programs_vm::{
     agy_on_own_sign_in, git_settings_line, install_question, installed_text, program_block,
     program_choices, program_status, where_of, with_effort, with_model, with_program, BlockFacts,

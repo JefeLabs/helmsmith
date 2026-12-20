@@ -50,6 +50,7 @@ use gpui_kit::{
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::sandbox::{SandboxRecord, SandboxRecordRow};
 
+use crate::desktop_model::words::COPY_LABEL;
 use crate::link::sandboxes::SandboxCommandsOf;
 use crate::link::LinkError;
 use crate::model::Connection;
@@ -59,7 +60,6 @@ use crate::record_vm::{
 };
 use crate::sheet_vm::CLOSE_LABEL;
 use crate::shell_state::{ConnectionEvent, ShellServices};
-use crate::sign_ins_vm::COPY_LABEL;
 use crate::theme_adapter::token_paint;
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{command_error_text, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};

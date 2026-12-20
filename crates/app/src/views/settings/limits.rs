@@ -20,7 +20,7 @@ use helmsmith_protocol::program::ProgramsStatus;
 
 use super::kit::{menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL};
 use super::radio_group::{caption, Paint};
-use crate::intent_vm::intent_error_text;
+use crate::desktop_model::words::intent_error_text;
 use crate::limits_vm::{
     now_lines, LimitField, NowLine, BUDGETS_HELP, LIMITS_CAPTION, LIMITS_HELP, NOW_CAPTION,
     PLAN_NOTE_CHECK_LABEL,

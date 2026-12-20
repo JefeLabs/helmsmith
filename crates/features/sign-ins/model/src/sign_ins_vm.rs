@@ -50,7 +50,7 @@ pub const ASSIGN_LABEL: &str = "Assign…";
 pub const CHANGE_LABEL: &str = "Change…";
 pub const RENEW_LABEL: &str = "Renew…";
 pub const KEEP_IT_LABEL: &str = "Keep it";
-pub const COPY_LABEL: &str = "Copy";
+pub use helmsmith_desktop_model::words::COPY_LABEL;
 
 /// The variable of Claude Code's token, the one a token's date is about.
 const TOKEN_VARIABLE: &str = "CLAUDE_CODE_OAUTH_TOKEN";
