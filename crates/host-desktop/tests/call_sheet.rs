@@ -1575,7 +1575,7 @@ fn feature_desktop_sources() -> Vec<PathBuf> {
 
 #[test]
 fn only_the_call_sheet_starts_a_call() {
-    let src = helmsmith_test_support::repo_root().join("crates/app/src");
+    let src = helmsmith_test_support::repo_root().join("crates/features/operations/desktop/src");
     let read = |path: &Path| {
         std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
     };
@@ -1635,10 +1635,11 @@ fn only_the_call_sheet_starts_a_call() {
         Vec::<String>::new(),
         "the desktop host starts a call"
     );
-    // Each feature's desktop crate, found by listing `crates/features`,
-    // starts no call: the operations' files that do are still the app's.
+    // Each other feature's desktop crate, found by listing `crates/features`,
+    // starts no call: the operations' own is read above.
     let feature_starters: Vec<PathBuf> = feature_desktop_sources()
         .iter()
+        .filter(|dir| **dir != src)
         .flat_map(|src| rust_files(src))
         .filter(|path| read(path).contains("start_call("))
         .collect();

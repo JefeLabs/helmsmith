@@ -569,7 +569,8 @@ fn a_refused_calls_read_is_asked_again_by_the_next_read(cx: &mut TestAppContext)
 
 #[test]
 fn the_watch_reads_and_starts_nothing_else() {
-    let path = helmsmith_test_support::repo_root().join("crates/app/src/views/operations_watch.rs");
+    let path = helmsmith_test_support::repo_root()
+        .join("crates/features/operations/desktop/src/views/operations_watch.rs");
     let text =
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("could not read the watch: {e}"));
     for name in [

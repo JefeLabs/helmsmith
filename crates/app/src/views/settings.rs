@@ -5,12 +5,12 @@ pub use helmsmith_desktop::views::settings::*;
 
 use helmsmith_agents_desktop::views::settings::agent_defaults;
 use helmsmith_isolation_desktop::views::settings::isolation;
-use helmsmith_limits_desktop::views::settings::limits;
-use helmsmith_programs_desktop::views::settings::agent_programs;
-mod operation_caps;
-mod operations;
 use helmsmith_isolation_desktop::views::settings::sandbox;
 use helmsmith_isolation_desktop::views::settings::sandbox_routes;
+use helmsmith_limits_desktop::views::settings::limits;
+use helmsmith_operations_desktop::views::settings::operation_caps;
+use helmsmith_operations_desktop::views::settings::operations;
+use helmsmith_programs_desktop::views::settings::agent_programs;
 use helmsmith_repositories_desktop::views::settings::repositories;
 use helmsmith_secrets_desktop::views::settings::secrets;
 use helmsmith_sign_ins_desktop::views::settings::sign_ins;

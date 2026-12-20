@@ -32,7 +32,10 @@ fn the_features_commands_use_only_the_link_s_runner() {
             "monitors",
             include_str!("../../../features/monitors/desktop/src/link/monitors.rs"),
         ),
-        ("operations", include_str!("operations.rs")),
+        (
+            "operations",
+            include_str!("../../../features/operations/desktop/src/link/operations.rs"),
+        ),
         (
             "programs",
             include_str!("../../../features/programs/desktop/src/link/programs.rs"),

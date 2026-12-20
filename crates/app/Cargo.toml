@@ -33,6 +33,7 @@ helmsmith-limits-desktop.workspace = true
 helmsmith-monitors-model.workspace = true
 helmsmith-monitors-desktop.workspace = true
 helmsmith-operations-model.workspace = true
+helmsmith-operations-desktop.workspace = true
 helmsmith-plugins-model.workspace = true
 helmsmith-plugins-desktop.workspace = true
 helmsmith-programs-model.workspace = true
@@ -73,6 +74,7 @@ test-support = [
     "helmsmith-sign-ins-desktop/test-support",
     "helmsmith-agents-desktop/test-support",
     "helmsmith-intents-desktop/test-support",
+    "helmsmith-operations-desktop/test-support",
 ]
 
 [dev-dependencies]

@@ -4057,6 +4057,7 @@ dependencies = [
  "helmsmith-limits-model",
  "helmsmith-monitors-desktop",
  "helmsmith-monitors-model",
+ "helmsmith-operations-desktop",
  "helmsmith-operations-model",
  "helmsmith-plugins-desktop",
  "helmsmith-plugins-model",
@@ -4408,6 +4409,26 @@ dependencies = [
  "helmsmith-plugins-model",
  "helmsmith-protocol",
  "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-operations-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-agents-desktop",
+ "helmsmith-agents-model",
+ "helmsmith-desktop",
+ "helmsmith-intents-desktop",
+ "helmsmith-monitors-desktop",
+ "helmsmith-operations-desktop",
+ "helmsmith-operations-model",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
  "tracing",
 ]
 

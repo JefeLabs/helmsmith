@@ -4,18 +4,17 @@
 //! [`crate::theme_adapter`]; nothing here writes a literal color.
 
 pub use helmsmith_agents_desktop::views::{agent_bar, agent_tools, agents};
-pub use helmsmith_monitors_desktop::views::{alerts, alerts_watch};
-pub mod call_sheet;
 pub use helmsmith_agents_desktop::views::{chat, chat_panel};
+pub use helmsmith_monitors_desktop::views::{alerts, alerts_watch};
+pub use helmsmith_operations_desktop::views::call_sheet;
 pub mod feedback;
 pub use helmsmith_intents_desktop::views::intents;
-pub use helmsmith_monitors_desktop::views::monitor_sheet;
-pub use helmsmith_repositories_desktop::views::hosts_watch;
-pub mod on_alert_sheet;
-pub mod operation_buttons;
-pub mod operation_sheet;
-pub mod operations_watch;
 pub use helmsmith_isolation_desktop::views::record_sheet;
+pub use helmsmith_monitors_desktop::views::monitor_sheet;
+pub use helmsmith_operations_desktop::views::{
+    on_alert_sheet, operation_buttons, operation_sheet, operations_watch,
+};
+pub use helmsmith_repositories_desktop::views::hosts_watch;
 pub use helmsmith_repositories_desktop::views::{pull_request_form, record_clone};
 pub mod settings;
 pub use helmsmith_sign_ins_desktop::views::sign_ins;
@@ -29,10 +28,8 @@ pub use helmsmith_plugins_desktop::views::{
 
 // The shell's own views and helpers that have moved to the shell crate,
 // named here as before.
-pub(crate) use helmsmith_desktop::views::{
-    answered, close_own_dialog, keys, model_text, overlay, pane_heading, question, sheet_menu,
-};
 pub use helmsmith_desktop::views::{
     banner, bottom_pane, center, command_slot, input_form, rail, status_bar, status_dot, tab_strip,
     title_bar,
 };
+pub(crate) use helmsmith_desktop::views::{model_text, overlay, pane_heading, question};
