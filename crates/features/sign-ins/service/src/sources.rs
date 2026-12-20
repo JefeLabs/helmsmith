@@ -34,14 +34,14 @@ use super::found::{expected_source, ExpectedSource};
 use super::record::{self, upgrade, SignInsRecord};
 use super::rows::{agents_row, ordered, plugin_row, provider_row, AgentsFacts, HoldView};
 use super::{Checked, DeclaredCheck, RowCheck, RowPlan, SignInError, SignInOptions, SignInSources};
-use crate::harness::PlanRunAnswer;
-use crate::plugins::{ManagerError, PluginManager};
-use crate::program_hold::{hold_sentence, HoldRecord};
-use crate::programs::{ProgramService, Unusable};
-use crate::secrets::{
+use helmsmith_contracts::agent::PlanRunAnswer;
+use helmsmith_kernel::store::{Store, StoreError};
+use helmsmith_limits_service::program_hold::{hold_sentence, HoldRecord};
+use helmsmith_plugins_service::{ManagerError, PluginManager};
+use helmsmith_programs_service::{ProgramService, Unusable};
+use helmsmith_secrets_service::{
     AgentEnv, AgentEnvSource, EnvRefusal, GitCredential, HeldGit, SecretsService, SkipFn,
 };
-use crate::store::{Store, StoreError};
 
 /// The agents' rows the sign-ins read and write: the programs in use, and
 /// the record saved together with the sessions it forgets. The runtime gives
@@ -114,7 +114,7 @@ pub fn with_own_folder(
 /// Whether the process of `program`, given `env` and the binding's `fixed`
 /// variables, gets its folder variable set to exactly `own`, the daemon's
 /// own folder. The value is the one the process will have: `fixed` wins over
-/// `env`, as [`crate::child_env::set_agent_env`] applies them. No folder
+/// `env`, as [`helmsmith_kernel::child_env::set_agent_env`] applies them. No folder
 /// variable, no own folder, or another path is `false`.
 fn env_names_folder(
     env: &AgentEnv,
@@ -669,7 +669,7 @@ impl SignInSources for DaemonSources {
     }
 
     async fn held_git(&self, host: &str, sign_ins: &[SignIn]) -> HeldGit {
-        crate::hosts::held_git(&self.plugins, &self.secrets, host, sign_ins).await
+        helmsmith_repositories_service::held_git(&self.plugins, &self.secrets, host, sign_ins).await
     }
 
     async fn held_compare(&self, host: &str) -> Option<String> {

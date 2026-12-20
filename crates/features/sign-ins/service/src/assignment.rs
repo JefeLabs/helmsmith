@@ -233,7 +233,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::sign_ins::record::SignInsRecord;
+    use crate::record::SignInsRecord;
 
     #[test]
     fn a_label_is_one_to_sixty_characters_on_one_line_and_never_a_token() {

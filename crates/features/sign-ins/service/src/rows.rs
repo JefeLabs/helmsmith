@@ -26,9 +26,9 @@ use helmsmith_protocol::sign_ins::{
 use super::assignment::{parse_under, Assignment, Origin};
 use super::claude::{self, Credential};
 use super::{DeclaredCheck, RowCheck, RowPlan};
-use crate::plugins::{clean_message, PluginSignIn};
-use crate::program_hold::{hold_sentence, HoldRecord};
-use crate::programs::{can_run, Unusable};
+use helmsmith_limits_service::program_hold::{hold_sentence, HoldRecord};
+use helmsmith_plugins_service::{clean_message, PluginSignIn};
+use helmsmith_programs_service::{can_run, Unusable};
 
 /// What the service knows of one agent program in use.
 pub struct AgentsFacts<'a> {
@@ -759,7 +759,7 @@ mod tests {
     use helmsmith_protocol::sign_ins::{HowToSignIn, SignInChoice, SignInHoldReason, SignInKind};
 
     use super::*;
-    use crate::sign_ins::{DeclaredCheck, RowCheck};
+    use crate::{DeclaredCheck, RowCheck};
 
     /// A small manifest of the shape of the built-in GitHub plugin: a
     /// command, a secret taken from it, and a `[sign_in]` table.
@@ -1947,7 +1947,7 @@ mod tests {
 
     #[test]
     fn a_claude_row_and_its_expected_method_agree_for_each_assigned_set() {
-        use crate::sign_ins::claude::{expected_method, AuthMethod, Expected};
+        use crate::claude::{expected_method, AuthMethod, Expected};
         let switch = "CLAUDE_CODE_USE_BEDROCK";
         let sets: [(&[&str], &str); 14] = [
             (&["ANTHROPIC_PROFILE"], "secrets"),

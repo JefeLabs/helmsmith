@@ -23,6 +23,7 @@ helmsmith-plugins-service.workspace = true
 helmsmith-programs-service.workspace = true
 helmsmith-repositories-service.workspace = true
 helmsmith-secrets-service.workspace = true
+helmsmith-sign-ins-service.workspace = true
 sqlx = { workspace = true, features = ["macros"] }
 serde.workspace = true
 tokio.workspace = true

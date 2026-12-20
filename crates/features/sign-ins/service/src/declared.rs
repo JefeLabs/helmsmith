@@ -13,8 +13,8 @@ use helmsmith_protocol::sign_ins::SignInState;
 
 use super::claude::CHECK_TIMEOUT;
 use super::{Checked, DeclaredCheck};
-use crate::plugins::{ManagerError, PluginManager};
-use crate::secrets::{CheckScope, SecretsError, SecretsService};
+use helmsmith_plugins_service::{ManagerError, PluginManager};
+use helmsmith_secrets_service::{CheckScope, SecretsError, SecretsService};
 
 /// A check that ended: its state and sentence. Never a reading.
 fn checked(state: SignInState, message: Option<String>, at: DateTime<Utc>) -> Checked {

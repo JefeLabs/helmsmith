@@ -14,10 +14,10 @@ use helmsmith_protocol::sign_ins::SignInState;
 
 use super::rows::not_assigned;
 use super::Checked;
-use crate::harness::agy::AgyCredential;
-use crate::harness::PlanRunAnswer;
-use crate::program_hold::hold_sentence;
-use crate::programs::{PlanRun, Unusable};
+use helmsmith_agent_agy::agy::AgyCredential;
+use helmsmith_contracts::agent::PlanRunAnswer;
+use helmsmith_limits_service::program_hold::hold_sentence;
+use helmsmith_programs_service::{PlanRun, Unusable};
 
 /// The row's sentence when a Gemini API key is in effect: nothing is run.
 pub const KEY_ASSIGNED: &str = "A Gemini API key is assigned, and agy's /usage does not check one. agy's turns say whether it works.";
@@ -99,7 +99,7 @@ fn unknown(message: String, at: DateTime<Utc>) -> Checked {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::Refusal;
+    use helmsmith_contracts::agent::Refusal;
 
     const GONE: &str = "the sign-in assigned to agy cannot be found in Secrets, so its agents wait. Check that the secrets file can be read, assign one again in Sign-ins, or choose the machine's own sign-in there.";
     const NOT_ASSIGNED: &str = "Not assigned: the agents use the agy sign-in of the machine the daemon runs on, which every daemon there without a sign-in of its own shares.";

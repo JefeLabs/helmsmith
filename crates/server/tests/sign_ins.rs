@@ -2599,7 +2599,7 @@ async fn a_gone_hold_once_lifted_lets_the_next_message_be_sent() {
 }
 
 /// What the route lends the service: the agent service's quiet window. It
-/// answers as the route's adapter does (`api/sign_ins.rs`): a store that
+/// answers as the route's adapter does (the sign-ins' `routes.rs`): a store that
 /// cannot be read is `Unreadable`, anything else is a turn or a start in
 /// flight.
 struct Lent(AgentService);
@@ -2928,7 +2928,7 @@ async fn a_persons_check_begun_under_the_old_assignment_does_not_end_other_sign_
     .await;
     // The assignment changes while it runs. (If the machine stalls past the
     // check's time limit before the assignment is saved, this test cannot
-    // see the bug; the unit test in `sign_ins/mod.rs` pins both halves.)
+    // see the bug; the unit test in the sign-ins' `lib.rs` pins both halves.)
     fx.set_agent_env(&[("CLAUDE_CODE_OAUTH_TOKEN", "tok-5ecret")]);
     must(
         fx.svc

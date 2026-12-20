@@ -13,8 +13,8 @@ use helmsmith_plugin_host::Secret;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::secrets::{ProgramSignIn, SignInRule, SignInRules, CLAUDE_CODE_SIGN_IN};
 use helmsmith_protocol::sign_ins::SignInState;
-use helmsmith_server::secrets::AgentEnv;
-use helmsmith_server::sign_ins::claude::{
+use helmsmith_secrets_service::AgentEnv;
+use helmsmith_sign_ins_service::claude::{
     in_effect, outcome, parse_status, run_auth_status_from, AuthMethod, StatusRun, CHECK_TIMEOUT,
 };
 use tempfile::TempDir;
@@ -68,7 +68,10 @@ impl Fx {
             private_folder(folder)?;
         }
         let home = home.canonicalize()?;
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/bin/fake-claude");
+        let fake = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../server/tests/bin/fake-claude"
+        );
         // The stand-in is a guarded script, warmed by the shared helper: its
         // first run is slow on macOS, and a check is timed.
         let mut script = String::new();

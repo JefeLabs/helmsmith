@@ -9,8 +9,8 @@ use helmsmith_protocol::sign_ins::{SignInChoice, TurnFound};
 
 use super::assignment::parse_under;
 use super::claude::{expected_method, AuthMethod, Expected};
-use crate::harness::{KeySource, TurnEnded, TurnRefusal, TurnSignal};
-use crate::program_hold::HoldRecord;
+use helmsmith_contracts::agent::{KeySource, TurnEnded, TurnRefusal, TurnSignal};
+use helmsmith_limits_service::program_hold::HoldRecord;
 
 /// The `apiKeySource` the assignment expects of a turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,7 +182,7 @@ mod tests {
     use chrono::{TimeZone, Utc};
 
     use super::*;
-    use crate::sign_ins::assignment::{under, Origin};
+    use crate::assignment::{under, Origin};
 
     fn signal(
         key: Option<KeySource>,

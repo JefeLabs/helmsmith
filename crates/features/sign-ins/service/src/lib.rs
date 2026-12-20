@@ -14,6 +14,8 @@ pub mod folders;
 pub mod found;
 pub mod hold_rules;
 pub mod record;
+/// The sign-ins' routes.
+pub mod routes;
 pub mod rows;
 pub mod schedule;
 pub mod sources;
@@ -45,13 +47,15 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
-use crate::events::{EventBus, WeakEventBus};
-use crate::harness::TurnSignal;
-use crate::program_hold::{hold_sentence, HoldRecord};
-use crate::secrets::{AgentEnv, AgentEnvSource, EnvRefusal, GitCredential, HeldGit, SkipFn};
-use crate::store::StoreError;
 use assignment::{under, LabelError, Origin};
 use found::{found_of, hold_for, other_source_sentence, ExpectedSource, Found};
+use helmsmith_contracts::agent::TurnSignal;
+use helmsmith_kernel::events::{EventBus, WeakEventBus};
+use helmsmith_kernel::store::StoreError;
+use helmsmith_limits_service::program_hold::{hold_sentence, HoldRecord};
+use helmsmith_secrets_service::{
+    AgentEnv, AgentEnvSource, EnvRefusal, GitCredential, HeldGit, SkipFn,
+};
 use hold_rules::{decide, Basis, Found3, HoldFacts, HoldMove};
 use record::SignInsRecord;
 use rows::{hold_state, refusal_sentence, HoldView};
@@ -3341,9 +3345,9 @@ mod tests {
     }
 
     fn signal(
-        key_source: Option<crate::harness::KeySource>,
-        refusal: Option<crate::harness::TurnRefusal>,
-        ended: crate::harness::TurnEnded,
+        key_source: Option<helmsmith_contracts::agent::KeySource>,
+        refusal: Option<helmsmith_contracts::agent::TurnRefusal>,
+        ended: helmsmith_contracts::agent::TurnEnded,
     ) -> TurnSignal {
         TurnSignal {
             key_source,
@@ -3366,7 +3370,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_refusal_asks_for_no_expected_source_and_holds_with_the_record_it_read() {
-        use crate::harness::{TurnEnded, TurnRefusal};
+        use helmsmith_contracts::agent::{TurnEnded, TurnRefusal};
         let (fake, svc, _bus) = service(vec![claude_row()]);
         let read = e1_hold(HoldReason::Refused);
         fake.holds
@@ -3374,7 +3378,7 @@ mod tests {
             .unwrap()
             .insert(AgentProgram::ClaudeCode, read.clone());
         let refused = signal(
-            Some(crate::harness::KeySource::ApiKeyHelper),
+            Some(helmsmith_contracts::agent::KeySource::ApiKeyHelper),
             Some(TurnRefusal::AccountOnHold),
             TurnEnded::Failed { status_key: true },
         );
@@ -3399,7 +3403,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_completed_turn_as_expected_holds_nothing_and_another_source_holds() {
-        use crate::harness::{KeySource, TurnEnded};
+        use helmsmith_contracts::agent::{KeySource, TurnEnded};
         let (fake, svc, _bus) = service(vec![claude_row()]);
         *fake.expected.lock().unwrap() = ExpectedSource::Is(KeySource::None);
         let asked_of = |fake: &Fake| fake.set_asked.lock().unwrap().len();
@@ -3432,7 +3436,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_end_of_e1s_own_limit_or_failing_hold_is_never_replaced_by_a_turn() {
-        use crate::harness::{TurnEnded, TurnRefusal};
+        use helmsmith_contracts::agent::{TurnEnded, TurnRefusal};
         let (fake, svc, _bus) = service(vec![claude_row()]);
         for reason in [HoldReason::Limit, HoldReason::Failing] {
             fake.holds
@@ -3459,7 +3463,7 @@ mod tests {
 
     #[tokio::test]
     async fn note_turn_marks_the_rows_stale_wakes_nothing_and_reads_no_rows() {
-        use crate::harness::TurnEnded;
+        use helmsmith_contracts::agent::TurnEnded;
         let (fake, svc, _bus) = service(vec![claude_row()]);
         svc.overview().await;
         assert!(!svc.inner.lock().stale && !wake_is_stored(&svc).await);
@@ -3467,7 +3471,7 @@ mod tests {
         svc.note_turn(
             AgentProgram::ClaudeCode,
             signal(
-                Some(crate::harness::KeySource::None),
+                Some(helmsmith_contracts::agent::KeySource::None),
                 None,
                 TurnEnded::Completed,
             ),
@@ -3483,7 +3487,7 @@ mod tests {
 
     #[tokio::test]
     async fn note_turn_reads_no_rows_and_publishes_nothing_and_the_overview_says_so_once() {
-        use crate::harness::TurnEnded;
+        use helmsmith_contracts::agent::TurnEnded;
         let (fake, svc, bus) = service(vec![claude_row()]);
         // The baseline: from here on a published overview is a change.
         svc.overview().await;
@@ -3495,7 +3499,7 @@ mod tests {
         svc.note_turn(
             AgentProgram::ClaudeCode,
             signal(
-                Some(crate::harness::KeySource::None),
+                Some(helmsmith_contracts::agent::KeySource::None),
                 None,
                 TurnEnded::Completed,
             ),

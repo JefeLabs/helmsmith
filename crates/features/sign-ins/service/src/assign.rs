@@ -16,7 +16,7 @@ use helmsmith_protocol::sign_ins::{SignInAgentsRequest, SignInChoice, SignInKind
 use super::assignment::{validate_date, validate_label, Assignment};
 use super::record::SignInsRecord;
 use super::{SignInError, SignInService, Trigger};
-use crate::store::StoreError;
+use helmsmith_kernel::store::StoreError;
 
 /// Why no quiet window was given.
 #[derive(Debug)]

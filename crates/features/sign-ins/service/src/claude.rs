@@ -32,11 +32,11 @@ use tokio::process::Command;
 
 use super::rows::not_assigned;
 use super::{Checked, Readings};
-use crate::child_env::{set_agent_env, set_agent_env_from, GroupKiller};
-use crate::process;
-use crate::program_hold::hold_sentence;
-use crate::programs::{MissingWhy, Unusable};
-use crate::secrets::{AgentEnv, EnvFailure};
+use helmsmith_kernel::child_env::{set_agent_env, set_agent_env_from, GroupKiller};
+use helmsmith_kernel::process;
+use helmsmith_limits_service::program_hold::hold_sentence;
+use helmsmith_programs_service::{MissingWhy, Unusable};
+use helmsmith_secrets_service::{AgentEnv, EnvFailure};
 
 /// The longest a check of Claude Code takes.
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -1384,9 +1384,9 @@ mod tests {
         assert_eq!(format!("{:?}", StatusRun::TimedOut), "TimedOut");
     }
 
-    const NONE: &[u8] = include_bytes!("../../tests/fixtures/claude_auth_status_none.json");
-    const API_KEY: &[u8] = include_bytes!("../../tests/fixtures/claude_auth_status_api_key.json");
-    const OAUTH: &[u8] = include_bytes!("../../tests/fixtures/claude_auth_status_oauth_token.json");
+    const NONE: &[u8] = include_bytes!("../tests/fixtures/claude_auth_status_none.json");
+    const API_KEY: &[u8] = include_bytes!("../tests/fixtures/claude_auth_status_api_key.json");
+    const OAUTH: &[u8] = include_bytes!("../tests/fixtures/claude_auth_status_oauth_token.json");
 
     fn exited(code: i32, out: &[u8]) -> StatusRun {
         StatusRun::Exited {

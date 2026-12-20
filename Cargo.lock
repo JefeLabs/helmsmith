@@ -4626,6 +4626,7 @@ dependencies = [
  "helmsmith-repositories-service",
  "helmsmith-secrets-service",
  "helmsmith-server",
+ "helmsmith-sign-ins-service",
  "helmsmith-test-support",
  "hmac 0.12.1",
  "http-body-util",
@@ -4654,6 +4655,37 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "zstd",
+]
+
+[[package]]
+name = "helmsmith-sign-ins-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures",
+ "helmsmith-agent-agy",
+ "helmsmith-contracts",
+ "helmsmith-kernel",
+ "helmsmith-limits-service",
+ "helmsmith-plugin-host",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugins-service",
+ "helmsmith-programs-service",
+ "helmsmith-protocol",
+ "helmsmith-repositories-service",
+ "helmsmith-secrets-service",
+ "helmsmith-test-support",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]

@@ -75,12 +75,13 @@ const WIRE_GOLDEN_REL: &str = "crates/server/tests/fixtures/wire_golden.json";
 /// The route places: every route of the daemon's API is declared in a `.rs`
 /// file directly in one of these folders, or in one of these files (a
 /// feature's `routes.rs`). Each must exist.
-const ROUTE_PLACES: [&str; 5] = [
+const ROUTE_PLACES: [&str; 6] = [
     "crates/server/src/api",
     "crates/features/isolation/service/src/routes",
     "crates/features/plugins/service/src/routes",
     "crates/features/repositories/service/src/routes",
     "crates/features/secrets/service/src/routes.rs",
+    "crates/features/sign-ins/service/src/routes.rs",
 ];
 
 /// The repository's folder: the nearest folder above `start` that holds
@@ -1001,12 +1002,13 @@ mod tests {
 
     /// The folders whose code reads and writes the routes' bodies: the
     /// daemon's handlers and the client's calls.
-    const ROUTE_CODE: [&str; 6] = [
+    const ROUTE_CODE: [&str; 7] = [
         "crates/server/src/api",
         "crates/features/isolation/service/src/routes",
         "crates/features/plugins/service/src/routes",
         "crates/features/repositories/service/src/routes",
         "crates/features/secrets/service/src/routes.rs",
+        "crates/features/sign-ins/service/src/routes.rs",
         "crates/client/src/api",
     ];
 

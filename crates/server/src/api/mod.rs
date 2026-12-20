@@ -414,7 +414,7 @@ use helmsmith_isolation_service::routes::{container_image, sandbox_records};
 use helmsmith_plugins_service::routes::{actions, plugins};
 use helmsmith_repositories_service::routes::{hosts, repos};
 use helmsmith_secrets_service::routes as secrets;
-mod sign_ins;
+use helmsmith_sign_ins_service::routes as sign_ins;
 
 #[cfg(test)]
 mod tests;

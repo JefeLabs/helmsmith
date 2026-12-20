@@ -16,7 +16,7 @@ use helmsmith_protocol::sign_ins::{DEFAULT_INTERVAL_MINS, INTERVAL_CHOICES};
 use serde::{Deserialize, Serialize};
 
 use super::assignment::Assignment;
-use crate::store::{Store, StoreError};
+use helmsmith_kernel::store::{Store, StoreError};
 
 /// The `settings` key the record is stored under.
 pub const SIGN_INS_KEY: &str = "sign_ins";
@@ -192,7 +192,7 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::*;
-    use crate::sign_ins::assignment::Assignment;
+    use crate::assignment::Assignment;
 
     #[test]
     fn a_missing_interval_is_fifteen_null_is_only_when_asked_and_another_number_the_default() {
@@ -326,7 +326,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_unreadable_record_logs_one_warning_naming_the_key_and_none_of_its_text() {
-        let (log, _capturing) = crate::test_log::Log::capture();
+        let (log, _capturing) = helmsmith_kernel::test_log::Log::capture();
         let store = Store::open_in_memory().await.unwrap();
         store
             .set_setting(

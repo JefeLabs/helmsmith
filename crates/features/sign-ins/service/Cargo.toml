@@ -1,0 +1,47 @@
+[package]
+name = "helmsmith-sign-ins-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The sign-ins feature of the daemon: each agent program's and plugin's
+# sign-in row, its check, its assignment and the holds it keeps, the
+# sign-in record, and their routes. It depends on the protocol, the plugin
+# contract, the contracts, the kernel, the plugin host and the lower
+# features only, and on the agy provider (its sign-in's credential).
+[dependencies]
+helmsmith-agent-agy.workspace = true
+helmsmith-contracts.workspace = true
+helmsmith-kernel.workspace = true
+helmsmith-limits-service.workspace = true
+helmsmith-plugin-host.workspace = true
+helmsmith-plugin-protocol.workspace = true
+helmsmith-plugins-service.workspace = true
+helmsmith-programs-service.workspace = true
+helmsmith-protocol.workspace = true
+helmsmith-repositories-service.workspace = true
+helmsmith-secrets-service.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# The test log, for the record's tests.
+helmsmith-kernel = { workspace = true, features = ["test-util"] }
+# Writes the tests' stand-in programs.
+helmsmith-test-support.workspace = true
+rustix = { workspace = true, features = ["process", "fs"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
