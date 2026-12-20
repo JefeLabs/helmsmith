@@ -57,6 +57,7 @@ use helmsmith_app::views::intents::{
     Screen, DETAIL_KIND_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID,
 };
 use helmsmith_app::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RAIL_TOOLS_ID};
+use helmsmith_desktop_app::accessors::IntentsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, AgentCopy, AgentState, Isolation, Repo, SourceControl};
 use helmsmith_protocol::agent_files::{
@@ -2118,7 +2119,7 @@ fn the_reading_panels_follow_the_dock_and_the_right_view(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn the_reading_panels_follow_the_intents(cx: &mut TestAppContext) {
     let w = World::open(cx);
-    let (files, changed) = told_when(&w, cx, |services| services.intents.clone());
+    let (files, changed) = told_when(&w, cx, |services| services.intents().clone());
     assert!(files > 0, "Files was not told");
     assert!(changed > 0, "Changed files was not told");
 }

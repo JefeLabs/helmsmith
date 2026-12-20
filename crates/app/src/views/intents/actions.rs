@@ -260,7 +260,7 @@ impl IntentsPane {
     /// status is unknown: no status, no choice.
     fn program_parts(&self, intent: &Intent, paint: &Paint, cx: &Context<Self>) -> Vec<AnyElement> {
         let (choices, default) = {
-            let intents = self.services.intents.read(cx);
+            let intents = self.services.intents().read(cx);
             let place = where_of(self.services.meta.read(cx).shown_runtime());
             (
                 program_choices(intents.programs(), &place),
@@ -329,7 +329,7 @@ impl IntentsPane {
                 parts
             }
             IntentState::Queued => {
-                let intents_state = self.services.intents.read(cx);
+                let intents_state = self.services.intents().read(cx);
                 let agents_state = self.services.agents.read(cx);
                 let conn = self.services.connection.read(cx);
                 // The warnings the card's dot reads, so the two agree.
@@ -468,7 +468,7 @@ impl IntentsPane {
         let repos = self.services.agents.read(cx).repos();
         let in_folder = self
             .services
-            .intents
+            .intents()
             .read(cx)
             .intent(id)
             .is_some_and(|intent| works_in_folder_for(repos, intent));
@@ -828,6 +828,7 @@ const IMPLEMENT_CONFIRMATION: Confirmation = Confirmation {
     confirm_id: IMPLEMENT_CONFIRM_ID,
     confirm: IMPLEMENT_CONFIRM_LABEL,
 };
+use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::sign_ins::SignInsOf;
 
 /// Asks first ([`question::ask`], which holds the question's rules):

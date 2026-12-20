@@ -30,6 +30,7 @@ use super::{
     INTENTS_FILTER_ID, INTENTS_NEW_ID, INTENTS_TITLE_ID, INTENT_LIST_ID, TITLE,
 };
 use crate::intent_vm::{intent_cards_for, list_empty_text_for, IntentCardVm, IntentFilterChoice};
+use crate::shell_state::intents::IntentsOf;
 use crate::views::pane_heading;
 use crate::views::row_programs::{row_programs, ProgramsNow};
 use crate::views::status_dot::status_dot;
@@ -51,7 +52,7 @@ impl IntentsPane {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let (cards, empty) = {
-            let intents_state = self.services.intents.read(cx);
+            let intents_state = self.services.intents().read(cx);
             let intents = intents_state.intents();
             let agents_state = self.services.agents.read(cx);
             let agents = agents_state.agents();

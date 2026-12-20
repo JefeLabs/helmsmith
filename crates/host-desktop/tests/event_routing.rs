@@ -257,7 +257,7 @@ fn told_by(
         ("connection", counted(cx, &s.connection)),
         ("facade", counted(cx, state)),
         ("hosts", counted(cx, &s.hosts())),
-        ("intents", counted(cx, &s.intents)),
+        ("intents", counted(cx, &s.intents())),
         ("meta", counted(cx, &s.meta)),
         ("plugins", counted(cx, &s.plugins)),
         ("secrets", counted(cx, &s.secrets())),
@@ -325,7 +325,7 @@ fn batch(cx: &mut TestAppContext, services: &ShellServices, actions: Vec<Action>
 }
 
 fn slugs(cx: &mut TestAppContext, services: &ShellServices) -> Vec<String> {
-    services.intents.read_with(cx, |intents, _| {
+    services.intents().read_with(cx, |intents, _| {
         intents
             .intent_list()
             .iter()

@@ -951,7 +951,7 @@ impl Shell {
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.agents, |_, _, cx| cx.notify()),
             // The Intent tool on the rail follows the intents list.
-            cx.observe(&services.intents, |_, _, cx| cx.notify()),
+            cx.observe(&services.intents_state, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.observe_in(&services.plugins, window, |this, _, window, cx| {
                 this.registry.tell_news(window, cx);

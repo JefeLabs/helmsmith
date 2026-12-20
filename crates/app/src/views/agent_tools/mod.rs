@@ -22,6 +22,7 @@ use helmsmith_protocol::ids::AgentId;
 use helmsmith_theme::native::NativeTheme;
 
 use crate::agent_tools_vm::{tool_light, AgentTool, Seen, ToolLight, ToolSubject, REFRESH};
+use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::{RightView, ShellServices, WorkspaceAgentsState};
 use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
 use crate::views::pane_heading;
@@ -142,7 +143,7 @@ pub fn active_tool_light(tool: AgentTool, services: &ShellServices, cx: &App) ->
     let repo = agents.repos().iter().find(|repo| repo.id == agent.repo_id);
     let intent_known = agent
         .intent_id
-        .is_some_and(|id| services.intents.read(cx).intent(id).is_some());
+        .is_some_and(|id| services.intents().read(cx).intent(id).is_some());
     tool_light(
         tool,
         Some(&ToolSubject {
@@ -185,7 +186,7 @@ pub(crate) fn redraw_on<V: 'static>(
     vec![
         cx.observe(&services.agents, |_, _, cx| cx.notify()),
         cx.observe(&services.chrome, |_, _, cx| cx.notify()),
-        cx.observe(&services.intents, |_, _, cx| cx.notify()),
+        cx.observe(&services.intents(), |_, _, cx| cx.notify()),
         cx.observe(&services.appearance, |_, _, cx| cx.notify()),
     ]
 }
@@ -208,7 +209,7 @@ pub(crate) fn follow_on<V: Follows>(
     vec![
         cx.observe(&services.agents, |this, _, cx| this.follow(cx)),
         cx.observe(&services.chrome, |this, _, cx| this.follow(cx)),
-        cx.observe(&services.intents, |this, _, cx| this.follow(cx)),
+        cx.observe(&services.intents(), |this, _, cx| this.follow(cx)),
         cx.observe(&services.connection, |this, _, cx| this.follow(cx)),
         cx.observe(&services.appearance, |_, _, cx| cx.notify()),
     ]

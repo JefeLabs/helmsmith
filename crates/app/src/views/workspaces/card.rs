@@ -152,6 +152,7 @@ use crate::engine::{OcclusionGuard, OverlayLayer};
 use crate::limits_vm::{RuntimeInfoVm, NO_READINGS_TEXT};
 use crate::model::Connection;
 use crate::registry::RuntimeInfoPart;
+use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::sign_ins::SignInsOf;
 use crate::shell_state::{
     AppearanceState, ChromeState, ConnectionState, IntentsState, ShellServices, SignInsState,
@@ -396,7 +397,7 @@ impl WorkspaceCard {
             cx.observe(&services.meta, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
-            cx.observe(&services.intents, |_, _, cx| cx.notify()),
+            cx.observe(&services.intents(), |_, _, cx| cx.notify()),
             // The runtime's default program, which the card names.
             cx.observe(&services.agents, |_, _, cx| cx.notify()),
             cx.observe(&services.chrome, |_, _, cx| cx.notify()),
@@ -415,7 +416,7 @@ impl WorkspaceCard {
             meta: services.meta.downgrade(),
             connection: services.connection.downgrade(),
             appearance: services.appearance.downgrade(),
-            intents: services.intents.downgrade(),
+            intents: services.intents().downgrade(),
             agents: services.agents.downgrade(),
             chrome: services.chrome.downgrade(),
             sign_ins: services.sign_ins().downgrade(),

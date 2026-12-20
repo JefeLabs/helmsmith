@@ -92,6 +92,7 @@ use crate::operations::OperationsAction;
 use crate::operations_vm::{applies_to_text, outcome_text, scope_text};
 use crate::programs_vm::effort_item;
 use crate::sheet_vm::CLOSE_LABEL;
+use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::{ConnectionEvent, IntentsState, ShellDispatcher, ShellServices};
 use crate::theme_adapter::token_paint;
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
@@ -242,7 +243,7 @@ impl OperationSheet {
             // The menus read the plugins, the caps, the programs, the
             // defaults and the repositories.
             cx.observe(&services.plugins, |_, _, cx| cx.notify()),
-            cx.observe(&services.intents, |_, _, cx| cx.notify()),
+            cx.observe(&services.intents(), |_, _, cx| cx.notify()),
             cx.observe(&services.agents, |_, _, cx| cx.notify()),
         ];
         Self {
@@ -543,7 +544,7 @@ impl OperationSheet {
     /// when the composer's has none.
     fn model_menu(&self, cx: &App) -> Option<Menu<Option<String>>> {
         let program = self.draft.program?;
-        let intents = self.services.intents.read(cx);
+        let intents = self.services.intents().read(cx);
         let stored = self
             .stored
             .model
@@ -573,7 +574,7 @@ impl OperationSheet {
     /// As [`model_menu`](Self::model_menu), of the thinking levels.
     fn effort_menu(&self, cx: &App) -> Option<Menu<Option<Effort>>> {
         let program = self.draft.program?;
-        let intents = self.services.intents.read(cx);
+        let intents = self.services.intents().read(cx);
         let stored = self
             .stored
             .effort

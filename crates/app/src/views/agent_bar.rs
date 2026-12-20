@@ -52,6 +52,7 @@ use crate::model::Connection;
 use crate::pull_request_vm::{pull_request_offered, OPEN_PULL_REQUEST_LABEL, PULL_REQUEST_FAILED};
 use crate::record_vm::{place_line, record_line, record_notes, SHEET_TITLE};
 use crate::shell_state::hosts::HostsOf;
+use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::{ConnectionEvent, ShellServices, WorkspaceAgentsEvent};
 use crate::theme_adapter::{region_token_paint, Region};
 use crate::view_models::{
@@ -98,7 +99,7 @@ pub fn agent_bar_mark_id(mark: AgentMark) -> ElementId {
 /// Whether a pull request is offered for `agent`: its repository's host, its intent and
 /// whether the intents are loaded, as [`pull_request_offered`] reads them.
 fn offer_of(services: &ShellServices, agent: &Agent, cx: &App) -> bool {
-    let intents = services.intents.read(cx);
+    let intents = services.intents().read(cx);
     let intent = agent.intent_id.and_then(|id| intents.intent(id));
     let hosts = services.hosts().read(cx);
     pull_request_offered(
@@ -197,7 +198,7 @@ impl AgentBar {
             // The offer of a pull request starts and ends with a hosts read or the intents
             // load, with no change of the agents.
             cx.observe(&services.hosts(), |_, _, cx| cx.notify()),
-            cx.observe(&services.intents, |_, _, cx| cx.notify()),
+            cx.observe(&services.intents(), |_, _, cx| cx.notify()),
             cx.subscribe(
                 &services.connection,
                 |this, _, event: &ConnectionEvent, cx| match event {

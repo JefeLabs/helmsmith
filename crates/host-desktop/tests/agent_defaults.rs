@@ -38,6 +38,7 @@ use helmsmith_app::views::settings::{
     MEMORY_ID, OWN_IMAGE_ERROR_ID, OWN_IMAGE_ID, OWN_IMAGE_SAVE_ID, QUEUE_LIMIT_ERROR_ID,
     QUEUE_LIMIT_HELP, QUEUE_LIMIT_HELP_ID, QUEUE_LIMIT_ID, QUEUE_LIMIT_LABEL, QUEUE_LIMIT_LABEL_ID,
 };
+use helmsmith_desktop_app::accessors::IntentsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{AgentProgram, Isolation};
 use helmsmith_protocol::intent::{AgentDefaults, IntentState, Phase};
@@ -1108,7 +1109,7 @@ fn the_plan_notes_check_again_asks_the_daemon(cx: &mut TestAppContext) {
     // though the rest of the status is the same.
     let intents = opened
         .state
-        .read_with(cx, |state, _| state.services().intents.clone());
+        .read_with(cx, |state, _| state.services().intents().clone());
     let told = Rc::new(Cell::new(0usize));
     let counted = told.clone();
     let _told = cx.update(|cx| cx.observe(&intents, move |_, _| counted.set(counted.get() + 1)));

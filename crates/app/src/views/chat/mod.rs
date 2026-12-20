@@ -66,6 +66,7 @@ use crate::chat_vm::{
     status_sentence, Menu, Transcript,
 };
 use crate::model::Action;
+use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::{ChatNotice, ChatsEvent, ShellDispatcher, ShellServices};
 use crate::theme_adapter::{
     agent_accent, part_paint, region_paint, region_token_paint, srgb_to_hsla, Region,
@@ -272,7 +273,7 @@ fn dot_of(services: &ShellServices, agent: AgentId, cx: &App) -> DotStyle {
 /// Why `agent`'s program is warned of, as the agents pane's row reads it
 /// ([`row_programs`]); `None` while it is fine.
 fn warning_of(services: &ShellServices, agent: &Agent, cx: &App) -> Option<ProgramWarning> {
-    let intents = services.intents.read(cx);
+    let intents = services.intents().read(cx);
     let now = ProgramsNow {
         status: intents.programs(),
         defaults: services.agents.read(cx).agent_defaults(),
@@ -298,7 +299,7 @@ fn menus_of(services: &ShellServices, agent: AgentId, cx: &App) -> Menus {
         return Menus::default();
     };
     let shown = services.chats.read(cx).shown_agent(held);
-    let intents = services.intents.read(cx);
+    let intents = services.intents().read(cx);
     let status = intents.programs().and_then(|programs| {
         programs
             .programs
@@ -316,7 +317,7 @@ fn menus_of(services: &ShellServices, agent: AgentId, cx: &App) -> Menus {
 /// ([`offered_modes`]); Agent alone for an agent the agents domain does not
 /// hold.
 fn offered_of(services: &ShellServices, agent: AgentId, cx: &App) -> Vec<TurnMode> {
-    let programs = services.intents.read(cx).programs();
+    let programs = services.intents().read(cx).programs();
     services.agents.read(cx).agent(agent).map_or_else(
         || vec![TurnMode::Agent],
         |agent| offered_modes(agent, programs),
@@ -386,7 +387,7 @@ impl ChatView {
             // read here, the header's dot (a hold blocks an idle or done
             // agent), its detail's words (a held program reads so in any
             // state) and the modes, models and thinking levels offered.
-            cx.observe(&services.intents, |this, _, cx| {
+            cx.observe(&services.intents(), |this, _, cx| {
                 let detail = detail_of(&this.services, this.agent, cx);
                 let dot = dot_of(&this.services, this.agent, cx);
                 let offered = offered_of(&this.services, this.agent, cx);

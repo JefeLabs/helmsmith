@@ -19,6 +19,7 @@ use super::intent_body;
 use crate::agent_tools_vm::OPEN_IN_INTENTS;
 use crate::intent_vm::{intent_state_label, kind_label};
 use crate::registry::{Registry, AGENT_TOOLS_INTENT};
+use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::ShellServices;
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::views::agent_tools::{AGENT_INTENT_BODY_ID, AGENT_INTENT_OPEN_ID};
@@ -44,7 +45,7 @@ pub fn fill_tool_card_slot(registry: &mut Registry, services: &ShellServices) {
 
 /// The card of intent `id`; `None` while the app's list does not hold it.
 fn card(services: &ShellServices, id: IntentId, cx: &App) -> Option<AnyElement> {
-    let intent = services.intents.read(cx).intent(id)?;
+    let intent = services.intents().read(cx).intent(id)?;
     let native = services.appearance.read(cx).shared_native_theme();
     let native = native.as_deref();
     let (_, foreground) = region_paint(native, Region::RightPane, cx);

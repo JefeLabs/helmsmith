@@ -27,6 +27,7 @@ use helmsmith_app::shell_state::{
     HostsEvent, SelectedRecord, ShellDispatcher, ShellServices, ShellState,
 };
 use helmsmith_desktop_app::accessors::HostsOf;
+use helmsmith_desktop_app::accessors::IntentsOf;
 use helmsmith_desktop_app::accessors::SecretsOf;
 use helmsmith_desktop_app::accessors::SignInsOf;
 use helmsmith_protocol::agent::Agent;
@@ -128,7 +129,7 @@ fn a_batch_tells_every_state_once_in_the_shell_s_order(cx: &mut TestAppContext) 
     let _watched = [
         watched(cx, &order, "connection", &s.connection),
         watched(cx, &order, "agents", &s.agents),
-        watched(cx, &order, "intents", &s.intents),
+        watched(cx, &order, "intents", &s.intents()),
         watched(cx, &order, "plugins", &s.plugins),
         watched(cx, &order, "secrets", &s.secrets()),
         watched(cx, &order, "sign_ins", &s.sign_ins()),
@@ -287,7 +288,7 @@ fn told_by(
         watched(cx, &order, "connection", &s.connection),
         watched(cx, &order, "facade", state),
         watched(cx, &order, "hosts", &s.hosts()),
-        watched(cx, &order, "intents", &s.intents),
+        watched(cx, &order, "intents", &s.intents()),
         watched(cx, &order, "meta", &s.meta),
         watched(cx, &order, "plugins", &s.plugins),
         watched(cx, &order, "secrets", &s.secrets()),

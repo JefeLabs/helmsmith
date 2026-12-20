@@ -159,6 +159,7 @@ use crate::record_actions_vm::{
 use crate::registry::{SlotContext, RECORD_PANE_ACTIONS};
 use crate::shell::RECORD_PANEL;
 use crate::shell_state::hosts::HostsOf;
+use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::{ConnectionEvent, RightView, SelectedRecord, ShellServices};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::views::action_start::ActionStarter;
@@ -318,7 +319,7 @@ impl RecordPanel {
                 this.keep_links(window, cx);
                 cx.notify();
             }),
-            cx.observe_in(&services.intents, window, |this, _, window, cx| {
+            cx.observe_in(&services.intents(), window, |this, _, window, cx| {
                 this.keep_links(window, cx);
                 cx.notify();
             }),

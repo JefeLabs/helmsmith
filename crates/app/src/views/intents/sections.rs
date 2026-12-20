@@ -54,6 +54,7 @@ use super::{Busy, IntentsPane, Paint, CARD_SLUG_ID};
 use crate::intent_vm::{
     answer_text, dependency_vm_for, section_items, section_vm, SectionKind, SectionVm,
 };
+use crate::shell_state::intents::IntentsOf;
 
 /// Element id of a decided question's answer ("→ Yes"), inside its card
 /// ([`question_card_id`]).
@@ -554,7 +555,7 @@ impl IntentsPane {
     ) -> (String, AnyElement) {
         let target = item
             .intent_ref
-            .and_then(|id| self.services.intents.read(cx).intent(id));
+            .and_then(|id| self.services.intents().read(cx).intent(id));
         let vm = dependency_vm_for(target, item);
         let name = match &vm.slug {
             Some(slug) => format!("{slug}: {}", vm.title),
@@ -715,7 +716,7 @@ impl IntentsPane {
         }
         let text = self
             .services
-            .intents
+            .intents()
             .read(cx)
             .intent(intent)
             .filter(|open| reviewable(open))
@@ -755,7 +756,7 @@ impl IntentsPane {
         }
         let unchanged = self
             .services
-            .intents
+            .intents()
             .read(cx)
             .intent(edit.intent)
             .and_then(|intent| {
@@ -794,7 +795,7 @@ impl IntentsPane {
         };
         let editable = self
             .services
-            .intents
+            .intents()
             .read(cx)
             .intent(edit.intent)
             .is_some_and(|intent| {

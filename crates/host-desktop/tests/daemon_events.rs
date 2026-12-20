@@ -18,6 +18,7 @@ use gpui_kit::{Entity, Subscription, TestAppContext};
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{ShellDispatcher, ShellServices, ShellState};
+use helmsmith_desktop_app::accessors::*;
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::intent::{IntentState, Phase};
 
@@ -76,7 +77,7 @@ fn agent_created(seq: u64, name: &str) -> Action {
 
 /// The slugs of the intents `services` holds.
 fn slugs(cx: &mut TestAppContext, services: &ShellServices) -> Vec<String> {
-    services.intents.read_with(cx, |intents, _| {
+    services.intents().read_with(cx, |intents, _| {
         intents
             .intent_list()
             .iter()
@@ -100,7 +101,7 @@ fn agent_names(cx: &mut TestAppContext, services: &ShellServices) -> Vec<String>
 fn a_stale_event_reaches_no_domain_and_the_last_seq_holds(cx: &mut TestAppContext) {
     let state = open_at(cx, 5);
     let services = services(cx, &state);
-    let (told, _told) = counted(cx, &services.intents);
+    let (told, _told) = counted(cx, &services.intents());
     cx.update(|cx| ShellDispatcher::dispatch(&services, intent_created(3, "old-news"), cx));
     let last = services.connection.read_with(cx, |c, _| c.last_seq());
     assert_eq!((told.get(), last), (0, Some(5)));
@@ -115,7 +116,7 @@ fn a_stale_event_reaches_no_domain_and_the_last_seq_holds(cx: &mut TestAppContex
 fn events_for_one_domain_in_a_batch_tell_it_once(cx: &mut TestAppContext) {
     let state = open_at(cx, 0);
     let services = services(cx, &state);
-    let (intents, _intents) = counted(cx, &services.intents);
+    let (intents, _intents) = counted(cx, &services.intents());
     let (agents, _agents) = counted(cx, &services.agents);
     let (plugins, _plugins) = counted(cx, &services.plugins);
     cx.update(|cx| {

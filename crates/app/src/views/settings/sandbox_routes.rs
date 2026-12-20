@@ -670,6 +670,7 @@ mod watch_tests {
 
     use super::SandboxRoutes;
     use crate::registry::Read;
+    use crate::shell_state::intents::IntentsOf;
     use crate::shell_state::sign_ins::SignInsOf;
     use crate::views::settings::test_support::{notifications, services};
     use crate::views::settings::DefaultsCoordinator;
@@ -686,7 +687,7 @@ mod watch_tests {
         let defaults = cx.update(|cx| cx.new(|_| OwnDefaults(None)));
         let cx = cx.add_empty_window();
         let routes = cx.update(|window, cx| {
-            let programs = Read::new(&services.intents, |intents| intents.programs(), cx);
+            let programs = Read::new(&services.intents(), |intents| intents.programs(), cx);
             let own = Read::new(&defaults, |own| own.0.as_ref(), cx);
             let sign_ins = Read::new(&services.sign_ins(), |sign_ins| sign_ins.sign_ins(), cx);
             let connection = services.connection.clone();

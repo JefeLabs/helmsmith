@@ -48,6 +48,7 @@ use crate::intent_vm::{
     KIND_CHOICES,
 };
 use crate::secrets_vm::sends_to_secrets;
+use crate::shell_state::intents::IntentsOf;
 use crate::view_models::repo_title;
 use crate::views::model_text::{no_image, open_body_link};
 use crate::views::settings::open_secrets_button;
@@ -107,7 +108,7 @@ impl IntentsPane {
         let Screen::Detail(id) = self.screen else {
             return None;
         };
-        let intents = self.services.intents.read(cx);
+        let intents = self.services.intents().read(cx);
         intents
             .intent(id)
             .map(|intent| body_text(intent).to_owned())
@@ -146,7 +147,7 @@ impl IntentsPane {
         paint: &Paint,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let Some(intent) = self.services.intents.read(cx).intent(id) else {
+        let Some(intent) = self.services.intents().read(cx).intent(id) else {
             // A created intent whose copy has not arrived yet: the way back.
             return v_flex()
                 .size_full()
@@ -442,7 +443,7 @@ impl IntentsPane {
     ) {
         let current = self
             .services
-            .intents
+            .intents()
             .read(cx)
             .intent(id)
             .map(|i| i.content.kind);
@@ -471,7 +472,7 @@ impl IntentsPane {
         }
         let title = self
             .services
-            .intents
+            .intents()
             .read(cx)
             .intent(id)
             .filter(|intent| header_editable(intent))
@@ -500,7 +501,7 @@ impl IntentsPane {
         let text = self.title_input.read(cx).value().trim().to_owned();
         let unchanged = self
             .services
-            .intents
+            .intents()
             .read(cx)
             .intent(id)
             .is_none_or(|intent| intent.content.title == text);
@@ -584,7 +585,7 @@ impl IntentsPane {
         };
         let Some((primary, chosen)) = self
             .services
-            .intents
+            .intents()
             .read(cx)
             .intent(id)
             .filter(|intent| header_editable(intent))

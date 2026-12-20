@@ -1062,6 +1062,7 @@ mod watch_tests {
 
     use super::{RepositoriesReads, RepositoriesSection};
     use crate::registry::Read;
+    use crate::shell_state::intents::IntentsOf;
     use crate::views::settings::test_support::{notifications, services};
 
     /// Agent defaults in a state of their own, so that a change of them is
@@ -1076,7 +1077,11 @@ mod watch_tests {
         let section = cx.update(|window, cx| {
             let reads = RepositoriesReads {
                 repos: Read::new(&services.agents, |agents| Some(agents.repos()), cx),
-                feedback: Read::new(&services.intents, |intents| intents.feedback_settings(), cx),
+                feedback: Read::new(
+                    &services.intents(),
+                    |intents| intents.feedback_settings(),
+                    cx,
+                ),
                 defaults: Read::new(&defaults, |own| own.0.as_ref(), cx),
             };
             cx.new(|cx| RepositoriesSection::new(&services, reads, window, cx))

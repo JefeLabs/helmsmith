@@ -1747,7 +1747,8 @@ pub struct ShellServices {
     pub connection: Entity<ConnectionState>,
     pub appearance: Entity<AppearanceState>,
     pub agents: Entity<WorkspaceAgentsState>,
-    pub intents: Entity<IntentsState>,
+    /// [`IntentsOf`](super::intents::IntentsOf).
+    pub(crate) intents_state: Entity<IntentsState>,
     pub plugins: Entity<PluginsState>,
     /// [`SecretsOf`](super::secrets::SecretsOf).
     pub(crate) secrets_state: Entity<SecretsState>,
@@ -1944,7 +1945,10 @@ impl ShellDispatcher {
                 | Action::LimitsUnknown
                 | Action::ProgramsLoaded(_)
                 | Action::ProgramsUnknown => {
-                    if services.intents.update(cx, |i, _| i.apply_action(action)) {
+                    if services
+                        .intents_state
+                        .update(cx, |i, _| i.apply_action(action))
+                    {
                         intents_changed = true;
                     }
                 }
@@ -2021,8 +2025,8 @@ impl ShellDispatcher {
         if agents_changed && !events.mark(services.agents.entity_id()) {
             services.agents.update(cx, |_, cx| cx.notify());
         }
-        if intents_changed && !events.mark(services.intents.entity_id()) {
-            services.intents.update(cx, |_, cx| cx.notify());
+        if intents_changed && !events.mark(services.intents_state.entity_id()) {
+            services.intents_state.update(cx, |_, cx| cx.notify());
         }
         if (plugins_changed || record_cleared) && !events.mark(services.plugins.entity_id()) {
             services.plugins.update(cx, |_, cx| cx.notify());

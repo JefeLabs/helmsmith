@@ -36,6 +36,7 @@ use helmsmith_app::sheet_vm::SheetRuns;
 use helmsmith_app::shell_state::ShellDispatcher;
 use helmsmith_app::views::command_slot::{CommandOutcome, CommandSlot};
 use helmsmith_app::views::run_sheet::{self, RUN_SHEET_APPROVE_ID, RUN_SHEET_ID};
+use helmsmith_desktop_app::accessors::IntentsOf;
 use helmsmith_desktop_app::accessors::SignInsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, Repo};
@@ -124,7 +125,7 @@ fn programs_status_update_wakes_intents_state_not_agents(cx: &mut TestAppContext
     let (services, agents_pane) = shell.read_with(cx, |shell, _| {
         (shell.services().clone(), agents_pane(shell))
     });
-    let intents_state = services.intents.clone();
+    let intents_state = services.intents().clone();
     let agents_wakes = Rc::new(Cell::new(0usize));
     let intents_wakes = Rc::new(Cell::new(0usize));
     let _subs = cx.update(|cx| {
@@ -172,7 +173,7 @@ fn a_shell_opened_on_a_model_with_the_programs_status_starts_with_it(cx: &mut Te
     let mut model = connected_model(Vec::new(), Vec::new());
     model.apply(Action::ProgramsLoaded(programs_status(EngineState::Ready)));
     let (_window, shell) = open_shell(cx, model);
-    let intents = shell.read_with(cx, |shell, _| shell.services().intents.clone());
+    let intents = shell.read_with(cx, |shell, _| shell.services().intents().clone());
     let held = intents.read_with(cx, |state, _| {
         state.programs().map(|status| status.container_engine.state)
     });

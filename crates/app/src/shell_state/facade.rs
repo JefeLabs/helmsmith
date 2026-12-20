@@ -213,7 +213,7 @@ impl ShellState {
             connection: connection.clone(),
             appearance: appearance_entity,
             agents,
-            intents,
+            intents_state: intents,
             plugins,
             secrets_state: secrets,
             sign_ins_state: sign_ins,

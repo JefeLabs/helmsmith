@@ -25,6 +25,7 @@ use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::monitors::MonitorsAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::{ShellDispatcher, ShellState};
+use helmsmith_desktop_app::accessors::IntentsOf;
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::RepoId;
 use helmsmith_protocol::intent::{IntentState, Phase};
@@ -193,7 +194,7 @@ fn a_batch_tells_each_state_once_in_the_shell_s_order(cx: &mut TestAppContext) {
     });
     let order = Told::default();
     let _agents = watched(cx, &order, "agents", &services.agents);
-    let _intents = watched(cx, &order, "intents", &services.intents);
+    let _intents = watched(cx, &order, "intents", &services.intents());
     let _plugins = watched(cx, &order, "plugins", &services.plugins);
     let raised = |seq, n| {
         Action::Event(Event {

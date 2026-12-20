@@ -86,6 +86,7 @@ use crate::intent_vm::{
 };
 use crate::link::{IntentAnswer, IntentCommands, LinkError};
 use crate::shell::INTENTS_PANEL;
+use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::sign_ins::SignInsOf;
 use crate::shell_state::{ConnectionEvent, RightView, ShellServices};
 use crate::sign_ins_vm::sign_in_holds;
@@ -251,7 +252,7 @@ impl IntentsPane {
         let title_input = detail::new_title_input(window, cx);
         let item_input = sections::new_item_input(window, cx);
         let subscriptions = vec![
-            cx.observe_in(&services.intents, window, |this, _, window, cx| {
+            cx.observe_in(&services.intents(), window, |this, _, window, cx| {
                 this.on_intents_changed(window, cx);
             }),
             cx.observe(&services.agents, |_, _, cx| cx.notify()),
@@ -373,7 +374,7 @@ impl IntentsPane {
         self.editing_title = None;
         self.item_edit = None;
         self.detail_seen = match screen {
-            Screen::Detail(id) => self.services.intents.read(cx).intent(id).is_some(),
+            Screen::Detail(id) => self.services.intents().read(cx).intent(id).is_some(),
             Screen::List | Screen::Create => false,
         };
         if screen != previous && matches!(screen, Screen::Detail(_)) {
@@ -518,7 +519,7 @@ impl IntentsPane {
 
     fn on_intents_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (detail_present, title_editable) = {
-            let intents = self.services.intents.read(cx);
+            let intents = self.services.intents().read(cx);
             let present = match self.screen {
                 Screen::Detail(id) => Some(intents.intent(id).is_some()),
                 Screen::List | Screen::Create => None,

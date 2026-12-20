@@ -92,6 +92,7 @@ pub const FEATURES: Features = Features {
     start_page: helmsmith_app::views::workspaces::start_page,
     workspace_card: helmsmith_app::views::workspaces::workspace_card,
 };
+use helmsmith_app::shell_state::intents::IntentsOf;
 use helmsmith_app::shell_state::sign_ins::SignInsOf;
 
 /// What Settings' sections are made with besides the shell's services: the
@@ -172,7 +173,7 @@ pub fn register_actions(registry: &mut Registry, services: &ShellServices) {
         registry.on_action(feature, route);
     }
     registry.on_event(agents_events(&services.agents));
-    registry.on_event(intents_events(&services.intents));
+    registry.on_event(intents_events(&services.intents()));
     registry.on_event(plugins_events(&services.plugins));
 }
 
@@ -676,13 +677,17 @@ struct Reads {
 impl Reads {
     fn new(services: &ShellServices, cx: &mut App) -> Self {
         Self {
-            programs: Read::new(&services.intents, |intents| intents.programs(), cx),
+            programs: Read::new(&services.intents(), |intents| intents.programs(), cx),
             defaults: Read::new(&services.agents, |agents| agents.agent_defaults(), cx),
-            limits: Read::new(&services.intents, |intents| intents.limits(), cx),
+            limits: Read::new(&services.intents(), |intents| intents.limits(), cx),
             sign_ins: Read::new(&services.sign_ins(), |sign_ins| sign_ins.sign_ins(), cx),
             agents: Read::new(&services.agents, |agents| Some(agents.open_agents()), cx),
             repos: Read::new(&services.agents, |agents| Some(agents.repos()), cx),
-            feedback: Read::new(&services.intents, |intents| intents.feedback_settings(), cx),
+            feedback: Read::new(
+                &services.intents(),
+                |intents| intents.feedback_settings(),
+                cx,
+            ),
         }
     }
 }
@@ -691,9 +696,13 @@ impl Reads {
 /// programs status and limits status, and the intents.
 fn agents_pane_reads(services: &ShellServices, cx: &mut App) -> AgentsPaneReads {
     AgentsPaneReads {
-        programs: Read::new(&services.intents, |intents| intents.programs(), cx),
-        limits: Read::new(&services.intents, |intents| intents.limits(), cx),
-        intents: Read::new(&services.intents, |intents| Some(intents.intent_list()), cx),
+        programs: Read::new(&services.intents(), |intents| intents.programs(), cx),
+        limits: Read::new(&services.intents(), |intents| intents.limits(), cx),
+        intents: Read::new(
+            &services.intents(),
+            |intents| Some(intents.intent_list()),
+            cx,
+        ),
     }
 }
 

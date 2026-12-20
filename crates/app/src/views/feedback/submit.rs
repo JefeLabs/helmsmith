@@ -91,6 +91,7 @@ use crate::view_models::{
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 use crate::views::rail::RailEntry;
 
+use crate::shell_state::intents::IntentsOf;
 pub use idea::{
     IDEA_CHECK_ID, IDEA_DEMO_HELP_ID, IDEA_DEMO_ID, IDEA_DIAGRAMS_ID, IDEA_EXPLAINER_ID,
 };
@@ -443,7 +444,7 @@ impl FeedbackPane {
         }
         let stored = self
             .services
-            .intents
+            .intents()
             .read(cx)
             .feedback_settings()
             .and_then(|settings| settings.meta_repo_id)

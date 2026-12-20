@@ -17,6 +17,7 @@ use crate::model::{Action, ShellModel};
 use crate::registry::EventSubscriber;
 
 use super::domains::ConnectionState;
+use super::ShellServices;
 
 #[derive(Default)]
 pub struct IntentsState {
@@ -203,5 +204,17 @@ pub fn event_subscriber(intents: &Entity<IntentsState>) -> EventSubscriber {
         notify: Box::new(move |cx| {
             let _ = notify.update(cx, |_, cx| cx.notify());
         }),
+    }
+}
+
+/// The intents, the feedback settings, the limits and the programs status as a shell's services hold them.
+pub trait IntentsOf {
+    /// The state.
+    fn intents(&self) -> Entity<IntentsState>;
+}
+
+impl IntentsOf for ShellServices {
+    fn intents(&self) -> Entity<IntentsState> {
+        self.intents_state.clone()
     }
 }
