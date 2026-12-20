@@ -4028,6 +4028,7 @@ dependencies = [
  "helmsmith-operations-model",
  "helmsmith-plugins-desktop",
  "helmsmith-plugins-model",
+ "helmsmith-programs-desktop",
  "helmsmith-programs-model",
  "helmsmith-protocol",
  "helmsmith-repositories-model",
@@ -4506,6 +4507,25 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml_edit 0.25.21+spec-1.1.0",
+]
+
+[[package]]
+name = "helmsmith-programs-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-isolation-model",
+ "helmsmith-programs-desktop",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

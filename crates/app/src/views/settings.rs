@@ -4,9 +4,9 @@
 pub use helmsmith_desktop::views::settings::*;
 
 mod agent_defaults;
-mod agent_programs;
 use helmsmith_isolation_desktop::views::settings::isolation;
 use helmsmith_limits_desktop::views::settings::limits;
+use helmsmith_programs_desktop::views::settings::agent_programs;
 mod operation_caps;
 mod operations;
 mod repositories;

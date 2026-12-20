@@ -15,7 +15,10 @@ fn the_features_commands_use_only_the_link_s_runner() {
         ("intents", include_str!("intents.rs")),
         ("monitors", include_str!("monitors.rs")),
         ("operations", include_str!("operations.rs")),
-        ("programs", include_str!("programs.rs")),
+        (
+            "programs",
+            include_str!("../../../features/programs/desktop/src/link/programs.rs"),
+        ),
         (
             "sandboxes",
             include_str!("../../../features/isolation/desktop/src/link/sandboxes.rs"),
