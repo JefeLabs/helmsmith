@@ -16,8 +16,6 @@ mod sandbox_routes;
 mod secrets;
 mod sign_in_assign;
 mod sign_ins;
-#[cfg(test)]
-mod test_support;
 mod theme_gallery;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -127,6 +125,7 @@ pub use secrets::{
     SECRET_REMOVE_TEXT_ID, SECRET_REMOVE_TITLE_ID, SECRET_SAVE_ID, UNUSED_LINE_ID,
 };
 
+pub use sandbox_routes::SandboxRoutes;
 pub use sign_ins::{
     interval_item_id, interval_label, AGENTS_CAPTION, AGENTS_GROUP_ID, ASSIGN_CANCEL_ID,
     ASSIGN_CHOICE_HELP_ID, ASSIGN_ERROR_ID, ASSIGN_FAQ_ID, ASSIGN_FIELD_INPUT_ID,

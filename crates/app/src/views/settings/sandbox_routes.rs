@@ -150,7 +150,7 @@ impl SandboxRoutes {
     /// The list of the secrets of sandboxed agents, which reads the runtime's
     /// programs status and agent defaults through `reads`, and its sign-ins
     /// through `sign_ins`.
-    pub(super) fn new(
+    pub fn new(
         services: &ShellServices,
         reads: (Read<ProgramsStatus>, Read<AgentDefaults>),
         sign_ins: Read<SignInsOverview>,
@@ -660,51 +660,5 @@ impl SandboxRoutes {
                         .disabled(editor.saving),
                 )
             })
-    }
-}
-
-#[cfg(test)]
-mod watch_tests {
-    use gpui_kit::{AppContext as _, TestAppContext};
-    use helmsmith_protocol::intent::AgentDefaults;
-
-    use super::SandboxRoutes;
-    use crate::registry::Read;
-    use crate::shell_state::intents::IntentsOf;
-    use crate::shell_state::sign_ins::SignInsOf;
-    use crate::views::settings::test_support::{notifications, services};
-    use crate::views::settings::DefaultsCoordinator;
-
-    /// Agent defaults in a state of their own, so that a change of them is
-    /// the only change.
-    struct OwnDefaults(Option<AgentDefaults>);
-
-    /// The routes' defaults half: new defaults may hold other routes, or have
-    /// dropped the one the editor is open on, so the list is told.
-    #[gpui_kit::test]
-    fn the_routes_are_told_when_only_the_defaults_change(cx: &mut TestAppContext) {
-        let (_state, services) = services(cx);
-        let defaults = cx.update(|cx| cx.new(|_| OwnDefaults(None)));
-        let cx = cx.add_empty_window();
-        let routes = cx.update(|window, cx| {
-            let programs = Read::new(&services.intents(), |intents| intents.programs(), cx);
-            let own = Read::new(&defaults, |own| own.0.as_ref(), cx);
-            let sign_ins = Read::new(&services.sign_ins(), |sign_ins| sign_ins.sign_ins(), cx);
-            let connection = services.connection.clone();
-            let coordinator = cx.new(|cx| DefaultsCoordinator::new(own.clone(), connection, cx));
-            cx.new(|cx| {
-                SandboxRoutes::new(
-                    &services,
-                    (programs, own),
-                    sign_ins,
-                    coordinator,
-                    window,
-                    cx,
-                )
-            })
-        });
-        let (told, _told) = notifications(cx, &routes);
-        defaults.update(cx, |_, cx| cx.notify());
-        assert!(told.get() > 0, "a change of the defaults was not told");
     }
 }

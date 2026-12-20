@@ -1,0 +1,127 @@
+//! What three Settings sections are told of: each when only one of the
+//! states it draws changes. Made with the services of a shell the app's
+//! features made, as the sections are in the app.
+//!
+//! Kit names are imported one by one: with `test-support` on, a glob import
+//! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
+
+mod common;
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use common::ui::open_shell;
+use gpui_kit::{AppContext as _, Entity, Subscription, TestAppContext};
+use helmsmith_app::model::ShellModel;
+use helmsmith_app::registry::Read;
+use helmsmith_app::shell_state::ShellServices;
+use helmsmith_app::views::settings::{
+    AgentProgramsGroup, DefaultsCoordinator, ProgramsReads, RepositoriesReads, RepositoriesSection,
+    SandboxRoutes,
+};
+use helmsmith_desktop_app::accessors::{AgentsOf, IntentsOf, SignInsOf};
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::limits::LimitsStatus;
+
+/// The services of an offline shell, with nothing loaded.
+fn services(cx: &mut TestAppContext) -> ShellServices {
+    let (_window, shell) = open_shell(cx, ShellModel::new());
+    cx.run_until_parked();
+    shell.read_with(cx, |shell, _| shell.services().clone())
+}
+
+/// Counts the notifications of `view` for as long as the subscription is
+/// kept.
+fn notifications<V: 'static>(
+    cx: &mut TestAppContext,
+    view: &Entity<V>,
+) -> (Rc<Cell<u32>>, Subscription) {
+    let told = Rc::new(Cell::new(0));
+    let counted = told.clone();
+    let subscription = cx.update(|cx| cx.observe(view, move |_, _| counted.set(counted.get() + 1)));
+    (told, subscription)
+}
+
+/// A limits status in a state of its own, so that a change of it is the
+/// only change.
+struct OwnLimits(Option<LimitsStatus>);
+
+/// Agent defaults in a state of their own, so that a change of them is the
+/// only change.
+struct OwnDefaults(Option<AgentDefaults>);
+
+#[gpui_kit::test]
+fn the_group_is_told_when_only_the_limits_it_draws_change(cx: &mut TestAppContext) {
+    let services = services(cx);
+    let limits = cx.update(|cx| cx.new(|_| OwnLimits(None)));
+    let cx = cx.add_empty_window();
+    let group = cx.update(|window, cx| {
+        let reads = ProgramsReads {
+            programs: Read::new(&services.intents(), |intents| intents.programs(), cx),
+            defaults: Read::new(&services.agents(), |agents| agents.agent_defaults(), cx),
+            limits: Read::new(&limits, |own| own.0.as_ref(), cx),
+            sign_ins: Read::new(&services.sign_ins(), |sign_ins| sign_ins.sign_ins(), cx),
+        };
+        let defaults = reads.defaults.clone();
+        let connection = services.connection.clone();
+        let coordinator = cx.new(|cx| DefaultsCoordinator::new(defaults, connection, cx));
+        cx.new(|cx| AgentProgramsGroup::new(&services, reads, coordinator, window, cx))
+    });
+    let (told, _told) = notifications(cx, &group);
+    limits.update(cx, |_, cx| cx.notify());
+    assert!(told.get() > 0, "a change of the limits drawn was not told");
+}
+
+/// The routes' defaults half: new defaults may hold other routes, or have
+/// dropped the one the editor is open on, so the list is told.
+#[gpui_kit::test]
+fn the_routes_are_told_when_only_the_defaults_change(cx: &mut TestAppContext) {
+    let services = services(cx);
+    let defaults = cx.update(|cx| cx.new(|_| OwnDefaults(None)));
+    let cx = cx.add_empty_window();
+    let routes = cx.update(|window, cx| {
+        let programs = Read::new(&services.intents(), |intents| intents.programs(), cx);
+        let own = Read::new(&defaults, |own| own.0.as_ref(), cx);
+        let sign_ins = Read::new(&services.sign_ins(), |sign_ins| sign_ins.sign_ins(), cx);
+        let connection = services.connection.clone();
+        let coordinator = cx.new(|cx| DefaultsCoordinator::new(own.clone(), connection, cx));
+        cx.new(|cx| {
+            SandboxRoutes::new(
+                &services,
+                (programs, own),
+                sign_ins,
+                coordinator,
+                window,
+                cx,
+            )
+        })
+    });
+    let (told, _told) = notifications(cx, &routes);
+    defaults.update(cx, |_, cx| cx.notify());
+    assert!(told.get() > 0, "a change of the defaults was not told");
+}
+
+#[gpui_kit::test]
+fn the_section_is_told_when_only_the_defaults_it_draws_change(cx: &mut TestAppContext) {
+    let services = services(cx);
+    let defaults = cx.update(|cx| cx.new(|_| OwnDefaults(None)));
+    let cx = cx.add_empty_window();
+    let section = cx.update(|window, cx| {
+        let reads = RepositoriesReads {
+            repos: Read::new(&services.agents(), |agents| Some(agents.repos()), cx),
+            feedback: Read::new(
+                &services.intents(),
+                |intents| intents.feedback_settings(),
+                cx,
+            ),
+            defaults: Read::new(&defaults, |own| own.0.as_ref(), cx),
+        };
+        cx.new(|cx| RepositoriesSection::new(&services, reads, window, cx))
+    });
+    let (told, _told) = notifications(cx, &section);
+    defaults.update(cx, |_, cx| cx.notify());
+    assert!(
+        told.get() > 0,
+        "a change of the defaults drawn was not told"
+    );
+}
