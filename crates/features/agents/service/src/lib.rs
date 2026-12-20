@@ -568,7 +568,7 @@ pub mod routes {
     pub mod agent_files;
     pub mod agents;
     #[cfg(test)]
-    mod agents_tests;
+    mod tests;
 }
 
 #[cfg(all(test, feature = "test-util"))]
