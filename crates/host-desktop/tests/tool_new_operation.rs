@@ -26,7 +26,6 @@ use gpui_kit::{px, AppContext as _, Bounds, ElementId, Pixels, TestAppContext, W
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::views::operation_buttons::{operation_button_id, Place};
 use helmsmith_app::views::operation_sheet::{
     OPERATION_SHEET_ID, OPERATION_SHEET_TITLE_ID, OP_APPLIES_TO_ID,
@@ -34,6 +33,7 @@ use helmsmith_app::views::operation_sheet::{
 use helmsmith_app::views::tool_view::{
     tool_action_id, NEW_OPERATION_ID, SAVE_AS_MONITOR_ID, TOOL_ACTIONS_ID,
 };
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::plugin::PluginStatus;
 use helmsmith_protocol::prompt_operation::{OperationScope, PromptOperation};
 use serde_json::json;

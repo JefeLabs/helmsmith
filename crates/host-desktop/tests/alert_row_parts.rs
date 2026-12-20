@@ -148,7 +148,7 @@ fn open(cx: &mut TestAppContext, given: Given) -> Opened {
     let monitors = Rc::new(FakeMonitors::default());
     monitors.answer_monitors(Ok(given.monitors));
     monitors.answer_open_alerts(Ok(given.alerts));
-    let mut options = helmsmith_app::shell::ShellOptions {
+    let mut options = helmsmith_desktop_app::ShellOptions {
         operation_commands: Some(Rc::new(fake)),
         monitor_commands: Some(monitors),
         command_timeout: Some(TIMEOUT),

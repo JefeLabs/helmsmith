@@ -140,7 +140,7 @@ fn open(cx: &mut TestAppContext, operations: Vec<PromptOperation>, width: f32) -
         MonitorKind::Each,
     )]));
     monitors.answer_open_alerts(Ok(vec![issue_alert(1, "m1", "42")]));
-    let mut options = helmsmith_app::shell::ShellOptions {
+    let mut options = helmsmith_desktop_app::ShellOptions {
         operation_commands: Some(Rc::new(fake.clone())),
         monitor_commands: Some(monitors),
         command_timeout: Some(TIMEOUT),

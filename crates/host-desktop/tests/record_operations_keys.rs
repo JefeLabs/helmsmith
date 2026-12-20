@@ -23,10 +23,10 @@ use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle}
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::plugins_elements::tool_button_id;
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::views::call_sheet::CALL_SHEET_ID;
 use helmsmith_app::views::operation_buttons::{more_operations_id, operation_button_id, Place};
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::plugin::ResourceItem;
 use helmsmith_protocol::prompt_operation::{CallTarget, OperationScope, PromptOperation};
 use serde_json::json;
