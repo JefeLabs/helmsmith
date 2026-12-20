@@ -14,12 +14,12 @@ use helmsmith_protocol::palette::AgentColor;
 use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 use helmsmith_server::agents::rows::agents::AgentRows;
 use helmsmith_server::git::with_git_program;
-use helmsmith_server::hosts::git_clone::CloneError;
-use helmsmith_server::hosts::RepositoryError;
 use helmsmith_server::intents::rows::intents::repository_users;
 use helmsmith_server::paths::Paths;
 use helmsmith_server::repo_coord::{CloneFailure, RepoCoordinator};
+use helmsmith_server::repositories::git_clone::CloneError;
 use helmsmith_server::repositories::rows::repos::RepoRows;
+use helmsmith_server::repositories::RepositoryError;
 use helmsmith_server::service::ServiceError;
 use helmsmith_server::store::Store;
 

@@ -8,7 +8,9 @@ use common::clone::{
     credential, files_holding_token, Answer, Call, World, ADDRESS, BAD_HOOK, TOKEN, USER,
 };
 use helmsmith_server::git::{helper_config, validate_repo, with_git_program, GitError, HooksOff};
-use helmsmith_server::hosts::git_clone::{clone_into, prepare_clone, CloneError, CloneFolder};
+use helmsmith_server::repositories::git_clone::{
+    clone_into, prepare_clone, CloneError, CloneFolder,
+};
 use helmsmith_server::secrets::GitCredential;
 use helmsmith_test_support::shell_script;
 

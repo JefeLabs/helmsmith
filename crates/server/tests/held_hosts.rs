@@ -12,8 +12,8 @@ use common::hosts::{
 use helmsmith_plugin_host::StaticSecrets;
 use helmsmith_protocol::sign_ins::SignInState;
 use helmsmith_server::events::EventBus;
-use helmsmith_server::hosts::held_git;
 use helmsmith_server::plugins::{Origin, PluginManager};
+use helmsmith_server::repositories::held_git;
 use helmsmith_server::secrets::HeldGit;
 use helmsmith_server::store::Store;
 use tempfile::TempDir;
