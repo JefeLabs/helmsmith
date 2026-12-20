@@ -5,7 +5,8 @@
 //! in that place, the link still connects, and the read is made again on a
 //! later tick once it can answer. A read is broken by carrying the link's
 //! requests through a forwarder that turns its path into one the daemon does
-//! not know.
+//! not know. A shell gives the features' reads to a link whose config has
+//! none.
 
 mod common;
 
@@ -14,11 +15,15 @@ use std::time::Duration;
 
 use common::breaker::{config_through, Breaker};
 use common::remote::local_daemon;
+use common::ui::{allow_link_threads, open_shell_options};
 use common::{daemon_bin, fake_claude, TestHome};
+use gpui_kit::TestAppContext;
+use helmsmith_app::link::ConnectReads;
 use helmsmith_app::link::{DaemonLink, LinkConfig};
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_client::SpawnOptions;
+use helmsmith_desktop_app::{ShellOptions, FEATURES};
 use tokio::sync::mpsc::Receiver;
 
 const WAIT: Duration = Duration::from_secs(20);
@@ -240,4 +245,44 @@ async fn a_failed_programs_read_sends_them_unknown_and_a_tick_reads_them() {
         "programs",
     )
     .await;
+}
+
+/// Whether the link of a shell opened with `features` on a config with no
+/// reads (its daemon missing: it never connects) reads what the features
+/// give.
+fn shell_link_reads(cx: &mut TestAppContext, features: helmsmith_app::app_root::Features) -> bool {
+    let home = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch home: {e}"));
+    let missing = home.path().join("bin").join("smithagentsd");
+    let mut cfg = LinkConfig::new(
+        home.path().join("home"),
+        missing,
+        env!("CARGO_PKG_VERSION").to_owned(),
+    );
+    assert!(cfg.reads_nothing_more(), "the config is given no reads");
+    cfg.backoff_min = Duration::from_secs(3600);
+    cfg.backoff_max = Duration::from_secs(3600);
+    let options = ShellOptions {
+        link: Some(cfg),
+        features: Some(features),
+        ..Default::default()
+    };
+    let (_window, shell) = open_shell_options(cx, options, (1200., 800.));
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    state.read_with(cx, |state, _| {
+        let link = state
+            .link()
+            .unwrap_or_else(|| panic!("the shell started its link"));
+        !link.reads_nothing_more()
+    })
+}
+
+#[gpui_kit::test]
+fn a_shell_gives_its_link_the_features_reads_when_its_config_has_none(cx: &mut TestAppContext) {
+    allow_link_threads(cx);
+    assert!(shell_link_reads(cx, FEATURES), "the app's features' reads");
+    let no_reads = helmsmith_app::app_root::Features {
+        connect_reads: ConnectReads::default,
+        ..FEATURES
+    };
+    assert!(!shell_link_reads(cx, no_reads), "features that give none");
 }

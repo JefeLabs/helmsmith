@@ -83,7 +83,6 @@ pub use programs::{
 pub use sandboxes::{RecordAnswer, RecordsAnswer, SandboxCommands, SandboxCommandsOf};
 pub use secrets::{SecretAnswer, SecretCommands, SecretCommandsOf};
 pub use sign_ins::{AssignError, AssignStep, SignInAnswer, SignInCommands, SignInCommandsOf};
-use tools::Reread;
 pub use tools::{ToolCommands, ToolCommandsOf};
 pub use vocabulary::{VocabularyCommands, VocabularyCommandsOf, VocabularySaved};
 
@@ -154,6 +153,52 @@ const REFUSED_BACKOFF_MAX: Duration = Duration::from_secs(600);
 /// connected before it resets the backoff: see [`LinkConfig::steady`].
 const REMOTE_STEADY: Duration = Duration::from_secs(30);
 
+/// Why a read at connect gave nothing: the limits status, the plugins or
+/// the tools.
+#[derive(Debug, thiserror::Error)]
+pub enum ReadFailed {
+    #[error(transparent)]
+    Client(#[from] ClientError),
+    #[error("no answer in {0:?}")]
+    TimedOut(Duration),
+}
+
+impl ReadFailed {
+    /// The failure as the app's log gives it: [`logged_client_error`]'s
+    /// line, or "no answer in" the time limit. Never the daemon's message.
+    pub fn logged(&self) -> String {
+        match self {
+            ReadFailed::Client(error) => logged_client_error(error),
+            ReadFailed::TimedOut(limit) => format!("no answer in {limit:?}"),
+        }
+    }
+}
+
+/// `read`'s answer, or [`ReadFailed::TimedOut`] once `limit` has passed.
+///
+/// # Errors
+/// [`ReadFailed::Client`] when `read` failed, [`ReadFailed::TimedOut`] when
+/// it did not answer within `limit`.
+pub async fn within<T>(
+    limit: Duration,
+    read: impl Future<Output = Result<T, ClientError>>,
+) -> Result<T, ReadFailed> {
+    match tokio::time::timeout(limit, read).await {
+        Ok(answer) => Ok(answer?),
+        Err(_) => Err(ReadFailed::TimedOut(limit)),
+    }
+}
+
+/// What a read after `plugin_updated` events came to: the actions to send, in
+/// order, and the plugins whose status did not come (no answer within the
+/// limit, or a transport failure; never the daemon's refusal), to be read by
+/// the next one.
+#[derive(Debug, Default)]
+pub struct Reread {
+    pub(super) actions: Vec<Action>,
+    pub(super) unread: Vec<String>,
+}
+
 /// Where the daemon is, and how the link connects to it.
 #[derive(Debug, Clone)]
 pub struct LinkConfig {
@@ -207,10 +252,6 @@ pub struct LinkConfig {
 /// A feature's overview the link keeps known ([`Known`]): its read at each
 /// connect and its reread while connected.
 #[derive(Clone, Copy)]
-#[expect(
-    dead_code,
-    reason = "the link reads its reads from the hook's commit on"
-)]
 pub struct OverviewReads {
     at_connect: fn(Duration, Client) -> BoxFuture<'static, Action>,
     reread: fn(Client) -> BoxFuture<'static, Option<Action>>,
@@ -229,28 +270,26 @@ impl OverviewReads {
     }
 }
 
-/// The plugins' reads: the plugins and their tools at each connect, as one
-/// action, which ones list the plugins, and their reread while connected.
+/// The plugins' reads: at each connect, with the limits status, the
+/// plugins and their tools as one action; which actions list the plugins;
+/// and their reread while connected.
 #[derive(Clone, Copy)]
-#[expect(
-    dead_code,
-    reason = "the link reads its reads from the hook's commit on"
-)]
 pub struct PluginsReads {
-    at_connect: fn(Duration, Client) -> BoxFuture<'static, Action>,
+    at_connect: AtConnectWithLimits,
     lists: fn(&Action) -> bool,
-    reread: fn(Client, bool, Vec<String>) -> BoxFuture<'static, tools::Reread>,
+    reread: fn(Client, bool, Vec<String>) -> BoxFuture<'static, Reread>,
 }
 
 impl PluginsReads {
-    /// The read at connect, `at_connect` (given up on after the limit it is
-    /// given); whether an action lists the plugins, `lists` (they are known
+    /// The reads at connect, `at_connect`: the limits status and the
+    /// plugins' action, all at once, each given up on after the limit it is
+    /// given; whether an action lists the plugins, `lists` (they are known
     /// from then on); and the reread while connected, `reread` (of every
     /// plugin while they are not known, else of the plugins named).
     pub fn new(
-        at_connect: fn(Duration, Client) -> BoxFuture<'static, Action>,
+        at_connect: AtConnectWithLimits,
         lists: fn(&Action) -> bool,
-        reread: fn(Client, bool, Vec<String>) -> BoxFuture<'static, tools::Reread>,
+        reread: fn(Client, bool, Vec<String>) -> BoxFuture<'static, Reread>,
     ) -> Self {
         Self {
             at_connect,
@@ -259,6 +298,11 @@ impl PluginsReads {
         }
     }
 }
+
+/// The plugins' reads at connect, which read the limits status with them:
+/// the status (or why it was not read) and the plugins' action.
+pub type AtConnectWithLimits =
+    fn(Duration, Client) -> BoxFuture<'static, (Result<LimitsStatus, ReadFailed>, Action)>;
 
 /// What a link reads of its daemon besides what its connect needs, each
 /// slot filled by the feature whose reads they are: at each connect all at
@@ -568,6 +612,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct DaemonLink {
     shared: Arc<Shared>,
     cmd: Runner,
+    /// Whether it reads nothing besides what its connect needs.
+    reads_nothing_more: bool,
     stop: Arc<Notify>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
@@ -605,6 +651,7 @@ impl DaemonLink {
     /// Returns an error if the link's Tokio runtime or OS thread cannot be created.
     pub fn start(config: LinkConfig) -> io::Result<(DaemonLink, mpsc::Receiver<Action>)> {
         let (tx, rx) = mpsc::channel(CHANNEL_CAPACITY);
+        let reads_nothing_more = config.reads_nothing_more();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
@@ -638,10 +685,17 @@ impl DaemonLink {
                 tx,
             },
             shared,
+            reads_nothing_more,
             stop,
             thread: Mutex::new(Some(thread)),
         };
         Ok((link, rx))
+    }
+
+    /// Whether the link reads nothing besides what its connect needs: its
+    /// config was given no reads ([`LinkConfig::with_reads`]).
+    pub fn reads_nothing_more(&self) -> bool {
+        self.reads_nothing_more
     }
 
     /// Stops the link thread and returns its join handle so a caller can
@@ -1503,16 +1557,12 @@ async fn connect_and_forward(
         let intents = client.list_intents(IntentFilter::default()).await?;
         let defaults = client.agent_defaults().await?;
         let feedback = client.feedback_settings().await?;
+        let reads = config.reads;
         let ((limits, plugins), secrets, sign_ins, programs) = tokio::join!(
-            tools::optional_reads_at_connect(
-                LIMITS_READ_TIMEOUT,
-                client.limits(),
-                client.plugins(),
-                client.tools(),
-            ),
-            secrets::overview_at_connect(LIMITS_READ_TIMEOUT, client.secrets()),
-            sign_ins::overview_at_connect(LIMITS_READ_TIMEOUT, client.sign_ins()),
-            programs::status_at_connect(LIMITS_READ_TIMEOUT, client.programs()),
+            limits_and_plugins_at_connect(reads.plugins, &client),
+            at_connect(reads.secrets.map(|read| read.at_connect), &client),
+            at_connect(reads.sign_ins.map(|read| read.at_connect), &client),
+            at_connect(reads.programs.map(|read| read.at_connect), &client),
         );
         let events = if remote {
             client
@@ -1569,14 +1619,23 @@ async fn connect_and_forward(
     send(tx, Action::AgentDefaultsLoaded(defaults)).await?;
     send(tx, Action::FeedbackSettingsLoaded(feedback)).await?;
     send_limits_at_connect(tx, limits).await?;
-    let plugins_known = tools::lists_plugins(&plugins);
-    send(tx, plugins).await?;
-    let secrets_known = matches!(secrets, Action::SecretsLoaded(_));
-    send(tx, secrets).await?;
-    let sign_ins_known = matches!(sign_ins, Action::SignInsLoaded(_));
-    send(tx, sign_ins).await?;
-    let programs_known = matches!(programs, Action::ProgramsLoaded(_));
-    send(tx, programs).await?;
+    let reads = config.reads;
+    let lists = reads
+        .plugins
+        .map_or(lists_nothing as fn(&Action) -> bool, |read| read.lists);
+    let plugins_known = sent_at_connect(tx, plugins, lists).await?;
+    let secrets_known = sent_at_connect(tx, secrets, |action| {
+        matches!(action, Action::SecretsLoaded(_))
+    })
+    .await?;
+    let sign_ins_known = sent_at_connect(tx, sign_ins, |action| {
+        matches!(action, Action::SignInsLoaded(_))
+    })
+    .await?;
+    let programs_known = sent_at_connect(tx, programs, |action| {
+        matches!(action, Action::ProgramsLoaded(_))
+    })
+    .await?;
     send(tx, Action::DaemonHostLoaded(host)).await?;
     send(tx, Action::DataPathChanged(path)).await?;
     // Commands work from here on; the UI sees `Connected` after this.
@@ -1590,18 +1649,9 @@ async fn connect_and_forward(
         sign_ins_known: Arc::new(AtomicBool::new(sign_ins_known)),
         programs_known: Arc::new(AtomicBool::new(programs_known)),
     };
-    let secrets = live.secrets_read({
-        let client = client.clone();
-        move || secrets::reread_overview(client.clone())
-    });
-    let sign_ins = live.sign_ins_read({
-        let client = client.clone();
-        move || sign_ins::reread_overview(client.clone())
-    });
-    let programs = live.programs_read({
-        let client = client.clone();
-        move || programs::reread_status(client.clone())
-    });
+    let secrets = live.secrets_read(overview_reread(reads.secrets, &client));
+    let sign_ins = live.sign_ins_read(overview_reread(reads.sign_ins, &client));
+    let programs = live.programs_read(overview_reread(reads.programs, &client));
     *lock(&shared.connected) = Some(live);
     *lock(&shared.last_error) = None;
     send(tx, Action::ConnectionChanged(Connection::Connected)).await?;
@@ -1621,8 +1671,11 @@ async fn connect_and_forward(
         }
     };
     let reread = {
-        let client = client.clone();
-        move |known, named| tools::reread(client.clone(), known, named)
+        let (client, plugins) = (client.clone(), reads.plugins);
+        move |known, named| match plugins {
+            Some(read) => (read.reread)(client.clone(), known, named),
+            None => Box::pin(async { Reread::default() }),
+        }
     };
     let lost_connection = async {
         match &lost {
@@ -1638,6 +1691,7 @@ async fn connect_and_forward(
             read_limits,
             plugins_known,
             reread,
+            lists,
             secrets,
             sign_ins,
             programs,
@@ -1650,6 +1704,68 @@ async fn connect_and_forward(
     }
 }
 
+/// The limits status and the plugins' action at connect: the plugins'
+/// reads make both, all at once; with no plugins' reads, the limits status
+/// alone, given up on after [`LIMITS_READ_TIMEOUT`].
+async fn limits_and_plugins_at_connect(
+    plugins: Option<PluginsReads>,
+    client: &Client,
+) -> (Result<LimitsStatus, ReadFailed>, Option<Action>) {
+    match plugins {
+        Some(read) => {
+            let (limits, plugins) = (read.at_connect)(LIMITS_READ_TIMEOUT, client.clone()).await;
+            (limits, Some(plugins))
+        }
+        None => (within(LIMITS_READ_TIMEOUT, client.limits()).await, None),
+    }
+}
+
+/// The answer of the read at connect `read` makes over `client`, given up
+/// on after [`LIMITS_READ_TIMEOUT`]; `None` for an empty slot.
+async fn at_connect(
+    read: Option<fn(Duration, Client) -> BoxFuture<'static, Action>>,
+    client: &Client,
+) -> Option<Action> {
+    match read {
+        Some(read) => Some(read(LIMITS_READ_TIMEOUT, client.clone()).await),
+        None => None,
+    }
+}
+
+/// Sends what a read at connect answered, if it read, and says whether what
+/// it read is known from then on (`known` says it of the answer). A slot
+/// that read nothing is known: nothing is read again for it.
+async fn sent_at_connect(
+    tx: &mpsc::Sender<Action>,
+    answer: Option<Action>,
+    known: impl Fn(&Action) -> bool,
+) -> Result<bool, Exit> {
+    let Some(answer) = answer else {
+        return Ok(true);
+    };
+    let is_known = known(&answer);
+    send(tx, answer).await?;
+    Ok(is_known)
+}
+
+/// What lists the plugins with no plugins' reads: nothing.
+fn lists_nothing(_: &Action) -> bool {
+    false
+}
+
+/// The reread of an overview `read` gives over `client` while connected;
+/// with an empty slot, a reread that sends nothing.
+fn overview_reread(
+    read: Option<OverviewReads>,
+    client: &Client,
+) -> impl FnMut() -> BoxFuture<'static, Option<Action>> + Send + 'static {
+    let client = client.clone();
+    move || match read {
+        Some(read) => (read.reread)(client.clone()),
+        None => Box::pin(async { None }),
+    }
+}
+
 /// Sends the limits status read at connect as `Action::LimitsLoaded`. The
 /// connect does not depend on it: a read that failed is logged and sends
 /// `Action::LimitsUnknown` instead, so the UI drops the status it kept from
@@ -1658,7 +1774,7 @@ async fn connect_and_forward(
 /// trying. Fails only when the UI is gone.
 async fn send_limits_at_connect(
     tx: &mpsc::Sender<Action>,
-    read: Result<LimitsStatus, tools::ReadFailed>,
+    read: Result<LimitsStatus, ReadFailed>,
 ) -> Result<(), Exit> {
     match read {
         Ok(status) => send(tx, Action::LimitsLoaded(status)).await,
@@ -1829,6 +1945,7 @@ async fn forward<R, Fut, P, PFut, S, SFut, G, GFut, Q, QFut>(
     mut read: R,
     plugins_known: bool,
     mut reread: P,
+    lists: fn(&Action) -> bool,
     secrets: OverviewRead<S>,
     sign_ins: OverviewRead<G>,
     programs: OverviewRead<Q>,
@@ -1952,7 +2069,7 @@ where
                     () = wait_cancel(&mut cancel) => return,
                 };
                 for action in done.actions {
-                    if tools::lists_plugins(&action) {
+                    if lists(&action) {
                         known_flag.store(true, Ordering::Release);
                     }
                     if tx.send(action).await.is_err() {
@@ -2289,6 +2406,7 @@ mod tests {
                     read,
                     true,
                     |_, _| async { Reread::default() },
+                    tools::lists_plugins,
                     no_overview(),
                     no_overview(),
                     no_overview(),
@@ -2345,7 +2463,7 @@ mod tests {
             code: "store_error".into(),
             message: "the store failed".into(),
         });
-        let connect = send_limits_at_connect(&tx, refused.map_err(tools::ReadFailed::from)).await;
+        let connect = send_limits_at_connect(&tx, refused.map_err(ReadFailed::from)).await;
         if let Err(Exit::Failed(failure)) = &connect {
             panic!("the connect failed: {}", failure.message());
         }
@@ -2372,6 +2490,7 @@ mod tests {
                     read,
                     true,
                     |_, _| async { Reread::default() },
+                    tools::lists_plugins,
                     no_overview(),
                     no_overview(),
                     no_overview(),
@@ -2587,7 +2706,17 @@ mod tests {
         let both = async {
             tokio::join!(
                 forward(
-                    events_rx, tick, tick, read, known, reread, secrets, sign_ins, programs, &tx,
+                    events_rx,
+                    tick,
+                    tick,
+                    read,
+                    known,
+                    reread,
+                    tools::lists_plugins,
+                    secrets,
+                    sign_ins,
+                    programs,
+                    &tx,
                 ),
                 ui
             )
@@ -2885,6 +3014,7 @@ mod tests {
                     read,
                     false,
                     reread,
+                    tools::lists_plugins,
                     no_overview(),
                     no_overview(),
                     no_overview(),
@@ -2938,6 +3068,7 @@ mod tests {
                     read,
                     true,
                     reread,
+                    tools::lists_plugins,
                     no_overview(),
                     no_overview(),
                     no_overview(),
@@ -3074,6 +3205,7 @@ mod tests {
                     read,
                     true,
                     |_, _| async { Reread::default() },
+                    tools::lists_plugins,
                     secrets,
                     sign_ins,
                     programs,
@@ -3554,6 +3686,7 @@ mod tests {
                 tx,
             },
             shared,
+            reads_nothing_more: true,
             stop: Arc::new(Notify::new()),
             thread: Mutex::new(None),
         };

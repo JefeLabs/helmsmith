@@ -24,33 +24,13 @@ use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::plugin::{ItemsPage, PluginStatus, RecordLinks, ToolInfo, ValuesPage};
 
 use super::{
-    CommandSource, DaemonLink, IntentAnswer, LinkError, PluginsReads, LIMITS_READ_TIMEOUT,
+    within, CommandSource, DaemonLink, IntentAnswer, LinkError, PluginsReads, ReadFailed, Reread,
+    LIMITS_READ_TIMEOUT,
 };
 use crate::model::Action;
 use crate::plugins_model::{self, PluginsAction};
 use crate::shell_state::ConnectionState;
 use crate::views::input_form::RecordChoices;
-
-/// Why a read at connect gave nothing: the limits status, the plugins or
-/// the tools.
-#[derive(Debug, thiserror::Error)]
-pub(super) enum ReadFailed {
-    #[error(transparent)]
-    Client(#[from] ClientError),
-    #[error("no answer in {0:?}")]
-    TimedOut(Duration),
-}
-
-impl ReadFailed {
-    /// The failure as the app's log gives it: [`super::logged_client_error`]'s
-    /// line, or "no answer in" the time limit. Never the daemon's message.
-    pub(super) fn logged(&self) -> String {
-        match self {
-            ReadFailed::Client(error) => super::logged_client_error(error),
-            ReadFailed::TimedOut(limit) => format!("no answer in {limit:?}"),
-        }
-    }
-}
 
 /// The commands a tool's view and a record's detail send to the daemon.
 /// [`DaemonLink`] is the production implementation; headless tests inject a
@@ -374,17 +354,6 @@ pub(super) async fn optional_reads_at_connect(
     (limits, plugins_at_connect(plugins, tools))
 }
 
-/// `read`'s answer, or [`ReadFailed::TimedOut`] once `limit` has passed.
-async fn within<T>(
-    limit: Duration,
-    read: impl Future<Output = Result<T, ClientError>>,
-) -> Result<T, ReadFailed> {
-    match tokio::time::timeout(limit, read).await {
-        Ok(answer) => Ok(answer?),
-        Err(_) => Err(ReadFailed::TimedOut(limit)),
-    }
-}
-
 /// What the plugins and tools read at connect send: [`PluginsAction::Loaded`]
 /// when both were read. The connect does not depend on them: when either
 /// read failed or did not answer in time, this is logged once and is
@@ -411,16 +380,6 @@ pub(super) fn plugins_at_connect(
 /// ([`PluginsAction::Loaded`]): after it, the plugins are known.
 pub(super) fn lists_plugins(action: &Action) -> bool {
     matches!(action, Action::Feature(action) if plugins_model::lists_plugins(action))
-}
-
-/// What a read after `plugin_updated` events came to: the actions to send, in
-/// order, and the plugins whose status did not come (no answer within the
-/// limit, or a transport failure; never the daemon's refusal), to be read by
-/// the next one.
-#[derive(Debug, Default)]
-pub struct Reread {
-    pub(super) actions: Vec<Action>,
-    pub(super) unread: Vec<String>,
 }
 
 /// [`reread_reads`] over `client`, each read bounded by
@@ -546,18 +505,15 @@ fn settle_statuses(
 }
 
 /// The plugins' reads, which the link makes at each connect and while
-/// connected: the plugins and their tools at connect, each given up on
-/// after the limit, as one action ([`plugins_at_connect`]); which actions
-/// list the plugins ([`lists_plugins`]); and their reread ([`reread`]).
+/// connected: with the limits status, the plugins and their tools at
+/// connect, all at once ([`optional_reads_at_connect`]); which actions list
+/// the plugins ([`lists_plugins`]); and their reread ([`reread`]).
 pub fn connect_reads() -> PluginsReads {
     PluginsReads::new(
         |limit, client| {
             async move {
-                let (plugins, tools) = tokio::join!(
-                    within(limit, client.plugins()),
-                    within(limit, client.tools())
-                );
-                plugins_at_connect(plugins, tools)
+                optional_reads_at_connect(limit, client.limits(), client.plugins(), client.tools())
+                    .await
             }
             .boxed()
         },
