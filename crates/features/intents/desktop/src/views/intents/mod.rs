@@ -402,8 +402,18 @@ impl IntentsPane {
         cx.notify();
     }
 
-    /// Sends one command, waiting for its answer at most the shell's command
-    /// timeout: [`Self::run_waiting`].
+    /// Sends one command. Does nothing while another is in flight: `command`
+    /// is dropped unpolled, so it is never sent. Clears the error line, marks
+    /// `key` busy and waits for the answer at most the shell's command
+    /// timeout (a part's command, run through its handle
+    /// ([`parts::IntentsPaneHost::run`]), waits as long as the part says, as
+    /// the idea actions do); then clears busy and either calls `done` with
+    /// the answer or sets the error line (`intent_error_text`, the daemon's
+    /// own sentence for an idea action's `invalid_state`, or "The daemon did
+    /// not answer" on a timeout) if the pane still shows the screen the
+    /// command was sent from. Opening another screen meanwhile does not give
+    /// the command up. The model learns of the answer from the link, not from
+    /// here.
     pub fn run(
         &mut self,
         key: Busy,
@@ -416,19 +426,8 @@ impl IntentsPane {
         self.run_waiting(key, timeout, command, done, window, cx);
     }
 
-    /// Sends one command. Does nothing while another is in flight: `command`
-    /// is dropped unpolled, so it is never sent. Clears the error line, marks
-    /// `key` busy and waits for the answer at most `timeout` (a part's
-    /// command may wait longer than the shell's command timeout, as the
-    /// idea actions do); then clears busy and
-    /// either calls `done` with the answer or sets the error line
-    /// (`intent_error_text`, the daemon's own sentence for an idea action's
-    /// `invalid_state`, or "The daemon did not
-    /// answer" on a timeout) if the pane still shows the screen the command
-    /// was sent from. Opening another screen meanwhile does not give the
-    /// command up. The model learns of the answer from the link, not from
-    /// here.
-    pub fn run_waiting(
+    /// [`Self::run`], waiting for the answer at most `timeout`.
+    fn run_waiting(
         &mut self,
         key: Busy,
         timeout: Duration,
