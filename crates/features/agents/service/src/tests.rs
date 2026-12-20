@@ -3089,17 +3089,16 @@ async fn a_report_after_the_result_is_recorded_and_usage_once_per_run() {
 
 /// A turn the CLI ends with its `result` line, then a rate-limit line,
 /// written by hand.
-const RATE_LIMIT_AFTER_RESULT: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../../server/tests/fixtures/claude_stream_rate_limit_after_result.jsonl"
-);
+fn rate_limit_after_result() -> String {
+    helmsmith_test_support::repo_root()
+        .join("crates/server/tests/fixtures/claude_stream_rate_limit_after_result.jsonl")
+        .display()
+        .to_string()
+}
 
 /// The claude harness over `tests/bin/fake-claude`, printing `fixture`.
 fn fake_claude(dir: &Path, fixture: &str) -> ClaudeCodeHarness {
-    let fake = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../server/tests/bin/fake-claude"
-    );
+    let fake = helmsmith_test_support::fake_claude().display().to_string();
     let wrapper = dir.join("claude");
     std::fs::write(
         &wrapper,
@@ -3114,7 +3113,7 @@ fn fake_claude(dir: &Path, fixture: &str) -> ClaudeCodeHarness {
 async fn a_rate_limit_line_after_the_result_line_is_recorded() {
     let fx = fixture(vec![]).await;
     let svc = fx.svc_with(
-        Arc::new(fake_claude(fx.tmp.path(), RATE_LIMIT_AFTER_RESULT)),
+        Arc::new(fake_claude(fx.tmp.path(), &rate_limit_after_result())),
         fx.svc.limits(),
         None,
         None,

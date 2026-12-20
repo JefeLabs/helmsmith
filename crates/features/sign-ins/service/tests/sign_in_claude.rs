@@ -68,10 +68,7 @@ impl Fx {
             private_folder(folder)?;
         }
         let home = home.canonicalize()?;
-        let fake = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../server/tests/bin/fake-claude"
-        );
+        let fake = &text(&helmsmith_test_support::fake_claude());
         // The stand-in is a guarded script, warmed by the shared helper: its
         // first run is slow on macOS, and a check is timed.
         let mut script = String::new();
