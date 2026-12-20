@@ -80,7 +80,7 @@ use helmsmith_app::views::tool_view::{ToolView, TOOL_TITLE_ID};
 use helmsmith_client::LONG_OP_TOTAL_TIMEOUT;
 use helmsmith_desktop_app::accessors::{AgentsOf, HostsOf, IntentsOf};
 use helmsmith_desktop_app::ShellOptions;
-use helmsmith_protocol::agent::{Agent, Repo, RepoMatch, SourceControl};
+use helmsmith_protocol::agent::{Agent, Isolation, Repo, RepoMatch, SourceControl};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::RepoId;
 use helmsmith_protocol::intent::{
@@ -2985,6 +2985,40 @@ fn a_start_waits_for_each_working_copy_up_to_the_client_s_bound(cx: &mut TestApp
         );
         assert_eq!(opened.tools.agent_starts().len(), 1, "{copies}");
     }
+}
+
+#[gpui_kit::test]
+fn a_start_by_the_container_default_waits_as_a_container_s_create(cx: &mut TestAppContext) {
+    // By the runtime's defaults the agent runs in a container: the start waits as long as a
+    // container's create, not for the working copies of the two repositories.
+    let (opened, _repo) = start_offered(
+        cx,
+        "fix-save",
+        ShellOptions {
+            command_timeout: Some(Duration::from_secs(5)),
+            ..Default::default()
+        },
+    );
+    let window = opened.window;
+    let mut defaults = AgentDefaults::default();
+    defaults.isolation.default = Isolation::Container;
+    dispatch(cx, &opened, Action::AgentDefaultsLoaded(defaults));
+    for i in 0..2 {
+        let repo = Repo {
+            path: format!("/path/to/shop-{i}").into(),
+            ..alpha()
+        };
+        dispatch(cx, &opened, Action::RepoAdded(repo));
+    }
+
+    start_agent(cx, window);
+    cx.executor()
+        .advance_clock(CONTAINER_COMMAND_TIMEOUT - Duration::from_secs(1));
+    frame(cx, window);
+    assert_eq!(notice(cx, window), None, "still waiting a second before");
+    cx.executor().advance_clock(Duration::from_secs(2));
+    frame(cx, window);
+    assert_eq!(notice(cx, window).as_deref(), Some(START_AGENT_SILENT_TEXT));
 }
 
 /// Counts each notify of `entity` while the returned subscription is kept.
