@@ -785,8 +785,8 @@ const NOT_READS: [(&str, &str, &str); 12] = [
     ),
     (
         "tools/contractgen/src/lib.rs",
-        "crates/server",
-        "a package folder in the searched-folders tests' sample metadata",
+        "crates/daemons/runtime",
+        "a package folder in the new-member test's scratch workspace",
     ),
     (
         "tools/themegen/src/lint.rs",
