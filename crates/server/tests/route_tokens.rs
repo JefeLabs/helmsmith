@@ -365,15 +365,46 @@ const FEATURE_ROUTE_FILES: [(&str, &str); 7] = [
 
 /// The source folders, from the repository's root, of the features'
 /// crates that left this one: their code is read as this crate's is, so a
-/// route added there outside a merged route file still fails.
-const FEATURE_SOURCES: [&str; 6] = [
-    "crates/features/isolation/service/src",
-    "crates/features/limits/service/src",
-    "crates/features/plugins/service/src",
-    "crates/features/programs/service/src",
-    "crates/features/repositories/service/src",
-    "crates/features/secrets/service/src",
-];
+/// route added there outside a merged route file still fails. Read from the
+/// repository (every `crates/features/<feature>/service/src`), so a feature
+/// that leaves later is searched without being listed.
+fn feature_sources() -> Vec<String> {
+    let root = helmsmith_test_support::repo_root();
+    let mut folders: Vec<String> = std::fs::read_dir(root.join("crates/features"))
+        .unwrap_or_else(|e| panic!("the features' folder cannot be read: {e}"))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|e| panic!("a feature's folder cannot be read: {e}"))
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .map(|feature| format!("crates/features/{feature}/service/src"))
+        .filter(|folder| root.join(folder).is_dir())
+        .collect();
+    folders.sort();
+    folders
+}
+
+#[test]
+fn every_feature_service_is_searched() {
+    let features = helmsmith_test_support::repo_root().join("crates/features");
+    let mut services: Vec<String> = std::fs::read_dir(&features)
+        .unwrap_or_else(|e| panic!("the features' folder cannot be read: {e}"))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|e| panic!("a feature's folder cannot be read: {e}"))
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|feature| features.join(feature).join("service/Cargo.toml").is_file())
+        .map(|feature| format!("crates/features/{feature}/service/src"))
+        .collect();
+    services.sort();
+    assert!(!services.is_empty(), "no feature service was found");
+    assert_eq!(feature_sources(), services);
+}
 
 /// The route file `routes()` merges as `<module>::routes(..)`: its name as
 /// shown, and its path.
@@ -606,11 +637,9 @@ fn routes_are_added_only_in_routes_before_the_token_s_layer() {
         "src".to_owned(),
         Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
     )];
-    for folder in FEATURE_SOURCES {
-        roots.push((
-            folder.to_owned(),
-            helmsmith_test_support::repo_root().join(folder),
-        ));
+    for folder in feature_sources() {
+        let root = helmsmith_test_support::repo_root().join(&folder);
+        roots.push((folder, root));
     }
     let mut files = Vec::new();
     for (shown, root) in &roots {
