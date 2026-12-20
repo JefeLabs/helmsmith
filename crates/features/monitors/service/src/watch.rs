@@ -23,8 +23,8 @@ use serde_json::{json, Map, Value};
 use chrono::{DateTime, Utc};
 
 use super::MAX_RECORDS_LIMIT;
-use crate::plugins::rows::plugins::{ItemsQuery, PluginRows};
-use crate::store::{Store, StoreError};
+use helmsmith_kernel::store::{Store, StoreError};
+use helmsmith_plugins_service::rows::plugins::{ItemsQuery, PluginRows};
 
 const UPDATED_AT: &str = "updated_at";
 
@@ -454,7 +454,7 @@ impl ShapeSort {
     }
 
     /// The store's sort key and direction.
-    pub(crate) fn parts(self) -> (&'static str, SortDir) {
+    pub fn parts(self) -> (&'static str, SortDir) {
         match self {
             ShapeSort::Title(dir) => ("title", dir),
             ShapeSort::UpdatedAt(dir) => (UPDATED_AT, dir),
@@ -548,7 +548,7 @@ fn merge(
 
 /// Two records in `sort`'s order; ties go by where a record came from, so
 /// the order is the same every time.
-pub(crate) fn compare(a: &ShapeRecord, b: &ShapeRecord, sort: ShapeSort) -> Ordering {
+pub fn compare(a: &ShapeRecord, b: &ShapeRecord, sort: ShapeSort) -> Ordering {
     let directed = |by: Ordering, dir: SortDir| match dir {
         SortDir::Asc => by,
         SortDir::Desc | _ => by.reverse(),

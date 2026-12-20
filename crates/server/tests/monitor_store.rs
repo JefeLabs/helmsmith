@@ -1,5 +1,5 @@
 //! Migration 0014's tables through the store: a person's monitors, each
-//! monitor's state and the alerts (`store/monitors.rs`).
+//! monitor's state and the alerts (the monitors' `rows/monitors.rs`).
 
 use chrono::{DateTime, Duration, Utc};
 use helmsmith_protocol::ids::AlertId;
@@ -8,11 +8,10 @@ use helmsmith_protocol::monitor::{
     NewMonitor,
 };
 use helmsmith_protocol::prompt_operation::{CapSetting, OnAlert};
-use helmsmith_server::store::{
-    monitors::{AlertsQuery, MonitorRow, MonitorRows, Phase, Purged, StoredAlert, StoredMonitor},
-    operations::OperationRows,
-    Store, StoreError,
+use helmsmith_server::monitors::rows::monitors::{
+    AlertsQuery, MonitorRow, MonitorRows, Phase, Purged, StoredAlert, StoredMonitor,
 };
+use helmsmith_server::store::{operations::OperationRows, Store, StoreError};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 

@@ -27,13 +27,13 @@ use super::rules::{
 use super::{runner, OperationError, NOT_FOUND, STOPPED_BEFORE_INTENT, STOPPED_BEFORE_START};
 use crate::events::EventBus;
 use crate::intents::IntentService;
+use crate::monitors::rows::monitors::MonitorRows;
 use crate::monitors::{MonitorError, MonitorService};
 use crate::paths::Paths;
 use crate::plugins::PluginManager;
 use crate::programs::{not_shown_to_polish, polishes};
 use crate::repositories::rows::repos::RepoRows;
 use crate::service::{default_place, AgentService, ServiceError};
-use crate::store::monitors::MonitorRows;
 use crate::store::operations::OperationRows;
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;

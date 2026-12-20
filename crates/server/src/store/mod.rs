@@ -6,7 +6,6 @@ pub mod agents;
 pub mod feedback;
 pub mod intents;
 pub mod messages;
-pub mod monitors;
 pub mod operations;
 pub mod working_copies;
 

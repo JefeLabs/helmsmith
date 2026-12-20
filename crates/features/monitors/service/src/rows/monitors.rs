@@ -22,7 +22,9 @@ use helmsmith_protocol::monitor::{Alert, AlertState, MonitorState, NewMonitor};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
 
-use super::{enum_from_str, enum_to_str, parse_ts, ts, Store, StoreError, MAX_WARNED_ROWS};
+use helmsmith_kernel::store::{
+    enum_from_str, enum_to_str, parse_ts, ts, Store, StoreError, MAX_WARNED_ROWS,
+};
 
 /// The most a monitor's `spec_json` may hold, in bytes.
 const MAX_SPEC_BYTES: usize = 16 * 1024;
@@ -999,7 +1001,7 @@ fn stored_alert_of(row: &SqliteRow) -> Option<StoredAlert> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::WarnedOnce;
+    use helmsmith_kernel::store::WarnedOnce;
 
     #[test]
     fn a_phase_reads_back_as_it_is_written() {

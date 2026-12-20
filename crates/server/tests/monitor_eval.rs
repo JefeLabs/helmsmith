@@ -12,9 +12,9 @@ use helmsmith_protocol::monitor::{
     Alert, AlertLevel, AlertRecord, AlertState, Compare, Monitor, MonitorKind, MonitorOrigin,
     MonitorState, MonitorTarget, Watched,
 };
+use helmsmith_server::monitors::rows::monitors::{MonitorRows, Phase, StoredAlert};
 use helmsmith_server::monitors::{evaluate, is_stale, resolve, Change, Evaluation};
 use helmsmith_server::plugins::rows::plugins::PluginRows;
-use helmsmith_server::store::monitors::{MonitorRows, Phase, StoredAlert};
 use helmsmith_server::store::{Store, StoreError};
 use monitors_support::{item, manifest, time, watched, AT};
 use serde_json::{json, Value};
@@ -185,7 +185,10 @@ fn alert_of(change: &Change) -> &Alert {
     }
 }
 
-async fn live(store: &Store, monitor: &str) -> Vec<helmsmith_server::store::monitors::StoredAlert> {
+async fn live(
+    store: &Store,
+    monitor: &str,
+) -> Vec<helmsmith_server::monitors::rows::monitors::StoredAlert> {
     store
         .live_alerts(monitor)
         .await

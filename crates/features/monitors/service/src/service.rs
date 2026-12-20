@@ -27,10 +27,10 @@ use tokio::sync::Mutex;
 use super::{
     check_target, depends_on_time, evaluate, is_stale, resolve, AlertFollowUps, Change, Sources,
 };
-use crate::events::EventBus;
-use crate::plugins::WallClock;
-use crate::store::monitors::{AlertsQuery, MonitorRow, MonitorRows, Phase, StoredMonitor};
-use crate::store::{Store, StoreError};
+use crate::rows::monitors::{AlertsQuery, MonitorRow, MonitorRows, Phase, StoredMonitor};
+use helmsmith_kernel::events::EventBus;
+use helmsmith_kernel::store::{Store, StoreError};
+use helmsmith_plugins_service::WallClock;
 
 /// The most characters of a monitor's label.
 const MAX_LABEL_CHARS: usize = 128;
@@ -173,7 +173,7 @@ impl MonitorService {
     }
 
     /// The time on the service's clock, the one its alerts open on.
-    pub(crate) fn now(&self) -> DateTime<Utc> {
+    pub fn now(&self) -> DateTime<Utc> {
         (self.clock)()
     }
 

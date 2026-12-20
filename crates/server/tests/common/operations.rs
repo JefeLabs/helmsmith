@@ -53,6 +53,7 @@ use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::limits::{
     FixedClock, LimitsMonitor, ScriptedProbe, SystemClock, WallClock as _,
 };
+use helmsmith_server::monitors::rows::monitors::{AlertsQuery, MonitorRows, StoredMonitor};
 use helmsmith_server::monitors::MonitorService;
 use helmsmith_server::operations::{
     gather, AutomaticRuns, Gather, Gathered, OperationError, OperationService,
@@ -74,7 +75,6 @@ use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, Secrets
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::agents::isolation_agents;
 use helmsmith_server::store::intents::repository_users;
-use helmsmith_server::store::monitors::{AlertsQuery, MonitorRows, StoredMonitor};
 use helmsmith_server::store::operations::OperationRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;

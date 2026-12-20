@@ -919,6 +919,10 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
             "crates/features/isolation/service/src/routes/container_image.rs",
         ),
         (
+            "crates/features/monitors/service/src/routes/**",
+            "crates/features/monitors/service/src/routes/monitors.rs",
+        ),
+        (
             "crates/features/repositories/service/src/routes/**",
             "crates/features/repositories/service/src/routes/hosts.rs",
         ),

@@ -32,9 +32,9 @@ use serde_json::{Number, Value};
 use super::{
     resolve, Resolved, WatchedFilter, MAX_EACH_ALERTS, NO_DATA_INTERVALS, NO_DATA_MIN_SECS,
 };
-use crate::plugins::rows::plugins::{ItemsQuery, PluginRows};
-use crate::store::monitors::{MonitorRows, Phase, StoredAlert};
-use crate::store::{Store, StoreError};
+use crate::rows::monitors::{MonitorRows, Phase, StoredAlert};
+use helmsmith_kernel::store::{Store, StoreError};
+use helmsmith_plugins_service::rows::plugins::{ItemsQuery, PluginRows};
 
 /// The most notes an evaluation keeps: seven, then `and <n> more`.
 const MAX_NOTES: usize = 8;
@@ -804,7 +804,7 @@ fn rfc3339(at: DateTime<Utc>) -> String {
 
 /// What a message's `{key}` says of a record: a built-in member or a field,
 /// as text; `None` for an absent value or a key that is neither.
-pub(crate) fn item_value(decl: &ResourceDecl, item: &ResourceItem, key: &str) -> Option<String> {
+pub fn item_value(decl: &ResourceDecl, item: &ResourceItem, key: &str) -> Option<String> {
     match key {
         "id" => Some(item.id.clone()),
         "title" => Some(item.title.clone()),

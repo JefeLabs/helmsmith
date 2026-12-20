@@ -4,7 +4,7 @@
 
 use helmsmith_protocol::monitor::{Declared, Watched};
 
-use crate::plugins::PluginManager;
+use helmsmith_plugins_service::PluginManager;
 
 /// The plugin data the monitors read.
 pub trait Sources: Send + Sync {

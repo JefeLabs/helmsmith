@@ -10,15 +10,25 @@ mod service;
 mod sources;
 mod watch;
 
+/// The monitors' and the alerts' rows in the daemon's state database.
+pub mod rows {
+    pub mod monitors;
+}
+
+/// The monitors' and the alerts' routes.
+pub mod routes {
+    pub mod monitors;
+}
+
 pub use engine::MonitorEngine;
 pub use eval::{evaluate, is_stale, Change, Evaluation};
 pub use follow_up::AlertFollowUps;
 // A record's value as text, as a monitor's message reads it, for the
 // operations' messages to read the same way.
-pub(crate) use eval::item_value;
+pub use eval::item_value;
 pub use service::{MonitorError, MonitorService};
 pub use sources::Sources;
-pub(crate) use watch::compare;
+pub use watch::compare;
 pub use watch::{
     check_target, depends_on_time, records_by_shape, resolve, Resolved, ShapeError, ShapeSort,
     WatchedFilter,

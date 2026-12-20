@@ -18,6 +18,7 @@ helmsmith-protocol.workspace = true
 helmsmith-plugin-protocol.workspace = true
 helmsmith-isolation-service.workspace = true
 helmsmith-limits-service.workspace = true
+helmsmith-monitors-service.workspace = true
 helmsmith-plugin-host.workspace = true
 helmsmith-plugins-service.workspace = true
 helmsmith-programs-service.workspace = true

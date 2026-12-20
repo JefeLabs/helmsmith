@@ -4315,6 +4315,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-monitors-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "helmsmith-kernel",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugins-service",
+ "helmsmith-protocol",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "helmsmith-plugin-fixture"
 version = "0.1.0"
 dependencies = [
@@ -4614,6 +4634,7 @@ dependencies = [
  "helmsmith-isolation-strands-box",
  "helmsmith-kernel",
  "helmsmith-limits-service",
+ "helmsmith-monitors-service",
  "helmsmith-plugin-fixture",
  "helmsmith-plugin-github",
  "helmsmith-plugin-host",

@@ -8,16 +8,16 @@ use helmsmith_plugin_protocol::{SortDir, MAX_FILTER_BYTES};
 use helmsmith_protocol::ids::AlertId;
 use helmsmith_protocol::monitor::{Alert, AlertState, Monitor, Mute, NewMonitor, ShapeRecords};
 
-use super::http::{
-    detached, once, path_id, query_pairs, read_body, whole_number, ApiBytes, ApiError, ApiPath,
-};
-use crate::monitors::{
+use crate::rows::monitors::AlertsQuery;
+use crate::{
     records_by_shape, MonitorError, MonitorService, ShapeError, ShapeSort, MAX_RECORDS_LIMIT,
 };
-use crate::plugins::{clean_message, PluginManager};
-use crate::store::monitors::AlertsQuery;
-use crate::store::{Store, StoreError};
-use crate::tasks::TaskScope;
+use helmsmith_kernel::http::{
+    detached, once, path_id, query_pairs, read_body, whole_number, ApiBytes, ApiError, ApiPath,
+};
+use helmsmith_kernel::store::{Store, StoreError};
+use helmsmith_kernel::tasks::TaskScope;
+use helmsmith_plugins_service::{clean_message, PluginManager};
 
 // ------------------------------------------------- monitors, alerts, records
 //
@@ -136,9 +136,11 @@ impl From<ShapeError> for ApiError {
 
 /// The service, or `503 monitors_unavailable` for a daemon that does not
 /// run monitors.
-pub(super) fn monitor_service(
-    monitors: &Option<MonitorService>,
-) -> Result<MonitorService, ApiError> {
+///
+/// # Errors
+///
+/// `503 monitors_unavailable` when `monitors` is `None`.
+pub fn monitor_service(monitors: &Option<MonitorService>) -> Result<MonitorService, ApiError> {
     monitors.clone().ok_or_else(|| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,

@@ -21,6 +21,7 @@ use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
+use helmsmith_server::monitors::rows::monitors::{MonitorRows, StoredMonitor};
 use helmsmith_server::monitors::{MonitorError, MonitorService};
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::{
@@ -30,7 +31,6 @@ use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::intents::repository_users;
-use helmsmith_server::store::monitors::{MonitorRows, StoredMonitor};
 use helmsmith_server::store::{Store, StoreError};
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;
