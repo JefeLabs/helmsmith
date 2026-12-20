@@ -1,7 +1,8 @@
 //! Headless checks of `Clone to <runtime>…` on a repository's record: the button, the
 //! dialog that asks for a folder of the runtime, a folder the app does not take, what the
 //! clone sends and says while it runs, a refusal, a wait longer than the command timeout,
-//! and a record whose address changed before the press.
+//! a record whose address changed before the press, and the clone's place in the record's
+//! row of host actions.
 //!
 //! Every shell here is offline and connected, its host commands a [`FakeHosts`]; a wait is
 //! the test executor's clock.
@@ -16,9 +17,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use common::hosts::{git_repo, host_plugin_status, FakeHosts};
+use common::intents::model_with;
 use common::steps::{click, dialog_open, frame, label_of, type_into, with_window};
-use common::tools::item;
-use common::ui::open_shell_options;
+use common::tools::{field, item, role, FakeTools};
+use common::ui::{agent, open_shell_options};
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
@@ -28,6 +30,7 @@ use gpui_kit::{
 use helmsmith_app::hosts_vm::{
     CLONE_ADDRESS_IN_FOLDER_TEXT, CLONE_RECORD_CHANGED_TEXT, CLONE_WAIT,
 };
+use helmsmith_app::link::ToolCommands;
 use helmsmith_app::model::{Action, Connection, ShellModel};
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::record_actions_vm::CLONE_FOLDER_HELP;
@@ -35,12 +38,13 @@ use helmsmith_app::shell_state::{SelectedRecord, ShellState};
 use helmsmith_app::view_models::ABSOLUTE_PATH_TEXT;
 use helmsmith_app::views::record_pane::{
     CLONE_CANCEL_ID, CLONE_CONFIRM_ID, CLONE_FOLDER_ID, CLONE_HELP_ID, CLONE_SAID_ID,
-    CLONE_TITLE_ID, RECORD_NOTICE_ID,
+    CLONE_TITLE_ID, MATCH_REST, RECORD_NOTICE_ID,
 };
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::Repo;
+use helmsmith_protocol::agent::RepoMatch;
 use helmsmith_protocol::ids::RepoId;
-use helmsmith_protocol::plugin::ResourceItem;
+use helmsmith_protocol::plugin::{RecordLinks, ResourceItem};
 use serde_json::json;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -333,5 +337,82 @@ fn a_click_outside_the_dialog_keeps_it(cx: &mut TestAppContext) {
         opened.fake.clones(),
         [(PathBuf::from("/path/to/alpha"), ALPHA_URL.to_owned())],
         "what was typed is still there"
+    );
+}
+
+/// Where the element `id` reads as last drawn: its top, then its left edge (the row wraps in
+/// the pane's width, so a later button may start a line of its own).
+fn place_of(cx: &mut TestAppContext, window: WindowHandle<Root>, id: &'static str) -> (f32, f32) {
+    with_window(cx, window, |window, _| {
+        let origin = window.find(id).bounds().origin;
+        (f32::from(origin.y), f32::from(origin.x))
+    })
+}
+
+#[gpui_kit::test]
+fn the_record_s_row_holds_its_start_then_its_clone_then_what_it_links_to(cx: &mut TestAppContext) {
+    // A repository's record that names a branch: it offers a start (once its match is
+    // answered) and a clone, and links to an agent the model holds.
+    let hosts = Rc::new(FakeHosts::default());
+    hosts.answer_hosts(Ok(vec![]));
+    let tools = Rc::new(FakeTools::default());
+    let mercury = agent("Mercury");
+    let (window, shell) = open_shell_options(
+        cx,
+        ShellOptions {
+            model: model_with(vec![], vec![mercury.clone()], vec![]),
+            host_commands: Some(hosts.clone()),
+            tool_commands: Some(tools.clone() as Rc<dyn ToolCommands>),
+            command_timeout: Some(TIMEOUT),
+            workspace_is_remote: true,
+            runtime_name: Some("build box".to_owned()),
+            ..Default::default()
+        },
+        (1200., 800.),
+    );
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    let mut status = host_plugin_status();
+    status.resources[0]
+        .fields
+        .push(role(field("branch", "Branch", "text"), "branch"));
+    let tools_listed = status.tools.clone();
+    state.update(cx, |state, cx| {
+        state.dispatch(
+            Action::feature(PluginsAction::Loaded {
+                plugins: vec![status],
+                tools: tools_listed,
+            }),
+            cx,
+        )
+    });
+    let record = SelectedRecord {
+        tool_id: "hostplug:repos".into(),
+        plugin_id: "hostplug".into(),
+        resource: "repos".into(),
+        item: item(
+            ALPHA,
+            ALPHA,
+            json!({ "repository": ALPHA, "branch": "feat/x", "clone_url": ALPHA_URL }),
+        ),
+    };
+    state.update(cx, |state, cx| state.select_record(record, cx));
+    frame(cx, window);
+    cx.executor().advance_clock(MATCH_REST);
+    frame(cx, window);
+    tools.answer_match(Ok(RepoMatch {
+        repo_id: Some(RepoId::new()),
+        branch_exists: true,
+    }));
+    tools.answer_links(Ok(RecordLinks {
+        agents: vec![mercury.id],
+        intents: Vec::new(),
+    }));
+    frame(cx, window);
+    let start = place_of(cx, window, "record-start-agent");
+    let clone = place_of(cx, window, "record-clone");
+    let open_agent = place_of(cx, window, "record-open-agent");
+    assert!(
+        start < clone && clone < open_agent,
+        "start {start:?}, clone {clone:?}, open agent {open_agent:?}"
     );
 }
