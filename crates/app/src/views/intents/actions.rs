@@ -19,21 +19,14 @@
 //!   (disabled, with the tooltip "The agent was closed", once the model no
 //!   longer has the agent), and "Mark resolved…", which asks first (in the
 //!   words of a plain folder for an intent on one: no branch is named).
-//! - A draft, or a resolved intent: no bar, except for an idea intent.
+//! - A draft: no bar. A resolved intent: only what other features add (an
+//!   idea intent's actions).
 //!
 //! An idea intent that is resolved, or sent with its agent done
-//! ([`idea_actions_shown`]), adds to its bar: what its agent could not do
-//! ("Not done: …", a status line above the buttons); "Open pull request…",
-//! which asks first and then has the daemon push the idea branch and open a
-//! draft pull request, or once there is one its address (only a github.com
-//! pull request's, [`shows_pull_request_url`]), which opens in the browser;
-//! and "Create implementation intent…", which asks first (its agent's pull
-//! request will carry the idea's files) and opens the intent the daemon
-//! answers with while the idea's detail is still on screen. Both run through
-//! the feedback commands, disabled without them, and both are sent with the
-//! user's acknowledgement once confirmed. Neither button is offered once the
-//! intent's repository is a plain folder (Feedback needs source control);
-//! an existing pull request's address still is.
+//! ([`idea_actions_shown`]), adds what its agent could not do ("Not done:
+//! …", a status line above the buttons). What other features add to the
+//! bar ([`super::parts`]) follows what the intent's state offers: Feedback
+//! adds an idea intent's actions there.
 //!
 //! The start error ("The agent could not start: …") is drawn in every state
 //! while the daemon keeps it, cleaned and cut. When the daemon's raw error
@@ -58,27 +51,23 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::PopupMenu;
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Icon, Sizable as _};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, AnyElement, App, ClipboardItem, Context, Entity, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, WeakEntity, Window,
+    div, px, AnyElement, App, Context, Entity, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    WeakEntity, Window,
 };
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::ids::{AgentId, IntentId};
 use helmsmith_protocol::intent::{Intent, IntentState};
 
-use super::{intent_program_item_id, Busy, IntentsPane, Paint, Screen, INTENT_PROGRAM_ID};
-use crate::feedback::text::{
-    COPY_LINK_LABEL, IMPLEMENT_CONFIRM_LABEL, IMPLEMENT_DESCRIPTION, IMPLEMENT_LABEL,
-    IMPLEMENT_TITLE, OPEN_PR_CONFIRM_LABEL, OPEN_PR_LABEL, PR_DESCRIPTION, PR_TITLE,
-};
+use super::parts::PaneNow;
+use super::{intent_program_item_id, Busy, IntentsPane, Paint, INTENT_PROGRAM_ID};
 use crate::intent_vm::{
-    idea_actions_shown, not_done_text, queued_reason_for, shows_pull_request_url, start_error_text,
-    works_in_folder_for, Holds,
+    idea_actions_shown, not_done_text, queued_reason_for, start_error_text, works_in_folder_for,
+    Holds,
 };
-use crate::link::{FeedbackCommands, IntentAnswer};
 use crate::model::Action;
 use crate::programs_vm::{
     intent_choice_text, program_choices, ProgramChoiceVm, INTENT_PROGRAM_CAPTION,
@@ -86,9 +75,7 @@ use crate::programs_vm::{
 use crate::secrets_vm::sends_to_secrets;
 use crate::shell_state::{ChromeState, ShellDispatcher};
 use crate::sign_ins_vm::where_of;
-use crate::view_models::NOT_CONNECTED_TEXT;
 use crate::views::input_form::menu_entry_with_line;
-use crate::views::model_text::opens_a_link;
 use crate::views::question::{self, Question};
 use crate::views::row_programs::{row_programs, ProgramsNow};
 use crate::views::settings::open_secrets_button;
@@ -118,28 +105,8 @@ pub const RESOLVE_DESCRIPTION: &str =
 /// branch ([`works_in_folder`]).
 pub const RESOLVE_IN_FOLDER_DESCRIPTION: &str =
     "This means the work is finished in the folder, so intents that depend on it can start.";
-/// Element id of an idea intent's "Open pull request…" button (it opens the
-/// confirmation), and of the confirmation's title, text and buttons.
-pub const OPEN_PR_ID: &str = "intent-open-pr";
-pub const OPEN_PR_TITLE_ID: &str = "intent-open-pr-title";
-pub const OPEN_PR_DESCRIPTION_ID: &str = "intent-open-pr-description";
-pub const OPEN_PR_CANCEL_ID: &str = "intent-open-pr-cancel";
-pub const OPEN_PR_CONFIRM_ID: &str = "intent-open-pr-confirm";
-/// Element id of the idea's pull request address (a label).
-pub const PR_URL_ID: &str = "intent-pr-url";
 /// Element id of "Not done: …" (a status).
 pub const NOT_DONE_ID: &str = "intent-not-done";
-/// Element id of the "Create implementation intent…" button (it opens the
-/// confirmation), and of the confirmation's title, text and buttons.
-pub const IMPLEMENT_ID: &str = "intent-implement";
-pub const IMPLEMENT_TITLE_ID: &str = "intent-implement-title";
-pub const IMPLEMENT_DESCRIPTION_ID: &str = "intent-implement-description";
-pub const IMPLEMENT_CANCEL_ID: &str = "intent-implement-cancel";
-pub const IMPLEMENT_CONFIRM_ID: &str = "intent-implement-confirm";
-/// Element id of the button that copies the pull request's address.
-pub const PR_COPY_ID: &str = "intent-pr-copy";
-/// Element id of the pull request address's clickable area.
-const PR_LINK_ID: &str = "intent-pr-link";
 
 const SEND_LABEL: &str = "Send";
 const OPEN_CHAT_LABEL: &str = "Open chat";
@@ -192,66 +159,15 @@ impl IntentsPane {
         idea_actions_shown(intent, agent)
     }
 
-    /// An idea intent's parts of the bar: "Open pull request…" or its
-    /// address, then "Create implementation intent". Empty for any other
-    /// intent. On a plain folder ([`works_in_folder_for`]) both buttons could
-    /// only be refused, so only an address that exists is shown.
-    fn idea_parts(&self, intent: &Intent, cx: &Context<Self>) -> Vec<AnyElement> {
-        let Some(idea) = intent
-            .feedback_origin()
-            .and_then(|origin| origin.idea.as_ref())
-            .filter(|_| self.idea_shown(intent, cx))
-        else {
-            return Vec::new();
-        };
-        let id = intent.id;
-        let disabled = self.busy().is_some()
-            || self
-                .services
-                .connection
-                .read(cx)
-                .feedback_commands()
-                .is_none();
-        let in_folder = works_in_folder_for(self.services.agents().read(cx).repos(), intent);
-        let mut parts = Vec::new();
-        match idea.pr_url.as_deref() {
-            None if in_folder => {}
-            None => parts.push(
-                Button::new(OPEN_PR_ID)
-                    .label(OPEN_PR_LABEL)
-                    .outline()
-                    .small()
-                    .disabled(disabled)
-                    .loading(self.busy() == Some(Busy::PullRequest))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.ask_to_open_pull_request(id, window, cx)
-                    }))
-                    .into_any_element(),
-            ),
-            Some(url) if shows_pull_request_url(url) => {
-                parts.push(pull_request_link(url, cx));
-                parts.push(copy_link_button(url));
-            }
-            // Not an address the app shows; there is a pull request all the
-            // same, so no second one is offered.
-            Some(_) => {}
-        }
-        if in_folder {
-            return parts;
-        }
-        parts.push(
-            Button::new(IMPLEMENT_ID)
-                .label(IMPLEMENT_LABEL)
-                .outline()
-                .small()
-                .disabled(disabled)
-                .loading(self.busy() == Some(Busy::Implementation))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.ask_to_create_implementation(id, window, cx)
-                }))
-                .into_any_element(),
-        );
-        parts
+    /// What the other features add to `intent`'s bar
+    /// ([`super::parts::IntentsPanePart::detail_actions`]), in the order
+    /// they were added.
+    fn parts_actions(&self, intent: &Intent, cx: &Context<Self>) -> Vec<AnyElement> {
+        let now = PaneNow::new(self.busy());
+        self.parts
+            .iter()
+            .flat_map(|part| part.detail_actions(intent, &now, cx))
+            .collect()
     }
 
     /// A Complete or Queued intent's "Program:" and the menu that chooses
@@ -300,18 +216,19 @@ impl IntentsPane {
         ]
     }
 
-    /// What the intent's state offers, and an idea intent's actions; `None`
-    /// for a draft or a resolved intent that is no idea. A Complete or Queued
+    /// What the intent's state offers, then what the other features add
+    /// ([`Self::parts_actions`]); `None` for a draft, or a resolved intent
+    /// they add nothing to. A Complete or Queued
     /// intent's bar starts with its Program menu ([`Self::program_parts`]).
     /// The bar's parts sit in one row that wraps, so more of them fit a
     /// narrow pane.
     fn action_bar(&self, intent: &Intent, paint: &Paint, cx: &Context<Self>) -> Option<AnyElement> {
         let id = intent.id;
         let busy = self.busy().is_some();
-        let idea = self.idea_parts(intent, cx);
+        let idea = self.parts_actions(intent, cx);
         let mut parts: Vec<AnyElement> = match intent.state {
             IntentState::Draft => return None,
-            // Nothing to offer, but an idea's actions.
+            // Nothing to offer, but what the other features add.
             IntentState::Resolved if idea.is_empty() => return None,
             IntentState::Resolved => Vec::new(),
             IntentState::Complete => {
@@ -485,127 +402,6 @@ impl IntentsPane {
         );
     }
 
-    /// Opens the pull request's confirmation; nothing while a command is in
-    /// flight or without feedback commands.
-    fn ask_to_open_pull_request(
-        &mut self,
-        id: IntentId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.busy().is_some()
-            || self
-                .services
-                .connection
-                .read(cx)
-                .feedback_commands()
-                .is_none()
-        {
-            return;
-        }
-        confirm(
-            cx.entity().downgrade(),
-            &OPEN_PR_CONFIRMATION,
-            move |pane, window, cx| pane.open_pull_request(id, window, cx),
-            window,
-            cx,
-        );
-    }
-
-    /// Asks the daemon to push the idea branch and open its pull request;
-    /// nothing while another command is in flight. Only sent from the
-    /// confirmation, whose text says a public repository shows the
-    /// screenshots to anyone: so it is acknowledged (the daemon refuses a
-    /// public or possibly public repository without it, which this answer
-    /// then never meets).
-    fn open_pull_request(&mut self, id: IntentId, window: &mut Window, cx: &mut Context<Self>) {
-        tracing::debug!(%id, "opening an idea's pull request");
-        self.feedback_command(
-            Busy::PullRequest,
-            move |commands| commands.open_pull_request(id, true),
-            |_, _, _, _| {},
-            window,
-            cx,
-        );
-    }
-
-    /// Opens the implementation intent's confirmation; nothing while a
-    /// command is in flight or without feedback commands.
-    fn ask_to_create_implementation(
-        &mut self,
-        id: IntentId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.busy().is_some()
-            || self
-                .services
-                .connection
-                .read(cx)
-                .feedback_commands()
-                .is_none()
-        {
-            return;
-        }
-        confirm(
-            cx.entity().downgrade(),
-            &IMPLEMENT_CONFIRMATION,
-            move |pane, window, cx| pane.create_implementation(id, window, cx),
-            window,
-            cx,
-        );
-    }
-
-    /// Asks the daemon for the idea's implementation intent, and opens it
-    /// while the idea's detail is still on screen (a user who went elsewhere
-    /// is not pulled away); nothing while another command is in flight. Only
-    /// sent from the confirmation, whose text says that its pull request may
-    /// show the idea's files to anyone: so it is acknowledged.
-    fn create_implementation(&mut self, id: IntentId, window: &mut Window, cx: &mut Context<Self>) {
-        tracing::debug!(%id, "creating an idea's implementation intent");
-        self.feedback_command(
-            Busy::Implementation,
-            move |commands| commands.create_implementation_intent(id, true),
-            move |pane, created, window, cx| {
-                if pane.screen == Screen::Detail(id) {
-                    pane.open_screen(Screen::Detail(created.id), window, cx);
-                }
-            },
-            window,
-            cx,
-        );
-    }
-
-    /// [`IntentsPane::run`] for a feedback command `make` builds: while
-    /// another command is in flight it does nothing (`make` is not called,
-    /// so nothing is sent); without feedback commands the error line says
-    /// so.
-    fn feedback_command(
-        &mut self,
-        key: Busy,
-        make: impl FnOnce(&dyn FeedbackCommands) -> IntentAnswer,
-        done: impl FnOnce(&mut Self, Intent, &mut Window, &mut Context<Self>) + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(busy) = self.busy() {
-            tracing::debug!(?key, ?busy, "an intent command is already in flight");
-            return;
-        }
-        let Some(command) = self
-            .services
-            .connection
-            .read(cx)
-            .feedback_commands()
-            .map(make)
-        else {
-            self.error = Some(NOT_CONNECTED_TEXT.to_owned());
-            cx.notify();
-            return;
-        };
-        self.run(key, command, done, window, cx);
-    }
-
     /// Asks the daemon to mark the intent resolved; nothing while another
     /// command is in flight.
     fn resolve(&mut self, id: IntentId, window: &mut Window, cx: &mut Context<Self>) {
@@ -734,49 +530,6 @@ fn not_done_line(text: &str, paint: &Paint) -> impl IntoElement {
         .child(text)
 }
 
-/// "Copy link": puts the pull request's address on the clipboard, only when
-/// [`shows_pull_request_url`] allows it (the caller checked; the click
-/// checks again).
-fn copy_link_button(url: &str) -> AnyElement {
-    let url = url.to_owned();
-    Button::new(PR_COPY_ID)
-        .icon(IconName::Copy)
-        .ghost()
-        .xsmall()
-        .tooltip(COPY_LINK_LABEL)
-        .on_click(move |_, _, cx| {
-            if shows_pull_request_url(&url) {
-                cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
-            }
-        })
-        .into_any_element()
-}
-
-/// The pull request's address, a label in the link color that opens it in
-/// the browser on the presses a link opens on ([`opens_a_link`]: not a right
-/// click), only when [`shows_pull_request_url`] allows it (the caller
-/// checked; the click checks again).
-fn pull_request_link(url: &str, cx: &Context<IntentsPane>) -> AnyElement {
-    let url = SharedString::from(url.to_owned());
-    div()
-        .id(PR_LINK_ID)
-        .min_w_0()
-        .cursor_pointer()
-        .child(
-            Label::new(url.clone())
-                .id(PR_URL_ID)
-                .text_sm()
-                .underline()
-                .text_color(cx.theme().link),
-        )
-        .on_click(move |event, _, cx| {
-            if opens_a_link(event) && shows_pull_request_url(&url) {
-                cx.open_url(&url);
-            }
-        })
-        .into_any_element()
-}
-
 /// What a confirmation says, with the ids of its parts.
 struct Confirmation {
     title_id: &'static str,
@@ -805,30 +558,6 @@ const RESOLVE_IN_FOLDER_CONFIRMATION: Confirmation = Confirmation {
     ..RESOLVE_CONFIRMATION
 };
 
-/// "Open a pull request?", which says that a public repository shows the
-/// screenshots to anyone (asked every time).
-const OPEN_PR_CONFIRMATION: Confirmation = Confirmation {
-    title_id: OPEN_PR_TITLE_ID,
-    title: PR_TITLE,
-    description_id: OPEN_PR_DESCRIPTION_ID,
-    description: PR_DESCRIPTION,
-    cancel_id: OPEN_PR_CANCEL_ID,
-    confirm_id: OPEN_PR_CONFIRM_ID,
-    confirm: OPEN_PR_CONFIRM_LABEL,
-};
-
-/// "Create an implementation intent?", which says that its agent's pull
-/// request will carry the idea's files (asked every time).
-const IMPLEMENT_CONFIRMATION: Confirmation = Confirmation {
-    title_id: IMPLEMENT_TITLE_ID,
-    title: IMPLEMENT_TITLE,
-    description_id: IMPLEMENT_DESCRIPTION_ID,
-    description: IMPLEMENT_DESCRIPTION,
-    cancel_id: IMPLEMENT_CANCEL_ID,
-    confirm_id: IMPLEMENT_CONFIRM_ID,
-    confirm: IMPLEMENT_CONFIRM_LABEL,
-};
-use crate::link::feedback::FeedbackCommandsOf;
 use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::sign_ins::SignInsOf;

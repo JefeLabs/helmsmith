@@ -91,6 +91,7 @@ use helmsmith_app::views::alerts_watch::AlertsWatch;
 use helmsmith_app::views::center::CenterPanel;
 use helmsmith_app::views::changes::ChangesView;
 use helmsmith_app::views::chat_panel::{chat_agent_in, ChatPanel};
+use helmsmith_app::views::feedback::idea_actions::fill_intents_pane as fill_idea_actions;
 use helmsmith_app::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEvent};
 use helmsmith_app::views::hosts_watch::HostsWatch;
 use helmsmith_app::views::intents::tool_card::fill_tool_card_slot;
@@ -340,6 +341,8 @@ pub fn register_all(
     fill_monitors_tool_view(services);
     // The Record panel's parts: the repositories' clone.
     fill_record_clone(services);
+    // The Intents pane's parts: Feedback's idea actions.
+    fill_idea_actions(services);
     fill_tool_card_slot(registry, services);
     register_watches(registry, services, operations_watch, parts.notifier.clone());
     let feedback = feedback_options(&parts.given);

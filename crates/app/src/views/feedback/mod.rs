@@ -28,6 +28,7 @@
 mod annotator;
 mod card;
 mod hold;
+pub mod idea_actions;
 mod submit;
 
 pub use annotator::{

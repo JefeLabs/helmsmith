@@ -26,11 +26,14 @@ use helmsmith_app::model::Action;
 use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::shell_state::DEFAULT_COMMAND_TIMEOUT;
+use helmsmith_app::views::feedback::idea_actions::{
+    IMPLEMENT_CANCEL_ID, IMPLEMENT_CONFIRM_ID, IMPLEMENT_DESCRIPTION_ID, IMPLEMENT_ID,
+    IMPLEMENT_TITLE_ID, OPEN_PR_CANCEL_ID, OPEN_PR_CONFIRM_ID, OPEN_PR_DESCRIPTION_ID, OPEN_PR_ID,
+    OPEN_PR_TITLE_ID, PR_COPY_ID, PR_URL_ID,
+};
 use helmsmith_app::views::intents::{
-    intent_card_id, Busy, IntentsPane, Screen, DETAIL_BACK_ID, IMPLEMENT_CANCEL_ID,
-    IMPLEMENT_CONFIRM_ID, IMPLEMENT_DESCRIPTION_ID, IMPLEMENT_ID, IMPLEMENT_TITLE_ID,
-    INTENT_ERROR_ID, NOT_DONE_ID, OPEN_CHAT_ID, OPEN_PR_CANCEL_ID, OPEN_PR_CONFIRM_ID,
-    OPEN_PR_DESCRIPTION_ID, OPEN_PR_ID, OPEN_PR_TITLE_ID, PR_COPY_ID, PR_URL_ID, RESOLVE_ID,
+    intent_card_id, Busy, IntentsPane, Screen, DETAIL_BACK_ID, INTENT_ERROR_ID, NOT_DONE_ID,
+    OPEN_CHAT_ID, RESOLVE_ID,
 };
 use helmsmith_app::views::rail::RailEntry;
 use helmsmith_desktop_app::ShellOptions;

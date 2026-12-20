@@ -364,7 +364,7 @@ const READS_OUTSIDE_REGIONS: &[(&str, &str, usize, &str)] = &[
         "the repository menu",
     ),
     (
-        "views/intents/actions.rs",
+        "views/feedback/idea_actions.rs",
         "cx.theme().link",
         1,
         "the pull request's link, in the toolkit's link color, which follows the Accent",

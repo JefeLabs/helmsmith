@@ -2,8 +2,8 @@
 //! them: every feature state's accessor and every command accessor
 //! resolves, on the connection and on the test facade, and the isolation
 //! push, the record selection, the record fields' choices, the tool views'
-//! parts, the Record panel's parts, the agents' views' reads and a pull
-//! request form's reads are provided; a closed shell lets go
+//! parts, the Record panel's parts, the Intents pane's parts, the agents'
+//! views' reads and a pull request form's reads are provided; a closed shell lets go
 //! of the states the parts store and the shell's tabs hold, and of the
 //! views' parts.
 //!
@@ -44,6 +44,7 @@ use helmsmith_app::shell_state::agents::AgentViewReads;
 use helmsmith_app::shell_state::domains::RecordSelection;
 use helmsmith_app::shell_state::PushIsolation;
 use helmsmith_app::views::input_form::RecordChoices;
+use helmsmith_app::views::intents::parts::IntentsPaneParts;
 use helmsmith_app::views::pull_request_form::PullRequestReads;
 use helmsmith_app::views::record_pane::parts::RecordPaneParts;
 use helmsmith_app::views::tool_view::parts::ToolViewParts;
@@ -154,6 +155,10 @@ fn every_state_the_shell_is_made_with_is_provided(cx: &mut TestAppContext) {
         "the Record panel's parts are provided"
     );
     assert!(
+        services.part::<Rc<IntentsPaneParts>>().is_some(),
+        "the Intents pane's parts are provided"
+    );
+    assert!(
         services.part::<AgentViewReads>().is_some(),
         "the agents' views' reads are provided"
     );
@@ -213,17 +218,21 @@ fn a_closed_shell_lets_go_of_its_parts_and_its_tabs(cx: &mut TestAppContext) {
             services.plugins().downgrade(),
         )
     });
-    let (tool_view_parts, record_pane_parts) = shell.read_with(cx, |shell, _| {
-        let services = shell.services();
-        (
-            services
-                .part::<Rc<ToolViewParts>>()
-                .map(|parts| Rc::downgrade(&parts)),
-            services
-                .part::<Rc<RecordPaneParts>>()
-                .map(|parts| Rc::downgrade(&parts)),
-        )
-    });
+    let (tool_view_parts, record_pane_parts, intents_pane_parts) =
+        shell.read_with(cx, |shell, _| {
+            let services = shell.services();
+            (
+                services
+                    .part::<Rc<ToolViewParts>>()
+                    .map(|parts| Rc::downgrade(&parts)),
+                services
+                    .part::<Rc<RecordPaneParts>>()
+                    .map(|parts| Rc::downgrade(&parts)),
+                services
+                    .part::<Rc<IntentsPaneParts>>()
+                    .map(|parts| Rc::downgrade(&parts)),
+            )
+        });
     drop(shell);
 
     cx.update_window(window.into(), |_, window, _| window.remove_window())
@@ -243,5 +252,9 @@ fn a_closed_shell_lets_go_of_its_parts_and_its_tabs(cx: &mut TestAppContext) {
     assert!(
         record_pane_parts.is_some_and(|parts| parts.upgrade().is_none()),
         "the Record panel's parts are kept"
+    );
+    assert!(
+        intents_pane_parts.is_some_and(|parts| parts.upgrade().is_none()),
+        "the Intents pane's parts are kept"
     );
 }

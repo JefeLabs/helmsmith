@@ -19,6 +19,7 @@ use crate::link::intents::IntentCommandsOf;
 use crate::model::{Action, ShellModel};
 use crate::registry::{ActionTaker, EventSubscriber, ViewWatch};
 use crate::shell::Shell;
+use crate::views::intents::parts::IntentsPaneParts;
 use crate::workspace_vm::isolation_push;
 
 use super::agents::WorkspaceAgentsState;
@@ -260,12 +261,14 @@ pub fn action_taker(state: &Entity<IntentsState>) -> ActionTaker {
 }
 
 /// Makes the intents' state of a shell's state, seeds it from the model and
-/// provides it.
+/// provides it, with what other features add to the Intents pane
+/// ([`IntentsPaneParts`]).
 pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
     let intents = cx.new(|_| IntentsState::new());
     intents.update(cx, |intents, _| intents.seed_from_model(parts.model()));
     parts.parts().provide(intents);
     parts.parts().provide(push_isolation(parts, cx));
+    parts.parts().provide(Rc::new(IntentsPaneParts::default()));
 }
 
 /// The push of the isolation a Workspace's list keeps: the runtime's agent

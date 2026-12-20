@@ -31,17 +31,15 @@ mod actions;
 mod create;
 mod detail;
 mod list;
+pub mod parts;
 mod repos;
 mod sections;
 pub mod tool_card;
 
 pub use actions::{
-    IMPLEMENT_CANCEL_ID, IMPLEMENT_CONFIRM_ID, IMPLEMENT_DESCRIPTION_ID, IMPLEMENT_ID,
-    IMPLEMENT_TITLE_ID, NOT_DONE_ID, OPEN_CHAT_ID, OPEN_PR_CANCEL_ID, OPEN_PR_CONFIRM_ID,
-    OPEN_PR_DESCRIPTION_ID, OPEN_PR_ID, OPEN_PR_TITLE_ID, PR_COPY_ID, PR_URL_ID, QUEUED_REASON_ID,
-    RESOLVE_CANCEL_ID, RESOLVE_CONFIRM_ID, RESOLVE_DESCRIPTION, RESOLVE_DESCRIPTION_ID, RESOLVE_ID,
-    RESOLVE_IN_FOLDER_DESCRIPTION, RESOLVE_TITLE_ID, SEND_ID, START_ERROR_ID,
-    START_ERROR_SECRETS_ID,
+    NOT_DONE_ID, OPEN_CHAT_ID, QUEUED_REASON_ID, RESOLVE_CANCEL_ID, RESOLVE_CONFIRM_ID,
+    RESOLVE_DESCRIPTION, RESOLVE_DESCRIPTION_ID, RESOLVE_ID, RESOLVE_IN_FOLDER_DESCRIPTION,
+    RESOLVE_TITLE_ID, SEND_ID, START_ERROR_ID, START_ERROR_SECRETS_ID,
 };
 pub use create::{
     create_repo_item_id, kind_row_id, ChooseBug, ChooseEnhancement, ChooseMaintenance,
@@ -80,7 +78,6 @@ use helmsmith_protocol::ids::{IntentId, ItemId, QuestionId, RepoId};
 use helmsmith_protocol::intent::{AnswerInput, Intent, IntentKind, ReviewAction};
 use helmsmith_theme::native::NativeTheme;
 
-use crate::feedback::state::SUBMIT_TIMEOUT;
 use crate::intent_vm::{
     header_editable, idea_action_error_text, intent_error_text, IntentFilterChoice, SectionKind,
 };
@@ -98,6 +95,7 @@ use crate::views::command_slot::{CommandOutcome, CommandSlot};
 use crate::views::rail::RailEntry;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::sign_ins::SignInHoldReason;
+use parts::{IntentsPaneHost, IntentsPanePart, IntentsPaneParts};
 
 /// Key context of the pane, for its key bindings.
 pub const KEY_CONTEXT: &str = "IntentsPane";
@@ -243,6 +241,9 @@ pub struct IntentsPane {
     /// The programs held for their sign-in as the pane last drew them: it
     /// wakes on a change of the sign-ins only when these change.
     sign_in_holds: Vec<(AgentProgram, SignInHoldReason)>,
+    /// What other features add to the pane ([`parts::IntentsPaneParts`]),
+    /// in the order they were added.
+    parts: Vec<Box<dyn IntentsPanePart>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -253,6 +254,11 @@ impl IntentsPane {
         let text_box = create::new_text_box(window, cx);
         let title_input = detail::new_title_input(window, cx);
         let item_input = sections::new_item_input(window, cx);
+        let host = IntentsPaneHost::new(cx.weak_entity());
+        let parts = services
+            .expect_part::<Rc<IntentsPaneParts>>()
+            .map(|parts| parts.make(&services, &host, cx))
+            .unwrap_or_default();
         let subscriptions = vec![
             cx.observe_in(&services.intents(), window, |this, _, window, cx| {
                 this.on_intents_changed(window, cx);
@@ -347,6 +353,7 @@ impl IntentsPane {
             pressed_review: None,
             _age_refresh: refresh_ages(cx),
             sign_in_holds: held_now,
+            parts,
             _subscriptions: subscriptions,
         }
     }
@@ -395,11 +402,25 @@ impl IntentsPane {
         cx.notify();
     }
 
+    /// Sends one command, waiting for its answer at most the shell's command
+    /// timeout: [`Self::run_waiting`].
+    pub fn run(
+        &mut self,
+        key: Busy,
+        command: IntentAnswer,
+        done: impl FnOnce(&mut Self, Intent, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let timeout = self.services.connection.read(cx).command_timeout();
+        self.run_waiting(key, timeout, command, done, window, cx);
+    }
+
     /// Sends one command. Does nothing while another is in flight: `command`
     /// is dropped unpolled, so it is never sent. Clears the error line, marks
-    /// `key` busy and waits for the answer at most the shell's command
-    /// timeout (an idea action, which may push and run `gh` for minutes, as
-    /// long as a submission: [`SUBMIT_TIMEOUT`]); then clears busy and
+    /// `key` busy and waits for the answer at most `timeout` (a part's
+    /// command may wait longer than the shell's command timeout, as the
+    /// idea actions do); then clears busy and
     /// either calls `done` with the answer or sets the error line
     /// (`intent_error_text`, the daemon's own sentence for an idea action's
     /// `invalid_state`, or "The daemon did not
@@ -407,9 +428,10 @@ impl IntentsPane {
     /// was sent from. Opening another screen meanwhile does not give the
     /// command up. The model learns of the answer from the link, not from
     /// here.
-    pub fn run(
+    pub fn run_waiting(
         &mut self,
         key: Busy,
+        timeout: Duration,
         command: IntentAnswer,
         done: impl FnOnce(&mut Self, Intent, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
@@ -422,10 +444,6 @@ impl IntentsPane {
         tracing::debug!(?key, "sending an intent command");
         self.error = None;
         self.send_refusal = None;
-        let timeout = match key {
-            Busy::PullRequest | Busy::Implementation => SUBMIT_TIMEOUT,
-            _ => self.services.connection.read(cx).command_timeout(),
-        };
         let sent_from = Some(self.screen);
         self.command_slot.spawn_in(
             |this| &mut this.command_slot,
