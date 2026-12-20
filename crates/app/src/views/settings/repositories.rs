@@ -703,7 +703,7 @@ impl RepositoriesSection {
             .child(
                 Label::new(ADDRESS_LABEL)
                     .text_xs()
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
             .child(
                 Input::new(&self.address_input)
@@ -716,7 +716,7 @@ impl RepositoriesSection {
                 Label::new(ADDRESS_HELP)
                     .id(ADDRESS_HELP_ID)
                     .text_xs()
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
     }
 
@@ -732,7 +732,7 @@ impl RepositoriesSection {
             return Label::new(NO_REPOS_TEXT)
                 .id(REPOS_EMPTY_ID)
                 .text_xs()
-                .text_color(paint.muted_foreground)
+                .text_color(paint.muted_foreground())
                 .into_any_element();
         }
         let sets_on = new_agents_get_a_set(self.reads.defaults.get(cx));
@@ -794,7 +794,7 @@ impl RepositoriesSection {
                 Label::new(path_label.clone())
                     .id(REPO_PATH_LABEL_ID)
                     .text_xs()
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
             .child(
                 Input::new(&self.path_input)
@@ -814,7 +814,7 @@ impl RepositoriesSection {
                         .test_support()
                         .aria_label(text.clone())
                         .text_xs()
-                        .text_color(paint.destructive)
+                        .text_color(paint.destructive())
                         .child(text),
                 )
             })
@@ -867,7 +867,7 @@ impl Render for RepositoriesSection {
                         .test_support()
                         .aria_label(text.clone())
                         .text_xs()
-                        .text_color(paint.destructive)
+                        .text_color(paint.destructive())
                         .child(text),
                 )
             })
@@ -885,7 +885,7 @@ fn detail_label(text: String, id: ElementId, paint: &Paint) -> impl IntoElement 
     Label::new(text)
         .id(id)
         .text_xs()
-        .text_color(paint.muted_foreground)
+        .text_color(paint.muted_foreground())
         .truncate()
 }
 
@@ -908,7 +908,7 @@ fn meta_copy_line(id: RepoId, paint: &Paint) -> impl IntoElement {
         .min_w_0()
         .whitespace_normal()
         .text_xs()
-        .text_color(paint.muted_foreground)
+        .text_color(paint.muted_foreground())
 }
 
 /// A repository's row; META's draws its tag, and the line under it while new agents get
@@ -941,13 +941,13 @@ fn repo_row(
             Label::new(row.name)
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(paint.foreground)
+                .text_color(paint.foreground())
                 .truncate(),
         )
         .child(
             Label::new(row.path)
                 .text_xs()
-                .text_color(paint.muted_foreground)
+                .text_color(paint.muted_foreground())
                 .truncate(),
         )
         .child(detail_label(
@@ -1003,7 +1003,7 @@ fn repo_row(
                     .test_support()
                     .aria_label(text.clone())
                     .text_xs()
-                    .text_color(paint.destructive)
+                    .text_color(paint.destructive())
                     .child(text),
             )
         })

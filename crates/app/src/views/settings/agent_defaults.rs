@@ -115,7 +115,7 @@ impl Render for AgentDefaultsSection {
                     .id(QUEUE_LIMIT_LABEL_ID)
                     .text_xs()
                     .font_weight(gpui_kit::FontWeight::MEDIUM)
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
             .child(
                 div().child(crate::views::overlay::dropdown_menu(
@@ -140,7 +140,7 @@ impl Render for AgentDefaultsSection {
                 })
                 .id(QUEUE_LIMIT_HELP_ID)
                 .text_xs()
-                .text_color(paint.muted_foreground),
+                .text_color(paint.muted_foreground()),
             )
             .child(self.groups.caps.clone())
             .child(self.groups.isolation.clone())

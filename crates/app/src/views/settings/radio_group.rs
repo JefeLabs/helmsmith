@@ -64,7 +64,32 @@ pub struct Paint {
 }
 
 impl Paint {
-    pub(super) fn new(native: Option<&NativeTheme>, cx: &App) -> Self {
+    /// The text colour.
+    pub fn foreground(&self) -> Hsla {
+        self.foreground
+    }
+
+    /// The quieter text colour, for captions and help.
+    pub fn muted_foreground(&self) -> Hsla {
+        self.muted_foreground
+    }
+
+    /// The colour of a failure.
+    pub fn destructive(&self) -> Hsla {
+        self.destructive
+    }
+
+    /// The colour of a border.
+    pub fn border(&self) -> Hsla {
+        self.border
+    }
+
+    /// The corners' radius.
+    pub fn radius(&self) -> Pixels {
+        self.radius
+    }
+
+    pub fn new(native: Option<&NativeTheme>, cx: &App) -> Self {
         let (surface, foreground) = region_paint(native, Region::Settings, cx);
         let token = |name: &str| region_token_paint(native, Region::Settings, name, cx);
         Self {

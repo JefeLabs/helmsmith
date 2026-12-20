@@ -957,9 +957,9 @@ impl SecretsSection {
             )
             .when_some(self.secrets_check_error.clone(), |this, text| {
                 let color = if text == CHECK_GOES_ON_TEXT {
-                    paint.muted_foreground
+                    paint.muted_foreground()
                 } else {
-                    paint.destructive
+                    paint.destructive()
                 };
                 this.child(status_line(SECRETS_CHECK_ERROR_ID.into(), text, color))
             })
@@ -989,11 +989,11 @@ impl SecretsSection {
                     v_flex()
                         .w_full()
                         .gap_1()
-                        .child(line(SECRETS_FILE_ID, file_line, paint.destructive))
+                        .child(line(SECRETS_FILE_ID, file_line, paint.destructive()))
                         .child(line(
                             SECRETS_FILE_NOTE_ID,
                             FILE_STOPS_AGENTS,
-                            paint.muted_foreground,
+                            paint.muted_foreground(),
                         )),
                 )
             })
@@ -1013,14 +1013,18 @@ impl SecretsSection {
                             .child(line(
                                 AGENT_ENV_HELP_ID,
                                 AGENT_ENV_HELP,
-                                paint.muted_foreground,
+                                paint.muted_foreground(),
                             ))
                             .child(line(
                                 AGENT_ENV_INHERITED_ID,
                                 INHERITED_NOT_MASKED,
-                                paint.muted_foreground,
+                                paint.muted_foreground(),
                             ))
-                            .child(line(AGENT_ENV_NO_WALL_ID, NO_WALL, paint.muted_foreground)),
+                            .child(line(
+                                AGENT_ENV_NO_WALL_ID,
+                                NO_WALL,
+                                paint.muted_foreground(),
+                            )),
                     )
                     .children(
                         vm.variables
@@ -1028,13 +1032,11 @@ impl SecretsSection {
                             .map(|row| rows.row(row, paint, tones, cx)),
                     )
                     .when_some(vm.variables_empty_text, |this, text| {
-                        this.child(line(AGENT_ENV_EMPTY_ID, text, paint.muted_foreground))
+                        this.child(line(AGENT_ENV_EMPTY_ID, text, paint.muted_foreground()))
                     })
-                    .children(
-                        vm.sign_in_lines.into_iter().enumerate().map(|(ix, text)| {
-                            line(sign_in_line_id(ix), text, paint.muted_foreground)
-                        }),
-                    )
+                    .children(vm.sign_in_lines.into_iter().enumerate().map(|(ix, text)| {
+                        line(sign_in_line_id(ix), text, paint.muted_foreground())
+                    }))
                     .child(
                         div().child(
                             Button::new(ADD_VARIABLE_ID)
@@ -1078,11 +1080,9 @@ impl SecretsSection {
                         .w_full()
                         .gap_0p5()
                         .child(caption(PROVIDERS_CAPTION, paint))
-                        .children(
-                            vm.providers.into_iter().enumerate().map(|(ix, text)| {
-                                line(provider_line_id(ix), text, paint.foreground)
-                            }),
-                        ),
+                        .children(vm.providers.into_iter().enumerate().map(|(ix, text)| {
+                            line(provider_line_id(ix), text, paint.foreground())
+                        })),
                 )
             })
             .children(
@@ -1094,11 +1094,11 @@ impl SecretsSection {
                 this.child(line(
                     NO_PLUGIN_SECRETS_ID,
                     NO_PLUGIN_SECRETS_TEXT,
-                    paint.muted_foreground,
+                    paint.muted_foreground(),
                 ))
             })
             .when_some(vm.unused_line, |this, text| {
-                this.child(line(UNUSED_LINE_ID, text, paint.muted_foreground))
+                this.child(line(UNUSED_LINE_ID, text, paint.muted_foreground()))
             })
     }
 
@@ -1160,7 +1160,7 @@ impl SecretsSection {
                 this.child(status_line(
                     SECRET_NAME_PROBLEM_ID.into(),
                     text,
-                    paint.destructive,
+                    paint.destructive(),
                 ))
             })
             .child(caption(POINTS_TO_LABEL, paint))
@@ -1178,20 +1178,20 @@ impl SecretsSection {
             .child(line(
                 SECRET_FORM_NOTE_ID,
                 COMMAND_BY_HAND_NOTE,
-                paint.muted_foreground,
+                paint.muted_foreground(),
             ))
             .when(remote, |this| {
                 this.child(line(
                     SECRET_REMOTE_NOTE_ID,
                     REMOTE_VARIABLE_NOTE,
-                    paint.muted_foreground,
+                    paint.muted_foreground(),
                 ))
             })
             .child(
                 div()
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(paint.muted_foreground)
+                    .text_color(paint.muted_foreground())
                     .child(field_name.clone()),
             )
             .child(
@@ -1204,13 +1204,13 @@ impl SecretsSection {
             .child(line(
                 SECRET_FIELD_NOTE_ID,
                 FIELD_NOTE,
-                paint.muted_foreground,
+                paint.muted_foreground(),
             ))
             .when_some(problem, |this, text| {
                 this.child(status_line(
                     SECRET_FIELD_PROBLEM_ID.into(),
                     text.to_owned(),
-                    paint.destructive,
+                    paint.destructive(),
                 ))
             })
             .child(
@@ -1245,7 +1245,7 @@ impl SecretsSection {
                 this.child(status_line(
                     SECRET_FORM_ERROR_ID.into(),
                     text,
-                    paint.destructive,
+                    paint.destructive(),
                 ))
             })
     }
@@ -1269,7 +1269,7 @@ impl Render for SecretsSection {
                 } else {
                     NOT_CONNECTED_TEXT
                 },
-                paint.muted_foreground,
+                paint.muted_foreground(),
             )
             .into_any_element(),
         };
@@ -1279,7 +1279,7 @@ impl Render for SecretsSection {
             .child(line(
                 SECRETS_INTRO_ID,
                 SECRETS_INTRO,
-                paint.muted_foreground,
+                paint.muted_foreground(),
             ))
             .child(self.check_now(busy.as_ref(), connected, &paint, cx))
             .child(body)
@@ -1340,7 +1340,7 @@ impl Rows<'_> {
                 div()
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(paint.muted_foreground)
+                    .text_color(paint.muted_foreground())
                     .child(group.name),
             )
             .children(
@@ -1395,34 +1395,34 @@ impl Rows<'_> {
                             .min_w_0()
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(paint.foreground),
+                            .text_color(paint.foreground()),
                     )
                     .when_some(row.key.clone(), |this, key| {
                         this.child(
                             Label::new(key)
                                 .flex_none()
                                 .text_xs()
-                                .text_color(paint.muted_foreground),
+                                .text_color(paint.muted_foreground()),
                         )
                     }),
             )
             .child(line(
                 secret_origin_id(target),
                 row.origin.clone(),
-                paint.muted_foreground,
+                paint.muted_foreground(),
             ))
             .child(
                 h_flex()
                     .gap_1p5()
                     .items_center()
                     .child(mark(secret_state_mark_id(target), tones.of(row.tone)))
-                    .child(line(secret_state_id(target), row.state, paint.foreground)),
+                    .child(line(secret_state_id(target), row.state, paint.foreground())),
             )
             .when_some(row.message.clone(), |this, message| {
                 this.child(line(
                     secret_message_id(target),
                     message,
-                    paint.muted_foreground,
+                    paint.muted_foreground(),
                 ))
             })
             .when_some(row.warning.clone(), |this, warning| {
@@ -1445,7 +1445,7 @@ impl Rows<'_> {
                     this.child(line(
                         secret_git_line_id(plugin_id, key),
                         text,
-                        paint.muted_foreground,
+                        paint.muted_foreground(),
                     ))
                 },
             )
@@ -1498,7 +1498,7 @@ impl Rows<'_> {
                 this.child(status_line(
                     secret_row_error_id(target),
                     text,
-                    paint.destructive,
+                    paint.destructive(),
                 ))
             })
             .when_some(form, |this, form| {
@@ -1545,30 +1545,30 @@ fn container_git_group(git: ContainerGitVm, paint: &Paint, tones: &Tones) -> imp
                 .id(CONTAINER_GIT_CAPTION_ID)
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(paint.muted_foreground),
+                .text_color(paint.muted_foreground()),
         )
         .child(line(
             CONTAINER_GIT_HELP_ID,
             CONTAINER_GIT_HELP,
-            paint.muted_foreground,
+            paint.muted_foreground(),
         ))
         .child(line(
             CONTAINER_GIT_ORIGIN_ID,
             git.origin,
-            paint.muted_foreground,
+            paint.muted_foreground(),
         ))
         .child(
             h_flex()
                 .gap_1p5()
                 .items_center()
                 .child(mark(CONTAINER_GIT_STATE_MARK_ID.into(), tones.of(git.tone)))
-                .child(line(CONTAINER_GIT_STATE_ID, git.state, paint.foreground)),
+                .child(line(CONTAINER_GIT_STATE_ID, git.state, paint.foreground())),
         )
         .when_some(git.message, |this, message| {
             this.child(line(
                 CONTAINER_GIT_MESSAGE_ID,
                 message,
-                paint.muted_foreground,
+                paint.muted_foreground(),
             ))
         })
         .when_some(git.warning, |this, warning| {

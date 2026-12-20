@@ -779,7 +779,7 @@ impl AgentProgramsGroup {
                             Label::new(note.clone())
                                 .id(program_part_id(program, ProgramPart::InstallNote))
                                 .text_xs()
-                                .text_color(paint.muted_foreground),
+                                .text_color(paint.muted_foreground()),
                         )
                         .into_any_element(),
                 )
@@ -810,7 +810,7 @@ impl AgentProgramsGroup {
         let current = defaults.map(|defaults| defaults.program);
         let label = current.map_or(UNAVAILABLE_LABEL, AgentProgram::name);
         let choices = program_choices(status, place);
-        let muted = paint.muted_foreground;
+        let muted = paint.muted_foreground();
         let group = cx.entity().downgrade();
         let disabled = busy.is_some() || current.is_none() || status.is_none();
         v_flex()
@@ -829,7 +829,7 @@ impl AgentProgramsGroup {
                 Label::new(PROGRAM_HELP)
                     .id(PROGRAM_HELP_ID)
                     .text_xs()
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
     }
 
@@ -858,7 +858,7 @@ impl AgentProgramsGroup {
                     .id(AGENT_PROGRAMS_ID)
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
             .children(blocks)
             .child(git_line(&git_settings_line(&status.git), marks))
@@ -905,7 +905,7 @@ impl AgentProgramsGroup {
             Label::new(text.clone())
                 .id(program_part_id(program, ProgramPart::AgyLine(n)))
                 .text_xs()
-                .text_color(paint.muted_foreground)
+                .text_color(paint.muted_foreground())
         });
         let model = vm
             .model
@@ -915,7 +915,7 @@ impl AgentProgramsGroup {
             Label::new(note)
                 .id(program_part_id(program, ProgramPart::ModelNote))
                 .text_xs()
-                .text_color(paint.muted_foreground)
+                .text_color(paint.muted_foreground())
         });
         let effort = vm
             .effort
@@ -931,7 +931,7 @@ impl AgentProgramsGroup {
                 Label::new(vm.name.clone())
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(paint.foreground),
+                    .text_color(paint.foreground()),
             )
             .children(status)
             .children(self.install_offer(vm, paint, cx))
@@ -1053,7 +1053,7 @@ impl Render for AgentProgramsGroup {
                     Label::new(AGY_DEFAULT_NOTE)
                         .id(AGY_DEFAULT_NOTE_ID)
                         .text_xs()
-                        .text_color(marks.paint.muted_foreground),
+                        .text_color(marks.paint.muted_foreground()),
                 )
             })
             .when_some(status, |this, status| {
@@ -1074,7 +1074,7 @@ fn caption(text: &'static str, paint: &Paint) -> impl IntoElement {
     Label::new(text)
         .text_xs()
         .font_weight(FontWeight::MEDIUM)
-        .text_color(paint.muted_foreground)
+        .text_color(paint.muted_foreground())
 }
 
 /// The warning mark before a line.
@@ -1092,7 +1092,7 @@ fn line(id: ElementId, text: String, warning: bool, marks: &Marks) -> AnyElement
     let label = Label::new(text)
         .id(id)
         .text_xs()
-        .text_color(marks.paint.foreground);
+        .text_color(marks.paint.foreground());
     if !warning {
         return label.into_any_element();
     }
@@ -1121,9 +1121,9 @@ fn command_line(id: impl Into<ElementId>, line: &ProgramsLine, paint: &Paint) ->
         .aria_label(line.text.clone())
         .text_xs()
         .text_color(if line.failed {
-            paint.destructive
+            paint.destructive()
         } else {
-            paint.foreground
+            paint.foreground()
         })
         .child(line.text.clone())
         .into_any_element()
@@ -1144,7 +1144,7 @@ fn by_hand_link(id: ElementId, text: &str, url: &str, paint: &Paint) -> AnyEleme
         .text_xs()
         .underline()
         .cursor_pointer()
-        .text_color(paint.foreground)
+        .text_color(paint.foreground())
         .child(text.to_owned())
         .on_click(move |event, _, cx| {
             if opens_a_link(event) && body_link_opens(&url) {

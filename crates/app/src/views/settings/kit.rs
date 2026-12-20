@@ -52,7 +52,7 @@ pub struct DefaultsControl {
 impl DefaultsControl {
     /// The control `name` (as the log says it), whose failure shows in the
     /// line `error_id`.
-    pub(super) fn new(name: impl Into<SharedString>, error_id: impl Into<ElementId>) -> Self {
+    pub fn new(name: impl Into<SharedString>, error_id: impl Into<ElementId>) -> Self {
         Self {
             name: name.into(),
             error_id: error_id.into(),
@@ -62,7 +62,7 @@ impl DefaultsControl {
 
     /// The Isolation radio, whose failure shows in the line `error_id`: a
     /// change sent from it tells the app root an isolation was chosen here.
-    pub(super) fn isolation(error_id: impl Into<ElementId>) -> Self {
+    pub fn isolation(error_id: impl Into<ElementId>) -> Self {
         Self {
             tells_isolation: true,
             ..Self::new("Isolation", error_id)

@@ -396,9 +396,9 @@ impl OperationCapsGroup {
     /// The line in the caps' place, with `Try again` when `retry`.
     fn note(&self, text: String, retry: bool, paint: &Paint, cx: &mut Context<Self>) -> AnyElement {
         let color = if retry {
-            paint.destructive
+            paint.destructive()
         } else {
-            paint.muted_foreground
+            paint.muted_foreground()
         };
         let button = retry.then(|| {
             Button::new(CAPS_TRY_AGAIN_ID)
@@ -444,7 +444,7 @@ impl Render for OperationCapsGroup {
             Label::new(text)
                 .id(CAPS_ERROR_ID)
                 .text_xs()
-                .text_color(paint.destructive)
+                .text_color(paint.destructive())
         });
         let group = cx.entity().downgrade();
         let controls = [Cap::Record, Cap::Run]
@@ -460,7 +460,7 @@ impl Render for OperationCapsGroup {
                 Label::new(ceiling_text(&runtime))
                     .id(CAPS_CEILING_ID)
                     .text_xs()
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
             .children(error)
             .children(note)
@@ -488,7 +488,7 @@ fn cap_control(
             Label::new(cap.label())
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(paint.muted_foreground),
+                .text_color(paint.muted_foreground()),
         )
         .child(
             div().child(crate::views::overlay::dropdown_menu(
@@ -506,7 +506,7 @@ fn cap_control(
             Label::new(help)
                 .id(help_id)
                 .text_xs()
-                .text_color(paint.muted_foreground),
+                .text_color(paint.muted_foreground()),
         )
 }
 

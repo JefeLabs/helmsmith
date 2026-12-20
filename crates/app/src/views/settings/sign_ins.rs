@@ -447,7 +447,7 @@ impl Render for SignInsSection {
                             .id(SIGN_INS_CHECK_EVERY_ID)
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(paint.muted_foreground),
+                            .text_color(paint.muted_foreground()),
                     )
                     .child(
                         div().child(dropdown_menu(
@@ -486,9 +486,9 @@ impl Render for SignInsSection {
                     )
                     .when_some(self.error.clone(), |this, line| {
                         let color = if line.goes_on() {
-                            paint.muted_foreground
+                            paint.muted_foreground()
                         } else {
-                            paint.destructive
+                            paint.destructive()
                         };
                         let text = line.text().to_owned();
                         this.child(
@@ -515,7 +515,7 @@ fn line(
     Label::new(text)
         .id(id)
         .text_xs()
-        .text_color(paint.muted_foreground)
+        .text_color(paint.muted_foreground())
 }
 
 /// The Check every menu: each choice of the daemon, then Only when asked.

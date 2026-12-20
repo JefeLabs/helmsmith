@@ -643,11 +643,11 @@ impl AssignForm {
                     .children(
                         vm.choice_help
                             .iter()
-                            .map(|text| text_line(text.clone(), paint.muted_foreground)),
+                            .map(|text| text_line(text.clone(), paint.muted_foreground())),
                     ),
             )
             .when(vm.agy_faq, |this| {
-                this.child(line(ASSIGN_FAQ_ID, AGY_FAQ_TEXT, paint.muted_foreground))
+                this.child(line(ASSIGN_FAQ_ID, AGY_FAQ_TEXT, paint.muted_foreground()))
             })
             .into_any_element()
     }
@@ -674,7 +674,7 @@ impl AssignForm {
                 this.child(line(
                     ASSIGN_REMOTE_NOTE_ID,
                     REMOTE_VARIABLE_NOTE,
-                    paint.muted_foreground,
+                    paint.muted_foreground(),
                 ))
             })
             .child(caption(POINTS_TO_LABEL, paint))
@@ -693,7 +693,7 @@ impl AssignForm {
                 div()
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(paint.muted_foreground)
+                    .text_color(paint.muted_foreground())
                     .child(field_name.clone()),
             )
             .child(
@@ -706,13 +706,13 @@ impl AssignForm {
             .child(line(
                 ASSIGN_FIELD_NOTE_ID,
                 FIELD_NOTE,
-                paint.muted_foreground,
+                paint.muted_foreground(),
             ))
             .when_some(problem, |this, text| {
                 this.child(status(
                     ASSIGN_FIELD_PROBLEM_ID,
                     text.to_owned(),
-                    paint.destructive,
+                    paint.destructive(),
                 ))
             })
             .into_any_element()
@@ -741,7 +741,7 @@ impl AssignForm {
             .child(line(
                 ASSIGN_LABEL_HELP_ID,
                 label_help,
-                paint.muted_foreground,
+                paint.muted_foreground(),
             ))
             .when(made_on, |this| this.child(self.made_on_field(waits, paint)))
             .into_any_element()
@@ -812,17 +812,17 @@ impl AssignForm {
         let fields = v_flex()
             .w_full()
             .gap_1p5()
-            .child(text_line(vm.first_line.clone(), paint.muted_foreground))
+            .child(text_line(vm.first_line.clone(), paint.muted_foreground()))
             .child(self.how(&vm, waits, paint, cx))
             .when(self.choice == AssignChoice::Pointer, |this| {
                 this.child(self.pointer_fields(waits, paint, cx))
             })
             .child(self.label_fields(vm.label_help.clone(), vm.made_on, waits, paint))
             .when_some(vm.leaving_note.clone(), |this, text| {
-                this.child(line(ASSIGN_LEAVING_ID, text, paint.muted_foreground))
+                this.child(line(ASSIGN_LEAVING_ID, text, paint.muted_foreground()))
             })
             .when_some(vm.removes.clone(), |this, text| {
-                this.child(line(ASSIGN_REMOVES_ID, text, paint.muted_foreground))
+                this.child(line(ASSIGN_REMOVES_ID, text, paint.muted_foreground()))
             })
             .into_any_element();
         Some(FormBody {
@@ -850,7 +850,7 @@ impl AssignForm {
             .children(
                 renew_token_lines()
                     .into_iter()
-                    .map(|text| text_line(text, paint.muted_foreground)),
+                    .map(|text| text_line(text, paint.muted_foreground())),
             )
             .child(self.made_on_field(waits, paint))
             .into_any_element();
@@ -905,15 +905,15 @@ impl Render for AssignForm {
                 Label::new(caption)
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(paint.foreground),
+                    .text_color(paint.foreground()),
             )
             .child(fields)
             .child(self.buttons(waits, cx))
             .when_some(error, |this, error| {
                 let color = if error.goes_on() {
-                    paint.muted_foreground
+                    paint.muted_foreground()
                 } else {
-                    paint.destructive
+                    paint.destructive()
                 };
                 this.child(status(ASSIGN_ERROR_ID, error.text().to_owned(), color))
             })
@@ -921,7 +921,7 @@ impl Render for AssignForm {
                 this.child(status(
                     ASSIGN_HALF_DONE_ID,
                     HALF_DONE_TEXT.to_owned(),
-                    paint.muted_foreground,
+                    paint.muted_foreground(),
                 ))
             })
             .into_any_element()

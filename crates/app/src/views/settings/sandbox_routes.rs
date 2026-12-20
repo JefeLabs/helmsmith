@@ -439,7 +439,7 @@ impl Render for SandboxRoutes {
             Label::new(line)
                 .id(unplaced_line_id(n))
                 .text_xs()
-                .text_color(paint.foreground)
+                .text_color(paint.foreground())
         });
         v_flex()
             .id(SECRETS_LIST_ID)
@@ -485,7 +485,7 @@ impl SandboxRoutes {
                             .flex_none()
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(paint.foreground),
+                            .text_color(paint.foreground()),
                     )
                     .child(
                         Label::new(way.way.clone())
@@ -493,7 +493,7 @@ impl SandboxRoutes {
                             .flex_1()
                             .min_w_0()
                             .text_xs()
-                            .text_color(paint.foreground),
+                            .text_color(paint.foreground()),
                     )
                     .when(way.editable, |this| {
                         this.child(
@@ -514,7 +514,7 @@ impl SandboxRoutes {
                     Label::new(note)
                         .id(secret_note_id(n))
                         .text_xs()
-                        .text_color(paint.muted_foreground),
+                        .text_color(paint.muted_foreground()),
                 )
             })
             .when_some(editor, |this, editor| {
@@ -553,9 +553,9 @@ impl SandboxRoutes {
             .gap_1()
             .mt_1()
             .p_2()
-            .rounded(paint.radius)
+            .rounded(paint.radius())
             .border_1()
-            .border_color(paint.border)
+            .border_color(paint.border())
             .child(caption(WAY_IN_CAPTION, paint))
             .child(radio_group(
                 WAY_GROUP_ID,
@@ -576,7 +576,7 @@ impl SandboxRoutes {
                     Label::new(PLAIN_NOTE)
                         .id(ROUTE_PLAIN_NOTE_ID)
                         .text_xs()
-                        .text_color(paint.muted_foreground),
+                        .text_color(paint.muted_foreground()),
                 )
             })
             .child(
@@ -637,7 +637,7 @@ impl SandboxRoutes {
                 Label::new(HOSTS_HELP)
                     .id(ROUTE_HOSTS_HELP_ID)
                     .text_xs()
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
             .child(caption(HEADER_CAPTION, paint))
             .when(editor.header == HeaderChoice::BasicAuth, |this| {
@@ -645,7 +645,7 @@ impl SandboxRoutes {
                     Label::new(header_label(HeaderChoice::BasicAuth))
                         .id(ROUTE_HEADER_STORED_ID)
                         .text_xs()
-                        .text_color(paint.foreground),
+                        .text_color(paint.foreground()),
                 )
             })
             .child(radio_group(

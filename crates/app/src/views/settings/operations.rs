@@ -317,9 +317,9 @@ impl OperationsSection {
     /// The note in the rows' place, with `Try again` when `retry`.
     fn note(&self, text: String, retry: bool, paint: &Paint, cx: &mut Context<Self>) -> AnyElement {
         let color = if retry {
-            paint.destructive
+            paint.destructive()
         } else {
-            paint.muted_foreground
+            paint.muted_foreground()
         };
         let button = retry.then(|| {
             Button::new(OPERATIONS_TRY_AGAIN_ID)
@@ -384,7 +384,7 @@ impl OperationsSection {
             Label::new(text.clone())
                 .id(operation_failure_id(&row.id))
                 .text_xs()
-                .text_color(paint.destructive)
+                .text_color(paint.destructive())
         });
         v_flex()
             .id(operation_row_id(&row.id))
@@ -396,19 +396,19 @@ impl OperationsSection {
             .child(
                 div()
                     .text_sm()
-                    .text_color(paint.foreground)
+                    .text_color(paint.foreground())
                     .child(row.label),
             )
             .child(
                 div()
                     .text_xs()
-                    .text_color(paint.muted_foreground)
+                    .text_color(paint.muted_foreground())
                     .child(row.detail),
             )
             .child(
                 div()
                     .text_xs()
-                    .text_color(paint.muted_foreground)
+                    .text_color(paint.muted_foreground())
                     .child(row.origin),
             )
             .children(buttons)
@@ -462,7 +462,7 @@ impl Render for OperationsSection {
                 Label::new(intro_text(&runtime))
                     .id(OPERATIONS_LINE_ID)
                     .text_xs()
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
             .child(body)
     }

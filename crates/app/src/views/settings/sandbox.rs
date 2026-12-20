@@ -436,7 +436,7 @@ impl SandboxGroup {
                 .test_support()
                 .aria_label(failure.text.clone())
                 .text_xs()
-                .text_color(paint.destructive)
+                .text_color(paint.destructive())
                 .child(failure.text.clone()),
         )
     }
@@ -473,7 +473,7 @@ impl Render for SandboxGroup {
                         Label::new(DOCKER_NOTE)
                             .id(DOCKER_NOTE_ID)
                             .text_xs()
-                            .text_color(paint.muted_foreground),
+                            .text_color(paint.muted_foreground()),
                     ),
                 }
             })
@@ -489,7 +489,7 @@ impl Render for SandboxGroup {
                 Label::new(SANDBOX_HELP)
                     .id(SANDBOX_HELP_ID)
                     .text_xs()
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
             .child(self.radio(&vm, available, locked, &paint, cx))
             .children(sandbox_error)
@@ -498,7 +498,7 @@ impl Render for SandboxGroup {
                     Label::new(CONTAINER_NOTE)
                         .id(SANDBOX_CONTAINER_NOTE_ID)
                         .text_xs()
-                        .text_color(paint.muted_foreground),
+                        .text_color(paint.muted_foreground()),
                 )
             })
             .children(blocks)
@@ -550,7 +550,7 @@ impl SandboxGroup {
             Label::new(warning.clone())
                 .id(tool_warning_id(kind, n))
                 .text_xs()
-                .text_color(paint.foreground)
+                .text_color(paint.foreground())
         });
         v_flex()
             .w_full()
@@ -575,7 +575,7 @@ impl SandboxGroup {
                             .flex_1()
                             .min_w_0()
                             .text_xs()
-                            .text_color(paint.foreground),
+                            .text_color(paint.foreground()),
                     )
                     .when(line.check, |this| {
                         this.child(
@@ -607,7 +607,7 @@ impl SandboxGroup {
                 Label::new(records_text(kind))
                     .id(tool_records_id(kind))
                     .text_xs()
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
     }
 
@@ -669,7 +669,7 @@ impl SandboxGroup {
                     Label::new(policy_help(vm.policy))
                         .id(BOX_POLICY_HELP_ID)
                         .text_xs()
-                        .text_color(paint.muted_foreground),
+                        .text_color(paint.muted_foreground()),
                 )
             })
             .child(caption(TOOLS_CAPTION, paint))

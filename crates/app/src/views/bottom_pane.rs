@@ -56,7 +56,7 @@ pub struct BottomPane {
 }
 
 impl BottomPane {
-    pub(crate) fn new(make: Option<ToolPaneFactory>) -> Self {
+    pub fn new(make: Option<ToolPaneFactory>) -> Self {
         Self {
             make,
             views: HashMap::new(),
@@ -66,7 +66,7 @@ impl BottomPane {
     /// Drops the views of the tools no longer listed here, as they were:
     /// told by the shell on the plugins' news, before it makes the shown
     /// tool's view.
-    pub(crate) fn prune(&mut self, cx: &App) {
+    pub fn prune(&mut self, cx: &App) {
         let before = self.views.len();
         self.views.retain(|_, (view, _)| (view.shows_its_tool)(cx));
         if self.views.len() < before {
@@ -80,7 +80,7 @@ impl BottomPane {
 
     /// The view of the tool `id`, made the first time it is shown (and
     /// again after it was dropped): what it draws and the focus it takes.
-    pub(crate) fn view(
+    pub fn view(
         &mut self,
         id: &str,
         window: &mut Window,
@@ -102,12 +102,12 @@ impl BottomPane {
     }
 
     /// The view of the tool `id`, if the pane keeps one.
-    pub(crate) fn existing(&self, id: &str) -> Option<AnyView> {
+    pub fn existing(&self, id: &str) -> Option<AnyView> {
         self.views.get(id).map(|(view, _)| view.view.clone())
     }
 
     /// Whether the focus is inside one of its views.
-    pub(crate) fn contains_focus(&self, window: &Window, cx: &App) -> bool {
+    pub fn contains_focus(&self, window: &Window, cx: &App) -> bool {
         self.views
             .values()
             .any(|(view, _)| view.focus.contains_focused(window, cx))

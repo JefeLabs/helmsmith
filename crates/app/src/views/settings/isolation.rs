@@ -402,7 +402,7 @@ impl IsolationGroup {
                 .test_support()
                 .aria_label(failure.text.clone())
                 .text_xs()
-                .text_color(paint.destructive)
+                .text_color(paint.destructive())
                 .child(failure.text.clone()),
         )
     }
@@ -445,7 +445,7 @@ impl Render for IsolationGroup {
                 Label::new(ISOLATION_CAPTION)
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
             .child(self.radio(&vm, available, locked, &paint, cx))
             .children(isolation_error)
@@ -453,7 +453,7 @@ impl Render for IsolationGroup {
                 Label::new(ISOLATION_HELP)
                     .id(ISOLATION_HELP_ID)
                     .text_xs()
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
             .child(self.engine_line(&vm, mark, running, &paint, cx))
             .children(self.program_error(
@@ -476,7 +476,7 @@ impl Render for IsolationGroup {
             .child(
                 Label::new(OWN_IMAGE_HELP)
                     .text_xs()
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
             .child(limit_row(
                 MEMORY_LABEL,
@@ -509,13 +509,13 @@ impl Render for IsolationGroup {
             .child(
                 Label::new(CONTAINER_LIMITS_HELP)
                     .text_xs()
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
             .child(
                 Label::new(DELIVERY_NOTE)
                     .id(DELIVERY_NOTE_ID)
                     .text_xs()
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
     }
 }
@@ -576,7 +576,7 @@ impl IsolationGroup {
                     .flex_1()
                     .min_w_0()
                     .text_xs()
-                    .text_color(paint.foreground),
+                    .text_color(paint.foreground()),
             )
             .when(vm.engine.check, |this| {
                 this.child(
@@ -615,7 +615,7 @@ impl IsolationGroup {
                     .flex_1()
                     .min_w_0()
                     .text_xs()
-                    .text_color(paint.foreground),
+                    .text_color(paint.foreground()),
             )
             .when(row.build, |this| {
                 this.child(
@@ -647,7 +647,7 @@ impl IsolationGroup {
                 Label::new(OWN_IMAGE_LABEL)
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
             .child(
                 h_flex()
@@ -705,7 +705,7 @@ fn limit_row(
                 .flex_1()
                 .min_w_0()
                 .text_sm()
-                .text_color(paint.foreground)
+                .text_color(paint.foreground())
                 .child(caption),
         )
         .child(crate::views::overlay::dropdown_menu(

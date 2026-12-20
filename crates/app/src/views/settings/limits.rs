@@ -197,7 +197,7 @@ impl LimitsSection {
                 .test_support()
                 .aria_label(text.clone())
                 .text_xs()
-                .text_color(paint.destructive)
+                .text_color(paint.destructive())
                 .child(text)
         });
         v_flex()
@@ -278,7 +278,7 @@ impl Render for LimitsSection {
                     .id(LIMITS_CAPTION_ID)
                     .text_xs()
                     .font_weight(gpui_kit::FontWeight::MEDIUM)
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
             .children(LimitField::ALL.map(|field| {
                 let error = coord_ref.error_line(
@@ -295,13 +295,13 @@ impl Render for LimitsSection {
                 })
                 .id(LIMITS_HELP_ID)
                 .text_xs()
-                .text_color(paint.muted_foreground),
+                .text_color(paint.muted_foreground()),
             )
             .child(
                 Label::new(BUDGETS_HELP)
                     .id(BUDGETS_HELP_ID)
                     .text_xs()
-                    .text_color(paint.muted_foreground),
+                    .text_color(paint.muted_foreground()),
             )
             .when_some(now, |this, lines| {
                 this.child(self.now_block(lines, &paint, cx))
@@ -342,7 +342,7 @@ fn limit_row(
                         .flex_1()
                         .min_w_0()
                         .text_sm()
-                        .text_color(paint.foreground)
+                        .text_color(paint.foreground())
                         .child(field.label()),
                 )
                 .child(crate::views::overlay::dropdown_menu(
@@ -365,7 +365,7 @@ fn now_label(line: NowLine, paint: &Paint) -> Label {
     Label::new(line.text)
         .id(ElementId::Name(line.id.into()))
         .text_xs()
-        .text_color(paint.foreground)
+        .text_color(paint.foreground())
 }
 
 fn limit_menu(
