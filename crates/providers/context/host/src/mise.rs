@@ -598,7 +598,8 @@ impl MiseInstaller {
             }))
             .no_proxy()
             // Keep release downloads raw-bytes/identity even when other
-            // workspace crates enable reqwest decompression features.
+            // crates of the Cargo workspace enable reqwest decompression
+            // features.
             .no_gzip()
             .no_zstd()
             .no_brotli()

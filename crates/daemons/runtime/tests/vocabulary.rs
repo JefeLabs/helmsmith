@@ -3,6 +3,18 @@
 
 use std::path::{Path, PathBuf};
 
+/// The daemon's side, by pattern from the repository's folder: `*` stands for
+/// any one folder's name and `**` for any number of folders, so a crate added
+/// under one of them is read without a change here.
+const PATTERNS: [&str; 6] = [
+    "crates/kernel/src",
+    "crates/protocol/src",
+    "crates/contracts/*/src",
+    "crates/features/*/service/src",
+    "crates/providers/**/src",
+    "crates/daemons/runtime/src",
+];
+
 /// Every file under `dir`, at any depth, in a stable order.
 fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -19,23 +31,56 @@ fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every feature service's source folder, found by listing
-/// `crates/features/*/service/src`: a feature added there is read without a
-/// change here.
-fn feature_sources(root: &Path) -> Vec<PathBuf> {
-    let mut folders: Vec<PathBuf> = std::fs::read_dir(root.join("crates/features"))
-        .unwrap_or_else(|e| panic!("the features' folder cannot be read: {e}"))
+/// The folders directly in `dir`, in a stable order.
+fn folders_in(dir: &Path) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()))
         .map(|entry| {
             entry
-                .unwrap_or_else(|e| panic!("a feature's folder cannot be read: {e}"))
+                .unwrap_or_else(|e| panic!("a folder in {} cannot be read: {e}", dir.display()))
                 .path()
-                .join("service/src")
         })
-        .filter(|folder| folder.is_dir())
+        .filter(|path| path.is_dir())
         .collect();
     folders.sort();
-    assert!(!folders.is_empty(), "no feature service was found");
     folders
+}
+
+/// The folders under `dir` that `segments` name, into `out`. A folder that
+/// `**` reaches and the rest matches is not searched further down.
+fn matching(dir: &Path, segments: &[&str], out: &mut Vec<PathBuf>) {
+    match segments.split_first() {
+        None => {
+            if dir.is_dir() {
+                out.push(dir.to_path_buf());
+            }
+        }
+        Some((&"**", rest)) => {
+            let before = out.len();
+            matching(dir, rest, out);
+            if out.len() == before && dir.is_dir() {
+                for folder in folders_in(dir) {
+                    matching(&folder, segments, out);
+                }
+            }
+        }
+        Some((&"*", rest)) => {
+            if dir.is_dir() {
+                for folder in folders_in(dir) {
+                    matching(&folder, rest, out);
+                }
+            }
+        }
+        Some((name, rest)) => matching(&dir.join(name), rest, out),
+    }
+}
+
+/// The folders `pattern` names under `root`.
+fn folders(root: &Path, pattern: &str) -> Vec<PathBuf> {
+    let segments: Vec<&str> = pattern.split('/').collect();
+    let mut out = Vec::new();
+    matching(root, &segments, &mut out);
+    out
 }
 
 #[test]
@@ -54,35 +99,52 @@ fn every_feature_service_is_read() {
         .collect();
     services.sort();
     assert!(!services.is_empty(), "no feature service was found");
-    assert_eq!(feature_sources(root), services);
+    assert_eq!(folders(root, "crates/features/*/service/src"), services);
+}
+
+#[test]
+fn a_pattern_finds_folders_at_any_depth_and_none_that_are_not_there() {
+    let tmp = tempfile::tempdir().unwrap();
+    for folder in [
+        "p/a/x/src",
+        "p/b/src",
+        "p/b/src/inner/src",
+        "p/c/y/z/src",
+        "q/r",
+    ] {
+        std::fs::create_dir_all(tmp.path().join(folder)).unwrap();
+    }
+    let found = |pattern: &str| -> Vec<String> {
+        folders(tmp.path(), pattern)
+            .iter()
+            .map(|folder| {
+                folder
+                    .strip_prefix(tmp.path())
+                    .unwrap()
+                    .display()
+                    .to_string()
+            })
+            .collect()
+    };
+    assert_eq!(found("p/**/src"), ["p/a/x/src", "p/b/src", "p/c/y/z/src"]);
+    assert_eq!(found("p/*/src"), ["p/b/src"]);
+    assert_eq!(found("q/r"), ["q/r"]);
+    assert!(found("q/*/src").is_empty());
+    assert!(found("nowhere/src").is_empty());
 }
 
 #[test]
 fn the_daemon_and_the_core_never_name_a_workspace() {
     let root = helmsmith_test_support::repo_root();
     let mut files = Vec::new();
-    files_under(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-        &mut files,
-    );
-    files_under(&root.join("crates/protocol/src"), &mut files);
-    files_under(&root.join("crates/contracts/providers/src"), &mut files);
-    files_under(&root.join("crates/kernel/src"), &mut files);
-    for folder in feature_sources(root) {
-        files_under(&folder, &mut files);
+    for pattern in PATTERNS {
+        let mut under = Vec::new();
+        for folder in folders(root, pattern) {
+            files_under(&folder, &mut under);
+        }
+        assert!(!under.is_empty(), "no file was found under {pattern}");
+        files.extend(under);
     }
-    files_under(&root.join("crates/providers/agent/agy/src"), &mut files);
-    files_under(&root.join("crates/providers/agent/claude/src"), &mut files);
-    files_under(&root.join("crates/providers/agent/run/src"), &mut files);
-    files_under(
-        &root.join("crates/providers/isolation/docker-sandboxes/src"),
-        &mut files,
-    );
-    files_under(
-        &root.join("crates/providers/isolation/strands-box/src"),
-        &mut files,
-    );
-    assert!(!files.is_empty(), "no source file was found");
 
     let mut found = Vec::new();
     for file in &files {
