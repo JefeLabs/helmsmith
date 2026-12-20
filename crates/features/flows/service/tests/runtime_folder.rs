@@ -126,7 +126,7 @@ async fn a_link_in_the_runtime_folder_is_never_followed() {
 
 #[tokio::test]
 async fn a_flows_folder_that_is_a_link_is_never_followed() {
-    // Not read, written or removed through, with META or without.
+    // Not read or removed through, with META or without.
     isolate_git_config();
     let outside = tempfile::tempdir().unwrap();
     let target = outside.path().join("a.flow.json");
