@@ -4024,6 +4024,7 @@ dependencies = [
  "helmsmith-isolation-model",
  "helmsmith-limits-desktop",
  "helmsmith-limits-model",
+ "helmsmith-monitors-desktop",
  "helmsmith-monitors-model",
  "helmsmith-operations-model",
  "helmsmith-plugins-desktop",
@@ -4323,6 +4324,23 @@ dependencies = [
  "chrono",
  "helmsmith-desktop-model",
  "helmsmith-protocol",
+]
+
+[[package]]
+name = "helmsmith-monitors-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-monitors-model",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "helmsmith-theme",
+ "tracing",
 ]
 
 [[package]]

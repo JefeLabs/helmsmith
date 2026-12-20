@@ -7,7 +7,7 @@ pub mod agents;
 pub mod chats;
 pub use helmsmith_repositories_desktop::shell_state::hosts;
 pub mod intents;
-pub mod monitors;
+pub use helmsmith_monitors_desktop::shell_state::monitors;
 pub mod operations;
 pub use helmsmith_plugins_desktop::shell_state::plugins;
 pub use helmsmith_secrets_desktop::shell_state::secrets;

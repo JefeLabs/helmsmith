@@ -164,7 +164,7 @@ fn a_connected_shell_reads_the_monitors_and_the_first_page_of_alerts(cx: &mut Te
 
 #[test]
 fn the_watch_reads_the_monitor_routes_and_never_the_catalog() {
-    let root = helmsmith_test_support::repo_root().join("crates/app/src");
+    let root = helmsmith_test_support::repo_root().join("crates/features/monitors/desktop/src");
     let model = helmsmith_test_support::repo_root().join("crates/features/monitors/model/src");
     for (dir, file) in [
         (&root, "views/alerts_watch.rs"),

@@ -29,6 +29,7 @@ helmsmith-isolation-desktop.workspace = true
 helmsmith-limits-model.workspace = true
 helmsmith-limits-desktop.workspace = true
 helmsmith-monitors-model.workspace = true
+helmsmith-monitors-desktop.workspace = true
 helmsmith-operations-model.workspace = true
 helmsmith-plugins-model.workspace = true
 helmsmith-plugins-desktop.workspace = true

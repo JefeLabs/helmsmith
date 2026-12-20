@@ -9,7 +9,7 @@ pub mod chat;
 pub mod feedback;
 pub use helmsmith_repositories_desktop::link::hosts;
 pub mod intents;
-pub mod monitors;
+pub use helmsmith_monitors_desktop::link::monitors;
 pub mod operations;
 pub use helmsmith_isolation_desktop::link::sandboxes;
 pub use helmsmith_plugins_desktop::link::{tools, vocabulary};

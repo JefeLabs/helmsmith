@@ -1649,6 +1649,7 @@ fn only_the_call_sheet_starts_a_call() {
     );
     // The files of prompt-based operations name no approval.
     let plugins = helmsmith_test_support::repo_root().join("crates/features/plugins/desktop/src");
+    let monitors = helmsmith_test_support::repo_root().join("crates/features/monitors/desktop/src");
     let model = helmsmith_test_support::repo_root().join("crates/features/operations/model/src");
     for (dir, file) in [
         (&model, "call_vm.rs"),
@@ -1657,8 +1658,8 @@ fn only_the_call_sheet_starts_a_call() {
         (&model, "operation_form_vm.rs"),
         (&model, "operations.rs"),
         (&model, "operations_vm.rs"),
-        (&src, "views/alerts.rs"),
-        (&src, "views/alerts/buttons.rs"),
+        (&monitors, "views/alerts.rs"),
+        (&monitors, "views/alerts/buttons.rs"),
         (&src, "views/call_sheet.rs"),
         (&src, "views/on_alert_sheet.rs"),
         (&src, "views/operation_buttons.rs"),

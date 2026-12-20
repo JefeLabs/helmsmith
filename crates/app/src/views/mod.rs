@@ -6,15 +6,14 @@
 pub mod agent_bar;
 pub mod agent_tools;
 pub mod agents;
-pub mod alerts;
-pub mod alerts_watch;
+pub use helmsmith_monitors_desktop::views::{alerts, alerts_watch};
 pub mod call_sheet;
 pub mod chat;
 pub mod chat_panel;
 pub mod feedback;
 pub use helmsmith_repositories_desktop::views::hosts_watch;
 pub mod intents;
-pub mod monitor_sheet;
+pub use helmsmith_monitors_desktop::views::monitor_sheet;
 pub mod on_alert_sheet;
 pub mod operation_buttons;
 pub mod operation_sheet;
