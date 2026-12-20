@@ -496,6 +496,45 @@ fn only_a_github_pull_request_address_is_shown_and_opened(cx: &mut TestAppContex
     assert!(enabled_button(cx, window, IMPLEMENT_ID));
 }
 
+// ---- Where they sit ----------------------------------------------------------
+
+/// Where `id` is drawn, as (top, left): later in the bar's reading order is
+/// greater, whether the bar wraps or not.
+fn place_of(cx: &mut TestAppContext, window: WindowHandle<Root>, id: &'static str) -> (f32, f32) {
+    with_window(cx, window, |window, _| {
+        let origin = window.find(id).bounds().origin;
+        (f32::from(origin.y), f32::from(origin.x))
+    })
+}
+
+#[gpui_kit::test]
+fn the_idea_actions_follow_what_the_intent_s_state_offers(cx: &mut TestAppContext) {
+    let (done, done_agent) = sent_idea(AgentState::Done);
+    let mut shown = idea_intent(IntentState::Resolved, Some(PR_URL));
+    shown.slug = "with-a-pull-request".into();
+    let opened = open_detail(cx, vec![done, shown.clone()], vec![done_agent]);
+    let window = opened.window;
+
+    // Sent, its agent done: Open chat, Mark resolved…, then the idea's two.
+    let [chat, resolve, pull_request, implement] =
+        [OPEN_CHAT_ID, RESOLVE_ID, OPEN_PR_ID, IMPLEMENT_ID].map(|id| place_of(cx, window, id));
+    assert!(
+        chat < resolve && resolve < pull_request && pull_request < implement,
+        "open chat {chat:?}, resolve {resolve:?}, pull request {pull_request:?}, \
+         implement {implement:?}"
+    );
+
+    // Resolved, with its pull request: the address, Copy link, then Create
+    // implementation intent….
+    show(cx, &opened, shown.id);
+    let [address, copy, implement] =
+        [PR_URL_ID, PR_COPY_ID, IMPLEMENT_ID].map(|id| place_of(cx, window, id));
+    assert!(
+        address < copy && copy < implement,
+        "address {address:?}, copy {copy:?}, implement {implement:?}"
+    );
+}
+
 // ---- Not done ----------------------------------------------------------------
 
 #[gpui_kit::test]
