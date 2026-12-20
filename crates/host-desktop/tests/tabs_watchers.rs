@@ -1,8 +1,9 @@
 //! The views that draw the tabs, the active agent or the selection follow
 //! the shell's tabs, and those that also draw the agents follow the agents'
 //! state too: each is told when either changes alone. Counted per view, as
-//! notifications, since a test frame draws every view again whether it was
-//! told or not.
+//! notifications (a test frame draws every view again whether it was told
+//! or not), or, for the chat panel, which other routes draw again, as its
+//! own observers' counts.
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import
 //! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
@@ -61,28 +62,18 @@ fn told_when(
     shell: &Entity<Shell>,
     change: impl FnOnce(&mut TestAppContext),
 ) -> Vec<(&'static str, u32)> {
-    let (center, chat, pane) = shell.read_with(cx, |shell, cx| {
-        let center = shell.center_panel().clone();
-        let agent = shell
-            .services()
-            .tabs
-            .read(cx)
-            .active_agent()
-            .unwrap_or_else(|| panic!("a tab is active"));
-        let chat = chat_panel(center.read(cx), agent)
-            .unwrap_or_else(|| panic!("the active agent's chat panel"));
-        (center, chat, agents_pane(shell))
+    let (center, pane) = shell.read_with(cx, |shell, _| {
+        (shell.center_panel().clone(), agents_pane(shell))
     });
-    let counts: [Rc<Cell<u32>>; 4] = Default::default();
+    let counts: [Rc<Cell<u32>>; 3] = Default::default();
     let _watches = [
         counted(cx, shell, &counts[0]),
         counted(cx, &center, &counts[1]),
-        counted(cx, &chat, &counts[2]),
-        counted(cx, &pane, &counts[3]),
+        counted(cx, &pane, &counts[2]),
     ];
     change(cx);
     cx.run_until_parked();
-    ["shell", "center", "chat panel", "agents pane"]
+    ["shell", "center", "agents pane"]
         .into_iter()
         .zip(counts.iter().map(|count| count.get()))
         .collect()
@@ -106,4 +97,35 @@ fn every_view_that_draws_the_agents_follows_the_agents_state(cx: &mut TestAppCon
     for (view, times) in told {
         assert!(times > 0, "{view} was not told of the agents");
     }
+}
+
+/// The chat panel is drawn again by other routes too (its bar, the tabs'
+/// area), so its own observers are counted: each is told when the tabs
+/// alone, or the agents alone, are told.
+#[gpui_kit::test]
+fn the_chat_panel_s_own_watchers_follow_the_tabs_and_the_agents(cx: &mut TestAppContext) {
+    let shell = open(cx);
+    let (services, chat) = shell.read_with(cx, |shell, cx| {
+        let services = shell.services().clone();
+        let agent = services
+            .tabs
+            .read(cx)
+            .active_agent()
+            .unwrap_or_else(|| panic!("a tab is active"));
+        let chat = chat_panel(shell.center_panel().read(cx), agent)
+            .unwrap_or_else(|| panic!("the active agent's chat panel"));
+        (services, chat)
+    });
+    let before = chat.read_with(cx, |chat, _| chat.told());
+    services.tabs.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let after_tabs = chat.read_with(cx, |chat, _| chat.told());
+    assert!(after_tabs.tabs > before.tabs, "the tabs were not told");
+    services.agents().update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let after_agents = chat.read_with(cx, |chat, _| chat.told());
+    assert!(
+        after_agents.agents > after_tabs.agents,
+        "the agents were not told"
+    );
 }
