@@ -476,7 +476,9 @@ pub(super) const LAGGED: &str =
     "The stream fell behind; the full reply will appear when the agent finishes.";
 pub(super) const STOPPED: &str = "The agent stopped unexpectedly.";
 
-pub(super) fn chat_stream(state: ChatStream) -> impl futures::Stream<Item = Result<Bytes, Infallible>> {
+pub(super) fn chat_stream(
+    state: ChatStream,
+) -> impl futures::Stream<Item = Result<Bytes, Infallible>> {
     let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + KEEP_ALIVE, KEEP_ALIVE);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     futures::stream::unfold((state, tick), |(mut st, mut tick)| async move {
