@@ -186,7 +186,7 @@ fn to_js_string(raw: &Raw) -> String {
         Raw::Number(n) => number_to_string(*n),
         Raw::Object(_) => "[object Object]".to_owned(),
         Raw::Array(items) => join(items.iter().map(|item| match item {
-            Raw::Undefined => String::new(),
+            Raw::Undefined | Raw::Ref(Value::Null) => String::new(),
             other => to_js_string(other),
         })),
         Raw::Ref(v) => value_to_js_string(v),
@@ -408,6 +408,19 @@ mod tests {
             assert!(to_number(&Raw::Ref(&v)).is_nan(), "{v}");
         }
         assert!(to_number(&Raw::Undefined).is_nan());
+    }
+
+    #[test]
+    fn a_null_in_a_constructed_array_reads_as_empty() {
+        // Number([null]) and Number([[null]]) are 0, whether the array is
+        // in the state or made by an `array` constructor.
+        let null = Value::Null;
+        assert_eq!(to_number(&Raw::Array(vec![Raw::Ref(&null)])), 0.0);
+        assert_eq!(
+            to_number(&Raw::Array(vec![Raw::Array(vec![Raw::Ref(&null)])])),
+            0.0
+        );
+        assert_eq!(to_number(&Raw::Array(vec![Raw::Undefined])), 0.0);
     }
 
     #[test]

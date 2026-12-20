@@ -111,3 +111,21 @@ fn js_is_refused_not_evaluated() {
         "\"js\" expression kind is not yet supported — use compare / all / any / not / jsonpath / literal"
     );
 }
+
+#[test]
+fn a_constructed_array_reads_as_a_number_as_javascript_reads_it() {
+    // Number([null]) is 0 in JavaScript.
+    let s = json!({"n": null});
+    assert_eq!(
+        eval_expression(&cmp(arr(vec![lit(json!(null))]), Ge, lit(json!(0))), &s),
+        Ok(true)
+    );
+    assert_eq!(
+        eval_expression(&cmp(arr(vec![path("$.n")]), Ge, lit(json!(0))), &s),
+        Ok(true)
+    );
+    assert_eq!(
+        eval_expression(&cmp(arr(vec![lit(json!(" 7 "))]), Ge, lit(json!(7))), &s),
+        Ok(true)
+    );
+}
