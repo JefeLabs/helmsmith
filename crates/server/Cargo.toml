@@ -20,8 +20,9 @@ helmsmith-isolation-service.workspace = true
 helmsmith-limits-service.workspace = true
 helmsmith-plugin-host.workspace = true
 helmsmith-plugins-service.workspace = true
+helmsmith-programs-service.workspace = true
 helmsmith-secrets-service.workspace = true
-sqlx = { workspace = true, features = ["macros"] }
+sqlx ={ workspace = true, features = ["macros"] }
 serde.workspace = true
 tokio.workspace = true
 chrono.workspace = true

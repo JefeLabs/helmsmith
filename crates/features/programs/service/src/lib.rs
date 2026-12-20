@@ -33,22 +33,24 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::engine::check::{BUILT_IMAGE, NOT_RUNNING};
-use crate::engine::ContainerEngine;
-use crate::events::{EventBus, WeakEventBus};
-use crate::harness::agy::{credential_by_names, AgyCredential, AgyFolders};
-use crate::harness::agy_usage::{run_plan, PLAN_RUN_TIMEOUT};
-use crate::harness::{AgyKeyUse, PlanRunAnswer, ProgramBinding, ProgramRun};
-use crate::isolation::routes::container_image::ImageBuild;
-pub use crate::limits::plan_unread;
-use crate::limits::rows::program_holds::ProgramHoldRows;
-use crate::limits::{LimitsMonitor, SystemClock, WallClock};
-use crate::plugins::{AgentProvider, CommandsChecked, PluginManager, NO_PROGRAM_LOOKUP};
-use crate::program_hold::{hold_sentence, Change, HoldRecord, HoldState, RunEnd};
-use crate::sandbox::SandboxService;
-use crate::secrets::SecretsService;
-use crate::store::{Store, StoreError};
-use crate::tasks::TaskScope;
+use helmsmith_agent_agy::agy::{credential_by_names, AgyCredential, AgyFolders};
+use helmsmith_agent_agy::agy_usage::{run_plan, PLAN_RUN_TIMEOUT};
+use helmsmith_contracts::agent::{AgyKeyUse, PlanRunAnswer, ProgramBinding, ProgramRun};
+use helmsmith_isolation_service::engine::check::{BUILT_IMAGE, NOT_RUNNING};
+use helmsmith_isolation_service::engine::ContainerEngine;
+use helmsmith_isolation_service::routes::container_image::ImageBuild;
+use helmsmith_isolation_service::sandbox::SandboxService;
+use helmsmith_kernel::events::{EventBus, WeakEventBus};
+use helmsmith_kernel::store::{Store, StoreError};
+use helmsmith_kernel::tasks::TaskScope;
+pub use helmsmith_limits_service::plan_unread;
+use helmsmith_limits_service::program_hold::{
+    hold_sentence, Change, HoldRecord, HoldState, RunEnd,
+};
+use helmsmith_limits_service::rows::program_holds::ProgramHoldRows;
+use helmsmith_limits_service::{LimitsMonitor, SystemClock, WallClock};
+use helmsmith_plugins_service::{AgentProvider, CommandsChecked, PluginManager, NO_PROGRAM_LOOKUP};
+use helmsmith_secrets_service::SecretsService;
 
 /// A plan run's answer is used, for the same file and version, while it is
 /// younger than this by the service's clock: one exactly this old is not, and
@@ -1521,7 +1523,7 @@ impl ProgramService {
     /// Runs git as the daemon runs it, through the plugin host's check, and
     /// keeps what it found.
     async fn check_git(&self) {
-        let found = match crate::git::program_file() {
+        let found = match helmsmith_kernel::git::program_file() {
             None => None,
             Some(file) => helmsmith_plugin_host::version_of_file(&file)
                 .await
@@ -2112,10 +2114,10 @@ impl ImageBuild for ProgramService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::events::EventBus;
-    use crate::plugins::{embedded_plugins, ManagerConfig};
-    use crate::store::Store;
+    use helmsmith_kernel::events::EventBus;
+    use helmsmith_kernel::store::Store;
     use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+    use helmsmith_plugins_service::{embedded_plugins, ManagerConfig};
     use helmsmith_protocol::secrets::ProgramSignIn;
 
     /// The isolation's build route reaches this service as an
@@ -2314,7 +2316,9 @@ mod tests {
         let manifests = embedded_plugins();
         let agy = manifests
             .iter()
-            .find(|plugin| plugin.manifest.id().as_ref() == crate::plugins::AGY_PLUGIN_ID)
+            .find(|plugin| {
+                plugin.manifest.id().as_ref() == helmsmith_plugins_service::AGY_PLUGIN_ID
+            })
             .and_then(|plugin| plugin.manifest.provides().agent.as_ref())
             .unwrap();
         assert!(agy.default_model.is_some());

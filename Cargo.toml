@@ -26,6 +26,7 @@ members = [
     "crates/features/isolation/service",
     "crates/features/limits/service",
     "crates/features/plugins/service",
+    "crates/features/programs/service",
     "crates/features/secrets/service",
     "crates/providers/agent/agy",
     "crates/providers/agent/claude",
@@ -180,6 +181,7 @@ helmsmith-isolation-strands-box = { path = "crates/providers/isolation/strands-b
 helmsmith-limits-service = { path = "crates/features/limits/service" }
 helmsmith-plugin-host = { path = "crates/providers/context/host" }
 helmsmith-plugins-service = { path = "crates/features/plugins/service" }
+helmsmith-programs-service = { path = "crates/features/programs/service" }
 helmsmith-secrets-service = { path = "crates/features/secrets/service" }
 helmsmith-server = { path = "crates/server" }
 

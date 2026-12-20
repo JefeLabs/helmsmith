@@ -40,6 +40,10 @@ fn the_daemon_and_the_core_never_name_a_workspace() {
         &mut files,
     );
     files_under(
+        &root.join("crates/features/programs/service/src"),
+        &mut files,
+    );
+    files_under(
         &root.join("crates/features/secrets/service/src"),
         &mut files,
     );

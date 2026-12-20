@@ -224,7 +224,7 @@ pub const AGY_MODELS: [(&str, &str); 2] = [
 ];
 
 /// The daemon's sentence for a missing git (`GIT_MISSING` in
-/// `crates/server/src/programs.rs`).
+/// `crates/features/programs/service/src/lib.rs`).
 pub const GIT_MISSING: &str = "git is not installed on this runtime: no git on the daemon's PATH. Agents need it for every repository that is not a plain folder. Install it there with the system's own installer, then Check again in Settings, Agent defaults.";
 
 /// When [`held`] holds a program: 2026-11-28T14:00:00Z.
@@ -235,7 +235,7 @@ fn held_since() -> DateTime<Utc> {
 }
 
 /// `program`'s entry in `state` as the daemon's `program_status` sends it
-/// (`crates/server/src/programs.rs`): [`unchecked_entry`], then what `state`
+/// (`crates/features/programs/service/src/lib.rs`): [`unchecked_entry`], then what `state`
 /// adds, each sentence the daemon's own. The daemon sends `signed_out` only
 /// with a sign-in hold: `SignedOut` is
 /// `held(program_entry(program, Ok), HoldReason::SignedOut, None)`.
@@ -357,7 +357,7 @@ fn unchecked_entry(program: AgentProgram) -> ProgramStatus {
 
 /// `entry` held for `reason` since 2026-11-28T14:00:00Z until `until`, not
 /// probing, as the daemon's `with_hold` sends it
-/// (`crates/server/src/programs.rs`): a sign-in reason
+/// (`crates/features/programs/service/src/lib.rs`): a sign-in reason
 /// (`HoldReason::is_sign_in`) turns `ok` and `unknown_version` into
 /// `signed_out`, its `message` the hold's sentence ([`hold_sentence`]).
 pub fn held(

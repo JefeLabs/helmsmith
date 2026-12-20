@@ -358,10 +358,11 @@ const FEATURE_ROUTE_FILES: [(&str, &str); 5] = [
 /// The source folders, from the repository's root, of the features'
 /// crates that left this one: their code is read as this crate's is, so a
 /// route added there outside a merged route file still fails.
-const FEATURE_SOURCES: [&str; 4] = [
+const FEATURE_SOURCES: [&str; 5] = [
     "crates/features/isolation/service/src",
     "crates/features/limits/service/src",
     "crates/features/plugins/service/src",
+    "crates/features/programs/service/src",
     "crates/features/secrets/service/src",
 ];
 
