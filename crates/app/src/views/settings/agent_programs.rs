@@ -68,7 +68,6 @@ use crate::chat_vm::Menu;
 use crate::intent_vm::body_link_opens;
 use crate::isolation_vm::EngineMark;
 use crate::link::programs::ProgramCommandsOf;
-use crate::link::sign_ins::SignInCommandsOf;
 use crate::link::LinkError;
 use crate::programs_vm::{
     agy_on_own_sign_in, git_settings_line, install_question, installed_text, program_block,
@@ -513,7 +512,7 @@ impl AgentProgramsGroup {
     fn check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.start(
             ProgramsControl::Check,
-            |conn| {
+            |conn, _| {
                 conn.program_commands()
                     .map(|commands| commands.check_programs())
             },
@@ -527,12 +526,10 @@ impl AgentProgramsGroup {
     /// answer reaches the view as `ProgramsLoaded`, so only a failure is
     /// kept here.
     fn try_again(&mut self, program: AgentProgram, window: &mut Window, cx: &mut Context<Self>) {
+        let try_again = self.reads.try_again.clone();
         self.start(
             ProgramsControl::TryAgain(program),
-            move |conn| {
-                conn.sign_in_commands()
-                    .map(|commands| commands.try_again(program))
-            },
+            move |_, cx| try_again.send(program, cx),
             window,
             cx,
             |_, _, _, _| {},
@@ -558,7 +555,7 @@ impl AgentProgramsGroup {
         let (plugin_id, command) = (target.plugin_id.clone(), target.command.clone());
         self.start(
             ProgramsControl::InstallPlan(program),
-            move |conn| {
+            move |conn, _| {
                 tracing::debug!(
                     program = program.adapter(),
                     "asking what an install would install"
@@ -584,7 +581,7 @@ impl AgentProgramsGroup {
         let before = entry_of(self.reads.programs.get(cx), program).cloned();
         self.start(
             ProgramsControl::Install(program),
-            move |conn| {
+            move |conn, _| {
                 tracing::debug!(program = program.adapter(), "installing a program");
                 conn.program_commands()
                     .map(|commands| commands.install(&target.plugin_id, &target.command))
@@ -614,7 +611,7 @@ impl AgentProgramsGroup {
     fn start<T: 'static>(
         &mut self,
         control: ProgramsControl,
-        command: impl FnOnce(&ConnectionState) -> Option<Command<T>>,
+        command: impl FnOnce(&ConnectionState, &App) -> Option<Command<T>>,
         window: &mut Window,
         cx: &mut Context<Self>,
         answered: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
@@ -625,7 +622,7 @@ impl AgentProgramsGroup {
         }
         let (command, timeout) = {
             let conn = self.services.connection.read(cx);
-            (command(conn), conn.command_timeout())
+            (command(conn, cx), conn.command_timeout())
         };
         *self.line_of(control) = None;
         let Some(command) = command else {

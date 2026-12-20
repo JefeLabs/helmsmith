@@ -37,7 +37,7 @@ use helmsmith_app::desktop_model::times::LocalZone;
 use helmsmith_app::feedback::state::{Feedback, FeedbackEvent, FeedbackOptions};
 use helmsmith_app::limits_vm::{runtime_info, RuntimeInfoVm};
 use helmsmith_app::link::intents::agent_defaults_writer;
-use helmsmith_app::link::{ConnectReads, Known, SignInCommandsOf};
+use helmsmith_app::link::{ConnectReads, Known, ProgramCommandsOf, SignInCommandsOf};
 use helmsmith_app::notifier::Notifier;
 use helmsmith_app::plugins_elements::{rail_tool, rail_tools, tool_place};
 use helmsmith_app::registry::{
@@ -728,6 +728,8 @@ fn agent_defaults_entry(
         programs: reads.programs.clone(),
         defaults: reads.defaults.clone(),
         agents: reads.agents.clone(),
+        check_programs: check_programs(services),
+        build_image: build_image(services),
     };
     let sign_ins = reads.sign_ins.clone();
     settings_entry(SettingsSection::AgentDefaults, move |window, cx| {
@@ -807,6 +809,28 @@ impl Reads {
             ),
         }
     }
+}
+
+/// The programs' Check, sent through the connection's program commands.
+fn check_programs(services: &ShellServices) -> Call<(), ProgramsStatus> {
+    let connection = services.connection.clone();
+    Call::new(move |(), cx| {
+        connection
+            .read(cx)
+            .program_commands()
+            .map(|commands| commands.check_programs())
+    })
+}
+
+/// The agent image's Build, sent through the connection's program commands.
+fn build_image(services: &ShellServices) -> Call<(), ProgramsStatus> {
+    let connection = services.connection.clone();
+    Call::new(move |(), cx| {
+        connection
+            .read(cx)
+            .program_commands()
+            .map(|commands| commands.build_container_image())
+    })
 }
 
 /// What the Record panel reads of the agents', the intents' and the hosts'
@@ -907,7 +931,11 @@ fn register_settings(
         },
     ));
     let s = services.clone();
-    let limits = (reads.limits.clone(), reads.defaults.clone());
+    let limits = (
+        reads.limits.clone(),
+        reads.defaults.clone(),
+        check_programs(services),
+    );
     registry.settings_section(settings_entry(SettingsSection::Limits, move |_, cx| {
         SectionView::new(cx.new(|cx| {
             LimitsSection::new(

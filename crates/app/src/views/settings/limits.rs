@@ -16,6 +16,7 @@ use gpui_kit::{
 };
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::limits::{Limits, LimitsStatus};
+use helmsmith_protocol::program::ProgramsStatus;
 
 use super::kit::{menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL};
 use super::radio_group::{caption, Paint};
@@ -24,9 +25,8 @@ use crate::limits_vm::{
     now_lines, LimitField, NowLine, BUDGETS_HELP, LIMITS_CAPTION, LIMITS_HELP, NOW_CAPTION,
     PLAN_NOTE_CHECK_LABEL,
 };
-use crate::link::programs::ProgramCommandsOf;
 use crate::model::Connection;
-use crate::registry::Read;
+use crate::registry::{Call, Read};
 use crate::shell_state::{AppearanceState, ConnectionEvent, ConnectionState};
 use crate::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
@@ -68,6 +68,8 @@ pub struct LimitsSection {
     status: Read<LimitsStatus>,
     /// The runtime's agent defaults, which hold the limits.
     defaults: Read<AgentDefaults>,
+    /// The programs' Check, which a plan note's Check again sends.
+    check_programs: Call<(), ProgramsStatus>,
     connection: Entity<ConnectionState>,
     coordinator: Entity<DefaultsCoordinator>,
     /// A plan note's Check again, while its call is in flight.
@@ -81,7 +83,11 @@ pub struct LimitsSection {
 impl LimitsSection {
     pub fn new(
         appearance: Entity<AppearanceState>,
-        (status, defaults): (Read<LimitsStatus>, Read<AgentDefaults>),
+        (status, defaults, check_programs): (
+            Read<LimitsStatus>,
+            Read<AgentDefaults>,
+            Call<(), ProgramsStatus>,
+        ),
         connection: Entity<ConnectionState>,
         coordinator: Entity<DefaultsCoordinator>,
         cx: &mut Context<Self>,
@@ -110,6 +116,7 @@ impl LimitsSection {
             appearance,
             status,
             defaults,
+            check_programs,
             connection,
             coordinator,
             slot: CommandSlot::new(),
@@ -127,14 +134,10 @@ impl LimitsSection {
             tracing::debug!("a plan note's Check again is already in flight");
             return;
         }
-        let (command, timeout) = {
-            let conn = self.connection.read(cx);
-            (
-                conn.program_commands()
-                    .map(|commands| commands.check_programs()),
-                conn.command_timeout(),
-            )
-        };
+        let (command, timeout) = (
+            self.check_programs.send((), cx),
+            self.connection.read(cx).command_timeout(),
+        );
         let Some(command) = command else {
             self.check_error = Some(NOT_CONNECTED_TEXT.to_owned());
             cx.notify();

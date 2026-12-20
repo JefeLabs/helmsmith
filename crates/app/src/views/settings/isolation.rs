@@ -40,8 +40,7 @@ use crate::isolation_vm::{
     CONTAINER_LABEL, CONTAINER_LIMITS_HELP, CPUS_LABEL, DELIVERY_NOTE, ISOLATION_CAPTION,
     ISOLATION_HELP, MEMORY_LABEL, OWN_IMAGE_HELP, OWN_IMAGE_LABEL, SAVE_LABEL, WORKTREE_LABEL,
 };
-use crate::link::programs::ProgramCommandsOf;
-use crate::registry::Read;
+use crate::registry::{Call, Read};
 use crate::shell_state::{AppearanceState, ConnectionEvent, ConnectionState, ShellServices};
 use crate::view_models::NOT_CONNECTED_TEXT;
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
@@ -145,12 +144,15 @@ impl std::fmt::Debug for ProgramFailure {
 }
 
 /// What the Isolation and Sandbox groups read of the runtime's state: its
-/// programs status, its agent defaults and its open agents.
+/// programs status, its agent defaults and its open agents; and the
+/// programs' commands they send: Check, and the agent image's Build.
 #[derive(Clone)]
 pub struct DefaultsReads {
     pub programs: Read<ProgramsStatus>,
     pub defaults: Read<AgentDefaults>,
     pub agents: Read<[Agent]>,
+    pub check_programs: Call<(), ProgramsStatus>,
+    pub build_image: Call<(), ProgramsStatus>,
 }
 
 /// The Isolation group.
@@ -318,12 +320,14 @@ impl IsolationGroup {
             return;
         }
         let (command, timeout) = {
-            let conn = self.connection.read(cx);
-            let command = conn.program_commands().map(|commands| match control {
-                ProgramControl::Check => commands.check_programs(),
-                ProgramControl::Build => commands.build_container_image(),
-            });
-            (command, conn.command_timeout())
+            let call = match control {
+                ProgramControl::Check => &self.reads.check_programs,
+                ProgramControl::Build => &self.reads.build_image,
+            };
+            (
+                call.send((), cx),
+                self.connection.read(cx).command_timeout(),
+            )
         };
         let Some(command) = command else {
             self.keep_failure(control, NOT_CONNECTED_TEXT.to_owned(), cx);
