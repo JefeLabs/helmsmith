@@ -235,6 +235,32 @@ fn a_folder() -> TempDir {
     TempDir::new().unwrap_or_else(|e| panic!("no temporary folder: {e}"))
 }
 
+/// The sandbox service of a Linux runtime over `adapters`, its tool of
+/// `kind` found by `flag` only (the lookup is guarded), with `/path/to/home`
+/// as the home a record's paths are written under.
+fn sandbox_service(
+    kind: SandboxKind,
+    flag: CommandOverride,
+    tools: &Path,
+    adapters: SandboxAdapters,
+    plugins: &PluginManager,
+    store: &Store,
+) -> SandboxService {
+    SandboxService::new(
+        SandboxConfig {
+            adapters,
+            dirs: vec![tools.to_path_buf()],
+            flags: BTreeMap::from([(kind, flag)]),
+            guarded: true,
+            machine: Machine::read("linux", "x86_64", None, Some(UBUNTU_24_04), true),
+            home: Some("/path/to/home".into()),
+        },
+        plugins.clone(),
+        store.clone(),
+        isolation_agents(store),
+    )
+}
+
 /// The plugin manager: Claude Code's embedded manifest beside `manifest`, its
 /// finder reading `bin` only, which holds the `claude` stand-in.
 async fn manager(
@@ -367,19 +393,7 @@ impl Sx {
             flag: flag_name.to_owned(),
             to: OverrideTo::Path(tool),
         };
-        let sandboxes = SandboxService::new(
-            SandboxConfig {
-                adapters,
-                dirs: vec![tools.path().to_path_buf()],
-                flags: BTreeMap::from([(setup.kind, flag)]),
-                guarded: true,
-                machine: Machine::read("linux", "x86_64", None, Some(UBUNTU_24_04), true),
-                home: Some("/path/to/home".into()),
-            },
-            plugins.clone(),
-            store.clone(),
-            isolation_agents(&store),
-        );
+        let sandboxes = sandbox_service(setup.kind, flag, tools.path(), adapters, &plugins, &store);
         let mut programs = ProgramService::new(plugins.clone()).with_sandboxes(sandboxes);
         if setup.holds {
             programs = programs
