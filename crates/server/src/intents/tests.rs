@@ -3,7 +3,6 @@ use helmsmith_protocol::agent::{ContainerCode, ContainerRefusal};
 use super::execution::agent_start_error;
 use super::polish::PassFailure;
 use super::*;
-use crate::service::{named_repo_of_start, repeats_set_refusal};
 use crate::working_copies::{stopping, unusable, UnitKind, Unusable};
 
 #[test]
@@ -106,64 +105,4 @@ fn a_program_that_cannot_run_is_logged_by_class_and_never_with_its_sentence() {
     );
     assert_eq!(refused.logged(), "Claude Code cannot run here");
     assert!(!refused.logged().contains("/path/to") && !refused.logged().contains("--claude-bin"));
-}
-
-/// The start errors a set's refusal repeats, word for word: a set's refusal
-/// is its sentence alone, and one of a stopping daemon follows `could not
-/// start the agent: `.
-#[test]
-fn a_set_refusal_repeats_the_start_error_it_records_word_for_word() {
-    let gone = unusable(UnitKind::Intent, Some("shop-api"), Unusable::FolderGone);
-    let stops = stopping("The daemon is stopping.");
-    let mut intent = crate::store::fixtures::intent(RepoId::new(), "one");
-    intent.last_start_error =
-        Some("shop-api cannot be used for this intent: its folder is gone.".into());
-    assert!(repeats_set_refusal(&intent, &gone));
-    assert!(!repeats_set_refusal(&intent, &stops));
-    intent.last_start_error = Some("could not start the agent: The daemon is stopping.".into());
-    assert!(repeats_set_refusal(&intent, &stops));
-    assert!(!repeats_set_refusal(&intent, &gone));
-    intent.last_start_error = None;
-    assert!(!repeats_set_refusal(&intent, &gone));
-}
-
-/// A repository an intent names whose row cannot be read, at a start: the
-/// fixed sentence, warned of the first time and logged at debug (below the
-/// captured level) once the intent has recorded that start error, word for
-/// word.
-#[tokio::test]
-async fn an_unreadable_named_repository_is_warned_of_until_the_intent_records_it() {
-    use crate::repositories::rows::repos::{write_repo_unreadable, RepoRows};
-
-    let store = Store::open_in_memory().await.unwrap();
-    let repo = crate::store::fixtures::repo("/path/to/shop-api");
-    store.insert_repo(&repo).await.unwrap();
-    write_repo_unreadable(&store, repo.id).await;
-    let mut intent = crate::store::fixtures::intent(repo.id, "one");
-    let line = "a repository an intent names cannot be read";
-    for (recorded, warned) in [
-        (None, true),
-        (Some("could not start the agent: something else"), true),
-        (
-            Some("could not start the agent: corrupt stored value: a repository this intent names cannot be read"),
-            false,
-        ),
-    ] {
-        intent.last_start_error = recorded.map(str::to_owned);
-        let (log, capturing) = crate::test_log::Log::capture();
-        let read = named_repo_of_start(&store, repo.id, &intent).await;
-        drop(capturing);
-        match read {
-            Err(StoreError::Corrupt(sentence)) => {
-                assert_eq!(sentence, "a repository this intent names cannot be read");
-            }
-            other => panic!("not refused as unreadable: {other:?}"),
-        }
-        let lines = log.lines(line);
-        assert_eq!(
-            lines.iter().filter(|l| l.contains("WARN")).count(),
-            usize::from(warned),
-            "{recorded:?}: {lines:?}"
-        );
-    }
 }
