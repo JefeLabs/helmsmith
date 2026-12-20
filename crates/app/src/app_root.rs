@@ -2479,7 +2479,7 @@ fn watch_connect(
 ) -> Subscription {
     let services = shell.read(cx).services().clone();
     let (workspace, runtime) = (workspace.clone(), runtime.clone());
-    let push = services.part::<PushIsolation>();
+    let push = services.expect_part::<PushIsolation>();
     cx.subscribe(
         &services.connection,
         move |root, _, event: &ConnectionEvent, cx| {

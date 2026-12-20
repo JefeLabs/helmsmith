@@ -249,10 +249,6 @@ pub fn register_all(
     register_feedback(registry, services, parts.shell, feedback);
 }
 
-/// Feedback: its pane in the right dock (made with the draft it shows), the
-/// rail's hold button in place of the Feedback entry's plain one (a click
-/// toggles the pane, a hold captures), the annotator it covers the window
-/// with, and the thumbnails it lets go of when the shell leaves a window.
 /// The feedback draft's options the shell was given, written by the app
 /// root's persistence worker when the shell was built by the root.
 fn feedback_options(given: &Given) -> Option<FeedbackOptions> {
@@ -265,6 +261,10 @@ fn feedback_options(given: &Given) -> Option<FeedbackOptions> {
     options
 }
 
+/// Feedback: its pane in the right dock (made with the draft it shows), the
+/// rail's hold button in place of the Feedback entry's plain one (a click
+/// toggles the pane, a hold captures), the annotator it covers the window
+/// with, and the thumbnails it lets go of when the shell leaves a window.
 fn register_feedback(
     registry: &mut Registry,
     services: &ShellServices,

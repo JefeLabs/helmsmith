@@ -1554,6 +1554,12 @@ impl ShellServices {
         self.parts.get::<T>()
     }
 
+    /// The part of type `T` the app's features always provide; one missing
+    /// is the mistake [`FeatureParts::expect`] reports.
+    pub fn expect_part<T: Clone + 'static>(&self) -> Option<T> {
+        self.parts.expect::<T>()
+    }
+
     /// The state of type `T` a feature provided, for its accessor. The
     /// app's features provide each state the shell is made with; one missing
     /// is the mistake [`FeatureParts::expect`] reports, then a panic naming
