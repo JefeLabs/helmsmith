@@ -6,7 +6,7 @@
 use gpui_kit::{App, Entity};
 use helmsmith_app::feedback::state::Feedback;
 use helmsmith_app::registry::WatchId;
-use helmsmith_app::shell::{Shell, AGENTS_PANE, ALERTS_WATCH, OPERATIONS_WATCH};
+use helmsmith_app::shell::{Shell, AGENTS_PANE, ALERTS_WATCH, OPERATIONS_WATCH, RECORD_PANE};
 use helmsmith_app::views::agents::AgentsPane;
 use helmsmith_app::views::alerts_watch::AlertsWatch;
 use helmsmith_app::views::center::CenterPanel;
@@ -16,6 +16,7 @@ use helmsmith_app::views::feedback::{Annotator, FeedbackPane, HoldButton};
 use helmsmith_app::views::intents::IntentsPane;
 use helmsmith_app::views::operations_watch::OperationsWatch;
 use helmsmith_app::views::rail::RailEntry;
+use helmsmith_app::views::record_pane::RecordPanel;
 use helmsmith_app::views::tool_view::ToolView;
 use helmsmith_protocol::ids::AgentId;
 
@@ -31,6 +32,11 @@ fn pane<V: 'static>(shell: &Shell, id: helmsmith_app::registry::PaneId, what: &s
 /// The left pane: the Workspace's agents.
 pub fn agents_pane(shell: &Shell) -> Entity<AgentsPane> {
     pane(shell, AGENTS_PANE, "agents")
+}
+
+/// The Record panel of the right dock.
+pub fn record_panel(shell: &Shell) -> Entity<RecordPanel> {
+    pane(shell, RECORD_PANE, "record")
 }
 
 /// The Intents pane of the right dock.

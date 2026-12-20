@@ -33,12 +33,13 @@
 
 mod common;
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use common::intents::{intent, model_with};
-use common::panes::tool_view as shown_tool_view;
+use common::panes::{record_panel, tool_view as shown_tool_view};
 use common::tools::{
     github_status, item, page, right_tool_status, with_state, FakeTools, ToolCall,
 };
@@ -49,7 +50,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     AppContext as _, ElementId, Entity, Focusable as _, InputEvent as _, Modifiers, MouseButton,
-    MouseDownEvent, MouseUpEvent, Role, TestAppContext, WindowHandle,
+    MouseDownEvent, MouseUpEvent, Role, Subscription, TestAppContext, WindowHandle,
 };
 use helmsmith_app::layout_store::{saved_dock, LayoutStore};
 use helmsmith_app::link::LinkError;
@@ -77,6 +78,7 @@ use helmsmith_app::views::settings::SETTINGS_TITLE_ID;
 use helmsmith_app::views::tool_table::disclosure_id;
 use helmsmith_app::views::tool_view::{ToolView, TOOL_TITLE_ID};
 use helmsmith_client::LONG_OP_TOTAL_TIMEOUT;
+use helmsmith_desktop_app::accessors::{AgentsOf, HostsOf, IntentsOf};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, Repo, RepoMatch, SourceControl};
 use helmsmith_protocol::event::{Event, EventKind};
@@ -2983,4 +2985,36 @@ fn a_start_waits_for_each_working_copy_up_to_the_client_s_bound(cx: &mut TestApp
         );
         assert_eq!(opened.tools.agent_starts().len(), 1, "{copies}");
     }
+}
+
+/// Counts each notify of `entity` while the returned subscription is kept.
+fn counted<T: 'static>(
+    cx: &mut TestAppContext,
+    entity: &Entity<T>,
+    count: &Rc<Cell<u32>>,
+) -> Subscription {
+    let count = count.clone();
+    cx.update(|cx| cx.observe(entity, move |_, _| count.set(count.get() + 1)))
+}
+
+#[gpui_kit::test]
+fn the_panel_is_told_when_the_agents_the_intents_or_the_hosts_change(cx: &mut TestAppContext) {
+    let opened = open_with(cx, ShellOptions::default());
+    let (panel, services) = opened.shell.read_with(cx, |shell, _| {
+        (record_panel(shell), shell.services().clone())
+    });
+    cx.run_until_parked();
+    let count: Rc<Cell<u32>> = Rc::default();
+    let _watch = counted(cx, &panel, &count);
+    services.agents().update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(count.get() > 0, "the panel was not told of the agents");
+    count.set(0);
+    services.intents().update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(count.get() > 0, "the panel was not told of the intents");
+    count.set(0);
+    services.hosts().update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(count.get() > 0, "the panel was not told of the hosts");
 }
