@@ -47,6 +47,29 @@ fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The `src` folder of each feature's desktop part under `root`'s
+/// `crates/features`; at least the nine there are now.
+fn feature_desktop_sources(root: &Path) -> Vec<PathBuf> {
+    let features = root.join("crates/features");
+    let mut sources: Vec<PathBuf> = std::fs::read_dir(&features)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", features.display()))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|e| panic!("an entry of {}: {e}", features.display()))
+                .path()
+                .join("desktop/src")
+        })
+        .filter(|src| src.is_dir())
+        .collect();
+    sources.sort();
+    assert!(
+        sources.len() >= 9,
+        "the features' desktop parts were not found under {}: {sources:?}",
+        features.display()
+    );
+    sources
+}
+
 /// The guides: every `.md` file in `docs` itself, not in its folders.
 fn guides(docs: &Path) -> Vec<PathBuf> {
     let mut guides: Vec<PathBuf> = std::fs::read_dir(docs)
@@ -162,6 +185,17 @@ fn no_sentence_says_a_workspace_runs_somewhere() {
         let before = files.len();
         files_under(&root.join(dir), &mut files);
         assert!(files.len() > before, "no file was found under {dir}");
+    }
+    // Each feature's desktop part, found by listing `crates/features`, so a
+    // part added or moved later is read too.
+    for dir in feature_desktop_sources(root) {
+        let before = files.len();
+        files_under(&dir, &mut files);
+        assert!(
+            files.len() > before,
+            "no file was found under {}",
+            dir.display()
+        );
     }
     let docs = guides(&root.join("docs"));
     assert!(!docs.is_empty(), "no guide was found in docs");
