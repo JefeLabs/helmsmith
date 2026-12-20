@@ -21,7 +21,7 @@ pub mod operation_sheet;
 pub mod operations_watch;
 pub mod pull_request_form;
 pub mod record_clone;
-pub mod record_sheet;
+pub use helmsmith_isolation_desktop::views::record_sheet;
 pub(crate) mod row_programs;
 pub mod settings;
 pub mod sign_ins;

@@ -5,13 +5,13 @@ pub use helmsmith_desktop::views::settings::*;
 
 mod agent_defaults;
 mod agent_programs;
-mod isolation;
+use helmsmith_isolation_desktop::views::settings::isolation;
 use helmsmith_limits_desktop::views::settings::limits;
 mod operation_caps;
 mod operations;
 mod repositories;
-mod sandbox;
-mod sandbox_routes;
+use helmsmith_isolation_desktop::views::settings::sandbox;
+use helmsmith_isolation_desktop::views::settings::sandbox_routes;
 use helmsmith_secrets_desktop::views::settings::secrets;
 mod sign_in_assign;
 mod sign_ins;

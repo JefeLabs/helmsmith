@@ -4020,6 +4020,7 @@ dependencies = [
  "helmsmith-desktop-model",
  "helmsmith-feedback-model",
  "helmsmith-intents-model",
+ "helmsmith-isolation-desktop",
  "helmsmith-isolation-model",
  "helmsmith-limits-desktop",
  "helmsmith-limits-model",
@@ -4232,6 +4233,24 @@ dependencies = [
  "helmsmith-programs-model",
  "helmsmith-protocol",
  "helmsmith-sign-ins-model",
+]
+
+[[package]]
+name = "helmsmith-isolation-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-isolation-desktop",
+ "helmsmith-isolation-model",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "helmsmith-secrets-desktop",
+ "helmsmith-secrets-model",
+ "tracing",
 ]
 
 [[package]]

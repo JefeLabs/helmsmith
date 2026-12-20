@@ -12,7 +12,7 @@ pub mod intents;
 pub mod monitors;
 pub mod operations;
 pub mod programs;
-pub mod sandboxes;
+pub use helmsmith_isolation_desktop::link::sandboxes;
 pub use helmsmith_secrets_desktop::link::secrets;
 pub mod sign_ins;
 pub use helmsmith_plugins_desktop::link::{tools, vocabulary};
