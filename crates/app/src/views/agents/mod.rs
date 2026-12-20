@@ -129,6 +129,7 @@ use helmsmith_protocol::ids::{AgentId, IntentId};
 use helmsmith_protocol::intent::Intent;
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::prompt_operation::OperationCall;
 use helmsmith_theme::native::NativeTheme;
 
 use crate::agent_card_vm::{agent_card, operation_detail, AgentCardVm};
@@ -362,13 +363,20 @@ struct AgentsNotice;
 
 /// What the agents pane reads of the intents' state: the runtime's programs
 /// status and limits status, which its rows' programs and New agent read,
-/// and the intents, whose titles its rows and cards show.
+/// and the intents, whose titles its rows and cards show; and of the
+/// operations', the call of a prompt-based operation that made an agent,
+/// which its card shows.
 #[derive(Clone)]
 pub struct AgentsPaneReads {
     pub programs: Read<ProgramsStatus>,
     pub limits: Read<LimitsStatus>,
     pub intents: Read<[Intent]>,
+    pub operation_call: OperationCallOf,
 }
+
+/// The call of a prompt-based operation that made the agent, as the app
+/// holds it now; `None` when no call held made it.
+pub type OperationCallOf = Rc<dyn Fn(AgentId, &App) -> Option<OperationCall>>;
 
 impl AgentsPaneReads {
     /// The programs status, agent defaults and limits status the rows' and
@@ -1177,9 +1185,10 @@ fn card_of(sources: &CardSources, id: AgentId, cx: &App) -> Option<AgentCardVm> 
         .intent_id
         .and_then(|intent| sources.reads.intent(intent, cx));
     let mut card = agent_card(agent, intent, &runtime, agents.agent_defaults());
-    let plugins = sources.plugins.read(cx);
-    if let Some(call) = plugins.operations().call_of_agent(id) {
-        card.details.push(operation_detail(call, plugins.plugins()));
+    if let Some(call) = (sources.reads.operation_call)(id, cx) {
+        let plugins = sources.plugins.read(cx);
+        card.details
+            .push(operation_detail(&call, plugins.plugins()));
     }
     let programs = row_programs(
         meta,

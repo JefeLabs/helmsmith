@@ -780,9 +780,14 @@ impl Reads {
 }
 
 /// What the agents pane reads of the intents' state: the runtime's
-/// programs status and limits status, and the intents.
+/// programs status and limits status, and the intents; and of the
+/// operations', the call that made an agent.
 fn agents_pane_reads(services: &ShellServices, cx: &mut App) -> AgentsPaneReads {
+    let plugins = services.plugins();
     AgentsPaneReads {
+        operation_call: Rc::new(move |agent, cx| {
+            plugins.read(cx).operations().call_of_agent(agent).cloned()
+        }),
         programs: Read::new(&services.intents(), |intents| intents.programs(), cx),
         limits: Read::new(&services.intents(), |intents| intents.limits(), cx),
         intents: Read::new(
