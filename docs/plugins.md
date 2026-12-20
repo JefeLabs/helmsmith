@@ -4947,7 +4947,7 @@ flag, `--work-bin <path>` among them: the flag names the file the command
 `work` is, as `--claude-bin` does for `claude`, and with
 `SMITHAGENTS_NO_PROGRAM_LOOKUP=1` the daemon looks `work` up nowhere else. A
 stand-in is a script that prints a page for `plugin sync effort` and
-`plugin sync lease` (`crates/server/tests/common/work_standin.rs` is one);
+`plugin sync lease` (`crates/daemons/runtime/tests/common/work_standin.rs` is one);
 with no such file the plugin reads `needs_setup` and the daemon runs nothing.
 
 ## Agent providers

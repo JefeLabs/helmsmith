@@ -71,12 +71,12 @@ mod routes;
 
 const WIRE_SCHEMA_REL: &str = "crates/protocol/wire-schema.json";
 const WIRE_TS_REL: &str = "web/src/generated/wire.ts";
-const WIRE_GOLDEN_REL: &str = "crates/server/tests/fixtures/wire_golden.json";
+const WIRE_GOLDEN_REL: &str = "crates/daemons/runtime/tests/fixtures/wire_golden.json";
 /// The route places: every route of the daemon's API is declared in a `.rs`
 /// file directly in one of these folders, or in one of these files (a
 /// feature's `routes.rs`). Each must exist.
 const ROUTE_PLACES: [&str; 11] = [
-    "crates/server/src/api",
+    "crates/daemons/runtime/src/api",
     "crates/features/agents/service/src/routes",
     "crates/features/feedback/service/src/routes",
     "crates/features/intents/service/src/routes",
@@ -1008,7 +1008,7 @@ mod tests {
     /// The folders whose code reads and writes the routes' bodies: the
     /// daemon's handlers and the client's calls.
     const ROUTE_CODE: [&str; 12] = [
-        "crates/server/src/api",
+        "crates/daemons/runtime/src/api",
         "crates/features/agents/service/src/routes",
         "crates/features/feedback/service/src/routes",
         "crates/features/intents/service/src/routes",
@@ -1216,7 +1216,7 @@ mod tests {
         assert!(
             files
                 .iter()
-                .any(|(path, _)| path == Path::new("crates/server/src/api/mod.rs")),
+                .any(|(path, _)| path == Path::new("crates/daemons/runtime/src/api/mod.rs")),
             "the search found the route folder's files"
         );
         // Their test servers declare routes of their own.
@@ -1318,14 +1318,14 @@ mod tests {
         let package = |name: &str, more: &str| {
             format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{more}")
         };
-        // Each route place's package but the server's, empty: every route
+        // Each route place's package but the runtime's, empty: every route
         // place must lie in a searched package.
         let features: Vec<&str> = ROUTE_PLACES
             .iter()
             .filter_map(|place| place.split_once("/src").map(|(package, _)| package))
-            .filter(|package| *package != "crates/server")
+            .filter(|package| *package != "crates/daemons/runtime")
             .collect();
-        let members: Vec<String> = ["crates/server", "apps/new"]
+        let members: Vec<String> = ["crates/daemons/runtime", "apps/new"]
             .iter()
             .chain(&features)
             .map(|member| format!("\"{member}\""))
@@ -1345,15 +1345,15 @@ mod tests {
             write(&format!("{feature}/src/lib.rs"), "");
         }
         write(
-            "crates/server/Cargo.toml",
+            "crates/daemons/runtime/Cargo.toml",
             &package(
-                "server",
-                "\n[dependencies]\ndep = { path = \"../../other/dep\" }\n",
+                "runtime",
+                "\n[dependencies]\ndep = { path = \"../../../other/dep\" }\n",
             ),
         );
-        write("crates/server/src/lib.rs", "");
+        write("crates/daemons/runtime/src/lib.rs", "");
         write(
-            "crates/server/src/api/one.rs",
+            "crates/daemons/runtime/src/api/one.rs",
             r#"pub fn one() -> Router { Router::new().route("/v1/one", get(one)) }"#,
         );
         write("apps/new/Cargo.toml", &package("new", ""));

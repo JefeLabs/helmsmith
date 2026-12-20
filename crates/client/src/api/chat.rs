@@ -367,7 +367,8 @@ mod tests {
 
     use super::*;
 
-    const GOLDEN: &str = include_str!("../../../server/tests/fixtures/ui_stream_golden.sse");
+    const GOLDEN: &str =
+        include_str!("../../../daemons/runtime/tests/fixtures/ui_stream_golden.sse");
 
     fn the_golden_chunks() -> Vec<Result<ReplyChunk, String>> {
         vec![

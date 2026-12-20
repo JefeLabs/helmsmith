@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use helmsmith_plugin_host::CommandFinder;
 use helmsmith_protocol::daemon::{lockfile_path, read_lockfile, DaemonInfo, DaemonVersion};
-use helmsmith_server::paths::Paths;
+use helmsmith_runtime::paths::Paths;
 use serde::Serialize;
 
 const EXIT_USAGE: u8 = 2;

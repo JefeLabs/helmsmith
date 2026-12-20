@@ -6,7 +6,7 @@ use std::panic;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
-use helmsmith_server::lifecycle::{write_panic_line, PANIC_MESSAGE_WITHHELD};
+use helmsmith_runtime::lifecycle::{write_panic_line, PANIC_MESSAGE_WITHHELD};
 
 /// Made up: what a message the code formatted could hold.
 const HELD: &str = "a1-made-up-panic-5ecret";

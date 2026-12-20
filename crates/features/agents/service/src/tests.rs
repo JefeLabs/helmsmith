@@ -3091,7 +3091,7 @@ async fn a_report_after_the_result_is_recorded_and_usage_once_per_run() {
 /// written by hand.
 fn rate_limit_after_result() -> String {
     helmsmith_test_support::repo_root()
-        .join("crates/server/tests/fixtures/claude_stream_rate_limit_after_result.jsonl")
+        .join("crates/daemons/runtime/tests/fixtures/claude_stream_rate_limit_after_result.jsonl")
         .display()
         .to_string()
 }

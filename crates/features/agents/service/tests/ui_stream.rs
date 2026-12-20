@@ -69,7 +69,7 @@ fn tricky_text_round_trips_on_one_line() {
 #[test]
 fn golden_matches_fixture() {
     let path = helmsmith_test_support::repo_root()
-        .join("crates/server/tests/fixtures/ui_stream_golden.sse");
+        .join("crates/daemons/runtime/tests/fixtures/ui_stream_golden.sse");
     let got = golden_transcript();
     if std::env::var("UPDATE_GOLDEN").as_deref() == Ok("1") {
         std::fs::write(path, &got).unwrap();
@@ -82,7 +82,7 @@ fn golden_matches_fixture() {
 #[test]
 fn cards_golden_matches_fixture() {
     let path = helmsmith_test_support::repo_root()
-        .join("crates/server/tests/fixtures/ui_stream_cards_golden.sse");
+        .join("crates/daemons/runtime/tests/fixtures/ui_stream_cards_golden.sse");
     let got = cards_transcript();
     if std::env::var("UPDATE_GOLDEN").as_deref() == Ok("1") {
         std::fs::write(path, &got).unwrap();

@@ -1616,7 +1616,8 @@ mod tests {
     #[test]
     fn one_group_at_zero_holds_its_models_alone() {
         let now = t("2026-12-09T12:00:00Z");
-        let text = include_str!("../../../../server/tests/fixtures/agy_usage_disabled.txt");
+        let text =
+            include_str!("../../../../daemons/runtime/tests/fixtures/agy_usage_disabled.txt");
         let plan: Vec<PlanWindow> = helmsmith_agent_agy::agy_usage::read_usage(text)
             .into_iter()
             .map(|r| PlanWindow {

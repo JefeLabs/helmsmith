@@ -31,17 +31,17 @@ use helmsmith_protocol::prompt_operation::{
 };
 use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 use helmsmith_protocol::sign_ins::SignInState;
-use helmsmith_server::agents::rows::agents::AgentRows;
-use helmsmith_server::agents::rows::messages::{MessageRows, NewMessage};
-use helmsmith_server::feedback::rows::feedback::FeedbackRows;
-use helmsmith_server::intents::rows::intents::IntentRows;
-use helmsmith_server::limits::rows::limits::{LimitRows, RunKind};
-use helmsmith_server::limits::rows::program_holds::ProgramHoldRows;
-use helmsmith_server::operations::rows::operations::OperationRows;
-use helmsmith_server::operations::STOPPED_BEFORE_START;
-use helmsmith_server::paths::Paths;
-use helmsmith_server::repositories::rows::repos::RepoRows;
-use helmsmith_server::store::Store;
+use helmsmith_runtime::agents::rows::agents::AgentRows;
+use helmsmith_runtime::agents::rows::messages::{MessageRows, NewMessage};
+use helmsmith_runtime::feedback::rows::feedback::FeedbackRows;
+use helmsmith_runtime::intents::rows::intents::IntentRows;
+use helmsmith_runtime::limits::rows::limits::{LimitRows, RunKind};
+use helmsmith_runtime::limits::rows::program_holds::ProgramHoldRows;
+use helmsmith_runtime::operations::rows::operations::OperationRows;
+use helmsmith_runtime::operations::STOPPED_BEFORE_START;
+use helmsmith_runtime::paths::Paths;
+use helmsmith_runtime::repositories::rows::repos::RepoRows;
+use helmsmith_runtime::store::Store;
 use helmsmith_test_support::drop_shell_keys;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
@@ -55,11 +55,11 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 const DAEMON: &str = env!("CARGO_BIN_EXE_smithagentsd");
 
-/// `crates/server/tests/<path>` as text, worked out once into `cell`.
+/// `crates/daemons/runtime/tests/<path>` as text, worked out once into `cell`.
 fn server_test_file(cell: &'static OnceLock<String>, path: &str) -> &'static str {
     cell.get_or_init(|| {
         helmsmith_test_support::repo_root()
-            .join("crates/server/tests")
+            .join("crates/daemons/runtime/tests")
             .join(path)
             .to_str()
             .unwrap_or_else(|| panic!("the repository's folder is not UTF-8"))
@@ -2592,7 +2592,7 @@ fn is_agy_log_name(name: &str) -> bool {
 /// from the manifest, so a new default there needs no change here.
 #[cfg(unix)]
 fn agy_default_model() -> String {
-    use helmsmith_server::plugins::{embedded_plugins, AGY_PLUGIN_ID};
+    use helmsmith_runtime::plugins::{embedded_plugins, AGY_PLUGIN_ID};
     embedded_plugins()
         .into_iter()
         .find(|plugin| plugin.manifest.id().as_ref() == AGY_PLUGIN_ID)
@@ -3024,7 +3024,7 @@ async fn agys_row_reads_signed_in_without_a_turn() {
 #[cfg(unix)]
 #[tokio::test]
 async fn under_the_guard_agys_sign_in_check_runs_no_agy() {
-    use helmsmith_server::plugins::NO_PROGRAM_LOOKUP;
+    use helmsmith_runtime::plugins::NO_PROGRAM_LOOKUP;
     assert_eq!(
         std::env::var_os(NO_PROGRAM_LOOKUP).as_deref(),
         Some(OsStr::new("1")),
@@ -3443,7 +3443,7 @@ async fn the_daemon_reads_agys_plan_at_its_start() {
 #[tokio::test]
 async fn under_the_guard_a_daemon_runs_no_agy_for_its_plan() {
     use helmsmith_protocol::program::ProgramState;
-    use helmsmith_server::plugins::NO_PROGRAM_LOOKUP;
+    use helmsmith_runtime::plugins::NO_PROGRAM_LOOKUP;
 
     assert_eq!(
         std::env::var_os(NO_PROGRAM_LOOKUP).as_deref(),
@@ -4991,7 +4991,7 @@ async fn the_program_flags_give_the_agent_providers_their_files() {
 // program.
 #[tokio::test]
 async fn under_the_guard_a_daemon_given_no_claude_bin_runs_no_claude_for_a_turn() {
-    use helmsmith_server::plugins::NO_PROGRAM_LOOKUP;
+    use helmsmith_runtime::plugins::NO_PROGRAM_LOOKUP;
     use std::os::unix::fs::PermissionsExt;
 
     assert_eq!(
@@ -5093,7 +5093,7 @@ async fn under_the_guard_a_daemon_given_no_claude_bin_runs_no_claude_for_a_turn(
 #[tokio::test]
 async fn a_guarded_daemon_without_a_claude_flag_checks_nothing_and_still_exits_idle() {
     use helmsmith_protocol::sign_ins::SignInState;
-    use helmsmith_server::plugins::NO_PROGRAM_LOOKUP;
+    use helmsmith_runtime::plugins::NO_PROGRAM_LOOKUP;
     // Built as `under_the_guard_a_daemon_given_no_claude_bin_runs_no_claude_for_a_turn`
     // builds its daemon: the guard asserted and set on the child, and a
     // marker `claude` first on a short PATH, so even a broken guard runs a
@@ -5213,11 +5213,11 @@ const KEPT: [(&str, &str); 10] = [
         "a test's own git under a scratch HOME, no daemon of the build",
     ),
     (
-        "crates/server/tests/common/clone.rs",
+        "crates/daemons/runtime/tests/common/clone.rs",
         "a test's own git under a scratch HOME, no daemon of the build",
     ),
     (
-        "crates/server/tests/common/agent_files.rs",
+        "crates/daemons/runtime/tests/common/agent_files.rs",
         "a test's own git under a scratch HOME, no daemon of the build",
     ),
     (
@@ -5562,7 +5562,7 @@ async fn a_programs_hold_comes_back_after_a_restart_of_a_real_daemon() {
 #[tokio::test]
 async fn an_intent_a_timed_program_hold_keeps_waiting_keeps_an_idle_daemon_up() {
     use helmsmith_protocol::program::HoldReason;
-    use helmsmith_server::program_hold::HoldRecord;
+    use helmsmith_runtime::program_hold::HoldRecord;
     let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("makes a folder: {e}"));
     let (home, id) =
         home_with_a_queued_intent(tmp.path(), json!({"queue_limit": null}), None).await;
@@ -5627,8 +5627,8 @@ async fn home_with_a_choice(
     name: &str,
     choice: helmsmith_protocol::sign_ins::SignInChoice,
 ) -> PathBuf {
-    use helmsmith_server::sign_ins::assignment::Assignment;
-    use helmsmith_server::sign_ins::record::SignInsRecord;
+    use helmsmith_runtime::sign_ins::assignment::Assignment;
+    use helmsmith_runtime::sign_ins::record::SignInsRecord;
     use std::os::unix::fs::PermissionsExt;
     let paths = Paths {
         home: dir.join(format!("{name}-home")),
@@ -6274,7 +6274,7 @@ async fn want_containers(client: &helmsmith_client::Client) {
 #[tokio::test]
 async fn under_the_engine_guard_a_daemon_runs_no_docker_from_its_path() {
     use helmsmith_protocol::program::EngineState;
-    use helmsmith_server::engine::{check::GUARDED, NO_ENGINE_LOOKUP};
+    use helmsmith_runtime::engine::{check::GUARDED, NO_ENGINE_LOOKUP};
     use std::os::unix::fs::PermissionsExt;
 
     assert_eq!(
@@ -6390,7 +6390,7 @@ fn strands_box_state(programs: &helmsmith_protocol::program::ProgramsStatus) -> 
 // the same daemon a stand-in through the flag.
 #[tokio::test]
 async fn under_the_sandbox_guard_a_daemon_runs_no_box_from_its_path() {
-    use helmsmith_server::sandbox::NO_SANDBOX_LOOKUP;
+    use helmsmith_runtime::sandbox::NO_SANDBOX_LOOKUP;
     use std::os::unix::fs::PermissionsExt;
 
     assert_eq!(
@@ -6480,7 +6480,7 @@ async fn with_box_bin_a_daemon_checks_fake_box_with_box_s_environment() {
     let programs = client.check_programs().await.unwrap();
     // What the machine the test runs on allows: Strands Box runs on Apple
     // silicon with macOS 15 or later, or on Linux.
-    let supported = helmsmith_server::sandbox::machine::Machine::here()
+    let supported = helmsmith_runtime::sandbox::machine::Machine::here()
         .runs(helmsmith_protocol::sandbox::SandboxKind::StrandsBox);
     if !supported {
         assert_eq!(strands_box_state(&programs), "unsupported_machine");
@@ -6612,7 +6612,7 @@ fn docker_sandboxes_status(
 // the same daemon a stand-in through the flag.
 #[tokio::test]
 async fn under_the_sandbox_guard_a_daemon_runs_no_sbx_from_its_path() {
-    use helmsmith_server::sandbox::NO_SANDBOX_LOOKUP;
+    use helmsmith_runtime::sandbox::NO_SANDBOX_LOOKUP;
     use std::os::unix::fs::PermissionsExt;
 
     assert_eq!(
@@ -7273,7 +7273,7 @@ async fn a_home_from_before_this_plan_is_machine_for_every_program_and_its_agent
         let store = Store::open(&Paths { home: home.clone() }.db_path())
             .await
             .unwrap();
-        let record = helmsmith_server::sign_ins::record::load(&store).await;
+        let record = helmsmith_runtime::sign_ins::record::load(&store).await;
         drop(store);
         for program in [
             AgentProgram::ClaudeCode,
@@ -7895,6 +7895,6 @@ async fn a_build_keeps_the_daemon_up_and_its_stop_ends_it() {
 fn the_relay_carries_no_more_than_one_address_may_hold() {
     assert!(
         helmsmith_client::remote::RelayLimits::default().tls_carried
-            <= helmsmith_server::tls::MAX_PER_ADDRESS
+            <= helmsmith_runtime::tls::MAX_PER_ADDRESS
     );
 }

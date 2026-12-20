@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 /// How long [`FakeSbx::pid_of`] waits for a process id to be written.
 const PID_WAIT: Duration = Duration::from_secs(60);
 
-/// A copy of `crates/server/tests/bin/fake-sbx` at `<root>/bin/sbx`, warmed,
+/// A copy of `crates/daemons/runtime/tests/bin/fake-sbx` at `<root>/bin/sbx`, warmed,
 /// with its control folder `<root>/sbx`. Nothing installed on the machine is
 /// found or run through it.
 ///
@@ -75,7 +75,7 @@ impl FakeSbx {
     /// The tree's script.
     #[must_use]
     pub fn source() -> PathBuf {
-        repo_root().join("crates/server/tests/bin/fake-sbx")
+        repo_root().join("crates/daemons/runtime/tests/bin/fake-sbx")
     }
 
     /// Copies the script to `<root>/bin/sbx` and warms it. `root` must be

@@ -1106,7 +1106,7 @@ mod tests {
     #[test]
     fn an_interrupted_run_is_not_counted_even_after_a_tool() {
         let interrupted =
-            include_str!("../../../../server/tests/fixtures/agy_stream_interrupted.jsonl");
+            include_str!("../../../../daemons/runtime/tests/fixtures/agy_stream_interrupted.jsonl");
         let watch = watching_agy(interrupted);
         // A tool began, which alone would read as a run that answered.
         assert!(watch.began);
@@ -1129,7 +1129,7 @@ mod tests {
     #[test]
     fn a_refused_key_is_refused() {
         let watch = watching_agy(include_str!(
-            "../../../../server/tests/fixtures/agy_stream_key_refused.jsonl"
+            "../../../../daemons/runtime/tests/fixtures/agy_stream_key_refused.jsonl"
         ));
         assert_eq!(watch.failed(), RunEnd::Refused);
     }
@@ -1551,8 +1551,9 @@ mod tests {
     /// taken out, read by agy's parser: an error result of agy's that no
     /// reading recognises, then its exit with a status, as that turn ended.
     fn agy_error_result() -> Vec<HarnessEvent> {
-        let raw = include_str!("../../../../server/tests/fixtures/agy_stream_key_refused.jsonl")
-            .replace("API key not valid", "a made-up error");
+        let raw =
+            include_str!("../../../../daemons/runtime/tests/fixtures/agy_stream_key_refused.jsonl")
+                .replace("API key not valid", "a made-up error");
         let mut parser = helmsmith_agent_agy::agy_parser::AgyLines::turn();
         let mut events = Vec::new();
         for line in raw.lines().filter(|line| !line.trim().is_empty()) {
@@ -1611,7 +1612,7 @@ mod tests {
         assert_eq!(on_own_model(crash), RunEnd::BeforeBegan);
         // agy's recorded refused key.
         let mut refused = watching_agy(include_str!(
-            "../../../../server/tests/fixtures/agy_stream_key_refused.jsonl"
+            "../../../../daemons/runtime/tests/fixtures/agy_stream_key_refused.jsonl"
         ));
         refused.own_model();
         assert_eq!(refused.failed(), RunEnd::Refused);
@@ -1648,8 +1649,12 @@ mod tests {
     #[test]
     fn a_refused_fixture_turn_reads_as_one_refusal() {
         let fixtures = [
-            include_str!("../../../../server/tests/fixtures/claude_stream_not_signed_in.jsonl"),
-            include_str!("../../../../server/tests/fixtures/claude_stream_auth_failed.jsonl"),
+            include_str!(
+                "../../../../daemons/runtime/tests/fixtures/claude_stream_not_signed_in.jsonl"
+            ),
+            include_str!(
+                "../../../../daemons/runtime/tests/fixtures/claude_stream_auth_failed.jsonl"
+            ),
         ];
         for raw in fixtures {
             let mut events = Vec::new();

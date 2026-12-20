@@ -33,47 +33,47 @@ use helmsmith_programs_service::ProgramService;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion, TlsEndpoint, LISTEN_IN_USE};
 use helmsmith_protocol::sandbox::SandboxKind;
-use helmsmith_server::agents::rows::agents::{isolation_agents, sign_in_agents, AgentRows};
-use helmsmith_server::api::{https_router, router, AppState};
-use helmsmith_server::engine::lookup::{engine_dirs, EngineLookup, DOCKER, DOCKER_BIN_FLAG};
-use helmsmith_server::engine::{sweep_at_start, ContainerEngine, NO_ENGINE_LOOKUP};
-use helmsmith_server::events::{DeltaHub, EventBus};
-use helmsmith_server::feedback::FeedbackService;
-use helmsmith_server::git;
-use helmsmith_server::harness::programs::Programs;
-use helmsmith_server::intents::rows::intents::repository_users;
-use helmsmith_server::intents::{IntentService, IntentServiceConfig};
-use helmsmith_server::lifecycle::{
+use helmsmith_runtime::agents::rows::agents::{isolation_agents, sign_in_agents, AgentRows};
+use helmsmith_runtime::api::{https_router, router, AppState};
+use helmsmith_runtime::engine::lookup::{engine_dirs, EngineLookup, DOCKER, DOCKER_BIN_FLAG};
+use helmsmith_runtime::engine::{sweep_at_start, ContainerEngine, NO_ENGINE_LOOKUP};
+use helmsmith_runtime::events::{DeltaHub, EventBus};
+use helmsmith_runtime::feedback::FeedbackService;
+use helmsmith_runtime::git;
+use helmsmith_runtime::intents::rows::intents::repository_users;
+use helmsmith_runtime::intents::{IntentService, IntentServiceConfig};
+use helmsmith_runtime::lifecycle::{
     acquire_instance_lock, clear_turn_settings, generate_instance_id, generate_token,
     remove_lockfile, write_lockfile, write_panic_line, IdleMonitor, LockError,
 };
-use helmsmith_server::limits::{LimitsMonitor, SysinfoProbe, SystemClock};
-use helmsmith_server::monitors::{MonitorEngine, MonitorService};
-use helmsmith_server::operations::{AutomaticRuns, OperationService};
-use helmsmith_server::parts::close_all_open;
-use helmsmith_server::paths::{ensure_private_real_dir, Paths};
-use helmsmith_server::plugins::{
+use helmsmith_runtime::limits::{LimitsMonitor, SysinfoProbe, SystemClock};
+use helmsmith_runtime::monitors::{MonitorEngine, MonitorService};
+use helmsmith_runtime::operations::{AutomaticRuns, OperationService};
+use helmsmith_runtime::parts::close_all_open;
+use helmsmith_runtime::paths::{ensure_private_real_dir, Paths};
+use helmsmith_runtime::plugins::{
     builtin_plugins_dir, discover, embedded_first, guard_command_plugin_lookup,
     guard_program_lookup, guard_sandbox_lookup, load_backend, LoadedPlugin, ManagerConfig,
     PluginManager, NO_PROGRAM_LOOKUP,
 };
-use helmsmith_server::plugins::{guard_mise_lookup, mise_install_taken_away, NO_MISE_INSTALL};
-use helmsmith_server::queue::Scheduler;
-use helmsmith_server::repo_coord::RepoCoordinator;
-use helmsmith_server::repo_lock::RepoLocks;
-use helmsmith_server::repositories::rows::repos::repo_folders;
-use helmsmith_server::sandbox::lookup::sandbox_dirs;
-use helmsmith_server::sandbox::machine::Machine;
-use helmsmith_server::sandbox::record_store::spawn_pruning;
-use helmsmith_server::sandbox::service::{sweep_sandboxes_at_start, SandboxConfig};
-use helmsmith_server::sandbox::{SandboxAdapters, SandboxService, NO_SANDBOX_LOOKUP};
-use helmsmith_server::secrets::SecretsService;
-use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::sign_ins::sources::DaemonSources;
-use helmsmith_server::sign_ins::{SignInService, SignInServiceHandle};
-use helmsmith_server::store::Store;
-use helmsmith_server::tasks::TaskScope;
-use helmsmith_server::tls::{
+use helmsmith_runtime::plugins::{guard_mise_lookup, mise_install_taken_away, NO_MISE_INSTALL};
+use helmsmith_runtime::programs::Programs;
+use helmsmith_runtime::queue::Scheduler;
+use helmsmith_runtime::repo_coord::RepoCoordinator;
+use helmsmith_runtime::repo_lock::RepoLocks;
+use helmsmith_runtime::repositories::rows::repos::repo_folders;
+use helmsmith_runtime::sandbox::lookup::sandbox_dirs;
+use helmsmith_runtime::sandbox::machine::Machine;
+use helmsmith_runtime::sandbox::record_store::spawn_pruning;
+use helmsmith_runtime::sandbox::service::{sweep_sandboxes_at_start, SandboxConfig};
+use helmsmith_runtime::sandbox::{SandboxAdapters, SandboxService, NO_SANDBOX_LOOKUP};
+use helmsmith_runtime::secrets::SecretsService;
+use helmsmith_runtime::service::{AgentService, AgentServiceConfig};
+use helmsmith_runtime::sign_ins::sources::DaemonSources;
+use helmsmith_runtime::sign_ins::{SignInService, SignInServiceHandle};
+use helmsmith_runtime::store::Store;
+use helmsmith_runtime::tasks::TaskScope;
+use helmsmith_runtime::tls::{
     self, make_server_config, TlsLimits, TlsListener, HANDSHAKE_LIMIT, HEAD_LIMIT, MAX_PER_ADDRESS,
     MAX_TLS_CONNECTIONS,
 };
@@ -1359,7 +1359,7 @@ mod tests {
 
     #[test]
     fn the_guard_is_on_only_when_its_variable_is_1_and_never_for_a_flag_s_command() {
-        use helmsmith_server::plugins::AGENT_PROGRAM_COMMANDS;
+        use helmsmith_runtime::plugins::AGENT_PROGRAM_COMMANDS;
 
         let opts = |args: &[&str]| match parse(args) {
             Ok(Invocation::Run(o)) => o,
@@ -1622,7 +1622,7 @@ mod tests {
 
     #[test]
     fn the_engine_guard_is_on_only_when_its_variable_is_1_and_the_flag_still_counts() {
-        use helmsmith_server::engine::lookup::EngineFile;
+        use helmsmith_runtime::engine::lookup::EngineFile;
         let opts = |args: &[&str]| match parse(args) {
             Ok(Invocation::Run(o)) => o,
             other => panic!("{other:?}"),
@@ -1658,7 +1658,7 @@ mod tests {
 
     #[test]
     fn a_daemon_under_the_engine_guard_says_so_once_at_its_start_and_names_no_path() {
-        use helmsmith_server::engine::NO_ENGINE_LOOKUP;
+        use helmsmith_runtime::engine::NO_ENGINE_LOOKUP;
         assert_eq!(
             engine_guard_notice(Some(OsStr::new("1"))),
             Some(ENGINE_GUARD_NOTICE)
@@ -1677,7 +1677,7 @@ mod tests {
 
     #[test]
     fn a_daemon_under_the_sandbox_guard_says_so_once_at_its_start_and_names_no_path() {
-        use helmsmith_server::sandbox::NO_SANDBOX_LOOKUP;
+        use helmsmith_runtime::sandbox::NO_SANDBOX_LOOKUP;
         assert_eq!(
             sandbox_guard_notice(Some(OsStr::new("1"))),
             Some(SANDBOX_GUARD_NOTICE)

@@ -4696,62 +4696,6 @@ dependencies = [
 name = "helmsmith-runtime"
 version = "0.1.0"
 dependencies = [
- "axum",
- "chrono",
- "fs2",
- "futures",
- "helmsmith-agent-agy",
- "helmsmith-client",
- "helmsmith-contracts",
- "helmsmith-isolation-docker-sandboxes",
- "helmsmith-isolation-strands-box",
- "helmsmith-plugin-host",
- "helmsmith-programs-service",
- "helmsmith-protocol",
- "helmsmith-server",
- "helmsmith-test-support",
- "log",
- "rustix 1.1.6",
- "rustls",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite 0.30.0",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "helmsmith-secrets-service"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "axum",
- "chrono",
- "futures",
- "helmsmith-contracts",
- "helmsmith-kernel",
- "helmsmith-plugin-host",
- "helmsmith-plugin-protocol",
- "helmsmith-plugins-service",
- "helmsmith-protocol",
- "rustix 1.1.6",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "toml_edit 0.25.21+spec-1.1.0",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "helmsmith-server"
-version = "0.1.0"
-dependencies = [
  "async-trait",
  "axum",
  "chrono",
@@ -4783,8 +4727,8 @@ dependencies = [
  "helmsmith-programs-service",
  "helmsmith-protocol",
  "helmsmith-repositories-service",
+ "helmsmith-runtime",
  "helmsmith-secrets-service",
- "helmsmith-server",
  "helmsmith-sign-ins-service",
  "helmsmith-test-support",
  "hmac 0.12.1",
@@ -4814,6 +4758,30 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "zstd",
+]
+
+[[package]]
+name = "helmsmith-secrets-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures",
+ "helmsmith-contracts",
+ "helmsmith-kernel",
+ "helmsmith-plugin-host",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugins-service",
+ "helmsmith-protocol",
+ "rustix 1.1.6",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml_edit 0.25.21+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

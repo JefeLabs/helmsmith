@@ -1,7 +1,7 @@
 //! End to end, Claude Code's recorded card turns: the real `smithagentsd`,
 //! found or started through `ensure_daemon_with`, with
-//! `crates/server/tests/bin/fake-claude` replaying each scrubbed fixture of
-//! `crates/server/tests/fixtures/` as a Claude Code the daemon has read at
+//! `crates/daemons/runtime/tests/bin/fake-claude` replaying each scrubbed fixture of
+//! `crates/daemons/runtime/tests/fixtures/` as a Claude Code the daemon has read at
 //! 2.1.341, whose configuration folder is the fixtures' invented `/config`.
 //! What `/chat` streamed is what a reload reads, the rows are the cards the
 //! design draws, and the plan file's folder is in none of the daemon's own
@@ -196,7 +196,7 @@ async fn within<T>(what: &str, fut: impl Future<Output = T>) -> T {
 /// The path of the fixture `name`.
 fn fixture(name: &str) -> PathBuf {
     helmsmith_test_support::repo_root()
-        .join("crates/server/tests/fixtures")
+        .join("crates/daemons/runtime/tests/fixtures")
         .join(name)
 }
 

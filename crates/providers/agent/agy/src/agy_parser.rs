@@ -293,21 +293,24 @@ mod tests {
 
     use super::*;
 
-    const HELLO: &str = include_str!("../../../../server/tests/fixtures/agy_stream_hello.jsonl");
+    const HELLO: &str =
+        include_str!("../../../../daemons/runtime/tests/fixtures/agy_stream_hello.jsonl");
     const RESUMED: &str =
-        include_str!("../../../../server/tests/fixtures/agy_stream_resumed.jsonl");
+        include_str!("../../../../daemons/runtime/tests/fixtures/agy_stream_resumed.jsonl");
     const TOOL_USE: &str =
-        include_str!("../../../../server/tests/fixtures/agy_stream_tool_use.jsonl");
+        include_str!("../../../../daemons/runtime/tests/fixtures/agy_stream_tool_use.jsonl");
     const INTERRUPTED_RUN: &str =
-        include_str!("../../../../server/tests/fixtures/agy_stream_interrupted.jsonl");
-    const AFTER_STOP: &str =
-        include_str!("../../../../server/tests/fixtures/agy_stream_resumed_after_stop.jsonl");
+        include_str!("../../../../daemons/runtime/tests/fixtures/agy_stream_interrupted.jsonl");
+    const AFTER_STOP: &str = include_str!(
+        "../../../../daemons/runtime/tests/fixtures/agy_stream_resumed_after_stop.jsonl"
+    );
     const KEY_REFUSED: &str =
-        include_str!("../../../../server/tests/fixtures/agy_stream_key_refused.jsonl");
+        include_str!("../../../../daemons/runtime/tests/fixtures/agy_stream_key_refused.jsonl");
     const STRUCTURED: &str =
-        include_str!("../../../../server/tests/fixtures/agy_stream_structured.jsonl");
-    const DENIED: &str =
-        include_str!("../../../../server/tests/fixtures/agy_stream_structured_denied.jsonl");
+        include_str!("../../../../daemons/runtime/tests/fixtures/agy_stream_structured.jsonl");
+    const DENIED: &str = include_str!(
+        "../../../../daemons/runtime/tests/fixtures/agy_stream_structured_denied.jsonl"
+    );
 
     const HELLO_ID: &str = "11111111-2222-4333-8444-555555555555";
 

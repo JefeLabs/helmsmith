@@ -438,7 +438,7 @@ fn this_repository_runs_every_always_test() {
                 "daemon_process",
                 &["every_cleared_environment_keeps_the_four_switches"]
             ),
-            target("helmsmith-server", "vocabulary", &[]),
+            target("helmsmith-runtime", "vocabulary", &[]),
             target(
                 "helmsmith-app",
                 "notifier",
@@ -759,22 +759,22 @@ const NOT_READS: [(&str, &str, &str); 12] = [
         "a file of the feedback tests' scratch repositories",
     ),
     (
-        "crates/server/tests/feedback_repo.rs",
+        "crates/daemons/runtime/tests/feedback_repo.rs",
         "README.md",
         "a file of the feedback tests' scratch repositories",
     ),
     (
-        "crates/server/tests/common/feedback.rs",
+        "crates/daemons/runtime/tests/common/feedback.rs",
         "platform",
         "a JSON key of a feedback report",
     ),
     (
-        "crates/server/tests/feedback_api.rs",
+        "crates/daemons/runtime/tests/feedback_api.rs",
         "platform",
         "a JSON key of a feedback report",
     ),
     (
-        "crates/server/tests/copy_settings.rs",
+        "crates/daemons/runtime/tests/copy_settings.rs",
         "web",
         "a repository's name in a copy test's scratch folder",
     ),
@@ -895,12 +895,12 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
             "crates/features/plugins/service/src/embedded/agy.toml",
         ),
         (
-            "crates/server/tests/bin/**",
-            "crates/server/tests/bin/fake-claude",
+            "crates/daemons/runtime/tests/bin/**",
+            "crates/daemons/runtime/tests/bin/fake-claude",
         ),
         (
-            "crates/server/tests/fixtures/**",
-            "crates/server/tests/fixtures/ui_stream_golden.sse",
+            "crates/daemons/runtime/tests/fixtures/**",
+            "crates/daemons/runtime/tests/fixtures/ui_stream_golden.sse",
         ),
         (
             "crates/providers/context/host/src/commands.rs",
@@ -909,7 +909,10 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
         ("plugins/*/plugin.toml", "plugins/github/plugin.toml"),
         ("plugins/**/*.svg", "plugins/github/icons/issues.svg"),
         ("web/src/generated/wire.ts", "web/src/generated/wire.ts"),
-        ("crates/server/src/api/**", "crates/server/src/api/mod.rs"),
+        (
+            "crates/daemons/runtime/src/api/**",
+            "crates/daemons/runtime/src/api/mod.rs",
+        ),
         (
             "crates/features/plugins/service/src/routes/**",
             "crates/features/plugins/service/src/routes/actions.rs",
@@ -943,8 +946,8 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
             "crates/features/feedback/service/src/routes/feedback.rs",
         ),
         ("crates/client/src/api/**", "crates/client/src/api/mod.rs"),
-        ("crates/**/*.rs", "crates/server/src/lib.rs"),
-        ("crates/**/Cargo.toml", "crates/server/Cargo.toml"),
+        ("crates/**/*.rs", "crates/daemons/runtime/src/lib.rs"),
+        ("crates/**/Cargo.toml", "crates/daemons/runtime/Cargo.toml"),
         ("plugins/**/*.rs", "plugins/github/src/lib.rs"),
         ("plugins/**/Cargo.toml", "plugins/github/Cargo.toml"),
         ("tools/**/*.rs", "tools/plugins/src/lib.rs"),

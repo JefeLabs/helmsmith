@@ -1149,10 +1149,10 @@ const GEMINI_MODEL: &str = "gemini-3.8-flash-medium";
 const CLAUDE_MODEL: &str = "claude-opus-5-5-high";
 
 /// agy's `/usage` text: four windows.
-const AGY_USAGE: &str = include_str!("../../../../server/tests/fixtures/agy_usage.txt");
+const AGY_USAGE: &str = include_str!("../../../../daemons/runtime/tests/fixtures/agy_usage.txt");
 /// agy's `/usage` text: three of those windows and a `disabled` one.
 const AGY_USAGE_DISABLED: &str =
-    include_str!("../../../../server/tests/fixtures/agy_usage_disabled.txt");
+    include_str!("../../../../daemons/runtime/tests/fixtures/agy_usage_disabled.txt");
 
 impl Fx {
     /// The plan hold on, and agy's stored model `model`, written as it is

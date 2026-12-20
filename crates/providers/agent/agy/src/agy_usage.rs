@@ -295,9 +295,9 @@ fn log_refused(refusal: Refusal) {
 mod tests {
     use super::*;
 
-    const USAGE: &str = include_str!("../../../../server/tests/fixtures/agy_usage.txt");
+    const USAGE: &str = include_str!("../../../../daemons/runtime/tests/fixtures/agy_usage.txt");
     const USAGE_DISABLED: &str =
-        include_str!("../../../../server/tests/fixtures/agy_usage_disabled.txt");
+        include_str!("../../../../daemons/runtime/tests/fixtures/agy_usage_disabled.txt");
     /// A line that reads, to put the others between.
     const GOOD: &str = "Gemini Models\tWeekly Limit Remaining\t50%\t2026-12-04T18:00:00Z";
 

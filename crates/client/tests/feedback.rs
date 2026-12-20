@@ -5,7 +5,7 @@
 //! has not got is never published.
 //!
 //! Nothing leaves the machine and nothing real runs:
-//! - `gh` and `agent-browser` are the fakes of `crates/server/tests/bin`,
+//! - `gh` and `agent-browser` are the fakes of `crates/daemons/runtime/tests/bin`,
 //!   copied into a scratch `bin` that leads the daemon's `PATH`. The daemon
 //!   also looks in the usual install places, where a real, signed-in `gh`
 //!   may be: before the daemon starts, each test checks that the fakes are
@@ -23,7 +23,7 @@
 //! Not covered here: the daemon stopping between a commit and its record.
 //! The daemon binary has no point to stop it there (`gh` runs before the
 //! commit or after the record, and git runs no hook), and the case is not
-//! faked by editing the store; `crates/server/tests/feedback_api.rs` covers
+//! faked by editing the store; `crates/daemons/runtime/tests/feedback_api.rs` covers
 //! it in process.
 #![cfg(unix)]
 

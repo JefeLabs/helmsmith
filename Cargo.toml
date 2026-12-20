@@ -42,7 +42,6 @@ members = [
     "crates/providers/context/host",
     "crates/providers/isolation/docker-sandboxes",
     "crates/providers/isolation/strands-box",
-    "crates/server",
 
     # desktop track
     "crates/app",
@@ -195,8 +194,8 @@ helmsmith-plugin-host = { path = "crates/providers/context/host" }
 helmsmith-plugins-service = { path = "crates/features/plugins/service" }
 helmsmith-programs-service = { path = "crates/features/programs/service" }
 helmsmith-repositories-service = { path = "crates/features/repositories/service" }
+helmsmith-runtime = { path = "crates/daemons/runtime" }
 helmsmith-secrets-service = { path = "crates/features/secrets/service" }
-helmsmith-server = { path = "crates/server" }
 helmsmith-sign-ins-service = { path = "crates/features/sign-ins/service" }
 
 # desktop track

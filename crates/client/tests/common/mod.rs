@@ -196,7 +196,7 @@ pub async fn an_agent_answers(client: &Client, folder: &Path, fake: &FakeRemote)
 /// A hand-written transcript of a turn that calls a tool between text blocks.
 pub fn claude_tool_fixture() -> PathBuf {
     helmsmith_test_support::repo_root()
-        .join("crates/server/tests/fixtures/claude_stream_tool_use.jsonl")
+        .join("crates/daemons/runtime/tests/fixtures/claude_stream_tool_use.jsonl")
 }
 
 /// The packed wasm fixture's entry file.
@@ -275,7 +275,7 @@ pub fn answered(err: &ClientError, status: u16, code: &str) -> bool {
 /// names nobody's repository.
 pub const GITHUB_REMOTE: &str = "https://github.com/smithagents-test-invalid/widgets.git";
 
-/// The fake `gh` and `agent-browser` of `crates/server/tests/bin`, copied to
+/// The fake `gh` and `agent-browser` of `crates/daemons/runtime/tests/bin`, copied to
 /// `<scratch>/bin/{gh,agent-browser}` (mode 0755, in a directory of mode
 /// 0755) and each run once, untimed, which writes nothing ([`warm`]: a copy
 /// is a new file, which macOS looks at the first time it runs, for seconds
@@ -287,7 +287,7 @@ pub fn fake_commands(scratch: &Path) -> (PathBuf, PathBuf) {
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::create_dir_all(&dir).unwrap();
-    let fakes = helmsmith_test_support::repo_root().join("crates/server/tests/bin");
+    let fakes = helmsmith_test_support::repo_root().join("crates/daemons/runtime/tests/bin");
     for (source, name) in [("fake-gh", "gh"), ("fake-agent-browser", "agent-browser")] {
         let to = bin.join(name);
         std::fs::copy(fakes.join(source), &to).unwrap();

@@ -264,9 +264,9 @@ pub fn fake_ssh_bin() -> &'static Path {
     })
 }
 
-/// `crates/server/tests/bin/fake-claude`, the test double for the claude CLI.
+/// `crates/daemons/runtime/tests/bin/fake-claude`, the test double for the claude CLI.
 pub fn fake_claude() -> PathBuf {
-    repo_root().join("crates/server/tests/bin/fake-claude")
+    repo_root().join("crates/daemons/runtime/tests/bin/fake-claude")
 }
 
 /// `--agy-bin` and `--codex-bin` at `dir/no-agy` and `dir/no-codex`, which
@@ -281,15 +281,17 @@ pub fn no_agy_or_codex(dir: &Path) -> Vec<OsString> {
     ]
 }
 
-/// `crates/server/tests/bin/fake-agy`, the test double for the agy CLI.
+/// `crates/daemons/runtime/tests/bin/fake-agy`, the test double for the agy CLI.
 pub fn fake_agy() -> PathBuf {
-    repo_root().join("crates/server/tests/bin/fake-agy")
+    repo_root().join("crates/daemons/runtime/tests/bin/fake-agy")
 }
 
-/// `crates/server/tests/fixtures/<name>`: an agy stream or `/usage` text that
+/// `crates/daemons/runtime/tests/fixtures/<name>`: an agy stream or `/usage` text that
 /// fake-agy replays.
 pub fn agy_fixture(name: &str) -> PathBuf {
-    repo_root().join("crates/server/tests/fixtures").join(name)
+    repo_root()
+        .join("crates/daemons/runtime/tests/fixtures")
+        .join(name)
 }
 
 /// `--codex-bin` at `dir/no-codex`, which nothing makes: a daemon a test
@@ -301,7 +303,7 @@ pub fn no_codex(dir: &Path) -> Vec<OsString> {
 
 /// A claude stream-json transcript that fake-claude replays.
 pub fn claude_fixture() -> PathBuf {
-    repo_root().join("crates/server/tests/fixtures/claude_stream_hello.jsonl")
+    repo_root().join("crates/daemons/runtime/tests/fixtures/claude_stream_hello.jsonl")
 }
 
 /// Writes an executable `sh` script, `body` after the shebang line and a

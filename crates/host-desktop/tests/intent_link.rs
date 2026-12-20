@@ -1,5 +1,5 @@
 //! The intent flow against the real `smithagentsd`, with
-//! `crates/server/tests/bin/fake-claude` standing in for `claude`: create,
+//! `crates/daemons/runtime/tests/bin/fake-claude` standing in for `claude`: create,
 //! questions, review, Complete, Send, Sent, Resolved. Every action the link
 //! sends is applied to a `ShellModel`, and the assertions read what the
 //! Intents pane would draw through the view-model functions. No window is

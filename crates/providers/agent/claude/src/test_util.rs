@@ -11,7 +11,7 @@ use crate::claude_cards::{Cards, TurnFacts};
 /// The text of the fixture `name`.
 pub fn fixture(name: &str) -> String {
     let path = helmsmith_test_support::repo_root()
-        .join("crates/server/tests/fixtures")
+        .join("crates/daemons/runtime/tests/fixtures")
         .join(name);
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
