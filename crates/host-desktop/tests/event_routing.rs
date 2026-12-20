@@ -169,6 +169,7 @@ impl Seed {
             EventKind::SignInsUpdated {},
             EventKind::PromptOperationsUpdated {},
             EventKind::OperationCallUpdated(call(1, CallState::NotRun, automatic(1))),
+            EventKind::FlowsChanged {},
         ]
     }
 }
@@ -201,7 +202,8 @@ fn expected(kind: &EventKind) -> &'static [&'static str] {
         | EventKind::OperationCallUpdated(_) => PLUGINS,
         EventKind::SecretsUpdated {}
         | EventKind::ProgramsUpdated {}
-        | EventKind::SignInsUpdated {} => NONE,
+        | EventKind::SignInsUpdated {}
+        | EventKind::FlowsChanged {} => NONE,
     }
 }
 

@@ -101,13 +101,17 @@ pub enum EventKind {
     /// A call of an operation was made, or changed: its state, its agent or
     /// intent, its records or why it was not run.
     OperationCallUpdated(OperationCall),
+    /// A flow was saved or deleted, or a read found META's branches or the
+    /// runtime's flow files changed. It carries nothing; a client reads
+    /// `GET /v1/flows`.
+    FlowsChanged {},
 }
 
 impl EventKind {
     /// The `type` of every kind this version knows. A client meeting another
     /// one (sent by a newer daemon) can skip that event. Tests check that it
     /// matches [`EventKind::type_name`] of every kind.
-    pub const TYPES: [&'static str; 20] = [
+    pub const TYPES: [&'static str; 21] = [
         "agent_created",
         "agent_updated",
         "agent_closed",
@@ -128,6 +132,7 @@ impl EventKind {
         "sign_ins_updated",
         "prompt_operations_updated",
         "operation_call_updated",
+        "flows_changed",
     ];
 
     /// The `type` this kind is sent with.
@@ -153,6 +158,7 @@ impl EventKind {
             EventKind::SignInsUpdated {} => "sign_ins_updated",
             EventKind::PromptOperationsUpdated {} => "prompt_operations_updated",
             EventKind::OperationCallUpdated(_) => "operation_call_updated",
+            EventKind::FlowsChanged {} => "flows_changed",
         }
     }
 }
@@ -645,6 +651,10 @@ mod tests {
             (
                 EventKind::SignInsUpdated {},
                 r#"{"type":"sign_ins_updated","data":{}}"#.to_owned(),
+            ),
+            (
+                EventKind::FlowsChanged {},
+                r#"{"type":"flows_changed","data":{}}"#.to_owned(),
             ),
         ]
     }

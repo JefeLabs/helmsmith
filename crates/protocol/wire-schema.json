@@ -7327,6 +7327,23 @@
                 "data"
               ],
               "type": "object"
+            },
+            {
+              "description": "A flow was saved or deleted, or a read found META's branches or the\nruntime's flow files changed. It carries nothing; a client reads\n`GET /v1/flows`.",
+              "properties": {
+                "data": {
+                  "type": "object"
+                },
+                "type": {
+                  "const": "flows_changed",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -13441,6 +13458,23 @@
             },
             "type": {
               "const": "operation_call_updated",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A flow was saved or deleted, or a read found META's branches or the\nruntime's flow files changed. It carries nothing; a client reads\n`GET /v1/flows`.",
+          "properties": {
+            "data": {
+              "type": "object"
+            },
+            "type": {
+              "const": "flows_changed",
               "type": "string"
             }
           },

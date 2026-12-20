@@ -367,6 +367,8 @@ impl ShellModel {
             | EventKind::AlertRaised(_)
             | EventKind::AlertRecovered(_)
             | EventKind::MonitorUpdated(_) => false,
+            // The flows' event is the Flows pane's own.
+            EventKind::FlowsChanged {} => false,
         }
     }
 

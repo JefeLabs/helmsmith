@@ -582,3 +582,24 @@ pub fn mode(path: &Path) -> u32 {
 pub fn runtime_rev(bytes: &[u8]) -> String {
     format!("runtime:{}", &digest(bytes)[..12])
 }
+
+/// How many `FlowsChanged` `bus` carried while `action` ran, and what it
+/// answered: it subscribes, awaits `action`, then publishes a sentinel
+/// (`SecretsUpdated`) and counts up to it. No wait on time.
+pub async fn published<T>(
+    bus: &EventBus,
+    action: impl std::future::Future<Output = T>,
+) -> (usize, T) {
+    use helmsmith_protocol::event::EventKind;
+    let mut subscription = bus.subscribe(None).must();
+    let answer = action.await;
+    bus.publish(EventKind::SecretsUpdated {});
+    let mut count = 0;
+    loop {
+        match subscription.live.recv().await.must().kind {
+            EventKind::FlowsChanged {} => count += 1,
+            EventKind::SecretsUpdated {} => return (count, answer),
+            _ => {}
+        }
+    }
+}
