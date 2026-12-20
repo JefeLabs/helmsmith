@@ -1,6 +1,7 @@
-//! Nothing the app, its binary (`host-desktop`), the client, the SSH runtime or a guide says has
-//! a Workspace run somewhere (the design's D3). `docs/superpowers/` is history
-//! and is not read.
+//! Nothing the desktop client's crates (the app and its binary `host-desktop`
+//! among them), each feature's model and desktop part, the client, the SSH
+//! runtime or a guide says has a Workspace run somewhere (the design's D3).
+//! `docs/superpowers/` is history and is not read.
 
 use std::path::{Path, PathBuf};
 
@@ -47,27 +48,69 @@ fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The `src` folder of each feature's desktop part under `root`'s
-/// `crates/features`; at least the nine there are now.
-fn feature_desktop_sources(root: &Path) -> Vec<PathBuf> {
-    let features = root.join("crates/features");
-    let mut sources: Vec<PathBuf> = std::fs::read_dir(&features)
-        .unwrap_or_else(|e| panic!("cannot read {}: {e}", features.display()))
+/// The source folders read, each as a pattern from the repository's folder
+/// with the fewest folders it may match: a `*` stands for every folder in
+/// the one before it, so a crate added or moved later is read too.
+const FOLDERS: [(&str, usize); 6] = [
+    ("crates/client/src", 1),
+    ("crates/clients/desktop/*/src", 6),
+    ("crates/features/*/model/src", 12),
+    ("crates/features/*/desktop/src", 13),
+    // The runtime providers' contract and the SSH runtime, which the app's
+    // runtimes on other machines are made with.
+    ("crates/contracts/providers/src", 1),
+    ("crates/providers/runtime/ssh/src", 1),
+];
+
+/// The fewest guides there may be in `docs`.
+const GUIDES: usize = 10;
+
+/// The folders `pattern` (with at most one `*`) names under `root`, in name
+/// order.
+fn folders(root: &Path, pattern: &str) -> Vec<PathBuf> {
+    let Some((parent, rest)) = pattern.split_once("/*/") else {
+        return [root.join(pattern)]
+            .into_iter()
+            .filter(|dir| dir.is_dir())
+            .collect();
+    };
+    let parent = root.join(parent);
+    let mut found: Vec<PathBuf> = std::fs::read_dir(&parent)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", parent.display()))
         .map(|entry| {
             entry
-                .unwrap_or_else(|e| panic!("an entry of {}: {e}", features.display()))
+                .unwrap_or_else(|e| panic!("an entry of {}: {e}", parent.display()))
                 .path()
-                .join("desktop/src")
+                .join(rest)
         })
-        .filter(|src| src.is_dir())
+        .filter(|dir| dir.is_dir())
         .collect();
-    sources.sort();
-    assert!(
-        sources.len() >= 9,
-        "the features' desktop parts were not found under {}: {sources:?}",
-        features.display()
-    );
-    sources
+    found.sort();
+    found
+}
+
+/// Every file under the folders of [`FOLDERS`], each pattern holding at
+/// least its fewest folders and each folder at least one file.
+fn sources(root: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for (pattern, fewest) in FOLDERS {
+        let dirs = folders(root, pattern);
+        let shown: Vec<_> = dirs
+            .iter()
+            .map(|dir| dir.strip_prefix(root).unwrap_or(dir).display())
+            .collect();
+        assert!(
+            dirs.len() >= fewest,
+            "{pattern} matched {} folders, fewer than {fewest}: {shown:?}",
+            dirs.len()
+        );
+        for (dir, shown) in dirs.iter().zip(&shown) {
+            let before = files.len();
+            files_under(dir, &mut files);
+            assert!(files.len() > before, "no file was found under {shown}");
+        }
+    }
+    files
 }
 
 /// The guides: every `.md` file in `docs` itself, not in its folders.
@@ -160,45 +203,15 @@ fn around(text: &str, at: usize, phrase: &str) -> String {
 #[test]
 fn no_sentence_says_a_workspace_runs_somewhere() {
     let root = helmsmith_test_support::repo_root();
-    let mut files = Vec::new();
-    for dir in [
-        "crates/client/src",
-        "crates/clients/desktop/model/src",
-        "crates/clients/desktop/shell/src",
-        "crates/contracts/providers/src",
-        "crates/features/agents/model/src",
-        "crates/features/feedback/model/src",
-        "crates/features/intents/model/src",
-        "crates/features/isolation/model/src",
-        "crates/features/limits/model/src",
-        "crates/features/monitors/model/src",
-        "crates/features/operations/model/src",
-        "crates/features/plugins/model/src",
-        "crates/features/programs/model/src",
-        "crates/features/repositories/model/src",
-        "crates/features/secrets/model/src",
-        "crates/features/sign-ins/model/src",
-        "crates/clients/desktop/app/src",
-        "crates/providers/runtime/ssh/src",
-    ] {
-        let before = files.len();
-        files_under(&root.join(dir), &mut files);
-        assert!(files.len() > before, "no file was found under {dir}");
-    }
-    // Each feature's desktop part, found by listing `crates/features`, so a
-    // part added or moved later is read too.
-    for dir in feature_desktop_sources(root) {
-        let before = files.len();
-        files_under(&dir, &mut files);
-        assert!(
-            files.len() > before,
-            "no file was found under {}",
-            dir.display()
-        );
-    }
+    let mut files = sources(root);
     let docs = guides(&root.join("docs"));
-    assert!(!docs.is_empty(), "no guide was found in docs");
+    assert!(
+        docs.len() >= GUIDES,
+        "{} guides were found in docs, fewer than {GUIDES}",
+        docs.len()
+    );
     files.extend(docs);
+    println!("the vocabulary guard reads {} files", files.len());
 
     let phrases: Vec<String> = PHRASES.iter().map(|phrase| phrase.to_lowercase()).collect();
     let mut found = Vec::new();
