@@ -252,7 +252,7 @@ pub fn held_mark_id(place: SignInPlace, program: AgentProgram) -> ElementId {
 /// Which sign-in command ended, for the log's words and for what is said
 /// when the command outlasts the shell's timeout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Asked {
+pub enum Asked {
     Check,
     CheckAll,
     Interval,
@@ -290,7 +290,7 @@ impl Asked {
 /// The line under a row or under Check all after a command: its kind says
 /// how it is drawn, never its words.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ErrorLine {
+pub enum ErrorLine {
     /// A refusal, or the daemon's silence: drawn as an error.
     Failed(String),
     /// The command outlasted the shell's timeout and the daemon goes on:
@@ -299,26 +299,26 @@ pub(crate) enum ErrorLine {
 }
 
 impl ErrorLine {
-    pub(crate) fn text(&self) -> &str {
+    pub fn text(&self) -> &str {
         match self {
             ErrorLine::Failed(text) => text,
             ErrorLine::GoesOn(text) => text,
         }
     }
 
-    pub(crate) fn goes_on(&self) -> bool {
+    pub fn goes_on(&self) -> bool {
         matches!(self, ErrorLine::GoesOn(_))
     }
 }
 
 /// How a command ended: the answer, or the line that says why not.
-pub(crate) enum Heard<T> {
+pub enum Heard<T> {
     Answered(T),
     Said(ErrorLine),
 }
 
 /// Reads a command's end and logs it, as counts and codes only.
-pub(crate) fn heard<T>(outcome: CommandOutcome<T>, asked: Asked) -> Heard<T> {
+pub fn heard<T>(outcome: CommandOutcome<T>, asked: Asked) -> Heard<T> {
     match outcome {
         CommandOutcome::Answered(value) => {
             tracing::debug!(kind = asked.kind(), "a sign-in command is answered");
@@ -343,7 +343,12 @@ pub(crate) fn heard<T>(outcome: CommandOutcome<T>, asked: Asked) -> Heard<T> {
 /// shell's command timeout; or the line that says there is no link to send it
 /// through. The card's popover and the Settings section start their commands
 /// (Check all, Check every) with this.
-pub(crate) fn link_command<T>(
+///
+/// # Errors
+///
+/// The line that says the app is not connected, when the connection holds
+/// no sign-in commands.
+pub fn link_command<T>(
     connection: &ConnectionState,
     build: impl FnOnce(&dyn SignInCommands) -> SignInAnswer<T>,
 ) -> Result<(SignInAnswer<T>, Duration), ErrorLine> {
