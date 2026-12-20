@@ -1159,3 +1159,28 @@ async fn a_reused_own_copy_gets_no_new_local_file() {
     assert_eq!(again.worktree_path, first.worktree_path);
     assert!(!copied.exists());
 }
+
+#[tokio::test]
+async fn a_resolve_today_changes_nothing_on_disk() {
+    let World { fx, id, .. } = world().await;
+    let agent = fx.start(id).await;
+    let copies = agent.copy_folders();
+    assert_eq!(copies.len(), 3);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while fx.agents.turn_in_flight(agent.id) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the agent's turn did not end"));
+    fx.agents.close_agent(agent.id).await.unwrap();
+
+    let resolved = fx.intents.resolve(id).await.unwrap();
+
+    assert_eq!(resolved.state, IntentState::Resolved);
+    for copy in &copies {
+        assert!(copy.is_dir(), "{} is gone", copy.display());
+    }
+    let unit = fx.paths.unit_dir(&UnitKey::Intent(id));
+    assert!(unit.is_dir());
+}
