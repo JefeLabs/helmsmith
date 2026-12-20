@@ -2331,8 +2331,51 @@ mod tests {
     use helmsmith_protocol::program::ProgramsStatus;
 
     use super::*;
+    use crate::desktop_model::shell_model::{FeatureAction, FeatureId};
+    use helmsmith_protocol::plugin::{PluginStatus, ToolInfo};
 
-    use crate::plugins_model::PluginsAction;
+    /// A stand-in feature's message, for what the plugins' reads send: the
+    /// link knows no feature, so its tests bring their own, named as
+    /// [`short`] names them. Each feature's real reads are pinned against
+    /// the daemon (`link_connect_reads`, the plugins' link tests).
+    #[derive(Debug, Clone, PartialEq)]
+    enum StandIn {
+        /// The tools, read again.
+        Tools(Vec<ToolInfo>),
+        /// The fields of the plugins read again.
+        Fields(Vec<PluginStatus>),
+        /// The plugins and their tools: after it, the plugins are known.
+        Listed {
+            plugins: Vec<PluginStatus>,
+            tools: Vec<ToolInfo>,
+        },
+    }
+
+    impl From<StandIn> for FeatureAction {
+        fn from(message: StandIn) -> Self {
+            FeatureAction::new(FeatureId("stand-in"), message)
+        }
+    }
+
+    /// Whether `action` lists the plugins: the stand-in's `Listed`.
+    fn lists_stand_in(action: &Action) -> bool {
+        matches!(action, Action::Feature(feature) if matches!(feature.message::<StandIn>(), Some(StandIn::Listed { .. })))
+    }
+
+    /// A stand-in for a feature's read at connect: what `loaded` makes of
+    /// `read`'s answer within `limit`, else `unknown`. Each feature's real
+    /// read is pinned against the daemon (`link_connect_reads`).
+    async fn read_at_connect<T>(
+        limit: Duration,
+        read: impl Future<Output = Result<T, ClientError>>,
+        loaded: fn(T) -> Action,
+        unknown: Action,
+    ) -> Action {
+        match tokio::time::timeout(limit, read).await {
+            Ok(Ok(answer)) => loaded(answer),
+            _ => unknown,
+        }
+    }
 
     #[test]
     fn delay_doubles_up_to_the_cap_and_never_overflows() {
@@ -2428,13 +2471,13 @@ mod tests {
             }
             Action::LimitsUnknown => "no status".to_owned(),
             Action::Event(event) => format!("event {}", event.seq),
-            Action::Feature(feature) => match feature.message::<PluginsAction>() {
-                Some(PluginsAction::ToolsLoaded(tools)) => format!("tools {}", tools.len()),
-                Some(PluginsAction::FieldsRead(statuses)) => {
+            Action::Feature(feature) => match feature.message::<StandIn>() {
+                Some(StandIn::Tools(tools)) => format!("tools {}", tools.len()),
+                Some(StandIn::Fields(statuses)) => {
                     let ids: Vec<&str> = statuses.iter().map(|s| s.id.as_str()).collect();
                     format!("fields {}", ids.join(","))
                 }
-                Some(PluginsAction::Loaded { plugins, tools }) => {
+                Some(StandIn::Listed { plugins, tools }) => {
                     format!("plugins {}, tools {}", plugins.len(), tools.len())
                 }
                 _ => panic!("forward sent {feature:?}"),
@@ -2526,7 +2569,7 @@ mod tests {
                     read,
                     true,
                     |_, _| async { Reread::default() },
-                    tools::lists_plugins,
+                    lists_stand_in,
                     no_overview(),
                     no_overview(),
                     no_overview(),
@@ -2610,7 +2653,7 @@ mod tests {
                     read,
                     true,
                     |_, _| async { Reread::default() },
-                    tools::lists_plugins,
+                    lists_stand_in,
                     no_overview(),
                     no_overview(),
                     no_overview(),
@@ -2660,7 +2703,7 @@ mod tests {
     /// The fields read of the plugins `named`: each status is `github`'s, its
     /// `id` set to the name.
     fn fields_of(named: &[String]) -> Action {
-        Action::feature(PluginsAction::FieldsRead(
+        Action::feature(StandIn::Fields(
             named
                 .iter()
                 .map(|id| {
@@ -2673,11 +2716,11 @@ mod tests {
     }
 
     fn tools_read(tools: Vec<helmsmith_protocol::plugin::ToolInfo>) -> Action {
-        Action::feature(PluginsAction::ToolsLoaded(tools))
+        Action::feature(StandIn::Tools(tools))
     }
 
     fn plugins_read(tools: Vec<helmsmith_protocol::plugin::ToolInfo>) -> Action {
-        Action::feature(PluginsAction::Loaded {
+        Action::feature(StandIn::Listed {
             plugins: Vec::new(),
             tools,
         })
@@ -2832,7 +2875,7 @@ mod tests {
                     read,
                     known,
                     reread,
-                    tools::lists_plugins,
+                    lists_stand_in,
                     secrets,
                     sign_ins,
                     programs,
@@ -3134,7 +3177,7 @@ mod tests {
                     read,
                     false,
                     reread,
-                    tools::lists_plugins,
+                    lists_stand_in,
                     no_overview(),
                     no_overview(),
                     no_overview(),
@@ -3188,7 +3231,7 @@ mod tests {
                     read,
                     true,
                     reread,
-                    tools::lists_plugins,
+                    lists_stand_in,
                     no_overview(),
                     no_overview(),
                     no_overview(),
@@ -3201,13 +3244,6 @@ mod tests {
             .await
             .expect("forward must cancel hung tasks and exit promptly");
         assert!(matches!(forwarded, Ok(())));
-
-        let mut plugins = crate::plugins_model::PluginsModel::default();
-        plugins.apply(PluginsAction::Loaded {
-            plugins: vec![github()],
-            tools: vec![issues_tool()],
-        });
-        assert_eq!(plugins.tools(), [issues_tool()]);
     }
 
     fn secrets_event(seq: u64) -> Event {
@@ -3325,7 +3361,7 @@ mod tests {
                     read,
                     true,
                     |_, _| async { Reread::default() },
-                    tools::lists_plugins,
+                    lists_stand_in,
                     secrets,
                     sign_ins,
                     programs,
@@ -3356,7 +3392,13 @@ mod tests {
                 message: "the store failed".into(),
             })
         };
-        let at_connect = secrets::overview_at_connect(Duration::from_millis(20), refused).await;
+        let at_connect = read_at_connect(
+            Duration::from_millis(20),
+            refused,
+            Action::SecretsLoaded,
+            Action::SecretsUnknown,
+        )
+        .await;
         assert_eq!(at_connect, Action::SecretsUnknown);
         let known = matches!(at_connect, Action::SecretsLoaded(_));
 
@@ -3482,7 +3524,13 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         let unknown = Duration::from_millis(20);
-        let at_connect = sign_ins::overview_at_connect(unknown, std::future::pending()).await;
+        let at_connect = read_at_connect(
+            unknown,
+            std::future::pending(),
+            Action::SignInsLoaded,
+            Action::SignInsUnknown,
+        )
+        .await;
         assert_eq!(at_connect, Action::SignInsUnknown);
         let known = matches!(at_connect, Action::SignInsLoaded(_));
         assert!(!known);
@@ -3662,8 +3710,13 @@ mod tests {
         use crate::model::ShellModel;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        let at_connect =
-            programs::status_at_connect(Duration::from_millis(20), std::future::pending()).await;
+        let at_connect = read_at_connect(
+            Duration::from_millis(20),
+            std::future::pending(),
+            Action::ProgramsLoaded,
+            Action::ProgramsUnknown,
+        )
+        .await;
         assert_eq!(at_connect, Action::ProgramsUnknown);
         let calls = Arc::new(AtomicUsize::new(0));
         let reread = {
@@ -3719,7 +3772,12 @@ mod tests {
 
         let known = Arc::new(AtomicBool::new(false));
         let (tx, mut rx) = mpsc::channel(4);
-        let answered = programs::sent_answer(&tx, &known, empty_programs()).await;
+        // A stand-in for a programs command's answer, which marks the status
+        // known and sends it (`link_programs_daemon`'s Try again pins the
+        // real one).
+        known.store(true, Ordering::Release);
+        let _ = tx.send(Action::ProgramsLoaded(empty_programs())).await;
+        let answered = empty_programs();
         assert_eq!(answered, empty_programs());
         assert_eq!(
             rx.try_recv().ok(),

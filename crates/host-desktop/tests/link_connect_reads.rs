@@ -207,6 +207,36 @@ async fn a_failed_plugins_read_sends_them_unknown_and_a_tick_reads_them() {
     .await;
 }
 
+/// Once a tick has read the plugins the connect could not, they are known
+/// (the plugins' own "lists the plugins"), and the ticks read them no more.
+#[tokio::test]
+async fn once_a_tick_has_read_the_plugins_the_ticks_read_them_no_more() {
+    let runs = TestHome::new();
+    let info = local_daemon(&runs).await;
+    let breaker = Breaker::start(info.port, &["plugins"]).await;
+    let (_home, cfg) = config_through(&breaker, &info, &runs, config);
+    let (_link, mut rx) = DaemonLink::start(cfg).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        connect(&mut rx).await,
+        with_failed("plugins", "plugins unknown")
+    );
+    breaker.set("plugins", false);
+    until(&mut rx, "plugins").await;
+    tokio::time::sleep(TICK * 6).await;
+    let mut later = Vec::new();
+    while let Ok(action) = rx.try_recv() {
+        later.push(name(&action));
+    }
+    assert!(
+        later.iter().any(|named| named == "limits"),
+        "the ticks went on: {later:?}"
+    );
+    assert!(
+        !later.iter().any(|named| named == "plugins"),
+        "a tick read the known plugins again: {later:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_failed_tools_read_sends_the_plugins_unknown_and_a_tick_reads_them() {
     broken_at_connect(

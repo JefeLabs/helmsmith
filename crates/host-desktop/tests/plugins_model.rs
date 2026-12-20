@@ -131,6 +131,17 @@ fn counts_and_syncs_move_a_resources_data_revision() {
     );
 }
 
+/// A load holds the tools it brings.
+#[test]
+fn a_load_holds_the_tools_it_brings() {
+    let mut m = PluginsModel::default();
+    m.apply(PluginsAction::Loaded {
+        plugins: vec![github_status()],
+        tools: github_tools(),
+    });
+    assert_eq!(m.tools(), github_tools());
+}
+
 #[test]
 fn nothing_is_known_before_a_load_or_after_a_failed_one() {
     let mut m = PluginsModel::default();
