@@ -24,7 +24,7 @@ use super::{CommandSource, DaemonLink, LinkError};
 /// The commands about prompt-based operations. [`DaemonLink`] is the
 /// production implementation; headless tests inject a fake through
 /// `ShellOptions::operation_commands`. The futures are `'static` and need not
-/// be `Send`, as for [`AgentCommands`](super::AgentCommands).
+/// be `Send`, as for every feature's commands.
 pub trait OperationCommands {
     /// Every operation the daemon lists: a person's own by label, then each
     /// plugin's.

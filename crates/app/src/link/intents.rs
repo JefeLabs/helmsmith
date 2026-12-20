@@ -29,7 +29,7 @@ pub type IntentAnswer = LocalBoxFuture<'static, Result<Intent, LinkError>>;
 /// The model learns of each answer through `Action::IntentUpserted` (or
 /// `Action::AgentDefaultsLoaded`), which the link sends itself; a fake leaves
 /// that to the test. The futures are `'static` and need not be `Send`, as for
-/// [`AgentCommands`](super::AgentCommands).
+/// every feature's commands.
 pub trait IntentCommands {
     fn create_intent(&self, req: CreateIntentRequest) -> IntentAnswer;
     fn update_intent(&self, id: IntentId, patch: Patch) -> IntentAnswer;
@@ -173,7 +173,7 @@ pub trait IntentLinkCommands {
 
     /// Stores the defaults and tells the UI with `Action::AgentDefaultsLoaded`
     /// (settings have no event), sent from the link's runtime like
-    /// [`AgentLinkCommands::add_repo`](super::AgentLinkCommands::add_repo)'s.
+    /// [`AgentLinkCommands::add_repo`](helmsmith_agents_desktop::link::AgentLinkCommands::add_repo)'s.
     fn set_agent_defaults(
         &self,
         defaults: AgentDefaults,

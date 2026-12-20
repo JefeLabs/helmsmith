@@ -23,7 +23,7 @@ use crate::model::Action;
 /// intent's detail send to the daemon. [`DaemonLink`] is the production
 /// implementation; headless tests inject a fake through
 /// `ShellOptions::feedback_commands`. As for
-/// [`IntentCommands`](super::IntentCommands), the link tells the model of
+/// [`IntentCommands`](super::intents::IntentCommands), the link tells the model of
 /// each answer itself: the settings, the intent an outcome carries
 /// (`Action::IntentUpserted`, before the outcome is answered), and the
 /// intent an idea action answers with.
@@ -116,7 +116,7 @@ impl FeedbackCommands for DaemonLink {
 /// the trait impls above box, and what tests call on a link.
 pub trait FeedbackLinkCommands {
     /// Stores the feedback settings and tells the UI with
-    /// `Action::FeedbackSettingsLoaded`, like [`IntentLinkCommands::set_agent_defaults`](super::IntentLinkCommands::set_agent_defaults).
+    /// `Action::FeedbackSettingsLoaded`, like [`IntentLinkCommands::set_agent_defaults`](super::intents::IntentLinkCommands::set_agent_defaults).
     fn set_feedback_settings(
         &self,
         settings: FeedbackSettings,
@@ -129,7 +129,7 @@ pub trait FeedbackLinkCommands {
 
     /// Sends a submission; an intent it created reaches the UI as
     /// `Action::IntentUpserted` before the answer does, from the link's
-    /// runtime like [`AgentLinkCommands::add_repo`](super::AgentLinkCommands::add_repo)'s.
+    /// runtime like [`AgentLinkCommands::add_repo`](helmsmith_agents_desktop::link::AgentLinkCommands::add_repo)'s.
     fn submit_feedback(
         &self,
         request: FeedbackRequest,
