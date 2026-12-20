@@ -155,6 +155,12 @@ pub fn unknown_text(label: &str) -> String {
 /// The values to send, key by key in the fields' order, or every problem, in
 /// the same order. An entry missing for a field is that field's empty one,
 /// and one of another shape than its field's is as good as empty.
+///
+/// # Errors
+///
+/// Every field's problem, in the fields' order, when any field's entry
+/// cannot be sent: a field of a type the app does not know, a required one
+/// left empty, or a value its type refuses.
 pub fn form_values(fields: &[FormField], entries: &[Entry]) -> Result<Value, Vec<Problem>> {
     let mut values = Map::new();
     let mut problems = Vec::new();
