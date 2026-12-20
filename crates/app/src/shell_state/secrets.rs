@@ -1,8 +1,11 @@
 //! The daemon's secrets overview: [`SecretsState`].
 
+use gpui_kit::Entity;
 use helmsmith_protocol::secrets::SecretsOverview;
 
 use crate::model::{Action, ShellModel};
+
+use super::ShellServices;
 
 /// Owned ONLY by [`SecretsState`] and observed by these Settings views:
 /// [`SecretsSection`](crate::views::settings::secrets::SecretsSection),
@@ -36,5 +39,17 @@ impl SecretsState {
             Action::SecretsUnknown => self.secrets.take().is_some(),
             _ => false,
         }
+    }
+}
+
+/// The secrets overview as a shell's services hold it.
+pub trait SecretsOf {
+    /// The state.
+    fn secrets(&self) -> Entity<SecretsState>;
+}
+
+impl SecretsOf for ShellServices {
+    fn secrets(&self) -> Entity<SecretsState> {
+        self.secrets_state.clone()
     }
 }

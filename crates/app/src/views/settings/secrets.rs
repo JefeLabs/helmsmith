@@ -37,6 +37,7 @@ use crate::secrets_vm::{
     NAME_PLACEHOLDER, NOT_SAID_YET_TEXT, NO_PLUGIN_SECRETS_TEXT, NO_WALL, POINTS_TO_LABEL,
     PROVIDERS_CAPTION, REMOTE_VARIABLE_NOTE, REMOVE_LABEL, SAVE_LABEL, SECRETS_INTRO,
 };
+use crate::shell_state::secrets::SecretsOf;
 use crate::shell_state::{
     AppearanceState, ChromeState, ConnectionEvent, ConnectionState, RightView, SecretsState,
     ShellServices, WorkspaceMeta,
@@ -286,7 +287,7 @@ impl SecretsSection {
         cx: &mut Context<Self>,
     ) -> Self {
         let appearance = services.appearance.clone();
-        let secrets = services.secrets.clone();
+        let secrets = services.secrets().clone();
         let chrome = services.chrome.clone();
         let connection = services.connection.clone();
         let meta = services.meta.clone();

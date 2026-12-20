@@ -1749,7 +1749,8 @@ pub struct ShellServices {
     pub agents: Entity<WorkspaceAgentsState>,
     pub intents: Entity<IntentsState>,
     pub plugins: Entity<PluginsState>,
-    pub secrets: Entity<SecretsState>,
+    /// [`SecretsOf`](super::secrets::SecretsOf).
+    pub(crate) secrets_state: Entity<SecretsState>,
     pub sign_ins: Entity<SignInsState>,
     /// The repositories' hosts ([`HostsOf`](super::hosts::HostsOf)).
     pub(crate) hosts_state: Entity<HostsState>,
@@ -1947,7 +1948,10 @@ impl ShellDispatcher {
                     }
                 }
                 Action::SecretsLoaded(_) | Action::SecretsUnknown => {
-                    if services.secrets.update(cx, |s, _| s.apply_action(action)) {
+                    if services
+                        .secrets_state
+                        .update(cx, |s, _| s.apply_action(action))
+                    {
                         secrets_changed = true;
                     }
                 }
@@ -1957,7 +1961,10 @@ impl ShellDispatcher {
                     }
                 }
                 Action::RepoHostsLoaded(_) | Action::RepoHostsUnknown => {
-                    if services.hosts_state.update(cx, |h, _| h.apply_action(action)) {
+                    if services
+                        .hosts_state
+                        .update(cx, |h, _| h.apply_action(action))
+                    {
                         hosts_changed = true;
                     }
                 }
@@ -2018,7 +2025,7 @@ impl ShellDispatcher {
         }
         let events_changed = events.finish(cx);
         if secrets_changed {
-            services.secrets.update(cx, |_, cx| cx.notify());
+            services.secrets_state.update(cx, |_, cx| cx.notify());
         }
         if sign_ins_changed {
             services.sign_ins.update(cx, |_, cx| cx.notify());

@@ -215,7 +215,7 @@ impl ShellState {
             agents,
             intents,
             plugins,
-            secrets,
+            secrets_state: secrets,
             sign_ins,
             hosts_state: hosts,
             chats,

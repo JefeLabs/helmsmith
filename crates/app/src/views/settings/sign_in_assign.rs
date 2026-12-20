@@ -48,6 +48,7 @@ use crate::secrets_vm::{
     REMOTE_VARIABLE_NOTE, SAVE_LABEL, VARIABLE_CHOICE_LABEL, VARIABLE_NAME_LABEL,
     VARIABLE_NAME_PLACEHOLDER,
 };
+use crate::shell_state::secrets::SecretsOf;
 use crate::shell_state::{
     AppearanceState, ConnectionEvent, ConnectionState, SecretsState, ShellServices, SignInsState,
     WorkspaceMeta,
@@ -144,7 +145,7 @@ impl FormStart {
                 made_on: String::new(),
             });
         }
-        let secrets = services.secrets.read(cx).secrets();
+        let secrets = services.secrets().read(cx).secrets();
         let (points_to, field) = match (choice, secrets) {
             (AssignChoice::Pointer, Some(secrets)) => pointer_start(secrets, program),
             _ => (PointsTo::Variable, String::new()),
@@ -227,7 +228,7 @@ impl AssignForm {
             made_on,
         } = start;
         let placeholder = services
-            .secrets
+            .secrets()
             .read(cx)
             .secrets()
             .map_or(Some(VARIABLE_NAME_PLACEHOLDER.to_owned()), |overview| {
@@ -277,7 +278,7 @@ impl AssignForm {
             cx.observe_in(&services.sign_ins, window, |this, _, _, cx| {
                 this.overview_changed(cx)
             }),
-            cx.observe_in(&services.secrets, window, |this, _, window, cx| {
+            cx.observe_in(&services.secrets(), window, |this, _, window, cx| {
                 this.secrets_changed(window, cx)
             }),
             cx.subscribe(
@@ -298,7 +299,7 @@ impl AssignForm {
             program,
             appearance: services.appearance.clone(),
             sign_ins: services.sign_ins.clone(),
-            secrets: services.secrets.clone(),
+            secrets: services.secrets().clone(),
             connection: services.connection.clone(),
             meta: services.meta.clone(),
             choice,

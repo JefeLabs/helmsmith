@@ -32,6 +32,7 @@ use crate::sandbox_vm::{
     HOSTS_CAPTION, HOSTS_HELP, PLAIN_NOTE, SECRETS_CAPTION, WAY_IN_CAPTION,
 };
 use crate::secrets_vm::{CANCEL_LABEL, SAVE_LABEL};
+use crate::shell_state::secrets::SecretsOf;
 use crate::shell_state::{AppearanceState, SecretsState, ShellServices};
 
 /// Element id of the secrets list.
@@ -175,7 +176,7 @@ impl SandboxRoutes {
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             programs.observe(cx, on_status),
             defaults.observe(cx, on_status),
-            cx.observe(&services.secrets, |this, _, cx| {
+            cx.observe(&services.secrets(), |this, _, cx| {
                 this.forget_a_gone_editor(cx);
                 cx.notify();
             }),
@@ -193,7 +194,7 @@ impl SandboxRoutes {
             appearance: services.appearance.clone(),
             programs,
             defaults,
-            secrets: services.secrets.clone(),
+            secrets: services.secrets().clone(),
             sign_ins,
             coordinator,
             hosts_input,

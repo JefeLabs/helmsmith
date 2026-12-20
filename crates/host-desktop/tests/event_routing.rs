@@ -260,7 +260,7 @@ fn told_by(
         ("intents", counted(cx, &s.intents)),
         ("meta", counted(cx, &s.meta)),
         ("plugins", counted(cx, &s.plugins)),
-        ("secrets", counted(cx, &s.secrets)),
+        ("secrets", counted(cx, &s.secrets())),
         ("sign_ins", counted(cx, &s.sign_ins)),
     ];
     let (wanted, _wanted) = reads_wanted(cx, &s);

@@ -14,6 +14,7 @@ pub mod register;
 /// tests import.
 pub mod accessors {
     pub use helmsmith_app::shell_state::hosts::HostsOf;
+    pub use helmsmith_app::shell_state::secrets::SecretsOf;
 }
 
 pub use options::ShellOptions;

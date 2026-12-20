@@ -23,6 +23,7 @@ use super::radio_group::Paint;
 use super::sign_in_assign::{AssignForm, AssignFormEvent, FormKind, FormStart};
 use crate::model::Connection;
 use crate::secrets_vm::CHECKING_LABEL;
+use crate::shell_state::secrets::SecretsOf;
 use crate::shell_state::{
     AppearanceState, ChromeState, ConnectionEvent, ConnectionState, RightView, ShellServices,
     SignInsState, WorkspaceMeta,
@@ -182,7 +183,7 @@ impl SignInsSection {
                 this.notice_in_view(window, cx);
             }),
             cx.observe(&connection, |_, _, cx| cx.notify()),
-            cx.observe(&services.secrets, |_, _, cx| cx.notify()),
+            cx.observe(&services.secrets(), |_, _, cx| cx.notify()),
             cx.subscribe(&connection, |this, _, event: &ConnectionEvent, cx| {
                 if matches!(event, ConnectionEvent::Dropped) {
                     this.error = None;
