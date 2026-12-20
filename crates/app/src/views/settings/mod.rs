@@ -217,12 +217,11 @@ impl SettingsPane {
         }
     }
 
-    /// The Secrets section, which Settings always registers.
-    pub fn secrets_section(&self) -> Entity<SecretsSection> {
+    /// The registered section whose view is a `V`, if one is.
+    pub fn section_view<V: 'static>(&self) -> Option<Entity<V>> {
         self.sections
             .iter()
-            .find_map(|(_, section)| section.view.clone().downcast::<SecretsSection>().ok())
-            .unwrap_or_else(|| unreachable!("Settings registers its Secrets section"))
+            .find_map(|(_, section)| section.view.clone().downcast::<V>().ok())
     }
 
     /// Observes every section, each through the observer it was made with,

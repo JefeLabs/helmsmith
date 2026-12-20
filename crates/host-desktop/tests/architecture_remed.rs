@@ -36,6 +36,7 @@ use helmsmith_app::sheet_vm::SheetRuns;
 use helmsmith_app::shell_state::ShellDispatcher;
 use helmsmith_app::views::command_slot::{CommandOutcome, CommandSlot};
 use helmsmith_app::views::run_sheet::{self, RUN_SHEET_APPROVE_ID, RUN_SHEET_ID};
+use helmsmith_app::views::settings::SecretsSection;
 use helmsmith_desktop_app::accessors::IntentsOf;
 use helmsmith_desktop_app::accessors::SignInsOf;
 use helmsmith_desktop_app::ShellOptions;
@@ -78,7 +79,9 @@ fn secrets_state_update_wakes_only_secrets_section_not_agents_or_intents(cx: &mu
                 shell.services().clone(),
                 agents_pane(shell),
                 intents_pane(shell),
-                settings.secrets_section().clone(),
+                settings
+                    .section_view::<SecretsSection>()
+                    .unwrap_or_else(|| panic!("Settings registers its Secrets section")),
             )
         });
 
