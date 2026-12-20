@@ -4645,6 +4645,46 @@ fn functions_of(source: &str) -> Vec<(String, String)> {
     functions
 }
 
+/// How many functions the manager files must hold together, at least: they
+/// held 120 when it was set.
+const FUNCTION_FLOOR: usize = 60;
+
+/// The functions of `files`, read from `dir`. A file that is not there fails,
+/// and so does one that holds no function, or a total that is not more than
+/// `floor`: the guard never passes on less than it was written for.
+fn functions_read(dir: &Path, files: &[&str], floor: usize) -> Vec<(String, String)> {
+    let mut all = Vec::new();
+    for file in files {
+        let source = std::fs::read_to_string(dir.join(file))
+            .unwrap_or_else(|e| panic!("cannot read {file}: {e}"));
+        let functions = functions_of(&source);
+        assert!(!functions.is_empty(), "{file} holds no function");
+        all.extend(functions);
+    }
+    assert!(
+        all.len() > floor,
+        "the manager files hold {} functions, not more than {floor}",
+        all.len()
+    );
+    all
+}
+
+#[test]
+#[should_panic(expected = "cannot read gone.rs")]
+fn a_manager_file_that_is_not_there_fails_the_scan() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("here.rs"), "fn here() {}\n").unwrap();
+    functions_read(tmp.path(), &["here.rs", "gone.rs"], 0);
+}
+
+#[test]
+#[should_panic(expected = "the manager files hold 1 functions, not more than 60")]
+fn fewer_functions_than_the_floor_fail_the_scan() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("here.rs"), "fn here() {}\n").unwrap();
+    functions_read(tmp.path(), &["here.rs"], FUNCTION_FLOOR);
+}
+
 /// A guard against a regression, not the proof: this reads source text, so it
 /// can only notice a reader that stops naming `effective()` or a store call
 /// that is handed `&plugin.manifest` again. That the readers serve the
@@ -4675,12 +4715,11 @@ fn only_the_item_check_and_the_kinds_read_the_plugin_s_own_resources() {
         "link_keys",
     ];
     let dir = helmsmith_test_support::repo_root().join("crates/features/plugins/service/src");
-    let mut all = Vec::new();
-    for file in ["manager.rs", "manager/run.rs", "manager/status.rs"] {
-        let source = std::fs::read_to_string(dir.join(file))
-            .unwrap_or_else(|e| panic!("cannot read {file}: {e}"));
-        all.extend(functions_of(&source));
-    }
+    let all = functions_read(
+        &dir,
+        &["manager.rs", "manager/run.rs", "manager/status.rs"],
+        FUNCTION_FLOOR,
+    );
     // Each function that names the plugin's resources is one of the two lists, and a reader of
     // records reads them through `effective()`.
     for (name, text) in &all {
