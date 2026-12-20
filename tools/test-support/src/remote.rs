@@ -433,6 +433,31 @@ impl FakeRemote {
         Bundle::read(&folder).unwrap_or_else(|e| panic!("the bundle does not read: {e:?}"))
     }
 
+    /// [`FakeRemote::bundle_of_this_daemon`] whose `helmsmithd` is a slow
+    /// daemon: `--version`, `--help` and the subcommands run as the
+    /// wrapper's, and a daemon's start waits until `go` exists (30 s at
+    /// most), then starts the built daemon when `answers`, else exits 1.
+    /// It never answers before `go` is made, so an activation's start ends
+    /// with it still starting.
+    pub fn bundle_that_waits(&self, go: &Path, answers: bool) -> Bundle {
+        let go = go
+            .to_str()
+            .unwrap_or_else(|| panic!("the go file's path is not UTF-8"));
+        assert!(!go.contains('\''), "a path with a quote: {go}");
+        let then = if answers { "" } else { "exit 1" };
+        let folder = self.bundle_of_this_daemon().folder;
+        shell_script(
+            &folder.join(DAEMON_PROGRAM),
+            &format!(
+                "case \"$1\" in {SUBCOMMANDS}) ;; *) n=0; \
+                 while [ ! -e '{go}' ]; do [ \"$n\" -lt 300 ] || exit 1; n=$((n + 1)); sleep 0.1; done; \
+                 {then} ;; esac\n{}",
+                wrapper()
+            ),
+        );
+        Bundle::read(&folder).unwrap_or_else(|e| panic!("the bundle does not read: {e:?}"))
+    }
+
     /// [`FakeRemote::bundle_of_this_daemon`] with `plugins/big.bin` of
     /// `bytes` zero bytes (0644) as well.
     pub fn bundle_with_file(&self, bytes: u64) -> Bundle {
@@ -502,7 +527,18 @@ impl FakeRemote {
     /// `--version`), the wrappers that bin held before an activation
     /// included.
     pub fn launches(&self, home: &Path) -> usize {
-        std::fs::read_to_string(home.join("daemon.launches")).map_or(0, |text| text.lines().count())
+        self.launch_lines(home).len()
+    }
+
+    /// A line for each start of a wrapper in `home`'s `bin` (not counting
+    /// `--version`), in order: `launched beside bin.old` when `home` held a
+    /// `bin.old` as it started (an activation had not yet removed the
+    /// program it set aside), else `launched`.
+    pub fn launch_lines(&self, home: &Path) -> Vec<String> {
+        std::fs::read_to_string(home.join("daemon.launches")).map_or_else(
+            |_| Vec::new(),
+            |text| text.lines().map(str::to_owned).collect(),
+        )
     }
 
     /// `run/daemon.log` in `home`.
@@ -610,7 +646,8 @@ fn shared_stand_ins() -> &'static Path {
 /// `--version` it writes its own arguments to
 /// `daemon.args` in the folder above its own (the daemon home, for
 /// `<home>/bin/helmsmithd`), one per line, its `PATH` to
-/// `daemon.path`, and a line to `daemon.launches`.
+/// `daemon.path`, and a line to `daemon.launches`
+/// ([`FakeRemote::launch_lines`]).
 fn wrapper() -> String {
     wrapper_text(&claude_fixture(), daemon_bin(), &fake_claude())
 }
@@ -628,7 +665,8 @@ fn wrapper_text(fixture: &Path, daemon: &Path, claude: &Path) -> String {
          for a in \"$@\"; do case \"$a\" in {SUBCOMMANDS}) record_launch=;; esac; done\n\
          if [ -n \"$record_launch\" ]; then r=\"${{0%/*/*}}/daemon\"; \
          printf \"%s\\n\" \"$@\" > \"$r.args\"; printf \"%s\" \"$PATH\" > \"$r.path\"; \
-         echo launched >> \"$r.launches\"; fi\n\
+         o=; [ -e \"${{0%/*/*}}/bin.old\" ] && o=' beside bin.old'; \
+         echo \"launched$o\" >> \"$r.launches\"; fi\n\
          FAKE_CLAUDE_FIXTURE={}\nexport FAKE_CLAUDE_FIXTURE\n\
          HELMSMITH_NO_PROGRAM_LOOKUP=1\nexport HELMSMITH_NO_PROGRAM_LOOKUP\n\
          HELMSMITH_NO_MISE_INSTALL=1\nexport HELMSMITH_NO_MISE_INSTALL\n\

@@ -1365,7 +1365,8 @@ fn assert_given_and_no_plugin_secret(names: &Path, values: &Path, wrapper_own: &
     assert!(
         !names
             .iter()
-            .any(|name| name.starts_with("HELMSMITH_SECRET_")),
+            .any(|name| name.starts_with("HELMSMITH_SECRET_")
+                || name.starts_with("SMITHAGENTS_SECRET_")),
         "a plugin secret reached the agent"
     );
     assert!(!text.contains("5ecret"), "the names file holds a value");

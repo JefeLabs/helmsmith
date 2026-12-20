@@ -4736,7 +4736,9 @@ async fn each_daemons_agents_run_under_its_own_assigned_sign_in() {
             "the daemon's own environment is inherited ({name})"
         );
         assert!(
-            !names.iter().any(|n| n.starts_with("HELMSMITH_SECRET_")),
+            !names
+                .iter()
+                .any(|n| n.starts_with("HELMSMITH_SECRET_") || n.starts_with("SMITHAGENTS_SECRET_")),
             "{name}: {names:?}"
         );
     }

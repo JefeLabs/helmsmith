@@ -315,7 +315,9 @@ async fn the_daemon_s_own_check_never_passes_a_smithagents_secret_variable() {
     let names = d.auth_env_names();
     assert!(names.iter().any(|n| n == "HOME"), "{names:?}");
     assert!(
-        !names.iter().any(|n| n.starts_with("HELMSMITH_SECRET_")),
+        !names
+            .iter()
+            .any(|n| n.starts_with("HELMSMITH_SECRET_") || n.starts_with("SMITHAGENTS_SECRET_")),
         "{names:?}"
     );
 }

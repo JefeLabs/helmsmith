@@ -4,7 +4,9 @@
 //! GPUI owns the main thread, so the link runs its own tokio runtime on a
 //! dedicated OS thread and talks to the UI through a channel of [`Action`]s.
 //! The app is only a client: dropping the link stops its thread but never the
-//! daemon, and a healthy daemon is never restarted.
+//! daemon, and a healthy daemon is never restarted. The one exception is a
+//! daemon installed before the rename (`smithagentsd`) still running on the
+//! home: finding it, `ensure_daemon_with` stops it and starts this build's.
 //!
 //! A daemon on another machine ([`DaemonPlace::Remote`]) is reached through
 //! a [`Connector`]: its relay, on this computer's loopback, carries every

@@ -1579,6 +1579,9 @@ fn the_daemon_s_names_are_reserved_for_plugins_and_helmsmith_home_is_not() {
         "HELMSMITH_POLISH_MODEL",
         "HELMSMITH_WEB_ORIGIN",
         "HELMSMITH_DAEMONS_DIR",
+        "HELMSMITH_CAPTURE_PID",
+        "HELMSMITH_CAPTURE_SIZE",
+        "HELMSMITH_TEST_REPO",
     ] {
         assert!(CommandDecl::is_reserved_env_name(name), "{name}");
     }

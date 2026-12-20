@@ -98,6 +98,9 @@ const DAEMON_ENV_NAMES: &[&str] = &[
     "HELMSMITH_POLISH_MODEL",
     "HELMSMITH_WEB_ORIGIN",
     "HELMSMITH_DAEMONS_DIR",
+    "HELMSMITH_CAPTURE_PID",
+    "HELMSMITH_CAPTURE_SIZE",
+    "HELMSMITH_TEST_REPO",
 ];
 
 /// `^[a-z][a-z0-9-]*$` with no `--` and no trailing `-`. Upper-cased with `-`

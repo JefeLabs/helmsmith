@@ -1277,8 +1277,41 @@ fn wait_for_daemon_start(home: &Path, log_path: &Path, mut child: Option<Child>)
     }
 }
 
+/// The start subcommand's start. A `bin.old` that holds a program is one an
+/// activation set aside while its new daemon was still starting (a slow
+/// start, which the activation leaves alone): once a daemon answers, it is
+/// removed; if the program in `bin` exits without answering, the swap is
+/// rolled back and the set-aside daemon started and answered with instead.
+/// While the new daemon is still starting, `bin.old` stays for the next
+/// start.
 fn start_under_lock(home: &Path, listen: Option<SocketAddr>) -> StartResponse {
-    start_daemon_under_lock(home, listen).response
+    let mount_table = Path::new(DEFAULT_MOUNT_TABLE);
+    let old = home.join("bin.old");
+    let set_aside = holds_a_program(&old, mount_table);
+    let start = start_daemon_under_lock(home, listen);
+    if set_aside {
+        if start.response.started == Some(true) {
+            let _ = fs::remove_dir_all(&old);
+        } else if start.exited {
+            if let Some(again) = roll_back(home, listen, mount_table) {
+                return again;
+            }
+        }
+    }
+    start.response
+}
+
+/// Whether `dir` is a folder that is SmithAgents' own and holds the
+/// daemon's program, under either name, as a plain file: a `bin` an
+/// activation set aside whole.
+fn holds_a_program(dir: &Path, mount_table: &Path) -> bool {
+    let plain_file = |name: &str| {
+        fs::symlink_metadata(dir.join(name))
+            .is_ok_and(|m| !m.file_type().is_symlink() && m.file_type().is_file())
+    };
+    fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_dir())
+        && check_ours(dir, mount_table) == OursCheck::Ours
+        && (plain_file(DAEMON_PROGRAM) || plain_file(OLD_DAEMON_PROGRAM))
 }
 
 fn start_daemon_under_lock(home: &Path, listen: Option<SocketAddr>) -> StartOutcome {
@@ -1661,7 +1694,7 @@ fn activate_under_lock(
                 let _ = fs::remove_dir_all(&old);
             }
         } else if start.exited {
-            roll_back(home, listen, mount_table);
+            let _ = roll_back(home, listen, mount_table);
         }
     }
     let start_resp = start.response;
@@ -1678,29 +1711,30 @@ fn activate_under_lock(
     }
 }
 
-/// After an activation whose new daemon exited without answering: the copy
-/// goes back to `bin.new` (another activation may try it again), the
-/// program the swap set aside goes back to `bin`, and that daemon is
-/// started again, so the runtime keeps the daemon it had. The activation
-/// still answers with the new daemon's failure. Each folder is moved only
-/// while it is SmithAgents' own and its place is free.
-fn roll_back(home: &Path, listen: Option<SocketAddr>, mount_table: &Path) {
+/// After a new daemon exited without answering, in an activation or at a
+/// later start: the copy goes back to `bin.new` (another activation may try
+/// it again), the program the swap set aside goes back to `bin`, and that
+/// daemon is started again, so the runtime keeps the daemon it had. `None`
+/// when nothing was rolled back. Each folder is moved only while it is
+/// SmithAgents' own and its place is free, and only when `bin.old` holds a
+/// program: never both programs in `bin`, and never neither.
+fn roll_back(home: &Path, listen: Option<SocketAddr>, mount_table: &Path) -> Option<StartResponse> {
     let bin = home.join("bin");
     let old = home.join("bin.old");
     let new = home.join("bin.new");
     if fs::symlink_metadata(&new).is_ok()
         || check_ours(&bin, mount_table) != OursCheck::Ours
-        || check_ours(&old, mount_table) != OursCheck::Ours
+        || !holds_a_program(&old, mount_table)
         || fs::rename(&bin, &new).is_err()
     {
-        return;
+        return None;
     }
     if fs::rename(&old, &bin).is_err() {
         // The copy goes back where it was, so `bin` is never left empty.
         let _ = fs::rename(&new, &bin);
-        return;
+        return None;
     }
-    let _ = start_under_lock(home, listen);
+    Some(start_under_lock(home, listen))
 }
 
 fn verify_copy_under_lock(
