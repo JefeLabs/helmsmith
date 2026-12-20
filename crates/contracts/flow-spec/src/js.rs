@@ -314,8 +314,9 @@ pub fn number_to_string(n: f64) -> String {
 }
 
 /// `JSON.stringify(v)`, with `None` (undefined) as `undefined`. Numbers
-/// print through [`number_to_string`]; an object's keys are in sorted
-/// order (see the crate's notes on key order).
+/// print through [`number_to_string`]; an object's keys are in the order
+/// written, except integer-like ones (see the crate's notes on key
+/// order).
 pub fn js_stringify(v: Option<&Value>) -> String {
     let Some(v) = v else {
         return "undefined".to_owned();
@@ -516,7 +517,9 @@ mod tests {
     fn values_quote_as_json_stringify_does() {
         assert_eq!(js_stringify(None), "undefined");
         assert_eq!(js_stringify(Some(&json!("bogus"))), "\"bogus\"");
+        // node: JSON.stringify([2.0, null, {"b": 1, "a": "x"}]) keeps the
+        // keys in the order they were written.
         let two: Value = serde_json::from_str("[2.0, null, {\"b\": 1, \"a\": \"x\"}]").unwrap();
-        assert_eq!(js_stringify(Some(&two)), "[2,null,{\"a\":\"x\",\"b\":1}]");
+        assert_eq!(js_stringify(Some(&two)), "[2,null,{\"b\":1,\"a\":\"x\"}]");
     }
 }

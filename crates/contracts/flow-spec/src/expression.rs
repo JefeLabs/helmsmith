@@ -48,7 +48,8 @@ pub enum Raw<'a> {
     Number(f64),
     /// What an `array` constructor made; its items keep their identity.
     Array(Vec<Raw<'a>>),
-    /// What an `object` constructor made, its fields in key order.
+    /// What an `object` constructor made, its fields in sorted order
+    /// (see the crate's notes on key order).
     Object(Vec<(String, Raw<'a>)>),
 }
 

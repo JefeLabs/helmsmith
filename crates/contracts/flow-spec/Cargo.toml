@@ -12,5 +12,8 @@ workspace = true
 jsonschema.workspace = true
 regress.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# `preserve_order`: objects keep their keys in the order written, as
+# JavaScript does, in every build. Named here rather than left to another
+# crate's feature, so a build of this crate alone answers the same.
+serde_json = { workspace = true, features = ["preserve_order"] }
 thiserror.workspace = true

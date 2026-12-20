@@ -86,13 +86,21 @@ fn numbers_keep_their_json_form() {
         "/nodes/1/policy",
         json!({"retry": {"maxAttempts": 3}, "timeout": 2.5}),
     );
+    // node's JSON.stringify of the same flow: keys in the order written.
+    let node = "{\"id\":\"demo\",\"nodes\":[{\"id\":\"t\",\"kind\":\"trigger\",\"config\":{\"kind\":\"manual\"}},\
+        {\"id\":\"a\",\"kind\":\"transform\",\"config\":{\"expression\":{\"kind\":\"literal\",\"value\":1}},\
+        \"policy\":{\"retry\":{\"maxAttempts\":3},\"timeout\":2.5}}],\
+        \"edges\":[{\"from\":\"t\",\"to\":\"a\",\"type\":\"sequence\"}]}";
+    assert_eq!(serde_json::to_string(&flow).unwrap(), node);
+    // The typed flow writes 3, never 3.0. Its fields come in the types'
+    // order, which is the file's here except an edge's tag, written first.
     let typed: FlowDef = serde_json::from_value(flow.clone()).unwrap();
-    // Through Value, so both sides list keys in the same order; the text then shows 3, never 3.0.
-    let text = serde_json::to_string(&serde_json::to_value(&typed).unwrap()).unwrap();
-    assert_eq!(text, serde_json::to_string(&flow).unwrap());
-    assert!(
-        text.contains("\"maxAttempts\":3}") && text.contains("\"timeout\":2.5"),
-        "{text}"
+    assert_eq!(
+        serde_json::to_string(&typed).unwrap(),
+        node.replace(
+            "{\"from\":\"t\",\"to\":\"a\",\"type\":\"sequence\"}",
+            "{\"type\":\"sequence\",\"from\":\"t\",\"to\":\"a\"}"
+        )
     );
 }
 
