@@ -298,11 +298,11 @@ fn crate_sources(dir: &Path, depth: usize) -> Vec<PathBuf> {
 
 #[test]
 fn no_app_source_hands_bytes_to_the_svg_parser() {
-    let src = helmsmith_test_support::repo_root().join("crates/app/src");
+    let src = helmsmith_test_support::repo_root().join("crates/host-desktop/src/app");
     let mut sources = Vec::new();
     rust_sources(&src, &mut sources);
     assert!(
-        sources.contains(&src.join("lib.rs")),
+        sources.contains(&src.join("mod.rs")),
         "the sources were not found under {}",
         src.display()
     );

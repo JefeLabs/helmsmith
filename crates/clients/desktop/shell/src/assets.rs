@@ -9,7 +9,7 @@
 //! 1,830 (about 0.7 MiB of SVG text; the Kit measures about 1 MiB more in a
 //! binary than its default icons); a debug build reads them from the pinned
 //! crate's folder. Lucide's license (ISC) is in
-//! `crates/app/licenses/LICENSE-LUCIDE`.
+//! `crates/clients/desktop/shell/licenses/LICENSE-LUCIDE`.
 
 use std::borrow::Cow;
 use std::collections::HashSet;

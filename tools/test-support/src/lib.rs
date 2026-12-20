@@ -1,5 +1,5 @@
 //! Helpers shared by the integration tests of `crates/client` and
-//! `crates/app`: the daemon and `fake-ssh` binaries, a temporary home that
+//! `crates/host-desktop`: the daemon and `fake-ssh` binaries, a temporary home that
 //! stops its daemon on drop, a daemon started on this computer, `fake-ssh`
 //! with a fake remote machine in a scratch folder, with or without a daemon
 //! put there by hand, a scripted `Remote` whose answers a test queues, git

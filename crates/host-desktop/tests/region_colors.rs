@@ -561,15 +561,12 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// The `src` folders whose views are read: the app's, the shell's (with
-/// `shell.rs`), and each feature's desktop crate's, found by listing
+/// The `src` folders whose views are read: the shell's (with `shell.rs`),
+/// and each feature's desktop crate's, found by listing
 /// `crates/features`, so a crate added or moved later is read too.
 fn view_roots() -> Vec<PathBuf> {
     let root = helmsmith_test_support::repo_root();
-    let mut roots = vec![
-        root.join("crates/app/src"),
-        root.join("crates/clients/desktop/shell/src"),
-    ];
+    let mut roots = vec![root.join("crates/clients/desktop/shell/src")];
     let features = root.join("crates/features");
     let mut desktops: Vec<PathBuf> = std::fs::read_dir(&features)
         .unwrap_or_else(|e| panic!("read {}: {e}", features.display()))
@@ -593,7 +590,7 @@ fn view_roots() -> Vec<PathBuf> {
 
 #[test]
 fn views_read_colours_through_their_region() {
-    // The app's views and the shell's, each named from its own `src`.
+    // The shell's views and the features', each named from its own `src`.
     let roots = view_roots();
     let mut files: Vec<(&PathBuf, PathBuf)> = Vec::new();
     for src in &roots {
@@ -603,7 +600,7 @@ fn views_read_colours_through_their_region() {
                 .map(|path| (src, path)),
         );
     }
-    files.push((&roots[1], roots[1].join("shell.rs")));
+    files.push((&roots[0], roots[0].join("shell.rs")));
     assert!(files.len() > 50, "the views are found: {}", files.len());
     let mut found = Vec::new();
     let mut outside = Vec::new();

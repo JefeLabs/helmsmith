@@ -8,7 +8,7 @@ use gpui_kit::App;
 
 /// The app's parts, as the whole-app tests and this crate name them: the
 /// shell, the desktop model, and each feature's model and desktop part.
-pub use helmsmith_app as app;
+pub mod app;
 pub mod options;
 pub mod register;
 

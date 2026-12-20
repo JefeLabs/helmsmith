@@ -29,7 +29,7 @@ pub struct TabSpec {
 ///
 /// `x`, `y`, `w`, `h` are **device pixels** relative to the top-left of the
 /// window's content area: the shell's logical pixels times `scale`, the
-/// window's scale factor (see `helmsmith_app::view_models::center_rect`).
+/// window's scale factor (see `helmsmith_desktop::view_models::center_rect`).
 /// Divide by `scale` for points (macOS view frames).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PixelRect {

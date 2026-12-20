@@ -9,59 +9,59 @@ fn the_features_commands_use_only_the_link_s_runner() {
     let files: [(&str, &str); 14] = [
         (
             "agent_tools",
-            include_str!("../../../features/agents/desktop/src/link/agent_tools.rs"),
+            include_str!("../../../../features/agents/desktop/src/link/agent_tools.rs"),
         ),
         (
             "agents",
-            include_str!("../../../features/agents/desktop/src/link/agents.rs"),
+            include_str!("../../../../features/agents/desktop/src/link/agents.rs"),
         ),
         (
             "chat",
-            include_str!("../../../features/agents/desktop/src/link/chat.rs"),
+            include_str!("../../../../features/agents/desktop/src/link/chat.rs"),
         ),
         (
             "feedback",
-            include_str!("../../../features/feedback/desktop/src/link/feedback.rs"),
+            include_str!("../../../../features/feedback/desktop/src/link/feedback.rs"),
         ),
         (
             "hosts",
-            include_str!("../../../features/repositories/desktop/src/link/hosts.rs"),
+            include_str!("../../../../features/repositories/desktop/src/link/hosts.rs"),
         ),
         (
             "intents",
-            include_str!("../../../features/intents/desktop/src/link/intents.rs"),
+            include_str!("../../../../features/intents/desktop/src/link/intents.rs"),
         ),
         (
             "monitors",
-            include_str!("../../../features/monitors/desktop/src/link/monitors.rs"),
+            include_str!("../../../../features/monitors/desktop/src/link/monitors.rs"),
         ),
         (
             "operations",
-            include_str!("../../../features/operations/desktop/src/link/operations.rs"),
+            include_str!("../../../../features/operations/desktop/src/link/operations.rs"),
         ),
         (
             "programs",
-            include_str!("../../../features/programs/desktop/src/link/programs.rs"),
+            include_str!("../../../../features/programs/desktop/src/link/programs.rs"),
         ),
         (
             "sandboxes",
-            include_str!("../../../features/isolation/desktop/src/link/sandboxes.rs"),
+            include_str!("../../../../features/isolation/desktop/src/link/sandboxes.rs"),
         ),
         (
             "secrets",
-            include_str!("../../../features/secrets/desktop/src/link/secrets.rs"),
+            include_str!("../../../../features/secrets/desktop/src/link/secrets.rs"),
         ),
         (
             "sign_ins",
-            include_str!("../../../features/sign-ins/desktop/src/link/sign_ins.rs"),
+            include_str!("../../../../features/sign-ins/desktop/src/link/sign_ins.rs"),
         ),
         (
             "tools",
-            include_str!("../../../features/plugins/desktop/src/link/tools.rs"),
+            include_str!("../../../../features/plugins/desktop/src/link/tools.rs"),
         ),
         (
             "vocabulary",
-            include_str!("../../../features/plugins/desktop/src/link/vocabulary.rs"),
+            include_str!("../../../../features/plugins/desktop/src/link/vocabulary.rs"),
         ),
     ];
     let private = ["self.cmd", "Commander", "Live", "Shared", "lock(&"];

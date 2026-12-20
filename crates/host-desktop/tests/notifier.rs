@@ -49,7 +49,7 @@ fn crate_dirs(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
 
 /// Every `.rs` file under the `src` and `tests` folders of every crate under
 /// `crates`, at any depth, with its text and its path from the `crates`
-/// folder (`app/src/lib.rs`).
+/// folder (`host-desktop/src/lib.rs`).
 fn sources() -> Vec<(PathBuf, String)> {
     let crates = helmsmith_test_support::repo_root().join("crates");
     let crates = crates
@@ -97,8 +97,8 @@ fn no_notifier_is_the_default_and_the_platform_one_is_built_in_one_place() {
     assert!(
         sources
             .iter()
-            .any(|(path, _)| path == Path::new("app/src/lib.rs")),
-        "the scan did not find the app's lib.rs"
+            .any(|(path, _)| path == Path::new("host-desktop/src/app/mod.rs")),
+        "the scan did not find the app's parts (host-desktop's app module)"
     );
     assert!(
         sources
