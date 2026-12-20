@@ -89,10 +89,9 @@ use crate::link::{DaemonLink, LinkConfig};
 use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
-use crate::plugins_elements::{rail_tools, tool_button_id, tool_dot_id, RailToolVm};
 use crate::registry::{
     BottomView, CloseBottom, DockPane, Features, MakeOverlay, Overlay, OwnButton, PaneId, Registry,
-    ShellHandle, ShellParts, ShellRequest, SlotFillers, WatchId,
+    ShellHandle, ShellParts, ShellRequest, SlotFillers, ToolPlace, WatchId,
 };
 use crate::settings::AppSettingsStore;
 use crate::shell_state::agents::AgentsOf;
@@ -103,13 +102,12 @@ use crate::shell_state::{
 };
 use crate::tabs::{PlaceholderHost, DEFAULT_PAGE_ORIGIN};
 use crate::theme_adapter::{region_paint, OsAppearance, Region, SystemAppearanceSource};
-use crate::tools_vm::{placement, Placement};
 use crate::update::{NoUpdater, Updater};
 use crate::view_models::{update_button, LeftPaneMode};
 use crate::views::bottom_pane::{bottom_pane, BottomPane, BottomPaneEvent, BottomPaneResize};
 use crate::views::center::{notify_tab_failure, CenterPanel};
 use crate::views::dock_skin::{unpainted_handle, ShellDockSkin, SurfaceOf};
-use crate::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RailTool, RAIL_WIDTH};
+use crate::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RAIL_WIDTH};
 use crate::views::settings::SettingsPane;
 use crate::views::status_bar::status_bar;
 use crate::views::title_bar::title_bar;
@@ -1328,12 +1326,12 @@ impl Shell {
     /// either with the focus inside gives the focus back to where it was
     /// before, or to the shell.
     pub fn select_tool(&mut self, id: &str, window: &mut Window, cx: &mut App) {
-        let Some(tool) = self.services.plugins_state.read(cx).plugins().tool(id) else {
+        let Some(place) = self.tool_place(id, cx) else {
             tracing::debug!("the tool is not listed; nothing to show");
             return;
         };
-        match placement(tool) {
-            Placement::Bottom => {
+        match place {
+            ToolPlace::Bottom => {
                 let chrome = self.services.chrome.read(cx);
                 let shown = !chrome.changes_shown()
                     && !chrome.alerts_shown()
@@ -1345,7 +1343,7 @@ impl Shell {
                     self.show_bottom_tool(id, window, cx);
                 }
             }
-            Placement::Right => {
+            ToolPlace::Right => {
                 let shown = self.services.chrome.read(cx).right_view(cx)
                     == RightView::Tool(id.to_owned())
                     && self.dock.read(cx).is_dock_open(DockPlacement::Right);
@@ -1443,8 +1441,14 @@ impl Shell {
 
     fn shown_bottom_tool(&self, cx: &App) -> Option<String> {
         let id = self.services.chrome.read(cx).bottom_tool()?;
-        let tool = self.services.plugins_state.read(cx).plugins().tool(&id)?;
-        (placement(tool) == Placement::Bottom).then_some(id)
+        (self.tool_place(&id, cx)? == ToolPlace::Bottom).then_some(id)
+    }
+
+    /// Where the listed plugin tool `id` opens, as the plugins say; `None`
+    /// while it is not listed, or with no plugins registered.
+    fn tool_place(&self, id: &str, cx: &App) -> Option<ToolPlace> {
+        let tools = self.registry.plugin_tools()?;
+        (tools.placement)(id, cx)
     }
 
     fn materialize_bottom_tool(&mut self, window: &mut Window, cx: &mut App) {
@@ -2050,20 +2054,6 @@ fn panel_of(panels: &[(RailEntry, PanelId)], entry: RailEntry) -> Option<PanelId
         .map(|(_, panel)| *panel)
 }
 
-/// What the rail draws of a plugin's tool: its ids, its accessible label,
-/// its icon, its dot and whether its pane is on screen.
-fn rail_tool(tool: RailToolVm) -> RailTool {
-    RailTool {
-        button_id: tool_button_id(&tool.id),
-        dot_id: tool_dot_id(&tool.id),
-        label: tool.accessible_label(),
-        mark: tool.mark,
-        selected: tool.selected,
-        icon: tool.icon,
-        id: tool.id,
-    }
-}
-
 /// The right dock's width for `preferred` beside the left pane `left` in
 /// `window`. The left pane counts as drawn with the right dock at its minimum,
 /// which is its remembered width unless the window is too small for both.
@@ -2144,13 +2134,11 @@ impl Render for Shell {
             .rail_marks()
             .map(|marks| marks(cx))
             .unwrap_or_default();
-        let tools = {
-            let plugins = self.services.plugins_state.read(cx);
-            rail_tools(plugins.plugins(), &marks, plugins.tool_icons(), &shown)
-                .into_iter()
-                .map(rail_tool)
-                .collect::<Vec<_>>()
-        };
+        let tools = self
+            .registry
+            .plugin_tools()
+            .map(|tools| (tools.rail)(&marks, &shown, cx))
+            .unwrap_or_default();
         // Pure read: BottomPane views are materialized eagerly on show / plugin sync.
         let bottom_view: Option<AnyView> = if bottom.open && changes_shown {
             self.bottom_view(CHANGES_PANE).map(|view| view.view.clone())

@@ -26,7 +26,7 @@ use crate::desktop_model::rail::AlertMark;
 use crate::model::Action;
 use crate::notifier::Notifier;
 use crate::shell_state::{Given, MakeStates, ShellServices};
-use crate::views::rail::AgentToolButton;
+use crate::views::rail::{AgentToolButton, RailTool};
 pub use crate::views::tab_layout::TabKindInfo;
 
 pub use crate::desktop_model::runtime_info::{
@@ -385,6 +385,29 @@ pub type AgentToolButtons = Box<dyn Fn(Option<&NativeTheme>, &App) -> Vec<AgentT
 
 /// What the open alerts put on the rail's plugin tools, by tool id.
 pub type RailMarks = Box<dyn Fn(&App) -> HashMap<String, AlertMark>>;
+
+/// Where a plugin tool's view opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolPlace {
+    /// The bottom pane, under the center and the right pane.
+    Bottom,
+    /// The right dock, in place of the rail's built-in panes.
+    Right,
+}
+
+/// The rail's plugin tools, in their order: each with its alert mark from
+/// `marks` (by tool id), and whether its pane is on screen (its id is in
+/// `shown`).
+pub type RailTools = Box<dyn Fn(&HashMap<String, AlertMark>, &[String], &App) -> Vec<RailTool>>;
+
+/// Where the listed plugin tool `id` opens; `None` while it is not listed.
+pub type ToolPlacement = Box<dyn Fn(&str, &App) -> Option<ToolPlace>>;
+
+/// The plugins' tools as the shell's rail and panes see them.
+pub struct PluginTools {
+    pub rail: RailTools,
+    pub placement: ToolPlacement,
+}
 
 /// What a feature puts in a slot for the place [`SlotContext`] describes:
 /// elements drawn side by side with what the slot's view draws there, in
@@ -781,6 +804,7 @@ pub struct Registry {
     open_intent: Option<OpenIntent>,
     agent_tool_buttons: Option<AgentToolButtons>,
     rail_marks: Option<RailMarks>,
+    plugin_tools: Option<PluginTools>,
     slots: SlotFillers,
     events: Vec<Rc<EventSubscriber>>,
     takers: Vec<Rc<ActionTaker>>,
@@ -967,6 +991,18 @@ impl Registry {
     /// What gives the rail's plugin tools their alert marks, once registered.
     pub fn rail_marks(&self) -> Option<&RailMarks> {
         self.rail_marks.as_ref()
+    }
+
+    /// Makes `tools` what gives the rail's plugin tools and where each
+    /// opens.
+    pub fn on_plugin_tools(&mut self, tools: PluginTools) {
+        self.plugin_tools = Some(tools);
+    }
+
+    /// What gives the rail's plugin tools and where each opens, once
+    /// registered. Without it the rail has no plugin tools, and none opens.
+    pub fn plugin_tools(&self) -> Option<&PluginTools> {
+        self.plugin_tools.as_ref()
     }
 
     /// Adds `filler` after the fillers of `slot` so far.

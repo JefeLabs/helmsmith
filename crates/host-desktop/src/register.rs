@@ -10,6 +10,7 @@
 //! is registered and names no feature.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
@@ -29,16 +30,17 @@ use helmsmith_app::action_runs_vm::{changes_button_label, CHANGES_LABEL};
 use helmsmith_app::alert_marks::alert_marks;
 use helmsmith_app::alerts_vm::{alerts_button_label, level_token, open_not_muted, ALERTS_LABEL};
 use helmsmith_app::app_root::RootPersistence;
-use helmsmith_app::desktop_model::rail::AgentTool;
+use helmsmith_app::desktop_model::rail::{AgentTool, AlertMark};
 use helmsmith_app::desktop_model::shell_model::ShellCore;
 use helmsmith_app::desktop_model::times::LocalZone;
 use helmsmith_app::feedback::state::{Feedback, FeedbackEvent, FeedbackOptions};
 use helmsmith_app::limits_vm::{runtime_info, RuntimeInfoVm};
 use helmsmith_app::notifier::Notifier;
+use helmsmith_app::plugins_elements::{rail_tool, rail_tools, tool_place};
 use helmsmith_app::registry::{
     given_lines, BottomView, CenterTabs, DockPane, FeatureId, Features, MakeOverlay, Overlay,
-    OwnButton, RailBadge, RailEntry, Read, Registry, RuntimeInfoPart, SectionView, SettingsEntry,
-    ShellHandle, ShellParts, ShellRequest, TabKindInfo, TabPane, ToolPane,
+    OwnButton, PluginTools, RailBadge, RailEntry, Read, Registry, RuntimeInfoPart, SectionView,
+    SettingsEntry, ShellHandle, ShellParts, ShellRequest, TabKindInfo, TabPane, ToolPane,
 };
 use helmsmith_app::shell::{
     AGENTS_PANE, ALERTS_PANE, ALERTS_WATCH, CHANGES_PANE, HOSTS_WATCH, OPERATIONS_WATCH,
@@ -847,6 +849,28 @@ fn register_rail(registry: &mut Registry, services: &ShellServices) {
         let state = plugins.read(cx);
         alert_marks(state.plugins(), state.monitors())
     }));
+    registry.on_plugin_tools(plugin_tools(services));
+}
+
+/// The plugins' tools on the rail, each with the marks and whether its pane
+/// is shown, and where each opens.
+fn plugin_tools(services: &ShellServices) -> PluginTools {
+    let plugins = services.plugins().clone();
+    let rail = {
+        let plugins = plugins.clone();
+        Box::new(
+            move |marks: &HashMap<String, AlertMark>, shown: &[String], cx: &App| {
+                let state = plugins.read(cx);
+                rail_tools(state.plugins(), marks, state.tool_icons(), shown)
+                    .into_iter()
+                    .map(rail_tool)
+                    .collect()
+            },
+        )
+    };
+    let placement =
+        Box::new(move |id: &str, cx: &App| plugins.read(cx).plugins().tool(id).map(tool_place));
+    PluginTools { rail, placement }
 }
 
 /// The rail entry of `feature` that shows `entry`'s pane in the right dock,

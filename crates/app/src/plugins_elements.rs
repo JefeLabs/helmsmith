@@ -12,8 +12,10 @@ use helmsmith_protocol::plugin::{PluginState, ToolInfo};
 use crate::desktop_model::rail::{level_token, AlertMark};
 use crate::plugins_model::PluginsModel;
 use crate::record_actions_vm::HostAction;
+use crate::registry::ToolPlace;
 use crate::tool_icons::{IconCache, ToolIcon};
-use crate::tools_vm::{plugin_name, state_mark, tool_label};
+use crate::tools_vm::{placement, plugin_name, state_mark, tool_label, Placement};
+use crate::views::rail::RailTool;
 
 /// One tool's button on the rail.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +57,28 @@ impl RailToolVm {
             facts.push_str(&format!(", {} open alert{plural}", alerts.open));
         }
         format!("{} ({facts})", self.label)
+    }
+}
+
+/// What the rail draws of a plugin's tool: its ids, its accessible label,
+/// its icon, its dot and whether its pane is on screen.
+pub fn rail_tool(tool: RailToolVm) -> RailTool {
+    RailTool {
+        button_id: tool_button_id(&tool.id),
+        dot_id: tool_dot_id(&tool.id),
+        label: tool.accessible_label(),
+        mark: tool.mark,
+        selected: tool.selected,
+        icon: tool.icon,
+        id: tool.id,
+    }
+}
+
+/// Where `tool`'s view opens, as the shell names it.
+pub fn tool_place(tool: &ToolInfo) -> ToolPlace {
+    match placement(tool) {
+        Placement::Bottom => ToolPlace::Bottom,
+        Placement::Right => ToolPlace::Right,
     }
 }
 
