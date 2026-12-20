@@ -526,14 +526,24 @@ impl DraftStore {
     }
 
     /// Checks `writable_dir` and returns `(dir, json_bytes)` for background persistence.
-    pub(crate) fn prepare_save(&self, draft: &Draft) -> io::Result<(PathBuf, Vec<u8>)> {
+    ///
+    /// # Errors
+    /// The store refuses writes, or something other than a folder is in the
+    /// draft directory's place, or it cannot be read; or the draft cannot be
+    /// written as JSON.
+    pub fn prepare_save(&self, draft: &Draft) -> io::Result<(PathBuf, Vec<u8>)> {
         let dir = self.writable_dir()?;
         let json = serde_json::to_vec_pretty(draft).map_err(io::Error::other)?;
         Ok((dir, json))
     }
 
     /// Checks `writable_dir` and validates `stored_name` for background persistence.
-    pub(crate) fn prepare_write_file(&self, stored_name: &str) -> io::Result<PathBuf> {
+    ///
+    /// # Errors
+    /// The store refuses writes, or something other than a folder is in the
+    /// draft directory's place, or it cannot be read; or `stored_name` is not
+    /// a plain file name.
+    pub fn prepare_write_file(&self, stored_name: &str) -> io::Result<PathBuf> {
         let dir = self.writable_dir()?;
         if !is_plain_name(stored_name) {
             return Err(io::Error::new(
@@ -545,7 +555,11 @@ impl DraftStore {
     }
 
     /// Checks `writable_dir` for background `submission.json` persistence.
-    pub(crate) fn prepare_submission_dir(&self) -> io::Result<PathBuf> {
+    ///
+    /// # Errors
+    /// The store refuses writes, or something other than a folder is in the
+    /// draft directory's place, or it cannot be read.
+    pub fn prepare_submission_dir(&self) -> io::Result<PathBuf> {
         self.writable_dir()
     }
 
