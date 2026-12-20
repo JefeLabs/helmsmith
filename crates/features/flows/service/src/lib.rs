@@ -12,9 +12,11 @@ mod fetch;
 pub mod id;
 mod meta;
 mod plumbing;
+mod save;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use helmsmith_feedback_service::{meta_repo, FeedbackService};
@@ -26,11 +28,14 @@ use helmsmith_kernel::tasks::TaskScope;
 use helmsmith_protocol::agent::Repo;
 use helmsmith_protocol::flow::{FlowList, FlowRecord, FlowSummary, FlowsKept, UnreadableFlow};
 use helmsmith_repositories_service::rows::repos::RepoRows;
+use serde_json::Value;
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use crate::assess::{assess, Assessed};
 use crate::error::{NOTHING_TO_FETCH, NO_ORIGIN};
 use crate::meta::{FileAt, Version};
 use crate::plumbing::MetaGit;
+use crate::save::{file_of, require_revision, write_in_meta, Change};
 
 pub use crate::error::{BranchBlock, FlowsError};
 pub use crate::id::FlowId;
@@ -72,17 +77,136 @@ pub struct FlowsParts {
     pub programs: Arc<dyn ProgramsHere>,
 }
 
-/// The flows a runtime keeps: listed, read, checked, fetched.
+/// The flows a runtime keeps: listed, read, checked, fetched, saved and
+/// deleted.
 #[derive(Clone)]
 pub struct FlowsService {
     parts: Arc<FlowsParts>,
+    /// One lock per flow id while it is written.
+    writing: Arc<Mutex<HashMap<String, Arc<AsyncMutex<()>>>>>,
 }
 
 impl FlowsService {
     pub fn new(parts: FlowsParts) -> Self {
         Self {
             parts: Arc::new(parts),
+            writing: Arc::default(),
         }
+    }
+
+    /// Waits until no other write of `id` runs, and holds its lock.
+    async fn lock(&self, id: &FlowId) -> OwnedMutexGuard<()> {
+        let lock = Arc::clone(
+            self.writing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(id.to_string())
+                .or_default(),
+        );
+        lock.lock_owned().await
+    }
+
+    /// Where a save's temporary index is made.
+    fn tmp(&self) -> PathBuf {
+        self.parts.paths.home.join(TMP_FOLDER)
+    }
+
+    /// Saves `flow` as the flow `id`: in META, one commit on its branch
+    /// `flows/<id>`; `base_revision` is the revision it was read at, `None`
+    /// for a new flow. A save of what is already there makes no commit.
+    /// Saving over a flow that is not valid is refused
+    /// ([`FlowsService::save_replacing`] does it).
+    ///
+    /// # Errors
+    ///
+    /// `InvalidFlow` (with the problem), `FlowTooLarge`, `FlowChanged`,
+    /// `GitIdentityMissing`, `BranchBlocked`, `FlowBranchCheckedOut`,
+    /// `BranchOutOfScope`, `BranchAtCommitLimit`, `FolderBlocked`,
+    /// `DefaultBranchMissing`, `MadeByNewerHelmsmith`, `ReplaceNeeded`, `Git`,
+    /// `Io`.
+    pub async fn save(
+        &self,
+        id: &FlowId,
+        flow: Value,
+        base_revision: Option<&str>,
+    ) -> Result<FlowRecord, FlowsError> {
+        self.save_with(id, &flow, base_revision, false).await
+    }
+
+    /// [`FlowsService::save`] over a flow that is not valid too, as a person
+    /// confirmed: what it held is replaced. A flow this build does not
+    /// understand is still never changed.
+    ///
+    /// # Errors
+    ///
+    /// As [`FlowsService::save`], never `ReplaceNeeded`.
+    pub async fn save_replacing(
+        &self,
+        id: &FlowId,
+        flow: Value,
+        base_revision: Option<&str>,
+    ) -> Result<FlowRecord, FlowsError> {
+        self.save_with(id, &flow, base_revision, true).await
+    }
+
+    async fn save_with(
+        &self,
+        id: &FlowId,
+        flow: &Value,
+        base: Option<&str>,
+        replace: bool,
+    ) -> Result<FlowRecord, FlowsError> {
+        let bytes = file_of(id, flow)?;
+        if let Some(base) = base {
+            require_revision(base)?;
+        }
+        let programs = self.parts.programs.programs().await;
+        let Some(repo) = self.meta().await? else {
+            return Err(FlowsError::Unavailable);
+        };
+        let _writing = self.lock(id).await;
+        let change = Change::Save {
+            bytes: &bytes,
+            replace,
+        };
+        let record = write_in_meta(
+            &repo.path,
+            default_of(&repo),
+            id,
+            change,
+            base,
+            &programs,
+            &self.tmp(),
+        )
+        .await?;
+        record.ok_or(FlowsError::Panicked)
+    }
+
+    /// Deletes the flow `id`, read at `base_revision`: in META, one commit
+    /// on its branch that removes its file.
+    ///
+    /// # Errors
+    ///
+    /// `FlowNotFound`, `FlowChanged`, `MadeByNewerHelmsmith`, and
+    /// [`FlowsService::save`]'s git refusals.
+    pub async fn delete(&self, id: &FlowId, base_revision: &str) -> Result<(), FlowsError> {
+        require_revision(base_revision)?;
+        let programs = self.parts.programs.programs().await;
+        let Some(repo) = self.meta().await? else {
+            return Err(FlowsError::FlowNotFound(id.to_string()));
+        };
+        let _writing = self.lock(id).await;
+        write_in_meta(
+            &repo.path,
+            default_of(&repo),
+            id,
+            Change::Delete,
+            Some(base_revision),
+            &programs,
+            &self.tmp(),
+        )
+        .await?;
+        Ok(())
     }
 
     /// The task scope detached requests run in.
@@ -183,7 +307,7 @@ impl FlowsService {
     /// `flows-tmp` folder: each folder's files, then the folder, never
     /// recursively. Called at the daemon's start.
     pub async fn remove_leftovers(&self) {
-        let root = self.parts.paths.home.join(TMP_FOLDER);
+        let root = self.tmp();
         if let Err(e) = ensure_private_real_dir(&root) {
             tracing::warn!("the flows' temporary folder cannot be used: {e}");
             return;

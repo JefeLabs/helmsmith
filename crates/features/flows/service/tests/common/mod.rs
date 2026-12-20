@@ -521,3 +521,52 @@ pub fn floored(lines: Vec<String>) -> Vec<String> {
     );
     lines
 }
+
+/// What a person's checkout is: `HEAD`'s commit, `git status`, the bytes
+/// of `.git/index`, and every working-tree file with its digest, sorted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fingerprint {
+    pub head: String,
+    pub status: String,
+    pub index: String,
+    pub files: Vec<(String, String)>,
+}
+
+fn digest(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+pub fn fingerprint(root: &Path) -> Fingerprint {
+    let mut files = Vec::new();
+    let mut folders = vec![root.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).must() {
+            let path = entry.must().path();
+            if path.file_name().is_some_and(|n| n == ".git") {
+                continue;
+            }
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let name = path.strip_prefix(root).must().display().to_string();
+                files.push((name, digest(&std::fs::read(&path).must())));
+            }
+        }
+    }
+    files.sort();
+    Fingerprint {
+        head: scratch_git(root, &["rev-parse", "HEAD"]),
+        status: scratch_git(root, &["status", "--porcelain=v1", "--untracked-files=all"]),
+        index: digest(&std::fs::read(root.join(".git/index")).must()),
+        files,
+    }
+}
+
+/// `git count-objects -v`: what objects the repository holds.
+pub fn objects(root: &Path) -> String {
+    scratch_git(root, &["count-objects", "-v"])
+}

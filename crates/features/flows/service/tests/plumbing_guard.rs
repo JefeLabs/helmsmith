@@ -81,6 +81,8 @@ fn every_git_command_is_built_in_the_plumbing_module() {
         "HooksOff::read",
         "--refmap=",
         "+refs/heads/*:refs/remotes/origin/*",
+        "core.splitIndex=false",
+        "--no-deref",
     ] {
         assert!(plumbing.1.contains(needle), "{needle}");
     }

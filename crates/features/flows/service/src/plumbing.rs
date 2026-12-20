@@ -10,7 +10,7 @@ use std::time::Duration;
 use helmsmith_kernel::git::{self, GitError, HooksOff, Ran};
 use tokio::process::Command;
 
-use crate::error::{FlowsError, FETCH_ORIGIN, READ_META};
+use crate::error::{FlowsError, FETCH_ORIGIN, MOVE_BRANCH, READ_META, WRITE_COMMIT};
 
 /// The most of a ref listing or a folder listing kept.
 const LISTING_MAX: u64 = 4 * 1024 * 1024;
@@ -88,11 +88,18 @@ impl MetaGit {
 
     /// The one place a git command of the flows' service is made: the
     /// kernel's isolated command with hooks off by name too, no attribute
-    /// file (`core.attributesFile`, `GIT_ATTR_NOSYSTEM`), no prompt, and
+    /// file (`core.attributesFile`, `GIT_ATTR_NOSYSTEM`), a temporary index
+    /// never written split (a split write expires the shared index files the
+    /// person's own index needs), no prompt, and
     /// `GIT_CEILING_DIRECTORIES` at META's parent, so a META whose `.git` is
     /// gone fails instead of git reading a repository around it.
     pub(crate) fn command(&self, args: &[&str]) -> Command {
-        let mut all = vec!["-c", "core.attributesFile=/dev/null"];
+        let mut all = vec![
+            "-c",
+            "core.attributesFile=/dev/null",
+            "-c",
+            "core.splitIndex=false",
+        ];
         all.extend_from_slice(args);
         let mut cmd = git::isolated_command_with(&self.root, &self.hooks, &all);
         cmd.env("GIT_ATTR_NOSYSTEM", "1")
@@ -131,6 +138,114 @@ impl MetaGit {
             Ok(ran)
         } else {
             Err(FlowsError::git(step, ran.status.code()))
+        }
+    }
+
+    /// The commit `full_ref` points at; `None` when there is no such ref.
+    pub(crate) async fn commit_of(&self, full_ref: &str) -> Result<Option<String>, FlowsError> {
+        let rev = format!("{full_ref}^{{commit}}");
+        let args = ["rev-parse", "--verify", "--quiet", "--end-of-options", &rev];
+        let ran = self.run(&args, None, SHORT_MAX, READ_META).await?;
+        match ran.status.code() {
+            Some(0) => Ok(Some(text(&ran.stdout))),
+            Some(1) => Ok(None),
+            status => Err(FlowsError::git(READ_META, status)),
+        }
+    }
+
+    /// The id that names no object, in META's object format: 40 zeros, or
+    /// 64 for SHA-256.
+    pub(crate) async fn object_format_zero(&self) -> Result<String, FlowsError> {
+        let args = ["rev-parse", "--show-object-format"];
+        let ran = self.ok(&args, None, SHORT_MAX, READ_META).await?;
+        Ok(match text(&ran.stdout).as_str() {
+            "sha256" => "0".repeat(64),
+            _ => "0".repeat(40),
+        })
+    }
+
+    /// One commit on `parent` that writes `bytes` at `path`, or removes it
+    /// when `None`, made through a temporary index in `index_dir`: the tree
+    /// is `parent`'s (`read-tree`), so the rest of META stays in it. The
+    /// bytes are stored as they are (`hash-object --no-filters`), and the
+    /// commit is `who`'s, with `message`.
+    pub(crate) async fn commit_one_path(
+        &self,
+        parent: &str,
+        path: &str,
+        bytes: Option<&[u8]>,
+        message: &str,
+        who: &Identity,
+        index_dir: &Path,
+    ) -> Result<String, FlowsError> {
+        let index = index_dir.join("index");
+        let indexed = |args: &[&str]| {
+            let mut cmd = self.command(args);
+            cmd.env("GIT_INDEX_FILE", &index);
+            cmd
+        };
+        let step = |ran: Result<Ran, GitError>| match ran {
+            Ok(ran) if ran.status.success() => Ok(ran),
+            Ok(ran) => Err(FlowsError::git(WRITE_COMMIT, ran.status.code())),
+            Err(_) => Err(FlowsError::git(WRITE_COMMIT, None)),
+        };
+        let within = git::local_timeout();
+        step(git::run(indexed(&["read-tree", parent]), within, None, SHORT_MAX).await)?;
+        match bytes {
+            Some(bytes) => {
+                let hash = ["hash-object", "-w", "--no-filters", "--stdin"];
+                let blob =
+                    step(git::run(self.command(&hash), within, Some(bytes), SHORT_MAX).await)?;
+                let entry = format!("100644,{},{path}", text(&blob.stdout));
+                let update = ["update-index", "--add", "--cacheinfo", &entry];
+                step(git::run(indexed(&update), within, None, SHORT_MAX).await)?;
+            }
+            None => {
+                let update = ["update-index", "--force-remove", "--", path];
+                step(git::run(indexed(&update), within, None, SHORT_MAX).await)?;
+            }
+        }
+        let tree = step(git::run(indexed(&["write-tree"]), within, None, SHORT_MAX).await)?;
+        let tree = text(&tree.stdout);
+        let mut commit = self.command(&["commit-tree", "--no-gpg-sign", &tree, "-p", parent]);
+        commit
+            .env("GIT_AUTHOR_NAME", &who.name)
+            .env("GIT_AUTHOR_EMAIL", &who.email)
+            .env("GIT_COMMITTER_NAME", &who.name)
+            .env("GIT_COMMITTER_EMAIL", &who.email);
+        let made = step(git::run(commit, within, Some(message.as_bytes()), SHORT_MAX).await)?;
+        Ok(text(&made.stdout))
+    }
+
+    /// `update-ref --no-deref -m <message> refs/heads/<branch> <new> <old>`:
+    /// the branch itself moves, never one it links to, and only from `old`
+    /// (the zero id: only when there is none). On a non-zero exit the ref is
+    /// read again: `FlowChanged` when it is not at `old` (or exists when
+    /// `old` is the zero id), else `Git`. git's words are never read.
+    pub(crate) async fn update_ref(
+        &self,
+        branch: &str,
+        new: &str,
+        old: &str,
+        message: &str,
+    ) -> Result<(), FlowsError> {
+        let full = format!("refs/heads/{branch}");
+        let args = ["update-ref", "--no-deref", "-m", message, &full, new, old];
+        let ran = self.run(&args, None, SHORT_MAX, MOVE_BRANCH).await?;
+        if ran.status.success() {
+            return Ok(());
+        }
+        let now = self.commit_of(&full).await?;
+        let none = old.bytes().all(|b| b == b'0');
+        let moved = if none {
+            now.is_some()
+        } else {
+            now.as_deref() != Some(old)
+        };
+        if moved {
+            Err(FlowsError::FlowChanged)
+        } else {
+            Err(FlowsError::git(MOVE_BRANCH, ran.status.code()))
         }
     }
 
@@ -320,6 +435,13 @@ impl MetaGit {
     }
 }
 
+/// Who a commit is made as.
+#[derive(Debug, Clone)]
+pub(crate) struct Identity {
+    pub(crate) name: String,
+    pub(crate) email: String,
+}
+
 /// Why a fetch failed.
 #[derive(Debug)]
 pub(crate) enum FetchFailure {
@@ -404,6 +526,104 @@ fn parse_batch(out: &[u8], blobs: &[(String, u64)]) -> Option<Vec<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::OnceLock;
+
+    use tempfile::TempDir;
+
+    /// An empty `HOME` for this module's tests, set once before any git
+    /// runs: the service's git drops `GIT_CONFIG_GLOBAL`, so it would read
+    /// the developer's own configuration.
+    static HOME: OnceLock<TempDir> = OnceLock::new();
+
+    fn isolate() {
+        HOME.get_or_init(|| {
+            let home = tempfile::tempdir().unwrap();
+            std::env::set_var("HOME", home.path());
+            std::env::set_var("XDG_CONFIG_HOME", home.path());
+            std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+            home
+        });
+    }
+
+    /// The test's own git in `cwd`, with an invented identity; stdout,
+    /// trimmed.
+    fn scratch(cwd: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("LC_ALL", "C")
+            .env("GIT_AUTHOR_NAME", "Flow Tester")
+            .env("GIT_AUTHOR_EMAIL", "flows@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Flow Tester")
+            .env("GIT_COMMITTER_EMAIL", "flows@example.invalid")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    #[tokio::test]
+    async fn a_branch_moved_since_it_was_read_refuses_the_update() {
+        isolate();
+        let dir = tempfile::tempdir().unwrap();
+        scratch(dir.path(), &["init", "-q", "-b", "main", "shop-meta"]);
+        let root = dir.path().join("shop-meta");
+        scratch(&root, &["commit", "-q", "--allow-empty", "-m", "c1"]);
+        let c1 = scratch(&root, &["rev-parse", "HEAD"]);
+        scratch(&root, &["commit", "-q", "--allow-empty", "-m", "c2"]);
+        let c2 = scratch(&root, &["rev-parse", "HEAD"]);
+        scratch(&root, &["update-ref", "refs/heads/flows/a", &c1]);
+        scratch(&root, &["update-ref", "refs/heads/main", &c1]);
+        let git = MetaGit::open(&root).await;
+        let zero = git.object_format_zero().await.unwrap();
+        assert_eq!(zero, "0".repeat(40));
+        // Moved since it was read: refused, and the branch stays.
+        let main_first = c1.clone();
+        let e = git
+            .update_ref("flows/a", &c2, &zero, "m")
+            .await
+            .unwrap_err();
+        assert!(matches!(e, FlowsError::FlowChanged), "{e:?}");
+        let e = git.update_ref("flows/a", &c2, &c2, "m").await.unwrap_err();
+        assert!(matches!(e, FlowsError::FlowChanged), "{e:?}");
+        assert_eq!(
+            scratch(&root, &["rev-parse", "refs/heads/flows/a"]),
+            main_first
+        );
+        // Made from nothing, then refused from nothing.
+        git.update_ref("flows/b", &c2, &zero, "m").await.unwrap();
+        let e = git
+            .update_ref("flows/b", &c2, &zero, "m")
+            .await
+            .unwrap_err();
+        assert!(matches!(e, FlowsError::FlowChanged), "{e:?}");
+        // A refusal that is not the compare-and-swap: flows/c cannot be made beside flows/c/d.
+        scratch(&root, &["update-ref", "refs/heads/flows/c/d", &c1]);
+        let e = git
+            .update_ref("flows/c", &c2, &zero, "m")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                e,
+                FlowsError::Git {
+                    step: "move the flow's branch",
+                    status: Some(128)
+                }
+            ),
+            "{e:?}"
+        );
+        // A link to main is moved itself, never main.
+        scratch(
+            &root,
+            &["symbolic-ref", "refs/heads/flows/s", "refs/heads/main"],
+        );
+        git.update_ref("flows/s", &c2, &c1, "m").await.unwrap();
+        assert_eq!(scratch(&root, &["rev-parse", "refs/heads/main"]), c1);
+    }
 
     #[test]
     fn a_batch_answer_is_read_only_when_whole() {

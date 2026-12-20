@@ -75,6 +75,7 @@ pub(crate) enum Folder {
 /// META as one call reads it.
 #[derive(Debug, Clone)]
 pub(crate) struct MetaRead {
+    pub(crate) refs: Refs,
     pub(crate) d: Option<DRef>,
     pub(crate) folder: Folder,
     /// The branches whose name is an id, read; for a call about one id, that
@@ -183,6 +184,7 @@ pub(crate) async fn read(
         );
     }
     Ok(MetaRead {
+        refs,
         d,
         folder,
         branches,
