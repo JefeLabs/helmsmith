@@ -21,6 +21,7 @@ pub mod facade;
 pub(crate) mod features;
 pub mod hosts;
 pub mod intents;
+pub mod parts;
 pub mod plugins;
 pub mod secrets;
 pub mod sign_ins;
@@ -35,6 +36,7 @@ pub use domains::{
 pub use facade::{ShellEvent, ShellState};
 pub use hosts::{HostsEvent, HostsState};
 pub use intents::IntentsState;
+pub use parts::{FeatureParts, Given};
 pub use plugins::{PluginsEvent, PluginsState};
 pub use secrets::SecretsState;
 pub use sign_ins::SignInsState;
