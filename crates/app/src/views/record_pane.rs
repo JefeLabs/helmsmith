@@ -117,15 +117,9 @@
 //! out again only when the record, its fields or the time offset change.
 
 mod actions;
-mod clone;
 mod links;
 pub mod parts;
 mod plugin_actions;
-
-pub use self::clone::{
-    CLONE_CANCEL_ID, CLONE_CONFIRM_ID, CLONE_FOLDER_ID, CLONE_HELP_ID, CLONE_SAID_ID,
-    CLONE_TITLE_ID,
-};
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -147,6 +141,7 @@ use helmsmith_theme::native::NativeTheme;
 
 use self::actions::{Command, Match, Opening};
 use self::links::Links;
+use self::parts::{RecordPaneHost, RecordPanePart, RecordPaneParts};
 use crate::detail_vm::{
     detail_link, record_detail, DetailFieldVm, DetailValue, DetailVm, OTHER_LABEL,
 };
@@ -278,8 +273,10 @@ pub struct RecordPanel {
     link_focus: HashMap<String, FocusHandle>,
     create_focus: FocusHandle,
     start_focus: FocusHandle,
-    clone_focus: FocusHandle,
     command_slot: CommandSlot<(RecordKey, Command)>,
+    /// The pane's own of what other features add to it
+    /// ([`parts::RecordPaneParts`]), in the order they were added.
+    parts: Vec<Box<dyn RecordPanePart>>,
     matched: Option<Match>,
     links: Option<Links>,
     opening: Option<Opening>,
@@ -294,6 +291,11 @@ impl RecordPanel {
             let services = services.clone();
             |cx| ActionStarter::new(services, cx)
         });
+        let host = RecordPaneHost::new(cx.weak_entity());
+        let parts = services
+            .expect_part::<Rc<RecordPaneParts>>()
+            .map(|parts| parts.make(&services, &host, cx))
+            .unwrap_or_default();
         let subscriptions = vec![
             cx.observe_in(&services.plugins(), window, |this, _, window, cx| {
                 this.sync_record_view(window, cx);
@@ -340,8 +342,8 @@ impl RecordPanel {
             link_focus: HashMap::new(),
             create_focus: cx.focus_handle(),
             start_focus: cx.focus_handle(),
-            clone_focus: cx.focus_handle(),
             command_slot: CommandSlot::new(),
+            parts,
             matched: None,
             links: None,
             opening: None,

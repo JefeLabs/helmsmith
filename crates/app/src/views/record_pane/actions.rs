@@ -20,6 +20,7 @@ use helmsmith_protocol::ids::{AgentId, RepoId};
 use helmsmith_protocol::intent::{Intent, RecordIntentRequest};
 use helmsmith_protocol::plugin::{FieldInfo, RecordRef};
 
+use super::parts::PaneNow;
 use super::{
     RecordKey, RecordPanel, CREATE_INTENT_CANCEL_ID, CREATE_INTENT_CONFIRM_ID,
     CREATE_INTENT_DESCRIPTION_ID, CREATE_INTENT_TITLE_ID, MATCH_REST, RECORD_ACTIONS_ID,
@@ -56,7 +57,6 @@ const CREATE_FAILED_TITLE: &str = "Could not create the intent";
 pub(super) enum Command {
     CreateIntent,
     StartAgent,
-    Clone,
     /// A part's command ([`super::parts::RecordPaneHost::run`]), by the
     /// part's name.
     Part(&'static str),
@@ -497,7 +497,12 @@ impl RecordPanel {
                     };
                     self.start_agent_button(offered, cx)
                 }
-                clone @ HostAction::Clone { .. } => self.clone_button(&key, &clone, cx),
+                clone @ HostAction::Clone { .. } => {
+                    let pane = PaneNow::new(&self.command_slot);
+                    self.parts
+                        .iter()
+                        .find_map(|part| part.host_action(&key, &clone, &pane, cx))
+                }
                 HostAction::OpenAgent { .. } | HostAction::OpenIntent { .. } => None,
             })
             .collect();
@@ -870,7 +875,7 @@ fn notify_failure(text: impl Into<SharedString>, window: &mut Window, cx: &mut A
 /// A transient notification of `kind`, `title` over `text`, a [`Label`]
 /// with id [`RECORD_NOTICE_ID`] (readable by assistive technology and by
 /// tests), as the agents pane shows one.
-pub(super) fn notify(
+pub fn notify(
     kind: NotificationType,
     title: &'static str,
     text: impl Into<SharedString>,
@@ -881,7 +886,7 @@ pub(super) fn notify(
 }
 
 /// [`notify`] with no title: a sentence that says it all.
-pub(super) fn notify_plain(
+pub fn notify_plain(
     kind: NotificationType,
     text: impl Into<SharedString>,
     window: &mut Window,

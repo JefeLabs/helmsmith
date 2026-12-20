@@ -98,6 +98,7 @@ use helmsmith_app::views::operation_buttons::tool::{
 use helmsmith_app::views::operations_watch::OperationsWatch;
 use helmsmith_app::views::rail::AgentToolButton;
 use helmsmith_app::views::rail::RailEntry as RightDockEntry;
+use helmsmith_app::views::record_clone::fill_record_pane as fill_record_clone;
 use helmsmith_app::views::record_pane::RecordPanel;
 use helmsmith_app::views::settings::{
     AgentDefaultsSection, AgentProgramsGroup, AppearanceSection, DefaultsCoordinator,
@@ -297,6 +298,8 @@ pub fn register_all(
     // buttons, then the monitors' action on the filter.
     fill_operations_tool_view(services);
     fill_monitors_tool_view(services);
+    // The Record panel's parts: the repositories' clone.
+    fill_record_clone(services);
     fill_tool_card_slot(registry, services);
     register_watches(registry, services, operations_watch, parts.notifier.clone());
     let feedback = feedback_options(&parts.given);

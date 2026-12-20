@@ -1,8 +1,9 @@
 //! What other features add to the Record panel ([`RecordPaneParts`]): the
 //! buttons of the host actions the pane does not draw itself, each at its
 //! action's place in the row of host actions ([`RecordPanePart::host_action`]),
-//! with a handle on the pane ([`RecordPaneHost`]) through which a press runs
-//! its command in the pane's one command slot, as the pane's own actions do.
+//! drawn with what the pane is waiting for ([`PaneNow`]), and with a handle on
+//! the pane ([`RecordPaneHost`]) through which a press runs its command in
+//! the pane's one command slot, as the pane's own actions do.
 //!
 //! The plugins provide the store as one of the shell's parts; a feature adds
 //! its part when it registers. The pane makes its own of each part, with its
@@ -17,11 +18,13 @@ use futures::future::LocalBoxFuture;
 use gpui_kit::{AnyElement, App, WeakEntity, Window};
 
 use super::actions::Command;
-use super::{RecordKey, RecordPanel};
+pub use super::actions::{notify, notify_plain};
+pub use super::RecordKey;
+use super::RecordPanel;
 use crate::link::LinkError;
 use crate::record_actions_vm::HostAction;
 use crate::shell_state::ShellServices;
-use crate::views::command_slot::CommandOutcome;
+use crate::views::command_slot::{CommandOutcome, CommandSlot};
 
 /// What a feature adds to the Record panel: made by the pane when it is
 /// made ([`MakeRecordPanePart`]).
@@ -32,9 +35,34 @@ pub trait RecordPanePart {
         &self,
         record: &RecordKey,
         action: &HostAction,
-        window: &mut Window,
-        cx: &mut App,
+        pane: &PaneNow<'_>,
+        cx: &App,
     ) -> Option<AnyElement>;
+}
+
+/// What a part reads of the pane as the pane draws it: whether a command of
+/// the pane's waits, and whether it is the part's.
+pub struct PaneNow<'a> {
+    slot: &'a CommandSlot<(RecordKey, Command)>,
+}
+
+impl<'a> PaneNow<'a> {
+    pub(super) fn new(slot: &'a CommandSlot<(RecordKey, Command)>) -> Self {
+        Self { slot }
+    }
+
+    /// Whether a command of the pane's waits: every action is off then.
+    pub fn busy(&self) -> bool {
+        self.slot.is_busy()
+    }
+
+    /// Whether the command the pane waits for is the part `part`'s, on
+    /// `record`.
+    pub fn waits_for(&self, part: &'static str, record: &RecordKey) -> bool {
+        self.slot
+            .key()
+            .is_some_and(|(kept, command)| *command == Command::Part(part) && kept == record)
+    }
 }
 
 /// Makes the pane's own of a part, with the pane's services and its handle.
@@ -71,9 +99,8 @@ impl RecordPaneParts {
     }
 }
 
-/// A part's handle on the Record panel: whether the pane's command slot is
-/// busy, whether it waits for a part's command on a record, and a run of a
-/// part's command in it. It holds the pane weakly: once the pane is gone it
+/// A part's handle on the Record panel, for its presses: whether the pane's
+/// command slot is busy, and a run of a part's command in it. It holds the pane weakly: once the pane is gone it
 /// is busy with nothing and runs nothing.
 #[derive(Clone)]
 pub struct RecordPaneHost {
@@ -96,14 +123,6 @@ impl RecordPaneHost {
         self.pane
             .upgrade()
             .is_some_and(|pane| pane.read(cx).command_slot.is_busy())
-    }
-
-    /// Whether the command the pane waits for is the part `part`'s, on
-    /// `record`.
-    pub fn waits_for(&self, part: &'static str, record: &RecordKey, cx: &App) -> bool {
-        self.pane
-            .upgrade()
-            .is_some_and(|pane| pane.read(cx).waits_for(Command::Part(part), record))
     }
 
     /// Runs the part `part`'s `command` on `record` in the pane's command
