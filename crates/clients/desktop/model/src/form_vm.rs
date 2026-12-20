@@ -16,7 +16,7 @@ use helmsmith_protocol::action::InputInfo;
 use helmsmith_protocol::plugin::ItemsPage;
 use serde_json::{Map, Number, Value};
 
-use helmsmith_desktop_model::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
+use crate::words::{shown_text, MAX_SHOWN_LABEL_CHARS};
 
 /// The most records of a resource a record field lists: one page.
 pub const RECORD_CHOICES_LIMIT: u32 = 200;
