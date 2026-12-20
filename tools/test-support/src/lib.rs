@@ -175,6 +175,9 @@ fn cargo() -> OsString {
 /// theirs from `CARGO_BIN_EXE_smithagentsd` (`daemon_process.rs`,
 /// `plugin_e2e.rs`), where the presence test of `daemon_process.rs` holds
 /// the variable instead.
+///
+/// It also panics when a `plugins` entry sits beside the binary, built or
+/// prebuilt ([`packed_plugins_beside`]).
 pub fn daemon_bin() -> &'static Path {
     let switch = std::env::var_os("SMITHAGENTS_NO_MISE_INSTALL");
     if let Some(refusal) = mise_install_left_on(switch.as_deref()) {
@@ -191,9 +194,30 @@ pub fn daemon_bin() -> &'static Path {
             repo_root(),
             &target_dir(),
         );
+        if let Some(refusal) = packed_plugins_beside(&bin) {
+            panic!("{refusal}");
+        }
         warm_daemon(&bin);
         bin
     })
+}
+
+/// Why no test may start the daemon at `bin`, or `None` when it may: a
+/// `plugins` entry beside it. The daemon reads the folder beside its own
+/// executable as its built-in plugins, and a bundle pack writes them there
+/// by default (`cargo plugins pack`). Each test daemon would then compile
+/// them at its start, with an empty compile cache in its new home, often
+/// past the start window, and could run the commands they declare (the
+/// github plugin's `gh`), which no test may.
+fn packed_plugins_beside(bin: &Path) -> Option<String> {
+    let plugins = bin.parent()?.join("plugins");
+    fs::symlink_metadata(&plugins).ok()?;
+    Some(format!(
+        "{} sits beside the test daemon, which would load and compile the packed built-in \
+         plugins there and could run their commands (the github plugin's gh): move that \
+         folder out, then run the tests again",
+        plugins.display()
+    ))
 }
 
 /// Runs the daemon at `bin` once with `--version`, which prints its line
@@ -635,6 +659,38 @@ mod tests {
         );
         assert_eq!(bin, bins.join("smithagentsd"));
         assert!(calls(dir.path()).is_empty(), "{:?}", calls(dir.path()));
+    }
+
+    #[test]
+    fn a_daemon_with_packed_plugins_beside_it_is_refused() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let bin = dir.path().join("smithagentsd");
+        fs::write(&bin, "").unwrap_or_else(|e| panic!("{e}"));
+        let plugins = dir.path().join("plugins");
+        fs::create_dir(&plugins).unwrap_or_else(|e| panic!("{e}"));
+        let refusal = packed_plugins_beside(&bin)
+            .unwrap_or_else(|| panic!("a daemon beside a plugins folder was taken"));
+        assert_eq!(
+            refusal,
+            format!(
+                "{} sits beside the test daemon, which would load and compile the packed \
+                 built-in plugins there and could run their commands (the github plugin's \
+                 gh): move that folder out, then run the tests again",
+                plugins.display()
+            )
+        );
+        // Any entry of that name, not only a folder.
+        fs::remove_dir(&plugins).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(&plugins, "").unwrap_or_else(|e| panic!("{e}"));
+        assert!(packed_plugins_beside(&bin).is_some(), "a plugins file");
+    }
+
+    #[test]
+    fn a_daemon_without_plugins_beside_it_is_taken() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let bin = dir.path().join("smithagentsd");
+        fs::write(&bin, "").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(packed_plugins_beside(&bin), None);
     }
 
     #[test]
