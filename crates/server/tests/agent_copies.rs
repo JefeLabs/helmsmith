@@ -20,6 +20,7 @@ use helmsmith_server::agents::rows::working_copies::{NewCopy, WorkingCopyRows};
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::harness::HarnessEvent;
+use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
 use helmsmith_server::paths::{Paths, UnitKey};
 use helmsmith_server::repo_coord::RepoCoordinator;
@@ -27,7 +28,6 @@ use helmsmith_server::repositories::rows::repos::RepoRows;
 use helmsmith_server::service::{
     AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
 };
-use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::{Store, StoreError};
 use helmsmith_server::tasks::TaskScope;
 use tempfile::TempDir;

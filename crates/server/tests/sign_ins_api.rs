@@ -22,6 +22,7 @@ use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::harness::HarnessEvent;
+use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::{ManagerConfig, PluginManager};
@@ -39,7 +40,6 @@ use helmsmith_server::sign_ins::rows::{agents_row, AgentsFacts};
 use helmsmith_server::sign_ins::{
     Checked, RowPlan, SignInError, SignInOptions, SignInService, SignInSources,
 };
-use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::{Store, StoreError};
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;

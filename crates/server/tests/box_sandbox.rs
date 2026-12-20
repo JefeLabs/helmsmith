@@ -36,6 +36,7 @@ use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::harness::claude::ClaudeCodeHarness;
 use helmsmith_server::harness::programs::Programs;
 use helmsmith_server::harness::{Harness, TurnCopies, TurnPlace, TurnRequest, TurnSignal};
+use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig};
 use helmsmith_server::paths::{repo_folder_name, Paths, UnitKey};
 use helmsmith_server::plugins::{
@@ -50,7 +51,6 @@ use helmsmith_server::sandbox::service::{SandboxConfig, SandboxService};
 use helmsmith_server::sandbox::{SandboxAdapters, SANDBOX_STOP_GRACE};
 use helmsmith_server::secrets::{AgentEnvSource, GitCredential};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
-use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use semver::Version;

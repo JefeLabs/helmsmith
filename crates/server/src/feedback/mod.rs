@@ -37,6 +37,7 @@ use self::repo::{find_committed, place_and_commit_tracked, FileSource, FolderFil
 use self::upload::{Staged, StagingDir, UploadLimits};
 use crate::api::http::ApiError;
 use crate::git::{self, exit_status_text};
+use crate::intents::rows::intents::IntentRows;
 use crate::intents::{CreateExtras, IntentError, IntentService};
 use crate::paths::{ensure_private_real_dir, Paths};
 use crate::plugins::{clean_message, PluginManager};
@@ -45,7 +46,6 @@ use crate::repo_coord::RepoCoordinator;
 use crate::repositories::rows::repos::RepoRows;
 use crate::service::AgentService;
 use crate::store::feedback::{FeedbackRows, Submission};
-use crate::store::intents::IntentRows;
 use crate::store::{Store, StoreError};
 use crate::tasks::{DetachedError, TaskScope};
 

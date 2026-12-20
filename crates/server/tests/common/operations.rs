@@ -50,6 +50,7 @@ use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::harness::{HarnessEvent, TurnRequest};
+use helmsmith_server::intents::rows::intents::repository_users;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::limits::{
     FixedClock, LimitsMonitor, ScriptedProbe, SystemClock, WallClock as _,
@@ -74,7 +75,6 @@ use helmsmith_server::sandbox::service::{SandboxConfig, SandboxService};
 use helmsmith_server::sandbox::SandboxAdapters;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, SecretsService};
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::operations::OperationRows;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;

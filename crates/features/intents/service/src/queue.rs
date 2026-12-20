@@ -4,14 +4,14 @@
 //! folder is not held (`IntentService::held_folders`); oldest `queued_at`
 //! first. An intent that waits for its folder takes no slot meanwhile.
 //!
-//! The limits ([`crate::limits`]) are a second reason an intent waits: it
+//! The limits ([`helmsmith_limits_service`]) are a second reason an intent waits: it
 //! starts only when its accepted dependencies are resolved, its plain folder
 //! is not held, no hold is on every intent, its repository's disk is not
 //! under the floor, and a slot is free; an intent held by its folder or by
 //! its repository's disk takes no slot. The scheduler and Send decide alike,
 //! through `IntentService::startable`.
 //!
-//! A held agent program ([`crate::programs::ProgramService::held_programs`])
+//! A held agent program ([`helmsmith_programs_service::ProgramService::held_programs`])
 //! is a third: its intents wait and take no slot, with every limit off too
 //! ([`apply_program_holds`]); a program that is probing lets only its oldest
 //! ready intent through, and a pass tells the program service how many
@@ -58,12 +58,12 @@ use tokio::sync::broadcast::{self, error::RecvError, error::TryRecvError};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
-use crate::events::EventBus;
-use crate::intents::{IntentError, IntentService};
-use crate::programs::HeldPrograms;
-use crate::service::AgentService;
-use crate::store::intents::IntentRows;
-use crate::store::{Store, StoreError};
+use crate::rows::intents::IntentRows;
+use crate::{IntentError, IntentService};
+use helmsmith_agents_service::AgentService;
+use helmsmith_kernel::events::EventBus;
+use helmsmith_kernel::store::{Store, StoreError};
+use helmsmith_programs_service::HeldPrograms;
 
 /// The ids of the `Queued` intents to start now, oldest `queued_at` first: those
 /// whose accepted dependencies are all in `resolved` and whose repository is

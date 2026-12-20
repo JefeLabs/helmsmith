@@ -1,9 +1,9 @@
 use helmsmith_protocol::agent::{ContainerCode, ContainerRefusal};
 
 use super::execution::agent_start_error;
-use super::polish::PassFailure;
+use super::intent_polish::PassFailure;
 use super::*;
-use crate::working_copies::{stopping, unusable, UnitKind, Unusable};
+use helmsmith_agents_service::working_copies::{stopping, unusable, UnitKind, Unusable};
 
 #[test]
 fn a_set_cut_by_the_daemon_s_stop_records_what_a_container_s_records() {
@@ -75,7 +75,7 @@ fn a_failed_pass_is_logged_by_a_fixed_word_never_the_run_s_text() {
 
 #[test]
 fn a_held_pass_is_logged_by_class() {
-    let sentence = crate::program_hold::hold_sentence(
+    let sentence = helmsmith_limits_service::program_hold::hold_sentence(
         AgentProgram::ClaudeCode,
         helmsmith_protocol::program::HoldReason::Failing,
         false,

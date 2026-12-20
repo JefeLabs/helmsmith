@@ -1,8 +1,8 @@
 use super::*;
-use crate::hosts::meta::{readable_meta_repo, ReadMeta};
-use crate::paths::repo_folder_name;
-use crate::repositories::rows::repos::RepoRows;
-use crate::store::intents::IntentRows;
+use crate::rows::intents::IntentRows;
+use helmsmith_kernel::paths::repo_folder_name;
+use helmsmith_repositories_service::meta::{readable_meta_repo, ReadMeta};
+use helmsmith_repositories_service::rows::repos::RepoRows;
 
 /// The folder names of the repositories `ids` among `repos`, in `ids`'
 /// order, each once; an id not among them (not stored, or its row cannot be
@@ -98,7 +98,8 @@ impl IntentService {
             AgentProgram::ClaudeCode => self.polish_model().or_else(|| settings.model.clone()),
             _ => settings.model.clone(),
         };
-        let model = crate::harness::read_model(model, "a polish pass", &self.inner.model_notes);
+        let model =
+            helmsmith_contracts::agent::read_model(model, "a polish pass", &self.inner.model_notes);
         Ok((program, model, settings.effort))
     }
 
@@ -145,7 +146,7 @@ impl IntentService {
         pass_program: AgentProgram,
         masker: &'m mut Option<Masker>,
         program: &mut AgentProgram,
-        request: impl FnOnce(AgentEnv) -> crate::harness::StructuredRequest,
+        request: impl FnOnce(AgentEnv) -> helmsmith_contracts::agent::StructuredRequest,
     ) -> Result<(StructuredResult, &'m mut Masker), PassFailure> {
         let gate = self.inner.agents.start_gate(pass_program).await;
         self.pass_admitted(pass_program)?;

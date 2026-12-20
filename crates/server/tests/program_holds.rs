@@ -42,6 +42,7 @@ use helmsmith_server::harness::{
     Harness, HarnessError, HarnessEvent, KeySource, Refusal, StructuredRequest, StructuredResult,
     TurnEnded, TurnRefusal, TurnRequest, TurnSignal,
 };
+use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::limits::rows::limits::LimitRows;
 use helmsmith_server::limits::rows::program_holds::ProgramHoldRows;
@@ -56,7 +57,6 @@ use helmsmith_server::secrets::{AgentEnv, AgentEnvSource};
 use helmsmith_server::service::{
     AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
 };
-use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use tempfile::TempDir;

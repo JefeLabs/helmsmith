@@ -37,6 +37,7 @@ use helmsmith_server::harness::{
     AgyKeyUse, Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult,
     TurnRequest,
 };
+use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig, PolishRunner};
 use helmsmith_server::limits::rows::limits::{LimitRows, RunKind, RunUsageRow};
 use helmsmith_server::limits::rules::Cadence;
@@ -53,7 +54,6 @@ use helmsmith_server::service::{
     AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError, SetBrief,
 };
 use helmsmith_server::sign_ins::assignment::{digest, under, Origin};
-use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use sqlx::sqlite::SqliteConnectOptions;

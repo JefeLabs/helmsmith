@@ -40,6 +40,7 @@ use helmsmith_server::git;
 use helmsmith_server::harness::agy::AgyFolders;
 use helmsmith_server::harness::programs::Programs;
 use helmsmith_server::harness::Harness;
+use helmsmith_server::intents::rows::intents::repository_users;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::lifecycle::{
     acquire_instance_lock, clear_turn_settings, generate_instance_id, generate_token,
@@ -70,7 +71,6 @@ use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::sign_ins::sources::DaemonSources;
 use helmsmith_server::sign_ins::{SignInService, SignInServiceHandle};
-use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_server::tls::{

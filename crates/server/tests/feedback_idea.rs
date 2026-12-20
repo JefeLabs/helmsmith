@@ -44,6 +44,7 @@ use helmsmith_server::feedback::idea::{
 use helmsmith_server::feedback::{FeedbackError, FeedbackService};
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::harness::{HarnessError, HarnessEvent};
+use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig, PolishRunner};
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
@@ -52,7 +53,6 @@ use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::store::feedback::FeedbackRows;
-use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use chrono::Utc;
+use helmsmith_intents_service::polish::*;
 use helmsmith_plugin_host::Secret;
 use helmsmith_protocol::agent::{AgentProgram, ChatMessage, Effort, Role};
 use helmsmith_protocol::feedback::{FeedbackOrigin, IdeaPackage};
@@ -10,8 +11,7 @@ use helmsmith_protocol::ids::{
 };
 use helmsmith_protocol::intent::*;
 use helmsmith_protocol::plugin::RecordRef;
-use helmsmith_server::polish::*;
-use helmsmith_server::secrets::AgentEnv;
+use helmsmith_secrets_service::AgentEnv;
 use serde_json::{json, Value};
 
 fn content() -> Content {

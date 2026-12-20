@@ -32,6 +32,7 @@ use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::harness::{
     Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
 };
+use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{
     CreateExtras, IntentError, IntentService, IntentServiceConfig, PolishRunner,
 };
@@ -43,7 +44,6 @@ use helmsmith_server::programs::ProgramServiceHandle;
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::repositories::rows::repos::{repo_folders, RepoRows};
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use serde_json::{json, Value};

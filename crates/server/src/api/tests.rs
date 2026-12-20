@@ -1477,12 +1477,12 @@ mod every_route {
 
     use super::super::*;
     use crate::harness::fake::FakeHarness;
+    use crate::intents::rows::intents::repository_users;
     use crate::intents::IntentServiceConfig;
     use crate::paths::Paths;
     use crate::plugins::ManagerConfig;
     use crate::repo_coord::RepoCoordinator;
     use crate::service::AgentServiceConfig;
-    use crate::store::intents::repository_users;
 
     const TOKEN: &str = "every-route-token";
     /// The most one request is given: an upper bound for a busy machine.

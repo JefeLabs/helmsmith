@@ -33,13 +33,13 @@ use helmsmith_server::api::{https_router, router, AppState};
 use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::feedback::FeedbackService;
 use helmsmith_server::harness::fake::FakeHarness;
+use helmsmith_server::intents::rows::intents::repository_users;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::{ManagerConfig, PluginManager};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;
@@ -335,7 +335,7 @@ const NOT_IN_A_ROUTE_FILE: [&str; 8] = [
 /// The route files `routes()` merges that a feature's crate holds: the
 /// module each is merged as, and the file's path from the repository's
 /// root. Any other is `src/api/<module>.rs` in this crate.
-const FEATURE_ROUTE_FILES: [(&str, &str); 11] = [
+const FEATURE_ROUTE_FILES: [(&str, &str); 12] = [
     (
         "actions",
         "crates/features/plugins/service/src/routes/actions.rs",
@@ -347,6 +347,10 @@ const FEATURE_ROUTE_FILES: [(&str, &str); 11] = [
     (
         "agents",
         "crates/features/agents/service/src/routes/agents.rs",
+    ),
+    (
+        "intents",
+        "crates/features/intents/service/src/routes/intents.rs",
     ),
     (
         "monitors",

@@ -12,14 +12,14 @@ use helmsmith_protocol::plugin::RecordRef;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 
-use super::{
+use helmsmith_agents_service::routes::agent_files::AgentIntents;
+use helmsmith_agents_service::rows::agents::AgentRows;
+use helmsmith_agents_service::rows::working_copies::WorkingCopyRows;
+use helmsmith_kernel::store::{
     corrupt, enum_from_str, enum_to_str, opt_ts, parse_id, parse_ts, ts, Store, StoreError,
     WarnedOnce,
 };
-use crate::agents::routes::agent_files::AgentIntents;
-use crate::agents::rows::agents::AgentRows;
-use crate::agents::rows::working_copies::WorkingCopyRows;
-use crate::repo_coord::RepositoryUsers;
+use helmsmith_repositories_service::repo_coord::RepositoryUsers;
 
 /// How many intents with an unreadable origin a store remembers having
 /// warned about: past that, an intent it does not hold is warned about at
@@ -98,7 +98,12 @@ fn origin_from_column(
     }
 }
 
-pub(super) fn version_from_row(r: &SqliteRow) -> Result<IntentVersion, StoreError> {
+/// An intent version from its row.
+///
+/// # Errors
+///
+/// [`StoreError`] when a column is missing or does not read.
+pub fn version_from_row(r: &SqliteRow) -> Result<IntentVersion, StoreError> {
     Ok(IntentVersion {
         intent_id: parse_id(r.try_get("intent_id")?)?,
         version: u32::try_from(r.try_get::<i64, _>("version")?).map_err(corrupt)?,
@@ -108,7 +113,12 @@ pub(super) fn version_from_row(r: &SqliteRow) -> Result<IntentVersion, StoreErro
     })
 }
 
-pub(super) fn origin_json(intent: &Intent) -> Result<Option<String>, StoreError> {
+/// An intent's origin as its column holds it (none without an origin).
+///
+/// # Errors
+///
+/// [`StoreError::Corrupt`] when the origin does not serialize.
+pub fn origin_json(intent: &Intent) -> Result<Option<String>, StoreError> {
     intent
         .origin
         .as_ref()
@@ -738,10 +748,10 @@ mod tests {
     use helmsmith_protocol::feedback::FeedbackOrigin;
     use helmsmith_protocol::intent::{IntentFilter, IntentOrigin, IntentState, Phase};
 
-    use super::super::fixtures::{intent, repo, version};
     use super::*;
-    use crate::agents::rows::agents::store_with_repo;
-    use crate::repositories::rows::repos::RepoRows;
+    use helmsmith_agents_service::rows::agents::store_with_repo;
+    use helmsmith_kernel::store::fixtures::{intent, repo, version};
+    use helmsmith_repositories_service::rows::repos::RepoRows;
 
     #[tokio::test]
     async fn the_agents_read_an_intent_as_the_store_gives_it() {

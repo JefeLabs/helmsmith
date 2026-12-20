@@ -11,17 +11,17 @@ use helmsmith_protocol::intent::{
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
 
-use super::container_image::program_status;
-use super::http::{
+use crate::{AgentDefaultsRequest, IntentService};
+use helmsmith_isolation_service::routes::container_image::program_status;
+use helmsmith_kernel::http::{
     detached, json_body, json_object, parse_cursor, path_id, query, ApiBytes, ApiError, ApiPath,
     CursorKey, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
 };
-use crate::intents::{AgentDefaultsRequest, IntentService};
-use crate::limits::LimitsMonitor;
-use crate::plugins::PluginManager;
-use crate::programs::ProgramService;
-use crate::store::Store;
-use crate::tasks::TaskScope;
+use helmsmith_kernel::store::Store;
+use helmsmith_kernel::tasks::TaskScope;
+use helmsmith_limits_service::LimitsMonitor;
+use helmsmith_plugins_service::PluginManager;
+use helmsmith_programs_service::ProgramService;
 
 // --------------------------------------------------------------- intents
 

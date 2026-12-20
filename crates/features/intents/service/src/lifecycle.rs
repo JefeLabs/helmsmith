@@ -1,8 +1,8 @@
 use super::*;
-use crate::agents::rows::agents::AgentRows;
-use crate::agents::rows::messages::MessageRows;
-use crate::sandbox::settings::unplaced_refusal;
-use crate::store::intents::IntentRows;
+use crate::rows::intents::IntentRows;
+use helmsmith_agents_service::rows::agents::AgentRows;
+use helmsmith_agents_service::rows::messages::MessageRows;
+use helmsmith_isolation_service::sandbox::settings::unplaced_refusal;
 
 impl IntentService {
     pub async fn get(&self, id: IntentId) -> Result<Intent, IntentError> {
@@ -57,7 +57,11 @@ impl IntentService {
 
     /// Runs [`Self::create_with`] inline when the caller already executes inside
     /// a detached [`TaskScope`] task (avoiding a redundant spawn).
-    pub(crate) async fn create_inline(
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::create_with`].
+    pub async fn create_inline(
         &self,
         req: CreateIntentRequest,
         extras: CreateExtras,

@@ -33,9 +33,9 @@ use super::rules::{
 use super::runner::{self, probing_sentence, Found, Prepared};
 use super::service::{ChatPlace, OperationService};
 use super::OperationError;
+use crate::intents::rows::intents::IntentRows;
 use crate::monitors::AlertFollowUps;
 use crate::program_hold::hold_sentence;
-use crate::store::intents::IntentRows;
 use crate::store::operations::{AutomaticInFlight, OperationRows};
 use crate::store::StoreError;
 use crate::tasks::TaskScope;
@@ -776,12 +776,12 @@ mod tests {
     use crate::agents::rows::agents::AgentRows;
     use crate::events::{DeltaHub, EventBus};
     use crate::harness::fake::FakeHarness;
+    use crate::intents::rows::intents::repository_users;
     use crate::intents::{CreateExtras, IntentService, IntentServiceConfig};
     use crate::paths::Paths;
     use crate::plugins::{ManagerConfig, PluginManager};
     use crate::repo_coord::RepoCoordinator;
     use crate::service::{AgentService, AgentServiceConfig};
-    use crate::store::intents::repository_users;
     use crate::store::Store;
 
     const UNRECORDED: &str = "the operation's run ended without recording its outcome";

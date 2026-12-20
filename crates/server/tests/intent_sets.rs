@@ -16,8 +16,8 @@ use helmsmith_protocol::intent::{CreateIntentRequest, IntentState, Phase, SeedIn
 use helmsmith_server::agents::rows::agents::AgentRows;
 use helmsmith_server::agents::rows::working_copies::WorkingCopyRows;
 use helmsmith_server::copy_settings::LOCAL_SETTINGS;
+use helmsmith_server::intents::rows::intents::IntentRows;
 use helmsmith_server::paths::UnitKey;
-use helmsmith_server::store::intents::IntentRows;
 
 use common::logs::logs;
 use common::sets::{ignore_local_settings, write_file, ReadOnly, SetFx};

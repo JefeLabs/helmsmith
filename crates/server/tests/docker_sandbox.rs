@@ -70,6 +70,7 @@ use helmsmith_server::harness::programs::Programs;
 use helmsmith_server::harness::{
     Harness, HarnessError, HarnessEvent, TurnCopies, TurnPlace, TurnRequest, TurnSignal,
 };
+use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentError, IntentService, IntentServiceConfig};
 use helmsmith_server::isolation::rows::sandbox_records::SandboxRecordRows;
 use helmsmith_server::limits::{MachineProbe, ScriptedProbe};
@@ -93,7 +94,6 @@ use helmsmith_server::sandbox::{
 };
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
-use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::{claude_fixture, fake_claude, shell_script, FakeSbx, FakeSbxCall};

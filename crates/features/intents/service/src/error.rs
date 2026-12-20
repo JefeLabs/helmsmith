@@ -1,6 +1,6 @@
 use super::*;
-use crate::api::http::ApiError;
-use crate::service::read_named_repo;
+use helmsmith_agents_service::read_named_repo;
+use helmsmith_kernel::http::ApiError;
 use helmsmith_protocol::intent::MAX_MORE_REPOS;
 
 #[derive(Debug, thiserror::Error)]
@@ -132,7 +132,7 @@ impl IntentError {
     /// wrapped agent-service error what [`ServiceError::logged`] gives (the
     /// class only of an agent environment that did not resolve, whose
     /// sentence names variables of `secrets.toml`).
-    pub(crate) fn logged(&self) -> Cow<'_, str> {
+    pub fn logged(&self) -> Cow<'_, str> {
         match self {
             IntentError::Service(inner) => inner.logged(),
             // Its sentence can name a file a flag gave: the class only.

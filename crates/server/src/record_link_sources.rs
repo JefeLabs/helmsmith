@@ -7,9 +7,9 @@ use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
 use helmsmith_protocol::plugin::RecordRef;
 
 use crate::agents::rows::agents::AgentRows;
+use crate::intents::rows::intents::IntentRows;
 use crate::record_links::RecordLinkSources;
 use crate::repositories::rows::repos::RepoRows;
-use crate::store::intents::IntentRows;
 use crate::store::operations::OperationRows;
 use crate::store::{Store, StoreError};
 

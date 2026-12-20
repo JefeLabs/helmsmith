@@ -43,6 +43,7 @@ use helmsmith_server::events::{DeltaHub, EventBus};
 use helmsmith_server::git::helper_config;
 use helmsmith_server::harness::programs::Programs;
 use helmsmith_server::harness::{Harness, TurnSignal};
+use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
 use helmsmith_server::paths::{Paths, UnitKey};
 use helmsmith_server::plugins::{embedded_plugins, ManagerConfig, PluginManager};
@@ -55,7 +56,6 @@ use helmsmith_server::service::{
     env_collision, AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
     DELIVERY_HOST_NOT_PLAIN, UNDELIVERED_WORK, WORK_MISSING,
 };
-use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use helmsmith_test_support::{FakeDocker, FakeDockerCall};

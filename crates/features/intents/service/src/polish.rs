@@ -15,8 +15,8 @@ use helmsmith_protocol::intent::{
 use helmsmith_protocol::text::line;
 use serde_json::{json, Value};
 
-use crate::harness::StructuredRequest;
-use crate::secrets::AgentEnv;
+use helmsmith_contracts::agent::StructuredRequest;
+use helmsmith_secrets_service::AgentEnv;
 
 /// Default cap for a transcript-derived seed.
 pub const MAX_SEED_BYTES: usize = 200 * 1024;
@@ -74,7 +74,7 @@ pub struct Pass2Report {
 /// A fence of `=` (at least 5) that does not occur anywhere in `text`: one
 /// longer than its longest run of `=`. So nothing in the text can forge the
 /// end of its own block.
-pub(crate) fn fence_for(text: &str) -> String {
+pub fn fence_for(text: &str) -> String {
     let longest = text.split(|c| c != '=').map(str::len).max().unwrap_or(0);
     "=".repeat((longest + 1).max(5))
 }
@@ -598,7 +598,7 @@ fn keep_fixed(old: &[Item], new: Vec<Item>) -> Vec<Item> {
 
 /// Normalize pass-2 output into pending items and vetted dependencies,
 /// replacing each section except its fixed items (see
-/// [`crate::intents::CreateExtras`]): they stay first, unchanged, whatever
+/// [`crate::CreateExtras`]): they stay first, unchanged, whatever
 /// the model answered, and a model item that repeats one (the same text,
 /// or a dependency on the same intent) is left out.
 pub fn apply_pass2(

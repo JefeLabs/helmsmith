@@ -24,9 +24,9 @@ use helmsmith_server::events::EventBus;
 use helmsmith_server::hosts::{
     check_pull_request, PullRequestChecked, HIDDEN_IN_PULL_REQUEST, INVALID_PULL_REQUEST,
 };
+use helmsmith_server::intents::rows::intents::repository_users;
 use helmsmith_server::plugins::{Origin, PluginManager};
 use helmsmith_server::service::ServiceError;
-use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::Store;
 use serde_json::json;
 use tempfile::TempDir;

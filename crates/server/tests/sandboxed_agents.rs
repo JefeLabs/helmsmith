@@ -50,6 +50,7 @@ use helmsmith_server::harness::{
     SignInReading, StructuredRequest, StructuredResult, TurnCopies, TurnPlace, TurnRequest,
     TurnSignal,
 };
+use helmsmith_server::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::isolation::rows::sandbox_records::SandboxRecordRows;
 use helmsmith_server::limits::SystemClock;
@@ -77,7 +78,6 @@ use helmsmith_server::service::{
     sign_in_not_carried, AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
     NOT_FOR_CONTAINER, SANDBOX_SET_COMMIT, SIGN_IN_NEEDS_VARIABLE,
 };
-use helmsmith_server::store::intents::{repository_users, IntentRows};
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;

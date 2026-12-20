@@ -42,6 +42,7 @@ use helmsmith_server::feedback::FeedbackService;
 use helmsmith_server::harness::claude_parser::parse_events;
 use helmsmith_server::harness::fake::FakeHarness;
 use helmsmith_server::harness::{HarnessEvent, SignInReading};
+use helmsmith_server::intents::rows::intents::repository_users;
 use helmsmith_server::intents::{IntentService, IntentServiceConfig};
 use helmsmith_server::limits::rows::program_holds::ProgramHoldRows;
 use helmsmith_server::limits::SystemClock;
@@ -61,7 +62,6 @@ use helmsmith_server::sign_ins::{
     AgentSessions, AgentsBusy, QuietAgents, RowPlan, SignInError, SignInOptions, SignInService,
     SignInSources,
 };
-use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::{Store, StoreError};
 use helmsmith_server::tasks::TaskScope;
 use http_body_util::BodyExt;

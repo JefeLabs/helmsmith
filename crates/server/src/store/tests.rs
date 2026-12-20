@@ -7,11 +7,11 @@ use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 
 use super::fixtures::{agent, expected_copies, intent, repo, t, version};
-use super::intents::{origin_json, version_from_row, IntentRows};
 use super::*;
 use crate::agents::rows::agents::{seeded, AgentRows, AgentTurnSettings};
 use crate::agents::rows::messages::MessageRows;
 use crate::agents::rows::working_copies::WorkingCopyRows;
+use crate::intents::rows::intents::{origin_json, version_from_row, IntentRows};
 use crate::limits::rows::limits::{LimitRows, RunKind};
 use crate::limits::rows::program_holds::ProgramHoldRows;
 use crate::plugins::rows::plugins::{ItemsQuery, PluginRows, SyncState};
@@ -1507,9 +1507,9 @@ mod repos {
     use helmsmith_protocol::intent::IntentState;
 
     use super::super::fixtures::{agent, git, intent, repo, version};
-    use super::super::intents::IntentRows;
     use super::super::Store;
     use crate::agents::rows::agents::AgentRows;
+    use crate::intents::rows::intents::IntentRows;
     use crate::repositories::rows::repos::RepoRows;
 
     #[tokio::test]
@@ -1639,8 +1639,8 @@ mod sandbox_records {
 /// The agents' rows, read beside the intents they work on.
 mod agents {
     use super::super::fixtures::{agent, expected_copies, intent, version};
-    use super::super::intents::IntentRows;
     use crate::agents::rows::agents::{store_with_repo, AgentRows};
+    use crate::intents::rows::intents::IntentRows;
 
     #[tokio::test]
     async fn agent_intent_id_and_prompt_append_round_trip() {

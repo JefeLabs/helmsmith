@@ -19,7 +19,7 @@ use helmsmith_protocol::feedback::IdeaPackage;
 use helmsmith_protocol::intent::{name_text, Answer, Intent, IntentKind, Item, ItemStatus};
 use helmsmith_protocol::text::line;
 
-use crate::service::{
+use helmsmith_agents_service::{
     meta_sentence, sandbox_others, unshared_sentences, SetBrief, SANDBOX_REFUSALS,
     SANDBOX_SET_COMMIT,
 };

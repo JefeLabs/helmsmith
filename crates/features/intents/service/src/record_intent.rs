@@ -11,7 +11,7 @@
 //!   its three members is bounded and checked by the plugin protocol's own
 //!   rule before anything is looked up ([`check_record`]), and the record is
 //!   then found by exact match in what the plugin stored
-//!   ([`PluginRows::get_item`](crate::plugins::rows::plugins::PluginRows::get_item), binds only): an
+//!   ([`PluginRows::get_item`](helmsmith_plugins_service::rows::plugins::PluginRows::get_item), binds only): an
 //!   address names a stored record of
 //!   a resource whose shape is `ticket`, or nothing.
 //! - The seed is plain text in a fixed layout ([`ticket_seed`]) made of the
@@ -36,7 +36,7 @@
 //!   no command, no write, no web, no MCP server. Those tools read only
 //!   inside the intent's repository folder, as every intent's polish passes
 //!   do: a read anywhere else is refused
-//!   ([`Harness::run_structured`](crate::harness::Harness::run_structured)).
+//!   ([`Harness::run_structured`](helmsmith_contracts::agent::Harness::run_structured)).
 //!   Real runs of Claude Code 2.1.332 showed such a read refused at once (a
 //!   file outside the folder, a search of a folder outside it, and a plain
 //!   file of the program's own configuration folder), and no MCP server and
@@ -44,7 +44,7 @@
 //!   symbolic link inside the repository that points outside it, the files
 //!   the program's documentation lists as its own (skills, plugins, rules,
 //!   agents, commands, the configuration folder's `CLAUDE.md`), or a sign-in
-//!   the daemon assigns ([`StructuredRequest`](crate::harness::StructuredRequest)).
+//!   the daemon assigns ([`StructuredRequest`](helmsmith_contracts::agent::StructuredRequest)).
 //!   Outside the fences, the prompt says that the request is a ticket an
 //!   outside author wrote ([`RECORD_SEED_NOTE`](crate::polish::RECORD_SEED_NOTE)).
 //! - Their answer (a title, a description of the current behaviour,
@@ -63,12 +63,12 @@ use helmsmith_protocol::intent::{
 use helmsmith_protocol::plugin::{RecordRef, MAX_RECORD_ID_BYTES};
 use helmsmith_protocol::text::{keep_lines, line, ELLIPSIS};
 
-use crate::intents::{CreateExtras, IntentError, IntentService};
-use crate::plugins::{ManagerError, PluginManager, Ticket};
 use crate::polish::MAX_SEED_BYTES;
-use crate::repo_identity;
-use crate::repositories::rows::repos::RepoRows;
-use crate::store::Store;
+use crate::{CreateExtras, IntentError, IntentService};
+use helmsmith_kernel::repo_identity;
+use helmsmith_kernel::store::Store;
+use helmsmith_plugins_service::{ManagerError, PluginManager, Ticket};
+use helmsmith_repositories_service::rows::repos::RepoRows;
 
 /// The most characters of the seed's title: the contract's bound on an
 /// item's title.

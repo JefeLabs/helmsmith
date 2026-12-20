@@ -26,11 +26,11 @@ use crate::harness::fake::FakeHarness;
 use crate::harness::{
     Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
 };
+use crate::intents::rows::intents::{repository_users, IntentRows};
 use crate::intents::{IntentService, IntentServiceConfig};
 use crate::repositories::rows::repos::RepoRows;
 use crate::service::fixtures::*;
 use crate::service::{AgentService, CreateAgentOptions, ServiceError, Slot};
-use crate::store::intents::{repository_users, IntentRows};
 use crate::store::Store;
 
 async fn fixture(turns: Vec<Vec<HarnessEvent>>) -> Fx {

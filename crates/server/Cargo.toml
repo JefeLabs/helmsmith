@@ -14,6 +14,7 @@ helmsmith-agent-claude.workspace = true
 helmsmith-agent-run.workspace = true
 helmsmith-agents-service.workspace = true
 helmsmith-contracts.workspace = true
+helmsmith-intents-service.workspace = true
 helmsmith-kernel.workspace = true
 helmsmith-protocol.workspace = true
 helmsmith-plugin-protocol.workspace = true
@@ -55,7 +56,7 @@ semver.workspace = true
 tempfile = { workspace = true, optional = true }
 
 [features]
-test-util = ["dep:tempfile", "helmsmith-agent-run/test-util", "helmsmith-agents-service/test-util", "helmsmith-contracts/test-util", "helmsmith-isolation-service/test-util", "helmsmith-kernel/test-util", "helmsmith-limits-service/test-util", "helmsmith-plugins-service/test-util", "helmsmith-repositories-service/test-util"]
+test-util = ["dep:tempfile", "helmsmith-agent-run/test-util", "helmsmith-agents-service/test-util", "helmsmith-contracts/test-util", "helmsmith-intents-service/test-util", "helmsmith-isolation-service/test-util", "helmsmith-kernel/test-util", "helmsmith-limits-service/test-util", "helmsmith-plugins-service/test-util", "helmsmith-repositories-service/test-util"]
 
 [[test]]
 name = "api"

@@ -1,12 +1,14 @@
-use super::polish::folder_names;
+use super::intent_polish::folder_names;
 use super::*;
-use crate::agents::rows::agents::AgentRows;
-use crate::agents::rows::working_copies::WorkingCopyRows;
-use crate::hosts::meta::{readable_meta_repo, ReadMeta};
-use crate::repositories::rows::repos::{ReadableRepos, RepoRows};
-use crate::service::{could_not_start, named_repo_of_start, set_start_error, SetPlan, StartGate};
-use crate::store::intents::IntentRows;
-use crate::working_copies::{gets_set, unit_branch};
+use crate::rows::intents::IntentRows;
+use helmsmith_agents_service::rows::agents::AgentRows;
+use helmsmith_agents_service::rows::working_copies::WorkingCopyRows;
+use helmsmith_agents_service::working_copies::{gets_set, unit_branch};
+use helmsmith_agents_service::{
+    could_not_start, named_repo_of_start, set_start_error, SetPlan, StartGate,
+};
+use helmsmith_repositories_service::meta::{readable_meta_repo, ReadMeta};
+use helmsmith_repositories_service::rows::repos::{ReadableRepos, RepoRows};
 
 impl IntentService {
     /// Sends a `Complete` intent to a new agent, writing its `Send` version.
@@ -769,7 +771,7 @@ impl IntentService {
     /// Closes the agent of a failed start (its worktree is kept, as for any
     /// closed agent). An agent whose turn already runs cannot be closed
     /// yet; it is closed in the background as soon as that turn ends.
-    pub(crate) async fn discard_agent(&self, id: AgentId) {
+    pub async fn discard_agent(&self, id: AgentId) {
         // Subscribed before the close, so the end of the turn cannot be missed.
         let live = self.inner.bus.subscribe(None).map(|s| s.live);
         match self.inner.agents.close_agent(id).await {
@@ -998,7 +1000,7 @@ pub(super) fn container_intent_branch(
 /// Closes an agent whose turn is running once that turn ends. `live` must
 /// have been subscribed before the refused close, so the end of the turn
 /// cannot be missed; without an event it tries again every [`CLOSE_RETRY`].
-pub(crate) async fn close_after_turn(
+pub async fn close_after_turn(
     agents: AgentService,
     id: AgentId,
     mut live: broadcast::Receiver<Event>,

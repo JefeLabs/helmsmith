@@ -52,7 +52,7 @@
 //! that `IntentService::held_folders` names, and Send on such a folder
 //! queues the intent.
 //!
-//! The limits ([`crate::limits`]) are a second reason an intent waits: it
+//! The limits ([`helmsmith_limits_service`]) are a second reason an intent waits: it
 //! starts only when its accepted dependencies are resolved, its plain folder
 //! is not held, no hold is on every intent, its repository's disk is not
 //! under the floor, and a slot is free; an intent held by its folder or by
@@ -95,53 +95,53 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::{Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard, OwnedMutexGuard};
 use tokio_util::sync::CancellationToken;
 
-use crate::brief::{self, DepSummary, Place};
-use crate::events::EventBus;
-use crate::git::{self, GitError};
-use crate::harness::{
-    Harness, HarnessError, ModelNotes, StructuredResult, TurnEnded, TurnRefusal, TurnSignal,
-};
-use crate::paths::Paths;
+use crate::brief::{DepSummary, Place};
 use crate::polish::{
     apply_pass1, apply_pass2, pass1_request, pass2_request, seed_from_transcript,
     would_create_cycle, Candidate, DepContext, PolishError, SeedError, MAX_SEED_BYTES,
 };
-use crate::program_hold::RunEnd;
-use crate::programs::{Admit, NotAdmitted, ProbeClaim, Use};
-use crate::queue::{self, Kicker};
-use crate::sandbox::settings::refusal;
-use crate::secrets::{AgentEnv, Masker, AGENT_ENV_CLASS};
-use crate::service::{
+use crate::queue::Kicker;
+use helmsmith_agents_service::{
     refusal_sentence, AgentService, CreateAgentOptions, ServiceError, PROGRAM_HELD_CLASS,
     PROGRAM_UNAVAILABLE_CLASS,
 };
-use crate::store::{Store, StoreError, AGENT_DEFAULTS_KEY};
-use crate::tasks::{DetachedError, TaskScope};
+use helmsmith_contracts::agent::{
+    Harness, HarnessError, ModelNotes, StructuredResult, TurnEnded, TurnRefusal, TurnSignal,
+};
+use helmsmith_isolation_service::sandbox::settings::refusal;
+use helmsmith_kernel::events::EventBus;
+use helmsmith_kernel::git::{self, GitError};
+use helmsmith_kernel::paths::Paths;
+use helmsmith_kernel::store::{Store, StoreError, AGENT_DEFAULTS_KEY};
+use helmsmith_kernel::tasks::{DetachedError, TaskScope};
+use helmsmith_limits_service::program_hold::RunEnd;
+use helmsmith_programs_service::{Admit, NotAdmitted, ProbeClaim, Use};
+use helmsmith_secrets_service::{AgentEnv, Masker, AGENT_ENV_CLASS};
 
 /// Highest queue limit accepted (0 or none means no limit).
-pub(super) const QUEUE_LIMIT_MAX: u32 = 64;
+pub(crate) const QUEUE_LIMIT_MAX: u32 = 64;
 /// Why a start fails when the stored base branch is not a usable branch name
 /// (the name is not repeated).
-pub(super) const BASE_BRANCH_INVALID: &str = "the branch this intent starts from no longer exists";
+pub(crate) const BASE_BRANCH_INVALID: &str = "the branch this intent starts from no longer exists";
 /// How long to wait for a turn to end before trying again to close the agent
 /// of a failed start (in case the end of the turn was never published).
-pub(super) const CLOSE_RETRY: Duration = Duration::from_secs(30);
+pub(crate) const CLOSE_RETRY: Duration = Duration::from_secs(30);
 
-pub(super) const TITLE_MAX: usize = 120;
-pub(super) const ITEM_MAX: usize = 2000;
+pub(crate) const TITLE_MAX: usize = 120;
+pub(crate) const ITEM_MAX: usize = 2000;
 /// Characters allowed in a current behavior set through `update`: what
 /// polish holds the model to as well.
-pub(super) const BEHAVIOR_MAX: usize = crate::polish::MAX_BEHAVIOR_CHARS;
-pub(super) const DEFAULT_TITLE: &str = "Untitled intent";
+pub(crate) const BEHAVIOR_MAX: usize = crate::polish::MAX_BEHAVIOR_CHARS;
+pub(crate) const DEFAULT_TITLE: &str = "Untitled intent";
 /// The length limit `slugify` applies; numbered slugs keep to it too.
-pub(super) const SLUG_MAX: usize = 48;
+pub(crate) const SLUG_MAX: usize = 48;
 /// Saves tried when concurrent writers keep taking the slug picked for a title.
-pub(super) const SLUG_SAVE_ATTEMPTS: usize = 8;
+pub(crate) const SLUG_SAVE_ATTEMPTS: usize = 8;
 /// Attempts at recording a polish failure before leaving it to `recover`.
-pub(super) const FAIL_ATTEMPTS: u32 = 3;
-pub(super) const RESTART_MESSAGE: &str = "polish was interrupted by a daemon restart; retry";
+pub(crate) const FAIL_ATTEMPTS: u32 = 3;
+pub(crate) const RESTART_MESSAGE: &str = "polish was interrupted by a daemon restart; retry";
 /// Why a fixed item cannot be reviewed away.
-pub(super) const FIXED_ITEM: &str = "this item is fixed: it cannot be edited or dropped";
+pub(crate) const FIXED_ITEM: &str = "this item is fixed: it cannot be edited or dropped";
 
 /// Starts a polish pass for an intent in the background. Without one set,
 /// the service runs passes itself (see [`IntentService::set_polish_runner`]).
@@ -242,7 +242,7 @@ impl From<AgentDefaults> for AgentDefaultsRequest {
 
 /// A member that is in the body, read as its own type (so a null is refused
 /// as it is where the member is not optional).
-pub(super) fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(crate) fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
@@ -252,44 +252,44 @@ where
 
 /// Exclusive right to mutate one intent; released on drop.
 pub struct Reservation {
-    pub(super) _guard: OwnedMutexGuard<()>,
+    pub(crate) _guard: OwnedMutexGuard<()>,
 }
 
-pub(super) struct Inner {
-    pub(super) store: Store,
-    pub(super) bus: EventBus,
-    pub(super) harness: Arc<dyn Harness>,
-    pub(super) agents: AgentService,
-    pub(super) paths: Paths,
+pub(crate) struct Inner {
+    pub(crate) store: Store,
+    pub(crate) bus: EventBus,
+    pub(crate) harness: Arc<dyn Harness>,
+    pub(crate) agents: AgentService,
+    pub(crate) paths: Paths,
     /// `None`: the service's own background runner.
-    pub(super) polish: Mutex<Option<Arc<dyn PolishRunner>>>,
+    pub(crate) polish: Mutex<Option<Arc<dyn PolishRunner>>>,
     /// Model for polish runs; `None` leaves the CLI's default.
-    pub(super) polish_model: Mutex<Option<String>>,
-    pub(super) locks: Mutex<HashMap<IntentId, Arc<AsyncMutex<()>>>>,
+    pub(crate) polish_model: Mutex<Option<String>>,
+    pub(crate) locks: Mutex<HashMap<IntentId, Arc<AsyncMutex<()>>>>,
     /// Wakes the queue scheduler, when connected.
-    pub(super) scheduler: Option<Kicker>,
-    pub(super) tasks: TaskScope,
+    pub(crate) scheduler: Option<Kicker>,
+    pub(crate) tasks: TaskScope,
     /// Held while deciding whether to start intents and starting them (by
     /// `send` and by each scheduler pass). Taken before any reservation.
-    pub(super) starts: AsyncMutex<()>,
+    pub(crate) starts: AsyncMutex<()>,
     /// Held by a review that confirms a depends-on item, from its cycle
     /// check (which reads other intents' edges) through its save, so two
     /// confirmations cannot each pass the check and close a cycle together.
     /// Taken after the intent's reservation.
-    pub(super) dependencies: AsyncMutex<()>,
+    pub(crate) dependencies: AsyncMutex<()>,
     /// Held by a save of the agent defaults from its read of what is stored
     /// through its write, so two saves at once never lose one's settings.
     /// Taken with no other lock held.
-    pub(super) agent_defaults: AsyncMutex<()>,
+    pub(crate) agent_defaults: AsyncMutex<()>,
     /// The model warnings this service gave (its polish passes').
-    pub(super) model_notes: ModelNotes,
+    pub(crate) model_notes: ModelNotes,
     /// Runs at the beginning of every start (see [`IntentService::set_start_hook`]).
     #[cfg(feature = "test-util")]
-    pub(super) start_hook: Mutex<Option<StartHook>>,
+    pub(crate) start_hook: Mutex<Option<StartHook>>,
     /// Awaited by every start once its environment is resolved (see
     /// [`IntentService::set_after_env_hook`]).
     #[cfg(feature = "test-util")]
-    pub(super) after_env_hook: Mutex<Option<AfterEnvHook>>,
+    pub(crate) after_env_hook: Mutex<Option<AfterEnvHook>>,
 }
 
 /// Configuration for [`IntentService::new`].
@@ -358,7 +358,7 @@ impl IntentService {
         }
     }
 
-    pub(super) async fn detached<T, F>(&self, op: F) -> Result<T, IntentError>
+    pub(crate) async fn detached<T, F>(&self, op: F) -> Result<T, IntentError>
     where
         T: Send + 'static,
         F: Future<Output = Result<T, IntentError>> + Send + 'static,
@@ -385,7 +385,7 @@ impl IntentService {
     }
 
     #[cfg(feature = "test-util")]
-    pub(super) fn run_start_hook(&self, id: IntentId) {
+    pub(crate) fn run_start_hook(&self, id: IntentId) {
         let hook = self
             .inner
             .start_hook
@@ -412,7 +412,7 @@ impl IntentService {
     }
 
     #[cfg(feature = "test-util")]
-    pub(super) async fn run_after_env_hook(&self, id: IntentId) {
+    pub(crate) async fn run_after_env_hook(&self, id: IntentId) {
         let hook = self
             .inner
             .after_env_hook
@@ -424,7 +424,7 @@ impl IntentService {
         }
     }
 
-    pub(super) fn kick_scheduler(&self) {
+    pub(crate) fn kick_scheduler(&self) {
         if let Some(kicker) = self.inner.scheduler.as_ref() {
             kicker.kick();
         }
@@ -446,7 +446,7 @@ impl IntentService {
         self
     }
 
-    pub(super) fn polish_model(&self) -> Option<String> {
+    pub(crate) fn polish_model(&self) -> Option<String> {
         self.inner
             .polish_model
             .lock()
@@ -500,7 +500,7 @@ impl IntentService {
     }
 
     /// Starts `pass` for an intent whose stored phase is `Polishing{pass}`.
-    pub(super) fn start_polish(&self, id: IntentId, pass: u8) {
+    pub(crate) fn start_polish(&self, id: IntentId, pass: u8) {
         let runner = self
             .inner
             .polish
@@ -516,17 +516,31 @@ impl IntentService {
     }
 }
 
+pub mod brief;
 mod error;
 mod execution;
+mod intent_polish;
 mod lifecycle;
-mod polish;
+pub mod polish;
+pub mod queue;
+pub mod record_intent;
+
+/// The intents' rows in the daemon's state database.
+pub mod rows {
+    pub mod intents;
+}
+
+/// The intents' routes.
+pub mod routes {
+    pub mod intents;
+}
 
 #[cfg(test)]
 mod tests;
 
 pub use error::IntentError;
-#[cfg(test)]
-pub(crate) use execution::close_after_turn;
+#[cfg(any(test, feature = "test-util"))]
+pub use execution::close_after_turn;
 #[allow(unused_imports)]
 pub(crate) use execution::StartFailure;
 #[allow(unused_imports)]

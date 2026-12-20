@@ -30,11 +30,11 @@ use helmsmith_server::hosts::{
     clone_credential, clone_repo, clone_source, CLONE_HOOKS_WOULD_RUN, CLONE_NOT_HTTPS,
     INVALID_CLONE_SOURCE,
 };
+use helmsmith_server::intents::rows::intents::repository_users;
 use helmsmith_server::paths::Paths;
 use helmsmith_server::plugins::{Origin, PluginManager};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::service::ServiceError;
-use helmsmith_server::store::intents::repository_users;
 use helmsmith_server::store::Store;
 use serde_json::{json, Value};
 use tempfile::TempDir;
