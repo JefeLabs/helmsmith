@@ -7,10 +7,9 @@ use std::borrow::Cow;
 use axum::http::StatusCode;
 
 use crate::{CloneRefusal, HostRefusal};
-use helmsmith_isolation_service::routes::container_image::status_of;
 use helmsmith_isolation_service::sandbox::SandboxRefusal;
 use helmsmith_kernel::git::GitError;
-use helmsmith_kernel::http::ApiError;
+use helmsmith_kernel::http::{status_of, ApiError};
 use helmsmith_kernel::store::StoreError;
 
 #[derive(Debug, thiserror::Error)]

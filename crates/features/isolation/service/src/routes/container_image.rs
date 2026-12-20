@@ -11,7 +11,7 @@ use helmsmith_protocol::agent::ContainerRefusal;
 use helmsmith_protocol::program::ProgramsStatus;
 
 use crate::sandbox::service::IsolationAgents;
-use helmsmith_kernel::http::{detached, ApiError};
+use helmsmith_kernel::http::{detached, status_of, ApiError};
 use helmsmith_kernel::paths::Paths;
 use helmsmith_kernel::store::Store;
 use helmsmith_kernel::tasks::TaskScope;
@@ -72,12 +72,6 @@ impl From<IsolationError> for ApiError {
         }
         Self::new(status, code, e.to_string())
     }
-}
-
-/// A refusal code's status number as the answer's status. No code gives a
-/// number that is not a status; one would be answered as 500.
-pub fn status_of(status: u16) -> StatusCode {
-    StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 /// What the isolation's routes use: the agent image's build and an agent's
