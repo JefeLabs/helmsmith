@@ -222,10 +222,9 @@ fn names_one_of(line: &str, names: &[&str]) -> bool {
 
 /// The files this plan added or changed in the app that show what plugins
 /// supply: their tools, records and details.
-const PLAN_FILES: [&str; 8] = [
+const PLAN_FILES: [&str; 7] = [
     "link/tools.rs",
     "plugins_elements.rs",
-    "shell.rs",
     "views/filter_bar.rs",
     "views/record_pane.rs",
     "views/record_pane/actions.rs",
@@ -234,7 +233,12 @@ const PLAN_FILES: [&str; 8] = [
 ];
 
 /// The shell's files among them, in the shell's own crate.
-const PLAN_SHELL_FILES: [&str; 3] = ["tool_icons.rs", "views/bottom_pane.rs", "views/rail.rs"];
+const PLAN_SHELL_FILES: [&str; 4] = [
+    "shell.rs",
+    "tool_icons.rs",
+    "views/bottom_pane.rs",
+    "views/rail.rs",
+];
 
 /// The plugins model's files among them, in the model's own crate.
 const PLAN_MODEL_FILES: [&str; 6] = [
@@ -365,7 +369,10 @@ fn what_plugins_supply_opens_one_link_and_draws_no_image() {
         PLAN_SHELL_FILES.contains(&"views/rail.rs"),
         "the rail is scanned"
     );
-    assert!(PLAN_FILES.contains(&"shell.rs"), "shell.rs is scanned");
+    assert!(
+        PLAN_SHELL_FILES.contains(&"shell.rs"),
+        "shell.rs is scanned"
+    );
     let src = helmsmith_test_support::repo_root().join("crates/app/src");
     let shell = helmsmith_test_support::repo_root().join("crates/clients/desktop/shell/src");
     let model = helmsmith_test_support::repo_root().join("crates/features/plugins/model/src");

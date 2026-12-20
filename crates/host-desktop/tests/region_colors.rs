@@ -583,7 +583,7 @@ fn views_read_colours_through_their_region() {
                 .map(|path| (src, path)),
         );
     }
-    files.push((&roots[0], roots[0].join("shell.rs")));
+    files.push((&roots[1], roots[1].join("shell.rs")));
     assert!(files.len() > 50, "the views are found: {}", files.len());
     let mut found = Vec::new();
     let mut outside = Vec::new();

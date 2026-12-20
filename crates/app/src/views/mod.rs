@@ -38,8 +38,7 @@ pub mod workspaces;
 // The shell's own views and helpers that have moved to the shell crate,
 // named here as before.
 pub(crate) use helmsmith_desktop::views::{
-    answered, close_own_dialog, dock_skin, keys, model_text, overlay, pane_heading, question,
-    sheet_menu, tabs_area,
+    answered, close_own_dialog, keys, model_text, overlay, pane_heading, question, sheet_menu,
 };
 pub use helmsmith_desktop::views::{
     banner, bottom_pane, center, command_slot, input_form, rail, status_bar, status_dot, tab_strip,

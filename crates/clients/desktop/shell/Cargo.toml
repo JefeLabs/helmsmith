@@ -33,6 +33,10 @@ tokio.workspace = true
 tracing.workspace = true
 url.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# Quit on SIGTERM and SIGINT (`run`).
+signal-hook.workspace = true
+
 [features]
 # The link's test support (a stand-in daemon, a connected link), for the
 # tests of the features' commands.
