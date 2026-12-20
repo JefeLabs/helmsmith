@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use helmsmith_center_host::PixelRect;
-use helmsmith_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
+use helmsmith_client::ClientError;
 use helmsmith_protocol::agent::{
-    AddSourceControl, Agent, AgentProgram, Isolation, Repo, CONTAINER_CLONE_TIMEOUT, MAX_SET_COPIES,
+    AddSourceControl, Agent, AgentProgram, Isolation, Repo, MAX_SET_COPIES,
 };
 use helmsmith_protocol::feedback::{effective_meta_repo, FeedbackSettings};
 use helmsmith_protocol::hosts::RepoHost;
@@ -26,6 +26,9 @@ pub use crate::agent_rows_vm::{
 pub use crate::desktop_model::banners::{
     connection_banner, BannerSeverity, BannerVm, DotFill, DotStyle, StateKind, SPLIT_BAND,
 };
+pub use crate::desktop_model::choices::{
+    create_wait_placed, CONTAINER_COMMAND_TIMEOUT, SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
+};
 pub use crate::desktop_model::words::{
     agent_initial, repo_error_text, repo_title, version_mismatch_text, DAEMON_UNREACHABLE_TEXT,
     FILE_UNREADABLE_TEXT, FOLDER_BUSY_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, NOT_INSTALLED_HINT,
@@ -34,7 +37,6 @@ pub use crate::desktop_model::words::{
 
 pub use crate::programs_vm::{ProgramWarning, RowProgramVm, RowPrograms};
 
-use crate::desktop_model::choices::gets_a_set;
 use crate::desktop_model::words::repo_host_line;
 use crate::link::{LinkError, LinkFailure};
 use crate::model::{Connection, ShellCore};
@@ -498,11 +500,6 @@ fn in_order<'a>(repos: &'a [Repo], order: &'a [RepoId]) -> impl Iterator<Item = 
         .filter_map(|id| repos.iter().find(|repo| repo.id == *id))
 }
 
-/// How long the app waits for a create in a container and for a Deliver: the daemon's
-/// clone, and a minute more (a push has less).
-pub const CONTAINER_COMMAND_TIMEOUT: Duration =
-    CONTAINER_CLONE_TIMEOUT.saturating_add(Duration::from_secs(60));
-
 /// The isolation New agent offers beside the runtime's default for a repository with source
 /// control: `Worktree` under a `container` default; `Container` when a container agent is open
 /// (`container_agent_open`) and the engine is not `unknown`. Any stored default but `Container`
@@ -522,10 +519,6 @@ pub fn isolation_offer(
             .map(|_| Isolation::Container),
     }
 }
-
-/// How long the app waits for a create in Docker Sandboxes: its create (a first image pull),
-/// the git calls and the stop, and the repository's lock.
-pub const SANDBOX_CREATE_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// The sandboxes New agent offers beside the default's own entry: none under a `container`
 /// default; each tool that is not the default and whose held status is `Ready` (a tool not
@@ -653,64 +646,6 @@ pub fn create_wait(
         defaults,
         command_timeout,
     )
-}
-
-/// How long a create allows each working copy of its set: as long as the daemon allows each
-/// copy's checkout (its `CHECKOUT_TIMEOUT`), since it makes the copies one after another.
-pub const SET_COPY_TIMEOUT: Duration = Duration::from_secs(600);
-
-/// How long a create of a chat agent is waited for: `CONTAINER_COMMAND_TIMEOUT` when the agent
-/// will be in a container; when it gets a set ([`gets_a_set`], with or without a sandbox: the
-/// daemon makes every copy before it answers), `copies` × [`SET_COPY_TIMEOUT`] and a minute
-/// more, capped at the client's `LONG_OP_TOTAL_TIMEOUT`, which cuts every create, unless
-/// `command_timeout` is longer, and never less than `SANDBOX_CREATE_TIMEOUT` in Docker
-/// Sandboxes; `SANDBOX_CREATE_TIMEOUT` when it will be in Docker Sandboxes with no set; else
-/// `command_timeout`. Never less than `command_timeout`. `copies` is [`new_set_copies`] of the
-/// shown runtime's repositories; below 1 it counts as 1.
-///
-/// Before the defaults load, a create of a repository with source control waits as for a set
-/// unless what it chose rules one out (a container or a folder): the daemon may make one under
-/// its own worktree default, and the wait is only a ceiling. [`gets_a_set`] itself stays false
-/// then, so nothing says a set is made before the defaults are known.
-pub fn create_wait_placed(
-    isolation: Option<Isolation>,
-    sandbox: Option<SandboxChoice>,
-    has_source_control: bool,
-    copies: usize,
-    defaults: Option<&AgentDefaults>,
-    command_timeout: Duration,
-) -> Duration {
-    let in_container = has_source_control
-        && match isolation {
-            Some(chosen) => chosen == Isolation::Container,
-            None => defaults.is_some_and(|d| d.isolation.default == Isolation::Container),
-        };
-    let in_docker_sandboxes = match sandbox {
-        Some(chosen) => chosen == SandboxChoice::DockerSandboxes,
-        None => defaults
-            .is_some_and(|d| d.isolation.sandbox.default == Some(SandboxKind::DockerSandboxes)),
-    };
-    let may_get_a_set = defaults.is_none()
-        && has_source_control
-        && isolation.is_none_or(|chosen| chosen == Isolation::Worktree);
-    if in_container {
-        CONTAINER_COMMAND_TIMEOUT.max(command_timeout)
-    } else if may_get_a_set || gets_a_set(isolation, has_source_control, defaults) {
-        let set = SET_COPY_TIMEOUT
-            .saturating_mul(u32::try_from(copies.max(1)).unwrap_or(u32::MAX))
-            .saturating_add(Duration::from_secs(60))
-            .min(LONG_OP_TOTAL_TIMEOUT)
-            .max(command_timeout);
-        if in_docker_sandboxes {
-            set.max(SANDBOX_CREATE_TIMEOUT)
-        } else {
-            set
-        }
-    } else if in_docker_sandboxes {
-        SANDBOX_CREATE_TIMEOUT.max(command_timeout)
-    } else {
-        command_timeout
-    }
 }
 
 /// What a command says when the daemon took the request but never answered
