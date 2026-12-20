@@ -988,6 +988,30 @@ fn a_shown_bottom_tool_that_leaves_and_comes_back_shows_again(cx: &mut TestAppCo
     assert_eq!(fake.items_params().len(), 2);
 }
 
+/// A shown bottom tool listed again with another view is shown in a new
+/// view at once: the bottom pane lets go of the view that no longer shows
+/// its tool before the shell makes the one shown, in the same news.
+#[gpui_kit::test]
+fn a_shown_bottom_tool_listed_with_another_view_shows_a_new_view_at_once(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    let (window, shell) = (opened.window, opened.shell.clone());
+    load(cx, &opened, vec![github_status()]);
+    click(cx, window, tool_button_id("github:issues"));
+    let first = kept_view(cx, &shell, "github:issues").expect("its view");
+
+    let mut tools = github_status().tools;
+    let issues = tools
+        .iter_mut()
+        .find(|tool| tool.id == "github:issues")
+        .unwrap_or_else(|| panic!("github:issues is listed"));
+    issues.view.columns.reverse();
+    relist(cx, &opened, tools);
+    let again = kept_view(cx, &shell, "github:issues").expect("a new view at once");
+    assert_ne!(again, first, "the view built for the old view was let go");
+    assert!(bottom_shown(cx, &shell));
+    assert_eq!(shown_tools(cx, &shell), ["github:issues"]);
+}
+
 /// Tab until `id` has the keyboard focus.
 fn tab_to(cx: &mut TestAppContext, window: WindowHandle<Root>, id: ElementId) {
     for _ in 0..80 {
