@@ -394,10 +394,17 @@ impl TabsState {
             .on_connection(conn.as_ref().map(|(port, token)| (*port, token)), &|id| {
                 agents.as_ref().and_then(|agents| agents(id, app))
             });
+        // A tab that could not be re-opened is closed: its watchers are
+        // told, as of any tab closed. A reconnect that re-opens every tab
+        // changes no tab and tells no one.
+        let closed = !failed.is_empty();
         for (id, error) in failed {
             self.tab_failed(id, error, cx);
         }
         self.run_effects(cx);
+        if closed {
+            cx.notify();
+        }
     }
 
     fn tab_failed(&mut self, id: AgentId, error: TabError, cx: &mut Context<Self>) {

@@ -1121,6 +1121,78 @@ fn a_close_after_a_move_shows_the_tab_before_in_its_group(cx: &mut TestAppContex
     );
 }
 
+/// A host that opens tabs until it is told to refuse them.
+struct RefusingLater {
+    inner: RecordingHost,
+    refuse: Rc<std::cell::Cell<bool>>,
+}
+
+impl CenterTabHost for RefusingLater {
+    fn attach(&mut self, window: &dyn HasWindowHandle) -> Result<(), HostError> {
+        self.inner.attach(window)
+    }
+    fn open(&mut self, spec: TabSpec, boot: PageBoot) -> Result<(), HostError> {
+        if self.refuse.get() {
+            return Err(HostError::Engine("the engine is down".into()));
+        }
+        self.inner.open(spec, boot)
+    }
+    fn close(&mut self, id: TabId) {
+        self.inner.close(id)
+    }
+    fn show(&mut self, id: TabId) {
+        self.inner.show(id)
+    }
+    fn set_bounds(&mut self, rect: PixelRect) {
+        self.inner.set_bounds(rect)
+    }
+    fn push_theme(&mut self, state: &ThemeState) {
+        self.inner.push_theme(state)
+    }
+    fn open_external(&mut self, url: &ExternalUrl) {
+        self.inner.open_external(url)
+    }
+}
+
+/// A reconnect whose re-open of a tab fails closes that tab and tells the
+/// shell's tabs, so the views that follow the tabs drop it at once.
+#[gpui_kit::test]
+fn a_reconnect_whose_re_open_fails_tells_the_shell_s_tabs(cx: &mut TestAppContext) {
+    let mercury = agent("Mercury");
+    let refuse = Rc::new(std::cell::Cell::new(false));
+    let host = SharedHost::new(RefusingLater {
+        inner: RecordingHost::default(),
+        refuse: refuse.clone(),
+    });
+    let h = open_with(cx, connected(vec![mercury.clone()]), |options| {
+        options.tab_host = Some(Box::new(move |_: &mut gpui_kit::App| {
+            Box::new(host) as Box<dyn CenterTabHost>
+        }));
+    });
+    dispatch(cx, &h, Action::OpenTab(mercury.id));
+    assert_eq!(tabs(cx, &h), [mercury.id]);
+    let tabs_state = h
+        .shell
+        .read_with(cx, |shell, _| shell.services().tabs.clone());
+    let told = Rc::new(std::cell::Cell::new(0_u32));
+    let _told = {
+        let told = told.clone();
+        cx.update(|cx| cx.observe(&tabs_state, move |_, _| told.set(told.get() + 1)))
+    };
+
+    h.set_conn(None);
+    dispatch(cx, &h, Action::ConnectionChanged(Connection::Reconnecting));
+    refuse.set(true);
+    h.set_conn(Some((NEW_PORT, NEW_TOKEN)));
+    dispatch(cx, &h, Action::ConnectionChanged(Connection::Connected));
+
+    assert!(
+        tabs(cx, &h).is_empty(),
+        "the tab that did not re-open stays"
+    );
+    assert!(told.get() > 0, "the shell's tabs were not told");
+}
+
 /// A reconnect to a new daemon re-opens the tabs with new ids, and the
 /// banner it shows and takes away moves the center: neither the agents'
 /// state nor the shell's tabs are told of it, so the watchers that follow
