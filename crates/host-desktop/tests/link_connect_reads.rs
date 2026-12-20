@@ -7,6 +7,11 @@
 //! requests through a forwarder that turns its path into one the daemon does
 //! not know. A shell gives the features' reads to a link whose config has
 //! none.
+//!
+//! After the connect, a plugin's event reads that plugin's status (its
+//! fields) with the real plugins' reader: one whose status did not come is
+//! read again with the next event, or at the next limits tick, and one whose
+//! status never comes is read at every tick.
 
 mod common;
 
@@ -22,7 +27,7 @@ use helmsmith_app::link::ConnectReads;
 use helmsmith_app::link::{DaemonLink, LinkConfig};
 use helmsmith_app::model::{Action, Connection};
 use helmsmith_app::plugins_model::PluginsAction;
-use helmsmith_client::SpawnOptions;
+use helmsmith_client::{Client, SpawnOptions};
 use helmsmith_desktop_app::{ShellOptions, FEATURES};
 use tokio::sync::mpsc::Receiver;
 
@@ -315,4 +320,130 @@ fn a_shell_gives_its_link_the_features_reads_when_its_config_has_none(cx: &mut T
         ..FEATURES
     };
     assert!(!shell_link_reads(cx, no_reads), "features that give none");
+}
+
+/// Whether `action` brings the Feedback plugin's fields (its status read
+/// again).
+fn feedback_fields(action: &Action) -> bool {
+    match action {
+        Action::Feature(feature) => matches!(
+            feature.message::<PluginsAction>(),
+            Some(PluginsAction::FieldsRead(statuses))
+                if statuses.iter().any(|status| status.id == "feedback")
+        ),
+        _ => false,
+    }
+}
+
+/// Waits until `breaker` has seen the Feedback plugin's status read `at
+/// least` times.
+async fn feedback_read(breaker: &Breaker, at_least: usize) {
+    within("the Feedback plugin's status read", async {
+        while breaker.seen("feedback") < at_least {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+}
+
+/// Receives until the Feedback plugin's fields come; whether any did before
+/// `deadline` passes is the answer.
+async fn feedback_fields_within(rx: &mut Receiver<Action>, deadline: Duration) -> bool {
+    tokio::time::timeout(deadline, async {
+        while let Some(action) = rx.recv().await {
+            if feedback_fields(&action) {
+                return true;
+            }
+        }
+        false
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// A link through a forwarder that breaks the Feedback plugin's status, to
+/// the daemon `runs` started, its limits read first after `first` and then
+/// every `every`; connected, with a client of the same daemon.
+async fn feedback_broken(
+    runs: &TestHome,
+    every: Duration,
+) -> (Breaker, TestHome, DaemonLink, Receiver<Action>, Client) {
+    let info = local_daemon(runs).await;
+    let breaker = Breaker::start(info.port, &["feedback"]).await;
+    let (home, cfg) = config_through(&breaker, &info, runs, |home| {
+        let mut cfg = config(home);
+        cfg.limits_interval = every;
+        cfg
+    });
+    let (link, mut rx) = DaemonLink::start(cfg).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(connect(&mut rx).await, ANSWERED);
+    (breaker, home, link, rx, Client::new(&info))
+}
+
+/// The plugin an event named, whose status did not come, is read with the
+/// next event: the limits are read once an hour, so only an event wakes the
+/// read. (The test daemon has one built-in plugin, so both events name it;
+/// the link's own test carries an unread plugin into another's event.)
+#[tokio::test]
+async fn a_plugin_whose_status_did_not_come_is_read_with_the_next_event() {
+    let runs = TestHome::new();
+    let (breaker, _home, _link, mut rx, other) =
+        feedback_broken(&runs, Duration::from_secs(3600)).await;
+    other
+        .set_plugin_enabled("feedback", false)
+        .await
+        .unwrap_or_else(|e| panic!("Feedback turned off: {e}"));
+    feedback_read(&breaker, 1).await;
+    assert!(
+        !feedback_fields_within(&mut rx, TICK * 3).await,
+        "the fields came though the status read failed"
+    );
+    breaker.set("feedback", false);
+    other
+        .set_plugin_enabled("feedback", true)
+        .await
+        .unwrap_or_else(|e| panic!("Feedback turned on: {e}"));
+    assert!(
+        feedback_fields_within(&mut rx, WAIT).await,
+        "the next event read the plugin's status"
+    );
+}
+
+/// The plugin an event named, whose status did not come, is read again at
+/// the next limits tick with no other event, once: then it is known, and the
+/// ticks read it no more.
+#[tokio::test]
+async fn a_plugin_whose_status_did_not_come_is_read_again_at_the_next_limits_tick() {
+    let runs = TestHome::new();
+    let (breaker, _home, _link, mut rx, other) = feedback_broken(&runs, TICK).await;
+    other
+        .set_plugin_enabled("feedback", false)
+        .await
+        .unwrap_or_else(|e| panic!("Feedback turned off: {e}"));
+    feedback_read(&breaker, 1).await;
+    breaker.set("feedback", false);
+    assert!(
+        feedback_fields_within(&mut rx, WAIT).await,
+        "a tick read the plugin's status"
+    );
+    let read = breaker.seen("feedback");
+    tokio::time::sleep(TICK * 6).await;
+    assert_eq!(
+        breaker.seen("feedback"),
+        read,
+        "a tick read the plugin's status again once it came"
+    );
+}
+
+/// A plugin's status that never comes is read again at every limits tick.
+#[tokio::test]
+async fn a_status_that_never_comes_is_read_at_every_limits_tick() {
+    let runs = TestHome::new();
+    let (breaker, _home, _link, _rx, other) = feedback_broken(&runs, TICK).await;
+    other
+        .set_plugin_enabled("feedback", false)
+        .await
+        .unwrap_or_else(|e| panic!("Feedback turned off: {e}"));
+    feedback_read(&breaker, 1).await;
+    feedback_read(&breaker, 4).await;
 }

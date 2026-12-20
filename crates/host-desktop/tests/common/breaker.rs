@@ -1,11 +1,13 @@
 //! A forwarder between a link and a daemon of this computer that breaks the
 //! reads a test names. While a read's flag is set, its request is changed on
 //! its way (one letter of its path, so its length stays) into one the daemon
-//! answers with an error. Everything else, the events socket too, passes as
-//! it is.
+//! answers with an error; or, for a read whose answer is to be lost, its
+//! connection is dropped before the daemon sees it, so no answer comes.
+//! Everything else, the events socket too, passes as it is. It counts each
+//! read it sees, broken or not.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use helmsmith_app::link::LinkConfig;
@@ -26,10 +28,24 @@ const READS: [(&str, &[u8], &[u8]); 6] = [
     ("programs", b"GET /v1/programs ", b"GET /v1/programz "),
 ];
 
+/// The reads whose answer a [`Breaker`] can lose, by name, each with its
+/// request: the built-in Feedback plugin's own status, which brings its
+/// fields.
+const LOST: [(&str, &[u8]); 1] = [("feedback", b"GET /v1/plugins/feedback ")];
+
+/// Every read's name, and the request a [`Breaker`] counts it by.
+fn every_read() -> impl Iterator<Item = (&'static str, &'static [u8])> {
+    READS
+        .iter()
+        .map(|(name, from, _)| (*name, *from))
+        .chain(LOST.iter().copied())
+}
+
 /// The forwarder, listening on `port`.
 pub struct Breaker {
     pub port: u16,
     broken: Arc<HashMap<&'static str, AtomicBool>>,
+    seen: Arc<HashMap<&'static str, AtomicUsize>>,
 }
 
 impl Breaker {
@@ -38,7 +54,7 @@ impl Breaker {
     pub async fn start(to: u16, broken: &[&str]) -> Breaker {
         for name in broken {
             assert!(
-                READS.iter().any(|(read, _, _)| read == name),
+                every_read().any(|(read, _)| read == *name),
                 "no read is named {name}"
             );
         }
@@ -49,21 +65,32 @@ impl Breaker {
             .local_addr()
             .unwrap_or_else(|e| panic!("no address: {e}"))
             .port();
-        let flags = READS
-            .iter()
-            .map(|(name, _, _)| (*name, AtomicBool::new(broken.contains(name))))
+        let flags = every_read()
+            .map(|(name, _)| (name, AtomicBool::new(broken.contains(&name))))
+            .collect();
+        let seen = every_read()
+            .map(|(name, _)| (name, AtomicUsize::new(0)))
             .collect();
         let breaker = Breaker {
             port,
             broken: Arc::new(flags),
+            seen: Arc::new(seen),
         };
-        let broken = breaker.broken.clone();
+        let (broken, seen) = (breaker.broken.clone(), breaker.seen.clone());
         tokio::spawn(async move {
             while let Ok((local, _)) = listener.accept().await {
-                tokio::spawn(carry(local, to, broken.clone()));
+                tokio::spawn(carry(local, to, broken.clone(), seen.clone()));
             }
         });
         breaker
+    }
+
+    /// How many times the read `name` was sent, broken or not.
+    pub fn seen(&self, name: &str) -> usize {
+        self.seen
+            .get(name)
+            .unwrap_or_else(|| panic!("no read is named {name}"))
+            .load(Ordering::Acquire)
     }
 
     /// Breaks the read `name`, or lets it through again.
@@ -73,6 +100,11 @@ impl Breaker {
             .unwrap_or_else(|| panic!("no read is named {name}"))
             .store(broken, Ordering::Release);
     }
+}
+
+/// How many times `from` is in `text`.
+fn count(text: &[u8], from: &[u8]) -> usize {
+    text.windows(from.len()).filter(|at| *at == from).count()
 }
 
 /// `text` with each `from` in it turned into `into` (the same length).
@@ -88,7 +120,12 @@ fn changed(text: &mut [u8], from: &[u8], into: &[u8]) {
     }
 }
 
-async fn carry(local: TcpStream, to: u16, broken: Arc<HashMap<&'static str, AtomicBool>>) {
+async fn carry(
+    local: TcpStream,
+    to: u16,
+    broken: Arc<HashMap<&'static str, AtomicBool>>,
+    seen: Arc<HashMap<&'static str, AtomicUsize>>,
+) {
     let Ok(upstream) = TcpStream::connect(("127.0.0.1", to)).await else {
         return;
     };
@@ -101,9 +138,21 @@ async fn carry(local: TcpStream, to: u16, broken: Arc<HashMap<&'static str, Atom
                 break;
             }
             for (name, from, into) in READS {
+                seen[name].fetch_add(count(&buf[..n], from), Ordering::AcqRel);
                 if broken[name].load(Ordering::Acquire) {
                     changed(&mut buf[..n], from, into);
                 }
+            }
+            let mut lost = false;
+            for (name, request) in LOST {
+                let times = count(&buf[..n], request);
+                seen[name].fetch_add(times, Ordering::AcqRel);
+                lost |= times > 0 && broken[name].load(Ordering::Acquire);
+            }
+            if lost {
+                // The request never reaches the daemon, and the connection
+                // closes with no answer.
+                break;
             }
             if to_daemon.write_all(&buf[..n]).await.is_err() {
                 break;
