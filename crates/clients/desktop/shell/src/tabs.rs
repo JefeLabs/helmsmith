@@ -32,7 +32,7 @@ pub const DEFAULT_PAGE_ORIGIN: &str = "smithagents://app";
 
 /// Overrides the page origin in a debug build; in development the Vite dev
 /// server, `http://localhost:5173`. Its name from before the rename,
-/// `SMITHAGENTS_WEB_ORIGIN`, is read when it is not set
+/// `SMITHAGENTS_WEB_ORIGIN`, is read when it is unset or empty
 /// ([`page_origin_env`]).
 pub const PAGE_ORIGIN_ENV: &str = helmsmith_protocol::env::WEB_ORIGIN;
 

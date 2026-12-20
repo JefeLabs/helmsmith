@@ -352,8 +352,8 @@ fn main() -> ExitCode {
     }
 }
 
-/// `HELMSMITH_POLISH_MODEL`, else its name from before the rename,
-/// `SMITHAGENTS_POLISH_MODEL`, which is then said once in the log (never
+/// `HELMSMITH_POLISH_MODEL`, else (when it is unset or empty) its name from
+/// before the rename, `SMITHAGENTS_POLISH_MODEL`, which is then said once in the log (never
 /// the value). A value that is not UTF-8 is none.
 fn polish_model_env() -> Option<String> {
     use helmsmith_protocol::env::{

@@ -72,7 +72,7 @@ fn daemon_bin() -> PathBuf {
 
 /// Logs go to stderr. `HELMSMITH_LOG` sets the level (`error`, `warn`,
 /// `info`, `debug`, `trace`), or its name from before the rename,
-/// `SMITHAGENTS_LOG`, when it is not set (said once in the log); the default
+/// `SMITHAGENTS_LOG`, when it is unset or empty (said once in the log); the default
 /// is `info`.
 ///
 /// Only `tracing` events are printed. The `log` crate is deliberately not

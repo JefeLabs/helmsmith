@@ -1530,13 +1530,13 @@ fn choose(entries: Option<&Entries>, plugin: &Plugin, decl: &Declared) -> Option
         return Some(Source::File(pointer.clone()));
     }
     if let Some((new, old)) = daemon_variable(&plugin.id, &decl.key) {
-        let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
-        if set(&new) {
-            return Some(Source::DaemonVariable(new));
-        }
-        if set(&old) {
-            old_variable_read(&old, &new);
-            return Some(Source::DaemonVariable(old));
+        match env::read_renamed(&new, &old) {
+            env::Renamed::New(_) => return Some(Source::DaemonVariable(new)),
+            env::Renamed::Old(_) => {
+                old_variable_read(&old, &new);
+                return Some(Source::DaemonVariable(old));
+            }
+            env::Renamed::Unset => {}
         }
     }
     decl.command.clone()

@@ -13,15 +13,17 @@ pub enum Renamed {
     /// Only the old name is set: its value. The caller logs the old name
     /// once, never the value ([`old_name_read`]).
     Old(OsString),
-    /// Neither is set.
+    /// Neither is set, or each is empty.
     Unset,
 }
 
 /// The variable `new`, else the one it was called before the rename, `old`.
-/// A variable counts as set whatever its value, empty included: what an
-/// empty value means is the reader's.
+/// The one rule of every renamed variable: an empty value counts as unset,
+/// under either name, so an empty `new` reads `old` (and the caller logs
+/// the old name), and an empty `old` is no value.
 pub fn read_renamed(new: &str, old: &str) -> Renamed {
-    match (std::env::var_os(new), std::env::var_os(old)) {
+    let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    match (set(new), set(old)) {
         (Some(value), _) => Renamed::New(value),
         (None, Some(value)) => Renamed::Old(value),
         (None, None) => Renamed::Unset,
@@ -96,6 +98,28 @@ mod tests {
             read_renamed(
                 "HELMSMITH_TEST_RENAMED_NONE",
                 "SMITHAGENTS_TEST_RENAMED_NONE"
+            ),
+            Renamed::Unset
+        );
+    }
+
+    #[test]
+    fn an_empty_variable_counts_as_unset() {
+        std::env::set_var("HELMSMITH_TEST_RENAMED_EMPTY", "");
+        std::env::set_var("SMITHAGENTS_TEST_RENAMED_EMPTY", "old value");
+        assert_eq!(
+            read_renamed(
+                "HELMSMITH_TEST_RENAMED_EMPTY",
+                "SMITHAGENTS_TEST_RENAMED_EMPTY"
+            ),
+            Renamed::Old("old value".into())
+        );
+        std::env::set_var("HELMSMITH_TEST_RENAMED_BOTH_EMPTY", "");
+        std::env::set_var("SMITHAGENTS_TEST_RENAMED_BOTH_EMPTY", "");
+        assert_eq!(
+            read_renamed(
+                "HELMSMITH_TEST_RENAMED_BOTH_EMPTY",
+                "SMITHAGENTS_TEST_RENAMED_BOTH_EMPTY"
             ),
             Renamed::Unset
         );
