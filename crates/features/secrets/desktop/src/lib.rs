@@ -1,6 +1,6 @@
-//! The secrets feature's desktop part: Secrets in Settings, the secrets' state ([`shell_state::secrets`]) and their link
-//! ([`link::secrets`]). It fills the shell
-//! (`helmsmith-desktop`).
+//! The secrets feature's desktop part: Secrets in Settings, the secrets'
+//! state ([`shell_state::secrets`]) and their link ([`link::secrets`]).
+//! It fills the shell (`helmsmith-desktop`).
 //!
 //! The shell's and the models' modules are named here as the moved files
 //! name them (`crate::registry`, ...).
