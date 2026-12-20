@@ -480,6 +480,21 @@ async fn agent_done(
     .await
 }
 
+/// How many of the daemon's own lines in `log` speak of feedback: lines
+/// logged under a target of this workspace's crates (a word that starts with
+/// `helmsmith_` and ends with `:`), whichever crate the feedback's code is
+/// in, whose message names `feedback`.
+fn feedback_lines(log: &str) -> usize {
+    log.lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            words.find(|word| word.starts_with("helmsmith_") && word.ends_with(':'))?;
+            Some(words.collect::<Vec<_>>().join(" "))
+        })
+        .filter(|said| said.contains("feedback"))
+        .count()
+}
+
 /// Review Focus 3, at the end of every test: nothing secret, remote or
 /// written by the user is in the daemon's log, `gh` got no `SMITHAGENTS_`
 /// variable, nothing is left in the staging directory, and once the home is
@@ -497,7 +512,7 @@ async fn nothing_leaks_and_nothing_is_left_behind(fx: Fx) {
         .token;
     let log = home.log();
     assert!(
-        log.contains("helmsmith_server::feedback"),
+        feedback_lines(&log) > 0,
         "the daemon's log has the feedback lines:\n{log}"
     );
     for secret in ["LEAK", "smithagents-test-invalid", token.expose(), COMMENT] {
