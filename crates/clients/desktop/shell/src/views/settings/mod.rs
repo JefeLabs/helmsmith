@@ -1,10 +1,10 @@
 //! The Settings view in the right dock: a scrollable accordion of encapsulated
 //! per-section GPUI entities.
 
-pub mod appearance;
+mod appearance;
 pub mod kit;
 pub mod radio_group;
-pub mod theme_gallery;
+mod theme_gallery;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
