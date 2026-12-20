@@ -51,6 +51,7 @@ use super::domains::{
     ShellDispatcher, ShellServices, WorkspaceMeta,
 };
 use super::features::{chats_state, feature_states, FeatureStates};
+use super::tabs::TabsState;
 use super::{Clock, LinkFailureSource, RightView, SelectedRecord};
 
 /// What `ShellState` tells the shell (legacy event surface preserved for tests).
@@ -190,8 +191,14 @@ impl ShellState {
         appearance_entity.update(cx, |a, _| {
             a.wire(chrome.downgrade(), agents.downgrade(), compat.clone());
         });
+        let tabs = cx.new(|_| TabsState::new(app_state_holder.clone()));
         agents.update(cx, |a, _| {
-            a.wire(connection.downgrade(), chrome.downgrade(), compat.clone());
+            a.wire(
+                connection.downgrade(),
+                chrome.downgrade(),
+                compat.clone(),
+                tabs.downgrade(),
+            );
         });
         plugins.update(cx, |p, _| {
             p.wire(chrome.downgrade(), compat.clone());
@@ -201,7 +208,10 @@ impl ShellState {
         });
 
         connection.update(cx, |conn, _| conn.seed_from_model(&model));
-        agents.update(cx, |a, _| a.seed_from_model(&model));
+        agents.update(cx, |a, cx| {
+            a.seed_from_model(&model);
+            a.send_tabs_copy(cx);
+        });
         intents.update(cx, |i, _| i.seed_from_model(&model));
         secrets.update(cx, |s, _| s.seed_from_model(&model));
         sign_ins.update(cx, |s, _| s.seed_from_model(&model));
@@ -220,6 +230,7 @@ impl ShellState {
             hosts_state: hosts,
             chats_state: chats,
             chrome,
+            tabs,
             command_host,
             hooks: hooks.clone(),
             feature_routes: Rc::default(),

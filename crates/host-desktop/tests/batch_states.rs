@@ -191,12 +191,8 @@ fn tabs_of(
     cx: &mut TestAppContext,
     s: &ShellServices,
 ) -> (Vec<AgentId>, Option<AgentId>, Option<AgentId>) {
-    s.agents().read_with(cx, |agents, _| {
-        (
-            agents.tabs().to_vec(),
-            agents.active_agent(),
-            agents.selected(),
-        )
+    s.tabs.read_with(cx, |tabs, _| {
+        (tabs.tabs().to_vec(), tabs.active_agent(), tabs.selected())
     })
 }
 
@@ -296,6 +292,7 @@ fn told_by(
         watched(cx, &order, "plugins", &s.plugins()),
         watched(cx, &order, "secrets", &s.secrets()),
         watched(cx, &order, "sign_ins", &s.sign_ins()),
+        watched(cx, &order, "tabs", &s.tabs),
     ];
     let facade = state.downgrade();
     cx.update(|cx| ShellDispatcher::dispatch_all(&s, actions, Some(&facade), cx));
@@ -307,32 +304,32 @@ fn told_by(
 }
 
 /// A batch that changes only the tabs and the selection tells the agents'
-/// state, which holds them today, and the facade; a tab opened or closed
-/// also tells the chats, which follow the tabs (a tab's session opens and
-/// closes with it).
+/// state, which decides them today, the shell's tabs, which hold a copy,
+/// and the facade; a tab opened or closed also tells the chats, which
+/// follow the tabs (a tab's session opens and closes with it).
 #[gpui_kit::test]
 fn a_batch_of_the_tabs_alone_tells_the_agents_state(cx: &mut TestAppContext) {
     let (ada, bea) = (agent("Ada"), agent("Bea"));
     let state = open(cx, &[&ada, &bea], true);
     assert_eq!(
         told_by(cx, &state, vec![Action::SelectAgent(ada.id)]),
-        ["agents", "facade"],
+        ["agents", "facade", "tabs"],
         "a selection"
     );
     assert_eq!(
         told_by(cx, &state, vec![Action::OpenTab(bea.id)]),
-        ["agents", "chats", "facade"],
+        ["agents", "chats", "facade", "tabs"],
         "a tab opened"
     );
     assert_eq!(
         told_by(cx, &state, vec![Action::CloseTab(bea.id)]),
-        ["agents", "chats", "facade"],
+        ["agents", "chats", "facade", "tabs"],
         "a tab closed"
     );
 }
 
 /// A batch that changes only the agents, not their tabs or the selection,
-/// tells the agents' state and the facade.
+/// tells the agents' state and the facade, not the shell's tabs.
 #[gpui_kit::test]
 fn a_batch_of_the_agents_alone_tells_the_agents_state(cx: &mut TestAppContext) {
     let ada = agent("Ada");

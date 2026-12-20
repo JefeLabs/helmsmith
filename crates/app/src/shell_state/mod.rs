@@ -25,6 +25,7 @@ pub mod parts;
 pub mod plugins;
 pub mod secrets;
 pub mod sign_ins;
+pub mod tabs;
 
 pub(crate) use agents::report_agents_center_bounds;
 pub use agents::{WorkspaceAgentsEvent, WorkspaceAgentsState};
@@ -40,6 +41,7 @@ pub use parts::{FeatureParts, Given};
 pub use plugins::{PluginsEvent, PluginsState};
 pub use secrets::SecretsState;
 pub use sign_ins::SignInsState;
+pub use tabs::TabsState;
 
 /// How long the views wait for the daemon to answer a command (create or
 /// close an agent) before they give up on it and say so.

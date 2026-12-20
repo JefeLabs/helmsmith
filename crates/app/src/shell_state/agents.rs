@@ -24,6 +24,7 @@ use crate::view_models::{tab_error_text, StatusMessage, OPEN_CHAT_FAILED};
 
 use super::domains::{AppStateHolder, ChromeState, ConnectionState, SharedHooks};
 use super::facade::ShellState;
+use super::tabs::{TabsCopy, TabsState};
 use super::{CenterBoundsListener, ShellEvent, ShellServices};
 
 #[derive(Debug, Clone, Copy)]
@@ -65,6 +66,8 @@ pub struct WorkspaceAgentsState {
     chrome: WeakEntity<ChromeState>,
     compat: Option<WeakEntity<ShellState>>,
     compat_actions: Vec<Action>,
+    /// The shell's copy of the tabs, kept up to date after each change.
+    tabs_copy: WeakEntity<TabsState>,
 }
 
 impl EventEmitter<WorkspaceAgentsEvent> for WorkspaceAgentsState {}
@@ -99,6 +102,7 @@ impl WorkspaceAgentsState {
             chrome: WeakEntity::new_invalid(),
             compat: None,
             compat_actions: Vec::new(),
+            tabs_copy: WeakEntity::new_invalid(),
         }
     }
 
@@ -111,10 +115,26 @@ impl WorkspaceAgentsState {
         connection: WeakEntity<ConnectionState>,
         chrome: WeakEntity<ChromeState>,
         compat: WeakEntity<ShellState>,
+        tabs_copy: WeakEntity<TabsState>,
     ) {
         self.connection = connection;
         self.chrome = chrome;
         self.compat = Some(compat);
+        self.tabs_copy = tabs_copy;
+    }
+
+    /// Hands the shell's tabs a copy of what they now are.
+    pub(crate) fn send_tabs_copy(&self, cx: &mut Context<Self>) {
+        let copy = TabsCopy {
+            selected: self.selected,
+            tabs: self.tabs_list.clone(),
+            active: self.active_tab,
+            tab_ids: self.tab_ids_snapshot(),
+            center_rect: self.center_rect,
+        };
+        let _ = self
+            .tabs_copy
+            .update(cx, |tabs, cx| tabs.take_copy(copy, cx));
     }
 
     /// The agents in the order the person gave the list: those the saved order names, in its
@@ -306,6 +326,7 @@ impl WorkspaceAgentsState {
 
     fn set_tab_bounds(&mut self, rect: PixelRect, cx: &mut Context<Self>) {
         self.tabs.on_bounds(rect);
+        self.send_tabs_copy(cx);
         if !self.hooks.in_facade() {
             if let Some(compat) = &self.compat {
                 let _ = compat.update(cx, |s, _| {
@@ -483,6 +504,7 @@ impl WorkspaceAgentsState {
         self.effects.extend(effects);
         self.run_effects(cx);
         self.opening = None;
+        self.send_tabs_copy(cx);
         changed
     }
 
@@ -545,6 +567,7 @@ impl WorkspaceAgentsState {
             self.tab_failed(id, error, cx);
         }
         self.run_effects(cx);
+        self.send_tabs_copy(cx);
     }
 
     fn tab_failed(&mut self, id: AgentId, error: TabError, cx: &mut Context<Self>) {

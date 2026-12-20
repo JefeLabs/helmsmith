@@ -62,7 +62,6 @@ use helmsmith_app::views::call_sheet::{
     CALL_READ_AGAIN_ID, CALL_RECORDS_ID, CALL_REPOSITORY_ID, CALL_SAID_ID, CALL_SHEET_ID,
     CALL_SHEET_TITLE_ID, CALL_START_ID, CALL_START_TEXT_ID, CALL_TRY_AGAIN_ID,
 };
-use helmsmith_desktop_app::accessors::AgentsOf;
 use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::EventKind;
@@ -357,15 +356,15 @@ fn start_on(cx: &mut TestAppContext, opened: &Opened) -> bool {
 fn tabs(cx: &mut TestAppContext, opened: &Opened) -> Vec<AgentId> {
     opened
         .services
-        .agents()
-        .read_with(cx, |agents, _| agents.tabs().to_vec())
+        .tabs
+        .read_with(cx, |tabs, _| tabs.tabs().to_vec())
 }
 
 fn active(cx: &mut TestAppContext, opened: &Opened) -> Option<AgentId> {
     opened
         .services
-        .agents()
-        .read_with(cx, |agents, _| agents.active_agent())
+        .tabs
+        .read_with(cx, |tabs, _| tabs.active_agent())
 }
 
 #[gpui_kit::test]

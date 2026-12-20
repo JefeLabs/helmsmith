@@ -442,8 +442,8 @@ impl World {
 
     fn active_agent(&self, cx: &mut TestAppContext) -> Option<String> {
         self.shell.read_with(cx, |shell, cx| {
+            let active = shell.services().tabs.read(cx).active_agent()?;
             let agents = shell.services().agents().read(cx);
-            let active = agents.active_agent()?;
             agents.agent(active).map(|agent| agent.name.clone())
         })
     }

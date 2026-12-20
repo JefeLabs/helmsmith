@@ -63,6 +63,7 @@ use super::intents::IntentsState;
 use super::plugins::PluginsState;
 use super::secrets::SecretsState;
 use super::sign_ins::SignInsState;
+use super::tabs::TabsState;
 use super::{
     Clock, ConnectionInfoSource, LinkFailureSource, RightView, ShellEvent, DEFAULT_COMMAND_TIMEOUT,
     DEFAULT_INFO_STATUS_DURATION,
@@ -1761,6 +1762,8 @@ pub struct ShellServices {
     /// [`ChatsOf`](super::chats::ChatsOf).
     pub(crate) chats_state: Entity<ChatsState>,
     pub chrome: Entity<ChromeState>,
+    /// The center's tabs and the selection, the shell's own.
+    pub tabs: Entity<TabsState>,
     pub command_host: Entity<ShellCommandHost>,
     pub(crate) hooks: Rc<SharedHooks>,
     /// Where the features' actions go, by the routes the shell installs.
