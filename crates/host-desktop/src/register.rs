@@ -99,7 +99,7 @@ use helmsmith_app::views::operations_watch::OperationsWatch;
 use helmsmith_app::views::rail::AgentToolButton;
 use helmsmith_app::views::rail::RailEntry as RightDockEntry;
 use helmsmith_app::views::record_clone::fill_record_pane as fill_record_clone;
-use helmsmith_app::views::record_pane::RecordPanel;
+use helmsmith_app::views::record_pane::{RecordPaneReads, RecordPanel};
 use helmsmith_app::views::settings::{
     AgentDefaultsSection, AgentProgramsGroup, AppearanceSection, DefaultsCoordinator,
     DefaultsGroups, DefaultsReads, IsolationGroup, LimitsSection, OperationCapsGroup,
@@ -641,7 +641,8 @@ fn register_panes(registry: &mut Registry, services: &ShellServices) {
     registry.dock_pane(
         RECORD_PANE,
         Box::new(move |window, cx| {
-            DockPane::new(cx.new(|cx| RecordPanel::new(s.clone(), window, cx)))
+            let reads = record_pane_reads(&s, cx);
+            DockPane::new(cx.new(|cx| RecordPanel::new(s.clone(), reads, window, cx)))
         }),
     );
     let s = services.clone();
@@ -798,6 +799,28 @@ impl Reads {
                 cx,
             ),
         }
+    }
+}
+
+/// What the Record panel reads of the agents', the intents' and the hosts'
+/// states.
+fn record_pane_reads(services: &ShellServices, cx: &mut App) -> RecordPaneReads {
+    let agents = services.agents();
+    let last = agents.downgrade();
+    RecordPaneReads {
+        agents: Read::new(&agents, |agents| Some(agents.open_agents()), cx),
+        repos: Read::new(&agents, |agents| Some(agents.repos()), cx),
+        defaults: Read::new(&agents, |agents| agents.agent_defaults(), cx),
+        last_repo: Rc::new(move |cx| {
+            last.upgrade()
+                .and_then(|agents| agents.read(cx).last_repo_id())
+        }),
+        intents: Read::new(
+            &services.intents(),
+            |intents| Some(intents.intent_list()),
+            cx,
+        ),
+        hosts: Read::new(&services.hosts(), |hosts| hosts.repo_hosts(), cx),
     }
 }
 

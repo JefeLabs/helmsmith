@@ -29,8 +29,6 @@ use crate::record_actions_vm::{
     agent_entry_text, intent_entry_text, link_actions, link_basis, HostAction, LinkBasis,
     OPEN_AGENT_LABEL, OPEN_INTENT_LABEL,
 };
-use crate::shell_state::agents::AgentsOf;
-use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{SelectedRecord, ShellDispatcher};
 use crate::views::answered;
@@ -133,8 +131,8 @@ impl RecordPanel {
         if !asked.is_for(record, fields) {
             return Compared::Other;
         }
-        let agents = self.services.agents().read(cx).agents();
-        let intents = self.services.intents().read(cx).intents();
+        let agents = self.reads.agents(cx);
+        let intents = self.reads.intents(cx);
         if asked.basis == link_basis(&agents, &intents) {
             Compared::Same
         } else {
@@ -152,8 +150,8 @@ impl RecordPanel {
             .resource(&record.plugin_id, &record.resource)
             .map_or(&[][..], |resource| resource.fields.as_slice())
             .to_vec();
-        let agents = self.services.agents().read(cx).agents();
-        let intents = self.services.intents().read(cx).intents();
+        let agents = self.reads.agents(cx);
+        let intents = self.reads.intents(cx);
         Some(Asked {
             record: RecordKey::of(record),
             item: record.item.clone(),
@@ -342,10 +340,8 @@ impl RecordPanel {
         let Some(links) = kept.drawable_for(record, fields) else {
             return Vec::new();
         };
-        let agents_state = self.services.agents().read(cx);
-        let intents_state = self.services.intents().read(cx);
-        let agents = agents_state.agents();
-        let intents = intents_state.intents();
+        let agents = self.reads.agents(cx);
+        let intents = self.reads.intents(cx);
         link_actions(links, &agents, &intents)
             .into_iter()
             .filter_map(|action| match action {
@@ -426,7 +422,7 @@ impl RecordPanel {
     /// Opens the chat of the linked agent `id`, unless the model no longer
     /// holds it. Asks nothing first.
     fn open_linked_agent(&mut self, id: AgentId, cx: &mut Context<Self>) {
-        if !self.services.agents().read(cx).has_agent(id) {
+        if !self.reads.has_agent(id, cx) {
             tracing::debug!("the linked agent is no longer in the model; nothing opened");
             return;
         }
@@ -437,7 +433,7 @@ impl RecordPanel {
     /// Opens the view of the linked intent `id`, unless the model no longer
     /// holds it. Asks nothing first.
     fn open_linked_intent(&mut self, id: IntentId, cx: &mut Context<Self>) {
-        if self.services.intents().read(cx).intent(id).is_none() {
+        if !self.reads.has_intent(id, cx) {
             tracing::debug!("the linked intent is no longer in the model; nothing opened");
             return;
         }

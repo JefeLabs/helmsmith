@@ -136,6 +136,10 @@ use gpui_kit::{
     ParentElement as _, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, TestSupportExt as _, Window,
 };
+use helmsmith_protocol::agent::{Agent, Repo};
+use helmsmith_protocol::hosts::RepoHost;
+use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
+use helmsmith_protocol::intent::{AgentDefaults, Intent};
 use helmsmith_protocol::plugin::{FieldInfo, RecordRef};
 use helmsmith_theme::native::NativeTheme;
 
@@ -152,11 +156,8 @@ use crate::actions_vm::record_actions;
 use crate::record_actions_vm::{
     create_intent_question, host_actions, start_agent_question, ticket_repo,
 };
-use crate::registry::{SlotContext, RECORD_PANE_ACTIONS};
+use crate::registry::{Read, SlotContext, RECORD_PANE_ACTIONS};
 use crate::shell::RECORD_PANEL;
-use crate::shell_state::agents::AgentsOf;
-use crate::shell_state::hosts::HostsOf;
-use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, RightView, SelectedRecord, ShellServices};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
@@ -262,9 +263,61 @@ struct Drawn {
     detail: Rc<DetailVm>,
 }
 
+/// What the Record panel reads of other features' states, each given when
+/// it is made: of the agents', the open agents, the repositories, the agent
+/// defaults and the repository last chosen; of the intents', the intents;
+/// of the repositories', the hosts.
+pub struct RecordPaneReads {
+    pub agents: Read<[Agent]>,
+    pub repos: Read<[Repo]>,
+    pub defaults: Read<AgentDefaults>,
+    pub last_repo: LastRepo,
+    pub intents: Read<[Intent]>,
+    pub hosts: Read<[RepoHost]>,
+}
+
+/// The repository last chosen, as the agents' state holds it now.
+pub type LastRepo = Rc<dyn Fn(&App) -> Option<RepoId>>;
+
+impl RecordPaneReads {
+    /// The open agents, in no order that matters to the pane.
+    fn agents<'a>(&self, cx: &'a App) -> Vec<&'a Agent> {
+        self.agents
+            .get(cx)
+            .map_or_else(Vec::new, |agents| agents.iter().collect())
+    }
+
+    /// The intents, in no order that matters to the pane.
+    fn intents<'a>(&self, cx: &'a App) -> Vec<&'a Intent> {
+        self.intents
+            .get(cx)
+            .map_or_else(Vec::new, |intents| intents.iter().collect())
+    }
+
+    /// Whether the app holds the open agent `id`.
+    fn has_agent(&self, id: AgentId, cx: &App) -> bool {
+        self.agents
+            .get(cx)
+            .is_some_and(|agents| agents.iter().any(|agent| agent.id == id))
+    }
+
+    /// Whether the app holds the intent `id`.
+    fn has_intent(&self, id: IntentId, cx: &App) -> bool {
+        self.intents
+            .get(cx)
+            .is_some_and(|intents| intents.iter().any(|intent| intent.id == id))
+    }
+
+    /// The repositories, none while they are not read.
+    fn repos<'a>(&self, cx: &'a App) -> &'a [Repo] {
+        self.repos.get(cx).unwrap_or(&[])
+    }
+}
+
 /// The right dock's Record panel.
 pub struct RecordPanel {
     services: ShellServices,
+    reads: RecordPaneReads,
     focus: FocusHandle,
     scroll: ScrollHandle,
     shown: Option<RecordKey>,
@@ -286,7 +339,14 @@ pub struct RecordPanel {
 }
 
 impl RecordPanel {
-    pub fn new(services: ShellServices, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// The panel on `services`, which reads the other features' states
+    /// through `reads`.
+    pub fn new(
+        services: ShellServices,
+        reads: RecordPaneReads,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let starter = cx.new({
             let services = services.clone();
             |cx| ActionStarter::new(services, cx)
@@ -318,22 +378,25 @@ impl RecordPanel {
                 },
             ),
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
-            cx.observe_in(&services.agents(), window, |this, _, window, cx| {
+            // One read of each state is watched, so each change of the state
+            // runs each of these once.
+            reads.agents.observe_in(window, cx, |this, window, cx| {
                 // The window is the one that is updating: another update of
                 // it, for the notification, would find it taken.
                 this.open_started(Some(window), cx);
                 this.keep_links(window, cx);
                 cx.notify();
             }),
-            cx.observe_in(&services.intents(), window, |this, _, window, cx| {
+            reads.intents.observe_in(window, cx, |this, window, cx| {
                 this.keep_links(window, cx);
                 cx.notify();
             }),
             cx.observe(&starter, |_, _, cx| cx.notify()),
-            cx.observe(&services.hosts(), |_, _, cx| cx.notify()),
+            reads.hosts.observe(cx, |_, cx| cx.notify()),
         ];
         let mut panel = Self {
             services,
+            reads,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             shown: None,

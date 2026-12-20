@@ -39,8 +39,6 @@ use crate::record_actions_vm::{
     CREATE_INTENT_TITLE, INTENT_CREATED_TEXT, INTENT_CREATED_TITLE, START_AGENT_CONFIRM_LABEL,
     START_AGENT_LABEL, START_AGENT_SILENT_TEXT, START_AGENT_TITLE, START_FAILED_TITLE,
 };
-use crate::shell_state::agents::AgentsOf;
-use crate::shell_state::hosts::HostsOf;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{RightView, SelectedRecord, ShellDispatcher};
 use crate::tools_vm::{plugin_name, shown_text, MAX_SHOWN_MESSAGE_CHARS};
@@ -130,7 +128,6 @@ impl RecordPanel {
         let asked = {
             let plugins_state = self.services.plugins().read(cx);
             let plugins = plugins_state.plugins();
-            let agents_state = self.services.agents().read(cx);
             let shown = plugins_state
                 .selected_record()
                 .filter(|record| RecordKey::of(record) == *drawn);
@@ -147,8 +144,8 @@ impl RecordPanel {
                 let repo = ticket_repo(
                     &record.item,
                     fields,
-                    agents_state.repos(),
-                    agents_state.last_repo_id(),
+                    self.reads.repos(cx),
+                    (self.reads.last_repo)(cx),
                 );
                 let question = create_intent_question(&record.item, fields, &plugin, &repo);
                 let request = RecordIntentRequest {
@@ -481,7 +478,7 @@ impl RecordPanel {
                 .plugins()
                 .resource(&record.plugin_id, &record.resource)
                 .and_then(|resource| resource.shape.as_deref());
-            let hosts = self.services.hosts().read(cx).repo_hosts();
+            let hosts = self.reads.hosts.get(cx);
             host_actions(&record.item, shape, fields, hosts)
         };
         let key = RecordKey::of(record);
@@ -648,9 +645,8 @@ impl RecordPanel {
         }
         let (command, timeout) = {
             let conn = self.services.connection.read(cx);
-            let agents = self.services.agents().read(cx);
-            let defaults = agents.agent_defaults();
-            let copies = new_set_copies(agents.repos());
+            let defaults = self.reads.defaults.get(cx);
+            let copies = new_set_copies(self.reads.repos(cx));
             (
                 conn.tool_commands().map(|commands| {
                     commands.create_agent_from_branch(start.repo_id, &start.offered.branch)
@@ -765,7 +761,7 @@ impl RecordPanel {
         let Some(id) = self.opening.as_ref().map(|opening| opening.agent) else {
             return;
         };
-        let known = self.services.agents().read(cx).has_agent(id);
+        let known = self.reads.has_agent(id, cx);
         if !known {
             return;
         }
