@@ -18,7 +18,7 @@ pub use helmsmith_repositories_desktop::views::hosts_watch;
 pub use helmsmith_repositories_desktop::views::{pull_request_form, record_clone};
 pub mod settings;
 pub use helmsmith_sign_ins_desktop::views::sign_ins;
-pub mod workspaces;
+pub use helmsmith_workspaces_desktop::views::workspaces;
 
 // The plugins' views, named here as before.
 pub use helmsmith_plugins_desktop::views::{
@@ -32,4 +32,3 @@ pub use helmsmith_desktop::views::{
     banner, bottom_pane, center, command_slot, input_form, rail, status_bar, status_dot, tab_strip,
     title_bar,
 };
-pub(crate) use helmsmith_desktop::views::{overlay, pane_heading, question};

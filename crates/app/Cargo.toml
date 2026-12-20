@@ -46,6 +46,7 @@ helmsmith-secrets-model.workspace = true
 helmsmith-secrets-desktop.workspace = true
 helmsmith-sign-ins-model.workspace = true
 helmsmith-sign-ins-desktop.workspace = true
+helmsmith-workspaces-desktop.workspace = true
 # Feedback: the annotated screenshot is drawn and encoded with `image`; `Screenshot` comes from the capture crate.
 image.workspace = true
 helmsmith-capture.workspace = true
@@ -77,6 +78,7 @@ test-support = [
     "helmsmith-intents-desktop/test-support",
     "helmsmith-operations-desktop/test-support",
     "helmsmith-feedback-desktop/test-support",
+    "helmsmith-workspaces-desktop/test-support",
 ]
 
 [dev-dependencies]

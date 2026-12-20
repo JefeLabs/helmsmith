@@ -4074,6 +4074,7 @@ dependencies = [
  "helmsmith-sign-ins-model",
  "helmsmith-test-support",
  "helmsmith-theme",
+ "helmsmith-workspaces-desktop",
  "image",
  "serde",
  "serde_json",
@@ -4901,6 +4902,26 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "helmsmith-workspaces-desktop"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "helmsmith-agents-desktop",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-intents-desktop",
+ "helmsmith-isolation-model",
+ "helmsmith-limits-model",
+ "helmsmith-protocol",
+ "helmsmith-runtime-ssh",
+ "helmsmith-secrets-model",
+ "helmsmith-sign-ins-desktop",
+ "helmsmith-sign-ins-model",
+ "helmsmith-workspaces-desktop",
+ "tracing",
 ]
 
 [[package]]
