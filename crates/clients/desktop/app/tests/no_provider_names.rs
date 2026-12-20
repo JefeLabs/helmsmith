@@ -19,26 +19,8 @@ const FILES: &[&str] = &[
 /// 2,395 when it was set.
 const LINE_FLOOR: usize = 1_200;
 
-/// The lines of `files` (from the repository's folder), together. A file
-/// that is not there fails, and so does a total that is not more than
-/// `floor`: the guard never passes on less than it was written for.
-fn lines_read(files: &[&str], floor: usize) -> usize {
-    let root = helmsmith_test_support::repo_root();
-    let mut lines = 0;
-    for file in files {
-        let text = std::fs::read_to_string(root.join(file))
-            .unwrap_or_else(|e| panic!("{file} is not there to be read: {e}"));
-        lines += text.lines().count();
-    }
-    assert!(
-        lines > floor,
-        "the named files hold {lines} lines, not more than {floor}"
-    );
-    lines
-}
-
 #[test]
 fn the_host_code_names_no_provider() {
-    lines_read(FILES, LINE_FLOOR);
+    helmsmith_test_support::lines_over(FILES, LINE_FLOOR);
     helmsmith_test_support::no_provider_named_in(FILES);
 }

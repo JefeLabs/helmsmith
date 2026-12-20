@@ -40,7 +40,7 @@ pub use docker::{FakeDocker, FakeDockerCall};
 pub use fake_box::{FakeBox, FakeBoxCall};
 pub use fake_sbx::{FakeSbx, FakeSbxCall};
 pub use logs::{log_capture, Captured};
-pub use provider_names::no_provider_named_in;
+pub use provider_names::{lines_over, no_provider_named_in};
 pub use remote::{
     check_report, https_on, machine_check, not_running, running, scripted_config, Asked,
     FakeRemote, FakeSsh, Forwards, ScriptedRemote,

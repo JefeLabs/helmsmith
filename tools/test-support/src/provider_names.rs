@@ -22,6 +22,28 @@ pub fn no_provider_named_in(files: &[&str]) {
     }
 }
 
+/// The lines of `files` (paths from the repository's folder), together, for
+/// a guard over named files: it never passes on less than it was written
+/// for.
+///
+/// # Panics
+///
+/// If a file is not there, or the total is not more than `floor`.
+pub fn lines_over(files: &[&str], floor: usize) -> usize {
+    let root = repo_root();
+    let mut lines = 0;
+    for file in files {
+        let text = std::fs::read_to_string(root.join(file))
+            .unwrap_or_else(|e| panic!("{file} is not there to be read: {e}"));
+        lines += text.lines().count();
+    }
+    assert!(
+        lines > floor,
+        "the named files hold {lines} lines, not more than {floor}"
+    );
+    lines
+}
+
 /// The words of `text` that name a provider.
 fn provider_words(text: &str) -> Vec<String> {
     const NAMES: [&str; 4] = ["github", "gitlab", "bitbucket", "gitea"];
