@@ -144,6 +144,7 @@ fn no_sentence_says_a_workspace_runs_somewhere() {
         "crates/clients/desktop/model/src",
         "crates/contracts/providers/src",
         "crates/features/agents/model/src",
+        "crates/features/intents/model/src",
         "crates/features/isolation/model/src",
         "crates/features/limits/model/src",
         "crates/features/monitors/model/src",

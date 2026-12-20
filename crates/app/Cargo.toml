@@ -20,6 +20,7 @@ futures.workspace = true
 helmsmith-agents-model.workspace = true
 helmsmith-client.workspace = true
 helmsmith-desktop-model.workspace = true
+helmsmith-intents-model.workspace = true
 helmsmith-isolation-model.workspace = true
 helmsmith-limits-model.workspace = true
 helmsmith-monitors-model.workspace = true

@@ -15,30 +15,30 @@ use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::sign_ins::SignInsOverview;
 use helmsmith_protocol::text;
 
-use crate::agent_rows_vm::{
+use helmsmith_agents_model::agent_rows_vm::{
     agent_dot, program_text, state_dot, state_kind, state_label, warning_kind_in,
 };
-use crate::desktop_model::banners::{DotFill, DotStyle, StateKind};
-use crate::desktop_model::connection::Connection;
-use crate::desktop_model::markdown::{heading_of, stripped};
-use crate::desktop_model::shell_model::ShellCore;
-use crate::desktop_model::times::LocalZone;
-use crate::desktop_model::words::{
+use helmsmith_desktop_model::banners::{DotFill, DotStyle, StateKind};
+use helmsmith_desktop_model::connection::Connection;
+use helmsmith_desktop_model::link_types::LinkError;
+use helmsmith_desktop_model::markdown::{heading_of, stripped};
+use helmsmith_desktop_model::shell_model::ShellCore;
+use helmsmith_desktop_model::times::LocalZone;
+use helmsmith_desktop_model::words::{
     daemon_text, one_line, MAX_SHOWN_MESSAGE_CHARS, NOT_CONNECTED_TEXT,
 };
-use crate::limits_vm::{hold_for, hold_reason};
-use crate::link::LinkError;
-use crate::programs_vm::{
+use helmsmith_desktop_model::workspaces::RuntimeShape;
+use helmsmith_limits_model::limits_vm::{hold_for, hold_reason};
+use helmsmith_programs_model::programs_vm::{
     program_status, program_warnings, waiting_text, ProgramWarning, RowPrograms,
 };
-use crate::sign_ins_vm::{intent_sign_in_hold, waiting_sign_in_text, where_of};
-use crate::workspaces::RuntimeShape;
+use helmsmith_sign_ins_model::sign_ins_vm::{intent_sign_in_hold, waiting_sign_in_text, where_of};
 
-pub use crate::desktop_model::choices::default_repo;
-pub use crate::desktop_model::links::body_link_opens;
-pub use crate::desktop_model::markdown::body_text;
-pub use crate::desktop_model::times::{age_text, created_text};
-pub use crate::desktop_model::words::intent_error_text;
+pub use helmsmith_desktop_model::choices::default_repo;
+pub use helmsmith_desktop_model::links::body_link_opens;
+pub use helmsmith_desktop_model::markdown::body_text;
+pub use helmsmith_desktop_model::times::{age_text, created_text};
+pub use helmsmith_desktop_model::words::intent_error_text;
 
 // ---- Kinds -------------------------------------------------------------------
 
@@ -907,7 +907,7 @@ pub fn not_done_text(not_done: &str) -> String {
 /// exactly `https://github.com/<owner>/<name>/pull/<number>`, as the daemon
 /// checks it, and a link that opens ([`body_link_opens`]).
 pub fn shows_pull_request_url(url: &str) -> bool {
-    crate::desktop_model::links::is_github_address(url, "pull") && body_link_opens(url)
+    helmsmith_desktop_model::links::is_github_address(url, "pull") && body_link_opens(url)
 }
 
 // ---- Create and settings -----------------------------------------------------

@@ -17,7 +17,6 @@ pub mod call_vm;
 pub mod dot_shapes;
 pub mod engine;
 pub mod feedback;
-pub mod intent_vm;
 pub mod layout_store;
 pub mod link;
 pub mod model;
@@ -44,6 +43,7 @@ pub use helmsmith_agents_model::{
 };
 pub use helmsmith_desktop_model as desktop_model;
 pub use helmsmith_desktop_model::{check_vm, install_vm, persistence, workspace_vm, workspaces};
+pub use helmsmith_intents_model::intent_vm;
 pub use helmsmith_isolation_model::{isolation_vm, record_vm, sandbox_vm};
 pub use helmsmith_limits_model::limits_vm;
 pub use helmsmith_monitors_model::{
