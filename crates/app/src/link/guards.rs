@@ -19,7 +19,10 @@ fn the_features_commands_use_only_the_link_s_runner() {
             "chat",
             include_str!("../../../features/agents/desktop/src/link/chat.rs"),
         ),
-        ("feedback", include_str!("feedback.rs")),
+        (
+            "feedback",
+            include_str!("../../../features/feedback/desktop/src/link/feedback.rs"),
+        ),
         (
             "hosts",
             include_str!("../../../features/repositories/desktop/src/link/hosts.rs"),

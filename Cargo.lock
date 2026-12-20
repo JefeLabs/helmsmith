@@ -4048,6 +4048,7 @@ dependencies = [
  "helmsmith-client",
  "helmsmith-desktop",
  "helmsmith-desktop-model",
+ "helmsmith-feedback-desktop",
  "helmsmith-feedback-model",
  "helmsmith-intents-desktop",
  "helmsmith-intents-model",
@@ -4239,6 +4240,32 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "helmsmith-feedback-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-agents-desktop",
+ "helmsmith-agents-model",
+ "helmsmith-capture",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-feedback-desktop",
+ "helmsmith-feedback-model",
+ "helmsmith-intents-desktop",
+ "helmsmith-intents-model",
+ "helmsmith-protocol",
+ "helmsmith-theme",
+ "image",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

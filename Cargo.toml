@@ -38,6 +38,7 @@ members = [
     "crates/features/agents/model",
     "crates/features/agents/desktop",
     "crates/features/feedback/model",
+    "crates/features/feedback/desktop",
     "crates/features/intents/model",
     "crates/features/intents/desktop",
     "crates/features/isolation/model",
@@ -201,6 +202,7 @@ helmsmith-client = { path = "crates/client" }
 helmsmith-desktop = { path = "crates/clients/desktop/shell" }
 helmsmith-desktop-model = { path = "crates/clients/desktop/model" }
 helmsmith-feedback-model = { path = "crates/features/feedback/model" }
+helmsmith-feedback-desktop = { path = "crates/features/feedback/desktop" }
 helmsmith-intents-model = { path = "crates/features/intents/model" }
 helmsmith-intents-desktop = { path = "crates/features/intents/desktop" }
 helmsmith-isolation-model = { path = "crates/features/isolation/model" }

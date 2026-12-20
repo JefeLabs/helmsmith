@@ -24,6 +24,7 @@ helmsmith-client.workspace = true
 helmsmith-desktop.workspace = true
 helmsmith-desktop-model.workspace = true
 helmsmith-feedback-model.workspace = true
+helmsmith-feedback-desktop.workspace = true
 helmsmith-intents-model.workspace = true
 helmsmith-intents-desktop.workspace = true
 helmsmith-isolation-model.workspace = true
@@ -75,6 +76,7 @@ test-support = [
     "helmsmith-agents-desktop/test-support",
     "helmsmith-intents-desktop/test-support",
     "helmsmith-operations-desktop/test-support",
+    "helmsmith-feedback-desktop/test-support",
 ]
 
 [dev-dependencies]

@@ -8,7 +8,7 @@
 //! on that engine. `host-desktop` stays a thin `main` that builds the
 //! [`AppConfig`], picks the engine and calls [`run`].
 
-pub mod feedback;
+pub use helmsmith_feedback_desktop::feedback;
 pub mod link;
 pub mod shell_state;
 pub mod views;
