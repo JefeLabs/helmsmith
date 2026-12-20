@@ -1,5 +1,6 @@
 //! What the app's features provide a shell, as the composition root wires
-//! them: every feature state's accessor and every command accessor
+//! them: every feature state's accessor (with the monitors' and the
+//! operations' models the plugins' state hosts) and every command accessor
 //! resolves, on the connection and on the test facade, and the isolation
 //! push, the record selection, the record fields' choices, the tool views'
 //! parts, the Record panel's parts, the Intents pane's parts, the agents'
@@ -49,7 +50,8 @@ use helmsmith_app::views::pull_request_form::PullRequestReads;
 use helmsmith_app::views::record_pane::parts::RecordPaneParts;
 use helmsmith_app::views::tool_view::parts::ToolViewParts;
 use helmsmith_desktop_app::accessors::{
-    AgentsOf, ChatsOf, HostsOf, IntentsOf, PluginsOf, SecretsOf, SignInsOf,
+    AgentsOf, ChatsOf, HostsOf, IntentsOf, MonitorsIn, OperationsIn, PluginsOf, SecretsOf,
+    SignInsOf,
 };
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
@@ -134,6 +136,13 @@ fn every_state_the_shell_is_made_with_is_provided(cx: &mut TestAppContext) {
         services.sign_ins(),
         services.hosts(),
     );
+    // The models the plugins' state hosts for the monitors and the
+    // operations: each read logs and `debug_assert!`s when its model was not
+    // hosted.
+    let plugins = services.plugins();
+    plugins.read_with(cx, |plugins, _| {
+        let _ = (plugins.monitors(), plugins.operations());
+    });
     assert!(
         services.part::<PushIsolation>().is_some(),
         "the isolation push is provided"
