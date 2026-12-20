@@ -464,7 +464,7 @@ impl RecordPanel {
         };
         let slot = self
             .services
-            .slots
+            .slots()
             .render(RECORD_PANE_ACTIONS, &context, window, cx);
         plugin_actions.into_iter().chain(slot).collect()
     }

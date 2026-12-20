@@ -398,13 +398,13 @@ impl RightDockReads for PluginsRightReads {
 /// Makes the plugins' state of a shell's state, wires it to the chrome (and
 /// the test facade) and provides it.
 pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
-    let plugins = cx.new(|_| PluginsState::new(parts.hooks.clone()));
+    let plugins = cx.new(|_| PluginsState::new(parts.hooks().clone()));
     plugins.update(cx, |plugins, cx| {
-        plugins.wire(parts.chrome.downgrade(), parts.compat.clone(), cx);
+        plugins.wire(parts.chrome().downgrade(), parts.compat().clone(), cx);
     });
     let selection: Rc<dyn RecordSelection> = Rc::new(PluginsRecordSelection(plugins.downgrade()));
-    parts.parts.provide(selection);
+    parts.parts().provide(selection);
     let choices: Rc<dyn RecordChoices> = Rc::new(ToolsRecordChoices);
-    parts.parts.provide(choices);
-    parts.parts.provide(plugins);
+    parts.parts().provide(choices);
+    parts.parts().provide(plugins);
 }

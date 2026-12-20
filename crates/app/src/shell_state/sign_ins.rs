@@ -76,6 +76,6 @@ pub fn action_taker(state: &Entity<SignInsState>) -> ActionTaker {
 /// and provides it.
 pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
     let sign_ins = cx.new(|_| SignInsState::new());
-    sign_ins.update(cx, |sign_ins, _| sign_ins.seed_from_model(parts.model));
-    parts.parts.provide(sign_ins);
+    sign_ins.update(cx, |sign_ins, _| sign_ins.seed_from_model(parts.model()));
+    parts.parts().provide(sign_ins);
 }

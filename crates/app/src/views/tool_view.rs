@@ -513,7 +513,7 @@ impl ToolView {
         };
         let slot = self
             .services
-            .slots
+            .slots()
             .render(TOOL_ACTIONS, &context, window, cx);
         if actions.is_empty() && operations.is_empty() && !save && slot.is_empty() {
             return None;

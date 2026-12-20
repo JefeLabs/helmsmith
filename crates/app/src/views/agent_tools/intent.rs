@@ -59,7 +59,7 @@ impl Render for IntentToolPanel {
                     ..SlotContext::default()
                 };
                 self.services
-                    .slots
+                    .slots()
                     .render(AGENT_TOOLS_INTENT, &context, window, cx)
             }
             None => Vec::new(),

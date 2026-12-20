@@ -76,6 +76,6 @@ pub fn action_taker(state: &Entity<SecretsState>) -> ActionTaker {
 /// provides it.
 pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
     let secrets = cx.new(|_| SecretsState::new());
-    secrets.update(cx, |secrets, _| secrets.seed_from_model(parts.model));
-    parts.parts.provide(secrets);
+    secrets.update(cx, |secrets, _| secrets.seed_from_model(parts.model()));
+    parts.parts().provide(secrets);
 }

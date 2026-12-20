@@ -556,7 +556,7 @@ impl AlertsView {
         };
         let lines = self
             .services
-            .slots
+            .slots()
             .render(ALERT_LINES, &context, window, cx);
         let native = self.services.appearance.read(cx).native_theme();
         v_flex()
@@ -611,7 +611,7 @@ impl AlertsView {
         };
         let lines = self
             .services
-            .slots
+            .slots()
             .render(MONITOR_LINES, &context, window, cx);
         let native = self.services.appearance.read(cx).native_theme();
         v_flex()

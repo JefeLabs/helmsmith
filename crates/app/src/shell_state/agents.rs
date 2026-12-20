@@ -403,15 +403,15 @@ pub fn action_taker(state: &Entity<WorkspaceAgentsState>) -> ActionTaker {
 /// tabs (which it gives the reader of the agents they show), seeds it from
 /// the model and provides it.
 pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
-    let agents = cx.new(|_| WorkspaceAgentsState::new(parts.app_state.clone()));
-    agents.update(cx, |agents, _| agents.wire(parts.tabs.downgrade()));
-    agents.update(cx, |agents, _| agents.seed_from_model(parts.model));
+    let agents = cx.new(|_| WorkspaceAgentsState::new(parts.app_state().clone()));
+    agents.update(cx, |agents, _| agents.wire(parts.tabs().downgrade()));
+    agents.update(cx, |agents, _| agents.seed_from_model(parts.model()));
     let read = agents.downgrade();
-    parts.tabs.update(cx, |tabs, _| {
+    parts.tabs().update(cx, |tabs, _| {
         tabs.set_agents(Rc::new(move |id, cx| {
             read.upgrade()
                 .and_then(|agents| agents.read(cx).agent(id).cloned())
         }));
     });
-    parts.parts.provide(agents);
+    parts.parts().provide(agents);
 }

@@ -1318,9 +1318,9 @@ impl ChatsOf for ShellServices {
 /// Makes the chats' state of a shell's state, which follows the connection
 /// and the agents (provided before it), and provides it.
 pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
-    let Some(agents) = parts.parts.expect::<Entity<WorkspaceAgentsState>>() else {
+    let Some(agents) = parts.parts().expect::<Entity<WorkspaceAgentsState>>() else {
         return;
     };
-    let chats = cx.new(|cx| ChatsState::new(&parts.connection, &agents, &parts.tabs, cx));
-    parts.parts.provide(chats);
+    let chats = cx.new(|cx| ChatsState::new(parts.connection(), &agents, parts.tabs(), cx));
+    parts.parts().provide(chats);
 }

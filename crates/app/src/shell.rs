@@ -697,7 +697,7 @@ impl Shell {
         (features.all)(&mut registry, &services, parts, cx);
         services.install_runtime_info(registry.runtime_info_parts());
         let slot_fillers = Rc::new(registry.slot_fillers());
-        services.slots.install(&slot_fillers);
+        services.slots().install(&slot_fillers);
         let settings = cx.new(|cx| {
             SettingsPane::new(
                 services.clone(),
@@ -1361,12 +1361,12 @@ impl Shell {
     }
 
     pub fn changes_shown(&self) -> bool {
-        self.services.hooks.bottom.get().open && self.services.hooks.changes_shown.get()
+        self.services.hooks().bottom_layout().open && self.services.hooks().changes_shown()
     }
 
     /// The bottom pane is open on the Alerts entry.
     pub fn alerts_shown(&self) -> bool {
-        self.services.hooks.bottom.get().open && self.services.hooks.alerts_shown.get()
+        self.services.hooks().bottom_layout().open && self.services.hooks().alerts_shown()
     }
 
     /// Whether the focus is inside the bottom pane: a tool's view, Changes
@@ -1466,7 +1466,7 @@ impl Shell {
     }
 
     pub fn bottom_layout(&self) -> BottomPaneLayout {
-        self.services.hooks.bottom.get()
+        self.services.hooks().bottom_layout()
     }
 
     pub fn shown_tools(&self, cx: &App) -> Vec<String> {

@@ -421,7 +421,7 @@ impl WorkspaceCard {
             agents: services.agents().downgrade(),
             chrome: services.chrome.downgrade(),
             sign_ins: services.sign_ins().downgrade(),
-            runtime_info_parts: services.runtime_info_parts.clone(),
+            runtime_info_parts: services.runtime_info_parts(),
             info_focus: cx.focus_handle().tab_stop(true),
             workspace_focus: cx.focus_handle().tab_stop(true),
             info: InfoState::default(),

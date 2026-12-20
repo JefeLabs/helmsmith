@@ -144,6 +144,6 @@ pub fn batch_hook(hosts: &Entity<HostsState>, plugins: &Entity<PluginsState>) ->
 /// provides it.
 pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
     let hosts = cx.new(|_| HostsState::new());
-    hosts.update(cx, |hosts, _| hosts.seed_from_model(parts.model));
-    parts.parts.provide(hosts);
+    hosts.update(cx, |hosts, _| hosts.seed_from_model(parts.model()));
+    parts.parts().provide(hosts);
 }

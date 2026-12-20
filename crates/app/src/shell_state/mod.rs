@@ -98,6 +98,48 @@ pub struct StateParts<'a> {
     pub(crate) parts: Rc<FeatureParts>,
 }
 
+impl StateParts<'_> {
+    /// The model the states start from.
+    pub fn model(&self) -> &crate::model::ShellModel {
+        self.model
+    }
+
+    /// The shell's connection.
+    pub fn connection(&self) -> &gpui_kit::Entity<ConnectionState> {
+        &self.connection
+    }
+
+    /// The shell's chrome.
+    pub fn chrome(&self) -> &gpui_kit::Entity<ChromeState> {
+        &self.chrome
+    }
+
+    /// The shell's tabs.
+    pub fn tabs(&self) -> &gpui_kit::Entity<TabsState> {
+        &self.tabs
+    }
+
+    /// The holder of the runtime's `app-state.json`.
+    pub fn app_state(&self) -> &Rc<std::cell::RefCell<domains::AppStateHolder>> {
+        &self.app_state
+    }
+
+    /// The hooks the shell's states share.
+    pub fn hooks(&self) -> &Rc<domains::SharedHooks> {
+        &self.hooks
+    }
+
+    /// The facade the states keep in step.
+    pub fn compat(&self) -> &gpui_kit::WeakEntity<ShellState> {
+        &self.compat
+    }
+
+    /// The parts store a feature provides its state in.
+    pub fn parts(&self) -> &FeatureParts {
+        &self.parts
+    }
+}
+
 /// Makes the features' states of a shell's state ([`StateParts`]), each
 /// provided in the parts store: what the app's features give the shell
 /// ([`Features::states`](crate::app_root::Features)).

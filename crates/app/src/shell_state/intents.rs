@@ -263,9 +263,9 @@ pub fn action_taker(state: &Entity<IntentsState>) -> ActionTaker {
 /// provides it.
 pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
     let intents = cx.new(|_| IntentsState::new());
-    intents.update(cx, |intents, _| intents.seed_from_model(parts.model));
-    parts.parts.provide(intents);
-    parts.parts.provide(push_isolation(parts, cx));
+    intents.update(cx, |intents, _| intents.seed_from_model(parts.model()));
+    parts.parts().provide(intents);
+    parts.parts().provide(push_isolation(parts, cx));
 }
 
 /// The push of the isolation a Workspace's list keeps: the runtime's agent
@@ -276,7 +276,7 @@ fn push_isolation(parts: &StateParts<'_>, _: &App) -> PushIsolation {
         .parts
         .expect::<Entity<WorkspaceAgentsState>>()
         .map(|agents| agents.downgrade());
-    let connection = parts.connection.downgrade();
+    let connection = parts.connection().downgrade();
     Rc::new(move |kept, cx| {
         let agents = agents.as_ref()?.upgrade()?;
         let defaults = isolation_push(kept, agents.read(cx).agent_defaults())?;

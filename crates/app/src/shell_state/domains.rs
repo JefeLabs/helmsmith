@@ -63,7 +63,7 @@ const LINK_ERROR_POLL: Duration = Duration::from_secs(1);
 /// Shared UI-thread config/test timings accessible from both [`ConnectionState`],
 /// [`ChromeState`], and the [`ShellState`] facade (some tests call `&mut self`
 /// setters without `cx`).
-pub(crate) struct SharedHooks {
+pub struct SharedHooks {
     pub(crate) command_timeout: Cell<Duration>,
     pub(crate) info_status_duration: Cell<Duration>,
     in_facade_depth: Cell<usize>,
@@ -85,8 +85,25 @@ impl SharedHooks {
         }
     }
 
-    pub(crate) fn in_facade(&self) -> bool {
+    /// Whether a facade call is under way: its states tell their watchers
+    /// once, at its end.
+    pub fn in_facade(&self) -> bool {
         self.in_facade_depth.get() > 0
+    }
+
+    /// The bottom pane's layout.
+    pub fn bottom_layout(&self) -> BottomPaneLayout {
+        self.bottom.get()
+    }
+
+    /// Whether Changes is the bottom pane's view.
+    pub fn changes_shown(&self) -> bool {
+        self.changes_shown.get()
+    }
+
+    /// Whether Alerts is the bottom pane's view.
+    pub fn alerts_shown(&self) -> bool {
+        self.alerts_shown.get()
     }
 }
 
@@ -113,7 +130,7 @@ impl Drop for FacadeGuard {
 /// `collapsed_settings_sections`, `right_pane`, `bottom_tool`, `tab_layout`
 /// and `agent_order`, as [`AppStateKey`] names them) never overwrite each
 /// other when persisting `app-state.json`.
-pub(crate) struct AppStateHolder {
+pub struct AppStateHolder {
     pub(crate) store: Option<AppStateStore>,
     pub(crate) state: AppState,
     pub(crate) persistence: Option<Arc<PersistenceWorker>>,
@@ -1564,6 +1581,22 @@ impl ShellServices {
     /// is the mistake [`FeatureParts::expect`] reports.
     pub fn expect_part<T: Clone + 'static>(&self) -> Option<T> {
         self.parts.expect::<T>()
+    }
+
+    /// The hooks the shell's states share.
+    pub fn hooks(&self) -> &Rc<SharedHooks> {
+        &self.hooks
+    }
+
+    /// What the features put in each other's views' slots.
+    pub fn slots(&self) -> &Slots {
+        &self.slots
+    }
+
+    /// The features' parts of a runtime's info area, as the shell installs
+    /// them.
+    pub fn runtime_info_parts(&self) -> Rc<RefCell<Vec<RuntimeInfoPart>>> {
+        self.runtime_info_parts.clone()
     }
 
     /// The state of type `T` a feature provided, for its accessor. The

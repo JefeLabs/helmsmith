@@ -57,7 +57,7 @@ impl AlertsView {
         };
         let operations = self
             .services
-            .slots
+            .slots()
             .render(ALERT_ACTIONS, &context, window, cx);
         if mute.is_none() && operations.is_empty() {
             return None;
@@ -95,7 +95,7 @@ impl AlertsView {
         };
         let on_alert = self
             .services
-            .slots
+            .slots()
             .render(MONITOR_ACTIONS, &context, window, cx);
         h_flex()
             .flex_wrap()
