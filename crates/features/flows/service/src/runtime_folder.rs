@@ -100,8 +100,10 @@ impl RuntimeFolder {
     /// none.
     pub(crate) async fn read(&self, id: &FlowId) -> Result<Option<RuntimeFile>, FlowsError> {
         let name = id.file_name();
-        if self.blocked
-            || tokio::fs::symlink_metadata(self.dir.join(&name))
+        if self.blocked {
+            return Ok(None);
+        }
+        if tokio::fs::symlink_metadata(self.dir.join(&name))
             .await
             .is_err()
         {
