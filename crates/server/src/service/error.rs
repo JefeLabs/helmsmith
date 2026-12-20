@@ -428,15 +428,40 @@ mod tests {
                 )
             }));
         let mut logged = 0;
+        let mut lines = Vec::new();
         for (isolation, service) in pairs {
             let name = format!("{service:?}");
             let service = answered(service);
             logged += service.1.len();
             assert_eq!(answered(isolation), service, "{name}");
+            lines.push(answer_line(service));
         }
         // The codes answered 502 are logged: the lines were compared too.
         assert_eq!(logged, 2);
+        assert_eq!(lines, ISOLATION_ANSWERS);
     }
+
+    /// What the isolation's routes answer an unknown agent and a refusal of
+    /// every container code with, in `ContainerCode::ALL`'s order.
+    const ISOLATION_ANSWERS: [&str; 17] = [
+        "404 agent_not_found | agent not found",
+        "409 container_unavailable | names /path/to/a and smithagents-agent:1",
+        "409 container_image_missing | names /path/to/a and smithagents-agent:1",
+        "409 container_from_branch | names /path/to/a and smithagents-agent:1",
+        "409 container_program_unsupported | names /path/to/a and smithagents-agent:1",
+        "409 container_sign_in_needs_token | names /path/to/a and smithagents-agent:1",
+        "409 container_env_collision | names /path/to/a and smithagents-agent:1",
+        "409 container_work_missing | names /path/to/a and smithagents-agent:1",
+        "502 container_clone_failed | names /path/to/a and smithagents-agent:1 | logged: refused: container_clone_failed",
+        "409 needs_remote | names /path/to/a and smithagents-agent:1",
+        "409 remote_not_https | names /path/to/a and smithagents-agent:1",
+        "409 undelivered_work | names /path/to/a and smithagents-agent:1",
+        "409 needs_container | names /path/to/a and smithagents-agent:1",
+        "409 nothing_to_deliver | names /path/to/a and smithagents-agent:1",
+        "409 delivery_credential_missing | names /path/to/a and smithagents-agent:1",
+        "502 delivery_failed | names /path/to/a and smithagents-agent:1 | logged: refused: delivery_failed",
+        "409 image_building | names /path/to/a and smithagents-agent:1",
+    ];
 
     /// One repository error of every kind: each fixed one, every git error,
     /// a duplicate path and a store failure, and a refusal of every code.
