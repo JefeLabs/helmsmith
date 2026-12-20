@@ -28,10 +28,15 @@ plugins = "run -p helmsmith-plugins-tool --"
 # `sbx` only where a flag gives them, so a test's daemon never runs a real
 # one, and the app run with `cargo run` says `guarded` for each tool until
 # the variable is `0`.
+# HELMSMITH_NO_REAL_HOME, set here too, keeps every program cargo runs from
+# opening the default home (`~/.smithagents`): such a daemon or app starts
+# only with `--home` or `SMITHAGENTS_HOME`, and stops with a sentence naming
+# this variable otherwise. It is never set to `0` for a feature branch.
 # cargo keeps a value that is already set: for one run that should find
 # the programs and install them, start it with
 # `SMITHAGENTS_NO_MISE_INSTALL=0 SMITHAGENTS_NO_PROGRAM_LOOKUP=0 SMITHAGENTS_NO_ENGINE_LOOKUP=0 SMITHAGENTS_NO_SANDBOX_LOOKUP=0 cargo run ...`.
 [env]
+HELMSMITH_NO_REAL_HOME = "1"
 SMITHAGENTS_NO_PROGRAM_LOOKUP = "1"
 SMITHAGENTS_NO_MISE_INSTALL = "1"
 SMITHAGENTS_NO_ENGINE_LOOKUP = "1"

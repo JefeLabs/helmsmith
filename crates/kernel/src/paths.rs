@@ -61,16 +61,22 @@ impl Paths {
     /// `SMITHAGENTS_HOME` when set and non-empty, else `~/.smithagents`
     /// (relative `.smithagents` if no home directory can be found). The rule
     /// lives in `helmsmith_protocol::daemon` so clients resolve the same home.
-    pub fn from_env() -> Paths {
-        Paths {
-            home: helmsmith_protocol::daemon::home_from_env(),
-        }
+    ///
+    /// # Errors
+    ///
+    /// [`HomeRefused`](helmsmith_protocol::daemon::HomeRefused) when the
+    /// home would be the default one and `HELMSMITH_NO_REAL_HOME` is `1`.
+    pub fn from_env() -> Result<Paths, helmsmith_protocol::daemon::HomeRefused> {
+        Ok(Paths {
+            home: helmsmith_protocol::daemon::home_from_env()?,
+        })
     }
 
     #[cfg(test)]
     fn from_parts(override_home: Option<std::ffi::OsString>, user_home: Option<PathBuf>) -> Paths {
+        let home = helmsmith_protocol::daemon::resolve_home(override_home, user_home, false);
         Paths {
-            home: helmsmith_protocol::daemon::resolve_home(override_home, user_home),
+            home: home.unwrap_or_else(|refused| panic!("{refused}")),
         }
     }
 

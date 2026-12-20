@@ -281,20 +281,62 @@ impl HostInfo {
     }
 }
 
+/// The variable that keeps a build from opening the default home: at `1`,
+/// [`home_from_env`] refuses it. `.cargo/config.toml` sets it for every
+/// program cargo runs, so no test and no `cargo run` opens the real home.
+pub const NO_REAL_HOME: &str = "HELMSMITH_NO_REAL_HOME";
+
+/// The default home was asked for while [`NO_REAL_HOME`] is set. Its
+/// sentence names the variable and no path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HomeRefused;
+
+impl fmt::Display for HomeRefused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "this build may not open the default home; start it with --home or \
+             SMITHAGENTS_HOME ({NO_REAL_HOME} is set)"
+        )
+    }
+}
+
+impl std::error::Error for HomeRefused {}
+
 /// The SmithAgents home (the daemon's state root) from the environment:
 /// `SMITHAGENTS_HOME` when set and non-empty, else `~/.smithagents`. The one
 /// rule shared by the daemon and its clients.
-pub fn home_from_env() -> PathBuf {
-    resolve_home(std::env::var_os("SMITHAGENTS_HOME"), std::env::home_dir())
+///
+/// # Errors
+///
+/// [`HomeRefused`] when the home would be the default one and
+/// [`NO_REAL_HOME`] is `1`.
+pub fn home_from_env() -> Result<PathBuf, HomeRefused> {
+    let no_real_home = std::env::var_os(NO_REAL_HOME).is_some_and(|value| value == "1");
+    resolve_home(
+        std::env::var_os("SMITHAGENTS_HOME"),
+        std::env::home_dir(),
+        no_real_home,
+    )
 }
 
 /// [`home_from_env`] with its inputs given: `override_home` when non-empty,
 /// else `user_home/.smithagents` (a relative `.smithagents` when no user home
 /// is known).
-pub fn resolve_home(override_home: Option<OsString>, user_home: Option<PathBuf>) -> PathBuf {
+///
+/// # Errors
+///
+/// [`HomeRefused`] when `override_home` is unset or empty and
+/// `no_real_home` is true: the default home is never opened then.
+pub fn resolve_home(
+    override_home: Option<OsString>,
+    user_home: Option<PathBuf>,
+    no_real_home: bool,
+) -> Result<PathBuf, HomeRefused> {
     match override_home {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => user_home.unwrap_or_default().join(".smithagents"),
+        Some(dir) if !dir.is_empty() => Ok(PathBuf::from(dir)),
+        _ if no_real_home => Err(HomeRefused),
+        _ => Ok(user_home.unwrap_or_default().join(".smithagents")),
     }
 }
 
@@ -659,19 +701,59 @@ mod tests {
     fn home_resolution() {
         let user = Some(PathBuf::from("/users/me"));
         assert_eq!(
-            resolve_home(None, user.clone()),
-            PathBuf::from("/users/me/.smithagents")
+            resolve_home(None, user.clone(), false),
+            Ok(PathBuf::from("/users/me/.smithagents"))
         );
         assert_eq!(
-            resolve_home(Some("".into()), user.clone()),
-            PathBuf::from("/users/me/.smithagents"),
+            resolve_home(Some("".into()), user.clone(), false),
+            Ok(PathBuf::from("/users/me/.smithagents")),
             "an empty override is ignored"
         );
         assert_eq!(
-            resolve_home(Some("/state".into()), user),
-            PathBuf::from("/state")
+            resolve_home(Some("/state".into()), user, false),
+            Ok(PathBuf::from("/state"))
         );
-        assert_eq!(resolve_home(None, None), PathBuf::from(".smithagents"));
+        assert_eq!(
+            resolve_home(None, None, false),
+            Ok(PathBuf::from(".smithagents"))
+        );
+    }
+
+    #[test]
+    fn the_default_home_is_refused_when_no_real_home_is_set() {
+        assert_eq!(
+            resolve_home(None, Some("/u".into()), true),
+            Err(HomeRefused)
+        );
+        // An empty override is no override: still the default home.
+        assert_eq!(
+            resolve_home(Some("".into()), Some("/u".into()), true),
+            Err(HomeRefused)
+        );
+        assert_eq!(resolve_home(None, None, true), Err(HomeRefused));
+        let sentence = HomeRefused.to_string();
+        assert_eq!(
+            sentence,
+            "this build may not open the default home; start it with --home or \
+             SMITHAGENTS_HOME (HELMSMITH_NO_REAL_HOME is set)"
+        );
+        assert!(sentence.contains(NO_REAL_HOME));
+    }
+
+    #[test]
+    fn a_given_home_is_used_even_when_no_real_home_is_set() {
+        assert_eq!(
+            resolve_home(Some("/x".into()), Some("/u".into()), true),
+            Ok(PathBuf::from("/x"))
+        );
+    }
+
+    #[test]
+    fn the_default_home_is_used_when_the_guard_is_off() {
+        assert_eq!(
+            resolve_home(None, Some("/u".into()), false),
+            Ok(PathBuf::from("/u/.smithagents"))
+        );
     }
 
     #[test]

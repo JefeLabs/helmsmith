@@ -767,6 +767,62 @@ async fn version_prints_the_version_line_and_starts_nothing() {
     assert!(!home.exists(), "no home, no lock, no lockfile");
 }
 
+/// The positive control of the real-home guard: `.cargo/config.toml` sets
+/// `HELMSMITH_NO_REAL_HOME` for every program cargo runs, so a daemon given
+/// no home (no `--home`, no `SMITHAGENTS_HOME`) stops with the refusal's
+/// sentence and opens nothing. Its `HOME` is a scratch folder, so a broken
+/// guard would open a scratch home, never the real one.
+#[tokio::test]
+async fn a_daemon_started_with_no_home_under_cargo_is_refused() {
+    assert_eq!(
+        std::env::var_os("HELMSMITH_NO_REAL_HOME").as_deref(),
+        Some(OsStr::new("1")),
+        "HELMSMITH_NO_REAL_HOME is 1 in every program cargo runs here \
+         (.cargo/config.toml): run the tests through cargo"
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let user_home = tmp.path().join("user-home");
+    std::fs::create_dir(&user_home).unwrap();
+    let log = tmp.path().join("daemon.log");
+    let out = File::create(&log).unwrap();
+    let err = out.try_clone().unwrap();
+    let mut cmd = Command::new(DAEMON);
+    drop_shell_keys(&mut cmd)
+        .args(["--claude-bin", fake_claude()])
+        .arg("--agy-bin")
+        .arg(tmp.path().join("no-agy"))
+        .arg("--codex-bin")
+        .arg(tmp.path().join("no-codex"))
+        // Were the guard broken, the scratch daemon would end by itself.
+        .args(["--idle-timeout-secs", "2"])
+        .env_remove("SMITHAGENTS_HOME")
+        .env("HOME", &user_home)
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err);
+    let mut daemon = Daemon {
+        child: cmd.spawn().unwrap(),
+        log,
+    };
+    let status = daemon.wait_exit(PATIENCE).await;
+    let text = daemon.log_text();
+    assert!(
+        status.is_some_and(|status| !status.success()),
+        "{status:?}; log:\n{text}"
+    );
+    assert!(text.contains("HELMSMITH_NO_REAL_HOME"), "log:\n{text}");
+    for path in [tmp.path().to_str().unwrap(), ".smithagents"] {
+        assert!(
+            !text.contains(path),
+            "the refusal names no path; log:\n{text}"
+        );
+    }
+    assert!(
+        !user_home.join(".smithagents").exists(),
+        "a home was made in the scratch HOME"
+    );
+}
+
 #[tokio::test]
 async fn no_idle_exit_keeps_an_idle_daemon_up() {
     let tmp = tempfile::tempdir().unwrap();

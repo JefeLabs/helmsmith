@@ -16,7 +16,15 @@ fn main() {
     // The app home: the same home rule the daemon uses, made absolute like
     // the daemon does. It is the daemon home of the built-in Workspace's
     // runtime.
-    let app_home = helmsmith_protocol::daemon::home_from_env();
+    // Under `HELMSMITH_NO_REAL_HOME` (every program cargo runs) the default
+    // home is refused: the app stops with the refusal's sentence.
+    let app_home = match helmsmith_protocol::daemon::home_from_env() {
+        Ok(home) => home,
+        Err(refused) => {
+            eprintln!("smithagents: {refused}");
+            std::process::exit(1);
+        }
+    };
     let app_home = std::path::absolute(&app_home).unwrap_or(app_home);
     let daemon_bin = daemon_bin();
     tracing::info!(

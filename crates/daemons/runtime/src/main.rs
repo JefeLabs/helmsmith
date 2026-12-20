@@ -227,20 +227,30 @@ fn flag_value(args: &mut impl Iterator<Item = OsString>, flag: &str) -> Result<O
 ///
 /// A home whose path is not UTF-8 is refused: the worktrees under it are
 /// stored as text and sent as JSON, in answers and in events, and neither
-/// can hold such a path.
-fn resolve_paths(home: Option<PathBuf>) -> io::Result<Paths> {
+/// can hold such a path. So is the default home under
+/// `HELMSMITH_NO_REAL_HOME` ([`HomeError::Refused`]).
+fn resolve_paths(home: Option<PathBuf>) -> Result<Paths, HomeError> {
     let home = match home {
         Some(home) => home,
-        None => Paths::from_env().home,
+        None => Paths::from_env().map_err(HomeError::Refused)?.home,
     };
-    let home = std::path::absolute(home)?;
+    let home = std::path::absolute(home).map_err(HomeError::Io)?;
     if home.to_str().is_none() {
-        return Err(io::Error::new(
+        return Err(HomeError::Io(io::Error::new(
             io::ErrorKind::InvalidInput,
             "the home directory must be a UTF-8 path",
-        ));
+        )));
     }
     Ok(Paths { home })
+}
+
+/// Why [`resolve_paths`] gave no home.
+#[derive(Debug)]
+enum HomeError {
+    /// The default home under `HELMSMITH_NO_REAL_HOME`: the daemon stops
+    /// with the refusal's sentence alone.
+    Refused(helmsmith_protocol::daemon::HomeRefused),
+    Io(io::Error),
 }
 
 fn main() -> ExitCode {
@@ -278,7 +288,11 @@ fn main() -> ExitCode {
 
     let paths = match resolve_paths(opts.home.clone()) {
         Ok(paths) => paths,
-        Err(e) => {
+        Err(HomeError::Refused(refused)) => {
+            eprintln!("smithagentsd: {refused}");
+            return ExitCode::FAILURE;
+        }
+        Err(HomeError::Io(e)) => {
             eprintln!("smithagentsd: could not resolve the home directory: {e}");
             return ExitCode::FAILURE;
         }
@@ -1159,7 +1173,10 @@ mod tests {
         use std::os::unix::ffi::OsStringExt;
 
         let home = PathBuf::from(OsString::from_vec(b"/srv/home-\xff".to_vec()));
-        let err = resolve_paths(Some(home)).expect_err("the path is not UTF-8");
+        let HomeError::Io(err) = resolve_paths(Some(home)).expect_err("the path is not UTF-8")
+        else {
+            panic!("a given home is never refused as the default one");
+        };
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
         assert_eq!(err.to_string(), "the home directory must be a UTF-8 path");
     }
