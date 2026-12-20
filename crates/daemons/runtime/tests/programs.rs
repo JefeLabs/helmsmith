@@ -3879,7 +3879,7 @@ async fn container_stream_of(
         env,
         place: TurnPlace::Container(ContainerRun {
             file: fake.file().into(),
-            image: "smithagents-agent:1".into(),
+            image: "helmsmith-agent:1".into(),
             labels: Labels {
                 home: "0123456789abcdef".into(),
                 agent,
@@ -3953,7 +3953,7 @@ async fn a_container_turn_given_a_variable_the_engine_needs_is_refused_and_runs_
 /// two files, `(args, values)`.
 fn claude_in_container(fake: &FakeDocker, tmp: &Path) -> (PathBuf, PathBuf) {
     let (args, values) = (tmp.join("args"), tmp.join("values"));
-    fake.set("images", "smithagents-agent:1\n");
+    fake.set("images", "helmsmith-agent:1\n");
     let fixture = helmsmith_test_support::claude_fixture();
     fake.install_claude(&[
         ("FAKE_CLAUDE_FIXTURE", fixture.as_os_str()),
@@ -4065,7 +4065,7 @@ const SIGN_IN: [(&str, &str); 1] = [("CLAUDE_CODE_OAUTH_TOKEN", "t")];
 /// A fake engine holding the image, whose `claude` sleeps 30 s, so its
 /// container is still there when a test looks.
 fn sleeping_claude_in_container(fake: &FakeDocker) {
-    fake.set("images", "smithagents-agent:1\n");
+    fake.set("images", "helmsmith-agent:1\n");
     let fixture = helmsmith_test_support::claude_fixture();
     fake.install_claude(&[
         ("FAKE_CLAUDE_FIXTURE", fixture.as_os_str()),

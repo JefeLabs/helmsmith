@@ -37,7 +37,8 @@ use helmsmith_runtime::agents::rows::working_copies::{NewCopy, WorkingCopyRows};
 use helmsmith_runtime::brief::CONTAINER_SYSTEM_APPEND;
 use helmsmith_runtime::engine::check::{image_missing, NOT_RUNNING};
 use helmsmith_runtime::engine::container::{
-    home_label, volume_create_args, ContainerNames, Labels, PUSH_SCRIPT, SETUP_SCRIPT,
+    home_label, volume_create_args, ContainerNames, Labels, AGENT_LABEL, HOME_LABEL,
+    OLD_AGENT_LABEL, OLD_HOME_LABEL, PUSH_SCRIPT, SETUP_SCRIPT,
 };
 use helmsmith_runtime::engine::lookup::EngineLookup;
 use helmsmith_runtime::engine::{sweep_at_start, ContainerEngine, Swept};
@@ -64,7 +65,7 @@ use tempfile::TempDir;
 /// Upper bound for anything the tests wait on; only guards against a hang.
 const WAIT: Duration = Duration::from_secs(10);
 /// The image the built-in default names.
-const IMAGE: &str = "smithagents-agent:1";
+const IMAGE: &str = "helmsmith-agent:1";
 /// The remote every `Remote::Https` repository names.
 const REMOTE_URL: &str = "https://example.invalid/octo/alpha.git";
 /// A push token a leak would show.
@@ -3256,7 +3257,7 @@ async fn an_owed_sweep_whose_volume_removal_fails_stays_owed() {
     // remove it, and the engine refuses to remove what it mounts.
     let other = cx.fake.dir().join("containers/other");
     std::fs::create_dir_all(&other).unwrap_or_else(|e| panic!("no container folder: {e}"));
-    std::fs::write(other.join("labels"), "smithagents.home=another\n")
+    std::fs::write(other.join("labels"), "helmsmith.home=another\n")
         .unwrap_or_else(|e| panic!("could not write: {e}"));
     std::fs::write(other.join("volumes"), format!("{}\n{}\n", n.work, n.home))
         .unwrap_or_else(|e| panic!("could not write: {e}"));
@@ -3266,6 +3267,53 @@ async fn an_owed_sweep_whose_volume_removal_fails_stays_owed() {
     assert_eq!((swept.volumes, swept.left), (0, 2));
     assert!(owed(&cx).await > 0, "volumes were left");
     assert!(cx.volume(&n.work).exists());
+}
+
+/// Containers a build before the rename left carry the old label key; the
+/// start's sweep finds this home's under either key.
+#[tokio::test]
+async fn the_start_sweep_finds_containers_with_either_label() {
+    let cx = container_fixture().await;
+    cx.set_default_isolation(Isolation::Container).await;
+    let label = home_label(&cx.paths.home);
+    let containers = cx.fake.dir().join("containers");
+    for (name, key) in [("left-new", HOME_LABEL), ("left-old", OLD_HOME_LABEL)] {
+        let dir = containers.join(name);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("no container folder: {e}"));
+        std::fs::write(dir.join("labels"), format!("{key}={label}\n"))
+            .unwrap_or_else(|e| panic!("could not write: {e}"));
+    }
+    let swept = start_sweep(&cx)
+        .await
+        .unwrap_or_else(|| panic!("the sweep did not run"));
+    assert_eq!((swept.containers, swept.left), (2, 0));
+    assert!(!containers.join("left-new").exists());
+    assert!(!containers.join("left-old").exists());
+}
+
+/// An agent made before the rename has its volumes under the old label
+/// keys: its next turn still finds them.
+#[tokio::test]
+async fn an_agent_made_before_the_rename_finds_its_volumes_under_the_old_labels() {
+    let cx = container_fixture().await;
+    claude_inside(&cx, None);
+    let agent = container_agent(&cx).await;
+    let n = cx.names(&agent);
+    let volumes = cx.fake.dir().join("volumes");
+    for name in [&n.work, &n.home] {
+        let file = volumes.join(format!("{name}.labels"));
+        let text = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("labels: {e}"));
+        let old = text
+            .replace(&format!("{HOME_LABEL}="), &format!("{OLD_HOME_LABEL}="))
+            .replace(&format!("{AGENT_LABEL}="), &format!("{OLD_AGENT_LABEL}="));
+        assert!(
+            old.contains(&format!("{OLD_AGENT_LABEL}={}", agent.id)),
+            "{old}"
+        );
+        std::fs::write(&file, old).unwrap_or_else(|e| panic!("could not write: {e}"));
+    }
+    say(&cx, &agent, "hello").await;
+    assert_eq!(wait_done(&cx, agent.id).await, AgentState::Done);
 }
 
 #[tokio::test]

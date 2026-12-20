@@ -114,7 +114,7 @@ fn the_isolation_group_logs_the_control_and_never_the_image(cx: &mut TestAppCont
     let mut status = programs_status(EngineState::Ready);
     status.container_engine.version = Some("27.3.1".into());
     status.container_engine.image = Some(ImageStatus {
-        name: "smithagents-agent:1".into(),
+        name: "helmsmith-agent:1".into(),
         state: ImageState::Missing,
         sentence: None,
     });

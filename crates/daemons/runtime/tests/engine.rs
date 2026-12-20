@@ -180,11 +180,11 @@ async fn the_engine_s_answers_and_their_states() {
                 "inspect",
                 "--format",
                 "{{.Id}}",
-                "smithagents-agent:1"
+                "helmsmith-agent:1"
             ],
         ]
     );
-    fake.set("images", "smithagents-agent:1\n");
+    fake.set("images", "helmsmith-agent:1\n");
     let present = ImageStatus {
         name: BUILT_IMAGE.into(),
         state: ImageState::Present,
@@ -567,7 +567,7 @@ async fn the_image_the_settings_name_is_the_one_inspected() {
 async fn ready_uses_an_answer_while_it_is_young_and_checks_again_after() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = FakeDocker::new(tmp.path());
-    fake.set("images", "smithagents-agent:1\n");
+    fake.set("images", "helmsmith-agent:1\n");
     // `ready` does not ask whether the engine is wanted: plan 2 calls it as it makes the first
     // container agent (ruling (c) in the Global Constraints). Nothing in the daemon calls it here.
     let (_store, engine) = engine_over(&fake, Isolation::Worktree, None).await;
@@ -687,7 +687,7 @@ async fn a_ready_answer_without_its_image_is_held_as_a_refusal_is() {
         ran,
         "held for refuses_for: used while young"
     );
-    fake.set("images", "smithagents-agent:1\n");
+    fake.set("images", "helmsmith-agent:1\n");
     let again = engine
         .ready_with(BUILT_IMAGE, young, Duration::ZERO)
         .await
@@ -889,13 +889,13 @@ fn labels() -> Labels {
 async fn a_one_shot_call_that_times_out_is_removed() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = FakeDocker::new(tmp.path());
-    fake.set("images", "smithagents-agent:1\n");
+    fake.set("images", "helmsmith-agent:1\n");
     fake.set("hang", "run");
     let (_store, engine) = engine_over(&fake, Isolation::Container, None).await;
     let args = one_shot_args(
         "sa-0123456789ab-push",
         &labels(),
-        "smithagents-agent:1",
+        "helmsmith-agent:1",
         &[],
         PUSH_SCRIPT,
         &["", "agent/x", "https://example.invalid/octo/alpha.git"],
@@ -926,13 +926,13 @@ async fn a_one_shot_call_that_times_out_is_removed() {
 async fn a_dropped_one_shot_call_kills_its_group_and_removes_its_container() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = FakeDocker::new(tmp.path());
-    fake.set("images", "smithagents-agent:1\n");
+    fake.set("images", "helmsmith-agent:1\n");
     fake.set("hang", "run");
     let (_store, engine) = engine_over(&fake, Isolation::Container, None).await;
     let args = one_shot_args(
         "sa-0123456789ab-setup",
         &labels(),
-        "smithagents-agent:1",
+        "helmsmith-agent:1",
         &[],
         SETUP_SCRIPT,
         &["", "main", "r", "b", "n", "e"],
@@ -1002,8 +1002,8 @@ async fn a_guard_that_ends_after_a_newer_one_armed_leaves_the_newer_entry() {
 async fn plant(fake: &FakeDocker, name: &str, home_label: &str) -> std::process::Child {
     let child = std::process::Command::new(fake.file())
         .args(["run", "--name", name, "--label"])
-        .arg(format!("smithagents.home={home_label}"))
-        .args(["smithagents-agent:1", "sleep", "600"])
+        .arg(format!("helmsmith.home={home_label}"))
+        .args(["helmsmith-agent:1", "sleep", "600"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -1019,7 +1019,7 @@ fn volume(fake: &FakeDocker, name: &str, home_label: &str) {
         "volume",
         "create",
         "--label",
-        &format!("smithagents.home={home_label}"),
+        &format!("helmsmith.home={home_label}"),
         name,
     ]);
     assert!(made.status.success(), "could not make the volume {name}");
@@ -1045,7 +1045,7 @@ fn volumes_left(fake: &FakeDocker) -> BTreeSet<String> {
 async fn the_sweep_removes_a_closed_agent_s_volumes_and_keeps_every_other() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = FakeDocker::new(tmp.path());
-    fake.set("images", "smithagents-agent:1\n");
+    fake.set("images", "helmsmith-agent:1\n");
     let (_store, engine) = engine_over(&fake, Isolation::Container, None).await;
     let home = tmp.path().join("home");
     std::fs::create_dir(&home).unwrap();
@@ -1110,7 +1110,7 @@ async fn the_sweep_removes_a_closed_agent_s_volumes_and_keeps_every_other() {
 async fn the_sweep_removes_nothing_when_the_agents_cannot_be_read() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = FakeDocker::new(tmp.path());
-    fake.set("images", "smithagents-agent:1\n");
+    fake.set("images", "helmsmith-agent:1\n");
     let (_store, engine) = engine_over(&fake, Isolation::Container, None).await;
     let home = tmp.path().join("home");
     std::fs::create_dir(&home).unwrap();
@@ -1164,7 +1164,7 @@ async fn container_paths_wait_for_the_sweep() {
 async fn the_start_s_sweep_runs_only_when_the_engine_is_wanted() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = FakeDocker::new(tmp.path());
-    fake.set("images", "smithagents-agent:1\n");
+    fake.set("images", "helmsmith-agent:1\n");
     let home = tmp.path().join("home");
     std::fs::create_dir(&home).unwrap();
     // Nothing wants the engine: nothing runs.
@@ -1209,12 +1209,12 @@ fn ran(fake: &FakeDocker) -> bool {
 async fn a_one_shot_waits_for_the_sweep_before_it_reaches_the_engine() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = FakeDocker::new(tmp.path());
-    fake.set("images", "smithagents-agent:1\n");
+    fake.set("images", "helmsmith-agent:1\n");
     let (_store, engine) = engine_over(&fake, Isolation::Container, None).await;
     let args = one_shot_args(
         "sa-0123456789ab-status",
         &labels(),
-        "smithagents-agent:1",
+        "helmsmith-agent:1",
         &[],
         "true",
         &[],
@@ -1625,7 +1625,7 @@ async fn a_build_logs_its_end_word_and_nothing_the_engine_said() {
         "what the engine printed was logged"
     );
     assert!(
-        !text.contains("smithagents-agent"),
+        !text.contains("helmsmith-agent"),
         "the image's name was logged"
     );
     assert!(

@@ -1229,7 +1229,7 @@ mod tests {
     fn container_run() -> helmsmith_contracts::agent::ContainerRun {
         helmsmith_contracts::agent::ContainerRun {
             file: PathBuf::from("/path/to/docker"),
-            image: "smithagents-agent:1".into(),
+            image: "helmsmith-agent:1".into(),
             labels: helmsmith_contracts::isolation::container::Labels {
                 home: "0123456789abcdef".into(),
                 agent: "1a2b3c4d-5e6f-4a8b-9c0d-112233445566".parse().unwrap(),
@@ -1429,7 +1429,7 @@ mod tests {
         let text = format!("{:?}", TurnPlace::Container(container_run()));
         assert!(text.contains("1a2b3c4d") && text.contains("4096"), "{text}");
         assert!(
-            !text.contains("/path/to/docker") && !text.contains("smithagents-agent"),
+            !text.contains("/path/to/docker") && !text.contains("helmsmith-agent"),
             "{text}"
         );
     }

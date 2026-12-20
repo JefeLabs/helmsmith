@@ -999,7 +999,7 @@ fn an_action_with_the_programs_status_prints_no_path_command_or_sentence() {
                 "message": "a private sentence", "checked_at": null},
         "container_engine": {"state": "ready", "version": "27.3.1",
                 "sentence": "a private sentence", "path": "/path/to/docker",
-                "image": {"name": "smithagents-agent:1", "state": "failed",
+                "image": {"name": "helmsmith-agent:1", "state": "failed",
                           "sentence": "a private sentence"}}
     }))
     .unwrap();

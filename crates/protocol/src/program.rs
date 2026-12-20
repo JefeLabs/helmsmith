@@ -418,7 +418,7 @@ mod tests {
              "checked_at": "2026-11-29T10:00:00Z"},
      "container_engine": {"state": "ready", "version": "27.3.1", "sentence": null,
              "path": "/path/to/docker",
-             "image": {"name": "smithagents-agent:1", "state": "present", "sentence": null}},
+             "image": {"name": "helmsmith-agent:1", "state": "present", "sentence": null}},
      "sandboxes": [
       {"provider": "strands_box", "state": "ready", "version": "0.3.3", "path": "/path/to/box",
        "sentence": null, "warnings": []},
@@ -771,7 +771,7 @@ mod tests {
     #[test]
     fn the_engine_status_is_the_designs_json_and_unknown_by_default() {
         let ready = r#"{"state": "ready", "version": "27.3.1", "sentence": null, "path": "/path/to/docker",
-                      "image": {"name": "smithagents-agent:1", "state": "present", "sentence": null}}"#;
+                      "image": {"name": "helmsmith-agent:1", "state": "present", "sentence": null}}"#;
         let status: ContainerEngineStatus = serde_json::from_str(ready).unwrap();
         assert_eq!(
             (status.state, status.image.as_ref().unwrap().state),
@@ -832,7 +832,7 @@ mod tests {
     #[test]
     fn an_image_s_debug_holds_no_sentence() {
         let image = ImageStatus {
-            name: "smithagents-agent:1".into(),
+            name: "helmsmith-agent:1".into(),
             state: ImageState::Failed,
             sentence: Some("The image build failed: sa-debug-marker".into()),
         };

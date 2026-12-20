@@ -20,7 +20,8 @@ use tokio_util::sync::CancellationToken;
 use super::call::{call, call_with_input, remove_one, CallFailed, Called, Input, CALL_TIMEOUT};
 use super::check::{check_engine, EngineAnswer, BUILT_IMAGE, CHECK_TIMEOUT, OUTPUT_MAX};
 use super::container::{
-    home_label, id12_of, ps_args, rm_args, volume_ls_args, volume_rm_args, ContainerNames, InFlight,
+    home_label, id12_of, ps_args_under, rm_args, volume_ls_args_under, volume_rm_args,
+    ContainerNames, InFlight, HOME_LABEL, OLD_HOME_LABEL,
 };
 use super::guard::{ContainerGuard, REMOVE_TIMEOUT};
 use super::image::{
@@ -256,8 +257,9 @@ impl ContainerEngine {
         self.inner.in_flight.after_sweep().await;
     }
 
-    /// Removes every container labelled `smithagents.home=<home_label(home)>`
-    /// (they keep nothing), and the volumes so labelled whose `id12_of` is a
+    /// Removes every container labelled `helmsmith.home=<home_label(home)>`
+    /// or, made by a build before the rename, `smithagents.home=` the same
+    /// value (they keep nothing), and the volumes so labelled whose `id12_of` is a
     /// closed agent's and no open agent's (decision 151). A volume of the
     /// scheme whose `<id12>` is no row's is kept and counted in `kept`, never
     /// removed by the daemon; a name not of the scheme is left alone and not
@@ -284,8 +286,21 @@ impl ContainerEngine {
             let (file, snapshot) = (&file, &snapshot);
             async move { call(file, home, &args, &[], CALL_TIMEOUT, snapshot).await }
         };
-        let (containers, containers_cut) = listing(ask(ps_args(&label)).await)?;
-        let (volumes, volumes_cut) = listing(ask(volume_ls_args(&label)).await)?;
+        // A filter takes one label key: each key is listed alone.
+        let (mut containers, mut containers_cut) = (Vec::new(), false);
+        let (mut volumes, mut volumes_cut) = (Vec::new(), false);
+        for key in [HOME_LABEL, OLD_HOME_LABEL] {
+            let (names, cut) = listing(ask(ps_args_under(key, &label)).await)?;
+            containers.extend(names);
+            containers_cut |= cut;
+            let (names, cut) = listing(ask(volume_ls_args_under(key, &label)).await)?;
+            volumes.extend(names);
+            volumes_cut |= cut;
+        }
+        for names in [&mut containers, &mut volumes] {
+            names.sort();
+            names.dedup();
+        }
         let (doomed, kept) = volumes_to_remove(&volumes, agents);
         let mut swept = Swept {
             kept,

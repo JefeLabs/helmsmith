@@ -110,10 +110,10 @@ pub fn program_status<T: Clone>(programs: &Option<T>) -> Result<T, ApiError> {
 
 // -------------------------------------------------- the agent image's build
 
-/// Builds Helmsmith's agent image, always `smithagents-agent:1`, even when
+/// Builds Helmsmith's agent image, always `helmsmith-agent:1`, even when
 /// an image of the owner's is named under Isolation: that image is never
 /// built here, and while this build runs the status's image is
-/// `smithagents-agent:1`, `building`, until the check after it.
+/// `helmsmith-agent:1`, `building`, until the check after it.
 ///
 /// Answers 202 at once with the status; the build is a task of the daemon's
 /// scope, so it keeps a daemon with no app up and ends with the daemon.

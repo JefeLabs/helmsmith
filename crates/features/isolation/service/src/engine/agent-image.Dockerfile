@@ -1,4 +1,4 @@
-# The image SmithAgents builds for agents that work in a container. The
+# The image Helmsmith builds for agents that work in a container. The
 # daemon sends this text on the standard input of `docker build -t`, with
 # the image's name (BUILT_IMAGE) and no context. A change to it raises the
 # number in that name and the hash its test pins.

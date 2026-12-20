@@ -1211,7 +1211,7 @@ mod tests {
     #[test]
     fn an_image_is_a_name_like_name_tag() {
         for good in [
-            "smithagents-agent:1",
+            "helmsmith-agent:1",
             "example/agent:2",
             "registry.example:5000/team/agent@sha256:0123abcd",
             "a_b.c-d",

@@ -125,11 +125,13 @@ Other lines the group can show: `Docker has not been checked yet. Press Check.` 
 
 ## The image
 
-A container runs from an image on the runtime. **Build image** builds `smithagents-agent:1` on the runtime, after you confirm ("Build the agent image? It downloads about a gigabyte and takes a few minutes. Nothing is installed on this computer."):
+The image was called `smithagents-agent:1` before the product was renamed. That image is left where it is and is not used: build `helmsmith-agent:1` once, then remove the old one by hand with `docker image rm smithagents-agent:1` if you want the space back.
+
+A container runs from an image on the runtime. **Build image** builds `helmsmith-agent:1` on the runtime, after you confirm ("Build the agent image? It downloads about a gigabyte and takes a few minutes. Nothing is installed on this computer."):
 
 - The daemon sends a Dockerfile to Docker: a Debian slim base pinned by its digest, `git`, `curl` and `ca-certificates`, a fixed release of mise checked against its SHA-256, and Claude Code installed through mise's own package.
 - It takes a few minutes and about a gigabyte. Nothing is installed on this computer: the image lives in Docker.
-- The row says `Building smithagents-agent:1…` while it runs, with no button, and `smithagents-agent:1 is built.` after. A build runs at most 30 minutes, and one at a time. A daemon with no app connected keeps running while it builds.
+- The row says `Building helmsmith-agent:1…` while it runs, with no button, and `helmsmith-agent:1 is built.` after. A build runs at most 30 minutes, and one at a time. A daemon with no app connected keeps running while it builds.
 - The daemon never pulls an image and never builds one by itself: it builds when you press **Build image**, and only while Docker is wanted.
 - A failed build shows the last line Docker printed, as `The image build failed: …` (`The image build failed, and Docker said nothing about why.` when it printed none; `The image build did not end within 30 minutes.` when it ran out of time), and the row offers **Build image** again. It is not tried again until you press it.
 
@@ -167,13 +169,13 @@ Each container gets at most the memory and the CPUs under Isolation (4096 MB and
 
 ## Volumes
 
-Each container agent has two Docker volumes: `sa-<id12>-work` (at `/work`) and `sa-<id12>-home` (at `/home/agent`), labelled `smithagents.home` and `smithagents.agent`. `<id12>` is the first 12 hex digits of the agent's id, without dashes. The daemon removes an agent's two when the agent closes. A volume of no agent the daemon knows is kept: the daemon never removes it.
+Each container agent has two Docker volumes: `sa-<id12>-work` (at `/work`) and `sa-<id12>-home` (at `/home/agent`), labelled `helmsmith.home` and `helmsmith.agent`. Volumes and containers made before the product was renamed carry `smithagents.home` and `smithagents.agent` instead; the daemon reads both, so an older agent's volumes are still found and swept. `<id12>` is the first 12 hex digits of the agent's id, without dashes. The daemon removes an agent's two when the agent closes. A volume of no agent the daemon knows is kept: the daemon never removes it.
 
 To find them by hand:
 
 ```sh
-docker volume ls --filter label=smithagents.agent \
-  --format '{{.Name}} {{.Label "smithagents.agent"}} {{.Label "smithagents.home"}}'
+docker volume ls --filter label=helmsmith.agent \
+  --format '{{.Name}} {{.Label "helmsmith.agent"}} {{.Label "helmsmith.home"}}'
 ```
 
 This lists each volume with its agent's id and its home's label. The agents a runtime knows are the `id` column of the `agents` table in its home's `smithagents.db`:
@@ -186,7 +188,7 @@ Run it on a copy of the database, or with the daemon stopped. A volume whose age
 
 ```sh
 printf %s "$(realpath /path/to/home)" | shasum -a 256 | cut -c1-16
-docker volume ls --filter label=smithagents.home=<those 16 digits>
+docker volume ls --filter label=helmsmith.home=<those 16 digits>
 ```
 
 To remove an agent's two:
@@ -216,11 +218,11 @@ A sandbox adds to a folder or worktree agent's isolation a limit on what its pro
 No automated test runs Docker, an agent program or the network. After a build, with `SMITHAGENTS_HOME` set to a scratch directory (`/path/to/scratch`) and Docker installed, check:
 
 1. Settings, Isolation: choose Container, press Check: `Docker <version> is ready.`, with Docker Desktop's `docker` found through `/usr/local/bin` or `~/.docker/bin` and no setting. Quit Docker and press Check: `Docker is installed but not running. Start it, then press Check.`
-2. Press Build image and confirm: `Building smithagents-agent:1…`, then `smithagents-agent:1 is built.` Then `docker run --rm smithagents-agent:1 claude --version` and `docker run --rm smithagents-agent:1 git --version` print their versions, and `docker run --rm --user 1000:1000 smithagents-agent:1 sh -c 'id -u; stat -c %u /work /home/agent'` prints `1000` three times. Once on an Apple silicon Mac and once on an x86-64 machine.
+2. Press Build image and confirm: `Building helmsmith-agent:1…`, then `helmsmith-agent:1 is built.` Then `docker run --rm helmsmith-agent:1 claude --version` and `docker run --rm helmsmith-agent:1 git --version` print their versions, and `docker run --rm --user 1000:1000 helmsmith-agent:1 sh -c 'id -u; stat -c %u /work /home/agent'` prints `1000` three times. Once on an Apple silicon Mac and once on an x86-64 machine.
 3. With `CLAUDE_CODE_OAUTH_TOKEN` in `[agent_env]`, New agent's menu, `<repository>` (Container is the default since check 1), one small message: the reply streams in; a second message continues the same conversation.
 4. With a scratch repository of your own on github.com and a `[container_git]` token that may push to it: make a commit through the agent, press Deliver changes: `Delivered <7 hex> to origin as agent/<name>-<8 hex>.`; Open compare page opens the compare page; the remote has that branch and nothing else changed. Then, with GitHub's plugin signed in and listing that repository, Open pull request… beside Deliver changes opens the form, whose first line ends `It opens from what was last delivered, <7 hex>, not from commits made since.`; Review plan… shows the request, and Approve opens the pull request. Once more with no `[container_git]` and GitHub's plugin signed in: the agent is made, delivers with that sign-in, and its pull request opens.
-5. Quit the daemon during a turn: at its next start, `docker ps -a --filter label=smithagents.agent` lists nothing. Do the same by stopping a turn from the app.
+5. Quit the daemon during a turn: at its next start, `docker ps -a --filter label=helmsmith.agent` lists nothing. Do the same by stopping a turn from the app.
 6. Give containers 512 MB and ask for a task that needs more: the turn ends with `The agent's container was stopped: it ran out of memory or was removed. Its work and its conversation are kept.`
 7. Remove an idle container agent's `sa-<id12>-work` by hand and send it a message: `The work of this agent's container is gone: its volume was removed outside Helmsmith. Close the agent.`
-8. Close a container agent with a commit that was not delivered: the second question appears; Cancel keeps the agent; Close and discard closes it and `docker volume ls --filter label=smithagents.agent` no longer lists its two volumes.
+8. Close a container agent with a commit that was not delivered: the second question appears; Cancel keeps the agent; Close and discard closes it and `docker volume ls --filter label=helmsmith.agent` no longer lists its two volumes.
 9. Make a Workspace whose runtime is this computer with Agent isolation Container: once it connects, Settings, Isolation shows Container, and app-workspaces.json no longer holds the key.

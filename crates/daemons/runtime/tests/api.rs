@@ -3125,8 +3125,8 @@ async fn with_a_container_default_a_check_reads_the_engine_and_the_image() {
         json!({
             "state": "ready", "version": "27.3.1", "sentence": null,
             "path": fake.file().display().to_string(),
-            "image": { "name": "smithagents-agent:1", "state": "missing",
-                       "sentence": "The image smithagents-agent:1 is not on this runtime. Build one in Settings, or name an image that holds git and the agent program." },
+            "image": { "name": "helmsmith-agent:1", "state": "missing",
+                       "sentence": "The image helmsmith-agent:1 is not on this runtime. Build one in Settings, or name an image that holds git and the agent program." },
         })
     );
     assert_eq!(

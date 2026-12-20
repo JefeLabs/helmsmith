@@ -458,6 +458,33 @@ fn top_level_imports(path: &std::path::Path) -> Result<Vec<String>, Box<dyn std:
     Ok(names)
 }
 
+/// The host binds the contract's frozen package name, and the plugins built
+/// here import by it: a plugin built before the product was renamed still
+/// instantiates.
+#[test]
+fn the_host_binds_the_contract_s_frozen_package_name() -> Result<(), Box<dyn std::error::Error>> {
+    let host = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/wasm.rs"));
+    for name in [
+        "\"smithagents:plugin/types\": super::bindings::smithagents::plugin::types",
+        "\"smithagents:plugin/host\": super::bindings::smithagents::plugin::host",
+    ] {
+        assert!(host.contains(name), "the host names {name}");
+    }
+    assert!(!host.contains("helmsmith:plugin"));
+    for id in ["github", "fixture-wasm"] {
+        let imports = top_level_imports(&component(id))?;
+        assert!(
+            imports.iter().any(|n| n.starts_with("smithagents:plugin/")),
+            "{id}: {imports:?}"
+        );
+        assert!(
+            !imports.iter().any(|n| n.starts_with("helmsmith:")),
+            "{id}: {imports:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A component built with the SDK's `export_wasm_plugin!` imports `host-v3`
 /// and never the first `host` interface.
 #[test]

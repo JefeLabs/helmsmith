@@ -1198,7 +1198,7 @@ fn engine(state: EngineState, sentence: Option<&str>, image: Option<ImageState>)
     status.container_engine.version = (state == EngineState::Ready).then(|| "27.3.1".to_owned());
     status.container_engine.sentence = sentence.map(Into::into);
     status.container_engine.image = image.map(|state| ImageStatus {
-        name: "smithagents-agent:1".into(),
+        name: "helmsmith-agent:1".into(),
         state,
         sentence: None,
     });
@@ -1406,7 +1406,7 @@ fn check_asks_the_daemon_and_its_error_shows_under_the_line(cx: &mut TestAppCont
     );
     assert_eq!(
         label_of(cx, window, IMAGE_ROW_ID).as_deref(),
-        Some("smithagents-agent:1 is built.")
+        Some("helmsmith-agent:1 is built.")
     );
     assert!(!is_shown(cx, window, BUILD_IMAGE_ID));
     assert!(
@@ -1458,7 +1458,7 @@ fn build_image_asks_first_and_cancel_builds_nothing(cx: &mut TestAppContext) {
     let window = opened.window;
     assert_eq!(
         label_of(cx, window, IMAGE_ROW_ID).as_deref(),
-        Some("smithagents-agent:1 is not built yet.")
+        Some("helmsmith-agent:1 is not built yet.")
     );
     click(cx, window, BUILD_IMAGE_ID);
     with_window(cx, window, |window, cx| {
@@ -1497,7 +1497,7 @@ fn build_image_asks_first_and_cancel_builds_nothing(cx: &mut TestAppContext) {
     );
     assert_eq!(
         label_of(cx, window, IMAGE_ROW_ID).as_deref(),
-        Some("Building smithagents-agent:1…")
+        Some("Building helmsmith-agent:1…")
     );
     assert!(!is_shown(cx, window, BUILD_IMAGE_ID));
 }
@@ -1552,7 +1552,7 @@ fn a_stale_ready_engine_is_hidden_after_worktree_is_chosen_and_back_with_contain
     assert!(is_shown(cx, window, ENGINE_CHECK_ID));
     assert_eq!(
         label_of(cx, window, IMAGE_ROW_ID).as_deref(),
-        Some("smithagents-agent:1 is not built yet.")
+        Some("helmsmith-agent:1 is not built yet.")
     );
     assert!(is_shown(cx, window, BUILD_IMAGE_ID));
 }

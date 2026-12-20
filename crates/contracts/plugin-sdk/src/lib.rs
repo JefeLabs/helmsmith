@@ -34,3 +34,19 @@ pub use {chrono, serde_json};
 pub const CONTRACT_VERSION: u32 = 3;
 /// The oldest contract version this build still loads.
 pub const MIN_CONTRACT_VERSION: u32 = 1;
+
+#[cfg(test)]
+mod frozen_name {
+    /// Every compiled plugin imports and exports by the contract's package
+    /// name, so the name stays as it was when the product was renamed: a
+    /// plugin built before still instantiates.
+    #[test]
+    fn the_plugin_contract_keeps_its_frozen_package_name() {
+        let wit = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/wit/plugin.wit"));
+        let first = wit
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty() && !line.starts_with("//"));
+        assert_eq!(first, Some("package smithagents:plugin@1.0.0;"));
+    }
+}

@@ -7017,7 +7017,7 @@ async fn a_daemon_given_docker_bin_checks_the_engine_with_its_own_variables_only
     );
     assert_eq!(
         engine.image.map(|i| (i.name, i.state)),
-        Some(("smithagents-agent:1".to_owned(), ImageState::Missing))
+        Some(("helmsmith-agent:1".to_owned(), ImageState::Missing))
     );
     let calls = fake.calls();
     assert_eq!(calls.len(), 2);
@@ -7067,7 +7067,7 @@ async fn a_daemon_given_docker_bin_checks_the_engine_with_its_own_variables_only
             .any(|l| l.contains("container engine checked") && l.contains("state=ready")),
         "{log}"
     );
-    for kept_out in ["LEAK-", file.as_str(), "27.3.1", "smithagents-agent"] {
+    for kept_out in ["LEAK-", file.as_str(), "27.3.1", "helmsmith-agent"] {
         assert!(
             !log.contains(kept_out),
             "the daemon's log holds {kept_out}: {log}"
@@ -7105,7 +7105,7 @@ struct ContainerSetup {
 fn container_setup(tmp: &Path, claude_env: &[(&str, &str)]) -> ContainerSetup {
     use helmsmith_test_support::{chmod, git};
     let fake = helmsmith_test_support::FakeDocker::new(&tmp.join("engine"));
-    fake.set("images", "smithagents-agent:1\n");
+    fake.set("images", "helmsmith-agent:1\n");
     let remote = tmp.join("remote.git");
     let alpha = tmp.join("alpha");
     for folder in [&remote, &alpha] {
@@ -7866,7 +7866,7 @@ async fn a_container_agent_s_secrets_are_in_no_argument_log_or_answer() {
         base.as_str(),
         &format!("{base}-work"),
         &format!("{base}-home"),
-        "smithagents-agent",
+        "helmsmith-agent",
     ] {
         assert!(!log.contains(text), "the log holds {text}");
     }
@@ -8018,7 +8018,7 @@ async fn a_build_keeps_the_daemon_up_and_its_stop_ends_it() {
         "the stop did not end the build as cancelled: {log}"
     );
     assert!(
-        !log.contains("smithagents-agent"),
+        !log.contains("helmsmith-agent"),
         "the image's name was logged"
     );
 }

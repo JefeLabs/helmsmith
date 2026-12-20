@@ -145,7 +145,7 @@ fn the_group_hides_a_stale_ready_engine_and_its_image_row() {
         Some("27.3.1"),
         None,
         Some(ImageStatus {
-            name: "smithagents-agent:1".into(),
+            name: "helmsmith-agent:1".into(),
             state: ImageState::Missing,
             sentence: None,
         }),
@@ -241,7 +241,7 @@ fn the_built_image_s_row_in_each_state() {
                 Some("27.3.1"),
                 None,
                 Some(ImageStatus {
-                    name: "smithagents-agent:1".into(),
+                    name: "helmsmith-agent:1".into(),
                     state,
                     sentence: sentence.map(Into::into),
                 }),
@@ -253,24 +253,24 @@ fn the_built_image_s_row_in_each_state() {
     assert_eq!(
         row(ImageState::Present, None),
         Some(ImageRowVm {
-            text: "smithagents-agent:1 is built.".into(),
+            text: "helmsmith-agent:1 is built.".into(),
             build: false
         })
     );
     assert_eq!(
         row(
             ImageState::Missing,
-            Some("The image smithagents-agent:1 is not on this runtime. Build one in Settings, or name an image that holds git and the agent program.")
+            Some("The image helmsmith-agent:1 is not on this runtime. Build one in Settings, or name an image that holds git and the agent program.")
         ),
         Some(ImageRowVm {
-            text: "smithagents-agent:1 is not built yet.".into(),
+            text: "helmsmith-agent:1 is not built yet.".into(),
             build: true
         })
     );
     assert_eq!(
         row(ImageState::Building, None),
         Some(ImageRowVm {
-            text: "Building smithagents-agent:1…".into(),
+            text: "Building helmsmith-agent:1…".into(),
             build: false
         })
     );
@@ -293,7 +293,7 @@ fn a_failed_build_with_no_sentence_says_docker_said_nothing() {
         Some("27.3.1"),
         None,
         Some(ImageStatus {
-            name: "smithagents-agent:1".into(),
+            name: "helmsmith-agent:1".into(),
             state: ImageState::Failed,
             sentence: None,
         }),

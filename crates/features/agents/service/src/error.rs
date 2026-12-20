@@ -449,8 +449,7 @@ mod tests {
         use helmsmith_isolation_service::routes::container_image::IsolationError;
         use helmsmith_protocol::agent::ContainerCode;
 
-        let refused =
-            |code| ContainerRefusal::new(code, "names /path/to/a and smithagents-agent:1");
+        let refused = |code| ContainerRefusal::new(code, "names /path/to/a and helmsmith-agent:1");
         let pairs = std::iter::once((IsolationError::AgentNotFound, ServiceError::AgentNotFound))
             .chain(ContainerCode::ALL.into_iter().map(|code| {
                 (
@@ -476,22 +475,22 @@ mod tests {
     /// every container code with, in `ContainerCode::ALL`'s order.
     const ISOLATION_ANSWERS: [&str; 17] = [
         "404 agent_not_found | agent not found",
-        "409 container_unavailable | names /path/to/a and smithagents-agent:1",
-        "409 container_image_missing | names /path/to/a and smithagents-agent:1",
-        "409 container_from_branch | names /path/to/a and smithagents-agent:1",
-        "409 container_program_unsupported | names /path/to/a and smithagents-agent:1",
-        "409 container_sign_in_needs_token | names /path/to/a and smithagents-agent:1",
-        "409 container_env_collision | names /path/to/a and smithagents-agent:1",
-        "409 container_work_missing | names /path/to/a and smithagents-agent:1",
-        "502 container_clone_failed | names /path/to/a and smithagents-agent:1 | logged: refused: container_clone_failed",
-        "409 needs_remote | names /path/to/a and smithagents-agent:1",
-        "409 remote_not_https | names /path/to/a and smithagents-agent:1",
-        "409 undelivered_work | names /path/to/a and smithagents-agent:1",
-        "409 needs_container | names /path/to/a and smithagents-agent:1",
-        "409 nothing_to_deliver | names /path/to/a and smithagents-agent:1",
-        "409 delivery_credential_missing | names /path/to/a and smithagents-agent:1",
-        "502 delivery_failed | names /path/to/a and smithagents-agent:1 | logged: refused: delivery_failed",
-        "409 image_building | names /path/to/a and smithagents-agent:1",
+        "409 container_unavailable | names /path/to/a and helmsmith-agent:1",
+        "409 container_image_missing | names /path/to/a and helmsmith-agent:1",
+        "409 container_from_branch | names /path/to/a and helmsmith-agent:1",
+        "409 container_program_unsupported | names /path/to/a and helmsmith-agent:1",
+        "409 container_sign_in_needs_token | names /path/to/a and helmsmith-agent:1",
+        "409 container_env_collision | names /path/to/a and helmsmith-agent:1",
+        "409 container_work_missing | names /path/to/a and helmsmith-agent:1",
+        "502 container_clone_failed | names /path/to/a and helmsmith-agent:1 | logged: refused: container_clone_failed",
+        "409 needs_remote | names /path/to/a and helmsmith-agent:1",
+        "409 remote_not_https | names /path/to/a and helmsmith-agent:1",
+        "409 undelivered_work | names /path/to/a and helmsmith-agent:1",
+        "409 needs_container | names /path/to/a and helmsmith-agent:1",
+        "409 nothing_to_deliver | names /path/to/a and helmsmith-agent:1",
+        "409 delivery_credential_missing | names /path/to/a and helmsmith-agent:1",
+        "502 delivery_failed | names /path/to/a and helmsmith-agent:1 | logged: refused: delivery_failed",
+        "409 image_building | names /path/to/a and helmsmith-agent:1",
     ];
 
     /// One repository error of every kind: each fixed one, every git error,

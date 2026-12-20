@@ -105,16 +105,16 @@ fn image_inspect_finds_only_the_images_listed() {
                 "inspect",
                 "--format",
                 "{{.Id}}",
-                "smithagents-agent:1",
+                "helmsmith-agent:1",
             ],
         )
     };
     assert_eq!(inspect(&fake).status.code(), Some(1));
-    fake.set("images", "example/agent:2\nsmithagents-agent:1\n");
+    fake.set("images", "example/agent:2\nhelmsmith-agent:1\n");
     let out = inspect(&fake);
     assert_eq!(out.status.code(), Some(0));
     assert!(text(&out.stdout).starts_with("sha256:"));
-    fake.set("images", "smithagents-agent:10\n");
+    fake.set("images", "helmsmith-agent:10\n");
     assert_eq!(
         inspect(&fake).status.code(),
         Some(1),
@@ -144,7 +144,7 @@ fn an_argument_may_hold_a_newline_and_the_call_stays_one_line() {
             "run",
             "--rm",
             "-i",
-            "smithagents-agent:1",
+            "helmsmith-agent:1",
             "sh",
             "-c",
             "echo one\necho two",
@@ -307,7 +307,7 @@ fn a_hang_records_its_shell_and_its_sleeping_child_and_waits() {
 
 fn with_image(root: &Path) -> FakeDocker {
     let fake = FakeDocker::new(root);
-    fake.set("images", "smithagents-agent:1\n");
+    fake.set("images", "helmsmith-agent:1\n");
     fake
 }
 
@@ -323,22 +323,22 @@ fn every_subcommand_fails_while_not_running() {
             "inspect",
             "--format",
             "{{.Id}}",
-            "smithagents-agent:1",
+            "helmsmith-agent:1",
         ],
         &["volume", "create", "sa-1-work"],
         &["volume", "ls", "-q"],
         &["volume", "inspect", "sa-1-work"],
         &["ps", "-aq"],
         &["rm", "-f", "sa-1"],
-        &["build", "-t", "smithagents-agent:1", "-"],
-        &["run", "--rm", "-i", "smithagents-agent:1", "true"],
+        &["build", "-t", "helmsmith-agent:1", "-"],
+        &["run", "--rm", "-i", "helmsmith-agent:1", "true"],
         &[
             "run",
             "--rm",
             "-i",
             "--name",
             "sa-1",
-            "smithagents-agent:1",
+            "helmsmith-agent:1",
             "true",
         ],
     ];
@@ -367,7 +367,7 @@ fn volumes_are_folders_made_listed_and_removed() {
             "volume",
             "create",
             "--label",
-            "smithagents.home=h1",
+            "helmsmith.home=h1",
             "sa-1-work",
         ],
     );
@@ -378,7 +378,7 @@ fn volumes_are_folders_made_listed_and_removed() {
     assert!(fake.dir().join("volumes/sa-1-work").is_dir());
     assert_eq!(
         read(&fake.dir().join("volumes/sa-1-work.labels")),
-        "smithagents.home=h1\n"
+        "helmsmith.home=h1\n"
     );
     let inspect = docker(&fake, &["volume", "inspect", "sa-1-work", "sa-2-work"]);
     assert_eq!(
@@ -388,13 +388,7 @@ fn volumes_are_folders_made_listed_and_removed() {
     let missing = docker(&fake, &["volume", "inspect", "sa-1-work", "sa-9-work"]);
     assert_eq!(missing.status.code(), Some(1));
     assert!(text(&missing.stderr).contains("Error: No such volume: sa-9-work"));
-    let by_label = [
-        "volume",
-        "ls",
-        "-q",
-        "--filter",
-        "label=smithagents.home=h1",
-    ];
+    let by_label = ["volume", "ls", "-q", "--filter", "label=helmsmith.home=h1"];
     assert_eq!(text(&docker(&fake, &by_label).stdout), "sa-1-work\n");
     assert_eq!(
         text(&docker(&fake, &["volume", "ls", "-q"]).stdout),
@@ -436,7 +430,7 @@ fn run_runs_its_command_in_the_work_volume_with_only_the_handed_variables() {
             "HOME=/home/agent",
             "-e",
             "SA_HANDED",
-            "smithagents-agent:1",
+            "helmsmith-agent:1",
             "sh",
             "-c",
             script,
@@ -480,7 +474,7 @@ fn run_with(fake: &FakeDocker, extra: &[&str]) -> Option<i32> {
 fn run_refuses_a_value_on_the_command_line_a_name_it_was_not_given_and_what_it_does_not_know() {
     let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
     let fake = with_image(tmp.path());
-    let image = "smithagents-agent:1";
+    let image = "helmsmith-agent:1";
     assert_eq!(
         run_with(&fake, &["-e", "TOKEN=LEAK-5ecret", image, "true"]),
         Some(97)
@@ -534,7 +528,7 @@ fn run_reads_no_name_that_is_not_a_name() {
         "a-b".to_owned(),
         String::new(),
     ] {
-        let status = run_with(&fake, &["-e", &bad, "smithagents-agent:1", "true"]);
+        let status = run_with(&fake, &["-e", &bad, "helmsmith-agent:1", "true"]);
         assert_eq!(status, Some(97), "{bad:?}");
     }
     assert!(
@@ -553,20 +547,13 @@ fn run_exits_as_the_exit_file_says_and_runs_nothing() {
         fake.set("exit", &code.to_string());
         let out = docker(
             &fake,
-            &[
-                "run",
-                "--rm",
-                "-i",
-                "smithagents-agent:1",
-                "touch",
-                &mark_arg,
-            ],
+            &["run", "--rm", "-i", "helmsmith-agent:1", "touch", &mark_arg],
         );
         assert_eq!(out.status.code(), Some(code));
     }
     assert!(!mark.exists());
     fake.set("exit", "");
-    let out = docker(&fake, &["run", "--rm", "-i", "smithagents-agent:1", "true"]);
+    let out = docker(&fake, &["run", "--rm", "-i", "helmsmith-agent:1", "true"]);
     assert!(out.status.success());
 }
 
@@ -586,15 +573,7 @@ fn what_run_runs_finds_no_docker_or_agent_program_of_the_machine() {
     let path = format!("{}:/usr/bin:/bin", canaries.display());
     let script = "docker; echo \"docker $?\"; claude; echo \"claude $?\"; gh; echo \"gh $?\"";
     let out = Command::new(fake.file())
-        .args([
-            "run",
-            "--rm",
-            "-i",
-            "smithagents-agent:1",
-            "sh",
-            "-c",
-            script,
-        ])
+        .args(["run", "--rm", "-i", "helmsmith-agent:1", "sh", "-c", script])
         .env("PATH", path)
         .stdin(Stdio::null())
         .output()
@@ -637,7 +616,7 @@ fn run_clones_and_pushes_the_mapped_remote_through_the_file_system() {
         "/work",
         "-e",
         "HOME=/home/agent",
-        "smithagents-agent:1",
+        "helmsmith-agent:1",
     ];
     let url = "https://example.test/octo/alpha.git";
     let clone = [
@@ -687,7 +666,7 @@ fn a_fetch_of_a_url_not_in_remotes_fails_at_once_before_any_lookup() {
                 "-i",
                 "--pull",
                 "never",
-                "smithagents-agent:1",
+                "helmsmith-agent:1",
                 "git",
                 "ls-remote",
                 url,
@@ -706,7 +685,7 @@ fn a_fetch_of_a_url_not_in_remotes_fails_at_once_before_any_lookup() {
             "-i",
             "--pull",
             "never",
-            "smithagents-agent:1",
+            "helmsmith-agent:1",
             "sh",
             "-c",
             "GIT_ALLOW_PROTOCOL=https git ls-remote https://example.invalid/octo/beta.git",
@@ -731,12 +710,12 @@ fn start_named(reaper: &mut Reaper, fake: &FakeDocker, name: &str, command: &[&s
         "--name",
         name,
         "--label",
-        "smithagents.home=h1",
+        "helmsmith.home=h1",
         "-v",
         "w:/work",
         "-w",
         "/work",
-        "smithagents-agent:1",
+        "helmsmith-agent:1",
     ];
     args.extend_from_slice(command);
     let run = reaper.start(
@@ -759,7 +738,7 @@ fn rm_f_stops_a_running_container_and_its_run_ends_137() {
     // `sleep 30` itself, not under `sh -c`: the container's own command.
     let run = start_named(&mut reaper, &fake, "sa-1", &["sleep", "30"]);
     let by_label = |home: &str| {
-        let filter = format!("label=smithagents.home={home}");
+        let filter = format!("label=helmsmith.home={home}");
         text(&docker(&fake, &["ps", "-aq", "--filter", &filter]).stdout)
     };
     assert_eq!(by_label("h1"), "sa-1\n");
@@ -822,7 +801,7 @@ fn a_named_run_s_command_reads_the_standard_input_it_was_sent() {
                 "w:/work",
                 "-w",
                 "/work",
-                "smithagents-agent:1",
+                "helmsmith-agent:1",
                 "sh",
                 "-c",
                 script,
@@ -855,7 +834,7 @@ fn the_stubs_a_run_gets_are_guarded_stand_ins() {
     let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
     let fake = with_image(tmp.path());
     assert!(
-        docker(&fake, &["run", "--rm", "-i", "smithagents-agent:1", "true"])
+        docker(&fake, &["run", "--rm", "-i", "helmsmith-agent:1", "true"])
             .status
             .success()
     );
@@ -900,7 +879,7 @@ fn a_volume_a_stopped_container_mounts_is_not_removed() {
             "sa-1",
             "-v",
             "w:/work",
-            "smithagents-agent:1",
+            "helmsmith-agent:1",
             "true",
         ],
     );
@@ -923,7 +902,7 @@ fn a_volume_is_removed_once_its_container_is() {
             "sa-1",
             "-v",
             "w:/work",
-            "smithagents-agent:1",
+            "helmsmith-agent:1",
             "true",
         ],
     );
@@ -983,9 +962,9 @@ fn build_reads_the_dockerfile_and_adds_the_image_unless_told_to_fail() {
             .args([
                 "build",
                 "-t",
-                "smithagents-agent:1",
+                "helmsmith-agent:1",
                 "--label",
-                "smithagents.image=1",
+                "helmsmith.image=1",
                 "-",
             ])
             .stdin(Stdio::piped())
@@ -1010,18 +989,18 @@ fn build_reads_the_dockerfile_and_adds_the_image_unless_told_to_fail() {
     assert_eq!(failed.status.code(), Some(1));
     assert!(text(&failed.stderr).contains("the build failed"));
     let images = std::fs::read_to_string(fake.dir().join("images")).unwrap_or_default();
-    assert!(!images.contains("smithagents-agent:1"));
+    assert!(!images.contains("helmsmith-agent:1"));
     fake.set("build", "0");
     let built = build(&fake);
     assert!(built.status.success());
-    assert!(text(&built.stdout).contains("naming to smithagents-agent:1 done"));
+    assert!(text(&built.stdout).contains("naming to helmsmith-agent:1 done"));
     assert_eq!(read(&fake.dir().join("build.dockerfile")), "FROM example\n");
     let inspect = [
         "image",
         "inspect",
         "--format",
         "{{.Id}}",
-        "smithagents-agent:1",
+        "helmsmith-agent:1",
     ];
     assert!(docker(&fake, &inspect).status.success());
 }
@@ -1059,7 +1038,7 @@ fn the_end_of_a_container_s_command_ends_what_it_left_running() {
                 "w:/work",
                 "-w",
                 "/work",
-                "smithagents-agent:1",
+                "helmsmith-agent:1",
                 "sh",
                 "-c",
                 script,
@@ -1093,7 +1072,7 @@ fn a_finished_run_keeps_no_pid_and_rm_still_removes_its_folder() {
     let fake = with_image(tmp.path());
     let out = docker(
         &fake,
-        &["run", "-i", "--name", "sa-1", "smithagents-agent:1", "true"],
+        &["run", "-i", "--name", "sa-1", "helmsmith-agent:1", "true"],
     );
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert!(fake.dir().join("containers/sa-1").is_dir());

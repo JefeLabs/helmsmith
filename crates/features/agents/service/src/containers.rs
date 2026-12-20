@@ -26,9 +26,9 @@ use helmsmith_isolation_service::engine::check::{
     image_missing, BUILT_IMAGE, NOT_INSTALLED, NOT_RUNNING,
 };
 use helmsmith_isolation_service::engine::container::{
-    home_label, one_shot_args, read_status, setup_params, volume_create_args, volume_ls_agent_args,
-    volume_rm_args, ContainerNames, Identity, Labels, Limits, Status, DEFAULT_GIT_HOST,
-    PUSH_SCRIPT, SETUP_SCRIPT, STATUS_SCRIPT,
+    home_label, one_shot_args, read_status, setup_params, volume_create_args,
+    volume_ls_agent_args_under, volume_rm_args, ContainerNames, Identity, Labels, Limits, Status,
+    AGENT_LABEL, DEFAULT_GIT_HOST, OLD_AGENT_LABEL, PUSH_SCRIPT, SETUP_SCRIPT, STATUS_SCRIPT,
 };
 use helmsmith_isolation_service::engine::{ContainerEngine, ReadyEngine};
 use helmsmith_isolation_service::sandbox::CREDENTIAL_HELPER;
@@ -127,9 +127,10 @@ pub(super) struct Volumes {
     pub home: bool,
 }
 
-/// `volume_ls_agent_args(agent)` in `cwd`, at most [`CALL_TIMEOUT`]: the one
-/// positive answer of which volumes exist (a volume is gone only when this
-/// exits 0 without its name). A run that cannot start, exits non-zero or
+/// `volume_ls_agent_args_under(key, agent)` in `cwd` for each label key, the
+/// new and the old, at most [`CALL_TIMEOUT`] each: the one positive answer of
+/// which volumes exist (a volume is gone only when both exit 0 without its
+/// name). A run that cannot start, exits non-zero or
 /// times out is `container_unavailable` with the engine-not-running sentence.
 ///
 /// # Errors
@@ -141,18 +142,25 @@ pub(super) async fn agent_volumes(
     agent: AgentId,
 ) -> Result<Volumes, ServiceError> {
     let snapshot: Vec<_> = std::env::vars_os().collect();
-    let args = volume_ls_agent_args(agent);
-    match call(file, cwd, &args, &[], CALL_TIMEOUT, &snapshot).await {
-        Ok(called) if called.status == Some(0) => {
-            let names = ContainerNames::of(agent);
-            let listed: Vec<&str> = called.stdout.lines().map(str::trim).collect();
-            Ok(Volumes {
-                work: listed.contains(&names.work.as_str()),
-                home: listed.contains(&names.home.as_str()),
-            })
+    let names = ContainerNames::of(agent);
+    let mut found = Volumes {
+        work: false,
+        home: false,
+    };
+    // An agent made before the rename has its volumes under the old key; a
+    // filter takes one key, so each is listed alone.
+    for key in [AGENT_LABEL, OLD_AGENT_LABEL] {
+        let args = volume_ls_agent_args_under(key, agent);
+        match call(file, cwd, &args, &[], CALL_TIMEOUT, &snapshot).await {
+            Ok(called) if called.status == Some(0) => {
+                let listed: Vec<&str> = called.stdout.lines().map(str::trim).collect();
+                found.work |= listed.contains(&names.work.as_str());
+                found.home |= listed.contains(&names.home.as_str());
+            }
+            _ => return Err(unavailable(NOT_RUNNING)),
         }
-        _ => Err(unavailable(NOT_RUNNING)),
     }
+    Ok(found)
 }
 
 /// The authority of `url` (what follows `://`, up to the path, a query or a

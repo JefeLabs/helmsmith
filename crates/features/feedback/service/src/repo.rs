@@ -51,7 +51,10 @@ const WORKTREE_DIR: &str = "wt";
 const FILE_MODE: u32 = 0o644;
 /// The start of the lock reason of this tool's worktrees; the process id
 /// follows.
-const LOCK_REASON: &str = "smithagents feedback pid";
+const LOCK_REASON: &str = "helmsmith feedback pid";
+/// [`LOCK_REASON`] before the product was renamed: a worktree a crashed run
+/// of an older build left in the repository's `.git` still reads as one.
+const OLD_LOCK_REASON: &str = "smithagents feedback pid";
 
 /// Where a submission's files go.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -365,6 +368,7 @@ fn lock_reason() -> String {
 fn locked_by_another_run(reason: &str) -> bool {
     reason
         .strip_prefix(LOCK_REASON)
+        .or_else(|| reason.strip_prefix(OLD_LOCK_REASON))
         .and_then(|pid| pid.trim().parse::<u32>().ok())
         .is_some_and(|pid| pid != std::process::id())
 }
@@ -1103,6 +1107,22 @@ mod tests {
         std::fs::write(&path, "fedcba9876543210fedcba9876543210fedcba98\n").unwrap();
         lock(false).release();
         assert!(path.exists());
+    }
+
+    #[test]
+    fn a_feedback_lock_an_old_build_left_is_recognised() {
+        assert!(lock_reason().starts_with("helmsmith feedback pid "));
+        // Pid 4242 is not this process: a run of an old build that crashed.
+        assert!(locked_by_another_run("smithagents feedback pid 4242"));
+        assert!(locked_by_another_run("helmsmith feedback pid 4242"));
+        // This process's own pid under either name is never a crashed run.
+        let own = std::process::id();
+        assert!(!locked_by_another_run(&format!(
+            "smithagents feedback pid {own}"
+        )));
+        assert!(!locked_by_another_run(&format!(
+            "helmsmith feedback pid {own}"
+        )));
     }
 
     #[test]

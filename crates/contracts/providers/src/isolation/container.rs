@@ -34,9 +34,14 @@ pub const CONTAINER_USER: &str = "1000:1000";
 /// The most processes a turn's container may hold.
 pub const PIDS_LIMIT: u32 = 512;
 /// The label that names the daemon's home.
-pub const HOME_LABEL: &str = "smithagents.home";
+pub const HOME_LABEL: &str = "helmsmith.home";
 /// The label that names the agent.
-pub const AGENT_LABEL: &str = "smithagents.agent";
+pub const AGENT_LABEL: &str = "helmsmith.agent";
+/// [`HOME_LABEL`]'s key before the product was renamed: what a container or
+/// a volume made by an older build carries. Read, never written.
+pub const OLD_HOME_LABEL: &str = "smithagents.home";
+/// [`AGENT_LABEL`]'s key before the product was renamed. Read, never written.
+pub const OLD_AGENT_LABEL: &str = "smithagents.agent";
 /// The user a token is given with when `[container_git]` names none.
 pub const DEFAULT_GIT_USER: &str = "x-access-token";
 /// The one host a token is given to when `[container_git]` names none.
@@ -293,16 +298,22 @@ pub fn volume_create_args(labels: &Labels, volume: &str) -> Vec<String> {
     args
 }
 
-/// `volume ls -q --filter label=smithagents.agent=<id>`: the one positive
+/// `volume ls -q --filter label=helmsmith.agent=<id>`: the one positive
 /// answer of which of an agent's volumes exist (an inspect's non-zero exit is
 /// no such answer).
 pub fn volume_ls_agent_args(agent: AgentId) -> Vec<String> {
+    volume_ls_agent_args_under(AGENT_LABEL, agent)
+}
+
+/// [`volume_ls_agent_args`] under the label key `key` ([`AGENT_LABEL`] or
+/// [`OLD_AGENT_LABEL`]): a filter takes one key, so each is listed alone.
+pub fn volume_ls_agent_args_under(key: &str, agent: AgentId) -> Vec<String> {
     vec![
         "volume".to_owned(),
         "ls".to_owned(),
         "-q".to_owned(),
         "--filter".to_owned(),
-        format!("label={AGENT_LABEL}={agent}"),
+        format!("label={key}={agent}"),
     ]
 }
 
@@ -315,22 +326,34 @@ pub fn volume_rm_args(volumes: &[&str]) -> Vec<String> {
 
 /// The volumes of one daemon home.
 pub fn volume_ls_args(home: &str) -> Vec<String> {
+    volume_ls_args_under(HOME_LABEL, home)
+}
+
+/// [`volume_ls_args`] under the label key `key` ([`HOME_LABEL`] or
+/// [`OLD_HOME_LABEL`]).
+pub fn volume_ls_args_under(key: &str, home: &str) -> Vec<String> {
     vec![
         "volume".to_owned(),
         "ls".to_owned(),
         "-q".to_owned(),
         "--filter".to_owned(),
-        format!("label={HOME_LABEL}={home}"),
+        format!("label={key}={home}"),
     ]
 }
 
 /// The containers of one daemon home, running or not.
 pub fn ps_args(home: &str) -> Vec<String> {
+    ps_args_under(HOME_LABEL, home)
+}
+
+/// [`ps_args`] under the label key `key` ([`HOME_LABEL`] or
+/// [`OLD_HOME_LABEL`]).
+pub fn ps_args_under(key: &str, home: &str) -> Vec<String> {
     vec![
         "ps".to_owned(),
         "-aq".to_owned(),
         "--filter".to_owned(),
-        format!("label={HOME_LABEL}={home}"),
+        format!("label={key}={home}"),
     ]
 }
 
@@ -730,6 +753,31 @@ pub fn read_status(stdout: &str) -> Option<Status> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_labels_are_helmsmith_s_and_the_old_ones_are_kept_for_the_sweep() {
+        assert_eq!(
+            (HOME_LABEL, AGENT_LABEL),
+            ("helmsmith.home", "helmsmith.agent")
+        );
+        assert_eq!(
+            (OLD_HOME_LABEL, OLD_AGENT_LABEL),
+            ("smithagents.home", "smithagents.agent")
+        );
+        let agent = AgentId::new();
+        assert_eq!(
+            [volume_ls_agent_args_under(OLD_AGENT_LABEL, agent)[4].as_str()],
+            [format!("label=smithagents.agent={agent}").as_str()]
+        );
+        assert_eq!(
+            ps_args_under(OLD_HOME_LABEL, "h")[3],
+            "label=smithagents.home=h"
+        );
+        assert_eq!(
+            volume_ls_args_under(OLD_HOME_LABEL, "h")[4],
+            "label=smithagents.home=h"
+        );
+    }
+
     const ID: &str = "1a2b3c4d-5e6f-4a8b-9c0d-112233445566";
 
     fn agent() -> AgentId {
@@ -806,12 +854,12 @@ mod tests {
         let args = turn_args(
             &labels,
             limits,
-            "smithagents-agent:1",
+            "helmsmith-agent:1",
             &names,
             "claude",
             &program,
         );
-        let label = format!("smithagents.agent={ID}");
+        let label = format!("helmsmith.agent={ID}");
         assert_eq!(
             args,
             [
@@ -834,7 +882,7 @@ mod tests {
                 "--pids-limit",
                 "512",
                 "--label",
-                "smithagents.home=0123456789abcdef",
+                "helmsmith.home=0123456789abcdef",
                 "--label",
                 &label,
                 "--pull",
@@ -853,7 +901,7 @@ mod tests {
                 "CLAUDE_CODE_OAUTH_TOKEN",
                 "-e",
                 "MISE_NOT_FOUND_AUTO_INSTALL",
-                "smithagents-agent:1",
+                "helmsmith-agent:1",
                 "claude",
                 "-p",
                 "--verbose",
@@ -874,10 +922,10 @@ mod tests {
             home: "0123456789abcdef".into(),
             agent: agent(),
         };
-        let agent_label = format!("smithagents.agent={ID}");
+        let agent_label = format!("helmsmith.agent={ID}");
         let label_args = [
             "--label",
-            "smithagents.home=0123456789abcdef",
+            "helmsmith.home=0123456789abcdef",
             "--label",
             &agent_label,
         ];
@@ -906,11 +954,11 @@ mod tests {
         );
         assert_eq!(
             volume_ls_args("h"),
-            ["volume", "ls", "-q", "--filter", "label=smithagents.home=h"]
+            ["volume", "ls", "-q", "--filter", "label=helmsmith.home=h"]
         );
         assert_eq!(
             ps_args("h"),
-            ["ps", "-aq", "--filter", "label=smithagents.home=h"]
+            ["ps", "-aq", "--filter", "label=helmsmith.home=h"]
         );
         assert_eq!(rm_args(&["a"]), ["rm", "-f", "a"]);
         let remote = "https://example.invalid/octo/alpha.git";

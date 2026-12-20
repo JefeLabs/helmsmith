@@ -23,7 +23,7 @@ pub const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 /// The most of the engine's standard output a check reads.
 pub const OUTPUT_MAX: u64 = 4096;
 /// The image Helmsmith builds (`<n>` is 1 until a later Dockerfile raises it).
-pub const BUILT_IMAGE: &str = "smithagents-agent:1";
+pub const BUILT_IMAGE: &str = "helmsmith-agent:1";
 
 pub const NOT_INSTALLED: &str = "Docker is not installed. Helmsmith does not install it: get it from docker.com or your system's package manager, then press Check.";
 pub const NOT_RUNNING: &str = "Docker is installed but not running. Start it, then press Check.";
@@ -347,6 +347,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_image_is_helmsmith_agent_1() {
+        assert_eq!(BUILT_IMAGE, "helmsmith-agent:1");
+    }
+
+    #[test]
     fn docker_s_version_texts() {
         let v = |major, minor, patch| {
             Some(EngineVersion {
@@ -424,8 +429,8 @@ mod tests {
             "The Docker program --docker-bin gives (/path/to/docker) is not a file that can be run. Start the daemon with another --docker-bin."
         );
         assert_eq!(
-            image_missing("smithagents-agent:1"),
-            "The image smithagents-agent:1 is not on this runtime. Build one in Settings, or name an image that holds git and the agent program."
+            image_missing("helmsmith-agent:1"),
+            "The image helmsmith-agent:1 is not on this runtime. Build one in Settings, or name an image that holds git and the agent program."
         );
     }
 }

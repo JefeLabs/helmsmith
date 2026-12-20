@@ -59,8 +59,8 @@ mod tests {
         assert_eq!(
             (BUILT_IMAGE, hex.as_str()),
             (
-                "smithagents-agent:1",
-                "5376000b3b0753167c16747f7cc5fa70a6b56109e54137264c5a6e82d6257bed"
+                "helmsmith-agent:1",
+                "7558f1386453cb6b8ce447526010f6c70b8f26b7f9f7f709e395c5a3da6090ee"
             )
         );
     }
@@ -99,8 +99,8 @@ mod tests {
     #[test]
     fn the_build_s_arguments_and_sentences() {
         assert_eq!(
-            build_args("smithagents-agent:1"),
-            ["build", "-t", "smithagents-agent:1", "-"]
+            build_args("helmsmith-agent:1"),
+            ["build", "-t", "helmsmith-agent:1", "-"]
         );
         assert_eq!(
             build_failed("E: no space"),
