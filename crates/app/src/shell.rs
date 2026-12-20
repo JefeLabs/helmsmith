@@ -94,11 +94,10 @@ use crate::registry::{
     ShellHandle, ShellParts, ShellRequest, SlotFillers, ToolPlace, WatchId,
 };
 use crate::settings::AppSettingsStore;
-use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::Given;
 use crate::shell_state::{
-    ChromeEvent, Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource, PluginsEvent,
-    RightView, ShellDispatcher, ShellServices, ShellState, TabsEvent,
+    ChromeEvent, Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource, RightView,
+    ShellDispatcher, ShellServices, ShellState, TabsEvent,
 };
 use crate::tabs::{PlaceholderHost, DEFAULT_PAGE_ORIGIN};
 use crate::theme_adapter::{region_paint, OsAppearance, Region, SystemAppearanceSource};
@@ -678,7 +677,8 @@ impl Shell {
         }
         (features.center)(&mut registry, &services);
         let center_tabs = registry.center_tabs_of();
-        let center = cx.new(|cx| CenterPanel::new(services.clone(), center_tabs, window, cx));
+        let center =
+            cx.new(|cx| CenterPanel::new(services.clone(), center_tabs, &registry, window, cx));
         let settings_focus = cx.focus_handle();
         let this = cx.weak_entity();
         let shell_handle: ShellHandle = Rc::new(move |request, window, cx| {
@@ -726,7 +726,7 @@ impl Shell {
             dock_pane_of(&dock_panes, TOOL_PANE).map(|pane| pane.panel.panel_id(cx));
         made_dock_pane(&registry, RECORD_PANE, &mut dock_panes, window, cx);
         let bottom_tool = registry.bottom_tool();
-        let bottom_pane = cx.new(|cx| BottomPane::new(services.clone(), bottom_tool, cx));
+        let bottom_pane = cx.new(|_| BottomPane::new(bottom_tool));
         let watches = registry.make_watches(cx);
         let bottom_views = made_bottom_views(&registry, window, cx);
         for tool in AgentTool::ALL {
@@ -797,18 +797,9 @@ impl Shell {
         let mut subscriptions = vec![
             follow_os,
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
-            cx.observe(&services.agents(), |_, _, cx| cx.notify()),
             // The rail's agent tools follow the active agent.
             cx.observe(&services.tabs, |_, _, cx| cx.notify()),
-            // The Intent tool on the rail follows the intents list.
-            cx.observe(&services.intents_state, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
-            cx.observe_in(&services.plugins_state, window, |this, _, window, cx| {
-                this.registry.tell_news(window, cx);
-                this.materialize_bottom_tool(window, cx);
-                this.materialize_right_tool(window, cx);
-                cx.notify();
-            }),
             cx.observe_in(&services.chrome, window, |this, _, window, cx| {
                 this.materialize_bottom_tool(window, cx);
                 this.materialize_right_tool(window, cx);
@@ -858,16 +849,6 @@ impl Shell {
                 |_, _, event: &TabsEvent, window, cx| match event {
                     TabsEvent::TabOpenFailed(text) => {
                         notify_tab_failure(text.clone(), window, cx);
-                    }
-                },
-            ),
-            cx.subscribe_in(
-                &services.plugins_state,
-                window,
-                |this, _, event: &PluginsEvent, window, cx| match event {
-                    PluginsEvent::ShowRecord => {
-                        this.show_record(window, cx);
-                        cx.notify();
                     }
                 },
             ),
@@ -936,6 +917,10 @@ impl Shell {
                 this.tell_right_dock_open(cx)
             }),
         ];
+        // The features' watches of their own states: the agents, the
+        // intents list, and the plugins' news and their record asked to be
+        // shown.
+        subscriptions.extend(registry.view_watch::<Self>(&services, window, cx));
         // Changes' and Alerts' Close.
         for (_, view) in &bottom_views {
             let this = cx.weak_entity();
@@ -1580,6 +1565,23 @@ impl Shell {
         if let Some(tool) = dock_pane_of(&self.dock_panes, TOOL_PANE) {
             tool.panel.focus_handle(cx).focus(window, cx);
         }
+    }
+
+    /// The plugins' news: the bottom pane lets go of the tool views that no
+    /// longer show their tool, the watches are told, and the shown tools'
+    /// views are made, in that order.
+    pub fn plugins_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bottom_pane.update(cx, |pane, cx| pane.prune(cx));
+        self.registry.tell_news(window, cx);
+        self.materialize_bottom_tool(window, cx);
+        self.materialize_right_tool(window, cx);
+        cx.notify();
+    }
+
+    /// A record asked to be shown: the right dock shows it.
+    pub fn record_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_record(window, cx);
+        cx.notify();
     }
 
     fn show_record(&mut self, window: &mut Window, cx: &mut App) {

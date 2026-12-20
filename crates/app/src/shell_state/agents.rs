@@ -16,7 +16,9 @@ use helmsmith_protocol::intent::AgentDefaults;
 use crate::agent_tools_vm::turn_ended;
 use crate::app_state::AppStateKey;
 use crate::model::{Action, ShellModel};
-use crate::registry::{ActionTaker, EventSubscriber};
+use crate::registry::{ActionTaker, EventSubscriber, ViewWatch};
+use crate::shell::Shell;
+use crate::views::center::CenterPanel;
 
 use super::domains::AppStateHolder;
 use super::tabs::TabsState;
@@ -344,6 +346,31 @@ impl AgentsOf for ShellServices {
     fn agents(&self) -> Entity<WorkspaceAgentsState> {
         self.state::<WorkspaceAgentsState>()
     }
+}
+
+/// What the agents watch for the shell: it is drawn anew on every change
+/// of the agents.
+pub fn shell_watch() -> ViewWatch<Shell> {
+    Box::new(|services, _, cx| vec![cx.observe(&services.agents(), |_, _, cx| cx.notify())])
+}
+
+/// What the agents watch for the center: its tabs' area follows every
+/// change of the agents, and the saved arrangement of the tabs comes back
+/// after the first snapshot, once connected.
+pub fn center_watch() -> ViewWatch<CenterPanel> {
+    Box::new(|services, window, cx| {
+        let agents = services.agents();
+        vec![
+            cx.observe_in(&agents, window, |center, _, window, cx| {
+                center.follow_tabs(window, cx);
+            }),
+            cx.subscribe_in(&agents, window, |center, _, event, window, cx| {
+                if *event == WorkspaceAgentsEvent::SnapshotApplied {
+                    center.snapshot_applied(window, cx);
+                }
+            }),
+        ]
+    })
 }
 
 /// The agents' taker of the shell's own actions: a snapshot, an agent

@@ -5,6 +5,7 @@
 //! The shell draws what is registered, in the order it was registered, and
 //! names no feature itself.
 
+use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -402,6 +403,12 @@ pub type RailTools = Box<dyn Fn(&HashMap<String, AlertMark>, &[String], &App) ->
 
 /// Where the listed plugin tool `id` opens; `None` while it is not listed.
 pub type ToolPlacement = Box<dyn Fn(&str, &App) -> Option<ToolPlace>>;
+
+/// What a feature watches of its own state for one of the shell's views
+/// (`V`): the subscriptions, made with the view, each telling the view what
+/// to do. The view names no feature's state.
+pub type ViewWatch<V> =
+    Box<dyn Fn(&ShellServices, &mut Window, &mut Context<V>) -> Vec<Subscription>>;
 
 /// The plugins' tools as the shell's rail and panes see them.
 pub struct PluginTools {
@@ -805,6 +812,9 @@ pub struct Registry {
     agent_tool_buttons: Option<AgentToolButtons>,
     rail_marks: Option<RailMarks>,
     plugin_tools: Option<PluginTools>,
+    /// Each view type's watches (`ViewWatch<V>`, by `V`'s type), in
+    /// registration order.
+    view_watches: HashMap<TypeId, Vec<Box<dyn Any>>>,
     slots: SlotFillers,
     events: Vec<Rc<EventSubscriber>>,
     takers: Vec<Rc<ActionTaker>>,
@@ -1003,6 +1013,36 @@ impl Registry {
     /// registered. Without it the rail has no plugin tools, and none opens.
     pub fn plugin_tools(&self) -> Option<&PluginTools> {
         self.plugin_tools.as_ref()
+    }
+
+    /// Adds `watch` after the watches of the view type `V` so far.
+    pub fn on_view_watch<V: 'static>(&mut self, watch: ViewWatch<V>) {
+        self.view_watches
+            .entry(TypeId::of::<V>())
+            .or_default()
+            .push(Box::new(watch));
+    }
+
+    /// The subscriptions of every watch of the view type `V`, made for the
+    /// view `cx` is of, in registration order.
+    pub fn view_watch<V: 'static>(
+        &self,
+        services: &ShellServices,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> Vec<Subscription> {
+        let mut subscriptions = Vec::new();
+        for watch in self
+            .view_watches
+            .get(&TypeId::of::<V>())
+            .into_iter()
+            .flatten()
+        {
+            if let Some(watch) = watch.downcast_ref::<ViewWatch<V>>() {
+                subscriptions.extend(watch(services, window, cx));
+            }
+        }
+        subscriptions
     }
 
     /// Adds `filler` after the fillers of `slot` so far.

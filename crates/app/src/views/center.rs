@@ -16,11 +16,8 @@ use gpui_kit::{
 use helmsmith_center_host::PixelRect;
 use helmsmith_protocol::ids::AgentId;
 
-use crate::registry::{CenterTabsFactory, TabKindInfo};
-use crate::shell_state::agents::AgentsOf;
-use crate::shell_state::{
-    report_center_bounds, ConnectionEvent, ShellServices, WorkspaceAgentsEvent,
-};
+use crate::registry::{CenterTabsFactory, Registry, TabKindInfo};
+use crate::shell_state::{report_center_bounds, ConnectionEvent, ShellServices};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::view_models::{center_rect, OPEN_CHAT_FAILED};
 use crate::views::banner::banner;
@@ -87,28 +84,22 @@ impl CenterPanel {
     pub const NAME: &'static str = "Center";
 
     /// The center of the shell built on `services`; its tabs are the kind
-    /// `tabs` names and makes, as a feature registered them.
+    /// `tabs` names and makes, as a feature registered them, and the
+    /// features' watches of their own states for it are `registry`'s.
     pub fn new(
         services: ShellServices,
         tabs: Option<(TabKindInfo, &CenterTabsFactory)>,
+        registry: &Registry,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subscriptions = vec![
+        // The features' watches first: the agents' changes and their first
+        // snapshot (`follow_tabs`, `snapshot_applied`).
+        let mut subscriptions = registry.view_watch::<Self>(&services, window, cx);
+        subscriptions.extend([
             // The tabs' area follows every change of the open tabs and the active agent.
-            cx.observe_in(&services.agents(), window, |this, _, window, cx| {
-                this.tabs.follow(window, cx);
-                cx.notify();
-            }),
             cx.observe_in(&services.tabs, window, |this, _, window, cx| {
-                this.tabs.follow(window, cx);
-                cx.notify();
-            }),
-            // The saved arrangement comes back after the first snapshot, once connected.
-            cx.subscribe_in(&services.agents(), window, |this, _, event, window, cx| {
-                if *event == WorkspaceAgentsEvent::SnapshotApplied {
-                    this.tabs.snapshot_applied(window, cx);
-                }
+                this.follow_tabs(window, cx);
             }),
             cx.subscribe_in(
                 &services.connection,
@@ -122,7 +113,7 @@ impl CenterPanel {
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.observe(&services.chrome, |_, _, cx| cx.notify()),
-        ];
+        ]);
         let focus = cx.focus_handle();
         let tabs = TabsArea::new(&services, focus.clone(), tabs, window, cx);
         let mut this = Self {
@@ -133,6 +124,19 @@ impl CenterPanel {
         };
         this.tabs.follow(window, cx);
         this
+    }
+
+    /// The tabs' area follows a change of the open tabs, the active agent
+    /// or the agents, and the center is drawn anew.
+    pub fn follow_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs.follow(window, cx);
+        cx.notify();
+    }
+
+    /// The first snapshot came, once connected: the saved arrangement of
+    /// the tabs comes back.
+    pub fn snapshot_applied(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs.snapshot_applied(window, cx);
     }
 
     /// The dock area whose groups hold the open tabs.

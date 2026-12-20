@@ -23,7 +23,6 @@ use gpui_kit::{
 };
 
 use crate::registry::{CloseBottom, ToolPane, ToolPaneFactory};
-use crate::shell_state::ShellServices;
 use crate::views::dock_skin::unpainted_handle;
 
 /// What the bottom pane tells the shell.
@@ -54,31 +53,28 @@ pub(crate) struct BottomPane {
     /// Makes a tool's view; `None` when no feature registered one.
     make: Option<ToolPaneFactory>,
     views: HashMap<String, (ToolPane, Subscription)>,
-    /// Drops the views of the tools no longer listed here.
-    _prune: Subscription,
 }
 
 impl BottomPane {
-    pub(crate) fn new(
-        services: ShellServices,
-        make: Option<ToolPaneFactory>,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let prune = cx.observe(&services.plugins_state, |pane, _, cx| {
-            let before = pane.views.len();
-            pane.views.retain(|_, (view, _)| (view.shows_its_tool)(cx));
-            if pane.views.len() < before {
-                tracing::debug!(
-                    at = %"Bottom",
-                    dropped = before - pane.views.len(),
-                    "tool views the daemon no longer lists as they were"
-                );
-            }
-        });
+    pub(crate) fn new(make: Option<ToolPaneFactory>) -> Self {
         Self {
             make,
             views: HashMap::new(),
-            _prune: prune,
+        }
+    }
+
+    /// Drops the views of the tools no longer listed here, as they were:
+    /// told by the shell on the plugins' news, before it makes the shown
+    /// tool's view.
+    pub(crate) fn prune(&mut self, cx: &App) {
+        let before = self.views.len();
+        self.views.retain(|_, (view, _)| (view.shows_its_tool)(cx));
+        if self.views.len() < before {
+            tracing::debug!(
+                at = %"Bottom",
+                dropped = before - self.views.len(),
+                "tool views the daemon no longer lists as they were"
+            );
         }
     }
 

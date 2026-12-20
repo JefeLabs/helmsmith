@@ -43,21 +43,23 @@ use helmsmith_app::registry::{
     SettingsEntry, ShellHandle, ShellParts, ShellRequest, TabKindInfo, TabPane, ToolPane,
 };
 use helmsmith_app::shell::{
-    AGENTS_PANE, ALERTS_PANE, ALERTS_WATCH, CHANGES_PANE, HOSTS_WATCH, OPERATIONS_WATCH,
+    Shell, AGENTS_PANE, ALERTS_PANE, ALERTS_WATCH, CHANGES_PANE, HOSTS_WATCH, OPERATIONS_WATCH,
     RECORD_PANE, RUNS_WATCH, TOOL_PANE,
 };
 use helmsmith_app::shell_state::agents::{
-    action_taker as agents_actions, event_subscriber as agents_events,
+    action_taker as agents_actions, center_watch as agents_center_watch,
+    event_subscriber as agents_events, shell_watch as agents_shell_watch,
 };
 use helmsmith_app::shell_state::hosts::{
     action_taker as hosts_actions, batch_hook as hosts_batch, HostsOf,
 };
 use helmsmith_app::shell_state::intents::{
     action_taker as intents_actions, event_subscriber as intents_events,
+    shell_watch as intents_shell_watch,
 };
 use helmsmith_app::shell_state::plugins::{
     action_routes as plugins_action_routes, batch_hook as plugins_batch,
-    event_subscriber as plugins_events,
+    event_subscriber as plugins_events, shell_watch as plugins_shell_watch,
 };
 use helmsmith_app::shell_state::secrets::{action_taker as secrets_actions, SecretsOf};
 use helmsmith_app::shell_state::sign_ins::action_taker as sign_ins_actions;
@@ -73,6 +75,7 @@ use helmsmith_app::views::agent_tools::{
 use helmsmith_app::views::agents::{AgentsPane, AgentsPaneReads};
 use helmsmith_app::views::alerts::AlertsView;
 use helmsmith_app::views::alerts_watch::AlertsWatch;
+use helmsmith_app::views::center::CenterPanel;
 use helmsmith_app::views::changes::ChangesView;
 use helmsmith_app::views::chat_panel::{chat_agent_in, ChatPanel};
 use helmsmith_app::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEvent};
@@ -145,6 +148,9 @@ pub fn init(cx: &mut App) {
 /// chats share, made with the tabs' area. The shell calls it before it
 /// makes its center.
 pub fn register_center(registry: &mut Registry, services: &ShellServices) {
+    // The center's tabs follow the agents, and come back after their first
+    // snapshot.
+    registry.on_view_watch::<CenterPanel>(agents_center_watch());
     let s = services.clone();
     registry.center_tabs(
         TabKindInfo {
@@ -850,6 +856,11 @@ fn register_rail(registry: &mut Registry, services: &ShellServices) {
         alert_marks(state.plugins(), state.monitors())
     }));
     registry.on_plugin_tools(plugin_tools(services));
+    // The shell follows the agents, the intents list (the Intent tool) and
+    // the plugins' news and records, as each feature watches its own state.
+    registry.on_view_watch::<Shell>(agents_shell_watch());
+    registry.on_view_watch::<Shell>(intents_shell_watch());
+    registry.on_view_watch::<Shell>(plugins_shell_watch());
 }
 
 /// The plugins' tools on the rail, each with the marks and whether its pane

@@ -11,7 +11,10 @@ use crate::action_runs::{self, ActionRunsAction, ActionRunsModel};
 use crate::monitors::{self, MonitorsAction, MonitorsModel};
 use crate::operations::{self, moves_operations, OperationsAction, OperationsModel};
 use crate::plugins_model::{self, PluginsAction, PluginsModel};
-use crate::registry::{ActionRoute, BatchHook, EventSubscriber, FeatureAction, FeatureId, Settled};
+use crate::registry::{
+    ActionRoute, BatchHook, EventSubscriber, FeatureAction, FeatureId, Settled, ViewWatch,
+};
+use crate::shell::Shell;
 use crate::tool_icons::IconCache;
 use crate::tools_vm::{placement, Placement};
 
@@ -289,6 +292,27 @@ impl PluginsOf for ShellServices {
     fn plugins(&self) -> Entity<PluginsState> {
         self.plugins_state.clone()
     }
+}
+
+/// What the plugins watch for the shell: on their news the shell lets go of
+/// the tool views that no longer show their tool, tells its watches, and
+/// makes the shown tools' views; a record asked to be shown is shown.
+pub fn shell_watch() -> ViewWatch<Shell> {
+    Box::new(|services, window, cx| {
+        let plugins = services.plugins();
+        vec![
+            cx.observe_in(&plugins, window, |shell, _, window, cx| {
+                shell.plugins_changed(window, cx);
+            }),
+            cx.subscribe_in(
+                &plugins,
+                window,
+                |shell, _, event: &PluginsEvent, window, cx| match event {
+                    PluginsEvent::ShowRecord => shell.record_asked(window, cx),
+                },
+            ),
+        ]
+    })
 }
 
 /// The plugins' hook around each batch: at its end, the record of a tool no

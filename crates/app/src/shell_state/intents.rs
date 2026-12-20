@@ -17,7 +17,8 @@ use crate::desktop_model::runtime_info::{given_lines, RuntimeInfoPart};
 use crate::limits_vm::{runtime_info, RuntimeInfoVm};
 use crate::link::intents::IntentCommandsOf;
 use crate::model::{Action, ShellModel};
-use crate::registry::{ActionTaker, EventSubscriber};
+use crate::registry::{ActionTaker, EventSubscriber, ViewWatch};
+use crate::shell::Shell;
 use crate::workspace_vm::isolation_push;
 
 use super::agents::WorkspaceAgentsState;
@@ -222,6 +223,12 @@ impl IntentsOf for ShellServices {
     fn intents(&self) -> Entity<IntentsState> {
         self.intents_state.clone()
     }
+}
+
+/// What the intents watch for the shell: the Intent tool on the rail
+/// follows the intents list.
+pub fn shell_watch() -> ViewWatch<Shell> {
+    Box::new(|services, _, cx| vec![cx.observe(&services.intents(), |_, _, cx| cx.notify())])
 }
 
 /// The intents' taker of the shell's own actions: the intents loaded or
