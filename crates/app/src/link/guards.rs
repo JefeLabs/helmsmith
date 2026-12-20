@@ -17,7 +17,10 @@ fn the_features_commands_use_only_the_link_s_runner() {
         ("operations", include_str!("operations.rs")),
         ("programs", include_str!("programs.rs")),
         ("sandboxes", include_str!("sandboxes.rs")),
-        ("secrets", include_str!("secrets.rs")),
+        (
+            "secrets",
+            include_str!("../../../features/secrets/desktop/src/link/secrets.rs"),
+        ),
         ("sign_ins", include_str!("sign_ins.rs")),
         (
             "tools",

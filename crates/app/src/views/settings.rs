@@ -12,7 +12,7 @@ mod operations;
 mod repositories;
 mod sandbox;
 mod sandbox_routes;
-mod secrets;
+use helmsmith_secrets_desktop::views::settings::secrets;
 mod sign_in_assign;
 mod sign_ins;
 

@@ -4030,6 +4030,7 @@ dependencies = [
  "helmsmith-protocol",
  "helmsmith-repositories-model",
  "helmsmith-runtime-ssh",
+ "helmsmith-secrets-desktop",
  "helmsmith-secrets-model",
  "helmsmith-sign-ins-model",
  "helmsmith-test-support",
@@ -4563,6 +4564,26 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+]
+
+[[package]]
+name = "helmsmith-secrets-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "helmsmith-secrets-desktop",
+ "helmsmith-secrets-model",
+ "helmsmith-theme",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

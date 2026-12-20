@@ -10,7 +10,7 @@ pub mod intents;
 pub mod monitors;
 pub mod operations;
 pub use helmsmith_plugins_desktop::shell_state::plugins;
-pub mod secrets;
+pub use helmsmith_secrets_desktop::shell_state::secrets;
 pub mod sign_ins;
 
 pub use agents::{WorkspaceAgentsEvent, WorkspaceAgentsState};
