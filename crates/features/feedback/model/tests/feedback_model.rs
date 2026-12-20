@@ -1,13 +1,13 @@
-use helmsmith_app::feedback::annotation::{
+use helmsmith_capture::{test_pattern, Screenshot};
+use helmsmith_feedback_model::annotation::{
     add_box, big_enough, clean_comment, Annotation, BoxError, FracRect,
 };
-use helmsmith_app::feedback::files::{admit, kind_from_name, sniff, FileKind, Refusal, Usage};
-use helmsmith_app::feedback::render::{
+use helmsmith_feedback_model::files::{admit, kind_from_name, sniff, FileKind, Refusal, Usage};
+use helmsmith_feedback_model::render::{
     annotate, decode, encode_png, image_from_screenshot, stroke_unit, thumbnail, BADGE_TEXT_RGB,
     BOX_RGB,
 };
-use helmsmith_app::feedback::text::*;
-use helmsmith_capture::{test_pattern, Screenshot};
+use helmsmith_feedback_model::text::*;
 
 fn rect(x: f32, y: f32, w: f32, h: f32) -> FracRect {
     FracRect { x, y, w, h }
