@@ -60,6 +60,8 @@ use helmsmith_app::shell_state::intents::{
     action_taker as intents_actions, event_subscriber as intents_events,
     shell_watch as intents_shell_watch,
 };
+use helmsmith_app::shell_state::monitors::MonitorsIn;
+use helmsmith_app::shell_state::operations::OperationsIn;
 use helmsmith_app::shell_state::plugins::{
     action_routes as plugins_action_routes, batch_hook as plugins_batch,
     event_subscriber as plugins_events, shell_watch as plugins_shell_watch,

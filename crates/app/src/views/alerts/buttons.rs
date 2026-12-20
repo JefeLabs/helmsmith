@@ -36,6 +36,7 @@ use crate::alerts_vm::{
 };
 use crate::monitor_form_vm::draft_from_monitor;
 use crate::registry::{SlotContext, ALERT_ACTIONS, MONITOR_ACTIONS};
+use crate::shell_state::monitors::MonitorsIn;
 use crate::shell_state::plugins::PluginsOf;
 use crate::table_vm::LOADING_TEXT;
 use crate::views::changes::{cut, line};

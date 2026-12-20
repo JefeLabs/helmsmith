@@ -31,7 +31,7 @@ use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::view_models::DAEMON_SILENT_TEXT;
 use helmsmith_app::views::alerts_watch::{AlertsRead, ALERTS_PAGE, REREAD_GAP};
-use helmsmith_desktop_app::accessors::PluginsOf;
+use helmsmith_desktop_app::accessors::{MonitorsIn, PluginsOf};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::monitor::Alert;

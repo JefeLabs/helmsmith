@@ -32,6 +32,7 @@ use helmsmith_protocol::prompt_operation::PromptOperation;
 use crate::link::operations::OperationCommandsOf;
 use crate::model::Connection;
 use crate::operations_vm::{button_label, Placed, MORE_OPERATIONS_LABEL};
+use crate::shell_state::operations::OperationsIn;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::ShellServices;
 use crate::views::call_sheet::CallRequest;

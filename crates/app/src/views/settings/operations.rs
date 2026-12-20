@@ -39,6 +39,7 @@ use crate::operations_vm::{
     OPERATIONS_UNREAD_TEXT,
 };
 use crate::plugins_model::PluginsModel;
+use crate::shell_state::operations::OperationsIn;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};

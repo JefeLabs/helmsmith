@@ -17,6 +17,8 @@ pub mod accessors {
     pub use helmsmith_app::shell_state::chats::ChatsOf;
     pub use helmsmith_app::shell_state::hosts::HostsOf;
     pub use helmsmith_app::shell_state::intents::IntentsOf;
+    pub use helmsmith_app::shell_state::monitors::MonitorsIn;
+    pub use helmsmith_app::shell_state::operations::OperationsIn;
     pub use helmsmith_app::shell_state::plugins::PluginsOf;
     pub use helmsmith_app::shell_state::secrets::SecretsOf;
     pub use helmsmith_app::shell_state::sign_ins::SignInsOf;

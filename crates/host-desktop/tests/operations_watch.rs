@@ -33,7 +33,7 @@ use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::view_models::DAEMON_SILENT_TEXT;
 use helmsmith_app::views::alerts_watch::REREAD_GAP;
 use helmsmith_app::views::operations_watch::{OperationsReadState, CALLS_READ};
-use helmsmith_desktop_app::accessors::PluginsOf;
+use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::prompt_operation::{CallState, OperationCallsQuery, OperationScope};

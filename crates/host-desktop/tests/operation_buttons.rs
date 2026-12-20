@@ -63,7 +63,7 @@ use helmsmith_app::views::tool_view::{
     selection_action_id, tool_action_id, ToolView, NEW_OPERATION_ID, SAVE_AS_MONITOR_ID,
     TOOL_ACTIONS_ID, TOOL_SELECTION_CLEAR_ID, TOOL_SELECTION_COUNT_ID, TOOL_SELECTION_ID,
 };
-use helmsmith_desktop_app::accessors::PluginsOf;
+use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::monitor::{Alert, Monitor, MonitorKind};
 use helmsmith_protocol::plugin::{PluginStatus, ResourceItem};

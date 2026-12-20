@@ -66,7 +66,7 @@ use helmsmith_app::views::on_alert_sheet::{
     ON_ALERT_SHEET_ID, ON_ALERT_TEXT_ID, ON_ALERT_TITLE_ID, ON_ALERT_TRY_AGAIN_ID,
 };
 use helmsmith_app::views::rail::{RailEntry, RAIL_ALERTS_ID};
-use helmsmith_desktop_app::accessors::PluginsOf;
+use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::monitor::{Monitor, MonitorKind, MonitorOrigin};

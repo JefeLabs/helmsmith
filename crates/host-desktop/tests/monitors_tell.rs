@@ -36,7 +36,7 @@ use helmsmith_app::shell::Shell;
 use helmsmith_app::shell_state::ShellState;
 use helmsmith_app::view_models::{StatusKind, StatusMessage};
 use helmsmith_app::views::alerts_watch::{REREAD_GAP, TELL_WINDOW};
-use helmsmith_desktop_app::accessors::PluginsOf;
+use helmsmith_desktop_app::accessors::{MonitorsIn, PluginsOf};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::AlertId;

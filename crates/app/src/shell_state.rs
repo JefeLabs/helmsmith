@@ -7,6 +7,8 @@ pub mod agents;
 pub mod chats;
 pub mod hosts;
 pub mod intents;
+pub mod monitors;
+pub mod operations;
 pub mod plugins;
 pub mod secrets;
 pub mod sign_ins;

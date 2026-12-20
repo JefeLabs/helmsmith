@@ -95,6 +95,7 @@ use crate::programs_vm::effort_item;
 use crate::sheet_vm::CLOSE_LABEL;
 use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::intents::IntentsOf;
+use crate::shell_state::operations::OperationsIn;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, IntentsState, ShellDispatcher, ShellServices};
 use crate::theme_adapter::token_paint;

@@ -39,6 +39,8 @@ use crate::on_alert_vm::{alert_line, follow_up_lines, WHEN_IT_ALERTS_LABEL};
 use crate::operations::OperationsModel;
 use crate::operations_vm::{alert_operations, placed, CalledOn};
 use crate::registry::{Registry, ALERT_ACTIONS, ALERT_LINES, MONITOR_ACTIONS, MONITOR_LINES};
+use crate::shell_state::monitors::MonitorsIn;
+use crate::shell_state::operations::OperationsIn;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{PluginsState, ShellServices};
 use crate::theme_adapter::{region_token_paint, Region};

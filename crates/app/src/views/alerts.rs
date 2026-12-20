@@ -53,6 +53,7 @@ use crate::alerts_vm::{
 use crate::link::monitors::MonitorCommandsOf;
 use crate::model::Connection;
 use crate::registry::{SlotContext, ALERT_LINES, MONITOR_LINES};
+use crate::shell_state::monitors::MonitorsIn;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, ShellServices};
 use crate::table_vm::{Cell, LOADING_TEXT, TRY_AGAIN_LABEL};

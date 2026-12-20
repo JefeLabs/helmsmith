@@ -55,7 +55,7 @@ use helmsmith_app::views::rail::RailEntry;
 use helmsmith_app::views::settings::{
     operation_delete_id, operation_failure_id, OPERATION_DELETE_CONFIRM_ID,
 };
-use helmsmith_desktop_app::accessors::PluginsOf;
+use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::AgentId;

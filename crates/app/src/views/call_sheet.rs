@@ -97,6 +97,7 @@ use crate::record_actions_vm::{
 };
 use crate::sheet_vm::CLOSE_LABEL;
 use crate::shell_state::agents::AgentsOf;
+use crate::shell_state::operations::OperationsIn;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};

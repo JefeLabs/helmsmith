@@ -62,7 +62,7 @@ use helmsmith_app::views::operation_sheet::{
     OP_OUTCOME_ID, OP_PROGRAM_HELP_ID, OP_PROGRAM_ID, OP_RECORD_CAP_HELP_ID, OP_RECORD_CAP_ID,
     OP_REPOSITORY_ID, OP_SAID_ID, OP_SAVE_ID, OP_SCOPE_ID, OP_THINKING_ID,
 };
-use helmsmith_desktop_app::accessors::PluginsOf;
+use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{AgentProgram, Effort};
 use helmsmith_protocol::intent::AgentDefaults;

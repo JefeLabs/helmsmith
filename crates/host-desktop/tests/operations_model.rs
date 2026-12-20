@@ -29,7 +29,7 @@ use helmsmith_app::operations::{
 use helmsmith_app::plugins_model::PluginsAction;
 use helmsmith_app::shell::ShellOptions;
 use helmsmith_app::shell_state::ShellState;
-use helmsmith_desktop_app::accessors::PluginsOf;
+use helmsmith_desktop_app::accessors::{MonitorsIn, OperationsIn, PluginsOf};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::plugin::PluginState;

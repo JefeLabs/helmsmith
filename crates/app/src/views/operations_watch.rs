@@ -82,6 +82,7 @@ use crate::link::LinkError;
 use crate::model::{Action, Connection};
 use crate::operations::{OperationsAction, OperationsRead};
 use crate::shell_state::agents::AgentsOf;
+use crate::shell_state::operations::OperationsIn;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};

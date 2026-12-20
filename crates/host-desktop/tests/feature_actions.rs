@@ -73,7 +73,7 @@ const NEITHER: Told = Told {
     shell: false,
     plugins: false,
 };
-use helmsmith_desktop_app::accessors::PluginsOf;
+use helmsmith_desktop_app::accessors::{MonitorsIn, OperationsIn, PluginsOf};
 
 /// Hands `action` to the domains as the link's pump does.
 fn pumped(cx: &mut TestAppContext, state: &Entity<ShellState>, action: Action) -> Told {

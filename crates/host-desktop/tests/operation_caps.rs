@@ -47,7 +47,7 @@ use helmsmith_app::views::settings::{
     ISOLATION_GROUP_ID, OPERATION_CAPS_GROUP_ID, QUEUE_LIMIT_HELP_ID, RECORD_CAP_DEFAULT_HELP_ID,
     RECORD_CAP_DEFAULT_ID, RUN_CAP_DEFAULT_HELP_ID, RUN_CAP_DEFAULT_ID,
 };
-use helmsmith_desktop_app::accessors::PluginsOf;
+use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::prompt_operation::OperationScope;
 

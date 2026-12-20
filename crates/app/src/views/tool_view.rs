@@ -324,7 +324,7 @@ impl ToolView {
                 .is_some_and(|plugin| {
                     !selection_actions(plugin, &table.view().resource).is_empty()
                 });
-            let operation = state.operations().known().then(|| {
+            let operation = state.held_operations().known().then(|| {
                 !self
                     .view_operations(OperationScope::Selection, cx)
                     .is_empty()
@@ -350,7 +350,7 @@ impl ToolView {
             .resource(table.plugin(), &table.view().resource)
         {
             Some(resource) => resource_operations(
-                state.operations().operations(),
+                state.held_operations().operations(),
                 table.plugin(),
                 resource,
                 scope,

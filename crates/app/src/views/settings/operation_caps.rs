@@ -50,6 +50,7 @@ use crate::operation_form_vm::{
     RECORD_CAP_DEFAULT_HELP, RECORD_CAP_LABEL, RUN_CAP_CHOICES, RUN_CAP_DEFAULT_HELP,
 };
 use crate::operations::OperationsAction;
+use crate::shell_state::operations::OperationsIn;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ChromeState, ConnectionEvent, RightView, ShellDispatcher, ShellServices};
 use crate::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};

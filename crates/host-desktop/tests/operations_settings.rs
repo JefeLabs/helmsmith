@@ -44,7 +44,7 @@ use helmsmith_app::views::settings::{
     OPERATIONS_LINE_ID, OPERATIONS_NOTE_ID, OPERATIONS_TRY_AGAIN_ID, OPERATION_DELETE_CANCEL_ID,
     OPERATION_DELETE_CONFIRM_ID, OPERATION_DELETE_TEXT_ID, OPERATION_DELETE_TITLE_ID,
 };
-use helmsmith_desktop_app::accessors::PluginsOf;
+use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::prompt_operation::{OperationScope, PromptOperation};
 

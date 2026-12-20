@@ -62,7 +62,7 @@ use helmsmith_app::views::call_sheet::{
     CALL_READ_AGAIN_ID, CALL_RECORDS_ID, CALL_REPOSITORY_ID, CALL_SAID_ID, CALL_SHEET_ID,
     CALL_SHEET_TITLE_ID, CALL_START_ID, CALL_START_TEXT_ID, CALL_TRY_AGAIN_ID,
 };
-use helmsmith_desktop_app::accessors::PluginsOf;
+use helmsmith_desktop_app::accessors::{OperationsIn, PluginsOf};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{AgentId, IntentId};

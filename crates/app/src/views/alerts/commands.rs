@@ -35,6 +35,7 @@ use crate::link::monitors::MonitorCommandsOf;
 use crate::link::{LinkError, MonitorCommands};
 use crate::model::{Action, Connection};
 use crate::monitors::MonitorsAction;
+use crate::shell_state::monitors::MonitorsIn;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::ShellDispatcher;
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};

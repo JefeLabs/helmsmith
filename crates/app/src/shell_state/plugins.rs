@@ -91,11 +91,15 @@ impl PluginsState {
         &self.action_runs
     }
 
-    pub fn monitors(&self) -> &MonitorsModel {
+    /// The monitors' model this state holds: read as
+    /// [`MonitorsIn::monitors`](crate::shell_state::monitors::MonitorsIn::monitors).
+    pub fn held_monitors(&self) -> &MonitorsModel {
         &self.monitors
     }
 
-    pub fn operations(&self) -> &OperationsModel {
+    /// The operations' model this state holds: read as
+    /// [`OperationsIn::operations`](crate::shell_state::operations::OperationsIn::operations).
+    pub fn held_operations(&self) -> &OperationsModel {
         &self.operations
     }
 

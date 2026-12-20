@@ -29,6 +29,7 @@ use super::{
 };
 use crate::operations_vm::{placed, records_target, resource_operations, CalledOn};
 use crate::registry::{Registry, RECORD_PANE_ACTIONS};
+use crate::shell_state::operations::OperationsIn;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{PluginsState, SelectedRecord, ShellServices};
 use crate::views::call_sheet::CallRequest;

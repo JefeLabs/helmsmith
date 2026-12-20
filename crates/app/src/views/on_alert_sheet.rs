@@ -85,6 +85,8 @@ use crate::operation_form_vm::{cap_items, cap_text, ceiling_text, CANCEL_LABEL, 
 use crate::operations::OperationsAction;
 use crate::operations_vm::{follow_up_operations, operation_name, OPERATIONS_UNREAD_TEXT};
 use crate::sheet_vm::CLOSE_LABEL;
+use crate::shell_state::monitors::MonitorsIn;
+use crate::shell_state::operations::OperationsIn;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};

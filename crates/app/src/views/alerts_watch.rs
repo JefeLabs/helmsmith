@@ -53,6 +53,7 @@ use crate::link::LinkError;
 use crate::model::{Action, Connection};
 use crate::monitors::MonitorsAction;
 use crate::notifier::{NoNotifier, Notifier};
+use crate::shell_state::monitors::MonitorsIn;
 use crate::shell_state::plugins::PluginsOf;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
