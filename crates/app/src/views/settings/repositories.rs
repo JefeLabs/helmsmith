@@ -40,7 +40,7 @@ use crate::link::agents::AgentCommandsOf;
 use crate::link::feedback::FeedbackCommandsOf;
 use crate::link::hosts::HostCommandsOf;
 use crate::link::LinkError;
-use crate::registry::Read;
+use crate::registry::{Call, Read};
 use crate::shell_state::hosts::HostsOf;
 use crate::shell_state::{
     AppearanceState, ChromeEvent, ConnectionEvent, ConnectionState, HostsState, ShellServices,
@@ -145,12 +145,18 @@ struct AddCommand {
 }
 
 /// What Source repositories reads of the runtime's state: its repositories,
-/// its feedback settings (which name META) and its agent defaults.
+/// its feedback settings (which name META) and its agent defaults; and the
+/// commands of other features it sends: the feedback's settings (META's
+/// choice), and the agents' add of a repository and switch of its source
+/// control.
 #[derive(Clone)]
 pub struct RepositoriesReads {
     pub repos: Read<[Repo]>,
     pub feedback: Read<FeedbackSettings>,
     pub defaults: Read<AgentDefaults>,
+    pub set_feedback_settings: Call<FeedbackSettings, FeedbackSettings>,
+    pub add_repo: Call<(PathBuf, AddSourceControl), Repo>,
+    pub set_source_control: Call<(RepoId, bool), Repo>,
 }
 
 pub struct RepositoriesSection {

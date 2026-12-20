@@ -119,6 +119,9 @@ fn the_section_is_told_when_only_the_defaults_it_draws_change(cx: &mut TestAppCo
                 cx,
             ),
             defaults: Read::new(&defaults, |own| own.0.as_ref(), cx),
+            set_feedback_settings: Call::new(|_, _| None),
+            add_repo: Call::new(|_, _| None),
+            set_source_control: Call::new(|_, _| None),
         };
         cx.new(|cx| RepositoriesSection::new(&services, reads, window, cx))
     });

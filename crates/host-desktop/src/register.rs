@@ -11,6 +11,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
@@ -19,8 +20,9 @@ use gpui_kit::{
     App, AppContext as _, Entity, EventEmitter, FocusHandle, Focusable, Render, Subscription,
     WeakEntity, Window,
 };
-use helmsmith_protocol::agent::{Agent, Repo};
+use helmsmith_protocol::agent::{AddSourceControl, Agent, Repo};
 use helmsmith_protocol::feedback::FeedbackSettings;
+use helmsmith_protocol::ids::RepoId;
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
@@ -37,7 +39,9 @@ use helmsmith_app::desktop_model::times::LocalZone;
 use helmsmith_app::feedback::state::{Feedback, FeedbackEvent, FeedbackOptions};
 use helmsmith_app::limits_vm::{runtime_info, RuntimeInfoVm};
 use helmsmith_app::link::intents::agent_defaults_writer;
-use helmsmith_app::link::{ConnectReads, Known, ProgramCommandsOf, SignInCommandsOf};
+use helmsmith_app::link::{
+    AgentCommandsOf, ConnectReads, FeedbackCommandsOf, Known, ProgramCommandsOf, SignInCommandsOf,
+};
 use helmsmith_app::notifier::Notifier;
 use helmsmith_app::plugins_elements::{rail_tool, rail_tools, tool_place};
 use helmsmith_app::registry::{
@@ -869,6 +873,41 @@ fn build_image(services: &ShellServices) -> Call<(), ProgramsStatus> {
     })
 }
 
+/// The feedback's settings, sent through the connection's feedback commands:
+/// Source repositories' choice of META.
+fn set_feedback_settings(services: &ShellServices) -> Call<FeedbackSettings, FeedbackSettings> {
+    let connection = services.connection.clone();
+    Call::new(move |settings, cx| {
+        connection
+            .read(cx)
+            .feedback_commands()
+            .map(|commands| commands.set_feedback_settings(settings))
+    })
+}
+
+/// The add of a repository, sent through the connection's agent commands.
+fn add_repo(services: &ShellServices) -> Call<(PathBuf, AddSourceControl), Repo> {
+    let connection = services.connection.clone();
+    Call::new(move |(path, choice): (PathBuf, AddSourceControl), cx| {
+        connection
+            .read(cx)
+            .agent_commands()
+            .map(|commands| commands.add_repo(&path, choice))
+    })
+}
+
+/// The switch of a repository's source control, sent through the
+/// connection's agent commands.
+fn set_source_control(services: &ShellServices) -> Call<(RepoId, bool), Repo> {
+    let connection = services.connection.clone();
+    Call::new(move |(id, on), cx| {
+        connection
+            .read(cx)
+            .agent_commands()
+            .map(|commands| commands.set_source_control(id, on))
+    })
+}
+
 /// What the Record panel reads of the agents', the intents' and the hosts'
 /// states.
 fn record_pane_reads(services: &ShellServices, cx: &mut App) -> RecordPaneReads {
@@ -957,6 +996,9 @@ fn register_settings(
         repos: reads.repos.clone(),
         feedback: reads.feedback.clone(),
         defaults: reads.defaults.clone(),
+        set_feedback_settings: set_feedback_settings(services),
+        add_repo: add_repo(services),
+        set_source_control: set_source_control(services),
     };
     registry.settings_section(settings_entry(
         SettingsSection::Repositories,
