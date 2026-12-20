@@ -26,15 +26,13 @@ pub trait SandboxCommands {
 
 impl SandboxCommands for DaemonLink {
     fn sandbox_records(&self, agent: AgentId, limit: u32) -> RecordsAnswer {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.sandbox_records(agent, None, Some(limit)).await?) })
             .boxed_local()
     }
 
     fn sandbox_record(&self, agent: AgentId, record: i64) -> RecordAnswer {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.sandbox_record(agent, record).await?) })
             .boxed_local()
     }

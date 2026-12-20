@@ -98,8 +98,7 @@ impl VocabularyCommands for DaemonLink {
         plugin: &str,
     ) -> LocalBoxFuture<'static, Result<PluginVocabulary, LinkError>> {
         let plugin = plugin.to_owned();
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.plugin_vocabulary(&plugin).await?) })
             .boxed_local()
     }
@@ -111,8 +110,7 @@ impl VocabularyCommands for DaemonLink {
         overrides: VocabularyOverrides,
     ) -> LocalBoxFuture<'static, Result<VocabularySaved, LinkError>> {
         let plugin = plugin.to_owned();
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move {
                 let now = c.plugin_vocabulary(&plugin).await?;
                 if changed_meanwhile(&now.overrides, &expected, &overrides) {
@@ -126,8 +124,7 @@ impl VocabularyCommands for DaemonLink {
     }
 
     fn host_vocabulary(&self) -> LocalBoxFuture<'static, Result<Vocabulary, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.catalog().await?.vocabulary) })
             .boxed_local()
     }

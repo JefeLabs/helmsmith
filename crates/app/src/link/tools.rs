@@ -165,8 +165,7 @@ impl ToolCommands for DaemonLink {
         params: PluginItemsParams,
     ) -> LocalBoxFuture<'static, Result<ItemsPage, LinkError>> {
         let (plugin, resource) = (plugin.to_owned(), resource.to_owned());
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.plugin_items(&plugin, &resource, &params).await?) })
             .boxed_local()
     }
@@ -178,8 +177,7 @@ impl ToolCommands for DaemonLink {
         field: &str,
     ) -> LocalBoxFuture<'static, Result<ValuesPage, LinkError>> {
         let (plugin, resource, field) = (plugin.to_owned(), resource.to_owned(), field.to_owned());
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.plugin_values(&plugin, &resource, &field).await?) })
             .boxed_local()
     }
@@ -190,8 +188,7 @@ impl ToolCommands for DaemonLink {
         tool: &str,
     ) -> LocalBoxFuture<'static, Result<(Vec<u8>, String), LinkError>> {
         let (plugin, tool) = (plugin.to_owned(), tool.to_owned());
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.tool_icon(&plugin, &tool).await?) })
             .boxed_local()
     }
@@ -207,8 +204,7 @@ impl ToolCommands for DaemonLink {
         branch: &str,
     ) -> LocalBoxFuture<'static, Result<RepoMatch, LinkError>> {
         let (repository, branch) = (repository.to_owned(), branch.to_owned());
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.repo_match(&repository, &branch).await?) })
             .boxed_local()
     }
@@ -220,8 +216,7 @@ impl ToolCommands for DaemonLink {
         item: &str,
     ) -> LocalBoxFuture<'static, Result<RecordLinks, LinkError>> {
         let (plugin, resource, item) = (plugin.to_owned(), resource.to_owned(), item.to_owned());
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.record_links(&plugin, &resource, &item).await?) })
             .boxed_local()
     }
@@ -232,8 +227,7 @@ impl ToolCommands for DaemonLink {
         base: &str,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
         let base = base.to_owned();
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.create_agent_from_branch(repo_id, &base).await?) })
             .boxed_local()
     }
@@ -245,9 +239,7 @@ impl ToolCommands for DaemonLink {
         request: StartRunsRequest,
     ) -> LocalBoxFuture<'static, Result<ActionBatch, LinkError>> {
         let (plugin, action) = (plugin.to_owned(), action.to_owned());
-        self.cmd
-            .clone()
-            .run(
+        self.runner().run(
                 move |c, _| async move { Ok(c.start_action_runs(&plugin, &action, &request).await?) },
             )
             .boxed_local()
@@ -259,8 +251,7 @@ impl ToolCommands for DaemonLink {
         plan_digest: &str,
     ) -> LocalBoxFuture<'static, Result<ActionRun, LinkError>> {
         let plan_digest = plan_digest.to_owned();
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.approve_action_run(id, &plan_digest).await?) })
             .boxed_local()
     }
@@ -269,8 +260,7 @@ impl ToolCommands for DaemonLink {
         &self,
         id: ActionRunId,
     ) -> LocalBoxFuture<'static, Result<ActionRun, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.cancel_action_run(id).await?) })
             .boxed_local()
     }
@@ -280,8 +270,7 @@ impl ToolCommands for DaemonLink {
         id: ActionBatchId,
         runs: Vec<RunApproval>,
     ) -> LocalBoxFuture<'static, Result<ActionBatch, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.approve_action_batch(id, &runs).await?) })
             .boxed_local()
     }
@@ -290,8 +279,7 @@ impl ToolCommands for DaemonLink {
         &self,
         id: ActionBatchId,
     ) -> LocalBoxFuture<'static, Result<ActionBatch, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.cancel_action_batch(id).await?) })
             .boxed_local()
     }
@@ -300,15 +288,13 @@ impl ToolCommands for DaemonLink {
         &self,
         filter: RunFilter,
     ) -> LocalBoxFuture<'static, Result<Vec<ActionRun>, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.action_runs(&filter).await?) })
             .boxed_local()
     }
 
     fn action_run(&self, id: ActionRunId) -> LocalBoxFuture<'static, Result<ActionRun, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.action_run(id).await?) })
             .boxed_local()
     }

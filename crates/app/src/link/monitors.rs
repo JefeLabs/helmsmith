@@ -78,8 +78,7 @@ pub trait MonitorCommands {
 /// link's runtime as the tools' commands are.
 impl MonitorCommands for DaemonLink {
     fn monitors(&self) -> LocalBoxFuture<'static, Result<Vec<Monitor>, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.monitors(None).await?) })
             .boxed_local()
     }
@@ -95,8 +94,7 @@ impl MonitorCommands for DaemonLink {
             limit: Some(limit),
             monitor: None,
         };
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.alerts(&filter).await?) })
             .boxed_local()
     }
@@ -110,8 +108,7 @@ impl MonitorCommands for DaemonLink {
             limit: Some(limit),
             ..AlertFilter::default()
         };
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.alerts(&filter).await?) })
             .boxed_local()
     }
@@ -120,8 +117,7 @@ impl MonitorCommands for DaemonLink {
         &self,
         new: NewMonitor,
     ) -> LocalBoxFuture<'static, Result<Monitor, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.create_monitor(&new).await?) })
             .boxed_local()
     }
@@ -131,15 +127,13 @@ impl MonitorCommands for DaemonLink {
         id: String,
         new: NewMonitor,
     ) -> LocalBoxFuture<'static, Result<Monitor, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.update_monitor(&id, &new).await?) })
             .boxed_local()
     }
 
     fn delete_monitor(&self, id: String) -> LocalBoxFuture<'static, Result<(), LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.delete_monitor(&id).await?) })
             .boxed_local()
     }
@@ -149,8 +143,7 @@ impl MonitorCommands for DaemonLink {
         id: String,
         enabled: bool,
     ) -> LocalBoxFuture<'static, Result<Monitor, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.set_monitor_enabled(&id, enabled).await?) })
             .boxed_local()
     }
@@ -160,15 +153,13 @@ impl MonitorCommands for DaemonLink {
         id: String,
         until: Option<DateTime<Utc>>,
     ) -> LocalBoxFuture<'static, Result<Monitor, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.mute_monitor(&id, until).await?) })
             .boxed_local()
     }
 
     fn unmute_monitor(&self, id: String) -> LocalBoxFuture<'static, Result<Monitor, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.unmute_monitor(&id).await?) })
             .boxed_local()
     }
@@ -178,15 +169,13 @@ impl MonitorCommands for DaemonLink {
         id: AlertId,
         until: Option<DateTime<Utc>>,
     ) -> LocalBoxFuture<'static, Result<Alert, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.mute_alert(id, until).await?) })
             .boxed_local()
     }
 
     fn unmute_alert(&self, id: AlertId) -> LocalBoxFuture<'static, Result<Alert, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.unmute_alert(id).await?) })
             .boxed_local()
     }

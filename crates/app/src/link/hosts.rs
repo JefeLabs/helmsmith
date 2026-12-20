@@ -44,8 +44,7 @@ pub trait HostCommands {
 
 impl HostCommands for DaemonLink {
     fn repo_hosts(&self) -> LocalBoxFuture<'static, Result<Vec<RepoHost>, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.repo_hosts().await?) })
             .boxed_local()
     }
@@ -57,8 +56,7 @@ impl HostCommands for DaemonLink {
     ) -> LocalBoxFuture<'static, Result<Repo, LinkError>> {
         let path = path.to_owned();
         let clone_from = clone_from.to_owned();
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, tx| async move {
                 let repo = c.clone_repo(&path, &clone_from).await?;
                 let _ = tx.send(Action::RepoAdded(repo.clone())).await;
@@ -71,8 +69,7 @@ impl HostCommands for DaemonLink {
         &self,
         agent: AgentId,
     ) -> LocalBoxFuture<'static, Result<PullRequestDraft, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.agent_pull_request_draft(agent).await?) })
             .boxed_local()
     }
@@ -82,8 +79,7 @@ impl HostCommands for DaemonLink {
         agent: AgentId,
         req: OpenPullRequest,
     ) -> LocalBoxFuture<'static, Result<ActionBatch, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.open_agent_pull_request(agent, &req).await?) })
             .boxed_local()
     }

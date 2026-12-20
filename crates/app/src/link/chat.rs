@@ -71,8 +71,7 @@ impl ChatCommands for DaemonLink {
         agent: AgentId,
         after_seq: u64,
     ) -> LocalBoxFuture<'static, Result<Vec<ChatMessage>, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.messages(agent, after_seq).await?) })
             .boxed_local()
     }
@@ -82,8 +81,7 @@ impl ChatCommands for DaemonLink {
         agent: AgentId,
         keep: usize,
     ) -> LocalBoxFuture<'static, Result<Vec<ChatMessage>, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.last_messages(agent, keep).await?) })
             .boxed_local()
     }
@@ -94,8 +92,7 @@ impl ChatCommands for DaemonLink {
         text: String,
         mode: TurnMode,
     ) -> LocalBoxFuture<'static, Result<ReplyChunks, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .stream(move |c| async move { c.chat(agent, &text, mode).await })
             .boxed_local()
     }
@@ -105,14 +102,13 @@ impl ChatCommands for DaemonLink {
         agent: AgentId,
         patch: AgentPatch,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.patch_agent(agent, &patch).await?) })
             .boxed_local()
     }
 }
 
-/// The task `Commander::stream` spawns on the link's runtime: awaits
+/// The task `Runner::stream` spawns on the link's runtime: awaits
 /// `opening` (in production `client.chat(agent, &text, mode)`) against
 /// `answer.cancellation()`, answers it, then forwards the reply.
 ///

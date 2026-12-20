@@ -98,8 +98,7 @@ impl OperationCommands for DaemonLink {
     fn prompt_operations(
         &self,
     ) -> LocalBoxFuture<'static, Result<Vec<PromptOperation>, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.prompt_operations().await?) })
             .boxed_local()
     }
@@ -108,8 +107,7 @@ impl OperationCommands for DaemonLink {
         &self,
         new: NewPromptOperation,
     ) -> LocalBoxFuture<'static, Result<PromptOperation, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.create_prompt_operation(&new).await?) })
             .boxed_local()
     }
@@ -119,8 +117,7 @@ impl OperationCommands for DaemonLink {
         id: String,
         new: NewPromptOperation,
     ) -> LocalBoxFuture<'static, Result<PromptOperation, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.update_prompt_operation(&id, &new).await?) })
             .boxed_local()
     }
@@ -129,8 +126,7 @@ impl OperationCommands for DaemonLink {
         &self,
         id: String,
     ) -> LocalBoxFuture<'static, Result<(), LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.delete_prompt_operation(&id).await?) })
             .boxed_local()
     }
@@ -141,8 +137,7 @@ impl OperationCommands for DaemonLink {
         target: CallTarget,
         repository: Option<RepoId>,
     ) -> LocalBoxFuture<'static, Result<CallPreview, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move {
                 Ok(c.preview_prompt_operation(&id, &target, repository).await?)
             })
@@ -155,9 +150,7 @@ impl OperationCommands for DaemonLink {
         target: CallTarget,
         repository: Option<RepoId>,
     ) -> LocalBoxFuture<'static, Result<OperationCall, LinkError>> {
-        self.cmd
-            .clone()
-            .run(move |c, _| async move {
+        self.runner().run(move |c, _| async move {
                 Ok(c.call_prompt_operation(&id, &target, repository).await?)
             })
             .boxed_local()
@@ -167,15 +160,13 @@ impl OperationCommands for DaemonLink {
         &self,
         query: OperationCallsQuery,
     ) -> LocalBoxFuture<'static, Result<Vec<OperationCall>, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.operation_calls(&query).await?) })
             .boxed_local()
     }
 
     fn operation_caps(&self) -> LocalBoxFuture<'static, Result<OperationCaps, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.operation_caps().await?) })
             .boxed_local()
     }
@@ -184,8 +175,7 @@ impl OperationCommands for DaemonLink {
         &self,
         caps: OperationCaps,
     ) -> LocalBoxFuture<'static, Result<OperationCaps, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.set_operation_caps(&caps).await?) })
             .boxed_local()
     }
@@ -193,8 +183,7 @@ impl OperationCommands for DaemonLink {
     fn monitor_follow_ups(
         &self,
     ) -> LocalBoxFuture<'static, Result<Vec<MonitorFollowUp>, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.monitor_follow_ups().await?) })
             .boxed_local()
     }
@@ -203,8 +192,7 @@ impl OperationCommands for DaemonLink {
         &self,
         monitor_id: String,
     ) -> LocalBoxFuture<'static, Result<Option<MonitorFollowUp>, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.monitor_on_alert(&monitor_id).await?) })
             .boxed_local()
     }
@@ -214,9 +202,7 @@ impl OperationCommands for DaemonLink {
         monitor_id: String,
         on_alert: OnAlert,
     ) -> LocalBoxFuture<'static, Result<MonitorFollowUp, LinkError>> {
-        self.cmd
-            .clone()
-            .run(move |c, _| async move { Ok(c.set_monitor_on_alert(&monitor_id, &on_alert).await?) })
+        self.runner().run(move |c, _| async move { Ok(c.set_monitor_on_alert(&monitor_id, &on_alert).await?) })
             .boxed_local()
     }
 
@@ -224,8 +210,7 @@ impl OperationCommands for DaemonLink {
         &self,
         monitor_id: String,
     ) -> LocalBoxFuture<'static, Result<(), LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.remove_monitor_on_alert(&monitor_id).await?) })
             .boxed_local()
     }

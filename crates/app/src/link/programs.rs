@@ -22,7 +22,7 @@ use helmsmith_protocol::plugin::{InstallAnswer, InstallPlan};
 use helmsmith_protocol::program::ProgramsStatus;
 use tokio::sync::mpsc;
 
-use super::{logged_client_error, send_read, DaemonLink, LinkError, LIMITS_READ_TIMEOUT};
+use super::{logged_client_error, send_read, DaemonLink, Known, LinkError, LIMITS_READ_TIMEOUT};
 use crate::model::Action;
 
 /// The answer of a program command. The model learns of the status through
@@ -67,9 +67,8 @@ pub trait ProgramCommands {
 /// sends nothing, and neither does a command that failed.
 impl ProgramCommands for DaemonLink {
     fn check_programs(&self) -> ProgramAnswer {
-        let known = self.cmd.programs_known();
-        self.cmd
-            .clone()
+        let known = self.runner().known(Known::Programs);
+        self.runner()
             .run(move |c, tx| async move {
                 let status = c.check_programs().await?;
                 Ok(sent_answer(&tx, &known, status).await)
@@ -78,9 +77,8 @@ impl ProgramCommands for DaemonLink {
     }
 
     fn build_container_image(&self) -> ProgramAnswer {
-        let known = self.cmd.programs_known();
-        self.cmd
-            .clone()
+        let known = self.runner().known(Known::Programs);
+        self.runner()
             .run(move |c, tx| async move {
                 let status = c.build_container_image().await?;
                 Ok(sent_answer(&tx, &known, status).await)
@@ -90,17 +88,15 @@ impl ProgramCommands for DaemonLink {
 
     fn install_plan(&self, plugin_id: &str, command: &str) -> InstallPlanAnswer {
         let (plugin_id, command) = (plugin_id.to_owned(), command.to_owned());
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.install_plan(&plugin_id, &command).await?) })
             .boxed_local()
     }
 
     fn install(&self, plugin_id: &str, command: &str) -> InstallAnswerFuture {
         let (plugin_id, command) = (plugin_id.to_owned(), command.to_owned());
-        let known = self.cmd.programs_known();
-        self.cmd
-            .clone()
+        let known = self.runner().known(Known::Programs);
+        self.runner()
             .run(move |c, tx| async move {
                 installed(&c, &tx, LIMITS_READ_TIMEOUT, &known, &plugin_id, &command).await
             })

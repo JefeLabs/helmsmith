@@ -19,7 +19,7 @@ use helmsmith_client::{Client, ClientError};
 use helmsmith_protocol::secrets::{AgentVariable, PointerInput, SecretStatus, SecretsOverview};
 use tokio::sync::mpsc;
 
-use super::{logged_client_error, DaemonLink, LinkError, LIMITS_READ_TIMEOUT};
+use super::{logged_client_error, DaemonLink, Known, LinkError, LIMITS_READ_TIMEOUT};
 use crate::model::Action;
 
 /// The answer of a secrets command. The model learns of the overview through
@@ -60,9 +60,8 @@ pub trait SecretCommands {
 /// failed reads nothing.
 impl SecretCommands for DaemonLink {
     fn refresh_secrets(&self) -> SecretAnswer<SecretsOverview> {
-        let known = self.cmd.secrets_known();
-        self.cmd
-            .clone()
+        let known = self.runner().known(Known::Secrets);
+        self.runner()
             .run(move |c, tx| async move {
                 let overview = c.secrets().await?;
                 known.store(true, Ordering::Release);
@@ -73,9 +72,8 @@ impl SecretCommands for DaemonLink {
     }
 
     fn check_secrets(&self) -> SecretAnswer<SecretsOverview> {
-        let known = self.cmd.secrets_known();
-        self.cmd
-            .clone()
+        let known = self.runner().known(Known::Secrets);
+        self.runner()
             .run(move |c, tx| async move {
                 let overview = c.check_secrets(None).await?;
                 known.store(true, Ordering::Release);
@@ -92,9 +90,8 @@ impl SecretCommands for DaemonLink {
         pointer: PointerInput,
     ) -> SecretAnswer<SecretStatus> {
         let (plugin_id, key) = (plugin_id.to_owned(), key.to_owned());
-        let known = self.cmd.secrets_known();
-        self.cmd
-            .clone()
+        let known = self.runner().known(Known::Secrets);
+        self.runner()
             .run(move |c, tx| async move {
                 let edit = c.set_plugin_secret(&plugin_id, &key, &pointer);
                 edited(&c, &tx, LIMITS_READ_TIMEOUT, edit, &known).await
@@ -104,9 +101,8 @@ impl SecretCommands for DaemonLink {
 
     fn remove_plugin_secret(&self, plugin_id: &str, key: &str) -> SecretAnswer<SecretStatus> {
         let (plugin_id, key) = (plugin_id.to_owned(), key.to_owned());
-        let known = self.cmd.secrets_known();
-        self.cmd
-            .clone()
+        let known = self.runner().known(Known::Secrets);
+        self.runner()
             .run(move |c, tx| async move {
                 let edit = c.remove_plugin_secret(&plugin_id, &key);
                 edited(&c, &tx, LIMITS_READ_TIMEOUT, edit, &known).await
@@ -116,9 +112,8 @@ impl SecretCommands for DaemonLink {
 
     fn set_agent_variable(&self, name: &str, pointer: PointerInput) -> SecretAnswer<AgentVariable> {
         let name = name.to_owned();
-        let known = self.cmd.secrets_known();
-        self.cmd
-            .clone()
+        let known = self.runner().known(Known::Secrets);
+        self.runner()
             .run(move |c, tx| async move {
                 let edit = c.set_agent_variable(&name, &pointer);
                 edited(&c, &tx, LIMITS_READ_TIMEOUT, edit, &known).await
@@ -128,9 +123,8 @@ impl SecretCommands for DaemonLink {
 
     fn remove_agent_variable(&self, name: &str) -> SecretAnswer<()> {
         let name = name.to_owned();
-        let known = self.cmd.secrets_known();
-        self.cmd
-            .clone()
+        let known = self.runner().known(Known::Secrets);
+        self.runner()
             .run(move |c, tx| async move {
                 let edit = c.remove_agent_variable(&name);
                 edited(&c, &tx, LIMITS_READ_TIMEOUT, edit, &known).await

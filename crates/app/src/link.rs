@@ -66,7 +66,7 @@ mod sign_ins;
 mod tools;
 mod vocabulary;
 
-pub(crate) use crate::desktop_model::link_types::logged_client_error;
+pub use crate::desktop_model::link_types::logged_client_error;
 pub use crate::desktop_model::link_types::{LinkError, LinkErrorKind, LinkFailure};
 pub use agent_tools::AgentToolCommands;
 pub use agents::AgentCommands;
@@ -94,7 +94,7 @@ const CHANNEL_CAPACITY: usize = 256;
 /// this limit too. The reads at connect the connect does not need (the
 /// limits status, the plugins, the tools, the secrets overview) run at once,
 /// each with this limit too.
-const LIMITS_READ_TIMEOUT: Duration = Duration::from_secs(3);
+pub const LIMITS_READ_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// How long after a connect the limits status is first read again: a daemon
 /// that has just started has no CPU figure in its first sample, and has one
@@ -109,7 +109,7 @@ const LIMITS_READ_EVERY: Duration = Duration::from_secs(15);
 /// A read that fails or does not answer in time is logged once at debug, by
 /// its kind, and sends nothing: the change's own answer stands, and the next
 /// event, or the view coming into view, brings the overview.
-async fn send_read<T>(
+pub async fn send_read<T>(
     tx: &mpsc::Sender<Action>,
     limit: Duration,
     what: &str,
@@ -435,7 +435,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// daemon keeps running.
 pub struct DaemonLink {
     shared: Arc<Shared>,
-    cmd: Commander,
+    cmd: Runner,
     stop: Arc<Notify>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
@@ -500,7 +500,7 @@ impl DaemonLink {
                 })?
         };
         let link = DaemonLink {
-            cmd: Commander {
+            cmd: Runner {
                 shared: shared.clone(),
                 handle,
                 tx,
@@ -575,6 +575,11 @@ impl DaemonLink {
 
     /// Port and token of the connected daemon, for the web tabs: for a
     /// daemon on another machine, the relay's port on this computer.
+    /// What a feature's commands run through to reach the daemon.
+    pub fn runner(&self) -> Runner {
+        self.cmd.clone()
+    }
+
     pub fn connection_info(&self) -> Option<(u16, DaemonToken)> {
         lock(&self.shared.connected)
             .as_ref()
@@ -882,46 +887,49 @@ impl DaemonLink {
     }
 }
 
-/// What commands need, cloneable into `'static` futures.
+/// What a command needs of the link, cloneable into `'static` futures: the
+/// one way a feature's commands reach the daemon ([`DaemonLink::runner`]).
 #[derive(Clone)]
-struct Commander {
+pub struct Runner {
     shared: Arc<Shared>,
     handle: Handle,
     tx: mpsc::Sender<Action>,
 }
 
-impl Commander {
-    /// The flag a command sets when its read of the secrets overview
-    /// answers: the current connection's (a throwaway one while not
-    /// connected).
-    fn secrets_known(&self) -> Arc<AtomicBool> {
-        lock(&self.shared.connected)
-            .as_ref()
-            .map_or_else(Arc::default, |live| Arc::clone(&live.secrets_known))
-    }
+/// An overview whose reread the limits ticks make only while it is not
+/// known, and a command marks known when its read answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Known {
+    Secrets,
+    SignIns,
+    Programs,
+}
 
-    /// The flag a command sets when its read of the sign-ins overview
-    /// answers: the current connection's (a throwaway one while not
-    /// connected).
-    fn sign_ins_known(&self) -> Arc<AtomicBool> {
-        lock(&self.shared.connected)
-            .as_ref()
-            .map_or_else(Arc::default, |live| Arc::clone(&live.sign_ins_known))
-    }
-
-    /// The flag a command sets when its answer is the programs status: the
+impl Runner {
+    /// The flag a command sets when its read of `overview` answers: the
     /// current connection's (a throwaway one while not connected).
-    fn programs_known(&self) -> Arc<AtomicBool> {
+    pub fn known(&self, overview: Known) -> Arc<AtomicBool> {
         lock(&self.shared.connected)
             .as_ref()
-            .map_or_else(Arc::default, |live| Arc::clone(&live.programs_known))
+            .map_or_else(Arc::default, |live| {
+                Arc::clone(match overview {
+                    Known::Secrets => &live.secrets_known,
+                    Known::SignIns => &live.sign_ins_known,
+                    Known::Programs => &live.programs_known,
+                })
+            })
     }
 
     /// Runs `f` on the link's runtime, so it works from any executor. On a
     /// remote link, a failure that says its connection was lost makes the
     /// link connect again: through a relay, the events socket can go on
     /// while new connections fail (a daemon's HTTPS listener that is full).
-    async fn run<T, F, Fut>(self, f: F) -> Result<T, LinkError>
+    ///
+    /// # Errors
+    /// [`LinkError::NotConnected`] while the link is not connected,
+    /// [`LinkError::Stopped`] when the link stopped while `f` ran, and what
+    /// `f` answers.
+    pub async fn run<T, F, Fut>(self, f: F) -> Result<T, LinkError>
     where
         T: Send + 'static,
         F: FnOnce(Client, mpsc::Sender<Action>) -> Fut,
@@ -946,7 +954,12 @@ impl Commander {
     /// `opening` on the link's runtime and answers, once it has opened, with
     /// the chunks that follow. A caller that drops this future before it
     /// answers ends the request at once.
-    async fn stream<S, F, Fut>(self, opening: F) -> Result<ReplyChunks, LinkError>
+    ///
+    /// # Errors
+    /// [`LinkError::NotConnected`] while the link is not connected,
+    /// [`LinkError::Stopped`] when the link stopped before the request
+    /// opened, and the opening's own failure.
+    pub async fn stream<S, F, Fut>(self, opening: F) -> Result<ReplyChunks, LinkError>
     where
         S: Stream<Item = Result<ReplyChunk, ClientError>> + Unpin + Send + 'static,
         F: FnOnce(Client) -> Fut,
@@ -977,7 +990,7 @@ fn connection_lost(error: &ClientError) -> bool {
 
 /// Tells `lost` (a remote link's; a local link has none) when `error` says
 /// its connection was lost.
-fn tell_if_lost(error: &ClientError, lost: Option<&Notify>) {
+pub fn tell_if_lost(error: &ClientError, lost: Option<&Notify>) {
     if let Some(lost) = lost.filter(|_| connection_lost(error)) {
         lost.notify_one();
     }
@@ -1899,6 +1912,53 @@ mod tests {
     use helmsmith_protocol::program::ProgramsStatus;
 
     use super::*;
+
+    /// The features' commands reach the daemon through the link's public
+    /// runner only, never its private parts, so that each feature's file
+    /// can leave the link's crate with its feature.
+    #[test]
+    fn the_features_commands_use_only_the_link_s_runner() {
+        let files: [(&str, &str); 14] = [
+            ("agent_tools", include_str!("link/agent_tools.rs")),
+            ("agents", include_str!("link/agents.rs")),
+            ("chat", include_str!("link/chat.rs")),
+            ("feedback", include_str!("link/feedback.rs")),
+            ("hosts", include_str!("link/hosts.rs")),
+            ("intents", include_str!("link/intents.rs")),
+            ("monitors", include_str!("link/monitors.rs")),
+            ("operations", include_str!("link/operations.rs")),
+            ("programs", include_str!("link/programs.rs")),
+            ("sandboxes", include_str!("link/sandboxes.rs")),
+            ("secrets", include_str!("link/secrets.rs")),
+            ("sign_ins", include_str!("link/sign_ins.rs")),
+            ("tools", include_str!("link/tools.rs")),
+            ("vocabulary", include_str!("link/vocabulary.rs")),
+        ];
+        let private = ["self.cmd", "Commander", "Live", "Shared", "lock(&"];
+        let mut found = Vec::new();
+        for (name, text) in files {
+            for (n, line) in text.lines().enumerate() {
+                let code = line.trim_start();
+                if code.starts_with("//") {
+                    continue;
+                }
+                for word in private {
+                    let named = code.match_indices(word).any(|(at, _)| {
+                        let before = code[..at].chars().next_back();
+                        let after = code[at + word.len()..].chars().next();
+                        let edge =
+                            |c: Option<char>| !c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+                        edge(before) && (word.ends_with('&') || edge(after))
+                    });
+                    if named {
+                        found.push(format!("link/{name}.rs:{}: {word}", n + 1));
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "{found:#?}");
+    }
+
     use crate::plugins_model::PluginsAction;
 
     #[test]
@@ -3352,7 +3412,7 @@ mod tests {
             programs_known: Arc::new(AtomicBool::new(false)),
         });
         let link = DaemonLink {
-            cmd: Commander {
+            cmd: Runner {
                 shared: Arc::clone(&shared),
                 handle: Handle::current(),
                 tx,
@@ -3368,8 +3428,8 @@ mod tests {
     /// the ticks of `link`'s connection.
     fn known(link: &DaemonLink) -> (bool, bool) {
         (
-            link.cmd.secrets_known().load(Ordering::Acquire),
-            link.cmd.sign_ins_known().load(Ordering::Acquire),
+            link.cmd.known(Known::Secrets).load(Ordering::Acquire),
+            link.cmd.known(Known::SignIns).load(Ordering::Acquire),
         )
     }
 
@@ -3443,7 +3503,7 @@ mod tests {
 
         let shared = Arc::new(Shared::default());
         let (tx, _rx) = mpsc::channel(4);
-        let cmd = Commander {
+        let cmd = Runner {
             shared: Arc::clone(&shared),
             handle: Handle::current(),
             tx,
@@ -3471,9 +3531,9 @@ mod tests {
         // A command starts on connection A and holds its read.
         connect(true, true, true);
         let (held_secrets, held_sign_ins, held_programs) = (
-            cmd.secrets_known(),
-            cmd.sign_ins_known(),
-            cmd.programs_known(),
+            cmd.known(Known::Secrets),
+            cmd.known(Known::SignIns),
+            cmd.known(Known::Programs),
         );
         // Connection B's connect read failed: every overview starts unknown.
         connect(false, false, false);
@@ -3482,21 +3542,21 @@ mod tests {
         held_sign_ins.store(true, Ordering::Release);
         held_programs.store(true, Ordering::Release);
         // The ticks of B still reread all three.
-        assert!(!cmd.secrets_known().load(Ordering::Acquire));
-        assert!(!cmd.sign_ins_known().load(Ordering::Acquire));
-        assert!(!cmd.programs_known().load(Ordering::Acquire));
+        assert!(!cmd.known(Known::Secrets).load(Ordering::Acquire));
+        assert!(!cmd.known(Known::SignIns).load(Ordering::Acquire));
+        assert!(!cmd.known(Known::Programs).load(Ordering::Acquire));
         // A command of B marks B's.
-        cmd.sign_ins_known().store(true, Ordering::Release);
-        assert!(cmd.sign_ins_known().load(Ordering::Acquire));
-        cmd.programs_known().store(true, Ordering::Release);
-        assert!(cmd.programs_known().load(Ordering::Acquire));
+        cmd.known(Known::SignIns).store(true, Ordering::Release);
+        assert!(cmd.known(Known::SignIns).load(Ordering::Acquire));
+        cmd.known(Known::Programs).store(true, Ordering::Release);
+        assert!(cmd.known(Known::Programs).load(Ordering::Acquire));
         // Not connected: a throwaway flag, shared with nothing.
         *lock(&shared.connected) = None;
-        cmd.sign_ins_known().store(true, Ordering::Release);
-        cmd.programs_known().store(true, Ordering::Release);
+        cmd.known(Known::SignIns).store(true, Ordering::Release);
+        cmd.known(Known::Programs).store(true, Ordering::Release);
         connect(false, false, false);
-        assert!(!cmd.sign_ins_known().load(Ordering::Acquire));
-        assert!(!cmd.programs_known().load(Ordering::Acquire));
+        assert!(!cmd.known(Known::SignIns).load(Ordering::Acquire));
+        assert!(!cmd.known(Known::Programs).load(Ordering::Acquire));
     }
 
     /// An intent's program is put on the intent's own route, and the

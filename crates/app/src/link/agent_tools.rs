@@ -30,15 +30,13 @@ impl AgentToolCommands for DaemonLink {
         agent: AgentId,
         path: String,
     ) -> LocalBoxFuture<'static, Result<FolderListing, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.agent_files(agent, &path).await?) })
             .boxed_local()
     }
 
     fn changes(&self, agent: AgentId) -> LocalBoxFuture<'static, Result<AgentChanges, LinkError>> {
-        self.cmd
-            .clone()
+        self.runner()
             .run(move |c, _| async move { Ok(c.agent_changes(agent).await?) })
             .boxed_local()
     }
