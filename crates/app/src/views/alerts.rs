@@ -662,7 +662,7 @@ impl AlertsView {
 /// `Label` named by its own words, cut like the row's other lines. A line the
 /// row's own name also says is still its own element, so a line that is not
 /// drawn cannot hide behind the name.
-pub(crate) fn named_line(id: ElementId, text: String, color: Hsla) -> impl IntoElement {
+pub fn named_line(id: ElementId, text: String, color: Hsla) -> impl IntoElement {
     let name = SharedString::from(text.clone());
     cut(text, color)
         .id(id)
