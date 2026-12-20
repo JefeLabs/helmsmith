@@ -25,7 +25,7 @@ use crate::link::LinkConfig;
 use crate::persistence::PersistenceWorker;
 use crate::settings::AppSettingsStore;
 use crate::shell::{ShellOptions, TabHostFactory};
-use crate::tabs::{page_origin_from, PAGE_ORIGIN_ENV};
+use crate::tabs::{page_origin_env, page_origin_from};
 use crate::views::title_bar::WINDOW_TITLE;
 use crate::workspace_vm::runtime_in_sentence;
 use crate::workspaces::{Place, Runtime, SshRuntime, Workspace};
@@ -33,7 +33,7 @@ use crate::{app_root, shell};
 
 /// The variable that names the folder of the daemon's bundles for other kinds
 /// of machine (`<os>-<arch>/` in it), in place of `<app home>/daemons`.
-pub const DAEMONS_DIR_ENV: &str = "SMITHAGENTS_DAEMONS_DIR";
+pub const DAEMONS_DIR_ENV: &str = "HELMSMITH_DAEMONS_DIR";
 
 /// What the app runs with. `helmsmith` builds it from the process's
 /// environment; tests pass their own.
@@ -171,7 +171,7 @@ pub fn init_root(features: Features, cx: &mut App) {
 /// the engine. The engine's [`CenterTabHost::shutdown`] runs once, when the
 /// window closes or the app quits, after the shell has closed its tabs.
 /// Pages load from `smithagents://app`; a debug build loads them from
-/// `SMITHAGENTS_WEB_ORIGIN` when set (the Vite dev server,
+/// `HELMSMITH_WEB_ORIGIN` when set (the Vite dev server,
 /// `http://localhost:5173`).
 ///
 /// Before the list of Workspaces is read, the app takes the app home's lock
@@ -244,10 +244,7 @@ fn open_main_window(
     tab_host: TabHostFactory,
     cx: &mut App,
 ) -> gpui_kit::Result<()> {
-    let page_origin = page_origin_from(
-        std::env::var(PAGE_ORIGIN_ENV).ok().as_deref(),
-        cfg!(debug_assertions),
-    );
+    let page_origin = page_origin_from(page_origin_env().as_deref(), cfg!(debug_assertions));
     tracing::info!(%page_origin, "chat pages load from this origin");
     let app_home = app.app_home.clone();
     let layout = LayoutStore::new(&app_home);

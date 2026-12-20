@@ -143,10 +143,10 @@ fn git_command_pins_locale_and_clears_git_env() {
 #[test]
 fn git_command_does_not_inherit_plugin_secrets() {
     // Set once and never removed: a name no other test uses.
-    std::env::set_var("SMITHAGENTS_SECRET_GIT_TEST__TOKEN", "not-for-git");
+    std::env::set_var("HELMSMITH_SECRET_GIT_TEST__TOKEN", "not-for-git");
     let cmd = git_command(Path::new("."), &["status"]);
     let envs: std::collections::HashMap<_, _> = cmd.as_std().get_envs().collect();
-    let name = std::ffi::OsStr::new("SMITHAGENTS_SECRET_GIT_TEST__TOKEN");
+    let name = std::ffi::OsStr::new("HELMSMITH_SECRET_GIT_TEST__TOKEN");
     assert_eq!(envs.get(name).copied(), Some(None));
 }
 

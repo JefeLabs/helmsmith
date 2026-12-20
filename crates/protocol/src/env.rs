@@ -1,0 +1,122 @@
+//! The environment variables the daemon and the app read, renamed from
+//! `SMITHAGENTS_*` to `HELMSMITH_*`. A variable a person sets keeps its old
+//! name as a fallback for one transition ([`read_renamed`]); the new name
+//! wins when both are set. The guards (`HELMSMITH_NO_*`) have no fallback.
+
+use std::ffi::OsString;
+
+/// What [`read_renamed`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Renamed {
+    /// The new name is set: its value.
+    New(OsString),
+    /// Only the old name is set: its value. The caller logs the old name
+    /// once, never the value ([`old_name_read`]).
+    Old(OsString),
+    /// Neither is set.
+    Unset,
+}
+
+/// The variable `new`, else the one it was called before the rename, `old`.
+/// A variable counts as set whatever its value, empty included: what an
+/// empty value means is the reader's.
+pub fn read_renamed(new: &str, old: &str) -> Renamed {
+    match (std::env::var_os(new), std::env::var_os(old)) {
+        (Some(value), _) => Renamed::New(value),
+        (None, Some(value)) => Renamed::Old(value),
+        (None, None) => Renamed::Unset,
+    }
+}
+
+/// What the caller logs, once and at `info`, when it read the old name
+/// `old` because `new` is not set. It names the variables, never a value.
+pub fn old_name_read(old: &str, new: &str) -> String {
+    format!("the old variable {old} was read; rename it to {new}")
+}
+
+/// How a plugin's secret variable begins.
+pub const SECRET_PREFIX: &str = "HELMSMITH_SECRET_";
+/// How a plugin's secret variable began before the rename; still read.
+pub const OLD_SECRET_PREFIX: &str = "SMITHAGENTS_SECRET_";
+
+/// The two names of a plugin's secret variable, the new one first:
+/// `HELMSMITH_SECRET_<PLUGIN>__<KEY>` and `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`,
+/// each part upper case with `-` as `_`. A plugin id and a secret key never
+/// hold `--` nor end in `-`, so the double underscore names one pair only.
+pub fn secret_variable(plugin: &str, key: &str) -> (String, String) {
+    let upper = |s: &str| s.to_ascii_uppercase().replace('-', "_");
+    let rest = format!("{}__{}", upper(plugin), upper(key));
+    (
+        format!("{SECRET_PREFIX}{rest}"),
+        format!("{OLD_SECRET_PREFIX}{rest}"),
+    )
+}
+
+/// The app's log level (`error` to `trace`).
+pub const LOG: &str = "HELMSMITH_LOG";
+/// [`LOG`]'s name before the rename; still read.
+pub const OLD_LOG: &str = "SMITHAGENTS_LOG";
+/// The model of Claude Code's polish pass.
+pub const POLISH_MODEL: &str = "HELMSMITH_POLISH_MODEL";
+/// [`POLISH_MODEL`]'s name before the rename; still read.
+pub const OLD_POLISH_MODEL: &str = "SMITHAGENTS_POLISH_MODEL";
+/// Where a debug build of the app loads its chat pages from.
+pub const WEB_ORIGIN: &str = "HELMSMITH_WEB_ORIGIN";
+/// [`WEB_ORIGIN`]'s name before the rename; still read.
+pub const OLD_WEB_ORIGIN: &str = "SMITHAGENTS_WEB_ORIGIN";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_new_variable_wins_when_both_are_set() {
+        std::env::set_var("HELMSMITH_TEST_RENAMED_BOTH", "new value");
+        std::env::set_var("SMITHAGENTS_TEST_RENAMED_BOTH", "old value");
+        assert_eq!(
+            read_renamed(
+                "HELMSMITH_TEST_RENAMED_BOTH",
+                "SMITHAGENTS_TEST_RENAMED_BOTH"
+            ),
+            Renamed::New("new value".into())
+        );
+    }
+
+    #[test]
+    fn the_old_variable_is_read_when_only_it_is_set() {
+        std::env::remove_var("HELMSMITH_TEST_RENAMED_OLD");
+        std::env::set_var("SMITHAGENTS_TEST_RENAMED_OLD", "old value");
+        assert_eq!(
+            read_renamed("HELMSMITH_TEST_RENAMED_OLD", "SMITHAGENTS_TEST_RENAMED_OLD"),
+            Renamed::Old("old value".into())
+        );
+        std::env::remove_var("HELMSMITH_TEST_RENAMED_NONE");
+        std::env::remove_var("SMITHAGENTS_TEST_RENAMED_NONE");
+        assert_eq!(
+            read_renamed(
+                "HELMSMITH_TEST_RENAMED_NONE",
+                "SMITHAGENTS_TEST_RENAMED_NONE"
+            ),
+            Renamed::Unset
+        );
+    }
+
+    #[test]
+    fn the_old_name_is_named_and_no_value() {
+        assert_eq!(
+            old_name_read("SMITHAGENTS_LOG", "HELMSMITH_LOG"),
+            "the old variable SMITHAGENTS_LOG was read; rename it to HELMSMITH_LOG"
+        );
+    }
+
+    #[test]
+    fn a_secret_variable_has_a_new_and_an_old_name() {
+        assert_eq!(
+            secret_variable("my-plug", "api-key"),
+            (
+                "HELMSMITH_SECRET_MY_PLUG__API_KEY".to_owned(),
+                "SMITHAGENTS_SECRET_MY_PLUG__API_KEY".to_owned()
+            )
+        );
+    }
+}

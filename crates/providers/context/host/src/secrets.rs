@@ -511,7 +511,7 @@ mod tests {
         cmd.env("SET_ON_THE_COMMAND_K5", "dropped");
         std::env::set_var("TEST_EXTRA_ALLOWLIST_K5", "extra-allowed");
         // Names no other test uses, set only for this test's length.
-        std::env::set_var("SMITHAGENTS_SECRET_LATE_PLUG__TOKEN", "late-5ecret");
+        std::env::set_var("HELMSMITH_SECRET_LATE_PLUG__TOKEN", "late-5ecret");
         std::env::set_var("SET_AFTER_THE_SNAPSHOT_K5", "late");
         set_command_env(
             &mut cmd,
@@ -527,7 +527,7 @@ mod tests {
         );
 
         let out = cmd.output().await;
-        std::env::remove_var("SMITHAGENTS_SECRET_LATE_PLUG__TOKEN");
+        std::env::remove_var("HELMSMITH_SECRET_LATE_PLUG__TOKEN");
         std::env::remove_var("SET_AFTER_THE_SNAPSHOT_K5");
         std::env::remove_var("TEST_EXTRA_ALLOWLIST_K5");
 
@@ -548,7 +548,7 @@ mod tests {
             "{names:?}"
         );
         for dropped in [
-            "SMITHAGENTS_SECRET_LATE_PLUG__TOKEN",
+            "HELMSMITH_SECRET_LATE_PLUG__TOKEN",
             "SMITHAGENTS_EXTRA_ALLOW_K5",
             "SET_AFTER_THE_SNAPSHOT_K5",
             "SMITHAGENTS_GIVEN_K5",

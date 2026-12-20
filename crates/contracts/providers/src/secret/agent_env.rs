@@ -12,6 +12,7 @@ use std::fmt;
 
 use async_trait::async_trait;
 use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::env;
 use helmsmith_protocol::secrets::SecretOrigin;
 
 use super::Secret;
@@ -19,7 +20,8 @@ use crate::agent::TurnSignal;
 
 /// The route's sentence for a variable's name that is one of the daemon's
 /// ([`CommandDecl::is_reserved_env_name`](helmsmith_plugin_protocol::CommandDecl::is_reserved_env_name)).
-pub const RESERVED_VARIABLE: &str = "The names SMITHAGENTS_*, LD_*, DYLD_*, PATH and HOME \
+pub const RESERVED_VARIABLE: &str =
+    "The names SMITHAGENTS_*, the daemon's HELMSMITH_* names, LD_*, DYLD_*, PATH and HOME \
                                             are the daemon's: an agent's variable cannot have one.";
 /// The route's sentence for a new variable beyond the 64 `[agent_env]` holds.
 pub const TOO_MANY_VARIABLES: &str = "This daemon's agents are given at most 64 variables.";
@@ -29,20 +31,24 @@ pub const TOO_MANY_VARIABLES: &str = "This daemon's agents are given at most 64 
 /// for the overview and the `PUT`'s answer; nothing logs it.
 pub const INHERITED_POINTER: &str = "Agents of every daemon started from the same \
                                             environment can read the variable this points at. \
-                                            Point at a variable named SMITHAGENTS_SECRET_…, a \
+                                            Point at a variable named HELMSMITH_SECRET_…, a \
                                             command or a provider.";
 /// How the variables begin that no agent inherits (`child_env` removes
-/// them from every process the daemon starts).
-const NOT_INHERITED: &str = "SMITHAGENTS_SECRET_";
+/// them from every process the daemon starts): a plugin's secret, under
+/// its name and its name from before the rename.
+const NOT_INHERITED: [&str; 2] = [env::SECRET_PREFIX, env::OLD_SECRET_PREFIX];
 
 /// The warning for the variable `name` of `[agent_env]` whose entry points
 /// at `origin`: [`INHERITED_POINTER`] for an `env` pointer that reads a
-/// variable agents inherit, one not named `SMITHAGENTS_SECRET_…`, unless it
+/// variable agents inherit, one not named `HELMSMITH_SECRET_…` (nor
+/// `SMITHAGENTS_SECRET_…`), unless it
 /// is `name` itself (`ANTHROPIC_BASE_URL = { env = "ANTHROPIC_BASE_URL" }`
 /// sets again what agents inherit anyway); else none.
 pub fn pointer_warning(name: &str, origin: &SecretOrigin) -> Option<String> {
     match origin {
-        SecretOrigin::Env { name: read } if !read.starts_with(NOT_INHERITED) && read != name => {
+        SecretOrigin::Env { name: read }
+            if !NOT_INHERITED.iter().any(|prefix| read.starts_with(prefix)) && read != name =>
+        {
             Some(INHERITED_POINTER.to_owned())
         }
         SecretOrigin::Env { .. }

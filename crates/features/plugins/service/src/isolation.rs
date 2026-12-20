@@ -256,7 +256,7 @@ fn refusal<'a>(
     // What the daemon sets itself, or an agent program signs in with, is not
     // a binding's to fix: the name only, never the value.
     let owned = candidate.binding.fixed_env.keys().find(|name| {
-        name.starts_with("SMITHAGENTS_")
+        CommandDecl::is_daemon_env_name(name)
             || name.as_str() == NO_MISE_INSTALL_ON_RUN.0
             || sign_in.contains(name)
     });

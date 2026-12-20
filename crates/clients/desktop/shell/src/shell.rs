@@ -359,7 +359,7 @@ pub struct ShellOptions {
     /// ([`Engine::shell_host`](crate::engine::Engine::shell_host)).
     pub tab_host: Option<TabHostFactory>,
     /// Where chat pages load from; `None` is [`DEFAULT_PAGE_ORIGIN`]. The app
-    /// passes `SMITHAGENTS_WEB_ORIGIN` when set, in debug builds only (see
+    /// passes `HELMSMITH_WEB_ORIGIN` when set, in debug builds only (see
     /// [`page_origin_from`](crate::tabs::page_origin_from)). An invalid one
     /// is an Error status at startup and fails every open.
     pub page_origin: Option<String>,

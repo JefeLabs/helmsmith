@@ -91,6 +91,7 @@ pub mod action;
 pub mod agent;
 pub mod agent_files;
 pub mod daemon;
+pub mod env;
 pub mod event;
 pub mod feedback;
 pub mod hosts;

@@ -495,7 +495,7 @@ pub const NOT_SIGNED_IN: &str =
 pub const NEEDS_POLICY: &str = "Docker Sandboxes needs a network preset before it runs without a terminal. SmithAgents does not set it, because it applies to all your sandboxes: in a terminal, run sbx policy init balanced (or allow-all, or deny-all), then press Check.";
 
 /// The `guarded` sentence.
-pub const GUARDED: &str = "Sandboxes do not run here: this daemon was started with SMITHAGENTS_NO_SANDBOX_LOOKUP=1 and no --box-bin or --sbx-bin (the repository sets that variable for everything cargo runs).";
+pub const GUARDED: &str = "Sandboxes do not run here: this daemon was started with HELMSMITH_NO_SANDBOX_LOOKUP=1 and no --box-bin or --sbx-bin (the repository sets that variable for everything cargo runs).";
 
 /// What a sandboxed agent was not given: `Not given to this sandboxed agent:
 /// NAME, NAME. Give each a route in Settings to pass it.`; `None` for no name.
@@ -744,7 +744,7 @@ mod tests {
         assert_eq!(unsupported_machine(SandboxKind::DockerSandboxes, "Debian 12"), "Docker Sandboxes runs on Apple silicon Macs with macOS 14 or later, and on Ubuntu 24.04 or later with KVM turned on and this user in the kvm group. This runtime is Debian 12.");
         assert_eq!(NOT_SIGNED_IN, "Docker Sandboxes needs you signed in to Docker. In a terminal, run sbx login, then press Check.");
         assert_eq!(NEEDS_POLICY, "Docker Sandboxes needs a network preset before it runs without a terminal. SmithAgents does not set it, because it applies to all your sandboxes: in a terminal, run sbx policy init balanced (or allow-all, or deny-all), then press Check.");
-        assert_eq!(GUARDED, "Sandboxes do not run here: this daemon was started with SMITHAGENTS_NO_SANDBOX_LOOKUP=1 and no --box-bin or --sbx-bin (the repository sets that variable for everything cargo runs).");
+        assert_eq!(GUARDED, "Sandboxes do not run here: this daemon was started with HELMSMITH_NO_SANDBOX_LOOKUP=1 and no --box-bin or --sbx-bin (the repository sets that variable for everything cargo runs).");
     }
 
     #[test]

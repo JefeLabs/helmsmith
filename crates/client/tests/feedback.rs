@@ -58,7 +58,7 @@ use common::{
 
 const PATIENCE: Duration = Duration::from_secs(60);
 /// The feedback plugin's secret as the daemon gets it: `gh` must never see it.
-const SECRET_VAR: &str = "SMITHAGENTS_SECRET_FEEDBACK__TOKEN";
+const SECRET_VAR: &str = "HELMSMITH_SECRET_FEEDBACK__TOKEN";
 const SECRET: &str = "LEAK-secret";
 /// The comment of the uploaded screenshot's box.
 const COMMENT: &str = "The toolbar covers the zoom buttons";
@@ -496,7 +496,7 @@ fn feedback_lines(log: &str) -> usize {
 }
 
 /// Review Focus 3, at the end of every test: nothing secret, remote or
-/// written by the user is in the daemon's log, `gh` got no `SMITHAGENTS_`
+/// written by the user is in the daemon's log, `gh` got no `HELMSMITH_` or `SMITHAGENTS_`
 /// variable, nothing is left in the staging directory, and once the home is
 /// dropped no daemon of it runs.
 async fn nothing_leaks_and_nothing_is_left_behind(fx: Fx) {
@@ -524,7 +524,11 @@ async fn nothing_leaks_and_nothing_is_left_behind(fx: Fx) {
     let env = fs::read_to_string(gh_dir.join("env.log")).expect("the fake gh ran");
     let leaked: Vec<&str> = env
         .lines()
-        .filter(|line| line.starts_with("SMITHAGENTS_") || line.contains(SECRET))
+        .filter(|line| {
+            line.starts_with("SMITHAGENTS_")
+                || line.starts_with("HELMSMITH_")
+                || line.contains(SECRET)
+        })
         .collect();
     assert!(leaked.is_empty(), "gh got {leaked:?}");
     let staging = home.path().join("tmp").join("feedback");

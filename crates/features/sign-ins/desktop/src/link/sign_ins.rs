@@ -555,7 +555,7 @@ mod tests {
         AssignStep::SetVariable {
             name: "CLAUDE_CODE_OAUTH_TOKEN".into(),
             pointer: PointerInput::Env {
-                name: "SMITHAGENTS_SECRET_WORK".into(),
+                name: "HELMSMITH_SECRET_WORK".into(),
             },
         }
     }
@@ -631,7 +631,7 @@ mod tests {
         );
         for secret in [
             "Max (personal)",
-            "SMITHAGENTS_SECRET_WORK",
+            "HELMSMITH_SECRET_WORK",
             "CLAUDE_CODE_OAUTH_TOKEN",
             "A2_ONE",
         ] {
@@ -726,7 +726,7 @@ mod tests {
         );
         for held in [
             "Max (personal)",
-            "SMITHAGENTS_SECRET_WORK",
+            "HELMSMITH_SECRET_WORK",
             "CLAUDE_CODE_OAUTH_TOKEN",
             "A2_ONE",
             "5ecret",
@@ -848,7 +848,7 @@ mod tests {
             "providers": [], "plugins": [], "agent_env": [], "unused": []}"#;
         const SIGN_INS: &str = r#"{"interval_mins": 15, "sign_ins": []}"#;
         let pointer = PointerInput::Env {
-            name: "SMITHAGENTS_SECRET_A2_STAND_IN".into(),
+            name: "HELMSMITH_SECRET_A2_STAND_IN".into(),
         };
 
         // A daemon that answers every call.

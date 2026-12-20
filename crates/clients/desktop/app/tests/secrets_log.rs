@@ -78,9 +78,9 @@ const REFUSAL: &str = "secrets.toml cannot be used: agent_env.A1_PASTED_5ecret_N
 /// a plugin's pointer, a new variable's name and its pointer.
 const TYPED_CANCELLED: &str = "team/5ecret-cancelled";
 const TYPED_REFERENCE: &str = "team/5ecret-typed";
-const TYPED_PLUGIN_POINTER: &str = "SMITHAGENTS_SECRET_A1_5ecret_JIRA";
+const TYPED_PLUGIN_POINTER: &str = "HELMSMITH_SECRET_A1_5ecret_JIRA";
 const TYPED_NAME: &str = "A1_TYPED_5ecret_NAME";
-const TYPED_POINTER: &str = "SMITHAGENTS_SECRET_A1_5ecret_X";
+const TYPED_POINTER: &str = "HELMSMITH_SECRET_A1_5ecret_X";
 const TYPED: [&str; 5] = [
     TYPED_CANCELLED,
     TYPED_REFERENCE,
@@ -104,7 +104,7 @@ const START_REFUSAL: &str = "could not start the agent: the agent's environment 
 const POLISH_REFUSAL: &str = "polish pass 1 could not start: the agent's environment could \
                               not be put together: A1_POLISH_5ecret_NAME (Fake Vault is not \
                               signed in). See Settings, Secrets.";
-const PLUGIN_WAITS: &str = "token: SMITHAGENTS_SECRET_A1_5ecret_NOTES is not set";
+const PLUGIN_WAITS: &str = "token: HELMSMITH_SECRET_A1_5ecret_NOTES is not set";
 
 /// What the overview and the refusal hold that is not the plugins' ids or
 /// their keys: none of it may be in the log.
@@ -114,8 +114,8 @@ const NEVER_LOGGED: [&str; 19] = [
     "NPM_TOKEN",
     "GATEWAY_URL",
     "A1_GATEWAY_URL",
-    "SMITHAGENTS_SECRET_WORK_NPM",
-    "SMITHAGENTS_SECRET_FAKE_VAULT__CONFIG",
+    "HELMSMITH_SECRET_WORK_NPM",
+    "HELMSMITH_SECRET_FAKE_VAULT__CONFIG",
     "team/github-token",
     "team/jira-token",
     "Fake Vault",

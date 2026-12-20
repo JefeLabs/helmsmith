@@ -86,8 +86,9 @@ impl IntentService {
 
     /// The program a pass runs under, with its model and effort, read from
     /// the agent defaults as the pass starts (so a change reaches the next
-    /// pass). `SMITHAGENTS_POLISH_MODEL` wins for Claude Code only. A model
-    /// that is not a model name is no model, logged by its kind alone.
+    /// pass). `HELMSMITH_POLISH_MODEL` (or its name from before the rename,
+    /// `SMITHAGENTS_POLISH_MODEL`) wins for Claude Code only. A model that is
+    /// not a model name is no model, logged by its kind alone.
     pub(super) async fn pass_program(
         &self,
     ) -> Result<(AgentProgram, Option<String>, Option<Effort>), PassFailure> {

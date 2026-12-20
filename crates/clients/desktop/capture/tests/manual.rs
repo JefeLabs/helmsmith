@@ -3,8 +3,8 @@
 
 use helmsmith_capture::{checked, Capturer, Frame, WindowTarget, XcapCapturer};
 
-const HOW_TO: &str = "set SMITHAGENTS_CAPTURE_PID to the desktop app's process id and \
-     SMITHAGENTS_CAPTURE_SIZE to its window size in points, such as 1200x760, then run \
+const HOW_TO: &str = "set HELMSMITH_CAPTURE_PID to the desktop app's process id and \
+     HELMSMITH_CAPTURE_SIZE to its window size in points, such as 1200x760, then run \
      `cargo test -p helmsmith-capture --test manual -- --ignored --nocapture`";
 
 fn env(name: &str) -> String {
@@ -14,14 +14,14 @@ fn env(name: &str) -> String {
 #[test]
 #[ignore = "manual: captures the screen and may show the Screen Recording prompt; see docs/superpowers/plans/2026-11-26-feedback-capture.md, Manual check"]
 fn real_capture_of_a_running_app_window() {
-    let pid: u32 = env("SMITHAGENTS_CAPTURE_PID")
+    let pid: u32 = env("HELMSMITH_CAPTURE_PID")
         .parse()
-        .unwrap_or_else(|_| panic!("SMITHAGENTS_CAPTURE_PID is not a number: {HOW_TO}"));
-    let size = env("SMITHAGENTS_CAPTURE_SIZE");
+        .unwrap_or_else(|_| panic!("HELMSMITH_CAPTURE_PID is not a number: {HOW_TO}"));
+    let size = env("HELMSMITH_CAPTURE_SIZE");
     let (width, height) = size
         .split_once('x')
         .and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))
-        .unwrap_or_else(|| panic!("SMITHAGENTS_CAPTURE_SIZE is not WIDTHxHEIGHT: {HOW_TO}"));
+        .unwrap_or_else(|| panic!("HELMSMITH_CAPTURE_SIZE is not WIDTHxHEIGHT: {HOW_TO}"));
     // The capturer matches on the process and the size only; the origin and
     // the scale are not used to find the window.
     let target = WindowTarget {

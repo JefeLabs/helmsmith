@@ -6,7 +6,7 @@
 //! wrote into its own scratch folders; the service's `CommandFinder` looks in
 //! the test's own `bin` only. A variable a test sets has a name no other test
 //! uses, and a guard removes it also when an assertion fails; a test that
-//! sets a daemon variable (`SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`) gives it a
+//! sets a daemon variable (`HELMSMITH_SECRET_<PLUGIN>__<KEY>`) gives it a
 //! plugin id no other test uses.
 #![cfg(unix)]
 
@@ -281,7 +281,7 @@ fn variant(err: &SecretsError) -> &'static str {
 /// inherits.
 const INHERITED_POINTER: &str = "Agents of every daemon started from the same environment can \
                                  read the variable this points at. Point at a variable named \
-                                 SMITHAGENTS_SECRET_…, a command or a provider.";
+                                 HELMSMITH_SECRET_…, a command or a provider.";
 
 /// A variable of `[agent_env]` as the overview lists it before anything
 /// resolved it. Every `env` pointer of these tests reads an `A1_…` variable,
@@ -360,7 +360,7 @@ async fn a_plugin_secret_follows_its_entry_then_the_daemon_variable_then_its_com
     ));
     let fx = Fixture::with(plugins);
     let _unset = (
-        Unset("SMITHAGENTS_SECRET_ORDER_PLUG__TOKEN"),
+        Unset("HELMSMITH_SECRET_ORDER_PLUG__TOKEN"),
         Unset("A1_SVC_ENTRY_V1"),
     );
     fx.gh("echo gh-5ecret");
@@ -368,7 +368,7 @@ async fn a_plugin_secret_follows_its_entry_then_the_daemon_variable_then_its_com
         value(&fx, "order-plug", "token").await.as_deref(),
         Some("gh-5ecret")
     );
-    std::env::set_var("SMITHAGENTS_SECRET_ORDER_PLUG__TOKEN", "daemon-5ecret");
+    std::env::set_var("HELMSMITH_SECRET_ORDER_PLUG__TOKEN", "daemon-5ecret");
     assert_eq!(
         value(&fx, "order-plug", "token").await.as_deref(),
         Some("daemon-5ecret")
@@ -446,10 +446,67 @@ async fn a_plugin_secret_follows_its_entry_then_the_daemon_variable_then_its_com
         .is_none());
 }
 
+/// A plugin secret in a person's shell profile under its name from before
+/// the rename, `HELMSMITH_SECRET_<PLUGIN>__<KEY>`, still resolves; the new
+/// name, `HELMSMITH_SECRET_<PLUGIN>__<KEY>`, wins when both are set. The log
+/// names the old variable, once, and never a value.
+#[tokio::test]
+async fn an_old_secret_variable_still_resolves_and_the_new_one_wins() {
+    let logs = logs();
+    let fx = Fixture::new(&["renamed-plug"]);
+    let _old = set_var("SMITHAGENTS_SECRET_RENAMED_PLUG__TOKEN", "5ecret-old");
+    let _new = Unset("HELMSMITH_SECRET_RENAMED_PLUG__TOKEN");
+    std::env::remove_var("HELMSMITH_SECRET_RENAMED_PLUG__TOKEN");
+    let old_one = value(&fx, "renamed-plug", "token").await;
+    assert!(
+        old_one.as_deref() == Some("5ecret-old"),
+        "the old variable was not read"
+    );
+    let o = fx.svc.overview().await;
+    assert_eq!(
+        secret(&o, "renamed-plug", "token").origin,
+        SecretOrigin::DaemonVariable {
+            name: "SMITHAGENTS_SECRET_RENAMED_PLUG__TOKEN".into()
+        }
+    );
+    // Asked again: the old name is logged once.
+    let _ = value(&fx, "renamed-plug", "token").await;
+
+    std::env::set_var("HELMSMITH_SECRET_RENAMED_PLUG__TOKEN", "5ecret-new");
+    let new_one = value(&fx, "renamed-plug", "token").await;
+    assert!(
+        new_one.as_deref() == Some("5ecret-new"),
+        "the new variable did not win"
+    );
+    let o = fx.svc.overview().await;
+    assert_eq!(
+        secret(&o, "renamed-plug", "token").origin,
+        SecretOrigin::DaemonVariable {
+            name: "HELMSMITH_SECRET_RENAMED_PLUG__TOKEN".into()
+        }
+    );
+
+    let text = logs.text();
+    let named = text
+        .lines()
+        .filter(|line| {
+            line.contains(
+                "the old variable SMITHAGENTS_SECRET_RENAMED_PLUG__TOKEN was read; rename it to \
+                 HELMSMITH_SECRET_RENAMED_PLUG__TOKEN",
+            )
+        })
+        .count();
+    assert_eq!(named, 1, "the old name is logged once");
+    // No value in any line (the message never quotes the log, which would
+    // print it).
+    assert!(!text.contains("5ecret-old"), "the old value was logged");
+    assert!(!text.contains("5ecret-new"), "the new value was logged");
+}
+
 #[tokio::test]
 async fn an_entry_decides_alone_even_when_it_gives_nothing() {
     let fx = Fixture::new(&["decide-plug"]);
-    let _unset = set_var("SMITHAGENTS_SECRET_DECIDE_PLUG__TOKEN", "daemon-5ecret");
+    let _unset = set_var("HELMSMITH_SECRET_DECIDE_PLUG__TOKEN", "daemon-5ecret");
     fx.gh("echo gh-5ecret");
     fx.write(
         "[decide-plug]\ntoken = { env = \"A1_SVC_NEVER_SET_V2\" }\n",
@@ -482,14 +539,14 @@ async fn a_daemon_variable_that_is_not_utf8_is_the_source_and_fails_with_its_sen
 
     let fx = Fixture::new(&["utf-plug"]);
     let _unset = set_var(
-        "SMITHAGENTS_SECRET_UTF_PLUG__TOKEN",
+        "HELMSMITH_SECRET_UTF_PLUG__TOKEN",
         OsStr::from_bytes(b"bad-5ecret-\xff"),
     );
     fx.gh("echo gh-5ecret");
     let err = fx.svc.resolve(&id("utf-plug"), "token").await.unwrap_err();
     assert_eq!(
         err,
-        Unresolved("the variable SMITHAGENTS_SECRET_UTF_PLUG__TOKEN is not valid UTF-8".into())
+        Unresolved("the variable HELMSMITH_SECRET_UTF_PLUG__TOKEN is not valid UTF-8".into())
     );
     assert_eq!(fx.gh_runs(), Vec::<String>::new(), "its own command");
     let o = fx.svc.overview().await;
@@ -497,7 +554,7 @@ async fn a_daemon_variable_that_is_not_utf8_is_the_source_and_fails_with_its_sen
     assert_eq!(
         status.origin,
         SecretOrigin::DaemonVariable {
-            name: "SMITHAGENTS_SECRET_UTF_PLUG__TOKEN".into()
+            name: "HELMSMITH_SECRET_UTF_PLUG__TOKEN".into()
         }
     );
     assert_eq!(status.state, SecretState::Failed);
@@ -508,7 +565,7 @@ async fn a_daemon_variable_that_is_not_utf8_is_the_source_and_fails_with_its_sen
 async fn a_file_with_a_mistake_resolves_nothing_until_it_is_fixed() {
     let fx = Fixture::new(&["fallback-plug"]);
     fx.gh("echo gh-5ecret");
-    let _unset = set_var("SMITHAGENTS_SECRET_FALLBACK_PLUG__TOKEN", "daemon-5ecret");
+    let _unset = set_var("HELMSMITH_SECRET_FALLBACK_PLUG__TOKEN", "daemon-5ecret");
     let large = format!("# {}\n", "x".repeat(1024 * 1024));
     for (text, mode, sentence) in [
         (
@@ -564,7 +621,7 @@ async fn a_file_with_a_mistake_resolves_nothing_until_it_is_fixed() {
         assert_eq!(
             secret(&o, "fallback-plug", "token").origin,
             SecretOrigin::DaemonVariable {
-                name: "SMITHAGENTS_SECRET_FALLBACK_PLUG__TOKEN".into()
+                name: "HELMSMITH_SECRET_FALLBACK_PLUG__TOKEN".into()
             }
         );
         assert!(o.unused.is_empty());
@@ -1171,7 +1228,7 @@ async fn a_variable_is_set_and_removed_and_each_refusal_has_its_sentence() {
     assert!(!fx.read().contains("5ecret"));
 
     let not_a_name = "A variable's name is a letter or _, then up to 127 letters, digits or _.";
-    let reserved = "The names SMITHAGENTS_*, LD_*, DYLD_*, PATH and HOME are the daemon's: \
+    let reserved = "The names SMITHAGENTS_*, the daemon's HELMSMITH_* names, LD_*, DYLD_*, PATH and HOME are the daemon's: \
                     an agent's variable cannot have one.";
     let too_many = "This daemon's agents are given at most 64 variables.";
     let long = "A".repeat(129);
@@ -1426,7 +1483,7 @@ async fn a_hand_made_agent_env_that_breaks_a_rule_is_never_written() {
         ),
         (
             "[agent_env]\nV00 = { env = \"X\" }\nLD_PRELOAD = { env = \"X\" }\n".to_owned(),
-            "agent_env.LD_PRELOAD: the name is reserved (SMITHAGENTS_*, LD_*, DYLD_*, PATH \
+            "agent_env.LD_PRELOAD: the name is reserved (SMITHAGENTS_*, the daemon's HELMSMITH_* names, LD_*, DYLD_*, PATH \
              and HOME)",
         ),
     ] {
@@ -1497,7 +1554,7 @@ async fn the_overview_s_json_is_pinned_for_each_state() {
     let _unset = (
         set_var("A1_SVC_STATES_OK_V9", "states-5ecret"),
         set_var(
-            "SMITHAGENTS_SECRET_STATES_PLUG__H_DAEMON",
+            "HELMSMITH_SECRET_STATES_PLUG__H_DAEMON",
             "daemon-states-5ecret",
         ),
     );
@@ -1512,7 +1569,7 @@ async fn the_overview_s_json_is_pinned_for_each_state() {
             r#"{"key":"e-signed-out","label":"Signed out","help":"Run: gh auth login","origin":{"kind":"plugin_command","command":"gh","label":"GitHub CLI"},"state":"unchecked","message":null,"checked_at":null,"git_hosts":[]},"#,
             r#"{"key":"f-unavailable","label":"Unavailable","help":null,"origin":{"kind":"none"},"state":"unchecked","message":null,"checked_at":null,"git_hosts":[]},"#,
             r#"{"key":"g-failed","label":"Failed","help":null,"origin":{"kind":"none"},"state":"unchecked","message":null,"checked_at":null,"git_hosts":[]},"#,
-            r#"{"key":"h-daemon","label":"Daemon","help":null,"origin":{"kind":"daemon_variable","name":"SMITHAGENTS_SECRET_STATES_PLUG__H_DAEMON"},"state":"unchecked","message":null,"checked_at":null,"git_hosts":[]}"#,
+            r#"{"key":"h-daemon","label":"Daemon","help":null,"origin":{"kind":"daemon_variable","name":"HELMSMITH_SECRET_STATES_PLUG__H_DAEMON"},"state":"unchecked","message":null,"checked_at":null,"git_hosts":[]}"#,
             r#"]}],"agent_env":[],"unused":[]}"#
         )
     );
@@ -1559,7 +1616,7 @@ async fn the_overview_s_json_is_pinned_for_each_state() {
             r#"{"key":"e-signed-out","label":"Signed out","help":"Run: gh auth login","origin":{"kind":"plugin_command","command":"gh","label":"GitHub CLI"},"state":"signed_out","message":"GitHub CLI is not signed in. Run: gh auth login","checked_at":"2026-11-28T10:15:00Z","git_hosts":[]},"#,
             r#"{"key":"f-unavailable","label":"Unavailable","help":null,"origin":{"kind":"provider","provider":"fake-vault","reference":"team/x"},"state":"unavailable","message":"no plugin named fake-vault provides secrets","checked_at":"2026-11-28T10:15:00Z","git_hosts":[]},"#,
             r#"{"key":"g-failed","label":"Failed","help":null,"origin":{"kind":"command","program":"sh","args":2},"state":"failed","message":"its command failed (exit status 3)","checked_at":"2026-11-28T10:15:00Z","git_hosts":[]},"#,
-            r#"{"key":"h-daemon","label":"Daemon","help":null,"origin":{"kind":"daemon_variable","name":"SMITHAGENTS_SECRET_STATES_PLUG__H_DAEMON"},"state":"ok","message":null,"checked_at":"2026-11-28T10:15:00Z","git_hosts":[]}"#,
+            r#"{"key":"h-daemon","label":"Daemon","help":null,"origin":{"kind":"daemon_variable","name":"HELMSMITH_SECRET_STATES_PLUG__H_DAEMON"},"state":"ok","message":null,"checked_at":"2026-11-28T10:15:00Z","git_hosts":[]}"#,
             r#"]}],"agent_env":[],"unused":[{"table":"gihub","key":"token"}]}"#
         )
     );
@@ -2011,7 +2068,7 @@ async fn removing_a_pointer_lets_the_variable_or_the_command_apply() {
     assert_eq!(fx.updates(), updates, "nothing written, nothing changed");
 
     // The daemon variable applies when it is set.
-    let _unset = set_var("SMITHAGENTS_SECRET_REMOVE_PLUG__TOKEN", "daemon-5ecret");
+    let _unset = set_var("HELMSMITH_SECRET_REMOVE_PLUG__TOKEN", "daemon-5ecret");
     fx.svc
         .set_pointer("remove-plug", "token", &env_in("A1_SVC_NEVER_SET_V8"))
         .await
@@ -2021,7 +2078,7 @@ async fn removing_a_pointer_lets_the_variable_or_the_command_apply() {
         (status.origin, status.state),
         (
             SecretOrigin::DaemonVariable {
-                name: "SMITHAGENTS_SECRET_REMOVE_PLUG__TOKEN".into()
+                name: "HELMSMITH_SECRET_REMOVE_PLUG__TOKEN".into()
             },
             SecretState::Ok
         )
@@ -2173,11 +2230,11 @@ async fn a_state_change_publishes_once() {
 
     // The same state under a new origin, with no file read between: the
     // overview showed it unchecked.
-    let _unset = Unset("SMITHAGENTS_SECRET_PUBLISH_PLUG__TOKEN");
+    let _unset = Unset("HELMSMITH_SECRET_PUBLISH_PLUG__TOKEN");
     fx.gh("echo gh-5ecret");
     fx.svc.resolve(&id("publish-plug"), "token").await.unwrap();
     assert_eq!(fx.updates(), 5);
-    std::env::set_var("SMITHAGENTS_SECRET_PUBLISH_PLUG__TOKEN", "daemon-5ecret");
+    std::env::set_var("HELMSMITH_SECRET_PUBLISH_PLUG__TOKEN", "daemon-5ecret");
     fx.svc.resolve(&id("publish-plug"), "token").await.unwrap();
     assert_eq!(
         fx.updates(),

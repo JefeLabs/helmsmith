@@ -68,14 +68,15 @@ const CHECK_BODY: &str = r#"the body must be {}, {"plugin_id": "<id>"} or {"agen
 /// inherits.
 const INHERITED_POINTER: &str = "Agents of every daemon started from the same environment can \
                                  read the variable this points at. Point at a variable named \
-                                 SMITHAGENTS_SECRET_…, a command or a provider.";
+                                 HELMSMITH_SECRET_…, a command or a provider.";
 const COMMAND_BY_HAND: &str =
     "A command pointer is written in secrets.toml on the daemon's machine.";
 const BAD_VARIABLE_NAME: &str =
     "A variable's name is a letter or _, then up to 127 letters, digits or _.";
 /// The agent variable routes' `invalid_variable` sentences after
 /// [`BAD_VARIABLE_NAME`]: a reserved name, and a 65th variable.
-const RESERVED_VARIABLE: &str = "The names SMITHAGENTS_*, LD_*, DYLD_*, PATH and HOME are the \
+const RESERVED_VARIABLE: &str =
+    "The names SMITHAGENTS_*, the daemon's HELMSMITH_* names, LD_*, DYLD_*, PATH and HOME are the \
                                  daemon's: an agent's variable cannot have one.";
 const TOO_MANY_VARIABLES: &str = "This daemon's agents are given at most 64 variables.";
 const NO_VARIABLE: &str = "no variable of that name";
@@ -1939,7 +1940,7 @@ async fn recording_server(seen: Arc<Mutex<Vec<String>>>) -> std::net::SocketAddr
 //                  fixture-gh.token, whose argument list also holds
 //                  arg-5ecret (a pasted token, in the file until the entry
 //                  is DELETEd)
-//   daemon-5ecret  in SMITHAGENTS_SECRET_LEAK_PLUG__TOKEN, leak-plug's only
+//   daemon-5ecret  in HELMSMITH_SECRET_LEAK_PLUG__TOKEN, leak-plug's only
 //                  source (leak-plug is in this test's fixture alone)
 //   gh-5ecret      printed by bin/gh for fixture-gh after its entry is
 //                  DELETEd
@@ -2014,7 +2015,7 @@ async fn no_secret_value_reaches_an_answer_an_event_a_log_the_file_or_the_databa
     let vault = FakeVault::new(fx.tmp.path());
     assert_eq!(vault.bin, fx.bin, "the finder's own directory");
     let _var = set_var("A1_API_LEAK_VAR", "var-5ecret");
-    let _daemon = set_var("SMITHAGENTS_SECRET_LEAK_PLUG__TOKEN", "daemon-5ecret");
+    let _daemon = set_var("HELMSMITH_SECRET_LEAK_PLUG__TOKEN", "daemon-5ecret");
     fx.gh("echo gh-5ecret");
     let (cmd, fail, config) = (
         fx.scratch.join("cmd.sh"),
@@ -2213,11 +2214,12 @@ async fn no_secret_value_reaches_an_answer_an_event_a_log_the_file_or_the_databa
             .any(|line| line == "FAKE_VAULT_CONFIG=cfg-5ecret"),
         "the vault was not given its own secret"
     );
-    // SMITHAGENTS_SECRET_LEAK_PLUG__TOKEN is set while the vault runs: no
+    // HELMSMITH_SECRET_LEAK_PLUG__TOKEN is set while the vault runs: no
     // variable of the daemon's own reaches it.
     assert!(
-        !env.lines().any(|line| line.starts_with("SMITHAGENTS_")),
-        "the vault was given a SMITHAGENTS_ variable"
+        !env.lines()
+            .any(|line| line.starts_with("SMITHAGENTS_") || line.starts_with("HELMSMITH_")),
+        "the vault was given a variable of the daemon's own"
     );
     assert!(!env.contains("daemon-5ecret"));
 
@@ -2255,7 +2257,7 @@ async fn no_secret_value_reaches_an_answer_an_event_a_log_the_file_or_the_databa
         (
             format!("[agent_env]\nLD_{PASTED_NAME} = {{ env = \"X\" }}\n"),
             format!(
-                "agent_env.LD_{PASTED_NAME}: the name is reserved (SMITHAGENTS_*, LD_*, DYLD_*, \
+                "agent_env.LD_{PASTED_NAME}: the name is reserved (SMITHAGENTS_*, the daemon's HELMSMITH_* names, LD_*, DYLD_*, \
                  PATH and HOME)"
             ),
         ),

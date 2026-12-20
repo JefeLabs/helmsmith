@@ -29,7 +29,7 @@ if [ "$1" = "--version" ]; then echo version >> "$D/out/versions"; printf 'work 
 echo run >> "$D/out/runs"
 printf '%s\n' "$@" > "$D/out/args"
 pwd -P > "$D/out/cwd"
-env | grep '^SMITHAGENTS_' > "$D/out/smith" || true
+env | grep -E '^(HELMSMITH|SMITHAGENTS)_' > "$D/out/smith" || true
 printf '%s' "$WORK_TOKEN" > "$D/out/token"
 while [ -e "$D/hold" ]; do sleep 0.02; done
 kind="$3"; cursor=first; [ "$4" = "--cursor" ] && cursor="$5"
@@ -160,7 +160,8 @@ impl StandIn {
         std::fs::read_to_string(self.out("token")).unwrap()
     }
 
-    /// The `SMITHAGENTS_*` variables the last run saw: none, when the
+    /// The `HELMSMITH_*` and `SMITHAGENTS_*` variables the last run saw:
+    /// none, when the
     /// text is empty.
     pub fn smithagents_vars(&self) -> String {
         std::fs::read_to_string(self.out("smith")).unwrap()

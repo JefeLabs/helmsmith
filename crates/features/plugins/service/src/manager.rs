@@ -272,7 +272,7 @@ pub enum ManagerError {
     #[error("internal error")]
     Panicked,
     /// An install found no mise with a finder that never looks `mise` up:
-    /// the daemon's under SMITHAGENTS_NO_MISE_INSTALL=1
+    /// the daemon's under HELMSMITH_NO_MISE_INSTALL=1
     /// ([`agents::guard_mise_lookup`]), whose installer installs none either.
     /// Its text is [`agents::MISE_TAKEN_AWAY`].
     #[error("{}", agents::MISE_TAKEN_AWAY)]
@@ -489,7 +489,7 @@ impl From<ManagerError> for ApiError {
             ManagerError::Panicked => {
                 Self::new(S::INTERNAL_SERVER_ERROR, "internal", "internal error")
             }
-            // The daemon was started with SMITHAGENTS_NO_MISE_INSTALL=1: its
+            // The daemon was started with HELMSMITH_NO_MISE_INSTALL=1: its
             // sentence says so, and how to install mise.
             ManagerError::MiseTakenAway => {
                 Self::new(S::CONFLICT, "mise_missing", crate::MISE_TAKEN_AWAY)
@@ -1510,7 +1510,7 @@ impl PluginManager {
     /// `UnknownPlugin`, `NotAllowed`, `UnknownCommand` as `install_command`
     /// refuses, then the finder's refusals as `ManagerError::Install`. Takes no
     /// install lock; each item's `name` cleaned as a label is. Under
-    /// SMITHAGENTS_NO_MISE_INSTALL=1 the refusal is the install's,
+    /// HELMSMITH_NO_MISE_INSTALL=1 the refusal is the install's,
     /// `MiseTakenAway`, before `node` is looked up.
     pub async fn install_plan(
         &self,

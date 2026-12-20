@@ -578,7 +578,7 @@ fn a_release_build_always_loads_the_product_origin_and_warns_once_when_set() {
     let log = captured.text();
     let warnings: Vec<&str> = log.lines().filter(|line| line.contains("WARN")).collect();
     assert_eq!(warnings.len(), 1, "{log}");
-    assert!(warnings[0].contains("SMITHAGENTS_WEB_ORIGIN"), "{log}");
+    assert!(warnings[0].contains("HELMSMITH_WEB_ORIGIN"), "{log}");
 }
 
 struct NoWindow;

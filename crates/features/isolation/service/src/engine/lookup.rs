@@ -1,5 +1,5 @@
 //! Which file is `docker`: `--docker-bin`, else the folders below, and under
-//! the guard (`SMITHAGENTS_NO_ENGINE_LOOKUP=1`) the flag alone. Runs nothing.
+//! the guard (`HELMSMITH_NO_ENGINE_LOOKUP=1`) the flag alone. Runs nothing.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};

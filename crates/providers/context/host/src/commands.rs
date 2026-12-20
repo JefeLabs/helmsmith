@@ -1670,7 +1670,7 @@ mod tests {
     #[tokio::test]
     async fn the_check_environment_has_the_given_and_no_smithagents_variable() {
         assert!(
-            std::env::var_os("SMITHAGENTS_NO_PROGRAM_LOOKUP").is_some(),
+            std::env::var_os("HELMSMITH_NO_PROGRAM_LOOKUP").is_some(),
             "cargo sets one in this test's own environment"
         );
         let mut cmd = tokio::process::Command::new("/usr/bin/env");
@@ -1684,8 +1684,10 @@ mod tests {
             assert!(lines.iter().any(|line| line == wanted), "no {wanted}");
         }
         assert!(
-            !lines.iter().any(|line| line.starts_with("SMITHAGENTS_")),
-            "a SMITHAGENTS_ variable was given"
+            !lines
+                .iter()
+                .any(|line| line.starts_with("SMITHAGENTS_") || line.starts_with("HELMSMITH_")),
+            "a variable of the daemon's own was given"
         );
     }
 
@@ -1704,7 +1706,7 @@ mod tests {
         std::fs::write(
             &path,
             "#!/bin/sh\n[ -z \"$STAND_IN_WARM_UP\" ] || exit 0\n\
-             echo \"$AGY_CLI_DISABLE_AUTO_UPDATE:$MISE_STATE_DIR:${SMITHAGENTS_NO_PROGRAM_LOOKUP-unset}:${HOME:+home}\"\n",
+             echo \"$AGY_CLI_DISABLE_AUTO_UPDATE:$MISE_STATE_DIR:${HELMSMITH_NO_PROGRAM_LOOKUP-unset}:${HOME:+home}\"\n",
         )
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();

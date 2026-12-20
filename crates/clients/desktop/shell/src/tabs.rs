@@ -31,8 +31,25 @@ use crate::model::Effect;
 pub const DEFAULT_PAGE_ORIGIN: &str = "smithagents://app";
 
 /// Overrides the page origin in a debug build; in development the Vite dev
-/// server, `http://localhost:5173`.
-pub const PAGE_ORIGIN_ENV: &str = "SMITHAGENTS_WEB_ORIGIN";
+/// server, `http://localhost:5173`. Its name from before the rename,
+/// `SMITHAGENTS_WEB_ORIGIN`, is read when it is not set
+/// ([`page_origin_env`]).
+pub const PAGE_ORIGIN_ENV: &str = helmsmith_protocol::env::WEB_ORIGIN;
+
+/// The value of [`PAGE_ORIGIN_ENV`], else of its name from before the
+/// rename, which is then said once in the log (never the value).
+pub fn page_origin_env() -> Option<String> {
+    use helmsmith_protocol::env::{old_name_read, read_renamed, Renamed, OLD_WEB_ORIGIN};
+
+    match read_renamed(PAGE_ORIGIN_ENV, OLD_WEB_ORIGIN) {
+        Renamed::New(value) => value.into_string().ok(),
+        Renamed::Old(value) => {
+            tracing::info!("{}", old_name_read(OLD_WEB_ORIGIN, PAGE_ORIGIN_ENV));
+            value.into_string().ok()
+        }
+        Renamed::Unset => None,
+    }
+}
 
 /// The page origin for a value of [`PAGE_ORIGIN_ENV`].
 ///

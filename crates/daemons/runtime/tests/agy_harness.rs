@@ -1159,7 +1159,7 @@ async fn plan_runs_keep_their_own_logs_and_remove_no_turns() {
 #[tokio::test]
 async fn the_plan_run_has_the_check_environment() {
     assert!(
-        std::env::var_os("SMITHAGENTS_NO_PROGRAM_LOOKUP").is_some(),
+        std::env::var_os("HELMSMITH_NO_PROGRAM_LOOKUP").is_some(),
         "cargo sets one in this test's own environment"
     );
     let env = setup(&[]);
@@ -1170,8 +1170,10 @@ async fn the_plan_run_has_the_check_environment() {
         assert!(names.iter().any(|name| name == wanted), "no {wanted}");
     }
     assert!(
-        !names.iter().any(|name| name.starts_with("SMITHAGENTS_")),
-        "a SMITHAGENTS_ variable reached agy"
+        !names
+            .iter()
+            .any(|name| name.starts_with("SMITHAGENTS_") || name.starts_with("HELMSMITH_")),
+        "a variable of the daemon's own reached agy"
     );
 }
 

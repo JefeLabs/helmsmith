@@ -336,7 +336,7 @@ async fn polish_model_env_reaches_the_cli() {
     let args_dir = tempfile::tempdir().unwrap();
     let args_path = args_dir.path().join("args");
     let fx = start_with(&[
-        ("SMITHAGENTS_POLISH_MODEL", "haiku"),
+        ("HELMSMITH_POLISH_MODEL", "haiku"),
         ("FAKE_CLAUDE_ARGS_FILE", args_path.to_str().unwrap()),
     ])
     .await;

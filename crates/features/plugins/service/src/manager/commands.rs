@@ -520,7 +520,7 @@ pub(super) async fn install(
 fn refusal(inner: &Inner, e: InstallError) -> ManagerError {
     match e {
         // A finder that never looks mise up is the daemon's under
-        // SMITHAGENTS_NO_MISE_INSTALL=1: the answer says so, not that this
+        // HELMSMITH_NO_MISE_INSTALL=1: the answer says so, not that this
         // kind of machine has no mise.
         InstallError::MiseMissing { .. } if !inner.commands.looks_up("mise") => {
             ManagerError::MiseTakenAway

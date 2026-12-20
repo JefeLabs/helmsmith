@@ -11,19 +11,19 @@ plugins = "run -p helmsmith-plugins-tool --"
 # with a sentence that names this variable) and fails a polish pass the
 # same way, so the app run with `cargo run` makes no agent until the
 # variable is `0`. It does not change what an install runs (mise).
-# SMITHAGENTS_NO_MISE_INSTALL, set here too, takes installing mise away from
+# HELMSMITH_NO_MISE_INSTALL, set here too, takes installing mise away from
 # every program cargo runs, the tests and the daemons they start among
 # them: such a daemon never installs mise and never looks this computer's
 # own mise up, so the app run with `cargo run` starts a daemon that cannot
 # install mise, and whose installs of a plugin's command answer that mise
 # is missing even where mise is installed, until the variable is `0`.
-# SMITHAGENTS_NO_ENGINE_LOOKUP, set here too, keeps every program cargo runs
+# HELMSMITH_NO_ENGINE_LOOKUP, set here too, keeps every program cargo runs
 # from finding this computer's container engine: such a daemon finds
 # `docker` only where `--docker-bin` gives it, so a test's daemon never runs
 # the real engine, and one that wants containers (a container agent, or
 # `container` the default isolation) and has no `--docker-bin` says
 # `guarded` and makes none.
-# SMITHAGENTS_NO_SANDBOX_LOOKUP, set here too, keeps every program cargo runs
+# HELMSMITH_NO_SANDBOX_LOOKUP, set here too, keeps every program cargo runs
 # from finding this computer's sandbox tools: such a daemon finds `box` and
 # `sbx` only where a flag gives them, so a test's daemon never runs a real
 # one, and the app run with `cargo run` says `guarded` for each tool until
@@ -32,12 +32,14 @@ plugins = "run -p helmsmith-plugins-tool --"
 # opening the default home (`~/.smithagents`): such a daemon or app starts
 # only with `--home` or `SMITHAGENTS_HOME`, and stops with a sentence naming
 # this variable otherwise. It is never set to `0` for a feature branch.
+# The guards' names from before the rename (`SMITHAGENTS_NO_*`) are not
+# read: an old name still set in a shell, even to `0`, leaves the guard on.
 # cargo keeps a value that is already set: for one run that should find
 # the programs and install them, start it with
-# `SMITHAGENTS_NO_MISE_INSTALL=0 SMITHAGENTS_NO_PROGRAM_LOOKUP=0 SMITHAGENTS_NO_ENGINE_LOOKUP=0 SMITHAGENTS_NO_SANDBOX_LOOKUP=0 cargo run ...`.
+# `HELMSMITH_NO_MISE_INSTALL=0 HELMSMITH_NO_PROGRAM_LOOKUP=0 HELMSMITH_NO_ENGINE_LOOKUP=0 HELMSMITH_NO_SANDBOX_LOOKUP=0 cargo run ...`.
 [env]
 HELMSMITH_NO_REAL_HOME = "1"
-SMITHAGENTS_NO_PROGRAM_LOOKUP = "1"
-SMITHAGENTS_NO_MISE_INSTALL = "1"
-SMITHAGENTS_NO_ENGINE_LOOKUP = "1"
-SMITHAGENTS_NO_SANDBOX_LOOKUP = "1"
+HELMSMITH_NO_PROGRAM_LOOKUP = "1"
+HELMSMITH_NO_MISE_INSTALL = "1"
+HELMSMITH_NO_ENGINE_LOOKUP = "1"
+HELMSMITH_NO_SANDBOX_LOOKUP = "1"

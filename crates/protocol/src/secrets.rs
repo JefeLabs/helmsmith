@@ -63,7 +63,7 @@ pub enum SecretOrigin {
     Command { program: String, args: usize },
     /// An entry of `secrets.toml` naming a provider plugin and a reference.
     Provider { provider: String, reference: String },
-    /// The daemon's variable `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`.
+    /// The daemon's variable `HELMSMITH_SECRET_<PLUGIN>__<KEY>`.
     DaemonVariable { name: String },
     /// The command a built-in plugin declares for the secret.
     PluginCommand { command: String, label: String },
@@ -541,8 +541,8 @@ mod tests {
                 r#"{"kind":"provider","provider":"fake-vault","reference":"team/jira-token"}"#,
             ),
             (
-                daemon_variable("SMITHAGENTS_SECRET_GITHUB__TOKEN"),
-                r#"{"kind":"daemon_variable","name":"SMITHAGENTS_SECRET_GITHUB__TOKEN"}"#,
+                daemon_variable("HELMSMITH_SECRET_GITHUB__TOKEN"),
+                r#"{"kind":"daemon_variable","name":"HELMSMITH_SECRET_GITHUB__TOKEN"}"#,
             ),
             (
                 plugin_command("gh", "GitHub CLI"),

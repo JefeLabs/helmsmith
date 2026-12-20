@@ -73,16 +73,16 @@ pub const DEFAULT_EMAIL: &str = "agent@smithagents.invalid";
 pub const SETUP_SCRIPT: &str = r#"set -e
 if [ -n "$1" ]; then
   case $3 in *=*) echo "the address holds an =, so the token is not given to it" >&2; exit 1 ;; esac
-  named=$(env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER git ls-remote --get-url "$3" 2>/dev/null) || { echo "git could not say which address it would use" >&2; exit 1; }
+  named=$(env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER git ls-remote --get-url "$3" 2>/dev/null) || { echo "git could not say which address it would use" >&2; exit 1; }
   [ "$named" = "$3" ] || { echo "the image's git configuration changes the address git would use, so the token is not given to it" >&2; exit 1; }
-  [ -z "$(env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER git config --get-all remote.origin.url)$(env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER git config --get-all remote.origin.pushurl)" ] || { echo "git would clone from another address than the remote's" >&2; exit 1; }
+  [ -z "$(env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER git config --get-all remote.origin.url)$(env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER git config --get-all remote.origin.pushurl)" ] || { echo "git would clone from another address than the remote's" >&2; exit 1; }
   env -u GIT_SSL_NO_VERIFY GIT_ALLOW_PROTOCOL=https git -c protocol.http.allow=never -c http.sslVerify=true -c "http.$3.sslVerify=true" -c core.hooksPath=/dev/null -c credential.helper= -c "credential.https://$7.helper=$1" clone --origin origin --single-branch --branch "$2" -- "$3" .
 else
-  env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER GIT_ALLOW_PROTOCOL=https git -c protocol.http.allow=never -c credential.helper= -c "credential.https://$7.helper=$1" clone --origin origin --single-branch --branch "$2" -- "$3" .
+  env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER GIT_ALLOW_PROTOCOL=https git -c protocol.http.allow=never -c credential.helper= -c "credential.https://$7.helper=$1" clone --origin origin --single-branch --branch "$2" -- "$3" .
 fi
-env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER git switch -c "$4"
-env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER git config user.name "$5"
-env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER git config user.email "$6"
+env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER git switch -c "$4"
+env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER git config user.name "$5"
+env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER git config user.email "$6"
 "#;
 
 /// Delivers the agent's branch. Parameters: the helper, the agent's branch,
@@ -108,18 +108,18 @@ env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER git config user.email "$6"
 /// environment, as anything in the person's image may.
 pub const PUSH_SCRIPT: &str = r#"set -e
 work=$PWD
-clean=$(env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER mktemp -d)
-trap 'env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER rm -rf "$clean"' EXIT
+clean=$(env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER mktemp -d)
+trap 'env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER rm -rf "$clean"' EXIT
 cd "$clean"
-env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER git init --bare -q
-env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER git fetch -q --no-tags "$work" "+refs/heads/$2:refs/heads/$2"
+env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER git init --bare -q
+env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER git fetch -q --no-tags "$work" "+refs/heads/$2:refs/heads/$2"
 case $3 in *=*) echo "the address holds an =, so the token is not given to it" >&2; exit 1 ;; esac
-env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER git remote add sa-push -- "$3"
-fetch=$(env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER git remote get-url --all sa-push 2>/dev/null) || { echo "git could not say which address it would use" >&2; exit 1; }
-push=$(env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER git remote get-url --push --all sa-push 2>/dev/null) || { echo "git could not say which address it would use" >&2; exit 1; }
+env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER git remote add sa-push -- "$3"
+fetch=$(env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER git remote get-url --all sa-push 2>/dev/null) || { echo "git could not say which address it would use" >&2; exit 1; }
+push=$(env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER git remote get-url --push --all sa-push 2>/dev/null) || { echo "git could not say which address it would use" >&2; exit 1; }
 { [ "$fetch" = "$3" ] && [ "$push" = "$3" ]; } || { echo "git would push to another address than the remote's" >&2; exit 1; }
 env -u GIT_SSL_NO_VERIFY GIT_ALLOW_PROTOCOL=https git -c protocol.http.allow=never -c http.sslVerify=true -c "http.$3.sslVerify=true" -c core.hooksPath=/dev/null -c credential.helper= -c "credential.https://$4.helper=$1" push sa-push "refs/heads/$2:refs/heads/$2"
-env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER git rev-parse "refs/heads/$2"
+env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER git rev-parse "refs/heads/$2"
 "#;
 
 /// Reads the state of the clone. Parameters: the default branch, the agent's
@@ -918,7 +918,7 @@ mod tests {
             "sa-1a2b3c4d5e6f-push",
             &labels,
             "img",
-            &["GIT_TERMINAL_PROMPT", "SMITHAGENTS_GIT_TOKEN"],
+            &["GIT_TERMINAL_PROMPT", "HELMSMITH_GIT_TOKEN"],
             PUSH_SCRIPT,
             &["h", "agent/x", remote],
         );
@@ -942,7 +942,7 @@ mod tests {
             "-e",
             "GIT_TERMINAL_PROMPT",
             "-e",
-            "SMITHAGENTS_GIT_TOKEN",
+            "HELMSMITH_GIT_TOKEN",
             "img",
             "sh",
             "-c",
@@ -1011,7 +1011,7 @@ mod tests {
         assert!(!PUSH_SCRIPT.contains("credential.helper=\"$1\""));
         // The fetch reads files the agent wrote: it runs without the token.
         assert!(
-            PUSH_SCRIPT.contains("env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER git fetch"),
+            PUSH_SCRIPT.contains("env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER git fetch"),
             "{PUSH_SCRIPT}"
         );
     }
@@ -1070,7 +1070,7 @@ mod tests {
                 .find(|l| l.contains(program))
                 .unwrap_or_else(|| panic!("no {program}"));
             assert!(
-                line.contains("env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER "),
+                line.contains("env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER "),
                 "{line}"
             );
         }
@@ -1081,7 +1081,7 @@ mod tests {
                 let call = line.split("echo").next().unwrap_or(line);
                 if call.contains("git ") && !call.contains("env -u GIT_SSL_NO_VERIFY") {
                     assert!(
-                        call.contains("env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER "),
+                        call.contains("env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER "),
                         "{line}"
                     );
                 }
@@ -1093,7 +1093,7 @@ mod tests {
     fn the_push_ends_git_s_options_before_the_address() {
         assert!(
             PUSH_SCRIPT.lines().any(|line| line
-                == "env -u SMITHAGENTS_GIT_TOKEN -u SMITHAGENTS_GIT_USER git remote add sa-push -- \"$3\""),
+                == "env -u HELMSMITH_GIT_TOKEN -u HELMSMITH_GIT_USER git remote add sa-push -- \"$3\""),
             "{PUSH_SCRIPT}"
         );
     }

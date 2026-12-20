@@ -184,7 +184,7 @@ impl Reason {
                 shown(name)
             ),
             Reason::AgentVariableReserved(name) => format!(
-                "{AGENT_ENV}.{}: the name is reserved (SMITHAGENTS_*, LD_*, DYLD_*, PATH and HOME)",
+                "{AGENT_ENV}.{}: the name is reserved (SMITHAGENTS_*, the daemon's HELMSMITH_* names, LD_*, DYLD_*, PATH and HOME)",
                 shown(name)
             ),
             Reason::TooManyAgentVariables => TOO_MANY_AGENT_VARIABLES.to_string(),
@@ -1574,7 +1574,7 @@ mod tests {
         }
     }
 
-    const RESERVED: &str = "the name is reserved (SMITHAGENTS_*, LD_*, DYLD_*, PATH and HOME)";
+    const RESERVED: &str = "the name is reserved (SMITHAGENTS_*, the daemon's HELMSMITH_* names, LD_*, DYLD_*, PATH and HOME)";
     /// Of a key of `[agent_env]`.
     const NOT_A_NAME: &str =
         "this name is not a variable's name (a letter or _, then up to 127 letters, digits or _)";

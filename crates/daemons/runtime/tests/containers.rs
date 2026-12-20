@@ -754,7 +754,7 @@ fn assert_made_by_name(cx: &Cx, agent: &Agent) {
         .windows(2)
         .any(|w| w == ["-e", "GIT_TERMINAL_PROMPT"]));
     assert!(
-        !setup.args.iter().any(|a| a == "SMITHAGENTS_GIT_TOKEN"),
+        !setup.args.iter().any(|a| a == "HELMSMITH_GIT_TOKEN"),
         "no credential, none handed"
     );
 }
@@ -1259,8 +1259,8 @@ async fn a_push_credential_reaches_the_clone_by_name_only() {
     let setup = cx.setup_call(&agent);
     for name in [
         "GIT_TERMINAL_PROMPT",
-        "SMITHAGENTS_GIT_TOKEN",
-        "SMITHAGENTS_GIT_USER",
+        "HELMSMITH_GIT_TOKEN",
+        "HELMSMITH_GIT_USER",
     ] {
         assert!(
             setup.args.windows(2).any(|w| w == ["-e", name]),
@@ -1312,7 +1312,7 @@ async fn a_failed_clone_s_line_is_masked_with_the_push_token() {
     let (code, sentence) = refusal(cx.create(&repo, AgentProgram::ClaudeCode).await);
     assert_eq!(code, "container_clone_failed");
     assert!(
-        sentence.contains("gone-[SMITHAGENTS_GIT_TOKEN] not found"),
+        sentence.contains("gone-[HELMSMITH_GIT_TOKEN] not found"),
         "{sentence}"
     );
     assert!(!sentence.contains(PUSH_TOKEN), "{sentence}");
@@ -2024,7 +2024,7 @@ async fn deliver_hands_the_token_by_name_only() {
         .into_iter()
         .find(|c| name_of(c) == Some(push_name.as_str()))
         .unwrap_or_else(|| panic!("no run of {push_name} was recorded"));
-    for name in ["SMITHAGENTS_GIT_TOKEN", "SMITHAGENTS_GIT_USER"] {
+    for name in ["HELMSMITH_GIT_TOKEN", "HELMSMITH_GIT_USER"] {
         assert!(
             push.args.windows(2).any(|w| w == ["-e", name]),
             "{name} is not handed by name"
@@ -2273,7 +2273,7 @@ async fn a_named_host_gets_the_token_whatever_case_either_is_written_in() {
         (params[0].as_str(), params[6].as_str()),
         (CREDENTIAL_HELPER, "git.example.org")
     );
-    assert!(hands(&setup, "SMITHAGENTS_GIT_TOKEN"));
+    assert!(hands(&setup, "HELMSMITH_GIT_TOKEN"));
 }
 
 #[tokio::test]
@@ -2287,8 +2287,11 @@ async fn a_token_for_another_host_is_withheld_and_deliver_is_refused_before_any_
         .await
         .unwrap_or_else(|e| panic!("a public repository still clones: {e}"));
     let setup = cx.setup_call(&agent);
-    assert!(!hands(&setup, "SMITHAGENTS_GIT_TOKEN") && !hands(&setup, "SMITHAGENTS_GIT_USER"));
-    assert!(!setup.env.iter().any(|n| n.starts_with("SMITHAGENTS_GIT")));
+    assert!(!hands(&setup, "HELMSMITH_GIT_TOKEN") && !hands(&setup, "HELMSMITH_GIT_USER"));
+    assert!(!setup
+        .env
+        .iter()
+        .any(|n| n.starts_with("HELMSMITH_GIT") || n.starts_with("SMITHAGENTS_GIT")));
     let params = params_of(&setup, SETUP_SCRIPT);
     assert_eq!(
         (params[0].as_str(), params[6].as_str()),
@@ -2321,7 +2324,7 @@ async fn a_token_for_another_host_is_never_resolved_for_a_remote_it_would_not_ge
         .await
         .unwrap_or_else(|e| panic!("a public repository still clones: {e}"));
     let setup = cx.setup_call(&agent);
-    assert!(!hands(&setup, "SMITHAGENTS_GIT_TOKEN"));
+    assert!(!hands(&setup, "HELMSMITH_GIT_TOKEN"));
     assert_eq!(
         cx.env.git_asked.load(Ordering::SeqCst),
         0,
@@ -2380,7 +2383,7 @@ async fn a_remote_with_a_port_never_gets_the_token() {
         .create(&repo, AgentProgram::ClaudeCode)
         .await
         .unwrap_or_else(|e| panic!("the agent was refused: {e}"));
-    assert!(!hands(&cx.setup_call(&agent), "SMITHAGENTS_GIT_TOKEN"));
+    assert!(!hands(&cx.setup_call(&agent), "HELMSMITH_GIT_TOKEN"));
     // No plugin is asked for a host that is not a plain host name.
     cx.env
         .hold("example.invalid:8443", held_for("example.invalid:8443"));
@@ -2405,7 +2408,7 @@ async fn a_remote_with_a_port_and_no_container_git_is_refused_without_the_hint()
         .create(&repo, AgentProgram::ClaudeCode)
         .await
         .unwrap_or_else(|e| panic!("a public repository still clones: {e}"));
-    assert!(!hands(&cx.setup_call(&agent), "SMITHAGENTS_GIT_TOKEN"));
+    assert!(!hands(&cx.setup_call(&agent), "HELMSMITH_GIT_TOKEN"));
     cx.env
         .hold("example.invalid:8443", held_for("example.invalid:8443"));
     // No token was withheld, so there is no `[container_git]` to point at.
@@ -2430,7 +2433,7 @@ async fn a_dotless_host_with_a_token_for_another_is_refused_with_the_hint() {
         .create(&repo, AgentProgram::ClaudeCode)
         .await
         .unwrap_or_else(|e| panic!("a public repository still clones: {e}"));
-    assert!(!hands(&cx.setup_call(&agent), "SMITHAGENTS_GIT_TOKEN"));
+    assert!(!hands(&cx.setup_call(&agent), "HELMSMITH_GIT_TOKEN"));
     commit_in(&cx, &agent, "one.txt");
     cx.env.hold("gitserver", held_for("gitserver"));
     assert_eq!(
@@ -2473,7 +2476,7 @@ async fn with_no_container_git_the_holder_s_sign_in_clones_and_delivers() {
         .await
         .unwrap_or_else(|e| panic!("the agent was refused: {e}"));
     let setup = cx.setup_call(&agent);
-    assert!(hands(&setup, "SMITHAGENTS_GIT_TOKEN"));
+    assert!(hands(&setup, "HELMSMITH_GIT_TOKEN"));
     let params = params_of(&setup, SETUP_SCRIPT);
     assert_eq!(
         (params[0].as_str(), params[6].as_str()),
@@ -2488,7 +2491,7 @@ async fn with_no_container_git_the_holder_s_sign_in_clones_and_delivers() {
         .into_iter()
         .find(|c| name_of(c) == Some(push_name.as_str()))
         .unwrap_or_else(|| panic!("no run of {push_name}"));
-    assert!(hands(&push, "SMITHAGENTS_GIT_TOKEN") && hands(&push, "SMITHAGENTS_GIT_USER"));
+    assert!(hands(&push, "HELMSMITH_GIT_TOKEN") && hands(&push, "HELMSMITH_GIT_USER"));
     let everything = format!("{:?}", cx.fake.calls());
     assert!(!everything.contains(PUSH_TOKEN));
 }
@@ -2555,7 +2558,7 @@ async fn container_git_for_the_remote_s_host_wins_and_the_holder_is_not_asked() 
         .create(&repo, AgentProgram::ClaudeCode)
         .await
         .unwrap_or_else(|e| panic!("the agent was refused: {e}"));
-    assert!(hands(&cx.setup_call(&agent), "SMITHAGENTS_GIT_TOKEN"));
+    assert!(hands(&cx.setup_call(&agent), "HELMSMITH_GIT_TOKEN"));
     commit_in(&cx, &agent, "one.txt");
     deliver(&cx, &agent).await;
     assert_eq!(
@@ -2571,7 +2574,7 @@ async fn container_git_for_the_remote_s_host_wins_and_the_holder_is_not_asked() 
         .into_iter()
         .find(|c| name_of(c) == Some(push_name.as_str()))
         .unwrap_or_else(|| panic!("no run of {push_name}"));
-    assert!(hands(&push, "SMITHAGENTS_GIT_TOKEN") && hands(&push, "SMITHAGENTS_GIT_USER"));
+    assert!(hands(&push, "HELMSMITH_GIT_TOKEN") && hands(&push, "HELMSMITH_GIT_USER"));
 }
 
 #[tokio::test]
@@ -2597,7 +2600,7 @@ async fn a_token_for_another_host_gives_way_to_the_holder_s_sign_in() {
         .await
         .unwrap_or_else(|e| panic!("the agent was refused: {e}"));
     let setup = cx.setup_call(&agent);
-    assert!(hands(&setup, "SMITHAGENTS_GIT_TOKEN"));
+    assert!(hands(&setup, "HELMSMITH_GIT_TOKEN"));
     let params = params_of(&setup, SETUP_SCRIPT);
     assert_eq!(params[6], "example.invalid");
     // A failed clone of the same sign-in does not say the token is for another host.
@@ -2629,7 +2632,7 @@ async fn a_holder_that_gives_no_credential_leaves_the_clone_public_and_the_hint_
         .create(&repo, AgentProgram::ClaudeCode)
         .await
         .unwrap_or_else(|e| panic!("a public repository still clones: {e}"));
-    assert!(!hands(&cx.setup_call(&agent), "SMITHAGENTS_GIT_TOKEN"));
+    assert!(!hands(&cx.setup_call(&agent), "HELMSMITH_GIT_TOKEN"));
     commit_in(&cx, &agent, "one.txt");
     let (_, sentence) = refusal(cx.svc.deliver(agent.id).await);
     assert!(sentence.ends_with(HOST_HINT), "{sentence}");
@@ -2705,7 +2708,7 @@ async fn made_with_a_token_for(url: &str, served: &str) -> [Option<String>; 2] {
             .await
             .unwrap_or_else(|e| panic!("the agent was refused: {e}"));
         let setup = cx.setup_call(&agent);
-        if hands(&setup, "SMITHAGENTS_GIT_TOKEN") {
+        if hands(&setup, "HELMSMITH_GIT_TOKEN") {
             handed[at] = Some(params_of(&setup, SETUP_SCRIPT)[2].clone());
         } else {
             commit_in(&cx, &agent, "one.txt");
@@ -2767,7 +2770,7 @@ async fn container_git_keeps_its_token_for_every_remote_of_its_host() {
             .await
             .unwrap_or_else(|e| panic!("the agent was refused: {e}"));
         let setup = cx.setup_call(&agent);
-        assert!(hands(&setup, "SMITHAGENTS_GIT_TOKEN"), "{url}");
+        assert!(hands(&setup, "HELMSMITH_GIT_TOKEN"), "{url}");
         assert_eq!(
             params_of(&setup, SETUP_SCRIPT)[6],
             "git.example.com",
@@ -2789,7 +2792,7 @@ async fn a_dotless_container_git_host_still_gets_its_token_for_a_remote_of_that_
         .await
         .unwrap_or_else(|e| panic!("the agent was refused: {e}"));
     let setup = cx.setup_call(&agent);
-    assert!(hands(&setup, "SMITHAGENTS_GIT_TOKEN"));
+    assert!(hands(&setup, "HELMSMITH_GIT_TOKEN"));
     assert_eq!(params_of(&setup, SETUP_SCRIPT)[6], "gitserver");
 }
 
@@ -2805,7 +2808,7 @@ async fn an_address_on_another_host_than_the_holder_s_never_reaches_git_beside_t
         .create(&repo, AgentProgram::ClaudeCode)
         .await
         .unwrap_or_else(|e| panic!("the agent was refused: {e}"));
-    assert!(!hands(&cx.setup_call(&agent), "SMITHAGENTS_GIT_TOKEN"));
+    assert!(!hands(&cx.setup_call(&agent), "HELMSMITH_GIT_TOKEN"));
     commit_in(&cx, &agent, "one.txt");
     assert_code(
         cx.svc.deliver(agent.id).await,
@@ -2821,7 +2824,7 @@ async fn an_address_on_another_host_than_the_holder_s_never_reaches_git_beside_t
         .create(&repo, AgentProgram::ClaudeCode)
         .await
         .unwrap_or_else(|e| panic!("the agent was refused: {e}"));
-    assert!(!hands(&other.setup_call(&agent), "SMITHAGENTS_GIT_TOKEN"));
+    assert!(!hands(&other.setup_call(&agent), "HELMSMITH_GIT_TOKEN"));
 }
 
 #[tokio::test]
@@ -2879,7 +2882,7 @@ async fn a_remote_s_user_and_password_are_dropped_and_appear_nowhere_while_the_t
     let answer = deliver(&cx, &agent).await;
     assert_eq!(answer.remote, "https://example.invalid/o/r.git");
     // The token was given, since the host matches.
-    assert!(hands(&cx.setup_call(&agent), "SMITHAGENTS_GIT_TOKEN"));
+    assert!(hands(&cx.setup_call(&agent), "HELMSMITH_GIT_TOKEN"));
     let saved = cx
         .store
         .get_agent(agent.id)
@@ -2912,8 +2915,8 @@ fn credential_fill(configured: &str, asked: &str) -> (bool, String) {
             "GIT_CONFIG_NOSYSTEM=1",
             "GIT_CONFIG_GLOBAL=/dev/null",
             "GIT_TERMINAL_PROMPT=0",
-            "SMITHAGENTS_GIT_TOKEN=sa-fill-token-9d",
-            "SMITHAGENTS_GIT_USER=sa-fill-user",
+            "HELMSMITH_GIT_TOKEN=sa-fill-token-9d",
+            "HELMSMITH_GIT_USER=sa-fill-user",
             "git",
         ])
         .args(helper_config(configured))
@@ -3984,7 +3987,7 @@ async fn a_hook_path_of_the_image_s_own_never_runs_with_the_token() {
     helmsmith_test_support::shell_script(
         &hooks.join("post-checkout"),
         &format!(
-            "if [ -n \"${{SMITHAGENTS_GIT_TOKEN+set}}\" ]; then touch '{}'; fi\nexit 0",
+            "if [ -n \"${{HELMSMITH_GIT_TOKEN+set}}\" ]; then touch '{}'; fi\nexit 0",
             with_token.display()
         ),
     );

@@ -65,7 +65,7 @@ const FOLDER: &str = "/path/to/home/5ecret-folder/claude-config";
 const CHECK_REFUSAL: &str = "The 5ecret sentence";
 const SIGN_OUT_REFUSAL: &str = "The 5ecret sign-out sentence";
 /// The variable the assignment points at: typed in the form, never logged.
-const POINTER: &str = "SMITHAGENTS_SECRET_5ecret";
+const POINTER: &str = "HELMSMITH_SECRET_5ecret";
 const NEVER_LOGGED: [&str; 8] = [
     "5ecret",
     "owner@example.com",

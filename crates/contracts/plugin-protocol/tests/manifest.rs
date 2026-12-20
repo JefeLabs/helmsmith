@@ -1562,6 +1562,31 @@ fn a_variable_name_is_a_letter_or_underscore_then_letters_digits_or_underscores(
     }
 }
 
+/// The daemon's own variables are reserved: every `SMITHAGENTS_*` (the
+/// names before the rename), and of the new names only the daemon's own,
+/// so `HELMSMITH_HOME` and the TypeScript tools' other `HELMSMITH_*`
+/// variables stay free for a plugin's command (workbrokr's).
+#[test]
+fn the_daemon_s_names_are_reserved_for_plugins_and_helmsmith_home_is_not() {
+    for name in [
+        "SMITHAGENTS_X",
+        "HELMSMITH_SECRET_A__B",
+        "HELMSMITH_NO_PROGRAM_LOOKUP",
+        "HELMSMITH_NO_REAL_HOME",
+        "HELMSMITH_GIT_TOKEN",
+        "HELMSMITH_RUNTIME_HOME",
+        "HELMSMITH_LOG",
+        "HELMSMITH_POLISH_MODEL",
+        "HELMSMITH_WEB_ORIGIN",
+        "HELMSMITH_DAEMONS_DIR",
+    ] {
+        assert!(CommandDecl::is_reserved_env_name(name), "{name}");
+    }
+    for name in ["HELMSMITH_HOME", "HELMSMITH_REGISTRY", "HELMSMITH_"] {
+        assert!(!CommandDecl::is_reserved_env_name(name), "{name}");
+    }
+}
+
 #[test]
 fn a_reserved_name_is_matched_on_its_exact_bytes() {
     for name in [

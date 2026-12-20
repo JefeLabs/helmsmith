@@ -502,7 +502,7 @@ async fn a_failed_clone_says_which_repository_and_why() {
     let (code, sentence) = clone_refusal(c.clone("two", Some(ADDRESS), &[]).await);
     assert_eq!(code, CloneCode::CloneFailed);
     assert!(
-        sentence.contains("[SMITHAGENTS_GIT_TOKEN]") && !sentence.contains(TOKEN),
+        sentence.contains("[HELMSMITH_GIT_TOKEN]") && !sentence.contains(TOKEN),
         "{sentence}"
     );
     c.w.answer(Answer::Head(String::new()));

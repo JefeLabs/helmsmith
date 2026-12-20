@@ -399,7 +399,7 @@ async fn a_program_refused_under_the_guard_says_no_check_time() {
 
 #[tokio::test]
 async fn under_the_guard_nothing_is_looked_up_or_run() {
-    const GUARD: &str = "Claude Code does not run here: this daemon was started with SMITHAGENTS_NO_PROGRAM_LOOKUP=1 and no --claude-bin (the repository sets that variable for everything cargo runs). Start it with SMITHAGENTS_NO_PROGRAM_LOOKUP=0 to run Claude Code.";
+    const GUARD: &str = "Claude Code does not run here: this daemon was started with HELMSMITH_NO_PROGRAM_LOOKUP=1 and no --claude-bin (the repository sets that variable for everything cargo runs). Start it with HELMSMITH_NO_PROGRAM_LOOKUP=0 to run Claude Code.";
     // The built-in provider: its sentence, and nothing run. No assertion on the log here.
     let bin = TempDir::new().unwrap();
     stand_in(bin.path(), "claude", "2.1.332 (Claude Code)");
@@ -1471,7 +1471,7 @@ async fn under_the_guard_a_turn_and_a_pass_run_nothing_and_say_why() {
         .unwrap_err();
     for err in [turn_err, pass_err] {
         assert!(
-            err.to_string().starts_with("Claude Code does not run here: this daemon was started with SMITHAGENTS_NO_PROGRAM_LOOKUP=1"),
+            err.to_string().starts_with("Claude Code does not run here: this daemon was started with HELMSMITH_NO_PROGRAM_LOOKUP=1"),
             "{err}"
         );
     }

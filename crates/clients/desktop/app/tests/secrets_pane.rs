@@ -473,7 +473,7 @@ fn assert_design_section(cx: &mut TestAppContext, opened: &Opened) {
     // NPM_TOKEN: a variable no agent inherits, resolved; no sentence.
     assert_eq!(
         label_of(cx, window, secret_origin_id(&npm)).as_deref(),
-        Some("Variable SMITHAGENTS_SECRET_WORK_NPM")
+        Some("Variable HELMSMITH_SECRET_WORK_NPM")
     );
     assert_eq!(
         label_of(cx, window, secret_state_id(&npm)).as_deref(),
@@ -1391,7 +1391,7 @@ fn change_opens_the_form_from_the_row_and_save_sends_its_pointer(cx: &mut TestAp
         field_names(cx, window, SECRET_FIELD_INPUT_ID),
         (
             Some("Variable name".into()),
-            Some("SMITHAGENTS_SECRET_WORK_NPM".into())
+            Some("HELMSMITH_SECRET_WORK_NPM".into())
         )
     );
     assert_eq!(
@@ -1402,7 +1402,7 @@ fn change_opens_the_form_from_the_row_and_save_sends_its_pointer(cx: &mut TestAp
         cx,
         window,
         SECRET_FIELD_INPUT_ID,
-        "SMITHAGENTS_SECRET_A1_PANE",
+        "HELMSMITH_SECRET_A1_PANE",
     );
     let idle_width = bounds(cx, window, SECRET_SAVE_ID).size.width;
 
@@ -1412,7 +1412,7 @@ fn change_opens_the_form_from_the_row_and_save_sends_its_pointer(cx: &mut TestAp
         calls(&opened),
         [set_variable(
             "GH_TOKEN",
-            env_pointer("SMITHAGENTS_SECRET_A1_PANE")
+            env_pointer("HELMSMITH_SECRET_A1_PANE")
         )]
     );
     assert!(form_waits(cx, window));
@@ -1432,7 +1432,7 @@ fn change_opens_the_form_from_the_row_and_save_sends_its_pointer(cx: &mut TestAp
     // The answer closes the form; the row changes with the overview only.
     opened
         .fake
-        .answer(set_answer("GH_TOKEN", env("SMITHAGENTS_SECRET_A1_PANE")));
+        .answer(set_answer("GH_TOKEN", env("HELMSMITH_SECRET_A1_PANE")));
     frame(cx, window);
     assert!(!is_shown(cx, window, SECRET_FORM_ID));
     assert!(
@@ -1492,7 +1492,7 @@ fn change_opens_the_form_from_the_row_and_save_sends_its_pointer(cx: &mut TestAp
     assert_eq!(choices(cx, window).1, VARIABLE_CHOICE);
     assert_eq!(
         value_of(cx, window, SECRET_FIELD_INPUT_ID),
-        "SMITHAGENTS_SECRET_WORK_NPM"
+        "HELMSMITH_SECRET_WORK_NPM"
     );
     click(cx, window, secret_change_id(&gh));
     assert_eq!(
@@ -1535,7 +1535,8 @@ fn the_daemon_s_warning_never_stops_a_save(cx: &mut TestAppContext) {
 }
 
 /// The daemon's refusal of a name that is its own.
-const RESERVED_NAME: &str = "The names SMITHAGENTS_*, LD_*, DYLD_*, PATH and HOME are the \
+const RESERVED_NAME: &str =
+    "The names SMITHAGENTS_*, the daemon's HELMSMITH_* names, LD_*, DYLD_*, PATH and HOME are the \
                              daemon's: an agent's variable cannot have one.";
 
 #[gpui_kit::test]
@@ -1572,7 +1573,7 @@ fn add_variable_asks_for_a_name_and_a_refusal_keeps_what_was_typed(cx: &mut Test
         field_names(cx, window, SECRET_FIELD_INPUT_ID),
         (
             Some("Variable name".into()),
-            Some("SMITHAGENTS_SECRET_WORK_NPM".into())
+            Some("HELMSMITH_SECRET_WORK_NPM".into())
         )
     );
     assert_eq!(
@@ -1586,7 +1587,7 @@ fn add_variable_asks_for_a_name_and_a_refusal_keeps_what_was_typed(cx: &mut Test
     assert!(disabled(cx, window, SECRET_SAVE_ID));
     type_into(cx, window, SECRET_NAME_INPUT_ID, "PATH");
     assert!(disabled(cx, window, SECRET_SAVE_ID), "no pointer yet");
-    type_into(cx, window, SECRET_FIELD_INPUT_ID, "SMITHAGENTS_SECRET_A1_X");
+    type_into(cx, window, SECRET_FIELD_INPUT_ID, "HELMSMITH_SECRET_A1_X");
     assert!(!disabled(cx, window, SECRET_SAVE_ID));
     type_into(cx, window, SECRET_NAME_INPUT_ID, "   ");
     assert!(disabled(cx, window, SECRET_SAVE_ID), "a blank name");
@@ -1595,7 +1596,7 @@ fn add_variable_asks_for_a_name_and_a_refusal_keeps_what_was_typed(cx: &mut Test
     press(cx, window, "enter");
     assert_eq!(
         calls(&opened),
-        [set_variable("PATH", env_pointer("SMITHAGENTS_SECRET_A1_X"))]
+        [set_variable("PATH", env_pointer("HELMSMITH_SECRET_A1_X"))]
     );
     opened.fake.answer(SecretReply::Failed(api_error(
         400,
@@ -1616,7 +1617,7 @@ fn add_variable_asks_for_a_name_and_a_refusal_keeps_what_was_typed(cx: &mut Test
     assert_eq!(value_of(cx, window, SECRET_NAME_INPUT_ID), " PATH ");
     assert_eq!(
         value_of(cx, window, SECRET_FIELD_INPUT_ID),
-        "SMITHAGENTS_SECRET_A1_X"
+        "HELMSMITH_SECRET_A1_X"
     );
     assert!(!form_waits(cx, window));
     // Typing clears it.
@@ -1638,7 +1639,7 @@ fn add_variable_asks_for_a_name_and_a_refusal_keeps_what_was_typed(cx: &mut Test
     // Its answer, coming after all, never closes the form.
     opened
         .fake
-        .answer(set_answer("A1_WORK_NPM", env("SMITHAGENTS_SECRET_A1_X")));
+        .answer(set_answer("A1_WORK_NPM", env("HELMSMITH_SECRET_A1_X")));
     frame(cx, window);
     assert!(is_shown(cx, window, SECRET_FORM_ID));
     assert_eq!(
@@ -1654,11 +1655,11 @@ fn add_variable_asks_for_a_name_and_a_refusal_keeps_what_was_typed(cx: &mut Test
     press(cx, window, "enter");
     assert_eq!(
         calls(&opened)[2],
-        set_variable("A1_WORK_NPM", env_pointer("SMITHAGENTS_SECRET_A1_X"))
+        set_variable("A1_WORK_NPM", env_pointer("HELMSMITH_SECRET_A1_X"))
     );
     opened
         .fake
-        .answer(set_answer("A1_WORK_NPM", env("SMITHAGENTS_SECRET_A1_X")));
+        .answer(set_answer("A1_WORK_NPM", env("HELMSMITH_SECRET_A1_X")));
     frame(cx, window);
     assert!(!is_shown(cx, window, SECRET_FORM_ID));
     assert!(focused(cx, window, ADD_VARIABLE_ID));
@@ -1676,7 +1677,7 @@ fn add_variable_asks_for_a_name_and_a_refusal_keeps_what_was_typed(cx: &mut Test
         cx,
         window,
         SECRET_FIELD_INPUT_ID,
-        "SMITHAGENTS_SECRET_A1_CANCELLED",
+        "HELMSMITH_SECRET_A1_CANCELLED",
     );
     click(cx, window, SECRET_CANCEL_ID);
     assert!(!is_shown(cx, window, SECRET_FORM_ID));
@@ -1697,7 +1698,7 @@ fn a_pointer_that_would_not_show_as_typed_is_never_sent(cx: &mut TestAppContext)
         cx,
         window,
         SECRET_FIELD_INPUT_ID,
-        "SMITHAGENTS_SECRET_A1_X\u{200B}",
+        "HELMSMITH_SECRET_A1_X\u{200B}",
     );
     assert_eq!(
         label_of(cx, window, SECRET_FIELD_PROBLEM_ID).as_deref(),
@@ -1728,7 +1729,7 @@ fn a_pointer_that_would_not_show_as_typed_is_never_sent(cx: &mut TestAppContext)
     press(cx, window, "backspace");
     assert_eq!(
         value_of(cx, window, SECRET_FIELD_INPUT_ID),
-        "SMITHAGENTS_SECRET_A1_X"
+        "HELMSMITH_SECRET_A1_X"
     );
     assert!(!is_shown(cx, window, SECRET_FIELD_PROBLEM_ID));
     assert!(!disabled(cx, window, SECRET_SAVE_ID));
@@ -1779,7 +1780,7 @@ fn the_choice_in_effect_follows_the_overview_and_is_what_save_sends(cx: &mut Tes
         field_names(cx, window, SECRET_FIELD_INPUT_ID),
         (
             Some("Variable name".into()),
-            Some("SMITHAGENTS_SECRET_WORK_NPM".into())
+            Some("HELMSMITH_SECRET_WORK_NPM".into())
         )
     );
     assert_eq!(
@@ -1800,14 +1801,14 @@ fn the_choice_in_effect_follows_the_overview_and_is_what_save_sends(cx: &mut Tes
         cx,
         window,
         SECRET_FIELD_INPUT_ID,
-        "SMITHAGENTS_SECRET_A1_FALLBACK",
+        "HELMSMITH_SECRET_A1_FALLBACK",
     );
     click(cx, window, SECRET_SAVE_ID);
     assert_eq!(
         calls(&opened),
         [set_variable(
             "GH_TOKEN",
-            env_pointer("SMITHAGENTS_SECRET_A1_FALLBACK")
+            env_pointer("HELMSMITH_SECRET_A1_FALLBACK")
         )]
     );
 }
@@ -1948,7 +1949,7 @@ fn a_lost_link_gives_save_and_remove_up_and_their_answers_never_land(cx: &mut Te
         cx,
         window,
         SECRET_FIELD_INPUT_ID,
-        "SMITHAGENTS_SECRET_A1_DROPPED",
+        "HELMSMITH_SECRET_A1_DROPPED",
     );
     click(cx, window, SECRET_SAVE_ID);
     assert!(form_waits(cx, window));
@@ -1965,12 +1966,11 @@ fn a_lost_link_gives_save_and_remove_up_and_their_answers_never_land(cx: &mut Te
     assert!(!form_waits(cx, window));
     assert_eq!(
         value_of(cx, window, SECRET_FIELD_INPUT_ID),
-        "SMITHAGENTS_SECRET_A1_DROPPED"
+        "HELMSMITH_SECRET_A1_DROPPED"
     );
-    opened.fake.answer(set_answer(
-        "NPM_TOKEN",
-        env("SMITHAGENTS_SECRET_A1_DROPPED"),
-    ));
+    opened
+        .fake
+        .answer(set_answer("NPM_TOKEN", env("HELMSMITH_SECRET_A1_DROPPED")));
     frame(cx, window);
     assert!(is_shown(cx, window, SECRET_FORM_ID), "the form stays open");
     assert_eq!(
@@ -2020,7 +2020,7 @@ fn the_form_waits_while_any_secrets_command_runs(cx: &mut TestAppContext) {
         cx,
         window,
         SECRET_FIELD_INPUT_ID,
-        "SMITHAGENTS_SECRET_A1_WAITING",
+        "HELMSMITH_SECRET_A1_WAITING",
     );
     click(cx, window, SECRETS_CHECK_ID);
     assert_eq!(calls(&opened), [SecretCall::Check]);
@@ -2387,7 +2387,7 @@ fn add_variable_never_replaces_a_variable_already_listed(cx: &mut TestAppContext
     let opened = open(cx, Some(design_overview()));
     let window = opened.window;
     click(cx, window, ADD_VARIABLE_ID);
-    type_into(cx, window, SECRET_FIELD_INPUT_ID, "SMITHAGENTS_SECRET_A1_X");
+    type_into(cx, window, SECRET_FIELD_INPUT_ID, "HELMSMITH_SECRET_A1_X");
     type_into(cx, window, SECRET_NAME_INPUT_ID, " GH_TOKEN ");
     let taken = "GH_TOKEN is already a variable: use its Change.";
     assert_eq!(
@@ -2426,10 +2426,9 @@ fn add_variable_never_replaces_a_variable_already_listed(cx: &mut TestAppContext
     });
     // A variable listed after the form opened counts, at the next frame.
     let mut later = design_overview();
-    later.agent_env.push(agent_variable(
-        "gh_token",
-        env("SMITHAGENTS_SECRET_A1_LATER"),
-    ));
+    later
+        .agent_env
+        .push(agent_variable("gh_token", env("HELMSMITH_SECRET_A1_LATER")));
     dispatch(cx, &opened, Action::SecretsLoaded(later));
     assert_eq!(
         label_of(cx, window, SECRET_NAME_PROBLEM_ID).as_deref(),
@@ -2444,7 +2443,7 @@ fn add_variable_never_replaces_a_variable_already_listed(cx: &mut TestAppContext
         calls(&opened),
         [set_variable(
             "gh_token",
-            env_pointer("SMITHAGENTS_SECRET_A1_X")
+            env_pointer("HELMSMITH_SECRET_A1_X")
         )]
     );
 }
@@ -2485,7 +2484,7 @@ fn the_form_says_its_field_is_never_the_secret_itself(cx: &mut TestAppContext) {
         cx,
         window,
         SECRET_FIELD_INPUT_ID,
-        "SMITHAGENTS_SECRET_A1\u{200b}X",
+        "HELMSMITH_SECRET_A1\u{200b}X",
     );
     with_window(cx, window, |window, _| {
         let y = |id: &'static str| window.find(id).bounds().origin.y;
@@ -2545,11 +2544,11 @@ fn a_later_success_clears_a_row_s_failure_and_a_drop_clears_the_check_s_line(
         cx,
         window,
         SECRET_FIELD_INPUT_ID,
-        "SMITHAGENTS_SECRET_A1_SAVED",
+        "HELMSMITH_SECRET_A1_SAVED",
     );
     opened
         .fake
-        .queue(set_answer("NPM_TOKEN", env("SMITHAGENTS_SECRET_A1_SAVED")));
+        .queue(set_answer("NPM_TOKEN", env("HELMSMITH_SECRET_A1_SAVED")));
     click(cx, window, SECRET_SAVE_ID);
     assert!(!is_shown(cx, window, SECRET_FORM_ID));
     assert!(!is_shown(cx, window, secret_row_error_id(&jira)));
@@ -2611,7 +2610,7 @@ fn a_save_whose_row_went_while_it_waited_closes_its_form_whatever_the_answer(
             cx,
             window,
             SECRET_FIELD_INPUT_ID,
-            "SMITHAGENTS_SECRET_A1_GONE",
+            "HELMSMITH_SECRET_A1_GONE",
         );
         press(cx, window, "enter");
         assert!(form_waits(cx, window), "{refused}");
@@ -2643,7 +2642,7 @@ fn a_save_whose_row_went_while_it_waited_closes_its_form_whatever_the_answer(
             // The late answer is never applied.
             opened
                 .fake
-                .answer(set_answer("NPM_TOKEN", env("SMITHAGENTS_SECRET_A1_GONE")));
+                .answer(set_answer("NPM_TOKEN", env("HELMSMITH_SECRET_A1_GONE")));
             frame(cx, window);
             assert!(!is_shown(cx, window, SECRET_FORM_ID));
         }

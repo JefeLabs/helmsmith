@@ -1628,12 +1628,12 @@ fn keeping(variables: &[&str]) -> SignInsOverview {
 }
 
 /// `design_overview()` with the token's variable pointing at the daemon's
-/// variable `SMITHAGENTS_SECRET_WORK`.
+/// variable `HELMSMITH_SECRET_WORK`.
 fn secrets_with_token() -> SecretsOverview {
     let mut overview = design_overview();
     overview
         .agent_env
-        .push(variable(TOKEN, env("SMITHAGENTS_SECRET_WORK")));
+        .push(variable(TOKEN, env("HELMSMITH_SECRET_WORK")));
     overview
 }
 
@@ -1747,7 +1747,7 @@ fn token_steps(label: &str, made_on: &str) -> Vec<AssignStep> {
             Some(label),
             Some(made_on),
         ),
-        variable_step(TOKEN, "SMITHAGENTS_SECRET_WORK"),
+        variable_step(TOKEN, "HELMSMITH_SECRET_WORK"),
     ]
 }
 
@@ -1757,7 +1757,7 @@ fn fill_the_token_form(cx: &mut TestAppContext, opened: &Opened) {
     let window = opened.window;
     click(cx, window, assign_open_id(CLAUDE));
     choose(cx, window, ASSIGN_HOW_ID, "A token from claude setup-token");
-    type_into(cx, window, ASSIGN_FIELD_INPUT_ID, "SMITHAGENTS_SECRET_WORK");
+    type_into(cx, window, ASSIGN_FIELD_INPUT_ID, "HELMSMITH_SECRET_WORK");
     type_into(cx, window, ASSIGN_LABEL_INPUT_ID, "Max (personal)");
     type_into(cx, window, ASSIGN_MADE_ON_INPUT_ID, "2026-11-29");
 }
@@ -1911,7 +1911,7 @@ fn assign_sends_the_token_flow_in_order_and_closes_on_success(cx: &mut TestAppCo
     assert!(radios_disabled(cx, window, ASSIGN_POINTS_TO_ID));
     // A field takes no typing meanwhile.
     for (id, kept) in [
-        (ASSIGN_FIELD_INPUT_ID, "SMITHAGENTS_SECRET_WORK"),
+        (ASSIGN_FIELD_INPUT_ID, "HELMSMITH_SECRET_WORK"),
         (ASSIGN_LABEL_INPUT_ID, "Max (personal)"),
         (ASSIGN_MADE_ON_INPUT_ID, "2026-11-29"),
     ] {
@@ -1982,7 +1982,7 @@ fn a_change_the_daemon_outlasts_the_timeout_says_it_goes_on(cx: &mut TestAppCont
     assert!(is_shown(cx, window, ASSIGN_FORM_ID), "the form stays");
     assert_eq!(
         value_of(cx, window, ASSIGN_FIELD_INPUT_ID),
-        "SMITHAGENTS_SECRET_WORK"
+        "HELMSMITH_SECRET_WORK"
     );
     // The rows change when the daemon is done: the line goes with them.
     dispatch(cx, &opened, Action::SignInsLoaded(keeping(&[TOKEN])));
@@ -2120,7 +2120,7 @@ fn a_refusal_is_kept_under_the_form_with_what_was_typed(cx: &mut TestAppContext)
     );
     assert_eq!(
         value_of(cx, window, ASSIGN_FIELD_INPUT_ID),
-        "SMITHAGENTS_SECRET_WORK"
+        "HELMSMITH_SECRET_WORK"
     );
     assert_eq!(value_of(cx, window, ASSIGN_MADE_ON_INPUT_ID), "2026-11-29");
     // Save again is possible, and clears the line while it runs.
@@ -2284,7 +2284,7 @@ fn a_label_only_change_keeps_the_choice_and_sends_the_label(cx: &mut TestAppCont
     );
     assert_eq!(
         value_of(cx, window, ASSIGN_FIELD_INPUT_ID),
-        "SMITHAGENTS_SECRET_WORK"
+        "HELMSMITH_SECRET_WORK"
     );
     assert_eq!(value_of(cx, window, ASSIGN_MADE_ON_INPUT_ID), "2026-11-29");
     opened.fake.queue(SignInReply::Done);
@@ -2389,19 +2389,14 @@ fn agy_and_codex_are_assigned_as_the_design_says(cx: &mut TestAppContext) {
         !is_shown(cx, window, ASSIGN_MADE_ON_INPUT_ID),
         "Claude's only"
     );
-    type_into(
-        cx,
-        window,
-        ASSIGN_FIELD_INPUT_ID,
-        "SMITHAGENTS_SECRET_GEMINI",
-    );
+    type_into(cx, window, ASSIGN_FIELD_INPUT_ID, "HELMSMITH_SECRET_GEMINI");
     opened.fake.queue(SignInReply::Done);
     click(cx, window, ASSIGN_SAVE_ID);
     assert_eq!(
         calls(&opened),
         [SignInCall::Assign(vec![
             choice_step(AgentProgram::Agy, SignInChoice::Secrets, None, None),
-            variable_step("GEMINI_API_KEY", "SMITHAGENTS_SECRET_GEMINI"),
+            variable_step("GEMINI_API_KEY", "HELMSMITH_SECRET_GEMINI"),
         ])]
     );
 

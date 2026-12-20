@@ -5,7 +5,7 @@
 pub mod lists;
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::time::Duration;
 
 use helmsmith_contracts::secret::agent_env::AgentEnv;
@@ -27,9 +27,9 @@ pub const NO_PROMPT_VAR: &str = "GIT_TERMINAL_PROMPT";
 
 /// The variable that carries a git token to git, by name: into a one-shot container, or to
 /// the daemon's own clone.
-pub const TOKEN_VAR: &str = "SMITHAGENTS_GIT_TOKEN";
+pub const TOKEN_VAR: &str = "HELMSMITH_GIT_TOKEN";
 /// The variable that carries the user name given with it.
-pub const USER_VAR: &str = "SMITHAGENTS_GIT_USER";
+pub const USER_VAR: &str = "HELMSMITH_GIT_USER";
 
 /// The longest a process group that was asked to stop ([`GroupKiller::stop`])
 /// gets before it is killed: enough for git to remove its lock files and for
@@ -38,12 +38,24 @@ pub const STOP_GRACE: Duration = Duration::from_secs(2);
 /// How often [`GroupKiller::stop`] looks whether the leader has ended.
 const STOP_POLL: Duration = Duration::from_millis(20);
 
-/// The variables that hold plugin secrets: `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`.
-const PLUGIN_SECRET_PREFIX: &[u8] = b"SMITHAGENTS_SECRET_";
+/// How the variables begin that hold plugin secrets:
+/// `HELMSMITH_SECRET_<PLUGIN>__<KEY>`, and `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`
+/// from before the rename.
+const PLUGIN_SECRET_PREFIXES: [&str; 2] = [
+    helmsmith_protocol::env::SECRET_PREFIX,
+    helmsmith_protocol::env::OLD_SECRET_PREFIX,
+];
 
-/// Removes every `SMITHAGENTS_SECRET_*` variable from `cmd`'s environment,
-/// both those the daemon inherited and any set on `cmd` itself: git never
-/// needs a plugin's secret. Other `SMITHAGENTS_*` variables, such as
+/// Whether `name` is a plugin secret's variable, under either name.
+fn is_plugin_secret(name: &OsStr) -> bool {
+    PLUGIN_SECRET_PREFIXES
+        .iter()
+        .any(|prefix| name.as_encoded_bytes().starts_with(prefix.as_bytes()))
+}
+
+/// Removes every `HELMSMITH_SECRET_*` and `SMITHAGENTS_SECRET_*` variable from
+/// `cmd`'s environment, both those the daemon inherited and any set on `cmd`
+/// itself: git never needs a plugin's secret. Other variables, such as
 /// `SMITHAGENTS_HOME`, stay. (An agent's process is built by
 /// [`set_agent_env`] instead.)
 pub(crate) fn remove_plugin_secrets(cmd: &mut Command) -> &mut Command {
@@ -51,7 +63,7 @@ pub(crate) fn remove_plugin_secrets(cmd: &mut Command) -> &mut Command {
     let set_here = cmd.as_std().get_envs().map(|(name, _)| name.to_owned());
     let names: Vec<_> = inherited
         .chain(set_here)
-        .filter(|name| name.as_encoded_bytes().starts_with(PLUGIN_SECRET_PREFIX))
+        .filter(|name| is_plugin_secret(name))
         .collect();
     for name in names {
         cmd.env_remove(name);
@@ -63,9 +75,9 @@ pub(crate) fn remove_plugin_secrets(cmd: &mut Command) -> &mut Command {
 /// environment, read once), in this order, the later winning:
 ///
 /// 1. every variable of `snapshot`, but those that start with
-///    `SMITHAGENTS_SECRET_` (an agent never needs a plugin's secret; the
-///    daemon's other `SMITHAGENTS_*` variables, such as `SMITHAGENTS_HOME`,
-///    stay), and, when `given` names one that `program`'s rule assigns, those
+///    `HELMSMITH_SECRET_` or `SMITHAGENTS_SECRET_` (an agent never needs a
+///    plugin's secret; the daemon's other variables, such as
+///    `SMITHAGENTS_HOME`, stay), and, when `given` names one that `program`'s rule assigns, those
 ///    of that rule's `variables`: the sign-in `given` assigns is then the
 ///    only one the process has. The rule's `folder` stays unless named. A
 ///    variable that is another program's stays too (an agent may run
@@ -101,10 +113,7 @@ pub fn agent_process_env(
     };
     let mut env: BTreeMap<OsString, OsString> = snapshot
         .into_iter()
-        .filter(|(name, _)| {
-            !name.as_encoded_bytes().starts_with(PLUGIN_SECRET_PREFIX)
-                && !(assigned && signs_in(name))
-        })
+        .filter(|(name, _)| !is_plugin_secret(name) && !(assigned && signs_in(name)))
         .collect();
     env.extend(
         given
@@ -192,7 +201,7 @@ pub fn box_process_env(snapshot: &[(OsString, OsString)]) -> Vec<(OsString, OsSt
 /// The only variables the container engine's command is given, each when the
 /// daemon has it, with the plugin host's `PLATFORM_ENV_ALLOWLIST`. No value
 /// of a secret is among them: never a `DOCKER_PASSWORD`, a cloud key or a
-/// `SMITHAGENTS_*` variable.
+/// `HELMSMITH_*` or `SMITHAGENTS_*` variable.
 pub(crate) const ENGINE_ENV_ALLOWLIST: [&str; 13] = [
     "PATH",
     "HOME",
@@ -315,8 +324,8 @@ pub fn container_env(
 
 /// A one-shot container's git variables, handed by name like any other
 /// (`-e NAME`, the value on the engine command's environment):
-/// `GIT_TERMINAL_PROMPT=0`, and with a credential `SMITHAGENTS_GIT_TOKEN`
-/// and `SMITHAGENTS_GIT_USER`. The names are in that order, not sorted.
+/// `GIT_TERMINAL_PROMPT=0`, and with a credential `HELMSMITH_GIT_TOKEN`
+/// and `HELMSMITH_GIT_USER`. The names are in that order, not sorted.
 ///
 /// With [`container_env`], the one place that takes the text of a git token
 /// for a process: a one-shot container's, or the daemon's own clone's.
@@ -985,8 +994,9 @@ mod tests {
             ("DOCKER_PASSWORD", "LEAK-1"),
             ("AWS_SECRET_ACCESS_KEY", "LEAK-2"),
             ("SMITHAGENTS_SECRET_VAULT__TOKEN", "LEAK-3"),
-            ("SMITHAGENTS_NO_ENGINE_LOOKUP", "1"),
-            ("SMITHAGENTS_NO_SANDBOX_LOOKUP", "1"),
+            ("HELMSMITH_SECRET_VAULT__TOKEN", "LEAK-5"),
+            ("HELMSMITH_NO_ENGINE_LOOKUP", "1"),
+            ("HELMSMITH_NO_SANDBOX_LOOKUP", "1"),
             ("SMITHAGENTS_HOME", "/path/to/home/.smithagents"),
             ("CONTAINER_HOST", "x"),
             ("XDG_DATA_HOME", "/x"),
@@ -1011,7 +1021,7 @@ mod tests {
         assert!(ENGINE_ENV_ALLOWLIST
             .iter()
             .chain(PLATFORM_ENV_ALLOWLIST)
-            .all(|n| !n.starts_with("SMITHAGENTS_")));
+            .all(|n| !n.starts_with("SMITHAGENTS_") && !n.starts_with("HELMSMITH_")));
         assert!(engine_process_env(Vec::new()).is_empty());
     }
 
@@ -1087,6 +1097,37 @@ mod tests {
             envs.values().all(Option::is_some),
             "nothing is removed by name"
         );
+    }
+
+    /// A plugin's secret under either name, the new
+    /// `HELMSMITH_SECRET_<PLUGIN>__<KEY>` or the old
+    /// `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`, never reaches an agent, nor git.
+    #[test]
+    fn neither_secret_prefix_is_inherited_by_agents() {
+        let mut daemon = snapshot(&DAEMON);
+        daemon.extend(snapshot(&[
+            ("SMITHAGENTS_SECRET_X__Y", "old-5ecret"),
+            ("HELMSMITH_SECRET_X__Y", "new-5ecret"),
+            ("HELMSMITH_HOME", "/path/to/tools-home"),
+        ]));
+        let env = built(daemon, &given(&[]), &CLAUDE_CODE_SIGN_IN);
+        // No message quotes a value.
+        for name in ["SMITHAGENTS_SECRET_X__Y", "HELMSMITH_SECRET_X__Y"] {
+            assert!(value(&env, name).is_none(), "{name} reached the agent");
+        }
+        assert_eq!(value(&env, "HELMSMITH_HOME"), Some("/path/to/tools-home"));
+
+        let mut cmd = Command::new("true");
+        cmd.env("SMITHAGENTS_SECRET_SET__HERE", "x")
+            .env("HELMSMITH_SECRET_SET__HERE", "x");
+        remove_plugin_secrets(&mut cmd);
+        let envs: HashMap<_, _> = cmd.as_std().get_envs().collect();
+        for name in ["SMITHAGENTS_SECRET_SET__HERE", "HELMSMITH_SECRET_SET__HERE"] {
+            assert!(
+                envs.get(OsStr::new(name)).copied() == Some(None),
+                "{name} reaches git"
+            );
+        }
     }
 
     #[test]
@@ -1210,8 +1251,8 @@ mod tests {
             with.names(),
             [
                 "GIT_TERMINAL_PROMPT",
-                "SMITHAGENTS_GIT_TOKEN",
-                "SMITHAGENTS_GIT_USER"
+                "HELMSMITH_GIT_TOKEN",
+                "HELMSMITH_GIT_USER"
             ]
         );
         assert_eq!(
@@ -1219,11 +1260,11 @@ mod tests {
             [
                 (OsString::from("GIT_TERMINAL_PROMPT"), OsString::from("0")),
                 (
-                    OsString::from("SMITHAGENTS_GIT_TOKEN"),
+                    OsString::from("HELMSMITH_GIT_TOKEN"),
                     OsString::from("5ecret-push-token")
                 ),
                 (
-                    OsString::from("SMITHAGENTS_GIT_USER"),
+                    OsString::from("HELMSMITH_GIT_USER"),
                     OsString::from("octo-bot")
                 ),
             ]

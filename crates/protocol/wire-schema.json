@@ -2664,7 +2664,7 @@
               "type": "object"
             },
             {
-              "description": "The daemon's variable `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`.",
+              "description": "The daemon's variable `HELMSMITH_SECRET_<PLUGIN>__<KEY>`.",
               "properties": {
                 "kind": {
                   "const": "daemon_variable",
@@ -23123,7 +23123,7 @@
               "type": "object"
             },
             {
-              "description": "The daemon's variable `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`.",
+              "description": "The daemon's variable `HELMSMITH_SECRET_<PLUGIN>__<KEY>`.",
               "properties": {
                 "kind": {
                   "const": "daemon_variable",
@@ -23478,7 +23478,7 @@
               "type": "object"
             },
             {
-              "description": "The daemon's variable `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`.",
+              "description": "The daemon's variable `HELMSMITH_SECRET_<PLUGIN>__<KEY>`.",
               "properties": {
                 "kind": {
                   "const": "daemon_variable",

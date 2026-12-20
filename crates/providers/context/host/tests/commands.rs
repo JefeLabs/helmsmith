@@ -433,10 +433,10 @@ fn env_names(path: &Path) -> Vec<String> {
         .collect()
 }
 
-// J1: no SMITHAGENTS_* variable reaches a program the daemon runs.
+// J1: no HELMSMITH_* or SMITHAGENTS_* variable reaches a program the daemon runs.
 #[tokio::test]
 async fn no_smithagents_variable_reaches_a_command_or_mise() {
-    std::env::set_var("SMITHAGENTS_SECRET_ENV_LEAK__TOKEN", "leak-5ecret");
+    std::env::set_var("HELMSMITH_SECRET_ENV_LEAK__TOKEN", "leak-5ecret");
     std::env::set_var("SMITHAGENTS_TEST_OTHER_J1", "other-5ecret");
     let dir = TempDir::new().unwrap();
     let d = dir.path().display();
@@ -470,7 +470,7 @@ async fn no_smithagents_variable_reaches_a_command_or_mise() {
         assert!(names.iter().any(|n| n == "PATH"), "{file}: no PATH");
         let leaked: Vec<_> = names
             .iter()
-            .filter(|n| n.starts_with("SMITHAGENTS_"))
+            .filter(|n| n.starts_with("SMITHAGENTS_") || n.starts_with("HELMSMITH_"))
             .collect();
         assert!(leaked.is_empty(), "{file}: {leaked:?}");
     }
@@ -922,10 +922,7 @@ impl Drop for EnvVar {
 // variable, neither the daemon's own nor one a caller passes.
 #[tokio::test]
 async fn run_strips_smithagents_variables_and_passes_the_given_ones() {
-    let _secret = EnvVar::set(
-        "SMITHAGENTS_SECRET_COMMAND_RUN_TEST_Q7__LEAK",
-        "LEAK-secret",
-    );
+    let _secret = EnvVar::set("HELMSMITH_SECRET_COMMAND_RUN_TEST_Q7__LEAK", "LEAK-secret");
     let (commands, work) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let out = work.path().join("env.txt");
     script(
@@ -948,7 +945,7 @@ async fn run_strips_smithagents_variables_and_passes_the_given_ones() {
     assert!(text.lines().any(|l| l.starts_with("PATH=")), "{text}");
     let leaked: Vec<_> = text
         .lines()
-        .filter(|l| l.starts_with("SMITHAGENTS_"))
+        .filter(|l| l.starts_with("SMITHAGENTS_") || l.starts_with("HELMSMITH_"))
         .collect();
     assert!(leaked.is_empty(), "{leaked:?}");
     assert!(!text.contains("LEAK"), "{text}");
@@ -1035,7 +1032,7 @@ fn assert_clean(path: &Path, round: usize, given: bool) {
     );
     let leaked: Vec<_> = names
         .iter()
-        .filter(|n| n.starts_with("SMITHAGENTS_"))
+        .filter(|n| n.starts_with("SMITHAGENTS_") || n.starts_with("HELMSMITH_"))
         .collect();
     assert!(leaked.is_empty(), "round {round}: {leaked:?}");
     assert!(
@@ -1061,7 +1058,9 @@ struct Setter {
 
 impl Setter {
     fn start(names: [&'static str; 2]) -> Setter {
-        assert!(names.iter().all(|n| n.starts_with("SMITHAGENTS_")));
+        assert!(names
+            .iter()
+            .all(|n| n.starts_with("SMITHAGENTS_") || n.starts_with("HELMSMITH_")));
         let stop = Arc::new(AtomicBool::new(false));
         let thread = std::thread::spawn({
             let stop = Arc::clone(&stop);
@@ -1096,7 +1095,7 @@ impl Drop for Setter {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_command_never_sees_a_smithagents_variable_while_another_thread_sets_one() {
     let setter = Setter::start([
-        "SMITHAGENTS_SECRET_RACE_A1__TOKEN",
+        "HELMSMITH_SECRET_RACE_A1__TOKEN",
         "SMITHAGENTS_TEST_RACE_A1",
     ]);
     let (commands, work) = (TempDir::new().unwrap(), TempDir::new().unwrap());
@@ -1266,7 +1265,7 @@ fn assert_given(path: &Path, round: usize, config: &str) {
     );
     let leaked: Vec<_> = names
         .iter()
-        .filter(|n| n.starts_with("SMITHAGENTS_"))
+        .filter(|n| n.starts_with("SMITHAGENTS_") || n.starts_with("HELMSMITH_"))
         .collect();
     assert!(leaked.is_empty(), "round {round}: {leaked:?}");
     for value in ["sneaky-5ecret", "race-5ecret"] {
@@ -1287,7 +1286,7 @@ fn assert_given(path: &Path, round: usize, config: &str) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_command_given_secrets_sees_them_and_never_a_smithagents_variable() {
     let setter = Setter::start([
-        "SMITHAGENTS_SECRET_RACE_B2__TOKEN",
+        "HELMSMITH_SECRET_RACE_B2__TOKEN",
         "SMITHAGENTS_TEST_RACE_B2",
     ]);
     let (commands, work) = (TempDir::new().unwrap(), TempDir::new().unwrap());
@@ -2131,7 +2130,7 @@ async fn run_work(
 
 #[tokio::test]
 async fn run_action_keeps_the_output_and_the_exit_status() {
-    let _secret = EnvVar::set("SMITHAGENTS_SECRET_RUN_ACTION_R8__LEAK", "LEAK-secret");
+    let _secret = EnvVar::set("HELMSMITH_SECRET_RUN_ACTION_R8__LEAK", "LEAK-secret");
     let (commands, work) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     fake_work(commands.path(), work.path());
     let f = finder(&commands);
@@ -2368,12 +2367,12 @@ async fn a_page_command_is_given_its_secrets_as_variables_only_and_what_it_print
         ),
         ("WORK_SHORT_P3".to_string(), Secret::new("7-bytes")),
         (
-            "SMITHAGENTS_SECRET_PAGE_DECLARED_P3".to_string(),
+            "HELMSMITH_SECRET_PAGE_DECLARED_P3".to_string(),
             Secret::new("declared-5ecret"),
         ),
     ];
     let own = [
-        ("SMITHAGENTS_SECRET_PAGE_OWN_P3", "own-value"),
+        ("HELMSMITH_SECRET_PAGE_OWN_P3", "own-value"),
         ("MISE_NOT_FOUND_AUTO_INSTALL", "true"),
     ];
     let args = ["leak".to_string()];
@@ -4068,7 +4067,7 @@ async fn ambient_secrets_are_stripped_and_extra_allowlists_are_strictly_scoped()
     let _op_tok = EnvVar::set("OP_SERVICE_ACCOUNT_TOKEN", "ops-ambient-5ecret");
     let _op_acct = EnvVar::set("OP_ACCOUNT", "acme.1password.com");
     let _mise_data = EnvVar::set("MISE_DATA_DIR", "/ambient/mise-data");
-    let _smith = EnvVar::set("SMITHAGENTS_SECRET_ALLOW__TOK", "smith-ambient-5ecret");
+    let _smith = EnvVar::set("HELMSMITH_SECRET_ALLOW__TOK", "smith-ambient-5ecret");
 
     let (dir, work, home) = (
         TempDir::new().unwrap(),
@@ -4128,7 +4127,7 @@ async fn ambient_secrets_are_stripped_and_extra_allowlists_are_strictly_scoped()
         "OP_SERVICE_ACCOUNT_TOKEN",
         "OP_ACCOUNT",
         "MISE_DATA_DIR",
-        "SMITHAGENTS_SECRET_ALLOW__TOK",
+        "HELMSMITH_SECRET_ALLOW__TOK",
     ] {
         assert!(
             !work_names.iter().any(|n| n == forbidden),

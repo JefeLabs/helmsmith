@@ -87,9 +87,22 @@ impl fmt::Display for HostMode {
     }
 }
 
+/// How the daemon's own `HELMSMITH_*` variables begin: a plugin's secret,
+/// a guard (`HELMSMITH_NO_*`) and the git credentials it passes on.
+const DAEMON_ENV_PREFIXES: &[&str] = &["HELMSMITH_SECRET_", "HELMSMITH_NO_", "HELMSMITH_GIT_"];
+
+/// The daemon's and the app's other `HELMSMITH_*` variables.
+const DAEMON_ENV_NAMES: &[&str] = &[
+    "HELMSMITH_RUNTIME_HOME",
+    "HELMSMITH_LOG",
+    "HELMSMITH_POLISH_MODEL",
+    "HELMSMITH_WEB_ORIGIN",
+    "HELMSMITH_DAEMONS_DIR",
+];
+
 /// `^[a-z][a-z0-9-]*$` with no `--` and no trailing `-`. Upper-cased with `-`
 /// as `_`, such names never contain `__` nor end in `_`, so
-/// `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>` names one plugin and key only.
+/// `HELMSMITH_SECRET_<PLUGIN>__<KEY>` names one plugin and key only.
 pub(crate) fn is_dashed_name(s: &str) -> bool {
     let b = s.as_bytes();
     b.first().is_some_and(u8::is_ascii_lowercase)
@@ -250,15 +263,33 @@ impl CommandDecl {
 
     /// Starts with `SMITHAGENTS_`, `LD_` or `DYLD_`, or is `PATH` or `HOME`:
     /// the daemon's own variables, what the dynamic loaders read, and what
-    /// decides which program runs and where it looks for its files. Compared
-    /// byte for byte, as macOS and Linux compare variable names: `Path` and
-    /// `ld_preload` are other variables, which no loader or lookup reads.
+    /// decides which program runs and where it looks for its files. Of the
+    /// daemon's new `HELMSMITH_*` names, only its own are reserved (those
+    /// starting `HELMSMITH_SECRET_`, `HELMSMITH_NO_` or `HELMSMITH_GIT_`, and
+    /// its few others, such as `HELMSMITH_LOG`): `HELMSMITH_HOME` and
+    /// the TypeScript tools' other variables stay free for a plugin's
+    /// command. Compared byte for byte, as macOS and Linux compare variable
+    /// names: `Path` and `ld_preload` are other variables, which no loader or
+    /// lookup reads.
     pub fn is_reserved_env_name(name: &str) -> bool {
-        ["SMITHAGENTS_", "LD_", "DYLD_"]
-            .iter()
-            .any(|prefix| name.starts_with(prefix))
+        Self::is_daemon_env_name(name)
+            || ["LD_", "DYLD_"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
             || name == "PATH"
             || name == "HOME"
+    }
+
+    /// One of the daemon's own variables: every `SMITHAGENTS_*` (its names
+    /// before the rename), those starting `HELMSMITH_SECRET_`,
+    /// `HELMSMITH_NO_` or `HELMSMITH_GIT_`, and its few other `HELMSMITH_*`
+    /// names, such as `HELMSMITH_LOG`. Not `HELMSMITH_HOME`, which is the
+    /// TypeScript tools'.
+    pub fn is_daemon_env_name(name: &str) -> bool {
+        std::iter::once(&"SMITHAGENTS_")
+            .chain(DAEMON_ENV_PREFIXES)
+            .any(|prefix| name.starts_with(prefix))
+            || DAEMON_ENV_NAMES.contains(&name)
     }
 
     /// `^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,127}$`: a package name, possibly with
@@ -1267,7 +1298,7 @@ pub enum ManifestError {
     NotChildren { view: String, resource: String },
     #[error("command {command:?}: env name {name:?} is not a variable name (a letter or _, then up to 127 letters, digits or _)")]
     BadCommandEnvName { command: String, name: String },
-    #[error("command {command:?}: env name {name:?} is reserved (SMITHAGENTS_*, LD_*, DYLD_*, PATH and HOME)")]
+    #[error("command {command:?}: env name {name:?} is reserved (SMITHAGENTS_*, the daemon's HELMSMITH_* names, LD_*, DYLD_*, PATH and HOME)")]
     ReservedCommandEnvName { command: String, name: String },
     #[error("command {0:?} sets more than {max} variables", max = MAX_COMMAND_ENV)]
     TooManyCommandEnv(String),

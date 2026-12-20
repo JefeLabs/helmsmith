@@ -27,7 +27,7 @@ pub const BUILT_IMAGE: &str = "smithagents-agent:1";
 
 pub const NOT_INSTALLED: &str = "Docker is not installed. SmithAgents does not install it: get it from docker.com or your system's package manager, then press Check.";
 pub const NOT_RUNNING: &str = "Docker is installed but not running. Start it, then press Check.";
-pub const GUARDED: &str = "Containers do not run here: this daemon was started with SMITHAGENTS_NO_ENGINE_LOOKUP=1 and no --docker-bin (the repository sets that variable for everything cargo runs). Start it with SMITHAGENTS_NO_ENGINE_LOOKUP=0 to use containers.";
+pub const GUARDED: &str = "Containers do not run here: this daemon was started with HELMSMITH_NO_ENGINE_LOOKUP=1 and no --docker-bin (the repository sets that variable for everything cargo runs). Start it with HELMSMITH_NO_ENGINE_LOOKUP=0 to use containers.";
 
 /// The sentence for a `--docker-bin` file that cannot be run. It names the
 /// file, so it goes in the answer and never in a log.

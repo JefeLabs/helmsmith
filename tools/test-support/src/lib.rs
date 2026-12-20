@@ -169,7 +169,7 @@ fn cargo() -> OsString {
 ///
 /// The daemons the client's and the app's tests start come from this path,
 /// so it is where such a test fails first unless
-/// `SMITHAGENTS_NO_MISE_INSTALL` is exactly `1` in the test process
+/// `HELMSMITH_NO_MISE_INSTALL` is exactly `1` in the test process
 /// ([`mise_install_left_on`]): the daemon inherits it, and without it could
 /// install mise into this computer's home. The server's own tests start
 /// theirs from `CARGO_BIN_EXE_helmsmithd` (`daemon_process.rs`,
@@ -179,7 +179,7 @@ fn cargo() -> OsString {
 /// It also panics when a `plugins` entry sits beside the binary, built or
 /// prebuilt ([`packed_plugins_beside`]).
 pub fn daemon_bin() -> &'static Path {
-    let switch = std::env::var_os("SMITHAGENTS_NO_MISE_INSTALL");
+    let switch = std::env::var_os("HELMSMITH_NO_MISE_INSTALL");
     if let Some(refusal) = mise_install_left_on(switch.as_deref()) {
         panic!("{refusal}");
     }
@@ -265,7 +265,7 @@ fn warm_daemon(bin: &Path) {
     );
 }
 
-/// Why no test daemon may start, given `SMITHAGENTS_NO_MISE_INSTALL`'s value
+/// Why no test daemon may start, given `HELMSMITH_NO_MISE_INSTALL`'s value
 /// in the test process: `None` when it is exactly `1`, as
 /// `.cargo/config.toml`'s `[env]` sets it. cargo keeps a value that is
 /// already set, so another one came from the environment cargo was run in,
@@ -289,7 +289,7 @@ fn mise_install_left_on(value: Option<&std::ffi::OsStr>) -> Option<String> {
         ),
     };
     Some(format!(
-        "SMITHAGENTS_NO_MISE_INSTALL {why}. No test daemon is started, since it could \
+        "HELMSMITH_NO_MISE_INSTALL {why}. No test daemon is started, since it could \
          install mise into this computer's home: {then}"
     ))
 }
@@ -949,7 +949,7 @@ mod tests {
             .env("PATH", "/usr/bin:/bin")
             .env("CARGO", cargo)
             .env("CARGO_TARGET_DIR", dir.join("target"))
-            .env("SMITHAGENTS_NO_MISE_INSTALL", "1")
+            .env("HELMSMITH_NO_MISE_INSTALL", "1")
             .env(HELPER_CHILD_VAR, helper)
             .stdin(Stdio::null());
         if let Some(folder) = prebuilt {
@@ -1007,8 +1007,8 @@ mod tests {
             assert_eq!(
                 calls(dir.path()),
                 [format!(
-                    "{}|{}|CARGO,CARGO_TARGET_DIR,{HELPER_CHILD_VAR},PATH,\
-                     SMITHAGENTS_NO_MISE_INSTALL",
+                    "{}|{}|CARGO,CARGO_TARGET_DIR,HELMSMITH_NO_MISE_INSTALL,\
+                     {HELPER_CHILD_VAR},PATH",
                     build.join(" "),
                     root.display()
                 )],
@@ -1025,7 +1025,7 @@ mod tests {
             let refusal = mise_install_left_on(Some(OsStr::new(value))).expect(value);
             assert!(
                 refusal.starts_with(&format!(
-                    "SMITHAGENTS_NO_MISE_INSTALL is {value:?} in this test process, not 1: \
+                    "HELMSMITH_NO_MISE_INSTALL is {value:?} in this test process, not 1: \
                      a shell exported another value"
                 )),
                 "{refusal}"
@@ -1041,7 +1041,7 @@ mod tests {
         assert_eq!(
             mise_install_left_on(None).as_deref(),
             Some(
-                "SMITHAGENTS_NO_MISE_INSTALL is not set in this test process. No test daemon \
+                "HELMSMITH_NO_MISE_INSTALL is not set in this test process. No test daemon \
                  is started, since it could install mise into this computer's home: run the \
                  tests through cargo, which sets it to 1 for every program it runs \
                  (.cargo/config.toml)"

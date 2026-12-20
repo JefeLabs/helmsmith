@@ -170,7 +170,7 @@ async fn every_box_call_carries_box_s_environment_only() {
             ("HOME", "/path/to/person"),
             ("SSH_AUTH_SOCK", "/path/to/agent.sock"),
             ("AWS_SECRET_ACCESS_KEY", "aws-5ecret"),
-            ("SMITHAGENTS_NO_SANDBOX_LOOKUP", "1"),
+            ("HELMSMITH_NO_SANDBOX_LOOKUP", "1"),
             ("DOCKER_HOST", "unix:///path/to/docker.sock"),
             ("RUSTUP_HOME", "/path/to/rustup"),
         ]),

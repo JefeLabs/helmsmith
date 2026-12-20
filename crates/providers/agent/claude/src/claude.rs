@@ -1193,7 +1193,7 @@ mod tests {
             ("ANTHROPIC_API_KEY", "api-5ecret"),
             ("CLAUDE_CODE_USE_BEDROCK", "1"),
             ("ANTHROPIC_BASE_URL", "https://gateway.invalid"),
-            ("SMITHAGENTS_SECRET_X__TOKEN", "plugin-5ecret"),
+            ("HELMSMITH_SECRET_X__TOKEN", "plugin-5ecret"),
         ]
         .into_iter()
         .map(|(k, v)| (OsString::from(k), OsString::from(v)))

@@ -1365,7 +1365,7 @@ fn assert_given_and_no_plugin_secret(names: &Path, values: &Path, wrapper_own: &
     assert!(
         !names
             .iter()
-            .any(|name| name.starts_with("SMITHAGENTS_SECRET_")),
+            .any(|name| name.starts_with("HELMSMITH_SECRET_")),
         "a plugin secret reached the agent"
     );
     assert!(!text.contains("5ecret"), "the names file holds a value");
@@ -1758,7 +1758,11 @@ fn assert_exactly_the_daemon_s_names_and(added: &[&str], names_file: &Path, what
     let got: BTreeSet<String> = text.lines().map(str::to_owned).filter(own).collect();
     let want: BTreeSet<String> = std::env::vars_os()
         .filter_map(|(name, _)| name.into_string().ok())
-        .filter(|name| is_shell_name(name) && !name.starts_with("SMITHAGENTS_SECRET_"))
+        .filter(|name| {
+            is_shell_name(name)
+                && !name.starts_with("HELMSMITH_SECRET_")
+                && !name.starts_with("SMITHAGENTS_SECRET_")
+        })
         .chain(added.iter().map(|name| (*name).to_owned()))
         .filter(own)
         .collect();
@@ -1771,13 +1775,17 @@ fn assert_exactly_the_daemon_s_names_and(added: &[&str], names_file: &Path, what
     // name of the machine's own environment.
     let unexpected: Vec<&String> = got
         .difference(&want)
-        .filter(|name| name.starts_with("FAKE_") || name.starts_with("SMITHAGENTS_"))
+        .filter(|name| {
+            name.starts_with("FAKE_")
+                || name.starts_with("HELMSMITH_")
+                || name.starts_with("SMITHAGENTS_")
+        })
         .collect();
     assert_eq!(
         (missing, extra),
         (0, 0),
         "{what}: names of the daemon's that are missing, and names nothing accounts for \
-         (of those, the ones that begin with FAKE_ or SMITHAGENTS_: {unexpected:?})"
+         (of those, the ones that begin with FAKE_, HELMSMITH_ or SMITHAGENTS_: {unexpected:?})"
     );
 }
 

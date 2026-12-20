@@ -1603,7 +1603,7 @@ fn delete(name: &str) -> AssignStep {
 
 fn token_pointer() -> PointerInput {
     PointerInput::Env {
-        name: "SMITHAGENTS_SECRET_WORK".into(),
+        name: "HELMSMITH_SECRET_WORK".into(),
     }
 }
 

@@ -137,7 +137,7 @@ impl Fx {
             ("PATH".into(), "/usr/bin:/bin".into()),
             ("HOME".into(), self.home.clone().into_os_string()),
             (
-                "SMITHAGENTS_SECRET_FIXTURE__TOKEN".into(),
+                "HELMSMITH_SECRET_FIXTURE__TOKEN".into(),
                 "made-up-5ecret".into(),
             ),
         ]
@@ -210,7 +210,7 @@ async fn auth_status_runs_with_the_agents_environment_and_reads_only_its_answer(
     assert!(
         !names
             .lines()
-            .any(|n| n == "SMITHAGENTS_SECRET_FIXTURE__TOKEN"),
+            .any(|n| n == "HELMSMITH_SECRET_FIXTURE__TOKEN"),
         "{names}"
     );
     assert!(

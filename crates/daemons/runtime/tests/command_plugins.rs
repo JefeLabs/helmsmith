@@ -292,7 +292,7 @@ async fn a_resource_is_listed_page_by_page_with_the_cursor_given_back() {
             r#"{"projects":[]}"#
         ]
     );
-    // Run from `/`, with no SMITHAGENTS_* variable, and the secret as a
+    // Run from `/`, with no HELMSMITH_* or SMITHAGENTS_* variable, and the secret as a
     // variable only.
     assert_eq!(w.stand_in.cwd(), PathBuf::from("/"));
     assert_eq!(w.stand_in.smithagents_vars(), "");

@@ -65,7 +65,7 @@ const NEVER_FETCHED: &str = "This repository has never been fetched from origin,
 const FOLDER: &str = "docs/issues/2026-11-26-fix-the-zoom";
 /// A plugin secret in the test process's environment, which `gh` must never
 /// see.
-const SECRET: (&str, &str) = ("SMITHAGENTS_SECRET_FEEDBACK__X", "LEAK-secret");
+const SECRET: (&str, &str) = ("HELMSMITH_SECRET_FEEDBACK__X", "LEAK-secret");
 /// Waits in these tests end long before this unless something is wrong.
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -714,7 +714,11 @@ async fn gh_runs_from_the_daemon_home_with_its_own_environment() {
         assert!(!env.lines().any(|l| l == inherited), "{inherited}: {env}");
     }
     assert_eq!(std::env::var(SECRET.0).as_deref(), Ok(SECRET.1));
-    assert!(!env.lines().any(|l| l.starts_with("SMITHAGENTS_")), "{env}");
+    assert!(
+        !env.lines()
+            .any(|l| l.starts_with("SMITHAGENTS_") || l.starts_with("HELMSMITH_")),
+        "{env}"
+    );
 }
 
 #[tokio::test]
@@ -1731,7 +1735,11 @@ async fn nothing_gh_or_git_printed_reaches_a_response_or_an_event() {
     }
     let env = fx.fake.read("env.log").unwrap();
     assert_eq!(std::env::var(SECRET.0).as_deref(), Ok(SECRET.1));
-    assert!(!env.lines().any(|l| l.starts_with("SMITHAGENTS_")), "{env}");
+    assert!(
+        !env.lines()
+            .any(|l| l.starts_with("SMITHAGENTS_") || l.starts_with("HELMSMITH_")),
+        "{env}"
+    );
 }
 
 // --------------------------------------------------------------- the targets

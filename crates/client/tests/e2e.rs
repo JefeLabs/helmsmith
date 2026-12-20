@@ -1092,7 +1092,7 @@ async fn poll_intent(
 /// Manual smoke of the polish passes against the real `claude` CLI (see
 /// `real_claude_smoke` for the setup). It makes one short chat turn and two
 /// small structured calls (polish passes 1 and 2, on the model named by
-/// `SMITHAGENTS_POLISH_MODEL=haiku`). It does not Send, so no agent runs.
+/// `HELMSMITH_POLISH_MODEL=haiku`). It does not Send, so no agent runs.
 ///
 /// `cargo test -p helmsmith-client --test e2e -- --ignored real_claude_polish_smoke --nocapture`
 #[tokio::test]
@@ -1108,7 +1108,7 @@ async fn real_claude_polish_smoke() {
     bounded(SMOKE_DEADLINE, async {
         let options = SpawnOptions {
             args: Vec::new(),
-            env: vec![("SMITHAGENTS_POLISH_MODEL".into(), "haiku".into())],
+            env: vec![("HELMSMITH_POLISH_MODEL".into(), "haiku".into())],
         };
         let client = ensure(&home, bin, &options).await;
         let mut events = client.events(None).await.unwrap();

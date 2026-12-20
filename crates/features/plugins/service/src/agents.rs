@@ -34,7 +34,7 @@ pub const AGENT_PROGRAM_COMMANDS: [&str; 3] = ["claude", "agy", "codex"];
 /// `--claude-bin` runs no `claude` for an agent's turn or a polish pass
 /// either: a run fails with its program's sentence, which names this
 /// variable and the flag, and starts nothing (an install still runs mise).
-pub const NO_PROGRAM_LOOKUP: &str = "SMITHAGENTS_NO_PROGRAM_LOOKUP";
+pub const NO_PROGRAM_LOOKUP: &str = "HELMSMITH_NO_PROGRAM_LOOKUP";
 
 /// An agent provider the daemon honours.
 #[derive(Debug, Clone)]
@@ -152,7 +152,7 @@ pub fn guard_program_lookup(finder: CommandFinder, value: Option<&OsStr>) -> Com
 
 /// [`CommandFinder::default`], guarded as this process's
 /// [`NO_PROGRAM_LOOKUP`] says ([`guard_program_lookup`]), as its
-/// `SMITHAGENTS_NO_SANDBOX_LOOKUP` says
+/// `HELMSMITH_NO_SANDBOX_LOOKUP` says
 /// ([`guard_sandbox_lookup`](super::guard_sandbox_lookup)) and as its
 /// [`NO_MISE_INSTALL`] says ([`guard_mise_lookup`]): the finder of
 /// [`ManagerConfig::default`](super::ManagerConfig).
@@ -174,14 +174,14 @@ pub(crate) fn default_finder() -> CommandFinder {
 /// [`MISE_TAKEN_AWAY`] and runs nothing of this computer. The repository's
 /// `.cargo/config.toml` sets it for every program cargo runs. It only takes
 /// installing away: no variable says where mise comes from.
-pub const NO_MISE_INSTALL: &str = "SMITHAGENTS_NO_MISE_INSTALL";
+pub const NO_MISE_INSTALL: &str = "HELMSMITH_NO_MISE_INSTALL";
 
 /// What an install that needs mise answers (409 `mise_missing`) from a
 /// daemon under [`NO_MISE_INSTALL`]: why it found and installed none.
 pub const MISE_TAKEN_AWAY: &str = "mise is not looked up or installed here: this daemon was \
-                                   started with SMITHAGENTS_NO_MISE_INSTALL=1 (the repository \
+                                   started with HELMSMITH_NO_MISE_INSTALL=1 (the repository \
                                    sets that variable for everything cargo runs). Start it with \
-                                   SMITHAGENTS_NO_MISE_INSTALL=0 to install mise.";
+                                   HELMSMITH_NO_MISE_INSTALL=0 to install mise.";
 
 /// Whether `value`, [`NO_MISE_INSTALL`]'s, takes installing mise away: when
 /// it is exactly `1`.
@@ -271,7 +271,7 @@ fn refusal(
     // What the daemon sets itself, or an agent program signs in with, is not
     // a binding's to fix: the name only, never the value.
     let owned = candidate.binding.fixed_env.keys().find(|name| {
-        name.starts_with("SMITHAGENTS_")
+        CommandDecl::is_daemon_env_name(name)
             || name.as_str() == NO_MISE_INSTALL_ON_RUN.0
             || sign_in.contains(name)
     });
@@ -374,6 +374,8 @@ mod tests {
     fn a_fixed_env_that_names_what_the_daemon_owns_is_refused_at_the_load() {
         for (name, other) in [
             ("SMITHAGENTS_TOKEN", None),
+            ("HELMSMITH_NO_PROGRAM_LOOKUP", None),
+            ("HELMSMITH_SECRET_X__Y", None),
             ("MISE_NOT_FOUND_AUTO_INSTALL", None),
             // A sign-in variable, and a sign-in folder, of another program
             // whose provider comes after this one.
@@ -455,8 +457,8 @@ mod tests {
         let finder = guard_mise_lookup(CommandFinder::new(Vec::new()), on);
         assert!(!finder.looks_up("mise"));
         assert!(finder.looks_up("gh"), "only mise");
-        assert_eq!(NO_MISE_INSTALL, "SMITHAGENTS_NO_MISE_INSTALL");
-        assert!(MISE_TAKEN_AWAY.contains("SMITHAGENTS_NO_MISE_INSTALL=1"));
+        assert_eq!(NO_MISE_INSTALL, "HELMSMITH_NO_MISE_INSTALL");
+        assert!(MISE_TAKEN_AWAY.contains("HELMSMITH_NO_MISE_INSTALL=1"));
     }
 
     #[test]

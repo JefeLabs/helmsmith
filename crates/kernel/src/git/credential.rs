@@ -63,4 +63,20 @@ mod tests {
             "the helper holds no host"
         );
     }
+
+    /// The helper reads the very variables the daemon sets the credential
+    /// in: the two texts are written apart, so a rename of one would leave
+    /// git asking for nothing.
+    #[test]
+    fn the_helper_reads_the_variables_the_daemon_sets() {
+        use crate::child_env::{TOKEN_VAR, USER_VAR};
+
+        assert_eq!(
+            (TOKEN_VAR, USER_VAR),
+            ("HELMSMITH_GIT_TOKEN", "HELMSMITH_GIT_USER")
+        );
+        assert!(CREDENTIAL_HELPER.contains(&format!("echo \"username=${USER_VAR}\"")));
+        assert!(CREDENTIAL_HELPER.contains(&format!("echo \"password=${TOKEN_VAR}\"")));
+        assert!(!CREDENTIAL_HELPER.contains("SMITHAGENTS_"));
+    }
 }

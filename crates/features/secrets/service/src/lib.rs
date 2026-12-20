@@ -8,7 +8,8 @@
 //!
 //! [`SecretsService`] resolves a plugin's declared secret in one order: its
 //! entry in the file, which decides alone; else the daemon's variable
-//! `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>` when it is set and not empty; else,
+//! `HELMSMITH_SECRET_<PLUGIN>__<KEY>` when it is set and not empty, then its
+//! name from before the rename, `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`; else,
 //! for a built-in plugin, the command its manifest names (`from_command`).
 //! While the file cannot be used, every resolution fails with the file's
 //! sentence and nothing else is tried; the log gives only its reason's
@@ -56,6 +57,7 @@ use helmsmith_plugin_host::{
     CommandFinder, Secret, SecretError, SecretSource, Unresolved, NOTHING_CONFIGURED,
 };
 use helmsmith_plugin_protocol::{CommandDecl, Manifest, PluginId, SecretDecl};
+use helmsmith_protocol::env;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::secrets::{
     AgentVariable, PluginSecrets, PointerInput, SecretOrigin, SecretState, SecretStatus,
@@ -1527,28 +1529,38 @@ fn choose(entries: Option<&Entries>, plugin: &Plugin, decl: &Declared) -> Option
     if let Some(pointer) = entry {
         return Some(Source::File(pointer.clone()));
     }
-    if let Some(name) = daemon_variable(&plugin.id, &decl.key) {
-        if std::env::var_os(&name).is_some_and(|value| !value.is_empty()) {
-            return Some(Source::DaemonVariable(name));
+    if let Some((new, old)) = daemon_variable(&plugin.id, &decl.key) {
+        let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+        if set(&new) {
+            return Some(Source::DaemonVariable(new));
+        }
+        if set(&old) {
+            old_variable_read(&old, &new);
+            return Some(Source::DaemonVariable(old));
         }
     }
     decl.command.clone()
 }
 
-/// `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`, upper case with `-` as `_`. Neither
-/// a plugin id nor a valid secret key can contain `--` or end in `-`, so the
-/// double underscore separates them unambiguously: no two (plugin, key) pairs
-/// share a name. A key outside the manifest's rule has no variable.
-pub(crate) fn daemon_variable(plugin: &PluginId, key: &str) -> Option<String> {
-    if !SecretDecl::is_valid_key(key) {
-        return None;
+/// `HELMSMITH_SECRET_<PLUGIN>__<KEY>`, then its name from before the
+/// rename, `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`, still read: upper case with
+/// `-` as `_`. Neither a plugin id nor a valid secret key can contain `--` or
+/// end in `-`, so the double underscore separates them unambiguously: no two
+/// (plugin, key) pairs share a name. A key outside the manifest's rule has no
+/// variable.
+pub(crate) fn daemon_variable(plugin: &PluginId, key: &str) -> Option<(String, String)> {
+    SecretDecl::is_valid_key(key).then(|| env::secret_variable(plugin.as_ref(), key))
+}
+
+/// Logs, once per variable for the daemon's life and at `info`, that the old
+/// variable `old` was read because `new` is not set. Never the value.
+fn old_variable_read(old: &str, new: &str) {
+    static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let mut logged = lock(&LOGGED);
+    if !logged.iter().any(|name| name == old) {
+        logged.push(old.to_owned());
+        tracing::info!("{}", env::old_name_read(old, new));
     }
-    let upper = |s: &str| s.to_ascii_uppercase().replace('-', "_");
-    Some(format!(
-        "SMITHAGENTS_SECRET_{}__{}",
-        upper(plugin.as_ref()),
-        upper(key)
-    ))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1563,8 +1575,11 @@ mod tests {
     fn the_daemon_variable_separates_plugin_and_key_with_a_double_underscore() {
         let id = |s: &str| -> PluginId { s.parse().unwrap() };
         assert_eq!(
-            daemon_variable(&id("my-plug"), "api-key").as_deref(),
-            Some("SMITHAGENTS_SECRET_MY_PLUG__API_KEY")
+            daemon_variable(&id("my-plug"), "api-key"),
+            Some((
+                "HELMSMITH_SECRET_MY_PLUG__API_KEY".to_owned(),
+                "SMITHAGENTS_SECRET_MY_PLUG__API_KEY".to_owned()
+            ))
         );
         assert_ne!(
             daemon_variable(&id("github"), "api-token"),
@@ -1576,7 +1591,8 @@ mod tests {
     }
 
     // The check warns of an `env` pointer whose variable every agent
-    // inherits: one that is not `SMITHAGENTS_SECRET_…` and not the variable
+    // inherits: one that is not `HELMSMITH_SECRET_…` nor `SMITHAGENTS_SECRET_…`,
+    // and not the variable
     // the entry sets again.
     #[test]
     fn a_variable_is_warned_of_when_its_env_pointer_reads_a_variable_agents_inherit() {
@@ -1589,6 +1605,8 @@ mod tests {
             ("NPM_TOKEN", env("SMITHAGENTS_SECRETS_NPM"), warned.clone()),
             ("NPM_TOKEN", env("smithagents_secret_npm"), warned.clone()),
             ("NPM_TOKEN", env("SMITHAGENTS_SECRET_WORK_NPM"), None),
+            ("NPM_TOKEN", env("HELMSMITH_SECRET_WORK_NPM"), None),
+            ("NPM_TOKEN", env("HELMSMITH_SECRETS_NPM"), warned.clone()),
             // Set again from the daemon's own variable of its name.
             ("ANTHROPIC_BASE_URL", env("ANTHROPIC_BASE_URL"), None),
             ("anthropic_base_url", env("ANTHROPIC_BASE_URL"), warned),
@@ -1617,7 +1635,7 @@ mod tests {
         assert_eq!(
             agent_env::INHERITED_POINTER,
             "Agents of every daemon started from the same environment can read the variable \
-             this points at. Point at a variable named SMITHAGENTS_SECRET_…, a command or a \
+             this points at. Point at a variable named HELMSMITH_SECRET_…, a command or a \
              provider."
         );
     }

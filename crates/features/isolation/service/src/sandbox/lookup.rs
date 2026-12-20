@@ -1,5 +1,5 @@
 //! Which file is a sandbox tool's (`box`, `sbx`): a flag's file, else the
-//! folders below, and under the guard (`SMITHAGENTS_NO_SANDBOX_LOOKUP=1`) the
+//! folders below, and under the guard (`HELMSMITH_NO_SANDBOX_LOOKUP=1`) the
 //! flag alone. Runs nothing.
 
 use std::ffi::OsStr;

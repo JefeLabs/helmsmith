@@ -20,7 +20,10 @@ fn the_platform_s_names_are_public_and_name_no_secret() {
         assert!(names.contains(&"SSH_AUTH_SOCK"), "{names:?}");
     }
     for name in names {
-        assert!(!name.starts_with("SMITHAGENTS_"), "{name}");
+        assert!(
+            !name.starts_with("SMITHAGENTS_") && !name.starts_with("HELMSMITH_"),
+            "{name}"
+        );
         assert!(
             !["TOKEN", "SECRET", "PASSWORD"]
                 .iter()

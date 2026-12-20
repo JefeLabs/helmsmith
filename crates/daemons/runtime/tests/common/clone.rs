@@ -85,7 +85,7 @@ impl Answer {
 /// One call the stand-in recorded.
 pub struct Call {
     pub args: Vec<String>,
-    /// `given` when `SMITHAGENTS_GIT_TOKEN` held [`TOKEN`], `other` for another value, `none`
+    /// `given` when `HELMSMITH_GIT_TOKEN` held [`TOKEN`], `other` for another value, `none`
     /// unset.
     pub token: String,
     /// The variables' values, or `<unset>`.
@@ -142,10 +142,10 @@ const STAND_IN: &str = r#"calls='@CALLS@'
 printf 'args'
 for a in "$@"; do printf '\037%s' "$a"; done
 printf '\n'
-if [ "${SMITHAGENTS_GIT_TOKEN+set}" != set ]; then echo token=none
-elif [ "$SMITHAGENTS_GIT_TOKEN" = '@TOKEN@' ]; then echo token=given
+if [ "${HELMSMITH_GIT_TOKEN+set}" != set ]; then echo token=none
+elif [ "$HELMSMITH_GIT_TOKEN" = '@TOKEN@' ]; then echo token=given
 else echo token=other; fi
-echo "user=${SMITHAGENTS_GIT_USER-<unset>}"
+echo "user=${HELMSMITH_GIT_USER-<unset>}"
 echo "prompt=${GIT_TERMINAL_PROMPT-<unset>}"
 echo "askpass=${GIT_ASKPASS-<unset>}"
 echo "allow=${GIT_ALLOW_PROTOCOL-<unset>}"
@@ -192,7 +192,7 @@ if [ "$sub" = ls-remote ] && [ -e '@ANSWERS@/missing' ]; then
   exit 128
 fi
 if [ "$sub" = ls-remote ] && [ -e '@ANSWERS@/leaky' ]; then
-  echo "fatal: unable to access 'https://x-access-token:$SMITHAGENTS_GIT_TOKEN@git.example.com/octo/alpha.git/': The requested URL returned error: 500" >&2
+  echo "fatal: unable to access 'https://x-access-token:$HELMSMITH_GIT_TOKEN@git.example.com/octo/alpha.git/': The requested URL returned error: 500" >&2
   exit 128
 fi
 if [ "$sub" = fetch ] && [ -e '@ANSWERS@/slow' ]; then
@@ -200,7 +200,7 @@ if [ "$sub" = fetch ] && [ -e '@ANSWERS@/slow' ]; then
   exec sleep 120
 fi
 if [ "$sub" = fetch ] && [ -e '@ANSWERS@/fetch-leaky' ]; then
-  echo "fatal: unable to access 'https://x-access-token:$SMITHAGENTS_GIT_TOKEN@git.example.com/octo/alpha.git/': The requested URL returned error: 500" >&2
+  echo "fatal: unable to access 'https://x-access-token:$HELMSMITH_GIT_TOKEN@git.example.com/octo/alpha.git/': The requested URL returned error: 500" >&2
   exit 128
 fi
 if [ "$sub" = fetch ] && [ -e '@ANSWERS@/fetch-refused' ]; then

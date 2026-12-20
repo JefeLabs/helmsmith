@@ -34,7 +34,7 @@ pub const SANDBOX_CHECK_FOR: Duration = Duration::from_secs(10);
 /// guards: unset, empty, `0` and anything else do not. The repository's
 /// `.cargo/config.toml` sets it to `1` for every program cargo runs, as it
 /// does the plugins' `NO_PROGRAM_LOOKUP`. Under it only a flag counts.
-pub const NO_SANDBOX_LOOKUP: &str = "SMITHAGENTS_NO_SANDBOX_LOOKUP";
+pub const NO_SANDBOX_LOOKUP: &str = "HELMSMITH_NO_SANDBOX_LOOKUP";
 
 /// The home folder inside a Docker sandbox, where the clones are made from.
 pub const SANDBOX_HOME: &str = "/home/agent";
@@ -70,7 +70,7 @@ pub fn grant_folder(branch: &str) -> Option<&str> {
 /// A git credential helper, given as an argument. It holds no secret: it reads
 /// the git variables `USER_VAR` and `TOKEN_VAR` from git's environment, and answers
 /// only `get`, so it stores nothing git tells it.
-pub const CREDENTIAL_HELPER: &str = r#"!f() { test "$1" = get || exit 0; echo "username=$SMITHAGENTS_GIT_USER"; echo "password=$SMITHAGENTS_GIT_TOKEN"; }; f"#;
+pub const CREDENTIAL_HELPER: &str = r#"!f() { test "$1" = get || exit 0; echo "username=$HELMSMITH_GIT_USER"; echo "password=$HELMSMITH_GIT_TOKEN"; }; f"#;
 
 /// The daemon's code for one tool. `Send + Sync`; one per kind, shared by every agent.
 #[async_trait]

@@ -6,7 +6,7 @@
 //!
 //! Nothing reaches the network: the fixture's address is
 //! `fixture.invalid`, and its secret `token` has no value (the daemon is
-//! started with `SMITHAGENTS_SECRET_FIXTURE_WASM__TOKEN` empty, which counts
+//! started with `HELMSMITH_SECRET_FIXTURE_WASM__TOKEN` empty, which counts
 //! as unset), so the send stops at it, before any connection. No command is
 //! run.
 //!
@@ -95,7 +95,7 @@ async fn a_wasm_plugins_action_is_proposed_approved_and_stopped_before_any_conne
     args.extend(no_agy_or_codex(home.path()));
     let options = SpawnOptions {
         args,
-        env: vec![("SMITHAGENTS_SECRET_FIXTURE_WASM__TOKEN".into(), "".into())],
+        env: vec![("HELMSMITH_SECRET_FIXTURE_WASM__TOKEN".into(), "".into())],
     };
     let client = ensure_ready(&home, bin, &options).await;
     let log = || home.log();
@@ -312,7 +312,7 @@ async fn the_daemon_stays_up_while_a_run_runs() {
     args.extend(["--idle-timeout-secs".into(), "3".into()]);
     let options = SpawnOptions {
         args,
-        env: vec![("SMITHAGENTS_SECRET_FIXTURE_WASM__TOKEN".into(), "".into())],
+        env: vec![("HELMSMITH_SECRET_FIXTURE_WASM__TOKEN".into(), "".into())],
     };
     let client = ensure_ready(&home, bin, &options).await;
     // A client on the events stream holds the daemon up while this sets up.

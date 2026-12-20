@@ -96,7 +96,7 @@ impl FakeVault {
     }
 
     /// Of every run, one after the other, the variables it was given whose
-    /// names begin with `FAKE_VAULT_` or `SMITHAGENTS_`. It holds the vault's
+    /// names begin with `FAKE_VAULT_`, `HELMSMITH_` or `SMITHAGENTS_`. It holds the vault's
     /// own made-up secret: it stays in the test's scratch folder and is never
     /// printed whole.
     pub fn env_log(&self) -> String {

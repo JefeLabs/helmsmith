@@ -2272,7 +2272,7 @@ async fn the_check_at_the_start_runs_only_the_flags_stand_ins_and_never_delays_r
     );
     assert_eq!(
         agy.message.as_deref(),
-        Some("agy does not run here: this daemon was started with SMITHAGENTS_NO_PROGRAM_LOOKUP=1 and no --agy-bin (the repository sets that variable for everything cargo runs). Start it with SMITHAGENTS_NO_PROGRAM_LOOKUP=0 to run agy.")
+        Some("agy does not run here: this daemon was started with HELMSMITH_NO_PROGRAM_LOOKUP=1 and no --agy-bin (the repository sets that variable for everything cargo runs). Start it with HELMSMITH_NO_PROGRAM_LOOKUP=0 to run agy.")
     );
     assert_eq!(
         (codex.program, codex.state, codex.path.as_deref()),
@@ -3552,7 +3552,7 @@ async fn under_the_guard_a_daemon_runs_no_agy_for_its_plan() {
         (
             AgentProgram::Agy,
             ProgramState::Missing,
-            Some("agy does not run here: this daemon was started with SMITHAGENTS_NO_PROGRAM_LOOKUP=1 and no --agy-bin (the repository sets that variable for everything cargo runs). Start it with SMITHAGENTS_NO_PROGRAM_LOOKUP=0 to run agy.")
+            Some("agy does not run here: this daemon was started with HELMSMITH_NO_PROGRAM_LOOKUP=1 and no --agy-bin (the repository sets that variable for everything cargo runs). Start it with HELMSMITH_NO_PROGRAM_LOOKUP=0 to run agy.")
         )
     );
 }
@@ -4489,10 +4489,10 @@ impl Daemon {
             // this computer's mise, agent programs, container engine and
             // sandbox tools, and its installer would be the published one for
             // a home that exists.
-            .env("SMITHAGENTS_NO_PROGRAM_LOOKUP", "1")
-            .env("SMITHAGENTS_NO_MISE_INSTALL", "1")
-            .env("SMITHAGENTS_NO_ENGINE_LOOKUP", "1")
-            .env("SMITHAGENTS_NO_SANDBOX_LOOKUP", "1")
+            .env("HELMSMITH_NO_PROGRAM_LOOKUP", "1")
+            .env("HELMSMITH_NO_MISE_INSTALL", "1")
+            .env("HELMSMITH_NO_ENGINE_LOOKUP", "1")
+            .env("HELMSMITH_NO_SANDBOX_LOOKUP", "1")
             .stdin(Stdio::null())
             .stdout(out)
             .stderr(err)
@@ -4572,10 +4572,7 @@ fn sign_in_env(dir: &Path, name: &str) -> Vec<(&'static str, std::ffi::OsString)
         ("CLAUDE_CODE_USE_BEDROCK", "1".into()),
         ("ANTHROPIC_API_KEY", "fake-api-5ecret".into()),
         ("ANTHROPIC_BASE_URL", "https://gateway.invalid".into()),
-        (
-            "SMITHAGENTS_SECRET_A1_WS__TOKEN",
-            "fake-plugin-5ecret".into(),
-        ),
+        ("HELMSMITH_SECRET_A1_WS__TOKEN", "fake-plugin-5ecret".into()),
         ("FAKE_CLAUDE_FIXTURE", hello_turn().into()),
         (
             "FAKE_CLAUDE_ENV_NAMES_FILE",
@@ -4739,7 +4736,7 @@ async fn each_daemons_agents_run_under_its_own_assigned_sign_in() {
             "the daemon's own environment is inherited ({name})"
         );
         assert!(
-            !names.iter().any(|n| n.starts_with("SMITHAGENTS_SECRET_")),
+            !names.iter().any(|n| n.starts_with("HELMSMITH_SECRET_")),
             "{name}: {names:?}"
         );
     }
@@ -5084,8 +5081,8 @@ async fn under_the_guard_a_daemon_given_no_claude_bin_runs_no_claude_for_a_turn(
         .stderr(err)
         .env_remove("SMITHAGENTS_HOME")
         .env(NO_PROGRAM_LOOKUP, "1")
-        .env("SMITHAGENTS_NO_ENGINE_LOOKUP", "1")
-        .env("SMITHAGENTS_NO_SANDBOX_LOOKUP", "1")
+        .env("HELMSMITH_NO_ENGINE_LOOKUP", "1")
+        .env("HELMSMITH_NO_SANDBOX_LOOKUP", "1")
         .env("PATH", &path);
     let mut daemon = Daemon {
         child: cmd.spawn().unwrap(),
@@ -5112,9 +5109,9 @@ async fn under_the_guard_a_daemon_given_no_claude_bin_runs_no_claude_for_a_turn(
             assert_eq!(
                 message,
                 "Claude Code does not run here: this daemon was started with \
-                 SMITHAGENTS_NO_PROGRAM_LOOKUP=1 and no --claude-bin (the repository sets that \
+                 HELMSMITH_NO_PROGRAM_LOOKUP=1 and no --claude-bin (the repository sets that \
                  variable for everything cargo runs). Start it with \
-                 SMITHAGENTS_NO_PROGRAM_LOOKUP=0 to run Claude Code."
+                 HELMSMITH_NO_PROGRAM_LOOKUP=0 to run Claude Code."
             );
         }
         other => panic!("New agent under the guard: {other:?}"),
@@ -5132,18 +5129,59 @@ async fn under_the_guard_a_daemon_given_no_claude_bin_runs_no_claude_for_a_turn(
     );
     let said: Vec<&str> = log
         .lines()
-        .filter(|line| line.contains("SMITHAGENTS_NO_PROGRAM_LOOKUP"))
+        .filter(|line| line.contains("HELMSMITH_NO_PROGRAM_LOOKUP"))
         .collect();
     assert_eq!(said.len(), 1, "once, at the start:\n{log}");
     assert!(
         said[0].contains(
-            "INFO helmsmithd: SMITHAGENTS_NO_PROGRAM_LOOKUP is 1: claude, agy and codex are \
+            "INFO helmsmithd: HELMSMITH_NO_PROGRAM_LOOKUP is 1: claude, agy and codex are \
              found only where --claude-bin, --agy-bin and --codex-bin give them, and with no \
              --claude-bin agents do not run"
         ),
         "{log}"
     );
     assert!(daemon.exited().is_none(), "log:\n{log}");
+}
+
+/// The guards were renamed with no fallback: an old name the shell still
+/// sets, even to `0`, is never read, so cargo's `HELMSMITH_NO_PROGRAM_LOOKUP`
+/// keeps the guard on. Every agent program's flag is given, so the daemon
+/// would run none either way; the guard's own notice says it is on.
+#[tokio::test]
+async fn an_old_guard_name_leaves_the_guard_on() {
+    assert_eq!(
+        std::env::var_os("HELMSMITH_NO_PROGRAM_LOOKUP").as_deref(),
+        Some(OsStr::new("1")),
+        "HELMSMITH_NO_PROGRAM_LOOKUP is 1 in every program cargo runs here \
+         (.cargo/config.toml): run the tests through cargo"
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let no_agy = tmp.path().join("no-agy");
+    let no_codex = tmp.path().join("no-codex");
+    let mut daemon = Daemon::spawn_with_env(
+        tmp.path(),
+        "daemon",
+        &home,
+        &[
+            "--agy-bin",
+            no_agy.to_str().unwrap(),
+            "--codex-bin",
+            no_codex.to_str().unwrap(),
+        ],
+        None,
+        &[("SMITHAGENTS_NO_PROGRAM_LOOKUP", Some(OsStr::new("0")))],
+    );
+    daemon.wait_for_lockfile(&home).await;
+    let log = daemon.log_text();
+    assert!(
+        log.lines().any(|line| line.contains(
+            "HELMSMITH_NO_PROGRAM_LOOKUP is 1: claude, agy and codex are found only where \
+             --claude-bin, --agy-bin and --codex-bin give them"
+        )),
+        "the guard is off:\n{log}"
+    );
+    assert!(!log.contains("SMITHAGENTS_NO_PROGRAM_LOOKUP"), "{log}");
 }
 
 #[tokio::test]
@@ -5187,8 +5225,8 @@ async fn a_guarded_daemon_without_a_claude_flag_checks_nothing_and_still_exits_i
             .args(["--idle-timeout-secs", "3"])
             .env_remove("SMITHAGENTS_HOME")
             .env(NO_PROGRAM_LOOKUP, "1")
-            .env("SMITHAGENTS_NO_ENGINE_LOOKUP", "1")
-            .env("SMITHAGENTS_NO_SANDBOX_LOOKUP", "1")
+            .env("HELMSMITH_NO_ENGINE_LOOKUP", "1")
+            .env("HELMSMITH_NO_SANDBOX_LOOKUP", "1")
             .env("PATH", &path)
             .stdin(Stdio::null())
             .stdout(out.try_clone().unwrap())
@@ -5223,7 +5261,7 @@ async fn a_guarded_daemon_without_a_claude_flag_checks_nothing_and_still_exits_i
     assert!(
         claude.message.as_deref().unwrap().starts_with(
             "Claude Code does not run here: this daemon was started with \
-             SMITHAGENTS_NO_PROGRAM_LOOKUP=1 and no --claude-bin"
+             HELMSMITH_NO_PROGRAM_LOOKUP=1 and no --claude-bin"
         ),
         "{:?}",
         claude.message
@@ -5241,9 +5279,9 @@ async fn a_guarded_daemon_without_a_claude_flag_checks_nothing_and_still_exits_i
 #[test]
 fn every_test_has_installing_mise_taken_away() {
     assert_eq!(
-        std::env::var_os("SMITHAGENTS_NO_MISE_INSTALL").as_deref(),
+        std::env::var_os("HELMSMITH_NO_MISE_INSTALL").as_deref(),
         Some(OsStr::new("1")),
-        "`.cargo/config.toml`'s [env] sets SMITHAGENTS_NO_MISE_INSTALL to 1 for every test, so \
+        "`.cargo/config.toml`'s [env] sets HELMSMITH_NO_MISE_INSTALL to 1 for every test, so \
          no daemon a test starts can install mise into this computer's home"
     );
 }
@@ -5251,15 +5289,15 @@ fn every_test_has_installing_mise_taken_away() {
 #[test]
 fn every_test_has_sandbox_lookup_taken_away() {
     assert_eq!(
-        std::env::var_os("SMITHAGENTS_NO_SANDBOX_LOOKUP").as_deref(),
+        std::env::var_os("HELMSMITH_NO_SANDBOX_LOOKUP").as_deref(),
         Some(OsStr::new("1")),
-        "`.cargo/config.toml`'s [env] sets SMITHAGENTS_NO_SANDBOX_LOOKUP to 1 for every test, so no daemon a test starts looks a sandbox tool up"
+        "`.cargo/config.toml`'s [env] sets HELMSMITH_NO_SANDBOX_LOOKUP to 1 for every test, so no daemon a test starts looks a sandbox tool up"
     );
 }
 
 // Every program a test starts inherits cargo's `[env]`, the four switches
-// among them (SMITHAGENTS_NO_PROGRAM_LOOKUP, SMITHAGENTS_NO_MISE_INSTALL,
-// SMITHAGENTS_NO_ENGINE_LOOKUP and SMITHAGENTS_NO_SANDBOX_LOOKUP), unless its
+// among them (HELMSMITH_NO_PROGRAM_LOOKUP, HELMSMITH_NO_MISE_INSTALL,
+// HELMSMITH_NO_ENGINE_LOOKUP and HELMSMITH_NO_SANDBOX_LOOKUP), unless its
 // environment is cleared. Each file that clears one is named here with, in a
 // word, how the four switches still reach a daemon it starts, so that the next
 // one is not missed.
@@ -5418,9 +5456,9 @@ async fn under_the_switch_an_install_runs_no_mise_and_installs_none() {
     use std::os::unix::fs::PermissionsExt;
 
     assert_eq!(
-        std::env::var_os("SMITHAGENTS_NO_MISE_INSTALL").as_deref(),
+        std::env::var_os("HELMSMITH_NO_MISE_INSTALL").as_deref(),
         Some(OsStr::new("1")),
-        "SMITHAGENTS_NO_MISE_INSTALL is 1 in every program cargo runs here \
+        "HELMSMITH_NO_MISE_INSTALL is 1 in every program cargo runs here \
          (.cargo/config.toml): run the tests through cargo"
     );
     let tmp = tempfile::tempdir().unwrap();
@@ -5461,7 +5499,7 @@ async fn under_the_switch_an_install_runs_no_mise_and_installs_none() {
         ],
         None,
         &[
-            ("SMITHAGENTS_NO_MISE_INSTALL", Some(OsStr::new("1"))),
+            ("HELMSMITH_NO_MISE_INSTALL", Some(OsStr::new("1"))),
             ("PATH", Some(path.as_os_str())),
             ("HOME", Some(no_home.as_os_str())),
         ],
@@ -5478,8 +5516,8 @@ async fn under_the_switch_an_install_runs_no_mise_and_installs_none() {
             assert_eq!(
                 message,
                 "mise is not looked up or installed here: this daemon was started with \
-                 SMITHAGENTS_NO_MISE_INSTALL=1 (the repository sets that variable for everything \
-                 cargo runs). Start it with SMITHAGENTS_NO_MISE_INSTALL=0 to install mise."
+                 HELMSMITH_NO_MISE_INSTALL=1 (the repository sets that variable for everything \
+                 cargo runs). Start it with HELMSMITH_NO_MISE_INSTALL=0 to install mise."
             );
         }
         other => panic!(
@@ -5493,12 +5531,12 @@ async fn under_the_switch_an_install_runs_no_mise_and_installs_none() {
     assert!(!log.contains(MISE_INSTALL_STARTED), "{log}");
     let said: Vec<&str> = log
         .lines()
-        .filter(|line| line.contains("SMITHAGENTS_NO_MISE_INSTALL is 1"))
+        .filter(|line| line.contains("HELMSMITH_NO_MISE_INSTALL is 1"))
         .collect();
     assert_eq!(said.len(), 1, "once, at the start:\n{log}");
     assert!(
         said[0].contains(
-            "INFO helmsmithd: SMITHAGENTS_NO_MISE_INSTALL is 1: mise is neither looked up nor \
+            "INFO helmsmithd: HELMSMITH_NO_MISE_INSTALL is 1: mise is neither looked up nor \
              installed"
         ),
         "{log}"
@@ -6401,7 +6439,7 @@ async fn under_the_engine_guard_a_daemon_runs_no_docker_from_its_path() {
     let log = daemon.log_text();
     let notices: Vec<&str> = log
         .lines()
-        .filter(|l| l.contains("SMITHAGENTS_NO_ENGINE_LOOKUP is 1"))
+        .filter(|l| l.contains("HELMSMITH_NO_ENGINE_LOOKUP is 1"))
         .collect();
     assert_eq!(notices.len(), 1, "{log}");
     assert!(

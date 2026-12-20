@@ -139,8 +139,8 @@ impl Daemon {
             // so the daemon finds no container engine or sandbox tool and
             // runs no `docker`, `box` or `sbx`.
             env: [
-                ("SMITHAGENTS_NO_ENGINE_LOOKUP".into(), "1".into()),
-                ("SMITHAGENTS_NO_SANDBOX_LOOKUP".into(), "1".into()),
+                ("HELMSMITH_NO_ENGINE_LOOKUP".into(), "1".into()),
+                ("HELMSMITH_NO_SANDBOX_LOOKUP".into(), "1".into()),
             ]
             .into_iter()
             .chain(env.iter().map(|(k, v)| ((*k).into(), (*v).into())))
@@ -274,7 +274,7 @@ async fn the_real_daemon_runs_packed_wasm_plugins_and_survives_a_panic() {
     const SECRET: &str = "fixture-wasm-secret-for-e2e";
     let daemon = Daemon::start(
         &["fixture-wasm", "github"],
-        &[("SMITHAGENTS_SECRET_FIXTURE_WASM__TOKEN", SECRET)],
+        &[("HELMSMITH_SECRET_FIXTURE_WASM__TOKEN", SECRET)],
     )
     .await;
     let client = &daemon.client;
@@ -2633,15 +2633,15 @@ async fn the_token_is_in_no_answer_event_or_log_of_a_run() {
 /// Read-only smoke test of the packed GitHub library against the real API:
 /// syncs one repository's metadata and prints how many items came back.
 ///
-/// Needs `GITHUB_TOKEN` and `SMITHAGENTS_TEST_REPO` (`owner/name`). Run it on
+/// Needs `GITHUB_TOKEN` and `HELMSMITH_TEST_REPO` (`owner/name`). Run it on
 /// purpose with `--ignored`; it is never part of the gate. It prints neither
 /// the token nor the repository.
 #[tokio::test]
-#[ignore = "calls the real GitHub API; needs GITHUB_TOKEN and SMITHAGENTS_TEST_REPO"]
+#[ignore = "calls the real GitHub API; needs GITHUB_TOKEN and HELMSMITH_TEST_REPO"]
 async fn real_github_smoke() {
     let token = std::env::var("GITHUB_TOKEN").expect("GITHUB_TOKEN");
-    let repo = std::env::var("SMITHAGENTS_TEST_REPO").expect("SMITHAGENTS_TEST_REPO");
-    let daemon = Daemon::start(&["github"], &[("SMITHAGENTS_SECRET_GITHUB__TOKEN", &token)]).await;
+    let repo = std::env::var("HELMSMITH_TEST_REPO").expect("HELMSMITH_TEST_REPO");
+    let daemon = Daemon::start(&["github"], &[("HELMSMITH_SECRET_GITHUB__TOKEN", &token)]).await;
     let client = &daemon.client;
     client
         .set_plugin_settings("github", &json!({ "repositories": [repo] }))

@@ -70,8 +70,10 @@ fn daemon_bin() -> PathBuf {
     }
 }
 
-/// Logs go to stderr. `SMITHAGENTS_LOG` sets the level (`error`, `warn`,
-/// `info`, `debug`, `trace`); the default is `info`.
+/// Logs go to stderr. `HELMSMITH_LOG` sets the level (`error`, `warn`,
+/// `info`, `debug`, `trace`), or its name from before the rename,
+/// `SMITHAGENTS_LOG`, when it is not set (said once in the log); the default
+/// is `info`.
 ///
 /// Only `tracing` events are printed. The `log` crate is deliberately not
 /// bridged (no `tracing-log`/`LogTracer`): tungstenite, under the daemon
@@ -83,11 +85,21 @@ fn daemon_bin() -> PathBuf {
 /// `init()` is itself the bridge whenever tracing-subscriber's `tracing-log`
 /// feature is on, and any dependency can turn that feature on.
 fn init_logging() {
-    let level = std::env::var("SMITHAGENTS_LOG")
-        .ok()
+    use helmsmith_protocol::env::{old_name_read, read_renamed, Renamed, LOG, OLD_LOG};
+
+    let (value, old) = match read_renamed(LOG, OLD_LOG) {
+        Renamed::New(value) => (Some(value), false),
+        Renamed::Old(value) => (Some(value), true),
+        Renamed::Unset => (None, false),
+    };
+    let level = value
+        .and_then(|level| level.into_string().ok())
         .and_then(|level| level.parse::<tracing::Level>().ok())
         .unwrap_or(tracing::Level::INFO);
     log_at(level);
+    if old {
+        tracing::info!("{}", old_name_read(OLD_LOG, LOG));
+    }
 }
 
 /// Sets this process's one subscriber: `tracing` events at `level` and above,

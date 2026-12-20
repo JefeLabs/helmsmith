@@ -234,7 +234,7 @@ impl SecretCommands for FakeSecrets {
 /// daemons rather than Workspaces (no test compares it with the daemon's).
 pub const DAEMON_WARNING: &str = "Agents of every daemon started from the same environment can \
                                   read the variable this points at. Point at a variable named \
-                                  SMITHAGENTS_SECRET_…, a command or a provider.";
+                                  HELMSMITH_SECRET_…, a command or a provider.";
 
 /// The daemon's sentence for a `secrets.toml` it cannot use.
 pub const FILE_SENTENCE: &str = "secrets.toml cannot be used: it is writable by group or others";
@@ -270,7 +270,7 @@ pub fn prov(provider: &str, reference: &str) -> SecretOrigin {
     }
 }
 
-/// The daemon's variable `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`.
+/// The daemon's variable `HELMSMITH_SECRET_<PLUGIN>__<KEY>`.
 pub fn daemon_variable(name: &str) -> SecretOrigin {
     SecretOrigin::DaemonVariable { name: name.into() }
 }
@@ -373,7 +373,7 @@ pub fn design_overview() -> SecretsOverview {
                 vec![secret(
                     "config",
                     "Device configuration",
-                    daemon_variable("SMITHAGENTS_SECRET_FAKE_VAULT__CONFIG"),
+                    daemon_variable("HELMSMITH_SECRET_FAKE_VAULT__CONFIG"),
                     SecretState::Ok,
                     None,
                 )],
@@ -408,7 +408,7 @@ pub fn design_overview() -> SecretsOverview {
                 Some(NOT_SIGNED_IN),
             ),
             found(
-                variable("NPM_TOKEN", env("SMITHAGENTS_SECRET_WORK_NPM")),
+                variable("NPM_TOKEN", env("HELMSMITH_SECRET_WORK_NPM")),
                 SecretState::Ok,
                 None,
             ),
@@ -467,7 +467,7 @@ pub fn unusable_overview() -> SecretsOverview {
                 vec![secret(
                     "config",
                     "Device configuration",
-                    daemon_variable("SMITHAGENTS_SECRET_FAKE_VAULT__CONFIG"),
+                    daemon_variable("HELMSMITH_SECRET_FAKE_VAULT__CONFIG"),
                     SecretState::Failed,
                     Some(FILE_SENTENCE),
                 )],

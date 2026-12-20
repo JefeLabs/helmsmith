@@ -39,10 +39,7 @@ async fn a_client_lists_enables_syncs_and_reads_a_wasm_plugin() {
             "--codex-bin".into(),
             home.path().join("no-codex").into(),
         ],
-        env: vec![(
-            "SMITHAGENTS_SECRET_FIXTURE_WASM__TOKEN".into(),
-            SECRET.into(),
-        )],
+        env: vec![("HELMSMITH_SECRET_FIXTURE_WASM__TOKEN".into(), SECRET.into())],
     };
     let client = ensure_ready(&home, bin, &options).await;
 

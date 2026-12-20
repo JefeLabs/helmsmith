@@ -234,7 +234,7 @@ pub fn connect_reads() -> OverviewReads {
 pub mod test_support {
     /// The variable `A1_STAND_IN` as a set answers it.
     pub const STAND_IN_VARIABLE: &str = r#"{"name": "A1_STAND_IN",
-        "origin": {"kind": "env", "name": "SMITHAGENTS_SECRET_A1_STAND_IN"},
+        "origin": {"kind": "env", "name": "HELMSMITH_SECRET_A1_STAND_IN"},
         "state": "ok", "message": null, "checked_at": null, "warning": null}"#;
 }
 
@@ -294,7 +294,7 @@ mod tests {
             "plugins": [],
             "agent_env": [{
                 "name": "A1_UNIT_ONE",
-                "origin": {"kind": "env", "name": "SMITHAGENTS_SECRET_A1_UNIT_ONE"},
+                "origin": {"kind": "env", "name": "HELMSMITH_SECRET_A1_UNIT_ONE"},
                 "state": "unchecked",
                 "message": null,
                 "checked_at": null,
@@ -361,7 +361,7 @@ mod tests {
 
     fn stand_in_pointer() -> PointerInput {
         PointerInput::Env {
-            name: "SMITHAGENTS_SECRET_A1_STAND_IN".into(),
+            name: "HELMSMITH_SECRET_A1_STAND_IN".into(),
         }
     }
 

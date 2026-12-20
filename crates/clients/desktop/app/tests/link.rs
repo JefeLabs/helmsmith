@@ -520,7 +520,7 @@ async fn the_limits_status_is_read_again_while_connected() {
 }
 
 /// [`config`] for a home whose `secrets.toml` gives every agent
-/// `A1_LINK_ONE`, pointing at the daemon's `SMITHAGENTS_SECRET_A1_LINK_ONE`,
+/// `A1_LINK_ONE`, pointing at the daemon's `HELMSMITH_SECRET_A1_LINK_ONE`,
 /// which the daemon is given with a made-up value. The home is made 0700 and
 /// the file 0600 before the start, as the daemon wants them.
 fn config_with_agent_env(home: &TestHome) -> LinkConfig {
@@ -530,7 +530,7 @@ fn config_with_agent_env(home: &TestHome) -> LinkConfig {
     let file = home.path().join("secrets.toml");
     std::fs::write(
         &file,
-        "[agent_env]\nA1_LINK_ONE = { env = \"SMITHAGENTS_SECRET_A1_LINK_ONE\" }\n",
+        "[agent_env]\nA1_LINK_ONE = { env = \"HELMSMITH_SECRET_A1_LINK_ONE\" }\n",
     )
     .unwrap();
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -545,7 +545,7 @@ fn config_with_agent_env(home: &TestHome) -> LinkConfig {
     assert_eq!(spawn.args[0], "--claude-bin");
     spawn.args[1] = home.path().join("no-claude").into();
     spawn.env.push((
-        "SMITHAGENTS_SECRET_A1_LINK_ONE".into(),
+        "HELMSMITH_SECRET_A1_LINK_ONE".into(),
         "a1-link-fake-5ecret".into(),
     ));
     cfg
@@ -611,7 +611,7 @@ async fn the_overview_arrives_at_connect_and_again_after_a_change() {
     assert_eq!(
         one.origin,
         SecretOrigin::Env {
-            name: "SMITHAGENTS_SECRET_A1_LINK_ONE".into()
+            name: "HELMSMITH_SECRET_A1_LINK_ONE".into()
         }
     );
     assert_eq!((one.state, &one.warning), (SecretState::Unchecked, &None));
@@ -619,7 +619,7 @@ async fn the_overview_arrives_at_connect_and_again_after_a_change() {
     // A change the link makes: the overview after it is sent before the
     // answer comes (its event may bring another).
     let pointer = PointerInput::Env {
-        name: "SMITHAGENTS_SECRET_A1_LINK_ONE".into(),
+        name: "HELMSMITH_SECRET_A1_LINK_ONE".into(),
     };
     let two = within(
         "the variable set",

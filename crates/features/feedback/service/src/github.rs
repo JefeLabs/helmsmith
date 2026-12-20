@@ -192,8 +192,8 @@ fn plain_name(name: &str) -> bool {
 }
 
 /// How `gh` runs: through the plugin manager (only the feedback plugin's
-/// declared command, never while the plugin is off, without any `SMITHAGENTS_*`
-/// variable), in `cwd`, with [`GH_ENV`].
+/// declared command, never while the plugin is off, without any `HELMSMITH_*`
+/// or `SMITHAGENTS_*` variable), in `cwd`, with [`GH_ENV`].
 #[derive(Clone, Copy)]
 pub struct Gh<'a> {
     pub plugins: &'a PluginManager,

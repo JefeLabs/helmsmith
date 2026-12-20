@@ -171,7 +171,7 @@ impl Shop {
         // cargo gives every program it runs this file's `[env]`.
         write(
             &repo.join(".cargo/config.toml"),
-            "[env]\nSMITHAGENTS_NO_PROGRAM_LOOKUP = \"1\"\n",
+            "[env]\nHELMSMITH_NO_PROGRAM_LOOKUP = \"1\"\n",
         );
         write(
             &repo.join("tools/affected/affected.toml"),
@@ -348,7 +348,7 @@ fn stand_in_tests(scratch: &Path, repo: &Path, test_exit: u8) -> (PathBuf, PathB
             &format!(
                 "printf 'start %s\\n' '{name}' >> '{events}'\n\
                  printf '%s|%s|%s|%s|%s\\n' '{name}' \"$(pwd -P)\" \"$CARGO_MANIFEST_DIR\" \
-                 \"$SMITHAGENTS_NO_PROGRAM_LOOKUP\" \"$*\" >> '{runs}'\n\
+                 \"$HELMSMITH_NO_PROGRAM_LOOKUP\" \"$*\" >> '{runs}'\n\
                  printf '%s|%s\\n' '{name}' \"$HELMSMITH_TEST_PREBUILT_BINS\" >> '{prebuilt}'\n\
                  printf 'out %s 1\\n' '{name}'\nprintf 'err %s\\n' '{name}' >&2\n\
                  if [ -e '{rendezvous}' ]; then\n\

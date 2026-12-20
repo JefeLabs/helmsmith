@@ -64,7 +64,7 @@ const PASTED_REFERENCE: &str = "team/ref-5ecret0000000000000000000000000";
 const POINTER_BODY: &str = r#"the body must be {"kind": "env", "name": ...} or {"kind": "provider", "provider": ..., "reference": ...}"#;
 const CHECK_BODY: &str = r#"the body must be {}, {"plugin_id": "<id>"} or {"agent_env": true}"#;
 const BAD_NAME: &str = "A variable's name is a letter or _, then up to 127 letters, digits or _.";
-const RESERVED: &str = "The names SMITHAGENTS_*, LD_*, DYLD_*, PATH and HOME are the daemon's: \
+const RESERVED: &str = "The names SMITHAGENTS_*, the daemon's HELMSMITH_* names, LD_*, DYLD_*, PATH and HOME are the daemon's: \
                         an agent's variable cannot have one.";
 const NO_VARIABLE: &str = "no variable of that name";
 const BAD_REFERENCE: &str =
@@ -183,7 +183,7 @@ impl Daemon {
                 scratch.join("data").display().to_string(),
             ),
             (
-                "SMITHAGENTS_SECRET_FIXTURE_WASM__TOKEN".to_string(),
+                "HELMSMITH_SECRET_FIXTURE_WASM__TOKEN".to_string(),
                 String::new(),
             ),
         ];
@@ -827,7 +827,7 @@ async fn no_value_reaches_the_daemon_s_log_an_answer_or_an_event() {
         (
             format!("[agent_env]\nLD_{PASTED_NAME} = {{ env = \"X\" }}\n"),
             format!(
-                "agent_env.LD_{PASTED_NAME}: the name is reserved (SMITHAGENTS_*, LD_*, DYLD_*, \
+                "agent_env.LD_{PASTED_NAME}: the name is reserved (SMITHAGENTS_*, the daemon's HELMSMITH_* names, LD_*, DYLD_*, \
                  PATH and HOME)"
             ),
         ),

@@ -145,7 +145,7 @@ fn answer_lost(label: &str) -> String {
 pub(crate) enum Source {
     /// The plugin's entry in `secrets.toml`.
     File(Pointer),
-    /// The daemon's variable `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`, by name.
+    /// The daemon's variable `HELMSMITH_SECRET_<PLUGIN>__<KEY>`, by name.
     DaemonVariable(String),
     /// A built-in plugin's `from_command`: its command's name and label (the
     /// `[[commands]]` entry's), its arguments, and the secret's `help`.
@@ -653,13 +653,13 @@ mod tests {
         );
         // Every other sentence holds nothing of the file's: the daemon's own
         // variable, a command's status, a plugin's own command's label.
-        let daemon = Source::DaemonVariable("SMITHAGENTS_SECRET_GITHUB__TOKEN".into());
+        let daemon = Source::DaemonVariable("HELMSMITH_SECRET_GITHUB__TOKEN".into());
         let (command, gh) = (sh_source("exit 3"), gh_source(None));
         for (source, state, sentence) in [
             (
                 Some(&daemon),
                 Empty,
-                "the variable SMITHAGENTS_SECRET_GITHUB__TOKEN is not set",
+                "the variable HELMSMITH_SECRET_GITHUB__TOKEN is not set",
             ),
             (Some(&command), Failed, "its command failed (exit status 3)"),
             (Some(&gh), SignedOut, "GitHub CLI is not signed in"),
@@ -1157,15 +1157,15 @@ mod tests {
                 args: 2
             }
         );
-        let daemon = Source::DaemonVariable("SMITHAGENTS_SECRET_GITHUB__TOKEN".into());
+        let daemon = Source::DaemonVariable("HELMSMITH_SECRET_GITHUB__TOKEN".into());
         assert_eq!(
             format!("{daemon:?}"),
-            r#"DaemonVariable("SMITHAGENTS_SECRET_GITHUB__TOKEN")"#
+            r#"DaemonVariable("HELMSMITH_SECRET_GITHUB__TOKEN")"#
         );
         assert_eq!(
             daemon.origin(),
             SecretOrigin::DaemonVariable {
-                name: "SMITHAGENTS_SECRET_GITHUB__TOKEN".into()
+                name: "HELMSMITH_SECRET_GITHUB__TOKEN".into()
             }
         );
 

@@ -98,7 +98,7 @@ fn the_section_s_texts_are_the_design_s_word_for_word() {
         (POINTS_TO_LABEL, "Points to"),
         (VARIABLE_CHOICE_LABEL, "A variable of the daemon"),
         (VARIABLE_NAME_LABEL, "Variable name"),
-        (VARIABLE_NAME_PLACEHOLDER, "SMITHAGENTS_SECRET_WORK_NPM"),
+        (VARIABLE_NAME_PLACEHOLDER, "HELMSMITH_SECRET_WORK_NPM"),
         (
             COMMAND_BY_HAND_NOTE,
             "A command is written in secrets.toml on the daemon's machine.",
@@ -152,8 +152,8 @@ fn the_section_s_texts_are_the_design_s_word_for_word() {
 fn removing_a_kept_sign_in_says_its_agents_wait() {
     let mut o = design_overview();
     o.agent_env = vec![
-        variable("CLAUDE_CODE_OAUTH_TOKEN", env("SMITHAGENTS_SECRET_WORK")),
-        variable("NPM_TOKEN", env("SMITHAGENTS_SECRET_WORK_NPM")),
+        variable("CLAUDE_CODE_OAUTH_TOKEN", env("HELMSMITH_SECRET_WORK")),
+        variable("NPM_TOKEN", env("HELMSMITH_SECRET_WORK_NPM")),
     ];
     let text_of = |vm: &SecretsVm, row: usize| {
         vm.variables[row]
@@ -209,8 +209,8 @@ fn remove_asks_first_where_the_app_cannot_put_the_entry_back() {
         variable("CLAUDE_CODE_OAUTH_TOKEN", prov("fake-vault", "team/claude")),
         variable("CLAUDE_CONFIG_DIR", command("/opt/a1/bin/config", 0)),
         variable("GH_TOKEN", prov("fake-vault", "team/github-token")),
-        variable("NPM_TOKEN", env("SMITHAGENTS_SECRET_WORK_NPM")),
-        variable("claude_code_oauth_token", env("SMITHAGENTS_SECRET_A1")),
+        variable("NPM_TOKEN", env("HELMSMITH_SECRET_WORK_NPM")),
+        variable("claude_code_oauth_token", env("HELMSMITH_SECRET_A1")),
     ];
     let vm = secrets_vm(&o);
     let asked: Vec<Option<RemoveQuestion>> = vm
@@ -271,7 +271,7 @@ fn remove_asks_first_where_the_app_cannot_put_the_entry_back() {
         "Jira's provider"
     );
     assert_eq!(vm.plugins[0].rows[0].remove_question, None, "no entry");
-    o.plugins[2].secrets[0].origin = env("SMITHAGENTS_SECRET_A1_JIRA");
+    o.plugins[2].secrets[0].origin = env("HELMSMITH_SECRET_A1_JIRA");
     assert_eq!(secrets_vm(&o).plugins[2].rows[0].remove_question, None);
 
     // Each part is the row's shown text: cleaned and cut, never raw.
@@ -324,8 +324,8 @@ fn a_new_variable_s_name_the_overview_lists_is_refused_before_save() {
     let long = format!("A1_{}", "N".repeat(200));
     let mut odd = design_overview();
     odd.agent_env = vec![
-        variable("A1_ODD\u{200b}NAME", env("SMITHAGENTS_SECRET_A1_ODD")),
-        variable(&long, env("SMITHAGENTS_SECRET_A1_LONG")),
+        variable("A1_ODD\u{200b}NAME", env("HELMSMITH_SECRET_A1_ODD")),
+        variable(&long, env("HELMSMITH_SECRET_A1_LONG")),
     ];
     assert_eq!(name_problem("A1_ODD NAME", &odd), None);
     assert_eq!(
@@ -350,8 +350,8 @@ fn every_origin_and_state_reads_as_the_design_says() {
     for (origin, text) in [
         (SecretOrigin::None, "Nothing"),
         (
-            env("SMITHAGENTS_SECRET_WORK_NPM"),
-            "Variable SMITHAGENTS_SECRET_WORK_NPM",
+            env("HELMSMITH_SECRET_WORK_NPM"),
+            "Variable HELMSMITH_SECRET_WORK_NPM",
         ),
         (
             command("/opt/homebrew/bin/gh", 2),
@@ -365,8 +365,8 @@ fn every_origin_and_state_reads_as_the_design_says() {
         ),
         (prov("gone-vault", "team/x"), "gone-vault: team/x"),
         (
-            daemon_variable("SMITHAGENTS_SECRET_GITHUB__TOKEN"),
-            "Variable SMITHAGENTS_SECRET_GITHUB__TOKEN",
+            daemon_variable("HELMSMITH_SECRET_GITHUB__TOKEN"),
+            "Variable HELMSMITH_SECRET_GITHUB__TOKEN",
         ),
         (plugin_command("gh", "GitHub CLI"), "GitHub CLI (gh)"),
         // What the daemon says is cleaned: a hidden character is a space.
@@ -430,12 +430,12 @@ fn the_section_s_rows_and_lines_come_from_the_overview() {
     let npm = &vm.variables[1];
     assert_eq!(
         (npm.origin.as_str(), npm.state),
-        ("Variable SMITHAGENTS_SECRET_WORK_NPM", "Resolves")
+        ("Variable HELMSMITH_SECRET_WORK_NPM", "Resolves")
     );
     assert_eq!(
         npm.prefill,
         Some(PointerInput::Env {
-            name: "SMITHAGENTS_SECRET_WORK_NPM".into()
+            name: "HELMSMITH_SECRET_WORK_NPM".into()
         })
     );
     assert_eq!(vm.variables_empty_text, None);
@@ -612,7 +612,7 @@ fn a_sign_in_line_shows_for_each_agent_program_a_variable_assigns() {
     let mut o = design_overview();
     o.agent_env.push(variable(
         "CLAUDE_CONFIG_DIR",
-        env("SMITHAGENTS_SECRET_A1_CONFIG"),
+        env("HELMSMITH_SECRET_A1_CONFIG"),
     ));
     assert_eq!(secrets_vm(&o).sign_in_lines, [line]);
     o.agent_env.push(variable(
@@ -649,7 +649,7 @@ fn the_form_offers_what_the_daemon_accepts() {
         field_label(&PointsTo::Variable, &o, true),
         (
             "Variable name".to_owned(),
-            Some("SMITHAGENTS_SECRET_WORK_NPM".to_owned())
+            Some("HELMSMITH_SECRET_WORK_NPM".to_owned())
         )
     );
     assert_eq!(
@@ -676,12 +676,12 @@ fn the_form_offers_what_the_daemon_accepts() {
     let npm = secrets_vm(&o).variables[1].clone();
     assert_eq!(
         form_start(npm.prefill.as_ref(), &o, false),
-        (PointsTo::Variable, "SMITHAGENTS_SECRET_WORK_NPM".to_owned())
+        (PointsTo::Variable, "HELMSMITH_SECRET_WORK_NPM".to_owned())
     );
     assert_eq!(
-        pointer_of(&PointsTo::Variable, "  SMITHAGENTS_SECRET_A1_X \n"),
+        pointer_of(&PointsTo::Variable, "  HELMSMITH_SECRET_A1_X \n"),
         Some(PointerInput::Env {
-            name: "SMITHAGENTS_SECRET_A1_X".into()
+            name: "HELMSMITH_SECRET_A1_X".into()
         })
     );
     assert_eq!(
@@ -730,10 +730,10 @@ fn the_label_and_the_pointer_follow_the_same_choice() {
     };
     let variable_label = (
         "Variable name".to_owned(),
-        Some("SMITHAGENTS_SECRET_WORK_NPM".to_owned()),
+        Some("HELMSMITH_SECRET_WORK_NPM".to_owned()),
     );
     let env_pointer = Some(PointerInput::Env {
-        name: "SMITHAGENTS_SECRET_A1_X".into(),
+        name: "HELMSMITH_SECRET_A1_X".into(),
     });
 
     // Listed and allowed: both are the provider's.
@@ -757,7 +757,7 @@ fn the_label_and_the_pointer_follow_the_same_choice() {
     assert_eq!(chosen(&vault, &gone, true), PointsTo::Variable);
     assert_eq!(field_label(&vault, &gone, true), variable_label);
     assert_eq!(
-        pointer_of(&chosen(&vault, &gone, true), "SMITHAGENTS_SECRET_A1_X"),
+        pointer_of(&chosen(&vault, &gone, true), "HELMSMITH_SECRET_A1_X"),
         env_pointer
     );
 
@@ -765,7 +765,7 @@ fn the_label_and_the_pointer_follow_the_same_choice() {
     assert_eq!(chosen(&vault, &o, false), PointsTo::Variable);
     assert_eq!(field_label(&vault, &o, false), variable_label);
     assert_eq!(
-        pointer_of(&chosen(&vault, &o, false), "SMITHAGENTS_SECRET_A1_X"),
+        pointer_of(&chosen(&vault, &o, false), "HELMSMITH_SECRET_A1_X"),
         env_pointer
     );
 
@@ -808,9 +808,9 @@ fn a_pointer_that_cannot_be_shown_as_typed_is_not_sent() {
     for (choice, field, pointer) in [
         (
             PointsTo::Variable,
-            " SMITHAGENTS_SECRET_A1_X\n",
+            " HELMSMITH_SECRET_A1_X\n",
             PointerInput::Env {
-                name: "SMITHAGENTS_SECRET_A1_X".into(),
+                name: "HELMSMITH_SECRET_A1_X".into(),
             },
         ),
         (
@@ -845,13 +845,13 @@ fn a_pointer_that_cannot_be_shown_as_typed_is_not_sent() {
 /// sends back the daemon's text as it came, and offers none for editing.
 #[test]
 fn a_row_shows_the_daemon_s_text_cleaned_and_sends_it_back_as_it_came() {
-    let long_name = format!("SMITHAGENTS_SECRET_{}", "A".repeat(200));
+    let long_name = format!("HELMSMITH_SECRET_{}", "A".repeat(200));
     let long_reference = format!("team/{}", "x".repeat(1100));
     let cut_name = format!("{}…", &long_name[..127]);
     let cut_reference = format!("{}…", &long_reference[..1023]);
     let names = [
-        ("SMITHAGENTS_SECRET_A1\nX", "SMITHAGENTS_SECRET_A1 X"),
-        ("SMITHAGENTS_SECRET_A1\u{202e}X", "SMITHAGENTS_SECRET_A1 X"),
+        ("HELMSMITH_SECRET_A1\nX", "HELMSMITH_SECRET_A1 X"),
+        ("HELMSMITH_SECRET_A1\u{202e}X", "HELMSMITH_SECRET_A1 X"),
         (long_name.as_str(), cut_name.as_str()),
     ];
     let references = [

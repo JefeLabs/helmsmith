@@ -115,7 +115,7 @@ pub const VARIABLE_CHOICE_LABEL: &str = "A variable of the daemon";
 pub const VARIABLE_NAME_LABEL: &str = "Variable name";
 /// [`VARIABLE_NAME_LABEL`]'s placeholder: a variable no agent inherits, so a
 /// pointer the daemon does not warn about.
-pub const VARIABLE_NAME_PLACEHOLDER: &str = "SMITHAGENTS_SECRET_WORK_NPM";
+pub const VARIABLE_NAME_PLACEHOLDER: &str = "HELMSMITH_SECRET_WORK_NPM";
 /// Under the choices: the app never sets a command.
 pub const COMMAND_BY_HAND_NOTE: &str =
     "A command is written in secrets.toml on the daemon's machine.";
@@ -237,7 +237,7 @@ pub fn state_tone(state: SecretState) -> StateTone {
 /// in `providers`, else its id.
 ///
 /// `Nothing`; `Variable NAME` (an entry's variable, or the daemon's own
-/// `SMITHAGENTS_SECRET_…`); `Command PROGRAM (2 arguments)`, the arguments
+/// `HELMSMITH_SECRET_…`); `Command PROGRAM (2 arguments)`, the arguments
 /// only counted; `PROVIDER: REFERENCE`; `LABEL (COMMAND)` for a plugin's
 /// declared command.
 pub fn origin_text(origin: &SecretOrigin, providers: &[ProviderInfo]) -> String {

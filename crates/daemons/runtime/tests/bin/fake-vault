@@ -9,7 +9,7 @@
 # (`FakeVault`) makes, so a test needs no process-wide variable.
 #
 # Every run appends "$*" as one line to `calls.log`, the lines of its
-# environment that begin with FAKE_VAULT_ or SMITHAGENTS_ to `env.log` (the
+# environment that begin with FAKE_VAULT_, HELMSMITH_ or SMITHAGENTS_ to `env.log` (the
 # rest is the test process's, and is not copied), and its working directory
 # (physical) to `cwd.log`. Then:
 #   - `--version`: prints the file `version` (nothing when it is absent);
@@ -30,7 +30,7 @@
 #     macOS's and GNU's do, POSIX does not promise it.
 dir="${FAKE_VAULT_DIR:-$(dirname "$0")/../vault}"
 printf '%s\n' "$*" >> "$dir/calls.log"
-env | grep -E '^(FAKE_VAULT_|SMITHAGENTS_)' >> "$dir/env.log"
+env | grep -E '^(FAKE_VAULT_|HELMSMITH_|SMITHAGENTS_)' >> "$dir/env.log"
 pwd -P >> "$dir/cwd.log"
 
 if [ "$1" = "--version" ]; then

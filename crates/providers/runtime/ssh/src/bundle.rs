@@ -58,7 +58,7 @@ const OWNER_READ_WRITE: u32 = 0o600;
 /// Where the app finds a bundle for a kind of machine.
 pub trait FindBundle: Sized {
     /// own: std::env::consts::{OS, ARCH} and `daemon_bin`'s folder; daemons_dir: the
-    /// non-empty `daemons_dir_env` (SMITHAGENTS_DAEMONS_DIR, read by the caller), else <app home>/daemons.
+    /// non-empty `daemons_dir_env` (HELMSMITH_DAEMONS_DIR, read by the caller), else <app home>/daemons.
     fn for_app(app_home: &Path, daemon_bin: &Path, daemons_dir_env: Option<OsString>) -> Self;
 
     /// The own folder when os-arch is this machine's and it holds a helmsmithd, else

@@ -352,6 +352,24 @@ fn main() -> ExitCode {
     }
 }
 
+/// `HELMSMITH_POLISH_MODEL`, else its name from before the rename,
+/// `SMITHAGENTS_POLISH_MODEL`, which is then said once in the log (never
+/// the value). A value that is not UTF-8 is none.
+fn polish_model_env() -> Option<String> {
+    use helmsmith_protocol::env::{
+        old_name_read, read_renamed, Renamed, OLD_POLISH_MODEL, POLISH_MODEL,
+    };
+
+    match read_renamed(POLISH_MODEL, OLD_POLISH_MODEL) {
+        Renamed::New(value) => value.into_string().ok(),
+        Renamed::Old(value) => {
+            tracing::info!("{}", old_name_read(OLD_POLISH_MODEL, POLISH_MODEL));
+            value.into_string().ok()
+        }
+        Renamed::Unset => None,
+    }
+}
+
 /// The model for polish passes: unset or blank means the CLI's default.
 fn polish_model_from(value: Option<String>) -> Option<String> {
     value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
@@ -547,9 +565,7 @@ async fn run(
         kicker: Some(kicker),
         tasks: tasks.clone(),
     })
-    .with_polish_model(polish_model_from(
-        std::env::var("SMITHAGENTS_POLISH_MODEL").ok(),
-    ));
+    .with_polish_model(polish_model_from(polish_model_env()));
     // Polish passes that were running when the last daemon died are marked
     // failed, so the user can retry them. Must precede the scheduler.
     let recovered = intents.recover().await?;
@@ -735,11 +751,11 @@ fn start_sign_ins(
 /// `CommandFinder::default()` with the overrides the six flags make:
 /// `--claude-bin` for `claude`, `--agy-bin` for `agy`, `--codex-bin` for
 /// `codex`, `--work-bin` for `work`, `--box-bin` for `box` and `--sbx-bin` for
-/// `sbx`. When `no_lookup`, the value of SMITHAGENTS_NO_PROGRAM_LOOKUP, is
+/// `sbx`. When `no_lookup`, the value of HELMSMITH_NO_PROGRAM_LOOKUP, is
 /// exactly `1`, each of the three agent programs that no flag overrides is
 /// never looked up ([`guard_program_lookup`]), and `work` likewise, silently
 /// ([`guard_command_plugin_lookup`]). When `no_sandbox_lookup`, the value of
-/// SMITHAGENTS_NO_SANDBOX_LOOKUP, is exactly `1`, `box` and `sbx` are never
+/// HELMSMITH_NO_SANDBOX_LOOKUP, is exactly `1`, `box` and `sbx` are never
 /// looked up either ([`guard_sandbox_lookup`], which keeps an overridden
 /// command): under the guard each is looked up only where its flag
 /// (`--box-bin`, `--sbx-bin`) names it.
@@ -772,19 +788,19 @@ fn program_finder(
 
 /// What a daemon under the program guard logs once, at `info`, when it
 /// starts: the variable and what follows from it, and no path.
-const GUARD_NOTICE: &str = "SMITHAGENTS_NO_PROGRAM_LOOKUP is 1: claude, agy and codex are found \
+const GUARD_NOTICE: &str = "HELMSMITH_NO_PROGRAM_LOOKUP is 1: claude, agy and codex are found \
                             only where --claude-bin, --agy-bin and --codex-bin give them, and \
                             with no --claude-bin agents do not run";
 
 /// [`GUARD_NOTICE`] when `no_lookup`, the value of
-/// SMITHAGENTS_NO_PROGRAM_LOOKUP, is exactly `1`; else nothing is logged.
+/// HELMSMITH_NO_PROGRAM_LOOKUP, is exactly `1`; else nothing is logged.
 fn guard_notice(no_lookup: Option<&OsStr>) -> Option<&'static str> {
     (no_lookup == Some(OsStr::new("1"))).then_some(GUARD_NOTICE)
 }
 
 /// The container engine's lookup: `--docker-bin` (an override), else the
 /// engine's folders from the daemon's `PATH` and `HOME`; when `no_lookup`, the
-/// value of SMITHAGENTS_NO_ENGINE_LOOKUP, is exactly `1`, the flag only.
+/// value of HELMSMITH_NO_ENGINE_LOOKUP, is exactly `1`, the flag only.
 fn engine_lookup(opts: &Options, no_lookup: Option<&OsStr>) -> EngineLookup {
     let path = std::env::var_os("PATH").filter(|value| !value.is_empty());
     let home = std::env::var_os("HOME")
@@ -799,24 +815,24 @@ fn engine_lookup(opts: &Options, no_lookup: Option<&OsStr>) -> EngineLookup {
 
 /// What a daemon under the engine guard logs once, at `info`, when it
 /// starts: the variable and what follows from it, and no path.
-const ENGINE_GUARD_NOTICE: &str = "SMITHAGENTS_NO_ENGINE_LOOKUP is 1: docker is found only where \
+const ENGINE_GUARD_NOTICE: &str = "HELMSMITH_NO_ENGINE_LOOKUP is 1: docker is found only where \
                                    --docker-bin gives it, and with no --docker-bin containers \
                                    do not run";
 
 /// [`ENGINE_GUARD_NOTICE`] when `no_lookup`, the value of
-/// SMITHAGENTS_NO_ENGINE_LOOKUP, is exactly `1`; else nothing is logged.
+/// HELMSMITH_NO_ENGINE_LOOKUP, is exactly `1`; else nothing is logged.
 fn engine_guard_notice(no_lookup: Option<&OsStr>) -> Option<&'static str> {
     (no_lookup == Some(OsStr::new("1"))).then_some(ENGINE_GUARD_NOTICE)
 }
 
 /// What a daemon under the sandbox guard logs once, at `info`, when it
 /// starts: the variable and what follows from it, and no path.
-const SANDBOX_GUARD_NOTICE: &str = "SMITHAGENTS_NO_SANDBOX_LOOKUP is 1: box and sbx are found \
+const SANDBOX_GUARD_NOTICE: &str = "HELMSMITH_NO_SANDBOX_LOOKUP is 1: box and sbx are found \
                                     only where a flag gives them, and with no flag sandboxes \
                                     do not run";
 
 /// [`SANDBOX_GUARD_NOTICE`] when `no_lookup`, the value of
-/// SMITHAGENTS_NO_SANDBOX_LOOKUP, is exactly `1`; else nothing is logged.
+/// HELMSMITH_NO_SANDBOX_LOOKUP, is exactly `1`; else nothing is logged.
 fn sandbox_guard_notice(no_lookup: Option<&OsStr>) -> Option<&'static str> {
     (no_lookup == Some(OsStr::new("1"))).then_some(SANDBOX_GUARD_NOTICE)
 }
@@ -882,7 +898,7 @@ fn docker_sandboxes(paths: &Paths, locks: RepoLocks) -> DockerSandboxes {
 /// The sandbox service over `adapters` and the plugins' honoured isolation
 /// providers: the tools are looked up in the daemon's `PATH`, the usual
 /// places and the home's `.local/bin`, and, when `no_lookup`, the value of
-/// SMITHAGENTS_NO_SANDBOX_LOOKUP, is exactly `1`, nowhere but where a flag
+/// HELMSMITH_NO_SANDBOX_LOOKUP, is exactly `1`, nowhere but where a flag
 /// gives the tool's file ([`sandbox_flags`]).
 fn sandbox_service(
     opts: &Options,
@@ -910,8 +926,7 @@ fn sandbox_service(
 
 /// What a daemon under [`NO_MISE_INSTALL`] logs once, at `info`, when it
 /// starts: the variable and what follows from it.
-const MISE_NOTICE: &str =
-    "SMITHAGENTS_NO_MISE_INSTALL is 1: mise is neither looked up nor installed";
+const MISE_NOTICE: &str = "HELMSMITH_NO_MISE_INSTALL is 1: mise is neither looked up nor installed";
 
 /// [`MISE_NOTICE`] when `no_install`, the value of [`NO_MISE_INSTALL`], is
 /// exactly `1`; else nothing is logged.
@@ -1476,7 +1491,7 @@ mod tests {
         }
         assert_eq!(
             GUARD_NOTICE,
-            "SMITHAGENTS_NO_PROGRAM_LOOKUP is 1: claude, agy and codex are found only where \
+            "HELMSMITH_NO_PROGRAM_LOOKUP is 1: claude, agy and codex are found only where \
              --claude-bin, --agy-bin and --codex-bin give them, and with no --claude-bin agents \
              do not run"
         );
@@ -1685,7 +1700,7 @@ mod tests {
         }
         assert_eq!(
             ENGINE_GUARD_NOTICE,
-            "SMITHAGENTS_NO_ENGINE_LOOKUP is 1: docker is found only where --docker-bin gives it, \
+            "HELMSMITH_NO_ENGINE_LOOKUP is 1: docker is found only where --docker-bin gives it, \
              and with no --docker-bin containers do not run"
         );
         assert!(ENGINE_GUARD_NOTICE.starts_with(NO_ENGINE_LOOKUP));
@@ -1704,7 +1719,7 @@ mod tests {
         }
         assert_eq!(
             SANDBOX_GUARD_NOTICE,
-            "SMITHAGENTS_NO_SANDBOX_LOOKUP is 1: box and sbx are found only where a flag gives \
+            "HELMSMITH_NO_SANDBOX_LOOKUP is 1: box and sbx are found only where a flag gives \
              them, and with no flag sandboxes do not run"
         );
         assert!(SANDBOX_GUARD_NOTICE.starts_with(NO_SANDBOX_LOOKUP));
@@ -1769,7 +1784,7 @@ mod tests {
         let finder = guard_mise_lookup(CommandFinder::new(Vec::new()), Some(OsStr::new("1")));
         assert!(!finder.looks_up("mise"));
         assert!(finder.looks_up("gh"), "only mise");
-        assert_eq!(NO_MISE_INSTALL, "SMITHAGENTS_NO_MISE_INSTALL");
+        assert_eq!(NO_MISE_INSTALL, "HELMSMITH_NO_MISE_INSTALL");
     }
 
     #[test]
@@ -1780,7 +1795,7 @@ mod tests {
         }
         assert_eq!(
             MISE_NOTICE,
-            "SMITHAGENTS_NO_MISE_INSTALL is 1: mise is neither looked up nor installed"
+            "HELMSMITH_NO_MISE_INSTALL is 1: mise is neither looked up nor installed"
         );
         assert!(MISE_NOTICE.starts_with(NO_MISE_INSTALL));
     }

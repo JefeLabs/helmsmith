@@ -339,8 +339,8 @@ async fn the_engine_sees_only_its_allowed_names() {
         ("DOCKER_HOST", "unix:///path/to/docker.sock"),
         ("DOCKER_PASSWORD", "LEAK-docker-5ecret"),
         ("AWS_SECRET_ACCESS_KEY", "LEAK-aws-5ecret"),
-        ("SMITHAGENTS_SECRET_VAULT__TOKEN", "LEAK-vault-5ecret"),
-        ("SMITHAGENTS_NO_ENGINE_LOOKUP", "1"),
+        ("HELMSMITH_SECRET_VAULT__TOKEN", "LEAK-vault-5ecret"),
+        ("HELMSMITH_NO_ENGINE_LOOKUP", "1"),
         ("SSH_AUTH_SOCK", "/path/to/agent.sock"),
     ] {
         snapshot.push((name.into(), value.into()));

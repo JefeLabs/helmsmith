@@ -74,8 +74,8 @@ impl Home {
                 home.join(".config").display()
             ))
             .args(["GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"])
-            .arg(format!("SMITHAGENTS_GIT_USER={USER}"))
-            .arg(format!("SMITHAGENTS_GIT_TOKEN={TOKEN}"))
+            .arg(format!("HELMSMITH_GIT_USER={USER}"))
+            .arg(format!("HELMSMITH_GIT_TOKEN={TOKEN}"))
             .arg(git)
             .args(pair)
             .args(["credential", action])
@@ -313,8 +313,8 @@ fn ls_remote_with(git: &Path, pair: &[String], url: &str, config: &str) -> Outpu
         .args(["-i", &format!("PATH={}", path_variable())])
         .arg(format!("HOME={}", home.path().display()))
         .args(["GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"])
-        .arg(format!("SMITHAGENTS_GIT_USER={USER}"))
-        .arg(format!("SMITHAGENTS_GIT_TOKEN={TOKEN}"))
+        .arg(format!("HELMSMITH_GIT_USER={USER}"))
+        .arg(format!("HELMSMITH_GIT_TOKEN={TOKEN}"))
         .arg(git)
         .args(pair)
         .args(["ls-remote", url])
@@ -744,7 +744,7 @@ impl Canary {
             std::fs::create_dir(dir).unwrap_or_else(|e| panic!("no folder: {e}"));
         }
         let body = format!(
-            "if [ \"${{SMITHAGENTS_GIT_TOKEN+set}}\" = set ]; then echo token-set; else echo token-unset; fi >> '{}'\nexit 1",
+            "if [ \"${{HELMSMITH_GIT_TOKEN+set}}\" = set ]; then echo token-set; else echo token-unset; fi >> '{}'\nexit 1",
             ran.display()
         );
         helmsmith_test_support::shell_script(&bin.join("git-remote-canary"), &body);
@@ -802,7 +802,7 @@ impl Canary {
         cmd.args(["-i", &format!("PATH={}", self.path())])
             .arg(format!("HOME={}", self.home().display()))
             .args(["GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"])
-            .arg(format!("SMITHAGENTS_GIT_TOKEN={TOKEN}"));
+            .arg(format!("HELMSMITH_GIT_TOKEN={TOKEN}"));
         if let Some(list) = list {
             cmd.arg(format!("GIT_ALLOW_PROTOCOL={list}"));
         }

@@ -598,11 +598,11 @@ fn shared_stand_ins() -> &'static Path {
 }
 
 /// The wrapper of the built daemon: it exports fake-claude's fixture, the
-/// program guard, `SMITHAGENTS_NO_PROGRAM_LOOKUP=1`, and the switch that
-/// takes installing mise away, `SMITHAGENTS_NO_MISE_INSTALL=1`, and the one
+/// program guard, `HELMSMITH_NO_PROGRAM_LOOKUP=1`, and the switch that
+/// takes installing mise away, `HELMSMITH_NO_MISE_INSTALL=1`, and the one
 /// that keeps the container engine from being looked up,
-/// `SMITHAGENTS_NO_ENGINE_LOOKUP=1`, and the one that keeps the sandbox tools
-/// from being looked up, `SMITHAGENTS_NO_SANDBOX_LOOKUP=1` (fake-ssh clears
+/// `HELMSMITH_NO_ENGINE_LOOKUP=1`, and the one that keeps the sandbox tools
+/// from being looked up, `HELMSMITH_NO_SANDBOX_LOOKUP=1` (fake-ssh clears
 /// the environment, so cargo's `[env]` does not reach the daemon), and
 /// execs the built daemon with `--claude-bin <fake-claude>`, `--agy-bin` and
 /// `--codex-bin` at `no-agy` and `no-codex` beside it, which nothing makes
@@ -630,10 +630,10 @@ fn wrapper_text(fixture: &Path, daemon: &Path, claude: &Path) -> String {
          printf \"%s\\n\" \"$@\" > \"$r.args\"; printf \"%s\" \"$PATH\" > \"$r.path\"; \
          echo launched >> \"$r.launches\"; fi\n\
          FAKE_CLAUDE_FIXTURE={}\nexport FAKE_CLAUDE_FIXTURE\n\
-         SMITHAGENTS_NO_PROGRAM_LOOKUP=1\nexport SMITHAGENTS_NO_PROGRAM_LOOKUP\n\
-         SMITHAGENTS_NO_MISE_INSTALL=1\nexport SMITHAGENTS_NO_MISE_INSTALL\n\
-         SMITHAGENTS_NO_ENGINE_LOOKUP=1\nexport SMITHAGENTS_NO_ENGINE_LOOKUP\n\
-         SMITHAGENTS_NO_SANDBOX_LOOKUP=1\nexport SMITHAGENTS_NO_SANDBOX_LOOKUP\n\
+         HELMSMITH_NO_PROGRAM_LOOKUP=1\nexport HELMSMITH_NO_PROGRAM_LOOKUP\n\
+         HELMSMITH_NO_MISE_INSTALL=1\nexport HELMSMITH_NO_MISE_INSTALL\n\
+         HELMSMITH_NO_ENGINE_LOOKUP=1\nexport HELMSMITH_NO_ENGINE_LOOKUP\n\
+         HELMSMITH_NO_SANDBOX_LOOKUP=1\nexport HELMSMITH_NO_SANDBOX_LOOKUP\n\
          exec {} --claude-bin {} --agy-bin \"$(dirname \"$0\")/no-agy\" \
          --codex-bin \"$(dirname \"$0\")/no-codex\" \"$@\"",
         quoted(fixture),
@@ -1190,42 +1190,36 @@ mod tests {
             Path::new("/path/to/fake-claude"),
         );
         assert!(
-            text.contains(
-                "\nSMITHAGENTS_NO_PROGRAM_LOOKUP=1\nexport SMITHAGENTS_NO_PROGRAM_LOOKUP\n"
-            ),
+            text.contains("\nHELMSMITH_NO_PROGRAM_LOOKUP=1\nexport HELMSMITH_NO_PROGRAM_LOOKUP\n"),
             "{text}"
         );
         let exec = text.find("\nexec ").expect("the wrapper execs the daemon");
         assert!(
-            text.find("export SMITHAGENTS_NO_PROGRAM_LOOKUP").unwrap() < exec,
+            text.find("export HELMSMITH_NO_PROGRAM_LOOKUP").unwrap() < exec,
             "{text}"
         );
         assert!(
-            text.contains("\nSMITHAGENTS_NO_MISE_INSTALL=1\nexport SMITHAGENTS_NO_MISE_INSTALL\n"),
+            text.contains("\nHELMSMITH_NO_MISE_INSTALL=1\nexport HELMSMITH_NO_MISE_INSTALL\n"),
             "{text}"
         );
         assert!(
-            text.find("export SMITHAGENTS_NO_MISE_INSTALL").unwrap() < exec,
+            text.find("export HELMSMITH_NO_MISE_INSTALL").unwrap() < exec,
             "{text}"
         );
         assert!(
-            text.contains(
-                "\nSMITHAGENTS_NO_ENGINE_LOOKUP=1\nexport SMITHAGENTS_NO_ENGINE_LOOKUP\n"
-            ),
+            text.contains("\nHELMSMITH_NO_ENGINE_LOOKUP=1\nexport HELMSMITH_NO_ENGINE_LOOKUP\n"),
             "{text}"
         );
         assert!(
-            text.find("export SMITHAGENTS_NO_ENGINE_LOOKUP").unwrap() < exec,
+            text.find("export HELMSMITH_NO_ENGINE_LOOKUP").unwrap() < exec,
             "{text}"
         );
         assert!(
-            text.contains(
-                "\nSMITHAGENTS_NO_SANDBOX_LOOKUP=1\nexport SMITHAGENTS_NO_SANDBOX_LOOKUP\n"
-            ),
+            text.contains("\nHELMSMITH_NO_SANDBOX_LOOKUP=1\nexport HELMSMITH_NO_SANDBOX_LOOKUP\n"),
             "{text}"
         );
         assert!(
-            text.find("export SMITHAGENTS_NO_SANDBOX_LOOKUP").unwrap() < exec,
+            text.find("export HELMSMITH_NO_SANDBOX_LOOKUP").unwrap() < exec,
             "{text}"
         );
         for flag in ["--claude-bin", "--agy-bin", "--codex-bin"] {

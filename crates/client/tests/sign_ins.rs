@@ -309,13 +309,13 @@ async fn the_interval_outlives_a_restart() {
 
 #[tokio::test]
 async fn the_daemon_s_own_check_never_passes_a_smithagents_secret_variable() {
-    let d = Daemon::start(&[("SMITHAGENTS_SECRET_FIXTURE_WASM__TOKEN", "made-up-5ecret")]).await;
+    let d = Daemon::start(&[("HELMSMITH_SECRET_FIXTURE_WASM__TOKEN", "made-up-5ecret")]).await;
     let row = d.check(Some("agents:claude_code")).await;
     assert_eq!(row.sign_ins[0].state, SignInState::SignedIn);
     let names = d.auth_env_names();
     assert!(names.iter().any(|n| n == "HOME"), "{names:?}");
     assert!(
-        !names.iter().any(|n| n.starts_with("SMITHAGENTS_SECRET_")),
+        !names.iter().any(|n| n.starts_with("HELMSMITH_SECRET_")),
         "{names:?}"
     );
 }

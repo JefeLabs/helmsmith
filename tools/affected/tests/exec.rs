@@ -287,7 +287,7 @@ fn a_test_executable_gets_what_cargo_test_sets_at_run_time() {
         cargo: OsString::from("/path/to/toolchain/bin/cargo"),
         dylib_path: OsString::from("/path/to/shop/target/debug"),
         config: vec![(
-            "SMITHAGENTS_NO_PROGRAM_LOOKUP".to_owned(),
+            "HELMSMITH_NO_PROGRAM_LOOKUP".to_owned(),
             OsString::from("1"),
         )],
         prebuilt_bins: None,
@@ -321,7 +321,7 @@ fn a_test_executable_gets_what_cargo_test_sets_at_run_time() {
         ("CARGO_PKG_VERSION_PRE", "beta.1"),
         (DYLIB_VAR, "/path/to/shop/target/debug"),
         ("CARGO_BIN_EXE_shop", "/path/to/shop/target/debug/shop"),
-        ("SMITHAGENTS_NO_PROGRAM_LOOKUP", "1"),
+        ("HELMSMITH_NO_PROGRAM_LOOKUP", "1"),
     ]
     .into_iter()
     .map(|(name, value)| (name.to_owned(), OsString::from(value)))

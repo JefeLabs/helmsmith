@@ -811,7 +811,7 @@ async fn the_token_is_masked_in_what_is_kept() {
                 Err(CloneError::Failed { line, .. }) => {
                     assert!(!line.contains(TOKEN), "{version}: the token was kept");
                     assert!(
-                        line.contains("[SMITHAGENTS_GIT_TOKEN]"),
+                        line.contains("[HELMSMITH_GIT_TOKEN]"),
                         "{version}: the mark is missing"
                     );
                 }
