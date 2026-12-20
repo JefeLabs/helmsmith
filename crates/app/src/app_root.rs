@@ -674,7 +674,7 @@ impl AppRoot {
     /// A Workspace that steps under way keep from opening
     /// ([`AppRoot::open_workspace`]) is not opened either, and the status
     /// bar says to wait for them.
-    pub(crate) fn open_from_card(
+    pub fn open_from_card(
         &mut self,
         id: &WorkspaceId,
         window: &mut Window,
@@ -1644,7 +1644,7 @@ impl AppRoot {
     /// it changes the list ([`AppRoot::holds_for_save`]), else handled
     /// ([`AppRoot::handle_page_event`]); a removal that started a save is
     /// remembered while that save is in flight, to drop its repeat.
-    pub(crate) fn on_page_event(
+    pub fn on_page_event(
         &mut self,
         event: &PageEvent,
         window: &mut Window,
