@@ -133,11 +133,17 @@ fn a_pattern_finds_folders_at_any_depth_and_none_that_are_not_there() {
     assert!(found("nowhere/src").is_empty());
 }
 
-#[test]
-fn the_daemon_and_the_core_never_name_a_workspace() {
-    let root = helmsmith_test_support::repo_root();
+/// How many files the test must read, at least: the six patterns found 310
+/// when it was set.
+const FLOOR: usize = 200;
+
+/// Every file under the folders each of `patterns` names from `root`. Each
+/// pattern must find one, and together they must find more than `floor`: a
+/// folder that moved, or a pattern that found too little, fails here
+/// instead of leaving the test with less to read.
+fn files_of(root: &Path, patterns: &[&str], floor: usize) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    for pattern in PATTERNS {
+    for pattern in patterns {
         let mut under = Vec::new();
         for folder in folders(root, pattern) {
             files_under(&folder, &mut under);
@@ -145,6 +151,35 @@ fn the_daemon_and_the_core_never_name_a_workspace() {
         assert!(!under.is_empty(), "no file was found under {pattern}");
         files.extend(under);
     }
+    assert!(
+        files.len() > floor,
+        "the vocabulary test read {} files, not more than {floor}",
+        files.len()
+    );
+    files
+}
+
+#[test]
+#[should_panic(expected = "no file was found under p/*/src")]
+fn a_pattern_that_finds_no_file_fails_the_test() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("p/a/src")).unwrap();
+    files_of(tmp.path(), &["p/*/src"], 0);
+}
+
+#[test]
+#[should_panic(expected = "the vocabulary test read 1 files, not more than 200")]
+fn fewer_files_than_the_floor_fail_the_test() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("p/a/src")).unwrap();
+    std::fs::write(tmp.path().join("p/a/src/lib.rs"), "").unwrap();
+    files_of(tmp.path(), &["p/*/src"], FLOOR);
+}
+
+#[test]
+fn the_daemon_and_the_core_never_name_a_workspace() {
+    let root = helmsmith_test_support::repo_root();
+    let files = files_of(root, &PATTERNS, FLOOR);
 
     let mut found = Vec::new();
     for file in &files {
