@@ -21,9 +21,10 @@ use helmsmith_server::engine::guard::ContainerGuard;
 use helmsmith_server::engine::image::{build_args, DOCKERFILE};
 use helmsmith_server::engine::lookup::{EngineFile, EngineLookup};
 use helmsmith_server::engine::{
-    sweep_after_read, sweep_at_start, BuildEnd, ContainerEngine, SweepFailed, Swept,
+    sweep_after_read, sweep_at_start, BuildEnd, ContainerAgentIds, ContainerEngine, SweepFailed,
+    Swept,
 };
-use helmsmith_server::store::agents::{AgentRows, ContainerAgentIds};
+use helmsmith_server::store::agents::{isolation_agents, AgentRows};
 use helmsmith_server::store::repos::RepoRows;
 use helmsmith_server::store::{Store, StoreError};
 use helmsmith_test_support::FakeDocker;
@@ -457,7 +458,11 @@ async fn engine_over(
         .set_setting("agent_defaults", &defaults)
         .await
         .unwrap_or_else(|e| panic!("defaults: {e}"));
-    let engine = ContainerEngine::new(EngineLookup::flagged(fake.file()), store.clone());
+    let engine = ContainerEngine::new(
+        EngineLookup::flagged(fake.file()),
+        store.clone(),
+        isolation_agents(&store),
+    );
     (store, engine)
 }
 
@@ -1259,7 +1264,8 @@ async fn a_one_shot_retried_after_one_given_up_starts_after_the_removal() {
     let store = Store::open_in_memory()
         .await
         .unwrap_or_else(|e| panic!("store: {e}"));
-    let engine = ContainerEngine::new(EngineLookup::flagged(&file), store);
+    let agents = isolation_agents(&store);
+    let engine = ContainerEngine::new(EngineLookup::flagged(&file), store, agents);
     let name = "sa-0123456789ab-push";
     // The given-up one: its guard drops while its container still exists.
     drop(ContainerGuard::arm(
@@ -1295,8 +1301,9 @@ fn listing_engine(dir: &Path, ps_out: &str, volume_fails: bool) -> (ContainerEng
     let file = helmsmith_test_support::shell_script(&dir.join("docker"), &body);
     let store = futures::executor::block_on(Store::open_in_memory())
         .unwrap_or_else(|e| panic!("store: {e}"));
+    let agents = isolation_agents(&store);
     (
-        ContainerEngine::new(EngineLookup::flagged(&file), store),
+        ContainerEngine::new(EngineLookup::flagged(&file), store, agents),
         log,
     )
 }
@@ -1344,7 +1351,11 @@ async fn an_owed_sweep_whose_listing_was_cut_keeps_its_mark() {
         .await
         .unwrap_or_else(|e| panic!("store: {e}"));
     store.owe_container_sweep().await.unwrap();
-    let engine = ContainerEngine::new(EngineLookup::flagged(&file), store.clone());
+    let engine = ContainerEngine::new(
+        EngineLookup::flagged(&file),
+        store.clone(),
+        isolation_agents(&store),
+    );
     let gate = engine.begin_sweep();
     let swept = sweep_at_start(engine, store.clone(), tmp.path().to_owned(), gate)
         .await

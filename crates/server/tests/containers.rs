@@ -51,7 +51,7 @@ use helmsmith_server::service::{
     env_collision, AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
     DELIVERY_HOST_NOT_PLAIN, UNDELIVERED_WORK, WORK_MISSING,
 };
-use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::agents::{isolation_agents, AgentRows};
 use helmsmith_server::store::intents::IntentRows;
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::repos::RepoRows;
@@ -343,7 +343,11 @@ async fn fixture(with_claude: bool) -> Cx {
     )
     .await
     .unwrap_or_else(|e| panic!("no plugin manager: {e}"));
-    let engine = ContainerEngine::new(EngineLookup::flagged(fake.file()), store.clone());
+    let engine = ContainerEngine::new(
+        EngineLookup::flagged(fake.file()),
+        store.clone(),
+        isolation_agents(&store),
+    );
     let programs = ProgramService::new(plugins.clone()).with_engine(engine);
     let env = GivenEnv::new();
     let harness: Arc<dyn Harness> = Arc::new(Programs::new(programs.clone(), tasks.clone()));

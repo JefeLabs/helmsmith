@@ -1,6 +1,7 @@
 //! Agent persistence, keyset pagination, and open-agent checks.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -14,6 +15,8 @@ use sqlx::Row;
 use super::settings::upsert_setting_in;
 use super::working_copies::WorkingCopyRows;
 use super::{corrupt, enum_from_str, enum_to_str, parse_id, parse_ts, ts, Store, StoreError};
+use crate::engine::ContainerAgentIds;
+use crate::sandbox::service::IsolationAgents;
 
 /// `agents.branch` is `NOT NULL`: an agent that works in place is stored
 /// with the empty string, which is never a branch name.
@@ -132,14 +135,6 @@ pub(super) async fn insert_agent_in(
     .execute(&mut *conn)
     .await?;
     Ok(())
-}
-
-/// The container agents' ids (`isolation = 'container'`): open
-/// (`closed_at IS NULL`, any state, `Dead` included) and closed.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ContainerAgentIds {
-    pub open: Vec<AgentId>,
-    pub closed: Vec<AgentId>,
 }
 
 /// An agent's own model and thinking level; `None`: its program's default.
@@ -709,6 +704,41 @@ pub(super) async fn forget_in(
         forgotten += update.build().execute(&mut *conn).await?.rows_affected();
     }
     Ok(forgotten)
+}
+
+/// The agents of `store` as the isolation reads them: each read is
+/// [`AgentRows`]' own.
+pub fn isolation_agents(store: &Store) -> Arc<dyn IsolationAgents> {
+    Arc::new(StoreIsolationAgents(store.clone()))
+}
+
+/// The store, read as the isolation's [`IsolationAgents`].
+struct StoreIsolationAgents(Store);
+
+#[async_trait]
+impl IsolationAgents for StoreIsolationAgents {
+    async fn get_agent(&self, id: AgentId) -> Result<Option<Agent>, StoreError> {
+        AgentRows::get_agent(&self.0, id).await
+    }
+
+    async fn has_open_container_agent(&self) -> Result<bool, StoreError> {
+        AgentRows::has_open_container_agent(&self.0).await
+    }
+
+    async fn container_agent_ids(&self) -> Result<ContainerAgentIds, StoreError> {
+        AgentRows::container_agent_ids(&self.0).await
+    }
+
+    async fn has_open_sandboxed_agent(&self, kind: SandboxKind) -> Result<bool, StoreError> {
+        AgentRows::has_open_sandboxed_agent(&self.0, kind).await
+    }
+
+    async fn open_sandboxed_agent_ids(
+        &self,
+        kind: SandboxKind,
+    ) -> Result<Vec<AgentId>, StoreError> {
+        AgentRows::open_sandboxed_agent_ids(&self.0, kind).await
+    }
 }
 
 /// For a test of what a failed insert leaves behind: while `refused`,

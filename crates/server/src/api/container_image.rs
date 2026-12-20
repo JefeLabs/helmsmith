@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -10,6 +11,7 @@ use helmsmith_protocol::program::ProgramsStatus;
 use super::http::{detached, ApiError};
 use crate::paths::Paths;
 use crate::programs::ProgramService;
+use crate::sandbox::service::IsolationAgents;
 use crate::store::Store;
 use crate::tasks::TaskScope;
 
@@ -67,6 +69,7 @@ pub struct IsolationRoutes {
     pub paths: Paths,
     pub programs: Option<ProgramService>,
     pub store: Store,
+    pub agents: Arc<dyn IsolationAgents>,
     pub tasks: TaskScope,
 }
 

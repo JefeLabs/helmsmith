@@ -42,7 +42,7 @@ use helmsmith_server::queue::{Scheduler, SchedulerHandle};
 use helmsmith_server::repo_coord::RepoCoordinator;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, SecretsService};
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
-use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::agents::{isolation_agents, AgentRows};
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::repos::repo_folders;
 use helmsmith_server::store::sandbox_records::{NewSandboxRecord, SandboxRecordRows};
@@ -212,7 +212,11 @@ async fn fixture_with(harness: FakeHarness, bus_capacity: usize, setup: Setup) -
         let mut svc = ProgramService::new(manager.clone());
         if let Some(fake) = &docker {
             let lookup = EngineLookup::flagged(fake.file());
-            svc = svc.with_engine(ContainerEngine::new(lookup, store.clone()));
+            svc = svc.with_engine(ContainerEngine::new(
+                lookup,
+                store.clone(),
+                isolation_agents(&store),
+            ));
         }
         let svc = svc
             .with_holds(store.clone(), clock.clone())

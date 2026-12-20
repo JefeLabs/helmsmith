@@ -12,8 +12,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use helmsmith_plugin_host::CommandOverride;
-use helmsmith_protocol::agent::{Isolation, REFUSES_FOR, USABLE_FOR};
+use helmsmith_protocol::agent::{Agent, Isolation, REFUSES_FOR, USABLE_FOR};
+use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::sandbox::{self, SandboxKind, SandboxState, SandboxStatus};
 use tokio::time::Instant;
 
@@ -22,9 +24,52 @@ use super::machine::Machine;
 use super::{
     SandboxAdapter, SandboxAdapters, SandboxCode, SandboxRefusal, ToolAnswer, SANDBOX_CHECK_FOR,
 };
+use crate::engine::ContainerAgentIds;
 use crate::plugins::{IsolationProvider, PluginManager};
-use crate::store::agents::AgentRows;
-use crate::store::Store;
+use crate::store::{Store, StoreError};
+
+/// The agents' rows the isolation reads: whether an agent is stored, and
+/// which open agents are in a container or a sandbox. The runtime gives
+/// them from the store.
+#[async_trait]
+pub trait IsolationAgents: Send + Sync {
+    /// The agent of `id`, when it is stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn get_agent(&self, id: AgentId) -> Result<Option<Agent>, StoreError>;
+
+    /// Whether an open agent is a container agent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on read failure.
+    async fn has_open_container_agent(&self) -> Result<bool, StoreError>;
+
+    /// The container agents' ids: the open ones (any state, `Dead`
+    /// included) and the closed ones.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    async fn container_agent_ids(&self) -> Result<ContainerAgentIds, StoreError>;
+
+    /// Whether an open agent is sandboxed by `kind`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on read failure.
+    async fn has_open_sandboxed_agent(&self, kind: SandboxKind) -> Result<bool, StoreError>;
+
+    /// The ids of the open agents whose sandbox is `kind`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    async fn open_sandboxed_agent_ids(&self, kind: SandboxKind)
+        -> Result<Vec<AgentId>, StoreError>;
+}
 
 /// How long a tool's start sweep may take before it is dropped.
 pub const SANDBOX_SWEEP_FOR: Duration = Duration::from_secs(120);
@@ -93,6 +138,7 @@ struct Inner {
     tools: Vec<Tool>,
     plugins: PluginManager,
     store: Store,
+    agents: Arc<dyn IsolationAgents>,
     held: Mutex<BTreeMap<SandboxKind, Held>>,
     /// The state each tool's last check found, for the log's level.
     last: Mutex<BTreeMap<SandboxKind, SandboxState>>,
@@ -192,8 +238,13 @@ fn decided(kind: SandboxKind, state: SandboxState, sentence: String) -> Held {
 
 impl SandboxService {
     /// The service over the providers `plugins` honours that `config` has an
-    /// adapter for.
-    pub fn new(config: SandboxConfig, plugins: PluginManager, store: Store) -> SandboxService {
+    /// adapter for; the open agents are read from `agents`.
+    pub fn new(
+        config: SandboxConfig,
+        plugins: PluginManager,
+        store: Store,
+        agents: Arc<dyn IsolationAgents>,
+    ) -> SandboxService {
         let mut providers = plugins.isolation_providers();
         providers.sort_by_key(|provider| provider.kind);
         let tools = providers
@@ -222,6 +273,7 @@ impl SandboxService {
                 tools,
                 plugins,
                 store,
+                agents,
                 held: Mutex::default(),
                 last: Mutex::default(),
                 sweeping: tokio::sync::watch::channel(false).0,
@@ -411,9 +463,10 @@ impl SandboxService {
 
     /// Whether the stored default sandbox is `kind` or an open agent is in it.
     async fn wanted(&self, kind: SandboxKind) -> bool {
-        let store = &self.inner.store;
-        let (defaults, open) =
-            tokio::join!(store.agent_defaults(), store.has_open_sandboxed_agent(kind));
+        let (defaults, open) = tokio::join!(
+            self.inner.store.agent_defaults(),
+            self.inner.agents.has_open_sandboxed_agent(kind)
+        );
         match (defaults, open) {
             (Ok(defaults), Ok(open)) => defaults.isolation.sandbox.default == Some(kind) || open,
             _ => {
@@ -488,11 +541,7 @@ impl SandboxService {
 /// tool whose open agents cannot be read is skipped (a sweep with nothing
 /// kept would remove them); one that does not end in [`SANDBOX_SWEEP_FOR`] is
 /// dropped. Nothing logged holds a path or what a store or tool said.
-pub async fn sweep_sandboxes_at_start(
-    service: SandboxService,
-    store: Store,
-    gate: SandboxSweepGate,
-) {
+pub async fn sweep_sandboxes_at_start(service: SandboxService, gate: SandboxSweepGate) {
     let _gate = gate;
     for tool in &service.inner.tools {
         let kind = tool.provider.kind;
@@ -502,7 +551,7 @@ pub async fn sweep_sandboxes_at_start(
         if service.turned_off(tool) {
             continue;
         }
-        let Ok(keep) = store.open_sandboxed_agent_ids(kind).await else {
+        let Ok(keep) = service.inner.agents.open_sandboxed_agent_ids(kind).await else {
             // The error is not logged: it can hold text from the store.
             tracing::warn!(provider = %kind.word(), "a sandbox tool's open agents could not be read; its sweep did not run");
             continue;

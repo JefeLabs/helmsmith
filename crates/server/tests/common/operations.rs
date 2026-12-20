@@ -71,6 +71,7 @@ use helmsmith_server::sandbox::service::{SandboxConfig, SandboxService};
 use helmsmith_server::sandbox::SandboxAdapters;
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, SecretsService};
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
+use helmsmith_server::store::agents::isolation_agents;
 use helmsmith_server::store::monitors::{AlertsQuery, MonitorRows, StoredMonitor};
 use helmsmith_server::store::operations::OperationRows;
 use helmsmith_server::store::repos::{repo_folders, RepoRows};
@@ -646,6 +647,7 @@ async fn program_service(
         Some(fake) => ProgramService::new(manager).with_engine(ContainerEngine::new(
             EngineLookup::flagged(fake.file()),
             store.clone(),
+            isolation_agents(store),
         )),
         None => ProgramService::new(manager),
     };
@@ -692,6 +694,7 @@ async fn sandboxed_program_service(
         },
         manager.clone(),
         store.clone(),
+        isolation_agents(store),
     );
     let service = ProgramService::new(manager).with_sandboxes(sandboxes);
     if !holds {

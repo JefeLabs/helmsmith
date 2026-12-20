@@ -66,6 +66,7 @@ use helmsmith_server::sign_ins::record::SignInsRecord;
 use helmsmith_server::sign_ins::schedule::RECENT;
 use helmsmith_server::sign_ins::sources::DaemonSources;
 use helmsmith_server::sign_ins::{Checked, SignInOptions, SignInService, SignInSources};
+use helmsmith_server::store::agents::isolation_agents;
 use helmsmith_server::store::repos::repo_folders;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
@@ -619,6 +620,7 @@ async fn a_change_of_the_engine_s_status_is_published_as_any_other_change_is() {
             .with_engine(ContainerEngine::new(
                 EngineLookup::flagged(fake.file()),
                 store.clone(),
+                isolation_agents(&store),
             ));
     let mut events = bus.subscribe(None).unwrap().live;
     let _handle = service.start(bus.clone(), CancellationToken::new());
@@ -680,6 +682,7 @@ async fn a_build_s_start_and_its_end_are_published() {
             .with_engine(ContainerEngine::new(
                 EngineLookup::flagged(fake.file()),
                 store.clone(),
+                isolation_agents(&store),
             ));
     let mut events = bus.subscribe(None).unwrap().live;
     let _handle = service.start(bus.clone(), CancellationToken::new());
@@ -4196,7 +4199,8 @@ async fn a_container_turn_waits_for_the_sweep_before_it_reaches_the_engine() {
     let store = Store::open_in_memory()
         .await
         .unwrap_or_else(|e| panic!("store: {e}"));
-    let engine = ContainerEngine::new(EngineLookup::flagged(fake.file()), store);
+    let agents = isolation_agents(&store);
+    let engine = ContainerEngine::new(EngineLookup::flagged(fake.file()), store, agents);
     let gate = engine.begin_sweep();
     let in_flight = engine.in_flight();
     let started = container_turn_stream(&fake, tmp.path(), &SIGN_IN, &in_flight);
@@ -4263,7 +4267,8 @@ async fn the_stop_path_removes_every_container_in_flight() {
     let store = Store::open_in_memory()
         .await
         .unwrap_or_else(|e| panic!("store: {e}"));
-    let engine = ContainerEngine::new(EngineLookup::flagged(fake.file()), store);
+    let agents = isolation_agents(&store);
+    let engine = ContainerEngine::new(EngineLookup::flagged(fake.file()), store, agents);
     let stream = container_turn_stream(&fake, tmp.path(), &SIGN_IN, &engine.in_flight())
         .await
         .unwrap();

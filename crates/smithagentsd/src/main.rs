@@ -68,7 +68,7 @@ use helmsmith_server::secrets::SecretsService;
 use helmsmith_server::service::{AgentService, AgentServiceConfig};
 use helmsmith_server::sign_ins::sources::DaemonSources;
 use helmsmith_server::sign_ins::{SignInService, SignInServiceHandle};
-use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::agents::{isolation_agents, AgentRows};
 use helmsmith_server::store::repos::repo_folders;
 use helmsmith_server::store::Store;
 use helmsmith_server::tasks::TaskScope;
@@ -438,6 +438,7 @@ async fn run(
     let engine = ContainerEngine::new(
         engine_lookup(&opts, no_engine_lookup.as_deref()),
         store.clone(),
+        isolation_agents(&store),
     );
     let sandboxes = sandbox_service(
         &opts,
@@ -486,11 +487,7 @@ async fn run(
     // left is cleaned before anything is prepared. A tool whose file the
     // lookup does not find is not run.
     let sandbox_gate = sweeping_sandboxes.begin_sweep();
-    tasks.spawn(sweep_sandboxes_at_start(
-        sweeping_sandboxes,
-        store.clone(),
-        sandbox_gate,
-    ));
+    tasks.spawn(sweep_sandboxes_at_start(sweeping_sandboxes, sandbox_gate));
     let held_programs = program_service.clone();
     let program_handle = program_service.start(bus.clone(), tasks.child_token());
     let (sign_ins, sign_in_handle) = start_sign_ins(
@@ -891,6 +888,7 @@ fn sandbox_service(
         },
         plugins.clone(),
         store.clone(),
+        isolation_agents(store),
     )
 }
 

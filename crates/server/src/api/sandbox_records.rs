@@ -6,7 +6,6 @@ use helmsmith_protocol::sandbox::{SandboxRecord, SandboxRecordRow};
 
 use super::container_image::{IsolationError, IsolationRoutes};
 use super::http::{agent_id, not_found, once, query_pairs, whole_number, ApiError, ApiPath};
-use crate::store::agents::AgentRows;
 use crate::store::sandbox_records::SandboxRecordRows;
 
 /// An agent's sandbox records' routes.
@@ -73,7 +72,7 @@ pub(super) async fn list_sandbox_records(
 ) -> Result<Json<Vec<SandboxRecordRow>>, ApiError> {
     let id = agent_id(&id)?;
     let (before, limit) = page_params(&uri)?;
-    s.store
+    s.agents
         .get_agent(id)
         .await?
         .ok_or(IsolationError::AgentNotFound)?;
@@ -88,7 +87,7 @@ pub(super) async fn get_sandbox_record(
 ) -> Result<Json<SandboxRecord>, ApiError> {
     let id = agent_id(&id)?;
     let record = record_id(&record)?;
-    s.store
+    s.agents
         .get_agent(id)
         .await?
         .ok_or(IsolationError::AgentNotFound)?;

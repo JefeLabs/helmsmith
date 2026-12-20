@@ -28,8 +28,16 @@ use super::image::{
     DOCKERFILE,
 };
 use super::lookup::{EngineFile, EngineLookup};
-use crate::store::agents::{AgentRows, ContainerAgentIds};
+use crate::sandbox::service::IsolationAgents;
 use crate::store::{Store, StoreError};
+
+/// The container agents' ids (`isolation = 'container'`): open
+/// (`closed_at IS NULL`, any state, `Dead` included) and closed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContainerAgentIds {
+    pub open: Vec<AgentId>,
+    pub closed: Vec<AgentId>,
+}
 
 /// The container engine of this daemon: the answer of its last check, kept,
 /// and whether anything wants it (an open container agent, or `container`
@@ -43,6 +51,7 @@ pub struct ContainerEngine {
 struct Inner {
     lookup: EngineLookup,
     store: Store,
+    agents: Arc<dyn IsolationAgents>,
     timeout: Duration,
     wanted: AtomicBool,
     held: Mutex<Option<(Instant, EngineAnswer)>>,
@@ -145,17 +154,28 @@ impl std::fmt::Debug for ContainerEngine {
 }
 
 impl ContainerEngine {
-    /// Each run at most [`CHECK_TIMEOUT`].
-    pub fn new(lookup: EngineLookup, store: Store) -> ContainerEngine {
-        ContainerEngine::with_timeout(lookup, store, CHECK_TIMEOUT)
+    /// Each run at most [`CHECK_TIMEOUT`]; the container agents are read
+    /// from `agents`.
+    pub fn new(
+        lookup: EngineLookup,
+        store: Store,
+        agents: Arc<dyn IsolationAgents>,
+    ) -> ContainerEngine {
+        ContainerEngine::with_timeout(lookup, store, agents, CHECK_TIMEOUT)
     }
 
     /// Each run at most `timeout` (tests).
-    pub fn with_timeout(lookup: EngineLookup, store: Store, timeout: Duration) -> ContainerEngine {
+    pub fn with_timeout(
+        lookup: EngineLookup,
+        store: Store,
+        agents: Arc<dyn IsolationAgents>,
+        timeout: Duration,
+    ) -> ContainerEngine {
         ContainerEngine {
             inner: Arc::new(Inner {
                 lookup,
                 store,
+                agents,
                 timeout,
                 wanted: AtomicBool::new(false),
                 held: Mutex::new(None),
@@ -460,9 +480,10 @@ impl ContainerEngine {
     /// The image to inspect when the engine is wanted, else `None`; keeps
     /// the answer for [`Self::status`].
     async fn need(&self) -> Option<String> {
-        let store = &self.inner.store;
-        let (defaults, open) =
-            tokio::join!(store.agent_defaults(), store.has_open_container_agent());
+        let (defaults, open) = tokio::join!(
+            self.inner.store.agent_defaults(),
+            self.inner.agents.has_open_container_agent()
+        );
         let wanted = match (defaults, open) {
             (Ok(defaults), Ok(open)) => {
                 let image = defaults
@@ -609,7 +630,8 @@ pub async fn sweep_at_start(
     if !wanted && owed == 0 {
         return None;
     }
-    let swept = sweep_after_read(&engine, &home, store.container_agent_ids().await).await;
+    let agents = engine.inner.agents.container_agent_ids().await;
+    let swept = sweep_after_read(&engine, &home, agents).await;
     let full = owed > 0 && swept.is_some_and(|s| s.left == 0);
     if full && store.clear_container_sweep_owed(owed).await.is_err() {
         tracing::warn!("the container sweep's owed mark could not be cleared");
@@ -735,7 +757,59 @@ fn into_ready(answer: EngineAnswer) -> Result<ReadyEngine, ContainerEngineStatus
 
 #[cfg(test)]
 mod tests {
+    use helmsmith_protocol::agent::Agent;
+    use helmsmith_protocol::ids::AgentId;
+    use helmsmith_protocol::sandbox::SandboxKind;
+
     use super::*;
+    use crate::sandbox::service::IsolationAgents;
+
+    /// The container agents a test gives, read in place of the store's.
+    struct Agents(ContainerAgentIds);
+
+    #[async_trait::async_trait]
+    impl IsolationAgents for Agents {
+        async fn get_agent(&self, _: AgentId) -> Result<Option<Agent>, StoreError> {
+            Ok(None)
+        }
+
+        async fn has_open_container_agent(&self) -> Result<bool, StoreError> {
+            Ok(!self.0.open.is_empty())
+        }
+
+        async fn container_agent_ids(&self) -> Result<ContainerAgentIds, StoreError> {
+            Ok(self.0.clone())
+        }
+
+        async fn has_open_sandboxed_agent(&self, _: SandboxKind) -> Result<bool, StoreError> {
+            Ok(false)
+        }
+
+        async fn open_sandboxed_agent_ids(
+            &self,
+            _: SandboxKind,
+        ) -> Result<Vec<AgentId>, StoreError> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn an_open_container_agent_is_read_from_the_agents_given() {
+        let store = Store::open_in_memory()
+            .await
+            .unwrap_or_else(|e| panic!("no store: {e}"));
+        let engine = |ids| {
+            let lookup = EngineLookup::new(Vec::new(), None, true);
+            ContainerEngine::new(lookup, store.clone(), Arc::new(Agents(ids)))
+        };
+        let open = ContainerAgentIds {
+            open: vec![AgentId::new()],
+            closed: Vec::new(),
+        };
+        // The store holds no agent: only the agents given want the engine.
+        assert_eq!(engine(open).need().await, Some(BUILT_IMAGE.to_owned()));
+        assert_eq!(engine(ContainerAgentIds::default()).need().await, None);
+    }
 
     fn called(status: Option<i32>, last_line: Option<&str>) -> Called {
         Called {

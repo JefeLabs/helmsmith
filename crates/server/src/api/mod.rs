@@ -42,6 +42,7 @@ use crate::record_link_sources::StoreLinkSources;
 use crate::secrets::SecretsService;
 use crate::service::{AgentService, AgentServiceSessions};
 use crate::sign_ins::SignInService;
+use crate::store::agents::isolation_agents;
 use crate::store::Store;
 use crate::tasks::TaskScope;
 use crate::ui_stream::STREAM_HEADER;
@@ -155,6 +156,7 @@ impl FromRef<AppState> for IsolationRoutes {
             paths: s.intents.paths().clone(),
             programs: s.programs.clone(),
             store: s.store.clone(),
+            agents: isolation_agents(&s.store),
             tasks: s.tasks.clone(),
         }
     }

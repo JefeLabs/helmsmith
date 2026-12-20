@@ -89,7 +89,7 @@ use helmsmith_server::sandbox::{
 };
 use helmsmith_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
 use helmsmith_server::service::{AgentService, AgentServiceConfig, ServiceError};
-use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::agents::{isolation_agents, AgentRows};
 use helmsmith_server::store::intents::IntentRows;
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::sandbox_records::SandboxRecordRows;
@@ -4992,6 +4992,7 @@ impl Dx {
             },
             plugins.clone(),
             store.clone(),
+            isolation_agents(&store),
         );
         let programs = ProgramService::new(plugins).with_sandboxes(sandboxes);
         let harness: Arc<dyn Harness> = Arc::new(Programs::new(programs.clone(), tasks.clone()));

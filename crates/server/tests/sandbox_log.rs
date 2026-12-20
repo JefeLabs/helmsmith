@@ -20,6 +20,7 @@ use helmsmith_server::sandbox::fake::FakeSandbox;
 use helmsmith_server::sandbox::machine::Machine;
 use helmsmith_server::sandbox::service::{SandboxConfig, SandboxService};
 use helmsmith_server::sandbox::{SandboxAdapters, ToolAnswer};
+use helmsmith_server::store::agents::isolation_agents;
 use helmsmith_server::store::Store;
 use tempfile::TempDir;
 
@@ -95,7 +96,8 @@ async fn a_check_logs_at_info_when_its_state_changes_and_at_debug_when_it_does_n
             home: Some("/path/to/home".into()),
         },
         plugins,
-        store,
+        store.clone(),
+        isolation_agents(&store),
     );
     // From here the clock moves only when the test moves it.
     tokio::time::pause();

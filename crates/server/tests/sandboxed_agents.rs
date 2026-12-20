@@ -73,7 +73,7 @@ use helmsmith_server::service::{
     sign_in_not_carried, AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
     NOT_FOR_CONTAINER, SANDBOX_SET_COMMIT, SIGN_IN_NEEDS_VARIABLE,
 };
-use helmsmith_server::store::agents::AgentRows;
+use helmsmith_server::store::agents::{isolation_agents, AgentRows};
 use helmsmith_server::store::intents::IntentRows;
 use helmsmith_server::store::messages::MessageRows;
 use helmsmith_server::store::repos::RepoRows;
@@ -378,6 +378,7 @@ impl Sx {
             },
             plugins.clone(),
             store.clone(),
+            isolation_agents(&store),
         );
         let mut programs = ProgramService::new(plugins.clone()).with_sandboxes(sandboxes);
         if setup.holds {
@@ -3012,7 +3013,7 @@ async fn the_start_sweep_keeps_open_agents_and_holds_preparing_until_it_ends() {
         2,
         "a profile was prepared while the sweep was held"
     );
-    sweep_sandboxes_at_start(sx.sandboxes().clone(), sx.store.clone(), gate).await;
+    sweep_sandboxes_at_start(sx.sandboxes().clone(), gate).await;
     let made = making
         .await
         .unwrap_or_else(|e| panic!("the making's task failed: {e}"));
@@ -3057,7 +3058,7 @@ fn swept_files(sx: &Sx) -> Vec<PathBuf> {
 async fn the_start_sweep_is_handed_the_file_the_lookup_found() {
     let sx = Sx::new(a_harness()).await;
     let gate = sx.sandboxes().begin_sweep();
-    sweep_sandboxes_at_start(sx.sandboxes().clone(), sx.store.clone(), gate).await;
+    sweep_sandboxes_at_start(sx.sandboxes().clone(), gate).await;
     assert_eq!(swept_files(&sx), [sx.tools.path().join("box")]);
 }
 
@@ -3067,7 +3068,7 @@ async fn a_tool_whose_lookup_finds_nothing_gets_no_sweep_call() {
     std::fs::remove_file(sx.tools.path().join("box"))
         .unwrap_or_else(|e| panic!("the tool was not removed: {e}"));
     let gate = sx.sandboxes().begin_sweep();
-    sweep_sandboxes_at_start(sx.sandboxes().clone(), sx.store.clone(), gate).await;
+    sweep_sandboxes_at_start(sx.sandboxes().clone(), gate).await;
     assert!(swept_files(&sx).is_empty(), "{:?}", sx.fake.calls());
 }
 
