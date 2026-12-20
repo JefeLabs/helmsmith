@@ -58,7 +58,7 @@ use helmsmith_app::views::rail::RAIL_ALERTS_ID;
 use helmsmith_app::views::record_pane::{
     record_action_id, RECORD_OPERATIONS_ID, RECORD_PLUGIN_ACTIONS_ID,
 };
-use helmsmith_app::views::tool_table::mark_id;
+use helmsmith_app::views::tool_table::{mark_id, MarkOutcome};
 use helmsmith_app::views::tool_view::{
     selection_action_id, tool_action_id, ToolView, NEW_OPERATION_ID, SAVE_AS_MONITOR_ID,
     TOOL_ACTIONS_ID, TOOL_SELECTION_CLEAR_ID, TOOL_SELECTION_COUNT_ID, TOOL_SELECTION_ID,
@@ -68,7 +68,8 @@ use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::monitor::{Alert, Monitor, MonitorKind};
 use helmsmith_protocol::plugin::{PluginStatus, ResourceItem};
 use helmsmith_protocol::prompt_operation::{
-    CallStarter, CallState, CallTarget, OperationCall, OperationScope, PromptOperation,
+    CallStarter, CallState, CallTarget, OperationCall, OperationScope, OperationTarget,
+    PromptOperation,
 };
 use serde_json::json;
 
@@ -603,6 +604,95 @@ fn a_refused_read_keeps_the_marks(cx: &mut TestAppContext) {
         window,
         operation_button_id(Place::Selection, "own-selection")
     ));
+}
+
+/// Whether `view`'s table offers marks: a toggle of its first row changes
+/// its mark (and a second puts it back).
+fn offers_marks(cx: &mut TestAppContext, view: &Entity<ToolView>) -> bool {
+    let table = view.read_with(cx, |view, _| view.table().clone());
+    table.update(cx, |table, cx| {
+        let outcome = table.delegate_mut().toggle_mark(0, cx);
+        let offered = matches!(outcome, MarkOutcome::Marked | MarkOutcome::Unmarked);
+        if offered {
+            table.delegate_mut().toggle_mark(0, cx);
+        }
+        offered
+    })
+}
+
+#[gpui_kit::test]
+fn two_tool_views_shown_at_once_keep_their_own_marks_and_buttons(cx: &mut TestAppContext) {
+    // Issues in the right pane, with a `selection` operation; pull requests
+    // in the bottom pane, with a `dataset` one.
+    let on_issues = own("on-issues", OperationScope::Selection);
+    let mut on_pulls = own("on-pulls", OperationScope::Dataset);
+    on_pulls.applies_to.target = OperationTarget::Resource {
+        plugin_id: "github".into(),
+        resource: "pull_request".into(),
+    };
+    let mut plugin = github_status();
+    plugin.tools[1].placement = "right".into();
+    let opened = open(
+        cx,
+        Ok(vec![on_issues, on_pulls]),
+        Some(Default::default()),
+        plugin,
+    );
+    let window = opened.window;
+    let view_of = |cx: &mut TestAppContext, tool: &str| {
+        opened
+            .shell
+            .read_with(cx, |shell, cx| shown_tool_view(shell, tool, cx))
+            .unwrap_or_else(|| panic!("{tool}'s view is not alive"))
+    };
+    click(cx, window, tool_button_id(TOOL));
+    opened.tools.answer_items(Ok(page(three_issues(), None)));
+    frame(cx, window);
+    click(cx, window, tool_button_id("github:pulls"));
+    let pulls = vec![
+        item("p-1", "Uno", json!({"reference": "#11", "status": "open"})),
+        item("p-2", "Dos", json!({"reference": "#12", "status": "open"})),
+    ];
+    opened.tools.answer_items(Ok(page(pulls, None)));
+    frame(cx, window);
+    let (issues, pulls) = (view_of(cx, TOOL), view_of(cx, "github:pulls"));
+
+    // Each view offers its own marks and its own buttons.
+    assert!(offers_marks(cx, &issues), "the issues offer no marks");
+    assert!(!offers_marks(cx, &pulls), "the pull requests offer marks");
+    click(cx, window, mark_id(0));
+    assert_eq!(marked(cx, &issues), ["i-1"]);
+    assert!(marked(cx, &pulls).is_empty(), "a mark crossed views");
+    assert!(drawn(
+        cx,
+        window,
+        operation_button_id(Place::Selection, "on-issues")
+    ));
+    opened.fake.answer_preview(Ok(preview(2, 0, false)));
+    click(cx, window, operation_button_id(Place::Toolbar, "on-pulls"));
+    let resources: Vec<String> = previews(&opened.fake)
+        .into_iter()
+        .map(|target| match target {
+            CallTarget::View { resource, .. } => resource,
+            other => panic!("not a view's call: {other:?}"),
+        })
+        .collect();
+    assert_eq!(resources, ["pull_request"], "the press read another table");
+    click(cx, window, CALL_CANCEL_ID);
+
+    // A refused read: each view keeps what it last knew of its own marks.
+    let refused = OperationsRead {
+        operations: None,
+        failure: Some(STORE_SENTENCE.into()),
+        ..read_number(Vec::new())
+    };
+    dispatch(cx, &opened, operations_read(refused));
+    assert!(offers_marks(cx, &issues), "the issues' marks went");
+    assert!(
+        !offers_marks(cx, &pulls),
+        "the pull requests took the marks"
+    );
+    assert_eq!(marked(cx, &issues), ["i-1"]);
 }
 
 #[gpui_kit::test]
