@@ -1496,6 +1496,263 @@
       ]
     },
     {
+      "name": "helmsmith-feedback-service",
+      "manifest_path": "/path/to/repo/crates/features/feedback/service/Cargo.toml",
+      "features": {
+        "test-util": [
+          "helmsmith-agents-service/test-util",
+          "helmsmith-intents-service/test-util",
+          "helmsmith-kernel/test-util"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-agents-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/service"
+        },
+        {
+          "name": "helmsmith-intents-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/intents/service"
+        },
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
+        },
+        {
+          "name": "helmsmith-plugin-host",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/context/host"
+        },
+        {
+          "name": "helmsmith-plugins-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/service"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-repositories-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/repositories/service"
+        },
+        {
+          "name": "helmsmith-agent-run",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/agent/run"
+        },
+        {
+          "name": "helmsmith-agents-service",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/service"
+        },
+        {
+          "name": "helmsmith-feedback-service",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/feedback/service"
+        },
+        {
+          "name": "helmsmith-intents-service",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/intents/service"
+        },
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-intents-service",
+      "manifest_path": "/path/to/repo/crates/features/intents/service/Cargo.toml",
+      "features": {
+        "test-util": [
+          "helmsmith-agents-service/test-util",
+          "helmsmith-kernel/test-util"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-agents-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/service"
+        },
+        {
+          "name": "helmsmith-contracts",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/providers"
+        },
+        {
+          "name": "helmsmith-isolation-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/isolation/service"
+        },
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
+        },
+        {
+          "name": "helmsmith-limits-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/limits/service"
+        },
+        {
+          "name": "helmsmith-plugin-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/plugin-protocol"
+        },
+        {
+          "name": "helmsmith-plugins-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/service"
+        },
+        {
+          "name": "helmsmith-programs-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/programs/service"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-repositories-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/repositories/service"
+        },
+        {
+          "name": "helmsmith-secrets-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/secrets/service"
+        },
+        {
+          "name": "helmsmith-agents-service",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/service"
+        },
+        {
+          "name": "helmsmith-intents-service",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/intents/service"
+        },
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
+        },
+        {
+          "name": "helmsmith-plugin-host",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/context/host"
+        }
+      ]
+    },
+    {
       "name": "helmsmith-monitors-service",
       "manifest_path": "/path/to/repo/crates/features/monitors/service/Cargo.toml",
       "features": {},
@@ -1541,6 +1798,149 @@
           ],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/kernel"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-operations-service",
+      "manifest_path": "/path/to/repo/crates/features/operations/service/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-agents-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/service"
+        },
+        {
+          "name": "helmsmith-intents-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/intents/service"
+        },
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
+        },
+        {
+          "name": "helmsmith-limits-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/limits/service"
+        },
+        {
+          "name": "helmsmith-monitors-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/monitors/service"
+        },
+        {
+          "name": "helmsmith-plugin-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/plugin-protocol"
+        },
+        {
+          "name": "helmsmith-plugins-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/plugins/service"
+        },
+        {
+          "name": "helmsmith-programs-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/programs/service"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-repositories-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/repositories/service"
+        },
+        {
+          "name": "helmsmith-secrets-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/secrets/service"
+        },
+        {
+          "name": "helmsmith-agent-run",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/agent/run"
+        },
+        {
+          "name": "helmsmith-agents-service",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/service"
+        },
+        {
+          "name": "helmsmith-intents-service",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/intents/service"
+        },
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
+        },
+        {
+          "name": "helmsmith-plugin-host",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/providers/context/host"
         }
       ]
     },
@@ -1621,10 +2021,11 @@
       "manifest_path": "/path/to/repo/crates/server/Cargo.toml",
       "features": {
         "test-util": [
-          "dep:tempfile",
           "helmsmith-agent-run/test-util",
           "helmsmith-agents-service/test-util",
           "helmsmith-contracts/test-util",
+          "helmsmith-feedback-service/test-util",
+          "helmsmith-intents-service/test-util",
           "helmsmith-isolation-service/test-util",
           "helmsmith-kernel/test-util",
           "helmsmith-limits-service/test-util",
@@ -1674,6 +2075,22 @@
           "path": "/path/to/repo/crates/contracts/providers"
         },
         {
+          "name": "helmsmith-feedback-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/feedback/service"
+        },
+        {
+          "name": "helmsmith-intents-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/intents/service"
+        },
+        {
           "name": "helmsmith-isolation-service",
           "rename": null,
           "kind": null,
@@ -1704,6 +2121,14 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/features/monitors/service"
+        },
+        {
+          "name": "helmsmith-operations-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/operations/service"
         },
         {
           "name": "helmsmith-plugin-host",
