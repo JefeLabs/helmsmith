@@ -264,6 +264,29 @@ fn rust_sources(dir: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
+/// The `src` folder of every crate `depth` folders under `dir` (for
+/// `crates/features`, 2: `<feature>/<part>/src`), in name order.
+fn crate_sources(dir: &Path, depth: usize) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if depth == 1 {
+            let src = path.join("src");
+            if src.is_dir() {
+                found.push(src);
+            }
+        } else {
+            found.extend(crate_sources(&path, depth - 1));
+        }
+    }
+    found
+}
+
 #[test]
 fn no_app_source_hands_bytes_to_the_svg_parser() {
     let src = helmsmith_test_support::repo_root().join("crates/app/src");
@@ -274,13 +297,25 @@ fn no_app_source_hands_bytes_to_the_svg_parser() {
         "the sources were not found under {}",
         src.display()
     );
-    // The plugins model, which the app's views show, is held to the same rule.
-    let model = helmsmith_test_support::repo_root().join("crates/features/plugins/model/src");
-    rust_sources(&model, &mut sources);
+    // Every feature's crates and the desktop client's own crates, which the
+    // app's views show and draw with, are held to the same rule: found by
+    // listing their folders, so a crate added or moved later is read too.
+    let crates = helmsmith_test_support::repo_root().join("crates");
+    let mut folders = crate_sources(&crates.join("features"), 2);
+    folders.extend(crate_sources(&crates.join("clients/desktop"), 1));
+    for folder in &folders {
+        rust_sources(folder, &mut sources);
+    }
+    let model = crates.join("features/plugins/model/src");
     assert!(
         sources.contains(&model.join("tools_vm.rs")),
         "the plugins model's sources were not found under {}",
         model.display()
+    );
+    assert!(
+        folders.len() >= 16,
+        "the features' and the desktop client's crates were not found under {}: {folders:?}",
+        crates.display()
     );
     // The desktop host, which builds every view, is held to the same rule.
     let host = helmsmith_test_support::repo_root().join("crates/host-desktop/src");
@@ -289,6 +324,14 @@ fn no_app_source_hands_bytes_to_the_svg_parser() {
         sources.contains(&host.join("register.rs")),
         "the desktop host's sources were not found under {}",
         host.display()
+    );
+    // Before every feature's crates were read it scanned 174 files: what it
+    // reads now must be more.
+    println!("the SVG-parser guard scanned {} files", sources.len());
+    assert!(
+        sources.len() > 174,
+        "the guard scanned {} files",
+        sources.len()
     );
     let mut found = Vec::new();
     for source in &sources {
