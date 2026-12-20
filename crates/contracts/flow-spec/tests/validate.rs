@@ -244,14 +244,18 @@ fn a_brace_escape_in_a_literal_pattern_is_refused_at_load() {
 fn a_flow_over_the_step_limit_is_refused_with_its_sentence() {
     // A flow's steps, its trigger counted, are bounded, so no search over
     // a huge one can run out of room.
-    for (n, join) in [(20_000, None), (5_000, Some("all")), (1_001, None)] {
+    for (n, written, join) in [
+        (20_000, "20,000", None),
+        (5_000, "5,000", Some("all")),
+        (1_001, "1,001", None),
+    ] {
         let e = validate_flow(&chain(n, join), "fixture", &ValidateOptions::default()).unwrap_err();
         assert_eq!(e.path, "flows[0].nodes", "{n}");
         assert_eq!(
             e.message,
             format!(
-                "fixture: flows[0].nodes holds {n} steps; Helmsmith checks a flow of at most \
-                1000 steps"
+                "fixture: flows[0].nodes: This flow has {written} steps; Helmsmith runs flows \
+                of at most 1,000 steps."
             )
         );
     }

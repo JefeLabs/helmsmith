@@ -88,8 +88,6 @@ fn a_schema_naming_a_prototype_name_is_refused_at_load() {
     // missing "constructor" is a function and a missing required
     // "toString" is present: a schema naming one is refused.
     let at = Where::top("fixture").at("flows[0].output.schema");
-    let inherited = "is a name every JavaScript object inherits (from Object.prototype), \
-                     which the enforced subset refuses";
     for name in PROTOTYPE_NAMES {
         for (nest, schema, place) in [
             (
@@ -116,12 +114,14 @@ fn a_schema_naming_a_prototype_name_is_refused_at_load() {
             let e = validate_schema_shape(&schema, &at).unwrap_err();
             let path = format!("flows[0].output.schema{place}");
             assert_eq!(e.path, path, "{name} under {nest:?}");
-            let sentence = if place.contains("required") {
-                format!("fixture: {path} = \"{name}\" {inherited}")
-            } else {
-                format!("fixture: {path} {inherited}")
-            };
-            assert_eq!(e.message, sentence, "{name} under {nest:?}");
+            assert_eq!(
+                e.message,
+                format!(
+                    "fixture: {path}: \"{name}\" is a name every JavaScript object already has, \
+                    so Helmsmith cannot check it reliably: give the field another name."
+                ),
+                "{name} under {nest:?}"
+            );
         }
     }
     // Other names, and a prototype name as a value, are taken.

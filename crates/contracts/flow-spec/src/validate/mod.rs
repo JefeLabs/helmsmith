@@ -121,9 +121,10 @@ fn flow_at(
         _ => return Err(at.key("nodes").error("must be a non-empty array")),
     };
     if nodes.len() > MAX_STEPS {
-        return Err(at.key("nodes").error(&format!(
-            "holds {} steps; Helmsmith checks a flow of at most {MAX_STEPS} steps",
-            nodes.len()
+        return Err(at.key("nodes").error_colon(&format!(
+            "This flow has {} steps; Helmsmith runs flows of at most {} steps.",
+            grouped(nodes.len()),
+            grouped(MAX_STEPS)
         )));
     }
     let facts = nodes::node_pass(nodes, at, opts)?;
@@ -172,6 +173,19 @@ fn flow_header(flow: &Value, at: &Where) -> Result<(), CatalogError> {
         return Err(at.error_colon("kind 'job-definition' requires output.kind 'job-intent'"));
     }
     Ok(())
+}
+
+/// A count with its thousands grouped by commas: `20,000`.
+fn grouped(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(d);
+    }
+    out
 }
 
 /// A field of an object; undefined (`None`) for anything else, as

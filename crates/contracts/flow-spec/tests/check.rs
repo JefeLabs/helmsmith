@@ -45,7 +45,8 @@ fn a_long_flow_is_checked_and_a_huge_one_refused() {
     let e = check_flow(&chain(20_000, None), "fixture").unwrap_err();
     assert_eq!(
         e.message,
-        "fixture: flows[0].nodes holds 20000 steps; Helmsmith checks a flow of at most 1000 steps"
+        "fixture: flows[0].nodes: This flow has 20,000 steps; Helmsmith runs flows of at most \
+        1,000 steps."
     );
 }
 
@@ -61,7 +62,8 @@ fn an_output_schema_naming_an_inherited_name_is_refused_at_load() {
     assert_eq!(e.path, "flows[0].output.schema.properties.constructor");
     assert_eq!(
         e.message,
-        "fixture: flows[0].output.schema.properties.constructor is a name every JavaScript \
-        object inherits (from Object.prototype), which the enforced subset refuses"
+        "fixture: flows[0].output.schema.properties.constructor: \"constructor\" is a name \
+        every JavaScript object already has, so Helmsmith cannot check it reliably: give the \
+        field another name."
     );
 }

@@ -67,9 +67,14 @@ const PROTOTYPE_NAMES: [&str; 12] = [
     "toLocaleString",
 ];
 
-const INHERITED: &str =
-    "is a name every JavaScript object inherits (from Object.prototype), which the enforced \
-     subset refuses";
+/// The refusal of a schema naming one of [`PROTOTYPE_NAMES`], at its
+/// place.
+fn inherited(at: &Where, name: &str) -> CatalogError {
+    at.error_colon(&format!(
+        "\"{name}\" is a name every JavaScript object already has, so Helmsmith cannot check \
+         it reliably: give the field another name."
+    ))
+}
 
 const JSON_TYPES: [&str; 7] = [
     "string", "number", "integer", "boolean", "object", "array", "null",
@@ -174,7 +179,7 @@ pub fn validate_schema_shape(value: &Value, at: &Where) -> Result<(), CatalogErr
         for (k, sub) in properties {
             let at = at.key("properties").key(k);
             if PROTOTYPE_NAMES.contains(&k.as_str()) {
-                return Err(at.error(INHERITED));
+                return Err(inherited(&at, k));
             }
             validate_schema_shape(sub, &at)?;
         }
@@ -196,10 +201,7 @@ fn validate_scalars(schema: &Map<String, Value>, at: &Where) -> Result<(), Catal
         let names = required.as_array().into_iter().flatten();
         for (i, name) in names.filter_map(Value::as_str).enumerate() {
             if PROTOTYPE_NAMES.contains(&name) {
-                return Err(at
-                    .key("required")
-                    .index(i)
-                    .error(&format!("= \"{name}\" {INHERITED}")));
+                return Err(inherited(&at.key("required").index(i), name));
             }
         }
     }
