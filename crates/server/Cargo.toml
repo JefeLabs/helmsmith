@@ -52,11 +52,9 @@ tokio-rustls.workspace = true
 rcgen.workspace = true
 hyper.workspace = true
 semver.workspace = true
-# The agent service's tests' world (`service::fixtures`), for other crates' tests.
-tempfile = { workspace = true, optional = true }
 
 [features]
-test-util = ["dep:tempfile", "helmsmith-agent-run/test-util", "helmsmith-agents-service/test-util", "helmsmith-contracts/test-util", "helmsmith-intents-service/test-util", "helmsmith-isolation-service/test-util", "helmsmith-kernel/test-util", "helmsmith-limits-service/test-util", "helmsmith-plugins-service/test-util", "helmsmith-repositories-service/test-util"]
+test-util = ["helmsmith-agent-run/test-util", "helmsmith-agents-service/test-util", "helmsmith-contracts/test-util", "helmsmith-intents-service/test-util", "helmsmith-isolation-service/test-util", "helmsmith-kernel/test-util", "helmsmith-limits-service/test-util", "helmsmith-plugins-service/test-util", "helmsmith-repositories-service/test-util"]
 
 [[test]]
 name = "api"
