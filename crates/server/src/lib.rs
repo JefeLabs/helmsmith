@@ -13,6 +13,8 @@ pub mod queue;
 pub mod record_intent;
 pub mod record_link_sources;
 pub mod service;
+#[cfg(all(test, feature = "test-util"))]
+mod service_intents_tests;
 pub mod sign_ins;
 pub mod store;
 pub mod ui_stream;

@@ -844,8 +844,7 @@ mod tests {
     use helmsmith_protocol::ids::{AgentId, RepoId};
     use helmsmith_protocol::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 
-    use super::super::fixtures::{agent, expected_copies, git, intent, repo, version};
-    use super::super::intents::IntentRows;
+    use super::super::fixtures::{agent, expected_copies, git, repo};
     use super::*;
     use crate::repositories::rows::repos::RepoRows;
 
@@ -964,37 +963,6 @@ mod tests {
             ]
         );
         assert_eq!(store.mark_stale_running_agents_dead().await.unwrap(), 0);
-    }
-
-    #[tokio::test]
-    async fn agent_intent_id_and_prompt_append_round_trip() {
-        let (store, r) = store_with_repo().await;
-        let i = intent(r.id, "one");
-        store.insert_intent(&i, &version(&i, 1)).await.unwrap();
-        let mut a = agent(r.id, "Earth");
-        a.intent_id = Some(i.id);
-        store.insert_agent(&a).await.unwrap();
-        assert_eq!(
-            store.get_agent(a.id).await.unwrap(),
-            Some(expected_copies(&a, &r, None))
-        );
-        assert_eq!(
-            store.list_agents(true).await.unwrap()[0].intent_id,
-            Some(i.id)
-        );
-        assert_eq!(store.agent_system_prompt_append(a.id).await.unwrap(), None);
-        store
-            .set_agent_system_prompt_append(a.id, "be nice")
-            .await
-            .unwrap();
-        assert_eq!(
-            store
-                .agent_system_prompt_append(a.id)
-                .await
-                .unwrap()
-                .as_deref(),
-            Some("be nice")
-        );
     }
 
     #[tokio::test]

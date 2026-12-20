@@ -111,7 +111,7 @@ pub(super) struct FromCommit {
 
 /// What an agent is reserved for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Slot {
+pub enum Slot {
     Turn,
     Closing,
     /// The agent's program is having its sign-in folder changed
@@ -250,7 +250,7 @@ impl Reserved {
 
 /// Exclusive claim on one agent, and for a turn of an agent that works in
 /// place on its folder too; both are released when it is dropped.
-pub(super) struct Reservation {
+pub struct Reservation {
     pub(super) inner: Arc<Inner>,
     pub(super) id: AgentId,
     /// The plain repository whose folder this claim holds.
@@ -594,6 +594,8 @@ mod agents;
 mod box_sets;
 mod containers;
 mod error;
+#[cfg(any(test, feature = "test-util"))]
+pub mod fixtures;
 mod key_source;
 mod parts;
 mod repos;

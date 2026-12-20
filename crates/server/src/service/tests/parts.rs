@@ -2,8 +2,7 @@
 //! with each change, and closed at every end of the turn.
 
 use helmsmith_protocol::parts::{
-    EntryMeta, EntryStatus, FoldMeta, NoticeSeverity, Part, PartKind, PlanEntry, PlanForm,
-    PlanPart, Priority, ToolCall, ToolKind, ToolStatus,
+    EntryMeta, EntryStatus, NoticeSeverity, Part, PartKind, PlanEntry, Priority, ToolStatus,
 };
 use serde_json::{json, Value};
 
@@ -12,52 +11,8 @@ use crate::events::DeltaItem;
 use crate::harness::{PartEvent, TodoChange};
 use crate::parts::bound::bound;
 use crate::parts::{close, fixtures};
+use crate::service::fixtures::parts::*;
 use crate::store::messages::{refuse_updates_of, MessageRows, NewMessage};
-
-fn part(event: PartEvent) -> HarnessEvent {
-    HarnessEvent::Part(event)
-}
-
-/// A `Bash` call of `cargo test`, of id `id`, in `status`.
-fn bash(id: &str, status: ToolStatus) -> ToolCall {
-    let mut call = fixtures::call("Bash", ToolKind::Execute);
-    call.tool_call_id = id.into();
-    call.title = "cargo test".into();
-    call.status = status;
-    call
-}
-
-fn call(id: &str, status: ToolStatus) -> HarnessEvent {
-    part(PartEvent::ToolCall(Box::new(bash(id, status))))
-}
-
-fn thought_start() -> HarnessEvent {
-    part(PartEvent::ThoughtStarted)
-}
-
-fn thought_text(text: &str) -> HarnessEvent {
-    part(PartEvent::ThoughtText { text: text.into() })
-}
-
-fn tokens(estimated: u64) -> HarnessEvent {
-    part(PartEvent::ThinkingTokens { estimated })
-}
-
-fn thought_end(duration_ms: Option<u64>) -> HarnessEvent {
-    part(PartEvent::ThoughtEnded { duration_ms })
-}
-
-fn added(task_id: &str, content: &str) -> HarnessEvent {
-    added_doing(task_id, content, None)
-}
-
-fn added_doing(task_id: &str, content: &str, active_form: Option<&str>) -> HarnessEvent {
-    part(PartEvent::Todo(TodoChange::Added {
-        task_id: task_id.into(),
-        content: content.into(),
-        active_form: active_form.map(Into::into),
-    }))
-}
 
 fn status_of(task_id: &str, status: EntryStatus) -> HarnessEvent {
     part(PartEvent::Todo(TodoChange::Status {
@@ -79,65 +34,6 @@ fn entry(task_id: &str, content: &str, status: EntryStatus) -> PlanEntry {
     }
 }
 
-fn plan(content: &str) -> HarnessEvent {
-    part(PartEvent::Plan(Box::new(PlanPart {
-        form: PlanForm::Markdown,
-        plan_id: "plan-1".into(),
-        content: content.into(),
-        path: None,
-        meta: FoldMeta { more: false },
-    })))
-}
-
-/// An artifact `/work/<name>` of `size` bytes.
-fn artifact(name: &str, size: u64) -> HarnessEvent {
-    let mut link = fixtures::link();
-    link.uri = format!("file:///work/{name}");
-    link.name = name.into();
-    link.meta.relative_path = name.into();
-    link.size = Some(size);
-    part(PartEvent::Artifact(Box::new(link)))
-}
-
-/// A turn with text, a thought, a tool call that runs and completes, a
-/// to-do entry, a plan, an artifact and text again.
-fn a_turn_of_every_part() -> Vec<HarnessEvent> {
-    vec![
-        started("s1"),
-        text("Let me look."),
-        thought_start(),
-        thought_text("Why"),
-        tokens(240),
-        thought_end(Some(6_000)),
-        call("toolu_1", ToolStatus::Pending),
-        call("toolu_1", ToolStatus::InProgress),
-        call("toolu_1", ToolStatus::Completed),
-        added("1", "Write the test"),
-        plan("# Plan\n"),
-        artifact("report.md", 12),
-        text("Done."),
-        completed("s1", None),
-    ]
-}
-
-/// A new agent of `fx`, sent `hi`: its id, and the events until its turn
-/// ends.
-async fn first_turn(fx: &Fx) -> (AgentId, Vec<EventKind>) {
-    let Ok(agent) = fx.svc.create_agent(fx.repo.id).await else {
-        panic!("the agent was not made");
-    };
-    let events = next_turn(fx, agent.id).await;
-    (agent.id, events)
-}
-
-/// `agent` sent `hi`: the events until its turn ends.
-async fn next_turn(fx: &Fx, agent: AgentId) -> Vec<EventKind> {
-    let mut rx = fx.live();
-    let sent = fx.svc.send_message(agent, "hi".into()).await;
-    assert!(sent.is_ok(), "the message was refused");
-    until_turn_ends(&mut rx, agent).await
-}
-
 fn said(lines: &[(Role, &str)]) -> Vec<(Role, String)> {
     lines
         .iter()
@@ -155,13 +51,6 @@ fn with_thought_line(mut lines: Vec<(Role, String)>) -> Vec<(Role, String)> {
         }
     }
     lines
-}
-
-async fn rows(fx: &Fx, agent: AgentId) -> Vec<ChatMessage> {
-    let Ok(rows) = fx.store.list_messages(agent, 0, 1000).await else {
-        panic!("the rows did not read");
-    };
-    rows
 }
 
 async fn rows_of(fx: &Fx, agent: AgentId, kind: PartKind) -> Vec<ChatMessage> {
@@ -348,33 +237,6 @@ async fn a_thought_with_no_text_keeps_its_count() {
         whole_parts(&fx, agent, PartKind::Thought).await,
         [json!({"text": "", "durationMs": 4000, "estimatedTokens": 240, "_meta": {"more": false}})]
     );
-}
-
-#[tokio::test]
-async fn parts_are_absent_from_polish_s_seed_and_the_intents_reads() {
-    let fx = fixture(vec![a_turn_of_every_part()]).await;
-    let (agent, _) = first_turn(&fx).await;
-    let rows = rows(&fx, agent).await;
-    let seed =
-        crate::polish::seed_from_transcript(&rows, None, None, crate::polish::MAX_SEED_BYTES)
-            .unwrap();
-    assert_eq!(
-        seed,
-        "User: hi\n\nAssistant: Let me look.\n\nAssistant: Done."
-    );
-    let read = fx
-        .store
-        .list_messages_range(
-            agent,
-            None,
-            None,
-            Some(&[Role::User, Role::Assistant]),
-            None,
-        )
-        .await
-        .unwrap();
-    let kinds: Vec<_> = read.iter().map(|m| m.kind).collect();
-    assert_eq!(kinds, [Some(PartKind::Text); 3]);
 }
 
 #[tokio::test]

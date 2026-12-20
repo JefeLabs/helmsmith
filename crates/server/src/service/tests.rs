@@ -3,20 +3,17 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
 use async_trait::async_trait;
-use chrono::{DateTime, FixedOffset};
 use futures::stream::{self, BoxStream, StreamExt};
 use helmsmith_plugin_host::Secret;
 use helmsmith_protocol::agent::{AddSourceControl, AgentCopy, AgentProgram, AgentState, Role};
 use helmsmith_protocol::event::{Event, EventKind};
-use helmsmith_protocol::feedback::FeedbackOrigin;
-use helmsmith_protocol::intent::{
-    Content, Intent, IntentKind, IntentState, IntentVersion, Phase, Seed, SeedSource, VersionAuthor,
-};
+use helmsmith_protocol::intent::IntentState;
 use helmsmith_protocol::limits::{PlanStatus, PlanWindow, RateLimitReading, TurnUsage};
 use helmsmith_protocol::palette::palette;
 use tempfile::TempDir;
 use tokio::sync::broadcast;
 
+use super::fixtures::{self, *};
 use super::*;
 use crate::events::DeltaItem;
 use crate::harness::claude::ClaudeCodeHarness;
@@ -25,189 +22,23 @@ use crate::harness::{
     HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest, STDERR_TAIL,
 };
 use crate::limits::rows::limits::{LimitRows, RunKind, RunUsageRow};
-use crate::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
+use crate::limits::WallClock;
 use crate::paths::UnitKey;
-use crate::repositories::rows::repos::{repo_folders, write_repo_unreadable, RepoRows};
+use crate::repositories::rows::repos::{write_repo_unreadable, RepoRows};
 use crate::secrets::AgentEnvSource;
 use crate::store::agents::{
     refuse_new_agents, set_setting_forgetting_sessions, write_agent_unreadable, AgentRows,
 };
 use crate::store::intents::repository_users;
-use crate::store::intents::IntentRows;
 use crate::store::messages::MessageRows;
 use crate::store::working_copies::WorkingCopyRows;
 use crate::test_log::Log;
 
 mod parts;
 
-/// A `quiet_after` long enough that no test without a delay ever goes quiet.
-const NEVER_QUIET: Duration = Duration::from_secs(60);
-const TURN_TIMEOUT: Duration = Duration::from_secs(10);
-
-struct Fx {
-    svc: AgentService,
-    store: Store,
-    bus: EventBus,
-    deltas: DeltaHub,
-    tasks: TaskScope,
-    repo_coord: RepoCoordinator,
-    harness: FakeHarness,
-    paths: Paths,
-    repo: Repo,
-    repo_dir: PathBuf,
-    tmp: TempDir,
-    /// The clock of the limits monitor connected to `svc`.
-    clock: Arc<FixedClock>,
-}
-
-impl Fx {
-    async fn messages(&self, id: AgentId) -> Vec<(Role, String)> {
-        self.store
-            .list_messages(id, 0, 1000)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|m| (m.role, m.text))
-            .collect()
-    }
-
-    async fn agent(&self, id: AgentId) -> Agent {
-        self.store.get_agent(id).await.unwrap().unwrap()
-    }
-
-    fn live(&self) -> broadcast::Receiver<Event> {
-        self.bus.subscribe(None).unwrap().live
-    }
-
-    fn deltas(&self, id: AgentId) -> crate::events::DeltaRx {
-        self.deltas.subscribe(id)
-    }
-
-    fn svc_with(
-        &self,
-        harness: Arc<dyn Harness>,
-        limits: Option<LimitsMonitor>,
-        programs: Option<ProgramService>,
-        agent_env: Option<Arc<dyn AgentEnvSource>>,
-    ) -> AgentService {
-        AgentService::new(AgentServiceConfig {
-            store: self.store.clone(),
-            bus: self.bus.clone(),
-            deltas: self.deltas.clone(),
-            harness,
-            paths: self.paths.clone(),
-            quiet_after: NEVER_QUIET,
-            tasks: self.tasks.clone(),
-            repo_coord: self.repo_coord.clone(),
-            limits,
-            programs,
-            agent_env,
-        })
-    }
-}
-
-/// The texts `drx` holds now, in order; its other items are passed over.
-fn texts(drx: &mut crate::events::DeltaRx) -> Vec<String> {
-    let mut texts = Vec::new();
-    while let Ok(delta) = drx.try_recv() {
-        if let DeltaItem::Text { text, .. } = delta.item {
-            texts.push(text);
-        }
-    }
-    texts
-}
-
-/// Runs git with a fixed identity and locale, independent of user config.
-fn git(cwd: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
-        .args([
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .current_dir(cwd)
-        .env("LC_ALL", "C")
-        .env("LANGUAGE", "C")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
+/// The world over `harness`, its agents going quiet after `quiet_after`.
 async fn fixture_with(harness: FakeHarness, quiet_after: Duration) -> Fx {
-    let tmp = TempDir::new().unwrap();
-    let repo_dir = tmp.path().join("my-repo");
-    std::fs::create_dir(&repo_dir).unwrap();
-    git(&repo_dir, &["init", "-b", "main"]);
-    git(&repo_dir, &["commit", "--allow-empty", "-m", "init"]);
-    let store = Store::open_in_memory().await.unwrap();
-    let bus = EventBus::new(1024);
-    let deltas = DeltaHub::new();
-    let tasks = TaskScope::new();
-    let paths = Paths {
-        home: tmp.path().join("home"),
-    };
-    let repo_coord = RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store));
-    let clock = Arc::new(FixedClock::new(
-        t("2026-11-28T15:04:05Z"),
-        FixedOffset::west_opt(5 * 3600).unwrap(),
-    ));
-    let limits = LimitsMonitor::new(
-        store.clone(),
-        repo_folders(&store),
-        bus.clone(),
-        paths.home.clone(),
-        Arc::new(ScriptedProbe::plenty()),
-        clock.clone(),
-        None,
-    );
-    let svc = AgentService::new(AgentServiceConfig {
-        store: store.clone(),
-        bus: bus.clone(),
-        deltas: deltas.clone(),
-        harness: Arc::new(harness.clone()),
-        paths: paths.clone(),
-        quiet_after,
-        tasks: tasks.clone(),
-        repo_coord: repo_coord.clone(),
-        limits: Some(limits),
-        programs: None,
-        agent_env: None,
-    });
-    let repo = svc
-        .add_repo(&repo_dir, AddSourceControl::Git)
-        .await
-        .unwrap();
-    Fx {
-        svc,
-        store,
-        bus,
-        deltas,
-        tasks,
-        repo_coord,
-        harness,
-        paths,
-        repo,
-        repo_dir,
-        tmp,
-        clock,
-    }
-}
-
-fn t(rfc3339: &str) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(rfc3339)
-        .unwrap()
-        .with_timezone(&Utc)
+    fixtures::fixture_with(harness, quiet_after, repository_users).await
 }
 
 async fn fixture(turns: Vec<Vec<HarnessEvent>>) -> Fx {
@@ -416,24 +247,6 @@ async fn the_grace_of_the_drain_is_five_seconds_until_a_test_shortens_it() {
     assert_eq!(fx.svc.inner.exit_grace(), Duration::from_millis(300));
 }
 
-fn started(session_id: &str) -> HarnessEvent {
-    HarnessEvent::SessionStarted {
-        session_id: session_id.into(),
-    }
-}
-
-fn text(t: &str) -> HarnessEvent {
-    HarnessEvent::AssistantText { text: t.into() }
-}
-
-fn completed(session_id: &str, result: Option<&str>) -> HarnessEvent {
-    HarnessEvent::TurnCompleted {
-        session_id: session_id.into(),
-        is_error: false,
-        result_text: result.map(Into::into),
-    }
-}
-
 fn failed(message: &str) -> HarnessEvent {
     HarnessEvent::Failed {
         message: message.into(),
@@ -454,35 +267,6 @@ fn describe(kind: &EventKind) -> String {
 
 fn describe_all(kinds: &[EventKind]) -> Vec<String> {
     kinds.iter().map(describe).collect()
-}
-
-/// Receives events until `pred` matches one; returns everything seen, in order.
-async fn recv_until(
-    rx: &mut broadcast::Receiver<Event>,
-    mut pred: impl FnMut(&EventKind) -> bool,
-) -> Vec<EventKind> {
-    tokio::time::timeout(TURN_TIMEOUT, async {
-        let mut seen = Vec::new();
-        loop {
-            let kind = rx.recv().await.expect("bus closed or lagged").kind;
-            let done = pred(&kind);
-            seen.push(kind);
-            if done {
-                return seen;
-            }
-        }
-    })
-    .await
-    .expect("expected event did not arrive in time")
-}
-
-/// Receives events until agent `id` reaches `Done` or `Dead`.
-async fn until_turn_ends(rx: &mut broadcast::Receiver<Event>, id: AgentId) -> Vec<EventKind> {
-    recv_until(rx, |k| {
-        matches!(k, EventKind::AgentUpdated(a)
-                if a.id == id && matches!(a.state, AgentState::Done | AgentState::Dead))
-    })
-    .await
 }
 
 /// Receives events until every agent of `ids` has reached `Done` or
@@ -1345,117 +1129,6 @@ async fn a_folder_inside_a_git_repository_cannot_be_turned_into_one() {
     );
 }
 
-/// An intent of `repo_id` in `state`, made by Feedback when `feedback`.
-fn intent_in(repo_id: RepoId, slug: &str, state: IntentState, feedback: bool) -> Intent {
-    let now = Utc::now();
-    Intent {
-        id: IntentId::new(),
-        repo_id,
-        more_repo_ids: Vec::new(),
-        slug: slug.into(),
-        state,
-        phase: Phase::Review,
-        seed: Seed {
-            source: SeedSource::Text,
-            text: "seed".into(),
-            kind: None,
-        },
-        content: Content {
-            title: slug.into(),
-            kind: IntentKind::Bug,
-            current_behavior: String::new(),
-            questions: vec![],
-            preconditions: vec![],
-            criteria: vec![],
-            stories: vec![],
-            depends_on: vec![],
-        },
-        agent_id: None,
-        created_at: now,
-        updated_at: now,
-        queued_at: None,
-        sent_at: None,
-        resolved_at: None,
-        last_start_error: None,
-        base_branch: feedback.then(|| format!("feedback/{slug}")),
-        origin: feedback.then(|| {
-            FeedbackOrigin {
-                folder: format!("docs/issues/{slug}"),
-                branch: format!("feedback/{slug}"),
-                commit: "0".repeat(40),
-                idea: None,
-            }
-            .into()
-        }),
-        program: None,
-    }
-}
-
-async fn insert_intent(store: &Store, intent: &Intent) {
-    let first = IntentVersion {
-        intent_id: intent.id,
-        version: 1,
-        author: VersionAuthor::Seed,
-        content: intent.content.clone(),
-        at: intent.created_at,
-    };
-    store.insert_intent(intent, &first).await.unwrap();
-}
-
-#[tokio::test]
-async fn source_control_stays_on_while_a_feedback_intent_is_unresolved() {
-    let fx = fixture(vec![]).await;
-    // An intent the user wrote does not hold it; one Feedback made does.
-    let own = intent_in(fx.repo.id, "own", IntentState::Queued, false);
-    insert_intent(&fx.store, &own).await;
-    let mut fed = intent_in(fx.repo.id, "fed", IntentState::Complete, true);
-    insert_intent(&fx.store, &fed).await;
-    assert!(matches!(
-        fx.svc.set_source_control(fx.repo.id, false).await,
-        Err(ServiceError::FeedbackIntentsOpen)
-    ));
-    assert!(!fx
-        .store
-        .get_repo(fx.repo.id)
-        .await
-        .unwrap()
-        .unwrap()
-        .is_plain());
-
-    fed.state = IntentState::Resolved;
-    fed.resolved_at = Some(Utc::now());
-    fx.store.save_intent(&fed).await.unwrap();
-    let off = fx.svc.set_source_control(fx.repo.id, false).await.unwrap();
-    assert_eq!(off.source_control, None);
-}
-
-#[tokio::test]
-async fn an_intent_from_a_record_does_not_hold_source_control_on() {
-    use helmsmith_protocol::intent::IntentOrigin;
-    use helmsmith_protocol::plugin::RecordRef;
-
-    let fx = fixture(vec![]).await;
-    // Nothing of a record is on a branch of the repository.
-    let mut from_record = intent_in(fx.repo.id, "record", IntentState::Complete, false);
-    from_record.origin = Some(IntentOrigin::Record(RecordRef {
-        plugin_id: "github".into(),
-        resource: "issue".into(),
-        id: "github.com/octo/alpha#7".into(),
-    }));
-    insert_intent(&fx.store, &from_record).await;
-
-    let off = fx.svc.set_source_control(fx.repo.id, false).await.unwrap();
-
-    assert_eq!(off.source_control, None);
-    assert!(fx
-        .store
-        .get_repo(fx.repo.id)
-        .await
-        .unwrap()
-        .unwrap()
-        .is_plain());
-}
-
 #[test]
 fn the_refusals_of_adding_and_switching_have_codes_of_their_own() {
     use StatusCode as S;
@@ -1579,140 +1252,6 @@ async fn an_agent_of_one_worktree_whose_read_back_fails_is_answered_and_announce
             base: Some("main".into()),
         }]
     );
-}
-
-/// An agent of `repo` with no set, as its creator saves it before its
-/// read-back: the fields a copy is read from (`branch`, `intent_id`) are
-/// the caller's to set.
-fn agent_with_no_set(repo: &Repo, worktree_path: PathBuf) -> Agent {
-    Agent {
-        id: AgentId::new(),
-        name: "Mercury".into(),
-        color: palette()[0],
-        repo_id: repo.id,
-        isolation: Isolation::Worktree,
-        worktree_path,
-        branch: Some("agent/mercury-1".into()),
-        harness_session_id: None,
-        state: AgentState::Idle,
-        created_at: Utc::now(),
-        closed_at: None,
-        intent_id: None,
-        program: AgentProgram::ClaudeCode,
-        delivery: None,
-        sandbox: None,
-        model: None,
-        effort: None,
-        work_session_id: None,
-        working_copies: Vec::new(),
-        has_set: false,
-    }
-}
-
-/// `agent`'s working copies as a read of its row, saved now, gives them.
-async fn copies_read_back(fx: &Fx, agent: &Agent) -> Vec<AgentCopy> {
-    if let Err(e) = fx.store.insert_agent(agent).await {
-        panic!("the agent was not saved: {e:?}");
-    }
-    fx.agent(agent.id).await.working_copies
-}
-
-/// An intent of `fx`'s repository whose base branch is `release`, saved.
-async fn intent_on_release(fx: &Fx) -> IntentId {
-    let mut intent = intent_in(fx.repo.id, "ship", IntentState::Queued, false);
-    intent.base_branch = Some("release".into());
-    insert_intent(&fx.store, &intent).await;
-    intent.id
-}
-
-#[tokio::test]
-async fn a_container_agent_answered_from_its_row_is_answered_as_a_read_gives_it() {
-    let fx = fixture(vec![]).await;
-    let release = intent_on_release(&fx).await;
-    let mut no_base = intent_in(fx.repo.id, "plain", IntentState::Queued, false);
-    no_base.base_branch = None;
-    insert_intent(&fx.store, &no_base).await;
-
-    // What the container creator answers when the read-back fails: the copy built from the
-    // repository and the intent's base the start was given.
-    for (intent_id, intent_base) in [
-        (None, None),
-        (Some(release), Some("release")),
-        (Some(no_base.id), None),
-    ] {
-        let id = AgentId::new();
-        let agent = Agent {
-            id,
-            isolation: Isolation::Container,
-            worktree_path: fx.paths.home.join("containers").join(id.to_string()),
-            intent_id,
-            ..agent_with_no_set(&fx.repo, PathBuf::new())
-        };
-
-        let answered = super::agents::copy_with_base(&fx.repo, &agent, intent_base);
-
-        assert_eq!(vec![answered], copies_read_back(&fx, &agent).await);
-    }
-}
-
-#[tokio::test]
-async fn a_sandboxed_agent_answered_from_its_row_is_answered_as_a_read_gives_it() {
-    use helmsmith_protocol::sandbox::AgentSandbox;
-    let fx = fixture(vec![]).await;
-    let release = intent_on_release(&fx).await;
-    let notes_dir = fx.tmp.path().join("notes");
-    std::fs::create_dir(&notes_dir).unwrap();
-    let notes = fx
-        .svc
-        .add_repo(&notes_dir, AddSourceControl::None)
-        .await
-        .unwrap();
-    let boxed = Some(AgentSandbox {
-        provider: SandboxKind::StrandsBox,
-        policy: None,
-    });
-    let worktree = fx.paths.repo_worktrees_dir(&fx.repo).join("mercury");
-    let on_release = CreateAgentOptions {
-        intent_id: Some(release),
-        base: Some("release".into()),
-        ..Default::default()
-    };
-
-    // What the sandbox creator answers when the read-back fails: the copy built from the
-    // repository it read and the options it was given.
-    for (repo, agent, opts) in [
-        (
-            &fx.repo,
-            Agent {
-                sandbox: boxed,
-                ..agent_with_no_set(&fx.repo, worktree.clone())
-            },
-            CreateAgentOptions::default(),
-        ),
-        (
-            &fx.repo,
-            Agent {
-                sandbox: boxed,
-                intent_id: Some(release),
-                ..agent_with_no_set(&fx.repo, worktree.clone())
-            },
-            on_release,
-        ),
-        (
-            &notes,
-            Agent {
-                sandbox: boxed,
-                isolation: Isolation::Folder,
-                branch: None,
-                ..agent_with_no_set(&notes, notes.path.clone())
-            },
-            CreateAgentOptions::default(),
-        ),
-    ] {
-        let answered = super::agents::own_copy(repo, &agent, &opts);
-
-        assert_eq!(vec![answered], copies_read_back(&fx, &agent).await);
-    }
 }
 
 /// The plan of a set of `fx`'s one repository, as a new copy named
@@ -1926,18 +1465,6 @@ async fn a_set_cut_by_the_daemon_s_stop_takes_back_what_it_made() {
     }
 }
 
-/// A second repository with source control on `main`, `other-repo`, added to `fx`.
-async fn other_repo(fx: &Fx) -> Repo {
-    let dir = fx.tmp.path().join("other-repo");
-    std::fs::create_dir(&dir).unwrap_or_else(|e| panic!("other-repo was not made: {e}"));
-    git(&dir, &["init", "-b", "main"]);
-    git(&dir, &["commit", "--allow-empty", "-m", "init"]);
-    fx.svc
-        .add_repo(&dir, AddSourceControl::Git)
-        .await
-        .unwrap_or_else(|e| panic!("other-repo was not added: {e}"))
-}
-
 /// `one_copy_plan` with `repo`'s copy, `other-repo`, after the first.
 fn two_copy_plan(fx: &Fx, unit: UnitKey, repo: &Repo) -> super::sets::SetPlan {
     let mut plan = one_copy_plan(fx, unit);
@@ -2022,56 +1549,6 @@ async fn a_set_agent_whose_read_back_fails_is_answered_with_the_copies_it_kept()
         .map(|copy| copy.name.as_str())
         .collect();
     assert_eq!(names, ["my-repo", "other-repo"]);
-}
-
-#[tokio::test]
-async fn a_live_copy_left_in_a_sandbox_is_answered_and_never_named_in_the_brief() {
-    // A closed agent of the intent left other-repo's copy in its sandbox: a live row of the
-    // unit with no folder here, of a repository the intent does not name.
-    let fx = fixture(vec![]).await;
-    let other = other_repo(&fx).await;
-    let intent = intent_in(fx.repo.id, "fix-login", IntentState::Complete, false);
-    insert_intent(&fx.store, &intent).await;
-    let earlier = Agent {
-        intent_id: Some(intent.id),
-        has_set: true,
-        ..agent_with_no_set(&fx.repo, fx.tmp.path().join("sandboxed"))
-    };
-    let left = crate::store::working_copies::NewCopy {
-        id: helmsmith_protocol::ids::WorkingCopyId::new(),
-        repo_id: other.id,
-        name: "other-repo".into(),
-        path: None,
-        branch: "intent/fix-login".into(),
-        base: "main".into(),
-        git_entry: None,
-        ord: 0,
-        from_sandbox: false,
-    };
-    fx.store
-        .insert_agent_with_copies(&earlier, None, &[left], &[])
-        .await
-        .unwrap();
-    fx.store.close_agent(earlier.id, Utc::now()).await.unwrap();
-
-    let plan = fx
-        .svc
-        .plan_intent_set(&intent, &fx.repo, None, false)
-        .await
-        .unwrap();
-
-    // Answered when the agent cannot be read back, as a read gives the unit's live copies.
-    let answered = super::sets::copies_once_saved(&plan, &[]);
-    assert!(
-        answered.iter().any(|copy| copy.name == "other-repo"),
-        "{answered:?}"
-    );
-    // Never named in the brief as a folder beside the agent's own.
-    let brief = plan.brief("intent/fix-login");
-    assert!(
-        brief.copies.iter().all(|copy| copy.name != "other-repo"),
-        "the brief names a copy with no folder here"
-    );
 }
 
 /// A Docker Sandboxes start of an intent of `fx`'s repository that names no other one,
@@ -2549,71 +2026,6 @@ async fn a_clearing_up_takes_a_free_agent_and_waits_for_a_held_one() {
     assert_eq!(fx.svc.running_agent_count(), 0);
     drop(taken);
     assert!(fx.svc.reserve(agent.id, Slot::Turn).is_ok());
-}
-
-/// Tells that a turn of agent `id` ended: the event the close of a failed
-/// start's agent waits for.
-async fn tell_a_turn_ended(fx: &Fx, id: AgentId) {
-    fx.bus.publish(EventKind::AgentUpdated(fx.agent(id).await));
-}
-
-// The close of the agent of a failed start waits for a sandbox's clearing up
-// of the agent as it waits for a turn: it neither gives up nor reports an
-// error, and it closes the agent once the clearing up is over.
-#[tokio::test]
-async fn the_close_after_a_turn_waits_for_a_sandbox_s_clearing_up() {
-    let fx = fixture(vec![]).await;
-    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
-    let held = fx.svc.reserve(agent.id, Slot::Cleaning).unwrap();
-    let waiting = tokio::spawn(crate::intents::close_after_turn(
-        fx.svc.clone(),
-        agent.id,
-        fx.live(),
-        fx.tasks.child_token(),
-    ));
-    // A turn's end is told; the close is tried and refused for the clearing up.
-    tell_a_turn_ended(&fx, agent.id).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(
-        !waiting.is_finished(),
-        "the close gave up on the clearing up"
-    );
-    assert!(fx.agent(agent.id).await.closed_at.is_none());
-    drop(held);
-    tell_a_turn_ended(&fx, agent.id).await;
-    let done = tokio::time::timeout(TURN_TIMEOUT, waiting).await;
-    assert!(done.is_ok(), "the close never came");
-    assert!(fx.agent(agent.id).await.closed_at.is_some());
-}
-
-// The close of a failed start's agent, refused for a clearing up, is left to
-// the background, which closes the agent when the clearing up is over.
-#[tokio::test]
-async fn a_failed_start_s_agent_held_by_a_clearing_up_is_closed_in_the_background() {
-    use crate::intents::{IntentService, IntentServiceConfig};
-    let fx = fixture(vec![]).await;
-    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
-    let intents = IntentService::new(IntentServiceConfig {
-        store: fx.store.clone(),
-        bus: fx.bus.clone(),
-        harness: Arc::new(fx.harness.clone()),
-        agents: fx.svc.clone(),
-        paths: fx.paths.clone(),
-        kicker: None,
-        tasks: fx.tasks.clone(),
-    });
-    let held = fx.svc.reserve(agent.id, Slot::Cleaning).unwrap();
-    intents.discard_agent(agent.id).await;
-    assert!(fx.agent(agent.id).await.closed_at.is_none());
-    drop(held);
-    let closed = tokio::time::timeout(TURN_TIMEOUT, async {
-        while fx.agent(agent.id).await.closed_at.is_none() {
-            tell_a_turn_ended(&fx, agent.id).await;
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await;
-    assert!(closed.is_ok(), "the agent was never closed");
 }
 
 #[tokio::test]
@@ -3247,11 +2659,6 @@ async fn add_plain(fx: &Fx, name: &str) -> Repo {
     let dir = fx.tmp.path().join(name);
     std::fs::create_dir_all(&dir).unwrap();
     fx.svc.add_repo(&dir, AddSourceControl::None).await.unwrap()
-}
-
-/// One turn that completes, for a harness with a delay.
-fn a_turn() -> Vec<HarnessEvent> {
-    vec![started("s1"), completed("s1", Some("ok"))]
 }
 
 #[tokio::test]
@@ -4599,53 +4006,6 @@ fn a_set_s_refusal_is_answered_and_logged_by_its_code() {
     }
 }
 
-#[test]
-fn a_program_that_cannot_run_is_logged_by_class() {
-    use crate::intents::IntentError;
-    // The sentence of a flag's file that is gone names that file.
-    let refused = ServiceError::ProgramUnavailable(
-            "Claude Code is not installed on this runtime: nothing can run at /path/to/claude-dev, which the \
-             daemon was given with --claude-bin. Install it there, then Check again in Settings, Agent defaults.".into());
-    assert_eq!(refused.logged(), "the program cannot run here");
-    assert_eq!(
-        refused.status_and_code(),
-        (StatusCode::CONFLICT, "program_unavailable")
-    );
-    assert_eq!(
-        IntentError::from(refused).logged(),
-        "the program cannot run here"
-    );
-    // An intent's own refusal is logged by its class too.
-    let start = IntentError::ProgramUnavailable(
-        "Claude Code is not installed on this runtime: nothing can run at /path/to/claude-dev."
-            .into(),
-    );
-    assert_eq!(start.logged(), "the program cannot run here");
-}
-
-#[test]
-fn a_push_credential_that_does_not_resolve_is_answered_with_its_sentence_and_logged_by_class() {
-    use crate::intents::IntentError;
-    let sentence = "the push credential could not be put together: container_git.token (its \
-                    command failed (exit status 3)). See Settings, Secrets.";
-    let refused = ServiceError::PushCredentialUnresolved(sentence.into());
-    assert_eq!(
-        refused.status_and_code(),
-        (StatusCode::CONFLICT, "agent_env_unresolved")
-    );
-    assert_eq!(refused.to_string(), sentence);
-    assert_eq!(
-        refused.logged(),
-        "the push credential could not be put together"
-    );
-    // An intent's start keeps the sentence for the person and logs the class.
-    let start = IntentError::from(refused);
-    assert_eq!(
-        start.logged(),
-        "the push credential could not be put together"
-    );
-}
-
 #[tokio::test]
 async fn an_agent_is_made_with_the_program_asked() {
     let fx = fixture(vec![]).await;
@@ -4718,86 +4078,8 @@ async fn agent_service_shutdown_cancels_and_drains_active_turn() {
 /// The quiet window: a program's open agents reserved and its start gate
 /// closed while a change of its sign-in folder is saved.
 mod quiet_window {
-    use helmsmith_protocol::intent::{CreateIntentRequest, SeedInput};
-    use tokio::sync::Notify;
-
     use super::*;
-    use crate::intents::{IntentService, IntentServiceConfig};
-
-    const CLAUDE: AgentProgram = AgentProgram::ClaudeCode;
-    const SHORT: Duration = Duration::from_millis(150);
-
-    /// A source that counts what a window must keep a turn, a start or a
-    /// polish pass from reaching.
-    #[derive(Clone, Default)]
-    struct CountingSource {
-        checked: Arc<AtomicUsize>,
-        noted: Arc<AtomicUsize>,
-    }
-
-    impl CountingSource {
-        fn counts(&self) -> (usize, usize) {
-            (
-                self.checked.load(AtomicOrdering::SeqCst),
-                self.noted.load(AtomicOrdering::SeqCst),
-            )
-        }
-    }
-
-    #[async_trait]
-    impl AgentEnvSource for CountingSource {
-        async fn container_git(&self) -> Result<Option<crate::secrets::GitCredential>, String> {
-            Ok(None)
-        }
-
-        async fn container_git_host(&self) -> Option<String> {
-            None
-        }
-
-        async fn agent_env(&self) -> Result<AgentEnv, String> {
-            Ok(AgentEnv::default())
-        }
-
-        async fn agent_env_checked(
-            &self,
-            _program: AgentProgram,
-            _skip: &crate::secrets::SkipFn<'_>,
-        ) -> Result<AgentEnv, EnvRefusal> {
-            self.checked.fetch_add(1, AtomicOrdering::SeqCst);
-            Ok(AgentEnv::default())
-        }
-
-        async fn note_turn(&self, _program: AgentProgram, _signal: TurnSignal) {
-            self.noted.fetch_add(1, AtomicOrdering::SeqCst);
-        }
-    }
-
-    /// A harness whose structured runs wait to be let go, so a polish pass
-    /// is held inside its run.
-    struct GatedPolish {
-        inner: FakeHarness,
-        reached: Arc<Notify>,
-        release: Arc<Notify>,
-    }
-
-    #[async_trait]
-    impl Harness for GatedPolish {
-        async fn run_turn(
-            &self,
-            req: TurnRequest,
-        ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError> {
-            self.inner.run_turn(req).await
-        }
-
-        async fn run_structured(
-            &self,
-            req: StructuredRequest,
-        ) -> Result<StructuredResult, HarnessError> {
-            self.reached.notify_one();
-            self.release.notified().await;
-            self.inner.run_structured(req).await
-        }
-    }
+    use crate::service::fixtures::quiet_window::*;
 
     async fn agent_of(fx: &Fx, program: AgentProgram) -> AgentId {
         let opts = CreateAgentOptions {
@@ -4812,52 +4094,6 @@ mod quiet_window {
 
     async fn session_of(fx: &Fx, id: AgentId) -> Option<String> {
         fx.agent(id).await.harness_session_id
-    }
-
-    /// Waits until agent `id` is released (its turn's reservation is
-    /// dropped, after the program's end was told).
-    async fn until_released(svc: &AgentService, id: AgentId) {
-        let released = tokio::time::timeout(TURN_TIMEOUT, async {
-            while svc.turn_in_flight(id) {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await;
-        assert!(released.is_ok(), "the agent was not released in time");
-    }
-
-    fn intents_over(fx: &Fx, svc: &AgentService, harness: Arc<dyn Harness>) -> IntentService {
-        IntentService::new(IntentServiceConfig {
-            store: fx.store.clone(),
-            bus: fx.bus.clone(),
-            harness,
-            agents: svc.clone(),
-            paths: fx.paths.clone(),
-            kicker: None,
-            tasks: fx.tasks.clone(),
-        })
-    }
-
-    /// An after-environment hook that says it was reached and waits to be
-    /// let go.
-    fn hold_at_the_hook(intents: &IntentService) -> (Arc<Notify>, Arc<Notify>) {
-        let reached = Arc::new(Notify::new());
-        let release = Arc::new(Notify::new());
-        let (said, waits) = (Arc::clone(&reached), Arc::clone(&release));
-        intents.set_after_env_hook(Some(Arc::new(move |_id| {
-            let (said, waits) = (Arc::clone(&said), Arc::clone(&waits));
-            async move {
-                said.notify_one();
-                waits.notified().await;
-            }
-            .boxed()
-        })));
-        (reached, release)
-    }
-
-    async fn arrived(reached: &Notify) {
-        let said = tokio::time::timeout(TURN_TIMEOUT, reached.notified()).await;
-        assert!(said.is_ok(), "the start did not reach its hook in time");
     }
 
     #[tokio::test]
@@ -5161,134 +4397,6 @@ mod quiet_window {
         assert!(free(&fx.svc));
         fx.svc.quiet_program(CLAUDE).await.unwrap();
     }
-
-    #[tokio::test]
-    async fn quiet_program_refuses_while_a_start_is_held_at_the_hook_and_succeeds_once_it_is_released(
-    ) {
-        let fx = fixture(vec![a_turn()]).await;
-        let intents = intents_over(&fx, &fx.svc, Arc::new(fx.harness.clone()));
-        let (reached, release) = hold_at_the_hook(&intents);
-        let intent = intent_in(fx.repo.id, "held", IntentState::Complete, false);
-        insert_intent(&fx.store, &intent).await;
-        let sending = {
-            let (intents, id) = (intents.clone(), intent.id);
-            tokio::spawn(async move { intents.send(id).await })
-        };
-        arrived(&reached).await;
-
-        // The start holds the gate: the window refuses and takes nothing.
-        let refused = fx.svc.quiet_program(CLAUDE).await.err();
-        assert!(
-            matches!(refused, Some(ServiceError::TurnInProgress)),
-            "{refused:?}"
-        );
-        assert!(fx.svc.inner.reserved().agents.is_empty(), "none taken");
-
-        release.notify_one();
-        let sent = tokio::time::timeout(TURN_TIMEOUT, sending)
-            .await
-            .expect("the start did not end after its hook was released")
-            .unwrap()
-            .unwrap();
-        let agent = sent.agent_id.expect("the start made its agent");
-        until_released(&fx.svc, agent).await;
-        // The start ended and so did its turn: now the window is given.
-        fx.svc.quiet_program(CLAUDE).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn an_intent_start_waits_at_a_closed_gate_and_runs_after_the_window() {
-        let fx = fixture(vec![a_turn()]).await;
-        let intents = intents_over(&fx, &fx.svc, Arc::new(fx.harness.clone()));
-        let (reached, release) = hold_at_the_hook(&intents);
-        let intent = intent_in(fx.repo.id, "waits", IntentState::Complete, false);
-        insert_intent(&fx.store, &intent).await;
-        let quiet = fx.svc.quiet_program(CLAUDE).await.unwrap();
-        let sending = {
-            let (intents, id) = (intents.clone(), intent.id);
-            tokio::spawn(async move { intents.send(id).await })
-        };
-
-        assert!(
-            tokio::time::timeout(SHORT, reached.notified())
-                .await
-                .is_err(),
-            "the start did not get past the gate"
-        );
-        assert!(fx.svc.inner.reserved().agents.is_empty());
-        assert!(fx.store.list_agents(false).await.unwrap().is_empty());
-
-        drop(quiet);
-        arrived(&reached).await;
-        release.notify_one();
-        let sent = tokio::time::timeout(TURN_TIMEOUT, sending)
-            .await
-            .expect("the start did not end after the window was given back")
-            .unwrap()
-            .unwrap();
-        assert_eq!(sent.state, IntentState::Sent);
-        until_released(&fx.svc, sent.agent_id.unwrap()).await;
-    }
-
-    #[tokio::test]
-    async fn a_polish_pass_holds_the_gate_from_before_its_environment_until_its_run_ends() {
-        let fx = fixture(vec![]).await;
-        let source = CountingSource::default();
-        let svc = fx.svc_with(
-            Arc::new(fx.harness.clone()),
-            fx.svc.limits(),
-            None,
-            Some(Arc::new(source.clone())),
-        );
-        let (reached, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-        fx.harness
-            .script_structured(vec![Err(HarnessError::Failed("not a polish".into()))]);
-        let gated = GatedPolish {
-            inner: fx.harness.clone(),
-            reached: Arc::clone(&reached),
-            release: Arc::clone(&release),
-        };
-        let intents = intents_over(&fx, &svc, Arc::new(gated));
-
-        // A pass that begins in the window waits, and reads no environment.
-        let quiet = svc.quiet_program(CLAUDE).await.unwrap();
-        let request = CreateIntentRequest {
-            repo_id: Some(fx.repo.id),
-            kind: None,
-            seed: SeedInput::Text("fix the thing".into()),
-            more_repo_ids: Vec::new(),
-        };
-        intents.create(request).await.unwrap();
-        assert!(
-            tokio::time::timeout(SHORT, reached.notified())
-                .await
-                .is_err(),
-            "the pass did not get past the gate"
-        );
-        assert_eq!(source.counts(), (0, 0));
-
-        // Once the window is given it runs, and while its run is on, no
-        // window is.
-        drop(quiet);
-        arrived(&reached).await;
-        assert_eq!(source.counts().0, 1);
-        let refused = svc.quiet_program(CLAUDE).await.err();
-        assert!(
-            matches!(refused, Some(ServiceError::TurnInProgress)),
-            "{refused:?}"
-        );
-        release.notify_one();
-        tokio::time::timeout(TURN_TIMEOUT, async {
-            loop {
-                match svc.quiet_program(CLAUDE).await {
-                    Ok(_window) => break,
-                    Err(_) => tokio::time::sleep(Duration::from_millis(5)).await,
-                }
-            }
-        })
-        .await
-        .expect("the pass ended and gave the gate back");
-    }
 }
 
 mod turn_modes {
@@ -5300,27 +4408,13 @@ mod turn_modes {
 
     use super::*;
     use crate::harness::{KeySource, Refusal, SignInReading};
-    use crate::intents::{IntentService, IntentServiceConfig};
-
-    fn reply(words: &str) -> Vec<HarnessEvent> {
-        vec![started("s1"), text(words), completed("s1", None)]
-    }
+    use crate::service::fixtures::turn_modes::*;
 
     /// A turn whose init line said where its key came from.
     fn signed(source: KeySource, words: &str) -> Vec<HarnessEvent> {
         let mut turn = vec![HarnessEvent::SignIn(SignInReading::KeySource(source))];
         turn.extend(reply(words));
         turn
-    }
-
-    async fn stored_modes(fx: &Fx, id: AgentId) -> Vec<(Role, Option<TurnMode>)> {
-        fx.store
-            .list_messages(id, 0, 1000)
-            .await
-            .unwrap_or_else(|e| panic!("no messages: {e}"))
-            .into_iter()
-            .map(|m| (m.role, m.mode))
-            .collect()
     }
 
     async fn say(fx: &Fx, id: AgentId, words: &str, mode: TurnMode) {
@@ -5368,32 +4462,6 @@ mod turn_modes {
                 (Role::User, Some(TurnMode::Agent)),
                 (Role::Assistant, None),
             ]
-        );
-    }
-
-    #[tokio::test]
-    async fn an_intent_s_turns_stay_agent() {
-        let fx = fixture(vec![reply("started")]).await;
-        let intents = IntentService::new(IntentServiceConfig {
-            store: fx.store.clone(),
-            bus: fx.bus.clone(),
-            harness: Arc::new(fx.harness.clone()),
-            agents: fx.svc.clone(),
-            paths: fx.paths.clone(),
-            kicker: None,
-            tasks: fx.tasks.clone(),
-        });
-        let intent = intent_in(fx.repo.id, "stays-agent", IntentState::Complete, false);
-        insert_intent(&fx.store, &intent).await;
-        let mut rx = fx.live();
-        let sent = intents.send(intent.id).await.unwrap();
-        let agent = sent.agent_id.expect("the start made its agent");
-        until_turn_ends(&mut rx, agent).await;
-        assert_eq!(fx.harness.requests()[0].mode, TurnMode::Agent);
-        assert_eq!(
-            stored_modes(&fx, agent).await[0],
-            (Role::User, Some(TurnMode::Agent)),
-            "the brief is the person's message, kept as Agent"
         );
     }
 

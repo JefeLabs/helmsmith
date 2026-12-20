@@ -36,7 +36,7 @@ use crate::working_copies::{
 const UNREADABLE_SET_REPOSITORY: &str = "a repository of this set cannot be read";
 
 /// Where a copy of the set is, or will be.
-pub(crate) enum CopyPlace {
+pub enum CopyPlace {
     /// A copy made by this creation, at the place no row of the unit holds.
     New(Cut),
     /// The unit's live copy, its folder there: kept as it is, nothing made.
@@ -62,7 +62,7 @@ impl CopyPlace {
 
 /// How a copy this creation makes gets its branch.
 #[derive(Clone, Copy)]
-pub(crate) enum Cut {
+pub enum Cut {
     /// The unit's branch is made here, from the member's `start`.
     FromStart,
     /// The unit's branch is already in the repository, and checked out as it
@@ -80,7 +80,7 @@ struct CopyHow {
 }
 
 /// One repository of a set, decided and checked.
-pub(crate) struct Planned {
+pub struct Planned {
     pub repo: Repo,
     /// Its copy's folder name in the unit's `worktree/` folder.
     pub name: String,
@@ -99,7 +99,7 @@ pub(crate) struct Planned {
 
 /// A set decided and checked before anything is made: its members in the
 /// set's order, the primary first.
-pub(crate) struct SetPlan {
+pub struct SetPlan {
     /// The unit the set is made in; `None`: a new session.
     pub unit: Option<UnitKey>,
     /// The unit's branch; `None`: the agent's own ([`agent_branch`]).
@@ -1689,7 +1689,7 @@ fn stopped(agent_id: AgentId) -> ServiceError {
 /// copies it made or adopted), in the unit's order as a read gives them:
 /// those rows, each copy it kept as it is, and the copies outside its set.
 /// What the agent is answered with when it cannot be read back.
-pub(super) fn copies_once_saved(plan: &SetPlan, rows: &[NewCopy]) -> Vec<AgentCopy> {
+pub fn copies_once_saved(plan: &SetPlan, rows: &[NewCopy]) -> Vec<AgentCopy> {
     let entry = |repo_id: RepoId, name: &str, branch: &str, base: &str| AgentCopy {
         repo_id,
         name: name.to_owned(),

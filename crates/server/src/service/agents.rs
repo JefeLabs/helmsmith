@@ -824,12 +824,12 @@ fn agent_place(
 /// are counted against (its intent's base, from `opts`, else the
 /// repository's default branch; none for a plain repository). What a
 /// creator answers when the read-back of the agent it saved fails.
-pub(super) fn own_copy(repo: &Repo, agent: &Agent, opts: &CreateAgentOptions) -> AgentCopy {
+pub fn own_copy(repo: &Repo, agent: &Agent, opts: &CreateAgentOptions) -> AgentCopy {
     copy_with_base(repo, agent, opts.intent_id.and(opts.base.as_deref()))
 }
 
 /// [`own_copy`] with the intent's base given.
-pub(super) fn copy_with_base(repo: &Repo, agent: &Agent, intent_base: Option<&str>) -> AgentCopy {
+pub fn copy_with_base(repo: &Repo, agent: &Agent, intent_base: Option<&str>) -> AgentCopy {
     AgentCopy {
         repo_id: repo.id,
         name: repo_folder_name(&repo.path),
