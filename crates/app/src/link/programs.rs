@@ -153,7 +153,7 @@ async fn installed(
 
 /// Marks the status known, so the limits ticks stop rereading it, sends it
 /// as `Action::ProgramsLoaded` and answers it.
-pub(super) async fn sent_answer(
+pub async fn sent_answer(
     tx: &mpsc::Sender<Action>,
     known: &AtomicBool,
     status: ProgramsStatus,
