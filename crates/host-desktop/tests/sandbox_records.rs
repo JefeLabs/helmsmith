@@ -2667,3 +2667,34 @@ fn close_has_the_focus_and_escape_closes_the_sheet(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(label_of(cx, window, RECORD_SHEET_TITLE_ID), None);
 }
+
+/// A record read that failed is made again when the selection changes, a
+/// change of the shell's tabs alone: the bar follows the tabs.
+#[gpui_kit::test]
+fn a_failed_record_read_is_retried_when_the_selection_changes(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let venus = in_sandbox("Venus", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Err(FakeIntents::api_error(
+        500,
+        "internal",
+        "no records here",
+    )));
+    let (_window, state) = open_bar(
+        cx,
+        with_sandboxes(vec![mercury.clone(), venus.clone()], vec![], &fake),
+    );
+    open_tab(cx, &state, mercury.id);
+    assert_eq!(fake.calls.borrow().len(), 1, "the record was asked for");
+
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::SelectAgent(venus.id), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        fake.calls.borrow().len(),
+        2,
+        "the failed read was made again"
+    );
+}
