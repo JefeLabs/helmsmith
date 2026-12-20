@@ -501,12 +501,23 @@ mod saved_tests {
         first_shown, fitted, fitting_sizes, prune_saved_in, saved_tabs, SavedNode, TabKind,
         TabKindInfo,
     };
-    use crate::views::chat_panel::{chat_agent_in, ChatPanel};
+    /// A stand-in tab kind, saved as the chats' tabs are: a panel named
+    /// "Chat" whose info names its agent. The tab layout knows no feature,
+    /// so its tests bring their own kind.
+    const CHAT_NAME: &str = "Chat";
+
+    /// The agent a stand-in tab's saved info names.
+    fn chat_agent_in(info: &PanelInfo) -> Option<AgentId> {
+        let PanelInfo::Panel(info) = info else {
+            return None;
+        };
+        info.get("agent")?.as_str()?.parse().ok()
+    }
 
     /// The saved tree pruned as the app prunes it, its tabs the chats'.
     fn prune_saved(state: &PanelState, present: &dyn Fn(AgentId) -> bool) -> Option<SavedNode> {
         let chat = TabKindInfo {
-            name: ChatPanel::NAME,
+            name: CHAT_NAME,
             agent_in: chat_agent_in,
         };
         prune_saved_in(&chat, state, present)
@@ -520,7 +531,7 @@ mod saved_tests {
 
     /// A chat tab as the chat panel saves it.
     fn chat(agent: AgentId) -> PanelState {
-        leaf(ChatPanel::NAME, json!({ "agent": agent.to_string() }))
+        leaf(CHAT_NAME, json!({ "agent": agent.to_string() }))
     }
 
     /// A saved group of `children`, showing tab `active`.
