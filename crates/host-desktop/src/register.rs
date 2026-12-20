@@ -37,13 +37,13 @@ use helmsmith_app::desktop_model::times::LocalZone;
 use helmsmith_app::feedback::state::{Feedback, FeedbackEvent, FeedbackOptions};
 use helmsmith_app::limits_vm::{runtime_info, RuntimeInfoVm};
 use helmsmith_app::link::intents::agent_defaults_writer;
-use helmsmith_app::link::{ConnectReads, Known};
+use helmsmith_app::link::{ConnectReads, Known, SignInCommandsOf};
 use helmsmith_app::notifier::Notifier;
 use helmsmith_app::plugins_elements::{rail_tool, rail_tools, tool_place};
 use helmsmith_app::registry::{
-    given_lines, BottomView, CenterTabs, DockPane, FeatureId, MakeOverlay, Overlay, OwnButton,
-    PluginTools, RailBadge, RailEntry, Read, Registry, RuntimeInfoPart, SectionView, SettingsEntry,
-    ShellHandle, ShellParts, ShellRequest, TabKindInfo, TabPane, ToolPane,
+    given_lines, BottomView, Call, CenterTabs, DockPane, FeatureId, MakeOverlay, Overlay,
+    OwnButton, PluginTools, RailBadge, RailEntry, Read, Registry, RuntimeInfoPart, SectionView,
+    SettingsEntry, ShellHandle, ShellParts, ShellRequest, TabKindInfo, TabPane, ToolPane,
 };
 use helmsmith_app::shell::{
     Shell, AGENTS_PANE, ALERTS_PANE, ALERTS_WATCH, CHANGES_PANE, HOSTS_WATCH, OPERATIONS_WATCH,
@@ -711,11 +711,18 @@ fn agent_defaults_entry(
         coordinator.clone(),
         settings.operations_watch.clone(),
     );
+    let connection = services.connection.clone();
     let programs_reads = ProgramsReads {
         programs: reads.programs.clone(),
         defaults: reads.defaults.clone(),
         limits: reads.limits.clone(),
         sign_ins: reads.sign_ins.clone(),
+        try_again: Call::new(move |program, cx| {
+            connection
+                .read(cx)
+                .sign_in_commands()
+                .map(|commands| commands.try_again(program))
+        }),
     };
     let defaults_reads = DefaultsReads {
         programs: reads.programs.clone(),

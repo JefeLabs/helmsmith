@@ -23,6 +23,7 @@ use helmsmith_protocol::plugin::RecordRef;
 use helmsmith_theme::native::NativeTheme;
 
 use crate::desktop_model::rail::AlertMark;
+use crate::link::LinkError;
 use crate::model::Action;
 use crate::notifier::Notifier;
 use crate::shell_state::{Given, ShellServices};
@@ -745,6 +746,44 @@ impl<T: ?Sized + 'static> Read<T> {
         cx.observe_in(&self.changes, window, move |view, _, window, cx| {
             on_change(view, window, cx)
         })
+    }
+}
+
+/// Another feature's command, as a view that sends it is given it: what
+/// [`Call::send`] answers is the command's answer, made at the send from the
+/// commands the shell holds then, or `None` while it holds none (no link,
+/// no commands given), so a view sends it as it would its own feature's.
+pub struct Call<A, T> {
+    send: Rc<CallSend<A, T>>,
+}
+
+/// Makes one call's answer, or none.
+type CallSend<A, T> = dyn Fn(A, &App) -> Option<CallAnswer<T>>;
+
+/// The answer to a [`Call`].
+pub type CallAnswer<T> = futures::future::LocalBoxFuture<'static, Result<T, LinkError>>;
+
+impl<A, T> Clone for Call<A, T> {
+    fn clone(&self) -> Self {
+        Self {
+            send: Rc::clone(&self.send),
+        }
+    }
+}
+
+impl<A, T> Call<A, T> {
+    /// The call `send` makes: from what it is sent with and the app, the
+    /// command's answer, or `None` while there is no command to send.
+    pub fn new(send: impl Fn(A, &App) -> Option<CallAnswer<T>> + 'static) -> Self {
+        Self {
+            send: Rc::new(send),
+        }
+    }
+
+    /// Sends the command with `with`: its answer, or `None` while there is
+    /// no command to send.
+    pub fn send(&self, with: A, cx: &App) -> Option<CallAnswer<T>> {
+        (self.send)(with, cx)
     }
 }
 

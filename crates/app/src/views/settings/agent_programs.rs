@@ -78,7 +78,7 @@ use crate::programs_vm::{
     INSTALLING_LABEL, INSTALL_CONFIRM_LABEL, INSTALL_LABEL, MODEL_CAPTION, PROGRAM_CAPTION,
     PROGRAM_HELP, TRY_AGAIN_LABEL,
 };
-use crate::registry::Read;
+use crate::registry::{Call, Read};
 use crate::shell_state::{ConnectionEvent, ConnectionState, ShellServices};
 use crate::view_models::NOT_CONNECTED_TEXT;
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
@@ -398,13 +398,15 @@ impl std::fmt::Debug for ProgramsLine {
 }
 
 /// What the Agent programs group reads of the runtime's state: its programs
-/// status, its agent defaults, its limits status and its sign-ins.
+/// status, its agent defaults, its limits status and its sign-ins; and the
+/// sign-ins' command it sends, a held program's Try again.
 #[derive(Clone)]
 pub struct ProgramsReads {
     pub programs: Read<ProgramsStatus>,
     pub defaults: Read<AgentDefaults>,
     pub limits: Read<LimitsStatus>,
     pub sign_ins: Read<SignInsOverview>,
+    pub try_again: Call<AgentProgram, ProgramsStatus>,
 }
 
 /// The Program menu and the Agent programs group.

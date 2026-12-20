@@ -13,7 +13,7 @@ use std::rc::Rc;
 use common::ui::open_shell;
 use gpui_kit::{AppContext as _, Entity, Subscription, TestAppContext};
 use helmsmith_app::model::ShellModel;
-use helmsmith_app::registry::Read;
+use helmsmith_app::registry::{Call, Read};
 use helmsmith_app::shell_state::ShellServices;
 use helmsmith_app::views::settings::{
     AgentProgramsGroup, DefaultsCoordinator, ProgramsReads, RepositoriesReads, RepositoriesSection,
@@ -61,6 +61,8 @@ fn the_group_is_told_when_only_the_limits_it_draws_change(cx: &mut TestAppContex
             defaults: Read::new(&services.agents(), |agents| agents.agent_defaults(), cx),
             limits: Read::new(&limits, |own| own.0.as_ref(), cx),
             sign_ins: Read::new(&services.sign_ins(), |sign_ins| sign_ins.sign_ins(), cx),
+            // Here only what the group is told counts: its Try again sends nothing.
+            try_again: Call::new(|_, _| None),
         };
         let defaults = reads.defaults.clone();
         let connection = services.connection.clone();
