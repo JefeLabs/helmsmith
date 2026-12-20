@@ -16,10 +16,15 @@
 //!   is true here and false in flow-spec, and `exists($.x.toString)` is
 //!   false here and true in flow-spec. (An output schema naming such a
 //!   name is refused at load instead: see [`crate::schema`].)
-//! - **`.` in a regular expression** matches one character, where
-//!   JavaScript without the `u` flag matches one UTF-16 unit. They differ
-//!   only on a character beyond the Basic Multilingual Plane, such as an
-//!   emoji.
+//! - **Regular expressions read characters, not UTF-16 units.** Every
+//!   one-character atom (`.`, a class such as `[^a]`, `\S`, `\W`, `\D`)
+//!   matches one character, where JavaScript without the `u` flag
+//!   matches one UTF-16 unit. So `^.$`, `^[^a]$` and `^\S$` match one
+//!   emoji here and not in JavaScript, `^..$` the reverse, and `^.{3}$`
+//!   differs on `ab` and an emoji. A surrogate escape (`\ud83d`) matches
+//!   only as part of a pair. They differ only on a character beyond the
+//!   Basic Multilingual Plane, such as an emoji. (A `\u{…}` escape, read
+//!   differently again, is refused: see [`crate::js`].)
 //! - **The `js` message.** A `js` expression is refused with
 //!   `evalExpression`'s sentence ([`JsNotRun`]) wherever it is met, where
 //!   `resolveExpressionValue` throws the shorter `"js" expression kind is

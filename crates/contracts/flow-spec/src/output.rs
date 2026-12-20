@@ -1,13 +1,17 @@
 //! A flow's terminal output, read by its output contract: the
 //! `agent-text` and `structured` half of flow-spec's `parseFlowOutput`.
 //!
-//! Two differences from flow-spec:
+//! Three differences from flow-spec:
 //! - **The other output kinds** (`job-intent`, `job-intents`,
 //!   `flow-spec`) make new work, which Helmsmith does not run: they are
 //!   answered with that sentence, where flow-spec parses them. Such a flow
 //!   is refused before it starts, so this is only a guard.
 //! - **A parse error** quotes serde_json's text where flow-spec quotes
 //!   `JSON.parse`'s.
+//! - **Some JSON `JSON.parse` takes is refused**, each a parse error,
+//!   so stricter: a number beyond an `f64`'s range (`1e400`, which
+//!   JavaScript reads as Infinity), nesting deeper than 128 arrays or
+//!   objects, and a lone surrogate escape in a string (`"\ud800"`).
 
 use serde_json::Value;
 
