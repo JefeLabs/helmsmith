@@ -659,7 +659,7 @@ fn chat_view_code(file: &str) -> String {
 /// lines left out.
 fn view_code(file: &str) -> String {
     let path = helmsmith_test_support::repo_root()
-        .join("crates/app/src/views")
+        .join("crates/features/agents/desktop/src/views")
         .join(file);
     let text =
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
@@ -779,7 +779,8 @@ const CHAT_TEXT_LABELS: [(&str, &str); 3] = [
 /// source, as a label's colour cannot be read headless).
 #[test]
 fn every_label_in_the_chat_is_given_its_region_s_colour() {
-    let chat = helmsmith_test_support::repo_root().join("crates/app/src/views/chat");
+    let chat =
+        helmsmith_test_support::repo_root().join("crates/features/agents/desktop/src/views/chat");
     let mut bare = Vec::new();
     for path in rust_files(&chat) {
         let Ok(file) = path.strip_prefix(&chat) else {

@@ -3993,6 +3993,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
+name = "helmsmith-agents-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-agents-desktop",
+ "helmsmith-agents-model",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-isolation-desktop",
+ "helmsmith-isolation-model",
+ "helmsmith-limits-desktop",
+ "helmsmith-limits-model",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-programs-desktop",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "helmsmith-repositories-desktop",
+ "helmsmith-repositories-model",
+ "helmsmith-sign-ins-model",
+ "helmsmith-theme",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "helmsmith-agents-model"
 version = "0.1.0"
 dependencies = [
@@ -4011,6 +4040,7 @@ dependencies = [
  "chrono",
  "futures",
  "gpui-kit",
+ "helmsmith-agents-desktop",
  "helmsmith-agents-model",
  "helmsmith-app",
  "helmsmith-capture",

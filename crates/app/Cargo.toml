@@ -18,6 +18,7 @@ helmsmith-protocol.workspace = true
 chrono.workspace = true
 futures.workspace = true
 helmsmith-agents-model.workspace = true
+helmsmith-agents-desktop.workspace = true
 helmsmith-client.workspace = true
 # The shell, which this crate's features fill.
 helmsmith-desktop.workspace = true
@@ -69,6 +70,7 @@ test-support = [
     "helmsmith-limits-desktop/test-support",
     "helmsmith-secrets-desktop/test-support",
     "helmsmith-sign-ins-desktop/test-support",
+    "helmsmith-agents-desktop/test-support",
 ]
 
 [dev-dependencies]

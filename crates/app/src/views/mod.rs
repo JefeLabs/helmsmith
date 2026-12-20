@@ -3,13 +3,10 @@
 //! theme (`cx.theme()`) and, for regions, tokens and agent accents, from
 //! [`crate::theme_adapter`]; nothing here writes a literal color.
 
-pub mod agent_bar;
-pub mod agent_tools;
-pub mod agents;
+pub use helmsmith_agents_desktop::views::{agent_bar, agent_tools, agents};
 pub use helmsmith_monitors_desktop::views::{alerts, alerts_watch};
 pub mod call_sheet;
-pub mod chat;
-pub mod chat_panel;
+pub use helmsmith_agents_desktop::views::{chat, chat_panel};
 pub mod feedback;
 pub use helmsmith_repositories_desktop::views::hosts_watch;
 pub mod intents;

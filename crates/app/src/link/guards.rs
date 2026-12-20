@@ -7,9 +7,18 @@
 #[test]
 fn the_features_commands_use_only_the_link_s_runner() {
     let files: [(&str, &str); 14] = [
-        ("agent_tools", include_str!("agent_tools.rs")),
-        ("agents", include_str!("agents.rs")),
-        ("chat", include_str!("chat.rs")),
+        (
+            "agent_tools",
+            include_str!("../../../features/agents/desktop/src/link/agent_tools.rs"),
+        ),
+        (
+            "agents",
+            include_str!("../../../features/agents/desktop/src/link/agents.rs"),
+        ),
+        (
+            "chat",
+            include_str!("../../../features/agents/desktop/src/link/chat.rs"),
+        ),
         ("feedback", include_str!("feedback.rs")),
         (
             "hosts",

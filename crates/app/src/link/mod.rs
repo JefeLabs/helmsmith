@@ -3,9 +3,7 @@
 
 pub use helmsmith_desktop::link::*;
 
-pub mod agent_tools;
-pub mod agents;
-pub mod chat;
+pub use helmsmith_agents_desktop::link::{agent_tools, agents, chat};
 pub mod feedback;
 pub use helmsmith_repositories_desktop::link::hosts;
 pub mod intents;

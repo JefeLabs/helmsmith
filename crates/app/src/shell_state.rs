@@ -3,8 +3,7 @@
 
 pub use helmsmith_desktop::shell_state::*;
 
-pub mod agents;
-pub mod chats;
+pub use helmsmith_agents_desktop::shell_state::{agents, chats};
 pub use helmsmith_repositories_desktop::shell_state::hosts;
 pub mod intents;
 pub use helmsmith_monitors_desktop::shell_state::monitors;
