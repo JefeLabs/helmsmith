@@ -3,11 +3,11 @@
 //! number and a value print in a message, and `new RegExp(pattern)`.
 //!
 //! Two differences from JavaScript, each in wording only:
-//! - **Numbers in messages.** A whole number under 1e21 prints as
-//!   JavaScript prints it. Other numbers print as Rust prints them, so
-//!   the exponent forms differ (`1e21` and above, `1e-7` and below):
-//!   JavaScript writes `1e+21` where this writes every digit. A value is
-//!   never changed, only how a message words it.
+//! - **Numbers in messages.** A number prints as JavaScript prints it
+//!   (`1152921504606847000` for 2^60, never its exact digits), except
+//!   the exponent forms (`1e21` and above, `1e-7` and below): JavaScript
+//!   writes `1e+21` where this writes every digit. A value is never
+//!   changed, only how a message words it.
 //! - **Regular expressions** are compiled by `regress`, an ECMAScript
 //!   engine, with no flags, as `new RegExp(p)` compiles them. JavaScript
 //!   without the `u` flag also takes the legacy (Annex B) forms `]`, `{`,
@@ -293,8 +293,8 @@ pub fn same_value_zero(a: &Raw, b: &Raw) -> bool {
     }
 }
 
-/// A number as a message prints it. A whole number under 1e21 prints as
-/// JavaScript prints it; others as Rust does (see the module's notes).
+/// A number as a message prints it: as JavaScript prints it, except the
+/// exponent forms (see the module's notes).
 pub fn number_to_string(n: f64) -> String {
     if n.is_nan() {
         return "NaN".to_owned();
@@ -305,9 +305,8 @@ pub fn number_to_string(n: f64) -> String {
     if n == 0.0 {
         return "0".to_owned();
     }
-    if n.fract() == 0.0 && n.abs() < 1e21 {
-        return format!("{n:.0}");
-    }
+    // The shortest digits that read back, padded with zeros: what
+    // JavaScript prints for every number it writes without an exponent.
     format!("{n}")
 }
 
@@ -498,6 +497,11 @@ mod tests {
             (-2.5, "-2.5"),
             (-0.0, "0"),
             (1e20, "100000000000000000000"),
+            // JavaScript prints the shortest digits that read back, then
+            // zeros, never the exact value.
+            (1_152_921_504_606_846_976.0, "1152921504606847000"),
+            (123_456_789_012_345_680_000.0, "123456789012345680000"),
+            (-2.0, "-2"),
             (f64::NAN, "NaN"),
             (f64::NEG_INFINITY, "-Infinity"),
         ] {
