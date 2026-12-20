@@ -51,7 +51,7 @@ use helmsmith_app::shell::{
 };
 use helmsmith_app::shell_state::agents::{
     action_taker as agents_actions, center_watch as agents_center_watch,
-    event_subscriber as agents_events, shell_watch as agents_shell_watch,
+    event_subscriber as agents_events, shell_watch as agents_shell_watch, AgentViewReads,
 };
 use helmsmith_app::shell_state::hosts::{
     action_taker as hosts_actions, batch_hook as hosts_batch, HostsOf,
@@ -70,7 +70,7 @@ use helmsmith_app::shell_state::plugins::{
 };
 use helmsmith_app::shell_state::secrets::{action_taker as secrets_actions, SecretsOf};
 use helmsmith_app::shell_state::sign_ins::action_taker as sign_ins_actions;
-use helmsmith_app::shell_state::{Given, ShellServices, StateParts};
+use helmsmith_app::shell_state::{Given, IntentsState, ShellServices, StateParts};
 use helmsmith_app::tools_vm::{placement, Placement};
 use helmsmith_app::view_models::SettingsSection;
 use helmsmith_app::views::action_runs_watch::ActionRunsWatch;
@@ -222,10 +222,12 @@ pub fn register_center(registry: &mut Registry, services: &ShellServices) {
 
 /// Makes each feature's state of a shell's state, in today's order: the
 /// agents', the intents', the plugins', the secrets', the sign-ins', the
-/// hosts', then the chats', which follow the agents.
+/// hosts', then the chats', which follow the agents. What the agents' views
+/// read of the intents' state is provided once that state is.
 pub fn states(parts: &StateParts<'_>, cx: &mut App) {
     helmsmith_app::shell_state::agents::provide(parts, cx);
     helmsmith_app::shell_state::intents::provide(parts, cx);
+    provide_agent_view_reads(parts, cx);
     helmsmith_app::shell_state::plugins::provide(parts, cx);
     helmsmith_app::shell_state::monitors::host(parts, cx);
     helmsmith_app::shell_state::operations::host(parts, cx);
@@ -233,6 +235,26 @@ pub fn states(parts: &StateParts<'_>, cx: &mut App) {
     helmsmith_app::shell_state::sign_ins::provide(parts, cx);
     helmsmith_app::shell_state::hosts::provide(parts, cx);
     helmsmith_app::shell_state::chats::provide(parts, cx);
+}
+
+/// What the agents' views (the bar, the agent's tools and the chat) read of
+/// the intents' state: the intents, whether they are loaded, and the
+/// runtime's programs status and limits status.
+fn provide_agent_view_reads(parts: &StateParts<'_>, cx: &mut App) {
+    let Some(intents) = parts.parts().expect::<Entity<IntentsState>>() else {
+        return;
+    };
+    let loaded = intents.downgrade();
+    parts.parts().provide(AgentViewReads {
+        intents: Read::new(&intents, |intents| Some(intents.intent_list()), cx),
+        intents_loaded: Rc::new(move |cx| {
+            loaded
+                .upgrade()
+                .is_some_and(|intents| intents.read(cx).intents_loaded())
+        }),
+        programs: Read::new(&intents, |intents| intents.programs(), cx),
+        limits: Read::new(&intents, |intents| intents.limits(), cx),
+    });
 }
 
 /// Registers the route of each feature's actions, each feature's

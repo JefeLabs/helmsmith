@@ -68,9 +68,8 @@ use crate::chat_vm::{
 };
 use crate::model::Action;
 use crate::programs_vm::ProgramWarning;
-use crate::shell_state::agents::AgentsOf;
+use crate::shell_state::agents::{view_reads, AgentsOf};
 use crate::shell_state::chats::ChatsOf;
-use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::{ChatNotice, ChatsEvent, ShellDispatcher, ShellServices};
 use crate::theme_adapter::{
     agent_accent, part_paint, region_paint, region_token_paint, srgb_to_hsla, Region,
@@ -277,11 +276,11 @@ fn dot_of(services: &ShellServices, agent: AgentId, cx: &App) -> DotStyle {
 /// Why `agent`'s program is warned of, as the agents pane's row reads it
 /// ([`row_programs`]); `None` while it is fine.
 fn warning_of(services: &ShellServices, agent: &Agent, cx: &App) -> Option<ProgramWarning> {
-    let intents = services.intents().read(cx);
+    let reads = view_reads(services);
     let now = ProgramsNow::new(
-        intents.programs(),
+        reads.as_ref().and_then(|reads| reads.programs.get(cx)),
         services.agents().read(cx).agent_defaults(),
-        intents.limits(),
+        reads.as_ref().and_then(|reads| reads.limits.get(cx)),
     );
     row_programs(services.meta.read(cx), now, services.connection.read(cx))
         .warning_kind_of(agent.program)
@@ -303,8 +302,8 @@ fn menus_of(services: &ShellServices, agent: AgentId, cx: &App) -> Menus {
         return Menus::default();
     };
     let shown = services.chats().read(cx).shown_agent(held);
-    let intents = services.intents().read(cx);
-    let status = intents.programs().and_then(|programs| {
+    let programs = view_reads(services).and_then(|reads| reads.programs.get(cx));
+    let status = programs.and_then(|programs| {
         programs
             .programs
             .iter()
@@ -321,7 +320,7 @@ fn menus_of(services: &ShellServices, agent: AgentId, cx: &App) -> Menus {
 /// ([`offered_modes`]); Agent alone for an agent the agents domain does not
 /// hold.
 fn offered_of(services: &ShellServices, agent: AgentId, cx: &App) -> Vec<TurnMode> {
-    let programs = services.intents().read(cx).programs();
+    let programs = view_reads(services).and_then(|reads| reads.programs.get(cx));
     services.agents().read(cx).agent(agent).map_or_else(
         || vec![TurnMode::Agent],
         |agent| offered_modes(agent, programs),
@@ -339,6 +338,27 @@ fn status_line(state: AgentState, own_turn: bool) -> Option<&'static str> {
 }
 
 impl ChatView {
+    /// The programs status or the limits changed: the header, its dot, the
+    /// modes and the dropdowns are read again, and the chat is told when
+    /// any of them changed.
+    fn status_changed(&mut self, cx: &mut Context<Self>) {
+        let detail = detail_of(&self.services, self.agent, cx);
+        let dot = dot_of(&self.services, self.agent, cx);
+        let offered = offered_of(&self.services, self.agent, cx);
+        let menus = menus_of(&self.services, self.agent, cx);
+        if detail != self.detail
+            || dot != self.dot
+            || offered != self.offered
+            || menus != self.menus
+        {
+            self.detail = detail;
+            self.dot = dot;
+            self.offered = offered;
+            self.menus = menus;
+            cx.notify();
+        }
+    }
+
     /// The chat of `agent`'s tab. Its session in the chats domain may not
     /// exist yet: it is drawn empty until it does. Its box starts with the
     /// draft the agent's last tab left.
@@ -353,7 +373,7 @@ impl ChatView {
             .chats()
             .update(cx, |chats, _| chats.take_draft(agent));
         let composer = composer::new_box(name.unwrap_or_default(), draft, window, cx);
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.subscribe_in(
                 &composer,
                 window,
@@ -386,34 +406,21 @@ impl ChatView {
                 this.menus = menus_of(&this.services, this.agent, cx);
                 cx.notify();
             }),
-            // The agent defaults (the agents domain's, above) change the
-            // header and the dropdowns' first items; the programs status,
-            // read here, the header's dot (a hold blocks an idle or done
-            // agent), its detail's words (a held program reads so in any
-            // state) and the modes, models and thinking levels offered.
-            cx.observe(&services.intents(), |this, _, cx| {
-                let detail = detail_of(&this.services, this.agent, cx);
-                let dot = dot_of(&this.services, this.agent, cx);
-                let offered = offered_of(&this.services, this.agent, cx);
-                let menus = menus_of(&this.services, this.agent, cx);
-                if detail != this.detail
-                    || dot != this.dot
-                    || offered != this.offered
-                    || menus != this.menus
-                {
-                    this.detail = detail;
-                    this.dot = dot;
-                    this.offered = offered;
-                    this.menus = menus;
-                    cx.notify();
-                }
-            }),
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             // Send is off while the app is not connected.
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             // The header's dot is drawn in the shown runtime's shape.
             cx.observe(&services.meta, |_, _, cx| cx.notify()),
         ];
+        // The agent defaults (the agents domain's, above) change the header
+        // and the dropdowns' first items; the programs status the chat is
+        // given, the header's dot (a hold blocks an idle or done agent), its
+        // detail's words (a held program reads so in any state) and the
+        // modes, models and thinking levels offered. The limits it is given
+        // are read from the same state, so one read's changes are both's.
+        if let Some(reads) = view_reads(&services) {
+            subscriptions.push(reads.programs.observe(cx, Self::status_changed));
+        }
         let rows = rows(services.chats().read(cx).transcript(agent), &[]);
         let count = rows.len();
         let scroller = cx.new(|cx| MessageScrollerState::new(count, cx));

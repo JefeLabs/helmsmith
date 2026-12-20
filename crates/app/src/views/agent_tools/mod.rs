@@ -22,8 +22,7 @@ use helmsmith_protocol::ids::AgentId;
 use helmsmith_theme::native::NativeTheme;
 
 use crate::agent_tools_vm::{tool_light, AgentTool, Seen, ToolLight, ToolSubject, REFRESH};
-use crate::shell_state::agents::AgentsOf;
-use crate::shell_state::intents::IntentsOf;
+use crate::shell_state::agents::{view_reads, AgentsOf};
 use crate::shell_state::{RightView, ShellServices, TabsState, WorkspaceAgentsState};
 use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
 use crate::views::pane_heading;
@@ -142,9 +141,10 @@ pub fn active_tool_light(tool: AgentTool, services: &ShellServices, cx: &App) ->
         return tool_light(tool, None);
     };
     let repo = agents.repos().iter().find(|repo| repo.id == agent.repo_id);
+    let reads = view_reads(services);
     let intent_known = agent
         .intent_id
-        .is_some_and(|id| services.intents().read(cx).intent(id).is_some());
+        .is_some_and(|id| reads.is_some_and(|reads| reads.intent(id, cx).is_some()));
     tool_light(
         tool,
         Some(&ToolSubject {
@@ -187,13 +187,16 @@ pub(crate) fn redraw_on<V: 'static>(
     services: &ShellServices,
     cx: &mut Context<V>,
 ) -> Vec<Subscription> {
-    vec![
+    let mut subscriptions = vec![
         cx.observe(&services.agents(), |_, _, cx| cx.notify()),
         cx.observe(&services.tabs, |_, _, cx| cx.notify()),
         cx.observe(&services.chrome, |_, _, cx| cx.notify()),
-        cx.observe(&services.intents(), |_, _, cx| cx.notify()),
         cx.observe(&services.appearance, |_, _, cx| cx.notify()),
-    ]
+    ];
+    if let Some(reads) = view_reads(services) {
+        subscriptions.push(reads.intents.observe(cx, |_, cx| cx.notify()));
+    }
+    subscriptions
 }
 
 /// A panel that reads from the active agent's daemon: Files and Changed files.
@@ -211,14 +214,17 @@ pub(crate) fn follow_on<V: Follows>(
     services: &ShellServices,
     cx: &mut Context<V>,
 ) -> Vec<Subscription> {
-    vec![
+    let mut subscriptions = vec![
         cx.observe(&services.agents(), |this, _, cx| this.follow(cx)),
         cx.observe(&services.tabs, |this, _, cx| this.follow(cx)),
         cx.observe(&services.chrome, |this, _, cx| this.follow(cx)),
-        cx.observe(&services.intents(), |this, _, cx| this.follow(cx)),
         cx.observe(&services.connection, |this, _, cx| this.follow(cx)),
         cx.observe(&services.appearance, |_, _, cx| cx.notify()),
-    ]
+    ];
+    if let Some(reads) = view_reads(services) {
+        subscriptions.push(reads.intents.observe(cx, |this, cx| this.follow(cx)));
+    }
+    subscriptions
 }
 
 /// What a panel of `tool` that reads from the agent's daemon sees now: whether it is on

@@ -10,13 +10,15 @@ use std::rc::Rc;
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, WeakEntity};
 use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, ChatMessage, Repo};
 use helmsmith_protocol::event::EventKind;
-use helmsmith_protocol::ids::{AgentId, RepoId};
-use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
+use helmsmith_protocol::intent::{AgentDefaults, Intent};
+use helmsmith_protocol::limits::LimitsStatus;
+use helmsmith_protocol::program::ProgramsStatus;
 
 use crate::agent_tools_vm::turn_ended;
 use crate::app_state::AppStateKey;
 use crate::model::{Action, ShellModel};
-use crate::registry::{ActionTaker, EventSubscriber, ViewWatch};
+use crate::registry::{ActionTaker, EventSubscriber, Read, ViewWatch};
 use crate::shell::Shell;
 use crate::views::center::CenterPanel;
 
@@ -349,6 +351,39 @@ impl AgentsOf for ShellServices {
     fn agents(&self) -> Entity<WorkspaceAgentsState> {
         self.state::<WorkspaceAgentsState>()
     }
+}
+
+/// What the agents' views read of the other features' states: the intents and
+/// whether they are loaded, the runtime's programs status and its limits
+/// status. The composition root provides it as a part of the shell's
+/// services ([`view_reads`]), so the views keep their constructors.
+#[derive(Clone)]
+pub struct AgentViewReads {
+    pub intents: Read<[Intent]>,
+    pub intents_loaded: IntentsLoaded,
+    pub programs: Read<ProgramsStatus>,
+    pub limits: Read<LimitsStatus>,
+}
+
+/// Whether the intents are loaded, as the app holds them now.
+pub type IntentsLoaded = Rc<dyn Fn(&App) -> bool>;
+
+impl AgentViewReads {
+    /// The intent `id`, as the app holds it now.
+    pub fn intent<'a>(&self, id: IntentId, cx: &'a App) -> Option<&'a Intent> {
+        self.intents.get(cx)?.iter().find(|intent| intent.id == id)
+    }
+
+    /// Whether the intents are loaded.
+    pub fn intents_loaded(&self, cx: &App) -> bool {
+        (self.intents_loaded)(cx)
+    }
+}
+
+/// The agents' views' reads the composition root provided `services`; a
+/// missing one is the mistake [`ShellServices::expect_part`] reports.
+pub fn view_reads(services: &ShellServices) -> Option<AgentViewReads> {
+    services.expect_part::<AgentViewReads>()
 }
 
 /// What the agents watch for the shell: it is drawn anew on every change
