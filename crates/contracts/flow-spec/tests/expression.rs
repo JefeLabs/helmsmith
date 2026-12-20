@@ -72,6 +72,20 @@ fn matches_uses_ecmascript_regular_expressions() {
 }
 
 #[test]
+fn a_brace_escape_from_the_state_never_matches() {
+    // JavaScript without the u flag reads `\u{41}` as "u" 41 times and
+    // regress as "A": a pattern from the state in that form gives false.
+    let s = json!({"a": "A", "u": "u", "p": "\\u{41}", "c": "[\\u{41}]"});
+    for (text, pattern) in [("$.a", "$.p"), ("$.a", "$.c"), ("$.u", "$.c")] {
+        assert_eq!(
+            eval_expression(&cmp(path(text), Matches, path(pattern)), &s),
+            Ok(false),
+            "{text} {pattern}"
+        );
+    }
+}
+
+#[test]
 fn numbers_in_text_compare_as_javascript_reads_them() {
     // Text read as a number exactly as JavaScript's Number() reads it.
     let s = json!({"padded": "  10 ", "nbsp": "\u{a0}10", "nel": "\u{85}10", "hex": "0x10", "inf": "inf"});

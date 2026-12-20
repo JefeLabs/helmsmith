@@ -95,3 +95,20 @@ fn every_violation_is_listed_with_its_place() {
         ]
     );
 }
+
+#[test]
+fn a_brace_escape_in_a_schema_pattern_is_refused_at_load() {
+    let at = Where::top("fixture").at("flows[0].output.schema");
+    for pattern in ["\\u{41}", "[\\u{41}]", "^\\u{41}$"] {
+        let e =
+            validate_schema_shape(&json!({"type": "string", "pattern": pattern}), &at).unwrap_err();
+        assert_eq!(e.path, "flows[0].output.schema.pattern", "{pattern}");
+        assert!(
+            e.message.starts_with(
+                "fixture: flows[0].output.schema.pattern is not a valid regular expression: "
+            ) && e.message.contains("\\u{"),
+            "{pattern}: {}",
+            e.message
+        );
+    }
+}

@@ -211,3 +211,31 @@ fn a_join_that_can_wedge_names_its_skippable_sources() {
         leaving the join waiting forever while the flow silently ends; join over always-run sources or lower the requirement"
     );
 }
+
+#[test]
+fn a_brace_escape_in_a_literal_pattern_is_refused_at_load() {
+    // Without the u flag JavaScript reads `\u{41}` as "u" 41 times, where
+    // regress reads the code point "A".
+    for pattern in ["\\u{41}", "[\\u{41}]", "^\\u{41}$"] {
+        let flow = with(
+            demo(),
+            "/nodes/1/config/expression",
+            json!({"kind": "compare", "op": "matches",
+                "lhs": {"kind": "literal", "value": "A"},
+                "rhs": {"kind": "literal", "value": pattern}}),
+        );
+        let e = validate_flow(&flow, "fixture", &ValidateOptions::default()).unwrap_err();
+        assert_eq!(
+            e.path, "flows[0].nodes[1].config.expression.rhs",
+            "{pattern}"
+        );
+        assert!(
+            e.message.starts_with(
+                "fixture: flows[0].nodes[1].config.expression.rhs is not a valid regular \
+                expression: "
+            ) && e.message.contains("\\u{"),
+            "{pattern}: {}",
+            e.message
+        );
+    }
+}

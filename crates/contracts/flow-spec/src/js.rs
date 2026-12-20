@@ -11,8 +11,16 @@
 //! - **Regular expressions** are compiled by `regress`, an ECMAScript
 //!   engine, with no flags, as `new RegExp(p)` compiles them. JavaScript
 //!   without the `u` flag also takes the legacy (Annex B) forms `]`, `{`,
-//!   `a{`, `\q` and `\1(a)`, and so does `regress`. None of them is
-//!   refused.
+//!   `a{`, `\q` and `\1(a)`, and so does `regress`, with the same
+//!   meaning.
+//!
+//! One form is refused: a `\u{…}` escape (`\u{41}`, `[\u{41}]`).
+//! JavaScript without the `u` flag reads it as a literal `u` repeated
+//! (`\u{41}` is 41 of them), where `regress` reads the code point (`A`).
+//! A literal pattern holding one is refused at load with flow-spec's
+//! invalid-pattern sentence, and a pattern from the run's state holding
+//! one never matches. An escaped backslash before `u{` (`\\u{2}`) and a
+//! four-digit `\u0041` mean the same in both, and are taken.
 
 use serde_json::Value;
 
@@ -353,9 +361,33 @@ fn stringify_into(v: &Value, out: &mut String) {
 ///
 /// # Errors
 ///
-/// `regress`'s error when the pattern is not one JavaScript accepts.
+/// `regress`'s error when the pattern is not one JavaScript accepts, and
+/// an error of this crate's for a `\u{…}` escape, which `regress` reads
+/// differently from JavaScript (see the module's notes).
 pub fn regexp(pattern: &str) -> Result<regress::Regex, regress::Error> {
+    if has_brace_escape(pattern) {
+        return Err(regress::Error {
+            text: "a \\u{…} escape reads as a literal \"u\" repeated in JavaScript without \
+                   the u flag, and as a code point in Helmsmith, so it is refused"
+                .to_owned(),
+        });
+    }
     regress::Regex::new(pattern)
+}
+
+/// Whether `pattern` holds an unescaped `\u{`: a backslash that is not
+/// itself escaped, then `u{`.
+fn has_brace_escape(pattern: &str) -> bool {
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let escaped = chars.next();
+            if escaped == Some('u') && chars.clone().next() == Some('{') {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -441,6 +473,21 @@ mod tests {
             assert!(regexp(p).is_ok(), "{p}");
         }
         assert!(regexp("a{").unwrap().find("a{").is_some());
+        // Without the u flag JavaScript reads `\u{41}` as "u" 41 times,
+        // where regress reads the code point "A": refused, so no route
+        // can differ in silence.
+        const REFUSED_AT_LOAD: [&str; 4] = ["\\u{41}", "[\\u{41}]", "^\\u{41}$", "a|\\u{1F600}"];
+        for p in REFUSED_AT_LOAD {
+            let e = regexp(p).unwrap_err();
+            assert!(e.text.contains("\\u{"), "{p}: {e}");
+        }
+        // An escaped backslash before `u{`, and `\uXXXX`, mean the same
+        // in both.
+        for p in ["\\\\u{2}", "\\u0041", "u{2}"] {
+            assert!(regexp(p).is_ok(), "{p}");
+        }
+        assert!(regexp("\\\\u{2}").unwrap().find("\\uu").is_some());
+        assert!(regexp("\\u0041").unwrap().find("A").is_some());
     }
 
     #[test]
