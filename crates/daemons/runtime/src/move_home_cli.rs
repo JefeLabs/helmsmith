@@ -4,7 +4,7 @@
 //! `--from` and `--to`.
 //!
 //! ```text
-//! helmsmithd move-home (--check | --run | --go-back | --forget-old)
+//! helmsmithd move-home (--check | --run | --list-new-homes | --go-back | --forget-old)
 //!     --from <old> --to <new> [--home-pair <old>=<new>]... [--leave <folder>]...
 //! ```
 //!
@@ -13,7 +13,10 @@
 //! copied or marked, and the report lists it.
 //!
 //! `--check` prints each blocker as a JSON line; `--run` prints the report
-//! as JSON; `--go-back` and `--forget-old` print nothing. A failure is one
+//! as JSON; `--list-new-homes` prints each home in the new folder, the plan's
+//! and any other found by what it holds, as a JSON line `{"home": …}`, for
+//! the app to stop each one's daemon before `--go-back`; `--go-back` and
+//! `--forget-old` print nothing. A failure is one
 //! line on standard error that names no path. A `--run` whose switch was
 //! made but a step after it failed exits 0: its report says `steps_left`,
 //! and standard error says so in one line.
@@ -26,6 +29,8 @@ use helmsmith_runtime::move_home::{self, MoveError, MovePlan};
 
 const NAME: &str = "move-home";
 const EXIT_USAGE: u8 = 2;
+/// What a call with no mode, or two, is told.
+const MODES: &str = "give one of --check, --run, --list-new-homes, --go-back and --forget-old";
 /// What `--run` says when the switch was made and a step after it failed:
 /// the move is done (exit 0, `steps_left` in the report).
 const STEPS_LEFT: &str = "moved, with steps left: the next start finishes them";
@@ -35,6 +40,7 @@ const STEPS_LEFT: &str = "moved, with steps left: the next start finishes them";
 enum Mode {
     Check,
     Run,
+    ListNewHomes,
     GoBack,
     ForgetOld,
 }
@@ -66,11 +72,14 @@ fn parse(args: &[OsString]) -> Result<(Mode, MovePlan), String> {
                 .ok_or(format!("{word} needs a value"))
         };
         match word {
-            "--check" | "--run" | "--go-back" | "--forget-old" if mode.is_some() => {
-                return Err("give one of --check, --run, --go-back and --forget-old".into());
+            "--check" | "--run" | "--list-new-homes" | "--go-back" | "--forget-old"
+                if mode.is_some() =>
+            {
+                return Err(MODES.into());
             }
             "--check" => mode = Some(Mode::Check),
             "--run" => mode = Some(Mode::Run),
+            "--list-new-homes" => mode = Some(Mode::ListNewHomes),
             "--go-back" => mode = Some(Mode::GoBack),
             "--forget-old" => mode = Some(Mode::ForgetOld),
             "--from" => from = Some(value()?),
@@ -86,7 +95,7 @@ fn parse(args: &[OsString]) -> Result<(Mode, MovePlan), String> {
             _ => return Err("an unknown argument was given".into()),
         }
     }
-    let mode = mode.ok_or("give one of --check, --run, --go-back and --forget-old")?;
+    let mode = mode.ok_or(MODES)?;
     let (Some(from), Some(to)) = (from, to) else {
         return Err("needs --from and --to: it never moves a default home".into());
     };
@@ -116,6 +125,10 @@ fn run(mode: Mode, plan: &MovePlan) -> ExitCode {
                 }
                 Ok(vec![serde_json::to_string(&report).unwrap_or_default()])
             }
+            Mode::ListNewHomes => Ok(move_home::new_homes(plan)?
+                .iter()
+                .map(|home| serde_json::json!({ "home": home }).to_string())
+                .collect()),
             Mode::GoBack => move_home::go_back(plan).map(|()| Vec::new()),
             Mode::ForgetOld => move_home::forget_old(plan).map(|()| Vec::new()),
         }
@@ -189,6 +202,15 @@ mod tests {
                 .contains("not usable")
         );
         assert!(try_dispatch(&args(&["start"])).is_none());
+        let (mode, _) = parse(&args(&[
+            "--list-new-homes",
+            "--from",
+            "/a/old",
+            "--to",
+            "/b/new",
+        ]))
+        .unwrap();
+        assert_eq!(mode, Mode::ListNewHomes);
     }
 
     /// An argument it does not know may be a path: it is never repeated.

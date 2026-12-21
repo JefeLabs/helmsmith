@@ -418,17 +418,31 @@ async fn held(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
 /// leaves behind, is not searched.
 fn homes_not_in_plan(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
     let (from, _) = plan.top();
+    let olds: Vec<PathBuf> = plan.homes.iter().map(|(old, _)| old.clone()).collect();
+    Ok(nested_homes(from, &olds, &plan.left)?
+        .into_iter()
+        .filter(|home| !olds.contains(home))
+        .map(|home| Blocker::HomeNotInPlan { home })
+        .collect())
+}
+
+/// The homes nested under `top` (never `top` itself), sorted, each known by
+/// what it holds ([`is_a_home`]), never by its folder's name. Links are
+/// never followed; what a home leaves out of its copy is not searched in
+/// `top`, in each of `roots` or in a home found; a folder of `skip` is not
+/// searched at all.
+fn nested_homes(top: &Path, roots: &[PathBuf], skip: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
     let mut found: Vec<PathBuf> = Vec::new();
-    let mut folders = vec![from.to_path_buf()];
+    let mut folders = vec![top.to_path_buf()];
     while let Some(folder) = folders.pop() {
-        if plan.left.contains(&folder) {
+        if skip.contains(&folder) {
             continue;
         }
-        let is_home = folder == from || is_a_home(&folder);
-        if is_home && folder != from && !plan.homes.iter().any(|(old, _)| *old == folder) {
+        let is_home = folder != top && is_a_home(&folder);
+        if is_home {
             found.push(folder.clone());
         }
-        let is_root = is_home || plan.homes.iter().any(|(old, _)| *old == folder);
+        let is_root = is_home || folder == top || roots.contains(&folder);
         for entry in fs::read_dir(&folder)? {
             let entry = entry?;
             let name = entry.file_name();
@@ -441,10 +455,7 @@ fn homes_not_in_plan(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
         }
     }
     found.sort();
-    Ok(found
-        .into_iter()
-        .map(|home| Blocker::HomeNotInPlan { home })
-        .collect())
+    Ok(found)
 }
 
 /// Whether `folder` is a home: it holds a state database and a run folder.
@@ -1207,16 +1218,44 @@ async fn table_names(conn: &mut SqliteConnection) -> Result<Vec<String>, sqlx::E
     .await
 }
 
+/// Every home in the new folder: `--to`, the plan's other new homes, and
+/// each home nested under `--to` found by what it holds (one made after
+/// the move, which no marker names), the top first. Going back sets them
+/// all aside, so the app stops the daemon of each first.
+///
+/// # Errors
+/// [`MoveError::Io`] when a folder cannot be read.
+pub fn new_homes(plan: &MovePlan) -> Result<Vec<PathBuf>, MoveError> {
+    let (_, to) = plan.top();
+    let is_folder = |path: &Path| fs::metadata(path).is_ok_and(|found| found.is_dir());
+    if !is_folder(to) {
+        return Ok(Vec::new());
+    }
+    let news: Vec<PathBuf> = plan.homes.iter().map(|(_, new)| new.clone()).collect();
+    let mut found: Vec<PathBuf> = news
+        .iter()
+        .skip(1)
+        .filter(|new| is_folder(new))
+        .cloned()
+        .collect();
+    found.extend(nested_homes(to, &news, &[])?);
+    found.sort();
+    found.dedup();
+    found.insert(0, to.to_path_buf());
+    Ok(found)
+}
+
 /// Going back: each old home's `moved-to` is removed, so it is the home
-/// again, and each new home is set aside as `<new>.gone-back-<time>` (never
-/// deleted), with each new home's instance lock held. A home inside another
-/// moves with it.
+/// again, and the new folder is set aside as `<new>.gone-back-<time>`
+/// (never deleted), with the instance lock of every home in it held
+/// ([`new_homes`]). A home inside another moves with it.
 ///
 /// # Errors
 /// [`MoveError::Plan`] when an old home is not there or its marker cannot
 /// be read; [`MoveError::Done`] once the person said Done;
-/// [`MoveError::Blocked`] when a daemon runs on a new home;
-/// [`MoveError::Io`] when a marker or a folder cannot be changed.
+/// [`MoveError::Blocked`] when a daemon runs on a home in the new folder,
+/// before anything changes; [`MoveError::Io`] when a marker or a folder
+/// cannot be changed.
 pub fn go_back(plan: &MovePlan) -> Result<(), MoveError> {
     old_homes_are_there(plan)?;
     for (old, _) in &plan.homes {
@@ -1224,13 +1263,15 @@ pub fn go_back(plan: &MovePlan) -> Result<(), MoveError> {
             return Err(MoveError::Done);
         }
     }
-    // Held while the new homes are set aside: no daemon runs on one.
-    let _locks = plan
-        .homes
-        .iter()
-        .filter(|(_, new)| fs::metadata(new).is_ok_and(|found| found.is_dir()))
-        .map(|(_, new)| {
-            acquire_instance_lock(&Paths { home: new.clone() }).map_err(|e| match e {
+    // Held while the new folder is set aside: no daemon runs on a home in
+    // it. The homes with a lock file come first: a held one has one, so a
+    // refusal comes before any lock file is made.
+    let mut homes = new_homes(plan)?;
+    homes.sort_by_key(|home| !home.join("run").join("daemon.lock").exists());
+    let _locks = homes
+        .into_iter()
+        .map(|home| {
+            acquire_instance_lock(&Paths { home }).map_err(|e| match e {
                 LockError::AlreadyRunning => MoveError::Blocked(1),
                 LockError::Io(e) => MoveError::Io(e),
             })

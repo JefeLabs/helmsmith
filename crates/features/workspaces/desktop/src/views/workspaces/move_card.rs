@@ -195,12 +195,12 @@ impl DataFolderCard {
         else {
             return;
         };
-        let (plan, steps) = (moved.plan.clone(), moves.steps(cx));
+        let (moved, steps) = (moved.clone(), moves.steps(cx));
         tracing::info!("going back to the old data folder");
         self.stage = Stage::Running("Stopping the daemons and setting the new folder aside…");
         cx.notify();
         cx.spawn(async move |card, cx| {
-            let went = go_back(&steps, &plan).await;
+            let went = go_back(&steps, &moved).await;
             let _ = card.update(cx, |card, cx| {
                 card.stage = Stage::Released {
                     lines: went

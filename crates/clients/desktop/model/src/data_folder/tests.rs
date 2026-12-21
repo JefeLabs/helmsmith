@@ -499,11 +499,12 @@ fn go_back_stops_the_new_homes_daemons_and_done_waits_for_each_start() {
     assert!(moved.done_offered() && moved.done_waits().is_none());
 
     let steps = Recorded::default();
-    block_on(go_back(&steps, &moved.plan)).unwrap_or_else(|e| panic!("{e}"));
+    block_on(go_back(&steps, &moved)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         steps.calls(),
         [
             "release".to_owned(),
+            "run --list-new-homes".to_owned(),
             "stop runtime".to_owned(),
             format!("stop {}", id.as_str()),
             "run --go-back".to_owned(),
@@ -512,6 +513,60 @@ fn go_back_stops_the_new_homes_daemons_and_done_waits_for_each_start() {
     let steps = Recorded::default();
     block_on(forget_old(&steps, &moved.plan)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(steps.calls(), ["run --forget-old"]);
+}
+
+/// Go back sets the whole new folder aside, so it first stops the daemon
+/// of every home in it: the moved ones, a Workspace's made after the move
+/// (no marker names it), and any other the daemon finds by what it holds.
+#[test]
+fn go_back_stops_every_daemon_under_the_new_folder_first() {
+    let user = User::new();
+    let (list, id) = studio();
+    let folder = user.folder(HomeKind::New);
+    let (old, new) = (folder.old_home(), folder.new_home());
+    user.home(&old, false);
+    user.moved(&old, &new, true);
+    user.home(&workspace_folder(&old, &id), false);
+    user.moved(
+        &workspace_folder(&old, &id),
+        &workspace_folder(&new, &id),
+        true,
+    );
+    let made_after = WorkspaceId::random();
+    user.home(&workspace_folder(&new, &made_after), true);
+    let found = new.join("stash").join("n2");
+    let steps = Recorded {
+        report: [&new, &found]
+            .map(|home| serde_json::json!({ "home": home }).to_string())
+            .join("\n"),
+        ..Recorded::default()
+    };
+    let MoveState::Moved(moved) = move_state(&folder, &new, &list) else {
+        panic!("a moved home offers nothing");
+    };
+    block_on(go_back(&steps, &moved)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        steps.calls(),
+        [
+            "release".to_owned(),
+            "run --list-new-homes".to_owned(),
+            "stop runtime".to_owned(),
+            format!("stop {}", id.as_str()),
+            format!("stop {}", made_after.as_str()),
+            "stop n2".to_owned(),
+            "run --go-back".to_owned(),
+        ]
+    );
+    let unreadable = Recorded {
+        report: "not a line".to_owned(),
+        ..Recorded::default()
+    };
+    assert!(block_on(go_back(&unreadable, &moved)).is_err());
+    assert_eq!(
+        unreadable.calls(),
+        ["release".to_owned(), "run --list-new-homes".to_owned()],
+        "a daemon was stopped, or the folder set aside, with no list"
+    );
 }
 
 /// The report and a failure are said by their counts and the program's

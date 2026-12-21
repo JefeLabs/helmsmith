@@ -19,8 +19,8 @@ use helmsmith_protocol::daemon::{read_lockfile, resolve_home, HomeInputs, HomeKi
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_runtime::engine::container::home_label;
 use helmsmith_runtime::move_home::{
-    blockers, forget_old, go_back, move_homes, move_homes_with, settle_moved_home, Blocker, Fault,
-    MoveError, MovePlan, MovedFrom, MovedTo, Step,
+    blockers, forget_old, go_back, move_homes, move_homes_with, new_homes, settle_moved_home,
+    Blocker, Fault, MoveError, MovePlan, MovedFrom, MovedTo, Step,
 };
 use helmsmith_runtime::sign_ins::record::{self, SignInsRecord};
 use helmsmith_runtime::store::Store;
@@ -1019,6 +1019,43 @@ async fn go_back_after_done_is_refused_and_a_daemon_on_the_new_home_blocks_it() 
         "going back changed something"
     );
     assert_eq!(user.resolved().1, HomeKind::New);
+}
+
+/// Going back sets the whole new folder aside, so it waits for every home
+/// in it: the plan's, and any other found by what it holds, such as a
+/// Workspace's home made after the move. While a daemon holds one, going
+/// back is refused and nothing changes; each is listed for the app to stop.
+#[tokio::test]
+async fn go_back_is_refused_while_a_home_made_after_the_move_is_held() {
+    use helmsmith_runtime::lifecycle::acquire_instance_lock;
+    use helmsmith_runtime::paths::Paths;
+    let user = User::new();
+    let plan = user.plan(&[], 0);
+    move_homes(&plan).await.unwrap_or_else(|e| panic!("{e}"));
+    let made_after = user.new_home().join("app-workspaces").join("w9");
+    make_home(user.tmp.path(), &made_after);
+    let listed = new_homes(&plan).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        listed == [user.new_home(), made_after.clone()],
+        "the homes in the new folder are not listed"
+    );
+    let running = acquire_instance_lock(&Paths {
+        home: made_after.clone(),
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    let before = tree(user.tmp.path());
+    assert!(
+        matches!(go_back(&plan), Err(MoveError::Blocked(1))),
+        "going back under a daemon of a home made after the move was not refused"
+    );
+    assert!(
+        tree(user.tmp.path()) == before,
+        "going back changed something"
+    );
+    drop(running);
+    go_back(&plan).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!user.new_home().exists());
+    assert_eq!(user.beside_new("gone-back").len(), 1);
 }
 
 /// The first start's step stores the folders that stayed once: a folder

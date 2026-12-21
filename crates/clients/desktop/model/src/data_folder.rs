@@ -175,6 +175,8 @@ impl fmt::Debug for MovePlan {
 pub enum MoveMode {
     Check,
     Run,
+    /// Every home in the new folder, for Go back to stop.
+    ListNewHomes,
     GoBack,
     ForgetOld,
 }
@@ -184,6 +186,7 @@ impl MoveMode {
         match self {
             MoveMode::Check => "--check",
             MoveMode::Run => "--run",
+            MoveMode::ListNewHomes => "--list-new-homes",
             MoveMode::GoBack => "--go-back",
             MoveMode::ForgetOld => "--forget-old",
         }
@@ -304,6 +307,9 @@ pub struct Moved {
     /// An old home has no `moved-to` yet: the next start of its daemon
     /// writes it.
     pub steps_left: bool,
+    /// The homes of the new folder's Workspaces that no marker names (made
+    /// after the move): Go back stops their daemons too.
+    pub others: Vec<PathBuf>,
 }
 
 impl Moved {
@@ -396,10 +402,19 @@ fn moved_state(folder: &DataFolder, app_home: &Path, list: &WorkspaceList) -> Mo
         .homes(true)
         .iter()
         .any(|(home, _)| read_to(home).is_none());
+    let others = workspace_ids_on_disk(&plan.to)
+        .into_iter()
+        .map(|id| workspace_folder(&plan.to, &id))
+        .filter(|home| {
+            home.join(STATE_DATABASE).is_file()
+                && !plan.nested.iter().any(|moved| moved.new == *home)
+        })
+        .collect();
     MoveState::Moved(Moved {
         plan,
         not_started,
         steps_left,
+        others,
     })
 }
 
@@ -665,15 +680,41 @@ pub async fn move_my_data(steps: &dyn MoveSteps, plan: &MovePlan) -> Result<Move
     read_report(&out)
 }
 
-/// Go back to the old folder: the app lets go of the new folder, stops each
-/// daemon on the new homes, then sets them aside.
+/// One line of `move-home --list-new-homes`.
+#[derive(Deserialize)]
+struct NewHomeLine {
+    home: PathBuf,
+}
+
+/// Go back to the old folder: the app lets go of the new folder, stops the
+/// daemon of every home in it (the moved ones, the Workspaces' made since,
+/// and any other the daemon finds there by what it holds), then sets the
+/// new folder aside.
 ///
 /// # Errors
-/// A daemon that did not stop, or the program's sentence.
-pub async fn go_back(steps: &dyn MoveSteps, plan: &MovePlan) -> Result<(), String> {
+/// The program's sentence, why its list could not be read, or a daemon
+/// that did not stop: then nothing is set aside.
+pub async fn go_back(steps: &dyn MoveSteps, moved: &Moved) -> Result<(), String> {
+    let plan = &moved.plan;
     steps.release().await;
-    for (home, _) in plan.homes(false) {
-        steps.stop_daemon(home).await?;
+    let listed = steps.run(plan.args(MoveMode::ListNewHomes)).await?;
+    let mut homes: Vec<PathBuf> = plan
+        .homes(false)
+        .into_iter()
+        .map(|(home, _)| home)
+        .collect();
+    homes.extend(moved.others.iter().cloned());
+    for line in listed.lines().filter(|line| !line.trim().is_empty()) {
+        let read: NewHomeLine = serde_json::from_str(line)
+            .map_err(|_| "The list of the new folder's homes could not be read.".to_owned())?;
+        homes.push(read.home);
+    }
+    let mut stopped: Vec<PathBuf> = Vec::new();
+    for home in homes {
+        if !stopped.contains(&home) {
+            steps.stop_daemon(home.clone()).await?;
+            stopped.push(home);
+        }
     }
     steps.run(plan.args(MoveMode::GoBack)).await.map(drop)
 }
