@@ -78,16 +78,16 @@ fn file_of(web_root: &Path, url: &str) -> Option<PathBuf> {
     }
     let path = url.path();
     let path = path.strip_prefix('/').unwrap_or(path);
-    let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
-    let name = if name.is_empty() { "index.html" } else { name };
-    let mut file = web_root.to_path_buf();
-    let folders = (!folders.is_empty()).then(|| folders.split('/'));
-    for segment in folders.into_iter().flatten().chain([name]) {
-        if !plain_segment(segment) {
-            return None;
-        }
-        file.push(segment);
+    let mut segments: Vec<&str> = path.split('/').collect();
+    // Only the last may be empty, for a folder's own page.
+    if let Some(last) = segments.last_mut().filter(|last| last.is_empty()) {
+        *last = "index.html";
     }
+    if !segments.iter().all(|segment| plain_segment(segment)) {
+        return None;
+    }
+    let mut file = web_root.to_path_buf();
+    file.extend(segments);
     let root = web_root.canonicalize().ok()?;
     let file = file.canonicalize().ok()?;
     (file.starts_with(&root) && file.is_file()).then_some(file)

@@ -1,4 +1,4 @@
-//! The one crate outside the workspace's lints: it copies them, but for
+//! The one crate outside the Cargo workspace's lints: it copies them, but for
 //! `unsafe_code`, which it denies instead of forbidding, and allows in one
 //! function. Every other crate inherits them.
 
@@ -23,7 +23,7 @@ fn read_toml(path: &str) -> Table {
         .unwrap_or_else(|e| panic!("{path} is not TOML: {e}"))
 }
 
-/// The workspace's crates, as the root manifest lists them.
+/// The Cargo workspace's crates, as the root manifest lists them.
 fn members(root: &Table) -> Vec<String> {
     root["workspace"]["members"]
         .as_array()

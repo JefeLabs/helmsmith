@@ -139,6 +139,8 @@ fn a_path_out_of_the_root_is_not_found() {
         "helmsmith://app/assets/..%2fsecret.txt",
         "helmsmith://app/assets\\..\\..\\secret.txt",
         "helmsmith://app//secret.txt",
+        "helmsmith://app//index.html",
+        "helmsmith://app/assets//app-1a2b.js",
         "helmsmith://evil/index.html",
         "helmsmith://app:1/index.html",
         "helmsmith://user@app/index.html",

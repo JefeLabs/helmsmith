@@ -23,6 +23,9 @@ pub fn page_builder(web_root: Arc<Path>) -> WebViewBuilder<'static> {
             answer(serve(&web_root, &request.uri().to_string()))
         })
         .with_devtools(cfg!(debug_assertions))
+        // Or wry would bring the app to the front as it builds the page,
+        // which may be while GPUI draws. GPUI gives a page the keyboard.
+        .with_focused(false)
 }
 
 /// `served` as the web view takes it, with every one of its headers.
@@ -51,8 +54,6 @@ pub struct EmbeddedPage {
 
 /// Builds `builder`'s page in `window`, as a native view of it.
 ///
-/// wry brings the app to the front as it builds a page.
-///
 /// # Errors
 ///
 /// If the web view cannot be built, or the platform shows no native view.
@@ -78,8 +79,8 @@ pub fn embed(
 
 impl EmbeddedPage {
     /// The page as an element, for one frame. It is made again for each
-    /// frame and never stored: one that outlived the page would show an
-    /// empty view, since the page ends with this value.
+    /// frame and never stored: one that outlived this value would show
+    /// nothing, since wry takes the page out of it as this value drops.
     pub fn view(&self) -> NativeView {
         self.view.clone()
     }

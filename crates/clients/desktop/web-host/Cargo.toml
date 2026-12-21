@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 description = "The system's web view in GPUI's native view, and the pages it loads from helmsmith://app."
 
-# The workspace's lints, copied, but for `unsafe_code`: denied here, so that
+# The Cargo workspace's lints, copied, but for `unsafe_code`: denied here, so that
 # the one function that hands the web view to GPUI may allow it. An inherited
 # `forbid` could not be lowered. `tests/lints.rs` holds the two alike.
 [lints.rust]
