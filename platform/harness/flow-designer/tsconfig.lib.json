@@ -14,5 +14,5 @@
     "noUnusedParameters": false
   },
   "include": ["src/**/*"],
-  "exclude": ["src/**/*.test.ts", "src/main.tsx"]
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/main.tsx"]
 }

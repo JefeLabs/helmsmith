@@ -3,8 +3,10 @@ import type { DesignerNode } from './graph-model.ts';
 import {
   appliedLayout,
   capturedLayout,
+  hostLayouts,
   isLayoutFile,
   LAYOUT_KEY,
+  type LayoutMap,
   layoutsForFlows,
   mergedLayouts,
   readLayouts,
@@ -103,5 +105,54 @@ describe('layout store', () => {
       },
     };
     expect(() => writeLayout(storage, 'flow-1', { a: { x: 1, y: 2 } })).not.toThrow();
+  });
+});
+
+describe('host layouts', () => {
+  it('the first arrangement of a flow is not reported, a changed one is, the same one is not', () => {
+    const seen: LayoutMap[] = [];
+    const s = hostLayouts({}, (l) => seen.push(l));
+    writeLayout(s, 'a', { x1: { x: 0, y: 0 } });
+    expect(seen).toEqual([]);
+    writeLayout(s, 'a', { x1: { x: 0, y: 0 } });
+    expect(seen).toEqual([]);
+    writeLayout(s, 'a', { x1: { x: 9, y: 0 } });
+    expect(seen).toEqual([{ a: { x1: { x: 9, y: 0 } } }]);
+  });
+
+  it('starts from what the host gave, and keeps each flow apart', () => {
+    const seen: LayoutMap[] = [];
+    const s = hostLayouts({ a: { x1: { x: 5, y: 6 } } }, (l) => seen.push(l));
+    expect(readLayouts(s)).toEqual({ a: { x1: { x: 5, y: 6 } } });
+    writeLayout(s, 'b', { y1: { x: 1, y: 1 } }); // b's first arrangement
+    writeLayout(s, 'a', { x1: { x: 5, y: 6 } }); // a's first, as it opened
+    expect(seen).toEqual([]);
+    writeLayout(s, 'b', { y1: { x: 2, y: 1 } });
+    expect(seen).toEqual([{ a: { x1: { x: 5, y: 6 } }, b: { y1: { x: 2, y: 1 } } }]);
+  });
+
+  it('a bulk write is reported like one flow', () => {
+    const seen: LayoutMap[] = [];
+    const s = hostLayouts({}, (l) => seen.push(l));
+    writeLayout(s, 'a', { x1: { x: 0, y: 0 } });
+    writeLayouts(s, { a: { x1: { x: 3, y: 3 } } });
+    expect(seen).toEqual([{ a: { x1: { x: 3, y: 3 } } }]);
+  });
+
+  it('the same positions in another key order are no change', () => {
+    const seen: LayoutMap[] = [];
+    const s = hostLayouts({}, (l) => seen.push(l));
+    writeLayout(s, 'a', { p: { x: 1, y: 2 }, q: { x: 3, y: 4 } });
+    writeLayout(s, 'a', { q: { y: 4, x: 3 }, p: { x: 1, y: 2 } });
+    expect(seen).toEqual([]);
+  });
+
+  it("a report is the host's own copy", () => {
+    const seen: LayoutMap[] = [];
+    const s = hostLayouts({}, (l) => seen.push(l));
+    writeLayout(s, 'a', { x1: { x: 0, y: 0 } });
+    writeLayout(s, 'a', { x1: { x: 1, y: 0 } });
+    (seen[0] as LayoutMap).a = {};
+    expect(readLayouts(s).a).toEqual({ x1: { x: 1, y: 0 } });
   });
 });

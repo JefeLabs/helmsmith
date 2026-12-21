@@ -18,3 +18,5 @@ import './styles.css';
 
 export type { Catalog, FlowDef } from '@helmsmith/flow-spec';
 export { FlowDesigner, type FlowDesignerProps } from './App.tsx';
+export { FlowPreview } from './components/FlowPreview.tsx';
+export type { FlowLayout, LayoutMap } from './layout-store.ts';

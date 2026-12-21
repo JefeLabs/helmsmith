@@ -20,7 +20,9 @@ import { kindColor, STEP_KINDS } from './kinds.ts';
 import {
   appliedLayout,
   capturedLayout,
+  hostLayouts,
   isLayoutFile,
+  type LayoutMap,
   layoutsForFlows,
   readLayouts,
   writeLayout,
@@ -51,15 +53,29 @@ export interface FlowDesignerProps {
   /** Toolbar wordmark. Defaults to the Helmsmith wordmark for the
    *  standalone app; pass null to render no brand at all (embeds). */
   brand?: React.ReactNode | null;
+  /** One flow, kept by the host: no flows list, no import or export, no
+   *  server buttons, no way into a subflow. The catalog holds that flow. */
+  singleFlow?: boolean;
+  /** Canvas positions the host keeps, by flow id. With either given,
+   *  localStorage is never read or written. */
+  initialLayouts?: LayoutMap;
+  /** Told the positions, by flow id, each time a flow's arrangement
+   *  changes; never for the arrangement a flow opened with. */
+  onLayoutChange?: (layouts: LayoutMap) => void;
 }
+
+type LayoutStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 /** Map a flow to canvas shapes, overlaying any layout persisted for it —
  *  the one load path shared by mount/switch/import/server-load. `relayout`
  *  deliberately bypasses this: it is the explicit recompute. */
-function loadGraph(flow: FlowDef): { nodes: DesignerNode[]; edges: DesignerEdge[] } {
+function loadGraph(
+  flow: FlowDef,
+  storage: LayoutStorage,
+): { nodes: DesignerNode[]; edges: DesignerEdge[] } {
   const graph = flowToGraph(flow);
   return {
-    nodes: appliedLayout(graph.nodes, readLayouts(localStorage)[flow.id]),
+    nodes: appliedLayout(graph.nodes, readLayouts(storage)[flow.id]),
     edges: graph.edges,
   };
 }
@@ -70,11 +86,25 @@ export function FlowDesigner({
   serverBase = '/harness',
   theme,
   brand = 'Helmsmith',
+  singleFlow = false,
+  initialLayouts,
+  onLayoutChange,
 }: FlowDesignerProps = {}) {
+  // The host's latest callback, so the storage chosen at mount never
+  // calls a stale one.
+  const onLayoutChangeRef = useRef(onLayoutChange);
+  onLayoutChangeRef.current = onLayoutChange;
+  // Where positions are kept, chosen once at mount: the host's, when it
+  // keeps them, else this browser's localStorage.
+  const [storage] = useState<LayoutStorage>(() =>
+    initialLayouts !== undefined || onLayoutChange !== undefined
+      ? hostLayouts(initialLayouts ?? {}, (layouts) => onLayoutChangeRef.current?.(layouts))
+      : localStorage,
+  );
   const [catalog, setCatalog] = useState<Catalog>(initialCatalog);
   const [flowId, setFlowId] = useState<string>(initialCatalog.flows[0]?.id ?? '');
   // biome-ignore lint/correctness/useExhaustiveDependencies: initial mount only
-  const initial = useMemo(() => loadGraph(initialCatalog.flows[0] as FlowDef), []);
+  const initial = useMemo(() => loadGraph(initialCatalog.flows[0] as FlowDef, storage), []);
   const [nodes, setNodes] = useState<DesignerNode[]>(initial.nodes);
   const [edges, setEdges] = useState<DesignerEdge[]>(initial.edges);
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -146,8 +176,8 @@ export function FlowDesigner({
   // through here, so the stored layout is always the visible one.
   // (flowId and nodes update in the same batch on every load path.)
   useEffect(() => {
-    writeLayout(localStorage, flowId, capturedLayout(nodes));
-  }, [nodes, flowId]);
+    writeLayout(storage, flowId, capturedLayout(nodes));
+  }, [nodes, flowId, storage]);
 
   // ⌘Z / ⌘⇧Z (and Ctrl+Y) — suppressed while typing so native text
   // undo inside inputs/textareas keeps working.
@@ -176,14 +206,14 @@ export function FlowDesigner({
       setCatalog(folded);
       const target = folded.flows.find((f) => f.id === id);
       if (!target) return;
-      const graph = loadGraph(target);
+      const graph = loadGraph(target, storage);
       setFlowId(id);
       setNodes(graph.nodes);
       setEdges(graph.edges);
       setSelection(null);
       setHistory(emptyHistory); // history is per-flow-session (v1)
     },
-    [liveCatalog],
+    [liveCatalog, storage],
   );
 
   const addNode = useCallback(
@@ -305,24 +335,27 @@ export function FlowDesigner({
     };
     const next = { ...liveCatalog, flows: [...liveCatalog.flows, flow] };
     setCatalog(next);
-    const graph = loadGraph(flow);
+    const graph = loadGraph(flow, storage);
     setFlowId(id);
     setNodes(graph.nodes);
     setEdges(graph.edges);
     setSelection(null);
     setHistory(emptyHistory);
-  }, [liveCatalog]);
+  }, [liveCatalog, storage]);
 
-  const loadCatalogState = useCallback((parsed: Catalog) => {
-    setCatalog(parsed);
-    const first = parsed.flows[0] as FlowDef;
-    const graph = loadGraph(first);
-    setFlowId(first.id);
-    setNodes(graph.nodes);
-    setEdges(graph.edges);
-    setSelection(null);
-    setHistory(emptyHistory);
-  }, []);
+  const loadCatalogState = useCallback(
+    (parsed: Catalog) => {
+      setCatalog(parsed);
+      const first = parsed.flows[0] as FlowDef;
+      const graph = loadGraph(first, storage);
+      setFlowId(first.id);
+      setNodes(graph.nodes);
+      setEdges(graph.edges);
+      setSelection(null);
+      setHistory(emptyHistory);
+    },
+    [storage],
+  );
 
   const serverLoad = useCallback(() => {
     if (serverBase === null) return;
@@ -334,12 +367,12 @@ export function FlowDesigner({
         // BEFORE loading state so loadGraph overlays the shared
         // arrangement. A server without the route changes nothing.
         const layouts = await loadServerLayout(serverBase);
-        if (layouts) writeLayouts(localStorage, layouts);
+        if (layouts) writeLayouts(storage, layouts);
         loadCatalogState(parsed);
         setServerStatus({ text: `loaded ${parsed.flows.length} flow(s) ⇩`, ok: true });
       })
       .catch((err) => setServerStatus({ text: (err as Error).message, ok: false }));
-  }, [loadCatalogState, serverBase]);
+  }, [loadCatalogState, serverBase, storage]);
 
   const serverSave = useCallback(() => {
     if (serverBase === null) return;
@@ -351,7 +384,7 @@ export function FlowDesigner({
         void saveServerLayout(
           serverBase,
           layoutsForFlows(
-            localStorage,
+            storage,
             liveCatalog.flows.map((f) => f.id),
           ),
         );
@@ -361,7 +394,7 @@ export function FlowDesigner({
         });
       })
       .catch((err) => setServerStatus({ text: (err as Error).message, ok: false }));
-  }, [liveCatalog, serverBase]);
+  }, [liveCatalog, serverBase, storage]);
 
   const importCatalog = useCallback(
     (file: File) => {
@@ -373,8 +406,8 @@ export function FlowDesigner({
           // catalog itself is untouched.
           if (isLayoutFile(parsed)) {
             recordPoint();
-            writeLayouts(localStorage, parsed);
-            setNodes((ns) => appliedLayout(ns, readLayouts(localStorage)[flowId]));
+            writeLayouts(storage, parsed);
+            setNodes((ns) => appliedLayout(ns, readLayouts(storage)[flowId]));
             setServerStatus({
               text: `layout imported for ${Object.keys(parsed).length} flow(s)`,
               ok: true,
@@ -392,7 +425,7 @@ export function FlowDesigner({
         }
       });
     },
-    [loadCatalogState, recordPoint, flowId],
+    [loadCatalogState, recordPoint, flowId, storage],
   );
 
   const exportCatalog = useCallback(() => {
@@ -412,11 +445,11 @@ export function FlowDesigner({
     // stays byte-pure (FlowDef carries no editor concerns). Skipped
     // when nothing is arranged.
     const layouts = layoutsForFlows(
-      localStorage,
+      storage,
       liveCatalog.flows.map((f) => f.id),
     );
     if (Object.keys(layouts).length > 0) download('flows.layout.json', layouts);
-  }, [liveCatalog]);
+  }, [liveCatalog, storage]);
 
   const lampColor =
     validation.errors.length > 0
@@ -439,6 +472,9 @@ export function FlowDesigner({
       flow: liveCatalog.flows.find((f) => f.id === target),
     };
   }, [selection, nodes, liveCatalog]);
+  // The kept positions are read when the previewed flow changes, as before.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read again only for another flow
+  const subflowLayouts = useMemo(() => readLayouts(storage), [selectedSubflow?.flow, storage]);
 
   return (
     <div
@@ -489,7 +525,7 @@ export function FlowDesigner({
                 : serverStatus.text}
             </span>
           )}
-          {serverBase !== null && (
+          {serverBase !== null && !singleFlow && (
             <>
               <button type="button" className="btn" onClick={serverLoad}>
                 server ⇩
@@ -502,49 +538,55 @@ export function FlowDesigner({
           <button type="button" className="btn" onClick={relayout}>
             relayout
           </button>
-          <button type="button" className="btn" onClick={() => fileInput.current?.click()}>
-            import
-          </button>
-          <button type="button" className="btn primary" onClick={exportCatalog}>
-            export flows.json
-          </button>
-          <input
-            ref={fileInput}
-            type="file"
-            accept="application/json"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) importCatalog(f);
-              e.target.value = '';
-            }}
-          />
+          {!singleFlow && (
+            <>
+              <button type="button" className="btn" onClick={() => fileInput.current?.click()}>
+                import
+              </button>
+              <button type="button" className="btn primary" onClick={exportCatalog}>
+                export flows.json
+              </button>
+              <input
+                ref={fileInput}
+                type="file"
+                accept="application/json"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) importCatalog(f);
+                  e.target.value = '';
+                }}
+              />
+            </>
+          )}
         </div>
       </header>
 
       {/* ── Main ── */}
       <div className="grid min-h-0" style={{ gridTemplateColumns: '216px minmax(0,1fr) 340px' }}>
         <aside className="panel flex min-h-0 flex-col border-y-0 border-l-0">
-          <div className="border-b px-3 py-2" style={{ borderColor: 'var(--flow-border-soft)' }}>
-            <div className="mb-1 flex items-center justify-between">
-              <span className="panel-title">flows</span>
-              <button type="button" className="btn" onClick={addFlow}>
-                +
-              </button>
-            </div>
-            <div className="max-h-40 overflow-y-auto">
-              {liveCatalog.flows.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  className={`flow-tab ${f.id === flowId ? 'active' : ''}`}
-                  onClick={() => switchFlow(f.id)}
-                >
-                  {f.id}
+          {!singleFlow && (
+            <div className="border-b px-3 py-2" style={{ borderColor: 'var(--flow-border-soft)' }}>
+              <div className="mb-1 flex items-center justify-between">
+                <span className="panel-title">flows</span>
+                <button type="button" className="btn" onClick={addFlow}>
+                  +
                 </button>
-              ))}
+              </div>
+              <div className="max-h-40 overflow-y-auto">
+                {liveCatalog.flows.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    className={`flow-tab ${f.id === flowId ? 'active' : ''}`}
+                    onClick={() => switchFlow(f.id)}
+                  >
+                    {f.id}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
           <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
             <div className="panel-title mb-2">add step</div>
             {STEP_KINDS.map((kind) => (
@@ -575,7 +617,8 @@ export function FlowDesigner({
               flow={selectedSubflow.flow}
               targetId={selectedSubflow.target}
               versionPin={selectedSubflow.version}
-              onOpen={() => switchFlow(selectedSubflow.target)}
+              layouts={subflowLayouts}
+              onOpen={singleFlow ? undefined : () => switchFlow(selectedSubflow.target)}
             />
           )}
         </main>
@@ -595,7 +638,7 @@ export function FlowDesigner({
 
       {/* ── Bottom ── */}
       <footer className="panel border-x-0 border-b-0">
-        <BottomPanel validation={validation} />
+        <BottomPanel validation={validation} singleFlow={singleFlow} />
       </footer>
     </div>
   );

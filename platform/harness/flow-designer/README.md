@@ -35,6 +35,32 @@ import '@helmsmith/flow-designer/styles.css';
 
 The component fills its container; `onCatalogChange` fires with the live catalog after every edit; `serverBase: null` hides the server buttons for file-only embedding.
 
+**One flow, kept by its host.** A host that keeps each flow itself (in its own files, behind its own Save) passes `singleFlow` and a catalog of that one flow. The designer then shows no flows list and no `+`, no import or export buttons, no server buttons, and no way into a subflow, so the catalog always holds that one flow. The validation's good line says only that the flow is valid.
+
+**Positions the host keeps.** Pass `initialLayouts` (positions by flow id, then by step id) and `onLayoutChange`, and the designer never reads or writes localStorage. `onLayoutChange` is told the positions, by flow id, each time a flow's arrangement changes, but never for the arrangement a flow opened with.
+
+```tsx
+<FlowDesigner
+  singleFlow
+  initialCatalog={{ flows: [flow] }}
+  initialLayouts={{ [flow.id]: positions }}
+  onCatalogChange={(live) => keep(live.flows[0])}
+  onLayoutChange={(layouts) => keepPositions(layouts[flow.id])}
+  serverBase={null}
+  brand={null}
+/>
+```
+
+**A read-only flow.** `FlowPreview` draws one flow with the designer's cards and edges, and nothing in it can be changed. It moves and zooms; with `still` it does not move either. It takes `layouts` and `theme` as the designer does, and fills its container.
+
+```tsx
+import { FlowPreview } from '@helmsmith/flow-designer';
+
+<FlowPreview flow={flow} layouts={{ [flow.id]: positions }} />;
+```
+
+The types `LayoutMap` and `FlowLayout` are exported for these props.
+
 ## What it does
 
 - **Canvas editing** — all 8 step kinds from the palette; edges drawn by handle-drag (default `sequence`, retyped in the panel to conditional/error/fallback/reject with per-type fields); node/edge deletion; dagre auto-layout (`relayout`).
@@ -84,5 +110,5 @@ Selecting a `subflow` step reveals the actual child flow — resolved by `flowId
 
 ## v1 boundaries (deliberate)
 
-- Layout is keyed by flow id (flows with the same id share a layout slot) and the server-side store is per-workspace, not per-user — two people arranging the same flow differently will trade arrangements on save/load.
+- Layout is keyed by flow id (flows with the same id share a layout slot, unless the host keeps positions with `initialLayouts`) and the server-side store is per-workspace, not per-user — two people arranging the same flow differently will trade arrangements on save/load.
 - Undo/redo covers graph edits (⌘Z / ⌘⇧Z, toolbar ↶↷): semantic actions and whole drags are single history entries; selection churn and no-op field applies record nothing; native text-undo inside fields is untouched. History is per-flow-session — switching flows or importing resets it.

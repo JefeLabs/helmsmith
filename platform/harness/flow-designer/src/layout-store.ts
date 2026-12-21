@@ -106,3 +106,42 @@ export function writeLayout(storage: StorageLike, flowId: string, layout: FlowLa
     // Layout is a convenience; losing it must never break editing.
   }
 }
+
+/** Whether two layouts hold the same positions, in any key order. */
+function sameLayout(a: FlowLayout | undefined, b: FlowLayout | undefined): boolean {
+  if (!a || !b) return a === b;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((k) => b[k] !== undefined && a[k]?.x === b[k].x && a[k]?.y === b[k].y);
+}
+
+/**
+ * Positions kept by an embedding host instead of localStorage: a storage
+ * that holds the map in memory, starting from `initial`, and tells
+ * `onChange` the whole map when a flow's positions change.
+ *
+ * The designer writes a flow's positions as soon as it shows the flow,
+ * so the first write of each flow is the arrangement as it opened and is
+ * not reported; a later one is reported only when it differs from the
+ * last. Each report is the host's own copy.
+ */
+export function hostLayouts(
+  initial: LayoutMap,
+  onChange?: (layouts: LayoutMap) => void,
+): StorageLike {
+  let current: LayoutMap = structuredClone(initial);
+  const written = new Set<string>();
+  return {
+    getItem: (key) => (key === LAYOUT_KEY ? JSON.stringify(current) : null),
+    setItem: (key, value) => {
+      if (key !== LAYOUT_KEY) return;
+      const next = JSON.parse(value) as LayoutMap;
+      const changed = Object.keys(next).some(
+        (id) => written.has(id) && !sameLayout(current[id], next[id]),
+      );
+      for (const id of Object.keys(next)) written.add(id);
+      current = next;
+      if (changed) onChange?.(structuredClone(current));
+    },
+  };
+}
