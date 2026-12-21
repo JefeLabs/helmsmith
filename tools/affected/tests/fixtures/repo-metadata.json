@@ -524,6 +524,14 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/clients/desktop/theme"
+        },
+        {
+          "name": "helmsmith-test-support",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/tools/test-support"
         }
       ]
     },
@@ -2548,6 +2556,14 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/clients/desktop/theme"
+        },
+        {
+          "name": "helmsmith-test-support",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/tools/test-support"
         }
       ]
     },
@@ -2641,6 +2657,21 @@
           "uses_default_features": true,
           "path": "/path/to/repo/crates/clients/desktop/theme"
         },
+        {
+          "name": "helmsmith-test-support",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/tools/test-support"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-web-host",
+      "manifest_path": "/path/to/repo/crates/clients/desktop/web-host/Cargo.toml",
+      "features": {},
+      "dependencies": [
         {
           "name": "helmsmith-test-support",
           "rename": null,
