@@ -28,7 +28,7 @@
     "inquirer": "^14.3.2",
     "tsup": "^9.0.0",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.3"
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=24"
