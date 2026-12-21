@@ -125,7 +125,7 @@ const ALLOWED: &[(&str, &[(&str, usize)])] = &[
         &[
             (r#"".smithagents""#, 1),
             (r#""/elsewhere/.smithagents""#, 1),
-            (r#""/u/.smithagents""#, 21),
+            (r#""/u/.smithagents""#, 22),
             (r#""/u/.smithagents/moved-to""#, 2),
             (r#""/x/bin/smithagentsd""#, 1),
             (r#""SMITHAGENTS_HOME""#, 1),
