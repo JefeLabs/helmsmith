@@ -180,6 +180,8 @@ Files are recognised by their first bytes, not by their names: PNG, JPEG, GIF, W
 
 The first capture asks macOS for Screen Recording permission. Allow Helmsmith in **System Settings → Privacy & Security → Screen Recording**, then quit and reopen Helmsmith: macOS reports the permission only after a restart. Without it, **Add files…** still works. Started from a terminal (`cargo run`), the app's permission is the terminal's: macOS asks for, and lists, the terminal app, not Helmsmith.
 
+**After the rename.** macOS keeps the permission by the app's bundle id, which changed with its name, so the first capture of Helmsmith asks again, even if you allowed the app under its old name. The old app's entry, SmithAgents, stays in the list: select it and press **−** to remove it. The move of your data folder says so before it starts ([after the rename](workspaces.md#after-the-rename)).
+
 ## Building on Linux
 
 A Linux build of the workspace needs libclang and the PipeWire development packages, which the capture library uses; on Debian or Ubuntu its own list is `pkg-config libclang-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libwayland-dev libegl-dev`. Capture on Linux and Windows has never been built or run.

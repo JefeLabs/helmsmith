@@ -1839,6 +1839,14 @@ by each purge.
   and a list read again tell nobody. The notification appears only in a
   built app, never in a run from `cargo`: the status bar and the Alerts entry
   work in both.
+- **Notifications after the rename.** macOS keeps the notifications setting
+  by the app's bundle id, which changed with its name: the first
+  notification of Helmsmith asks again whether to allow them. The old app's
+  entry, SmithAgents, stays in **System Settings → Notifications**. To stop
+  it, select it there and turn **Allow notifications** off, or delete the
+  old app: it must not be opened again in any case, since it would go on
+  using the old data folder ([after the
+  rename](workspaces.md#after-the-rename)).
 - **The rail's dots.** A tool's button on the rail carries a dot in the tone
   of its worst open alert that is not muted (`warn` or `alert`) for a record
   or a resource its view shows; where the plugin's own state has a mark too,

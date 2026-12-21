@@ -316,6 +316,15 @@ What the daemon cannot do about a sign-in (an `apiKeyHelper` in Claude Code's se
 
 Each runtime has its own daemon, and the limits are that daemon's ([Limits](limits.md)): it keeps them, its token counts, the plan's readings and **Agents working at once**. A new runtime's daemon starts with every limit off. Two runtimes can work at once, each within its own limits; nothing is shared or added up across them. Two runtimes on this computer read the same machine, so the same CPU, memory or disk limit set in each holds each of their queues while the computer is busy. A token budget or **Agents working at once** counts one daemon only: three runtimes with a budget of 5M tokens a day can use 15M between them. The machine's readings and a held queue are the runtime shown's: the card shows them ([the runtime's popover](#the-card-and-the-start-page)), and a switch of Workspace or of runtime shows those of the other runtime, from its own daemon.
 
+## After the rename
+
+The app was called SmithAgents before it was renamed Helmsmith. macOS knows an app by its bundle id, which changed with the name, so it treats Helmsmith as a new app:
+
+- **The Dock.** Helmsmith is a new item in the Dock, and an item you kept there for SmithAgents still opens the old app. Remove the old item (drag it out of the Dock, or **Options → Remove from Dock**), then open Helmsmith and choose **Options → Keep in Dock** on its item.
+- **Never open SmithAgents.app again.** It would go on using the old data folder, `~/.smithagents`, after your data has moved.
+- **Screen Recording and notifications** are asked for again: [Screen Recording](feedback.md#screen-recording-permission-macos) and [notifications](plugins.md#alerts-and-monitors-in-the-app) say how to remove the old app's entries.
+- **There are no Login Items** to change: the app adds none.
+
 ## Switching and quitting
 
 Opening another Workspace closes the shell of the one you leave: its layout is saved, its chat pages close and its link to the daemon on its runtime stops. Then the app builds the shell of the one you open, at the runtime it showed last (or its first runtime this version can use), with the daemon on that runtime (started when it is not running). Showing another runtime of the open Workspace does the same for that runtime ([the Runtime selector](#switching-the-runtime-shown)): the chat tabs close and open again from the agents list of the runtime now shown, and no daemon is stopped. The banner says "Connecting to the daemon on \<runtime\>…", such as "Connecting to the daemon on this computer…", until it is connected. Text typed and not sent in the Workspace you leave, such as an intent's draft, is not kept. A Feedback upload in progress is cut off; its draft stays, and **Submit** works again once you are back. The app's log names a Workspace or a runtime by its id only, never by a name, a destination or a folder, over adding, showing and removing a runtime; the lines about the list of Workspaces and about a daemon's answers hold no path, no name and no daemon message either.
